@@ -19,6 +19,7 @@ The host supplies all content. Use [particle emitters](../docs/fx-runtime.md), [
 | [`engine::assets-stream`](../docs/loading.md) | Assets, link explicitly | Load packs in the background where threads are available, and [the detail of models and images](../docs/virtual-geometry.md#read-the-detail-while-you-play) while you play. Cooperative decode can take a full frame |
 | [`engine::device`](device/README.md) | `ENGINE_BUILD_DEVICE` | Direct3D 12 or WebGPU, Slang shaders, lighting and presentation |
 | [`engine::text`](../docs/text.md) | `ENGINE_BUILD_TEXT` | TrueType and OpenType text for the HUD. Unicode, fallback fonts and line wrapping |
+| [`engine::input`](../docs/input.md) | `ENGINE_BUILD_INPUT` | Actions from keyboard, mouse, gamepads and touch, with prompts and rumble, on Windows and in the browser |
 | [`engine::sound`](../docs/sound.md) | `ENGINE_BUILD_SOUND` | Play, loop, fade, [place](../docs/sound-space.md) and [mix](../docs/sound-mix.md) [many](../docs/sound-voices.md) sound files with [echo and walls](../docs/sound-rooms.md) [music](../docs/music.md), [variation](../docs/sound-feel.md) and [tools](../docs/sound-tools.md) on Windows and in the browser |
 | [`engine::animation`](animation/README.md) | `ENGINE_BUILD_ANIMATION` | Clip playback, blending, morphs, skinning, optional pack reader with assets |
 | [`engine::stage`](../docs/stage.md) | `ENGINE_BUILD_ASSETS` and `ENGINE_BUILD_ANIMATION` | Load, spawn, move, tint, animate and remove models during play, with handles and budgets |

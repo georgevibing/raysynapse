@@ -86,6 +86,7 @@ const sources = [
   ["Features", "Game kit", "game-cameras", "Game cameras", "docs/game-cameras.md", "Follow, blend and cut, and stay out of walls."],
   ["Features", "Game kit", "film-shots", "Film shots", "docs/film-shots.md", "Cutscenes with cuts, lenses and focus."],
   ["Features", "Game kit", "text", "Text and fonts", "docs/text.md", "Draw text in any language."],
+  ["Features", "Game kit", "input", "Keys, gamepads and touch", "docs/input.md", "Name what the player can do, and hear it from any device."],
   ["Features", "Game kit", "sound", "Play sounds", "docs/sound.md", "Effects, loops and volume groups on Windows and the web."],
   ["Features", "Game kit", "sound-space", "Place sounds in the world", "docs/sound-space.md", "Hear where a sound is, on speakers and headphones."],
   ["Features", "Game kit", "sound-mix", "Mix music, speech and effects", "docs/sound-mix.md", "Keep speech clear and the game at the right loudness."],
@@ -106,7 +107,7 @@ const sources = [
   ["Reference", "", "recipes", "Recipes", "docs/recipes/index.md", "Short tasks with code that compiles."],
   ["Reference", "", "errors", "Error codes", "docs/errors.md", "Every error the tools report, with its fix."],
   ["Reference", "", "dev", "Commands", "docs/dev.md", "What ./dev can do."],
-  ...["animation","assets","cameras","device","gameplay","host","lights","pipeline","render","sound","stage","text","volumes"].map(name =>
+  ...["animation","assets","cameras","device","gameplay","host","input","lights","pipeline","render","sound","stage","text","volumes"].map(name =>
     ["Reference", "API by module", "api-" + name, name[0].toUpperCase() + name.slice(1) + " API", "docs/api/" + name + ".md",
      (/^#\s+(.+)$/m.exec(readFileSync("docs/api/" + name + ".md", "utf8"))?.[1].trim() ?? name) + "."]),
   ["Reference", "How each module works", "render", "Frame and scene", "engine/render/README.md", "The render core: turn a scene and a camera into draws."],

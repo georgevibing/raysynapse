@@ -2,6 +2,28 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Play with gamepads and touch
+
+25 December 2026 · [Keyboard, mouse, gamepads and touch](input.md), `engine::input` · Apple M5 with Chromium, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#input)
+
+**Outcome.** A new game hears keyboard, mouse, gamepads and touch through one module, with the same C++ on Windows and in the browser. The starter plays with a gamepad: the left stick walks at any speed, the right one looks around, and the hints change from "Space" to "A" or "Cross". Games made earlier keep their own `host/` until they upgrade it.
+
+**What was replaced.** The starter had one table of keys for Windows and another for the page, no gamepads on Windows, and it lost a press that began and ended within one frame.
+
+| Check | Where | Result |
+|---|---|---|
+| Actions, sets, chords, steps, prompts, feel | Clang, GCC, MSVC and WebAssembly | Pass |
+| Keys, mouse lock, wheel, two fingers, pen, three kinds of gamepad, focus loss, rumble calls | 14 tests in Chromium | Pass |
+| Keys by place, buttons, drag, wheel, focus loss, raw mouse movement while captured | Messages to a real window on Windows Server in CI | Pass |
+| The starter with keys, a gamepad and fingers | Chromium | Walks, looks, copies, right hints |
+| 28 recipes and the sound recipes | Chromium on the M5 | Pass |
+
+**Cost.** One frame with 40 actions and 136 events, as from a mouse with 8000 reports a second: 2 µs in the middle and 5 µs at the 99th percentile on the M5, 4 and 5 µs in WebAssembly. The starter's download grows by 34.6 kB compressed, from 1016 to 1051 kB.
+
+**No hand has tried this.** The gamepads in these tests are made by the test. No Xbox, PlayStation, Switch or other real gamepad was connected, no rumble was felt, and no phone, tablet, pen or touchscreen was used. Firefox and Safari were not run. The rules for them come from their documentation and source code.
+
+**Next.** Players who choose their own controls, saved controls, recordings, PlayStation and Switch gamepads on Windows without Steam, gyros, and the module in the TypeScript package.
+
 ## New eyes and a shot of the headlights in Salt Flats
 
 25 December 2026 · [Salt Flats](../examples/worlds/flats.md) · Chromium WebGPU · MacBook Air M5, 32 GB, mains power

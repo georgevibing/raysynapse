@@ -34,7 +34,7 @@
 
 - **You keep your game.** The loop, input, physics and art direction stay yours. Hand RaySynapse a scene and a camera each frame. It culls, lights, shadows and finishes the image.
 - **Ship to a link.** The same C++ and the same Slang shaders build a Windows executable and a WebGPU page. Players open it without installing anything.
-- **A playable game in three commands.** The starter comes with an animated character, sun shadows, text, keyboard and touch input, live reload and packaging.
+- **A playable game in three commands.** The starter comes with an animated character, sun shadows, text, keyboard, gamepad and touch input, live reload and packaging.
 - **Blender is the level editor.** Export a scene with its lights, cameras and instances. Save again and the running game updates.
 - **Ready for AI agents.** Every command speaks JSON, every error has a code and a fix, and 26 compiled recipes cover common tasks. An agent can build, run, capture and check a game on its own.
 - **Take only what you need.** Use the whole game pipeline, or link a single module into an engine you already have. The render core needs only GLM.
@@ -72,7 +72,7 @@ Everything runs on both Direct3D 12 and WebGPU. A new game starts with the first
 | **Materials** | glTF materials, compressed textures, [surface and vertex shaders in Slang](docs/shaders.md) | [Glass, cloth sheen and brushed metal](docs/surfaces.md#glass-cloth-and-brushed-metal) |
 | **Characters** | Skeletal animation and an [animation graph](docs/animation-graph.md) with blending and IK | [Skinning on the GPU](docs/skinning.md) for crowds |
 | **World** | [Blender levels](docs/levels.md) with instances, lights and cameras | [Terrain](docs/terrain.md), [level streaming](docs/streaming.md), [particles](docs/gpu-particles.md) |
-| **Game kit** | [Text](docs/text.md), input, [quality tiers picked per device](docs/reach.md), live reload, packaging | A second camera view, frame and pass timings |
+| **Game kit** | [Text](docs/text.md), [input](docs/input.md), [quality tiers picked per device](docs/reach.md), live reload, packaging | A second camera view, frame and pass timings |
 
 The [feature matrix](docs/features.md) lists every option with its cost, its limit and what it cannot be combined with.
 

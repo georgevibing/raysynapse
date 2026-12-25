@@ -448,6 +448,53 @@ jobs:
           page="$(dirname "$(find out/sound-web -name engine-sound-page.html)")"
           PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" ENGINE_SOUND_PAGE="$page" node --test engine/sound/web/page.test.mjs
 
+  input-browser:
+    name: Input in a browser
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Install the pinned Emscripten
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          test "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+
+      - name: Test the actions in WebAssembly
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B out/input-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_INPUT=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/input-web --target engine-input-tests engine-input-page
+          ctest --test-dir out/input-web -R engine-input-tests -V --no-tests=error
+
+      - name: Install Chromium
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/playwright"
+          npm --prefix "$RUNNER_TEMP/playwright" install --no-save playwright-core@1.66.0
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium
+
+      - name: Press keys, move sticks and touch
+        shell: bash
+        run: |
+          page="$(dirname "$(find out/input-web -name engine-input-page.html)")"
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" ENGINE_INPUT_PAGE="$page" node --test engine/input/web/page.test.mjs
+
   agent-linux-no-gpu:
     name: Agent check on Linux without GPU (software WebGPU, parked)
     if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false

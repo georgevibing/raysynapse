@@ -6,11 +6,13 @@ Headers: `examples/starter/template/host/game.hpp`, `examples/starter/template/h
 Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStateJson`) remain in `host/world.hpp` and `host/state.hpp`.
 
 ## Free Functions, Enums and Constants
-- `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6, c }` — Physical positions on a US keyboard.
+- `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6, c }` — Physical positions on a US keyboard. input.hpp gives most of them a button of a gamepad too.
 - `enum class host::Preset : unsigned { low, medium, high }` — How much the game asks of the computer.
 - `inline Preset host::preset = Preset::high` — The quality in use.
 - `inline std::string host::locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
 - `inline bool host::quiet = false` — True in automated runs, which make no noise.
+- `inline engine::input::Devices* host::devices = nullptr` — Keyboard, mouse, gamepads and touch.
+- `inline const engine::input::Actions* host::keys = nullptr` — The actions behind Input, for prompts.
 - `enum class host::Saved { values, models, shaders, sounds }` — What ./dev saw saved while the game runs.
 - `inline void host::settle(Game& game, const Input& input, unsigned width, unsigned height)` — For ./dev shot with "record", after the draw of a picture.
 - `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
@@ -52,10 +54,11 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 ### `host::Input`
 - `std::uint32_t held = 0` — One bit for each Key.
 - `std::uint32_t edges = 0`
-- `glm::vec2 look{0}` — Radians dragged since the last frame. Right and up are positive.
+- `glm::vec2 look{0}` — Radians turned since the last frame. Right and up are positive.
+- `glm::vec2 stick{0}` — The left stick of a gamepad, or the one on a touchscreen.
 - `bool down(Key key) const`
 - `bool pressed(Key key) const` — This frame only.
-- `glm::vec2 move() const` — WASD or arrows. x is right, y is forward, never longer than 1.
+- `glm::vec2 move() const` — WASD, arrows or the stick. x is right, y is forward, never longer than 1.
 
 ### `host::Lost` — Thrown when a reload leaves no renderer. Everything else a reload throws keeps the game running.
 
@@ -81,7 +84,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `virtual engine::gpu::Pipeline& renderer() = 0`
 - `virtual Input script(unsigned frame)` — Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
 - `virtual void choose()` — The active host::preset changed. A game that does not override this keeps the quality it started with.
-- `virtual bool escape()` — Escape went down. Asked once a press, before the update of that frame, on Windows only: a page cannot close itself, and the browser keeps the key for full screen and the pointer lock.
+- `virtual bool escape()` — Escape or the start button of a gamepad went down.
 - `virtual void reload(Saved saved)` — Used by ./dev while the game runs.
 - `virtual std::vector<float> save() const` — What to keep when a C++ edit restarts the game, and how to take it back.
 - `virtual void restore(std::span<const float> saved)`
@@ -163,6 +166,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `static constexpr float errorY = safeBottom + safeMaxSize + 8.f` — Animation error line (500).
 - `static constexpr float problemY = errorY + 60.f` — ./dev reload problem line (560).
 - `explicit Overlay(const std::filesystem::path& content)`
+- `void prompts(const engine::input::Actions& of)` — Lines of game.json can name these in braces.
 - `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
 - `void rect(glm::vec4 box, glm::vec4 colour, engine::gpu::HudStyle style = {})` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
 - `void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1), engine::gpu::HudStyle style = {})` — Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.

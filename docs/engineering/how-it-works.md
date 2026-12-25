@@ -1743,6 +1743,28 @@ Guide: [Place sounds in the world](../sound-space.md).
 
 **Four at a time.** The loops that take the time use [four numbers at once](../../engine/sound/four.hpp) with the instructions of each processor, in the same order everywhere. Native and WebAssembly mixes stay within −144 dB of each other.
 
+## Input
+
+Guide: [Keyboard, mouse, gamepads and touch](../input.md).
+
+**One list of events.** Every device posts what happened, with its time, into `Devices`. `poll` hands the list to all `Actions`. A press and a release between two frames are two events, so `presses` counts both and `down` stays true for that frame. Nothing is read as "is it down now", because a slow frame would lose what happened in between.
+
+**Two clocks, one list.** `update` and `step` keep a `State` each and read the same events. A step takes the events up to its own time. The game can turn the camera at the frame rate and jump in fixed steps without counting a press twice.
+
+**A press belongs to someone.** The set that was turned on last is asked first. The action that takes a button keeps it until it is let go, also when sets change meanwhile. A chord wins over its last key alone. A button that was down when a set was turned on starts nothing there.
+
+**Let go or taken away.** `released` means that a player let go. When the window loses the focus, a gamepad is unplugged or a set is turned off, the action is `cancelled`. What was held elsewhere starts nothing when the player comes back, until it has been let go. Sticks go on at once.
+
+**How far and how fast.** A mouse says how far it moved. A stick says how fast to turn. `look` adds the first as it is and multiplies the second by the time, so a frame rate changes neither. Sticks have a round dead zone of 0.12 inside and 0.08 at the rim, stretched so that the strength starts at 0 behind it.
+
+**Which button to show.** A press or a clear movement of another device changes the prompt. After that it stays for a quarter of a second at least, so two devices in use do not make it flicker.
+
+**In the browser.** [A script](../../engine/input/input-web.cpp) listens to the page and writes rows of seven numbers. The game drains them once a frame in one call. Gamepads have no events, so they are compared with their last state each frame. The page corrects what browsers get wrong: the DualShock 4 without the standard order, the hat of a joystick as one axis, keys that macOS never lets go while Cmd is held, and the Escape press that ends the mouse lock without a key event.
+
+**On Windows.** [The backend](../../engine/input/input-windows.cpp) hooks the window procedure of the game's window, takes keys by scan code and passes every message on. Raw mouse movement is read in batches on a thread of its own with a hidden window, so a mouse with 8000 reports a second does not fill the queue of the game. The same thread looks for gamepads in empty XInput slots, which can take milliseconds each, and ends a rumble on time also when the game hangs. Gamepads in use are read in `poll`, as late as possible.
+
+**Without a window.** With no window and no canvas there is no backend. Tests, replays and games with a window library post their own events. The scripted runs of the starter do that, so they cannot hear a real key.
+
 ## Quality tiers and touch
 
 Guide: [Choose quality and use touch controls](../reach.md).

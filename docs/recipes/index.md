@@ -46,7 +46,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [steps-and-engine](steps-and-engine.md) — Play steps from the walk of a character and an engine that follows its revs.
 - [show-the-sounds](show-the-sounds.md) — Write the name of each sound where it comes from, and why others are silent.
 - [echo-and-walls](echo-and-walls.md) — Give a cave an echo and muffle what is behind a wall.
-- [input-key-pad-touch](input-key-pad-touch.md) — Handle keyboard and touch through `host::Input`.
+- [input-key-pad-touch](input-key-pad-touch.md) — Handle keyboard, gamepad and touch through `host::Input`.
 - [pick-under-pointer](pick-under-pointer.md) — Cast a normalized camera ray and test live `Stage` object bounds.
 - [second-camera-monitor](second-camera-monitor.md) — Show another camera, a character or a mirror live in the HUD.
 - [follow-camera](follow-camera.md) — Trail the player, look around and glide to a second camera.

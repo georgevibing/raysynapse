@@ -6,11 +6,13 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Input](docs/input.md) as an optional module. Name what the player can do and list the keys, buttons and fingers for it, and the same code hears keyboard, mouse, gamepads and touch on Windows and in the browser. Presses are counted, so a slow frame loses none. Sets for menus, chords, long presses and double taps, presses that come a little too early, dead zones, rumble, and hints that show the button of the device in use. New games have it in `actions.hpp`, and so gamepads work in the starter. No real gamepad has been tried yet.
 - [Paint pictures that surfaces read](docs/painted-pictures.md). `Quality::hostPictures` reserves up to two pictures, `Pipeline::paint` writes any part of them while the game runs, and your surface shaders read them as `hostPicture0` and `hostPicture1`. For footprints, soot, wet spots or a fog of war: thousands of marks cost the same as one. [A recipe](docs/recipes/leave-marks.md) leaves a trail behind the player.
 - [Bounce light over larger places](docs/indirect-light.md#light-a-place-full-of-detailed-models). `Quality::diffuseDraws` sets how many draws live light sees at once, up to 2048. Use it for halls full of props and for cameras high above a level. `style.bounces = false` in the draw policy leaves out what is small and many. It still receives the light.
 
 ### Changed
 
+- The starter's `host/` hears all input through `engine::input`. `host::Input` has `stick`, and `move()` walks slowly when a stick is pushed a little. The start button of a gamepad asks `Game::escape()`. A page also asks it for Escape.
 - [Bounce light](docs/indirect-light.md#light-a-place-full-of-detailed-models) looks at a simpler version of each detailed model. Before, a room of scans did not fit, and a lamp shone through its walls. A version strays at most 9 cm. Models need the detail levels that the importer makes. Mirrored copies of a model in a Stage now reflect light like the original.
 - Bounce light sees what is large and near the camera first. Before, it took the 128 nearest draws, and a crowd or small props pushed walls out. A lamp whose walls do not fit gives no bounce light, where it used to shine through.
 - [Salt Flats](https://raysynapse.com/?world=flats) lies under water that mirrors the car and the evening, with haze before the mountains. The driver has new eyes, with lids that curve over them and single lashes. Its [film](https://raysynapse.com/?world=flats&variant=film) has six shots, with a dolly zoom, headlights that come on before the lens, a focus pull and a crane. [How it is cut](examples/worlds/flats.md#watch-the-film).
