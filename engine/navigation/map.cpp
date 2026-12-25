@@ -12,13 +12,13 @@
 
 namespace engine::navigation {
 namespace detail {
-namespace {
-[[noreturn]] void refuse(const std::string& why) { throw std::invalid_argument("Navigation: " + why); }
 std::string number(double value) {
     char text[32];
     std::snprintf(text, sizeof text, "%.3g", value);
     return text;
 }
+namespace {
+[[noreturn]] void refuse(const std::string& why) { throw std::invalid_argument("Navigation: " + why); }
 bool finite(glm::vec3 p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::abs(p.x) < 1e6f && std::abs(p.y) < 1e6f && std::abs(p.z) < 1e6f; }
 // The standard library rounds these differently on every platform.
 double cosine(double x) {
@@ -173,8 +173,11 @@ void World::start() {
 }
 
 void World::advance(bool all) {
-    if (std::exchange(newLinks, false) && (batches.empty() || (!all && batches.front().due > step)))
-        anchor(), islands(), blinds(), ++changes, ++opened;
+    const bool more = newLinks;
+    if (more && (batches.empty() || (!all && batches.front().due > step)))
+        publish({});
+    if (more)
+        ++opened;
     using Clock = std::chrono::steady_clock;
     const auto until = Clock::now() + std::chrono::microseconds(1000);
     if (!crew.size())
@@ -204,9 +207,19 @@ void World::advance(bool all) {
 
 // The tiles become ground, all in the same step.
 void World::publish(std::span<const std::shared_ptr<const Tile>> tiles) {
-    if (tiles.empty())
+    if (tiles.empty() && !newLinks)
         return;
     std::vector<std::uint32_t> rings, turns;
+    std::vector<std::uint32_t> again = loose, tied = std::exchange(loose, {}); // Polygons for blinds() and relabel().
+    std::vector<Key> placed;
+    for (const auto& tile : tiles) {
+        placed.emplace_back(tile->z, tile->x);
+        for (const auto& [x, z] : {std::pair(0, 0), {-1, 0}, {1, 0}, {0, -1}, {0, 1}})
+            if (const auto slot = slotAt(tile->x + x, tile->z + z); slot != nobody)
+                for (std::uint32_t i = 0; i < slots[slot].polys.size(); ++i)
+                    reopen(slot << 12 | i, again);
+    }
+    detail::sort(placed);
     for (const auto& tile : tiles)
         place(tile);
     for (const auto& tile : tiles)
@@ -223,41 +236,72 @@ void World::publish(std::span<const std::shared_ptr<const Tile>> tiles) {
         all.erase(std::unique(all.begin(), all.end()), all.end());
     };
     once(rings), once(turns);
-    if (vertices.size() > 1024 && vertices.size() > sideCount) { // Mostly of ground that is gone.
-        vertices.clear(), rings.clear(), turns.clear();
-        for (std::uint32_t i = 0; i < slots.size(); ++i)
-            if (slots[i].tile)
-                rings.push_back(i), turns.push_back(i);
-    }
     for (const auto slot : rings)
         ring(slot);
     for (const auto slot : turns)
         turn(slot);
-    anchor(), islands(), blinds();
-    ++changes;
+    anchor(placed, again, tied);
+    std::vector<std::uint32_t> seeds;
+    for (const auto slot : rings) {
+        for (std::uint32_t i = 0; i < slots[slot].tile->pieces; ++i)
+            seeds.push_back(slots[slot].firstPiece + i);
+        for (std::uint32_t i = 0; i < slots[slot].polys.size(); ++i)
+            again.push_back(slot << 12 | i);
+    }
+    for (const auto polygon : tied)
+        if (there(polygon))
+            seeds.push_back(poly(polygon).piece);
+    relabel(seeds, true), relabel(seeds, false);
+    blinds(std::move(again));
+    newLinks = false, ++changes;
+}
+
+// Takes a tile out, and gives back what it has of the long arrays.
+void World::clear(std::uint32_t index) {
+    auto& slot = slots[index];
+    if (!slot.tile)
+        return;
+    leave(slot.sides);
+    sideRanges.give(slot.firstSide, std::uint32_t(slot.sides.size())), besideRanges.give(slot.firstBeside, slot.besides), pieceRanges.give(slot.firstPiece, slot.tile->pieces);
+    for (std::uint32_t i = 0; i < slot.tile->pieces; ++i)
+        pieces[slot.firstPiece + i] = {};
+    for (std::size_t kind = 0; kind < kinds; ++kind)
+        if (slot.kinds >> kind & 1 && !--tilesOf[kind])
+            used &= ~(1u << kind);
+    slot = {}, rows[index] = {};
+}
+void World::leave(std::span<const Side> sides) {
+    for (const auto& side : sides)
+        if (auto& corner = corners[side.vertex]; !--corner.uses)
+            vertices.erase(corner.key), freeCorners.push_back(side.vertex);
 }
 
 void World::place(std::shared_ptr<const Tile> tile) {
     auto index = slotAt(tile->x, tile->z);
     if (tile->polygons.empty()) {
         if (index != nobody)
-            slots[index] = {}, slots[index].version = changes + 1, freeSlots.push_back(index), places.erase(placeKey(tile->x, tile->z));
+            clear(index), slots[index].version = changes + 1, freeSlots.push_back(index), places.erase(placeKey(tile->x, tile->z));
         return;
     }
     if (index == nobody) {
         if (!freeSlots.empty())
             index = freeSlots.back(), freeSlots.pop_back();
         else
-            index = std::uint32_t(slots.size()), slots.emplace_back();
+            index = std::uint32_t(slots.size()), slots.emplace_back(), rows.emplace_back();
         places[placeKey(tile->x, tile->z)] = index;
     }
+    clear(index);
     auto& slot = slots[index];
-    slot = {};
+    slot.firstPiece = pieceRanges.take(tile->pieces);
+    if (pieces.size() < pieceRanges.end)
+        pieces.resize(pieceRanges.end);
     slot.version = changes + 1;
     slot.x = tile->x, slot.z = tile->z;
     slot.originX = tile->x * tileSize(), slot.originZ = tile->z * tileSize(), slot.base = tile->base * double(recipe.rise);
     for (std::size_t i = 0; i < tile->polygons.size(); ++i) {
         const auto& from = tile->polygons[i];
+        pieces[slot.firstPiece + from.piece].kind = from.area, pieces[slot.firstPiece + from.piece].door = from.door;
+        slot.kinds |= 1u << from.area;
         for (int k = 0; k < from.count; ++k) {
             const auto across = from.beside[std::size_t(k)];
             if (across == wall || across < border)
@@ -268,6 +312,11 @@ void World::place(std::shared_ptr<const Tile> tile) {
             slot.borders[std::size_t(side)].push_back({x ? a.x : a.z, x ? b.x : b.z, double(a.y + tile->base), double(b.y + tile->base), std::uint16_t(i)});
         }
     }
+    if (std::ranges::none_of(tilesOf, [](auto count) { return count > 0; }))
+        used = 0;
+    for (std::size_t kind = 0; kind < kinds; ++kind)
+        tilesOf[kind] += slot.kinds >> kind & 1;
+    used |= slot.kinds;
     slot.tile = std::move(tile);
 }
 
@@ -282,14 +331,20 @@ void World::ring(std::uint32_t index) {
         if (nextIndex[std::size_t(side)] != nobody)
             next[std::size_t(side)] = &slots[nextIndex[std::size_t(side)]];
     }
-    slot.polys.assign(tile.polygons.size(), {}), slot.sides.clear();
+    const auto old = std::exchange(slot.sides, {});
+    slot.polys.assign(tile.polygons.size(), {}), slot.sides.reserve(old.size());
     const auto add = [&](int x, int z, double y, std::uint32_t to) {
         Side s;
         s.y = float((y - .5) * double(recipe.rise));
         const auto gx = std::int64_t(slot.x) * recipe.side + x, gz = std::int64_t(slot.z) * recipe.side + z; // Equal in both tiles at a border.
         s.at = {float(double(gx) * double(recipe.cell)), float(double(gz) * double(recipe.cell))}, s.to = to;
         const auto key = (std::uint64_t(gx) & 0xffffff) << 40 | (std::uint64_t(gz) & 0xffffff) << 16 | (std::uint64_t(std::int64_t(std::floor(y / recipe.height))) & 0xffff);
-        s.vertex = vertices.try_emplace(key, std::uint32_t(vertices.size() + 1)).first->second & 0x3fffffff;
+        const auto [at, first] = vertices.try_emplace(key, freeCorners.empty() ? std::uint32_t(corners.size()) : freeCorners.back());
+        if (first && freeCorners.empty())
+            corners.emplace_back();
+        else if (first)
+            freeCorners.pop_back();
+        corners[at->second].key = key, ++corners[at->second].uses, s.vertex = at->second & 0x3fffffff;
         slot.sides.push_back(s);
     };
     struct Cut {
@@ -301,7 +356,7 @@ void World::ring(std::uint32_t index) {
     for (std::size_t i = 0; i < tile.polygons.size(); ++i) {
         const auto& from = tile.polygons[i];
         auto& poly = slot.polys[i];
-        poly.first = std::uint32_t(slot.sides.size()), poly.kind = from.area, poly.door = from.door;
+        poly.first = std::uint32_t(slot.sides.size()), poly.kind = from.area, poly.door = from.door, poly.piece = slot.firstPiece + from.piece;
         poly.low = glm::vec2(1e9f), poly.high = glm::vec2(-1e9f), poly.bottom = 1e9f, poly.top = -1e9f;
         const auto range = [&](float y) { poly.bottom = std::min(poly.bottom, y), poly.top = std::max(poly.top, y); };
         for (std::uint32_t k = 0; k < from.extras; ++k)
@@ -347,6 +402,33 @@ void World::ring(std::uint32_t index) {
         poly.count = std::uint16_t(slot.sides.size() - poly.first);
         for (std::uint32_t k = poly.first; k < slot.sides.size(); ++k)
             slot.sides[k].length = length(slot.sides[k + 1 < slot.sides.size() ? k + 1 : poly.first].at - slot.sides[k].at), poly.low = glm::min(poly.low, slot.sides[k].at), poly.high = glm::max(poly.high, slot.sides[k].at);
+    }
+    leave(old);
+    const auto count = std::uint32_t(slot.sides.size());
+    if (sideRanges.size(count) != sideRanges.size(std::uint32_t(old.size())))
+        sideRanges.give(slot.firstSide, std::uint32_t(old.size())), slot.firstSide = sideRanges.take(count);
+    rows[index] = {slot.polys.data(), slot.sides.data()};
+    // Which pieces touch.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
+    for (const auto& p : slot.polys)
+        for (std::uint32_t k = p.first; k < p.first + p.count; ++k)
+            if (const auto to = slot.sides[k].to; to != nobody) {
+                const auto& other = slots[to >> 12];
+                if (const auto piece = other.firstPiece + other.tile->polygons[to & 0xfff].piece; piece != p.piece)
+                    pairs.emplace_back(p.piece, piece);
+            }
+    detail::sort(pairs);
+    pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+    besideRanges.give(slot.firstBeside, slot.besides);
+    slot.besides = std::uint32_t(pairs.size()), slot.firstBeside = besideRanges.take(slot.besides);
+    if (beside.size() < besideRanges.end)
+        beside.resize(besideRanges.end);
+    for (std::uint32_t i = 0; i < tile.pieces; ++i)
+        pieces[slot.firstPiece + i].count = 0;
+    for (std::uint32_t i = 0; i < pairs.size(); ++i) {
+        if (!pieces[pairs[i].first].count++)
+            pieces[pairs[i].first].first = slot.firstBeside + i;
+        beside[slot.firstBeside + i] = pairs[i].second;
     }
 }
 
@@ -410,113 +492,6 @@ void World::turn(std::uint32_t index) {
             slot.sides[slot.polys[i].first + k].corner = corner ? 1u : other ? 2u : 0u;
         }
     }
-}
-
-void World::anchor() {
-    for (const auto& end : ends)
-        if (there(end.polygon))
-            slots[end.polygon >> 12].polys[end.polygon & 0xfff].links = false;
-    ends.clear();
-    for (auto& [number_, link] : links) {
-        const Who anybody;
-        const Reach reach{.side = link.set.reach, .up = settings.body.step + link.set.reach, .down = settings.body.step + link.set.reach};
-        const auto a = nearest(link.set.from, reach, anybody), b = nearest(link.set.to, reach, anybody);
-        link.from = a.polygon, link.to = b.polygon, link.start = a.at, link.end = b.at;
-        if (a.polygon == nobody || b.polygon == nobody) {
-            link.from = link.to = nobody;
-            const auto p = a.polygon == nobody ? link.set.from : link.set.to;
-            problem("Link " + std::to_string(number_) + (a.polygon == nobody ? " starts" : " ends") + " at " + number(double(p.x)) + ", " + number(double(p.y)) + ", " + number(double(p.z)) + ", where no ground is within " + number(double(link.set.reach)) + " m. Nobody can use it");
-            continue;
-        }
-        ends.push_back({a.polygon, number_, false});
-        if (link.set.both)
-            ends.push_back({b.polygon, number_, true});
-    }
-    detail::sort(ends, [](const End& a, const End& b) { return a.polygon != b.polygon ? a.polygon < b.polygon : a.link < b.link; });
-    for (const auto& end : ends)
-        slots[end.polygon >> 12].polys[end.polygon & 0xfff].links = true;
-}
-
-// Takes away what has one way out, again and again. What remains is where a way can lead through.
-void World::blinds() {
-    sideCount = 0;
-    rows.resize(slots.size());
-    std::vector<std::uint32_t> open;
-    for (std::uint32_t index = 0; index < slots.size(); ++index) {
-        auto& slot = slots[index];
-        slot.firstSide = sideCount, sideCount += std::uint32_t(slot.sides.size()), rows[index] = {slot.polys.data(), slot.sides.data()};
-        for (std::uint32_t i = 0; i < slot.polys.size(); ++i) {
-            auto& p = slot.polys[i];
-            p.exits = 0, p.blind = 0;
-            for (std::uint32_t k = p.first; k < p.first + p.count; ++k)
-                p.exits = std::uint8_t(p.exits + (slot.sides[k].to != nobody && p.exits < 255));
-            if (p.exits < 2 && !p.links)
-                open.push_back(index << 12 | i), p.blind = nobody;
-        }
-    }
-    const auto at = [&](std::uint32_t polygon) -> Poly& { return slots[polygon >> 12].polys[polygon & 0xfff]; };
-    for (std::size_t i = 0; i < open.size(); ++i)
-        for (const auto& side : sides(open[i]))
-            if (side.to != nobody)
-                if (auto& p = at(side.to); !p.blind && p.exits < 255 && --p.exits < 2 && !p.links)
-                    open.push_back(side.to), p.blind = nobody;
-    std::uint32_t count = 0;
-    for (auto i = open.size(); i--;) { // From where it joins the rest to its ends.
-        auto& p = at(open[i]);
-        p.blind = 0;
-        for (const auto& side : sides(open[i]))
-            if (side.to != nobody && at(side.to).blind && at(side.to).blind != nobody)
-                p.blind = at(side.to).blind;
-        if (!p.blind)
-            p.blind = ++count;
-    }
-}
-
-void World::islands() {
-    pieces.clear(), beside.clear(), used = 0;
-    for (auto& slot : slots) {
-        slot.firstPiece = std::uint32_t(pieces.size());
-        if (!slot.tile)
-            continue;
-        pieces.resize(pieces.size() + slot.tile->pieces);
-        for (std::size_t i = 0; i < slot.polys.size(); ++i) {
-            slot.polys[i].piece = slot.firstPiece + slot.tile->polygons[i].piece, used |= 1u << slot.polys[i].kind;
-            pieces[slot.polys[i].piece].kind = slot.polys[i].kind, pieces[slot.polys[i].piece].door = slot.polys[i].door;
-        }
-    }
-    std::vector<std::uint32_t> loose(pieces.size()), tight(pieces.size());
-    for (std::uint32_t i = 0; i < pieces.size(); ++i)
-        loose[i] = tight[i] = i;
-    const auto root = [](std::vector<std::uint32_t>& of, std::uint32_t i) {
-        while (of[i] != i)
-            i = of[i] = of[of[i]];
-        return i;
-    };
-    const auto join = [&](std::vector<std::uint32_t>& of, std::uint32_t a, std::uint32_t b) {
-        a = root(of, a), b = root(of, b);
-        of[std::max(a, b)] = std::min(a, b);
-    };
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
-    for (const auto& slot : slots)
-        for (const auto& p : slot.polys)
-            for (std::uint32_t k = 0; k < p.count; ++k)
-                if (const auto to = slot.sides[p.first + k].to; to != nobody)
-                    if (const auto other = poly(to).piece; other != p.piece)
-                        pairs.emplace_back(p.piece, other);
-    detail::sort(pairs);
-    pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
-    for (const auto& end : ends) // Links only say that there may be a way.
-        join(loose, poly(links.at(end.link).from).piece, poly(links.at(end.link).to).piece);
-    for (const auto [a, b] : pairs) {
-        if (!pieces[a].count++)
-            pieces[a].first = std::uint32_t(beside.size());
-        beside.push_back(b);
-        join(loose, a, b);
-        if (pieces[a].kind == pieces[b].kind && pieces[a].door == pieces[b].door)
-            join(tight, a, b);
-    }
-    for (std::uint32_t i = 0; i < pieces.size(); ++i)
-        pieces[i].island = root(loose, i), pieces[i].together = root(tight, i);
 }
 } // namespace detail
 
@@ -603,7 +578,9 @@ void soil(World& w, const Key& key, Source& source) {
 }
 std::uint32_t put(World& w, Mark mark, char what, std::uint32_t number, std::uint32_t keys = 0) {
     const auto [low, high] = around(mark);
-    w.touch(low, high, [&](const Key& key, Source& source) { source.marks.push_back(number), soil(w, key, source); });
+    w.touch(low, high, [&](const Key& key, Source& source) { // By number, so that the same one lies on top after a load.
+        source.marks.insert(std::ranges::upper_bound(source.marks, number), number), soil(w, key, source);
+    });
     auto& data = w.marks[number];
     data.mark = std::move(mark), data.number = number, data.what = what, data.keys = keys, data.batch = w.batchNumber + 1;
     return number;
@@ -616,6 +593,8 @@ void lift(World& w, std::uint32_t number, std::uint32_t map, char what) {
         return w.problem(std::string("remove() was given ") + (what == 'o' ? "an obstacle" : what == 'z' ? "a zone" : "a door") + (map != w.id && map ? " of another map" : " that is not there"));
     const auto [low, high] = around(at->second.mark);
     w.marks.erase(at);
+    if (what == 'd' && !std::exchange(w.locks[number], {}).open) // Its ground is there already.
+        ++w.changes, ++w.opened;
     w.opens = w.batchNumber + 1;
     w.touch(low, high, [&](const Key& key, Source& source) { std::erase(source.marks, number), soil(w, key, source); });
 }
@@ -718,7 +697,7 @@ void Map::remove(Door door) { lift(*world, door.number, door.map, 'd'); }
 Link Map::link(const LinkSettings& settings) {
     if (!finite(settings.from) || !finite(settings.to))
         refuse("Both ends of a link must be places");
-    if (!(settings.seconds >= 0) || !(settings.reach > 0) || settings.kind > 31 || !settings.room)
+    if (!(settings.seconds >= 0) || !std::isfinite(settings.seconds) || !(settings.reach > 0) || !std::isfinite(settings.reach) || settings.kind > 31 || !settings.room)
         refuse("A link needs seconds of 0 or more, a reach of more than 0, a kind below 32 and room for one or more");
     const auto number = ++world->linkNumbers;
     world->links[number].set = settings, world->newLinks = true;
@@ -736,11 +715,10 @@ void Map::remove(Link link) {
         return;
     if (link.map != world->id || !world->links.contains(link.number))
         return world->problem("remove() was given a link that is not there");
-    for (const auto& end : world->ends)
-        world->slots[end.polygon >> 12].polys[end.polygon & 0xfff].links = false;
+    const auto& data = world->links.at(link.number);
+    if (data.from != nobody)
+        world->loose.push_back(data.from), world->loose.push_back(data.to);
     std::erase_if(world->ends, [&](const End& end) { return end.link == link.number; });
-    for (const auto& end : world->ends)
-        world->slots[end.polygon >> 12].polys[end.polygon & 0xfff].links = true;
     world->links.erase(link.number), world->newLinks = true;
 }
 
@@ -751,11 +729,19 @@ Stats Map::stats() const {
     out.step = world->step, out.searched = world->searched, out.waiting = unsigned(world->dirty.size());
     for (const auto& batch : world->batches)
         out.waiting += unsigned(batch.jobs.size());
+    const std::scoped_lock hold(world->scratchLock);
+    if (world->countedAt == world->changes)
+        return out.tiles = world->counted.tiles, out.polygons = world->counted.polygons, out.bytes = world->counted.bytes, out.islands = world->counted.islands, out;
     for (const auto& slot : world->slots)
         if (slot.tile)
             ++out.tiles, out.polygons += unsigned(slot.polys.size()), out.bytes += slot.sides.capacity() * sizeof(Side) + slot.polys.capacity() * sizeof(Poly) + slot.tile->points.capacity() * sizeof(Point) + slot.tile->polygons.capacity() * sizeof(Polygon) + slot.tile->extras.capacity() * sizeof(glm::vec3) + slot.tile->triangles.capacity() * 4;
-    for (std::uint32_t i = 0; i < world->pieces.size(); ++i)
-        out.islands += world->pieces[i].island == i;
+    std::vector<std::uint32_t> all;
+    for (const auto& piece : world->pieces)
+        if (piece.island)
+            all.push_back(piece.island);
+    detail::sort(all);
+    out.islands = unsigned(std::unique(all.begin(), all.end()) - all.begin());
+    world->counted = out, world->countedAt = world->changes;
     return out;
 }
 std::span<const std::string> Map::problems() const { return world->problems; }
@@ -836,8 +822,9 @@ bool Map::restore(std::span<const std::byte> bytes) {
         if (data.what == 'd')
             w.locks[data.number] = {data.keys, open};
     }
-    for (const auto& end : w.ends)
-        w.slots[end.polygon >> 12].polys[end.polygon & 0xfff].links = false;
+    for (const auto& [number, link] : w.links)
+        if (link.from != nobody)
+            w.loose.push_back(link.from), w.loose.push_back(link.to);
     w.ends.clear(), w.links.clear();
     for (const auto& [number, link] : links)
         w.links[number] = link;
@@ -915,8 +902,16 @@ Report Map::load(std::span<const std::byte> bytes) {
         return fail("It was baked with another slope or other Settings. Bake it again.");
     std::vector<std::shared_ptr<const Tile>> tiles;
     std::size_t at = sizeof head;
+    TileHead one;
+    std::uint32_t whole = 0;
+    for (; whole < head.tiles && bytes.size() - at >= sizeof one; ++whole) {
+        std::memcpy(&one, bytes.data() + at, sizeof one);
+        at += std::min(bytes.size() - at, std::size_t(sizeof one) + one.size + one.ground);
+    }
+    if (whole == head.tiles && at != bytes.size())
+        return fail("It has more than the " + std::to_string(head.tiles) + " tiles that it says. It is damaged.");
+    at = sizeof head;
     for (std::uint32_t i = 0; i < head.tiles; ++i) {
-        TileHead one;
         if (bytes.size() - at < sizeof one)
             return publishLoaded(tiles), fail("It is cut off after " + std::to_string(i) + " of " + std::to_string(head.tiles) + " tiles.");
         std::memcpy(&one, bytes.data() + at, sizeof one);
@@ -944,6 +939,12 @@ Report Map::load(std::span<const std::byte> bytes) {
 }
 void Map::publishLoaded(std::span<const std::shared_ptr<const Tile>> tiles) {
     auto& w = *world;
+    std::vector<Key> keys;
+    for (const auto& tile : tiles)
+        keys.emplace_back(tile->z, tile->x);
+    detail::sort(keys);
+    for (auto& batch : w.batches) // What is on its way does not know of this ground.
+        std::erase_if(batch.jobs, [&](const auto& job) { return std::ranges::binary_search(keys, Key(job->z, job->x)); });
     w.publish(tiles);
     for (const auto& tile : tiles) // Obstacles and ground that were there before.
         if (auto& source = w.sources[{tile->z, tile->x}]; !source.marks.empty() || !source.triangles.empty())

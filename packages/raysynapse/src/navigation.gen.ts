@@ -48,7 +48,7 @@ export interface Settings {
    */
   smallest: number;
   /**
-   * Polygons that one update() goes through at most, for the paths of find() and of crowds.
+   * Polygons that one update() goes through, for the paths of find() and of crowds.
    * @defaultValue 2000
    */
   searched: number;

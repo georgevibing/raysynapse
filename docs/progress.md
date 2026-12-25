@@ -73,7 +73,21 @@ Nobody stood still for longer than 0.9 s on the way. In the last row 18 took the
 
 The limit is 2 ms of an `update` natively and 4 ms in the browser. There a tile is built in pieces, the longest 2.7 ms. A box that is put into the town is part of the ground after 4 steps, 6 at most. Toy Town takes about 0.15 ms a frame in Chromium.
 
-**Download.** The TypeScript module has 103 kB with Brotli. The limit was 105.
+**Large worlds.** The same town with more blocks, native. `find` spreads a way over several steps, and `path` gives it at once.
+
+| | 180 m | 500 m | 1 km | 2 km |
+|---|---:|---:|---:|---:|
+| Tiles, polygons in thousands | 784, 9 | 6,241, 75 | 24,964, 296 | 96,100, 1,139 |
+| Memory | 2 MB | 20 MB | 79 MB | 307 MB |
+| The longest step after an obstacle, before | 1 ms | 6.7 ms | 18 ms | 78 ms |
+| Now | 0.24 ms | 0.25 ms | 0.22 ms | 0.38 ms |
+| `path` across it, median and 99% | 0.04, 0.35 ms | 0.30, 2.4 ms | 1.2, 9.9 ms | |
+| `find`, the longest step | 0.39 ms | 0.40 ms | 0.48 ms | |
+| Steps for one, median and 99% | 1, 2 | 2, 16 | 7, 46 | |
+
+In WebAssembly the longest step in 500 m was 1.6 ms for `find` and 4.2 ms after an obstacle, whose tile is built on the same thread there. Other work was running on the computer.
+
+**Download.** The TypeScript module has 109 kB with Brotli. The limit was 105. The first version had 103, and the corrections and long searches in parts took the rest.
 
 **Found on the way**
 
@@ -81,8 +95,8 @@ The limit is 2 ms of an `update` natively and 4 ms in the browser. There a tile 
 - The floor inside of closed houses is ground too, and errands led there. `random` takes a place to start from now, and gives only what can be reached.
 - Detailed models made new obstacles wait for up to four seconds, because the plan expected 27 times the work that a triangle takes.
 - Loading a saved crowd could crash when somebody waited for a link. The new test for queues found it.
-
-**Open.** Each change goes through all of the ground once more to find what hangs together. That takes 7 ms in a world of 500 m, more than the limit. It comes next.
+- An independent review with random worlds and random orders found 15 mistakes, most of them on links: an agent that got a new goal, a stop, a load or a changed ground at the wrong moment could hang or crash. Each has a test now. After that, 400 more random worlds ran without a crash. In three of them somebody stood before a place that others had filled.
+- A runner at 8 m/s overshot a sharp corner, came back and overshot it again, for ever. Whoever is past a corner looks for the way from there now.
 
 **Not tried.** Safari, a phone, and levels of more than two kilometres. Moving ground, links that place themselves and ways through air and water come later.
 ## Sun shadows into the distance

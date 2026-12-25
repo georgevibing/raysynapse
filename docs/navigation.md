@@ -43,7 +43,7 @@ const auto place = map.random(roll, from, 20);                  // Somewhere wit
 const Spot next = map.slide(here, wanted);                      // As far as walls allow, and along them.
 ```
 
-Without a way, `path.is` is `ends` and the corners lead to the nearest place that can be reached. `map.find` waits its turn in `update` and `map.take` hands out the answer, for many questions in one frame. Also there: `nearest`, `line` to look along the ground and `wall` for the nearest edge.
+Without a way, `path.is` is `ends` and the corners lead to the nearest place that can be reached. For many questions or very long ways, `map.find` waits its turn and `map.take` hands out the answer. `update` spreads that work over several frames. Also there: `nearest`, `line` to look along the ground and `wall` for the nearest edge.
 
 ### Change the world
 
@@ -98,12 +98,11 @@ The edge of the ground is bright, obstacles are grey, ways are green and what is
 
 ## Cost
 
-A thousand people take about 0.4 ms a frame on a laptop and 0.6 ms in its browser. A way across a town takes about 0.04 ms. The ground is built in squares of about six metres, half a millisecond each on another thread on Windows and up to one millisecond a frame in the browser. A new obstacle is part of it after a few frames, and people avoid it until then. A town of 180 metres takes 2.5 MB, and 5 MB as a file. [Measurements](progress.md#find-the-way).
+A thousand people take about 0.4 ms a frame on a laptop and 0.6 ms in its browser. A way across a town takes about 0.04 ms, and one of 500 metres about 1 ms. Crowds spread long ones over several frames. The ground is built in squares of about six metres, half a millisecond each on another thread on Windows and up to one millisecond a frame in the browser. A new obstacle is part of it after a few frames, and people avoid it until then. That costs the same in a world of one street and of a square kilometre. A town of 180 metres takes 2.5 MB, and 5 MB as a file. [Measurements](progress.md#find-the-way).
 
 ## Limits
 
 - **One size for each map.** Everybody in it fits where a body of `Settings::body` fits. Make a second map for a cart or a giant.
-- **A change costs more in a large world.** Putting an obstacle into 180 metres takes about a millisecond, and into 500 metres about 7. Keep fewer tiles loaded where things change all the time.
 - **People walk.** Nobody flies or dives freely. Links are placed by you.
 - **Ground that moves**, such as a ship, needs a map of its own.
 - **A closed house is hollow.** The floor inside is ground that nobody reaches. Put a `block` in it, add it with `walkable` set to false, or ask with `reaches`.

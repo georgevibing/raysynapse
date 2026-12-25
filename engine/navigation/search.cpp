@@ -29,9 +29,10 @@ struct Scratch {
     };
     std::vector<Best> table;
     std::uint32_t stamp = 0;
+    bool started = false;
 
     void clear(std::size_t places) {
-        nodes.clear(), heap.clear();
+        nodes.clear(), heap.clear(), started = true;
         if (table.size() < places)
             table.resize(places);
         if (!++stamp)
@@ -75,16 +76,19 @@ float through(const Node& n, glm::vec2 goal, const glm::vec2** bend = nullptr) {
 }
 } // namespace
 
-void World::path(Path& out, const Found& from, const Found& to, const Who& who) const {
-    std::shared_ptr<Scratch> own;
-    {
+bool World::search(Search& one, unsigned mostSearched) const {
+    auto& out = one.out;
+    const auto &from = one.from, &to = one.to;
+    const auto& who = one.request.who;
+    if (!one.scratch) {
         const std::scoped_lock hold(scratchLock);
-        if (!scratches.empty())
-            own = std::move(scratches.back()), scratches.pop_back();
+        if (scratches.empty())
+            one.scratch = std::make_shared<Scratch>();
+        else
+            one.scratch = std::move(scratches.back()), scratches.pop_back();
+        one.scratch->started = false;
     }
-    if (!own)
-        own = std::make_shared<Scratch>();
-    auto& s = *own;
+    auto& s = *one.scratch;
     // Vertices come first, then places on every side for ways that go into ground of another price there, then links.
     const auto goal = flat(to.at);
     float cheapest = never, dearest = 0;
@@ -93,8 +97,7 @@ void World::path(Path& out, const Found& from, const Found& to, const Who& who) 
         if (used >> kind & 1 && who.price[kind] < never)
             cheapest = std::min(cheapest, std::max(who.price[kind], 1e-3f)), dearest = std::max(dearest, who.price[kind]);
     const std::uint32_t perSide = cheapest == dearest ? 0 : 7;
-    const auto firstSide = std::uint32_t(vertices.size() + 1), firstLink = firstSide + sideCount * perSide;
-    s.clear(firstLink + ends.size());
+    const auto firstSide = std::uint32_t(corners.size()), firstLink = firstSide + sideRanges.end * perSide;
     // Every corner of ground of another kind or of a closed door may be a corner of the way.
     bool plain = cheapest == dearest;
     for (std::size_t kind = 0; kind < kinds; ++kind)
@@ -126,7 +129,8 @@ void World::path(Path& out, const Found& from, const Found& to, const Who& who) 
     // Sums of many steps differ in their last digits.
     const auto slack = [](float g) { return 1e-4f + g * 2e-6f; };
     std::uint32_t last = nobody; // The node that has arrived.
-    {
+    if (!s.started) {
+        s.clear(firstLink + ends.size());
         Node start;
         start.root = flat(from.at), start.polygon = from.polygon, start.key = 0;
         s.best(0) = 0;
@@ -134,12 +138,16 @@ void World::path(Path& out, const Found& from, const Found& to, const Who& who) 
         s.nodes.push_back(start), push(0);
     }
     const auto most = 4096 + 64 * slots.size() * 8; // Far more than any way needs.
+    const auto enough = std::uint64_t(out.searched) + mostSearched;
     while (!s.heap.empty() && last == nobody && s.nodes.size() < most) {
+        if (out.searched >= enough)
+            return false;
         auto index = ~s.heap.front().second;
         std::ranges::pop_heap(s.heap), s.heap.pop_back();
         while (s.nodes.size() < most) { // Goes on without the heap while there is only one way.
-            if (s.nodes.capacity() - s.nodes.size() < 1024) // More than one polygon can add, so that `n` stays where it is.
-                s.nodes.reserve(s.nodes.capacity() * 2 + 1024);
+            // More than one polygon can add, so that `n` stays where it is.
+            if (const auto room = 1024 + ends.size() + poly(s.nodes[index].polygon).count * std::size_t(3 * (perSide + 1)); s.nodes.capacity() - s.nodes.size() < room)
+                s.nodes.reserve(s.nodes.capacity() * 2 + room);
             const auto& n = s.nodes[index];
             if (n.g > s.best(n.key) + slack(n.g))
                 break;
@@ -387,41 +395,81 @@ void World::path(Path& out, const Found& from, const Found& to, const Who& who) 
         out.is = Is::complete;
     };
     finish();
+    if (out.is == Is::complete && !one.whole)
+        out.is = Is::ends;
     const std::scoped_lock hold(scratchLock);
-    scratches.push_back(std::move(own));
+    scratches.push_back(std::move(one.scratch));
+    return true;
 }
 } // namespace engine::navigation::detail
 
 namespace engine::navigation {
 using namespace detail;
-Path World::path(glm::vec3 from, glm::vec3 to, const Who& who, const Reach& reach) const {
-    Path out;
-    out.version = changes;
-    const auto a = nearest(from, reach, who);
-    auto b = nearest(to, reach, who);
-    if (a.polygon == nobody)
-        return out;
-    const bool whole = b.polygon != nobody && way(a.polygon, b.polygon, who) == Way::yes;
-    if (!whole) { // As near as it goes, without a search that could only fail.
+void World::begin(Search& one) const { // Finds the ground at both ends.
+    const auto& [number_, from, to, who, reach] = one.request;
+    one.out = {}, one.out.version = changes;
+    one.from = nearest(from, reach, who), one.to = {};
+    if (one.scratch)
+        one.scratch->started = false;
+    if (one.from.polygon == nobody)
+        return;
+    one.to = nearest(to, reach, who);
+    one.whole = one.to.polygon != nobody && way(one.from.polygon, one.to.polygon, who) == Way::yes;
+    if (!one.whole) { // As near as it goes, without a search that could only fail.
         std::vector<bool> can;
-        (void)way(a.polygon, a.polygon, who, &can);
-        b = nearestOf(to, can);
+        (void)way(one.from.polygon, one.from.polygon, who, &can);
+        one.to = nearestOf(to, can);
     }
-    if (b.polygon != nobody)
-        path(out, a, b, who);
-    if (out.is == Is::complete && !whole)
-        out.is = Is::ends;
-    return out;
 }
+Path World::path(glm::vec3 from, glm::vec3 to, const Who& who, const Reach& reach) const {
+    Search one;
+    one.request = {0, from, to, who, reach};
+    begin(one);
+    if (one.to.polygon != nobody)
+        (void)search(one, ~0u);
+    return std::move(one.out);
+}
+// Every request gets a part of the step. One that needs more goes on in the next steps, beside the others.
 void World::serve() {
     searched = 0;
-    while (!requests.empty() && searched < settings.searched) {
-        const auto request = std::move(requests.front());
-        requests.pop_front();
-        auto answer = path(request.from, request.to, request.who, request.reach);
-        searched += answer.searched + 8; // Finding the ground counts too.
-        answers[request.number] = std::move(answer);
+    const auto all = std::max(settings.searched, 1u), least = std::max(all / 4, 1u);
+    const auto run = [&](Search& one, unsigned most) {
+        const auto before = one.out.searched;
+        const bool done = one.to.polygon == nobody || search(one, most);
+        searched += one.out.searched - before;
+        if (done)
+            answers[one.request.number] = std::move(one.out);
+        return done;
+    };
+    const auto go = [&](unsigned most) { // On with the long one.
+        if (!running && !longer.empty()) {
+            running.emplace().request = std::move(longer.front()), longer.pop_front();
+            begin(*running), searched += 8;
+        }
+        if (!running)
+            return;
+        if (running->out.version != changes) // From the start again, and with more work in each step, so that it ends.
+            begin(*running), ++running->again;
+        if (run(*running, most << std::min(running->again, 8u)))
+            running.reset();
+    };
+    go(requests.empty() ? all : all / 2);
+    while (!requests.empty() && searched < all) {
+        Search one;
+        one.request = std::move(requests.front()), requests.pop_front();
+        begin(one), searched += 8; // Finding the ground counts too.
+        if (run(one, std::max(all > searched ? all - searched : 0, least)))
+            continue;
+        if (!running && longer.empty())
+            running = std::move(one);
+        else {
+            longer.push_back(std::move(one.request));
+            const std::scoped_lock hold(scratchLock);
+            scratches.push_back(std::move(one.scratch));
+        }
     }
+    while ((running || !longer.empty()) && searched < all)
+        go(all - searched);
 }
 bool World::fresh(const Path& path, const Who& who) const {
     for (const auto polygon : path.polygons)
@@ -450,7 +498,10 @@ void Map::forget(Ticket ticket) {
     if (ticket.map != world->id)
         return;
     world->answers.erase(ticket.number);
-    std::erase_if(world->requests, [&](const Request& request) { return request.number == ticket.number; });
+    const auto its = [&](const Request& request) { return request.number == ticket.number; };
+    std::erase_if(world->requests, its), std::erase_if(world->longer, its);
+    if (world->running && its(world->running->request))
+        world->running.reset();
 }
 bool Map::fresh(const Path& path, const Who& who) const { return world->fresh(path, who); }
 } // namespace engine::navigation
