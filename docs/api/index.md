@@ -21,7 +21,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | [navigation](navigation.md) | `engine::navigation` | 310 | The ground of a level, paths over it, obstacles, doors, links and many people who walk at once. |
 | [characters](characters.md) | `engine::physics` | 284 | Characters that walk, ragdolls that flinch, fall and get up, cars, bikes and tanks, walls that fall to pieces and water that carries. Part of the physics module. |
 | [physics](physics.md) | `engine::physics` | 383 | Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid. |
-| [sound](sound.md) | `engine::sound` | 321 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
+| [sound](sound.md) | `engine::sound` | 324 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
 | [assets](assets.md) | `engine::assets + engine::assets-stream` | 87 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
 | [gameplay](gameplay.md) | `engine::render` | 74 | Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops. |
 | [debug](debug.md) | `engine::render` | 393 | A profiler for the game and the graphics card, a console and a log, what fills the memory, pause and single steps, what a picked object is, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card. |

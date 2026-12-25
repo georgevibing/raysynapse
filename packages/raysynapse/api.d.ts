@@ -3255,6 +3255,8 @@ export declare class Sounds {
     group(name: string, parent?: Group): Group;
     /** Turn `group` down while `under` is heard: `duck(groups.music, groups.speech)`. Call it once. */
     duck(group: Group, under: Group, how?: Input<Duck>): boolean;
+    /** Keep the peaks of a group below a level, however much plays in it: `hold(guns, decibels(-6))`. A crowd of its sounds then no longer presses music and speech down. 1 ends it. */
+    hold(group: Group, level: number): boolean;
     /** Save a mix, then `blend` it in and out. Several can be in use at once. The volumes the player chose stay. */
     save(mix: string, parts: readonly Input<Part>[]): boolean;
     /** 0 takes a saved mix out again. */

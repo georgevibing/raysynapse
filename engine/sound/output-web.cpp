@@ -213,11 +213,11 @@ class Page final : public Backend {
             }
             loaded.push_back(std::move(l));
         }
-        float peak = 0, reduction = 1;
+        float peak = 0, reduction = 1, cap = 1;
         bool any = false;
         while (const auto count = std::uint32_t(engine_sound_news(id, news.data(), int(news.size())))) {
             std::memcpy(&snapshot, news.data() + 1, sizeof snapshot);
-            peak = std::max(peak, snapshot.peak), reduction = std::min(reduction, snapshot.reduction), any = true;
+            peak = std::max(peak, snapshot.peak), reduction = std::min(reduction, snapshot.reduction), cap = std::min(cap, snapshot.cap), any = true;
             for (std::uint32_t at = 1 + sizeof(core::Snapshot) / 4; at + 3 <= count; at += 3) {
                 core::Event e;
                 std::memcpy(&e, news.data() + at, sizeof e);
@@ -227,7 +227,7 @@ class Page final : public Backend {
             }
         }
         if (any)
-            snapshot.peak = peak, snapshot.reduction = reduction;
+            snapshot.peak = peak, snapshot.reduction = reduction, snapshot.cap = cap;
     }
     OutputState state() const override {
         OutputState s;

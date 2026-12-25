@@ -1684,11 +1684,15 @@ Guide: [Play sounds](../sound.md).
 
 Guide: [Mix music, speech and effects](../sound-mix.md).
 
-**No buses.** Usual mixers add the sounds of a group into a buffer and work on that. Here a group is a volume and a cutoff. The core works out both for the whole tree once in each block of 2.7 ms and each voice applies the result to itself. A group costs nothing, and a voice is filtered once, at the lowest cutoff of its place, its group and the mixes.
+**No buses, but for a few groups.** Usual mixers add the sounds of a group into a buffer and work on that. Here a group is a volume and a cutoff. The core works out both for the whole tree once in each block of 2.7 ms and each voice applies the result to itself. A group costs nothing, and a voice is filtered once, at the lowest cutoff of its place, its group and the mixes. Only `hold` and a duck with `from` need the sum. Such a group gets one of eight lanes, a buffer for each speaker, one for the echo and filters of its own for headphones. Lanes go into those of the groups above, the innermost first.
 
 **Saved mixes.** The core holds a table of each mix and group, and one amount for each mix. The volume of a group is multiplied by a line from 1 to the volume of the mix. Cutoffs move in octaves. Amounts glide in the core, so mixes that overlap in time do not disturb each other and the frame rate plays no part.
 
 **Ducking.** The core adds up the power of the voices in the group that is listened for, after all volumes and distances. So it reacts to what players hear and not to what the game started. Above the threshold it starts the timer of the pause. The gain moves evenly in decibels, eased at both ends. Of several rules for one group the strongest counts.
+
+**Holding a group.** It is the limiter of the sum with a ceiling that can move. The ceiling is the level times the volumes above the group, so the settings of a player do not change the mix. Peaks between two samples are read from the resampling filter at a quarter, half and three quarters. The lane comes out 99 samples later. When it begins under a sound that plays already, one block fills the look-ahead and the next fades over. It ends the same way, after the gain is back at 1.
+
+**Ducking high tones.** A shelf of fourth order: its poles are those of a Butterworth filter and stay where they are, and its zeros lie at the fourth root of the gain. The output is what came in, plus a share of the part above the edge and a share of the part at it. With a gain of 1 both shares are 0, so a rule that waits passes every bit. The edge lies 1.3 times above `from`, where the loss at `from` itself is under half a decibel for every volume.
 
 **The muffling filter.** It is a state-variable filter of second order. Its memory holds the sound and not a mix of sound and settings. The first version was a common biquad. It ticked when the cutoff moved near 20 kHz, 1.6 times as steep as the tone itself.
 

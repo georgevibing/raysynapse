@@ -305,7 +305,7 @@ const sounds = {
         stop: { to: 'Sounds.stop', overloads: 2 }, pause: { to: 'Sounds.pause', overloads: 2 }, resume: { to: 'Sounds.resume', overloads: 2 },
         volume: { to: 'Sounds.volume', overloads: 3 }, pitch: 'Sounds.pitch', treble: { to: 'Sounds.treble', overloads: 2 },
         music: { to: 'Sounds.music', overloads: 2 }, stopMusic: 'Sounds.stopMusic', layer: 'Sounds.layer', beat: 'Sounds.beat', move: { to: 'Sounds.move', overloads: 2 }, playing: 'Sounds.playing',
-        group: 'Sounds.group', duck: 'Sounds.duck', save: { to: 'Sounds.save', overloads: 2 }, blend: 'Sounds.blend', level: 'Sounds.level', measure: 'Sounds.measure',
+        group: 'Sounds.group', duck: 'Sounds.duck', hold: 'Sounds.hold', save: { to: 'Sounds.save', overloads: 2 }, blend: 'Sounds.blend', level: 'Sounds.level', measure: 'Sounds.measure',
         limit: { to: 'Sounds.limit', overloads: 3 }, priority: 'Sounds.priority', listen: { to: 'Sounds.listen', overloads: 2 }, headphones: 'Sounds.headphones',
         rooms: { to: 'Sounds.rooms', overloads: 2 }, walls: 'Sounds.walls', restart: 'Sounds.restart', update: 'Sounds.update',
         state: 'Sounds.state', problems: 'Sounds.problems', voices: 'Sounds.voices', why: 'Sounds.why', json: 'Sounds.json',

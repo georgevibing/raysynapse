@@ -2,6 +2,39 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Hold a loud group, and turn down only its high tones
+
+25 December 2026 · [Mix music, speech and effects](sound-mix.md#hold-a-loud-group-in-its-place), `engine::sound` · Ryzen desktop with Windows 11 · MSVC, g++ and WebAssembly · [How it works](engineering/how-it-works.md#mixing)
+
+**Outcome.** `hold(group, level)` keeps the peaks of one group below a level, so a crowd of shots no longer presses music and speech down through the limiter of the sum. `Duck::from` turns down only the tones above a frequency, so an engine keeps its growl under the radio.
+
+**Tested without a sound card.** [The tests](../engine/sound/tests.cpp) mix into a buffer.
+
+| Check | Result |
+|---|---|
+| Music while sixteen blows start at once | Within 0.5 dB of its level. More than 3 dB down without `hold` |
+| A held group at 60, 1,000, 7,000 and 12,000 Hz, between two samples too | At most 3% above its level |
+| A held group that stays below its level | The same samples, 2 ms later |
+| Tones up to 2,500 Hz under `from = 2500` | Within 0.5 dB of their level |
+| Tones from 6,000 Hz | Within 0.5 dB of the volume that was asked for |
+| The echo of a room behind a held group | Goes down as far as the sounds do |
+| Beginning, changing and ending under a tone | No click |
+| A busy mix that uses neither | Bit for bit as before |
+
+**Cost.** Median of 3,000 runs, for 21.3 ms of sound with 16 voices.
+
+| Mix | Speakers | Headphones |
+|---|---:|---:|
+| Neither | 0.068 ms | 0.21 ms |
+| Held, below its level | 0.074 ms | 0.29 ms |
+| Held and pressed | 0.094 ms | 0.32 ms |
+| High tones down | 0.080 ms | 0.30 ms |
+| Both | 0.106 ms | 0.33 ms |
+
+**Found on the way.** The look-ahead searched its whole window for every sample. It keeps track of the lowest value now, with the same result, and a held group costs a third of what it did.
+
+**Not tested.** Nobody has judged the default times by ear.
+
 ## Bring the rest of C++ to TypeScript
 
 25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run

@@ -1005,9 +1005,9 @@ export function assertRecipeFrame(state, r, native) {
     assert.deepEqual({ files, failed, problems }, { files: 2, failed: 0, problems: [] });
     assert(duckedDb <= 0 && loudness <= 0, JSON.stringify(state.game.sound));
   } else if (r.id === 'many-shots') {
-    const { files, problems, playing, skipped } = state.game.sound;
+    const { files, problems, playing, skipped, heldDb } = state.game.sound;
     assert.deepEqual({ files, problems }, { files: 2, problems: [] });
-    assert(playing >= 2 && playing <= 8 && skipped >= 5, JSON.stringify(state.game.sound));
+    assert(playing >= 2 && playing <= 8 && skipped >= 5 && heldDb <= 0, JSON.stringify(state.game.sound));
   } else if (r.id === 'music-with-danger') {
     const { playing, music, musicNext, problems } = state.game.sound;
     assert.deepEqual({ playing, music, musicNext, problems }, { playing: 2, music: 'strings', musicNext: '', problems: [] });

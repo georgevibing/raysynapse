@@ -3594,6 +3594,8 @@ export declare class Sounds {
     group(name: string, parent?: Group): Group;
     /** Turn `group` down while `under` is heard: `duck(groups.music, groups.speech)`. Call it once. */
     duck(group: Group, under: Group, how?: Input<Duck>): boolean;
+    /** Keep the peaks of a group below a level, however much plays in it: `hold(guns, decibels(-6))`. A crowd of its sounds then no longer presses music and speech down. 1 ends it. */
+    hold(group: Group, level: number): boolean;
     /** Save a mix, then `blend` it in and out. Several can be in use at once. The volumes the player chose stay. */
     save(mix: string, parts: readonly Input<Part>[]): boolean;
     /** 0 takes a saved mix out again. */
@@ -3846,6 +3848,12 @@ export interface Duck {
      * @defaultValue 0.003
      */
     above: number;
+    /**
+     * Hertz. Only tones above it go down, so engines keep their growl under a radio: 2500. 0 is all
+     * tones.
+     * @defaultValue 0
+     */
+    from: number;
 }
 /** What a saved mix does to a group and everything below it. */
 export interface Part {
@@ -4174,6 +4182,11 @@ export interface State {
      * @defaultValue 0
      */
     readonly ducked: number;
+    /**
+     * Decibels that hold() took off a group in the last frame, 0 or less.
+     * @defaultValue 0
+     */
+    readonly held: number;
     /**
      * LUFS of all that was heard since the start or measure(). Silence does not count.
      * @defaultValue -70

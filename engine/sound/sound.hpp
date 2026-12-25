@@ -119,6 +119,7 @@ struct Duck {
     float volume = .35f; // While the other is heard. .35 is 9 dB quieter. 1 ends the rule.
     float attack = .15f, hold = .4f, release = .8f; // Seconds to go down, to wait in a pause, and to come back.
     float above = .003f; // Level at which the other counts as heard: -50 dB. Far away speech changes nothing.
+    float from = 0; // Hertz. Only tones above it go down, so engines keep their growl under a radio: 2500. 0 is all tones.
 };
 // What a saved mix does to a group and everything below it.
 struct Part {
@@ -257,6 +258,7 @@ struct State {
     float peak = 0;          // Largest sample of the last frame, 1 is full scale.
     float limited = 0;       // Decibels the limiter took off in the last frame, 0 or less.
     float ducked = 0;        // Decibels that duck() takes off now, 0 or less.
+    float held = 0;          // Decibels that hold() took off a group in the last frame, 0 or less.
     float loudness = -70;    // LUFS of all that was heard since the start or measure(). Silence does not count.
     float loudnessNow = -70; // LUFS of the last 3 seconds.
     double time = 0;         // Seconds mixed.
@@ -347,6 +349,10 @@ class Mixer {
     // Turn `group` down while `under` is heard: duck(groups::music, groups::speech). Call it once. The same two
     // groups again change the rule. False: it would turn `under` down too, or there are too many rules.
     bool duck(Group group, Group under, const Duck& how = {});
+    // Keep the peaks of a group below a level, however much plays in it: hold(guns, decibels(-6)). A crowd of its sounds
+    // then no longer presses music and speech down. The level counts before the volumes of the groups above it. 1 ends
+    // it. False: there is no such level, or too many groups are held.
+    bool hold(Group group, float level);
     // Save a mix, then blend it in and out: save("under water", {{groups::effects, .6f, 700}}) and
     // blend("under water"). Several can be in use at once. The volumes the player chose stay.
     bool save(std::string_view mix, std::span<const Part> parts);
