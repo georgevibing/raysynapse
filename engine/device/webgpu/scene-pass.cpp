@@ -4,12 +4,47 @@
 #include "../../render/input-file.hpp"
 #include <algorithm>
 #include <bit>
+#include <emscripten.h>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+// See own.hpp.
+EM_JS_DEPS(engine_gpu_own, "$WebGPU");
+EM_JS(int, engine_gpu_own_open, (), {
+  const own = Module['engineOwn'] || (Module['engineOwn'] = { next: 1, lists: new Map() });
+  // Work that was submitted finishes first. A buffer on its way to the program is left alone until it has arrived.
+  own.end = own.end || ((thing, queue, tries) => {
+    if (thing['mapState'] !== 'pending') thing['destroy']();
+    else if (tries) queue['onSubmittedWorkDone']().then(() => setTimeout(() => own.end(thing, queue, tries - 1)), () => {});
+  });
+  own.lists.set(own.next, { made: [], look: 256 });
+  return own.next++;
+});
+EM_JS(void, engine_gpu_own_add, (int list, const void* thing), {
+  const all = Module['engineOwn'].lists.get(list);
+  if (!all || !thing) return;
+  all.made.push(new WeakRef(WebGPU.getJsObject(thing)));
+  if (all.made.length < all.look) return;
+  all.made = all.made.filter((one) => one.deref());
+  all.look = Math.max(256, 2 * all.made.length);
+});
+// After the running call has returned. Everything that it recorded with the old one is submitted by then.
+EM_JS(void, engine_gpu_own_retire, (const void* thing, const void* queue), {
+  const old = WebGPU.getJsObject(thing), from = WebGPU.getJsObject(queue);
+  setTimeout(() => Module['engineOwn'].end(old, from, 8));
+});
+EM_JS(void, engine_gpu_own_close, (int list, const void* queue), {
+  const own = Module['engineOwn'], all = own.lists.get(list), from = WebGPU.getJsObject(queue);
+  own.lists.delete(list);
+  for (const one of all?.made ?? []) {
+    const thing = one.deref();
+    if (thing) own.end(thing, from, 8);
+  }
+});
 
 namespace engine::webgpu {
 using namespace wgpu;
@@ -42,7 +77,7 @@ TextureFormat format(Format f) {
     throw std::invalid_argument("WebGPU does not support native texture format " + render::formatName(f));
 }
 
-render::CompressionSupport support(const Device& gpu, bool forceUncompressed) {
+render::CompressionSupport support(const wgpu::Device& gpu, bool forceUncompressed) {
     return {.bc = gpu.HasFeature(FeatureName::TextureCompressionBC),
             .astc = gpu.HasFeature(FeatureName::TextureCompressionASTC),
             .etc2 = gpu.HasFeature(FeatureName::TextureCompressionETC2),
@@ -52,7 +87,7 @@ render::CompressionSupport support(const Device& gpu, bool forceUncompressed) {
 
 ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size_t frameBytes,
                      size_t extraInstances, bool forceUncompressed)
-    : gpu(Device::Acquire(emscripten_webgpu_get_device())), instance(CreateInstance()), draws(scene.draws),
+    : gpu(wgpu::Device::Acquire(emscripten_webgpu_get_device())), instance(CreateInstance()), draws(scene.draws),
       instanceRuns(scene.instanceRuns), triangles(scene.indices), uniformSize(frameBytes),
       instanceCapacity(draws.size() + extraInstances), spareInstances(extraInstances) {
     if (!gpu || !instance || selector.empty())
@@ -95,7 +130,9 @@ bool ScenePass::configure(unsigned width, unsigned height, unsigned samples) {
         throw std::invalid_argument("Canvas exceeds WebGPU texture limits");
     size = {width, height, 1};
     encodeSurface(hdrSurface);
-    depth = image(size, DEPTH, ATTACH, "Camera depth", 1, samples);
+    auto next = image(size, DEPTH, ATTACH, "Camera depth", 1, samples);
+    gpu.retire(depth.texture);
+    depth = std::move(next);
     return true;
 }
 
@@ -164,7 +201,7 @@ ShaderModule ScenePass::shader(const std::filesystem::path& directory, const cha
 namespace {
 // One description serves both ways of creating a pipeline. With `later` the browser compiles
 // it in the background and hands it over, or hands over nothing when it was refused.
-RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Program& program, bool transparent,
+RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, const Program& program, bool transparent,
                      bool bothSides, bool lines, std::function<void(RenderPipeline)> later = {}) {
     VertexAttribute attributes[] = {
         {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, position), .shaderLocation = 0},
@@ -728,7 +765,7 @@ void ScenePass::number(size_t count) {
         return;
     std::vector<uint32_t> all(std::bit_ceil(std::max<size_t>(count, 64)));
     std::iota(all.begin(), all.end(), 0u);
-    numbers = buffer(BufferUsage::Vertex, all.size() * sizeof(uint32_t), all.data(), "Draw numbers");
+    gpu.replace(numbers, buffer(BufferUsage::Vertex, all.size() * sizeof(uint32_t), all.data(), "Draw numbers"));
 }
 
 ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::SceneEdit& change,
@@ -884,7 +921,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
         return result; // The triangles are the same.
     if (wanted > instanceCapacity) {
         instanceCapacity = size_t(std::min<uint64_t>(std::bit_ceil(wanted), instanceLimit));
-        instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity, nullptr, "Scene draws");
+        gpu.replace(instances, buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity, nullptr, "Scene draws"));
         result.instances = true;
     }
     draws = scene.draws;
@@ -924,8 +961,7 @@ void ScenePass::updateWires(const std::vector<bool>& selected) {
             lines.insert(lines.end(), {a, b, b, c, c, a});
         }
     }
-    wireIndices =
-        lines.empty() ? Buffer{} : buffer(BufferUsage::Index, lines.size() * sizeof(uint32_t), lines.data(), "Wireframe");
+    gpu.replace(wireIndices, lines.empty() ? Buffer{} : buffer(BufferUsage::Index, lines.size() * sizeof(uint32_t), lines.data(), "Wireframe"));
 }
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,

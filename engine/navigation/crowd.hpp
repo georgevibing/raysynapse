@@ -28,7 +28,7 @@ struct AgentSettings {
     float weight = 1;        // Lighter ones make way for heavier ones. 1000 makes way for nobody, such as the player.
     Who who{};               // Who::speed is set to `speed`.
     bool driven = false;     // The game moves it, for example with a physics character: use `wanted` and call moved().
-    bool crosses = true;     // The crowd carries it over links in a straight line. Without it call finish().
+    bool crosses = true;     // The crowd carries it over links in a straight line, and through jumps on their curve. Without it call finish().
     std::uint64_t tag = 0;   // Your number for it. The crowd only hands it back.
 };
 enum class Doing : std::uint8_t {
@@ -75,6 +75,9 @@ struct Crossing {
     std::uint8_t kind = 0;
     glm::vec3 from{0}, to{0};
     float seconds = 0;
+    bool jumps = false; // A jump that the map has found, without a link. Its curve is that of something thrown, with its
+    float top = 0;      // highest point so many metres above the higher end.
+    [[nodiscard]] glm::vec3 along(float t) const; // Its place from 0 at the start to 1: on the curve, or on the line of a link.
 };
 struct CrowdSettings {
     unsigned most = 4096;    // How many members it takes.

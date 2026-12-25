@@ -1,5 +1,144 @@
-// Every public type of the package except the options, which are in src/options.gen.ts, src/sound.gen.ts, src/input.gen.ts and src/navigation.gen.ts.
+// Every public type of the package except the options, which are in src/options.gen.ts, src/sound.gen.ts, src/input.gen.ts, src/navigation.gen.ts, src/physics.gen.ts, src/animation.gen.ts and src/particles.gen.ts.
 // Update it with: node packages/raysynapse/build.mjs --api
+
+// animation.d.ts
+import { type Description, type Sample, type State, type Layer } from './animation.gen.js';
+import type { Input, Vec2, Vec3, Vector3Tuple } from './types.js';
+export { RaySynapseError, type ErrorCode } from './errors.js';
+export type { Input, Quat, Vec2, Vec3, Vector3Tuple } from './types.js';
+export type { Blend, Condition, Description, Ease, Layer, Limb, Look, Marker, Mask, Parameter, ParameterKind, Sample, State, Test, Transition } from './animation.gen.js';
+/** A state of {@link GraphDescription}. In a blend space over one value, `at` may be a single number. */
+export interface StateInput extends Omit<Input<State>, 'samples'> {
+    readonly samples?: readonly (Omit<Input<Sample>, 'at'> & {
+        readonly at: number | Vec2;
+    })[];
+}
+/** A layer of {@link GraphDescription}. */
+export interface LayerInput extends Omit<Input<Layer>, 'states'> {
+    readonly states: readonly StateInput[];
+}
+/** What {@link createGraph} takes. Every name is a clip or a joint of the model, or something from the same description. */
+export interface GraphDescription extends Omit<Input<Description>, 'layers'> {
+    /** The first one is the base. The first state of each is where it starts. */
+    readonly layers: readonly LayerInput[];
+}
+/** A model of `raysynapse` with joints. */
+export interface Rigged {
+    readonly name: string;
+    skeleton(): Uint8Array;
+}
+/** A marker that the last update went past. */
+export interface AnimationEvent {
+    readonly name: string;
+    readonly layer: string;
+    readonly state: string;
+    readonly clip: string;
+    /** How much of the state shows, times that of the clip in it. Leave out steps with little weight. */
+    readonly weight: number;
+    /** Seconds into the clip. */
+    readonly time: number;
+    /** When in the update it was, from 0 to 1. */
+    readonly at: number;
+}
+/** How far the clips would have carried the character in the last update, as seen from where it stood. Move first, then turn. */
+export interface RootMotion {
+    readonly translation: Vector3Tuple;
+    /** Radians around +Y. */
+    readonly yaw: number;
+}
+interface Owned {
+    delete(): void;
+}
+/** The functions of native/animation.cpp. bindings.test.mjs compares the names. */
+export interface NativeMoves extends Owned {
+    parameter(name: string): number;
+    layer(name: string): number;
+    limb(name: string): number;
+    look(name: string): number;
+    weights(layer: number, state: string, x: number, y: number, count: number): number;
+}
+/**
+ * Describe how a character moves: which clips it has, when it goes from one to the next and what plays on top.
+ * One graph serves every character of its model.
+ *
+ * ```ts
+ * const moves = await createGraph(robot, {
+ *   parameters: [{ name: 'speed' }, { name: 'jump', kind: 'trigger' }],
+ *   layers: [{
+ *     name: 'body',
+ *     states: [{ name: 'move', x: 'speed', samples: [{ clip: 'Idle', at: 0 }, { clip: 'Walk', at: 1.5 }] }, { name: 'jump', clip: 'Jump', loop: false }],
+ *     transitions: [{ to: 'jump', when: [{ parameter: 'jump' }], seconds: 0.1 }, { from: 'jump', to: 'move', exitTime: 0.85 }],
+ *   }],
+ * });
+ * const hero = moves.animator();
+ * renderer.start((seconds) => hero.set('speed', 1.5).update(seconds).apply(object));
+ * ```
+ */
+export declare function createGraph(model: Rigged, description: GraphDescription, { assetBase }?: {
+    readonly assetBase?: string | URL;
+}): Promise<Graph>;
+/** How the characters of one model move. Make it with {@link createGraph}. */
+export declare class Graph {
+    #private;
+    readonly model: Rigged;
+    /** Names of its layers. The first one is the base. */
+    readonly layers: readonly string[];
+    /** One character that moves by this graph. */
+    animator(): Animator;
+    /** How much of each sample of a blend space shows at a place in it, for a tool or a test. */
+    weights(state: string, at: number | Vec2, layer?: string): readonly number[];
+}
+/** One character and what it does now. Make it with {@link Graph.animator}. Each frame: set, {@link update}, {@link solve} and {@link apply}. */
+export declare class Animator {
+    #private;
+    get graph(): Graph;
+    /** Go on by another graph for the same model, for example after an edit. What has the same name keeps its value, and the pose blends over. */
+    bind(graph: Graph, blendSeconds?: number): this;
+    /** Set a number or a flag. It stays until you change it. */
+    set(parameter: string, value: number | boolean): this;
+    /** Ask for something once, such as a jump. It waits a moment for a transition that tests it. */
+    trigger(parameter: string): this;
+    /** Take a trigger back that nothing has answered yet. */
+    reset(trigger: string): this;
+    get(parameter: string): number;
+    /** Also give events for states that play backward. */
+    reverseEvents(on: boolean): this;
+    /**
+     * Stretch a limb of the graph to a point, such as a foot to a step. The knee or elbow bends towards `pole`. Both are in the space
+     * of the character: {@link toLocal} brings a point of the scene there. The goal stays until you change it.
+     */
+    reach(limb: string, target: Vec3, pole: Vec3, weight?: number): this;
+    /** Turn a chain of the graph, such as a neck and a head, towards a point in the space of the character. */
+    look(look: string, target: Vec3, weight?: number): this;
+    /** Go on by this many seconds: transitions, blends and events. */
+    update(seconds: number): this;
+    /** Bend the limbs and turn the looks. After {@link update}, when the graph has any. */
+    solve(): this;
+    /** Show the pose on a copy of the model in the scene, or give it to a ragdoll. */
+    apply(target: {
+        pose(joints: Float32Array, weights?: Float32Array): unknown;
+    }): this;
+    /** Every joint in the space of the one above it: place, rotation and scale, ten numbers each. A copy. */
+    get joints(): Float32Array;
+    /** One for each morph target. A copy. */
+    get weights(): Float32Array;
+    /** Markers that the last update went past, in order: footsteps, the moment a sword hits. */
+    get events(): readonly AnimationEvent[];
+    /** With `rootMotion` in the graph. Else it stays 0. */
+    get rootMotion(): RootMotion;
+    /** Name of the state that a layer is in or goes to. Without a name the base. */
+    state(layer?: string): string;
+    /** How far the state has played, from 0 to 1. */
+    phase(layer?: string): number;
+    /** Whether the layer blends from one state to another. */
+    transitioning(layer?: string): boolean;
+}
+/** A point of the scene in the space of a character, for {@link Animator.reach} and {@link Animator.look}. */
+export declare function toLocal(character: {
+    readonly position: Iterable<number>;
+    readonly rotation: Iterable<number>;
+    readonly scale?: Iterable<number> | number;
+}, point: Vec3): Vector3Tuple;
 
 // camera.d.ts
 import { Vector3 } from './math.js';
@@ -142,6 +281,104 @@ export declare class Cameras {
     set back(value: number);
 }
 
+// debug.d.ts
+import type { Camera } from './camera.js';
+import { type DebugDrawStats, type DebugStyle } from './options.gen.js';
+import type { DebugTarget, DebugWords } from './sheet.js';
+import type { Input, Quat, Vec3, Vec4, Vector3Tuple } from './types.js';
+/** How a shape looks, how long it stays and which group it is in. */
+export interface DebugOptions extends Omit<Input<DebugStyle>, 'color'> {
+    /** Red, green and blue from 0 to 1, and how solid it is. */
+    readonly color?: Vec3 | Vec4;
+    /** The name of its group, which `show` switches on and off. It is made the first time. */
+    readonly channel?: string;
+}
+/** A group of shapes. */
+export interface DebugChannel {
+    readonly name: string;
+    readonly shown: boolean;
+}
+/** Where a shape is: its own space in the scene. */
+export interface DebugPlace {
+    readonly position?: Vec3;
+    readonly rotation?: Quat;
+    readonly scale?: Vec3 | number;
+}
+/**
+ * Lines, boxes, words and other shapes that show what the game knows: a path, a hit, the state of a character. A shape stays
+ * for one frame, for some `seconds`, or until the next fixed step. A number that cannot be drawn leaves the shape out and
+ * counts in {@link stats}. Nothing is loaded or drawn until the first call.
+ *
+ * ```ts
+ * renderer.debug.box([-1, 0, -1], [1, 2, 1], { color: [0.2, 1, 0.4], fill: 0.1, channel: 'triggers' });
+ * renderer.debug.text(hero.position, 'attack', { color: [1, 1, 1] });
+ * ```
+ */
+export declare class Debug implements DebugTarget {
+    #private;
+    line(from: Vec3, to: Vec3, options?: DebugOptions): this;
+    /** Through all points, and back to the first one with `closed`. Three numbers a point. */
+    lines(points: readonly Vec3[] | Float32Array, closed?: boolean, options?: DebugOptions): this;
+    arrow(from: Vec3, to: Vec3, options?: DebugOptions, head?: number): this;
+    /** A way through the world and where it met something, as `renderer.raycast` or `world.ray` found it. The rest of it is dim. */
+    ray(from: Vec3, way: Vec3, hit?: {
+        readonly position?: Vec3;
+        readonly at?: Vec3;
+        readonly normal?: Vec3;
+    } | null, options?: DebugOptions): this;
+    cross(centre: Vec3, size?: number, options?: DebugOptions): this;
+    /** X, Y and Z of a place in red, green and blue. */
+    axes(place: DebugPlace, size?: number, options?: DebugOptions): this;
+    /** Lines on a plane, `count` cells to each side of the centre. */
+    grid(centre: Vec3, { normal, cell, count }?: {
+        readonly normal?: Vec3;
+        readonly cell?: number;
+        readonly count?: number;
+    }, options?: DebugOptions): this;
+    triangle(a: Vec3, b: Vec3, c: Vec3, options?: DebugOptions): this;
+    /** Flat, with the corners in order and no dents. */
+    polygon(corners: readonly Vec3[] | Float32Array, options?: DebugOptions): this;
+    box(minimum: Vec3, maximum: Vec3, options?: DebugOptions, place?: DebugPlace): this;
+    /** What a camera sees, as far as `distance` or to its end. */
+    frustum(camera: Camera, distance?: number, options?: DebugOptions): this;
+    /** Part of a circle around `normal`, from the direction `from` on, in radians. */
+    arc(centre: Vec3, normal: Vec3, from: Vec3, angle: number, radius: number, options?: DebugOptions): this;
+    circle(centre: Vec3, normal: Vec3, radius: number, options?: DebugOptions): this;
+    /** A square on a plane, with the way it faces. */
+    plane(centre: Vec3, normal: Vec3, size?: number, options?: DebugOptions): this;
+    sphere(centre: Vec3, radius: number, options?: DebugOptions): this;
+    /** Round at both ends, whose centres are `a` and `b`. */
+    capsule(a: Vec3, b: Vec3, radius: number, options?: DebugOptions): this;
+    /** From the centre of one end to the centre of the other. With `top` it narrows or widens. */
+    cylinder(a: Vec3, b: Vec3, radius: number, options?: DebugOptions, top?: number): this;
+    cone(tip: Vec3, base: Vec3, radius: number, options?: DebugOptions): this;
+    /** Every edge and face of triangles, such as `model.triangles()`. */
+    mesh(positions: Float32Array | readonly Vec3[], indices?: Uint32Array | readonly number[] | null, options?: DebugOptions, place?: DebugPlace): this;
+    /** Words that face the camera, with their middle at the position. ASCII. `size` is the height of a capital in pixels. */
+    text(position: Vec3, words: string, options?: DebugOptions, size?: number): this;
+    screenLine(from: readonly [x: number, y: number], to: readonly [x: number, y: number], options?: DebugOptions): this;
+    screenBox(low: readonly [x: number, y: number], high: readonly [x: number, y: number], options?: DebugOptions): this;
+    screenText(corner: readonly [x: number, y: number], words: string, options?: DebugOptions, size?: number): this;
+    /** Around each fixed step. What the last step drew goes, and what `draw` draws stays until the next one. So nothing blinks when a frame has no step. */
+    step(draw: () => void): void;
+    /** Keeps the shapes as they are and takes no new ones, to fly around them. */
+    get frozen(): boolean;
+    set frozen(value: boolean);
+    /** Off, every call returns at once and nothing is drawn. */
+    get enabled(): boolean;
+    set enabled(value: boolean);
+    clear(): void;
+    /** Switch a group on or off, also before it has a shape. */
+    show(channel: string, shown?: boolean): void;
+    shown(channel: string): boolean;
+    get channels(): readonly DebugChannel[];
+    /** Of the last picture, and what was left out. Null before the first picture that could show shapes. */
+    get stats(): DebugDrawStats | null;
+    get eye(): Vector3Tuple;
+    /** Lines, triangles and words that another part collected, such as `world.draw(renderer.debug)`. */
+    put(records: Uint8Array, words: readonly DebugWords[], channel?: string): this;
+}
+
 // errors.d.ts
 /**
  * What went wrong, for code that handles an error.
@@ -171,8 +408,13 @@ export type ImageSource = string | URL | Blob | ImageData | ImageBitmap | HTMLIm
 export { createRenderer, Renderer, type Hit, type LoadOptions, type MeshInput, type Projected, type RendererOptions, type RendererStats, type Shapes, type SunShadows } from './renderer.js';
 export { checkSupport, type Support } from './support.js';
 export { Model, SceneObject, type Clip, type Light, type PlayOptions, type SpawnOptions, type TextureSlot } from './objects.js';
+export { Level as SceneLevel, Terrain, type Fire, type FireOptions, type FireParts, type FirePattern, type LevelNode, type LevelOptions, type LevelValue, type LevelView, type TerrainHit, type TerrainLayer, type TerrainOptions } from './scenery.js';
 export { Camera } from './camera.js';
+export { Debug, type DebugChannel, type DebugOptions, type DebugPlace } from './debug.js';
+export type { DebugTarget, DebugWords } from './sheet.js';
+export type { Pose } from './pose.js';
 export { Cameras, Film, OrbitCamera, Rail, type Shot, type Walls } from './cameras.js';
+export { Profiler, type MemoryReport, type MemoryUse, type ProfileHitch, type ProfileReport, type ProfileRow, type ProfilerSettings } from './profiler.js';
 export { Quaternion, Vector3 } from './math.js';
 export { RaySynapseError, type ErrorCode } from './errors.js';
 export { reset } from './options.js';
@@ -467,10 +709,12 @@ export declare class Quaternion {
 }
 
 // navigation.d.ts
-import { type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
+import { type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Picture, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
+import { type DebugTarget } from './sheet.js';
 import type { Input, Quat, Vec2, Vec3, Vector3Tuple } from './types.js';
 export { RaySynapseError, type ErrorCode } from './errors.js';
-export type { AgentSettings, Body, CrowdSettings, Doing, Go, Is, LinkSettings, Reach, Settings, Stats, Who, Why } from './navigation.gen.js';
+export type { AgentSettings, Body, CrowdSettings, Doing, Go, Is, LinkSettings, Picture, Reach, Settings, Stats, Who, Why } from './navigation.gen.js';
+export type { DebugTarget, DebugWords } from './sheet.js';
 export type { Input, Quat, Vec3, Vector3Tuple } from './types.js';
 /** What {@link createMap} takes. */
 export interface MapOptions extends Input<Settings> {
@@ -541,6 +785,9 @@ export interface Corner {
     readonly at: Vector3Tuple;
     /** From here to the next corner it goes over this link. */
     readonly link: Link | null;
+    /** From here to the next corner it jumps. The curve is `top` metres above the higher end. */
+    readonly jumps: boolean;
+    readonly top: number;
     /** The platform that it is on, and its place there, which stays the same while that moves. {@link NavigationMap.now} says where it is now. */
     readonly on: Platform | null;
     readonly local: Vector3Tuple;
@@ -555,9 +802,9 @@ export interface Path {
     readonly is: Is;
     /** From the start to the end. */
     readonly corners: readonly Corner[];
-    /** Metres on the ground, without links. */
+    /** Metres on the ground, without links and jumps. */
     readonly length: number;
-    /** At `speed` of the walker, with links. */
+    /** At `speed` of the walker, with links and jumps. */
     readonly seconds: number;
     /** For `notLoaded`: what has to be loaded for it to go on, and the metres from its end to the goal, roughly. */
     readonly missing: Vector3Tuple | null;
@@ -581,6 +828,11 @@ export interface Area {
     /** x and z. */
     readonly low: Vec2;
     readonly high: Vec2;
+}
+/** What {@link NavigationMap.draw} shows, and how. */
+export interface PictureOptions extends Input<Picture> {
+    /** The group of `renderer.debug` that it is in. @defaultValue 'navigation' */
+    readonly channel?: string;
 }
 /** How reading baked ground went. */
 export interface Report {
@@ -610,14 +862,19 @@ export interface LinkOptions extends Input<LinkSettings> {
     readonly fromOn?: Platform | null;
     readonly toOn?: Platform | null;
 }
-/** An agent has begun to cross a link in this update. */
+/** An agent has begun to cross a link or to jump in this update. */
 export interface Crossing {
     readonly agent: Agent;
-    readonly link: Link;
+    /** Null for a jump that the map has found. */
+    readonly link: Link | null;
     readonly kind: number;
     readonly from: Vector3Tuple;
     readonly to: Vector3Tuple;
     readonly seconds: number;
+    /** The highest point of a jump, in metres above its higher end. */
+    readonly top: number;
+    /** Its place from 0 at the start to 1: on the curve of a jump, or on the line of a link. */
+    along(t: number): Vector3Tuple;
 }
 /**
  * Make an empty map. Add ground to it, call `finish()` while your level loads and then `update()` in every step of the
@@ -704,6 +961,8 @@ export declare class NavigationMap {
     randomNear(from: Vec3, within: number, roll?: () => number, who?: Walker): Spot | null;
     /** Many who walk at once. */
     crowd(settings?: Input<CrowdSettings>): Crowd;
+    /** The ground and its edges, doors, links and obstacles as lines, for `renderer.debug`. What waits to be built is red. Call it once a frame. */
+    draw(to: DebugTarget, options?: PictureOptions): void;
     get stats(): Stats;
     /** What went wrong while the game played, each once, in words. The console has them too. */
     get problems(): readonly string[];
@@ -732,7 +991,7 @@ export declare class Agent {
      * - `standing`: it has no goal
      * - `going`
      * - `waiting`: for room on a link
-     * - `crossing`: on a link
+     * - `crossing`: on a link, or in the air
      * - `arrived`: when it is pushed away afterwards it walks back by itself, and has still arrived
      * - `stopped`: it cannot get any nearer, and `why` says why
      */
@@ -782,7 +1041,12 @@ export declare class Crowd {
     get agents(): readonly Agent[];
     /** By the number that a save kept. */
     agent(number: number): Agent | null;
-    /** Who has begun to cross a link in the last update. */
+    /** Bodies, their ways and where they go as lines, for `renderer.debug`. Call it once a frame. `distance` is in metres from the eye. */
+    draw(to: DebugTarget, { distance, channel }?: {
+        readonly distance?: number;
+        readonly channel?: string;
+    }): void;
+    /** Who has begun to cross a link or to jump in the last update. */
     get crossings(): readonly Crossing[];
     /** How many stand in front of a link, on both sides. Then a lift can come. */
     waiting(link: Link): number;
@@ -797,6 +1061,7 @@ export declare class Crowd {
 import { Quaternion, Vector3 } from './math.js';
 import type { LightSettings, Material } from './options.gen.js';
 import { type ImageSource } from './images.js';
+import { type Pose } from './pose.js';
 import type { Box, Quat, Vec3, Vector3Tuple } from './types.js';
 /** One animation of a model. */
 export interface Clip {
@@ -823,6 +1088,7 @@ export interface SpawnOptions {
     readonly cutaway?: boolean;
     readonly opacity?: number;
     readonly visible?: boolean;
+    readonly pickable?: boolean;
     /** Clip to start with. */
     readonly play?: string | number;
 }
@@ -838,6 +1104,8 @@ export declare class Model {
     readonly materials: readonly string[];
     /** True when copies of the model can move their joints. */
     readonly animated: boolean;
+    /** Names of the joints of an animated model, for {@link SceneObject.joint}. */
+    readonly joints: readonly string[];
     /** What the importer left out or changed, one line each. */
     readonly notes: readonly string[];
     /** False after {@link unload}. */
@@ -867,11 +1135,15 @@ export declare class Model {
     shareClips(library: Model, scale?: number): void;
     /** Prepare the soft shade that `renderer.bodyShadeDistance` draws around characters. False when the model has no limbs. */
     fitBodyShade(most?: number): boolean;
-    /** Every triangle of a model that is not animated, nine numbers each, in its own space. For pathfinding, or your physics engine. */
+    /** Every triangle of a model that is not animated, nine numbers each, in its own space. For `map.add` of `raysynapse/navigation` and for `raysynapse/physics`. */
     triangles(): Float32Array;
-    /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. */
-    reshape(positions: Float32Array, { normals, first }?: {
+    /** The joints, clips and limbs of an animated model as bytes, for a ragdoll of `raysynapse/physics` or an animator of `raysynapse/animation`. Those ask for it by themselves. */
+    skeleton(): Uint8Array;
+    /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. What is left out stays as it was made. */
+    reshape(positions: Float32Array, { normals, uvs, colours, first }?: {
         normals?: Float32Array;
+        uvs?: Float32Array;
+        colours?: Float32Array;
         first?: number;
     }): void;
     /** Free the model and remove every copy of it. */
@@ -904,6 +1176,9 @@ export declare class SceneObject {
     /** Light layers it is in, one bit for each of 16. A light reaches it when their `layers` share a bit. 1 by default, the first layer. */
     get layers(): number;
     set layers(value: number);
+    /** Whether `renderer.pick` and `renderer.raycast` can find it. Set it to false for the player, to ask what stands behind them. */
+    get pickable(): boolean;
+    set pickable(value: boolean);
     /** Which entry of `renderer.effects.outlines` it shows, counted from 1. 0 is none. */
     get outline(): number;
     set outline(value: number);
@@ -927,6 +1202,16 @@ export declare class SceneObject {
     get time(): number;
     /** True when a clip without a loop has reached its end. */
     get finished(): boolean;
+    /**
+     * Show joints that something else worked out, until the next `play` or `seek`: ten numbers a joint, for its place, its
+     * rotation as x, y, z and w, and its scale, each in the space of the joint above it. `weights` has one for each morph target.
+     */
+    pose(joints: Float32Array, weights?: Float32Array): this;
+    /** Where a joint is in the scene, as the last picture shows it. For a sword in a hand or a light on a helmet. `offset` is a place in the space of the joint. */
+    joint(name: string, offset?: {
+        readonly position?: Vec3;
+        readonly rotation?: Quat;
+    }): Pose;
     /** Take it out of the scene. Using it afterwards throws an error with the code `removed`. */
     remove(): void;
 }
@@ -941,12 +1226,1199 @@ export type Light = LightSettings & {
 /** Put every field of an options struct back to the default of the engine, for example `reset(renderer.effects.fog)`. */
 export declare function reset(target: object): void;
 
+// particles.d.ts
+import { type ImageSource } from './images.js';
+import type { SceneObject } from './objects.js';
+import { type Child, type DecalSpec, type EmitterSettings, type FieldSettings, type LifetimeKey, type Look, type PlumeSettings, type Shelter, type TrailSettings, type Trigger } from './particles.gen.js';
+import type { MeshInput, Renderer } from './renderer.js';
+import type { Input, Vec3, Vec4, Vector3Tuple } from './types.js';
+export { RaySynapseError, type ErrorCode } from './errors.js';
+export type { Input, Quat, Vec2, Vec3, Vec4, Vector2Tuple, Vector3Tuple, Vector4Tuple } from './types.js';
+export type { Atlas, Child, DecalSpec, EmitterSettings, Facing, Fade, FieldSettings, LifetimeKey, Look, ParticleSpec, PlumeKey, PlumeSettings, Shelter, TrailSettings, Trigger } from './particles.gen.js';
+/** What everything that draws takes. */
+export interface DrawOptions {
+    /** A picture with a clear ground. Without one it is a soft round dot, and for a trail a line with soft edges. */
+    readonly picture?: ImageSource;
+    /** Times the colour, for what glows. Above 1 it also blooms. @defaultValue 1 */
+    readonly brightness?: number;
+}
+/** What everything that draws sprites takes. */
+export interface SpriteOptions extends DrawOptions {
+    /** Metres from the eye in which sprites fade out, so that none fills the picture. @defaultValue 0 */
+    readonly nearFade?: number;
+    /** The most that draw at a time. With more the nearest ones draw. */
+    readonly capacity?: number;
+}
+/** What {@link Particles.field} takes. */
+export interface FieldOptions extends Input<FieldSettings>, SpriteOptions {
+    /** The middle of the box that they fill. Null follows the camera. @defaultValue null */
+    readonly anchor?: Vec3 | null;
+    /** Boxes that stay dry, at most 64. Cover the whole room and not only its roof. */
+    readonly shelters?: readonly Input<Shelter>[];
+}
+/** What {@link Particles.plume} takes. It needs at least one key. */
+export interface PlumeOptions extends Input<PlumeSettings>, SpriteOptions {
+}
+/** Triangles that particles bounce off. */
+export interface ColliderOptions {
+    /** How much of the speed towards the surface comes back, from 0 to 1. @defaultValue 0 */
+    readonly restitution?: number;
+    /** How much of the speed along it is lost with each touch, from 0 to 1. @defaultValue 0 */
+    readonly friction?: number;
+}
+/** What {@link Particles.effect} takes. */
+export interface EffectOptions extends Input<EmitterSettings>, SpriteOptions {
+    readonly look?: Input<Look>;
+    /** How size and colour change over a life, at most 16 keys. */
+    readonly curve?: readonly Input<LifetimeKey>[];
+    /** What a particle leaves when it touches something or dies, then what those leave, at most eight deep. */
+    readonly chain?: readonly Input<Child>[];
+    /** How many emitters play at a time, at most 1024. @defaultValue 16 */
+    readonly emitters?: number;
+    /** How many touches and deaths {@link Effect.events} can hold for each sixtieth of a second. Above 0 it notes them. By default 0, or 256 with a chain. */
+    readonly events?: number;
+    /** The most triangles that {@link Effect.collide} takes, up to 65536. @defaultValue 0 */
+    readonly triangles?: number;
+}
+/** Where particles come out: a point, a line, or the side of a cylinder around one. */
+export type Source = Vec3 | {
+    readonly from: Vec3;
+    readonly to: Vec3;
+    readonly radius?: number;
+};
+/** What {@link Effect.play} takes besides the place. */
+export interface EmitterStart {
+    /** The same one gives the same particles. @defaultValue 1 */
+    readonly seed?: number;
+    /** In m/s. It counts for particles with `drag`. */
+    readonly wind?: Vec3;
+    /** @defaultValue true */
+    readonly enabled?: boolean;
+}
+/** A touch or a death in the last update. */
+export interface ParticleEvent {
+    readonly trigger: Trigger;
+    /** The one it came from, or null for {@link Effect.burst}. */
+    readonly emitter: Emitter | null;
+    /** 0 for a particle of the emitter, 1 for what those leave, and so on. */
+    readonly depth: number;
+    readonly position: Vector3Tuple;
+    /** Of the surface. Zero for a death. */
+    readonly normal: Vector3Tuple;
+    /** In m/s, before it bounced. */
+    readonly velocity: Vector3Tuple;
+    /** Which triangle of {@link Effect.collide}, or -1. */
+    readonly triangle: number;
+}
+/** What {@link Particles.trail} takes. */
+export interface TrailOptions extends Input<TrailSettings>, DrawOptions {
+    /** Points it keeps. The oldest goes first. @defaultValue 256 */
+    readonly capacity?: number;
+}
+/** What {@link Particles.decal} takes. */
+export interface DecalOptions extends Input<DecalSpec> {
+    /** A place on the surface, such as `hit.position` of a raycast. */
+    readonly position: Vec3;
+    /** Away from the surface, such as `hit.normal`. */
+    readonly normal: Vec3;
+    /** Width, height and depth of the box around it, in metres. What lies in the box takes the mark. @defaultValue [0.5, 0.5, 0.25] */
+    readonly size?: Vec3;
+    /** Which way is up in the picture. @defaultValue [0, 1, 0] */
+    readonly up?: Vec3;
+    /** Turns the picture, in radians. @defaultValue 0 */
+    readonly roll?: number;
+}
+interface Owned {
+    delete(): void;
+}
+/** The functions of native/particles.cpp. bindings.test.mjs compares the names. */
+export interface NativeField extends Owned {
+    options(): number;
+    cover(): void;
+    draw(seconds: number, x: number, y: number, z: number, nearFade: number): number;
+}
+/** Start the particles of a renderer. The module downloads once, and every renderer of the page shares it. */
+export declare function createParticles(renderer: Renderer, { assetBase }?: {
+    readonly assetBase?: string | URL;
+}): Promise<Particles>;
+/** The particles of one renderer. Make it with {@link createParticles} and call {@link update} once a frame, after the camera moved. */
+export declare class Particles {
+    #private;
+    /** Stop all of them where they are. */
+    paused: boolean;
+    /** Seconds that {@link update} has counted. Fields and plumes depend on nothing else, so setting it goes back and forth. Clear trails first. */
+    get time(): number;
+    set time(value: number);
+    /** Everything that draws. */
+    get all(): readonly Drawn[];
+    /** Rain, snow, dust or pollen: particles that fill a box around the camera or a place, and stay where they are when it moves. */
+    field({ picture, brightness, nearFade, capacity, anchor, shelters, ...settings }: FieldOptions): Promise<Field>;
+    /** Flames, embers, smoke or steam that rise from a disc. */
+    plume({ picture, brightness, nearFade, capacity, ...settings }: PlumeOptions): Promise<Plume>;
+    /** Particles that fly on their own, bounce and leave others: sparks, debris, splashes. Play it in as many places as you like. */
+    effect({ picture, brightness, capacity, ...settings }: EffectOptions): Promise<Effect>;
+    /** A ribbon behind something that moves. */
+    trail({ picture, brightness, capacity, ...settings }?: TrailOptions): Promise<Trail>;
+    /**
+     * The part of a surface that a mark covers, such as a bullet hole or a poster, as a mesh in the scene:
+     * `renderer.spawn(renderer.createMesh({ ...particles.decal(wall, { position, normal }), material: { blend: true } }))`.
+     * `on` is a copy that does not move, or triangles in the scene with nine numbers each. Null when the box touches nothing.
+     */
+    decal(on: SceneObject | Float32Array, { position, normal, size, up, roll, ...spec }: DecalOptions): MeshInput | null;
+    /** Move everything on and draw it for the camera of the renderer. Call it once a frame, after the camera moved. */
+    update(seconds: number): void;
+    /** Remove all of them. */
+    clear(): void;
+}
+/** What fields, plumes, effects and trails have in common. */
+export declare abstract class Drawn {
+    #private;
+    /** False after {@link remove}, or when the renderer is gone. */
+    get alive(): boolean;
+    /** Hidden ones cost nothing to draw. An effect goes on with its flight. */
+    get visible(): boolean;
+    set visible(value: boolean);
+    /** Times the colour. */
+    get brightness(): number;
+    set brightness(value: number);
+    /** Sprites, or pieces of a trail, that the last update drew. */
+    get drawn(): number;
+    /** Sprites that had no room in the last update. Raise `capacity` when it is above 0. */
+    get dropped(): number;
+    /** Take it out of the scene. */
+    remove(): void;
+}
+/** Rain, snow or dust. Make it with {@link Particles.field}. */
+export declare class Field extends Drawn {
+    #private;
+    /** Change them at any time. Raise and lower `density` for more and less: the particles that stay keep their places. */
+    readonly settings: FieldSettings;
+    /** The middle of the box. Null follows the camera. */
+    anchor: Vec3 | null;
+    nearFade: number;
+    /** Boxes that stay dry, at most 64, in place of those before. */
+    shelter(boxes: readonly Input<Shelter>[]): void;
+}
+/** Flames, embers, smoke or steam. Make it with {@link Particles.plume}. */
+export declare class Plume extends Drawn {
+    #private;
+    /** Change them at any time. Moving `origin` moves all of its particles. */
+    readonly settings: PlumeSettings;
+    nearFade: number;
+    /** Where the light of the last update is, and how much of it from 0 to 1. For a lamp that flickers with the flame. */
+    get glow(): {
+        readonly position: Vector3Tuple;
+        readonly intensity: number;
+    };
+}
+/** Sparks, debris or splashes. Make it with {@link Particles.effect}, then {@link play} it or let it {@link burst}. */
+export declare class Effect extends Drawn {
+    #private;
+    nearFade: number;
+    /** Let particles come out of a point, a line or a cylinder, or of up to 16 of them in turn. */
+    play(at: Source | readonly Source[], { seed, wind, enabled }?: EmitterStart): Emitter;
+    /** Let some out at once at a place. Returns how many had room. Without an emitter they leave nothing behind. */
+    burst(at: Vec3, count: number, { seed, wind }?: Omit<EmitterStart, 'enabled'>): number;
+    /** Triangles in the scene that its particles bounce off, nine numbers each, in place of those before. Set `triangles` of the effect first. */
+    collide(triangles: Float32Array, { restitution, friction }?: ColliderOptions): void;
+    /** Touches and deaths of the last update, in order. Set `events` of the effect first. */
+    get events(): readonly ParticleEvent[];
+    /** How many fly now, how many emitters play, how many had no room since the start, and its memory in bytes. */
+    get stats(): {
+        readonly live: number;
+        readonly emitters: number;
+        readonly dropped: number;
+        readonly bytes: number;
+    };
+}
+/** One place where an effect plays. Make it with {@link Effect.play}. */
+export declare class Emitter {
+    #private;
+    /** False when it was stopped and its last particle is gone. */
+    get alive(): boolean;
+    /** New particles come out there. Those that fly go on. */
+    move(at: Source | readonly Source[]): void;
+    /** In m/s. It counts for particles with `drag`. */
+    get wind(): Vector3Tuple;
+    set wind(value: Vec3);
+    /** Whether new ones come out. */
+    get enabled(): boolean;
+    set enabled(value: boolean);
+    /** Holds its particles in the air. */
+    get paused(): boolean;
+    set paused(value: boolean);
+    /** Let some out at once. Returns how many had room. */
+    burst(count: number): number;
+    /** Begin again as it was played, without its particles. */
+    restart(): void;
+    /** No new ones. Those that fly finish their lives, or go at once with `now`. */
+    stop({ now }?: {
+        readonly now?: boolean;
+    }): void;
+}
+/** A ribbon behind something that moves. Make it with {@link Particles.trail}. */
+export declare class Trail extends Drawn {
+    #private;
+    /** Change them at any time. */
+    readonly settings: TrailSettings;
+    /** Add the next point, once a frame. `width` is in metres. With `cut` nothing joins it to the point before, for a jump. */
+    push(position: Vec3, { width, color, cut }?: {
+        readonly width?: number;
+        readonly color?: Vec4;
+        readonly cut?: boolean;
+    }): void;
+    /** Forget every point. */
+    clear(): void;
+    /** Points it has now. */
+    get length(): number;
+}
+
+// physics.d.ts
+import { type BodySettings, type BreakSettings, type CharacterSettings, type Filter, type Hinge, type JointSettings, type Layer, type Limb, type Material, type Motion, type Picture, type Pin, type RagdollPart, type RagdollSettings, type RagdollState, type Rope, type Settings, type Slider, type Spring, type Stats, type VehicleSettings, type WaterSettings, type Wheel } from './physics.gen.js';
+import { type Pose } from './pose.js';
+import { type DebugTarget } from './sheet.js';
+import type { Input, Quat, Vec3, Vector3Tuple, Vector4Tuple } from './types.js';
+export { RaySynapseError, type ErrorCode } from './errors.js';
+export type * from './physics.gen.js';
+export type { Pose } from './pose.js';
+export type { DebugTarget, DebugWords } from './sheet.js';
+export type { Input, Quat, Vec3, Vector3Tuple, Vector4Tuple } from './types.js';
+/** What something is made of. The name `default` is what a body has that says nothing. */
+export interface MaterialOptions extends Input<Material> {
+    readonly name: string;
+    /** The number that a save of the world keeps, from 1 to 4095. Without one it is the place in the list, so new ones go to the end. */
+    readonly id?: number;
+}
+/** A group of bodies. Two layers pass through each other when either one ignores the other. The name `default` is that of a body that says nothing. */
+export interface LayerOptions extends Input<Layer> {
+    readonly name: string;
+    readonly ignores?: readonly string[];
+    /** The number that a save of the world keeps, from 1 to 31. Without one it is the place in the list, so new ones go to the end. */
+    readonly id?: number;
+}
+/** What {@link createWorld} takes. */
+export interface WorldOptions extends Input<Settings> {
+    readonly materials?: readonly MaterialOptions[];
+    readonly layers?: readonly LayerOptions[];
+    /** The address of the `dist` folder, when your bundler or server puts `raysynapse-physics.wasm` somewhere else. */
+    readonly assetBase?: string | URL;
+}
+/** Where something is. A copy from `renderer.spawn` is one. */
+export interface Place {
+    readonly position?: Vec3;
+    readonly rotation?: Quat;
+}
+/** Three numbers a point, such as `model.triangles()`. */
+export type Points = Float32Array | readonly number[];
+/** What every shape can have. */
+export interface ShapeOptions {
+    /** What it is made of. Without one it is what the body says. */
+    readonly material?: string;
+    /** Balls, capsules and cylinders keep their round sides, so they take only scales that do. */
+    readonly scale?: Vec3 | number;
+    /** Where its middle is in the body, and how it is turned there. */
+    readonly position?: Vec3;
+    readonly rotation?: Quat;
+    /** Where the centre of its weight is. Low for a ship, in the head for a hammer. */
+    readonly balance?: Vec3;
+}
+/**
+ * What a body is made of, in metres. Make one that many bodies share, or that takes work, once with {@link World.shape}.
+ * - `{ box: [width, height, depth] }`. One of more than 500 metres is ground: a mesh, which stands and never falls
+ * - `{ ball: radius }`
+ * - `{ capsule: { height, radius } }`: upright, with its round ends in `height`
+ * - `{ height, radius }`: an upright cylinder
+ * - `{ hull: points }`: the tightest wrapping without dents. For models that fall
+ * - `{ mesh: points }`: exactly these triangles, three points each or with `indices`, anticlockwise from the front. For levels. It stands, or the game moves it, but it never falls
+ * - `{ heights, columns, rows, spacing }`: ground from a grid of heights, along x and then along z. The first one is at x and z 0. NaN is a hole
+ * - `{ parts: [...] }`: several shapes as one, each with its `position` and `rotation`. A table is a box on four boxes
+ * - `{ shape }`: one that is there, with other options
+ */
+export type ShapeInput = Shape | (ShapeOptions & ({
+    readonly box: Vec3;
+} | {
+    readonly ball: number;
+} | {
+    readonly capsule: {
+        readonly height: number;
+        readonly radius: number;
+    };
+} | {
+    readonly height: number;
+    readonly radius: number;
+} | {
+    readonly hull: Points;
+} | {
+    readonly mesh: Points;
+    readonly indices?: Uint32Array | Uint16Array | readonly number[] | null;
+    /** One name for each triangle, or a few names and in `of` which of them each triangle has. */
+    readonly materials?: readonly string[];
+    readonly of?: ArrayLike<number>;
+} | {
+    readonly heights: Points;
+    readonly columns: number;
+    readonly rows: number;
+    readonly spacing: number;
+    /** One name for each square between the heights, or a few names and in `of` which of them each square has. */
+    readonly materials?: readonly string[];
+    readonly of?: ArrayLike<number>;
+} | {
+    readonly parts: readonly ShapeInput[];
+} | {
+    readonly shape: Shape;
+}));
+/** How a body begins. */
+export interface BodyOptions extends Input<BodySettings>, Place {
+}
+/** What a question asks. By default everything but triggers. */
+export interface Question extends Input<Filter> {
+    /** The one who asks. */
+    readonly ignore?: Body | null;
+}
+/** What a ray or a sweep met. */
+export interface Hit {
+    readonly body: Body;
+    /** The number that you gave the body. */
+    readonly tag: number;
+    /** Along the way, in metres. */
+    readonly distance: number;
+    readonly at: Vector3Tuple;
+    /** Of the surface, facing the one who asks. */
+    readonly normal: Vector3Tuple;
+    readonly material: string;
+    /** Of a shape with `parts`, in the order of its list. */
+    readonly part: number;
+}
+/** Two bodies touched. */
+export interface Contact {
+    /**
+     * - `began`: they touch since the last update
+     * - `hit`: they touched before and came together faster than 1 metre a second, as the other edge of a crate that lands
+     * - `ended`: they came apart. Only the bodies and tags count then
+     */
+    readonly type: 'began' | 'hit' | 'ended';
+    readonly a: Body;
+    readonly b: Body;
+    readonly tagA: number;
+    readonly tagB: number;
+    readonly materialA: string;
+    readonly materialB: string;
+    readonly at: Vector3Tuple;
+    /** The way from a to b. */
+    readonly normal: Vector3Tuple;
+    /** How fast they came together, in metres a second. */
+    readonly speed: number;
+    /** How fast one moved along the other. */
+    readonly slide: number;
+    /** How hard, in newton seconds: 10 kg that stop from 3 m/s make 30. */
+    readonly impulse: number;
+}
+/** Somebody went into a trigger, or left it. */
+export interface Visit {
+    readonly trigger: Body;
+    readonly body: Body;
+    readonly entered: boolean;
+}
+/** A body that moved since the last update, and where it is now. */
+export interface Moved extends Pose {
+    readonly body: Body;
+    /** `place` put it there, so nothing should blur or slide on the way. */
+    readonly placed: boolean;
+}
+/**
+ * The joints by name.
+ * - `weld`: stiff
+ * - `pin`: turns freely around a point
+ * - `hinge`: a door, a wheel, a lever
+ * - `slider`: a drawer, a lift, a piston
+ * - `rope`: holds two points at a distance
+ * - `limb`: a shoulder, a neck
+ */
+export interface Joints {
+    weld: Record<never, never>;
+    pin: Pin;
+    hinge: Hinge;
+    slider: Slider;
+    rope: Rope;
+    limb: Limb;
+}
+/** What a character stands on. */
+export interface Ground {
+    readonly body: Body;
+    readonly at: Vector3Tuple;
+    readonly normal: Vector3Tuple;
+    readonly material: string; /** Too steep to stand on. */
+    readonly steep: boolean;
+}
+/** A wheel of a vehicle as it is now. */
+export interface WheelState extends Pose {
+    /** Something is below it. */
+    readonly touches: boolean;
+    /** There. */
+    readonly at: Vector3Tuple;
+    readonly normal: Vector3Tuple;
+    readonly ground: Body | null;
+    /** Of the ground, for sound and dust. */
+    readonly material: string;
+    /** How much it spins or locks: 0 rolls, 1 slides. Tracks have none. */
+    readonly slip: number;
+    /** Radians between where it points and where it goes. */
+    readonly slide: number;
+    /** Newtons it carries. */
+    readonly load: number;
+    /** Radians a second. */
+    readonly spin: number;
+}
+/** One piece of a thing that breaks, at its place in the thing. */
+export interface Piece extends Place {
+    readonly shape: ShapeInput;
+    /** Fixed to the world. When none is, a thing that stands is held where it touches what stands. */
+    readonly held?: boolean;
+}
+/** Two pieces that hold each other. */
+export interface Bond {
+    readonly a: number;
+    readonly b: number; /** In the thing. */
+    readonly at: Vector3Tuple; /** A factor. */
+    readonly strength: number;
+}
+/** Something broke since the last update. */
+export interface Broke {
+    readonly thing: Thing;
+    /** Of its body. */
+    readonly tag: number;
+    /** Of its body, not of the shapes of its pieces. */
+    readonly material: string;
+    readonly at: Vector3Tuple;
+    /** The blow in newton seconds. 0 when it broke under its own weight. */
+    readonly impulse: number;
+    /** That came loose. */
+    readonly pieces: number;
+    /** It was whole until now. */
+    readonly first: boolean;
+}
+/** Somebody who walks. */
+export interface CharacterOptions extends Input<CharacterSettings> {
+    /** Of the feet. */
+    readonly position?: Vec3;
+}
+export interface WaterOptions extends Input<WaterSettings> {
+    /** How far the surface is above the top at this place and time. Draw the same waves at {@link Water.seconds}. It runs often in each step and must give the same answer for the same question. */
+    readonly waves?: (x: number, z: number, seconds: number) => number;
+}
+/** A body went through the surface since the last update. */
+export interface Splash {
+    readonly body: Body;
+    readonly tag: number;
+    readonly at: Vector3Tuple; /** Metres a second towards the surface. */
+    readonly speed: number; /** Or it came out. */
+    readonly entered: boolean;
+}
+/** What {@link World.draw} shows, and how. */
+export interface PictureOptions extends Input<Picture> {
+    /** In white, with what it is and what it does in words. */
+    readonly chosen?: Body | null;
+    /** The group of `renderer.debug` that it is in. @defaultValue 'physics' */
+    readonly channel?: string;
+}
+/** What this module reads and writes of an object in the scene. A copy from `renderer.spawn` is one. */
+export interface Drawn {
+    readonly model: {
+        triangles(): Float32Array;
+    };
+    position: Vec3;
+    rotation: Quat;
+    scale: Vec3 | number;
+    visible: boolean;
+    readonly alive: boolean;
+    teleport(): unknown;
+    remove(): void;
+}
+/** The same for a character with joints and clips. */
+export interface Animated {
+    readonly model: {
+        readonly name: string;
+        readonly clips: readonly {
+            readonly name: string;
+        }[];
+        skeleton(): Uint8Array;
+    };
+    position: Vec3;
+    rotation: Quat;
+    scale: Vec3 | number;
+    pose(joints: Float32Array, weights?: Float32Array): unknown;
+}
+export interface RagdollOptions extends Input<RagdollSettings> {
+    /** The body of its character. The limbs pass through it. */
+    readonly owner?: Body | null;
+    /** From {@link World.ragdollParts}, when you changed them. */
+    readonly parts?: readonly Input<RagdollPart>[];
+}
+/**
+ * Make an empty world. Add bodies to it and call `update(seconds)` once a frame. It also works in a worker.
+ *
+ * Wrong settings throw where they are given and say what to change. Nothing throws while the game plays: a call on a body
+ * that is gone returns false and does nothing.
+ */
+export declare function createWorld(options?: WorldOptions): Promise<World>;
+/** A shape that is ready to use. Many bodies can share it. Make it with {@link World.shape}. */
+export declare class Shape {
+    #private;
+    /** Meshes and heights are surfaces without an inside. They stand, or the game moves them, but they never fall. */
+    get solid(): boolean;
+    /** Cubic metres. 0 for a surface. */
+    get volume(): number;
+    /** Of a mesh or of heights, or 0. */
+    get triangles(): number;
+    /** The box around it, from the origin of the body. */
+    get minimum(): Vector3Tuple;
+    get maximum(): Vector3Tuple;
+    /** Balls, capsules and cylinders keep their round sides, so they take only scales that do. */
+    scaled(scale: Vec3 | number): Shape;
+    moved(by: Place): Shape;
+    /** With the centre of its weight there. Low for a ship, in the head for a hammer. */
+    balanced(centre: Vec3): Shape;
+    /** Free it now. Bodies that have it keep it. Without this it goes when your code no longer holds it. */
+    dispose(): void;
+}
+/** Something in the world: it falls, stands, or goes where the game says. Make it with {@link World.add}. */
+export declare class Body {
+    #private;
+    /** Stays the same in a save. See {@link World.body}. */
+    readonly key: number;
+    /** For your own data. The library never reads it, and a save does not keep it. */
+    userData: unknown;
+    /** False after it was removed. Then its calls return false and do nothing. A load can bring it back. */
+    get alive(): boolean;
+    /** Where to draw it, between the last two steps. */
+    get position(): Vector3Tuple;
+    get rotation(): Vector4Tuple;
+    /** Where it was in the last step. */
+    get exact(): Pose;
+    /** Metres a second. */
+    get velocity(): Vector3Tuple;
+    set velocity(value: Vec3);
+    /** Radians a second around each axis. */
+    get spin(): Vector3Tuple;
+    set spin(value: Vec3);
+    /** Of a point of it, given in the world. */
+    velocityAt(point: Vec3): Vector3Tuple;
+    /** Of its mass, in the world. */
+    get centre(): Vector3Tuple;
+    /** Kilograms. 0 for a body that does not fall. */
+    get mass(): number;
+    /** The number that you gave it. */
+    get tag(): number;
+    /** False while it rests. */
+    get awake(): boolean;
+    get motion(): Motion;
+    set motion(value: Motion);
+    /** Null when it is gone. */
+    get shape(): Shape | null;
+    set shape(value: ShapeInput);
+    /** Put it there at once. It hits nothing on the way. What the place leaves out stays. */
+    place(place: Place): boolean;
+    /** Move a driven body there within the next step. It pushes what is in the way and carries who stands on it. */
+    drive(place: Place): boolean;
+    /** Newton seconds, at once: a kick, an explosion. On its centre, or on a point in the world. */
+    push(impulse: Vec3, at?: Vec3): boolean;
+    /** Newtons, during the next step. Call it before each one: wind, a rocket. */
+    force(newtons: Vec3, at?: Vec3): boolean;
+    /** Newton metres, during the next step. */
+    torque(newtonMetres: Vec3): boolean;
+    /** Factor of the gravity for it. 0 floats. */
+    gravity(factor: number): boolean;
+    layer(name: string): boolean;
+    material(name: string): boolean;
+    /** The speed of its surface, for conveyor belts. */
+    belt(velocity: Vec3): boolean;
+    wake(): boolean;
+    sleep(): boolean;
+    /** Pass through another body, or no longer: a grenade and the one who throws it. Each `true` needs a `false`. A joint does it by itself. */
+    ignore(other: Body, on?: boolean): boolean;
+    /** Who is in this trigger now. */
+    inside(): Body[];
+    /** Who touches it now. */
+    touching(): Body[];
+    /** Take it out of the world, with its joints. What lay on it wakes up. */
+    remove(): boolean;
+}
+/** Two bodies that hang together, or one that hangs on the world. Make it with {@link World.join}. */
+export declare class Joint {
+    #private;
+    /** Stays the same in a save. See {@link World.joint}. */
+    readonly key: number;
+    /** For your own data. The library never reads it, and a save does not keep it. */
+    userData: unknown;
+    /** False after it broke or was removed. */
+    get alive(): boolean;
+    /** The number that you gave it. */
+    get tag(): number;
+    /** Of a hinge in radians, of a slider in metres, from where it was made. */
+    get value(): number;
+    /** Turn a hinge or move a slider with this speed, with at most this torque or force. 0 of it lets go. */
+    motor(speed: number, most: number): boolean;
+    /** Go to a value and stay there, as a spring does. For a limb it is a rotation of `b` as `a` sees it. With `most` 0 it lets go. */
+    aim(value: number | Quat, most: number, spring?: Input<Spring>): boolean;
+    remove(): boolean;
+}
+/** All that moves in a world and how, at one moment. Make it with {@link World.save}. */
+export declare class Save {
+    #private;
+    /** For a file. The same bytes as a C++ game writes. Shapes are not in them. */
+    bytes(): Uint8Array;
+}
+/**
+ * Bodies that fall, roll, stack and hit each other. Metres, kilograms, seconds and radians, with y up. The world moves in
+ * steps of one length, whatever the frame rate is, and places to draw are in between. Make it with {@link createWorld}.
+ */
+export declare class World {
+    #private;
+    /** Seconds of one step. */
+    readonly tick: number;
+    /** A shape to use for many bodies, or to look at. Hulls and meshes take some time to make. */
+    shape(shape: ShapeInput): Shape;
+    add(shape: ShapeInput, options?: BodyOptions): Body;
+    /** Many at once, for a part of a level. Faster than one by one, and questions stay fast afterwards. When one is wrong or there is no room, none is added. */
+    addAll(bodies: readonly (BodyOptions & {
+        readonly shape: ShapeInput;
+    })[]): Body[];
+    /** Returns how many of them were there. */
+    removeAll(bodies: readonly Body[]): number;
+    /** All of them. After a load, their tags say who is who. */
+    get bodies(): Body[];
+    /** By the key that a save of yours kept. */
+    body(key: number): Body;
+    joint(key: number): Joint;
+    /** All in this box. */
+    wake(minimum: Vec3, maximum: Vec3): void;
+    /**
+     * Push everything within `radius` away. In the middle it gives `impulse` newton seconds to each square metre that faces
+     * it, so a pebble does not fly faster than a crate for being small. Returns how many bodies it moved.
+     */
+    blast(at: Vec3, radius: number, impulse: number, question?: Question): number;
+    get gravity(): Vector3Tuple;
+    set gravity(value: Vec3);
+    /**
+     * Move everything there is by so much, at once and without a trace. Places get less exact with the distance from 0, so a
+     * very large world calls this now and then to have the player near it. Whole metres stay exact. Your camera, lamps and
+     * other places have to move by the same.
+     */
+    shift(by: Vec3): void;
+    /** Where 0 of the beginning is now: the sum of all shifts. */
+    get origin(): Vector3Tuple;
+    /**
+     * Once a frame. Takes as many steps as fit in, keeps the rest for the next time, and returns how many it took. `each` is
+     * called with the length of the step before every one, for what must act in all of them: forces, a character.
+     */
+    update(seconds: number, each?: (tick: number) => void): number;
+    /** One step, for a game that counts the time itself. */
+    step(): void;
+    /** Since the world began. */
+    get steps(): number;
+    /** Between two updates. After a load, the world goes on exactly as it did after the save when the game does the same. */
+    save(): Save;
+    /**
+     * Bodies and joints that were made since go, and those that are gone are back. Characters, vehicles and ragdolls belong to
+     * the game: one that is gone stays away, and new characters have to go first. Bytes from a file have no shapes. For a body
+     * that this world lacks, `shape` gives the one for its tag. False for a damaged save or a missing shape. Then the world
+     * stays as it is, and {@link problems} says why.
+     */
+    load(save: Save | Uint8Array, shape?: (tag: number) => ShapeInput | null | undefined): boolean;
+    /** For pictures that follow. See {@link Props}. */
+    get moved(): readonly Moved[];
+    /** For sound and damage. */
+    get contacts(): readonly Contact[];
+    /** Who went into a trigger or left it. */
+    get visits(): readonly Visit[];
+    /** Joints that broke. */
+    get broken(): readonly Joint[];
+    /** The first thing on the way from `from`, or null. The way has the length. */
+    ray(from: Vec3, way: Vec3, question?: Question): Hit | null;
+    /** All, the nearest first. */
+    through(from: Vec3, way: Vec3, question?: Question): Hit[];
+    /** The first thing that a shape meets on its way, for thick bullets and to see if something fits. */
+    sweep(shape: ShapeInput, from: Place, way: Vec3, question?: Question): Hit | null;
+    /** Who is in this room. */
+    overlap(shape: ShapeInput, place?: Place, question?: Question): Body[];
+    /**
+     * Let two bodies hang together. Without `b`, `a` hangs on the world. Places and directions are in the world, at the moment
+     * when the joint is made. Null when a body is gone.
+     */
+    join<Kind extends keyof Joints>(a: Body, b: Body | null, kind: Kind, joint?: Input<Joints[Kind]>, settings?: Input<JointSettings>): Joint | null;
+    /** Somebody who walks: up stairs, along slopes, on lifts and under low ceilings. */
+    character({ position, ...settings }?: CharacterOptions): Character;
+    /**
+     * Let a moving body roll on wheels, with an engine, gears and brakes. Its front is +z of the body, up is +y and its left is
+     * +x, as in a glTF file. The body goes on being yours.
+     */
+    vehicle(body: Body, options: Input<VehicleSettings>): Vehicle;
+    /**
+     * The pieces of a thing that breaks, and what holds them together: pieces that lie against each other, with at most `gap`
+     * metres between them, or bonds of yours. Make it once for all copies of the thing.
+     */
+    cracks(pieces: readonly Piece[], { gap, bonds }?: {
+        readonly gap?: number;
+        readonly bonds?: readonly {
+            readonly a: number;
+            readonly b: number;
+            readonly at?: Vec3;
+            readonly strength?: number;
+        }[];
+    }): Cracks;
+    /** Things that break: walls, windows, vases, crates. At most so many pieces lie around. Then the oldest go. */
+    breakables(most?: number): Breakables;
+    /** Water that carries what is lighter than itself, takes it along and slows it down. It has no picture: draw a surface of yours. */
+    water({ waves, ...settings }?: WaterOptions): Water;
+    /** The limbs that a ragdoll of this model has, from its joints and clips. Change what you like and give them to {@link ragdoll}. Takes a few milliseconds. */
+    ragdollParts(model: Animated['model']): RagdollPart[];
+    /** A character that plays its clips, flinches when it is hit, falls when it must and gets up again. Give it an animated copy from `renderer.spawn`. */
+    ragdoll(object: Animated, { owner, parts, ...settings }?: RagdollOptions): Ragdoll;
+    /** Keep contacts, and what was asked, for a drawing. Off by default. */
+    watch(contacts: boolean, questions?: boolean): void;
+    /** Shapes, contacts, joints and questions as lines and faces, for `renderer.debug`. Call it once a frame, after `update`. Contacts and questions need {@link watch}. */
+    draw(to: DebugTarget, options?: PictureOptions): void;
+    get stats(): Stats;
+    /** What went wrong while the game played, each once, in words. The console has them too. */
+    get problems(): readonly string[];
+    /** Its characters, vehicles and all others end with it. */
+    dispose(): void;
+}
+/** Something with a life of its own in the module, that ends with its world or before. */
+declare abstract class Child {
+    #private;
+    /** Take it out of the world. */
+    dispose(): void;
+}
+/**
+ * Somebody who walks. Say what it wants, and the world moves it in each of its steps. It keeps what it wants until it is
+ * told something else. Make it with {@link World.character}.
+ */
+export declare class Character extends Child {
+    #private;
+    /** Metres a second along the ground. Up and down count while it flies. */
+    move(velocity: Vec3): void;
+    /** Metres high. Counts once, as soon as it can. */
+    jump(height?: number): void;
+    /** End the way up. Call it when the button is let go, and a short press jumps less high. */
+    cut(): void;
+    /** It stands up again as soon as there is room. */
+    crouch(on: boolean): void;
+    /** Without gravity: ladders, water, a free look around. */
+    fly(on: boolean): void;
+    /** Newton seconds: a blast, a blow. Upwards it leaves the ground. */
+    push(impulse: Vec3): void;
+    /** Put its feet there, at once. */
+    place(feet: Vec3): void;
+    /** Other speeds, strength and times. The size stays. What you leave out stays too. */
+    change(options: Input<CharacterSettings>): void;
+    /** Its feet, to draw. Glides between steps and over stairs. */
+    get position(): Vector3Tuple;
+    /** Its feet in the last step. */
+    get exact(): Vector3Tuple;
+    /** How it really moved, with the lift it stands on. */
+    get velocity(): Vector3Tuple;
+    /** The same without the lift. For the animation. */
+    get walking(): Vector3Tuple;
+    get grounded(): boolean;
+    /** Seconds since it left the ground. */
+    get airborne(): number;
+    /** In the last update. */
+    get jumped(): boolean;
+    /** How fast it hit the ground in the last update, or 0. */
+    get landed(): number;
+    /** Radians that the ground turned it in the last update. Add them to its heading. */
+    get turned(): number;
+    get crouched(): boolean;
+    get height(): number;
+    /** Stands for it in the world: rays and triggers find it. Give it to {@link Question.ignore}. */
+    get body(): Body;
+    /** What it stands on, or null in the air. */
+    get ground(): Ground | null;
+    /** Its shape, what it stands on and where it goes, for `renderer.debug`. */
+    draw(to: DebugTarget, options?: PictureOptions): void;
+}
+/** A wheel and its mirror image on the other side, for the `wheels` of {@link World.vehicle}. */
+export declare const axle: (left: Input<Wheel>) => [Input<Wheel>, Input<Wheel>];
+/** A car, truck, motorcycle, tank or trailer. Make it with {@link World.vehicle}. */
+export declare class Vehicle extends Child {
+    #private;
+    readonly body: Body;
+    /**
+     * What the driver does. It stays until you say something else. `throttle` and `steer` go from -1 to 1, and 1 steers to the
+     * right. Backwards it brakes first, and then reverses. The others go from 0 to 1.
+     */
+    drive(throttle: number, steer: number, brake?: number, handbrake?: number): void;
+    /** 1 is the first gear, 0 idles and -1 is reverse. From then on you shift, until `null` gives the gearbox back. */
+    shift(gear: number | null): void;
+    /** Put it on its wheels where it is. */
+    right(): void;
+    /** At any time, with the same number of wheels. What you leave out stays. */
+    change(options: Input<VehicleSettings>): void;
+    /** Metres a second, forwards. */
+    get speed(): number;
+    /** Of the engine in a minute, for its sound. */
+    get turns(): number;
+    get gear(): number;
+    /** What the engine gets, after help. */
+    get throttle(): number;
+    /** At least one wheel touches. */
+    get grounded(): boolean;
+    /** Lies on its side or roof and hardly moves. */
+    get toppled(): boolean;
+    /** In the order of the settings. The place is for the picture, in the world. The axis of the wheel is x. */
+    get wheels(): WheelState[];
+    /** Its wheels with their springs, grip and load, for `renderer.debug`. */
+    draw(to: DebugTarget, options?: PictureOptions): void;
+}
+/** The pieces of a thing and what holds them together. Make it with {@link World.cracks}, once for all copies of the thing. */
+export declare class Cracks {
+    #private;
+    /** How many. */
+    readonly pieces: number;
+    get bonds(): Bond[];
+    /** All pieces as one. */
+    get whole(): Shape;
+}
+/** One thing that can break. Make it with {@link Breakables.add}. */
+export declare class Thing {
+    #private;
+    /** For your own data. The library never reads it, and a save does not keep it. */
+    userData: unknown;
+    /** False when it was removed, or all its pieces are gone. */
+    get alive(): boolean;
+    get whole(): boolean;
+    /** The body of a piece. Many pieces share one while they hang together. Null when the piece is gone. */
+    body(piece?: number): Body | null;
+    /** Where to draw a piece. */
+    place(piece: number): Pose;
+    /** 1, and down to 0 while the piece goes. */
+    size(piece: number): number;
+    /** With all pieces. */
+    remove(): boolean;
+}
+/** All that can break in a world. Make it with {@link World.breakables}. */
+export declare class Breakables extends Child {
+    #private;
+    /** `motion: 'still'` for a wall, `'moving'` for a vase. The mass is that of all pieces together. */
+    add(cracks: Cracks, how?: Input<BreakSettings>, options?: BodyOptions): Thing;
+    /** Once a frame, after `world.update`. Breaks what was hit. */
+    update(seconds: number): void;
+    /** In place of `body.push` for a bullet. It pushes what cannot break too. */
+    hit(body: Body, impulse: Vec3, at: Vec3): boolean;
+    /** In place of `world.blast` for a bomb. */
+    blast(at: Vec3, radius: number, impulse: number, question?: Question): number;
+    /** What broke since the last update, for sound and dust. */
+    get broke(): readonly Broke[];
+    /** The thing that a body is of, and the pieces that move together as this body. Null for a body of something else. */
+    part(body: Body): {
+        readonly thing: Thing;
+        readonly pieces: readonly number[];
+    } | null;
+    /** Bodies that broke off. */
+    get loose(): number;
+    /** What broke, beside {@link World.save}. Load both together. */
+    save(): Uint8Array;
+    /** In place of `world.load`. In a new session use the same cracks as then first, in the same order: {@link know} is enough for those that no thing uses yet. */
+    load(world: Save | Uint8Array, own: Uint8Array, shape?: (tag: number) => ShapeInput | null | undefined): boolean;
+    know(cracks: Cracks): void;
+    /** The bonds of each thing and how near they are to breaking, for `renderer.debug`. */
+    draw(to: DebugTarget, options?: PictureOptions): void;
+}
+/** Water that carries, takes along and slows down. Make it with {@link World.water}. */
+export declare class Water extends Child {
+    /** Of the surface: a tide, a lock, a cellar that fills up. */
+    level(height: number): void;
+    flow(velocity: Vec3): void;
+    /** Its height above or below this place, with the waves. */
+    surface(at: Vec3): number;
+    /** How many metres `at` is under water. 0 or less in the air and beside the water. */
+    depth(at: Vec3): number;
+    /** The time for the waves in the picture of now. */
+    get seconds(): number;
+    /** Since the last update. */
+    get splashes(): Splash[];
+    /** Who is in it now, also when it sleeps. */
+    inside(): Body[];
+    /** Its surface and what it does with each body, for `renderer.debug`. */
+    draw(to: DebugTarget, options?: PictureOptions): void;
+}
+/**
+ * A character that plays its clips, falls when it must and gets up again. Once a frame, after `world.update`: `place`, `update`,
+ * `show`. Play its clips here and not on the copy in the scene. Make it with {@link World.ragdoll}.
+ */
+export declare class Ragdoll extends Child {
+    #private;
+    /** Play a clip of the model by name or number. */
+    play(clip: string | number, { loop, fade }?: {
+        readonly loop?: boolean;
+        readonly fade?: number;
+    }): this;
+    /** Jump to a time in the clip, in seconds. */
+    seek(seconds: number): boolean;
+    /** Show joints that something else worked out, such as an `Animator`, in place of a clip. Before {@link update}. */
+    pose(joints: Float32Array, weights?: Float32Array): void;
+    /** Where the character stands. Counts while it plays its clips. */
+    place(place: Place): void;
+    /**
+     * It lets go and falls, with the speed it has. `muscles` from 0 to 1 is how hard it still tries to follow its clips: 0 is out
+     * cold, 0.3 falls with its arms up, 1 is stiff. They tire within `seconds`, and then it lies still.
+     */
+    limp(muscles?: number, seconds?: number): void;
+    /** A blow on one limb. A limp one gets the push. Another flinches and finds back within `seconds`, while it goes on standing. False when the body is none of its limbs. */
+    hit(body: Body, impulse: Vec3, at: Vec3, seconds?: number): boolean;
+    /** Push all of it: a car, a blast. */
+    push(impulse: Vec3): void;
+    /** Back to its clips, which should already play the one that gets up from the floor. The character stands where this says. Place yours there. */
+    rise(seconds?: number): Pose;
+    update(seconds: number): void;
+    /** Move the copy in the scene and its joints. */
+    show(): void;
+    /** `playing` as the clips say, `limp` as the world says, or `rising` on the way back. */
+    get state(): RagdollState;
+    get muscles(): number;
+    /** It lies still, for half a second at least. */
+    get rested(): boolean;
+    /** Which side is up, to choose the clip: 1 on its back, -1 on its front, near 0 on its side. */
+    get faceUp(): number;
+    get position(): Vector3Tuple;
+    get rotation(): Vector4Tuple;
+    /** Name of the clip that plays, or null. */
+    get clip(): string | null;
+    /** Seconds into the clip. */
+    get time(): number;
+    /** True when a clip without a loop has reached its end. */
+    get finished(): boolean;
+    /** Of its limbs, in the order of {@link World.ragdollParts}. */
+    get bodies(): Body[];
+    /** Which limb a ray hit, or -1. */
+    part(body: Body): number;
+    /** Its bodies and joints are in the save of the world. This is the rest. */
+    save(): Uint8Array;
+    /** After `world.load`, into a ragdoll of the same model. False for a damaged one, or when the world was not loaded with it. */
+    load(saved: Uint8Array): boolean;
+}
+/**
+ * Objects of the scene that follow bodies. Make one for a world and call `show()` once a frame after `world.update`.
+ *
+ * ```ts
+ * const props = new Props(world);
+ * props.add(renderer.spawn(crate, { position: [0, 4, 0] }), { mass: 20 });
+ * renderer.start((seconds) => { world.update(seconds); props.show(); });
+ * ```
+ */
+export declare class Props {
+    #private;
+    constructor(world: World);
+    /**
+     * A body where the object is now, with the shape of its model: a hull for what moves and all triangles for what stands. The
+     * shape is made for the first copy of a model and used again for the next. Give a shape of yours in the space of the model,
+     * and it takes the scale of the object.
+     */
+    add(object: Drawn, options?: Omit<BodyOptions, keyof Place>): Body;
+    add(object: Drawn, shape: ShapeInput, options?: Omit<BodyOptions, keyof Place>): Body;
+    /** Let an object follow a body from where the two are now. A body can have several. */
+    follow(object: Drawn, body: Body): void;
+    /** Take away the body and the objects that follow it. */
+    remove(body: Body): boolean;
+    /** The objects of a body, to colour or hide them. */
+    objects(body: Body): Drawn[];
+    /** Once a frame, after `world.update`. It costs time only for bodies that moved. */
+    show(): void;
+}
+/** The pieces of a thing that breaks, from objects that stand where they belong. `origin` is where the thing is. */
+export declare const piecesOf: (objects: readonly Drawn[], origin?: Place) => Piece[];
+/** The pictures of what breaks. Call `show()` once a frame, after `breakables.update`. */
+export declare class Shards {
+    #private;
+    constructor(things: Breakables);
+    /**
+     * One object for each piece, in the order of the cracks, where they are now. With `whole`, that object is shown until the
+     * thing breaks and the pieces wait unseen.
+     */
+    add(thing: Thing, pieces: readonly Drawn[], whole?: Drawn | null): void;
+    /** Take away the thing and its objects. */
+    remove(thing: Thing): boolean;
+    show(): void;
+}
+/** What {@link LevelBodies} reads of a level. One from `renderer.loadLevel` is one. */
+export interface LevelLike {
+    readonly nodes: readonly {
+        readonly name: string;
+        readonly position: Vec3;
+        readonly rotation: Quat;
+        readonly scale: Vec3;
+        readonly parent: number | null;
+        readonly properties: Readonly<Record<string, unknown>>;
+        readonly object: Drawn | null;
+    }[];
+}
+/** What a node of a level is for the physics when its custom properties say nothing. */
+export interface LevelRules {
+    /** The shape of a model. @defaultValue 'mesh' */
+    readonly collider?: 'mesh' | 'hull' | 'box' | 'cylinder' | 'none';
+    readonly layer?: string;
+    /** The body of node n has the tag `firstTag + n`. @defaultValue 0 */
+    readonly firstTag?: number;
+    /** For the nodes that break. */
+    readonly things?: Breakables;
+}
+/**
+ * The bodies of a level, by the custom properties of Blender: `collider` (`mesh`, `hull`, `box`, `cylinder` or `none`), `mass`, `driven`,
+ * `trigger`, `material`, `layer`, and for what breaks `breaks`, `shatters`, `carries`, `life`, `rubble` and `held`.
+ *
+ * ```ts
+ * const solid = new LevelBodies(world, await renderer.loadLevel('yard.glb'));
+ * solid.follow(props);
+ * ```
+ */
+export declare class LevelBodies {
+    #private;
+    constructor(world: World, level: LevelLike, { collider, layer, firstTag, things }?: LevelRules);
+    /** Of a node, by its number or name. Null when it has none, or when it breaks. */
+    body(node: number | string): Body | null;
+    /** Of a node that breaks. */
+    thing(node: number | string): Thing | null;
+    /** Let the objects of the level that move follow their bodies, and those of what breaks its pieces. */
+    follow(props: Props, shards?: Shards): void;
+    /** Take them out of the world. The pictures stay. */
+    remove(): void;
+}
+
+// pose.d.ts
+import type { Vector3Tuple, Vector4Tuple } from './types.js';
+/** Where something is and how it is turned. */
+export interface Pose {
+    readonly position: Vector3Tuple;
+    readonly rotation: Vector4Tuple;
+}
+
+// profiler.d.ts
+/** What {@link Profiler.start} takes. */
+export interface ProfilerSettings {
+    /** Milliseconds a frame should take. @defaultValue 1000 / 60 */
+    readonly target?: number;
+    /** A frame this many times the median and the target is a hitch. @defaultValue 2 */
+    readonly hitch?: number;
+    /** Stop recording soon after a hitch, so {@link Profiler.trace} still has it. @defaultValue false */
+    readonly holdOnHitch?: boolean;
+    /** Frames kept. @defaultValue 1200 */
+    readonly frames?: number;
+    /** Zones kept, 32 bytes each. A quarter as many passes of the graphics card. @defaultValue 65536 */
+    readonly spans?: number;
+}
+/** One line of a table: a zone below the zone that holds it. Averages of a frame, in milliseconds. */
+export interface ProfileRow {
+    readonly name: string;
+    /** How many zones hold it. */
+    readonly depth: number;
+    readonly ms: number;
+    /** Without the zones inside it. */
+    readonly ownMs: number;
+    /** In a single frame. */
+    readonly worstMs: number;
+    readonly calls: number;
+    /** True for time spent waiting. */
+    readonly wait?: true;
+}
+/** A frame that took much longer than those before. */
+export interface ProfileHitch {
+    readonly frame: number;
+    readonly ms: number;
+    readonly usualMs: number;
+    /** One sentence that names what took longer. */
+    readonly why: string;
+}
+/** What {@link Profiler.report} answers. Times are milliseconds. */
+export interface ProfileReport {
+    readonly frames: number;
+    readonly averageMs: number;
+    readonly medianMs: number;
+    /** 95 and 99 of 100 frames took less. */
+    readonly p95Ms: number;
+    readonly p99Ms: number;
+    readonly worstMs: number;
+    /** Of the page, without waits. */
+    readonly cpuMs: number;
+    /** Of the graphics card, or null where the browser does not measure it. */
+    readonly gpuMs: number | null;
+    /** Share of the frames that took more than 1.5 times the target. */
+    readonly late: number;
+    /** What holds the frame rate back. */
+    readonly limit: 'processor' | 'graphics card' | 'processor and graphics card' | 'display' | 'unknown';
+    /** Zones that did not fit. */
+    readonly lost: number;
+    /** What the page did, with your own zones. */
+    readonly game: readonly ProfileRow[];
+    /** What the graphics card did, one row a pass. */
+    readonly graphics: readonly ProfileRow[];
+    /** Averages of {@link Profiler.count} and of what the renderer counts, such as `Draws` and `Triangles`. */
+    readonly counters: Readonly<Record<string, number>>;
+    readonly hitches: readonly ProfileHitch[];
+}
+/**
+ * Records where the time of each frame goes, on the page and on the graphics card. Nothing is measured until {@link start}.
+ *
+ * ```ts
+ * renderer.profiler.start();
+ * renderer.start((seconds) => renderer.profiler.measure('Enemies', () => updateEnemies(seconds)));
+ * // Some seconds later:
+ * console.table(renderer.profiler.report().graphics);
+ * ```
+ */
+export declare class Profiler {
+    #private;
+    /** Record from now on, from nothing. */
+    start({ target, hitch, holdOnHitch, frames, spans }?: ProfilerSettings): void;
+    /** Stop recording. What was recorded stays readable. */
+    stop(): void;
+    /** False again after {@link stop}, and with `holdOnHitch` soon after a hitch. */
+    get running(): boolean;
+    /** Run something and time it. Zones inside each other make a tree. Without a recording it only runs. A promise is timed up to its first wait. */
+    measure<T>(name: string, run: () => T): T;
+    /** A number of this frame, such as how many enemies are awake. The same name again adds up. At most 32 names. */
+    count(name: string, value: number): void;
+    /** This frame does not count, for example because the game was paused. */
+    skip(): void;
+    /** Averages, tables and hitches of the newest frames. 0 takes all that are kept. */
+    report(newest?: number): ProfileReport | null;
+    /** A file for https://ui.perfetto.dev, which shows every zone on a line of time. */
+    trace(): string;
+    /** A table with a row for each frame. */
+    csv(): string;
+}
+/** One kind of thing in graphics memory. */
+export interface MemoryUse {
+    readonly name: string;
+    readonly kind: string;
+    readonly bytes: number;
+    /** The most there was at once. */
+    readonly peak: number;
+    /** How many there are. */
+    readonly count: number;
+}
+/** What {@link Renderer.memory} answers. */
+export interface MemoryReport {
+    /** False without `trackMemory`. Then there are no names and no sums. */
+    readonly tracked: boolean;
+    /** Bytes of the renderer in graphics memory, worked out from what it asked for. */
+    readonly bytes: number | null;
+    readonly peak: number | null;
+    /** Bytes that WebAssembly has taken. It never gives any back. */
+    readonly program: number;
+    /** The largest first. */
+    readonly uses: readonly MemoryUse[];
+}
+
 // renderer.d.ts
 import { Camera } from './camera.js';
 import { Cameras } from './cameras.js';
+import { Debug } from './debug.js';
 import { RaySynapseError } from './errors.js';
 import { Model, SceneObject, type Light, type SpawnOptions } from './objects.js';
 import { type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
+import { Profiler, type MemoryReport } from './profiler.js';
+import { Level as SceneLevel, Terrain, type Fire, type FireOptions, type LevelOptions, type TerrainOptions } from './scenery.js';
 import { type SkyOptions, type SkySource } from './sky.js';
 import { type Support } from './support.js';
 import type { Device, Input, Level, Vec3, Vector2Tuple, Vector3Tuple } from './types.js';
@@ -968,6 +2440,8 @@ export interface RendererOptions {
     readonly animation?: 'gpu' | 'cpu';
     /** `'auto'` follows the size of the canvas on the page. With `'manual'` you call `resize`. @defaultValue 'auto' */
     readonly resize?: 'auto' | 'manual';
+    /** Keep a list of what lies in graphics memory, by name, for {@link Renderer.memory}. For development. @defaultValue false */
+    readonly trackMemory?: boolean;
     /** Folder that serves `raysynapse.wasm`, `shaders/` and `codecs/`, for example on a CDN. Beside the script by default. */
     readonly assetBase?: string | URL;
     /** Stop creating the renderer, or dispose it later. */
@@ -1011,6 +2485,8 @@ export interface RendererStats {
     readonly reflections: Structs['ReflectionState'] | null;
     readonly lightPoints: Structs['LightPointState'] | null;
     readonly outlines: Structs['OutlineState'] | null;
+    /** What the fires of `addFire` cost, and which technique draws them. */
+    readonly fires: Structs['VolumeState'] | null;
     /** What `virtualGeometry` does for packs imported with it. */
     readonly geometry: Structs['GeometryState'] | null;
     /** The images of packs made with `--stream`. */
@@ -1156,6 +2632,10 @@ export declare class Renderer {
     readonly output: Output;
     /** How lamps are sorted for drawing. */
     readonly lightGrid: LightGrid;
+    /** Lines, boxes, words and other shapes for whoever makes the game. */
+    readonly debug: Debug;
+    /** Where the time of a frame goes. */
+    readonly profiler: Profiler;
     /** The soft shade around characters. It draws when `bodyShadeDistance` is above 0. */
     readonly bodyShade: BodyShade;
     /** What {@link checkSupport} found for this device. */
@@ -1183,6 +2663,18 @@ export declare class Renderer {
     get objects(): readonly SceneObject[];
     /** Add a lamp. Change its fields later to move it. */
     addLight(settings: Input<LightSettings>): Light;
+    /**
+     * Add fire or smoke that burns in a box, with `sources` where the gas comes in. It moves around
+     * `solids`, and its `lamps` flicker with it. Change its fields at any time. At most 16 burn at once.
+     */
+    addFire(options: FireOptions): Fire;
+    /** Make ground from a grid of heights. With `layers` the promise waits until they can draw. */
+    createTerrain(options: TerrainOptions): Promise<Terrain>;
+    /**
+     * Load a level that was laid out in Blender: its objects, lamps, sun, cameras, film shots and custom
+     * properties. Takes a `.glb` with the export settings of docs/levels.md, or a pack made by the command line tools.
+     */
+    loadLevel(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, lights, sun, pages, signal }?: LevelOptions): Promise<SceneLevel>;
     /** Change the sky and the light it gives. The old one stays until the new one is ready. */
     setSky(sky: SkySource, options?: SkyOptions): Promise<void>;
     /** Flat, bright surfaces that light the room around them. An empty list switches them off. */
@@ -1229,6 +2721,8 @@ export declare class Renderer {
     /** Where a point of the scene is on the page, or null when it is behind the camera. */
     project(point: Vec3): Projected | null;
     get stats(): RendererStats;
+    /** What lies in graphics memory, by name with the option `trackMemory`. It sorts a list, so ask once a second and not in every frame. */
+    memory(): MemoryReport | null;
     get disposed(): boolean;
     /** Stop drawing and free the memory and the graphics device. The canvas can have a new renderer afterwards. */
     dispose(): Promise<void>;
@@ -1459,6 +2953,207 @@ export declare function offerFile(name: string, file: Uint8Array): void;
 /** Let the player choose a file. Null when they choose none. Call it right after a click, or the browser refuses. */
 export declare const askForFile: () => Promise<Uint8Array | null>;
 
+// scenery.d.ts
+import type { Film, Shot } from './cameras.js';
+import type { ImageSource } from './images.js';
+import { Model, SceneObject, type Light } from './objects.js';
+import type { Heights, Material, TerrainCost, TerrainSettings, Volume, VolumeMover, VolumeSolid, VolumeSource } from './options.gen.js';
+import type { Pose } from './pose.js';
+import type { Input, Vec3, Vector3Tuple } from './types.js';
+/** Where the skin of burning solids lets gas out: a small picture that wraps once around each. */
+export interface FirePattern {
+    readonly width: number;
+    readonly height: number;
+    /** A byte for each texel, row by row. 0 is shut and 255 is open. */
+    readonly texels: Uint8Array;
+    /** Metres of a solid after which it repeats. @defaultValue 0.5 */
+    readonly length?: number;
+}
+/** What a fire has besides its settings. */
+export interface FireParts {
+    /** Where gas comes in, at most eight. */
+    readonly sources?: readonly Input<VolumeSource>[];
+    /** What stands in the gas and stops it, at most 16. */
+    readonly solids?: readonly Input<VolumeSolid>[];
+    /** What moves through the gas and pushes it. Set it anew each frame. */
+    readonly movers?: readonly Input<VolumeMover>[];
+    /** At most four lamps that flicker with the flame. */
+    readonly lamps?: readonly Light[];
+    readonly pattern?: FirePattern | null;
+}
+/** What {@link Renderer.addFire} takes. */
+export interface FireOptions extends Input<Volume>, FireParts {
+}
+/** Live fire or smoke in a box. Change its fields at any time. */
+export type Fire = Volume & {
+    -readonly [K in keyof FireParts]-?: FireParts[K];
+} & {
+    /** Put it out for good, with its smoke. For a slow end set the `strength` of its sources to 0 first. */
+    remove(): void;
+    readonly alive: boolean;
+};
+/** One of up to four materials that the ground is made of. */
+export interface TerrainLayer extends Input<Material> {
+    /** Metres after which its pictures repeat. @defaultValue 4 */
+    readonly tiling?: number;
+    /** Its colour. When one layer has a picture of a kind, all of them need one, of the same size. */
+    readonly colour?: ImageSource;
+    readonly normalMap?: ImageSource;
+    /** Occlusion, roughness and metal in red, green and blue. */
+    readonly surface?: ImageSource;
+}
+/** What {@link Renderer.createTerrain} takes. */
+export interface TerrainOptions extends Input<Heights>, Input<TerrainSettings> {
+    readonly name?: string;
+    /** How many heights lie along +x, from 2 to 16385. */
+    readonly columns: number;
+    /** How many rows of them lie along +z. */
+    readonly rows: number;
+    /** Heights in metres, row by row. */
+    readonly metres?: Float32Array | readonly number[];
+    /** Or 16-bit heights, each times `metresPerCode`. */
+    readonly codes?: Uint16Array;
+    /** How much of each layer lies at a height: four bytes for each, in the order of `layers`. */
+    readonly weights?: Uint8Array | Uint8ClampedArray;
+    /** One material for all of it. With `layers`, leave it out. */
+    readonly material?: Input<Material>;
+    /** One to four materials that `weights` blends. The promise then waits until they can draw. */
+    readonly layers?: readonly TerrainLayer[];
+}
+/** Where a line meets the ground. */
+export interface TerrainHit {
+    /** Metres from the start of the line. */
+    readonly distance: number;
+    readonly position: Vector3Tuple;
+    readonly normal: Vector3Tuple;
+}
+/** Ground from a grid of heights. It draws near parts finer than far ones. Make it with {@link Renderer.createTerrain}. */
+export declare class Terrain {
+    #private;
+    readonly columns: number;
+    readonly rows: number;
+    /** Metres between two heights. */
+    readonly spacing: number;
+    /** The place of the first height, at height 0. */
+    readonly origin: Vector3Tuple;
+    /** The model and its one copy, for `renderer.pick`, `cameras.ignore` and `material`. The copy must not move. */
+    readonly model: Model;
+    readonly object: SceneObject;
+    get alive(): boolean;
+    /** The height at a place in metres, on the surface that is drawn, or null beside the ground. */
+    height(x: number, z: number): number | null;
+    /** Which way the ground faces there, or null beside it. */
+    normal(x: number, z: number): Vector3Tuple | null;
+    /** Where a line first meets the ground, or null. */
+    raycast(origin: Vec3, direction: Vec3, reach?: number): TerrainHit | null;
+    /** Every height in metres, row by row. A copy, for `world.shape({ heights })` of `raysynapse/physics`. */
+    heights(): Float32Array;
+    /** Change the heights of a rectangle, for a crater or a trench. Returns what the change cost. */
+    edit(column: number, row: number, columns: number, rows: number, metres: Float32Array | readonly number[]): TerrainCost;
+    /** Change how much of each layer lies in a rectangle, four bytes for each height. */
+    paint(column: number, row: number, columns: number, rows: number, weights: Uint8Array | Uint8ClampedArray): TerrainCost;
+    /** What the last frame drew of it. */
+    get stats(): TerrainCost;
+    /** Take it out of the scene and free its memory. */
+    remove(): void;
+}
+/** What {@link Renderer.loadLevel} takes. */
+export interface LevelOptions {
+    /** A name for messages. The file name by default. */
+    readonly name?: string;
+    /** Make lamps of the point and spot lights of the level. @defaultValue true */
+    readonly lights?: boolean;
+    /** Let the first sun of the level light the scene. @defaultValue true */
+    readonly sun?: boolean;
+    /** The address of the `.pages` file of a level that was imported with `--stream`. */
+    readonly pages?: string | URL;
+    readonly signal?: AbortSignal;
+}
+/** A custom property of Blender. A group has names with dots, such as `collider.shape`. */
+export type LevelValue = boolean | number | string | readonly number[];
+/** One object, empty, light or camera of a level. */
+export interface LevelNode extends Pose {
+    readonly name: string;
+    /** Metres and turns in the world, with those of its parents. */
+    readonly position: Vector3Tuple;
+    readonly scale: Vector3Tuple;
+    /** The number of the node above it in {@link Level.nodes}, or null. */
+    readonly parent: number | null;
+    /** Its custom properties, such as `{ spawn: 'player' }`. */
+    readonly properties: Readonly<Record<string, LevelValue>>;
+    /** Its copy in the scene, when it has a shape. */
+    readonly object: SceneObject | null;
+    /** Its lamp, when it is a point or spot light. */
+    readonly light: Light | null;
+    /** True for a camera. See {@link Level.view}. */
+    readonly camera: boolean;
+}
+/** How a camera of a level looks. `Object.assign(renderer.camera, view)` looks through it. */
+export interface LevelView {
+    readonly position: Vector3Tuple;
+    readonly direction: Vector3Tuple;
+    readonly up: Vector3Tuple;
+    readonly fov: number;
+    readonly near: number;
+    readonly far: number;
+    readonly orthographicHeight: number;
+}
+/** A level that was laid out in Blender. Load it with {@link Renderer.loadLevel}. */
+export declare class Level {
+    #private;
+    readonly name: string;
+    /** Everything in it, parents before children. */
+    readonly nodes: readonly LevelNode[];
+    /** Each shape once, however many copies it has. */
+    readonly models: readonly Model[];
+    /** Its point and spot lights as lamps of the scene. Empty with `lights: false`. */
+    readonly lights: readonly Light[];
+    /** Where its first sun stands and its light in lux, for `renderer.lighting`. */
+    readonly sun: {
+        readonly direction: Vector3Tuple;
+        readonly radiance: Vector3Tuple;
+    } | null;
+    /** Names of its cameras, for {@link view}. */
+    readonly cameras: readonly string[];
+    /** Cameras that move in Blender, as shots for `cameras.film`. */
+    readonly shots: readonly (Shot & {
+        readonly name: string;
+    })[];
+    /** What the importer left out or changed, one line each. */
+    readonly notes: readonly string[];
+    get alive(): boolean;
+    /** The first node with this name, or null. */
+    find(name: string): LevelNode | null;
+    /** Every node with this custom property: `level.having('spawn')`. */
+    having(property: string): readonly LevelNode[];
+    /** The node that a copy in the scene belongs to, for example one that `renderer.pick` found. */
+    nodeOf(object: SceneObject): LevelNode | null;
+    /** What a camera of the level sees, by name or number. */
+    view(camera: string | number): LevelView;
+    /** A film of all its shots, or of those named, in that order. */
+    film(names?: readonly string[]): Film;
+    /** Take it out of the scene, with its lamps and every copy of its models. */
+    remove(): void;
+}
+
+// sheet.d.ts
+import type { Vector3Tuple, Vector4Tuple } from './types.js';
+/** Words in the scene. */
+export interface DebugWords {
+    readonly text: string;
+    readonly position: Vector3Tuple;
+    readonly size: number;
+    readonly color: Vector4Tuple; /** 0 shows through walls, dimmed. 1 is hidden by them. 2 looks the same everywhere. */
+    readonly depth: number;
+}
+/** Where `draw` of a world, a map or a crowd draws. `renderer.debug` is one. */
+export interface DebugTarget {
+    /** Where the picture is taken from. What is far from there is left out. */
+    readonly eye: Vector3Tuple;
+    /** Lines and triangles of 48 bytes each, as `DebugRecord` of C++ has them, and words. For one frame, in a group with this name. */
+    put(records: Uint8Array, words: readonly DebugWords[], channel?: string): unknown;
+}
+
 // sky.d.ts
 import type { Vec3 } from './types.js';
 /** Colours of a clear sky, in linear light. */
@@ -1560,6 +3255,8 @@ export declare class Sounds {
     group(name: string, parent?: Group): Group;
     /** Turn `group` down while `under` is heard: `duck(groups.music, groups.speech)`. Call it once. */
     duck(group: Group, under: Group, how?: Input<Duck>): boolean;
+    /** Keep the peaks of a group below a level, however much plays in it: `hold(guns, decibels(-6))`. A crowd of its sounds then no longer presses music and speech down. 1 ends it. */
+    hold(group: Group, level: number): boolean;
     /** Save a mix, then `blend` it in and out. Several can be in use at once. The volumes the player chose stay. */
     save(mix: string, parts: readonly Input<Part>[]): boolean;
     /** 0 takes a saved mix out again. */

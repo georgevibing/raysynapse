@@ -35,7 +35,8 @@ struct VehicleSettings {
         car,    // Two or more wheels side by side. Trucks, buggies and trailers too.
         bike,   // One behind the other. It leans into curves and does not fall over.
         tracks, // Wheels with an x above 0 are in the left track, the others in the right one. It turns on the spot.
-    } type = Type::car;
+    };
+    Type type = Type::car;
     std::vector<Wheel> wheels{};
     // Adds this wheel and its mirror image on the other side.
     VehicleSettings& axle(const Wheel& left) {

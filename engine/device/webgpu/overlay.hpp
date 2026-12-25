@@ -17,7 +17,7 @@ class HudPass {
   public:
     [[nodiscard]] bool ready() const { return bool(state); }
 
-    void create(const wgpu::Device& device, const wgpu::Queue& queue, const wgpu::ShaderModule& vs,
+    void create(const Device& device, const wgpu::Queue& queue, const wgpu::ShaderModule& vs,
                 const wgpu::ShaderModule& ps) {
         using namespace wgpu;
         gpu = device;
@@ -88,7 +88,7 @@ class HudPass {
                 set.capacity = std::bit_ceil(bytes);
                 const wgpu::BufferDescriptor desc{
                     .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, .size = set.capacity};
-                set.records = gpu.CreateBuffer(&desc);
+                gpu.replace(set.records, gpu.CreateBuffer(&desc));
                 set.group = makeGroup(frameLayout, {bind(0, set.frame), bind(1, set.records), bind(2, clamp)});
             }
             scratch.resize(quads.size());
@@ -126,7 +126,7 @@ class HudPass {
     };
     static_assert(sizeof(Constants) == 16);
 
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::BindGroupLayout frameLayout, textureLayout;
     wgpu::RenderPipeline state, hdrState;
     wgpu::ShaderModule vertexModule, pixelModule;
@@ -170,7 +170,7 @@ class HudPass {
                 .dimension = wgpu::TextureDimension::e2D,
                 .size = {sheet->size, sheet->size, 1},
                 .format = wgpu::TextureFormat::R8Unorm};
-            glyphs = gpu.CreateTexture(&desc);
+            gpu.replace(glyphs, gpu.CreateTexture(&desc));
             glyphGroup = textureGroup(glyphs.CreateView());
         }
         const auto rows = uploads.take(sheet);

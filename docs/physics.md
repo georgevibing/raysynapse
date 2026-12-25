@@ -64,7 +64,7 @@ Each model of the level becomes a mesh. Custom properties in Blender say what di
 
 | Property | Value |
 |---|---|
-| `collider` | `mesh`, `hull`, `box` or `none` |
+| `collider` | `mesh`, `hull`, `box`, `cylinder` or `none` |
 | `mass` | Kilograms. The object falls |
 | `driven` | `true` for a door or a lift that the game moves |
 | `trigger` | `true`, or a name of yours. It tells who is inside and stops nobody. An empty becomes a box of its size |

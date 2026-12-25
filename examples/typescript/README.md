@@ -1,6 +1,6 @@
 # TypeScript example
 
-The robot walks around a yard with crates and a lamp, and its motor hums, in about 95 lines of [main.ts](main.ts). The game uses the `raysynapse` package and nothing else. [controls.ts](controls.ts) lists what the player can do and holds the flying camera. It plays with a keyboard and mouse or a gamepad, and fingers look around. Read [the guide](../../docs/typescript.md) for the package itself.
+The robot walks around a yard with a lamp, shoves crates and throws balls at them, and its motor hums, in about 120 lines of [main.ts](main.ts). The game uses the `raysynapse` package and nothing else. [controls.ts](controls.ts) lists what the player can do and holds the flying camera. It plays with a keyboard and mouse or a gamepad, and fingers look around. Read [the guide](../../docs/typescript.md) for the package itself.
 
 ## Play it
 
@@ -17,6 +17,7 @@ You need [Emscripten, Slang, CMake and Ninja](../../docs/build.md), because this
 | Drag | Right stick | Look around the robot. The camera turns behind it again as it walks |
 | **E** | Top button | Hold it to glide to the face, with a soft background |
 | **Space** | Bottom button | Leave a blue copy behind. The oldest of eight goes |
+| **T** | Right shoulder button | Throw a ball. The oldest of twelve goes |
 | Click | | Light up a robot or a crate |
 | **F** | Left button | Fog on and off |
 | **1** **2** **3** | | Low, medium and high quality |
@@ -30,5 +31,6 @@ Copy `index.html`, `main.ts` and `controls.ts` into a new [Vite](https://vite.de
 
 - The first frame shows the robot, its shadow and the crates. Fog appears a moment after the first **F**, because its shaders download then.
 - In a browser without WebGPU the page says what to do and stops before the renderer downloads.
-- The motor follows the robot, a copy and a click have a sound where they happen, and all of it starts with the first click or key.
+- The robot stops at a crate, or shoves it along. The stack at the back falls over when a ball hits it.
+- The motor follows the robot, a copy, a click and a hard knock have a sound where they happen, and all of it starts with the first click or key.
 - If the graphics device is lost, the page asks you to reload.

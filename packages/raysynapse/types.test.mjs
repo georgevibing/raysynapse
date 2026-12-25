@@ -17,7 +17,7 @@ const check = (files, options = {}) => {
   writeFileSync(config, JSON.stringify({
     compilerOptions: {
       target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['ES2022', 'DOM', 'DOM.Iterable'], types: [], strict: true, noEmit: true,
-      exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, skipLibCheck: false, paths: { raysynapse: [join(dist, 'index.d.ts')], 'raysynapse/sound': [join(dist, 'sound.d.ts')], 'raysynapse/input': [join(dist, 'input.d.ts')], 'raysynapse/save': [join(dist, 'save.d.ts')], 'raysynapse/navigation': [join(dist, 'navigation.d.ts')] }, ...options,
+      exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, skipLibCheck: false, paths: { raysynapse: [join(dist, 'index.d.ts')], 'raysynapse/sound': [join(dist, 'sound.d.ts')], 'raysynapse/input': [join(dist, 'input.d.ts')], 'raysynapse/save': [join(dist, 'save.d.ts')], 'raysynapse/navigation': [join(dist, 'navigation.d.ts')], 'raysynapse/physics': [join(dist, 'physics.d.ts')], 'raysynapse/animation': [join(dist, 'animation.d.ts')], 'raysynapse/particles': [join(dist, 'particles.d.ts')] }, ...options,
     },
     files,
   }));

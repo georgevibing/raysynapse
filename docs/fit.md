@@ -2,7 +2,7 @@
 
 Choose RaySynapse if you want to own a C++ game loop and ship the same scene, shaders and gameplay to Windows and a WebGPU browser. The starter handles the window, player controls, live saves and packaging. You can also link individual modules. Try the [unchanged starter](../examples/starter/README.md) before committing to a renderer.
 
-Choose a full engine if your team needs a visual game editor, physics or console tooling. For an existing JavaScript application, the [npm package](typescript.md) or another browser library avoids a C++ build. If you already have a scene system and shaders, a rendering abstraction gives you more control over those choices.
+Choose a full engine if your team needs a visual game editor or console tooling. For an existing JavaScript application, the [npm package](typescript.md) or another browser library avoids a C++ build. If you already have a scene system and shaders, a rendering abstraction gives you more control over those choices.
 
 ## Compare the work you will own
 

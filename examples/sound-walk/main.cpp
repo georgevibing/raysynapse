@@ -125,6 +125,7 @@ struct Walk {
         sounds.level(sound::groups::music, -26);
         (void)sounds.duck(sound::groups::music, sound::groups::speech);
         (void)sounds.duck(sound::groups::effects, sound::groups::speech, {.volume = .6f});
+        (void)sounds.hold(sound::groups::effects, sound::decibels(-5)); // Claps and sparks do not press the music.
         sounds.rooms({{.at = {0, 2, -18}, .half = {7.6f, 2, 5.8f}, .blend = 2, .room = {.seconds = 2.6f, .volume = .5f, .treble = 4500, .size = 14}}});
         sounds.walls([](const vec3& from, const vec3& to) {
             if (freeWay(from, to) >= 1)

@@ -56,6 +56,66 @@ One lamp alone takes 0.23 to 0.40 ms. Other programs used the card a little whil
 
 **Not tried.** Another make of card, a laptop, and a crowd in which every body has a tree of its own.
 
+## Hold a loud group, and turn down only its high tones
+
+25 December 2026 · [Mix music, speech and effects](sound-mix.md#hold-a-loud-group-in-its-place), `engine::sound` · Ryzen desktop with Windows 11 · MSVC, g++ and WebAssembly · [How it works](engineering/how-it-works.md#mixing)
+
+**Outcome.** `hold(group, level)` keeps the peaks of one group below a level, so a crowd of shots no longer presses music and speech down through the limiter of the sum. `Duck::from` turns down only the tones above a frequency, so an engine keeps its growl under the radio.
+
+**Tested without a sound card.** [The tests](../engine/sound/tests.cpp) mix into a buffer.
+
+| Check | Result |
+|---|---|
+| Music while sixteen blows start at once | Within 0.5 dB of its level. More than 3 dB down without `hold` |
+| A held group at 60, 1,000, 7,000 and 12,000 Hz, between two samples too | At most 3% above its level |
+| A held group that stays below its level | The same samples, 2 ms later |
+| Tones up to 2,500 Hz under `from = 2500` | Within 0.5 dB of their level |
+| Tones from 6,000 Hz | Within 0.5 dB of the volume that was asked for |
+| The echo of a room behind a held group | Goes down as far as the sounds do |
+| Beginning, changing and ending under a tone | No click |
+| A busy mix that uses neither | Bit for bit as before |
+
+**Cost.** Median of 3,000 runs, for 21.3 ms of sound with 16 voices.
+
+| Mix | Speakers | Headphones |
+|---|---:|---:|
+| Neither | 0.068 ms | 0.21 ms |
+| Held, below its level | 0.074 ms | 0.29 ms |
+| Held and pressed | 0.094 ms | 0.32 ms |
+| High tones down | 0.080 ms | 0.30 ms |
+| Both | 0.106 ms | 0.33 ms |
+
+**Found on the way.** The look-ahead searched its whole window for every sample. It keeps track of the lowest value now, with the same result, and a held group costs a third of what it did.
+
+**Not tested.** Nobody has judged the default times by ear.
+
+## Bring the rest of C++ to TypeScript
+
+25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run
+
+**Outcome.** The package has the physics module, levels, terrain, fire, the animation graph, particles, trails, decals, debug shapes, the profiler and the memory list. It is the same compiled code, and the options come from the headers. A test names each public option and method that is neither there nor left out with a reason.
+
+| Check | Result |
+|---|---|
+| Physics, animation graph, particles and pathfinding in headless Chromium, without a graphics card | 35 tests pass. They run on every commit |
+| A level, a fire, terrain, a robot with a graph, the profiler, debug shapes and picture layers on the graphics card | 5 tests pass in 18 s. `RAYSYNAPSE_GPU=1` turns them on, and CI has no card for them |
+| The starter's level, made solid | 22 bodies in 5 ms |
+| Terrain and the physics on it | The same heights within 0.01 m |
+| Snow, flames, sparks and a trail in one scene | 0.9 ms of the processor in a frame |
+| The example, played with keys | The robot shoves crates and throws balls, a copy stands behind it, and the camera flies |
+
+| Download with Brotli | alpha.9 | Now |
+|---|---:|---:|
+| A first visit with a box | 556 kB | 662 kB |
+| The module in it | 454 kB | 542 kB |
+| Physics | | 360 kB |
+| Animation graph | | 61 kB |
+| Particles | | 50 kB |
+
+Most of the 88 kB in the module are the profiler, debug shapes, levels, terrain and fire. Building the rare functions of the bridge for size saved 3 kB and was taken back.
+
+**Found on the way.** The published types of the physics named internal ones that the package leaves out, so a strict project could not compile. The check that compiles the example found it. Fields declared only for the compiler hold them now.
+
 ## See inside a running game
 
 25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw`, `Finish::layer`, `render::Console`, `render::Log`, `Pipeline::lost`, `Pipeline::memory`, `./dev measure`, `render::TimeControl`, `render::DebugHistory`, `gpu::captureFrames`, `Effects::lastPass` · MacBook Air M5, native and Chromium with WebGPU; Windows in CI with Direct3D 12 on the processor; Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [Picture layers](picture-layers.md) · [Console](console.md) · [Failures](graphics-failures.md) · [Memory](memory.md) · [Slower or not](measure.md) · [Pause and inspect](pause-and-inspect.md) · [Look back](look-back.md) · [RenderDoc and PIX](frame-capture.md) · [Own panels](own-panels.md) · [How it works](engineering/how-it-works.md#the-profiler)
@@ -244,6 +304,20 @@ The ground, 1,200 ways and the overviews of three bodies in one map are those of
 
 Whoever stands upright in a map with crouching has the ground of a map without it: 6,000 places in a town agree, and ways differ by 0.1% at most. Twelve people go through a duct of 1.3 m at 1.8 m/s, and each is down at least half a metre before it.
 
+**Jumps.** The town of 180 m, built on one thread. The columns are what a body can do, in metres across, down and up. A box is put down in 40 places. "Islands" are pieces of ground that nobody can walk between.
+
+| | Walks | 0, 4, 0 | 2, 4, 1 | 5, 10, 2 |
+|---|---:|---:|---:|---:|
+| Jumps found, and islands left | 0, 159 | 3,080, 40 | 9,804, 40 | 12,363, 15 |
+| To build all of it, native and WebAssembly | 0.56, 0.64 s | 1.1, 1.2 s | 1.9, 2.1 s | 3.6, 4.2 s |
+| Memory, and as a file | 2.5, 5.2 MB | 2.9, 10.4 MB | 4.2, 14.9 MB | 4.6, 29.3 MB |
+| `path`, median and 99%, native | 0.03, 0.45 ms | 0.05, 0.61 ms | 0.07, 1.3 ms | 0.11, 3.7 ms |
+| 1,000 agents for one frame, native and WebAssembly | 0.31, 0.46 ms | 0.31, 0.46 ms | 0.31, 0.46 ms | 0.33, 0.50 ms |
+| A box is in the ground after | 3.4 steps | 4.8 steps | 7.3 steps | 14 steps |
+| All jumps around it are right after | 3.4 steps | 11 steps | 19 steps | 74 steps |
+
+Ways with jumps are at most 0.3% longer than those of a search that tries everything. A character of the physics module made about 10,300 of the jumps in six towns, and all but two ended where the map said. Those two end on rubble right above the landing. 40 people leave a ledge in 8 to 10 s and cross a gap in 8 to 9 s, and are at most 0.2 m into each other when they land. Without jumps the ground is the same as before, to the last bit.
+
 **Ground that moves.** 200 people wander about on a deck of 120 by 30 metres with 24 huts, for 50 seconds. The same deck lies on land, or sails and turns. Other work was running on the computer.
 
 | | Native | WebAssembly |
@@ -279,10 +353,18 @@ The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest
 - Detailed models made new obstacles wait for up to four seconds, because the plan expected 27 times the work that a triangle takes.
 - Loading a saved crowd could crash when somebody waited for a link. The new test for queues found it.
 - An independent review with random worlds and random orders found 15 mistakes, most of them on links: an agent that got a new goal, a stop, a load or a changed ground at the wrong moment could hang or crash. Each has a test now. After that, 400 more random worlds ran without a crash. In three of them somebody stood before a place that others had filled.
+- Somebody between a wall and a person without a goal could stand there for good, since avoiding people never leads back. That and other ways to get stuck happened in 32 of 3,000 random worlds. It is two now. In both of them others stand so close that nobody fits through. 16 of the 32 were worlds with jumps, and 13 of those ended when new blocks no longer had to wait behind jumps.
+- With an overview and jumps, `path.rest` can be up to twice as long as the way really is, since the overview keeps one jump of all those between two regions. Who gets where was right in all of 1,988 ways.
 - Somebody could not find a way that is there, once in tens of thousands of random questions. Three zones across each other gave a polygon that bends inwards, one in 240,000 tiles, and a line of sight ran around in it. Such a tile is drawn again now with every cell of its outline, as already happens when an outline crosses itself. And a line that leaves a polygon where several of its sides lie in one line could take the wrong one and report a wall beside its way.
+- The search took two pieces of ground that touch in one point for one place. With a chessboard of zones that are not for everybody it found no way in 217 of 125,758 cases and a longer one in 982. Now there are none.
+- Whoever stood a few millimetres beside the line of a long wall got a way that was up to 10 m too long, or none, because a strip of view thinner than a millimetre was dropped at the wall. Made on purpose, that happened in one of ten cases. In 1.8 million it does not happen now. The search takes 0.3% more work.
+- A jump was looked for from the middle of a cell, so a body that can jump 1.3 m went over a gap of 1.5 m. The gap counts from edge to edge now.
+- A new obstacle took up to 66 steps to be in the ground when bodies jump far, since every tile in reach was built again at once. The ground comes first now, and tiles of which only jumps can change come after it, a few at a time. With two blocks a second and jumps of 4 m, each block is in the ground after two seconds at most. The jumps catch up 19 seconds after the last one, and until then nobody jumps into a block.
+- An independent review of the jumps found eight mistakes. The worst: rubble that is put down in the same step in which a wall falls stopped everybody in front of it for good. A wall that is added as ground was jumped through for a few steps. A way over uneven ground was out of date as soon as it was made. Somebody who got a new goal just before an edge jumped down, went back up and jumped again. Each has a test now.
+- Microsoft's compiler, version 19.52, gave other heights for the curve of a jump where it merged the formula into a loop of a test. The formula is a function of its own now, and the tests compare people in the air with the law of falling bodies on every platform.
 - A runner at 8 m/s overshot a sharp corner, came back and overshot it again, for ever. Whoever is past a corner looks for the way from there now.
 
-**Not tried.** Safari, a phone, and levels of more than two kilometres. Moving ground, links that place themselves and ways through air and water come later.
+**Not tried.** Safari, a phone, and levels of more than two kilometres. Ways through air and water come later.
 ## Sun shadows into the distance
 
 25 December 2026 · [Sun shadows](sun-shadows.md#shade-the-distance), `Quality::sunReach` · RTX 4090, Direct3D 12 and Chromium · [Plan and limits](engineering/shadows.md#shadows-into-the-distance)

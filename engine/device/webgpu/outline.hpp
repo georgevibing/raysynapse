@@ -24,7 +24,7 @@ class OutlinePass {
     };
     wgpu::BindGroupLayout findLayout, spreadLayout, showLayout;
 
-    void create(const wgpu::Device& device, unsigned sampleCount) {
+    void create(const Device& device, unsigned sampleCount) {
         using namespace wgpu;
         gpu = device;
         samples = sampleCount;
@@ -109,13 +109,14 @@ class OutlinePass {
         if (next == size)
             return;
         const wgpu::Extent3D extent{next.x, next.y, 1};
-        marked = image(extent, MARKS, samples);
+        const std::array fresh{image(extent, MARKS, samples), image(extent, SHAPES, 1), image(extent, DISTANCES, 1)};
+        for (const auto* old : {&marked, &found, &nearest})
+            gpu.retire(old->texture);
+        marked = fresh[0], found = fresh[1], nearest = fresh[2];
         const wgpu::TextureViewDescriptor depth{.aspect = wgpu::TextureAspect::DepthOnly},
             stencil{.aspect = wgpu::TextureAspect::StencilOnly};
         depthView = marked.texture.CreateView(&depth);
         stencilView = marked.texture.CreateView(&stencil);
-        found = image(extent, SHAPES, 1);
-        nearest = image(extent, DISTANCES, 1);
         size = next;
     }
     wgpu::BindGroup group(const wgpu::BindGroupLayout& layout, std::initializer_list<wgpu::BindGroupEntry> entries) const {
@@ -128,7 +129,7 @@ class OutlinePass {
     };
     std::array<Turn, 4> turns;
     unsigned now = 0, samples = 1;
-    wgpu::Device gpu;
+    Device gpu;
     Image marked, found, nearest;
     wgpu::TextureView depthView, stencilView;
     glm::uvec2 size{0};

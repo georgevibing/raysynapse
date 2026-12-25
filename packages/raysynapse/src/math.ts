@@ -14,6 +14,12 @@ export function components(value: unknown, size: number, name: string): number[]
   return out;
 }
 
+/** A rotation as four numbers with the length 1. @internal */
+export function unit(value: unknown, name: string): [number, number, number, number] {
+  const q = components(value, 4, name), length = Math.hypot(...q);
+  return length > 1e-6 ? (q.map((n) => n / length) as [number, number, number, number]) : fail('option', `${name} takes a quaternion that is not zero`);
+}
+
 /** A point, direction or scale that tells its owner when it changes. */
 export class Vector3 {
   readonly #name: string;
@@ -65,9 +71,7 @@ export class Quaternion {
   get z(): number { return this.#value[2]; }
   get w(): number { return this.#value[3]; }
   set(value: Quat): this {
-    const next = components(value, 4, this.#name), length = Math.hypot(...next);
-    if (!(length > 1e-6)) fail('option', `${this.#name} takes a quaternion that is not zero`);
-    this.#value = next.map((n) => n / length) as [number, number, number, number];
+    this.#value = unit(value, this.#name);
     this.#changed();
     return this;
   }

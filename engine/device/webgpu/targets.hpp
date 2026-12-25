@@ -39,6 +39,19 @@ struct ViewImages {
     ReflectionImages reflect;               // Quality::screenReflections only.
     unsigned write = 0;
     std::shared_ptr<SceneColour> colour; // Quality::lobes only.
+
+    // All but the depth, the reflections and the temporal buffers, once a new set takes over.
+    void retire(const Device& gpu) const {
+        for (const auto* item : {&hdr, &motion, &history[0], &history[1]})
+            gpu.retire(item->texture);
+        for (const auto& own : frames)
+            gpu.retire(own);
+        if (colour) {
+            gpu.retire(colour->image.texture);
+            for (const auto& limit : colour->limits)
+                gpu.retire(limit);
+        }
+    }
 };
 
 struct DisplayTarget {
@@ -54,6 +67,14 @@ struct DisplayTarget {
                                  scene.history[0].texture, scene.history[1].texture})
             if (item)
                 item.Destroy();
+        for (const auto& own : scene.frames)
+            if (own)
+                own.Destroy();
+        if (scene.colour) {
+            scene.colour->image.texture.Destroy();
+            for (const auto& limit : scene.colour->limits)
+                limit.Destroy();
+        }
         scene.reflect.destroy();
         scene.temporal.destroy();
     }

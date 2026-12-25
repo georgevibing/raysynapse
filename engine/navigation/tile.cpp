@@ -7,11 +7,11 @@
 
 namespace engine::navigation::detail {
 namespace {
-constexpr std::uint32_t version = 1;
+constexpr std::uint32_t version = 2;
 // Everything is written as it lies in memory. Every platform we run on stores small ends first.
 static_assert(std::endian::native == std::endian::little);
 struct Head {
-    std::uint32_t version, points, polygons, extras, triangles, pieces;
+    std::uint32_t version, points, polygons, extras, triangles, jumps, pieces;
     std::int32_t x, z, base;
 };
 struct Edge {
@@ -27,6 +27,16 @@ template <class T> void put(std::vector<std::byte>& out, const T* from, std::siz
 }
 } // namespace
 
+glm::vec3 thrown(glm::vec3 from, glm::vec3 to, float top, float t) {
+    const float up = std::max(from.y, to.y) + top - from.y, by = to.y - from.y, b = 2 * (up + std::sqrt(std::max(up * (up - by), 0.f)));
+    auto at = from + (to - from) * t;
+    at.y = from.y + (b - (b - by) * t) * t;
+    return at;
+}
+float secondsOf(glm::vec3 from, glm::vec3 to, float top) {
+    const float up = std::max(to.y - from.y, 0.f) + top, down = std::max(from.y - to.y, 0.f) + top;
+    return (std::sqrt(up) + std::sqrt(down)) * std::sqrt(2 / 9.81f);
+}
 std::uint64_t hash(std::span<const std::byte> bytes, std::uint64_t seed) {
     constexpr std::uint64_t a = 0x9e3779b185ebca87, b = 0xc2b2ae3d27d4eb4f;
     std::uint64_t h = seed ^ (bytes.size() * a);
@@ -44,14 +54,14 @@ std::uint64_t hash(std::span<const std::byte> bytes, std::uint64_t seed) {
 
 std::vector<std::byte> bytesOf(const Tile& tile) {
     std::vector<std::byte> out;
-    const Head head{version, std::uint32_t(tile.points.size()), std::uint32_t(tile.polygons.size()), std::uint32_t(tile.extras.size()), std::uint32_t(tile.triangles.size()), tile.pieces, tile.x, tile.z, tile.base};
+    const Head head{version, std::uint32_t(tile.points.size()), std::uint32_t(tile.polygons.size()), std::uint32_t(tile.extras.size()), std::uint32_t(tile.triangles.size()), std::uint32_t(tile.jumps.size()), tile.pieces, tile.x, tile.z, tile.base};
     put(out, &head, 1), put(out, tile.points.data(), tile.points.size());
     for (const auto& p : tile.polygons) {
         Edge edge{{}, {}, p.count, p.area, p.door, p.piece, p.extras, p.triangles};
         std::copy(p.points.begin(), p.points.end(), edge.points), std::copy(p.beside.begin(), p.beside.end(), edge.beside);
         put(out, &edge, 1);
     }
-    put(out, tile.extras.data(), tile.extras.size()), put(out, tile.triangles.data(), tile.triangles.size());
+    put(out, tile.extras.data(), tile.extras.size()), put(out, tile.triangles.data(), tile.triangles.size()), put(out, tile.jumps.data(), tile.jumps.size());
     return out;
 }
 
@@ -63,7 +73,7 @@ std::shared_ptr<const Tile> tileOf(std::span<const std::byte> bytes, const Recip
     std::memcpy(&head, bytes.data(), sizeof head);
     if (head.version != version)
         return refuse("it was made by another version of the module");
-    if (head.polygons > tilePolygons || head.points > 0xfffe || head.pieces > head.polygons || std::uint64_t(head.points) * sizeof(Point) + std::uint64_t(head.polygons) * sizeof(Edge) + std::uint64_t(head.extras) * sizeof(glm::vec3) + std::uint64_t(head.triangles) * 4 + sizeof head != bytes.size())
+    if (head.polygons > tilePolygons || head.points > 0xfffe || head.pieces > head.polygons || std::uint64_t(head.points) * sizeof(Point) + std::uint64_t(head.polygons) * sizeof(Edge) + std::uint64_t(head.extras) * sizeof(glm::vec3) + std::uint64_t(head.triangles) * 4 + std::uint64_t(head.jumps) * sizeof(Jump) + sizeof head != bytes.size())
         return refuse("its length does not fit its contents");
     auto out = std::make_shared<Tile>();
     out->x = head.x, out->z = head.z, out->base = head.base, out->pieces = std::uint16_t(head.pieces);
@@ -75,7 +85,7 @@ std::shared_ptr<const Tile> tileOf(std::span<const std::byte> bytes, const Recip
         at += count * sizeof(T);
     };
     std::vector<Edge> edges;
-    take(out->points, head.points), take(edges, head.polygons), take(out->extras, head.extras), take(out->triangles, head.triangles);
+    take(out->points, head.points), take(edges, head.polygons), take(out->extras, head.extras), take(out->triangles, head.triangles), take(out->jumps, head.jumps);
     if (std::abs(double(head.x)) > 1 << 24 || std::abs(double(head.z)) > 1 << 24 || std::abs(double(head.base)) > 1e9)
         return refuse("it lies outside every world");
     for (const auto& p : out->points)
@@ -84,6 +94,15 @@ std::shared_ptr<const Tile> tileOf(std::span<const std::byte> bytes, const Recip
     for (const auto& p : out->extras)
         if (!(std::abs(p.x) < 1e5f && std::abs(p.y) < 1e5f && std::abs(p.z) < 1e5f))
             return refuse("a height is not a number");
+    for (const auto& jump : out->jumps) { // No further from the tile than World::jumpers() looks.
+        const auto within = [&](glm::vec3 p, int beside) {
+            const float low = -float(beside) * recipe.cell, high = float(recipe.side + beside) * recipe.cell;
+            return p.x >= low && p.x <= high && p.z >= low && p.z <= high && std::abs(p.y) < 1e5f;
+        };
+        for (std::size_t end = 0; end < 2; ++end)
+            if (!recipe.farthest || !within(jump.from[end], std::min(2 * recipe.radius, recipe.farthest) + 1) || !within(jump.to[end], recipe.farthest + 1) || !(jump.top >= 0 && jump.top < 1e4f))
+                return refuse("a jump is damaged");
+    }
     std::uint32_t extras = 0, triangles = 0;
     for (std::size_t i = 0; i < edges.size(); ++i) {
         const auto& e = edges[i];

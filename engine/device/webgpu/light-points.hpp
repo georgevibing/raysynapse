@@ -19,7 +19,7 @@ class LightPointPass {
     using Load = std::function<wgpu::ShaderModule(const char*)>;
 
     // The programs for a camera with this many samples, for the terms that the Pipeline reserves.
-    void add(const wgpu::Device& device, const Load& load, unsigned samples, bool probes, bool occlusion) {
+    void add(const Device& device, const Load& load, unsigned samples, bool probes, bool occlusion) {
         using namespace wgpu;
         gpu = device;
         if (!constants) {
@@ -102,7 +102,7 @@ class LightPointPass {
         wgpu::TextureView depth;
         wgpu::Buffer light;
     };
-    wgpu::Device gpu;
+    Device gpu;
     std::array<Kind, 2> kinds; // One sample, then four.
     wgpu::Buffer constants;
     wgpu::Sampler nearest;
