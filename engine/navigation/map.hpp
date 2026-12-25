@@ -250,6 +250,12 @@ struct Around { // Only ground near to a place, and only what can be reached fro
 };
 
 struct Overview; // See overview.hpp.
+struct Follower { // Something that is made of the same world, and changes with it. See air.hpp.
+    virtual void follow(bool all) = 0; // In every update, and with `all` in finish().
+
+  protected:
+    ~Follower() = default;
+};
 struct Coming { // A tile that is streamed in, or that leaves when it has no bytes.
     Key key;
     std::shared_ptr<const std::vector<std::byte>> bytes;
@@ -315,6 +321,8 @@ struct World {
     };
     std::vector<Lock> locks{1}; // Of doors, by number.
     std::uint64_t used = 1;    // One bit for each kind of ground that there is.
+    std::vector<Follower*> followers;
+    std::uint64_t edits = 0;   // Grows with every change of `grounds`, of `marks` and of doors.
     std::array<std::uint32_t, 2 * crouch> tilesOf{}; // How many have it.
     std::uint64_t changes = 0; // Grows with every change of the ground.
     std::uint64_t opened = 0;  // Grows when there may be a better way than before.

@@ -697,6 +697,7 @@ std::uint32_t put(World& w, Mark mark, char what, std::uint32_t number, std::uin
     w.touch(low, high, space, [&](const Key& key, Source& source, bool far) { // By number, so that the same one lies on top after a load.
         source.marks.insert(std::ranges::upper_bound(source.marks, number), number), turn = std::max(turn, soil(w, key, source, far));
     });
+    ++w.edits;
     auto& data = w.marks[number];
     data.mark = std::move(mark), data.number = number, data.space = space, data.what = what, data.keys = keys, data.batch = w.batchNumber + 1, data.turn = turn;
     return number;
@@ -709,7 +710,7 @@ void lift(World& w, std::uint32_t number, std::uint32_t map, char what) {
         return w.problem(std::string("remove() was given ") + (what == 'o' ? "an obstacle" : what == 'z' ? "a zone" : "a door") + (map != w.id && map ? " of another map" : " that is not there"));
     const auto [low, high] = around(at->second.mark);
     const auto space = at->second.space;
-    w.marks.erase(at);
+    w.marks.erase(at), ++w.edits;
     if (what == 'd' && !std::exchange(w.locks[number], {}).open) // Its ground is there already.
         ++w.changes, ++w.opened;
     w.touch(low, high, space, [&](const Key& key, Source& source, bool far) { std::erase(source.marks, number), soil(w, key, source, far); });
@@ -760,7 +761,7 @@ Ground Map::add(const Triangles& triangles, const Pose& pose, float scale, Platf
         ++index;
     }
     data.batch = w.batchNumber + 1;
-    w.grounds.emplace(number, std::move(data)), w.recent.push_back(number);
+    w.grounds.emplace(number, std::move(data)), w.recent.push_back(number), ++w.edits;
     opening(w);
     return {number, w.id};
 }
@@ -773,7 +774,7 @@ void Map::remove(Ground ground) {
     for (auto& [key, source] : w.sources)
         if (std::erase_if(source.triangles, [&](const auto& one) { return one.first == ground.number; }))
             soil(w, key, source);
-    w.grounds.erase(ground.number);
+    w.grounds.erase(ground.number), ++w.edits;
 }
 void Map::update() {
     ++world->step;
@@ -782,11 +783,15 @@ void Map::update() {
     if (!world->running || ++world->paused > 10)
         world->paused = 0, world->stream(streamed + world->coming.size() / 64);
     world->serve();
+    for (auto* one : world->followers)
+        one->follow(false);
 }
 void Map::finish() {
     world->stream(~std::size_t(0));
     world->start(true);
     world->advance(true);
+    for (auto* one : world->followers)
+        one->follow(true);
 }
 
 Obstacle Map::block(const Shape& shape, const Pose& pose, bool saved, Platform on) {
@@ -823,7 +828,7 @@ void Map::open(Door door, bool open) {
     if (door.map != world->id || at == world->marks.end() || at->second.what != 'd')
         return world->problem("open() was given a door that is not there");
     if (std::exchange(world->locks[door.number].open, open) != open)
-        ++world->changes, world->opened += open;
+        ++world->changes, ++world->edits, world->opened += open;
 }
 bool Map::isOpen(Door door) const {
     const auto at = world->marks.find(door.number);
@@ -1092,7 +1097,7 @@ bool Map::restore(std::span<const std::byte> bytes) {
             on->map = on->number ? w.id : 0;
         w.links[number] = link;
     }
-    w.newLinks = true, ++w.changes;
+    w.newLinks = true, ++w.changes, ++w.edits;
     return true;
 }
 
