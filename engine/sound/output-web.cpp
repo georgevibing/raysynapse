@@ -22,6 +22,7 @@ constexpr unsigned char module[]{
 } // namespace
 
 // clang-format off
+// What web/sound.js reads or writes has its name in quotes, because --closure 1 renames the others.
 EM_JS_DEPS(engine_sound, "$UTF8ToString,$stringToUTF8");
 EM_JS(int, engine_sound_open, (const void* script, int scriptBytes, const void* wasm, int wasmBytes, int voices, int sounds, int groups), {
   const all = Module['engineSound'] ||= [];
@@ -49,7 +50,7 @@ EM_JS(int, engine_sound_open, (const void* script, int scriptBytes, const void* 
     if (channels > 2) context.destination.channelCount = channels, context.destination.channelInterpretation = 'speakers';
     context.audioWorklet.addModule(url).then(() => {
       if (s.context !== context) return;
-      const node = s.node = new AudioWorkletNode(context, 'raysynapse-sound', { numberOfInputs: 0, outputChannelCount: [channels], processorOptions: { wasm: bytes, voices, sounds, groups, channels } });
+      const node = s.node = new AudioWorkletNode(context, 'raysynapse-sound', { numberOfInputs: 0, outputChannelCount: [channels], processorOptions: { 'wasm': bytes, 'voices': voices, 'sounds': sounds, 'groups': groups, 'channels': channels } });
       node.onprocessorerror = () => {
         if (s.node !== node) return;
         if (++s.tries > 2) fail('The mixer stopped with an error in this browser');
@@ -61,8 +62,8 @@ EM_JS(int, engine_sound_open, (const void* script, int scriptBytes, const void* 
         else s.news.push(data);
       };
       const { port1, port2 } = new MessageChannel();
-      node.port.postMessage({ samples: port1 }, [port1]);
-      s.worker.postMessage({ port: port2, again }, [port2]);
+      node.port.postMessage({ 'samples': port1 }, [port1]);
+      s.worker.postMessage({ 'port': port2, 'again': again }, [port2]);
       node.connect(context.destination);
     }).catch((error) => fail('The browser refused the mixer: ' + error.message));
   };
@@ -86,7 +87,7 @@ EM_JS(int, engine_sound_open, (const void* script, int scriptBytes, const void* 
       s.worker = new Worker(url);
       s.worker.onmessage = ({ data }) => s.loaded.push(data);
       s.worker.onerror = (event) => fail('The browser refused the worker that reads sounds: ' + (event.message || 'blocked by the page'));
-      s.worker.postMessage({ wasm: bytes });
+      s.worker.postMessage({ 'wasm': bytes });
       s.connect(false);
       for (const name of s.gestures) addEventListener(name, s.wake, { capture: true, passive: true });
     } catch (error) {
@@ -106,22 +107,22 @@ EM_JS(void, engine_sound_close, (int id), {
 });
 EM_JS(void, engine_sound_load, (int id, int sound, int version, const void* file, int size, float whole), {
   const s = Module['engineSound'][id], bytes = HEAPU8.slice(file, file + size).buffer;
-  if (s.failure) s.loaded.push({ sound, version, problem: s.failure });
-  else s.worker.postMessage({ sound, version, file: bytes, whole }, [bytes]);
+  if (s.failure) s.loaded.push({ 'sound': sound, 'version': version, 'problem': s.failure });
+  else s.worker.postMessage({ 'sound': sound, 'version': version, 'file': bytes, 'whole': whole }, [bytes]);
 });
 EM_JS(void, engine_sound_forget, (int id, int sound, int version), {
-  Module['engineSound'][id].worker?.postMessage({ forget: sound, version });
+  Module['engineSound'][id].worker?.postMessage({ 'forget': sound, 'version': version });
 });
 // Copies the next answer of the worker. 0: none. 1: samples. 2: a problem.
 EM_JS(int, engine_sound_loaded, (int id, void* numbers, char* text, int room), {
   const l = Module['engineSound'][id].loaded.shift();
   if (!l) return 0;
   const u = numbers >> 2;
-  HEAPU32[u] = l.sound, HEAPU32[u + 1] = l.version;
-  stringToUTF8(l.problem || l.format, text, room);
-  if (l.problem) return 2;
-  HEAPU32[u + 2] = l.frames, HEAPU32[u + 3] = l.channels, HEAPU32[u + 4] = l.rate, HEAPU32[u + 5] = l.bytes;
-  HEAPF32[u + 6] = l.loudness, HEAPF32[u + 7] = l.peak, HEAPU32[u + 8] = l.head ? 1 : 0;
+  HEAPU32[u] = l['sound'], HEAPU32[u + 1] = l['version'];
+  stringToUTF8(l['problem'] || l['format'], text, room);
+  if (l['problem']) return 2;
+  HEAPU32[u + 2] = l['frames'], HEAPU32[u + 3] = l['channels'], HEAPU32[u + 4] = l['rate'], HEAPU32[u + 5] = l['bytes'];
+  HEAPF32[u + 6] = l['loudness'], HEAPF32[u + 7] = l['peak'], HEAPU32[u + 8] = l['head'] ? 1 : 0;
   return 1;
 });
 EM_JS(int, engine_sound_send, (int id, const void* words, int count), {
@@ -158,7 +159,7 @@ EM_JS(int, engine_sound_channels, (int id), { return Module['engineSound'][id].c
 EM_JS(int, engine_sound_state, (int id, float* latency, char* reason, int room), {
   const s = Module['engineSound'][id], state = s.context?.state;
   const say = (status, why) => { stringToUTF8(why, reason, room); return status; };
-  HEAPF32[latency >> 2] = state === 'running' ? (s.context.baseLatency || 0) + (s.context.outputLatency || 0) : 0;
+  HEAPF32[latency >> 2] = state === 'running' ? (s.context.baseLatency || 0) + (s.context['outputLatency'] || 0) : 0;
   if (s.failure) return say(5, s.failure);
   if (state === 'running') {
     s.ran = true;
@@ -166,7 +167,7 @@ EM_JS(int, engine_sound_state, (int id, float* latency, char* reason, int room),
   }
   if (state === 'interrupted' && s.ran) return say(3, 'Another app or a call has the sound');
   if (s.ran) return say(3, 'The browser paused the sound. A click, a tap or a key press brings it back');
-  if (navigator.userActivation?.isActive) return say(1, 'The browser is opening its sound');
+  if (navigator['userActivation']?.['isActive']) return say(1, 'The browser is opening its sound');
   return say(2, 'The browser plays sound after the first click, tap or key press');
 });
 EM_JS(void, engine_sound_restart, (int id), {
