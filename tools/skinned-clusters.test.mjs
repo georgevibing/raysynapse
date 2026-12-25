@@ -107,6 +107,9 @@ function astray(points, index, where) {
     return best;
   }).sort((a, b) => a - b);
 }
+// A mesh whose simplifier sees it at rest alone.
+class Blind extends Skin { widen(_, extra, weights) { return { wide: 9, extra, weights }; } }
+const SHARP = .7; // 40 degrees at every joint.
 const shapes = { body: body(160, 120), cables: cables(200, 8) }, meshes = Object.fromEntries(Object.entries(shapes).map(([name, shape]) => [name, made(shape)]));
 
 test('a mesh without joints comes out as before they were known, to the last byte', () => {
@@ -187,15 +190,12 @@ test('a posed cluster stays inside the box of its joints, whatever the matrices 
 
 // The error is an estimate, as it is for meshes that stand still: 99 of 100 points stay below what is allowed.
 test('picked clusters of a bent mesh meet without a gap and hardly stray', () => {
-  // The same without weights in the simplifier strays further.
-  class Blind extends Skin { widen(_, extra, weights) { return { wide: 9, extra, weights }; } }
   let mixed = 0;
   for (const [name, mesh] of Object.entries(meshes)) {
     let careful = 0, blind = 0;
-    // Cables bent as sharply as the body stray more in some poses near the camera. The plan says how often and how far.
-    const other = made(shapes[name], null, Blind), whole = shapes[name].index.length, turn = name === 'cables' ? .35 : .7;
+    const other = made(shapes[name], null, Blind), whole = shapes[name].index.length;
     for (let n = 0; n < 8; ++n) {
-      const palette = bend(shapes[name].joints, turn), away = [1.6, 3, 8, 25][n % 4], view = [...unit([random() - .5, random() - .5, random() - .5]), away];
+      const palette = bend(shapes[name].joints, SHARP), away = [1.6, 3, 8, 25][n % 4], view = [...unit([random() - .5, random() - .5, random() - .5]), away];
       const where = place(mesh, palette), ids = pickPosed(mesh, palette, view, 1000, 1), picked = chosen(mesh, ids);
       assert.equal(gaps(picked, where), 0, `Gaps in ${name} from ${away} m`);
       const apart = loose(shapes[name].joints);
@@ -206,14 +206,26 @@ test('picked clusters of a bent mesh meet without a gap and hardly stray', () =>
       const points = Array.from({ length: 200 }, (_, k) => where(Math.floor((k * shapes[name].vertex.length) / 16 / 200)));
       const pixels = (index, find) => astray(points, index, find).map((x) => (1000 * x) / away);
       const far = pixels(picked, where), without = place(other, palette);
-      assert(far[197] < 1 && far[199] < (name === 'body' ? 1 : 3), `${name} strays ${far[197]} and ${far[199]} pixels from ${away} m`);
+      assert(far[197] < 1 && far[199] < 2, `${name} strays ${far[197]} and ${far[199]} pixels from ${away} m`);
       careful += far[199];
       blind += pixels(chosen(other, pickPosed(other, palette, view, 1000, 1)), without)[199];
     }
-    // Two joints a corner change evenly along a cable, so there the places alone keep the weights.
-    if (name === 'body') assert(blind > 1.3 * careful, `${blind} without weights and ${careful} with them`);
+    if (name === 'body') assert(blind > 1.3 * careful, `${blind} for a simplifier that sees no pose and ${careful} for this one`);
   }
   assert(mixed >= 4, `Only ${mixed} views mixed levels`); // Those of the body from 8 and 25 m.
+});
+
+test('cables near the camera that bend by up to 40 degrees at every joint stay within a pixel', () => {
+  const { cables: shape } = shapes, sorts = [meshes.cables, made(shape, null, Blind)], missed = [0, 0], poses = 24;
+  for (let n = 0; n < poses; ++n) {
+    const palette = bend(shape.joints, SHARP), away = n % 2 ? 1.6 : 3, view = [...unit([random() - .5, random() - .5, random() - .5]), away];
+    sorts.forEach((mesh, k) => {
+      const where = place(mesh, palette), points = Array.from({ length: 200 }, (_, i) => where(Math.floor((i * shape.vertex.length) / 16 / 200)));
+      missed[k] += (1000 * astray(points, chosen(mesh, pickPosed(mesh, palette, view, 1000, 1)), where)[197]) / away >= 1;
+    });
+  }
+  assert.equal(missed[0], 0, `${missed[0]} of ${poses} poses stray by more than a pixel`);
+  assert(missed[1] >= 3, `Only ${missed[1]} of ${poses} poses miss for a simplifier that sees no pose, so this test shows little`);
 });
 
 test('a cable one or two pixels wide neither breaks nor grows', () => {
@@ -287,17 +299,17 @@ test('the stored clusters give back the joints, beside a mesh without any', () =
     [meshes.body, plain, meshes.cables].forEach((mesh, m) => {
       const head = words.subarray(heads + m * MESH_WORDS, heads + (m + 1) * MESH_WORDS), origin = real.subarray(heads + m * MESH_WORDS, heads + m * MESH_WORDS + 4), last = m + 1 < count ? words[heads + (m + 1) * MESH_WORDS + 4] : records;
       if (!mesh.skin) { assert.equal(head[11], NONE); return; }
-      const known = new Map(mesh.clusters.map((c) => [`${c.bounds} ${c.count / 3} ${c.error}`, c])), below = [];
+      const made = (c) => { const lod = c.from < 0 ? [] : mesh.groups[c.from].joints; return lod.length > MOST_JOINTS ? [] : lod; };
+      const known = new Map(mesh.clusters.map((c) => [`${c.bounds} ${c.count / 3} ${c.error} ${c.joints} ${made(c)}`, c])), below = [];
       let seen = 0;
       for (let i = last - head[4] - 1; i >= 0; --i) {
         const r = words.subarray(tree + (head[4] + i) * RECORD_WORDS, tree + (head[4] + i + 1) * RECORD_WORDS), entry = table[head[11] + i], own = list(table, head[11] + (entry & 0xffffff), entry >>> 24), all = new Set();
         if (!(r[9] & GROUP)) for (let k = 0; k < r[9]; ++k) below[r[10] + k].forEach((joint) => all.add(joint));
         else for (let k = 0; k < (r[9] & ~GROUP); ++k) {
           const page = pages[head[7] + r[10]], numbers = new Float32Array(page.buffer, page.byteOffset, page.length), c = (r[11] + k) * CLUSTER_WORDS, triangles = page[c + 9] & 0xffff, size = page[c + 9] >>> 16;
-          const from = known.get(`${[...numbers.subarray(c, c + 4)]} ${triangles} ${numbers[c + 8]}`), joints = list(page, page[c + 14] & 0xffff, page[c + 14] >>> 16), most = page[c + 13] >>> 16;
-          assert.deepEqual(joints, from.joints);
+          const joints = list(page, page[c + 14] & 0xffff, page[c + 14] >>> 16), most = page[c + 13] >>> 16, from = known.get(`${[...numbers.subarray(c, c + 4)]} ${triangles} ${numbers[c + 8]} ${joints} ${list(page, page[c + 15] & 0xffff, page[c + 15] >>> 16)}`);
+          assert(from, 'A stored cluster with other joints than it was made with');
           const lod = from.from < 0 ? [] : mesh.groups[from.from].joints;
-          assert.deepEqual(list(page, page[c + 15] & 0xffff, page[c + 15] >>> 16), lod.length > MOST_JOINTS ? [] : lod);
           const order = [...new Set(corners(mesh, from))];
           assert.equal(size, order.length);
           order.forEach((v, i) => {

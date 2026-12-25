@@ -11,8 +11,6 @@ const CORNERS = 128, GROUP = 16, GROUP_LIMIT = 24, SKIN_LIMIT = 20, STUCK = 0.85
 // ends up that angle times that length away, so directions and colours weigh by the size of the triangles.
 // Texture coordinates weigh by the length they cover.
 const TURN = 2, SLIDE = 0.5;
-// Weight on another joint moves a corner by as much as the joints part, which is about the radius of the group.
-const BEND = 1;
 // The simplifier reports the mean error of what it moved, and only of its last step. A picture shows the largest,
 // and light shows it before the outline does. With this factor one pixel looks as one pixel of the detail levels.
 const SEEN = 8;
@@ -344,7 +342,7 @@ export function clusterMesh(vertex, indices, first = 0, held = null, skin = null
         const { size, texture } = spread(local, positions, own), scale = MeshoptSimplifier.getScale(positions, 3);
         const turn = (TURN * size) / scale, slide = (SLIDE * texture) / scale, target = Math.floor(whole.length / 6) * 3;
         const plain = { wide: 9, extra: own, weights: [turn, turn, turn, slide, slide, turn, turn, turn, turn] };
-        const { wide, extra, weights } = skin?.widen(vertices, own, plain.weights, (BEND * radius(positions)) / scale) ?? plain;
+        const { wide, extra, weights } = skin?.widen(vertices, own, plain.weights, positions, radius(positions), scale) ?? plain;
         const place = (v) => mesh.at[vertices[v]], leaves = whole.length / 3 <= LEAF * pieces(local, place).count;
         let simpler, stray, moved;
         for (const flags of [['ErrorAbsolute'], ['ErrorAbsolute', 'Permissive']]) {
