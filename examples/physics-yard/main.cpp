@@ -349,15 +349,15 @@ class PhysicsYard final : public host::Game {
 
     // What the physics sees, with a name over each thing that has one.
     void showShapes(const render::Perspective& camera) {
-        render::DebugLines lines;
-        world.draw(lines, {.eye = camera.eye, .distance = 40});
-        draws.add(lines);
-        for (std::size_t i = 0; i < dummies.size(); ++i)
-            draws.text(vec3(dummies[i].doll.where()[3]) + vec3(0, 2, 0), i ? "dummy " + std::to_string(i) : "player", {.color = {1, 1, 1, 1}});
-        const auto at = world.where(car->body());
-        draws.text(at.at + vec3(0, 1.6f, 0), "car\n" + std::to_string(int(glm::length(world.velocity(car->body())) * 3.6f)) + " km/h", {.color = {1, .8f, .3f, 1}});
-        draws.axes(glm::translate(mat4(1), at.at) * glm::mat4_cast(at.turn), 1.2f, {.width = 3, .depth = render::DebugDepth::always});
-        draws.box(pondLow, pondHigh, mat4(1), {.color = {.2f, .7f, 1, 1}, .fill = .18f});
+        // What the middle of the picture points at is described in words.
+        const auto aim = world.ray(camera.eye, camera.forward * 40.f, {.ignore = hero.body()});
+        const physics::Picture view{.eye = camera.eye, .distance = 40, .chosen = aim && world.motion(aim->body) != physics::Motion::still ? aim->body : physics::Body{}};
+        world.draw(draws, view);
+        things.draw(draws, view);
+        pond.draw(draws, view);
+        if (mode == Mode::walk)
+            hero.draw(draws, view);
+        car->draw(draws, view);
     }
 
     void write(const camera::Frame& shot, unsigned width, unsigned height) {
@@ -377,8 +377,9 @@ class PhysicsYard final : public host::Game {
         line(mode == Mode::drive ? "W S drive   A D steer   Space handbrake   E get out   1 throw   2 bomb   Q back in time   4 shapes   5 times"
                                  : "W A S D walk   Shift run   Space jump   E car   1 throw   2 bomb   3 let go   Q back in time   4 shapes   5 times", {34, low - 42}, 18);
         const auto s = world.stats();
+        const auto shown = pipeline->debugDrawStats();
         if (shapes)
-            line(std::to_string(s.awake) + " of " + std::to_string(s.bodies) + " bodies awake, " + std::to_string(s.milliseconds).substr(0, 4) + " ms a step", {34, 104}, 18, {.7f, 1, .75f, 1});
+            line(std::to_string(s.awake) + " of " + std::to_string(s.bodies) + " bodies awake, " + std::to_string(s.milliseconds).substr(0, 4) + " ms a step, " + std::to_string(shown.lines + shown.triangles) + " shapes" + (shown.dropped ? ", no room for " + std::to_string(shown.dropped) : ""), {34, 104}, 18, {.7f, 1, .75f, 1});
         if (rewinding)
             line("Back in time", {34, 104}, 26, {1, .8f, .35f, 1});
         if (!problem.empty())
@@ -462,7 +463,7 @@ class PhysicsYard final : public host::Game {
         if (input.pressed(host::Key::backtick))
             flying = !flying, fly.begin(cameras.shown());
         if (input.pressed(host::Key::digit4))
-            shapes = !shapes;
+            shapes = !shapes, world.watch(shapes, shapes);
         if (input.pressed(host::Key::digit5))
             profiler.running() ? profiler.stop() : profiler.start();
         profiler.frame();

@@ -1246,7 +1246,12 @@ std::optional<Id> World::layer(std::string_view name) const {
     const auto found = std::ranges::find(data->settings.layers, name, &Layer::name);
     return found == data->settings.layers.end() ? std::nullopt : std::optional(found->id);
 }
-void World::watch(bool contacts) {
+void World::watch(bool contacts, bool questions) {
     data->watching = contacts;
+    data->asking = questions;
+    if (!questions) {
+        const std::scoped_lock lock(data->questionGuard);
+        data->questions.clear();
+    }
 }
 } // namespace engine::physics

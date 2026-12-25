@@ -189,6 +189,19 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
         glm::vec3 at, normal;
     };
     std::vector<Dot> dots;
+    // What the game asked since the last draw(), from any thread. The oldest go first.
+    struct Question {
+        glm::vec3 from{0}, way{0};
+        glm::quat turn{1, 0, 0, 0};
+        Shape shape{}; // None for a ray.
+        std::vector<Dot> found{};
+        bool overlap = false;
+    };
+    static constexpr std::size_t mostQuestions = 512;
+    std::atomic<bool> asking = false;
+    mutable std::mutex questionGuard;
+    mutable std::vector<Question> questions;
+    void note(Question question) const;
 
     // Held by questions together, and alone by everything that changes something.
     mutable std::shared_mutex guard;
@@ -224,6 +237,10 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
     void removeBody(std::uint32_t slot) { removeBodies(std::span(&slot, 1)); }
     void removeTie(std::uint32_t tie);
     static void moveTie(Tie& tie, const JPH::BodyID& body, JPH::Vec3 by); // The centre of this body went there.
+    struct Effort { // Newton seconds in the last step.
+        float push = 0, turn = 0;
+    };
+    [[nodiscard]] static Effort effort(const Tie& tie);
     [[nodiscard]] bool snapped(const Tie& tie) const;
     Joint addTie(Tie tie);
     void wakeTie(const Tie& tie);

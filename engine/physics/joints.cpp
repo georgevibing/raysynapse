@@ -124,8 +124,7 @@ void WorldData::part(std::uint32_t a, std::uint32_t b, bool on) {
     sortGroup(a);
     sortGroup(b);
 }
-bool WorldData::snapped(const Tie& tie) const {
-    // What the joint had to do in the last step, in newton seconds.
+WorldData::Effort WorldData::effort(const Tie& tie) {
     float push = 0, turn = 0;
     const auto& c = *tie.constraint;
     switch (tie.type) {
@@ -161,6 +160,10 @@ bool WorldData::snapped(const Tie& tie) const {
         break;
     }
     }
+    return {push, turn};
+}
+bool WorldData::snapped(const Tie& tie) const {
+    const auto [push, turn] = effort(tie);
     const auto& s = tie.settings;
     return (s.force > 0 && push > s.force * settings.tick) || (s.torque > 0 && turn > s.torque * settings.tick);
 }

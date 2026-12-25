@@ -131,15 +131,21 @@ There are `Weld`, `Pin`, `Hinge`, `Slider`, `Rope` and `Limb`. `motor` moves one
 
 ### See it
 
-Collect the lines of the world and give them to the [shapes of your frame](debug-draw.md). `world.watch(true)` keeps the points of contact:
+Draw the world into the [shapes of your frame](debug-draw.md), over the picture:
 
 ```cpp
-engine::render::DebugLines lines;
-world.draw(lines, {.eye = camera.eye});
-draws.add(lines);
+world.watch(true, true); // Once. Keeps the contacts and the questions.
+world.draw(draws, {.eye = camera.eye});
 ```
 
-Grey bodies stand, yellow ones move, blue ones rest, purple ones are driven and green ones are triggers.
+| You see | Meaning |
+|---|---|
+| Grey, yellow, blue, purple, green | A body that stands, moves, rests, is driven, or is a trigger. `paint` colours by layer or material |
+| Violet lines, a pale blue range | A joint and how far it lets go. It turns red before it breaks |
+| Orange arrows | Where bodies touch |
+| Red and pale blue ways | What `ray`, `through`, `sweep` and `overlap` asked since the last picture. Red ones hit |
+
+`centres`, `speeds` and `bounds` add more. Set `chosen` to the body that a ray from the camera hits, and its material, weight, speed and tag stand beside it in words. `Character`, `Vehicle`, `Water` and `Breakables` have a `draw` of their own, with what their wheels carry or how close a wall is to falling. [Physics Yard](../examples/physics-yard/README.md) shows all of it on key **4**.
 
 ### Act in every step
 

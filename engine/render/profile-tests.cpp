@@ -4,6 +4,7 @@
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -162,7 +163,7 @@ void memory() {
         clock.zone("z", 0, 1);
     clock.frame(5);
     require(profiler.lost() == 9000 - 8192, "what does not fit is counted");
-    profiler.count("bad", 0. / 0.); // Left out.
+    profiler.count("bad", std::numeric_limits<double>::quiet_NaN()); // Left out.
     for (int i = 0; i < 40; ++i)
         profiler.count(profiler.name("n" + std::to_string(i)), i);
     clock.frame(5);

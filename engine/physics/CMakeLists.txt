@@ -19,7 +19,7 @@ if(NOT EMSCRIPTEN)
 endif()
 
 if(BUILD_TESTING)
-    foreach(test IN ITEMS tests vehicle-tests save-tests break-tests water-tests)
+    foreach(test IN ITEMS tests vehicle-tests save-tests break-tests water-tests draw-tests)
         add_executable(engine-physics-${test} ${test}.cpp)
         target_link_libraries(engine-physics-${test} PRIVATE engine::physics)
         target_compile_options(engine-physics-${test} PRIVATE ${warnings} $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>)

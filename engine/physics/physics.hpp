@@ -27,6 +27,8 @@
 
 namespace engine::render {
 class DebugLines;
+class DebugDraw;
+enum class DebugDepth : std::uint8_t;
 }
 
 namespace engine::physics {
@@ -210,11 +212,22 @@ struct Stats {
     float milliseconds = 0;      // Of the last step.
     std::uint32_t threads = 0;   // Beside the caller.
 };
-// What draw() shows.
+// What draw() shows, near the eye.
 struct Picture {
     glm::vec3 eye{0};
     float distance = 30;  // From the eye. Meshes have many lines.
-    bool shapes = true, contacts = true, joints = true;
+    bool shapes = true, contacts = true, joints = true; // Contacts need watch().
+    // The rest is for render::DebugDraw.
+    enum class Paint : std::uint8_t { state, layer, material } paint = Paint::state; // What the colour of a body says.
+    bool questions = true; // What ray(), through(), sweep() and overlap() asked since the last draw(), up to 512. Needs watch().
+    bool centres = false;  // Of the mass, with the three axes.
+    bool speeds = false;   // An arrow as far as a body goes in a quarter of a second.
+    bool bounds = false;   // The box that Jolt keeps around each body to find it fast.
+    Body chosen{};         // In white, with what it is and what it does in words.
+    float fill = .12f;     // How solid the faces are, 0 to 1.
+    float width = 1.5f;    // Of the lines, in pixels.
+    render::DebugDepth depth{}; // Dimmed behind walls.
+    unsigned channel = 0;  // Of the DebugDraw.
 };
 
 namespace detail {
@@ -371,8 +384,10 @@ class World {
     bool aim(Joint joint, glm::quat turn, float most, Spring spring = {4, 1});
 
     // ---- Look inside ----
+    // Grey bodies stand, yellow ones move, blue ones rest, purple ones are driven and green ones are triggers.
+    void draw(render::DebugDraw& draws, const Picture& picture = {}) const;
     void draw(render::DebugLines& lines, const Picture& picture = {}) const;
-    void watch(bool contacts); // Keeps the points of contact for draw(). Off by default.
+    void watch(bool contacts, bool questions = false); // Keeps them for draw(). Off by default.
     [[nodiscard]] Stats stats() const;
     [[nodiscard]] std::span<const std::string> problems() const; // Each once.
     [[nodiscard]] const Settings& settings() const;
