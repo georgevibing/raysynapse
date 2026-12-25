@@ -7,6 +7,7 @@
 #include "light-points.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
+#include "lost-device.hpp"
 #include "outline.hpp"
 #include "picture-layers.hpp"
 #include "debug-draw.hpp"
@@ -672,6 +673,11 @@ class Pipeline final {
 
     // Active GPU adapter description string.
     [[nodiscard]] std::string adapter() const;
+    // What is known about the graphics card if it has stopped. From then on every frame throws DeviceLost with
+    // the same report. Make a new Pipeline to go on, in a browser with a new GPUDevice from the page.
+    [[nodiscard]] std::optional<LostDevice> lost() const;
+    // Ends the graphics device as a failing driver would, without harm, to see what your game does then.
+    void loseDevice();
     // Uploaded texture counts, memory bytes and selected compression formats.
     [[nodiscard]] TextureStats textureStats() const;
     // Hardware block-compression support detected on this adapter.

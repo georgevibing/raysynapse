@@ -592,6 +592,12 @@ if(BUILD_TESTING)
         target_link_options(engine-transcode-tests PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
     endif()
     add_test(NAME engine-transcode-tests COMMAND engine-transcode-tests)
+    if(WIN32)
+        # Runs without a graphics card.
+        add_executable(engine-graphics-failure-tests d3d12/failure-tests.cpp)
+        target_link_libraries(engine-graphics-failure-tests PRIVATE engine::device)
+        add_test(NAME engine-graphics-failure-tests COMMAND engine-graphics-failure-tests)
+    endif()
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/stage.cmake")

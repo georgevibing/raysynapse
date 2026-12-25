@@ -2062,6 +2062,22 @@ Guide: [See the layers of a picture](../picture-layers.md).
 
 **Programs in a browser.** The largest camera program is close to what Apple's compiler accepts: with the layers in it, one with a surface shader made that compiler stop. So no usual program has them. Every program remembers how it was made. When a view shows a layer, the draw loop asks for the same program with other parts: only the surface and the layer, or the light as well. The view shows the finished picture until every program it drew with has its other version. On D3D12 the code is in all programs behind a branch.
 
+## The report of a stopped graphics card
+
+Guide: [Know why the graphics card failed](../graphics-failures.md).
+
+**Sources.** [Report](../../engine/device/lost-device.hpp) · [Windows](../../engine/device/d3d12/context.cpp) · [Browser](../../engine/device/webgpu/watch.hpp) · [Tests](../../engine/device/lost-device-tests.cpp) · [Tests on Windows](../../engine/device/d3d12/failure-tests.cpp)
+
+**Marks.** A buffer of a lost device cannot be read any more, unless its memory belongs to the program. So the marks lie in memory from `VirtualAlloc`, which the device opens as a heap. Each step writes the number of its submission twice with `WriteBufferImmediate`: once when it begins and once when all its work has ended. Eight submissions take turns. A place that has the number is done, one that has an older number is not, so nothing needs to be cleared.
+
+**The report.** After a failure, the oldest submission with a step that has not ended is the one. A step that began and did not end was running. Where every call may fail, one place asks: `check` sees the code of a stopped device, finds the context that has stopped and throws `DeviceLost`.
+
+**Wrong addresses.** With the debug layer, Windows keeps the names of memory that lies, or lay, at an address that a shader used wrongly (DRED). Its own record of steps is not used, because ours has the names of the profiler and costs less.
+
+**Messages.** The debug layer stores what it finds, and the renderer reads the store at the calls that already waited for it. The text of a message is its key. The first goes to the log and the rest are counted.
+
+**Browser.** `uncapturederror` and `device.lost` fill a list on the page's side, and the next frame takes it. The page can listen to the same device. WebGPU tells nothing about how far the card came, so the names of the newest submission are all there is.
+
 ## The console and the log
 
 Guide: [Change the game while it runs](../console.md).

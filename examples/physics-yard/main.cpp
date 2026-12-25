@@ -443,6 +443,10 @@ class PhysicsYard final : public host::Game {
                 throwBall();
             return "Threw " + std::to_string(count);
         });
+        console.command("lose-device", "Ends the graphics card, to see what the game says then", [&](render::Console::Words) {
+            pipeline->loseDevice();
+            return std::string();
+        });
         log.start(), console.start();
         render::writeLog(render::LogLevel::info, "yard", "Type help and press Enter. Tab completes a word.");
     }

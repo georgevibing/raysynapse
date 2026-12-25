@@ -28,6 +28,7 @@
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
 #include "timing.hpp"
+#include "watch.hpp"
 #include <emscripten/emscripten.h>
 #include <algorithm>
 #include <cmath>
@@ -327,6 +328,7 @@ struct Pipeline::Impl final : MapScene {
     webgpu::FocusPass focus; // Quality::focusBlur.
     webgpu::OutlinePass outlines;
     webgpu::PassTimer timing{gpu};
+    webgpu::Watch watch;
     webgpu::DebugPass debugShapes;
     Sides outlined; // Stock draws with an outline.
     detail::OutputTrack track{webgpu::OutputPass::SLOTS};
@@ -2103,6 +2105,9 @@ fn gone(p: vec3<f32>) -> f32 {
     std::set<int> layersMade;   // Of PictureLayer, whose programs were all there in some frame.
     PictureLayer lastLayer{};   // In the last picture.
     bool record(const Packet& packet, const Lighting& lights, const Effects& asked, FrameStats::Totals* stats) {
+        watch.errors();
+        if (const auto& stopped = watch.lost(adapterName()))
+            throw DeviceLost(*stopped);
         // The finished picture stays until the browser has compiled what draws a layer.
         const int wanted = asked.finish.debug;
         auto effects = asked;
@@ -3036,6 +3041,12 @@ bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {
 }
 std::string Pipeline::adapter() const {
     return impl_->adapterName();
+}
+std::optional<LostDevice> Pipeline::lost() const {
+    return impl_->watch.lost(impl_->adapterName());
+}
+void Pipeline::loseDevice() {
+    engine_gpu_lose();
 }
 TextureStats Pipeline::textureStats() const {
     return impl_->textureStats();

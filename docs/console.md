@@ -70,7 +70,7 @@ Call `remove` before a variable goes away.
 engine::render::writeLog(engine::render::LogLevel::warning, "guards", "No way to the gate");
 ```
 
-The levels are `detail`, `info`, `warning` and `error`. A line that comes again and again is kept once, with a count. `log.pass(...)` hands each new line to your own file or crash report. Without a log, warnings and errors go to the standard error output.
+The levels are `detail`, `info`, `warning` and `error`. A line that comes again and again is kept once, with a count. `log.pass(...)` hands each new line to your own file or crash report. Until you do so, warnings and errors also go to the standard error output, which in a page is the browser's console.
 
 ### Use it from outside
 

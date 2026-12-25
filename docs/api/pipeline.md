@@ -288,6 +288,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 ### `engine::gpu::Pipeline`
 - `Pipeline(render::Scene& scene, const Config& config, Quality quality = {})`
 - `std::string adapter() const` — Active GPU adapter description string.
+- `std::optional<LostDevice> lost() const` — What is known about the graphics card if it has stopped. From then on every frame throws DeviceLost with the same report.
+- `void loseDevice()` — Ends the graphics device as a failing driver would, without harm, to see what your game does then.
 - `TextureStats textureStats() const` — Uploaded texture counts, memory bytes and selected compression formats.
 - `render::CompressionSupport compressionSupport() const` — Hardware block-compression support detected on this adapter.
 - `render::Texture prepareTexture(const render::Texture& image) const` — The image in the format this device draws.

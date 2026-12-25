@@ -1,18 +1,160 @@
 #include "context.hpp"
 #include "../../render/profile.hpp"
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <format>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <system_error>
 #include <vector>
 
 namespace engine::gpu::d3d12 {
 
+namespace {
+struct Reason {
+    HRESULT code;
+    const char *name, *meaning;
+};
+constexpr Reason REASONS[]{
+    {DXGI_ERROR_DEVICE_HUNG, "DXGI_ERROR_DEVICE_HUNG", "one piece of work took longer than Windows allows, or used memory that it must not"},
+    {DXGI_ERROR_DEVICE_REMOVED, "DXGI_ERROR_DEVICE_REMOVED", "it was taken away, by a new driver, by Windows or by the computer"},
+    {DXGI_ERROR_DEVICE_RESET, "DXGI_ERROR_DEVICE_RESET", "a wrong command made it start again"},
+    {DXGI_ERROR_DRIVER_INTERNAL_ERROR, "DXGI_ERROR_DRIVER_INTERNAL_ERROR", "its driver failed. A newer one may help"},
+    {DXGI_ERROR_INVALID_CALL, "DXGI_ERROR_INVALID_CALL", "it got a call that is not allowed. Start with Config::debug to see which"},
+};
+bool stopped(HRESULT result) {
+    return result == DXGI_ERROR_DEVICE_HUNG || result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET ||
+           result == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+}
+std::string utf8(const wchar_t* text) {
+    std::string out(std::size_t((std::max)(0, WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr))), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), int(out.size()), nullptr, nullptr);
+    while (!out.empty() && !out.back())
+        out.pop_back();
+    return out;
+}
+// Those that exist now, so that a failed call can ask them for the reason.
+struct Living {
+    std::mutex mutex;
+    std::vector<const Context*> all;
+};
+Living& living() {
+    static Living contexts;
+    return contexts;
+}
+} // namespace
+
 void check(HRESULT result, std::string_view action) {
-    if (FAILED(result))
-        throw std::runtime_error(
-            std::format("{} failed (HRESULT 0x{:08X})", action, static_cast<unsigned>(result)));
+    if (SUCCEEDED(result))
+        return;
+    if (stopped(result))
+        if (auto about = Context::anyLost())
+            throw gpu::DeviceLost(std::move(*about));
+    throw std::runtime_error(std::format("{} failed (HRESULT 0x{:08X})", action, static_cast<unsigned>(result)));
+}
+
+// ---- Marks ----
+
+void PassMarks::create(ID3D12Device5& device) {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 writes{};
+    D3D12_FEATURE_DATA_EXISTING_HEAPS heaps{};
+    if (FAILED(device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &writes, sizeof(writes))) ||
+        !(writes.WriteBufferImmediateSupportFlags & D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT) ||
+        FAILED(device.CheckFeatureSupport(D3D12_FEATURE_EXISTING_HEAPS, &heaps, sizeof(heaps))) || !heaps.Supported)
+        return;
+    // A heap has whole steps of 64 kB.
+    constexpr UINT64 STEP = 65536, BYTES = (UINT64(SLOTS) * PASSES * 2 * sizeof(UINT) + STEP - 1) / STEP * STEP;
+    memory.reset(VirtualAlloc(nullptr, SIZE_T(BYTES), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    const auto desc = bufferDesc(BYTES, D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER);
+    if (!memory || FAILED(device.OpenExistingHeapFromAddress(memory.get(), IID_PPV_ARGS(&heap))) ||
+        FAILED(device.CreatePlacedResource(heap.Get(), 0, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer)))) {
+        buffer.Reset(), heap.Reset(), memory.reset();
+        return;
+    }
+    (void)buffer->SetName(L"Pass marks");
+}
+void PassMarks::open() {
+    recording = ready();
+    if (!recording)
+        return;
+    auto& slot = slots[++ticket % SLOTS];
+    slot.names.clear();
+    slot.ticket = ticket;
+}
+void PassMarks::write(List& list, UINT place, D3D12_WRITEBUFFERIMMEDIATE_MODE mode) const {
+    const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER value{buffer->GetGPUVirtualAddress() + place * sizeof(UINT), ticket};
+    list.WriteBufferImmediate(1, &value, &mode);
+}
+UINT PassMarks::begin(List& list, const char* title) {
+    auto& slot = slots[ticket % SLOTS];
+    if (!recording || slot.names.size() >= PASSES)
+        return PASSES;
+    const auto pass = UINT(slot.names.size());
+    slot.names.push_back(title);
+    write(list, (ticket % SLOTS * PASSES + pass) * 2, D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN);
+    return pass;
+}
+void PassMarks::end(List& list, UINT pass) {
+    if (recording && pass < PASSES)
+        write(list, (ticket % SLOTS * PASSES + pass) * 2 + 1, D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT);
+}
+void PassMarks::tell(gpu::LostDevice& about) const {
+    if (!ready())
+        return;
+    // The oldest submission with a pass that has not ended.
+    const auto read = [&](UINT place) {
+        UINT value = 0;
+        std::memcpy(&value, static_cast<const std::byte*>(memory.get()) + place * sizeof(UINT), sizeof(value));
+        return value;
+    };
+    for (UINT age = (std::min)(SLOTS, ticket); age-- > 0;) {
+        const UINT number = ticket - age, first = number % SLOTS * PASSES;
+        const auto& slot = slots[number % SLOTS];
+        gpu::LostDevice found;
+        for (UINT pass = 0; pass < UINT(slot.names.size()); ++pass) {
+            const bool begun = read((first + pass) * 2) == number, ended = read((first + pass) * 2 + 1) == number;
+            (ended ? found.finished : begun ? found.running : found.waiting).emplace_back(slot.names[pass]);
+        }
+        if (found.running.empty() && found.waiting.empty() && age)
+            continue;
+        about.located = true;
+        about.finished = std::move(found.finished), about.running = std::move(found.running), about.waiting = std::move(found.waiting);
+        return;
+    }
+}
+
+std::optional<gpu::LostDevice> Context::lost() const {
+    const auto result = gpu ? gpu->GetDeviceRemovedReason() : S_OK;
+    if (SUCCEEDED(result))
+        return {};
+    gpu::LostDevice about{.adapter = name};
+    const auto* const known = std::ranges::find(REASONS, result, &Reason::code);
+    about.reason = known != std::end(REASONS) ? known->name : std::format("0x{:08X}", static_cast<unsigned>(result));
+    about.meaning = known != std::end(REASONS) ? known->meaning : "it gave no reason that is known";
+    marks.tell(about);
+    // Which memory a shader used wrongly. Recorded with Config::debug.
+    ComPtr<ID3D12DeviceRemovedExtendedData> data;
+    D3D12_DRED_PAGE_FAULT_OUTPUT fault{};
+    if (SUCCEEDED(gpu.As(&data)) && SUCCEEDED(data->GetPageFaultAllocationOutput(&fault)) && fault.PageFaultVA) {
+        const auto collect = [&](const D3D12_DRED_ALLOCATION_NODE* node, const char* when) {
+            for (; node && about.memory.size() < 32; node = node->pNext)
+                about.memory.push_back((node->ObjectNameW ? utf8(node->ObjectNameW) : node->ObjectNameA ? node->ObjectNameA : "without a name") + std::string(when));
+        };
+        collect(fault.pHeadExistingAllocationNode, "");
+        collect(fault.pHeadRecentFreedAllocationNode, " (no longer there)");
+        if (about.memory.empty())
+            about.memory.push_back(std::format("nothing at 0x{:X}", fault.PageFaultVA));
+    }
+    return about;
+}
+std::optional<gpu::LostDevice> Context::anyLost() {
+    const std::lock_guard guard(living().mutex);
+    for (const auto* const each : living().all)
+        if (auto about = each->lost())
+            return about;
+    return {};
 }
 
 void Descriptors::create(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count) {
@@ -38,33 +180,39 @@ D3D12_GPU_DESCRIPTOR_HANDLE Descriptors::gpu(UINT index) const {
     return {heap->GetGPUDescriptorHandleForHeapStart().ptr + UINT64(index) * stride};
 }
 
-Context::Context(bool validate, DXGI_GPU_PREFERENCE preference) {
+Context::Context(const Choice& choice) {
+    const bool validate = choice.validate || choice.validateShaders;
     if (validate) {
         ComPtr<ID3D12Debug> debug;
         check(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)), "Enable Graphics Tools validation");
         debug->EnableDebugLayer();
+        if (ComPtr<ID3D12Debug1> shaders; choice.validateShaders && SUCCEEDED(debug.As(&shaders)))
+            shaders->SetEnableGPUBasedValidation(TRUE);
+        if (ComPtr<ID3D12DeviceRemovedExtendedDataSettings> records; SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&records))))
+            records->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
     }
     check(CreateDXGIFactory2(validate ? DXGI_CREATE_FACTORY_DEBUG : 0U, IID_PPV_ARGS(&factory)),
           "Create DXGI factory");
     for (UINT index = 0;; ++index) {
         ComPtr<IDXGIAdapter3> candidate;
-        const HRESULT result =
-            factory->EnumAdapterByGpuPreference(index, preference, IID_PPV_ARGS(&candidate));
+        const HRESULT result = !choice.software ? factory->EnumAdapterByGpuPreference(index, choice.preference, IID_PPV_ARGS(&candidate))
+                               : index          ? DXGI_ERROR_NOT_FOUND
+                                                : factory->EnumWarpAdapter(IID_PPV_ARGS(&candidate));
         if (result == DXGI_ERROR_NOT_FOUND)
             break;
         check(result, "Enumerate DXGI adapters");
         DXGI_ADAPTER_DESC1 desc{};
         check(candidate->GetDesc1(&desc), "Query adapter");
-        if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0)
+        if (!choice.software && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0)
             continue;
-        char utf8[512]{};
-        if (WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, utf8, sizeof(utf8), nullptr, nullptr) == 0)
+        const auto title = utf8(desc.Description);
+        if (title.empty())
             throw std::runtime_error("Invalid DXGI adapter name");
         const HRESULT made = D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&gpu));
         if (FAILED(made)) {
             // A busy card can refuse. Another one is slower and draws a slightly different picture.
-            std::fprintf(stderr, "%s did not start Direct3D 12 (0x%08lX). Looking for another graphics card.\n", utf8,
-                         static_cast<unsigned long>(made));
+            render::writeLog(render::LogLevel::warning, "gpu",
+                             std::format("{} did not start Direct3D 12 (0x{:08X}). Looking for another graphics card.", title, static_cast<unsigned>(made)));
             continue;
         }
         D3D12_FEATURE_DATA_SHADER_MODEL shaders{D3D_SHADER_MODEL_6_5};
@@ -80,13 +228,21 @@ Context::Context(bool validate, DXGI_GPU_PREFERENCE preference) {
         D3D12_FEATURE_DATA_D3D12_OPTIONS7 newer{}; // Windows that knows them knows the flag.
         notZeroed = SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &newer, sizeof(newer)));
         adapter = std::move(candidate);
-        name = utf8;
+        name = title;
         break;
     }
     if (!adapter)
-        throw std::runtime_error("A hardware Direct3D 12 adapter with Shader Model 6.5 is required");
-    if (validate)
+        throw std::runtime_error(choice.software ? "The software adapter of this Windows has no Shader Model 6.5"
+                                                 : "A hardware Direct3D 12 adapter with Shader Model 6.5 is required");
+    if (validate) {
         check(gpu.As(&info), "Query D3D12 validation messages");
+        if (IsDebuggerPresent()) {
+            (void)info->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, TRUE);
+            (void)info->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
+        }
+    }
+    if (choice.mark || validate)
+        marks.create(*gpu.Get());
     BOOL canTear = FALSE;
     tearing = SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &canTear,
                                                      sizeof(canTear))) &&
@@ -99,14 +255,25 @@ Context::Context(bool validate, DXGI_GPU_PREFERENCE preference) {
     event.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
     if (!event)
         throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Fence event");
+    const std::lock_guard guard(living().mutex);
+    living().all.push_back(this);
 }
 
 Context::~Context() {
+    {
+        const std::lock_guard guard(living().mutex);
+        std::erase(living().all, this);
+    }
     try {
-        wait(submitted);
-        diagnostics();
+        if (FAILED(gpu->GetDeviceRemovedReason()))
+            (void)messages(); // There is nothing to wait for, and the game has heard why.
+        else
+            wait(submitted), diagnostics();
+        for (const auto& [text, times] : heard)
+            if (times > 1)
+                render::writeLog(render::LogLevel::info, "gpu", std::format("{} times: {}", times, text));
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "%s\n", e.what());
+        render::writeLog(render::LogLevel::error, "gpu", e.what());
     }
 }
 
@@ -127,8 +294,10 @@ void Context::wait(UINT64 serial) {
             throw std::runtime_error("GPU fence wait failed");
     }
     if (fence->GetCompletedValue() == std::numeric_limits<UINT64>::max()) {
-        diagnostics();
-        check(gpu->GetDeviceRemovedReason(), "Graphics device lost");
+        (void)messages();
+        if (auto about = lost())
+            throw gpu::DeviceLost(std::move(*about));
+        throw std::runtime_error("The graphics card stopped without a reason");
     }
 }
 
@@ -139,9 +308,13 @@ void Context::drain() {
 }
 
 void Context::diagnostics() {
+    if (const auto error = messages(); !error.empty())
+        throw std::runtime_error("D3D12 validation error: " + error);
+}
+std::string Context::messages() {
+    std::string error;
     if (!info)
-        return;
-    bool error = false;
+        return error;
     const auto count = info->GetNumStoredMessagesAllowedByRetrievalFilter();
     for (UINT64 i = 0; i < count; ++i) {
         SIZE_T size = 0;
@@ -149,13 +322,24 @@ void Context::diagnostics() {
         std::vector<std::byte> bytes(size);
         auto* msg = reinterpret_cast<D3D12_MESSAGE*>(bytes.data());
         check(info->GetMessage(i, msg, &size), "Query validation");
-        if (msg->Severity <= D3D12_MESSAGE_SEVERITY_WARNING)
-            std::fprintf(stderr, "D3D12 [%u] %s\n", static_cast<unsigned>(msg->ID), msg->pDescription);
-        error |= msg->Severity <= D3D12_MESSAGE_SEVERITY_ERROR;
+        const bool bad = msg->Severity <= D3D12_MESSAGE_SEVERITY_ERROR;
+        auto text = std::format("D3D12 [{}] {}", static_cast<unsigned>(msg->ID), msg->pDescription);
+        if (bad && error.empty())
+            error = text;
+        // Many come in every frame. The first one is told, and the count at the end.
+        if (const auto known = heard.find(text); known != heard.end()) {
+            ++known->second;
+            continue;
+        }
+        render::writeLog(bad                                                    ? render::LogLevel::error
+                         : msg->Severity == D3D12_MESSAGE_SEVERITY_WARNING ? render::LogLevel::warning
+                                                                           : render::LogLevel::detail,
+                         "gpu", text);
+        if (heard.size() < 1000)
+            heard.emplace(std::move(text), 1u);
     }
     info->ClearStoredMessages();
-    if (error)
-        throw std::runtime_error("D3D12 validation error");
+    return error;
 }
 
 UINT64 Context::allocated() const {

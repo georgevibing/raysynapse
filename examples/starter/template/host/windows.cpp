@@ -45,6 +45,8 @@ constexpr const char* usage = R"(Options
   --no-vsync      Do not wait for the display
   --uncompressed-textures  Transcode universal textures to RGBA8 instead of BC7
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
+  --debug-shaders The same, and check what shaders read and write. Very slow
+  --software      Draw with the processor, for a test without a graphics card. Very slow
   --hdr-probe N   Play N scripted frames in the window, press 5 at a third and two thirds
                   of them and print the output state every 30 frames and after each press
 )";
@@ -74,7 +76,7 @@ struct Options {
     fs::path capture, frames, state, script, outDir, report;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     std::string locale = "en-US";
-    bool vsync = true, debug = false, help = false, uncompressedTextures = false;
+    bool vsync = true, debug = false, debugShaders = false, software = false, help = false, uncompressedTextures = false;
     std::optional<host::Preset> quality;
     bool qualitySet = false; // Scripted captures keep their original size unless explicitly overridden.
 };
@@ -106,6 +108,10 @@ Options parse(int argc, wchar_t** argv) {
             out.uncompressedTextures = true;
         else if (arg == L"--debug")
             out.debug = true;
+        else if (arg == L"--debug-shaders")
+            out.debug = out.debugShaders = true;
+        else if (arg == L"--software")
+            out.software = true;
         else if (arg == L"--smoke")
             out.smoke = number(next());
         else if (arg == L"--tour")
@@ -155,6 +161,9 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
                                .window = window};
     config.vsync = options.vsync;
     config.debug = options.debug;
+    config.debugShaders = options.debugShaders;
+    config.softwareAdapter = options.software;
+    config.markPasses = true; // Then a crash says which pass was running.
     config.forceUncompressedTextures = options.uncompressedTextures;
     host::preset = options.quality.value_or(host::Preset::high);
     host::locale = options.locale.empty() ? "en-US" : options.locale;

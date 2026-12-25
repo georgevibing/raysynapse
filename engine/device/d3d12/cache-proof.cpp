@@ -92,7 +92,7 @@ std::byte digit(char c) {
 }
 
 void run(const fs::path& shaders, bool debug) {
-    Context context(debug);
+    Context context({.validate = debug});
     const Directory directory;
     cache::Stats expected;
     const auto matches = [&](const char* what) { require(cache::stats() == expected, what); };

@@ -710,7 +710,7 @@ function parseD3D12DebugMessages(stderr) {
   const problems = [];
   for (const raw of String(stderr ?? '').split(/\r?\n/)) {
     const line = raw.trim();
-    if (/^D3D12 \[\d+\]/.test(line) || /^D3D12 (?:ERROR|WARNING|CORRUPTION):/i.test(line)) {
+    if (/^(?:gpu: )?D3D12 \[\d+\]/.test(line) || /^D3D12 (?:ERROR|WARNING|CORRUPTION):/i.test(line)) {
       problems.push(makeProblem('RS-RUN-D3D12-DEBUG', { stage: 'run', message: line }));
     }
   }

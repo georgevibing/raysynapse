@@ -26,13 +26,17 @@ class PassTimer {
         Submission(PassTimer& owner, Context& context) : timer(owner) {
             timer.open(context);
             current = timer.slot ? &timer : nullptr;
+            context.marks.open();
+            marks = context.marks.ready() ? &context.marks : nullptr;
         }
         ~Submission() {
             timer.slot = nullptr;
             current = nullptr;
+            leave();
         }
         // As the last command of the list.
         void close(List& list) {
+            leave();
             current = nullptr;
             if (const auto* const own = timer.slot; own && !own->names.empty())
                 list.ResolveQueryData(timer.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, own->first, 2 * UINT(own->names.size()),
@@ -48,6 +52,11 @@ class PassTimer {
         Submission& operator=(const Submission&) = delete;
 
       private:
+        static void leave() {
+            if (marks)
+                marks->close();
+            marks = nullptr;
+        }
         PassTimer& timer;
     };
 
@@ -61,6 +70,7 @@ class PassTimer {
         std::uint64_t ticket = 0;
     };
     static inline PassTimer* current = nullptr;
+    static inline PassMarks* marks = nullptr;
 
     void open(Context& context) {
         slot = nullptr;
@@ -131,6 +141,8 @@ class [[nodiscard]] TimedPass {
   public:
     TimedPass(List& target, const char* name) : list(&target) {
         mark(name);
+        if (PassTimer::marks)
+            marked = PassTimer::marks->begin(target, name);
         auto* const timer = PassTimer::current;
         if (!timer || timer->slot->names.size() >= PassTimer::PASSES)
             return;
@@ -146,6 +158,8 @@ class [[nodiscard]] TimedPass {
             return;
         if (queries)
             list->EndQuery(queries, D3D12_QUERY_TYPE_TIMESTAMP, query + 1);
+        if (PassTimer::marks)
+            PassTimer::marks->end(*list, marked);
         list->EndEvent();
         list = nullptr;
     }
@@ -164,6 +178,6 @@ class [[nodiscard]] TimedPass {
 
     List* list;
     ID3D12QueryHeap* queries = nullptr;
-    UINT query = 0;
+    UINT query = 0, marked = PassMarks::PASSES;
 };
 } // namespace engine::gpu::d3d12

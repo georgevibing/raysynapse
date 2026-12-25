@@ -244,10 +244,12 @@ async function boot() {
   status.adapter = { vendor: support.adapter.info?.vendor ?? '', architecture: support.adapter.info?.architecture ?? '',
     description: support.adapter.info?.description ?? '' };
   device = support.device;
-  device.lost.then((info) => {
+  device.lost.then(async (info) => {
     const reason = info?.reason || 'unknown';
     const message = info?.message || '';
-    status.deviceLost = { reason, message };
+    await null; // The renderer hears it too.
+    const report = runtime?._lostGame ? JSON.parse(runtime.UTF8ToString(runtime._lostGame())) : null;
+    status.deviceLost = { reason, message, report };
     fail(`The graphics device was lost (reason: ${reason}). Reload the page.${message ? ' ' + message : ''}`);
   });
   device.addEventListener('uncapturederror', (event) => fail('Graphics error. ' + event.error.message));

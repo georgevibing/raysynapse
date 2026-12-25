@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 410,
-  totalMaxLines: 4100, // An agent reads the index and one or two pages, never all.
+  totalMaxLines: 4300, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -222,9 +222,9 @@ export const MODULES = Object.freeze([
     id: 'debug',
     title: 'Debugging Tools',
     target: 'engine::render',
-    include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, console.hpp, console-panel.hpp, debug-draw.hpp, ../device/picture-layers.hpp',
-    summary: 'A profiler for the game and the graphics card, a console and a log, shapes and words in the world, and the layers of a picture.',
-    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/console.hpp', 'engine/render/console-panel.hpp', 'engine/render/debug-draw.hpp', 'engine/device/picture-layers.hpp'],
+    include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, console.hpp, console-panel.hpp, debug-draw.hpp, ../device/picture-layers.hpp, ../device/lost-device.hpp',
+    summary: 'A profiler for the game and the graphics card, a console and a log, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card.',
+    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/console.hpp', 'engine/render/console-panel.hpp', 'engine/render/debug-draw.hpp', 'engine/device/picture-layers.hpp', 'engine/device/lost-device.hpp'],
     skipSymbols: new Set(),
   },
 ]);

@@ -26,6 +26,7 @@ class PassTimer {
         explicit Submission(PassTimer& owner) : timer(owner) {
             timer.open();
             current = timer.slot ? &timer : nullptr;
+            passes.clear();
         }
         ~Submission() {
             if (timer.slot)
@@ -44,6 +45,8 @@ class PassTimer {
 
     // Null for a pass that is not timed.
     static const wgpu::PassTimestampWrites* next(wgpu::StringView label) {
+        if (passes.size() < PASSES)
+            passes.push_back(label.data ? label.data : "Pass");
         if (!current || current->slot->names.size() >= PASSES)
             return nullptr;
         auto& timer = *current;
@@ -52,6 +55,9 @@ class PassTimer {
         timer.writes = {.querySet = timer.queries, .beginningOfPassWriteIndex = at, .endOfPassWriteIndex = at + 1};
         return &timer.writes;
     }
+
+    // The names of the newest submission, for the report of a lost device.
+    [[nodiscard]] static const std::vector<const char*>& last() { return passes; }
 
   private:
     enum class State { free, pending, ready, failed };
@@ -66,6 +72,7 @@ class PassTimer {
     static constexpr unsigned QUERIES = 2 * PASSES;
     static constexpr std::uint64_t BYTES = QUERIES * sizeof(std::uint64_t);
     static inline PassTimer* current = nullptr;
+    static inline std::vector<const char*> passes;
 
     void open() {
         slot = nullptr;

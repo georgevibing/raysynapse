@@ -122,6 +122,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [See the layers of a picture](picture-layers.md) | Yes | Yes | Developer tools | See guide | Show colour, roughness, light, shadow maps, texture levels, overdraw or broken numbers alone, by name or with a key. Nothing while off. Ray tracing has the layers of the light only. |
 | [Find what makes a frame slow](profiler.md) | Yes | Yes | Opt-in | See guide | Times of the game and of every pass, what holds the frame back, and why it stuttered. On the screen, in code and as a file for a timeline viewer. Browsers round to 0.1 ms. |
 | [Change the game while it runs](console.md) | Yes | Yes | Opt-in | See guide | A console with your settings and commands over the picture, and a log. The same lines work from a script. No keyboard on a touchscreen. |
+| [Know why the graphics card failed](graphics-failures.md) | Yes | Yes | Developer tools | See guide | The reason in words and the steps that were running. Browsers do not tell the step, so there the last frame is named. Mistakes go to the log. |
 | [Count what each camera draws](frame-stats.md) | Yes | Yes | Opt-in | See guide | Draws, triangles and target memory on the processor. A cap for the frame rate. |
 | [Run particles](fx.md) | Yes | Yes | Opt-in | See guide | Use an explicit particle budget. Simulation and draw costs scale with live count. |
 

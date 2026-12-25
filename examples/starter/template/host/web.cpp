@@ -215,6 +215,13 @@ EMSCRIPTEN_KEEPALIVE const char* profileGame() {
     text = profiler ? profiler->json() : "null";
     return text.c_str();
 }
+// What is known about the graphics card if it has stopped.
+EMSCRIPTEN_KEEPALIVE const char* lostGame() {
+    static std::string text;
+    const auto lost = game ? game->renderer().lost() : std::nullopt;
+    text = lost ? lost->json() : "null";
+    return text.c_str();
+}
 EMSCRIPTEN_KEEPALIVE const char* gameFailure() {
     return message.c_str();
 }

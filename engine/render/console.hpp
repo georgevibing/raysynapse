@@ -55,7 +55,7 @@ inline void appendQuoted(std::string& out, std::string_view text) { // As JSON.
 } // namespace detail
 
 // Keeps the last lines in memory and passes each one on. Any thread may write. The renderer writes to the
-// active log. Without one, its warnings and errors go to the standard error output.
+// active log. Warnings and errors that nobody takes with pass() go to the standard error output.
 class Log {
   public:
     using Sink = std::function<void(const LogLine&)>;
@@ -87,6 +87,8 @@ class Log {
         lines.push_back({++count, seconds, level, std::string(topic), std::string(text)});
         if (sink)
             sink(lines.back());
+        else if (level >= LogLevel::warning)
+            print(topic, text);
     }
     // Takes lines of a topic from this level on. Without a topic it holds for all that have no level of their own.
     void show(LogLevel from, std::string_view topic = {}) {
@@ -131,6 +133,10 @@ class Log {
         return out + "]";
     }
 
+    static void print(std::string_view topic, std::string_view text) {
+        std::fprintf(stderr, "%.*s: %.*s\n", int(topic.size()), topic.data(), int(text.size()), text.data());
+    }
+
   private:
     static std::atomic<Log*>& current() {
         static std::atomic<Log*> log{nullptr};
@@ -151,7 +157,7 @@ inline void writeLog(LogLevel level, std::string_view topic, std::string_view te
     if (auto* const active = Log::active())
         active->write(level, topic, text);
     else if (level >= LogLevel::warning)
-        std::fprintf(stderr, "%.*s: %.*s\n", int(topic.size()), topic.data(), int(text.size()), text.data());
+        Log::print(topic, text);
 }
 
 struct ConsoleRange {

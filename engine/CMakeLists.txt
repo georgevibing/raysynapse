@@ -222,7 +222,7 @@ if(BUILD_TESTING)
     endforeach()
     # CPU contracts for device-side helpers. They need only the header-only
     # render core, so they run without a GPU on every platform.
-    foreach(component IN ITEMS hud frame-stats pacing cull output focus texture-format vertex-motion ambient-occlusion fog volume reflections raster-options light-points contact-shadows clusters hidden)
+    foreach(component IN ITEMS hud frame-stats lost-device pacing cull output focus texture-format vertex-motion ambient-occlusion fog volume reflections raster-options light-points contact-shadows clusters hidden)
         set(test engine-${component}-tests)
         add_executable(${test} device/${component}-tests.cpp)
         target_link_libraries(${test} PRIVATE engine::render)

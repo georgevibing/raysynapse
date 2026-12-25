@@ -1029,8 +1029,8 @@ struct Pipeline::Impl {
 #endif
 
     Impl(render::Scene& scene, const Config& config, Quality& quality)
-        : context(config.debug, config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
-                                                        : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
+        : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter,
+                   .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE}),
           scene(scene), skin(scene) {
         using namespace d3d12;
         moving = detail::movingShaders(config.shaderDirectory, quality);
@@ -3396,6 +3396,12 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
 }
 std::string Pipeline::adapter() const {
     return impl_->context.name;
+}
+std::optional<LostDevice> Pipeline::lost() const {
+    return impl_->context.lost();
+}
+void Pipeline::loseDevice() {
+    impl_->context.gpu->RemoveDevice();
 }
 TextureStats Pipeline::textureStats() const {
     return impl_->geometry.textureStats();
