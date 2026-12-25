@@ -652,6 +652,8 @@ void cameraVersions() {
             "Spots without shadows have their own loop");
     require(one([](auto& f) { f.bounce = {1, 1.5f, 0, 8}; }) == PART_BOUNCE, "Bounce map");
     require(one([](auto& f) { f.cutaways[0].place.w = 1; }) == PART_CUTAWAYS, "A soft hole");
+    require(one([](auto& f) { f.contact = {8, 640, 1, 0}; }) == PART_CONTACT, "Contact shadows of the sun");
+    require(one([](auto& f) { f.contact = {8, 640, 0, 360}; }) == PART_CONTACT_LAMPS, "And those of lamps at night");
     require(one([](auto& f) { f.bounce = {1, 1.5f, 0, -40}; }) == 0 && one([](auto& f) { f.bounce = {0, 1.5f, 0, 8}; }) == 0 &&
                 one([](auto& f) { f.bounce = {1, 0, 0, 8}; }) == 0,
             "A probe grid, no weight or no radius leaves the bounce map unread");

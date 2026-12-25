@@ -248,7 +248,8 @@ pipeline.setShadowPages({.lights = {0}, .divisions = 1});
 - **Moving things.** Moving casters or lights redraw the pages they touch.
 - **Once per frame.** Choose the lights before the first `renderTo`.
 - **Pages per light.** With `divisions = 1`, a spot up to 60° half-angle needs one page. A wider spot or a point light needs six.
-- **Lamp meshes.** A light inside an opaque lamp mesh is blocked by it. Leave that light out of the list or clear `castsShadow` on the mesh.
+- **Fine shadows.** [Contact shadows](contact-shadows.md#light-a-scene-with-lamps) work for these lamps too.
+- **Lamp meshes.** An opaque lamp mesh blocks the light inside it. Leave that light out or clear `castsShadow` on the mesh.
 
 | `Quality::pageFilter` | Edges | Needs |
 |---|---|---|

@@ -135,6 +135,14 @@ export const TARGETS = Object.freeze({
     native: {make: "physics-yard", exe: "out/physics-yard/player/physics-yard.exe"},
     web: {make: "physics-yard-web", player: "out/physics-yard-web/player", server: "site"},
   },
+  "toy-town": {
+    title: "Toy Town",
+    summary: "Two hundred wooden people run errands and find another way when you put a crate in front of them",
+    aliases: ["town", "navigation", "pathfinding"],
+    guide: "examples/toy-town/README.md",
+    native: {make: "toy-town", exe: "out/toy-town/player/toy-town.exe"},
+    web: {make: "toy-town-web", player: "out/toy-town-web/player", server: "site"},
+  },
   hills: {
     title: "Hills",
     summary: "The robot walks over generated hills with a painted path, ground layers and tracks it leaves",

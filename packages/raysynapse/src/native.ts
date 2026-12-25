@@ -38,6 +38,7 @@ export interface NativeRenderer {
   fitBodyShade(model: number, most: number): boolean;
   bakeThickness(model: number, material: string, most: number, size: number): boolean;
   fitCornea(model: number, material: string): boolean;
+  triangles(model: number): Float32Array | null;
   reshape(model: number, first: number, count: number, positions: number, normals: number): boolean;
   setTexture(model: number, material: string, map: number, width: number, height: number, pixels: number): boolean;
   bounds(model: number, clip: number, seconds: number): number;
@@ -116,6 +117,7 @@ export interface NativeRenderer {
   diffuseBytes(): number;
   occlusionTraced(): boolean;
   contactShadows(): boolean;
+  contactLamps(): number;
   coatMapsLimited(): boolean;
 }
 interface Functions {

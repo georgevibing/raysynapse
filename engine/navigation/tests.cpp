@@ -1,0 +1,808 @@
+// The ground, ways on it, and what changes it. Ways are compared with a second search that shares nothing with the first.
+#include "map.hpp"
+#include "test-scenes.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <queue>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+using namespace engine::navigation;
+using detail::nobody;
+
+#define CHECK(...) \
+    do { \
+        if (!(__VA_ARGS__)) { \
+            std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); \
+            std::exit(1); \
+        } \
+    } while (false)
+
+namespace {
+template <class F> std::string refusal(F&& f) {
+    try {
+        f();
+    } catch (const std::invalid_argument& error) {
+        return error.what();
+    }
+    return {};
+}
+struct Dice { // The same on every platform.
+    std::uint32_t state = 1;
+    float operator()() {
+        state = state * 1664525 + 1013904223;
+        return float(state >> 8) / 16777216.f;
+    }
+};
+// A floor from one corner to the other, half a metre thick.
+void floor(test::Level& out, float x0, float z0, float x1, float z1, float y = 0) { test::box(out, {}, {x0, y - .5f, z0}, {x1, y, z1}); }
+Triangles view(const test::Level& level, std::uint8_t kind = 0) { return {.points = level.points, .indices = level.indices, .kind = kind}; }
+float flatLength(const Path& path) {
+    float out = 0;
+    for (std::size_t i = 1; i < path.corners.size(); ++i)
+        out += detail::length(detail::flat(path.corners[i].at - path.corners[i - 1].at));
+    return out;
+}
+
+// The shortest way over many points on all shared edges. A little too long, and never too short.
+struct Dense {
+    const detail::World& w;
+    std::vector<glm::vec2> at;
+    std::vector<std::array<std::uint32_t, 2>> of;
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> in;
+    explicit Dense(const Map& map, float gap = .15f) : w(Access::of(map)) {
+        for (std::uint32_t slot = 0; slot < w.slots.size(); ++slot)
+            for (std::uint32_t i = 0; i < w.slots[slot].polys.size(); ++i) {
+                const auto polygon = slot << 12 | i;
+                const auto all = w.sides(polygon);
+                for (std::size_t k = 0; k < all.size(); ++k) {
+                    if (all[k].to == nobody || all[k].to < polygon)
+                        continue;
+                    const auto a = all[k].at, b = all[(k + 1) % all.size()].at;
+                    const int parts = std::max(1, int(std::ceil(detail::length(b - a) / gap)));
+                    for (int j = 0; j <= parts; ++j) {
+                        in[polygon].push_back(std::uint32_t(at.size())), in[all[k].to].push_back(std::uint32_t(at.size()));
+                        at.push_back(a + (b - a) * (float(j) / float(parts))), of.push_back({polygon, all[k].to});
+                    }
+                }
+            }
+    }
+    float cost(const Spot& from, const Spot& to, const Who& who = {}) const {
+        const auto a = detail::flat(from.at), b = detail::flat(to.at);
+        const auto price = [&](std::uint32_t p) { return w.allows(w.poly(p), who) ? who.price[w.poly(p).kind] : never; };
+        float best = from.polygon == to.polygon ? detail::length(b - a) * price(from.polygon) : 1e30f;
+        std::vector<float> dist(at.size(), 1e30f);
+        std::priority_queue<std::pair<float, std::uint32_t>> open;
+        const auto reach = [&](std::uint32_t i, float cost) {
+            if (cost < dist[i] - 1e-6f)
+                dist[i] = cost, open.emplace(-cost, i);
+        };
+        if (const auto here = in.find(from.polygon); here != in.end())
+            for (const auto i : here->second)
+                reach(i, detail::length(at[i] - a) * price(from.polygon));
+        while (!open.empty()) {
+            const auto [minus, i] = open.top();
+            open.pop();
+            if (-minus > dist[i] || -minus >= best)
+                continue;
+            for (const auto p : of[i]) {
+                if (!(price(p) < never))
+                    continue;
+                if (p == to.polygon)
+                    best = std::min(best, dist[i] + detail::length(b - at[i]) * price(p));
+                for (const auto j : in.at(p))
+                    reach(j, dist[i] + detail::length(at[j] - at[i]) * price(p));
+            }
+        }
+        return best;
+    }
+};
+std::uint64_t groundHash(const Map& map) {
+    std::uint64_t out = 0;
+    const auto& w = Access::of(map);
+    std::vector<std::pair<std::pair<int, int>, std::uint64_t>> all;
+    for (const auto& slot : w.slots)
+        if (slot.tile)
+            all.push_back({{slot.z, slot.x}, detail::hash(detail::bytesOf(*slot.tile))});
+    std::ranges::sort(all);
+    for (const auto& [at, sum] : all)
+        out = detail::hash(std::as_bytes(std::span(&sum, 1)), out);
+    return out;
+}
+
+// What hangs together, found again from nothing. The map only looks at what is near to a change.
+std::string wrongParts(const Map& map) {
+    const auto& w = Access::of(map);
+    std::vector<std::uint32_t> all, stack;
+    for (std::uint32_t slot = 0; slot < w.slots.size(); ++slot)
+        for (std::uint32_t i = 0; i < w.slots[slot].polys.size(); ++i)
+            all.push_back(slot << 12 | i);
+    const auto parts = [&](const auto& joined, const auto& label, const char* what) { // The same parts, and different labels for different ones.
+        std::unordered_map<std::uint32_t, std::uint32_t> part, labels;
+        for (const auto first : all) {
+            if (part.contains(first))
+                continue;
+            const auto own = label(first);
+            if (!own || !labels.emplace(own, first).second)
+                return std::string(what) + (own ? ": two parts have one label" : ": a part has no label");
+            for (stack.assign(1, first), part[first] = first; !stack.empty();) {
+                const auto one = stack.back();
+                stack.pop_back();
+                if (label(one) != own)
+                    return std::string(what) + ": one part has two labels";
+                joined(one, [&](std::uint32_t next) {
+                    if (part.emplace(next, first).second)
+                        stack.push_back(next);
+                });
+            }
+        }
+        return std::string();
+    };
+    const auto beside = [&](std::uint32_t one, const auto& visit) {
+        for (const auto& side : w.sides(one))
+            if (side.to != nobody)
+                visit(side.to);
+    };
+    auto why = parts([&](std::uint32_t one, const auto& visit) {
+        beside(one, visit);
+        for (const auto& [number, link] : w.links)
+            if (link.from == one || link.to == one)
+                visit(link.from), visit(link.to);
+    }, [&](std::uint32_t one) { return w.pieces[w.poly(one).piece].island; }, "islands");
+    if (why.empty())
+        why = parts([&](std::uint32_t one, const auto& visit) {
+            beside(one, [&](std::uint32_t next) {
+                if (w.poly(next).kind == w.poly(one).kind && w.poly(next).door == w.poly(one).door)
+                    visit(next);
+            });
+        }, [&](std::uint32_t one) { return w.pieces[w.poly(one).piece].together; }, "together");
+    // Dead ends.
+    std::unordered_map<std::uint32_t, bool> dead, linked;
+    for (const auto& [number, link] : w.links)
+        if (link.from != nobody)
+            linked[link.from] = linked[link.to] = true;
+    for (bool more = true; more;) {
+        more = false;
+        for (const auto one : all) {
+            int ways = 0;
+            beside(one, [&](std::uint32_t next) { ways += !dead[next]; });
+            if (!dead[one] && ways < 2 && !linked[one])
+                dead[one] = more = true;
+        }
+    }
+    for (const auto one : all) {
+        if (bool(w.poly(one).blind) != dead[one])
+            return "a dead end is " + std::string(dead[one] ? "not known" : "none any more");
+        if (w.poly(one).links != linked[one])
+            return "a link is " + std::string(linked[one] ? "not known" : "gone");
+        beside(one, [&](std::uint32_t next) {
+            if (dead[one] && dead[next] && w.poly(one).blind != w.poly(next).blind)
+                why = "one dead end has two numbers";
+        });
+    }
+    // Everything that was given out of the long arrays belongs to somebody.
+    std::size_t sides = 0, pieces = 0, uses = 0;
+    for (const auto& slot : w.slots)
+        if (slot.tile)
+            sides += w.sideRanges.size(std::uint32_t(slot.sides.size())), pieces += w.pieceRanges.size(slot.tile->pieces), uses += slot.sides.size();
+    for (const auto& [size, holes] : w.sideRanges.free)
+        sides += size * holes.size();
+    for (const auto& [size, holes] : w.pieceRanges.free)
+        pieces += size * holes.size();
+    for (const auto& corner : w.corners)
+        uses -= corner.uses;
+    if (sides != w.sideRanges.end || pieces != w.pieceRanges.end || uses || w.vertices.size() + w.freeCorners.size() + 1 != w.corners.size())
+        return "something was not given back";
+    return why;
+}
+
+void slopesAndSteps() { // What the body can do, and nothing else.
+    for (int degrees = 10; degrees <= 55; degrees += 5) {
+        test::Level level;
+        const float up = std::tan(float(degrees) * .0174532925f) * 4;
+        floor(level, -4, -4, 4, 0), test::ramp(level, {{-2, 0, 0}}, 4, 4, up), floor(level, -4, 4, 4, 8, up);
+        Map map;
+        map.add(view(level)), map.finish();
+        CHECK(map.reaches({0, 0, -2}, {0, up, 6}) == (degrees <= 45)); // 50 is the limit itself, and may be either.
+        if (degrees > 50)
+            CHECK(map.path({0, 0, -2}, {0, up, 6}).is == Is::ends);
+    }
+    for (const float step : {.1f, .3f, .38f, .5f, .8f}) {
+        test::Level level;
+        floor(level, -4, -4, 4, 0), floor(level, -4, 0, 4, 4, step);
+        Map map;
+        map.add(view(level)), map.finish();
+        CHECK(map.reaches({0, 0, -2}, {0, step, 2}) == (step <= .4f));
+    }
+    { // A low place, a gap that is too narrow, and one that is not.
+        test::Level level;
+        floor(level, -6, -6, 6, 6), test::box(level, {}, {-6, 0, -.1f}, {-.25f, 3, .1f}), test::box(level, {}, {.25f, 0, -.1f}, {6, 3, .1f});
+        Map narrow;
+        narrow.add(view(level)), narrow.finish();
+        CHECK(!narrow.reaches({0, 0, -3}, {0, 0, 3}));
+        test::Level wide;
+        floor(wide, -6, -6, 6, 6), test::box(wide, {}, {-6, 0, -.1f}, {-.45f, 3, .1f}), test::box(wide, {}, {.45f, 0, -.1f}, {6, 3, .1f}), test::box(wide, {}, {-1, 1.5f, -.1f}, {1, 3, .1f});
+        Map low;
+        low.add(view(wide)), low.finish();
+        CHECK(!low.reaches({0, 0, -3}, {0, 0, 3}));
+        Map child({.body = {.radius = .3f, .height = 1.3f}});
+        child.add(view(wide)), child.finish();
+        CHECK(child.reaches({0, 0, -3}, {0, 0, 3}));
+    }
+}
+
+void wrongUse() {
+    CHECK(refusal([] { Map({.body = {.radius = -1}}); }).contains("radius"));
+    CHECK(refusal([] { Map({.body = {.slope = 2}}); }).contains("85 degrees"));
+    CHECK(refusal([] { Map({.cell = .3f}); }).contains("half of the radius"));
+    CHECK(refusal([] { Map({.body = {.step = .2f, .slope = 1.2f}, .cell = .1f}); }).contains("Use a smaller Settings::cell"));
+    CHECK(Map({.body = {.step = .2f, .slope = 1.2f}}).settings().cell < .04f && Map({.body = {.radius = 1}}).settings().cell < .15f && Map().settings().cell == .3f / 3); // Chosen, they fit.
+    CHECK(refusal([] { Map({.tile = 200}); }).contains("16 to 96"));
+    Map map;
+    const std::vector<glm::vec3> points{{0, 0, 0}, {1, 0, 0}, {0, 0, 1}};
+    const std::vector<std::uint32_t> far{0, 1, 7}, two{0, 1};
+    CHECK(refusal([&] { map.add({.points = points, .indices = far}); }).contains("uses point 7"));
+    CHECK(refusal([&] { map.add({.points = points, .indices = two}); }).contains("three corners"));
+    const std::vector<glm::vec3> broken{{0, 0, 0}, {NAN, 0, 0}, {0, 0, 1}};
+    const std::vector<std::uint32_t> all{0, 1, 2};
+    CHECK(refusal([&] { map.add({.points = broken, .indices = all}); }).contains("not a number"));
+    CHECK(refusal([&] { map.block({}, {}); }).contains("empty"));
+    CHECK(refusal([] { (void)box({1, 0, 1}); }).contains("size"));
+    CHECK(refusal([&] { map.mark(box({1, 1, 1}), {}, 40); }).contains("0 to 31"));
+    // Nothing throws while the game plays.
+    map.remove(Obstacle{}), map.remove(Zone{}), map.remove(Door{}), map.remove(Link{}), map.remove(Ground{});
+    CHECK(map.problems().empty());
+    map.remove(Obstacle{5, map.id()}), map.open(Door{3, 99}, true), map.remove(Link{1, map.id()});
+    CHECK(map.problems().size() == 3 && map.problems()[0].contains("not there"));
+    CHECK(map.path({0, 0, 0}, {5, 0, 5}).is == Is::none && !map.nearest({0, 0, 0}) && !map.random([] { return .5f; }));
+    CHECK(map.path({NAN, 0, 0}, {5, 0, 5}).is == Is::none);
+}
+
+void ways() {
+    const auto town = test::town(2, 7);
+    Map map;
+    const auto ground = map.add(view(town));
+    map.finish();
+    CHECK(map.problems().empty() && map.stats().waiting == 0 && map.stats().polygons > 300);
+    std::printf("  ground %016llx\n", static_cast<unsigned long long>(groundHash(map)));
+    CHECK(groundHash(map) == 0x2fc31e1281320276u); // On every platform. A change of the builder changes it, and makes baked files old.
+    { // The order of the triangles does not matter, and neither do the threads.
+        test::Level mixed = town;
+        Dice dice{3};
+        for (std::size_t i = mixed.indices.size() / 3; i-- > 1;) {
+            const auto j = std::size_t(dice() * float(i + 1));
+            for (std::size_t k = 0; k < 3; ++k)
+                std::swap(mixed.indices[i * 3 + k], mixed.indices[j * 3 + k]);
+        }
+        Map other({.threads = 0});
+        other.add(view(mixed)), other.finish();
+        CHECK(groundHash(other) == groundHash(map));
+    }
+    const Dense dense(map);
+    Dice dice{11};
+    const auto roll = [&] { return dice(); };
+    int complete = 0, partial = 0;
+    double sum = 0;
+    for (int i = 0; i < 250; ++i) {
+        const auto a = *map.random(roll), b = *map.random(roll);
+        const auto path = map.path(a.at, b.at, {}, {.side = .1f, .up = .2f, .down = .2f});
+        CHECK(path.is != Is::none);
+        CHECK(path.corners.size() >= 2 && detail::length(path.corners[0].at - a.at) < .1f);
+        CHECK(map.fresh(path));
+        if (path) {
+            const float truth = dense.cost(a, b), ours = flatLength(path);
+            CHECK(ours <= truth + 2e-3f && ours >= truth * .985f - .05f);
+            CHECK(detail::length(path.corners.back().at - b.at) < .1f && path.length >= ours - 1e-3f);
+            sum += double(ours), ++complete;
+            for (std::size_t k = 1; k < path.corners.size(); ++k) { // Each piece lies on the ground.
+                const auto from = map.nearest(path.corners[k - 1].at, {.side = .05f, .up = .1f, .down = .1f});
+                CHECK(from);
+            }
+        } else {
+            CHECK(path.is == Is::ends && !map.reaches(a.at, b.at));
+            ++partial;
+        }
+    }
+    CHECK(complete > 100 && partial > 0);
+    std::printf("  %d ways of %.3f m\n", complete, sum);
+    // Somewhere near that can be reached. Every quarter of the circle gets its share.
+    const auto middle = *map.nearest(map.random(roll)->at);
+    std::array<int, 4> quarters{};
+    for (int i = 0; i < 400; ++i) {
+        const auto spot = *map.random(roll, middle.at, 9);
+        const auto way = spot.at - middle.at;
+        CHECK(detail::length(detail::flat(way)) <= 9.001f && map.reaches(middle.at, spot.at));
+        CHECK(std::abs(map.nearest(spot.at, {.side = .05f, .up = .1f, .down = .1f})->at.y - spot.at.y) < .1f);
+        ++quarters[std::size_t(way.x > 0) * 2 + std::size_t(way.z > 0)];
+    }
+    CHECK(std::ranges::count(quarters, 0) < 3);
+    for (int i = 0; i < 60; ++i) // Anywhere, but not where nobody gets.
+        CHECK(map.reaches(middle.at, map.random(roll, middle.at, 1e9f)->at));
+    CHECK(!map.random(roll, {500, 0, 500}, 5) && !map.random(roll, middle.at, 0));
+    // The floor below, not the one overhead, and nothing far away.
+    test::Level floors;
+    floor(floors, 0, 0, 8, 8), floor(floors, 0, 0, 8, 8, 3), floor(floors, 0, 0, 8, 8, 6);
+    Map stack;
+    stack.add(view(floors)), stack.finish();
+    CHECK(std::abs(stack.nearest({4, 4.2f, 4})->at.y - 3) < .1f && std::abs(stack.nearest({4, 2.4f, 4})->at.y) < .1f);
+    CHECK(std::abs(stack.nearest({4, 2.8f, 4})->at.y - 3) < .1f); // Feet that sank in by less than a step.
+    CHECK(!stack.nearest({4, 30, 4}) && !stack.nearest({4, -10, 4}) && std::abs(stack.nearest({4, 30, 4}, {.side = 1, .up = 1, .down = 40})->at.y - 6) < .1f);
+    const auto none = stack.path({1, 0, 1}, {7, 6, 7});
+    CHECK(none.is == Is::ends && none.length > 7 && none.searched < 50);
+    // Lines, walls and slides.
+    const auto start = *stack.nearest({4, 0, 4});
+    CHECK(!stack.line(start, {6, 0, 6}).wall);
+    const auto hit = stack.line(start, {14, 0, 4});
+    CHECK(hit.wall && std::abs(hit.at.x - 7.7f) < .11f && hit.normal.x < -.9f);
+    const auto edge = stack.wall(start, 10);
+    CHECK(edge.wall && std::abs(edge.distance - 3.7f) < .11f);
+    CHECK(!stack.wall(start, 1).wall);
+    CHECK(std::abs(stack.slide(start, {5, 0, 5}).at.z - 5) < 1e-3f && std::abs(stack.slide(*stack.nearest({7.5f, 0, 4}), {8.5f, 0, 5}).at.z - 5) < .2f);
+    map.remove(ground), map.finish();
+    CHECK(map.stats().tiles == 0 && map.stats().polygons == 0);
+}
+
+void prices() {
+    test::Level level, mud;
+    floor(level, 0, 0, 30, 20);
+    Map map;
+    map.add(view(level));
+    map.mark(box({10, 2, 14}), {.at = {15, 0, 7}}, 2);
+    map.finish();
+    CHECK(map.nearest({15, 0, 7})->kind == 2 && map.nearest({3, 0, 3})->kind == 0);
+    const Dense dense(map, .1f);
+    Dice dice{5};
+    const auto roll = [&] { return dice(); };
+    for (const float price : {1.f, 1.3f, 3.f, never}) {
+        Who who;
+        who.price[2] = price;
+        double ours = 0, best = 0;
+        for (int i = 0; i < 60; ++i) {
+            const auto a = *map.random(roll, who), b = *map.random(roll, who);
+            const auto path = map.path(a.at, b.at, who, {.side = .1f, .up = .2f, .down = .2f});
+            CHECK(path);
+            double cost = 0; // Along its corners, by the ground that is there.
+            for (std::size_t k = 1; k < path.corners.size(); ++k) {
+                const auto from = path.corners[k - 1].at, to = path.corners[k].at;
+                for (int j = 0; j < 200; ++j) {
+                    const auto p = from + (to - from) * ((float(j) + .5f) / 200);
+                    const bool in = p.x > 10.01f && p.x < 19.99f && p.z < 13.99f;
+                    cost += double(detail::length(detail::flat(to - from))) / 200 * (in && price < never ? double(price) : 1);
+                    if (!(price < never))
+                        CHECK(!(p.x > 10.35f && p.x < 19.65f && p.z < 13.65f));
+                }
+            }
+            const float truth = dense.cost(a, b, who);
+            CHECK(cost <= double(truth) * 1.03 + .05);
+            ours += cost, best += double(truth);
+        }
+        CHECK(ours <= best * 1.005);
+    }
+    // Patches of many kinds, and roads that are cheaper than ordinary ground.
+    Map patches;
+    patches.add(view(level));
+    for (int i = 0; i < 9; ++i)
+        patches.mark(box({3 + dice() * 5, 2, 2 + dice() * 4}), {.at = {2 + dice() * 26, 0, 2 + dice() * 16}, .turn = glm::angleAxis(dice() * 3, glm::vec3(0, 1, 0))}, std::uint8_t(1 + i % 3));
+    patches.finish();
+    Who who;
+    who.price[1] = 2, who.price[2] = 5, who.price[3] = .5f;
+    const Dense truth(patches, .1f);
+    double ours = 0, best = 0, worst = 0;
+    for (int i = 0; i < 120; ++i) {
+        const auto a = *patches.random(roll, who), b = *patches.random(roll, who);
+        const auto path = patches.path(a.at, b.at, who, {.side = .1f, .up = .2f, .down = .2f});
+        CHECK(path);
+        double cost = 0;
+        const double least = double(truth.cost(a, b, who));
+        for (std::size_t k = 1; k < path.corners.size(); ++k) {
+            const auto from = path.corners[k - 1].at, step = path.corners[k].at - from;
+            const auto aside = glm::vec3(step.z, 0, -step.x) * (.01f / std::max(detail::length(step), .01f)); // Along a border the cheaper side counts.
+            for (int j = 0; j < 200; ++j) {
+                const auto here = from + step * ((float(j) + .5f) / 200);
+                cost += double(detail::length(detail::flat(step))) / 200 * double(std::min(who.price[patches.nearest(here + aside)->kind], who.price[patches.nearest(here - aside)->kind]));
+            }
+        }
+        ours += cost, best += least, worst = std::max(worst, (cost - .05) / (least + .01));
+    }
+    std::printf("  patches: %.4f of the best, the worst %.3f\n", ours / best, worst);
+    CHECK(ours <= best * 1.02 && worst < 1.15);
+}
+
+void doorsAndLinks() {
+    test::Level level;
+    floor(level, 0, 0, 20, 10), test::box(level, {}, {9.8f, 0, 0}, {10.2f, 3, 4}), test::box(level, {}, {9.8f, 0, 6}, {10.2f, 3, 10});
+    floor(level, 0, 20, 20, 30, 4);
+    Map map;
+    map.add(view(level));
+    const auto door = map.door(box({.4f, 2, 2}), {.at = {10, 1, 5}}, 1);
+    map.finish();
+    CHECK(!map.isOpen(door) && !map.reaches({5, 0, 5}, {15, 0, 5}) && map.path({5, 0, 5}, {15, 0, 5}).is == Is::ends);
+    CHECK(map.reaches({5, 0, 5}, {15, 0, 5}, {.keys = 1}) && map.path({5, 0, 5}, {15, 0, 5}, {.keys = 3}));
+    map.open(door, true); // At once, without building.
+    const auto path = map.path({5, 0, 5}, {15, 0, 5});
+    CHECK(path && std::abs(path.length - 10) < .01f && map.stats().waiting == 0);
+    map.open(door, false);
+    CHECK(!map.fresh(path) && map.fresh(path, {.keys = 1}));
+    map.open(door, true);
+
+    for (const float thick : {.02f, .05f, .1f, .3f}) // Thin ones and at every angle, without a gap.
+        for (int turn = 0; turn < 8; ++turn) {
+            test::Level field;
+            floor(field, -4, -4, 4, 4), test::box(field, {}, {-4, 0, -.05f}, {-1, 3, .05f}), test::box(field, {}, {1, 0, -.05f}, {4, 3, .05f});
+            const test::Pose turned{{.03f, 0, .06f}, float(turn) * .2f};
+            for (auto& p : field.points)
+                p = turned(p);
+            Map room;
+            room.add(view(field));
+            const auto leaf = room.door(box({2.2f, 2, thick}), {.at = turned({0, 1, 0}), .turn = glm::angleAxis(turned.yaw, glm::vec3(0, 1, 0))}, 2);
+            room.finish();
+            const auto a = turned({0, 0, -2}), b = turned({0, 0, 2});
+            CHECK(!room.reaches(a, b) && room.reaches(a, b, {.keys = 2}));
+            room.open(leaf, true);
+            const auto through = room.path(a, b);
+            CHECK(through && through.length < 4.01f);
+        }
+
+    // A door that is taken away does not shut its ground until that is built again.
+    Map gone({.threads = 0});
+    gone.add(view(level));
+    const auto shut = gone.door(box({.4f, 2, 2}), {.at = {10, 1, 5}});
+    gone.finish();
+    CHECK(!gone.reaches({5, 0, 5}, {15, 0, 5}));
+    gone.remove(shut);
+    for (int i = 0; i < 10; ++i, gone.update())
+        CHECK(gone.reaches({5, 0, 5}, {15, 0, 5}) && gone.path({5, 0, 5}, {15, 0, 5}));
+    // Down into a dead end by a link of one direction, and on from there.
+    for (const bool back : {false, true}) {
+        test::Level yard;
+        floor(yard, 0, 0, 10, 10, 6), floor(yard, 20, 0, 40, 20), test::box(yard, {}, {20, 0, 4}, {32, 3, 5});
+        Map down;
+        down.add(view(yard)), down.link({.from = {9, 6, 2}, .to = {21, 0, 2}, .both = back}), down.finish();
+        CHECK(down.reaches({5, 6, 5}, {38, 0, 18}) && down.path({5, 6, 5}, {38, 0, 18}) && down.reaches({38, 0, 18}, {5, 6, 5}) == back);
+    }
+    // More links from one place than anybody needs.
+    Map many({.threads = 0});
+    test::Level field;
+    floor(field, 0, 0, 60, 60), many.add(view(field)), many.finish();
+    for (int i = 0; i < 1100; ++i)
+        many.link({.from = {2, 0, 2}, .to = {4 + float(i % 50), 0, 4 + float(i / 50)}});
+    many.update();
+    CHECK(many.path({2, 0, 2}, {55, 0, 55}));
+    CHECK(many.nearest({5, 0, 5}, {.side = never})); // Without an end.
+
+    CHECK(!map.reaches({5, 0, 5}, {5, 4, 25}));
+    const auto ladder = map.link({.from = {3, 0, 9.5f}, .to = {3, 4, 20.5f}, .seconds = 4, .kind = 3});
+    map.update();
+    const auto climb = map.path({5, 0, 5}, {5, 4, 25});
+    CHECK(climb && climb.corners.size() == 4 && climb.corners[1].link == ladder && std::abs(climb.seconds - climb.length / 3.5f - 4) < .01f);
+    CHECK(map.path({5, 4, 25}, {5, 0, 5}).corners[1].link == ladder);
+    CHECK(!map.reaches({5, 0, 5}, {5, 4, 25}, {.links = ~8u}) && map.path({5, 0, 5}, {5, 4, 25}, {.links = ~8u}).is == Is::ends);
+    map.open(ladder, false);
+    CHECK(!map.reaches({5, 0, 5}, {5, 4, 25}) && !map.fresh(climb));
+    map.open(ladder, true);
+    // A jump that is shorter than the way around, and one that is not worth it.
+    const auto quick = map.link({.from = {8, 0, 1}, .to = {12, 0, 1}, .seconds = .5f, .both = false});
+    map.update();
+    CHECK(map.path({8, 0, 1}, {12, 0, 1}).corners.size() == 3 && !map.path({12, 0, 1}, {8, 0, 1}).corners[1].link);
+    map.remove(quick);
+    map.link({.from = {8, 0, 1}, .to = {12, 0, 1}, .seconds = 60});
+    map.update();
+    CHECK(!map.path({8, 0, 1}, {12, 0, 1}).corners[0].link);
+    // An end without ground is named.
+    map.link({.from = {3, 0, 3}, .to = {3, 0, 15}});
+    map.update();
+    CHECK(map.problems().size() == 1 && map.problems()[0].contains("ends at 3, 0, 15"));
+    map.remove(ladder);
+    map.update();
+    CHECK(!map.reaches({5, 0, 5}, {5, 4, 25}));
+}
+
+void hangsTogether() { // Walls, doors, links and ground come and go, and what hangs together is right after each of them.
+    Dice dice{5};
+    Map map({.threads = 0});
+    constexpr int rooms = 6;
+    constexpr float size = 7;
+    std::vector<Ground> floors;
+    const auto slab = [&](int i) {
+        test::Level level;
+        const float x = float(i % rooms) * size, z = float(i / rooms) * size;
+        floor(level, x, z, x + size, z + size);
+        return map.add(view(level));
+    };
+    test::Level level; // Rooms with a gap of 1.2 m to each side.
+    for (int z = 0; z <= rooms; ++z)
+        for (int x = 0; x < rooms; ++x)
+            for (const float at : {0.f, 4.1f})
+                test::box(level, {}, {float(x) * size + at, 0, float(z) * size - .1f}, {float(x) * size + at + 2.9f, 2.5f, float(z) * size + .1f}), test::box(level, {}, {float(z) * size - .1f, 0, float(x) * size + at}, {float(z) * size + .1f, 2.5f, float(x) * size + at + 2.9f});
+    for (int i = 0; i < 4; ++i) // Long corridors out of them, which are dead ends as soon as something lies in one.
+        floor(level, -32, float(i) * size + 2.9f, 0, float(i) * size + 4.1f);
+    floor(level, -33.2f, 2.9f, -32, 3 * size + 4.1f);
+    map.add(view(level));
+    for (int i = 0; i < rooms * rooms; ++i)
+        floors.push_back(slab(i));
+    map.finish();
+    CHECK(wrongParts(map).empty() && map.stats().islands < 5);
+    std::vector<Obstacle> blocks;
+    std::vector<Door> doors;
+    std::vector<Zone> zones;
+    std::vector<Link> links;
+    const auto cell = [&] { return float(int(dice() * rooms)) * size; };
+    const auto one = [&](auto& all) { // Taken out of the list.
+        const auto at = std::size_t(dice() * float(all.size()));
+        const auto out = all[at];
+        all[at] = all.back(), all.pop_back();
+        return out;
+    };
+    unsigned most = 0;
+    for (int step = 0; step < 400; ++step) {
+        for (int k = 0; k < 1 + step % 3; ++k) {
+            const bool turned = dice() < .5f;
+            const float x = cell(), z = cell();
+            const glm::vec3 gap = turned ? glm::vec3(x, 1, z + 3.5f) : glm::vec3(x + 3.5f, 1, z), middle{x + 3.5f, 0, z + 3.5f};
+            const float what = dice();
+            const bool more = dice() < (step < 250 ? .6f : .35f);
+            if (what < .55f) {
+                if (more)
+                    blocks.push_back(map.block(box({1.4f, 2, 1.4f}), {.at = dice() < .3f ? glm::vec3(-33 * dice(), 1, 3.5f + size * float(int(dice() * 4))) : gap}));
+                else if (!blocks.empty())
+                    map.remove(one(blocks));
+            } else if (what < .65f) {
+                if (more)
+                    doors.push_back(map.door(box({1.4f, 2, 1.4f}), {.at = gap}));
+                else if (!doors.empty())
+                    map.remove(one(doors));
+            } else if (what < .75f) {
+                if (more)
+                    zones.push_back(map.mark(box({4, 2, 3}), {.at = middle}, std::uint8_t(1 + int(dice() * 3))));
+                else if (!zones.empty())
+                    map.remove(one(zones));
+            } else if (what < .9f) {
+                if (more)
+                    links.push_back(map.link({.from = middle, .to = {cell() + 3, 0, cell() + 3}, .both = dice() < .5f}));
+                else if (!links.empty())
+                    map.remove(one(links));
+            } else {
+                auto& floor = floors[std::size_t(dice() * float(floors.size()))];
+                if (floor)
+                    map.remove(floor), floor = {};
+                else
+                    floor = slab(int(&floor - floors.data()));
+            }
+        }
+        if (step % 4)
+            map.finish();
+        else // Several changes on their way at once.
+            map.update();
+        const auto why = wrongParts(map);
+        if (!why.empty())
+            std::printf("  after %d changes: %s\n", step, why.c_str());
+        CHECK(why.empty());
+        most = std::max(most, map.stats().islands);
+    }
+    CHECK(most > 8);
+    std::printf("  up to %u islands\n", most);
+    { // Saved, and into a world that has other obstacles.
+        const auto bytes = map.save();
+        map.finish();
+        const auto islands = map.stats().islands;
+        for (int i = 0; i < 20; ++i)
+            blocks.push_back(map.block(box({1.4f, 2, 1.4f}), {.at = {cell() + 3.5f, 1, cell()}}));
+        map.finish();
+        CHECK(map.restore(bytes));
+        map.finish();
+        CHECK(wrongParts(map).empty() && map.stats().islands == islands);
+    }
+    for (const auto floor : floors)
+        map.remove(floor);
+    map.finish();
+    CHECK(wrongParts(map).empty());
+}
+
+void longWays() { // A search that is too much for one step goes on in the next ones, and gives the same way.
+    test::Level level;
+    floor(level, 0, 0, 80, 80);
+    for (int i = 1; i < 8; ++i)
+        test::box(level, {}, {float(i % 2) * 3, 0, float(i) * 10}, {77 + float(i % 2) * 3, 3, float(i) * 10 + .5f});
+    for (int i = 0; i < 300; ++i) { // So that there is something to search.
+        const float x = 2 + float(i % 30) * 2.6f, z = 3 + float(i / 30) * 8 + float(i % 3);
+        test::box(level, {}, {x, 0, z}, {x + .6f, 3, z + .6f});
+    }
+    Map map({.searched = 100, .threads = 0});
+    map.add(view(level)), map.finish();
+    const glm::vec3 a(2, 0, 1.5f), b(40, 0, 78);
+    const auto whole = map.path(a, b);
+    CHECK(whole && whole.searched > 1000);
+    const auto first = map.find(a, b), second = map.find(b, a), dropped = map.find(a, b);
+    std::vector<Ticket> near;
+    std::optional<Path> one, two;
+    int steps = 0, slowest = 0;
+    for (; !one || !two; ++steps) {
+        CHECK(steps < 400);
+        near.push_back(map.find(a, a + glm::vec3(float(steps % 5) + 1, 0, 0)));
+        map.update();
+        CHECK(map.stats().searched <= 100 + 25 + 40);
+        if (steps == 3)
+            map.forget(dropped);
+        if (!one)
+            one = map.take(first);
+        if (!two)
+            two = map.take(second);
+        for (std::size_t i = 0; i < near.size(); ++i) // The others do not wait for them.
+            if (near[i] && map.take(near[i]))
+                slowest = std::max(slowest, steps - int(i)), near[i] = {};
+    }
+    std::printf("  %u polygons in %d steps, the others after %d\n", whole.searched, steps, slowest + 1);
+    CHECK(slowest <= 4 && steps > 50);
+    CHECK(one->length == whole.length && one->searched == whole.searched && one->polygons == whole.polygons && std::abs(two->length - whole.length) < .01f);
+    CHECK(!map.take(dropped));
+    const auto again = map.find(a, b); // Also while the ground changes in every step.
+    std::optional<Path> three;
+    for (steps = 0; !three; ++steps, three = map.take(again)) {
+        CHECK(steps < 200);
+        map.block(box({.5f, 1, .5f}), {.at = {60 + float(steps % 10), .5f, 5}}), map.update();
+    }
+    CHECK(*three && std::abs(three->length - whole.length) < 1);
+}
+void changes() {
+    test::Level level;
+    floor(level, -16, -16, 16, 16);
+    Map map, slow({.threads = 0});
+    map.add(view(level)), map.finish();
+    slow.add(view(level)), slow.finish();
+    const auto before = groundHash(map);
+    std::vector<Obstacle> all, others;
+    // Over four tiles, and in the same step with threads and without.
+    all.push_back(map.block(box({3, 2, 3}), {.at = {0, 1, 0}})), others.push_back(slow.block(box({3, 2, 3}), {.at = {0, 1, 0}}));
+    unsigned steps = 0;
+    while (map.nearest({0, 0, 0}, {.side = .5f})) {
+        map.update(), slow.update(), ++steps;
+        CHECK(steps < 60);
+        CHECK(bool(map.nearest({0, 0, 0}, {.side = .5f})) == bool(slow.nearest({0, 0, 0}, {.side = .5f})));
+    }
+    std::printf("  four tiles after %u steps\n", steps);
+    CHECK(steps <= 10);
+    CHECK(groundHash(map) == groundHash(slow));
+    CHECK(std::abs(map.nearest({0, 0, 1}, {.side = 2})->at.z - 1.8f) < .15f); // With room for the body.
+    Dice dice{9};
+    for (int i = 0; i < 100; ++i)
+        all.push_back(map.block(i % 2 ? cylinder(2, .5f) : box({1, 2, .5f}), {.at = {dice() * 28 - 14, 1, dice() * 28 - 14}, .turn = glm::angleAxis(dice() * 6, glm::vec3(0, 1, 0))}));
+    map.finish();
+    for (const auto& w = Access::of(map); const auto& [number, mark] : w.marks) {
+        const auto middle = mark.mark.outline.empty() ? mark.mark.centre : (mark.mark.outline[0] + mark.mark.outline[2]) * .5f;
+        CHECK(!map.nearest({middle.x, 0, middle.y}, {.side = .2f}));
+    }
+    for (const auto one : all)
+        map.remove(one);
+    map.finish();
+    CHECK(groundHash(map) == before && map.problems().empty());
+    // Asked for in one step and answered over some, always the same ones.
+    std::vector<Ticket> tickets;
+    for (int i = 0; i < 40; ++i)
+        tickets.push_back(map.find({-15, 0, dice() * 30 - 15}, {15, 0, dice() * 30 - 15}));
+    map.forget(tickets[5]);
+    CHECK(!map.take(tickets[0]));
+    map.update();
+    CHECK(map.take(tickets[0]) && !map.take(tickets[0]) && !map.take(tickets[5]));
+}
+
+void files() {
+    const auto town = test::town(2, 3);
+    Map made;
+    made.add(view(town)), made.finish();
+    const auto bytes = made.bake();
+    std::printf("  baked: %zu kB for %u tiles\n", bytes.size() / 1024, made.stats().tiles);
+    Map map;
+    const auto report = map.load(bytes);
+    CHECK(report && report.tiles == made.stats().tiles && groundHash(map) == groundHash(made));
+    // Ground from a file can change like any other.
+    const auto a = made.block(box({2, 3, 2}), {.at = {10, 0, 10}}), b = map.block(box({2, 3, 2}), {.at = {10, 0, 10}});
+    made.finish(), map.finish();
+    CHECK(groundHash(map) == groundHash(made) && groundHash(map) != 0);
+    made.remove(a), map.remove(b), made.finish(), map.finish();
+    CHECK(groundHash(map) == groundHash(made));
+    Map thin({.body = {.radius = .25f}});
+    const auto wrong = thin.load(bytes);
+    CHECK(!wrong && wrong.why.contains("Settings::cell") && thin.stats().tiles == 0);
+    CHECK(!thin.load({}) && thin.load(std::as_bytes(std::span("this is no ground at all, only some text that is long enough to have a head of a file"))).why.contains("no baked ground"));
+    // Damage is found, and the rest is loaded.
+    Dice dice{21};
+    for (int i = 0; i < 300; ++i) {
+        auto damaged = bytes;
+        const auto at = std::size_t(dice() * float(bytes.size() - 1));
+        if (i % 3 == 0)
+            damaged.resize(at);
+        else
+            damaged[at] ^= std::byte(1 << (i % 8));
+        Map other({.threads = 0});
+        const auto said = other.load(damaged);
+        CHECK(!said && other.stats().tiles <= report.tiles);
+    }
+    auto fewer = bytes; // The number of tiles.
+    fewer[8] ^= std::byte(1);
+    Map none({.threads = 0});
+    CHECK(!none.load(fewer) && none.stats().tiles <= report.tiles);
+    // What was on its way before the load does not take ground away.
+    Map busy({.threads = 0});
+    (void)busy.block(box({1, 1, 1}), {.at = {200, 0, 200}}), busy.update();
+    CHECK(busy.load(bytes) && busy.nearest({10, 0, 10}, {.side = 5}));
+    for (int i = 0; i < 40; ++i) {
+        busy.update();
+        CHECK(busy.nearest({10, 0, 10}, {.side = 5}));
+    }
+    // The bytes of a tile without a sum over them, as another program could write them.
+    const auto& w = Access::of(made);
+    for (int i = 0; i < 4000; ++i) {
+        const auto& slot = w.slots[std::size_t(dice() * float(w.slots.size()))];
+        if (!slot.tile)
+            continue;
+        auto tile = detail::bytesOf(*slot.tile);
+        for (int k = 0; k <= i % 3; ++k)
+            tile[std::size_t(dice() * float(tile.size()))] = std::byte(std::uint8_t(dice() * 256));
+        std::string why;
+        CHECK(detail::tileOf(tile, w.recipe, why) || !why.empty());
+    }
+}
+
+void saves() {
+    test::Level level;
+    floor(level, 0, 0, 20, 10), test::box(level, {}, {9.8f, 0, 0}, {10.2f, 3, 4}), test::box(level, {}, {9.8f, 0, 6}, {10.2f, 3, 10});
+    const auto load = [&](Map& map) {
+        map.add(view(level));
+        const auto door = map.door(box({.4f, 2, 2}), {.at = {10, 1, 5}});
+        map.link({.from = {8, 0, 1}, .to = {12, 0, 1}});
+        map.finish();
+        return door;
+    };
+    Map map;
+    const auto door = load(map);
+    map.open(door, true);
+    const auto crate = map.block(box({1, 1, 1}), {.at = {4, .5f, 5}});
+    map.finish();
+    const auto bytes = map.save();
+    Map other;
+    const auto same = load(other);
+    const auto extra = other.block(cylinder(2, 1), {.at = {16, 1, 5}}), own = other.block(cylinder(2, .5f), {.at = {13, 1, 2}}, false);
+    other.finish();
+    CHECK(other.restore(bytes) && other.isOpen(same));
+    other.finish();
+    CHECK(other.save() == bytes && !other.nearest({13, 0, 2}, {.side = .3f}));
+    other.remove(own), other.finish();
+    CHECK(groundHash(other) == groundHash(map) && !other.nearest({4, 0, 5}, {.side = .3f}) && other.nearest({16, 0, 5}, {.side = .3f}));
+    other.remove(Obstacle{crate.number, other.id()}), other.finish();
+    CHECK(other.nearest({4, 0, 5}, {.side = .3f}) && other.problems().empty());
+    (void)extra;
+    // The later of two zones is on top, and still is after a load that brings the first one back.
+    Map zones;
+    zones.add(view(level));
+    const auto mud = zones.mark(box({2, 2, 2}), {.at = {5, 0, 5}}, 1);
+    (void)zones.mark(box({2, 2, 2}), {.at = {5, 0, 5}}, 2), zones.finish();
+    const auto both = zones.save();
+    CHECK(zones.nearest({5, 0, 5})->kind == 2);
+    zones.remove(mud);
+    CHECK(zones.restore(both));
+    zones.finish();
+    CHECK(zones.nearest({5, 0, 5})->kind == 2);
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        auto damaged = bytes;
+        damaged[i] ^= std::byte(16);
+        CHECK(!other.restore(damaged) && !other.restore(std::span(bytes).first(i)));
+    }
+}
+struct Part {
+    std::string_view name;
+    void (*run)();
+};
+constexpr Part parts[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}};
+} // namespace
+
+int main(int count, char** names) { // All parts, or those that are named.
+    int done = 0;
+    for (const auto& part : parts)
+        if (count < 2 || std::any_of(names + 1, names + count, [&](const char* name) { return part.name == name; }))
+            part.run(), std::printf("%.*s\n", int(part.name.size()), part.name.data()), ++done;
+    CHECK(done > 0);
+    std::puts("navigation tests passed");
+}

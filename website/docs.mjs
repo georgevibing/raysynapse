@@ -27,7 +27,7 @@ const sources = [
   ["Features", "", "features", "All features", "docs/features.md", "Every feature with its cost, its limit and where it runs."],
   ["Features", "", "choose", "Turn features on", "docs/choose.md", "The lines to change for each quality tier and option."],
   ["Features", "Light", "sun-shadows", "Sun shadows", "docs/sun-shadows.md", "Soft shadows from the sun across a whole level."],
-  ["Features", "Light", "contact-shadows", "Contact shadows", "docs/contact-shadows.md", "Fine sun shadows where things touch."],
+  ["Features", "Light", "contact-shadows", "Contact shadows", "docs/contact-shadows.md", "Fine shadows of the sun and of lamps where things touch."],
   ["Features", "Light", "many-lights", "Many lights", "docs/many-lights.md", "Hundreds of lamps in one scene."],
   ["Features", "Light", "forward", "Distance fog and a flashlight", "docs/forward.md", "Fade the distance and carry a light."],
   ["Features", "Light", "sky", "A picture as the sky", "docs/sky.md", "Clouds, stars or a painted dusk behind the level."],
@@ -90,6 +90,7 @@ const sources = [
   ["Features", "Game kit", "input", "Keys, gamepads and touch", "docs/input.md", "Name what the player can do, and hear it from any device."],
   ["Features", "Game kit", "own-controls", "Let players choose controls", "docs/own-controls.md", "Change every key and button, and keep the choice."],
   ["Features", "Game kit", "input-recordings", "Record and replay input", "docs/input-recordings.md", "Repeat a mistake, test a level or run a demo."],
+  ["Features", "Game kit", "navigation", "Find the way", "docs/navigation.md", "Let hundreds of people walk around walls and each other."],
   ["Features", "Game kit", "saving", "Save games and settings", "docs/saving.md", "Keep how far players came and what they chose."],
   ["Features", "Game kit", "physics", "Bodies that fall and collide", "docs/physics.md", "Crates, stacks, doors and levels that are solid."],
   ["Features", "Game kit", "walking", "A character that walks", "docs/walking.md", "Stairs, slopes, lifts, jumps and ladders."],
@@ -118,7 +119,7 @@ const sources = [
   ["Reference", "", "recipes", "Recipes", "docs/recipes/index.md", "Short tasks with code that compiles."],
   ["Reference", "", "errors", "Error codes", "docs/errors.md", "Every error the tools report, with its fix."],
   ["Reference", "", "dev", "Commands", "docs/dev.md", "What ./dev can do."],
-  ...["animation","assets","cameras","characters","device","gameplay","host","input","lights","physics","pipeline","render","save","sound","stage","text","volumes"].map(name =>
+  ...["animation","assets","cameras","characters","device","gameplay","host","input","lights","navigation","physics","pipeline","render","save","sound","stage","text","volumes"].map(name =>
     ["Reference", "API by module", "api-" + name, name[0].toUpperCase() + name.slice(1) + " API", "docs/api/" + name + ".md",
      (/^#\s+(.+)$/m.exec(readFileSync("docs/api/" + name + ".md", "utf8"))?.[1].trim() ?? name) + "."]),
   ["Reference", "How each module works", "render", "Frame and scene", "engine/render/README.md", "The render core: turn a scene and a camera into draws."],
@@ -143,6 +144,7 @@ const sources = [
   ["Examples", "Games", "orbit", "Tidal Relay source", "examples/orbit/README.md", "A top-down arcade game."],
   ["Examples", "Games", "district", "District", "examples/district/README.md", "Many features working together in one level."],
   ["Examples", "Games", "sound-walk", "Sound Walk", "examples/sound-walk/README.md", "A yard to listen to: places, echo, walls and music."],
+  ["Examples", "Games", "toy-town", "Toy Town", "examples/toy-town/README.md", "Two hundred wooden people on errands. Get in their way."],
   ["Examples", "Games", "physics-yard", "Physics Yard", "examples/physics-yard/README.md", "A yard to break: walk, swim, drive, fall and wind time back."],
   ["Examples", "Games", "typescript-example", "TypeScript example", "examples/typescript/README.md", "The robot in a small game written in TypeScript."],
   ["Examples", "Games", "crossing", "Signal Crossing", "examples/stage-check/README.md", "Spawn, move and recover models."],

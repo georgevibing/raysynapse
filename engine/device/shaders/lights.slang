@@ -6,6 +6,14 @@ float4 localRecord(uint offset) {
     return asfloat(uint4(lightSet[offset],lightSet[offset+1],lightSet[offset+2],lightSet[offset+3]));
 }
 #include "body-shade.slang"
+#if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
+// How much of up to four lamps contact-shadows.slang takes from this pixel. See lampContacts.
+static float4 lampDark=0.;
+float lampContact(uint id) {
+    if(!holds(PART_CONTACT_LAMPS)) return 1.;
+    return 1.-dot(float4(frame.contactLamps==float4(float(id))),lampDark);
+}
+#endif
 
 float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 position,
                          float3 narrowOffset,float3 eye,float3 geometricNormal,bool simple=false,float contact=0.) {
@@ -106,15 +114,20 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
 #ifdef SAMPLE_CUTOUTS
     // Opacity, cone and shadow must refer to the same covered site.
     bool sampled=lightSet[offset+14]!=0u;
-    weight*=pageVisibility(id,position,geometricNormal,direction,true,sampled,-delta);
+    float touch=lampContact(id);
+    [branch] if(touch>0.) touch=min(pageVisibility(id,position,geometricNormal,direction,true,sampled,-delta),touch);
+    weight*=touch;
 #elif !defined(BARE_CAMERA)
     if(holds(PART_LAMP_PAGES) && !simple) {
         bool corrected=frame.reserved[3].z>0 && lightSet[offset+14]!=0u;
+        // The darker of the two. The map has nothing to add where contact shadows leave no light.
+        float touch=lampContact(id);
 #ifdef LOBES
-        weight*=pageVisibility(id,position,geometricNormal,direction,true,corrected,receiver);
+        [branch] if(touch>0.) touch=min(pageVisibility(id,position,geometricNormal,direction,true,corrected,receiver),touch);
 #else
-        weight*=pageVisibility(id,position,geometricNormal,direction,true,corrected,-delta);
+        [branch] if(touch>0.) touch=min(pageVisibility(id,position,geometricNormal,direction,true,corrected,-delta),touch);
 #endif
+        weight*=touch;
     }
 #endif
 #elif defined(RAY)

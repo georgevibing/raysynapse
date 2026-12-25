@@ -15,6 +15,7 @@ namespace engine::webgpu {
 class ContactPass {
   public:
     static constexpr unsigned SLOTS = 1 + unsigned(gpu::maxTargets); // Window, then each render target.
+    static constexpr unsigned LIGHTS = 1 + gpu::detail::contactSlots; // Of one view: the sun and its lamps.
     using Load = std::function<wgpu::ShaderModule(const char*)>;
 
     // The programs for a camera with this many samples.
@@ -22,7 +23,7 @@ class ContactPass {
         using namespace wgpu;
         gpu = device;
         if (!constants) {
-            const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS};
+            const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS * LIGHTS};
             constants = gpu.CreateBuffer(&frames);
             groups.resize(SLOTS);
         }
@@ -43,36 +44,42 @@ class ContactPass {
                                                  .compute = {.module = load(name), .entryPoint = "contactPass"}};
             return gpu.CreateComputePipeline(&desc);
         };
-        kind.clear = program("contact-clear");
+        kind.clear = program(four ? "contact-clear4" : "contact-clear");
         kind.march = program(four ? "contact-shadows4" : "contact-shadows");
     }
     [[nodiscard]] bool ready(unsigned samples) const { return bool(kinds[samples > 1].march); }
 
     // After the view's depth pass, before its colour pass.
     void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot, unsigned samples,
-                const wgpu::TextureView& depth, const wgpu::Buffer& light, const gpu::detail::ContactFrame& frame) {
-        queue.WriteBuffer(constants, slot * 256, &frame, sizeof(frame));
+                const wgpu::TextureView& depth, const wgpu::Buffer& light, const gpu::detail::ContactPlan& plan) {
+        for (unsigned i = 0; i < std::max(1u, plan.count); ++i)
+            queue.WriteBuffer(constants, (slot * LIGHTS + i) * 256, &plan.frames[i], sizeof(plan.frames[i]));
         const auto& kind = kinds[samples > 1];
         auto& cached = groups.at(slot);
-        if (!cached.group || cached.depth.Get() != depth.Get() || cached.light.Get() != light.Get()) {
-            auto uniforms = bind(0, constants);
-            uniforms.offset = slot * 256;
-            uniforms.size = sizeof(frame);
-            const std::array entries{uniforms, bind(1, depth), bind(3, light)};
-            const wgpu::BindGroupDescriptor desc{.layout = kind.layout, .entryCount = entries.size(),
-                                                 .entries = entries.data()};
-            cached = {gpu.CreateBindGroup(&desc), depth, light};
+        if (!cached.lights[0] || cached.depth.Get() != depth.Get() || cached.light.Get() != light.Get()) {
+            cached = {{}, depth, light};
+            for (unsigned i = 0; i < LIGHTS; ++i) {
+                auto uniforms = bind(0, constants);
+                uniforms.offset = (slot * LIGHTS + i) * 256;
+                uniforms.size = sizeof(gpu::detail::ContactFrame);
+                const std::array entries{uniforms, bind(1, depth), bind(3, light)};
+                const wgpu::BindGroupDescriptor desc{.layout = kind.layout, .entryCount = entries.size(),
+                                                     .entries = entries.data()};
+                cached.lights[i] = this->gpu.CreateBindGroup(&desc);
+            }
         }
         const wgpu::ComputePassDescriptor label{.label = "Contact shadows"};
         auto pass = encoder.BeginComputePass(&label);
-        pass.SetBindGroup(0, cached.group);
-        const auto run = [&](const wgpu::ComputePipeline& program, unsigned count) {
+        const auto run = [&](const wgpu::ComputePipeline& program, unsigned which, unsigned count) {
             constexpr auto row = gpu::detail::contactRow;
             pass.SetPipeline(program);
+            pass.SetBindGroup(0, cached.lights[which]);
             pass.DispatchWorkgroups(row, (count + row - 1) / row, 1);
         };
-        run(kind.clear, (frame.layout.y * frame.layout.z + 63) / 64);
-        run(kind.march, gpu::detail::contactLines(frame));
+        const auto& whole = plan.frames[0];
+        run(kind.clear, 0, (whole.layout.y * whole.layout.z * unsigned(whole.lamp.z) + 63) / 64);
+        for (unsigned i = 0; i < plan.count; ++i)
+            run(kind.march, i, gpu::detail::contactLines(plan.frames[i]));
         pass.End();
     }
 
@@ -82,7 +89,7 @@ class ContactPass {
         wgpu::ComputePipeline clear, march;
     };
     struct Group {
-        wgpu::BindGroup group;
+        std::array<wgpu::BindGroup, LIGHTS> lights;
         wgpu::TextureView depth;
         wgpu::Buffer light;
     };

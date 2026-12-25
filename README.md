@@ -72,7 +72,7 @@ Everything runs on both Direct3D 12 and WebGPU. A new game starts with the first
 | **Materials** | glTF materials, compressed textures, [surface and vertex shaders in Slang](docs/shaders.md) | [Glass, cloth sheen and brushed metal](docs/surfaces.md#glass-cloth-and-brushed-metal) |
 | **Characters** | Skeletal animation and an [animation graph](docs/animation-graph.md) with blending and IK | [Skinning on the GPU](docs/skinning.md) for crowds |
 | **World** | [Blender levels](docs/levels.md) with instances, lights and cameras | [Terrain](docs/terrain.md), [level streaming](docs/streaming.md), [particles](docs/gpu-particles.md) |
-| **Game kit** | [Text](docs/text.md), [input](docs/input.md), [physics](docs/physics.md), [saved games](docs/saving.md), [quality tiers picked per device](docs/reach.md), live reload, packaging | A second camera view, frame and pass timings |
+| **Game kit** | [Text](docs/text.md), [input](docs/input.md), [physics](docs/physics.md), [pathfinding](docs/navigation.md), [saved games](docs/saving.md), [quality tiers picked per device](docs/reach.md), live reload, packaging | A second camera view, frame and pass timings |
 
 The [feature matrix](docs/features.md) lists every option with its cost, its limit and what it cannot be combined with.
 

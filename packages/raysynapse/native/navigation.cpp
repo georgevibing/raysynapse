@@ -1,0 +1,230 @@
+// The navigation module as the npm package calls it. ../src/navigation.ts owns the public API and checks its inputs.
+//
+// TypeScript writes the options of a call into the structs that given() holds. See navigation.gen.hpp. Places cross as
+// ten numbers: position, rotation and scale. A path, a hit and the agents of a crowd come back as a row of doubles.
+
+#include "navigation.gen.hpp"
+#include "desk.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace emscripten;
+using namespace engine::navigation;
+using package::address, package::given, package::keep, package::Address;
+
+template <class T> std::span<const T> view(Address at, std::size_t count) { return {reinterpret_cast<const T*>(at), count}; }
+std::span<const std::byte> bytes(Address at, std::size_t size) { return view<std::byte>(at, size); }
+val array(std::span<const std::byte> from) { // A copy, which outlives the memory here.
+    return val::global("Uint8Array").new_(typed_memory_view(from.size(), reinterpret_cast<const unsigned char*>(from.data())));
+}
+
+class Row { // Of numbers, until the next call that answers with one.
+    std::vector<double> all;
+
+  public:
+    Row& start() {
+        all.clear();
+        return *this;
+    }
+    template <class... T> Row& add(T... numbers) {
+        (all.push_back(double(numbers)), ...);
+        return *this;
+    }
+    Row& add(glm::vec3 at) { return add(at.x, at.y, at.z); }
+    Address at() const { return reinterpret_cast<Address>(all.data()); }
+} row;
+
+struct Place {
+    Pose pose;
+    glm::vec3 scale;
+    explicit Place(Address at) {
+        const auto n = view<float>(at, 10);
+        pose = {.at = {n[0], n[1], n[2]}, .turn = {n[6], n[3], n[4], n[5]}}, scale = {n[7], n[8], n[9]};
+    }
+};
+Shape shape(unsigned kind, Address numbers, unsigned count) {
+    const auto n = view<float>(numbers, count);
+    return kind == 0 ? box({n[0], n[1], n[2]}) : kind == 1 ? cylinder(n[0], n[1]) : hull(view<glm::vec3>(numbers, count / 3));
+}
+void prices(Address from, unsigned count) { std::ranges::copy(view<float>(from, std::min(count, unsigned(kinds))), given<Who>().price.begin()); }
+Address shown(const Path& path) {
+    row.start().add(path.is, path.length, path.seconds, path.searched, path.version, path.corners.size(), path.polygons.size());
+    for (const auto& corner : path.corners)
+        row.add(corner.at).add(corner.link.number);
+    for (const auto polygon : path.polygons)
+        row.add(polygon);
+    return row.at();
+}
+Address shown(const Hit& hit) { return row.start().add(hit.wall, hit.distance).add(hit.at).add(hit.normal).at(); }
+Address shown(const std::optional<Spot>& spot) { return spot ? row.start().add(spot->at).add(spot->polygon, spot->kind).at() : 0; }
+Spot spot(float x, float y, float z, unsigned polygon) { return {.at = {x, y, z}, .polygon = polygon}; }
+
+class Ways {
+    Map map{Settings(given<Settings>())};
+    std::uint32_t own() const { return map.id(); }
+
+  public:
+    Map& inside() { return map; }
+
+    unsigned add(Address points, unsigned count, Address indices, unsigned corners, unsigned kind, bool walkable, Address place) {
+        const Place at(place);
+        const auto s = at.scale;
+        auto from = view<glm::vec3>(points, count);
+        auto order = view<std::uint32_t>(indices, indices ? corners : 0);
+        if (s.x == s.y && s.y == s.z && s.x > 0)
+            return map.add({from, order, std::uint8_t(kind), walkable}, at.pose, s.x).number;
+        std::vector<glm::vec3> scaled(from.begin(), from.end());
+        std::vector<std::uint32_t> turned(order.begin(), order.end());
+        for (auto& p : scaled)
+            p *= s;
+        if (s.x * s.y * s.z < 0) { // A mirror image. Its triangles face the other way.
+            for (std::size_t i = 0; i + 2 < turned.size(); i += 3)
+                std::swap(turned[i + 1], turned[i + 2]);
+            for (std::size_t i = 0; turned.empty() && i + 2 < scaled.size(); i += 3)
+                std::swap(scaled[i + 1], scaled[i + 2]);
+        }
+        return map.add({scaled, turned, std::uint8_t(kind), walkable}, at.pose).number;
+    }
+    unsigned block(unsigned kind, Address numbers, unsigned count, Address place, bool saved) { return map.block(shape(kind, numbers, count), Place(place).pose, saved).number; }
+    unsigned mark(unsigned kind, Address numbers, unsigned count, Address place, unsigned ground) { return map.mark(shape(kind, numbers, count), Place(place).pose, std::uint8_t(std::min(ground, 255u))).number; }
+    unsigned door(unsigned kind, Address numbers, unsigned count, Address place, unsigned keys) { return map.door(shape(kind, numbers, count), Place(place).pose, keys).number; }
+    unsigned link() { return map.link(given<LinkSettings>()).number; }
+    void remove(unsigned what, unsigned number, unsigned of) { // In the order of `handles` in the script.
+        switch (what) {
+        case 0: return map.remove(Ground{number, of});
+        case 1: return map.remove(Obstacle{number, of});
+        case 2: return map.remove(Zone{number, of});
+        case 3: return map.remove(Door{number, of});
+        default: return map.remove(Link{number, of});
+        }
+    }
+    void open(bool link, unsigned number, unsigned of, bool open) { link ? map.open(Link{number, of}, open) : map.open(Door{number, of}, open); }
+    bool isOpen(unsigned number, unsigned of) const { return map.isOpen(Door{number, of}); }
+
+    void update() { map.update(); }
+    void finish() { map.finish(); }
+    val bake() const { return array(map.bake()); }
+    val load(Address at, unsigned size) {
+        const auto report = map.load(bytes(at, size));
+        auto out = val::object(), refused = val::array();
+        for (const auto& [x, z, why] : report.refused) {
+            auto one = val::object();
+            one.set("x", x), one.set("z", z), one.set("why", why);
+            refused.call<void>("push", one);
+        }
+        out.set("ok", bool(report)), out.set("tiles", report.tiles), out.set("refused", refused), out.set("why", report.why);
+        return out;
+    }
+    val save() const { return array(map.save()); }
+    bool restore(Address at, unsigned size) { return map.restore(bytes(at, size)); }
+
+    // The next call asks for given<Who>() and given<Reach>().
+    Address nearest(float x, float y, float z) const { return shown(map.nearest({x, y, z}, given<Reach>(), given<Who>())); }
+    Address path(float x, float y, float z, float a, float b, float c) const { return shown(map.path({x, y, z}, {a, b, c}, given<Who>(), given<Reach>())); }
+    unsigned find(float x, float y, float z, float a, float b, float c) { return map.find({x, y, z}, {a, b, c}, given<Who>(), given<Reach>()).number; }
+    Address take(unsigned ticket) {
+        const auto path = map.take(Ticket{ticket, own()});
+        return path ? shown(*path) : 0;
+    }
+    bool fresh(Address polygons, unsigned count, Address links, unsigned crossed, double version) const {
+        const auto all = view<std::uint32_t>(polygons, count);
+        Path path{.is = Is::complete, .corners = {}, .polygons = {all.begin(), all.end()}, .version = std::uint64_t(version)};
+        for (const auto link : view<std::uint32_t>(links, crossed))
+            path.corners.push_back({.at = {}, .link = {link, own()}});
+        return map.fresh(path, given<Who>());
+    }
+    bool reaches(float x, float y, float z, float a, float b, float c) const { return map.reaches({x, y, z}, {a, b, c}, given<Who>(), given<Reach>()); }
+    Address line(float x, float y, float z, unsigned polygon, float a, float b, float c) const { return shown(map.line(spot(x, y, z, polygon), {a, b, c}, given<Who>())); }
+    Address wall(float x, float y, float z, unsigned polygon, float within) const { return shown(map.wall(spot(x, y, z, polygon), within, given<Who>())); }
+    Address slide(float x, float y, float z, unsigned polygon, float a, float b, float c) const { return shown(std::optional(map.slide(spot(x, y, z, polygon), {a, b, c}, given<Who>()))); }
+    Address random(const val& roll, bool near, float x, float y, float z, float within) const {
+        // The largest double below 1 is 1 as a float.
+        const auto next = [&] { return std::clamp(float(roll().as<double>()), 0.f, 0x1.fffffep-1f); };
+        return shown(near ? map.random(next, {x, y, z}, within, given<Who>()) : map.random(next, given<Who>()));
+    }
+
+    unsigned id() const { return own(); }
+    Address stats() const { return keep(map.stats()); }
+    unsigned problems() const { return unsigned(map.problems().size()); }
+    std::string problem(unsigned index) const { return index < map.problems().size() ? map.problems()[index] : std::string(); }
+};
+
+class People {
+    Crowd crowd;
+    Member member(unsigned number) const { return {number, crowd.id()}; }
+    static AgentSettings settings() {
+        auto out = given<AgentSettings>();
+        out.who = given<Who>();
+        return out;
+    }
+    static void list(const Agent& a) { // In the order of `columns` in the script.
+        row.add(a.member.number, a.tag).add(a.at).add(a.velocity).add(a.wanted).add(a.facing).add(a.doing, a.why, a.left, a.held);
+    }
+
+  public:
+    explicit People(Ways& ways) : crowd(ways.inside(), CrowdSettings(given<CrowdSettings>())) {}
+
+    unsigned add() { return crowd.add(settings()).number; }
+    void remove(unsigned number) { crowd.remove(member(number)); }
+    void change(unsigned number) { crowd.change(member(number), settings()); }
+    void go(Address numbers, unsigned count, float x, float y, float z) {
+        std::vector<Member> all;
+        for (const auto number : view<std::uint32_t>(numbers, count))
+            all.push_back(member(number));
+        all.size() == 1 ? crowd.go(all.front(), {x, y, z}, given<Go>()) : crowd.go(all, {x, y, z}, given<Go>());
+    }
+    void follow(unsigned number, unsigned whom, float distance) { crowd.follow(member(number), member(whom), distance); }
+    void stop(unsigned number) { crowd.stop(member(number)); }
+    void place(unsigned number, float x, float y, float z) { crowd.place(member(number), {x, y, z}); }
+    void moved(unsigned number, float x, float y, float z, float vx, float vy, float vz) { crowd.moved(member(number), {x, y, z}, {vx, vy, vz}); }
+    void finish(unsigned number) { crowd.finish(member(number)); }
+    void abort(unsigned number, float x, float y, float z) { crowd.abort(member(number), {x, y, z}); }
+    void look(float x, float y, float z) { crowd.look({x, y, z}); }
+    void update(float seconds) { crowd.update(seconds); }
+
+    unsigned count() const { return unsigned(crowd.agents().size()); }
+    Address agents() const {
+        row.start();
+        for (const auto& agent : crowd.agents())
+            list(agent);
+        return row.at();
+    }
+    Address state(unsigned number) const {
+        row.start(), list(crowd.state(member(number)));
+        return row.at();
+    }
+    Address crossings() const {
+        const auto all = crowd.crossings();
+        row.start().add(all.size());
+        for (const auto& c : all)
+            row.add(c.member.number, c.link.number, c.kind, c.seconds).add(c.from).add(c.to);
+        return row.at();
+    }
+    val save() const { return array(crowd.save()); }
+    bool restore(Address at, unsigned size) { return crowd.restore(bytes(at, size)); }
+};
+} // namespace
+
+EMSCRIPTEN_BINDINGS(raysynapse_navigation) {
+    package::bindDesk();
+    function("prices", &prices);
+#define METHOD(name) .function(#name, &Ways::name)
+    class_<Ways>("Ways").constructor<>()
+        METHOD(add) METHOD(block) METHOD(mark) METHOD(door) METHOD(link) METHOD(remove) METHOD(open) METHOD(isOpen)
+        METHOD(update) METHOD(finish) METHOD(bake) METHOD(load) METHOD(save) METHOD(restore)
+        METHOD(nearest) METHOD(path) METHOD(find) METHOD(take) METHOD(fresh) METHOD(reaches) METHOD(line) METHOD(wall) METHOD(slide) METHOD(random)
+        METHOD(id) METHOD(stats) METHOD(problems) METHOD(problem);
+#undef METHOD
+#define METHOD(name) .function(#name, &People::name)
+    class_<People>("Crowd").constructor<Ways&>()
+        METHOD(change) METHOD(go) METHOD(follow) METHOD(stop) METHOD(place) METHOD(moved) METHOD(finish) METHOD(abort) METHOD(look) METHOD(update)
+        METHOD(count) METHOD(agents) METHOD(state) METHOD(crossings) METHOD(save) METHOD(restore) METHOD(remove) METHOD(add);
+#undef METHOD
+}

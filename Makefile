@@ -69,7 +69,7 @@ core: ## Build and test the C++23 CPU render core without a GPU
 	$(call ctest,core)
 
 portable: ## Build and test CPU core, text, assets, animation and materials without a GPU
-	$(call build,portable,.,-DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON)
+	$(call build,portable,.,-DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON)
 	$(call ctest,portable)
 
 example: ## Prepare a triangle and Pocket Cosmos on the CPU
@@ -98,7 +98,7 @@ lab-test: ## Run the native particle replay without a GPU
 	$(call ctest,lab-test)
 
 ##@ Windows players. make start builds and opens them
-.PHONY: game crossing orbit district sound-walk physics-yard hills fires coal relay viewer viewer-capture station relay-models
+.PHONY: game crossing orbit district sound-walk physics-yard toy-town hills fires coal relay viewer viewer-capture station relay-models
 game: station ## Pack Night Line and build the native game into BUILD/game/player
 	$(call build,game,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)")
 	$(call ctest,game)
@@ -116,6 +116,8 @@ sound-walk: ## Build Sound Walk for D3D12: a yard that uses the whole sound modu
 	$(call build,sound-walk,examples/sound-walk)
 physics-yard: ## Build Physics Yard for D3D12: a yard that uses the whole physics module
 	$(call build,physics-yard,examples/physics-yard)
+toy-town: ## Build Toy Town for D3D12: two hundred people who find their way
+	$(call build,toy-town,examples/toy-town)
 hills: ## Build Hills for D3D12: the robot on heightfield terrain with a painted path
 	$(call build,hills,examples/hills)
 
@@ -144,7 +146,7 @@ relay-models: ## Generate Relay's editable Blender keys and compile both rigs
 	node examples/relay/build.mjs "$(BUILD)/relay-models"
 
 ##@ Browser players. Activate Emscripten first, or use make start
-.PHONY: game-web crossing-web orbit-web district-web sound-walk-web physics-yard-web hills-web fires-web coal-web relay-web viewer-web starter-web particle-lab-web site
+.PHONY: game-web crossing-web orbit-web district-web sound-walk-web physics-yard-web toy-town-web hills-web fires-web coal-web relay-web viewer-web starter-web particle-lab-web site
 game-web: station ## Pack Night Line and build the WebGPU game into BUILD/game-web/player
 	$(call build,game-web,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)",emcmake)
 
@@ -160,6 +162,8 @@ sound-walk-web: ## Build Sound Walk for WebGPU
 	$(call build,sound-walk-web,examples/sound-walk,,emcmake)
 physics-yard-web: ## Build Physics Yard for WebGPU
 	$(call build,physics-yard-web,examples/physics-yard,,emcmake)
+toy-town-web: ## Build Toy Town for WebGPU
+	$(call build,toy-town-web,examples/toy-town,,emcmake)
 hills-web: ## Build Hills for WebGPU
 	$(call build,hills-web,examples/hills,,emcmake)
 
@@ -188,7 +192,7 @@ typescript-web: npm ## Build the TypeScript example with that package
 particle-lab-web: ## Build the particle editor with Emscripten and Slang
 	$(call build,particle-lab,examples/particle-lab,,emcmake)
 
-site: coal-web particle-lab-web game-web orbit-web viewer-web starter-web district-web sound-walk-web physics-yard-web ## Build the WebGPU games, Studio, flights and searchable documentation
+site: coal-web particle-lab-web game-web orbit-web viewer-web starter-web district-web sound-walk-web physics-yard-web toy-town-web ## Build the WebGPU games, Studio, flights and searchable documentation
 	$(call build,worlds-web,examples/worlds,,emcmake)
 	node website/build.mjs
 	node --test website/site.test.mjs

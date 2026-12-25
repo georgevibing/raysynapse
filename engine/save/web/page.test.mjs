@@ -278,6 +278,8 @@ for (const name of skip ? ['no browser'] : ENGINE_SAVE_BROWSERS.split(',')) desc
     const other = await open();
     assert.equal(await call(other, 'setting', 'volume', -1), 5);
     await call(page, 'setting', 'volume', 6), await call(page, 'frame');
+    // A tab can read the old text for some tenths of a second after another one has written. Nobody changes tabs that fast.
+    await other.waitForFunction(() => /"volume": 6/.test(localStorage.getItem('raysynapse/Pier/Test/settings')));
     await call(other, 'setting', 'fov', 90), await call(other, 'frame');
     page = await open();
     assert.deepEqual([await call(page, 'setting', 'volume', -1), await call(page, 'setting', 'fov', -1)], [6, 90]);

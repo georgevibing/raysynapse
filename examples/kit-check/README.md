@@ -334,9 +334,11 @@ Build with `-DKIT_CHECK_COST=ON` and run `kit-check --baked-cost` for the indica
 
 ## Shade under characters
 
-`kit-check <new folder> --shade [--debug]` draws 34 shots of [shade under characters](../../docs/body-shade.md) from [shade.hpp](shade.hpp). `node examples/kit-check/check.mjs --shade <folder>` compares 126 readings with the CPU formulas in [body-shade.hpp](../../engine/render/body-shade.hpp). In the browser use `--shade --web <player folder> <new folder>`.
+`kit-check <new folder> --shade [--debug]` draws 41 shots of [shade under characters](../../docs/body-shade.md) from [shade.hpp](shade.hpp). `node examples/kit-check/check.mjs --shade <folder>` compares 156 readings with the CPU formulas in [body-shade.hpp](../../engine/render/body-shade.hpp). In the browser use `--shade --web <player folder> <new folder>`.
 
 The shots cover the sky, single lamps, lamps with and without a shadow page, 4× samples, baked light, an environment, ambient occlusion, fog, a glowing panel in probe light with and without traced contact, a mirrored floor, half strength, a body on its own surface, a cleared list and six refusals. A build with `-DKIT_CHECK_COST=ON` times it with `--shade-cost`.
+
+Seven more shots are the [contact shadows of lamps](../../docs/contact-shadows.md), alone, together with the sun and with 4× samples. Three boxes that no shadow map holds must still darken the floor behind them, on a stock material, one with lobes and a host shader. A bracket right below a lamp must not.
 
 ## A picture as the sky
 

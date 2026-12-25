@@ -160,6 +160,9 @@ const PARTS = [
   // Only a build with the physics module fetches it.
   { name: 'Jolt Physics', terms: 'MIT', file: 'JoltPhysics.txt', absent: (at) => !existsSync(at.fetched('jolt')), from: (at) => join(at.fetched('jolt'), 'LICENSE'),
     see: 'https://github.com/jrouwe/JoltPhysics/blob/v5.7.0/LICENSE' },
+  // Its changed sources are part of the navigation module.
+  { name: 'Recast Navigation, changed', terms: 'Zlib', file: 'Recast.txt', absent: (at) => !['engine/navigation', 'renderer/navigation'].some((folder) => existsSync(join(at.build, folder))),
+    from: (at) => join(at.renderer, 'engine/navigation/recast/License.txt'), see: 'https://github.com/recastnavigation/recastnavigation/blob/main/License.txt' },
   // The two sound readers end with their licences. A build without the sound module has neither.
   ...[['stb_vorbis', 'MIT or public domain', 'stb_vorbis.c', /This software is available under 2 licenses/, 'https://github.com/nothings/stb/blob/master/LICENSE'],
     ['dr_mp3', 'MIT-0 or public domain', 'dr_mp3.h', /This software is available as a choice of the following licenses/, 'https://github.com/mackron/dr_libs/blob/master/LICENSE']]

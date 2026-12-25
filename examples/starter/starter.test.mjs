@@ -470,6 +470,11 @@ test('every package carries the licences of what is built into it', (t) => {
   assert.deepEqual(writeNotices(join(project, 'solid'), { project, title: 'x', web: false, build: away }), []);
   assert.equal(readFileSync(join(project, 'solid/licenses/JoltPhysics.txt'), 'utf8'), 'Jolt terms');
   assert.equal(existsSync(join(project, 'plain/licenses/JoltPhysics.txt')), false);
+  // The changed copy of Recast comes with the navigation module.
+  assert.equal(existsSync(join(project, 'solid/licenses/Recast.txt')), false);
+  mkdirSync(join(away, 'renderer/navigation'), { recursive: true });
+  assert.deepEqual(writeNotices(join(project, 'paths'), { project, title: 'x', web: false, build: away }), []);
+  assert.match(readFileSync(join(project, 'paths/licenses/Recast.txt'), 'utf8'), /Mikko Mononen/);
   // The same for a build without text.
   writeFileSync(join(away, 'CMakeCache.txt'), readFileSync(join(away, 'CMakeCache.txt'), 'utf8') + 'ENGINE_BUILD_TEXT:BOOL=OFF\n');
   assert.deepEqual(writeNotices(join(project, 'mute'), { project, title: 'x', web: false, build: away }), []);
