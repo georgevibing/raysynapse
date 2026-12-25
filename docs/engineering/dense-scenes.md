@@ -145,6 +145,18 @@ The town at Medium takes less time on a MacBook Air M5 with hidden objects skipp
 - Each part has a guide with cost, limits and errors, a row in the feature matrix and tests with a control that fails.
 - An independent review of real footage beside Unreal finds nothing a player would notice. The owner has the last word.
 
+## Closed with open points
+
+The owner closed this work on 25 December 2026, with these limits missed or not measured. The limits above stay as they were.
+
+| Limit | State |
+|---|---|
+| Changed blocks no more than Nanite, on the scan | [Missed](../progress.md#film-nanite-beside-virtual-geometry) at the default error, 0.205, 0.591 and 0.124% against 0.115, 0.329 and 0.044%. `stage.detail(0.5)` meets it and is 12% over the time limit above the roofs |
+| Less time than detail levels in a browser | Met on five of six paths. [Missed](../progress.md#rest-the-test-for-hidden-objects-beside-virtual-geometry) by 6% along the wall of the town |
+| The town and an open scene at Medium on a MacBook Air M5 | Not measured |
+
+An independent review found no pop, hole or jumping shadow. The faults it saw are those of [the sun's shadows](../roadmap.md#parked-issues) and are there with every triangle too.
+
 ## Order of work
 
 Each stage lands on `main` by itself, with its fallback, tests and guide. The largest saving comes first.
