@@ -8,5 +8,9 @@ engine_stage_sky(${WORLD_TARGET})
 foreach(name IN ITEMS driver car trim set)
     world_model(${name}.pack ${name}.glb --textures compressed)
 endforeach()
-world_file(evening.hdr evening.hdr)
+add_custom_command(OUTPUT "${WORLD_CONTENT}/evening.hdr"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLD_CONTENT}"
+    COMMAND "${WORLDS_NODE}" "${CMAKE_CURRENT_LIST_DIR}/author/rows.mjs" "${CMAKE_CURRENT_LIST_DIR}/evening.hdr" "${WORLD_CONTENT}/evening.hdr"
+    DEPENDS "${CMAKE_CURRENT_LIST_DIR}/evening.hdr" "${CMAKE_CURRENT_LIST_DIR}/author/rows.mjs" COMMENT "Unrolling evening.hdr" VERBATIM)
+set_property(TARGET ${WORLD_TARGET} APPEND PROPERTY WORLD_FILES "${WORLD_CONTENT}/evening.hdr")
 world_file(light.env light.env)

@@ -4,9 +4,10 @@ export const SIGN = 0x52535745; // RSWE
 export const PIECE = 1 << 18;   // Bytes that were rearranged together.
 
 // How a piece was rearranged: bytes at the same place in records of so many bytes lie side by side.
-// The last way first turned 32-bit numbers into steps from one to the next.
-export const WAYS = [1, 4, 16, 64, 4];
-const STEPS = 4;
+// The fifth way first turned 32-bit numbers into steps from one to the next. The ways after it turned every byte into
+// its step from the same byte of the record before: pixels of a sky, texels of its light, corners of a model.
+export const WAYS = [1, 4, 16, 64, 4, 4, 8, 64];
+export const STEPS = 4;
 
 export function restore(bytes, way, out) {
   const stride = WAYS[way], whole = Math.floor(bytes.length / stride), used = whole * stride;
@@ -14,6 +15,7 @@ export function restore(bytes, way, out) {
   for (let s = 0, from = 0; s < stride; ++s)
     for (let to = s; to < used; to += stride) out[to] = bytes[from++];
   out.set(bytes.subarray(used), used);
+  if (way > STEPS) for (let i = stride; i < out.length; ++i) out[i] += out[i - stride];
   if (way !== STEPS) return;
   const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
   for (let i = 0, last = 0; i < used; i += 4) {

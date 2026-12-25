@@ -274,7 +274,10 @@ public:
   }
 
   void author(const std::filesystem::path &output) override {
-    const auto bytes = materials::encodeEnvironment(bakeLight(evening));
+    auto baked = bakeLight(evening);
+    for (auto &half : baked.rgba16f) // Steps of 0.4 %. Finer ones are noise that no screen shows, and half of the download.
+      half = std::uint16_t((half + 2) & ~3);
+    const auto bytes = materials::encodeEnvironment(baked);
     std::ofstream(output / "light.env", std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
   }
 

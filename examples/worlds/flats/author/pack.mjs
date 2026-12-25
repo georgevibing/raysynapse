@@ -11,17 +11,20 @@ import { compressTexture, dedup, meshopt, prune, simplifyPrimitive, weld } from 
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
 await Promise.all([MeshoptDecoder.ready, MeshoptEncoder.ready, MeshoptSimplifier.ready]);
-const io = new NodeIO().registerExtensions(ALL_EXTENSIONS)
+export const io = new NodeIO().registerExtensions(ALL_EXTENSIONS)
   .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 export const open = async (source) => (await io.read(source)).setLogger(new Logger(Logger.Verbosity.ERROR));
 
-// Largest side of each picture in pixels, by a part of its name. All others keep their size.
-const most = { 'cloth-normal': 1024, 'cloth-albedo': 1024, 'cloth-orm': 512, 'face-orm': 1024, 'hair-orm': 512, 'shoe-albedo': 256,
-  'salt-albedo': 1024, 'salt-orm': 1024, 'deck-orm': 1024, 'deck-normal': 1024, 'steel-orm': 512,
+// Largest side of each picture in pixels, by a part of its name. All others keep their size. A map in a pack costs the
+// same for every pixel, blank or not, so one that holds little is kept small.
+const most = { 'cloth-normal': 512, 'cloth-albedo': 512, 'cloth-orm': 256, 'face-orm': 1024, 'eye-orm': 128,
+  'limb-albedo': 256, 'limb-normal': 512, 'hair-normal': 512, 'hair-orm': 256, 'shoe-albedo': 128,
+  'salt-normal': 1024, 'salt-albedo': 512, 'salt-orm': 512, 'deck-albedo': 1024, 'deck-orm': 512, 'deck-normal': 256, 'steel-orm': 128,
   // Wide pictures keep their shape.
-  range: [2048, 128], tyre: [2048, 256] };
+  range: [2048, 128], 'tyre-albedo': [1024, 128], 'tyre-orm': [1024, 128], tyre: [2048, 256] };
 // Parts that keep the same shape with fewer triangles: the least share of them, and how far a surface may move in shares of its size.
-const fewer = { face: [.5, .0002], limb: [.12, .0004], cloth: [.6, .0004] };
+// The salt and the mountains are 1,700 m wide: 4 mm on the salt and a third of a metre on the mountains.
+const fewer = { face: [.5, .0002], limb: [.12, .0004], cloth: [.6, .0004], salt: [.4, .0000025], damp: [.4, .0000025], range: [.35, .0002] };
 
 export async function save(document, target, sizes = most, parts = fewer) {
   document.createExtension(EXTTextureWebP).setRequired(true);

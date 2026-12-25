@@ -6,13 +6,17 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { constants, gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
-import { PIECE, SIGN, WAYS } from './unpack.mjs';
+import { PIECE, SIGN, STEPS, WAYS } from './unpack.mjs';
 
 function rearrange(bytes, way) {
   const stride = WAYS[way], used = Math.floor(bytes.length / stride) * stride;
   if (stride === 1) return bytes;
   let source = bytes;
-  if (way === WAYS.length - 1) {
+  if (way > STEPS) {
+    source = Buffer.from(bytes);
+    for (let i = stride; i < bytes.length; ++i) source[i] = bytes[i] - bytes[i - stride];
+  }
+  if (way === STEPS) {
     source = Buffer.from(bytes);
     for (let i = 0, last = 0; i < used; i += 4) {
       const next = bytes.readInt32LE(i), step = next - last | 0;

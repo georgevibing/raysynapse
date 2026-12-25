@@ -25,4 +25,4 @@ for (const material of root.listMaterials()) {
 }
 await document.transform(flatten(), join({ keepNamed: false }));
 root.getAsset().copyright = 'Car Concept by Eric Chadwick of Darmstadt Graphics Group GmbH, 2024. CC BY 4.0. Changed: logos removed, parts joined.';
-await save(document, target, { '': 1024 }, { Black: [.4, .0002], Rim1: [.5, .0002], Brake: [.4, .0005], Rim2: [.5, .0004] });
+await save(document, target, { '': 512 }, { Black: [.4, .0002], Rim1: [.5, .0002], Brake: [.4, .0005], Rim2: [.5, .0004] });

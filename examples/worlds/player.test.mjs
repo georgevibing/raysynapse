@@ -4,6 +4,7 @@ import { strict as assert } from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { rows } from './flats/author/rows.mjs';
 import { shrink } from './shrink.mjs';
 import { PIECE, unpack } from './unpack.mjs';
 
@@ -18,6 +19,29 @@ test('the download comes back byte for byte', async () => {
   assert.ok(packed.length < source.length / 2);
   const back = Buffer.from(await unpack(packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.length)));
   assert.ok(back.equals(source));
+});
+
+test('a sky and its light come back too, and are a good deal smaller', async () => {
+  // Pixels of four bytes and texels of four half floats that change slowly, as in a sky.
+  const sky = Buffer.alloc(PIECE), light = new Uint16Array(PIECE / 2);
+  for (let i = 0; i < PIECE; ++i) sky[i] = i % 4 === 3 ? 130 : 128 + 90 * Math.sin(i / 9000) + 20 * Math.sin(i / 700) + (i % 4) * 5;
+  light.forEach((_, i) => { light[i] = i % 4 === 3 ? 0x3c00 : 0x3800 + 300 * Math.sin(i / 7000) + 3 * (i * 2654435761 % 7); });
+  for (const source of [sky, Buffer.from(light.buffer), Buffer.concat([sky, Buffer.from(light.buffer), sky.subarray(0, 4099)])]) {
+    const packed = shrink(source);
+    assert.ok(packed.length < source.length / 3);
+    const back = Buffer.from(await unpack(packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.length)));
+    assert.ok(back.equals(source));
+  }
+});
+
+test('a sky packed in runs gets plain rows, a damaged one is refused', () => {
+  const head = Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 8\n'), row = [2, 2, 0, 8, 136, 7, 3, 1, 2, 3, 133, 4, 8, 1, 2, 3, 4, 5, 6, 7, 8, 136, 130];
+  const plain = rows(Buffer.from([...head, ...row, ...row])), first = [...plain.subarray(head.length, head.length + 8)];
+  assert.equal(plain.length, head.length + 64);
+  assert.deepEqual(first, [7, 1, 1, 130, 7, 2, 2, 130]);
+  assert.ok(plain.subarray(head.length, head.length + 32).equals(plain.subarray(head.length + 32)));
+  assert.throws(() => rows(Buffer.from([...head, ...row, ...row.slice(0, -1)])), /damaged/);
+  assert.throws(() => rows(Buffer.from('a text')), /not a Radiance picture/);
 });
 
 test('a file that was not packed stays as it is, a damaged one is refused', async () => {
