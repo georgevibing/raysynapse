@@ -177,9 +177,10 @@ test("first visit keeps video and GPU work optional", () => {
 test("each world is one download within its budget and brings its player", async () => {
   for (const name of ["player.mjs","unpack.mjs","pace.mjs","support.js"]) assert.ok(statSync(output+"worlds/"+name).size>0,name);
   const {unpack} = await import("../examples/worlds/unpack.mjs");
-  for (const [id] of [...worlds,...guests]) {
+  // The worlds of the first screen stay small. A scene behind its own link may take longer to arrive.
+  for (const [id,limit] of [...worlds.map(([id])=>[id,25]),...guests.map(([id])=>[id,40])]) {
     const sizes = ["world.js","world.wasm","world.data"].map(name=>statSync(output+"worlds/"+id+"/"+name).size);
-    assert.ok(sizes.every(size=>size>0) && sizes.reduce((sum,size)=>sum+size) < 25*1024*1024,id+" "+sizes);
+    assert.ok(sizes.every(size=>size>0) && sizes.reduce((sum,size)=>sum+size) < limit*1024*1024,id+" "+sizes);
     const packed = readFileSync(output+"worlds/"+id+"/world.data");
     const whole = await unpack(packed.buffer.slice(packed.byteOffset,packed.byteOffset+packed.length));
     assert.ok(whole.byteLength > packed.length,id);
