@@ -29,6 +29,7 @@ export interface SpawnOptions {
   readonly cutaway?: boolean;
   readonly opacity?: number;
   readonly visible?: boolean;
+  readonly pickable?: boolean;
   /** Clip to start with. */
   readonly play?: string | number;
 }
@@ -164,6 +165,7 @@ export class SceneObject {
   #cutaway = false;
   #opacity = 1;
   #visible = true;
+  #pickable = true;
   #jump = true;
   #waiting = false;
   /** @internal */
@@ -227,6 +229,9 @@ export class SceneObject {
     this.#owner._inside.native.run('layers', this._id, value);
     this.#layers = value;
   }
+  /** Whether `renderer.pick` and `renderer.raycast` can find it. Set it to false for the player, to ask what stands behind them. */
+  get pickable(): boolean { return this.#pickable; }
+  set pickable(value: boolean) { this.#owner._inside.native.run('pickable', this._id, value); this.#pickable = value; }
   /** Which entry of `renderer.effects.outlines` it shows, counted from 1. 0 is none. */
   get outline(): number { return this.#outline; }
   set outline(value: number) {

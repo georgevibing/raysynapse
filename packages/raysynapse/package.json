@@ -18,6 +18,7 @@
     "./navigation": { "types": "./dist/navigation.d.ts", "default": "./dist/navigation.js" },
     "./physics": { "types": "./dist/physics.d.ts", "default": "./dist/physics.js" },
     "./animation": { "types": "./dist/animation.d.ts", "default": "./dist/animation.js" },
+    "./particles": { "types": "./dist/particles.d.ts", "default": "./dist/particles.js" },
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },

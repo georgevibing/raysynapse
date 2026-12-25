@@ -55,6 +55,7 @@ export interface NativeRenderer {
   outline(object: number, number: number): boolean;
   cutaway(object: number, opens: boolean): boolean;
   opacity(object: number, value: number): boolean;
+  pickable(object: number, on: boolean): void;
   show(object: number, visible: boolean): boolean;
   showPart(object: number, part: number, visible: boolean): boolean;
   play(object: number, clip: number, loop: boolean, fade: number): boolean;

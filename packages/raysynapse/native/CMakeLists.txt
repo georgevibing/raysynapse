@@ -59,6 +59,11 @@ small_module(navigation 4MB "" web,worker)
 small_module(physics 16MB "" web,worker)
 target_link_libraries(raysynapse-physics PRIVATE engine::animation) # Characters that fall.
 small_module(animation 1MB "" web,worker)
+add_library(engine-particles INTERFACE)
+add_library(engine::particles ALIAS engine-particles)
+target_link_libraries(engine-particles INTERFACE engine::render)
+target_include_directories(engine-particles INTERFACE "${root}")
+small_module(particles 1MB "" web)
 
 # Shader programs stay outside the module, in one file for each group of settings. The library
 # fetches the groups that the chosen quality draws with. src/shaders.ts names the same groups.

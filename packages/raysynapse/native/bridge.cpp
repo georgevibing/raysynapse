@@ -31,6 +31,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 // The C++ library turns the type of an exception into readable text with 45 kB of code. The library
@@ -405,6 +406,12 @@ class Renderer : public package::Scenery {
     bool outline(double id, unsigned number) { return stage.outline(object(id), number); }
     bool cutaway(double id, bool opens) { return stage.cutaway(object(id), opens); }
     bool opacity(double id, float value) { return stage.opacity(object(id), value); }
+    void pickable(double id, bool on) {
+        if (on)
+            unpicked.erase(id);
+        else
+            unpicked.insert(id);
+    }
     bool show(double id, bool visible) { return stage.show(object(id), visible); }
     bool showPart(double id, unsigned part, bool visible) { return stage.show(object(id), part, visible); }
     bool play(double id, int clip, bool loop, float fade) { return stage.play(object(id), clip, loop, fade); }
@@ -733,7 +740,8 @@ class Renderer : public package::Scenery {
         throw std::invalid_argument("Only a mesh made with createMesh or createShape takes new vertices");
     }
     Address raycast(const render::Ray& ray) {
-        const auto hit = stage.pick(ray);
+        std::erase_if(unpicked, [&](double id) { return !stage.alive(object(id)); });
+        const auto hit = stage.pick(ray, [&](stage::Object one) { return unpicked.empty() || !unpicked.contains(pack(one)); });
         if (!hit)
             return 0;
         found = {pack(hit->object), hit->part, hit->distance, {hit->position.x, hit->position.y, hit->position.z},
@@ -787,6 +795,7 @@ class Renderer : public package::Scenery {
     std::vector<gpu::ReflectionPlane> planes;
     std::vector<std::pair<double, std::vector<render::Vertex>>> shapes;
     std::vector<Move> moved;
+    std::unordered_set<double> unpicked; // Copies that picking passes through.
     Found found{};
     glm::vec4 placed{};
     std::array<glm::vec3, 2> box{};
@@ -850,7 +859,7 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(firesToReserve) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
         METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(triangles) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
-        METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity)
+        METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity) METHOD(pickable)
         METHOD(jointNames) METHOD(skeleton) METHOD(pose) METHOD(joint)
         METHOD(debugAt) METHOD(debugShape) METHOD(debugMesh) METHOD(debugText) METHOD(debugPut) METHOD(debugFrame) METHOD(debugStep) METHOD(debugSet) METHOD(debugClear) METHOD(debugChannel) METHOD(debugShow)
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)

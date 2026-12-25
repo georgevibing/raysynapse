@@ -574,5 +574,53 @@ const animations = {
   ],
 };
 
+// The particles module. See src/particles.ts and native/particles.cpp.
+const air = 'engine/render/weather.hpp', world = 'engine/render/fx-runtime.hpp', curves = 'engine/render/fx-curves.hpp', marks = 'engine/render/fx.hpp', ribbon = 'engine/render/trail.hpp', contact = 'engine/render/fx-contact.hpp';
+const ownDraw = 'the module has its own draw', byGame = 'the page has a World of its own for each effect';
+const dots = {
+  given: true,
+  alsoEnums: ['Trigger'],
+  structs: [
+    { name: 'Atlas', cpp: 'engine::render::weather::Atlas', file: air },
+    { name: 'Fade', cpp: 'engine::render::weather::Fade', file: air },
+    { name: 'PlumeKey', cpp: 'engine::render::weather::Key', file: air },
+    { name: 'Shelter', cpp: 'engine::render::weather::Box', file: air, listed: true },
+    { name: 'FieldSettings', cpp: 'engine::render::weather::Field', file: air },
+    { name: 'PlumeSettings', cpp: 'engine::render::weather::Plume', file: air, lists: { keys: 'keyCount' } },
+    { name: 'ParticleSpec', cpp: 'engine::render::fx::ParticleSpec', file: world },
+    { name: 'EmitterSettings', cpp: 'engine::render::fx::Emitter', file: world },
+    { name: 'Child', cpp: 'engine::render::fx::Child', file: world, listed: true },
+    { name: 'LifetimeKey', cpp: 'engine::render::fx::LifetimeKey', file: curves, listed: true },
+    { name: 'Look', cpp: 'package::Look', file: 'packages/raysynapse/native/look.hpp' },
+    { name: 'TrailSettings', cpp: 'engine::render::fx::TrailView', file: ribbon, skip: { eye: 'the camera of the renderer', seconds: 'Particles.time', node: ownDraw, material: ownDraw } },
+    { name: 'DecalSpec', cpp: 'engine::render::fx::DecalSpec', file: marks, skip: { box: 'DecalOptions in src/particles.ts has it', material: ownDraw, node: ownDraw } },
+  ],
+  otherStructs: {
+    [air]: {
+      Sprite: 'inside the module', Fog: 'the renderer has fog', Glow: 'Plume.glow', View: 'the camera of the renderer', Shade: 'nearFade in SpriteOptions', Written: 'Sprites.drawn and Sprites.dropped', Layer: ownDraw, Stage: 'inside the module', Policy: ownDraw, FogConstants: 'the renderer has fog',
+    },
+    [world]: {
+      Source: 'in src/particles.ts', Start: 'EmitterStart in src/particles.ts', Burst: 'the arguments of Effect.burst', Handle: 'Emitter in src/particles.ts', ParticleEvent: 'in src/particles.ts', EmitterView: 'the fields of Emitter', Particle: 'inside the module',
+      Limits: 'EffectOptions in src/particles.ts has them', Statistics: 'Effect.stats',
+    },
+    [contact]: { Triangle: 'nine numbers each in Effect.collide', Response: 'the arguments of Effect.collide' },
+  },
+  classes: [
+    {
+      cpp: 'engine::render::fx::World', file: world,
+      methods: {
+        requiredBytes: 'Effect.stats', World: { to: 'Particles.effect', overloads: 3 }, play: 'Effect.play', alive: 'Emitter.alive', inspect: 'the fields of Emitter', setWind: 'Emitter.wind', setCollider: 'Effect.collide',
+        setMovingCollider: skipped('Effect.collide each time what moves stands still'), setSampledCollider: { ...skipped('Effect.collide each time what moves stands still'), overloads: 2 }, setCurve: 'the curve of Particles.effect', appearance: 'inside the module', setChain: 'the chain of Particles.effect',
+        setEnabled: 'Emitter.enabled', attach: 'Emitter.move', restart: 'Emitter.restart', stop: 'Emitter.stop', emit: { to: 'Effect.burst', overloads: 2 }, burst: 'Emitter.burst', pause: { to: 'Particles.paused and Emitter.paused', overloads: 2 }, paused: 'Particles.paused', tick: skipped('Particles.time'),
+        particles: skipped('the module draws them'), events: 'Effect.events', stats: 'Effect.stats', advance: 'Particles.update', replayTo: skipped('a fresh effect with the same seed and steps gives the same'), step: skipped('Particles.update while it is not paused'),
+      },
+    },
+    {
+      cpp: 'engine::render::fx::Trail', file: ribbon,
+      methods: { Trail: 'Particles.trail', clear: 'Trail.clear', size: 'Trail.length', capacity: 'the capacity of Particles.trail', push: 'Trail.push', build: 'Particles.update' },
+    },
+  ],
+};
+
 // The WebAssembly modules of the package, each with its own table of options.
-export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp', 'engine/device/picture-layers.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground, physics, animation: animations };
+export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp', 'engine/device/picture-layers.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground, physics, animation: animations, particles: dots };

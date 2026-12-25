@@ -50,11 +50,12 @@ export function publicTypes(dist) {
   reach('navigation.d.ts'); // raysynapse/navigation
   reach('physics.d.ts'); // raysynapse/physics
   reach('animation.d.ts'); // raysynapse/animation
+  reach('particles.d.ts'); // raysynapse/particles
   return reached;
 }
 
 /** Every public type in one text, for api.d.ts. The options are in the generated files already. */
-export const api = (dist) => ['// Every public type of the package except the options, which are in src/options.gen.ts, src/sound.gen.ts, src/input.gen.ts, src/navigation.gen.ts, src/physics.gen.ts and src/animation.gen.ts.\n// Update it with: node packages/raysynapse/build.mjs --api\n',
+export const api = (dist) => ['// Every public type of the package except the options, which are in src/options.gen.ts, src/sound.gen.ts, src/input.gen.ts, src/navigation.gen.ts, src/physics.gen.ts, src/animation.gen.ts and src/particles.gen.ts.\n// Update it with: node packages/raysynapse/build.mjs --api\n',
   ...publicTypes(dist).filter((file) => !file.endsWith('.gen.d.ts')).sort().map((file) => `// ${file}\n` + readFileSync(join(dist, file), 'utf8').replaceAll('\r\n', '\n'))].join('\n');
 
 /** CMake downloads Jolt Physics, or has a copy of it from FETCHCONTENT_SOURCE_DIR_JOLT. */
@@ -100,6 +101,7 @@ export function apiPage(dist) {
     ['Pathfinding, from raysynapse/navigation', 'navigation.d.ts'], ['Pathfinding options and state', 'navigation.gen.d.ts'],
     ['Physics, from raysynapse/physics', 'physics.d.ts'], ['Physics options and state', 'physics.gen.d.ts'],
     ['Animation, from raysynapse/animation', 'animation.d.ts'], ['The parts of an animation graph', 'animation.gen.d.ts'],
+    ['Particles, from raysynapse/particles', 'particles.d.ts'], ['Particle settings', 'particles.gen.d.ts'],
   ];
   const missing = publicTypes(dist).filter((file) => file !== 'index.d.ts' && !parts.some(([, name]) => name === file));
   if (missing.length) throw Error(`Give ${missing} a title in apiPage, packages/raysynapse/build.mjs`);
@@ -108,7 +110,7 @@ export function apiPage(dist) {
     ...parts.map(([title, file]) => `## ${title}\n\n\`\`\`ts\n${text(file)}\n\`\`\``)].join('\n\n') + '\n';
 }
 
-const modules = ['raysynapse', 'raysynapse-sound', 'raysynapse-input', 'raysynapse-save', 'raysynapse-navigation', 'raysynapse-physics', 'raysynapse-animation'].flatMap((name) => [name + '.js', name + '.wasm']);
+const modules = ['raysynapse', 'raysynapse-sound', 'raysynapse-input', 'raysynapse-save', 'raysynapse-navigation', 'raysynapse-physics', 'raysynapse-animation', 'raysynapse-particles'].flatMap((name) => [name + '.js', name + '.wasm']);
 
 export async function assemble({ native = join(root, 'out/npm/native'), out = join(root, 'out/npm'), pack = true } = {}) {
   const built = join(native, 'package'), folder = join(out, 'package'), dist = join(folder, 'dist');
