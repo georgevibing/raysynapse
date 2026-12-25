@@ -21,14 +21,25 @@ export interface Body {
    * @defaultValue 0.87
    */
   slope: number;
+  /**
+   * Its height when it crouches, for ways under low ceilings. 0 never crouches.
+   * @defaultValue 0
+   */
+  crouched: number;
 }
 
 export interface Settings {
   get body(): Body;
   set body(value: Input<Body>);
   /**
-   * Metres. How finely the ground is measured. 0 is a third of the radius, or less when a low step
-   * and a steep slope need it.
+   * Up to 15 more, such as a dog or a giant. Each has ground of its own in the same world. See
+   * `Who.body`.
+   */
+  get others(): readonly Body[];
+  set others(value: readonly Input<Body>[]);
+  /**
+   * Metres. How finely the ground is measured. 0 is a third of the smallest radius, or less when a
+   * low step and a steep slope need it.
    * @defaultValue 0
    */
   cell: number;
@@ -56,6 +67,16 @@ export interface Settings {
 
 /** What different walkers may do and like. */
 export interface Who {
+  /**
+   * 0 is `Settings.body`, and 1 the first of `Settings.others`.
+   * @defaultValue 0
+   */
+  body: number;
+  /**
+   * The price of a metre where it has to crouch, times that of the ground.
+   * @defaultValue 2
+   */
+  crouching: number;
   /**
    * One bit for each key. Doors that are closed open for these.
    * @defaultValue 0
@@ -136,7 +157,7 @@ export interface LinkSettings {
 
 export interface Stats {
   /**
-   * Squares with ground.
+   * Squares with ground, of all bodies.
    * @defaultValue 0
    */
   readonly tiles: number;
@@ -177,7 +198,7 @@ export interface AgentSettings {
   get at(): Vector3Tuple;
   set at(value: Vec3);
   /**
-   * 0 is that of the map. It cannot be more: make a second map for larger bodies.
+   * 0 is that of its body, which is `Who.body`. It cannot be more.
    * @defaultValue 0
    */
   radius: number;
@@ -186,6 +207,11 @@ export interface AgentSettings {
    * @defaultValue 3.5
    */
   speed: number;
+  /**
+   * Of the speed, where it has to crouch.
+   * @defaultValue 0.5
+   */
+  creep: number;
   /**
    * Metres in a second, for each second. Also how it stops.
    * @defaultValue 8
@@ -283,9 +309,11 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['height', 'f32'],
     ['step', 'f32'],
     ['slope', 'f32'],
+    ['crouched', 'f32'],
   ]],
   ['Settings', [
     ['body', 'struct', 'Body'],
+    ['others', 'vector', 'Body'],
     ['cell', 'f32'],
     ['rise', 'f32'],
     ['tile', 'i32'],
@@ -293,6 +321,8 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['searched', 'u32'],
   ]],
   ['Who', [
+    ['body', 'u8'],
+    ['crouching', 'f32'],
     ['keys', 'u32'],
     ['links', 'u32'],
     ['speed', 'f32'],
@@ -326,6 +356,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['at', 'vec3'],
     ['radius', 'f32'],
     ['speed', 'f32'],
+    ['creep', 'f32'],
     ['acceleration', 'f32'],
     ['turning', 'f32'],
     ['weight', 'f32'],

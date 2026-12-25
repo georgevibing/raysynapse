@@ -62,6 +62,8 @@ export interface Spot {
   /** For the calls that take a spot. Only until the ground there changes or moves. */
   readonly polygon: number;
   readonly kind: number;
+  /** One has to crouch there. */
+  readonly low: boolean;
   /** Null on ground that stays. */
   readonly on: Platform | null;
 }
@@ -431,8 +433,8 @@ export class NavigationMap {
   }
   #spot(at: number): Spot | null {
     if (!at) return null;
-    const [x, y, z, polygon, kind, platform] = this.#desk.memory.HEAPF64.subarray(at >> 3, (at >> 3) + 6) as unknown as [...Three, number, number, number];
-    return { at: [x, y, z], polygon, kind, on: this.#on(platform) };
+    const [x, y, z, polygon, kind, platform, low] = this.#desk.memory.HEAPF64.subarray(at >> 3, (at >> 3) + 7) as unknown as [...Three, number, number, number, number];
+    return { at: [x, y, z], polygon, kind, low: low !== 0, on: this.#on(platform) };
   }
   #hit(at: number): Hit {
     const n = this.#desk.memory.HEAPF64.subarray(at >> 3, (at >> 3) + 8);
@@ -452,7 +454,7 @@ export class NavigationMap {
   }
 }
 
-const columns = 19; // Of an agent, as native/navigation.cpp writes them.
+const columns = 20; // Of an agent, as native/navigation.cpp writes them.
 interface Owner {
   readonly run: <T>(run: (own: NativeCrowd) => T, changed?: Agent | 'all') => T;
   readonly give: (options: AgentOptions, name: string) => void;
@@ -509,6 +511,9 @@ export class Agent {
     const number = this.#one(18);
     return number ? { type: 'platform', number, map: this.#owner.map } : null;
   }
+
+  /** It is under a low ceiling, or will be in a moment. For the crouch of a body or an animation. */
+  get crouched(): boolean { return this.#one(19) !== 0; }
 
   /** Give it everything anew but its place. */
   change(options: AgentOptions): void { this.#run((own) => (this.#owner.give(options, 'change'), own.change(this.number))); }
@@ -569,7 +574,7 @@ export class Crowd {
     };
   }
 
-  /** Add somebody. The radius cannot be more than that of the map: make a second map for larger bodies. */
+  /** Add somebody. `who.body` says which body of the map it has, and its radius cannot be more than that one's. */
   add(options: AgentOptions): Agent {
     const number = this.#owner.run((own) => (this.#owner.give(options, 'add'), own.add(...on(options.on))), 'all'), agent = new Agent(this.#owner, number);
     this.#known.set(number, agent);

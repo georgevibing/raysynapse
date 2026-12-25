@@ -88,7 +88,7 @@ std::shared_ptr<const Tile> tileOf(std::span<const std::byte> bytes, const Recip
     for (std::size_t i = 0; i < edges.size(); ++i) {
         const auto& e = edges[i];
         Polygon p{{}, {}, e.count, e.area, e.door, e.piece, extras, triangles, e.extras, e.triangles};
-        if (e.count < 3 || e.count > corners || e.area > 31 || e.piece >= head.pieces || e.count + e.extras > 255)
+        if (e.count < 3 || e.count > corners || e.area > 2 * crouch - 1 || e.piece >= head.pieces || e.count + e.extras > 255)
             return refuse("a polygon is damaged");
         extras += e.extras, triangles += e.triangles;
         if (extras > head.extras || triangles > head.triangles)

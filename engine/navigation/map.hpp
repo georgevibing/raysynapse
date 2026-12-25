@@ -46,13 +46,13 @@ struct Poly {
 struct Slot {
     std::shared_ptr<const Tile> tile; // None if the slot is free.
     int x = 0, z = 0; // Of its Key.
-    std::uint32_t space = 0;
+    std::uint32_t space = 0, body = 0;
     double originX = 0, originZ = 0, base = 0;
     std::uint64_t version = 0; // Of the world when its ground last changed.
     std::vector<Poly> polys;
     std::vector<Side> sides;
     std::uint32_t firstPiece = 0, firstSide = 0, firstBeside = 0, besides = 0; // Of all in the world. See Ranges.
-    std::uint32_t kinds = 0; // One bit for each kind of ground in it.
+    std::uint64_t kinds = 0; // One bit for each kind of ground in it.
     std::uint8_t alone = 0;  // One bit for each side that has no ground beside it, in the order of `borders`.
     struct Border { // An edge at the side of the tile: 0 is -x, 1 is +z, 2 is +x and 3 is -z.
         int from = 0, to = 0; // Cells along it.
@@ -100,18 +100,25 @@ struct MarkData {
     std::uint64_t batch = 0; // The ground has it from this batch on.
     std::uint32_t keys = 0; // Of a door.
 };
+struct Anchor { // Where a link is on the ground of one body.
+    std::uint32_t from = nobody, to = nobody; // Its polygons, once both ends have ground.
+    glm::vec3 start{0}, end{0};
+    std::uint32_t startIn = 0, endIn = 0; // Their spaces.
+};
 struct LinkData {
     LinkSettings set;
     bool open = true, fresh = true; // `fresh`: nobody has looked for its ground yet.
-    std::uint32_t from = nobody, to = nobody; // Its polygons, once both ends have ground.
+    std::vector<Anchor> anchors; // By body.
+    [[nodiscard]] const Anchor& of(std::uint32_t body) const {
+        static const Anchor none;
+        return body < anchors.size() ? anchors[body] : none;
+    }
     std::uint32_t queue = 0; // How many of all crowds are held up in front of it.
     // How long it takes, with those who go first.
     [[nodiscard]] float seconds() const { return set.wait + set.seconds * (1 + float(queue > 1 ? queue - 1 : 0) / float(set.room)); }
-    glm::vec3 start{0}, end{0};               // On the ground.
-    std::uint32_t startIn = 0, endIn = 0;     // Their spaces.
 };
 struct End { // A way out of a polygon over a link.
-    std::uint32_t polygon = 0, link = 0;
+    std::uint32_t polygon = 0, link = 0, body = 0;
     bool back = false;
 };
 struct Source { // What a tile is made of.
@@ -125,7 +132,10 @@ using Key = std::pair<int, int>; // z and x of a tile.
 // apart in x, so that tiles of different spaces are never beside each other and all else treats them alike.
 inline constexpr int spaceApart = 1 << 22, mostSpaces = 511;
 inline std::uint32_t spaceOf(int x) { return std::uint32_t((x + spaceApart / 2) >> 22); }
+// Every body has tiles of its own in the same table, as far apart in z.
+inline std::uint32_t bodyOf(int z) { return spaceOf(z); }
 inline int inside(int x) { return x - int(spaceOf(x)) * spaceApart; }
+inline Key keyOf(int x, int z, std::uint32_t space, std::uint32_t body) { return {z + int(body) * spaceApart, x + int(space) * spaceApart}; }
 struct Space {
     std::uint32_t number = 0; // Of its handle.
     bool used = false;
@@ -138,9 +148,9 @@ struct Place { // Somewhere in a space.
 };
 struct Laid { // A tile and where it belongs.
     std::shared_ptr<const Tile> tile;
-    std::uint32_t space = 0;
+    std::uint32_t space = 0, body = 0;
     [[nodiscard]] int x() const { return tile->x + int(space) * spaceApart; }
-    [[nodiscard]] int z() const { return tile->z; }
+    [[nodiscard]] int z() const { return tile->z + int(body) * spaceApart; }
 };
 
 // Threads that build tiles. None in a browser.
@@ -228,7 +238,8 @@ struct Coming { // A tile that is streamed in, or that leaves when it has no byt
 };
 struct World {
     Settings settings;
-    Recipe recipe;
+    std::vector<Recipe> recipes; // By body.
+    Recipe recipe;               // The first of them, for the cells and the size of a tile, which are the same for all.
     std::uint32_t id = 0, numbers = 0, passed = 0, doors = 0, linkNumbers = 0, platforms = 0, lost = 0; // Handles that were given out, and platforms that are gone.
     std::vector<Space> spaces{{0, true, {}, {1, 0, 0, 0}}};
     bool newLinks = false;
@@ -240,7 +251,7 @@ struct World {
     std::map<Key, Source> sources; // Ordered, so that every platform goes through them the same way.
     std::vector<Key> dirty;
     std::deque<Batch> batches;
-    std::shared_ptr<const Overview> overview;
+    std::vector<std::shared_ptr<const Overview>> overviews; // By body, or empty.
     std::set<Key> unloaded; // Tiles that had ground and are not loaded.
     std::deque<Coming> coming;
     unsigned paused = 0; // Steps for which `coming` has made room for a long search.
@@ -275,8 +286,8 @@ struct World {
         bool open = true;
     };
     std::vector<Lock> locks{1}; // Of doors, by number.
-    std::uint32_t used = 1;    // One bit for each kind of ground that there is.
-    std::array<std::uint32_t, kinds> tilesOf{}; // How many have it.
+    std::uint64_t used = 1;    // One bit for each kind of ground that there is.
+    std::array<std::uint32_t, 2 * crouch> tilesOf{}; // How many have it.
     std::uint64_t changes = 0; // Grows with every change of the ground.
     std::uint64_t opened = 0;  // Grows when there may be a better way than before.
     std::uint64_t opens = 0;   // The batch that does it, or 0.
@@ -312,7 +323,7 @@ struct World {
     void bring(std::span<const Laid> tiles); // From a file, or without polygons when they leave.
     void stream(std::size_t most);
     // Reads one tile from its head on. None if it is damaged.
-    Laid read(std::span<const std::byte> bytes, std::size_t at, std::uint32_t space, std::vector<Refused>* refused);
+    Laid read(std::span<const std::byte> bytes, std::size_t at, std::uint32_t space, std::uint32_t body, std::vector<Refused>* refused);
     void place(const Laid& laid);
     void clear(std::uint32_t slot);
     void ring(std::uint32_t slot);
@@ -327,6 +338,8 @@ struct World {
 
     // ---- Reading ----
     [[nodiscard]] const Slot& slotOf(std::uint32_t polygon) const { return slots[polygon >> 12]; }
+    [[nodiscard]] const Body& body(std::uint32_t index) const { return index ? settings.others[index - 1] : settings.body; }
+    [[nodiscard]] const Anchor& anchorOf(const End& end) const { return links.at(end.link).of(end.body); }
     [[nodiscard]] const Poly& poly(std::uint32_t polygon) const { return slots[polygon >> 12].polys[polygon & 0xfff]; }
     [[nodiscard]] bool there(std::uint32_t polygon) const { return polygon >> 12 < slots.size() && (polygon & 0xfff) < slots[polygon >> 12].polys.size(); }
     [[nodiscard]] std::span<const Side> sides(std::uint32_t polygon) const {
@@ -337,15 +350,16 @@ struct World {
     [[nodiscard]] bool doorOpen(std::uint32_t door, const Who& who) const {
         return door >= locks.size() || locks[door].open || (locks[door].keys & who.keys);
     }
+    [[nodiscard]] static float priceOf(std::size_t kind, const Who& who) { return kind < crouch ? who.price[kind] : who.price[kind - crouch] * who.crouching; }
     [[nodiscard]] bool allows(std::uint8_t kind, std::uint32_t door, const Who& who) const {
-        return who.price[kind] < never && (!door || doorOpen(door, who));
+        return priceOf(kind, who) < never && (!door || doorOpen(door, who));
     }
     [[nodiscard]] bool allows(const Poly& p, const Who& who) const { return allows(p.kind, p.door, who); }
 
     // ---- queries.cpp ----
     [[nodiscard]] float height(std::uint32_t polygon, glm::vec2 at) const;
     [[nodiscard]] glm::vec2 clamp(std::uint32_t polygon, glm::vec2 at) const; // The nearest place in a polygon.
-    [[nodiscard]] std::vector<std::uint32_t> slotsAround(glm::vec2 at, float side, std::uint32_t space) const;
+    [[nodiscard]] std::vector<std::uint32_t> slotsAround(glm::vec2 at, float side, std::uint32_t space, std::uint32_t body) const;
     [[nodiscard]] Found nearest(glm::vec3 point, const Reach& reach, const Who& who, std::uint32_t space) const;
     [[nodiscard]] Found nearest(const Place& place, const Reach& reach, const Who& who) const; // Of all spaces if it has none.
     // The place nearest to `goal` that can be reached from a piece. `pieces` has a mark for each that can.
@@ -374,7 +388,7 @@ struct World {
     [[nodiscard]] Platform handle(std::uint32_t index) const { return index ? Platform{spaces[index].number, id} : Platform{}; }
     std::uint32_t indexOf(Platform platform, const char* what); // Of its space, and 0 for none. `nobody`, and a problem, if it is not of this map.
     [[nodiscard]] std::uint32_t indexOf(std::uint32_t number) const; // Or `nobody`.
-    [[nodiscard]] bool together(const LinkData& link) const; // Its ends, so that one can cross it now.
+    [[nodiscard]] bool together(const LinkData& link, std::uint32_t body) const; // Its ends, so that one can cross it now.
     void show(Path& path) const; // Its corners in the world.
 
     // ---- search.cpp ----
@@ -389,8 +403,9 @@ struct World {
     [[nodiscard]] std::optional<Path> answer(const Crowded& all, const Crowded::Start& start) const; // None if it is better looked for alone.
     void again(Request request); // Back to its place in the queue.
     // ---- overview.cpp: ground that is not loaded ----
+    [[nodiscard]] const Overview* overviewOf(std::uint32_t body) const { return body < overviews.size() ? overviews[body].get() : nullptr; }
     [[nodiscard]] bool missing(const Key& tile) const;
-    [[nodiscard]] bool missing(glm::vec3 point, float side) const;
+    [[nodiscard]] bool missing(glm::vec3 point, float side, std::uint32_t body) const;
     bool beyond(Search& one) const; // Whether the way goes on there. Then it ends at the last place before it.
     [[nodiscard]] Path path(const Place& from, const Place& to, const Who& who, const Reach& reach) const;
     std::uint32_t ask(const Place& from, const Place& to, const Who& who, const Reach& reach);
@@ -398,6 +413,7 @@ struct World {
     void serve(); // Answers requests until the work of one step is done.
     [[nodiscard]] bool fresh(const Path& path, const Who& who) const;
 };
+void checked(const World& world, const Who& who); // Throws if there is no such body.
 } // namespace engine::navigation::detail
 namespace engine::navigation {
 struct Access {

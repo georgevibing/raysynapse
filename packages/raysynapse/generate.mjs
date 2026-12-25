@@ -267,7 +267,7 @@ const words = (text) => (text ?? '').replace(/\bgroups::(\w+)/g, 'groups.$1').re
 
 export function writeTs({ structs: list, enums, choices, constants, names }) {
   const uses = (kind) => list.some((s) => s.fields.some((f) => f.kind === kind));
-  const types = ['Input', 'Vec2', 'Vec3', 'Vec4', 'Vector2Tuple', 'Vector3Tuple', 'Vector4Tuple'].filter((name) => (name === 'Input' ? list.some((s) => !s.state) : /3/.test(name) ? uses('vec3') || uses('point') : uses('vec' + name.match(/\d/)[0])) || (name === 'Vec2' && uses('vector')));
+  const types = ['Input', 'Vec2', 'Vec3', 'Vec4', 'Vector2Tuple', 'Vector3Tuple', 'Vector4Tuple'].filter((name) => (name === 'Input' ? list.some((s) => !s.state) : /3/.test(name) ? uses('vec3') || uses('point') : uses('vec' + name.match(/\d/)[0])) || (name === 'Vec2' && list.some((s) => s.fields.some((f) => f.kind === 'vector' && f.of === 'vec2'))));
   const out = [`// ${banner}`, `import type { ${types.join(', ')} } from './types.js';`, ''];
   for (const item of enums) out.push(...doc('', words(item.comment)), `export type ${enumNames[item.name] ?? item.name} = ${item.values.map((name) => `'${name}'`).join(' | ')};`);
   for (const c of choices) out.push(...doc('', c.comment), `export type ${c.name} = ${c.values.map((name) => `'${name}'`).join(' | ')};`);

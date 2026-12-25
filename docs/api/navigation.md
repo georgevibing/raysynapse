@@ -27,6 +27,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float height = 1.8f`
 - `float step = .4f` — How high it climbs without a jump.
 - `float slope = .87f` — Radians. Ground that is steeper is no ground.
+- `float crouched = 0` — Its height when it crouches, for ways under low ceilings. 0 never crouches.
 
 ### `engine::navigation::Area` — A part of the world from above, in x and z. Let the outer parts reach a few metres beyond the world, or the tiles on its edge are in no part.
 - `glm::vec2 low{-never}`
@@ -34,7 +35,8 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 
 ### `engine::navigation::Settings`
 - `Body body{}`
-- `float cell = 0` — Metres. How finely the ground is measured. 0 is a third of the radius, or less when a low step and a steep slope need it.
+- `std::vector<Body> others{}` — Up to 15 more, such as a dog or a giant. Each has ground of its own in the same world. See Who::body.
+- `float cell = 0` — Metres. How finely the ground is measured. 0 is a third of the smallest radius, or less when a low step and a steep slope need it.
 - `float rise = 0` — The same for heights. 0 is half a cell.
 - `int tile = 64` — Cells on a side of the squares that are built and changed as one. 16 to 96.
 - `float smallest = .64f` — Square metres. Smaller islands are left out, such as the top of a cupboard.
@@ -62,7 +64,9 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `explicit operator bool() const`
 
 ### `engine::navigation::Who` — What different walkers may do and like.
+- `std::uint8_t body = 0` — 0 is Settings::body, and 1 the first of Settings::others.
 - `std::array<float, kinds> price = [] { std::array<float, kinds> all; all.fill(1); return all; }()` — Of a metre on each kind of ground.
+- `float crouching = 2` — The price of a metre where it has to crouch, times that of the ground.
 - `std::uint32_t keys = 0` — One bit for each key. Doors that are closed open for these.
 - `std::uint32_t links = ~0u` — One bit for each kind of link that it can use. All of them, if you do not say.
 - `float speed = 3.5f` — Metres in a second, to weigh the seconds of a link against a walk around.
@@ -71,6 +75,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `glm::vec3 at{0}`
 - `std::uint32_t polygon = 0` — For the calls that take a Spot. Only until the ground there changes or moves.
 - `std::uint8_t kind = 0`
+- `bool low = false` — One has to crouch there.
 - `Platform on{}` — None on ground that stays.
 
 ### `engine::navigation::Reach` — How far from a point its ground may be.
@@ -114,7 +119,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `explicit operator bool() const`
 
 ### `engine::navigation::Stats`
-- `unsigned tiles = 0` — Squares with ground.
+- `unsigned tiles = 0` — Squares with ground, of all bodies.
 - `unsigned polygons = 0` — Of all tiles.
 - `unsigned islands = 0` — Parts of the ground with no ground between them.
 - `unsigned waiting = 0` — Tiles that are not built or streamed yet.
@@ -141,6 +146,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `bool ground = true`
 - `bool links = true`
 - `bool obstacles = true`
+- `std::uint8_t body = 0` — Whose ground. See Who::body.
 
 ### `engine::navigation::Map`
 - `explicit Map(const Settings& settings = {})`
@@ -196,8 +202,9 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 ### `engine::navigation::AgentSettings`
 - `glm::vec3 at{0}`
 - `Platform on{}` — `at` is in its space. Without it, `at` is in the world, and the agent is on whatever is there.
-- `float radius = 0` — 0 is that of the map. It cannot be more: make a second map for larger bodies.
+- `float radius = 0` — 0 is that of its body, which is Who::body. It cannot be more.
 - `float speed = 3.5f` — Metres in a second.
+- `float creep = .5f` — Of the speed, where it has to crouch.
 - `float acceleration = 8` — Metres in a second, for each second. Also how it stops.
 - `float turning = 12` — Radians in a second, for `facing`.
 - `float weight = 1` — Lighter ones make way for heavier ones. 1000 makes way for nobody, such as the player.
@@ -218,6 +225,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float left = 0` — Metres to the goal.
 - `float held = 0` — Seconds without getting on, for example in a queue.
 - `Platform on{}` — It moves with this one. `velocity` is as seen from there.
+- `bool crouched = false` — It is under a low ceiling, or will be in a moment. For engine::physics::Character::crouch().
 
 ### `engine::navigation::Go`
 - `float stop = .1f` — How near is there, in metres.

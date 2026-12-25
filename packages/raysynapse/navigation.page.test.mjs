@@ -185,6 +185,25 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.ok(Math.abs(got.x - 4) < 0.2 && Math.abs(got.apart - 2) < 0.5, JSON.stringify(got));
   });
 
+  test('a dog, a giant, and somebody who crouches', async () => {
+    const got = await run(async () => {
+      const map = await yard({ body: { crouched: 1.1 }, others: [{ radius: 0.15, height: 0.7 }, { radius: 1.2, height: 3 }] });
+      const across = (who) => map.path([0, 0, -5], [0, 0, 5], who).is, sizes = [across(), across({ body: 1 }), across({ body: 2 })];
+      const bar = map.block({ box: [3, 1, 0.4] }, { position: [0, 1.9, 0] }); // Its lower side is at 1.4 m.
+      map.finish();
+      const low = [across(), across({ crouching: Infinity }), map.nearest([0, 0, 0]).low, map.nearest([0, 0, -5]).low];
+      const crowd = map.crowd(), one = crowd.add({ at: [0, 0, -5] }), dog = crowd.add({ at: [0.5, 0, -5], who: { body: 1 } }), seen = new Set();
+      one.go([0, 0, 5]), dog.go([0.5, 0, 5]);
+      for (let step = 0; step < 600; ++step) map.update(), crowd.update(1 / 60), one.crouched && seen.add(Math.sign(one.at[2])), dog.crouched && seen.add('dog');
+      return { sizes, low, seen: [...seen], there: [one.doing, dog.doing, one.crouched], wrong: await refusal(() => across({ body: 3 })), bar: bar.number };
+    });
+    assert.deepEqual(got.sizes, ['complete', 'complete', 'ends']);
+    assert.deepEqual(got.low, ['complete', 'ends', true, false]);
+    assert.deepEqual(got.there, ['arrived', 'arrived', false]);
+    assert.deepEqual(got.seen, [-1, 1]);
+    assert.match(got.wrong, /^option: .*Who::body is 3/);
+  });
+
   test('a save goes on in the next page', async () => {
     const saved = await run(async () => {
       const map = await yard(), crowd = map.crowd(), door = map.door({ box: [2.6, 3, 0.4] }, { position: [0, 1.5, 0] }), guard = crowd.add({ at: [0, 0, -8], tag: 7 });
@@ -281,7 +300,7 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
       other.dispose(), map.dispose();
       return { all, problems, waiting: await waiting, gone: [await refusal(() => map.update()), await refusal(() => crowd.update(1))] };
     });
-    const expected = [/^option: .*radius/, /^option: createMap has no setting radius/, /^option: add: positions takes three numbers/, /^option: .*uses point 1/, /^option: path: from takes 3 finite numbers/, /^option: who.price takes/, /^option: .*second map/, /^option: .*kind/];
+    const expected = [/^option: .*radius/, /^option: createMap has no setting radius/, /^option: add: positions takes three numbers/, /^option: .*uses point 1/, /^option: path: from takes 3 finite numbers/, /^option: who.price takes/, /^option: .*Settings::others/, /^option: .*kind/];
     expected.forEach((pattern, i) => assert.match(got.all[i], pattern));
     assert.equal(got.problems.length, 1);
     assert.ok(logs.some((line) => line.startsWith('raysynapse/navigation:') && line.includes(got.problems[0])), logs.join('\n'));

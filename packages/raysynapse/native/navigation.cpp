@@ -63,7 +63,7 @@ Address shown(const Path& path) {
     return row.at();
 }
 Address shown(const Hit& hit) { return row.start().add(hit.wall, hit.distance).add(hit.at).add(hit.normal).at(); }
-Address shown(const std::optional<Spot>& spot) { return spot ? row.start().add(spot->at).add(spot->polygon, spot->kind, spot->on.number).at() : 0; }
+Address shown(const std::optional<Spot>& spot) { return spot ? row.start().add(spot->at).add(spot->polygon, spot->kind, spot->on.number, spot->low).at() : 0; }
 Spot spot(float x, float y, float z, unsigned polygon) { return {.at = {x, y, z}, .polygon = polygon}; }
 
 class Ways {
@@ -184,7 +184,7 @@ class People {
         return out;
     }
     static void list(const Agent& a) { // In the order of `columns` in the script.
-        row.add(a.member.number, a.tag).add(a.at).add(a.velocity).add(a.wanted).add(a.facing).add(a.doing, a.why, a.left, a.held, a.on.number);
+        row.add(a.member.number, a.tag).add(a.at).add(a.velocity).add(a.wanted).add(a.facing).add(a.doing, a.why, a.left, a.held, a.on.number, a.crouched);
     }
 
   public:

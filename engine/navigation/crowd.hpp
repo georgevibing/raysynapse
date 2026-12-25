@@ -20,8 +20,9 @@ using Member = Handle<struct MemberTag>;
 struct AgentSettings {
     glm::vec3 at{0};
     Platform on{};           // `at` is in its space. Without it, `at` is in the world, and the agent is on whatever is there.
-    float radius = 0;        // 0 is that of the map. It cannot be more: make a second map for larger bodies.
+    float radius = 0;        // 0 is that of its body, which is Who::body. It cannot be more.
     float speed = 3.5f;      // Metres in a second.
+    float creep = .5f;       // Of the speed, where it has to crouch.
     float acceleration = 8;  // Metres in a second, for each second. Also how it stops.
     float turning = 12;      // Radians in a second, for `facing`.
     float weight = 1;        // Lighter ones make way for heavier ones. 1000 makes way for nobody, such as the player.
@@ -59,6 +60,7 @@ struct Agent {
     float left = 0; // Metres to the goal.
     float held = 0; // Seconds without getting on, for example in a queue.
     Platform on{};  // It moves with this one. `velocity` is as seen from there.
+    bool crouched = false; // It is under a low ceiling, or will be in a moment. For engine::physics::Character::crouch().
 };
 struct Go {
     float stop = .1f; // How near is there, in metres.

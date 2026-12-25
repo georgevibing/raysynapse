@@ -4121,6 +4121,8 @@ export interface Spot {
     /** For the calls that take a spot. Only until the ground there changes or moves. */
     readonly polygon: number;
     readonly kind: number;
+    /** One has to crouch there. */
+    readonly low: boolean;
     /** Null on ground that stays. */
     readonly on: Platform | null;
 }
@@ -4335,6 +4337,8 @@ export declare class Agent {
     get held(): number;
     /** The platform that it moves with, or null. `velocity` is as seen from there. */
     get on(): Platform | null;
+    /** It is under a low ceiling, or will be in a moment. For the crouch of a body or an animation. */
+    get crouched(): boolean;
     /** Give it everything anew but its place. */
     change(options: AgentOptions): void;
     /** Walk there. */
@@ -4353,7 +4357,7 @@ export declare class Agent {
 }
 /** Many who walk at once: each to its own goal, around each other, through doors and over links. Make it with {@link NavigationMap.crowd}. */
 export declare class Crowd {
-    /** Add somebody. The radius cannot be more than that of the map: make a second map for larger bodies. */
+    /** Add somebody. `who.body` says which body of the map it has, and its radius cannot be more than that one's. */
     add(options: AgentOptions): Agent;
     /** Send many together: each to its own place around the goal, at the pace of the slowest. */
     go(agents: readonly Agent[], goal: Vec3, how?: GoOptions): void;
@@ -4399,13 +4403,24 @@ export interface Body {
      * @defaultValue 0.87
      */
     slope: number;
+    /**
+     * Its height when it crouches, for ways under low ceilings. 0 never crouches.
+     * @defaultValue 0
+     */
+    crouched: number;
 }
 export interface Settings {
     get body(): Body;
     set body(value: Input<Body>);
     /**
-     * Metres. How finely the ground is measured. 0 is a third of the radius, or less when a low step
-     * and a steep slope need it.
+     * Up to 15 more, such as a dog or a giant. Each has ground of its own in the same world. See
+     * `Who.body`.
+     */
+    get others(): readonly Body[];
+    set others(value: readonly Input<Body>[]);
+    /**
+     * Metres. How finely the ground is measured. 0 is a third of the smallest radius, or less when a
+     * low step and a steep slope need it.
      * @defaultValue 0
      */
     cell: number;
@@ -4432,6 +4447,16 @@ export interface Settings {
 }
 /** What different walkers may do and like. */
 export interface Who {
+    /**
+     * 0 is `Settings.body`, and 1 the first of `Settings.others`.
+     * @defaultValue 0
+     */
+    body: number;
+    /**
+     * The price of a metre where it has to crouch, times that of the ground.
+     * @defaultValue 2
+     */
+    crouching: number;
     /**
      * One bit for each key. Doors that are closed open for these.
      * @defaultValue 0
@@ -4509,7 +4534,7 @@ export interface LinkSettings {
 }
 export interface Stats {
     /**
-     * Squares with ground.
+     * Squares with ground, of all bodies.
      * @defaultValue 0
      */
     readonly tiles: number;
@@ -4549,7 +4574,7 @@ export interface AgentSettings {
     get at(): Vector3Tuple;
     set at(value: Vec3);
     /**
-     * 0 is that of the map. It cannot be more: make a second map for larger bodies.
+     * 0 is that of its body, which is `Who.body`. It cannot be more.
      * @defaultValue 0
      */
     radius: number;
@@ -4558,6 +4583,11 @@ export interface AgentSettings {
      * @defaultValue 3.5
      */
     speed: number;
+    /**
+     * Of the speed, where it has to crouch.
+     * @defaultValue 0.5
+     */
+    creep: number;
     /**
      * Metres in a second, for each second. Also how it stops.
      * @defaultValue 8

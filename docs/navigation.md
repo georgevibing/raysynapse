@@ -58,6 +58,16 @@ Without a way, `path.is` is `ends` and the corners lead to the nearest place tha
 
 People look for a new way when theirs is shut, and also when a better one opens. A queue in front of a ladder counts, so some take the stairs.
 
+### Dogs, giants and low ceilings
+
+```cpp
+Map map({.body = {.height = 1.8f, .crouched = 1.1f}, .others = {{.radius = .2f, .height = .7f}, {.radius = 1, .height = 3}}});
+crowd.add({.at = lair, .who = {.body = 2}});                 // The second of the others, a giant.
+hero.crouch(agent.crouched);                                 // On a physics character.
+```
+
+Each body walks where it fits, and all of them make way for each other. Whatever you change in the world counts for all. With `crouched` people also go through ducts and under tables, at half their speed. A metre there counts as two, and `who.crouching` changes that. `never` keeps somebody upright.
+
 ### Walk on a ship, a train or a lift
 
 A platform is ground with a space of its own. Whatever is `on` it is given in that space and moves with it.
@@ -122,7 +132,7 @@ write("ground-7", map.bake({.low = {64, 0}, .high = {128, 64}})); // x and z.
 write("overview", map.bakeOverview());
 ```
 
-In the game, load the overview once. Then keep the parts around the player:
+With several bodies each needs an overview of its own: `map.bakeOverview(100, {.body = 1})`. In the game, load them once. Then keep the parts around the player:
 
 ```cpp
 map.loadOverview(read("overview"));
@@ -134,11 +144,22 @@ A way over ground that is not there says `notLoaded`. It leads to the last place
 
 ## Cost
 
-A thousand people take about 0.4 ms a frame on a laptop and 0.6 ms in its browser. A way across a town takes about 0.04 ms, and one of 500 metres about 1 ms. Crowds spread long ones over several frames, and hundreds who go to one place share a single search. The ground is built in squares of about six metres, half a millisecond each on another thread on Windows and up to one millisecond a frame in the browser. A new obstacle is part of it after a few frames, and people avoid it until then. That costs the same in a world of one street and of a square kilometre. A town of 180 metres takes 2.5 MB, and 5 MB as a file. To stream a town past a player with 200 people takes 0.1 ms a frame and 0.8 ms at most. An overview has about 1.6 MB for a square kilometre, and a third of that when the server compresses it. To drive a platform costs nothing, however large it is. [Measurements](progress.md#find-the-way).
+| | |
+|---|---|
+| A thousand people | 0.4 ms a frame on a laptop, and 0.6 ms in its browser |
+| A way | 0.04 ms across a town, and 1 ms for 500 metres. Crowds spread long ones over several frames, and hundreds who go to one place share a single search |
+| Ground | Half a millisecond for a square of six metres, on another thread on Windows and up to one millisecond a frame in the browser |
+| An obstacle | It is part of the ground after a few frames, in one street as in a square kilometre. People avoid it until then |
+| Memory | 2.5 MB for a town of 180 metres, and 5 MB as a file |
+| Another body | Its own ground. A giant beside people doubles the time to build it, and a dog also makes the cells finer. Each person costs the same as before |
+| A world in parts | 0.1 ms a frame with 200 people, and 0.8 ms at most. An overview has 1.6 MB for a square kilometre, and a third of that when the server compresses it |
+| A platform | Nothing to drive it, however large it is |
+
+[Measurements](progress.md#find-the-way).
 
 ## Limits
 
-- **One size for each map.** Everybody in it fits where a body of `Settings::body` fits. Make a second map for a cart or a giant.
+- **16 bodies** in one map. The smallest sets how finely the ground is measured for all, so give a mouse and a dragon a map each.
 - **People walk.** Nobody flies or dives freely. Links are placed by you.
 - **Two platforms are two places.** Whoever is on one does not make way for somebody beside it. Put a link between two carriages.
 - **An overview leaves platforms out.** Load all of a ship, with `map.load(bytes, ship)`.
@@ -152,7 +173,7 @@ A thousand people take about 0.4 ms a frame on a laptop and 0.6 ms in its browse
 Wrong settings throw where you give them. Nothing throws while you play. `map.problems()` says each thing once, in words.
 
 - **`is` is `none`, or an agent has `noGround`**: there is no ground within reach of the start. Draw the map. The place may be too narrow, too steep or too high.
-- **`unreachable`**: there is ground, and no way to it. A door may be shut, or a step may be higher than `body.step`.
+- **`unreachable`**: there is ground, and no way to it. A door may be shut, a step may be higher than `body.step`, or its body does not fit through.
 - **`notLoaded`**: the way needs ground that is not there. Load what is around `path.missing`. The map knows of it only with an overview, or if it had it once.
 - **Nobody goes through a door frame**: it needs twice the radius and one `cell` more. Choose a smaller radius or `cell`.
 - **Somebody stands and does not arrive**: others may block a narrow place. `held` has the seconds. Send them elsewhere after a few.

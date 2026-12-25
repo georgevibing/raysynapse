@@ -7,7 +7,7 @@
 namespace engine::navigation {
 using namespace detail;
 namespace {
-constexpr std::uint32_t overviewFile = 0x31564f52; // ROV1
+constexpr std::uint32_t overviewFile = 0x32564f52; // ROV2
 constexpr float heights = .25f; // Metres of a step in Floor.
 constexpr int cells = 8;        // Of a tile on a side, in Floor.
 constexpr float longest = 16;   // Metres of a gate. A longer one is cut in parts.
@@ -16,7 +16,7 @@ int down(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 Key regionOf(const Key& tile, int side) { return {down(tile.first, side), down(tile.second, side)}; }
 
 void note(Notes& n, Overview& o, Recipe& r) {
-    n(r.cell, r.rise, r.side, r.edge, r.radius, r.height, r.step, r.steep, r.outline, r.outlineHeight, r.longest, r.smallest, r.samples, r.sampleError, o.side);
+    n(r.cell, r.rise, r.side, r.edge, r.radius, r.height, r.step, r.steep, r.outline, r.outlineHeight, r.longest, r.smallest, r.samples, r.sampleError, r.low, o.side);
     o.gates.resize(n.count(o.gates.size(), 38));
     for (auto& g : o.gates)
         n(g.at, g.rooms, g.cost, g.both);
@@ -144,19 +144,20 @@ bool Overview::route(glm::vec3 from, std::span<const std::uint32_t> starts, glm:
 }
 
 bool World::missing(const Key& tile) const {
-    const bool known = unloaded.contains(tile) || (overview && std::ranges::binary_search(overview->floors, tile, {}, &std::pair<Key, Overview::Floor>::first));
+    const auto* overview = overviewOf(bodyOf(tile.first));
+    const bool known = unloaded.contains(tile) || (overview && std::ranges::binary_search(overview->floors, Key(inside(tile.first), tile.second), {}, &std::pair<Key, Overview::Floor>::first));
     if (!known)
         return false;
     const auto source = sources.find(tile);
     return source == sources.end() || (source->second.baked.empty() && source->second.triangles.empty());
 }
-bool World::missing(glm::vec3 point, float around) const {
-    if (!std::isfinite(point.x) || !std::isfinite(point.z) || std::abs(point.x) > 1e6f || std::abs(point.z) > 1e6f || (!overview && unloaded.empty()))
+bool World::missing(glm::vec3 point, float around, std::uint32_t body_) const {
+    if (!std::isfinite(point.x) || !std::isfinite(point.z) || std::abs(point.x) > 1e6f || std::abs(point.z) > 1e6f || (!overviewOf(body_) && unloaded.empty()))
         return false;
     const double side = double(std::clamp(around, 0.f, 50.f));
     for (int z = tileAt(double(point.z) - side); z <= tileAt(double(point.z) + side); ++z)
         for (int x = tileAt(double(point.x) - side); x <= tileAt(double(point.x) + side); ++x)
-            if (missing(Key(z, x)))
+            if (missing(keyOf(x, z, 0, body_)))
                 return true;
     return false;
 }
@@ -164,6 +165,7 @@ bool World::missing(glm::vec3 point, float around) const {
 bool World::beyond(Search& one) const {
     const auto& [number_, from_, to_, who, reach] = one.request;
     const auto to = to_.at;
+    const auto* overview = overviewOf(who.body);
     if ((!overview && unloaded.empty()) || space(one.from.polygon) || (one.to.polygon != nobody && space(one.to.polygon)) || (to_.space && to_.space != nobody))
         return false; // Platforms are there or not, and not in parts.
     std::vector<bool> can;
@@ -186,13 +188,13 @@ bool World::beyond(Search& one) const {
                     if (place.polygon == nobody || !can[poly(place.polygon).piece])
                         break;
                     gate = place, last = place.at, room = g.rooms[1 - leg.side], next = to, rest = 0;
-                    if (const auto end = g.at[1 - leg.side]; !(end == g.at[leg.side]) && missing(end, .5f)) { // Over a link.
+                    if (const auto end = g.at[1 - leg.side]; !(end == g.at[leg.side]) && missing(end, .5f, who.body)) { // Over a link.
                         one.to = place, one.out.missing = end, one.out.rest = leg.rest;
                         return true;
                     }
                 }
             }
-            if (!overview->open(room, [&](const Key& tile) { return missing(tile); }))
+            if (!overview->open(room, [&](const Key& tile) { return missing(keyOf(tile.second, tile.first, 0, who.body)); }))
                 return false; // All of it is there, so a door or an obstacle is the reason.
         }
     }
@@ -213,7 +215,7 @@ bool World::beyond(Search& one) const {
                 const glm::vec2 at = glm::vec2(float(slot.originX), float(slot.originZ)) + (side & 1 ? glm::vec2(middle, side == 1 ? end : 0) : glm::vec2(side == 2 ? end : 0, middle));
                 const glm::vec3 place(at.x, height(polygon, at), at.y);
                 if (const float cost = length(place - last) + length(next - place); cost < edge.cost)
-                    edge = {polygon, place, cost}, one.out.missing = {float((other.second + .5) * tileSize()), place.y, float((other.first + .5) * tileSize())};
+                    edge = {polygon, place, cost}, one.out.missing = {float((other.second + .5) * tileSize()), place.y, float((inside(other.first) + .5) * tileSize())};
             }
         }
     }
@@ -229,6 +231,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
     const auto& w = *world;
     if (!(side > 0))
         throw std::invalid_argument("Navigation: The parts of an overview need a size of more than 0");
+    checked(w, who);
     Overview o;
     o.side = std::clamp(int(double(side) / w.tileSize() + .5), 1, 4096);
     // Rooms: pieces of one region that hang together inside of it.
@@ -241,12 +244,12 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
     };
     std::vector<std::pair<Key, std::uint32_t>> tiles; // In an order that is the same everywhere.
     for (std::uint32_t slot = 0; slot < w.slots.size(); ++slot)
-        if (w.slots[slot].tile && !w.slots[slot].space)
-            tiles.push_back({{w.slots[slot].z, w.slots[slot].x}, slot});
+        if (w.slots[slot].tile && !w.slots[slot].space && w.slots[slot].body == who.body)
+            tiles.push_back({{inside(w.slots[slot].z), w.slots[slot].x}, slot});
     detail::sort(tiles);
     for (const auto& [key, slot] : tiles)
         for (std::uint32_t i = 0; i < w.slots[slot].tile->pieces; ++i)
-            if (const auto piece = w.slots[slot].firstPiece + i; who.price[w.pieces[piece].kind] < never)
+            if (const auto piece = w.slots[slot].firstPiece + i; World::priceOf(w.pieces[piece].kind, who) < never)
                 parent[piece] = piece, region[piece] = regionOf(key, o.side);
     const auto join = [&](std::uint32_t a, std::uint32_t b) {
         if (parent[a] != nobody && parent[b] != nobody && region[a] == region[b])
@@ -258,8 +261,8 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
             for (const auto& piece = w.pieces[w.slots[slot].firstPiece + i]; const auto next : std::span(w.beside).subspan(piece.first, piece.count))
                 join(w.slots[slot].firstPiece + i, next);
     for (const auto& [number, link] : w.links)
-        if (link.from != nobody && link.set.both && who.links >> link.set.kind & 1)
-            join(w.poly(link.from).piece, w.poly(link.to).piece);
+        if (const auto& on = link.of(who.body); on.from != nobody && link.set.both && who.links >> link.set.kind & 1)
+            join(w.poly(on.from).piece, w.poly(on.to).piece);
     std::vector<std::uint32_t> roomOf(w.pieces.size(), nobody); // By root.
     const auto room = [&](std::uint32_t piece) {
         if (parent[piece] == nobody)
@@ -311,7 +314,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
                 if (all[k].to == nobody || all[k].to >> 12 == slot)
                     continue;
                 const auto& other = w.slotOf(all[k].to);
-                if (const Key next{other.z, other.x}; !(key < next) || regionOf(key, o.side) == regionOf(next, o.side))
+                if (const Key next{inside(other.z), other.x}; !(key < next) || regionOf(key, o.side) == regionOf(next, o.side))
                     continue;
                 Part part{room(w.slots[slot].polys[i].piece), room(w.poly(all[k].to).piece), other.z == w.slots[slot].z ? 1 : 0, {all[k].at.x, all[k].y, all[k].at.y}, {}};
                 const auto& end = all[(k + 1) % all.size()];
@@ -346,9 +349,9 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
         }
     }
     for (const auto& [number, link] : w.links)
-        if (link.from != nobody && who.links >> link.set.kind & 1)
-            if (const auto a = room(w.poly(link.from).piece), b = room(w.poly(link.to).piece); a != nobody && b != nobody && a != b)
-                gate(a, b, link.start, link.end, (link.set.wait + link.set.seconds) * who.speed, link.set.both);
+        if (const auto& on = link.of(who.body); on.from != nobody && who.links >> link.set.kind & 1)
+            if (const auto a = room(w.poly(on.from).piece), b = room(w.poly(on.to).piece); a != nobody && b != nobody && a != b)
+                gate(a, b, on.start, on.end, (link.set.wait + link.set.seconds) * who.speed, link.set.both);
     for (std::uint32_t number = 0; number < o.rooms.size(); ++number) {
         auto& one = o.rooms[number];
         const auto size = one.gates.size();
@@ -361,7 +364,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
     }
     Notes n;
     auto kind = overviewFile;
-    auto recipe = w.recipe;
+    auto recipe = w.recipes[who.body];
     n(kind), note(n, o, recipe);
     return n.sealed();
 }
@@ -382,10 +385,14 @@ Report Map::loadOverview(std::span<const std::byte> bytes) {
     note(n, *o, recipe);
     if (!n.done() || !sound(*o))
         return fail("It is damaged.");
-    if (!(recipe == world->recipe))
+    if (std::ranges::find(world->recipes, recipe) == world->recipes.end())
         return fail("It was made with other Settings. Make it again.");
     out.tiles = unsigned(o->floors.size());
-    world->overview = std::move(o), ++world->changes, ++world->opened;
+    world->overviews.resize(world->recipes.size());
+    for (std::size_t body = 0; body < world->recipes.size(); ++body)
+        if (world->recipes[body] == recipe)
+            world->overviews[body] = o;
+    ++world->changes, ++world->opened;
     return out;
 }
 } // namespace engine::navigation

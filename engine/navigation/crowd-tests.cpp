@@ -3,6 +3,7 @@
 #include "test-scenes.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -10,6 +11,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -829,11 +832,133 @@ void sinking() {
             map.remove(spare);
         }
 }
+void sizes() { // Dogs, people and giants, who walk around each other and each where it fits.
+    const std::array<Body, 3> bodies{{{}, {.radius = .2f, .height = .8f, .step = .3f}, {.radius = .9f, .height = 2.9f, .step = .5f, .slope = .7f}}};
+    Scene s;
+    s.floor(0, 0, 44, 30);
+    for (const auto& [x, z] : {std::pair(15.f, 8.f), {15.f, 22.f}, {22.f, 15.f}, {29.f, 8.f}, {29.f, 22.f}})
+        s.wall(x - 1, z - 1, x + 1, z + 1);
+    Map map({.body = bodies[0], .others = {bodies[1], bodies[2]}, .threads = 0});
+    s.load(map);
+    Crowd crowd(map);
+    struct One {
+        Member member;
+        glm::vec3 goal;
+        std::size_t body;
+    };
+    std::vector<One> all;
+    for (int i = 0; i < 36; ++i) { // Half of them from each side.
+        const auto body = std::size_t(i % 6 == 0 ? 2 : i % 2 ? 1 : 0);
+        const float x = 2.5f + float(i / 2 % 3) * 2.4f, z = 3 + float(i / 6) * 4.8f;
+        const glm::vec3 from(i % 2 ? 44 - x : x, 0, z), to(44 - from.x, 0, z);
+        all.push_back({crowd.add({.at = from, .speed = body == 1 ? 4.5f : 3.5f, .weight = body == 2 ? 6.f : 1.f, .who = {.body = std::uint8_t(body)}, .tag = std::uint64_t(body)}), to, body});
+        crowd.go(all.back().member, to);
+    }
+    float last = 0, overlap = 0, pushed = 0;
+    for (int step = 1; step < 40 * 30; ++step) {
+        map.update(), crowd.update(tick);
+        const auto agents = crowd.agents();
+        bool moving = false;
+        for (std::size_t i = 0; i < agents.size(); ++i) {
+            const auto& a = agents[i];
+            const auto body = all[i].body;
+            CHECK(map.nearest(a.at, {.side = .05f, .up = .3f, .down = .3f}, {.body = std::uint8_t(body)}) && a.doing != Doing::stopped);
+            moving = moving || a.doing != Doing::arrived;
+            for (std::size_t j = i + 1; j < agents.size(); ++j) {
+                const float small = std::min(bodies[body].radius, bodies[all[j].body].radius);
+                overlap = std::max(overlap, (bodies[body].radius + bodies[all[j].body].radius - flat(agents[j].at - a.at)) / small);
+            }
+            if (body == 2)
+                pushed = std::max(pushed, std::abs(a.at.z - all[i].goal.z));
+        }
+        if (moving)
+            last = float(step) * tick;
+    }
+    std::printf("  dogs, people and giants: there after %.1f s, overlap %.0f%%, a giant leaves its line by %.1f m\n", double(last), double(overlap) * 100, double(pushed));
+    CHECK(last < 25 && overlap < .35f);
+    for (const auto& one : all)
+        CHECK(flat(crowd.state(one.member).at - one.goal) < 1.2f);
+    // A group of all sizes: each to a place where it fits.
+    std::vector<Member> group;
+    for (std::size_t i = 0; i < 9; ++i)
+        group.push_back(all[i].member);
+    crowd.go(group, {22, 0, 27});
+    const auto bytes = crowd.save();
+    for (int step = 0; step < 25 * 30; ++step)
+        map.update(), crowd.update(tick);
+    for (std::size_t i = 0; i < group.size(); ++i) {
+        const auto a = crowd.state(group[i]);
+        CHECK(a.doing == Doing::arrived && flat(a.at - glm::vec3(22, 0, 27)) < 8);
+        for (std::size_t j = i + 1; j < group.size(); ++j)
+            CHECK(flat(crowd.state(group[j]).at - a.at) > (bodies[all[i].body].radius + bodies[all[j].body].radius) * .95f);
+    }
+    CHECK(crowd.restore(bytes) && crowd.save() == bytes);
+    Map small({.threads = 0});
+    s.load(small);
+    Crowd other(small);
+    CHECK(!other.restore(bytes));
+    const auto refused = [](const auto& what) {
+        try {
+            what();
+        } catch (const std::invalid_argument& error) {
+            return std::string(error.what());
+        }
+        return std::string();
+    };
+    CHECK(refused([&] { (void)crowd.add({.radius = .4f}); }).contains("Settings::others") && refused([&] { (void)crowd.add({.who = {.body = 3}}); }).contains("Who::body"));
+    CHECK(crowd.add({.at = {5, 0, 15}, .who = {.body = 2}}));
+}
+void ducking() { // Twelve through a duct of 1.3 m. They bend down before it, creep, and get up behind it.
+    Scene s;
+    s.floor(0, 0, 20, 20), s.wall(0, 9, 9, 11), s.wall(11, 9, 20, 11);
+    test::box(s.level, {}, {9, 1.3f, 9}, {11, 3, 11});
+    Map map({.body = {.crouched = 1.1f}, .threads = 0});
+    s.load(map);
+    Crowd crowd(map);
+    std::vector<Member> all;
+    for (int i = 0; i < 12; ++i)
+        all.push_back(crowd.add({.at = {4 + float(i), 0, 3 + float(i % 3)}}));
+    const auto tall = crowd.add({.at = {10, 0, 2}, .who = {.crouching = never}});
+    for (const auto one : all)
+        crowd.go(one, {10, 0, 16});
+    crowd.go(tall, {10, 0, 16});
+    float slow = 9, fast = 0, early = 9;
+    unsigned bent = 0, loaded = 0;
+    std::vector<bool> was(all.size());
+    for (int step = 0; step < 30 * 30; ++step) {
+        map.update(), crowd.update(tick);
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            const auto a = crowd.state(all[i]);
+            const float off = std::abs(a.at.z - 10) - 1; // Metres from the duct.
+            CHECK(off > .3f || a.crouched); // The body reaches under it from here on.
+            CHECK(off < 1.6f || !a.crouched);
+            if (a.crouched && !was[i] && a.at.z < 10)
+                early = std::min(early, off), ++bent;
+            was[i] = a.crouched;
+            if (off < -.5f)
+                slow = std::min(slow, flat(a.velocity)), fast = std::max(fast, flat(a.velocity));
+        }
+        CHECK(!crowd.state(tall).crouched && crowd.state(tall).at.z < 9);
+        if (step % 20 == 0) { // Whoever is loaded under the ceiling is still bent.
+            Crowd again(map);
+            CHECK(again.restore(crowd.save()));
+            for (const auto one : all) {
+                const bool low = again.state({one.number, again.id()}).crouched;
+                CHECK(low == crowd.state(one).crouched);
+                loaded += low;
+            }
+        }
+    }
+    std::printf("  through a duct: at most %.1f m/s, bent down %.2f m before it or earlier\n", double(fast), double(early));
+    CHECK(bent >= all.size() && loaded > 5 && fast < 2.2f && early > .5f && crowd.state(tall).why == Why::unreachable);
+    for (const auto one : all)
+        CHECK(crowd.state(one).doing == Doing::arrived && !crowd.state(one).crouched);
+}
 struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}, {"sizes", sizes}, {"ducking", ducking}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

@@ -295,6 +295,8 @@ struct Builder::Work {
         }
         return true;
     }
+    // Where a body that stands does not fit, but one that crouches does. By span, and empty if nobody crouches.
+    std::vector<bool> tight;
     std::string stamp(bool blocks) {
         auto& chf = *open.it;
         for (const auto& mark : marks) {
@@ -314,6 +316,7 @@ struct Builder::Work {
             const auto voxelOf = [&](float at) { return std::clamp(double(at) / double(recipe.rise) - base, -1e6, 1e6); };
             // Under a block nobody fits who is taller than the gap. A zone is taken by those who stand in it.
             const int y0 = int(std::floor(voxelOf(mark.low))) - (blocks ? recipe.height : recipe.step), y1 = int(std::ceil(voxelOf(mark.high)));
+            const int crawls = blocks && recipe.low ? int(std::floor(voxelOf(mark.low))) - recipe.low : y1; // Up to here one can crouch under it.
             int value = RC_NULL_AREA;
             for (int cz = z0; cz <= z1; ++cz)
                 for (int cx = x0; cx <= x1; ++cx) {
@@ -328,7 +331,10 @@ struct Builder::Work {
                                 if (value = mark.door ? number(was.first, mark.door) : number(mark.area, was.second); !value)
                                     return "it has more than 63 kinds of ground and doors";
                             }
-                            chf.areas[i] = std::uint8_t(value);
+                            if (blocks && recipe.low && int(chf.spans[i].y) <= crawls)
+                                tight[i] = true;
+                            else
+                                chf.areas[i] = std::uint8_t(value);
                         }
                 }
         }
@@ -336,8 +342,9 @@ struct Builder::Work {
     }
     std::string openGround() {
         rcFilterLowHangingWalkableObstacles(&log, recipe.step, *field.it);
-        rcFilterLedgeSpans(&log, recipe.height, recipe.step, *field.it);
-        rcFilterWalkableLowHeightSpans(&log, recipe.height, *field.it);
+        const int least = recipe.low ? recipe.low : recipe.height;
+        rcFilterLedgeSpans(&log, least, recipe.step, *field.it);
+        rcFilterWalkableLowHeightSpans(&log, least, *field.it);
         for (int i = 0; i < width * width; ++i) {
             unsigned floors = 0;
             for (const auto* span = field.it->spans[i]; span; span = span->next)
@@ -346,14 +353,62 @@ struct Builder::Work {
                 return "it has more than 255 floors above each other";
         }
         open.it = rcAllocCompactHeightfield();
-        if (!open.it || !rcBuildCompactHeightfield(&log, recipe.height, recipe.step, *field.it, *open.it))
+        if (!open.it || !rcBuildCompactHeightfield(&log, least, recipe.step, *field.it, *open.it))
             return "there is not enough memory";
         field.clear();
+        if (recipe.low)
+            ceilings();
         if (auto why = stamp(true); !why.empty())
             return why;
-        if (!rcErodeWalkableArea(&log, recipe.radius, *open.it))
+        auto& chf = *open.it;
+        const auto count = std::size_t(chf.spanCount);
+        std::vector<std::uint8_t> before;
+        if (recipe.low)
+            before.assign(chf.areas, chf.areas + count);
+        if (!rcErodeWalkableArea(&log, recipe.radius, chf))
             return "there is not enough memory";
-        return stamp(false);
+        if (!recipe.low)
+            return stamp(false);
+        // Whoever stands keeps the distance from low ceilings that all keep from walls. What is left is where one crouches.
+        const std::vector<std::uint8_t> can(chf.areas, chf.areas + count);
+        for (std::size_t i = 0; i < count; ++i)
+            chf.areas[i] = tight[i] ? std::uint8_t(RC_NULL_AREA) : before[i];
+        if (!rcErodeWalkableArea(&log, recipe.radius, chf))
+            return "there is not enough memory";
+        for (std::size_t i = 0; i < count; ++i)
+            tight[i] = can[i] != RC_NULL_AREA && chf.areas[i] == RC_NULL_AREA, chf.areas[i] = can[i];
+        if (auto why = stamp(false); !why.empty())
+            return why;
+        for (std::size_t i = 0; i < count; ++i)
+            if (tight[i]) {
+                const auto was = areas[std::size_t(chf.areas[i] - 1)];
+                const int value = number(std::uint8_t(was.first + crouch), was.second);
+                if (!value)
+                    return "it has more than 63 kinds of ground and doors";
+                chf.areas[i] = std::uint8_t(value);
+            }
+        return {};
+    }
+    // Spans with too little room to stand, and those between which there is too little to walk upright.
+    void ceilings() {
+        const auto& chf = *open.it;
+        tight.assign(std::size_t(chf.spanCount), false);
+        for (int cz = 0; cz < width; ++cz)
+            for (int cx = 0; cx < width; ++cx) {
+                const auto& cell = chf.cells[cx + cz * width];
+                for (unsigned i = cell.index; i < cell.index + unsigned(cell.count); ++i) {
+                    const auto& s = chf.spans[i];
+                    if (int(s.h) < recipe.height)
+                        tight[i] = true;
+                    for (int side = 0; side < 4; ++side)
+                        if (rcGetCon(s, side) != RC_NOT_CONNECTED) {
+                            const auto next = chf.cells[cx + rcGetDirOffsetX(side) + (cz + rcGetDirOffsetY(side)) * width].index + unsigned(rcGetCon(s, side));
+                            const auto& other = chf.spans[next];
+                            if (std::min(int(s.y) + int(s.h), int(other.y) + int(other.h)) - std::max(int(s.y), int(other.y)) < recipe.height)
+                                tight[i] = tight[next] = true;
+                        }
+                }
+            }
     }
     std::shared_ptr<const Tile> finish(std::string& why) const {
         const auto& pm = *mesh.it;

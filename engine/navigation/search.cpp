@@ -96,15 +96,17 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
     float cheapest = never, dearest = 0;
     const auto goalBlind = many ? 0 : poly(to.polygon).blind, startBlind = poly(from.polygon).blind;
     const auto& over = many ? arrivals : ends;
-    for (std::size_t kind = 0; kind < kinds; ++kind)
-        if (used >> kind & 1 && who.price[kind] < never)
-            cheapest = std::min(cheapest, std::max(who.price[kind], 1e-3f)), dearest = std::max(dearest, who.price[kind]);
+    std::array<float, 2 * crouch> prices{}; // Of every kind that there is, and at least a little.
+    for (std::size_t kind = 0; kind < prices.size(); ++kind)
+        if (used >> kind & 1)
+            if (prices[kind] = std::max(priceOf(kind, who), 1e-3f); prices[kind] < never)
+                cheapest = std::min(cheapest, prices[kind]), dearest = std::max(dearest, prices[kind]);
     const std::uint32_t perSide = cheapest == dearest ? 0 : 7;
     const auto firstSide = std::uint32_t(corners.size()), firstLink = firstSide + sideRanges.end * perSide;
     // Every corner of ground of another kind or of a closed door may be a corner of the way.
     bool plain = cheapest == dearest;
-    for (std::size_t kind = 0; kind < kinds; ++kind)
-        plain = plain && !(used >> kind & 1 && who.price[kind] == never);
+    for (std::size_t kind = 0; kind < prices.size(); ++kind)
+        plain = plain && !(used >> kind & 1 && !(prices[kind] < never));
     for (auto at = marks.begin(); plain && at != marks.end() && at->first <= 0xffff; ++at)
         plain = doorOpen(at->first, who);
     struct Quick { // Links that are faster than walking beside them.
@@ -124,8 +126,11 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
         const auto from2 = [&](const Place& place) { return flat(seenFrom(one.spaces, from_, place)); };
         v.goal = from2({to.at, home});
         for (const auto& end : over) {
+            if (end.body != who.body)
+                continue;
             const auto& link = links.at(end.link);
-            const auto a = from2(end.back ? Place{link.end, link.endIn} : Place{link.start, link.startIn}), b = from2(end.back ? Place{link.start, link.startIn} : Place{link.end, link.endIn});
+            const auto& on = anchorOf(end);
+            const auto a = from2(end.back ? Place{on.end, on.endIn} : Place{on.start, on.startIn}), b = from2(end.back ? Place{on.start, on.startIn} : Place{on.end, on.endIn});
             const float cost = (link.set.wait + link.set.seconds) * who.speed;
             if (link.open && who.links >> link.set.kind & 1 && cost < length(b - a) * cheapest)
                 v.quick.push_back({a, cost + length(v.goal - b) * cheapest});
@@ -194,7 +199,7 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                 break;
             const auto& row = rows[n.polygon >> 12];
             const auto& p = row.polys[n.polygon & 0xfff];
-            const float price = std::max(who.price[p.kind], 1e-3f);
+            const float price = prices[p.kind];
             const auto begin = std::uint32_t(s.nodes.size());
             if constexpr (many) {
                 if (const auto bit = n.polygon * 2654435761u >> 20; all_->near[bit >> 6] >> (bit & 63) & 1)
@@ -254,7 +259,7 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                         if (s.nodes[i].polygon == target)
                             return;
                 m.polygon = target, m.from = n.polygon, m.parent = index;
-                const float beyond = std::max(who.price[q.kind], 1e-3f);
+                const float beyond = prices[q.kind];
                 if (beyond == price) {
                     m.root = root, m.key = key, m.g = g, m.right = right, m.left = left, m.rightKey = rightKey, m.leftKey = leftKey;
                     estimate(m);
@@ -359,13 +364,14 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                 for (auto end = std::ranges::lower_bound(over, n.polygon, {}, &End::polygon); end != over.end() && end->polygon == n.polygon; ++end) {
                     const auto& link = links.at(end->link);
                     const bool other = end->back != many; // From its end to its start.
-                    const auto target = other ? link.from : link.to;
+                    const auto& on = anchorOf(*end);
+                    const auto target = other ? on.from : on.to;
                     if (!link.open || !(who.links >> link.set.kind & 1) || !allows(poly(target), who))
                         continue;
                     const glm::vec2* bend = nullptr;
                     Node m;
-                    m.g = n.g + through(n, flat(other ? link.end : link.start), &bend) * price + link.seconds() * who.speed;
-                    m.root = flat(other ? link.start : link.end), m.polygon = target, m.parent = index;
+                    m.g = n.g + through(n, flat(other ? on.end : on.start), &bend) * price + link.seconds() * who.speed;
+                    m.root = flat(other ? on.start : on.end), m.polygon = target, m.parent = index;
                     m.link = end->link << 1 | std::uint32_t(end->back), m.key = firstLink + std::uint32_t(end - over.begin());
                     if (bend)
                         m.bend = *bend, m.bent = true;
@@ -433,12 +439,13 @@ void World::trace(const Search& one, std::uint32_t last, const Found& to, bool b
         }
         if (n.from == nobody) { // Over a link.
             const auto& link = links.at(n.link >> 1);
+            const auto& on = link.of(who.body);
             const bool atStart = bool(n.link & 1) == back; // The end of it that is in this polygon.
-            corner(atStart ? link.start : link.end, atStart ? link.startIn : link.endIn);
-            target = atStart ? link.end : link.start;
+            corner(atStart ? on.start : on.end, atStart ? on.startIn : on.endIn);
+            target = atStart ? on.end : on.start;
             if (!back)
                 out.corners.back().link = {n.link >> 1, id};
-            push(target, back ? Link{n.link >> 1, id} : Link{}, atStart ? link.endIn : link.startIn);
+            push(target, back ? Link{n.link >> 1, id} : Link{}, atStart ? on.endIn : on.startIn);
             out.seconds += link.seconds();
         } else { // Through the edge, at the height that it has there.
             const auto all = sides(n.from);
@@ -475,7 +482,7 @@ void World::begin(Search& one) const { // Finds the ground at both ends.
     if (one.scratch)
         one.scratch->started = false;
     if (one.from.polygon == nobody) {
-        if ((!from.space || from.space == nobody) && missing(from.at, reach.side))
+        if ((!from.space || from.space == nobody) && missing(from.at, reach.side, who.body))
             one.out.is = Is::notLoaded, one.out.missing = from.at, one.out.rest = to.space && to.space != nobody ? 0 : length(to.at - from.at);
         return;
     }
@@ -560,7 +567,7 @@ void World::begin(Crowded& all) {
         start.done = goal.polygon == nobody || !fits(start.from.polygon, [&](std::uint32_t from) { return way(from, goal.polygon, who) == Way::yes; });
         can += !start.done;
     }
-    all.whole = can * 2 >= all.starts.size() || overview || !unloaded.empty();
+    all.whole = can * 2 >= all.starts.size() || overviewOf(who.body) || !unloaded.empty();
     if (all.whole)
         one.from = goal;
     else if (const auto mark = std::ranges::find_if(all.starts, [](const Crowded::Start& start) { return start.done && start.from.polygon != nobody; }); mark != all.starts.end()) {
@@ -596,7 +603,8 @@ void World::begin(Crowded& all) {
     std::ranges::sort(all.blinds);
     all.boxed = one.spaces.empty() && std::ranges::none_of(links, [&](const auto& entry) { // One that is faster than walking beside it can lead there from anywhere.
         const auto& link = entry.second;
-        return link.from != nobody && link.set.wait + link.set.seconds < length(flat(link.end) - flat(link.start)) / std::max(who.speed, 1e-3f);
+        const auto& on = link.of(who.body);
+        return on.from != nobody && link.set.wait + link.set.seconds < length(flat(on.end) - flat(on.start)) / std::max(who.speed, 1e-3f);
     });
 }
 bool World::go(Crowded& all, unsigned most) {
@@ -648,7 +656,7 @@ std::optional<Path> World::answer(const Crowded& all, const Crowded::Start& star
         auto polygon = from.polygon;
         through.assign(1, polygon);
         const auto hit = walk(polygon, flat(from.at), flat(to), who, &through);
-        return !hit.wall && std::abs(hit.at.y - to.y) < .5f && std::ranges::all_of(through, [&](std::uint32_t p) { return who.price[poly(p).kind] == who.price[poly(from.polygon).kind]; });
+        return !hit.wall && std::abs(hit.at.y - to.y) < .5f && std::ranges::all_of(through, [&](std::uint32_t p) { return priceOf(poly(p).kind, who) == priceOf(poly(from.polygon).kind, who); });
     };
     const auto ground = [&](std::size_t i) { return nearest(all_[i].at, {.side = .5f, .up = .5f, .down = .5f}, who, indexOf(all_[i].on.number)); };
     const auto leg = [&](std::size_t i) { return length(all_[i + 1].at - all_[i].at); };
@@ -778,7 +786,7 @@ bool World::fresh(const Path& path, const Who& who) const {
             return false;
     return std::ranges::all_of(path.corners, [&](const Corner& corner) {
         const auto at = links.find(corner.link.number);
-        return !corner.link || (at != links.end() && at->second.open && at->second.from != nobody);
+        return !corner.link || (at != links.end() && at->second.open && at->second.of(who.body).from != nobody);
     });
 }
 
@@ -796,11 +804,15 @@ std::optional<Path> World::take(std::uint32_t ticket) {
 }
 
 Path Map::path(glm::vec3 from, glm::vec3 to, const Who& who, const Reach& reach) const {
+    checked(*world, who);
     auto out = world->path({from, nobody}, {to, nobody}, who, reach);
     world->show(out);
     return out;
 }
-Ticket Map::find(glm::vec3 from, glm::vec3 to, const Who& who, const Reach& reach) { return {world->ask({from, nobody}, {to, nobody}, who, reach), world->id}; }
+Ticket Map::find(glm::vec3 from, glm::vec3 to, const Who& who, const Reach& reach) {
+    checked(*world, who);
+    return {world->ask({from, nobody}, {to, nobody}, who, reach), world->id};
+}
 std::optional<Path> Map::take(Ticket ticket) {
     auto out = ticket.map == world->id ? world->take(ticket.number) : std::nullopt;
     if (out)

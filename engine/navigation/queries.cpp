@@ -62,18 +62,18 @@ glm::vec2 World::clamp(std::uint32_t polygon, glm::vec2 at) const {
 }
 
 // The tiles that a square touches, from low to high z and x.
-std::vector<std::uint32_t> World::slotsAround(glm::vec2 at, float side, std::uint32_t in) const {
+std::vector<std::uint32_t> World::slotsAround(glm::vec2 at, float side, std::uint32_t in, std::uint32_t body_) const {
     std::vector<std::uint32_t> out;
     const double size = 2 * double(side) / tileSize();
     if (!(size * size < double(slots.size()) + 16)) { // Shorter the other way.
         for (std::uint32_t index = 0; index < slots.size(); ++index)
-            if (slots[index].tile && slots[index].space == in)
+            if (slots[index].tile && slots[index].space == in && slots[index].body == body_)
                 out.push_back(index);
         return out;
     }
     for (int z = tileAt(double(at.y) - double(side)); z <= tileAt(double(at.y) + double(side)); ++z)
         for (int x = tileAt(double(at.x) - double(side)); x <= tileAt(double(at.x) + double(side)); ++x)
-            if (const auto index = slotAt(x + int(in) * spaceApart, z); index != nobody)
+            if (const auto index = slotAt(x + int(in) * spaceApart, z + int(body_) * spaceApart); index != nobody)
                 out.push_back(index);
     return out;
 }
@@ -81,11 +81,12 @@ std::vector<std::uint32_t> World::slotsAround(glm::vec2 at, float side, std::uin
 Found World::nearest(glm::vec3 point, const Reach& reach, const Who& who, std::uint32_t in) const {
     Found out;
     out.cost = 1e30f;
-    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z) || std::abs(point.x) > 1e6f || std::abs(point.z) > 1e6f)
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z) || std::abs(point.x) > 1e6f || std::abs(point.z) > 1e6f || who.body >= recipes.size())
         return out;
     const auto at = flat(point);
+    const float step_ = body(who.body).step;
     const float side = std::max(reach.side, 0.f);
-    for (const auto index : slotsAround(at, side, in)) {
+    for (const auto index : slotsAround(at, side, in, who.body)) {
         const auto& slot = slots[index];
         for (std::uint32_t i = 0; i < slot.polys.size(); ++i) {
             const auto& p = slot.polys[i];
@@ -100,7 +101,7 @@ Found World::nearest(glm::vec3 point, const Reach& reach, const Who& who, std::u
             if (above > reach.up || -above > reach.down)
                 continue;
             // A floor below, or one step above, comes before a floor over the head.
-            const float cost = away + (above > settings.body.step ? above + reach.down : std::abs(above) * .5f);
+            const float cost = away + (above > step_ ? above + reach.down : std::abs(above) * .5f);
             if (cost < out.cost)
                 out = {polygon, {place.x, y, place.y}, cost};
         }
@@ -158,7 +159,7 @@ World::Way World::way(std::uint32_t from, std::uint32_t to, const Who& who, std:
     std::vector<std::pair<std::uint32_t, std::uint32_t>> linked;
     for (const auto& end : ends)
         if (const auto& link = links.at(end.link); link.open && who.links >> link.set.kind & 1)
-            linked.emplace_back(poly(end.polygon).piece, poly(end.back ? link.from : link.to).piece);
+            linked.emplace_back(poly(end.polygon).piece, poly(end.back ? anchorOf(end).from : anchorOf(end).to).piece);
     std::vector<bool> seen(pieces.size());
     std::vector<std::uint32_t> stack{a};
     seen[a] = true;
@@ -309,9 +310,9 @@ Found World::random(const std::function<float()>& roll, const Who& who, const Ar
     std::vector<glm::vec2> area;
     std::vector<std::uint32_t> near;
     if (around)
-        near = slotsAround(around->at, around->within, space(around->polygon));
+        near = slotsAround(around->at, around->within, space(around->polygon), slotOf(around->polygon).body);
     for (std::uint32_t index = 0; !around && index < slots.size(); ++index)
-        if (slots[index].tile)
+        if (slots[index].tile && slots[index].body == who.body)
             near.push_back(index);
     std::vector<bool> seen;
     const auto goes = [&](std::uint32_t piece) {
@@ -396,7 +397,8 @@ using namespace detail;
 namespace {
 Spot spot(const World& w, const Found& found) { // For the game.
     const auto space = w.space(found.polygon);
-    return {w.seenFrom(0, {found.at, space}), found.polygon, w.poly(found.polygon).kind, w.handle(space)};
+    const auto kind = w.poly(found.polygon).kind;
+    return {w.seenFrom(0, {found.at, space}), found.polygon, std::uint8_t(kind % crouch), kind >= crouch, w.handle(space)};
 }
 Hit seen(const World& w, Hit hit, std::uint32_t space) {
     if (space)
@@ -406,12 +408,14 @@ Hit seen(const World& w, Hit hit, std::uint32_t space) {
 } // namespace
 
 std::optional<Spot> Map::nearest(glm::vec3 point, const Reach& reach, const Who& who) const {
+    checked(*world, who);
     const auto found = world->nearest(Place{point, nobody}, reach, who);
     if (found.polygon == nobody)
         return std::nullopt;
     return spot(*world, found);
 }
 bool Map::reaches(glm::vec3 from, glm::vec3 to, const Who& who, const Reach& reach) const {
+    checked(*world, who);
     const auto a = world->nearest(Place{from, nobody}, reach, who), b = world->nearest(Place{to, nobody}, reach, who);
     return a.polygon != nobody && b.polygon != nobody && world->way(a.polygon, b.polygon, who) == World::Way::yes;
 }
@@ -458,10 +462,12 @@ Spot Map::slide(const Spot& from, glm::vec3 to, const Who& who) const {
     return spot(*world, world->slide(from.polygon, flat(world->seenFrom(space, {from.at, 0})), flat(world->seenFrom(space, {to, 0})), who));
 }
 std::optional<Spot> Map::random(const std::function<float()>& roll, const Who& who) const {
+    checked(*world, who);
     const auto found = world->random(roll, who);
     return found.polygon == nobody ? std::nullopt : std::optional(spot(*world, found));
 }
 std::optional<Spot> Map::random(const std::function<float()>& roll, glm::vec3 from, float within, const Who& who) const {
+    checked(*world, who);
     const auto start = world->nearest(Place{from, nobody}, {}, who);
     if (start.polygon == nobody || !(within > 0))
         return std::nullopt;

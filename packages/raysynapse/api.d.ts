@@ -531,6 +531,8 @@ export interface Spot {
     /** For the calls that take a spot. Only until the ground there changes or moves. */
     readonly polygon: number;
     readonly kind: number;
+    /** One has to crouch there. */
+    readonly low: boolean;
     /** Null on ground that stays. */
     readonly on: Platform | null;
 }
@@ -747,6 +749,8 @@ export declare class Agent {
     get held(): number;
     /** The platform that it moves with, or null. `velocity` is as seen from there. */
     get on(): Platform | null;
+    /** It is under a low ceiling, or will be in a moment. For the crouch of a body or an animation. */
+    get crouched(): boolean;
     /** Give it everything anew but its place. */
     change(options: AgentOptions): void;
     /** Walk there. */
@@ -766,7 +770,7 @@ export declare class Agent {
 /** Many who walk at once: each to its own goal, around each other, through doors and over links. Make it with {@link NavigationMap.crowd}. */
 export declare class Crowd {
     #private;
-    /** Add somebody. The radius cannot be more than that of the map: make a second map for larger bodies. */
+    /** Add somebody. `who.body` says which body of the map it has, and its radius cannot be more than that one's. */
     add(options: AgentOptions): Agent;
     /** Send many together: each to its own place around the goal, at the pace of the slowest. */
     go(agents: readonly Agent[], goal: Vec3, how?: GoOptions): void;

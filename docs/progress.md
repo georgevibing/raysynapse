@@ -174,6 +174,22 @@ In WebAssembly the longest step in 500 m was 1.6 ms for `find` and 4.2 ms after 
 
 The ways are as long as those of single searches, to 0.1%. If every one of them has a place of its own within 4 m of the middle they are 0.2% longer on average and 4% at most. In WebAssembly the town of 180 m takes 9.9 ms in all. 1,000 people who hunt somebody through a town of 300 m were 47 m away on average after half a minute. Before it was 70 m. A frame takes 0.73 ms, and took 0.69 ms.
 
+**Several bodies.** The town of 180 m again, built on one thread. The dog has a radius of 0.2 m, the giant 0.9 m. A box is put down in 40 places, and all bodies get their new ground in the same step.
+
+| | One person | Who can crouch | Person and giant | Person, dog and giant |
+|---|---:|---:|---:|---:|
+| Cells | 10 cm | 10 cm | 10 cm | 6.7 cm |
+| To build all of it | 0.53 s | 0.58 s | 1.1 s | 3.6 s |
+| Memory, and as a file | 2.5, 5.2 MB | 2.5, 5.2 MB | 4.1, 11.7 MB | 9.4, 36 MB |
+| 1,000 agents for one frame, native | 0.31 ms | 0.37 ms | 0.37 ms | 0.38 ms |
+| The same in WebAssembly | 0.46 ms | 0.54 ms | 0.55 ms | 0.57 ms |
+| A box is in the ground after | 3.4 steps | 3.5 steps | 8.0 steps | 10.6 steps |
+| The longest step then, native and WebAssembly | 2.1, 2.2 ms | 2.3, 2.6 ms | 2.1, 2.2 ms | 4.5, 8.4 ms |
+
+The ground, 1,200 ways and the overviews of three bodies in one map are those of three maps with one body each, to the last bit. With three bodies the longest step was 13.9 ms at first, because the plan counted every tile alike. It goes by the size of a tile and by how broken up its ground is now. 36 dogs, people and giants who cross each other among pillars are there after 11.7 s and never overlap.
+
+Whoever stands upright in a map with crouching has the ground of a map without it: 6,000 places in a town agree, and ways differ by 0.1% at most. Twelve people go through a duct of 1.3 m at 1.8 m/s, and each is down at least half a metre before it.
+
 **Ground that moves.** 200 people wander about on a deck of 120 by 30 metres with 24 huts, for 50 seconds. The same deck lies on land, or sails and turns. Other work was running on the computer.
 
 | | Native | WebAssembly |
@@ -198,7 +214,7 @@ The overview has 389 kB for 500 m, 119 kB with Brotli, and 1.6 MB for 1 km. That
 
 The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest were questions for ways that are not complete, which looked at the edge of every tile and did not count as work.
 
-**Download.** The TypeScript module has 119 kB with Brotli. The limit was 105. The first version had 103, corrections and long searches in parts took 6, and a world in parts took 10.
+**Download.** The TypeScript module has 142 kB with Brotli. The limit was 105. The first version had 103, corrections and long searches in parts took 6, a world in parts 10, and ships, one search for hundreds and several bodies 23. A page that does not import it downloads nothing of it.
 
 **Found on the way**
 

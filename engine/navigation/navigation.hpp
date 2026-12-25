@@ -37,6 +37,7 @@ struct Body {
     float radius = .3f, height = 1.8f;
     float step = .4f;   // How high it climbs without a jump.
     float slope = .87f; // Radians. Ground that is steeper is no ground.
+    float crouched = 0; // Its height when it crouches, for ways under low ceilings. 0 never crouches.
 };
 // A part of the world from above, in x and z. A tile belongs to the part that its middle is in, so parts that touch share none.
 // Let the outer parts reach a few metres beyond the world, or the tiles on its edge are in no part.
@@ -45,7 +46,8 @@ struct Area {
 };
 struct Settings {
     Body body{};
-    float cell = 0;          // Metres. How finely the ground is measured. 0 is a third of the radius, or less when a low step and a steep slope need it.
+    std::vector<Body> others{}; // Up to 15 more, such as a dog or a giant. Each has ground of its own in the same world. See Who::body.
+    float cell = 0;          // Metres. How finely the ground is measured. 0 is a third of the smallest radius, or less when a low step and a steep slope need it.
     float rise = 0;          // The same for heights. 0 is half a cell.
     int tile = 64;           // Cells on a side of the squares that are built and changed as one. 16 to 96.
     float smallest = .64f;   // Square metres. Smaller islands are left out, such as the top of a cupboard.
@@ -87,8 +89,11 @@ using Platform = Handle<struct PlatformTag>;
 
 // What different walkers may do and like.
 struct Who {
+    std::uint8_t body = 0; // 0 is Settings::body, and 1 the first of Settings::others.
     // Of a metre on each kind of ground. 2 is avoided, and `never` is not entered.
     std::array<float, kinds> price = [] { std::array<float, kinds> all; all.fill(1); return all; }();
+    // The price of a metre where it has to crouch, times that of the ground. `never` stays out of there.
+    float crouching = 2;
     std::uint32_t keys = 0;    // One bit for each key. Doors that are closed open for these.
     std::uint32_t links = ~0u; // One bit for each kind of link that it can use. All of them, if you do not say.
     float speed = 3.5f;        // Metres in a second, to weigh the seconds of a link against a walk around.
@@ -99,6 +104,7 @@ struct Spot {
     glm::vec3 at{0};
     std::uint32_t polygon = 0; // For the calls that take a Spot. Only until the ground there changes or moves.
     std::uint8_t kind = 0;
+    bool low = false;          // One has to crouch there.
     Platform on{};             // None on ground that stays.
 };
 // How far from a point its ground may be.
@@ -150,7 +156,7 @@ struct Report {
     [[nodiscard]] explicit operator bool() const { return why.empty() && refused.empty(); }
 };
 struct Stats {
-    unsigned tiles = 0;     // Squares with ground.
+    unsigned tiles = 0;     // Squares with ground, of all bodies.
     unsigned polygons = 0;  // Of all tiles.
     unsigned islands = 0;   // Parts of the ground with no ground between them.
     unsigned waiting = 0;   // Tiles that are not built or streamed yet.
@@ -179,6 +185,7 @@ struct Picture {
     glm::vec3 eye{0};
     float distance = 40; // From the eye.
     bool ground = true, links = true, obstacles = true;
+    std::uint8_t body = 0; // Whose ground. See Who::body.
 };
 
 namespace detail {

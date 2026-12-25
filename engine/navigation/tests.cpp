@@ -72,7 +72,7 @@ struct Dense {
     }
     float cost(const Spot& from, const Spot& to, const Who& who = {}) const {
         const auto a = detail::flat(from.at), b = detail::flat(to.at);
-        const auto price = [&](std::uint32_t p) { return w.allows(w.poly(p), who) ? who.price[w.poly(p).kind] : never; };
+        const auto price = [&](std::uint32_t p) { return w.allows(w.poly(p), who) ? w.priceOf(w.poly(p).kind, who) : never; };
         float best = from.polygon == to.polygon ? detail::length(b - a) * price(from.polygon) : 1e30f;
         std::vector<float> dist(at.size(), 1e30f);
         std::priority_queue<std::pair<float, std::uint32_t>> open;
@@ -149,8 +149,9 @@ std::string wrongParts(const Map& map) {
     auto why = parts([&](std::uint32_t one, const auto& visit) {
         beside(one, visit);
         for (const auto& [number, link] : w.links)
-            if (link.from == one || link.to == one)
-                visit(link.from), visit(link.to);
+            for (const auto& on : link.anchors)
+                if (on.from == one || on.to == one)
+                    visit(on.from), visit(on.to);
     }, [&](std::uint32_t one) { return w.pieces[w.poly(one).piece].island; }, "islands");
     if (why.empty())
         why = parts([&](std::uint32_t one, const auto& visit) {
@@ -162,8 +163,9 @@ std::string wrongParts(const Map& map) {
     // Dead ends.
     std::unordered_map<std::uint32_t, bool> dead, linked;
     for (const auto& [number, link] : w.links)
-        if (link.from != nobody)
-            linked[link.from] = linked[link.to] = true;
+        for (const auto& on : link.anchors)
+            if (on.from != nobody)
+                linked[on.from] = linked[on.to] = true;
     for (bool more = true; more;) {
         more = false;
         for (const auto one : all) {
@@ -579,9 +581,9 @@ void doorsAndLinks() {
     CHECK(!map.reaches({5, 0, 5}, {5, 4, 25}));
 }
 
-void hangsTogether() { // Walls, doors, links and ground come and go, and what hangs together is right after each of them.
+void hanging(const Settings& settings) { // Walls, doors, links and ground come and go, and what hangs together is right after each of them.
     Dice dice{5};
-    Map map({.threads = 0});
+    Map map(settings);
     constexpr int rooms = 6;
     constexpr float size = 7;
     std::vector<Ground> floors;
@@ -603,7 +605,7 @@ void hangsTogether() { // Walls, doors, links and ground come and go, and what h
     for (int i = 0; i < rooms * rooms; ++i)
         floors.push_back(slab(i));
     map.finish();
-    CHECK(wrongParts(map).empty() && map.stats().islands < 5);
+    CHECK(wrongParts(map).empty() && map.stats().islands < 5 * (settings.others.size() + 1));
     std::vector<Obstacle> blocks;
     std::vector<Door> doors;
     std::vector<Zone> zones;
@@ -680,6 +682,131 @@ void hangsTogether() { // Walls, doors, links and ground come and go, and what h
     CHECK(wrongParts(map).empty());
 }
 
+void hangsTogether() { hanging({.threads = 0}); }
+void hangTogether() { hanging({.others = {{.radius = .45f, .height = 2.2f, .step = .5f, .slope = .8f}}, .threads = 0}); }
+
+void sizes() { // Several bodies in one map. Each has the ground, the ways and the changes that a map of its own would have.
+    const std::array<Body, 3> bodies{{{}, {.radius = .2f, .height = 1, .step = .3f, .slope = .8f}, {.radius = 1, .height = 2.9f, .step = .6f, .slope = .7f}}};
+    const auto town = test::town(3, 5);
+    const auto fill = [&](Map& map) {
+        map.add(view(town));
+        map.block(box({5, 2, 2}), {.at = {20, 1, 20}}), map.block(cylinder(1, 2), {.at = {40, 2.2f, 30}}); // One is above the ground.
+        map.mark(box({9, 3, 9}), {.at = {30, 0, 44}}, 3);
+        const auto door = map.door(box({22, 3, 1}), {.at = {33, 0, 22}}, 4);
+        map.link({.from = {2, 0, 2}, .to = {64, 0, 64}, .seconds = 3, .reach = 4});
+        map.finish();
+        return door;
+    };
+    Map all({.body = bodies[0], .others = {bodies[1], bodies[2]}});
+    const float cell = all.settings().cell;
+    CHECK(cell == .2f / 3);
+    const auto door = fill(all);
+    CHECK(wrongParts(all).empty() && all.problems().empty());
+    const auto file = all.bake();
+    const auto& w = Access::of(all);
+    unsigned tiles = 0;
+    std::size_t size = 0;
+    for (std::uint8_t body = 0; body < 3; ++body) {
+        Map own({.body = bodies[body], .cell = cell});
+        const auto gate = fill(own);
+        for (const auto& slot : Access::of(own).slots) {
+            const auto at = w.slotAt(slot.x, slot.z + body * detail::spaceApart);
+            CHECK(at != nobody && detail::bytesOf(*w.slots[at].tile) == detail::bytesOf(*slot.tile));
+        }
+        tiles += own.stats().tiles, size += own.bake().size();
+        Dice dice{3}, again{3};
+        const auto overview = own.bakeOverview(20);
+        CHECK(all.bakeOverview(20, {.body = body}) == overview);
+        unsigned found = 0;
+        for (int i = 0; i < 400; ++i) {
+            if (i == 200)
+                all.open(door, true), own.open(gate, true);
+            const Who who{.body = body, .keys = i % 7 ? 0u : 4u};
+            const Who same{.keys = who.keys};
+            const auto a = all.random(std::ref(dice), who)->at, b = all.random(std::ref(dice), a, 40, who)->at;
+            CHECK(a == own.random(std::ref(again), same)->at && b == own.random(std::ref(again), a, 40, same)->at);
+            const auto path = all.path(a, b, who), truth = own.path(a, b, same);
+            CHECK(path.is == truth.is && path.corners.size() == truth.corners.size() && path.length == truth.length && path.seconds == truth.seconds);
+            for (std::size_t k = 0; k < path.corners.size(); ++k)
+                CHECK(path.corners[k].at == truth.corners[k].at && path.corners[k].link.number == truth.corners[k].link.number);
+            CHECK(all.reaches(a, b, who) == bool(path) && all.fresh(path, who));
+            const auto here = *all.nearest(a, {}, who);
+            CHECK(all.wall(here, 3, who).distance == own.wall(*own.nearest(a, {}, same), 3, same).distance);
+            found += bool(path);
+        }
+        all.open(door, false);
+        CHECK(found > 100);
+    }
+    CHECK(all.stats().tiles == tiles && file.size() == size);
+    { // From a file, in parts, with an overview for each.
+        Map map({.body = bodies[0], .others = {bodies[1], bodies[2]}, .cell = cell});
+        CHECK(map.load(file) && map.stats().tiles == tiles);
+        const auto door_ = map.door(box({22, 3, 1}), {.at = {33, 0, 22}}, 4); // Its number is that of the other one.
+        CHECK(door_.number == door.number && map.restore(all.save()));
+        map.finish();
+        CHECK(groundHash(map) == groundHash(all) && wrongParts(map).empty());
+        Map part({.body = bodies[0], .others = {bodies[1], bodies[2]}, .cell = cell, .threads = 0});
+        for (std::uint8_t body = 0; body < 3; ++body)
+            CHECK(part.loadOverview(all.bakeOverview(20, {.body = body})));
+        CHECK(part.stream(all.bake({{-1, -1}, {33, 67}})));
+        for (int i = 0; i < 400; ++i)
+            part.update();
+        Dice dice{9};
+        unsigned waits = 0;
+        for (std::uint8_t body = 0; body < 3; ++body)
+            for (int i = 0; i < 60; ++i) {
+                const Who who{.body = body};
+                const auto a = part.random(std::ref(dice), who)->at, b = all.random(std::ref(dice), who)->at;
+                const auto path = part.path(a, b, who);
+                CHECK(path.is != Is::none && (path.is != Is::notLoaded || !part.loaded(path.missing)));
+                waits += path.is == Is::notLoaded;
+            }
+        CHECK(waits > 30 && part.loaded({10, 0, 10}, 5) && !part.loaded({60, 0, 10}, 5));
+        part.unload({{-1, -1}, {33, 67}});
+        for (int i = 0; i < 400; ++i)
+            part.update();
+        CHECK(part.stats().tiles == 0);
+        // Only what a map has bodies for is read, and it has to be there for all of them.
+        Map one({.body = bodies[2], .cell = cell}), more({.body = bodies[2], .others = {{.radius = .5f}}, .cell = cell});
+        CHECK(one.load(file) && one.random(std::ref(dice)) && one.stats().tiles < tiles / 2);
+        const auto said = more.load(file);
+        CHECK(!said && said.why.contains("radius of 0.5 m") && more.stats().tiles == 0);
+    }
+    { // Two that are the same in cells share their part of the file.
+        const Settings twins{.body = {.radius = .3f}, .others = {{.radius = .6f}, {.radius = .29f}}, .cell = .1f};
+        Map map(twins), one({.cell = .1f}), other(twins);
+        map.add(view(town)), one.add(view(town)), map.finish(), one.finish();
+        const auto bytes = map.bake();
+        CHECK(bytes.size() < one.bake().size() * 2.5 && other.load(bytes) && other.loadOverview(map.bakeOverview()) && other.stats().tiles == map.stats().tiles && groundHash(other) == groundHash(map) && one.load(bytes));
+        CHECK(other.nearest({2, 0, 2}, {}, {.body = 2}) && other.nearest({2, 0, 2})->at == other.nearest({2, 0, 2}, {}, {.body = 2})->at);
+    }
+    { // Who fits through what. A wall with a hole for a dog, a door for people and a gate.
+        test::Level level;
+        floor(level, 0, 0, 40, 20);
+        test::box(level, {}, {0, 0, 9.8f}, {5, 4, 10.2f}), test::box(level, {}, {5, 1.2f, 9.8f}, {6, 4, 10.2f}), test::box(level, {}, {6, 0, 9.8f}, {15, 4, 10.2f}), test::box(level, {}, {15, 2.1f, 9.8f}, {16.2f, 4, 10.2f}), test::box(level, {}, {16.2f, 0, 9.8f}, {35, 4, 10.2f});
+        Map map({.body = bodies[0], .others = {bodies[1], bodies[2]}, .cell = cell});
+        map.add(view(level)), map.finish();
+        const glm::vec3 a(5.5f, 0, 5), b(5.5f, 0, 15);
+        std::array<float, 3> length{};
+        for (std::uint8_t body = 0; body < 3; ++body)
+            length[body] = map.path(a, b, {.body = body}).length;
+        CHECK(length[1] < 10.1f && length[0] > 20 && length[0] < 25 && length[2] > 55);
+        // A link is for all who have ground at both ends. A ledge is too narrow for the giant.
+        test::Level ledge;
+        floor(ledge, 10, 20, 12, 21, 3);
+        map.add(view(ledge));
+        map.link({.from = {11, 0, 18}, .to = {11, 3, 20.5f}});
+        map.finish();
+        CHECK(map.reaches(b, {11, 3, 20.5f}) && map.reaches(b, {11, 3, 20.5f}, {.body = 1}) && !map.reaches(b, {11, 3, 20.5f}, {.body = 2}) && map.problems().empty());
+        map.link({.from = {30, 0, 18}, .to = {30, 3, 20.5f}}), map.finish();
+        CHECK(map.problems().size() == 1 && map.problems()[0].contains("Link 2 ends"));
+    }
+    CHECK(refusal([&] { (void)all.path({}, {}, {.body = 3}); }).contains("Who::body is 3") && refusal([&] { (void)all.find({}, {}, {.body = 9}); }).contains("last body of this map is 2"));
+    CHECK(refusal([&] { Map({.others = std::vector<Body>(16)}); }).contains("15"));
+    CHECK(refusal([&] { Map({.body = {.radius = .1f}, .others = {{.radius = 9}}}); }).contains("a map each"));
+    CHECK(refusal([&] { Map({.others = {{.radius = -1}}}); }).contains("radius"));
+}
+
 void openings() { // One side of a polygon, and beyond it openings with walls between them, from a part made at another time. A line goes through the one that it meets.
     test::Level before;
     floor(before, 0, 0, 25.6f, 25.6f);
@@ -735,6 +862,60 @@ void convex() { // Three zones across each other, whose outline in few points ga
             const auto in = at(i + 1) - at(i), out = at(i + 2) - at(i + 1);
             CHECK(in.x * out.y >= in.y * out.x);
         }
+}
+
+void crouching() { // Under low ceilings, and only there.
+    const Body adult{.crouched = 1.1f};
+    test::Level level; // A wall with a duct of 1.3 m and, further away, a door.
+    floor(level, 0, 0, 30, 20);
+    test::box(level, {}, {0, 0, 9}, {5, 4, 11}), test::box(level, {}, {5, 1.3f, 9}, {6.2f, 4, 11}), test::box(level, {}, {6.2f, 0, 9}, {20, 4, 11}), test::box(level, {}, {20, 2.2f, 9}, {21.2f, 4, 11}), test::box(level, {}, {21.2f, 0, 9}, {30, 4, 11});
+    Map map({.body = adult});
+    map.add(view(level)), map.finish();
+    const glm::vec3 a(5.6f, 0, 5), b(5.6f, 0, 15);
+    CHECK(wrongParts(map).empty() && map.nearest({5.6f, 0, 10})->low && !map.nearest(a)->low && !map.nearest({20.6f, 0, 10})->low && !map.nearest({5.6f, 0, 8.4f})->low && map.nearest({5.6f, 0, 8.8f})->low);
+    const auto under = map.path(a, b), around = map.path(a, b, {.crouching = never}), dear = map.path(a, b, {.crouching = 20});
+    CHECK(under.length < 10.01f && around && around.length > 30 && dear.length > 30 && map.path(a, b, {.crouching = 6}).length < 10.01f);
+    CHECK(!map.nearest({5.6f, 0, 10}, {.side = .5f}, {.crouching = never}) && map.wall(*map.nearest(a), 9, {.crouching = never}).wall);
+    const auto door = map.door(box({2, 3, 1}), {.at = {20.6f, 1, 10}});
+    map.finish();
+    CHECK(map.path(a, b).length < 10.01f && map.path(a, b, {.crouching = never}).is == Is::ends && !map.reaches(a, b, {.crouching = never}) && map.reaches(a, b));
+    map.remove(door);
+    // What hangs over the ground can be ducked under, up to a point.
+    const auto beam = map.block(box({30, .4f, 1}), {.at = {15, 1.5f, 5}});
+    map.finish();
+    CHECK(map.nearest({15, 0, 5})->low && !map.nearest({15, 0, 2})->low && map.reaches({15, 0, 2}, {15, 0, 8}) && !map.reaches({15, 0, 2}, {15, 0, 8}, {.crouching = never}));
+    const auto lower = map.block(box({30, .4f, 1}), {.at = {15, 1.2f, 5}});
+    map.finish();
+    CHECK(!map.reaches({15, 0, 2}, {15, 0, 8}) && wrongParts(map).empty());
+    map.remove(beam), map.remove(lower), map.mark(box({4, 3, 4}), {.at = {5.6f, 1, 10}}, 7), map.finish();
+    CHECK(map.nearest({5.6f, 0, 10})->low && map.nearest({5.6f, 0, 10})->kind == 7 && !map.nearest({5.6f, 0, 8.3f})->low && map.nearest({5.6f, 0, 8.3f})->kind == 7);
+    { // From a file.
+        Map other({.body = adult}), upright;
+        CHECK(other.load(map.bake()) && other.nearest({5.6f, 0, 10})->low && upright.load(map.bake()).why.contains("other Settings"));
+    }
+    // In a town: whoever does not crouch has the same ground as in a map where nobody does.
+    const auto town = test::town(4, 11);
+    Map low({.body = adult}), plain;
+    low.add(view(town)), plain.add(view(town)), low.finish(), plain.finish();
+    CHECK(wrongParts(low).empty() && low.stats().bytes < plain.stats().bytes * 1.5);
+    Dice dice{4};
+    const Who upright{.crouching = never};
+    float more = 0, less = 0, worst = 0;
+    int bent = 0, shorter = 0;
+    for (int i = 0; i < 6000; ++i) {
+        const auto p = low.random(std::ref(dice), upright)->at, q = plain.random(std::ref(dice))->at;
+        const auto there = plain.nearest(p, {.side = .4f, .up = .3f, .down = .3f}), here = low.nearest(q, {.side = .4f, .up = .3f, .down = .3f}, upright);
+        more += !there || length(there->at - p) > .15f, less += !here || length(here->at - q) > .15f;
+        bent += low.nearest(low.random(std::ref(dice))->at)->low;
+        if (i % 10)
+            continue;
+        const auto way = low.path(p, q, upright), before = plain.path(p, q), best = low.path(p, q, {.crouching = 1});
+        if (way && before && length(way.corners[0].at - before.corners[0].at) < .01f)
+            worst = std::max(worst, std::abs(way.length - before.length) / std::max(before.length, 5.f)), shorter += best.length < way.length - .5f;
+    }
+    std::printf("  upright: %.2f%% more and %.2f%% less ground than without crouching, ways differ by %.1f%% at most. %.1f%% of all ground is low, and %d of 600 ways are shorter\n", double(more) / 60, double(less) / 60, double(worst) * 100, bent / 60., shorter);
+    CHECK(more < 6 && less < 6 && worst < .01f && bent > 10);
+    CHECK(refusal([] { Map({.body = {.crouched = 2}}); }).contains("Body::crouched is 2") && refusal([] { Map({.body = {.height = 14, .crouched = 2}}); }).contains("Settings::rise"));
 }
 
 void longWays() { // A search that is too much for one step goes on in the next ones, and gives the same way.
@@ -1393,7 +1574,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"convex", convex}, {"openings", openings}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"platforms", platforms}, {"crowded", crowded}};
+constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"together-sizes", hangTogether}, {"sizes", sizes}, {"convex", convex}, {"openings", openings}, {"crouching", crouching}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"platforms", platforms}, {"crowded", crowded}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.
