@@ -18,6 +18,31 @@
 
 **Example.** The robot game was played with keys and the pointer: walking where the camera looks, a crate that holds the camera back, the glide to the face with a soft background and back, a copy behind the robot, free flight and the return from it.
 
+## Keep a sharp outline smooth before a blurred background
+
+25 December 2026 · [Focus and motion blur](game-optics.md) · `Quality::focusBlur` · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 was only built, without a picture
+
+**Outcome.** The outline of a character in focus is as smooth before a blurred background as it is without the blur. Before, it had hard steps.
+
+**Cause.** The last draw decided from the depth whether a pixel belongs to the background. Depth has one value for a pixel that antialiasing shares between both, so the blur replaced the character's part of it too.
+
+**Fix.** At such an edge the colours on both sides tell how much of the pixel is the sharp surface. That part stays, and only the background in the rest is swapped for the blurred one.
+
+| Test, a leaning card in focus, 4 samples, native size and 67% | Before | Now | Limit |
+|---|---:|---:|---:|
+| The card's share of the pixels along its edge, average error | 0.16 to 0.23 | 0.016 to 0.022 | 0.08 |
+| The same, largest | 0.66 to 0.73 | 0.17 to 0.20 | 0.35 |
+| Unblurred bars left beside the edge | 6 to 19% | 14 to 22% | 25% |
+| Before lights brighter than the display, average error of 255 | 15 to 18 | 3 to 5 | 8 |
+| The same, for 19 pixels in 20 | 53 to 57 | 8 to 17 | 25 |
+| The same, largest | 72 to 78 | 66 to 83 | 100 |
+
+**Cost.** Too small to measure: 8.7 to 9.1 ms for the whole blur in a close-up on a warm machine, against 8.9 to 9.3 without the fix, and 5.6 to 5.9 against 5.7 to 5.8 with a car wheel in focus. The layers take 9 instead of 7 bytes a pixel.
+
+**Two trials before it.** The first took the two colours that differ most around a pixel. Before small lights it was wrong by up to 198 of 255. The second also worked on surfaces that are slightly blurred themselves, and gave them steps: 0.16 to 0.19 between pixels at one distance from the edge, where 0.11 to 0.14 was there before. It now fades out while the surface in front blurs by half a pixel to one, and softer edges are drawn as before.
+
+**What stays.** A single pixel can still be wrong where a small bright light touches the outline. It is as strong as before and rarer: 6 to 8 instead of 66 to 103 of 492 pixels are off by more than 40 of 255.
+
 ## Blur what is out of focus in layers
 
 25 December 2026 · [Focus and motion blur](game-optics.md) · New games reserve it · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 was only built, without a picture
@@ -36,12 +61,14 @@
 | A slanted near edge that blurs by 1.5 pixels, with 4 samples, at native size and at 67% | Pixels at one distance from it differ by 0.058 to 0.075. In focus it is 0.117 to 0.142 | 0.085 |
 | No blur, a render target, a resize, automatic exposure | The same picture as without the feature or by the direct way | |
 
-Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver sharp and everything behind blurred. Median of 60 frames each, in turns with the same view without blur:
+Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver sharp and everything behind blurred. Median of 60 frames each, in turns with the same view without blur. The two filters took turns as well, on a cool machine:
 
 | Filter | Without blur | With blur | Difference |
 |---|---:|---:|---:|
-| Layers | 26.3 ms | 30.7 ms | 4.4 ms |
-| Compact | 26.0 ms | 35.1 ms | 9.1 ms |
+| Layers | 18.2 and 19.9 ms | 20.4 and 22.6 ms | 2.2 and 2.7 ms |
+| Compact | 17.7 and 18.7 ms | 21.0 and 22.4 ms | 3.4 and 3.7 ms |
+
+**Corrected on 25 December.** This entry first said 4.4 against 9.1 ms, half the time. Those two runs came one after the other on a warming machine, and the filter still changed after them. Once this fanless computer is hot, the layers take 8.7 to 9.3 ms in a shot like this.
 
 [Watch it in motion](https://raysynapse.com/?world=flats&variant=film): five shots with the layers in every one.
 

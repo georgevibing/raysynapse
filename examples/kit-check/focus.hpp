@@ -15,7 +15,7 @@ using bakedcheck::width, bakedcheck::height;
 
 enum Setup { compact, layered, native, scale67, samples };
 enum Route { window, automatic, target, resized };
-enum Scene { lamp, farWall, nearCard, slope, slanted };
+enum Scene { lamp, farWall, nearCard, slope, slanted, crisp, night, nightWall };
 
 struct Check {
     struct Shot {
@@ -29,6 +29,7 @@ struct Check {
     std::string canvas;
     render::Scene scene;
     unsigned ball = 0, card = 0, wall = 0, stripes = 0, floor = 0;
+    std::vector<unsigned> bars, lights;
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::optional<Setup> current;
 
@@ -49,6 +50,10 @@ struct Check {
         wall = draw(render::plane(60, 40), {.8f, .1f, .1f}, {0, 0, 0}, "Wall");
         stripes = draw(render::plane(30, 20), {.2f, .2f, .6f}, {0, 0, 0}, "Sharp wall");
         floor = draw(render::plane(60, 120), {.3f, .3f, .3f}, {0, 0, 0}, "Slope");
+        for (int i = 0; i < 90; ++i) // As green as the wall, so green shows the card alone.
+            bars.push_back(draw(render::plane(.12f, 20), {.1f, .1f, .8f}, {0, 0, 0}, "Bar"));
+        for (int i = 0; i < 90; ++i)
+            lights.push_back(draw(render::plane(.2f, .5f), i % 3 ? glm::vec3(5) : glm::vec3(6, 3, 1), {0, 0, 0}, "Light"));
         scene = b.finish();
         makeShots();
     }
@@ -96,6 +101,17 @@ struct Check {
             place(card, {0, 0, -f.depth}), place(stripes, {0, 0, -sharpAt});
         if (f.scene == slanted)
             place(card, {0, 0, -f.depth}, 1, false, .2f), place(wall, {0, 0, -12});
+        if (f.scene == crisp) {
+            place(card, {0, 0, -sharpAt}, 1, false, .2f), place(wall, {0, 0, -12});
+            for (std::size_t i = 0; i < bars.size(); ++i)
+                place(bars[i], {(float(i) - 44.5f) * .24f, 0, -11.99f});
+        }
+        if (f.scene == night || f.scene == nightWall) {
+            if (f.scene == night)
+                place(card, {0, 0, -sharpAt}, 1, false, .2f);
+            for (std::size_t i = 0; i < lights.size(); ++i) // Behind the left edge of the card.
+                place(lights[i], {float(i % 9) * .45f - 4.4f, float(i / 9) * .9f - 4, -12});
+        }
         if (f.scene == slope)
             place(floor, {0, -1, -60}, 1, true);
         scene.updateWorld();
@@ -188,6 +204,18 @@ struct Check {
             for (const int tenths : {10, 15, 20})
                 shot("slant-" + std::string(name) + "-" + std::to_string(tenths),
                      {.setup = setup, .scene = slanted, .defocus = .7f * float(tenths), .depth = 3.5f});
+        }
+        // A sharp edge across the pixels, before a wall with bars that blur into one colour.
+        for (const auto& [name, setup] : {std::pair{"samples", samples}, {"native", native}, {"scale67", scale67}}) {
+            shot("crisp-" + std::string(name) + "-sharp", {.setup = setup, .scene = crisp});
+            shot("crisp-" + std::string(name), {.setup = setup, .scene = crisp, .defocus = 40});
+            // The card itself a little behind the sharp distance, by 1 and 1.5 pixels.
+            shot("soft-" + std::string(name) + "-sharp", {.setup = setup, .scene = slanted, .depth = 4.5f});
+            for (const int tenths : {10, 15})
+                shot("soft-" + std::string(name) + "-" + std::to_string(tenths),
+                     {.setup = setup, .scene = slanted, .defocus = .9f * float(tenths), .depth = 4.5f});
+            shot("night-" + std::string(name) + "-wall", {.setup = setup, .scene = nightWall, .defocus = 40});
+            shot("night-" + std::string(name), {.setup = setup, .scene = night, .defocus = 40});
         }
         // Without Quality::focusBlur: nothing changes at zero, and the compact filter draws the rest.
         shot("card-plain", {.setup = compact, .scene = nearCard, .depth = 2});

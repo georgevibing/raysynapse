@@ -19,12 +19,14 @@ class FocusPass {
     void create(const wgpu::Device& device, const std::function<wgpu::ShaderModule(const char*)>& load, unsigned slots) {
         using namespace wgpu;
         gpu = device;
-        half = program(load("focus-half"), "focusHalf", 2, 1);
+        half = program(load("focus-half"), "focusHalf", 2, 2, wgpu::TextureFormat::RGBA16Uint);
         level = program(load("focus-level"), "focusLevel", 1, 1);
         tiles = program(load("focus-tiles"), "focusTiles", 1, 1);
         spread = program(load("focus-spread"), "focusSpread", 1, 1);
         gather = program(load("focus-gather"), "focusGather", 5, 2);
-        const std::array entries{uniform(0, FRAGMENT), sampled(1), sampled(2), sampled(3), sampled(4), sampler(8)};
+        BindGroupLayoutEntry whole = sampled(5);
+        whole.texture.sampleType = TextureSampleType::Uint;
+        const std::array entries{uniform(0, FRAGMENT), sampled(1), sampled(2), sampled(3), sampled(4), whole, sampled(6), sampler(8)};
         const BindGroupLayoutDescriptor shape{.entryCount = entries.size(), .entries = entries.data()};
         drawLayout = gpu.CreateBindGroupLayout(&shape);
         const PipelineLayoutDescriptor pipelineShape{.bindGroupLayoutCount = 1, .bindGroupLayouts = &drawLayout};
@@ -71,9 +73,9 @@ class FocusPass {
                 v.sources.erase(v.sources.begin());
             Source next{picture, depths, {}, {}};
             for (unsigned turn = 0; turn < TURNS; ++turn) {
-                next.half[turn] = group(half.layout, v.constants[turn], {&picture, &depths}, {&v.levels[0]});
+                next.half[turn] = group(half.layout, v.constants[turn], {&picture, &depths}, {&v.levels[0], &v.shares});
                 const std::array entries{bind(0, v.constants[turn]), bind(1, v.behind.view), bind(2, v.front.view),
-                                         bind(3, v.spread.view), bind(4, depths), bind(8, edges)};
+                                         bind(3, v.spread.view), bind(4, depths), bind(5, v.shares.view), bind(6, v.levels[0].view), bind(8, edges)};
                 const wgpu::BindGroupDescriptor desc{.layout = drawLayout, .entryCount = entries.size(), .entries = entries.data()};
                 next.draw[turn] = gpu.CreateBindGroup(&desc);
             }
@@ -106,7 +108,7 @@ class FocusPass {
     }
     void release(unsigned slot) {
         auto& v = views.at(slot);
-        for (auto* image : {&v.levels[0], &v.levels[1], &v.levels[2], &v.levels[3], &v.tiles, &v.spread, &v.behind, &v.front})
+        for (auto* image : {&v.levels[0], &v.levels[1], &v.levels[2], &v.levels[3], &v.tiles, &v.spread, &v.behind, &v.front, &v.shares})
             if (image->texture)
                 image->texture.Destroy();
         v = {};
@@ -130,7 +132,7 @@ class FocusPass {
     struct View {
         unsigned width = 0, height = 0, turn = 0;
         std::array<Image, gpu::detail::focusLevels> levels;
-        Image tiles, spread, behind, front;
+        Image tiles, spread, behind, front, shares;
         std::array<wgpu::Buffer, TURNS> constants;
         std::array<Groups, TURNS> groups;
         std::vector<Source> sources;
@@ -138,14 +140,15 @@ class FocusPass {
         bool written = false;
     };
     // Reads at 1 to 5, images written at 6 and 7, the sampler at 8.
-    Program program(const wgpu::ShaderModule& module, const char* entry, unsigned reads, unsigned writes) const {
+    Program program(const wgpu::ShaderModule& module, const char* entry, unsigned reads, unsigned writes,
+                    wgpu::TextureFormat second = HDR) const {
         using namespace wgpu;
         std::vector<BindGroupLayoutEntry> entries{uniform(0, ShaderStage::Compute)};
         for (unsigned i = 0; i < reads; ++i)
             entries.push_back({.binding = 1 + i, .visibility = ShaderStage::Compute, .texture = {.sampleType = TextureSampleType::Float}});
         for (unsigned i = 0; i < writes; ++i)
             entries.push_back({.binding = 6 + i, .visibility = ShaderStage::Compute,
-                               .storageTexture = {.access = StorageTextureAccess::WriteOnly, .format = HDR}});
+                               .storageTexture = {.access = StorageTextureAccess::WriteOnly, .format = i ? second : HDR}});
         entries.push_back({.binding = 8, .visibility = ShaderStage::Compute, .sampler = {.type = SamplerBindingType::Filtering}});
         const BindGroupLayoutDescriptor shape{.entryCount = entries.size(), .entries = entries.data()};
         Program made{gpu.CreateBindGroupLayout(&shape), {}};
@@ -166,12 +169,12 @@ class FocusPass {
         const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
         return gpu.CreateBindGroup(&desc);
     }
-    Image image(glm::uvec2 size, const char* label) const {
+    Image image(glm::uvec2 size, const char* label, wgpu::TextureFormat format = HDR) const {
         const wgpu::TextureDescriptor desc{.label = label,
                                            .usage = wgpu::TextureUsage::StorageBinding | wgpu::TextureUsage::TextureBinding,
                                            .dimension = wgpu::TextureDimension::e2D,
                                            .size = {size.x, size.y, 1},
-                                           .format = HDR};
+                                           .format = format};
         Image made{gpu.CreateTexture(&desc), {}};
         made.view = made.texture.CreateView();
         return made;
@@ -186,6 +189,7 @@ class FocusPass {
         v.spread = image(sizes.tiles, "Focus reach");
         v.behind = image(sizes.layer, "Focus behind");
         v.front = image(sizes.layer, "Focus in front");
+        v.shares = image(sizes.layer, "Focus silhouettes", wgpu::TextureFormat::RGBA16Uint);
         const wgpu::BufferDescriptor constants{.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
                                                .size = sizeof(gpu::detail::FocusFrame)};
         for (unsigned turn = 0; turn < TURNS; ++turn) {

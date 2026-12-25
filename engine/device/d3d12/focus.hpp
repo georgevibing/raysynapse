@@ -63,8 +63,8 @@ class FocusPass {
         if (resized) {
             v = {};
             const auto sizes = detail::focusSizes(width, height);
-            const auto image = [&](glm::uvec2 size, const wchar_t* label) {
-                return context.create(imageDesc(size.x, size.y, FORMAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), READABLE,
+            const auto image = [&](glm::uvec2 size, const wchar_t* label, DXGI_FORMAT format = FORMAT) {
+                return context.create(imageDesc(size.x, size.y, format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), READABLE,
                                       D3D12_HEAP_TYPE_DEFAULT, label);
             };
             for (UINT i = 0; i < detail::focusLevels; ++i)
@@ -73,6 +73,7 @@ class FocusPass {
             v.spread = image(sizes.tiles, L"Focus reach");
             v.behind = image(sizes.layer, L"Focus behind");
             v.front = image(sizes.layer, L"Focus in front");
+            v.shares = image(sizes.layer, L"Focus silhouettes", DXGI_FORMAT_R16G16B16A16_UINT);
             v.width = width;
             v.height = height;
         }
@@ -88,14 +89,14 @@ class FocusPass {
                 context.gpu->CreateUnorderedAccessView(k < out.size() ? out.begin()[k] : out.begin()[0], nullptr, nullptr,
                                                        heap.cpu(index(slot, turn, which, READS + k)));
         };
-        pass(HALF, {&picture, &depths}, {v.levels[0].Get()});
+        pass(HALF, {&picture, &depths}, {v.levels[0].Get(), v.shares.Get()});
         for (UINT i = 1; i < detail::focusLevels; ++i)
             pass(LEVEL + i - 1, {v.levels[i - 1].Get()}, {v.levels[i].Get()});
         pass(TILES, {v.levels[0].Get()}, {v.tiles.Get()});
         pass(SPREAD, {v.tiles.Get()}, {v.spread.Get()});
         pass(GATHER, {v.levels[0].Get(), v.levels[1].Get(), v.levels[2].Get(), v.levels[3].Get(), v.spread.Get()},
              {v.behind.Get(), v.front.Get()});
-        pass(DRAW, {v.behind.Get(), v.front.Get(), v.spread.Get(), &depths}, {v.levels[0].Get()});
+        pass(DRAW, {v.behind.Get(), v.front.Get(), v.spread.Get(), &depths, v.shares.Get(), v.levels[0].Get()}, {v.levels[0].Get()});
     }
     // Only while no submitted list can read the slot's images.
     void release(UINT slot) { views.at(slot) = {}; }
@@ -124,7 +125,7 @@ class FocusPass {
             for (auto* image : out)
                 transition(list, *image, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READABLE);
         };
-        run(HALF, half.Get(), sizes.layer, {v.levels[0].Get()});
+        run(HALF, half.Get(), sizes.layer, {v.levels[0].Get(), v.shares.Get()});
         for (UINT i = 1; i < detail::focusLevels; ++i)
             run(LEVEL + i - 1, level.Get(), sizes.levels[i], {v.levels[i].Get()});
         run(TILES, tiles.Get(), sizes.tiles, {v.tiles.Get()});
@@ -146,13 +147,13 @@ class FocusPass {
     static constexpr DXGI_FORMAT FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
     static constexpr auto READABLE =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    static constexpr UINT READS = 5, WRITES = 2, PER_PASS = READS + WRITES, HISTORIES = 2;
+    static constexpr UINT READS = 6, WRITES = 2, PER_PASS = READS + WRITES, HISTORIES = 2;
     static constexpr UINT WORDS = sizeof(detail::FocusFrame) / 4;
     enum Pass : UINT { HALF, LEVEL, TILES = LEVEL + detail::focusLevels - 1, SPREAD, GATHER, DRAW, PASSES };
     struct View {
         UINT width = 0, height = 0;
         std::array<Resource, detail::focusLevels> levels;
-        Resource tiles, spread, behind, front;
+        Resource tiles, spread, behind, front, shares;
         std::array<Resource, HISTORIES> picture, depths;
     };
     [[nodiscard]] static UINT index(UINT slot, UINT turn, UINT pass, UINT k) {

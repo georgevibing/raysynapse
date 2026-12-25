@@ -31,7 +31,7 @@ int main() {
                "The tiles cover the layer once");
     }
     const double each = double(detail::focusBytes(1920, 1080)) / (1920 * 1080);
-    expect(each > 6 && each < 7, "The images take about 7 bytes a pixel, not " + std::to_string(each));
+    expect(each > 8 && each < 9, "The images take about 9 bytes a pixel, not " + std::to_string(each));
 
     // The radius of docs/game-optics.md, below zero in front of the sharp distance.
     const auto frame = detail::focusFrame(1920, 1080, 4, 20, 50);

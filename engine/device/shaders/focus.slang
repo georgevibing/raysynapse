@@ -2,7 +2,8 @@
 //
 // Reads the finished linear picture and the depth beside it, so temporal filtering is over and no
 // noise is left to hide. Everything but the last draw works in half the pixels:
-//   focusHalf    colour with the signed blur radius: below zero in front of the sharp distance
+//   focusHalf    colour with the signed blur radius: below zero in front of the sharp distance. Beside it the
+//                share of the sharp surface in every pixel at its silhouette, four pixels to a texel
 //   focusLevel   three smaller copies, for the wide blurs
 //   focusTiles   the widest near and far radius in each 16x16 tile
 //   focusSpread  how far a near surface can reach into each tile
@@ -57,6 +58,63 @@ float4 focusMerge(float4 a,float4 b,float4 c,float4 d) {
 #ifdef HALF
 [[vk::binding(1,0)]] Texture2D<float4> focusPicture : register(t0);
 [[vk::binding(2,0)]] Texture2D<float4> focusDepth : register(t1); // Depth in alpha.
+[[vk::binding(7,0)]] [format("rgba16ui")] WTexture2D<uint4> focusShares : register(u1);
+
+// Antialiasing blends the colours at a silhouette, and the depth has steps there. So where a sharp surface
+// lies before a blurred one, the colours around a pixel say how much of it is the sharp one. 0 for a pixel
+// that needs no such answer. Else the low byte holds 1 for none of it up to 255 for all, and the high byte how
+// far the pixel must go towards the colours around it before they are swapped for blurred ones. A surface that
+// blurs by a pixel itself needs none of this: its own blur hides the steps.
+uint focusShare(int at,float radii[16],float3 colors[16]) {
+    float sharpest=1e9, widest=0., nearest=0.;
+    [unroll] for(int i=0;i<9;++i) {
+        float radius=radii[at+(i/3-1)*4+i%3-1];
+        sharpest=min(sharpest,abs(radius));
+        widest=max(widest,radius);
+        nearest=min(nearest,radius);
+    }
+    float line=.5*focusRamp(2.*widest);
+    if(nearest<-.25 || line<.05 || sharpest>=.5 || focusRamp(2.*sharpest)>line) return 0u;
+    float2 inwards=float2(0,0);
+    [unroll] for(int j=0;j<9;++j) {
+        float2 side=float2(float(j%3-1),float(j/3-1));
+        if(focusRamp(2.*abs(radii[at+(j/3-1)*4+j%3-1]))<=line) inwards+=side;
+        else inwards-=side;
+    }
+    bool own=focusRamp(2.*abs(radii[at]))<=line;
+    // The sharp colour lies on one side of the edge and the background on the other, one pixel away, where
+    // neither is a blend.
+    float3 front=float3(0,0,0), back=float3(0,0,0), around=float3(0,0,0);
+    float inside=0., outside=0., count=0.;
+    [unroll] for(int k=0;k<9;++k) {
+        float2 side=float2(float(k%3-1),float(k/3-1));
+        int n=at+(k/3-1)*4+k%3-1;
+        float along=k==4 ? 0. : dot(side,inwards)/max(length(side)*length(inwards),1e-3), weight=along*along*along*along+1e-4;
+        if(focusRamp(2.*abs(radii[n]))<=line) {
+            weight*=along>=0. ? 1. : 1e-3;
+            front+=colors[n]*weight;
+            inside+=weight;
+        } else {
+            around+=colors[n]*(1.-along);
+            count+=1.-along;
+            weight*=along<=0. ? 1. : 1e-3;
+            back+=colors[n]*weight;
+            outside+=weight;
+        }
+    }
+    front/=max(inside,1e-9);
+    back/=max(outside,1e-9);
+    around/=max(count,1e-9);
+    float3 way=front-back, color=colors[at];
+    float apart=dot(way,way);
+    // Without a contrast the depth decides, and nobody sees its steps.
+    float share=lerp(own ? 1. : 0.,saturate(dot(color-back,way)/max(apart,1e-12)),
+                     saturate(400.*apart/(dot(front,front)+dot(back,back)+1e-6)));
+    if(own) share=max(share,.25);
+    float3 wanted=lerp(around,front,share), off=around-color;
+    float towards=share<.02 ? 1. : saturate(dot(wanted-color,off)/max(dot(off,off),1e-12));
+    return 1u+uint(share*254.+.5)+256u*uint(towards*255.+.5);
+}
 [shader("compute")][numthreads(8,8,1)]
 void focusHalf(uint3 id:SV_DispatchThreadID) {
     if(any(float2(id.xy)>=focus.size.zw)) return;
@@ -64,6 +122,16 @@ void focusHalf(uint3 id:SV_DispatchThreadID) {
     float radii[16];
     [unroll] for(int i=0;i<16;++i)
         radii[i]=.5*focusRadius(focusDepth.Load(int3(clamp(home+int2(i%4,i/4)-1,int2(0,0),last),0)).w);
+    float sharpest=1e9, widest=0.;
+    [unroll] for(int e=0;e<16;++e) { sharpest=min(sharpest,abs(radii[e])); widest=max(widest,radii[e]); }
+    uint4 shares=uint4(0u,0u,0u,0u);
+    [branch] if(sharpest<widest && sharpest<.5) {
+        float3 colors[16];
+        [unroll] for(int c=0;c<16;++c)
+            colors[c]=clamp(focusPicture.Load(int3(clamp(home+int2(c%4,c/4)-1,int2(0,0),last),0)).rgb,0.,FOCUS_BOUND);
+        shares=uint4(focusShare(5,radii,colors),focusShare(6,radii,colors),focusShare(9,radii,colors),focusShare(10,radii,colors));
+    }
+    focusShares.Store(id.xy,shares);
     float4 texel[4];
     [unroll] for(int k=0;k<4;++k) {
         int x=k%2, y=k/2, at=(y+1)*4+x+1;
@@ -251,6 +319,8 @@ void focusGather(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(2,0)]] Texture2D<float4> focusInFront : register(t1);
 [[vk::binding(3,0)]] Texture2D<float4> focusReach : register(t2); // From focusSpread.
 [[vk::binding(4,0)]] Texture2D<float4> focusDepths : register(t3); // Depth in alpha.
+[[vk::binding(5,0)]] Texture2D<uint4> focusEdge : register(t4); // The shares from focusHalf.
+[[vk::binding(6,0)]] Texture2D<float4> focusUnblurred : register(t5); // Its colours.
 [[vk::binding(8,0)]] SamplerState focusClamp : register(s0);
 
 // The layer at a point given in its own pixels, averaged over a 3x3 block whose outer weights are
@@ -275,23 +345,51 @@ float4 psFocus(float4 position:SV_Position):SV_Target0 {
     // Half of this pixel and an eighth of each neighbour, so a silhouette keeps a smooth edge.
     int2 pixel=int2(position.xy), last=int2(focus.size.xy)-1;
     float place=focusRadius(focusDepths.Load(int3(pixel,0)).w), radius=abs(place), own=.5*focusRamp(radius);
-    float close=focusRamp(-place);
+    float close=focusRamp(-place), widest=focusRamp(place), sharpest=radius;
     [unroll] for(int i=0;i<9;++i) {
         if(i==4) continue;
         int2 side=int2(i%3,i/3)-1;
         float beside=focusRadius(focusDepths.Load(int3(clamp(pixel+side,int2(0,0),last),0)).w);
         if(i%2==1) own+=.125*focusRamp(abs(beside));
         close=max(close,focusRamp(-beside));
+        widest=max(widest,focusRamp(beside));
+        sharpest=min(sharpest,abs(beside));
     }
     // The layer in front already holds all of a near surface, so little of the sharp one may stay below it.
     // That goes for the pixel around it too, which antialiasing gave a part of its colour. Depth has steps
     // where the picture is smooth, and they would show.
     own=max(own,close);
-    if(near<=.25 && own<=0.) discard;
+    uint edge=focusEdge.Load(int3(pixel/2,0))[(pixel.x&1)+2*(pixel.y&1)];
+    if(near<=.25 && own<=0. && edge==0u) discard;
     float4 behind=focusBlock(focusBehind,at,saturate(radius*.25-.5));
     float4 front=focusBlock(focusInFront,at,saturate(near*.5-.5));
     own*=saturate(behind.a/FOCUS_FAINT);
     float3 base=behind.rgb/max(behind.a,1e-4)*own;
+    [branch] if(edge!=0u && behind.a>=FOCUS_FAINT) {
+        // Part of this pixel is a sharp surface. Leave that and swap only what it shows of the background: the
+        // blurred colour comes in for the plain one beside the silhouette.
+        float share=float((edge&255u)-1u)/254., towards=float(edge>>8u)/255.;
+        int2 home=int2(floor(at)), end=int2(focus.size.zw)-1;
+        float3 plain=float3(0,0,0), least=float3(FOCUS_BOUND,FOCUS_BOUND,FOCUS_BOUND);
+        float total=0.;
+        [unroll] for(int n=0;n<9;++n) {
+            int2 p=clamp(home+int2(n%3,n/3)-1,int2(0,0),end);
+            float4 tap=focusUnblurred.Load(int3(p,0));
+            if(tap.r<0. || tap.w<=.25) continue;
+            float2 away=float2(p)+.5-at;
+            float weight=1./(.05+dot(away,away)*dot(away,away));
+            plain+=tap.rgb*weight;
+            least=min(least,tap.rgb);
+            total+=weight;
+        }
+        float3 blurred=behind.rgb/behind.a;
+        plain=total>0. ? plain/total : blurred;
+        // Never take away more than the darkest of them, or a pixel could fall below black.
+        // It fades while the surface in front starts to blur, from half a pixel to one.
+        float crisp=saturate(2.-2.*sharpest);
+        base=lerp(base,widest*(towards*plain+(1.-share)*max(blurred-plain,-least)),crisp);
+        own=lerp(own,widest*towards,crisp);
+    }
     float3 color=base*(1.-front.a)+front.rgb;
     // A wide blur is so smooth that the steps of an 8-bit display show as bands. Half a step of a fixed
     // pattern hides them.

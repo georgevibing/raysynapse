@@ -57,7 +57,7 @@ See also [display finish](finish.md), [studio camera settings](optics.md) and th
 
 ## Cost
 
-Nothing while the lens is closed. The layers take time with the blurred part of the picture and about 7 bytes a pixel, allocated by the first blurred frame of a view. In [the test scene](progress.md#blur-what-is-out-of-focus-in-layers) they take half the time of the compact filter. That one and the streaks run inside the resolve pass, where each blurred pixel takes 16 samples.
+Nothing while the lens is closed. The layers take time with the blurred part of the picture and about 9 bytes a pixel, allocated by the first blurred frame of a view. In [the test scene](progress.md#blur-what-is-out-of-focus-in-layers) they take about 70% of the time of the compact filter. That one and the streaks run inside the resolve pass, where each blurred pixel takes 16 samples.
 
 ## Limits
 

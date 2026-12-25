@@ -397,6 +397,8 @@ Guide: [Add depth of field and motion blur](../game-optics.md).
 
 What is far takes only samples that lie as far or whose own disc reaches the pixel. What is near is drawn over it by the share of the lens that it covers. The pixels under it take the colour of what its surroundings show further back.
 
+**A sharp outline before a blurred background.** Antialiasing shares a pixel at the outline between both surfaces, while its depth belongs to one of them. So the first pass compares the pixel with the colours on both sides of the edge and stores how much of it is the sharp surface, for the four pixels of a texel. The last draw leaves that part in the picture and swaps only the rest: the plain background beside the edge goes out and the blurred one comes in. This holds for a surface that blurs by less than half a pixel and fades out up to one. Beyond that its own blur makes the edge smooth.
+
 **Where the compact blur runs.** Without the layers the [resolve shader](../../engine/device/shaders/resolve.slang) writes the sharp linear history first. It then filters the displayed colour before local bloom is added and tone mapping runs, so blur never accumulates from frame to frame.
 
 **How a pixel gathers.** Each pixel checks its own surface and 8 neighbours for a nearer blurred surface. If the radius and the half streak are both below half a pixel, the colour passes through unchanged. Otherwise 16 taps cover the lens and the shutter together. A nearer tap contributes when its own blur reaches the pixel. A farther tap contributes only as far as the surface at the pixel is blurred. Rejected taps return their weight to the centre. This limits background colour leaking onto a sharp foreground.
