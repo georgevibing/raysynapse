@@ -391,6 +391,9 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
             blends[b.mix].set(b.amount, b.seconds);
         break;
     }
+    case Op::room:
+        echo.set(read(Room{}));
+        break;
     case Op::measure:
         meter.reset();
         break;
@@ -402,7 +405,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         auto* v = find(p.voice, p.version);
         if (!v)
             break;
-        v->spotTo = {p.way[0][0], p.way[0][1], p.way[0][2], p.way[1][0], p.way[1][1], p.way[1][2], p.volume, p.treble, p.pitch};
+        v->spotTo = {p.way[0][0], p.way[0][1], p.way[0][2], p.way[1][0], p.way[1][1], p.way[1][2], p.volume, p.treble, p.pitch, p.echo};
         v->spotLeft = std::uint32_t(std::clamp(p.seconds, 0.f, 10.f) * float(RATE));
         if (!v->placed || !v->spotLeft)
             v->spot = v->spotTo, v->spotLeft = 0;
@@ -573,9 +576,12 @@ bool Core::prepare(Voice& v, std::uint32_t index) {
         }
         v.from = std::exchange(v.delay, 0u);
     }
-    const auto level = [&] { return v.trim * v.volume.value * power(v.fade.value) * v.gate.value * bus.total * (v.placed ? v.spot[6] : 1); };
+    const auto level = [&](float& direct, float& echo) {
+        const float all = v.trim * v.volume.value * power(v.fade.value) * v.gate.value * bus.total;
+        direct = v.placed ? all * v.spot[6] : all, echo = v.placed ? all * v.spot[9] : 0;
+    };
     if (v.starting)
-        v.before = level(), v.starting = false;
+        level(v.before, v.echoBefore), v.starting = false;
     if (v.spotLeft > BLOCK) {
         const float part = float(BLOCK) / float(v.spotLeft);
         for (std::size_t i = 0; i < v.spot.size(); ++i)
@@ -586,7 +592,7 @@ bool Core::prepare(Voice& v, std::uint32_t index) {
     v.rateNext = v.pitch.step() * (v.placed ? v.spot[8] : 1);
     v.octaves = std::min(v.treble.step(), bus.cut);
     v.volume.step(), v.fade.step(), v.gate.step();
-    v.next = level();
+    level(v.next, v.echo);
     return true;
 }
 
@@ -604,7 +610,7 @@ void Core::choose() {
         // One that is heard now stays unless another is clearly louder, so that two do not take turns.
         const auto& samples = sounds[v.sound];
         const bool now = v.real.target == 1;
-        const float level = std::max(v.before, v.next);
+        const float level = std::max({v.before, v.next, v.echo});
         if (level * samples.peak >= (now ? QUIET : QUIET * 1.4f))
             ranks[ranked++] = {float(v.priority) * 1000 + std::min(level * samples.weight * (now ? 1.5f : 1.f), 999.f), i};
     }
@@ -631,7 +637,7 @@ void Core::skip(Voice& v, std::uint32_t index) {
         v.at = (samples.loopStart + ((v.at >> 32) - end) % (samples.loopEnd - samples.loopStart)) << 32 | (v.at & (one - 1));
         v.looped = true;
     }
-    v.rate = v.rateNext, v.before = v.next;
+    v.rate = v.rateNext, v.before = v.next, v.echoBefore = v.echo;
     if (v.leaving && v.fade.value == 0)
         finish(v, index, What::stopped);
     else if (!v.loop && (v.at >> 32) >= samples.frames)
@@ -654,7 +660,14 @@ void Core::mixVoice(Voice& v, std::uint32_t index) {
     if (v.placed || v.cutting || v.octaves < WIDE)
         soften(v, channels, std::min(v.octaves < WIDE ? std::exp2(v.octaves) : 24000.f, v.placed ? v.spot[7] : 24000.f));
     v.before = v.next;
-    const float level = v.next * v.real.step();
+    const float realBefore = v.real.value, real = v.real.step(), level = v.next * real;
+    if (v.echo > 0 || v.echoBefore > 0) {
+        const float each = channels == 2 ? .70710678f : 1.f;
+        for (unsigned c = 0; c < channels; ++c)
+            add(echoes.data(), source[c].data() + PAST, v.echoBefore * realBefore * each, v.echo * real * each);
+        echoing = true;
+    }
+    v.echoBefore = v.echo;
     if (bus.watched)
         for (unsigned c = 0; c < channels; ++c)
             for (unsigned i = PAST; i < PAST + BLOCK; ++i)
@@ -926,6 +939,9 @@ const float* Core::mix() {
         }
     }
     listen();
+    echo.process(echoes.data(), echoing, out.data(), channels_);
+    if (std::exchange(echoing, false))
+        echoes.fill(0);
     const float before = breath.value, after = breath.step();
     if (before != 1 || after != 1)
         for (unsigned c = 0; c < channels_; ++c)
@@ -938,7 +954,7 @@ const float* Core::mix() {
         out.fill(0);
         for (auto& filter : head)
             filter.fill(0);
-        limiter.reset();
+        limiter.reset(), echo.reset();
         ++seen.faults;
     }
     seen.reduction = std::min(seen.reduction, limiter.process(out.data(), channels_));

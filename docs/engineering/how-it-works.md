@@ -1631,6 +1631,20 @@ Guide: [Play many sounds at once](../sound-voices.md).
 
 **Limits.** `play` checks them in the game's thread, before anything is sent. It estimates loudness from the volume, the groups, the distance and the file. A copy that makes room fades for 8 ms. The core keeps 32 more places than the game may use, for voices that fade out.
 
+## Echo and walls
+
+Guide: [Echo and walls](../sound-rooms.md).
+
+**One echo for all.** Each voice adds a part of itself to one line, and [one network](../../engine/sound/echo.cpp) makes the echo of it. So the cost does not grow with the number of sounds. The part falls with the root of the volume over distance, because an echo fills a room and a sound does not.
+
+**The network.** Four filters turn one sound into many. Then 16 delays of different lengths feed each other through a matrix that loses nothing. A loss in each delay sets how long the echo lasts, and a filter lets high tones die sooner. The losses follow Jot's formulas for the time and the frequency that were asked for. Every speaker hears the delays with other signs, so the echo is a different one in each ear. The first four walls are heard on their own before that.
+
+**Zones blend settings.** The game's side works out one room from all zones around the listener and the core glides to it. The volume moves evenly, times and frequencies in ratios. A zone without a volume has no say in how the echo sounds. When the size changes, the delays fade over to new lengths in steps of 4%. Sliding them would change the pitch of the tail.
+
+**Walls.** The mixer keeps a queue of sounds within reach and asks about those that waited longest. Answers glide with a time constant of 0.1 seconds. A sound that starts has its answer before its first sample. A way through a door moves the sound to the door and adds the metres behind it.
+
+**Not chosen.** Recorded rooms sound more real, but each costs a long convolution, and the browser has one audio thread for everything. Finding ways around corners belongs to the game, which has the level and its navigation.
+
 ## Sounds in space
 
 Guide: [Place sounds in the world](../sound-space.md).
