@@ -68,6 +68,16 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
 
+## Sounds that feel alive
+
+25 December 2026 · [Sounds that feel alive](sound-feel.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#sounds-that-feel-alive)
+
+**Outcome.** Numbered files play in turns that nobody can predict and never twice in a row. Engines, wind and the like follow a value. Footsteps come from animation events.
+
+**Tested without a sound card.** Of four files none of the last two plays again in 60 starts, and each has between 8 and 22 turns. The same seed gives the same order on each platform. Pitch stays within its share both ways, and volume only falls. Two loops that follow a value have the level and pitch of their curves within 0.002, together with volume and pitch of the voice. A value that rises for two seconds sounds the same at 20, 60 and 144 frames a second within 0.012 of full scale, without a click.
+
+**Not tested.** By ear, with recorded steps and engines.
+
 ## Music that follows the game
 
 25 December 2026 · [Music that follows the game](music.md), `engine::sound` · Apple M5, WebAssembly, Chromium and WebKit, a Windows build in CI · [How it works](engineering/how-it-works.md#music-that-follows-the-game)

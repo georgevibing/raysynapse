@@ -88,7 +88,7 @@ The first layer is the base and covers the whole skeleton. Later layers apply in
 
 ### Events
 
-Markers are named times in a clip that the game lists in `Description::markers`. The importer does not read them from a file. Each fires once whenever playback crosses it, across loops and with any time step. After `update`, `events()` lists them sorted by `at`, the fraction of the update when each happened.
+Markers are named times in a clip that the game lists in `Description::markers`. The importer does not read them from a file. They suit [footsteps](sound-feel.md#play-footsteps). Each fires once whenever playback crosses it, across loops and with any time step. After `update`, `events()` lists them sorted by `at`, the fraction of the update when each happened.
 
 - **Blend spaces.** A marker must sit at the same fraction of every sample clip that has it, as footsteps usually do. Idle without footsteps beside Walk with them is fine.
 - **Transitions.** Both states fire. `Event::weight` is the state's weight times the weight of the samples that have the marker, so you can ignore light ones.

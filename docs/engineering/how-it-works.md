@@ -1661,6 +1661,16 @@ Guide: [Music that follows the game](../music.md).
 
 **Changing one's mind.** Each request has a new number. A piece that has not begun when the next request arrives ends without a sound. When the game returns to a piece that is still fading out, that piece comes back.
 
+## Sounds that feel alive
+
+Guide: [Sounds that feel alive](../sound-feel.md).
+
+**A name for several files** is an entry like a file, without samples of its own. Starting it picks one of its files that are ready, leaves out the two that played last, and starts that one. Limits count both the file and the name.
+
+**Choices repeat.** They come from one small generator with a seed, whose results the C++ standard fixes. So a test, a replay and both platforms hear the same order.
+
+**A value drives several voices.** Each loop is a voice of its own that knows its curves. The first one is what the game holds, and it knows the others. What the mixer gets for each is the product of what the game asked for, the variation and the curve at the present value. The mixer glides to it in 0.05 seconds, which hides the steps between frames.
+
 ## Sounds in space
 
 Guide: [Place sounds in the world](../sound-space.md).

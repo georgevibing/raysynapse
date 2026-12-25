@@ -161,6 +161,26 @@ struct Play {
     Space space{};
 };
 
+// How a sound differs each time, so that repeats do not sound like a machine.
+struct Vary {
+    std::vector<std::string> files{}; // One of them plays, never one of the last two. Empty: those the name stands for.
+    float pitch = .06f; // Higher or lower by at most this share. .06 is a semitone.
+    float volume = .2f; // Quieter by at most this share.
+};
+
+// A line through points {value, result}, in rising order. Before the first and after the last it is level.
+struct Curve {
+    std::vector<glm::vec2> points;
+    [[nodiscard]] float at(float value, float otherwise) const; // otherwise: without points.
+};
+// A sound that follows a value of the game, such as the revs of an engine. All of its loops play together, and the
+// value says how each one sounds.
+struct Loop {
+    std::string file;
+    Curve volume{}, pitch{}, treble{}; // Without points: 1, 1 and 24000 hertz.
+};
+using Driven = std::vector<Loop>;
+
 // A piece of music. Its layers are files of the same length that play together, for example drums, bass and lead.
 struct Layer {
     std::string file;
@@ -201,6 +221,7 @@ struct Config {
     std::uint32_t voices = 512; // Copies that can play at once. The least important one makes room for one more.
     std::uint32_t heard = 64;   // The most that are mixed at once. The rest go on in silence and come back in time.
     std::uint64_t memory = 128ull << 20;   // Bytes of samples. A second in stereo takes 192 kB.
+    std::uint32_t seed = 1; // Of what vary() chooses. The same seed gives the same choices.
     float stream = 20; // Seconds. A longer file stays compressed in memory and is read while it plays.
     // The mix fades out and waits when update() has not been called for a second: the page is hidden, the
     // window is minimized or a debugger stopped the game. True plays on, for example in a music player.
@@ -272,6 +293,12 @@ class Mixer {
 
     Voice play(std::string_view file, const Play& play = {});
     Voice play(Sound sound, const Play& play = {});
+    // Sounds that are never quite the same. step1.wav, step2.wav and step3.wav need no more than play("step").
+    // vary("step") changes pitch and volume a little too, and vary("hit", {.files = {"clang", "thud"}}) makes a new name.
+    bool vary(std::string_view name, const Vary& how = {});
+    // Start a sound that follows a value, then tell it the value every frame. The voice moves, fades and stops as one.
+    Voice drive(const Driven& sound, float value, const Play& play = {});
+    bool drive(Voice voice, float value, float seconds = .05f);
     bool stop(Voice voice, float fade = .02f);
     void stop(Group group, float fade = .02f);
     bool pause(Voice voice);
