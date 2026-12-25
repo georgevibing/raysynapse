@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: MIT
+// Pathfinding with the finished package in real browsers. No GPU needed.
+//   make npm
+//   PLAYWRIGHT_PATH=<folder of playwright-core> RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/navigation.page.test.mjs
+// ENGINE_NAVIGATION_BROWSERS names others than chromium, such as chromium,firefox.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { extname, join, resolve } from 'node:path';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+const { PLAYWRIGHT_PATH, RAYSYNAPSE_PACKAGE, ENGINE_NAVIGATION_BROWSERS = 'chromium' } = process.env;
+const skip = !PLAYWRIGHT_PATH || !RAYSYNAPSE_PACKAGE ? 'Set PLAYWRIGHT_PATH and RAYSYNAPSE_PACKAGE' : false;
+const types = { '.js': 'text/javascript', '.wasm': 'application/wasm' };
+// What docs/typescript.md tells a strict page to allow.
+const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'";
+const page = '<!doctype html><title>Navigation</title><script type="module" src="game.js"></script>';
+// A yard of 20 by 20 metres and a wall across it, with a gap of 2 metres in the middle.
+const game = `
+import * as navigation from './lib/navigation.js';
+const { createMap } = navigation;
+const floor = { positions: [-10, 0, -10, 10, 0, -10, -10, 0, 10, 10, 0, 10], indices: [0, 2, 3, 0, 3, 1] };
+const yard = async (options) => {
+  const map = await createMap(options);
+  map.add(floor);
+  map.block({ box: [9, 3, 0.4] }, { position: [-5.5, 1.5, 0] }), map.block({ box: [9, 3, 0.4] }, { position: [5.5, 1.5, 0] });
+  map.finish();
+  return map;
+};
+Object.assign(window, { navigation, createMap, yard, floor, refusal: async (run) => { try { await run(); } catch (error) { return error.code + ': ' + error.message; } return ''; } });
+window.ready = true;
+`;
+const worker = `
+import { createMap } from './lib/navigation.js';
+const map = await createMap();
+map.add({ positions: [-3, 0, -3, -3, 0, 3, 3, 0, 3, -3, 0, -3, 3, 0, 3, 3, 0, -3] });
+map.finish();
+postMessage(map.bake());
+`;
+
+for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')) describe(name, { skip }, () => {
+  let server, browser, tab;
+  const logs = [], run = (code, value) => tab.evaluate(code, value);
+  before(async () => {
+    server = createServer((request, response) => {
+      const path = new URL(request.url, 'http://x').pathname.slice(1), own = { 'game.js': game, 'worker.js': worker }[path];
+      if (path === '') return response.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': policy }).end(page);
+      if (own) return response.writeHead(200, { 'content-type': 'text/javascript' }).end(own);
+      const file = join(resolve(RAYSYNAPSE_PACKAGE), 'dist', path.replace(/^lib\//, ''));
+      if (!path.startsWith('lib/') || !existsSync(file)) return response.writeHead(path === 'favicon.ico' ? 204 : 404).end();
+      response.writeHead(200, { 'content-type': types[extname(file)] }).end(readFileSync(file));
+    });
+    await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
+    const playwright = await import(pathToFileURL(join(PLAYWRIGHT_PATH, 'index.mjs')).href);
+    browser = await playwright[name].launch({ headless: true, ...(name === 'chromium' && { channel: 'chromium' }) });
+  });
+  after(async () => { await browser?.close(); server?.close(); });
+  beforeEach(async () => {
+    await tab?.close();
+    logs.length = 0;
+    tab = await browser.newPage();
+    tab.setDefaultTimeout(10000);
+    tab.on('console', (message) => logs.push(message.text()));
+    tab.on('pageerror', (error) => logs.push('page error: ' + error.message));
+    await tab.goto(`http://127.0.0.1:${server.address().port}/`);
+    await tab.waitForFunction(() => window.ready).catch(() => assert.fail(logs.join('\n')));
+  });
+
+  test('a path goes through the gap, and says why it cannot', async () => {
+    const got = await run(async () => {
+      const map = await yard(), way = map.path([-8, 0, -5], { x: -8, y: 0, z: 5 }), later = map.find([-8, 0, -5], [-8, 0, 5]);
+      map.update();
+      const same = await later, shut = map.block({ height: 3, radius: 1.6 }, { position: [0, 1.5, 0] });
+      const before = map.fresh(way);
+      map.finish();
+      return {
+        way: { ...way, polygons: way.polygons.length }, same: same.length === way.length && same.is, fresh: [before, map.fresh(way)], shut: map.path([-8, 0, -5], [-8, 0, 5]).is, reaches: map.reaches([-8, 0, -5], [-8, 0, 5]),
+        open: (map.remove(shut), map.finish(), map.path([-8, 0, -5], [-8, 0, 5]).is), nowhere: map.path([90, 0, 0], [0, 0, 1]).is, stats: map.stats, problems: map.problems,
+      };
+    });
+    assert.equal(got.way.is, 'complete');
+    assert.ok(got.way.length > 16.5 && got.way.length < 19, `${got.way.length} m`);
+    assert.ok(got.way.corners.length >= 4 && got.way.corners.every(({ at, link }) => at.length === 3 && link === null) && got.way.polygons > 1 && got.way.seconds > 4);
+    assert.ok(got.way.corners.some(({ at: [x, , z] }) => x > -1 && x < 0 && Math.abs(z) < 1), 'It bends at the end of the wall');
+    assert.deepEqual([got.same, got.fresh, got.shut, got.reaches, got.open, got.nowhere], ['complete', [true, false], 'ends', false, 'complete', 'none']);
+    assert.ok(got.stats.tiles > 0 && got.stats.waiting === 0 && got.stats.bytes > 1000);
+    assert.deepEqual(got.problems, []);
+  });
+
+  test('questions about the ground', async () => {
+    const got = await run(async () => {
+      const map = await yard(), spot = map.nearest([-5, 1, -3]);
+      let n = 0;
+      return {
+        spot, none: map.nearest([50, 0, 0]), hit: map.line(spot, [-5, 0, 3]), free: map.line(spot, [-4, 0, -3]).wall, wall: map.wall(spot, 5), slide: map.slide(spot, [-3, 0, 3]),
+        random: map.random(() => [0.3, 0.6, 0.999999999999][n++ % 3]), anywhere: map.random() !== null, near: map.randomNear([0, 0, 5], 3), nowhere: map.randomNear([90, 0, 5], 3),
+      };
+    });
+    assert.ok(got.spot.at[0] === -5 && Math.abs(got.spot.at[1]) < 0.06 && got.spot.polygon > 0 && got.spot.kind === 0, JSON.stringify(got.spot));
+    assert.equal(got.none, null);
+    assert.ok(got.hit.wall && Math.abs(got.hit.at[2] + 0.5) < 0.12 && got.hit.normal[2] < -0.99, JSON.stringify(got.hit));
+    assert.equal(got.free, false);
+    assert.ok(got.wall.wall && Math.abs(got.wall.distance - 2.5) < 0.12, JSON.stringify(got.wall));
+    assert.ok(Math.abs(got.slide.at[0] + 3) < 0.05 && got.slide.at[2] < -0.4);
+    assert.ok(got.random.at.length === 3 && got.anywhere);
+    assert.ok(Math.hypot(got.near.at[0], got.near.at[2] - 5) <= 3 && got.nowhere === null);
+  });
+
+  test('kinds of ground, doors with keys and links', async () => {
+    const got = await run(async () => {
+      const map = await yard(), across = (who) => map.path([0, 0, -5], [0, 0, 5], who);
+      const straight = across().length, mud = map.mark({ box: [30, 2, 1] }, 1, { position: [0, 0, 3] });
+      map.finish();
+      const dear = across({ price: [1, 5] }), never = across({ price: [1, Infinity] }).is;
+      map.remove(mud);
+      const door = map.door({ box: [2.6, 3, 0.4] }, { position: [0, 1.5, 0] }, 4);
+      map.finish();
+      const shut = [across().is, across({ keys: 1 }).is, across({ keys: 4 }).is, map.isOpen(door)];
+      map.open(door, true);
+      const open = [across().is, map.isOpen(door)];
+      map.open(door, false);
+      const ladder = map.link({ from: [-5, 0, -2], to: [-5, 0, 2], seconds: 2, kind: 3 });
+      map.update();
+      const over = across(), not = across({ links: 0 }).is;
+      return { straight, dear: [dear.is, dear.length, dear.seconds], never, shut, open, over: [over.is, over.corners.findIndex(({ link }) => link?.number === ladder.number && link.type === 'link')], not, door };
+    });
+    assert.ok(Math.abs(got.straight - 10) < 0.05, `${got.straight} m`);
+    assert.equal(got.dear[0], 'complete');
+    assert.deepEqual([got.never, got.shut, got.open, got.over[0], got.not], ['ends', ['ends', 'ends', 'complete', false], ['complete', true], 'complete', 'ends']);
+    assert.ok(got.over[1] > 0);
+    assert.equal(got.door.type, 'door');
+  });
+
+  test('a crowd walks, crosses a link and arrives', async () => {
+    const got = await run(async () => {
+      const map = await yard(), crowd = map.crowd(), seen = new Set(), begun = [];
+      const people = Array.from({ length: 12 }, (_, i) => crowd.add({ at: [i - 6, 0, -6], tag: i + 1, speed: 2 + (i % 3) }));
+      crowd.go(people, [0, 0, 6]);
+      const lone = crowd.add({ at: [-9, 0, -8], who: { links: 0 } });
+      lone.go([-9, 0, 40]);
+      map.link({ from: [-8, 0, -2], to: [-8, 0, 2], seconds: 0.5 });
+      const climber = crowd.add({ at: [-8, 0, -4], speed: 3 });
+      climber.go([-8, 0, 4], { stop: 0.2 }), climber.userData = 'hers';
+      const first = people[3].at;
+      for (let step = 0; step < 900; ++step) {
+        map.update(), crowd.update(1 / 30);
+        seen.add(people[0].doing);
+        for (const { agent, link, seconds, to } of crowd.crossings) begun.push([agent === climber, link.type, seconds, to[2]]);
+      }
+      const after = { first, doing: people.map((one) => one.doing), z: people.map((one) => one.at[2]), tags: crowd.agents.map((one) => one.tag), seen: [...seen], begun, climber: [climber.doing, climber.at[2], climber.velocity, climber.facing, climber.left, climber.held] };
+      const why = [lone.doing, lone.why];
+      lone.stop(), lone.place([5, 0, 5]);
+      const moved = [lone.doing, lone.at[0]];
+      lone.remove();
+      return { ...after, why, moved, gone: [lone.alive, climber.alive, crowd.agents.length, await refusal(() => lone.at)], same: crowd.agents[0] === people[0] };
+    });
+    assert.deepEqual(got.first, [-3, got.first[1], -6]);
+    assert.ok(got.doing.every((one) => one === 'arrived') && got.z.every((z) => z > 3), JSON.stringify([got.doing, got.z]));
+    assert.deepEqual(got.tags.slice(0, 12), Array.from({ length: 12 }, (_, i) => i + 1));
+    assert.ok(got.seen.includes('going') && got.seen.includes('arrived'));
+    assert.deepEqual([got.begun.length, got.begun[0]?.slice(0, 3)], [1, [true, 'link', 0.5]]);
+    assert.ok(got.climber[0] === 'arrived' && Math.abs(got.climber[1] - 4) < 0.3 && got.climber[4] < 0.3);
+    assert.deepEqual([got.why, got.moved[0], got.gone.slice(0, 3), got.same], [['stopped', 'unreachable'], 'standing', [false, true, 13], true]);
+    assert.ok(Math.abs(got.moved[1] - 5) < 0.01);
+    assert.match(got.gone[3], /^removed: /);
+  });
+
+  test('bodies that the game moves', async () => {
+    const got = await run(async () => {
+      const map = await yard(), crowd = map.crowd(), one = crowd.add({ at: [-4, 0, -4], driven: true });
+      one.go([4, 0, -4]);
+      let at = one.at;
+      for (let step = 0; step < 300 && one.doing !== 'arrived'; ++step) {
+        map.update(), crowd.update(1 / 60);
+        at = at.map((n, k) => n + one.wanted[k] / 60);
+        one.moved(at, one.wanted);
+      }
+      const friend = crowd.add({ at: [-4, 0, -4] });
+      friend.follow(one, 2), friend.change({ speed: 5, acceleration: 20 });
+      for (let step = 0; step < 240; ++step) map.update(), crowd.update(1 / 60);
+      return { doing: one.doing, x: one.at[0], apart: friend.at[0] };
+    });
+    assert.equal(got.doing, 'arrived');
+    assert.ok(Math.abs(got.x - 4) < 0.2 && Math.abs(got.apart - 2) < 0.5, JSON.stringify(got));
+  });
+
+  test('a save goes on in the next page', async () => {
+    const saved = await run(async () => {
+      const map = await yard(), crowd = map.crowd(), door = map.door({ box: [2.6, 3, 0.4] }, { position: [0, 1.5, 0] }), guard = crowd.add({ at: [0, 0, -8], tag: 7 });
+      map.open(door, true), guard.go([0, 0, 8]);
+      for (let step = 0; step < 60; ++step) map.update(), crowd.update(1 / 60);
+      const state = { map: [...map.save()], crowd: [...crowd.save()], door: door.number, guard: guard.number, at: guard.at };
+      for (let step = 0; step < 60; ++step) map.update(), crowd.update(1 / 60);
+      return { ...state, later: guard.at, back: crowd.restore(Uint8Array.from(state.crowd)) && guard.at };
+    });
+    assert.deepEqual(saved.back, saved.at, 'The same object, where it was');
+    await tab.reload();
+    await tab.waitForFunction(() => window.ready);
+    const got = await run(async (saved) => {
+      const map = await yard(), crowd = map.crowd(), fine = [map.restore(Uint8Array.from(saved.map)), crowd.restore(Uint8Array.from(saved.crowd))];
+      const door = { type: 'door', number: saved.door, map: map.id }, guard = crowd.agent(saved.guard), at = guard.at;
+      for (let step = 0; step < 60; ++step) map.update(), crowd.update(1 / 60);
+      return { fine, open: map.isOpen(door), tag: guard.tag, at, later: guard.at, damaged: [map.restore(Uint8Array.from(saved.map.slice(0, -3))), crowd.restore(new Uint8Array(9))], none: crowd.agent(999) };
+    }, saved);
+    assert.deepEqual(got, { fine: [true, true], open: true, tag: 7, at: saved.at, later: saved.later, damaged: [false, false], none: null });
+  });
+
+  test('a worker bakes the ground', async () => {
+    const got = await run(async () => {
+      const work = new Worker('worker.js', { type: 'module' });
+      const baked = await new Promise((done, failed) => { work.onmessage = ({ data }) => done(data), work.onerror = (event) => failed(Error(event.message)); });
+      const map = await createMap(), report = map.load(baked), other = await createMap({ body: { radius: 1 } });
+      return { report, way: map.path([-2, 0, -2], [2, 0, 2]).length, broken: map.load(baked.slice(0, 40)), other: other.load(baked) };
+    });
+    assert.ok(got.report.ok && got.report.tiles > 0 && got.report.why === '' && Math.abs(got.way - Math.hypot(4, 4)) < 0.05, JSON.stringify(got));
+    assert.ok(!got.broken.ok && !got.other.ok && got.other.why, JSON.stringify([got.broken, got.other]));
+  });
+
+  test('places with a scale, and the triangles of a mirror image', async () => {
+    const got = await run(async () => {
+      const at = async (scale) => {
+        const map = await createMap();
+        map.add({ positions: Float32Array.from([-1, 0, -1, -1, 0, 1, 1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0, -1]) }, { position: { x: 5, y: 2, z: 0 }, rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2], scale });
+        map.finish();
+        return [map.nearest([5, 2, 0], { side: 0.1 }) !== null, map.nearest([5, 2, 4.5], { side: 0.1 }) !== null, map.nearest([9.5, 2, 0], { side: 0.1 }) !== null];
+      };
+      return [await at(5), await at([5, 1, 1.5]), await at([-5, 1, 5])];
+    });
+    assert.deepEqual(got, [[true, true, true], [true, true, false], [true, true, true]]);
+  });
+
+  test('mistakes say what to do', async () => {
+    const got = await run(async () => {
+      const map = await yard(), crowd = map.crowd(), other = await createMap(), door = map.door({ box: [1, 1, 1] });
+      const all = [
+        await refusal(() => createMap({ body: { radius: -1 } })), await refusal(() => createMap({ radius: 1 })), await refusal(() => map.add({ positions: [1, 2] })), await refusal(() => map.add({ positions: [0, 0, 0], indices: [0, 1, 2] })),
+        await refusal(() => map.path([0, 0, NaN], [0, 0, 0])), await refusal(() => map.nearest([0, 0, 0], {}, { price: [-1] })), await refusal(() => crowd.add({ at: [0, 0, 0], radius: 3 })), await refusal(() => map.link({ from: [0, 0, 0], to: [1, 0, 0], kind: 40 })),
+      ];
+      other.remove(door), other.update();
+      const problems = other.problems, waiting = refusal(() => other.find([0, 0, 0], [1, 0, 0]));
+      other.dispose(), map.dispose();
+      return { all, problems, waiting: await waiting, gone: [await refusal(() => map.update()), await refusal(() => crowd.update(1))] };
+    });
+    const expected = [/^option: .*radius/, /^option: createMap has no setting radius/, /^option: add: positions takes three numbers/, /^option: .*uses point 1/, /^option: path: from takes 3 finite numbers/, /^option: who.price takes/, /^option: .*second map/, /^option: .*kind/];
+    expected.forEach((pattern, i) => assert.match(got.all[i], pattern));
+    assert.equal(got.problems.length, 1);
+    assert.ok(logs.some((line) => line.startsWith('raysynapse/navigation:') && line.includes(got.problems[0])), logs.join('\n'));
+    assert.match(got.waiting, /^disposed: /);
+    assert.ok(got.gone.every((text) => text.startsWith('disposed: ')), String(got.gone));
+  });
+});

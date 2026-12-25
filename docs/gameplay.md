@@ -174,7 +174,7 @@ The result is `actorWorld * joints[boneIndex] * offset`. The move above suits an
 - **Transparency.** Transparent draws sort by draw centre, so parts of a faded actor can show through one another. A fade scales a cutout material's alpha cutoff by the same opacity, so the mask keeps its shape.
 - **The picker sees the CPU shape.** Alpha masks, GPU skinning and GPU displacement, including a surface shader that [moves vertices on the GPU](shaders.md#move-the-surface), need a host hit test. Run the same offset on the CPU and compare the moved point with the ray, or move a separate collision mesh.
 - **Mirrors.** The attachment helper accepts mirrored matrices and `World::move` rejects them.
-- **Your game owns** its rules. [Physics](physics.md), [input](input.md) and [saved games](saving.md) are optional modules.
+- **Your game owns** its rules. [Physics](physics.md), [input](input.md), [pathfinding](navigation.md) and [saved games](saving.md) are optional modules.
 
 ## When it fails
 

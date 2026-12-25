@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 400,
-  totalMaxLines: 3900, // An agent reads the index and one or two pages, never all.
+  totalMaxLines: 4100, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -158,6 +158,15 @@ export const MODULES = Object.freeze([
     include: '#include <engine/save/save.hpp>',
     summary: 'Saved games with slots, facts, parts and autosaves, settings that stay, and the functions that say what belongs to a type.',
     headers: ['engine/save/store.hpp', 'engine/save/settings.hpp', 'engine/save/fields.hpp', 'engine/save/value.hpp'],
+    skipSymbols: new Set(),
+  },
+  {
+    id: 'navigation',
+    title: 'Find the way',
+    target: 'engine::navigation',
+    include: '#include <engine/navigation/crowd.hpp>',
+    summary: 'The ground of a level, paths over it, obstacles, doors, links and many people who walk at once.',
+    headers: ['engine/navigation/navigation.hpp', 'engine/navigation/crowd.hpp', 'engine/navigation/scene.hpp', 'engine/navigation/level.hpp', 'engine/navigation/bodies.hpp'],
     skipSymbols: new Set(),
   },
   {

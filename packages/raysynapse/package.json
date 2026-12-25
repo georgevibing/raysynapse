@@ -15,6 +15,7 @@
     "./sound": { "types": "./dist/sound.d.ts", "default": "./dist/sound.js" },
     "./input": { "types": "./dist/input.d.ts", "default": "./dist/input.js" },
     "./save": { "types": "./dist/save.d.ts", "default": "./dist/save.js" },
+    "./navigation": { "types": "./dist/navigation.d.ts", "default": "./dist/navigation.js" },
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },

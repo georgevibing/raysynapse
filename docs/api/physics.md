@@ -6,6 +6,7 @@ Headers: `engine/physics/physics.hpp`, `engine/physics/shapes.hpp`, `engine/phys
 Note: Without a stage, `physics.hpp` alone needs only GLM.
 
 ## Free Functions, Enums and Constants
+- `enum class DebugDepth : std::uint8_t`
 - `enum class engine::physics::Motion : std::uint8_t { still, moving, driven }`
 - `using engine::physics::Made = std::optional<Id>` — `material` is what this shape is made of.
 - `Shape engine::physics::box(glm::vec3 size, Made material = {})` — Width, height and depth. One of more than 500 metres is ground: a mesh, which stands and never falls.
@@ -199,12 +200,22 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `float milliseconds = 0` — Of the last step.
 - `std::uint32_t threads = 0` — Beside the caller.
 
-### `engine::physics::Picture` — What draw() shows.
-- `glm::vec3 eye{0}`
+### `engine::physics::Picture`
+- `glm::vec3 eye{0}` — What draw() shows, near the eye.
 - `float distance = 30` — From the eye. Meshes have many lines.
-- `bool shapes = true`
+- `bool shapes = true` — Contacts need watch().
 - `bool contacts = true`
 - `bool joints = true`
+- `enum class Paint : std::uint8_t { state, layer, material }` — The rest is for render::DebugDraw.
+- `bool questions = true` — What ray(), through(), sweep() and overlap() asked since the last draw(), up to 512. Needs watch().
+- `bool centres = false` — Of the mass, with the three axes.
+- `bool speeds = false` — An arrow as far as a body goes in a quarter of a second.
+- `bool bounds = false` — The box that Jolt keeps around each body to find it fast.
+- `Body chosen{}` — In white, with what it is and what it does in words.
+- `float fill = .12f` — How solid the faces are, 0 to 1.
+- `float width = 1.5f` — Of the lines, in pixels.
+- `render::DebugDepth depth{}` — Dimmed behind walls.
+- `unsigned channel = 0` — Of the DebugDraw.
 
 ### `engine::physics::Save` — All that moves in a world and how, at one moment.
 - `Save() = default`
@@ -289,8 +300,9 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `bool motor(Joint joint, float speed, float most)` — Turns a hinge or moves a slider with this speed, with at most this torque or force.
 - `bool aim(Joint joint, float value, float most, Spring spring = {2, 1})` — Goes to a value and stays there, as a spring does.
 - `bool aim(Joint joint, glm::quat turn, float most, Spring spring = {4, 1})` — Holds b of a limb in this turn, as a sees it: inverse(turn of a) * turn of b.
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Grey bodies stand, yellow ones move, blue ones rest, purple ones are driven and green ones are triggers.
 - `void draw(render::DebugLines& lines, const Picture& picture = {}) const`
-- `void watch(bool contacts)` — Keeps the points of contact for draw(). Off by default.
+- `void watch(bool contacts, bool questions = false)` — Keeps them for draw(). Off by default.
 - `Stats stats() const`
 - `std::span<const std::string> problems() const` — Each once.
 - `const Settings& settings() const`

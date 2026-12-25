@@ -52,7 +52,7 @@ test('every skipped name has a reason', () => {
 });
 
 test('TypeScript calls the methods that the bridges have', () => {
-  for (const [cpp, ts, type, part = 0, least = 40] of [['bridge.cpp', 'native.ts', 'NativeRenderer'], ['sound.cpp', 'sound.ts', 'NativeSounds'], ['input.cpp', 'input.ts', 'NativeDevices', 0, 20], ['input.cpp', 'input.ts', 'NativeActions', 1], ['save.cpp', 'save.ts', 'NativeSaves', 0, 13], ['save.cpp', 'save.ts', 'NativeSettings', 1, 9]]) {
+  for (const [cpp, ts, type, part = 0, least = 40] of [['bridge.cpp', 'native.ts', 'NativeRenderer'], ['sound.cpp', 'sound.ts', 'NativeSounds'], ['input.cpp', 'input.ts', 'NativeDevices', 0, 20], ['input.cpp', 'input.ts', 'NativeActions', 1], ['save.cpp', 'save.ts', 'NativeSaves', 0, 13], ['save.cpp', 'save.ts', 'NativeSettings', 1, 9], ['navigation.cpp', 'navigation.ts', 'NativeWays', 0, 20], ['navigation.cpp', 'navigation.ts', 'NativeCrowd', 1, 15]]) {
     const bridge = source(`packages/raysynapse/native/${cpp}`), script = source(`packages/raysynapse/src/${ts}`);
     const listed = bridge.split('#define METHOD(name)')[part + 1].split('\n').slice(1).join('\n');
     const inCpp = [...listed.matchAll(/METHOD\((\w+)\)/g)].map((m) => m[1]).sort();

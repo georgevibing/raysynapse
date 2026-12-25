@@ -55,9 +55,8 @@ world.update(seconds, [&](float tick) {
 ### See the colliders
 
 ```cpp
-engine::render::DebugLines lines;
-world.draw(lines, {.eye = camera.eye});
-draws.add(lines);
+world.watch(true, true);                // Once. Also shows contacts, and rays that the game asks.
+world.draw(draws, {.eye = camera.eye});
 ```
 
 [Physics Yard](../examples/physics-yard/README.md) does this on key **4**. The colours are in the [physics guide](physics.md#see-it).

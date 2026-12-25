@@ -59,6 +59,7 @@ function read(view: View, field: Field): unknown {
     case 'bool': case 'flag': return memory.HEAPU8[at] !== 0;
     case 'i32': return memory.HEAP32[at >> 2];
     case 'u32': return memory.HEAPU32[at >> 2];
+    case 'u8': return memory.HEAPU8[at];
     case 'u16': return memory.HEAPU8[at]! + memory.HEAPU8[at + 1]! * 256;
     case 'u64': return memory.HEAPU32[at >> 2]! + memory.HEAPU32[(at >> 2) + 1]! * 2 ** 32;
     case 'f32': return round(memory.HEAPF32[at >> 2]!);
@@ -104,6 +105,7 @@ function write(view: View, field: Field, value: unknown): void {
       if (field.kind === 'flag') memory.HEAPU8[at + 1] = 1; // The caller decided, so the engine does not derive it.
       break;
     case 'i32': memory.HEAP32[at >> 2] = whole(-(2 ** 31), 2 ** 31 - 1); break;
+    case 'u8': memory.HEAPU8[at] = whole(0, 255); break;
     case 'u32': memory.HEAPU32[at >> 2] = whole(0, 2 ** 32 - 1); break;
     case 'u64': {
       const n = whole(0, Number.MAX_SAFE_INTEGER);

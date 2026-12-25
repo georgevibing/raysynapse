@@ -116,6 +116,8 @@ export class Model {
   }
   /** Prepare the soft shade that `renderer.bodyShadeDistance` draws around characters. False when the model has no limbs. */
   fitBodyShade(most = 16): boolean { return this.#owner._inside.native.run('fitBodyShade', this._id, most); }
+  /** Every triangle of a model that is not animated, nine numbers each, in its own space. For pathfinding, or your physics engine. */
+  triangles(): Float32Array { return this.#owner._inside.native.run('triangles', this._id) ?? fail('option', `${this.name} is animated. Its triangles have no fixed place`); }
   /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. */
   reshape(positions: Float32Array, { normals, first = 0 }: { normals?: Float32Array; first?: number } = {}): void {
     if (positions.length % 3 || (normals && normals.length !== positions.length)) fail('option', 'reshape takes three numbers for each vertex, and as many for the normals');

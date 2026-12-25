@@ -156,6 +156,31 @@ settings.set('music', 0.5); // Written by itself.
 
 The names and answers are those of C++: [slots, lists, autosaves, versions and what can go wrong](saving.md). Each member of the object is a part, and a part that stays the same is not compressed again. For a large world keep one `saves.parts()` and `put` only the regions that changed. Look at `status` when a save is not `ok`. It is never an exception.
 
+### Find the way
+
+Pathfinding is one more part of its own, and it needs no renderer. Give it triangles, add people and read where they are.
+
+```ts
+import { createMap } from 'raysynapse/navigation';
+
+const map = await createMap({ body: { radius: 0.3 } });
+map.add({ positions: [-10, 0, -10, -10, 0, 10, 10, 0, 10, -10, 0, -10, 10, 0, 10, 10, 0, -10] }); // Or town.triangles().
+map.finish(); // Builds the ground now, while the level loads.
+
+const crowd = map.crowd();
+const guard = crowd.add({ at: [-8, 0, 0], speed: 2 });
+guard.go([8, 0, 5]);
+map.block({ box: [1, 1, 1] }, { position: [0, 0.5, 0] }); // The guard goes around it.
+
+renderer.start((seconds) => {
+  map.update();
+  crowd.update(seconds);
+  hero.position.set(...guard.at);
+});
+```
+
+The names are those of C++: [doors, links, prices, groups and what can go wrong](navigation.md). `map.find` answers with a promise, and `map.randomNear` gives a place that somebody can reach. Its `bake` and `load` also work in a worker, so a large level never holds up the page.
+
 ### Help players without WebGPU
 
 `checkSupport` downloads nothing large and never throws in a browser. Show `support.title` and `support.steps`, which say what the player can do. There is no WebGL version.
