@@ -142,6 +142,7 @@ struct Mixer::Impl {
         std::uint32_t nextSlot = UINT32_MAX, nextSamples = 0; // Of a new version that is still being read.
         Rule rule{};
         std::vector<Sound> members; // A name for several files. It has no samples of its own.
+        bool chosen = false;        // The game named them with vary(), so files with numbers change nothing.
         std::array<std::uint32_t, 2> recent{UINT32_MAX, UINT32_MAX}; // Those that were heard last.
         std::optional<Vary> vary;
         std::filesystem::file_time_type saved{}; // The version that was read.
@@ -305,20 +306,37 @@ struct Mixer::Impl {
             name.resize(name.size() - path.extension().generic_string().size());
             // Two files that differ only in their extension have to be named in full.
             const auto [entry, added] = listed.emplace(name, path);
-            if (!added)
+            if (added)
+                (void)enlist(name);
+            else
                 entry->second.clear();
-            auto stem = name;
-            while (!stem.empty() && stem.back() >= '0' && stem.back() <= '9')
-                stem.pop_back();
-            if (stem.size() == name.size() || !added)
-                continue;
-            if (!stem.empty() && (stem.back() == '_' || stem.back() == '-' || stem.back() == ' '))
-                stem.pop_back();
-            if (!stem.empty() && stem.back() != '/')
-                families[stem].push_back(name);
         }
-        for (auto& [stem, members] : families)
-            std::ranges::sort(members); // Folders have no order.
+        for (const auto& f : files) // What came from memory is not in the folder.
+            if (f.used && f.path.empty() && f.members.empty())
+                (void)enlist(f.name);
+    }
+    // step2 is one of the sounds that "step" stands for. Returns that name, or nothing.
+    std::string enlist(const std::string& name) {
+        auto stem = name;
+        while (!stem.empty() && stem.back() >= '0' && stem.back() <= '9')
+            stem.pop_back();
+        if (stem.size() == name.size())
+            return {};
+        if (!stem.empty() && (stem.back() == '_' || stem.back() == '-' || stem.back() == ' '))
+            stem.pop_back();
+        if (stem.empty() || stem.back() == '/')
+            return {};
+        auto& members = families[stem]; // In order. Folders have none.
+        if (const auto at = std::ranges::lower_bound(members, name); at == members.end() || *at != name)
+            members.insert(at, name);
+        return stem;
+    }
+    // Take the family again, when it was played before and has changed.
+    void regather(const std::string& stem) {
+        const auto it = names.find(stem);
+        const auto family = families.find(stem);
+        if (it != names.end() && !files[it->second].members.empty() && !files[it->second].chosen && family != families.end())
+            (void)gather(stem, family->second);
     }
 
     // What the mixer has to know before anything else: groups, then samples it was given earlier play on.
@@ -1150,8 +1168,10 @@ Sound Mixer::load(std::string_view text, std::vector<std::byte> data) {
         f.members.clear();
         m.read(f, {{}, std::move(data)});
         sound = {it->second, f.version, m.owner};
-    } else
+    } else {
         sound = m.add(name, {{}, std::move(data)});
+        m.regather(m.enlist(name));
+    }
     m.flush();
     return sound;
 }
@@ -1167,6 +1187,11 @@ bool Mixer::unload(Sound sound) {
         m.leaveSlot(f->slot, true);
     f->used = false;
     std::erase_if(m.names, [&](const auto& entry) { return entry.second == sound.slot; });
+    if (f->path.empty()) // Files in the folder can be read again.
+        for (auto& [stem, members] : m.families)
+            if (std::erase(members, f->name) && !members.empty())
+                m.regather(stem);
+    std::erase_if(m.families, [](const auto& family) { return family.second.empty(); });
     m.flush();
     return true;
 }
@@ -1190,8 +1215,7 @@ std::uint32_t Mixer::reload() {
         m.read(f, {f.path, {}}), ++count;
     }
     for (const auto& [name, members] : m.families) // step4.wav may be new.
-        if (const auto it = m.names.find(name); it != m.names.end() && !m.files[it->second].members.empty())
-            m.gather(name, members);
+        m.regather(name);
     m.flush();
     return count;
 }
@@ -1269,6 +1293,8 @@ bool Mixer::vary(std::string_view text, const Vary& how) {
     m.flush();
     if (!sound.owner)
         return false;
+    if (!how.files.empty())
+        m.files[sound.slot].chosen = true;
     m.files[sound.slot].vary = Vary{{}, clean(how.pitch, 0, .9f, 0), clean(how.volume, 0, 1, 0)};
     return true;
 }

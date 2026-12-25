@@ -6,7 +6,7 @@ Let a step, a shot or an engine never sound like a recording. One name plays ano
 
 ### Play a different file each time
 
-Number the files and leave the number out. `step1.wav`, `step2.wav` and `step3.wav` need nothing more:
+Number the files and leave the number out. `step1.wav`, `step2.wav` and `step3.wav` need nothing more, in the folder or [loaded from memory](sound.md#load-before-the-first-use):
 
 ```cpp
 sounds.play("step"); // One of them, and never the same twice in a row.

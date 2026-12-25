@@ -958,6 +958,18 @@ void variations(const std::filesystem::path& folder) {
     s.run(.1);
     check(!s.sounds.vary("bell", {.files = {"bell2"}}) && complains(s, "a name of its own"), "a list cannot take the name of a file");
     check(!s.sounds.vary("nothing") && !s.sounds.vary("list", {.files = {"nowhere"}}) && complains(s, "There is no such file"), "files that are missing are named");
+    // The same from memory, as a page loads them.
+    Stage page;
+    const auto hit = wav(4800, sine(500));
+    page.sounds.load("hit2", hit), page.sounds.load("hit1", hit);
+    const auto bytes = [&](const char* name) { return page.sounds.info(page.sounds.load(name)).bytes; };
+    const auto one = bytes("hit1");
+    check(page.sounds.play("hit") && one && bytes("hit") == 2 * one, "names with numbers from memory belong together");
+    page.sounds.load("hit_3", hit);
+    check(bytes("hit") == 3 * one, "one that comes later joins them");
+    check(page.sounds.unload(page.sounds.load("hit1")) && bytes("hit") == 2 * one && page.sounds.play("hit") && page.sounds.problems().empty(), "one that is unloaded leaves them");
+    page.sounds.vary("own", {.files = {"hit2"}}), page.sounds.load("own1", hit), page.sounds.load("own2", hit);
+    check(bytes("own") == one, "a list of the game stays as it is");
     save("wood/step_2.wav", std::vector<std::byte>(100)), save("wood/step_3.wav", {});
     Stage broken(folder);
     int played = 0;
