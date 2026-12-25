@@ -44,6 +44,14 @@ jobs:
           cmake --build out/core --config Release --parallel
           ctest --test-dir out/core -C Release --output-on-failure --no-tests=error
 
+      # vcpkg builds every module twice on Windows. The compiler warns of more in a debug build, and a warning is an error here.
+      - name: Build the game modules for debugging
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B out/debug -DBUILD_TESTING=OFF -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_PHYSICS=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build out/debug --config Debug --parallel
+
       - name: Install, move and consume the C++ SDK without a renderer checkout
         run: cmake -P packaging/test.cmake
 
