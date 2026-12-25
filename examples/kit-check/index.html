@@ -65,7 +65,7 @@ window.ready = (async () => {
         for (const name of words.slice(16, 16 + count))
             mod.FS_createDataFile('/dense', name + '.pack', new Uint8Array(await (await fetch(`dense/${name}.pack`)).arrayBuffer()), true, false, true);
         const checked = drawn => { if (!drawn || window.errors.length) throw Error(window.errors.join('\n') || 'The town did not draw'); };
-        window.denseOpen = (clusters, culling = true, most = 1024, images = 1024) => checked(mod._denseOpen(Number(clusters), Number(culling), most, images));
+        window.denseOpen = (clusters, culling = true, most = 1024, images = 1024, medium = false) => checked(mod._denseOpen(Number(clusters), Number(culling), most, images, Number(medium)));
         window.denseState = () => JSON.parse(mod.UTF8ToString(mod._denseState()));
         // One frame without waiting for the graphics card, as a game draws it.
         window.denseFrame = (shot, pose, cut) => checked(mod._denseDraw(shot, pose, Number(cut)));

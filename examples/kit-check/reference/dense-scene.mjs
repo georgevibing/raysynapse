@@ -1,9 +1,10 @@
 // Make the scene of the dense comparison: a generated stone town that every renderer draws the same way.
-//   node dense-scene.mjs <new folder> [town | scan | grove | painted] [--stream]
+//   node dense-scene.mjs <new folder> [town | scan | grove | painted | open] [--stream]
 // `town` has more than a hundred times the triangles of Meridian. `scan` has the same objects in the same
 // places with twenty times finer meshes. `grove` has trees, bushes and grass on the same streets, with every
 // leaf and blade a mesh that moves in the wind. `painted` is the town with four kinds of every mesh, one for each
-// district, and three compressed images of 2048 texels for each kind. With --stream the packs leave their detail in .pages files.
+// district, and three compressed images of 2048 texels for each kind. `open` is the ground with 400 vases, where
+// nothing hides anything. With --stream the packs leave their detail in .pages files.
 // Writes one <mesh>.glb and <mesh>.pack for each shape, scene.json for
 // the other renderers and scene.txt for kit-check, with the placements, the light and every camera pose.
 import { spawn } from 'node:child_process';
@@ -13,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { dress, paint } from './mesh.mjs';
 
 const stream = process.argv.includes('--stream'), [, , to, size = 'town'] = process.argv.filter((a) => a !== '--stream');
-if (!to || !['town', 'scan', 'grove', 'painted'].includes(size)) throw Error('Usage: node dense-scene.mjs <new folder> [town | scan | grove | painted] [--stream]');
+if (!to || !['town', 'scan', 'grove', 'painted', 'open'].includes(size)) throw Error('Usage: node dense-scene.mjs <new folder> [town | scan | grove | painted | open] [--stream]');
 const folder = resolve(to), finer = size === 'scan' ? Math.sqrt(20) : 1, turn = 2 * Math.PI;
 mkdirSync(folder, { recursive: true });
 
@@ -182,7 +183,7 @@ function plants() {
   };
 }
 const KINDS = [[1, 1, 1], [1.2, .9, .75], [.75, .9, 1.15], [.9, 1.1, .8]];
-const shapes = size === 'grove' ? plants() : size !== 'painted' ? stones : Object.fromEntries(Object.entries(stones).flatMap(([name, shape]) =>
+const shapes = size === 'grove' ? plants() : size === 'open' ? { slab: stones.slab, vase: stones.vase } : size !== 'painted' ? stones : Object.fromEntries(Object.entries(stones).flatMap(([name, shape]) =>
   KINDS.map((tint, kind) => [name + kind, { ...shape, colour: shape.colour.map((c, k) => c * tint[k]) }])));
 
 // Blocks of three by three cells of 4 m with a street between them, two storeys of wall, and a court inside.
@@ -191,7 +192,8 @@ const CELL = 4, BLOCKS = 10, SPAN = BLOCKS * 4 + 1, half = SPAN * CELL / 2, plac
 const district = (x, z) => (size === 'painted' ? (Math.floor((x + half) / 40) + 2 * Math.floor((z + half) / 40)) % 4 : '');
 const put = (name, x, y, z, yaw = 0, scale = 1) => placed.push({ mesh: name + district(x, z), at: [x, y, z], yaw, scale });
 for (let i = 0; i < SPAN; ++i) for (let j = 0; j < SPAN; ++j) put(size === 'grove' ? 'soil' : 'slab', (i + .5) * CELL - half, -.1, (j + .5) * CELL - half, Math.floor(4 * chance()) * turn / 4);
-for (let bx = 0; bx < BLOCKS; ++bx) for (let bz = 0; bz < BLOCKS; ++bz) {
+if (size === 'open') for (let i = 0; i < 400; ++i) put('vase', 8 * (i % 20) - 76, 0, 8 * Math.floor(i / 20) - 76);
+else for (let bx = 0; bx < BLOCKS; ++bx) for (let bz = 0; bz < BLOCKS; ++bz) {
   const x = (bx * 4 + 2.5) * CELL - half, z = (bz * 4 + 2.5) * CELL - half;
   if (size === 'grove') { // Four trees with what grows between them.
     for (const [a, b] of [[-3, -3], [-3, 3], [3, -3], [3, 3]]) {

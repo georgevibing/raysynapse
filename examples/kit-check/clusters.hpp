@@ -25,6 +25,8 @@ struct Check {
         float error = 1;     // Stage::detail.
         bool reveal = false; // A wall in front of everything goes away in the last frame.
         bool smoke = false;  // Glass before smoke, which Pipeline::setVolumes draws in between with programs of its own.
+        bool skin = false;   // Skin on the crowns and a clear coat on the rings, with the blur of skin.
+        bool air = false;    // Probes, fog, ambient occlusion and a glossy ground that reflects.
         bool cuts = false;   // Objects of one material with a DrawStyle::cutoffScale each.
         int beside = 0;      // Pipeline::draw beside a target that looks from elsewhere. 1 keeps the window, 2 shows the target.
     };
@@ -74,11 +76,14 @@ struct Check {
             from = streams == 2 ? std::make_shared<Lost>() : assets::openPages(pages / (std::string(name) + (streams == 3 ? WHOLE : ".pages")));
         return place->load(std::as_bytes(std::span(bytes)), name, std::move(from));
     }
-    void ground() {
+    void ground(bool glossy = false) {
         pipeline = nullptr;
         turn = 0;
         place = std::make_unique<stage::Stage>();
-        (void)place->spawn(load("plate"));
+        const auto plate = load("plate");
+        if (glossy)
+            place->materials(plate)[0].roughness = .1f;
+        (void)place->spawn(plate);
     }
     void things(const Look& look) {
         // The other way round every second time, so that they get each other's places.
@@ -92,6 +97,11 @@ struct Check {
         leaves.doubleSided = true;
         if (look.smoke)
             place->materials(ring)[0].lobes.transmission = .8f, place->materials(ring)[0].roughness = .2f;
+        if (look.skin) {
+            auto& painted = place->materials(ring)[0];
+            painted.roughness = .5f, painted.coat = 1, painted.lobes.coatRoughness = .05f;
+            leaves.roughness = .4f, leaves.lobes.scatter = 1, leaves.lobes.scatterDistance = {.03f, .012f, .006f};
+        }
         if (look.cuts)
             leaves.base.a = .5f, leaves.cutoff = .25f;
         if (look.wind)
@@ -119,6 +129,10 @@ struct Check {
             q.shaders = {"sway"};
         if (look.smoke)
             q.lobes = true, q.volumes = 1, q.volumeCells = 1u << 15;
+        if (look.skin)
+            q.lobes = q.scatterBlur = true;
+        if (look.air)
+            q.fogTile = 16, q.diffuseGrid = q.ambientOcclusion = q.screenReflections = true;
         place->detail(look.full ? 0.f : look.error);
         pipeline = std::make_unique<gpu::Pipeline>(
             place->scene(), gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = canvas.c_str(), .debug = debug, .repeatable = repeatable}, q);
@@ -135,6 +149,12 @@ struct Check {
         e.samples = 1;
         if (look.opens) // Through the first ring and the first crown.
             e.cutaways = {{{.position = {-1.5f, .4f, -2.5f}, .radius = .55f}, {.position = {-.6f, .9f, -8}, .radius = .8f}}};
+        if (look.air) {
+            e.fog.extinction = .03f;
+            e.diffuseLight = gpu::DiffuseLight::probes;
+            e.ambientOcclusion.enabled = true;
+            e.indirect = e.reflections = 1;
+        }
         if (look.reveal && i == 39)
             (void)place->remove(*wall);
         place->update(1 / 60.f);
@@ -189,13 +209,13 @@ struct Check {
         : shaders(programs), models(folder), pages(apart), debug(debugLayer), canvas(std::move(selector)) {
         const auto shot = [this](std::string name, Look look) {
             shots.push_back({std::move(name), look, [this, look] {
-                                 ground();
+                                 ground(look.air);
                                  things(look);
                                  make(look);
                              }});
         };
         for (const auto& [name, look] : {std::pair<std::string, Look>{"still", {}}, {"far", {.far = true}}, {"wind", {.wind = true}}, {"moving", {.wind = true, .moves = true}}, {"cutaway", {.opens = true}},
-                                         {"smoke", {.smoke = true}}, {"cuts", {.cuts = true}}, {"reveal", {.things = 96, .error = .02f, .reveal = true}}}) {
+                                         {"smoke", {.smoke = true}}, {"skin", {.skin = true}}, {"air", {.air = true}}, {"cuts", {.cuts = true}}, {"reveal", {.things = 96, .error = .02f, .reveal = true}}}) {
             auto other = look;
             shot(name, look);
             other.most = 0;

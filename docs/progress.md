@@ -2,6 +2,92 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Film Nanite beside virtual geometry
+
+25 December 2026 · [Virtual geometry](virtual-geometry.md) beside Unreal Engine 5.9 · 1920 × 1080 · RTX 4090 · D3D12
+
+**Outcome.** On the town, virtual geometry is closer to every triangle than Nanite and takes less time. On the dense scan it takes less time and is not as close: Nanite changes about half as many blocks. The entry [below](#compare-the-scan-with-every-triangle) said the opposite and was wrong. The scan misses its picture limit at the default error. The limit for jumps between two frames holds on all six paths.
+
+**What was wrong.** Two mistakes in the comparison, both to the harm of Nanite.
+
+- *The curve.* The pictures of `kit-check` go through the tone curve x / (1 + x). The light of Unreal was compared without it, and a curve makes a difference in bright stone smaller. `dense-compare.mjs` now gives both the same curve.
+- *The noise.* The jitter and the shadow noise of Unreal follow the number of the frame, and its warm-up ended after 90 seconds, whatever that number was. The same Nanite picture then differed by up to 3.7% of the blocks between two runs. Every run now starts its paths at the same number, with a cut.
+
+**The films.** The first 60 frames of each path, every frame beside the same frame from every triangle. A jump is a change of a block of 8 × 8 pixels from one frame to the next that every triangle does not make, in codes of 255.
+
+| | Largest jump | Jumps above 4 | Jumps above 2 | Blocks that differ by more than 2 |
+|---|---:|---:|---:|---:|
+| **Town, street**, virtual geometry | 7.9 | 0.004% | 0.019% | 0.013% |
+| Nanite | 62.2 | 0.050% | 0.161% | 0.143% |
+| **Town, roofs**, virtual geometry | 5.1 | 0.001% | 0.017% | 0.055% |
+| Nanite | 17.3 | 0.008% | 0.030% | 0.292% |
+| **Town, close**, virtual geometry | 8.9 | 0.008% | 0.030% | 0.029% |
+| Nanite | 19.7 | 0.019% | 0.073% | 0.046% |
+| **Scan, street**, virtual geometry | 22.2 | 0.105% | 0.380% | 0.205% |
+| Nanite | 66.8 | 0.034% | 0.115% | 0.115% |
+| **Scan, roofs**, virtual geometry | 10.5 | 0.011% | 0.105% | 0.591% |
+| Nanite | 13.9 | 0.008% | 0.029% | 0.329% |
+| **Scan, close**, virtual geometry | 14.1 | 0.073% | 0.202% | 0.124% |
+| Nanite | 21.4 | 0.015% | 0.084% | 0.044% |
+
+Unreal draws no sky here, and an outline against black makes a large jump. Without the blocks that hold sky its largest jumps are 17.9, 17.4 and 9.8 on the town and 24.0, 13.9 and 14.2 on the scan. The limit still holds everywhere, on the scan only just. Small jumps are 1.4 to 5 times as frequent as with Nanite on the scan.
+
+**No stills any more.** The run that times Unreal moves the camera back and forth between two pictures, and it stopped at three places of each path for a still. Even with both runs in step such a still over the scan's roofs differs by 1.0 to 1.2%, and the same view in the film by 0.3%. The cause was not looked for. The film plays like a game and is the kinder of the two to Unreal, so only films are compared from now on.
+
+**What the same picture costs.** Nanite draws about one triangle for each pixel and virtual geometry draws fewer. That is why it is faster, and why it is less close where a model has more detail than pixels. `stage.detail()` moves it between the two. The scan, for street, roofs and close:
+
+| | ms on the graphics card | Blocks that differ | Jumps above 4 |
+|---|---:|---:|---:|
+| `stage.detail(1)`, the default | 1.76, 1.92, 1.38 | 0.205, 0.591, 0.124% | 0.105, 0.011, 0.073% |
+| `stage.detail(0.7)` | 2.02, 2.20, 1.57 | 0.181, 0.255, 0.077% | 0.094, 0.006, 0.042% |
+| `stage.detail(0.5)` | 2.16, 2.32, 1.72 | 0.104, 0.313, 0.033% | 0.045, 0.010, 0.023% |
+| Nanite | 2.19, 2.07, 2.01 | 0.115, 0.329, 0.044% | 0.034, 0.008, 0.015% |
+
+So at 0.5 the scan is as close as with Nanite on all three paths, with a few more small jumps. It takes 1 and 14% less time on two of them and 12% more over the roofs. No single setting meets both limits there.
+
+**Tried without success.** Three changes, all taken out:
+
+- An error of 1.5 texels instead of 2 in the shadows took at most 0.08 points off the changed blocks of a picture.
+- One texel in the first shadow page alone changed nothing.
+- Half a pixel for the picture with the usual two texels for the shadows was meant to save the extra 0.25 to 0.28 ms of the shadows. It left 0.194, 0.338 and 0.118% of the blocks changed, more than Nanite on all three paths. The shadows on the carved stone need the finer error too.
+
+**A review by someone else.** A second reader got the six films side by side without the names of the renderers. They found no pop, no hole, no missing object and no shadow that jumps, in either of them. They preferred Unreal in the street and close to the wall, and ours over the roofs, where Unreal's cobbles are almost smooth. What they held against ours are faults of the sun's shadows: small shadows in shallow joints are broken into stripes, and a thin line of light leaks onto a wall in full shadow. The same spots look the same with every triangle, so virtual geometry does not cause them. They belong to the [shadows](roadmap.md#parked-issues).
+
+**Try it.** `kit-check <folder> --dense-film` and the `-film` names in [reference](../examples/kit-check/reference/README.md#dense-scenes). `--dense-film 0.5` and `--dense-cost 0.5` set `stage.detail()`.
+
+## Leave very small triangles to the ordinary draw
+
+25 December 2026 · [Virtual geometry](virtual-geometry.md) · 1920 × 1080 · RTX 4090 · D3D12
+
+**Outcome.** Triangles smaller than a pixel keep going through the ordinary draw. Mesh shaders and a rasterizer in a compute shader were stage 5 of [the plan](engineering/dense-scenes.md#order-of-work). They could save about 0.2 of 1.9 ms on this card, on Direct3D 12 only, so they were not built. At the default error the frame already takes less time than Nanite's on all six paths.
+
+**What drawing costs.** Median ms on the graphics card with clusters and the test for hidden objects:
+
+| | Shadows | Scene | Resolve | All | Nanite, all |
+|---|---:|---:|---:|---:|---:|
+| Scan, street | 0.56 | 0.78 | 0.41 | 1.76 | 2.19 |
+| Scan, roofs | 0.50 | 1.10 | 0.35 | 1.92 | 2.07 |
+| Scan, close | 0.38 | 0.54 | 0.36 | 1.38 | 2.01 |
+| Town, street | 0.37 | 0.48 | 0.39 | 1.26 | 2.10 |
+| Town, roofs | 0.35 | 0.89 | 0.35 | 1.57 | 1.98 |
+| Town, close | 0.23 | 0.38 | 0.35 | 1.05 | 1.94 |
+
+Then the draws of the scan were left out one kind at a time, with everything else still running:
+
+| | Time that goes | What it is |
+|---|---:|---|
+| Triangles in the shadow pages | 0.21 to 0.29 ms | Vertices and depth. A faster way to draw would take part of this |
+| Depth of the camera | 0.02 to 0.16 ms | The same |
+| Colour of the camera | 0.32 to 0.67 ms | Mostly light and shadow for each pixel, which stays |
+
+A compute shader cannot run the material of a surface. It would have to write which triangle each pixel shows and shade it later, with a second version of every material program and of every game's own shaders. WebGPU lacks the 64-bit atomics that it writes with.
+
+**What speaks for them.** At half the error the scan draws more triangles and takes 0.34 to 0.40 ms more. It is then [as close as Nanite and 12% slower over the roofs](#film-nanite-beside-virtual-geometry). A faster way to draw might close that gap. One pixel stays the default, and the guide names 0.5 for scans.
+
+**The processor.** A frame of the town takes 2.55, 2.50 and 2.31 ms on the processor in the median, and the scan 2.43, 2.36 and 2.22 ms. The limit is 2.7 ms. It was missed with 3.1 to 3.9 ms on the day clusters came. The code and the load on the computer have both changed since, so this does not say which of them made the difference. Detail levels take 2.25 to 2.38 ms on the town in the same run.
+
+**Materials.** `kit-check --clusters` now also draws skin and clear coat in one shot, and probes, fog, ambient occlusion and a reflecting floor in another. On both players 0.04% and 0.02% of the blocks differ from full detail, against 1.12% and 0.27% with detail levels.
+
 ## Read the detail of a model while you play
 
 25 December 2026 · [Virtual geometry](virtual-geometry.md#read-the-detail-while-you-play) · 1920 × 1080 · RTX 4090 · D3D12 and Chromium WebGPU
@@ -59,6 +145,8 @@ The paths look along four districts at once and ask for more than there is. Besi
 ## Compare the scan with every triangle
 
 25 December 2026 · [Virtual geometry](virtual-geometry.md) beside Unreal Engine 5.9 · 1920 × 1080 · RTX 4090
+
+**Corrected on the same day.** The conclusion below is wrong, and so are the numbers of Unreal in its tables. [The films](#film-nanite-beside-virtual-geometry) say why. The dense scan misses its picture limit at the default error.
 
 **Outcome.** The dense scan meets its picture limit. Virtual geometry changes less of the picture than Nanite on all three paths. An earlier entry said that it misses this limit. That comparison was wrong.
 
@@ -589,9 +677,9 @@ Median of the path (95th percentile), whole frame on the graphics card, ms:
 | D3D12 time no more than Nanite, six paths | Met on all six, by 7% over the scan's roofs and by 19 to 47% elsewhere |
 | Browser time less than detail levels, six paths | Met on all six |
 | Browser picture within 3 of 255 of D3D12 | Met. No block of the town, the scan or the grove is further apart |
-| Changed blocks no more than Nanite | Met on the street of the town and close to the scan's wall. Missed elsewhere, by up to 0.8% of the picture over the scan's roofs. [Corrected on 25 December](#compare-the-scan-with-every-triangle): Nanite was not compared with every triangle. With that it is met on all six paths |
+| Changed blocks no more than Nanite | Met on the street of the town and close to the scan's wall. Missed elsewhere, by up to 0.8% of the picture over the scan's roofs. [Corrected on 25 December](#compare-the-scan-with-every-triangle): Nanite was not compared with every triangle. [Films of both](#film-nanite-beside-virtual-geometry) meet it on the three paths of the town and miss it on the three of the scan |
 | Processor time under 2.7 ms | Missed. A frame takes 3.1 to 3.9 ms with either technique |
-| Largest jump between two frames no more than Nanite | Open. Unreal has not been filmed |
+| Largest jump between two frames no more than Nanite | Open then. [Met on all six paths](#film-nanite-beside-virtual-geometry) on 25 December |
 | Memory while travelling | Open. Pieces do not stream yet |
 
 **In motion.** Films of 60 frames of each path. The largest jump of a block that full detail does not make, of 255, and the share of blocks that jump by more than 4:

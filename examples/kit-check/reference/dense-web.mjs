@@ -1,16 +1,18 @@
 // The dense comparison in a browser: the town of dense-scene.mjs, drawn by our WebGPU player.
-//   node dense-web.mjs <web player folder of kit-check> <folder of dense-scene.mjs> <new folder> [--time | --travel]
+//   node dense-web.mjs <web player folder of kit-check> <folder of dense-scene.mjs> <new folder> [--time [--medium] [--reverse] | --travel]
 // Writes <kind>-<shot>-<frame>.png like kit-check --dense-scene, or prints times with --time: the median and the 95th
-// percentile of the processor and of the graphics card, in ms. `clusters` needs packs that have them. --travel is the journey of
+// percentile of the processor and of the graphics card, in ms, at High or at the starter's Medium. `clusters` needs packs that have them. --travel is the journey of
 // kit-check --dense-travel: models that were imported with --stream, read from a server while they draw.
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 
-const args = process.argv.slice(2), time = args.includes('--time'), travel = args.includes('--travel');
+const args = process.argv.slice(2), time = args.includes('--time'), travel = args.includes('--travel'), medium = args.includes('--medium');
+// A machine without a fan gets slower while it works. Time it once in each order and take the mean.
+const reverse = args.includes('--reverse');
 const [player, scene, to] = args.filter((a) => !a.startsWith('--')).map((a) => resolve(a));
-if (!to) throw Error('Usage: node dense-web.mjs <player folder> <scene folder> <new folder> [--time | --travel]');
+if (!to) throw Error('Usage: node dense-web.mjs <player folder> <scene folder> <new folder> [--time [--medium] [--reverse] | --travel]');
 mkdirSync(to);
 const words = readFileSync(join(scene, 'scene.txt'), 'utf8').split(/\s+/);
 let at = 16 + Number(words[15]);
@@ -90,8 +92,9 @@ try {
     await play('whole', 1024, 1024, 3);
   }
   // With --time also without the test for hidden objects.
-  if (!travel) for (const kind of time ? ['ours-all', 'ours', 'clusters-all', 'clusters'] : ['ours', 'clusters']) {
-    await page.evaluate(([clusters, culling]) => window.denseOpen(clusters, culling), [kind.startsWith('clusters'), !kind.endsWith('-all')]);
+  const kinds = time ? ['ours-all', 'ours', 'clusters-all', 'clusters'] : ['ours', 'clusters'];
+  if (!travel) for (const kind of reverse ? kinds.reverse() : kinds) {
+    await page.evaluate(([clusters, culling, medium]) => window.denseOpen(clusters, culling, 1024, 1024, medium), [kind.startsWith('clusters'), !kind.endsWith('-all'), medium]);
     for (const [shot, name] of names.entries()) {
       if (time) {
         const spent = await page.evaluate(async ([shot, frames]) => {

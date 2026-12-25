@@ -52,24 +52,32 @@ The same frames in Chromium with WebGPU, on the same card. No shipped engine dra
 | Scan, detail levels, hidden objects skipped | 3.90 | 4.95 | 2.78 |
 | Scan, virtual geometry | **3.05** | **3.03** | **2.39** |
 
-A fast picture is only worth something if it is the same picture. So each view is also compared with the same view drawn from every triangle, by the same renderer. The number is the share of blocks of 8 × 8 pixels whose mean differs by more than 2 of 255 in any colour, at three places of each path.
+A fast picture is only worth something if it is the same picture. So the first 60 frames of each path are compared with the same frames drawn from every triangle, by the same renderer. The number is the share of blocks of 8 × 8 pixels whose mean differs by more than 2 of 255 in any colour.
 
 | | Street | Roofs | Close |
 |---|---:|---:|---:|
 | **Town** | | | |
-| RaySynapse, detail levels | 0.02–0.04% | 0.21–0.42% | 0.00–0.15% |
-| RaySynapse, virtual geometry | **0.01–0.02%** | **0.05–0.08%** | **0.00–0.06%** |
-| Unreal, Nanite | 0.26–0.46% | 0.84–0.97% | 0.04–0.14% |
+| RaySynapse, detail levels | 0.040% | 0.290% | 0.073% |
+| RaySynapse, virtual geometry | **0.013%** | **0.055%** | **0.029%** |
+| Unreal, Nanite | 0.143% | 0.292% | 0.046% |
 | **Scan** | | | |
-| RaySynapse, detail levels | 0.38–0.69% | **0.40–0.71%** | 0.09–0.47% |
-| RaySynapse, virtual geometry | **0.19–0.28%** | 0.63–0.86% | **0.02–0.16%** |
-| Unreal, Nanite | 0.52–0.60% | 2.62–2.97% | 0.03–0.40% |
+| RaySynapse, detail levels | 0.450% | 0.438% | 0.266% |
+| RaySynapse, virtual geometry | 0.205% | 0.591% | 0.124% |
+| RaySynapse, virtual geometry, `stage.detail(0.5)` | **0.104%** | **0.313%** | **0.033%** |
+| Unreal, Nanite | 0.115% | 0.329% | 0.044% |
 
-**What it says.** Virtual geometry takes less time than Nanite on all six paths and changes less of the picture on all six. In one of the 18 pictures Nanite is ahead, the last one along the wall of the scan, by 0.07 to 0.09%. Unreal's own detail levels are the fastest on the town. They change 6% of the view over the roofs, so they are not the bar.
+The largest jump of a block between two frames that every triangle does not make, in codes of 255. The numbers in brackets leave out blocks with sky, which is black in Unreal:
 
-**Corrected on 25 December 2026.** The first version of this table had Nanite at 0.04 to 0.12% on the scan and ours behind. It compared Nanite with its own finest setting, and that is not the whole model. Unreal now draws all 1.6 billion triangles with Nanite off, from the same files and with the same shadows. The light of both engines also gets the same brightness before it is compared, because a darker picture hides differences. [How it was measured](../progress.md#compare-the-scan-with-every-triangle).
+| | Street | Roofs | Close |
+|---|---:|---:|---:|
+| Town, virtual geometry | **7.9** | **5.1** | **8.9** |
+| Town, Nanite | 62.2 (17.9) | 17.3 (17.4) | 19.7 (9.8) |
+| Scan, virtual geometry | **22.2** | **10.5** | **14.1** |
+| Scan, Nanite | 66.8 (24.0) | 13.9 (13.9) | 21.4 (14.2) |
 
-**How fair it is.** Without Nanite, Unreal draws through other shaders, and that alone may change a block. So Nanite was also compared with its finest setting, which leaves only its choice of detail. That changes 0.11 to 0.15%, 0.62 to 0.72% and up to 0.01% of the town and 0.54 to 0.69%, 2.43 to 2.69% and 0.03 to 0.30% of the scan. Only along the wall of the town is that less than ours.
+**What it says.** Virtual geometry takes less time than Nanite on all six paths. On the town it is also closer to every triangle. On the scan it is not: Nanite changes about half as many blocks and makes fewer small jumps. With `stage.detail(0.5)` the scan is as close as with Nanite and takes 2.16, 2.32 and 1.72 ms, which is 12% more than Nanite over the roofs. So no single setting meets both limits on the scan. Unreal's own detail levels are the fastest on the town. They change 6% of the view over the roofs, so they are not the bar.
+
+**Corrected twice on 25 December 2026.** The first version of this table compared Nanite with its own finest setting, which is not every triangle of the scan. The second one compared stills, gave the two engines different tone curves and let the noise of two Unreal runs count as detail. It said that the scan meets its limit. It does not. [How it is measured now](../progress.md#film-nanite-beside-virtual-geometry).
 
 ## Where the time can go
 
@@ -105,7 +113,7 @@ It is on by default since the owner's decision of 24 December 2026, and one sett
 
 - The importer cuts a model into clusters of at most 128 triangles and joins and simplifies them step by step. Every cluster knows the error it makes.
 - The graphics card chooses the clusters for each view and each shadow page, by their own error and by what is hidden. One model can be fine near the camera and coarse at its far end. No crack opens between the two.
-- Where the card allows it, very small triangles are drawn in a compute shader and the rest through mesh shaders.
+- Where the card allows it, very small triangles are drawn in a compute shader and the rest through mesh shaders. *[Left out](../progress.md#leave-very-small-triangles-to-the-ordinary-draw) on 25 December 2026. The time limits hold without it at the default error, but not over the roofs of the scan at half the error.*
 - Clusters load from disk when a view needs them and leave when memory is short.
 - Without the setting, or on a device that cannot do it, the [detail levels](../lod.md) of the same file draw. The state says which technique drew and why.
 - Every opaque material works with it, with skin, paint, probes, fog and reflections.
@@ -143,9 +151,9 @@ Each stage lands on `main` by itself, with its fallback, tests and guide. The la
 |---|---|---|
 | 1 | Shadow pages that choose their own detail | [Done](../progress.md#let-every-shadow-page-choose-its-detail) on 24 December 2026 |
 | 2 | Clusters from the importer | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026 |
-| 3 | The graphics card picks clusters by error, view and what is hidden, for the camera and the shadows, on both backends | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026, on by default. [The picture](../progress.md#compare-the-scan-with-every-triangle) meets its limit. The processor time misses it |
+| 3 | The graphics card picks clusters by error, view and what is hidden, for the camera and the shadows, on both backends | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026, on by default. [The picture](../progress.md#film-nanite-beside-virtual-geometry) meets its limit on the town and misses it on the scan. The jumps meet theirs on both. The processor time missed it then and [meets it](../progress.md#leave-very-small-triangles-to-the-ordinary-draw) since 25 December |
 | 4 | Hidden objects skipped for every scene, without clusters | [Done](../progress.md#skip-objects-behind-others) on 24 December 2026, on by default. The MacBook Air run is open |
-| 5 | Mesh shaders and small triangles in compute, on cards that allow it. Half the error on the scan in the same time | |
+| 5 | Mesh shaders and small triangles in compute, on cards that allow it. Half the error on the scan in the same time | [Left out](../progress.md#leave-very-small-triangles-to-the-ordinary-draw) on 25 December 2026. They would save about 0.2 of 1.9 ms on one of the two backends. Half the error is a setting, costs 0.34 to 0.40 ms and is [as close as Nanite](../progress.md#film-nanite-beside-virtual-geometry), but 12% slower over the roofs |
 | 6 | Clusters and textures that stream from disk | [Done](../progress.md#read-the-detail-of-a-model-while-you-play) on 25 December 2026, for clusters and for images |
 
 ## How it is built
@@ -154,7 +162,7 @@ Each stage lands on `main` by itself, with its fallback, tests and guide. The la
 - **A tree finds them.** The groups of a model hang in a tree with 32 branches at each step. The graphics card walks it one step for each dispatch, for the camera and all shadow pages at once. It visits only what is in the view and fine enough to matter.
 - **One formula for the error.** The test measures the error as the detail levels do, at the nearest point of a sphere. The sphere of a coarser group encloses those of the finer ones, so both sides of a border always decide alike.
 - **One list, one draw for each material.** A compute pass writes the corners of the chosen triangles into one index buffer. The vertex shader reads the vertex from a buffer. The processor then encodes as many draws as there are materials, however many objects there are. That matters most in a browser, where every indirect draw has a cost of its own.
-- **The programs that draw stay the same.** Only the first step of the vertex shader differs. So every opaque material works, and both backends share one design. Mesh shaders later read the same list of clusters.
+- **The programs that draw stay the same.** Only the first step of the vertex shader differs. So every opaque material works, and both backends share one design. Mesh shaders could read the same list of clusters.
 - **Two rounds.** The first draws the depth of what last frame's depth does not hide. The second tests the rest against the depth of the first. Then the colour is drawn once for each pixel. Nothing that comes into view is missing for a frame.
 - **A full list never leaves a hole.** If the triangles do not fit, the card walks the tree again with twice the error, in the same frame. That pass has no work otherwise.
 - **Small vertices.** A cluster stores its own vertices in 28 bytes each instead of 64. All clusters of a model use one grid for positions, so shared corners stay exactly shared.
