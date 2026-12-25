@@ -25,8 +25,10 @@ Devices::Devices() : zero(seconds()) {
     incoming.clear(); // Not news.
 }
 Devices::Devices(const Window& window) : Devices() {
-    if (window.window || !window.canvas.empty())
+    if (window.window || !window.canvas.empty()) {
+        virtualTime = false; // What happens before the first poll has its real time too.
         backend = detail::openBackend(*this, window);
+    }
 }
 double Devices::clock() const {
     return virtualTime ? time : seconds() - zero;

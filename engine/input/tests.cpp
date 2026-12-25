@@ -5,6 +5,7 @@
 #include "table.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -13,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -109,6 +111,20 @@ void sticks() {
     check(shapeStick({std::numeric_limits<float>::quiet_NaN(), 0}) == vec2(0), "a broken number");
     near(zoomScale(.5f, .5f), 1, 1e-6, "no zoom");
     near(zoomScale(.35f, .7f), std::tan(.175) / std::tan(.35), 1e-6, "zoomed in");
+}
+
+// A scripted run presses its first key after a level has loaded, which takes a different time on every run. The press
+// belongs to the first frame and to its first step all the same.
+void firstPressAfterLoading() {
+    Devices devices;
+    Actions input(devices, game());
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    devices.post(devices.keyboard(), Key::space, 1);
+    devices.advance(1. / 60);
+    input.update();
+    check(input.pressed(Do::jump), "the first press of a scripted run waits for the computer's clock");
+    check(input.step(1.f / 60).pressed(Do::jump), "and its first step does");
+    near(input.now(), 1. / 60, 1e-9, "a scripted run starts at zero");
 }
 
 // Presses of 1 to 40 ms at random times. The game moves in steps of 1/60 s while the screen draws at its own pace.
@@ -966,6 +982,7 @@ int main() {
     comingBack();
     names();
     sticks();
+    firstPressAfterLoading();
     neverLosesAPress();
     sameAtEveryRate();
     lookingAround();

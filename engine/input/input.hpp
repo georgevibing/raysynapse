@@ -173,7 +173,7 @@ class Devices {
     std::string recorded;               // The one that is finished.
     std::optional<Device> interrupting;
     std::array<bool, 256> needed{};     // Keys that an action uses.
-    bool virtualTime = false, wanted = false, holding = false;
+    bool virtualTime = true, wanted = false, holding = false; // Its own time until a window or poll brings the real one.
     std::unique_ptr<detail::Backend> backend; // Goes first.
 
     [[nodiscard]] double clock() const;
