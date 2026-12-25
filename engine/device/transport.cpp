@@ -441,7 +441,21 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
     if (levels)
         return;
     packet.store = clusterStore;
-    packet.picked.begin(scene.draws.size(), scene.materials.size());
+    packet.picked.begin(scene.draws.size(), scene.materials.size(), clusterStore->entries());
+    Kept kept;
+    for (const auto* list : {&packet.opaque, &packet.transparent})
+        for (const auto id : *list) {
+            const auto& choice = packet.choices[id];
+            const char* why = choice.refused;
+            if (choice.mesh != clusters::NONE && !clusterStore->has(choice.mesh))
+                why = "Its clusters found no room";
+            else if (auto* const body = choice.joints && choice.mesh != clusters::NONE ? packet.body(id) : nullptr)
+                why = packet.picked.pose(*clusterStore, id, choice, body->joints, body->fresh || packet.view.reset);
+            else if (choice.mesh != clusters::NONE && clusterStore->data(choice.mesh).body)
+                why = "DrawStyle::joints is empty";
+            if (why && !kept.draws++)
+                kept.why = why;
+        }
     const float limit = effects.screenReflections.maxRoughness;
     const detail::Holes holes(packet.instances, std::ranges::any_of(effects.cutaways, &Cutaway::opens));
     // Whether it cuts holes or can reflect decides which program draws it.
@@ -452,7 +466,8 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
     });
     const auto slot = packet.target == UINT32_MAX ? 0 : 1 + packet.target;
     if (geometryDraws.size() <= slot)
-        geometryDraws.resize(slot + 1);
+        geometryDraws.resize(slot + 1), geometryKept.resize(slot + 1);
+    geometryKept[slot] = kept;
     geometryDraws[slot] = unsigned(packet.picked.parts[clusters::PICTURE].seeds.size());
 }
 
@@ -475,6 +490,8 @@ GeometryState Pipeline::virtualGeometry(unsigned target) const {
         out.error = clusterStore->error();
     const auto slot = target == UINT32_MAX ? 0 : 1 + target;
     out.draws = slot < geometryDraws.size() ? geometryDraws[slot] : 0;
+    if (slot < geometryKept.size() && geometryKept[slot].draws)
+        out.kept = geometryKept[slot].draws, out.keeps = geometryKept[slot].why;
     const auto& all = geometryCounts(slot);
     for (unsigned turn = 0; turn < clusters::TURNS; ++turn) {
         const auto& counts = all[turn];

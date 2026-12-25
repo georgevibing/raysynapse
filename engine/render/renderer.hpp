@@ -95,6 +95,13 @@ struct DrawStyle {
     // Without that setting, or where it cannot draw them, the triangles above draw.
     std::uint32_t clusters = clusters::NONE;
     float clusterError = 1;
+    // For a mesh there that follows joints: a matrix for each, which takes the mesh as it was made to where the joint has
+    // it in this frame. They have to be those that posed the triangles above, and live until the frame is drawn. A
+    // Pipeline remembers them to know how the body moved. Without them the triangles draw.
+    std::span<const glm::mat4> joints{};
+    // Why a draw has no clusters although its model has some, for example that shape keys move it. For
+    // gpu::GeometryState::keeps.
+    const char* unclustered = nullptr;
     // With Quality::bakedLight, the light at the place of this copy or moving object. Its sky
     // and lamp shares multiply those of the vertices, and its bounce adds to theirs where they
     // see the sky. A material with active lobes keeps its vertices' values alone.

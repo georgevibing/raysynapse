@@ -45,7 +45,8 @@ class ClusterPass {
         walks = programs.kind({uniform(0, compute), storage(1, compute), storage(2, compute), storage(3, compute), storage(4, compute), written(5),
                       written(6), written(7), storage(12, compute)});
         plans = programs.kind({uniform(0, compute), written(5), written(8)});
-        writes = programs.kind({uniform(0, compute), storage(1, compute), storage(3, compute), written(5), storage(7, compute), written(9), storage(12, compute)});
+        writes = programs.kind({uniform(0, compute), storage(1, compute), storage(2, compute), storage(3, compute), written(5), storage(7, compute), written(9),
+                       storage(12, compute)});
         const auto program = [&](wgpu::ComputePipeline& to, const char* name, const ComputeKind& of, const char* entry) {
             programs.add(to, "Virtual geometry", load(("cluster-" + std::string(name)).c_str()), of, entry);
         };
@@ -99,8 +100,8 @@ class ClusterPass {
             eye.instances = instances;
             eye.pyramid = pyramid;
             for (unsigned turn = 0; turn < clusters::TURNS; ++turn) {
-                eye.write[turn] = programs.group(writes, {bind(0, frame[turn]), bind(1, instances), bind(3, pool), bind(5, counters), bind(7, drawn),
-                                                 bind(9, indices), bind(12, args)});
+                eye.write[turn] = programs.group(writes, {bind(0, frame[turn]), bind(1, instances), bind(2, tree), bind(3, pool), bind(5, counters),
+                                                 bind(7, drawn), bind(9, indices), bind(12, args)});
                 eye.walk[turn] = programs.group(walks, {bind(0, frame[turn]), bind(1, instances), bind(2, tree), bind(3, pool), bind(4, eye.pyramid),
                                                bind(5, counters), bind(6, items), bind(7, drawn), bind(12, args)});
             }
@@ -140,7 +141,9 @@ class ClusterPass {
         for (const auto& c : store.copies)
             send(c.pool ? pool : tree, c.to, c.bytes.data(), c.bytes.size());
         store.copies.clear();
-        send(tree, 0, lists.entries.data(), lists.entries.size() * sizeof(clusters::Entry));
+        const auto entryBytes = lists.entries.size() * sizeof(clusters::Entry);
+        send(tree, 0, lists.entries.data(), entryBytes);
+        send(tree, entryBytes, lists.bodies.rows.data(), lists.bodies.rows.size() * sizeof(glm::vec4));
         if (askBytes) { // Nobody has looked for a page yet.
             zeros.resize(std::size_t(askBytes / 4));
             send(counters, 4ull * clusters::Room::counters(), zeros.data(), std::size_t(askBytes));
@@ -207,7 +210,7 @@ class ClusterPass {
     // For ScenePass::bindCollected.
     [[nodiscard]] const wgpu::Buffer& triangles() const { return indices; }
     [[nodiscard]] const wgpu::Buffer& arguments() const { return args; }
-    [[nodiscard]] const wgpu::Buffer& drawnClusters() const { return drawn; }
+    [[nodiscard]] ScenePass::Corners drawnClusters() const { return {drawn, tree}; }
     [[nodiscard]] const wgpu::Buffer& words() const { return pool; }
     // The counters of the last finished frame of a view.
     [[nodiscard]] const gpu::clusters::Counts& last(unsigned slot) const { return eyes.at(slot).last; }

@@ -307,7 +307,7 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
 void ScenePass::enableCollected(const std::filesystem::path& directory, bool awake) {
     doze = std::make_shared<Prepared::Doze>(awake);
     const auto corners = [](unsigned id) { return storage(id, ShaderStage::Vertex); };
-    cornerLayout = layout({corners(0), corners(1)});
+    cornerLayout = layout({corners(0), corners(1), corners(2)});
     noneLayout = layout({});
     collected.none = group(noneLayout, {});
     // The depth goes first and the camera program follows it, so both must reach the same place.
@@ -324,8 +324,8 @@ bool ScenePass::collectedReady() const {
     std::erase_if(doze->wanted, [](const auto& state) { return state->done || state->pipeline; });
     return doze->wanted.empty();
 }
-void ScenePass::bindCollected(const Buffer& drawn, const Buffer& pool, const Buffer& indices, const Buffer& arguments) {
-    collected.corners = group(cornerLayout, {bind(0, drawn), bind(1, pool)});
+void ScenePass::bindCollected(const Corners& of, const Buffer& pool, const Buffer& indices, const Buffer& arguments) {
+    collected.corners = group(cornerLayout, {bind(0, of.drawn), bind(1, pool), bind(2, of.tree)});
     collected.indices = indices;
     collected.arguments = arguments;
 }

@@ -194,6 +194,9 @@ wgpu::RenderPassColorAttachment attachment(const wgpu::TextureView& view, bool l
 // surface, scene resources and draw encoder. Scene topology is borrowed.
 class ScenePass {
   public:
+    struct Corners { // What the vertex programs read beside the clusters.
+        wgpu::Buffer drawn, tree;
+    };
     // Render pipelines the browser has not finished compiling.
     unsigned compiling() const { return *pending; }
     gpu::TextureStats textureStats() const noexcept {
@@ -309,7 +312,7 @@ class ScenePass {
     void enableCollected(const std::filesystem::path& directory, bool awake);
     void wakeCollected();
     [[nodiscard]] bool collectedReady() const; // The browser has finished those that were wanted by then.
-    void bindCollected(const wgpu::Buffer& drawn, const wgpu::Buffer& pool, const wgpu::Buffer& indices, const wgpu::Buffer& arguments);
+    void bindCollected(const Corners& of, const wgpu::Buffer& pool, const wgpu::Buffer& indices, const wgpu::Buffer& arguments);
 
     // Quality::occlusionCulling: the draws of this view, the objects that the plan lists, and where the graphics
     // card leaves the others that show.

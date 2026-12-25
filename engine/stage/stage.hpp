@@ -220,6 +220,7 @@ class Stage {
         // the triangles of a copy.
         std::vector<render::MeshLevel> simpler;
         std::uint32_t clusters = render::clusters::NONE; // Its mesh in Scene::clusters.
+        bool shaped = false;              // Shape keys move it, so it has none.
         // Its images that stream, as ImageLevels numbers them, and how densely the part wears them.
         std::vector<std::uint32_t> images;
         float density = 0;
@@ -262,7 +263,8 @@ class Stage {
         bool rested = false; // Time passed while it was hidden, so its last pose is old.
         std::uint32_t actor = none; // With GPU skinning.
         std::vector<float> shaped;  // Shape key weights its rest vertices were made with.
-        std::uint32_t levelled = 0; // How many joints it has when its triangles end with the simpler versions.
+        bool levelled = false;           // Its triangles end with the simpler versions.
+        std::vector<glm::mat4> matrices; // Without GPU skinning, those of its last pose when something needs them.
     };
     struct Thing {
         std::uint32_t version = 0;
@@ -294,7 +296,6 @@ class Stage {
     Budget budget_;
     std::optional<render::Skinning> gpu_;
     std::vector<render::Vertex> scratch; // One pending CPU pose or GPU morph, shared across copies.
-    std::vector<glm::mat4> joints;       // The same for the matrices of a CPU pose with simpler versions.
     std::vector<Asset> assets;
     std::vector<Thing> things;
     std::vector<std::uint32_t> spareAssets, spareThings, posed;
@@ -309,11 +310,12 @@ class Stage {
     std::vector<Shown> shown;
     std::vector<std::uint64_t> stamps;
     std::uint64_t stamp = 0;
-    // The part whose simpler versions a scene draw can use, and the one it drew last. Each animated copy has its own
+    // The part whose clusters and simpler versions a scene draw can use. Each animated copy has a pose and its own
     // triangles, from `first` on, and its joints stretch the mesh by `stretch` at most.
     struct Source {
         std::uint32_t model = none, part = 0;
-        bool mirrored = false, animated = false;
+        bool mirrored = false;
+        const Pose* pose = nullptr;
         std::uint32_t first = 0;
         float stretch = 1;
     };
@@ -394,8 +396,8 @@ class Stage {
         const auto& part = assets[source.model].parts[source.part];
         if (part.simpler.empty())
             return nullptr;
-        const auto& box = source.animated ? glm::mat2x3(scene_.draws[id].minimum, scene_.draws[id].maximum)
-                                          : glm::mat2x3(part.minimum, part.maximum);
+        const auto& box = source.pose ? glm::mat2x3(scene_.draws[id].minimum, scene_.draws[id].maximum)
+                                      : glm::mat2x3(part.minimum, part.maximum);
         const double unit = source.stretch * scale.pixels(worlds[id], .5f * (box[0] + box[1]), .5f * glm::length(box[1] - box[0]));
         const auto fits = [&](std::size_t level, double limit) {
             const double error = part.simpler[level].error;
@@ -741,6 +743,10 @@ class Stage {
         for (auto id = pose.draws.first; id < pose.draws.first + pose.draws.count; ++id)
             sources[id].stretch = float(most);
     }
+    // The matrices that its clusters follow.
+    [[nodiscard]] std::span<const glm::mat4> matrices(const Pose& pose) const {
+        return gpu_ ? gpu_->palette(pose.actor) : std::span<const glm::mat4>(pose.matrices);
+    }
     bool skin(Pose& pose, bool restart) {
         // A late overflow can leave a partly written span. Pose in scratch and publish once.
         const auto candidate = std::span(scratch).first(pose.vertices.count);
@@ -759,11 +765,8 @@ class Stage {
             scene_.draws[id].minimum = pose.player.minimum();
             scene_.draws[id].maximum = pose.player.maximum();
         }
-        if (pose.levelled) {
-            const auto palette = std::span(joints).first(pose.levelled);
-            if (pose.player.writePalette(palette))
-                stretched(pose, palette);
-        }
+        if (!pose.matrices.empty() && pose.player.writePalette(pose.matrices))
+            stretched(pose, pose.matrices);
         return true;
     }
     static float extent(std::span<const render::Vertex> rest) {
@@ -802,8 +805,7 @@ class Stage {
                 std::ranges::copy(weights, pose.shaped.begin());
                 pose.restExtent = reach;
             }
-            if (pose.levelled)
-                stretched(pose, out);
+            stretched(pose, out);
             return true;
         };
         if (!gpu_->writePalette(pose.actor, commit))
@@ -941,6 +943,7 @@ class Stage {
         if (isRigMagic(pack)) {
             animation::ActorDetail detail;
             auto actor = animation::appendActor(source, pack, {.sourceName = name, .pages = std::move(pages), .detail = &detail});
+            source.clusters = std::move(detail.clusters);
             source.levels = std::move(detail.levels);
             source.levelIndices = std::move(detail.levelIndices);
             return admit(std::move(source), std::make_unique<animation::Rig>(std::move(actor.rig)), std::move(name));
@@ -1095,7 +1098,7 @@ class Stage {
                 if (auto& simpler = next.parts[level.draw].simpler; simpler.size() < UINT8_MAX)
                     simpler.push_back({first + level.firstIndex, level.indexCount, level.error});
         }
-        if (!animated && !source.clusters.empty()) {
+        if (!source.clusters.empty()) {
             std::vector<std::uint32_t> places(source.clusters.meshes.size(), render::clusters::NONE);
             auto& meshes = scene_.clusters.meshes;
             for (std::size_t i = 0; i < next.parts.size(); ++i) {
@@ -1112,6 +1115,15 @@ class Stage {
                 }
                 next.parts[i].clusters = places[mesh];
             }
+        }
+        if (animated && !next.simplerTriangles.empty() && next.shapes) {
+            std::vector<bool> moved(next.rig->vertices.size());
+            for (const auto& shape : next.rig->morphs)
+                for (const auto& delta : shape.deltas)
+                    moved[delta.vertex] = true;
+            for (auto& part : next.parts)
+                part.shaped = part.clusters == render::clusters::NONE &&
+                              std::ranges::any_of(std::span(next.triangles).subspan(part.firstIndex, part.indexCount), [&](auto v) { return moved[v]; });
         }
         usedVertices += vertexBytes;
         usedIndices += indexBytes;
@@ -1238,12 +1250,12 @@ class Stage {
             const std::uint64_t levelBytes = asset->simplerTriangles.size() * sizeof(std::uint32_t);
             if (levelBytes && usedIndices + indexBytes + levelBytes <= budget_.indexBytes &&
                 indices + asset->simplerTriangles.size() <= UINT32_MAX) {
-                pose->levelled = std::uint32_t(asset->rig->bindings.size());
+                pose->levelled = true;
                 indices += std::uint32_t(asset->simplerTriangles.size());
                 indexBytes += levelBytes;
-                if (!gpu_ && joints.size() < pose->levelled)
-                    joints.resize(pose->levelled);
             }
+            if (!gpu_ && (pose->levelled || !asset->clusters.empty()))
+                pose->matrices.resize(asset->rig->bindings.size());
             pose->vertices = {takeEnd(movingVertices, scene_.vertices, vertices, render::Vertex{}), vertices};
             pose->indices = {takeEnd(triangles, scene_.indices, indices, 0u), indices};
             pose->draws.count = parts;
@@ -1264,8 +1276,8 @@ class Stage {
                 scene_.draws[pose->draws.first + i] = {0, part.material, part.firstIndex + pose->indices.first,
                                                        part.indexCount, part.minimum, part.maximum};
                 shows[pose->draws.first + i] = {model.slot, i};
-                if (pose->levelled && !part.simpler.empty())
-                    sources[pose->draws.first + i] = {model.slot, i, thing.mirrored, true, pose->indices.first};
+                if (!part.simpler.empty() || part.clusters != render::clusters::NONE || part.shaped)
+                    sources[pose->draws.first + i] = {model.slot, i, thing.mirrored, pose.get(), pose->indices.first};
                 drawn[pose->draws.first + i] = 0;
             }
             if (gpu_) {
@@ -2150,13 +2162,17 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
         style.clusters = part.clusters;
         style.clusterError = style.levelError = stage->detailError;
         // Shadows know the transform of a draw and not what its joints do.
-        if (source.animated && source.stretch > 0)
+        if (source.pose && source.stretch > 0)
             style.levelError /= source.stretch;
+        if (source.pose && part.clusters != render::clusters::NONE)
+            style.joints = stage->matrices(*source.pose);
+        if (part.shaped)
+            style.unclustered = "Shape keys move it";
     }
-    if (part.simpler.empty())
+    if (part.simpler.empty() || (source.pose && !source.pose->levelled))
         return;
     // A mirrored copy has the same triangles, turned round, in a place of their own.
-    const std::uint32_t shift = source.animated   ? source.first
+    const std::uint32_t shift = source.pose       ? source.first
                                 : source.mirrored ? asset.flipped.first - asset.indices.first
                                                   : 0;
     style.levels = part.simpler;

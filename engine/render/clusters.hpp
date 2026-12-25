@@ -57,7 +57,8 @@ struct Cluster {
     std::uint32_t size = 0;               // Triangles, and corners in the upper half.
     std::uint32_t corner = 0, triangle = 0; // Words from the start of the page.
     std::uint32_t finer = NONE;           // The page with the finer version of it, NONE for the mesh itself.
-    // For a mesh that follows joints, three places in its page, each with a number in the upper half.
+    // For a mesh that follows joints, three places in its page, each with a number in the upper half. `skin` stands right
+    // behind the triangles and `own` right behind that. The vertex programs find both there.
     std::uint32_t skin = 0; // Its corners in the same order, and the joints of each. One takes 16 bits: 5 for a joint of
                             // the cluster and 11 for its weight.
     std::uint32_t own = 0;  // The joints of its corners, two in a word. `bounds` follows these.
@@ -240,6 +241,7 @@ inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, st
         }
         need(sum == WHOLE, "a corner whose weights do not add up");
     }
+    need(first == c.triangle + c.triangles() && (c.own & 0xffff) == first + c.corners() * wide, "the weights of a cluster in another place");
     return c;
 }
 // Whether a record that knows `all` also knows these. An empty list stands for the whole body.

@@ -265,16 +265,55 @@ glm::mat4 at(float z, float scale = 1) {
     return glm::scale(glm::translate(glm::mat4(1), {0, 0, z}), glm::vec3(scale));
 }
 
+// The clusters of a copy, moved by the matrices that its style has, end where its own triangles are. Returns how far
+// from its place at rest the farthest corner is.
+float posed(const render::Scene& scene, const render::Draw& whole, const render::DrawStyle& style, const render::Scene& plain, const render::Draw& draw,
+           const animation::Rig& rig) {
+    const auto& mesh = *scene.clusters.meshes.at(style.clusters);
+    const auto place = [&](glm::vec3 p) {
+        const auto n = (glm::dvec3(p) - glm::dvec3(mesh.head.origin)) / double(mesh.head.step);
+        return std::tuple(int(std::lround(n.x)), int(std::lround(n.y)), int(std::lround(n.z)));
+    };
+    std::map<std::tuple<int, int, int>, std::vector<glm::vec3>> moved;
+    for (std::uint32_t i = 0; i < draw.indexCount; ++i)
+        moved[place(rig.vertices[plain.indices[draw.firstIndex + i]].position)].push_back(scene.vertices[scene.indices[whole.firstIndex + i]].position);
+    float most = 0, turned = 0;
+    for (const auto& record : mesh.records)
+        for (std::uint32_t k = 0; record.group() && k < (record.count & ~clusters::GROUP); ++k) {
+            const auto page = mesh.page(record.to);
+            const auto c = clusters::cluster(page, record.at + k);
+            if (c.finer != clusters::NONE)
+                continue;
+            const auto names = clusters::numbers(page, c.own & 0xffff, c.own >> 16);
+            const std::uint32_t wide = c.skin >> 16;
+            for (std::uint32_t i = 0; i < c.corners(); ++i) {
+                const glm::vec4 rest(clusters::corner(mesh.head, page, c, i).position, 1);
+                glm::vec3 at(0);
+                for (const auto n : clusters::numbers(page, (c.skin & 0xffff) + i * ((wide + 1) / 2), wide))
+                    if (n >> 5)
+                        at += glm::vec3(style.joints[names[n & 31]] * rest) * (float(n >> 5) / float(clusters::WHOLE));
+                float nearest = 1;
+                for (const auto p : moved.at(place(rest)))
+                    nearest = std::min(nearest, glm::distance(p, at));
+                most = std::max(most, nearest);
+                turned = std::max(turned, glm::distance(at, glm::vec3(rest)));
+            }
+        }
+    check(most < 1e-4f, "The matrices put a corner " + std::to_string(most) + " m away from its triangle");
+    return turned;
+}
+
 void drawn(const std::filesystem::path& dir, stage::Skin skin) {
     const auto bytes = read(dir / "body.rig");
     stage::Stage stage({}, skin);
     const auto model = stage.load(bytes, "body");
+    check(stage.scene().clusters.meshes.size() == 2, "Its clusters are there once, whatever copies come");
     check(stage.stats().indexBytes == 0, "Every copy pays for its own triangles");
     const auto near = stage.spawn(model, at(0)), far = stage.spawn(model, at(-8));
     const auto each = stage.stats().indexBytes / 2;
     render::Scene plain;
     animation::ActorDetail detail;
-    (void)animation::appendActor(plain, bytes, {.detail = &detail});
+    const auto actor = animation::appendActor(plain, bytes, {.detail = &detail});
     check(each == (plain.indices.size() + detail.levelIndices.size()) * 4, "With the simpler versions");
     const auto small = stage.spawn(model, at(-8.5f, .05f));
     (void)stage.update(.5);
@@ -311,19 +350,29 @@ void drawn(const std::filesystem::path& dir, stage::Skin skin) {
     check(close > all / 2 && away < all / 3 && tiny < away, "The nearer and larger, the more triangles: " + std::to_string(close) + ", " +
                                                                 std::to_string(away) + " and " + std::to_string(tiny) + " of " + std::to_string(all));
     // Shadows judge by the same error, and choose for themselves.
-    unsigned offered = 0;
+    unsigned offered = 0, clustered = 0, shaped = 0;
+    float turned = 0;
     for (unsigned id = 0; id < stage.scene().draws.size(); ++id) {
         render::DrawStyle style{};
         stage.policy().configure(id, stage.scene().materials[stage.scene().draws[id].material], style);
-        check(style.clusters == clusters::NONE, "Nothing draws the clusters of a body yet");
+        const auto whole = stage.scene().draws[id];
+        check((style.clusters != clusters::NONE) == !style.joints.empty(), "Clusters of a body come with its joints");
+        shaped += style.unclustered != nullptr;
+        if (!style.joints.empty()) {
+            const auto from = std::ranges::find(detail.clusters.draws, style.clusters) - detail.clusters.draws.begin();
+            check(style.joints.size() == actor.rig.bindings.size() && std::size_t(from) < plain.draws.size(), "One for each");
+            if (++clustered && skin == stage::Skin::cpu)
+                turned = std::max(turned, posed(stage.scene(), whole, style, plain, plain.draws[from], actor.rig));
+        }
         if (style.levels.empty())
             continue;
         ++offered;
-        const auto whole = stage.scene().draws[id];
         check(style.levels[0].firstIndex + style.levelShift > whole.firstIndex && std::abs(style.levelError - 1) < 1e-3f,
               "Shadows get the versions of this copy");
     }
     check(offered == 3 * 3, "Three parts of every copy have versions");
+    check(clustered == 2 * 3 && shaped == 3, "Two have clusters, and the one with shape keys says why it has none");
+    check(turned > .1f || skin == stage::Skin::gpu, "They follow the pose");
     // A static model pushes the animated ones to later places. They keep their
     // versions.
     const auto before = triangles(-8);
@@ -387,6 +436,12 @@ void drawn(const std::filesystem::path& dir, stage::Skin skin) {
     check(tight.stats().indexBytes == plain.indices.size() * 4 && third.prepare({camera, 1000, 1000}, {}, tight.policy()).ranges.empty() &&
               tight.stats().simplified == 0,
           "A tight budget leaves the versions out");
+    for (unsigned id = 0, found = 0; id < tight.scene().draws.size() || !found; ++id) {
+        check(id < tight.scene().draws.size(), "Clusters take no room of a copy");
+        render::DrawStyle style{};
+        tight.policy().configure(id, {}, style);
+        found += !style.joints.empty() && style.levels.empty();
+    }
     // A model without them draws as it always did.
     stage::Stage old({}, skin);
     (void)old.spawn(old.load(read(dir / "body-plain.rig"), "body"), at(-60));

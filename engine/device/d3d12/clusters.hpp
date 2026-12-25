@@ -85,8 +85,8 @@ class ClusterPass {
         constants.before = seen.before;
 
         const auto aligned = [](UINT64 n) { return (n + 255) & ~UINT64(255); };
-        const auto entryBytes = lists.entries.size() * sizeof(clusters::Entry);
-        UINT64 bytes = aligned(entryBytes);
+        const auto entryBytes = lists.entries.size() * sizeof(clusters::Entry), bodyBytes = lists.bodies.rows.size() * sizeof(glm::vec4);
+        UINT64 bytes = aligned(entryBytes) + aligned(bodyBytes);
         for (unsigned turn = 0; turn < lists.turns(); ++turn) {
             const auto& part = lists.parts[turn];
             lists.start(start[turn], turn, turn == clusters::PICTURE ? clusters::coarser(eye.last[turn], room, part.seeds.size()) : part.error, cut);
@@ -127,6 +127,7 @@ class ClusterPass {
             }
             store.copies.clear();
             send(*tree.Get(), 0, lists.entries.data(), entryBytes);
+            send(*tree.Get(), entryBytes, lists.bodies.rows.data(), bodyBytes);
             if (now.askBytes) { // Nobody has looked for a page yet.
                 std::memset(mapped.data() + at, 0, std::size_t(now.askBytes));
                 list.CopyBufferRegion(counters.Get(), 4ull * clusters::Room::counters(), now.upload.Get(), at, now.askBytes);
@@ -206,6 +207,7 @@ class ClusterPass {
     // Root views for the vertex programs.
     [[nodiscard]] GpuAddress drawnAddress() const { return drawn->GetGPUVirtualAddress(); }
     [[nodiscard]] GpuAddress poolAddress() const { return pool->GetGPUVirtualAddress(); }
+    [[nodiscard]] GpuAddress treeAddress() const { return tree->GetGPUVirtualAddress(); }
     // The counters of the last finished frame of a view.
     [[nodiscard]] const clusters::Counts& last(UINT slot) const { return eyes[slot].last; }
 

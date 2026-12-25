@@ -23,7 +23,7 @@ struct RigPackInfo {
 struct ActorDetail {
     std::vector<render::DrawLevel> levels;   // Simpler versions of its draws, from fine to coarse.
     std::vector<std::uint32_t> levelIndices; // Their triangles, over the same vertices.
-    render::clusters::Set clusters;          // Clusters that follow its bindings. Nothing draws them yet.
+    render::clusters::Set clusters;          // Clusters that follow its bindings. See DrawStyle::joints.
 };
 
 struct ReadOptions {

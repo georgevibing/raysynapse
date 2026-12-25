@@ -130,10 +130,14 @@ bool alphaCut(float alpha,Instance a) {
 struct DrawnCluster {
     uint4 place; // Instance, first corner, a number that stays the same from frame to frame.
     float4 grid; // Origin and step of the positions.
-    uint4 draw;
+    uint4 draw;  // Its last number is zero unless the corners follow joints. See cluster-pose.slang.
 };
 [[vk::binding(0,3)]] StructuredBuffer<DrawnCluster> drawnClusters : register(t0,space3);
 [[vk::binding(1,3)]] StructuredBuffer<uint> clusterWords : register(t1,space3);
+[[vk::binding(2,3)]] StructuredBuffer<float4> clusterRows : register(t2,space3);
+#define CLUSTER_WORD(i) clusterWords[i]
+#define CLUSTER_ROW(i) clusterRows[i]
+#include "cluster-pose.slang"
 float3 packedDirection(uint p) {
     float2 e=max(float2(int2(int(p<<16)>>16,int(p)>>16))/32767.,-1.);
     float3 v=float3(e,1.-abs(e.x)-abs(e.y));
@@ -155,6 +159,23 @@ Input clusterCorner(uint index,out uint id,out uint key) {
     v.tangent=float4(packedDirection(clusterWords[at+3u]),(b>>31)!=0u ? -1. : 1.);
     v.uv=asfloat(uint2(clusterWords[at+4u],clusterWords[at+5u]));
     v.color=float4(uint4(tint&255u,(tint>>8)&255u,(tint>>16)&255u,tint>>24))/255.;
+    v.posed=c.draw.w!=0u;
+    v.before=v.position;
+    [branch] if(v.posed) { // As skinVertices in skin.slang.
+        CornerPose m=cornerPose(c.draw,corner,0);
+        float3 x=m.x.xyz,y=m.y.xyz,z=m.z.xyz,yz=cross(y,z),zx=cross(z,x),xy=cross(x,y),n=v.normal,t=v.tangent.xyz;
+        float flip=dot(x,yz)<0. ? -1. : 1.;
+        float3 turned=(yz*n.x+zx*n.y+xy*n.z)*flip,along=x*t.x+y*t.y+z*t.z;
+        float size=dot(turned,turned);
+        if(size>1e-18) n=turned*rsqrt(size);
+        along-=dot(n,along)*n;
+        size=dot(along,along);
+        if(size>1e-18) t=along*rsqrt(size);
+        v.before=posedPoint(cornerPose(c.draw,corner,3),v.position);
+        v.position=posedPoint(m,v.position);
+        v.normal=n;
+        v.tangent=float4(t,v.tangent.w*flip);
+    }
     return v;
 }
 #endif
@@ -216,10 +237,17 @@ Varying vertexOf(Input v,uint object,Transform vp) {
     o.sunReceiver=o.position;
 #endif
     bool packed=motionPacked(o.id);
+#ifdef CLUSTERS
+    packed=packed&&!v.posed;
+#endif
 #ifdef MATERIAL_VERTEX
     o.previous=a.previous.apply(float4(before,1));
 #else
+#ifdef CLUSTERS
+    o.previous=a.previous.apply(float4(packed?v.color.xyz:v.before,1));
+#else
     o.previous=a.previous.apply(float4(packed?v.color.xyz:v.position,1));
+#endif
 #endif
     if(packed) o.color=vertexColor(v.color);
     o.coveredTint=o.color;

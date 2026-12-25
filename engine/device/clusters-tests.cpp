@@ -481,9 +481,9 @@ struct Frame {
     render::Scene scene;
     std::vector<render::Instance> instances;
     std::vector<Choice> choices;
-    Store store{1 << 20, 6};
+    Store store;
     Lists lists;
-    Frame() {
+    explicit Frame(unsigned entries = 6) : store(1 << 20, entries) {
         scene.materials.resize(2);
         scene.clusters.meshes = {mesh(100), mesh(100)};
         for (unsigned id = 0; id < 8; ++id) {
@@ -554,6 +554,111 @@ void lists() {
     (void)f.add({2, 3});
     expect(f.lists.entries[0].place.z == (BOTH_SIDES | WHOLE) && std::bit_cast<float>(f.lists.entries[0].place.w) == .5f && f.lists.entries[1].place.z == MIRRORED,
            "an entry says which triangles may be left out");
+}
+
+// The same mesh for a body with so many joints. Each of its three records follows one of them.
+std::shared_ptr<const Data> bodyMesh(unsigned words, unsigned joints) {
+    auto made = std::make_shared<Data>(*mesh(words));
+    made->body = joints;
+    made->joints = {3u | 1u << 24, 3u | 1u << 24, 4u | 1u << 24, 0, joints - 1};
+    return made;
+}
+
+// The joints of a mesh lie behind the page list, and leave with it.
+void names() {
+    render::clusters::Set set;
+    set.meshes = {mesh(100), bodyMesh(100, 7)};
+    Store store(4 * 5000, 16);
+    std::vector<unsigned> tree;
+    const auto follow = [&] {
+        store.follow(set);
+        store.turn(0);
+        tree.resize(store.treeBytes() / 4);
+        for (const auto& copy : store.copies)
+            if (!copy.pool)
+                std::memcpy(reinterpret_cast<std::byte*>(tree.data()) + copy.to, copy.bytes.data(), copy.bytes.size());
+        store.copies.clear();
+    };
+    const auto joints = [&](unsigned i) { return tree[4 * (store.meshBase() + 3 * i) + 11]; };
+    follow();
+    expect(joints(0) == 0, "a mesh without joints says so");
+    const auto at = joints(1);
+    expect(at >= 4 * store.nameBase() && at + 6 <= tree.size() && tree[at] == 7 && std::equal(set.meshes[1]->joints.begin(), set.meshes[1]->joints.end(), tree.begin() + at + 1),
+           "a body has how many joints it has, and then those of its records");
+    for (int i = 0; i < 3000; ++i) { // More than its area holds, if any of it stayed behind.
+        set.meshes[1] = i % 2 ? bodyMesh(100, 7) : nullptr;
+        store.follow(set);
+        store.turn(0);
+        store.copies.clear();
+        expect(store.has(1) == (i % 2 == 1), "a body that left makes room");
+    }
+}
+
+void bodies() {
+    const auto moved = [](float x) { return glm::translate(glm::mat4(1), glm::vec3(x, 0, 0)); };
+    std::vector<glm::mat4> hero{moved(1), moved(2)}, crowd{moved(5)};
+    Bodies all;
+    // Where a joint takes the origin along x, in this frame and before.
+    const auto now = [&](unsigned joint) { return all.rows[joint * Bodies::ROWS].w; };
+    const auto before = [&](unsigned joint) { return all.rows[joint * Bodies::ROWS + 3].w; };
+    all.begin(4, 100);
+    expect(all.add(0, hero, false) == 0u && all.add(1, hero, false) == 0u && all.add(2, crowd, false) == 2u && all.rows.size() == 3 * Bodies::ROWS,
+           "the draws of one body share its matrices");
+    expect(now(1) == 2 && before(1) == 2 && now(2) == 5 && before(2) == 5, "a body that was not there does not move");
+    all.drew();
+    hero = {moved(3), moved(4)};
+    const auto next = [&](bool fresh = false) {
+        all.begin(4, 100);
+        (void)all.add(2, crowd, false);
+        return all.add(0, hero, fresh).value_or(NONE);
+    };
+    expect(next() == 1 && now(1) == 3 && before(1) == 1 && now(2) == 4 && before(2) == 2, "it moves from the frame before, wherever that lay");
+    all.begin(0, 0);
+    expect(next() == 1 && before(1) == 1, "a frame that begins without draws forgets nothing");
+    // This frame was never drawn.
+    hero = {moved(6), moved(7)};
+    expect(next() == 1 && now(2) == 7 && before(2) == 2, "a lost frame changes nothing");
+    expect(next(true) == 1 && before(1) == 6, "a restart has no motion");
+    all.drew();
+    hero.push_back(moved(9));
+    expect(next() == 1 && now(3) == 9 && before(1) == 6 && before(3) == 9, "another body in its place has none either");
+    all.drew();
+    all.begin(4, 100);
+    all.drew();
+    expect(next() == 1 && before(1) == 6 && now(1) == 6, "and neither has one that comes back");
+    all.begin(4, 3);
+    expect(all.add(0, hero, false) == 0u && !all.add(2, crowd, false) && all.add(1, hero, false) == 0u, "one that finds no room is left out");
+}
+
+void posed() {
+    Frame f(100);
+    f.scene.clusters.meshes[1] = bodyMesh(100, 2);
+    f.store.follow(f.scene.clusters);
+    for (unsigned id = 4; id < 7; ++id)
+        f.choices[id].joints = true;
+    std::vector<glm::mat4> palette(2, glm::mat4(1)), other = palette;
+    const auto pose = [&](unsigned id, std::span<const glm::mat4> joints) { return f.lists.pose(f.store, id, f.choices[id], joints, false); };
+    f.lists.begin(8, 2, 100);
+    expect(!pose(4, palette) && !pose(5, other), "a body takes its matrices");
+    expect(pose(6, std::span(palette).first(1)) && pose(0, palette), "with one for each joint, and only a body");
+    expect(f.add({0, 1, 4, 5, 6}) == std::vector<unsigned>{0, 1, 6}, "a body without matrices draws its triangles");
+    const auto& entries = f.lists.entries;
+    expect(entries.size() == 4 && entries[2].place.z == 0 && entries[3].place.z == 2 * JOINT && entries[0].place.z == 0, "an entry knows its first joint");
+    Constants all;
+    f.lists.describe(all, PICTURE, f.store, Room{}, {1920, 1080, 1, 0}, 1);
+    expect(all.asks.y == 8, "the matrices lie behind the entries");
+    f.lists.page(0, 10, 1000);
+    expect(f.add({4, 5, 6}) == std::vector<unsigned>{4, 5, 6} && !f.lists.of(1).size(), "its shadow is the one of its triangles");
+    expect(Lists::weight(f.store, f.choices, std::vector<unsigned>{4, 5}) == 0, "and counts as such");
+    // No matrices, although its mesh follows joints.
+    f.choices[4].joints = false;
+    f.lists.begin(8, 2, 100);
+    expect(f.add({4}) == std::vector<unsigned>{4}, "no body draws unposed");
+    // Too many joints for the room beside the entries.
+    f.choices[4].joints = true;
+    f.lists.begin(8, 2, 14);
+    expect(!pose(4, palette) && pose(5, other) && f.add({0, 4, 5}) == std::vector<unsigned>{0, 5} && f.lists.entries.size() == 2,
+           "a body too many draws its triangles, and the rest go on");
 }
 
 // The shader measures with View what the Pipeline measures with ErrorScale for detail levels, so that a pixel
@@ -738,6 +843,9 @@ int main() {
     growth();
     streaming();
     lists();
+    names();
+    bodies();
+    posed();
     measure();
     room();
     watch();

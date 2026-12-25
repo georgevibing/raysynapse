@@ -199,9 +199,9 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
         *field = UINT(chosen.size());
         chosen.push_back(parameter);
     }
-    if (clusters) { // Quality::virtualGeometry: what is drawn and the pool, for its vertex programs.
+    if (clusters) { // Quality::virtualGeometry: what is drawn, the pool and the tree, for its vertex programs.
         *clusters = UINT(chosen.size());
-        for (UINT i = 0; i < 2; ++i) {
+        for (UINT i = 0; i < 3; ++i) {
             chosen.push_back(srv(i));
             chosen.back().Descriptor.RegisterSpace = 3;
         }
@@ -255,7 +255,7 @@ struct TransportStates {
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
     UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
     UINT reflectTable = 0;
-    // Quality::virtualGeometry: the root parameter of its two buffers, and the same programs with the
+    // Quality::virtualGeometry: the root parameter of its three buffers, and the same programs with the
     // vertex stage that reads clusters, by the program they stand for.
     UINT clusterRoot = 0;
     struct Twins {
@@ -2446,6 +2446,7 @@ struct Pipeline::Impl {
                 return;
             list.SetGraphicsRootShaderResourceView(states.clusterRoot, picks.drawnAddress());
             list.SetGraphicsRootShaderResourceView(states.clusterRoot + 1, picks.poolAddress());
+            list.SetGraphicsRootShaderResourceView(states.clusterRoot + 2, picks.treeAddress());
         };
         bindClusters();
         // What the next draws take from the clusters. Without a view the lists hold ordinary draws alone.

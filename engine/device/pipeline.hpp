@@ -621,6 +621,8 @@ struct GeometryState {
     unsigned failed = 0;            // Those of them that a .pages file did not give. They are tried again.
     std::string error;              // Why the last one failed, or empty.
     unsigned draws = 0;             // Draws of the last view that it stood for, the camera's alone.
+    unsigned kept = 0;              // Draws of that view that have clusters and drew their ordinary triangles.
+    std::string keeps;              // Why the first of those did, or empty.
     // From a frame the graphics card has finished, a few back: the camera and the shadow pages together.
     unsigned clusters = 0, triangles = 0;
     // Over 1: the picture and the shadows took this much more error than asked, to make them fit.
@@ -1010,6 +1012,16 @@ class Pipeline final {
         std::vector<clusters::Choice> choices;
         clusters::Lists picked;
         clusters::Store* store = nullptr; // Null when this frame draws detail levels alone.
+        struct Body { // A draw with DrawStyle::joints.
+            unsigned draw;
+            std::span<const glm::mat4> joints;
+            bool fresh; // It has no earlier pose.
+        };
+        std::vector<Body> bodies; // In the order of the draws.
+        [[nodiscard]] Body* body(unsigned id) {
+            const auto found = std::ranges::lower_bound(bodies, id, {}, &Body::draw);
+            return found != bodies.end() && found->draw == id ? &*found : nullptr;
+        }
         // Quality::occlusionCulling: the boxes of what is in view, and what this frame tests.
         std::vector<render::Bounds> viewBounds;
         mutable hidden::Plan hidden; // It counts its draws while a backend records them.
@@ -1024,6 +1036,8 @@ class Pipeline final {
         // A changed generation has no correspondence, even when it replaces
         // a surface at the same depth. A whole-view cut already rejects history.
         void invalidateMotion(unsigned id) {
+            if (auto* const restarted = body(id))
+                restarted->fresh = true;
             if (temporal.scale != TemporalScale::off && !view.reset)
                 instances[id].previous = glm::mat4(0);
         }
@@ -1049,9 +1063,21 @@ class Pipeline final {
             if (!choices.empty()) {
                 // A shader may move clusters when its material says how far.
                 const bool moves = motion.moves(material.shader), told = !moves || (motion.movesClusters(material.shader) && material.displacement > 0);
-                const bool fits = told && !style.outline && !style.blend && !material.wireframe && id < firstDynamic;
-                const clusters::Choice next{fits ? style.clusters : clusters::NONE, (std::max)(style.clusterError, 1e-3f),
-                                            clusters::SHADOW * (style.levelError > 0 ? style.levelError : 1.f), moves ? material.displacement : 0.f};
+                const bool dynamic = id >= firstDynamic, joints = !style.joints.empty();
+                const char* const refused = style.clusters == clusters::NONE ? style.unclustered
+                                            : style.outline                  ? "DrawStyle::outline"
+                                            : style.blend                    ? "DrawStyle::blend"
+                                            : material.wireframe             ? "Material::wireframe"
+                                            : !told                          ? "Its shader moves it by an unknown distance"
+                                            : dynamic && moves               ? "Its shader moves a body that follows joints"
+                                            : dynamic && !joints             ? "DrawStyle::joints is empty"
+                                            : joints && !dynamic             ? "It has DrawStyle::joints and is not in Scene::deform"
+                                                                             : nullptr;
+                const clusters::Choice next{refused ? clusters::NONE : style.clusters, (std::max)(style.clusterError, 1e-3f),
+                                            clusters::SHADOW * (style.levelError > 0 ? style.levelError : 1.f), moves ? material.displacement : 0.f,
+                                            joints, refused};
+                if (visible && next.mesh != clusters::NONE && joints)
+                    bodies.push_back({id, style.joints, restart || switched});
                 if (next != choices[id])
                     unchangedSurfaces = false;
                 choices[id] = next;
@@ -1214,6 +1240,11 @@ class Pipeline final {
     std::uint64_t cullingBytes() const;
     clusters::PageWatch geometryPages;
     std::vector<unsigned> geometryDraws; // Of the last frame with clusters, for the window and then each target.
+    struct Kept {
+        unsigned draws = 0;
+        const char* why = nullptr;
+    };
+    std::vector<Kept> geometryKept; // The same for the draws that kept their triangles.
     // The counters of the last finished frame of a view.
     const clusters::Counts& geometryCounts(unsigned slot) const;
     // The same of all frames that finished before the last one began. A browser can tell of several at once.
@@ -1424,6 +1455,7 @@ class Pipeline final {
         // would destroy or desynchronize the view being prepared.
         output.outlined.clear();
         output.outline.clear();
+        output.bodies.clear();
         const auto& packet = [&]() -> decltype(auto) {
             const Preparing guard(preparing);
             return active.prepare(input, {sun}, std::forward<Policy>(policy));
@@ -1489,6 +1521,7 @@ class Pipeline final {
                     prepareGeometryPages(output);
             }
             if (submit(packet, lighting, effects, stats)) {
+                output.picked.bodies.drew();
                 volumePlan.recorded();
                 activeTemporal = packet.temporal;
                 activeTemporal.recovering = packet.view.recovering;
