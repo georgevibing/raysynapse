@@ -85,7 +85,7 @@ class ClusterPass {
         told.clear();
         for (auto& [tag, counts, asks] : results.take()) {
             if (!asks.empty())
-                store.asked(asks);
+                store.asked(asks, tag.slot);
             for (unsigned turn = 0; turn < clusters::TURNS; ++turn) {
                 if (!tag.ran[turn])
                     counts[turn] = {};

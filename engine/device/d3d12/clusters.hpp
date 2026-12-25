@@ -69,7 +69,7 @@ class ClusterPass {
             const Mapping mapped(*now.results.Get(), {0, sizeof(eye.last) + now.askBytes});
             std::memcpy(eye.last.data(), mapped.data(), sizeof(eye.last));
             if (now.askBytes && now.asked)
-                store.asked({reinterpret_cast<const unsigned*>(mapped.data() + sizeof(eye.last)), std::size_t(now.askBytes / 4)});
+                store.asked({reinterpret_cast<const unsigned*>(mapped.data() + sizeof(eye.last)), std::size_t(now.askBytes / 4)}, slot);
             for (unsigned turn = 0; turn < clusters::TURNS; ++turn)
                 if (turn != clusters::PICTURE && !now.turns[turn].seedBytes) // It did not run.
                     eye.last[turn] = {};

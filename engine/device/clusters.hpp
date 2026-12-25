@@ -221,7 +221,8 @@ class Store {
     [[nodiscard]] std::uint64_t used() const { return 4ull * usedWords; }
     [[nodiscard]] unsigned entries() const { return entryCount; }
     [[nodiscard]] unsigned missing() const { return absent; } // Meshes that did not fit.
-    // Whether pages come and go, how long their table is, and how many that the last picture looked for are not there.
+    // Whether pages come and go, how long their table is, and how many are not there that a view looked for in its last
+    // answer. A frame without an answer and the answer of another view do not change what a view still needs.
     [[nodiscard]] bool streams() const { return scarce; }
     [[nodiscard]] unsigned pageCount() const { return size.pages; }
     [[nodiscard]] std::uint64_t askBytes() const { return scarce ? 4ull * size.pages : 0; }
@@ -276,20 +277,23 @@ class Store {
     }
     // What a view looked for in a frame that has finished: a number for each page of the table, 0 for none, which
     // rises with the error that shows without the page. See `ask` in shaders/clusters.slang.
-    void asked(std::span<const unsigned> wants) {
+    void asked(std::span<const unsigned> wants, unsigned view = 0) {
         ++clock;
+        if (lacks.size() <= view)
+            lacks.resize(view + 1);
+        auto& own = lacks[view];
+        own.clear();
         for (unsigned i = 0; i < wants.size() && i < pages.size(); ++i)
             if (auto& page = pages[i]; wants[i] && page.mesh != NONE) {
                 page.want = page.seen == clock ? (std::max)(page.want, wants[i]) : wants[i];
                 page.seen = clock;
                 if (page.at == NONE)
-                    asks.push_back(i);
+                    asks.push_back(i), own.push_back(i);
             }
     }
     // Once a frame: bring in what was asked for, at most `bytes` and what the last page has more. Then write what
     // changed in the table into `copies`.
     void turn(std::uint64_t bytes) {
-        lacking = broken = 0;
         forget();
         if (!asks.empty()) {
             // What shows the most error comes first.
@@ -314,9 +318,7 @@ class Store {
                     room = chain(i, taken) != Got::full;
                 if (!room && !refused)
                     refused = pages[i].want;
-                if (pages[i].at == NONE)
-                    ++lacking, broken += pages[i].fails > 0;
-                else
+                if (pages[i].at != NONE)
                     ++arrived, lastArrival = clock;
             }
             asks.clear();
@@ -325,6 +327,7 @@ class Store {
             if (refused) // The rest would only keep what shows more from being read.
                 std::erase_if(reads, [&](unsigned i) { return pages[i].want < refused && unread(i); });
         }
+        count();
         writeTable();
     }
     [[nodiscard]] bool has(std::uint32_t mesh) const { return mesh < slots.size() && slots[mesh].there; }
@@ -347,7 +350,7 @@ class Store {
         unsigned at = NONE;     // Its place in the pool.
         unsigned finer = 0;     // Pages that need it and are there.
         unsigned want = 0;
-        bool pinned = false, changed = false;
+        bool pinned = false, changed = false, counted = false;
         std::uint64_t seen = 0; // When a view last looked for it.
         // For one that its mesh keeps in a file. `read` holds it until it has room.
         bool reading = false;
@@ -599,6 +602,19 @@ class Store {
         freeWords.give(std::exchange(pages[i].at, NONE), words(i));
         usedWords -= words(i);
     }
+    // What the views still need. A view that no longer draws is out of it after a while.
+    void count() {
+        lacking = broken = 0;
+        for (auto& own : lacks) {
+            std::erase_if(own, [&](unsigned i) { return pages[i].mesh == NONE || pages[i].at != NONE || idle(i); });
+            for (const auto i : own)
+                if (std::exchange(pages[i].counted, true) == false)
+                    ++lacking, broken += pages[i].fails > 0;
+        }
+        for (const auto& own : lacks)
+            for (const auto i : own)
+                pages[i].counted = false;
+    }
     // Its part of the tree, without the table.
     void describe(unsigned mesh) {
         const auto& slot = slots[mesh];
@@ -654,6 +670,7 @@ class Store {
     std::vector<Slot> slots;
     std::vector<Page> pages;
     std::vector<unsigned> asks, leaving; // Of the table. The first ones of `leaving` go first.
+    std::vector<std::vector<unsigned>> lacks; // For each view, what its last answer looked for and did not find.
     std::vector<std::pair<std::uint64_t, std::uint32_t>> ranked;
     std::vector<unsigned> reads;         // Of the table: on their way, or waiting for room.
     std::size_t next = 0;                // In `leaving`.

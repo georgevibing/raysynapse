@@ -298,7 +298,7 @@ struct Streamed {
         return count;
     }
     // One frame that looks for `wants`, by model and page.
-    void frame(const std::map<std::pair<unsigned, unsigned>, unsigned>& wants, std::uint64_t bytes = 1 << 20) {
+    void frame(const std::map<std::pair<unsigned, unsigned>, unsigned>& wants, std::uint64_t bytes = 1 << 20, unsigned view = 0) {
         store.follow(set);
         std::vector<unsigned> asked(store.pageCount());
         for (const auto& [which, want] : wants)
@@ -307,7 +307,7 @@ struct Streamed {
                 std::memcpy(&head, tree.data() + 4 * (store.meshBase() + 3 * which.first), sizeof(head));
                 asked[head.page + which.second] = want;
             }
-        store.asked(asked);
+        store.asked(asked, view);
         store.turn(bytes);
         if (tree.size() * 4 < store.treeBytes())
             tree.assign(store.treeBytes() / 4, 0xdeadu);
@@ -416,13 +416,32 @@ void streaming() {
     for (int i = 0; i < 100; ++i)
         file.frame({});
     expect(file.at(1, 60) != NONE && slow->asked == 3, "what has room stays");
+    // A browser may draw a frame before the graphics card has answered for the last ones, and a second view starts its own
+    // turn in the same frame. Neither says that all is there.
+    slow->wait = -20;
+    file.frame(branch(0, 70));
+    expect(file.store.waiting() == 3, "a slow disk keeps the view waiting");
+    file.store.turn(1 << 20);
+    expect(file.store.waiting() == 3, "a frame without an answer does not end the wait");
+    file.frame(branch(1, 60), 1 << 20, 1);
+    expect(file.store.waiting() == 3, "nor does a second view that has all it needs");
+    file.frame(branch(0, 70), 1 << 20, 1);
+    expect(file.store.waiting() == 3, "two views that need the same count it once");
+    file.frame(branch(1, 60), 1 << 20, 1);
+    file.frame(branch(1, 60));
+    expect(!file.store.waiting(), "a view that has moved on needs no more");
+    file.frame(branch(0, 70), 1 << 20, 1);
+    for (int i = 0; i < 70; ++i)
+        file.frame({});
+    expect(!file.store.waiting(), "nor does one that no longer draws");
+    const auto had = file.there();
     // One that no view looks for any more is not placed, and a model that leaves takes its reads along.
     slow->wait = -200;
     file.frame(branch(2, 80));
     expect(slow->reads.size() == 3 && file.store.waiting() && !file.store.quiet(), "it is on its way");
     for (int i = 0; i < 70; ++i)
         file.frame({});
-    expect(slow->reads.empty() && file.there() == 6, "and is dropped when the view has moved on");
+    expect(slow->reads.empty() && file.there() == had, "and is dropped when the view has moved on");
     file.frame(branch(2, 80));
     file.set.meshes[2] = nullptr;
     file.frame({});
