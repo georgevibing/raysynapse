@@ -24,7 +24,7 @@ jobs:
     name: C++23 CPU core and examples (${{ matrix.os }})
     if: github.event.repository.private == false
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
