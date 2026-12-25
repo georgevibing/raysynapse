@@ -13,8 +13,8 @@ inline void cost(const std::filesystem::path& programs, const std::filesystem::p
         std::ranges::sort(v);
         return v[std::size_t(share * double(v.size() - 1))];
     };
-    std::cout << "scene,draws,probes ms,probes p95,frame ms,draw cpu ms,cpu p95,cpu most,build ms,limited\n";
-    for (const auto& [name, look] : {std::pair{"rooms", Check::Look{}}, {"bricks", Check::Look{.place = Place::bricks}},
+    std::cout << "scene,draws,probes ms,probes p95,scene ms,frame ms,draw cpu ms,cpu p95,cpu most,build ms,limited\n";
+    for (const auto& [name, look] : {std::pair{"rooms", Check::Look{}}, {"boxes", Check::Look{.keep = Keep::boxes}}, {"bricks", Check::Look{.place = Place::bricks}},
                                      {"bricks", Check::Look{.place = Place::bricks, .draws = 1024}}, {"high", Check::Look{.place = Place::high}},
                                      {"high", Check::Look{.place = Place::high, .draws = 1024}}}) {
         Scene place(models, look.place, look.keep, false);
@@ -29,7 +29,7 @@ inline void cost(const std::filesystem::path& programs, const std::filesystem::p
         e.samples = 1;
         e.shadows = false;
         const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = vec3(0), .radiance = vec3(0)};
-        std::vector<double> probes, frames, draws;
+        std::vector<double> probes, scenes, frames, draws;
         double build = 0;
         for (int i = 0; i < 460; ++i) {
             auto camera = place.lit;
@@ -46,10 +46,11 @@ inline void cost(const std::filesystem::path& programs, const std::filesystem::p
             if (i < 60)
                 continue;
             const auto sample = pipeline.benchmarkSample();
-            probes.push_back(sample.lightMs), frames.push_back(sample.gpuMs), draws.push_back(spent);
+            probes.push_back(sample.lightMs), scenes.push_back(sample.sceneMs), frames.push_back(sample.gpuMs), draws.push_back(spent);
         }
-        std::cout << name << ',' << look.draws << ',' << middle(probes, .5) << ',' << middle(probes, .95) << ',' << middle(frames, .5) << ','
-                  << middle(draws, .5) << ',' << middle(draws, .95) << ',' << draws.back() << ',' << build << ',' << pipeline.diffuseLimited() << '\n';
+        std::cout << name << ',' << look.draws << ',' << middle(probes, .5) << ',' << middle(probes, .95) << ',' << middle(scenes, .5) << ',' << middle(frames, .5) << ','
+                  << middle(draws, .5) << ',' << middle(draws, .95) << ',' << draws.back() << ',' << build << ',' << pipeline.diffuseLimited()
+                  << std::endl; // Each row when it is done, to tell which ones another program disturbed.
     }
 }
 } // namespace denselight

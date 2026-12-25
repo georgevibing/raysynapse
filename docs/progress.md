@@ -38,6 +38,21 @@ The parts of the robots took most of the 128 places before, though the rays of a
 
 **Contact shadows with simpler versions.** The rays of `OcclusionQuality::traced` start on the mesh that the camera sees. Its simpler version can lie in front of it, and then the ray started inside. 3.0% of the lit room turned black. Now such a ray may leave through the back of the mesh, and no pixel does.
 
+**What it costs.** Median milliseconds at 1920 × 1080 on Direct3D 12, one sample, while the camera sways. Before and now ran in turns:
+
+| Scene | Probes before | Probes now | Whole frame before | Whole frame now |
+|---|---:|---:|---:|---:|
+| Rooms of plain boxes | 0.13 | 0.13 | 1.33 | 1.33 |
+| Rooms of detailed models | 0.33 | 0.43 | 1.26 | 1.95 |
+| Rooms and 480 bricks, 128 draws | 0.44 | 0.59 | 2.06 | 2.39 |
+| Rooms and 480 bricks, 1,024 draws | 0.44 | 0.62 | 2.06 | 2.59 |
+| Floor from 18 m, 128 draws | 2.54 | 2.56 | 5.90 | 6.09 |
+| Floor from 18 m, 1,024 draws | 2.54 | 2.68 | 5.90 | 7.54 |
+
+The plain boxes fitted before and cost the same. The other scenes pay for walls and light that were missing. Before, the setting for more draws did not exist, so both of its rows show 128. The first frame with probes took 20 ms on the processor in place of 72 in the rooms of detailed models. Beside the bricks a whole draw took 0.5 to 0.7 ms in place of 2.4, because small steps of the camera no longer change the choice.
+
+Other programs used the card on that day. A row counts only if none of them, apart from the desktop, drew while it was taken. One to three rows stand behind each number, and one alone behind the floor before. The processor was shared too, so read its times as a rough guide.
+
 **Tried.** Rays through 1,024 draws never ran out of their 1,024 steps. With eight times as many the pictures differed by at most 0.002, at a brightness of about 1.1.
 
 **How it is checked.** [`kit-check --dense-light`](../examples/kit-check/README.md#bounce-light-among-detailed-models). The engine before this change fails it. A room without simpler versions does not fit: the lamp goes out and `diffuseLimited()` says so.
