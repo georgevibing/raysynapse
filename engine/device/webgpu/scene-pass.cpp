@@ -14,7 +14,7 @@
 
 // See own.hpp.
 EM_JS_DEPS(engine_gpu_own, "$WebGPU");
-EM_JS(int, engine_gpu_own_open, (), {
+EM_JS(int, engine_js_own_open, (), {
   const own = Module['engineOwn'] || (Module['engineOwn'] = { next: 1, lists: new Map() });
   // Work that was submitted finishes first. A buffer on its way to the program is left alone until it has arrived.
   own.end = own.end || ((thing, queue, tries) => {
@@ -24,7 +24,7 @@ EM_JS(int, engine_gpu_own_open, (), {
   own.lists.set(own.next, { made: [], look: 256 });
   return own.next++;
 });
-EM_JS(void, engine_gpu_own_add, (int list, const void* thing), {
+EM_JS(void, engine_js_own_add, (int list, const void* thing), {
   const all = Module['engineOwn'].lists.get(list);
   if (!all || !thing) return;
   all.made.push(new WeakRef(WebGPU.getJsObject(thing)));
@@ -33,11 +33,11 @@ EM_JS(void, engine_gpu_own_add, (int list, const void* thing), {
   all.look = Math.max(256, 2 * all.made.length);
 });
 // After the running call has returned. Everything that it recorded with the old one is submitted by then.
-EM_JS(void, engine_gpu_own_retire, (const void* thing, const void* queue), {
+EM_JS(void, engine_js_own_retire, (const void* thing, const void* queue), {
   const old = WebGPU.getJsObject(thing), from = WebGPU.getJsObject(queue);
   setTimeout(() => Module['engineOwn'].end(old, from, 8));
 });
-EM_JS(void, engine_gpu_own_close, (int list, const void* queue), {
+EM_JS(void, engine_js_own_close, (int list, const void* queue), {
   const own = Module['engineOwn'], all = own.lists.get(list), from = WebGPU.getJsObject(queue);
   own.lists.delete(list);
   for (const one of all?.made ?? []) {
@@ -45,6 +45,13 @@ EM_JS(void, engine_gpu_own_close, (int list, const void* queue), {
     if (thing) own.end(thing, from, 8);
   }
 });
+// Other files call these. A link with -flto finds a function of JavaScript only from the file that defines it.
+extern "C" {
+int engine_gpu_own_open() { return engine_js_own_open(); }
+void engine_gpu_own_add(int list, const void* thing) { engine_js_own_add(list, thing); }
+void engine_gpu_own_retire(const void* thing, const void* queue) { engine_js_own_retire(thing, queue); }
+void engine_gpu_own_close(int list, const void* queue) { engine_js_own_close(list, queue); }
+}
 
 namespace engine::webgpu {
 using namespace wgpu;
