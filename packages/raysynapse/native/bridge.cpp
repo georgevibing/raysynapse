@@ -123,10 +123,11 @@ class Renderer : public package::Scenery {
 
     // Pipelines. prepare() makes one from the current quality while the active one keeps drawing.
     // adopt() swaps them when preparing() is zero.
-    void prepare(const std::string& canvas, unsigned width, unsigned height, bool uncompressed) {
+    void prepare(const std::string& canvas, unsigned width, unsigned height, bool uncompressed, bool trackMemory) {
         next.reset();
         gpu::Config config{.width = width, .height = height, .shaderDirectory = shaderFolder};
         config.canvas = canvas;
+        config.trackMemory = trackMemory;
         config.forceUncompressedTextures = uncompressed;
         auto q = quality;
         q.photometric = true;
@@ -659,6 +660,7 @@ class Renderer : public package::Scenery {
         }
         throw std::invalid_argument("No state is called " + name);
     }
+    std::string memory() const { return active ? active->memory().json() : ""; }
     std::string diffuseTechnique() const {
         constexpr const char* names[]{"off", "surface", "rayTraced", "probes"};
         return active ? names[unsigned(active->diffuseLight())] : "off";
@@ -854,6 +856,6 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
         METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)
         METHOD(advance) METHOD(draw) METHOD(pick) METHOD(cast) METHOD(project)
-        METHOD(state) METHOD(diffuseTechnique) METHOD(scatterMode) METHOD(focusBlur) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(contactShadows) METHOD(contactLamps) METHOD(coatMapsLimited);
+        METHOD(state) METHOD(memory) METHOD(diffuseTechnique) METHOD(scatterMode) METHOD(focusBlur) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(contactShadows) METHOD(contactLamps) METHOD(coatMapsLimited);
 #undef METHOD
 }

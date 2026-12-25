@@ -189,7 +189,7 @@ export const classes = [
       Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
       localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
       diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', contactShadows: 'Renderer.stats', contactLamps: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
-      editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', debugDrawStats: 'Debug.stats', lost: skipped('onError hears it'), loseDevice: skipped('device.destroy() does it'), memory: skipped('C++ only for now'), layerShown: skipped('effects.finish.layer takes a name'), shows: skipped('effects.finish.layer takes a name'), layerAfter: skipped('effects.finish.layer takes a name'), virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
+      editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', debugDrawStats: 'Debug.stats', lost: skipped('onError hears it'), loseDevice: skipped('device.destroy() does it'), memory: 'Renderer.memory', layerShown: skipped('effects.finish.layer takes a name'), shows: skipped('effects.finish.layer takes a name'), layerAfter: skipped('effects.finish.layer takes a name'), virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
       hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats', focusBlur: 'Renderer.stats',
       rasterProfile: skipped('inside setQuality'), selectRaster: { skip: 'inside setQuality', overloads: 2 }, selectViews: skipped('inside setQuality'), viewProfile: skipped('inside setQuality'),
       reset: 'Renderer.resetHistory', setTargets: targets, targetStorage: targets, rasterStorage: 'Renderer.stats', present: targets, renderTo: targets,
@@ -551,5 +551,28 @@ const physics = {
   ],
 };
 
+// The animation module. See src/animation.ts and native/animation.cpp.
+const graph = 'engine/animation/graph.hpp';
+const animations = {
+  given: true,
+  rename: { Kind: 'ParameterKind', Is: 'Test' },
+  structs: ['Parameter', 'Sample', 'State', 'Condition', 'Transition', 'Mask', 'Layer', 'Marker', 'Limb', 'Look', 'Description'].map((name) => ({ name, cpp: `engine::animation::graph::${name}`, file: graph })),
+  otherStructs: { [graph]: { Event: 'AnimationEvent in src/animation.ts', RootMotion: 'in src/animation.ts' } },
+  classes: [
+    {
+      cpp: 'engine::animation::Graph', file: graph,
+      methods: { Graph: 'createGraph', rig: 'Graph.model', parameter: 'Animator.set takes the name', layer: 'Graph.layers', state: 'Animator.state', limb: 'Animator.reach takes the name', look: 'Animator.look takes the name', layers: 'Graph.layers', limbs: skipped('the page gave them'), looks: skipped('the page gave them'), stateName: 'Animator.state', weights: 'Graph.weights' },
+    },
+    {
+      cpp: 'engine::animation::Animator', file: graph,
+      methods: {
+        Animator: 'Graph.animator', bind: 'Animator.bind', graph: 'Animator.graph', set: { to: 'Animator.set', overloads: 8 }, trigger: { to: 'Animator.trigger', overloads: 2 }, reset: { to: 'Animator.reset', overloads: 2 }, get: 'Animator.get',
+        reverseEvents: 'Animator.reverseEvents', reach: 'Animator.reach', look: 'Animator.look', update: 'Animator.update', solve: 'Animator.solve', apply: 'Animator.apply', locals: 'Animator.joints', weights: 'Animator.weights',
+        rootMotion: 'Animator.rootMotion', events: 'Animator.events', state: 'Animator.state', phase: 'Animator.phase', transitioning: 'Animator.transitioning',
+      },
+    },
+  ],
+};
+
 // The WebAssembly modules of the package, each with its own table of options.
-export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp', 'engine/device/picture-layers.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground, physics };
+export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp', 'engine/device/picture-layers.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground, physics, animation: animations };

@@ -10,7 +10,7 @@ export interface NativeRenderer {
   root(name: string): number;
   useBudget(): void;
   clearDraft(name: string): void;
-  prepare(canvas: string, width: number, height: number, uncompressed: boolean): void;
+  prepare(canvas: string, width: number, height: number, uncompressed: boolean, trackMemory: boolean): void;
   preparing(): number;
   compiling(): number;
   started(): boolean;
@@ -159,6 +159,7 @@ export interface NativeRenderer {
   cameraDistance(): number;
   whyCamera(): string;
   state(name: string): number;
+  memory(): string;
   diffuseTechnique(): string;
   scatterMode(): string;
   focusBlur(): string;
@@ -177,6 +178,16 @@ interface Functions {
   defaultsOf(index: number): number;
   layoutTable(): number;
   layoutSize(): number;
+  profileStart(target: number, hitch: number, hold: boolean, frames: number, spans: number): void;
+  profileStop(): void;
+  profileRuns(): boolean;
+  profileFrame(): void;
+  profileSkip(): void;
+  profileName(text: string): number;
+  profileOpen(name: number): void;
+  profileClose(): void;
+  profileCount(name: number, value: number): void;
+  profileText(kind: number, newest: number): string;
 }
 interface Module extends Functions, Runtime {
   Renderer: new (gpuAnimation: boolean) => NativeRenderer & { delete(): void };

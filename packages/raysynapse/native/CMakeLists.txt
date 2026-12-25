@@ -26,8 +26,8 @@ add_subdirectory("${root}/engine" engine)
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -flto")
 
 set(output "${CMAKE_BINARY_DIR}/package")
-add_executable(raysynapse bridge.cpp cameras.cpp scenery.cpp)
-set_source_files_properties(cameras.cpp scenery.cpp PROPERTIES COMPILE_OPTIONS -Os) # They run once a frame.
+add_executable(raysynapse bridge.cpp cameras.cpp profiler.cpp scenery.cpp)
+set_source_files_properties(cameras.cpp profiler.cpp scenery.cpp PROPERTIES COMPILE_OPTIONS -Os) # They run once a frame.
 target_compile_features(raysynapse PRIVATE cxx_std_23)
 target_compile_options(raysynapse PRIVATE -Wall -Wextra)
 target_link_libraries(raysynapse PRIVATE engine::assets-stream engine::device engine::stage embind)
@@ -58,6 +58,7 @@ small_module(save 1MB "" web)
 small_module(navigation 4MB "" web,worker)
 small_module(physics 16MB "" web,worker)
 target_link_libraries(raysynapse-physics PRIVATE engine::animation) # Characters that fall.
+small_module(animation 1MB "" web,worker)
 
 # Shader programs stay outside the module, in one file for each group of settings. The library
 # fetches the groups that the chosen quality draws with. src/shaders.ts names the same groups.

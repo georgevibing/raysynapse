@@ -7,6 +7,7 @@ export { Debug, type DebugChannel, type DebugOptions, type DebugPlace } from './
 export type { DebugTarget, DebugWords } from './sheet.js';
 export type { Pose } from './pose.js';
 export { Cameras, Film, OrbitCamera, Rail, type Shot, type Walls } from './cameras.js';
+export { Profiler, type MemoryReport, type MemoryUse, type ProfileHitch, type ProfileReport, type ProfileRow, type ProfilerSettings } from './profiler.js';
 export { Quaternion, Vector3 } from './math.js';
 export { RaySynapseError, type ErrorCode } from './errors.js';
 export { reset } from './options.js';

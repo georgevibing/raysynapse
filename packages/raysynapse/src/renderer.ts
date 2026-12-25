@@ -10,6 +10,7 @@ import { Lights, Model, SceneObject, type Light, type SpawnOptions } from './obj
 import { enums, type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
 import { assign, makeView, snapshot } from './options.js';
 import { daylight, effectsOf, levels, look, reserved, wideMaps } from './presets.js';
+import { Profiler, readMemory, type MemoryReport } from './profiler.js';
 import { draftGround, Fires, Level as SceneLevel, Terrain, type Fire, type FireOptions, type LevelOptions, type TerrainOptions } from './scenery.js';
 import { groupsFor } from './shaders.js';
 import { applySky, type SkyOptions, type SkySource } from './sky.js';
@@ -35,6 +36,8 @@ export interface RendererOptions {
   readonly animation?: 'gpu' | 'cpu';
   /** `'auto'` follows the size of the canvas on the page. With `'manual'` you call `resize`. @defaultValue 'auto' */
   readonly resize?: 'auto' | 'manual';
+  /** Keep a list of what lies in graphics memory, by name, for {@link Renderer.memory}. For development. @defaultValue false */
+  readonly trackMemory?: boolean;
   /** Folder that serves `raysynapse.wasm`, `shaders/` and `codecs/`, for example on a CDN. Beside the script by default. */
   readonly assetBase?: string | URL;
   /** Stop creating the renderer, or dispose it later. */
@@ -204,6 +207,8 @@ export class Renderer {
   readonly lightGrid: LightGrid;
   /** Lines, boxes, words and other shapes for whoever makes the game. */
   readonly debug: Debug;
+  /** Where the time of a frame goes. */
+  readonly profiler: Profiler;
   /** The soft shade around characters. It draws when `bodyShadeDistance` is above 0. */
   readonly bodyShade: BodyShade;
   /** What {@link checkSupport} found for this device. */
@@ -225,6 +230,7 @@ export class Renderer {
   readonly #fires: Fires;
   readonly #onError: (error: RaySynapseError) => void;
   readonly #limit: number;
+  readonly #tracked: boolean;
   readonly #base: string | URL | undefined;
   readonly #ending: { ending: boolean; done: Promise<void> };
   readonly #refused = new Set<string>();
@@ -258,6 +264,8 @@ export class Renderer {
     this.#native = native;
     this.#ending = ending;
     this.#base = options.assetBase;
+    this.#tracked = options.trackMemory === true;
+    this.profiler = new Profiler(native);
     this.#limit = started.device.limits.maxTextureDimension2D;
     this.#onError = options.onError ?? ((error) => console.error(error));
     this._inside = {
@@ -323,7 +331,7 @@ export class Renderer {
     const { canvas, signal, assetBase } = options;
     if (typeof document === 'undefined') fail('unsupported', 'RaySynapse draws in a browser. Call createRenderer from code that runs in the page, not on the server');
     if (!(canvas instanceof HTMLCanvasElement)) fail('option', 'createRenderer needs { canvas } with a <canvas> element of the page');
-    const known: Record<keyof RendererOptions, true> = { canvas: true, quality: true, sky: true, skyOptions: true, effects: true, lighting: true, budget: true, pipeline: true, animation: true, resize: true, assetBase: true, signal: true, onError: true };
+    const known: Record<keyof RendererOptions, true> = { canvas: true, quality: true, sky: true, skyOptions: true, effects: true, lighting: true, budget: true, pipeline: true, animation: true, resize: true, trackMemory: true, assetBase: true, signal: true, onError: true };
     for (const key of Object.keys(options)) if (!Object.hasOwn(known, key)) fail('option', `createRenderer has no option ${key}. It takes ${Object.keys(known).join(', ')}`);
     for (const [name, allowed] of [['quality', ['auto', 'low', 'medium', 'high']], ['animation', ['gpu', 'cpu']], ['resize', ['auto', 'manual']]] as const)
       if (options[name] !== undefined && !(allowed as readonly string[]).includes(options[name]!)) fail('option', `${name} takes ${allowed.map((v) => `'${v}'`).join(', ')}, not '${options[name]}'`);
@@ -620,17 +628,21 @@ export class Renderer {
     const slower = passed > 0 && !this.#preparing ? this.#auto?.frame(passed) : null;
     if (slower) this.#useLevel(slower.preset);
     this.#time += seconds;
-    this.#callback?.(seconds, this.#time);
+    this.profiler._frame();
+    this.profiler.measure('Game', () => this.#callback?.(seconds, this.#time));
     if (!this.#frame || this.#disposed) return; // The callback stopped or disposed it.
     try {
-      this.render(seconds);
+      this.#draw(seconds, false);
     } catch (error) {
       if (!(error instanceof RaySynapseError)) throw error;
       this.#report(error); // The last good picture stays, and the next frame tries again.
     }
   };
   /** Advance animations by `seconds` and draw one frame. Only for a loop of your own instead of {@link start}. */
-  render(seconds = 0): void { this.#draw(seconds, false); }
+  render(seconds = 0): void {
+    if (!this.#callback) this.profiler._frame();
+    this.#draw(seconds, false);
+  }
   #draw(seconds: number, again: boolean): void {
     this.#alive();
     if (!(seconds >= 0 && Number.isFinite(seconds))) fail('option', `render takes seconds from 0, not ${String(seconds)}`);
@@ -709,6 +721,13 @@ export class Renderer {
     });
   }
 
+  /** What lies in graphics memory, by name with the option `trackMemory`. It sorts a list, so ask once a second and not in every frame. */
+  memory(): MemoryReport | null {
+    this.#alive();
+    const text = this.#started ? this.#native.run('memory') : '';
+    return text ? readMemory(text) : null;
+  }
+
   // ---- End ----
 
   get disposed(): boolean { return this.#disposed; }
@@ -716,6 +735,7 @@ export class Renderer {
   dispose(): Promise<void> {
     if (this.#disposed) return this.#ending.done;
     this.stop();
+    this.profiler.stop();
     this.#disposed = true;
     this.#ending.ending = true;
     this.#watch?.disconnect();
@@ -864,7 +884,7 @@ export class Renderer {
   }
   /** Start a pipeline for the current quality. `when` picks the moment. */
   #make(when: (run: () => void) => void | Promise<void>): Promise<void> {
-    return this.#native.withShaders(groupsFor(this.#quality, this.#native.run('drawsSky'), this.#ground), () => when(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false)));
+    return this.#native.withShaders(groupsFor(this.#quality, this.#native.run('drawsSky'), this.#ground), () => when(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false, this.#tracked)));
   }
   /** Make another pipeline while this one keeps drawing, and change over between two frames. */
   async #remake(): Promise<void> {
