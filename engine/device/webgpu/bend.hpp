@@ -2,6 +2,7 @@
 
 #include "scene-pass.hpp"
 #include "../../render/bend.hpp"
+#include "timing.hpp"
 #include <stdexcept>
 
 namespace engine::webgpu {
@@ -27,7 +28,7 @@ class BendPass {
             maxVertices > size_t(limits.maxComputeWorkgroupsPerDimension) * 128)
             throw std::invalid_argument("Invalid bend allocation");
         const auto allocate = [&](BufferUsage usage, size_t bytes) {
-            BufferDescriptor desc{.usage = usage, .size = bytes};
+            BufferDescriptor desc{.label = "Bending", .usage = usage, .size = bytes};
             return device.CreateBuffer(&desc);
         };
         vertices = bindPose.size();
@@ -58,7 +59,7 @@ class BendPass {
         if (offset > extent || offset % sizeof(render::Vertex) || bytes > extent - offset)
             throw std::invalid_argument("Invalid bend target");
         queue.WriteBuffer(slot.field, 0, &job, sizeof(job));
-        auto pass = encoder.BeginComputePass();
+        auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Bend"});
         pass.SetPipeline(pipeline);
         pass.SetBindGroup(0, slot.group);
         pass.DispatchWorkgroups(groups, 1, 1);

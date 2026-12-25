@@ -60,10 +60,12 @@ static_assert(unsigned(engine::navigation::Doing::arrived) == 4);
 static_assert(unsigned(engine::navigation::Doing::stopped) == 5);
 static_assert(unsigned(engine::navigation::Is::complete) == 0);
 static_assert(unsigned(engine::navigation::Is::ends) == 1);
-static_assert(unsigned(engine::navigation::Is::none) == 2);
+static_assert(unsigned(engine::navigation::Is::notLoaded) == 2);
+static_assert(unsigned(engine::navigation::Is::none) == 3);
 static_assert(unsigned(engine::navigation::Why::nothing) == 0);
 static_assert(unsigned(engine::navigation::Why::unreachable) == 1);
 static_assert(unsigned(engine::navigation::Why::noGround) == 2);
+static_assert(unsigned(engine::navigation::Why::notLoaded) == 3);
 
 static_assert(complete<engine::navigation::Body>({PACKAGE_FIELD(engine::navigation::Body, radius), PACKAGE_FIELD(engine::navigation::Body, height), PACKAGE_FIELD(engine::navigation::Body, step), PACKAGE_FIELD(engine::navigation::Body, slope)}),
               "packages/raysynapse/generate.mjs missed a field of engine::navigation::Body");
@@ -94,7 +96,7 @@ static_assert(kindOf<decltype(engine::navigation::Reach::side)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::navigation::Reach::up)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::navigation::Reach::down)>() == Kind::f32);
 
-static_assert(complete<engine::navigation::LinkSettings>({PACKAGE_FIELD(engine::navigation::LinkSettings, from), PACKAGE_FIELD(engine::navigation::LinkSettings, to), PACKAGE_FIELD(engine::navigation::LinkSettings, seconds), PACKAGE_FIELD(engine::navigation::LinkSettings, kind), PACKAGE_FIELD(engine::navigation::LinkSettings, both), PACKAGE_FIELD(engine::navigation::LinkSettings, room), PACKAGE_FIELD(engine::navigation::LinkSettings, reach)}),
+static_assert(complete<engine::navigation::LinkSettings>({PACKAGE_FIELD(engine::navigation::LinkSettings, from), PACKAGE_FIELD(engine::navigation::LinkSettings, to), PACKAGE_FIELD(engine::navigation::LinkSettings, seconds), PACKAGE_FIELD(engine::navigation::LinkSettings, kind), PACKAGE_FIELD(engine::navigation::LinkSettings, both), PACKAGE_FIELD(engine::navigation::LinkSettings, room), PACKAGE_FIELD(engine::navigation::LinkSettings, reach), PACKAGE_FIELD(engine::navigation::LinkSettings, fromOn), PACKAGE_FIELD(engine::navigation::LinkSettings, toOn), PACKAGE_FIELD(engine::navigation::LinkSettings, gap), PACKAGE_FIELD(engine::navigation::LinkSettings, wait)}),
               "packages/raysynapse/generate.mjs missed a field of engine::navigation::LinkSettings");
 static_assert(kindOf<decltype(engine::navigation::LinkSettings::from)>() == Kind::vec3);
 static_assert(kindOf<decltype(engine::navigation::LinkSettings::to)>() == Kind::vec3);
@@ -103,6 +105,8 @@ static_assert(kindOf<decltype(engine::navigation::LinkSettings::kind)>() == Kind
 static_assert(kindOf<decltype(engine::navigation::LinkSettings::both)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::navigation::LinkSettings::room)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::navigation::LinkSettings::reach)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::LinkSettings::gap)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::LinkSettings::wait)>() == Kind::f32);
 
 static_assert(complete<engine::navigation::Stats>({PACKAGE_FIELD(engine::navigation::Stats, tiles), PACKAGE_FIELD(engine::navigation::Stats, polygons), PACKAGE_FIELD(engine::navigation::Stats, islands), PACKAGE_FIELD(engine::navigation::Stats, waiting), PACKAGE_FIELD(engine::navigation::Stats, searched), PACKAGE_FIELD(engine::navigation::Stats, step), PACKAGE_FIELD(engine::navigation::Stats, bytes)}),
               "packages/raysynapse/generate.mjs missed a field of engine::navigation::Stats");
@@ -114,7 +118,7 @@ static_assert(kindOf<decltype(engine::navigation::Stats::searched)>() == Kind::u
 static_assert(kindOf<decltype(engine::navigation::Stats::step)>() == Kind::u64);
 static_assert(kindOf<decltype(engine::navigation::Stats::bytes)>() == Kind::u32);
 
-static_assert(complete<engine::navigation::AgentSettings>({PACKAGE_FIELD(engine::navigation::AgentSettings, at), PACKAGE_FIELD(engine::navigation::AgentSettings, radius), PACKAGE_FIELD(engine::navigation::AgentSettings, speed), PACKAGE_FIELD(engine::navigation::AgentSettings, acceleration), PACKAGE_FIELD(engine::navigation::AgentSettings, turning), PACKAGE_FIELD(engine::navigation::AgentSettings, weight), PACKAGE_FIELD(engine::navigation::AgentSettings, who), PACKAGE_FIELD(engine::navigation::AgentSettings, driven), PACKAGE_FIELD(engine::navigation::AgentSettings, crosses), PACKAGE_FIELD(engine::navigation::AgentSettings, tag)}),
+static_assert(complete<engine::navigation::AgentSettings>({PACKAGE_FIELD(engine::navigation::AgentSettings, at), PACKAGE_FIELD(engine::navigation::AgentSettings, on), PACKAGE_FIELD(engine::navigation::AgentSettings, radius), PACKAGE_FIELD(engine::navigation::AgentSettings, speed), PACKAGE_FIELD(engine::navigation::AgentSettings, acceleration), PACKAGE_FIELD(engine::navigation::AgentSettings, turning), PACKAGE_FIELD(engine::navigation::AgentSettings, weight), PACKAGE_FIELD(engine::navigation::AgentSettings, who), PACKAGE_FIELD(engine::navigation::AgentSettings, driven), PACKAGE_FIELD(engine::navigation::AgentSettings, crosses), PACKAGE_FIELD(engine::navigation::AgentSettings, tag)}),
               "packages/raysynapse/generate.mjs missed a field of engine::navigation::AgentSettings");
 static_assert(kindOf<decltype(engine::navigation::AgentSettings::at)>() == Kind::vec3);
 static_assert(kindOf<decltype(engine::navigation::AgentSettings::radius)>() == Kind::f32);
@@ -126,7 +130,7 @@ static_assert(kindOf<decltype(engine::navigation::AgentSettings::driven)>() == K
 static_assert(kindOf<decltype(engine::navigation::AgentSettings::crosses)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::navigation::AgentSettings::tag)>() == Kind::u64);
 
-static_assert(complete<engine::navigation::Go>({PACKAGE_FIELD(engine::navigation::Go, stop), PACKAGE_FIELD(engine::navigation::Go, pace)}),
+static_assert(complete<engine::navigation::Go>({PACKAGE_FIELD(engine::navigation::Go, stop), PACKAGE_FIELD(engine::navigation::Go, pace), PACKAGE_FIELD(engine::navigation::Go, on)}),
               "packages/raysynapse/generate.mjs missed a field of engine::navigation::Go");
 static_assert(kindOf<decltype(engine::navigation::Go::stop)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::navigation::Go::pace)>() == Kind::f32);
@@ -144,7 +148,7 @@ inline constexpr std::uint32_t layout[]{
     sizeof(engine::navigation::Settings), std::uint32_t(offsetof(engine::navigation::Settings, body)), std::uint32_t(offsetof(engine::navigation::Settings, cell)), std::uint32_t(offsetof(engine::navigation::Settings, rise)), std::uint32_t(offsetof(engine::navigation::Settings, tile)), std::uint32_t(offsetof(engine::navigation::Settings, smallest)), std::uint32_t(offsetof(engine::navigation::Settings, searched)),
     sizeof(engine::navigation::Who), std::uint32_t(offsetof(engine::navigation::Who, keys)), std::uint32_t(offsetof(engine::navigation::Who, links)), std::uint32_t(offsetof(engine::navigation::Who, speed)),
     sizeof(engine::navigation::Reach), std::uint32_t(offsetof(engine::navigation::Reach, side)), std::uint32_t(offsetof(engine::navigation::Reach, up)), std::uint32_t(offsetof(engine::navigation::Reach, down)),
-    sizeof(engine::navigation::LinkSettings), std::uint32_t(offsetof(engine::navigation::LinkSettings, from)), std::uint32_t(offsetof(engine::navigation::LinkSettings, to)), std::uint32_t(offsetof(engine::navigation::LinkSettings, seconds)), std::uint32_t(offsetof(engine::navigation::LinkSettings, kind)), std::uint32_t(offsetof(engine::navigation::LinkSettings, both)), std::uint32_t(offsetof(engine::navigation::LinkSettings, room)), std::uint32_t(offsetof(engine::navigation::LinkSettings, reach)),
+    sizeof(engine::navigation::LinkSettings), std::uint32_t(offsetof(engine::navigation::LinkSettings, from)), std::uint32_t(offsetof(engine::navigation::LinkSettings, to)), std::uint32_t(offsetof(engine::navigation::LinkSettings, seconds)), std::uint32_t(offsetof(engine::navigation::LinkSettings, kind)), std::uint32_t(offsetof(engine::navigation::LinkSettings, both)), std::uint32_t(offsetof(engine::navigation::LinkSettings, room)), std::uint32_t(offsetof(engine::navigation::LinkSettings, reach)), std::uint32_t(offsetof(engine::navigation::LinkSettings, gap)), std::uint32_t(offsetof(engine::navigation::LinkSettings, wait)),
     sizeof(engine::navigation::Stats), std::uint32_t(offsetof(engine::navigation::Stats, tiles)), std::uint32_t(offsetof(engine::navigation::Stats, polygons)), std::uint32_t(offsetof(engine::navigation::Stats, islands)), std::uint32_t(offsetof(engine::navigation::Stats, waiting)), std::uint32_t(offsetof(engine::navigation::Stats, searched)), std::uint32_t(offsetof(engine::navigation::Stats, step)), std::uint32_t(offsetof(engine::navigation::Stats, bytes)),
     sizeof(engine::navigation::AgentSettings), std::uint32_t(offsetof(engine::navigation::AgentSettings, at)), std::uint32_t(offsetof(engine::navigation::AgentSettings, radius)), std::uint32_t(offsetof(engine::navigation::AgentSettings, speed)), std::uint32_t(offsetof(engine::navigation::AgentSettings, acceleration)), std::uint32_t(offsetof(engine::navigation::AgentSettings, turning)), std::uint32_t(offsetof(engine::navigation::AgentSettings, weight)), std::uint32_t(offsetof(engine::navigation::AgentSettings, driven)), std::uint32_t(offsetof(engine::navigation::AgentSettings, crosses)), std::uint32_t(offsetof(engine::navigation::AgentSettings, tag)),
     sizeof(engine::navigation::Go), std::uint32_t(offsetof(engine::navigation::Go, stop)), std::uint32_t(offsetof(engine::navigation::Go, pace)),

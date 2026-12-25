@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../render/memory.hpp"
+#include "../lost-device.hpp"
 #include <windows.h>
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
@@ -9,10 +11,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::gpu::d3d12 {
 
@@ -26,7 +31,42 @@ constexpr DXGI_FORMAT HDR_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT VELOCITY_FORMAT = DXGI_FORMAT_R16G16_FLOAT;
 constexpr DXGI_FORMAT DEPTH_FORMAT = DXGI_FORMAT_D32_FLOAT;
 
+// Throws when a call has failed, and DeviceLost when the graphics card has stopped.
 void check(HRESULT result, std::string_view action);
+
+// Writes on the graphics card which pass has begun and which has ended, into memory that stays when the
+// device is gone.
+class PassMarks {
+  public:
+    static constexpr UINT SLOTS = 8, PASSES = 256;
+
+    void create(ID3D12Device5& device); // Where the card cannot do it, nothing is marked.
+    [[nodiscard]] bool ready() const { return buffer != nullptr; }
+    // The passes of one submission.
+    void open();
+    void close() { recording = false; }
+    // PASSES when this pass is not marked.
+    UINT begin(List& list, const char* name);
+    void end(List& list, UINT pass);
+    void tell(gpu::LostDevice& about) const;
+
+  private:
+    struct Release {
+        void operator()(void* pointer) const noexcept { VirtualFree(pointer, 0, MEM_RELEASE); }
+    };
+    struct Slot {
+        std::vector<const char*> names; // Literals.
+        UINT ticket = 0;
+    };
+    void write(List& list, UINT place, D3D12_WRITEBUFFERIMMEDIATE_MODE mode) const;
+
+    std::unique_ptr<void, Release> memory; // Goes last.
+    ComPtr<ID3D12Heap> heap;
+    Resource buffer;
+    std::array<Slot, SLOTS> slots;
+    UINT ticket = 0;
+    bool recording = false;
+};
 
 class Descriptors {
   public:
@@ -43,7 +83,11 @@ class Descriptors {
 
 class Context {
   public:
-    explicit Context(bool validate, DXGI_GPU_PREFERENCE preference = DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE);
+    struct Choice {
+        bool validate = false, validateShaders = false, mark = false, software = false, follow = false;
+        DXGI_GPU_PREFERENCE preference = DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
+    };
+    explicit Context(const Choice& choice);
     ~Context();
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;
@@ -56,6 +100,7 @@ class Context {
     bool raytracing = false;
     bool tearing = false;
     bool notZeroed = false; // New memory can come without being cleared, which is quicker.
+    PassMarks marks;
 
     // Submissions own all referenced resources until their fence completes.
     [[nodiscard]] UINT64 submit(List& list);
@@ -65,7 +110,15 @@ class Context {
     [[nodiscard]] bool finished(UINT64 serial) const { return fence->GetCompletedValue() >= serial; }
     void drain();
     void diagnostics();
+    // Nothing while the device works.
+    [[nodiscard]] std::optional<gpu::LostDevice> lost() const;
+    // Of any context that has stopped.
+    [[nodiscard]] static std::optional<gpu::LostDevice> anyLost();
+    [[nodiscard]] static bool any(); // Whether one exists now.
     [[nodiscard]] UINT64 allocated() const;
+    // Keeps the object in the list of what lies in memory until it is gone. Does nothing unless Choice::follow.
+    void follow(ID3D12Object& object, std::string label, render::MemoryKind kind, UINT64 bytes) const;
+    [[nodiscard]] render::MemoryReport memory() const;
     [[nodiscard]] Resource create(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state,
                                   D3D12_HEAP_TYPE heap, std::wstring_view label,
                                   const D3D12_CLEAR_VALUE* clear = nullptr) const;
@@ -83,6 +136,10 @@ class Context {
     };
     std::unique_ptr<void, CloseEvent> event;
     UINT64 submitted = 0;
+    std::shared_ptr<struct FollowedMemory> followed;
+    std::map<std::string, unsigned> heard; // Messages of the debug layer, and how often each came.
+    // Passes the stored messages on and returns the first error.
+    std::string messages();
 };
 
 D3D12_RESOURCE_DESC bufferDesc(UINT64 bytes, D3D12_RESOURCE_FLAGS flags);

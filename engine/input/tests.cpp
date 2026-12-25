@@ -3,6 +3,7 @@
 #include "hid.hpp"
 #include "input.hpp"
 #include "table.hpp"
+#include "time-keys.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -975,7 +976,42 @@ void pads() {
 }
 } // namespace
 
+void pausing() {
+    Devices devices;
+    engine::render::TimeControl time;
+    const auto frame = [&](Key key, bool down) {
+        devices.post(devices.keyboard(), key, down ? 1.f : 0.f);
+        devices.advance(1. / 60);
+        drive(time, devices);
+        return time.advance(.5f);
+    };
+    check(frame(Key::w, true) == .5f && !time.paused(), "another key does nothing");
+    check(frame(Key::p, true) == 0 && time.paused(), "P stops the game");
+    check(frame(Key::none, false) == 0 && time.paused(), "a held key counts once");
+    check(frame(Key::p, false) == 0 && frame(Key::n, true) == time.stepSeconds, "N moves it by one frame");
+    check(frame(Key::n, false) == 0 && frame(Key::p, true) == .5f && !time.paused(), "P lets it go on");
+    (void)frame(Key::p, false);
+    engine::render::DebugHistory past;
+    engine::render::DebugDraw draws;
+    for (int i = 0; i < 5; ++i)
+        (void)past.show(draws, i, {640, 360});
+    const auto look = [&](Key key, bool down) {
+        devices.post(devices.keyboard(), key, down ? 1.f : 0.f);
+        devices.advance(1. / 60);
+        drive(past, time, devices);
+        (void)past.show(draws, 4, {640, 360});
+    };
+    look(Key::comma, true), look(Key::none, false);
+    check(past.looking() && time.paused() && past.text().starts_with("1.00 s ago"), "comma pauses and shows the frame before");
+    look(Key::comma, false), look(Key::period, true);
+    check(!past.looking() && time.paused(), "period goes forward again");
+    look(Key::period, false), time.pause(false);
+    devices.write(true);
+    check(frame(Key::p, true) == .5f && !time.paused(), "who writes a p stops nothing");
+}
+
 int main() {
+    pausing();
     pads();
     remapping(), savedControls(), recordings();
     handover(), menuOpensWhileWalking(), chordAcrossSets(), joinWhileHeld(), toggleEndsWithItsSet();

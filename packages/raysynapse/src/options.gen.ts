@@ -37,6 +37,8 @@ export type LightMethod = 'exhaustive' | 'tiled' | 'clustered';
 export type OcclusionQuality = 'low' | 'medium' | 'high' | 'traced';
 /** Edge filter for shadow pages, from best looking to cheapest. */
 export type PageFilter = 'soft' | 'compact' | 'hard';
+/** What a camera shows instead of the finished picture, to find out why it looks as it does. */
+export type PictureLayer = 'finished' | 'brightness' | 'motion' | 'depth' | 'history' | 'headroom' | 'normals' | 'textureDetail' | 'overdraw' | 'baseColor' | 'roughness' | 'metalness' | 'occlusion' | 'emission' | 'triangles' | 'facing' | 'objects' | 'textureSpace' | 'sunMaps' | 'light' | 'faults';
 /** Steps along each ray and binary refinements of its first crossing. */
 export type ReflectionQuality = 'low' | 'medium' | 'high';
 /** One request. */
@@ -513,7 +515,12 @@ export interface Finish {
    */
   bloom: number;
   /**
-   * 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
+   * Show one layer of the picture.
+   * @defaultValue 'finished'
+   */
+  layer: PictureLayer;
+  /**
+   * The number of a PictureLayer, for code from before `layer`. A layer wins.
    * @defaultValue 0
    */
   debug: number;
@@ -1923,6 +1930,7 @@ export const enums: Readonly<Record<string, readonly (readonly [name: string, va
   LightMethod: [['exhaustive', 0], ['tiled', 1], ['clustered', 2]],
   OcclusionQuality: [['low', 0], ['medium', 1], ['high', 2], ['traced', 3]],
   PageFilter: [['soft', 0], ['compact', 1], ['hard', 2]],
+  PictureLayer: [['finished', 0], ['brightness', 1], ['motion', 2], ['depth', 3], ['history', 4], ['headroom', 5], ['normals', 6], ['textureDetail', 7], ['overdraw', 8], ['baseColor', 9], ['roughness', 10], ['metalness', 11], ['occlusion', 12], ['emission', 13], ['triangles', 14], ['facing', 15], ['objects', 16], ['textureSpace', 17], ['sunMaps', 18], ['light', 32], ['faults', 33]],
   ReflectionQuality: [['low', 0], ['medium', 1], ['high', 2]],
   ReflectionTechnique: [['automatic', 0], ['screen', 1], ['off', 2], ['planar', 3]],
   Sampling: [['single', 0], ['temporal', 1], ['progressive', 2]],
@@ -2030,6 +2038,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['contrast', 'f32'],
     ['saturation', 'f32'],
     ['bloom', 'f32'],
+    ['layer', 'enum', 'PictureLayer'],
     ['debug', 'i32'],
     ['focusDistance', 'f32'],
     ['defocus', 'f32'],

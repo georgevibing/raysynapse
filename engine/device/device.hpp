@@ -47,7 +47,18 @@ struct Config {
     std::filesystem::path shaderDirectory;  // Directory containing staged .dxil (Windows) or .wgsl (Web) shaders.
     void* window = nullptr; // A borrowed HWND on Windows. Null selects offscreen rendering.
     std::string canvas = "#view";           // CSS selector for the WebGPU canvas on the web.
-    bool debug = false;                     // Enable D3D12 debug layer validation on Windows.
+    // Windows only: check every call with the debug layer of Windows Graphics Tools. What it finds goes to the
+    // active render::Log, or to the standard error output. An error throws. In a debugger it stops at the call.
+    bool debug = false;
+    // With `debug`: also check what shaders read and write. Very slow.
+    bool debugShaders = false;
+    // Windows only: mark the passes of a frame on the graphics card, so that DeviceLost can name the one in
+    // which it stopped. Costs two small writes for each pass. On with `debug`. See docs/graphics-failures.md.
+    bool markPasses = false;
+    // Keep a list of what lies in graphics memory, by name, for Pipeline::memory(). See docs/memory.md.
+    bool trackMemory = false;
+    // Windows only: draw with the processor (WARP), for a test on a computer without a graphics card. Very slow.
+    bool softwareAdapter = false;
     // Offscreen clear hint in scene units. Match Lighting::clear or the clear passed to present.
     // The D3D12 HDR output encodes the hint at the configured paper white.
     glm::vec4 offscreenClear = Lighting{}.clear;

@@ -23,6 +23,8 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [break-a-wall](break-a-wall.md) — Throw a ball through a wall and blow up the rest.
 - [guards-and-chase](guards-and-chase.md) — Let guards patrol, run after the player and give up again.
 - [people-with-errands](people-with-errands.md) — Fill a street with people who walk around each other and around crates.
+- [lift-between-floors](lift-between-floors.md) — Let people wait for a lift, ride it and step off.
+- [world-in-parts](world-in-parts.md) — Load the ground around the player and find ways through the whole world.
 - [float-and-swim](float-and-swim.md) — Drop crates into a lake with waves and swim through it.
 - [rewind-time](rewind-time.md) — Hold a key and everything that fell flies back.
 - [load-unload-level](load-unload-level.md) — Load a `.pack` zone and unload it to reclaim GPU memory.
@@ -68,5 +70,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [film-from-blender](film-from-blender.md) — Play the cameras that move in the Blender level.
 - [change-quality-slow-device](change-quality-slow-device.md) — Select prepared settings when `host::preset` changes.
 - [loading-state](loading-state.md) — Stream packs with `assets::Stream` and wait for WebGPU shader compilation.
+- [tune-while-playing](tune-while-playing.md) — Change values in the running game and keep them in a file.
+- [find-slow-frames](find-slow-frames.md) — Record the game and save a timeline of every frame.
 - [report-error-to-player](report-error-to-player.md) — Catch stage/reload errors into `Game::problem` without crashing.
 - [save-screenshot](save-screenshot.md) — Capture PNGs on Windows or via `./dev shot` on both players.

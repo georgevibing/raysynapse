@@ -1838,11 +1838,15 @@ Guide: [Find the way](../navigation.md).
 
 **The same steps everywhere.** A thread on Windows, or a slice of `update` in the browser, builds the tiles. When they count does not depend on how fast that was: each batch gets the number of a step from the size of its work, and `update` waits for the thread if it is late. So a run and its replay see the new ground in the same step. Sine, cosine, sorting and the order of tables are our own where platforms differ, and fused multiplications are off. Tests pin the sums of the ground and of whole crowds, and both builds have the same.
 
-**The shortest way.** Most games search from polygon to polygon and pull the way straight afterwards, which can leave it on the wrong side of a building. [The search](../../engine/navigation/search.cpp) follows [Polyanya](https://www.ijcai.org/proceedings/2017/0070.pdf): each step is what one can see of an edge from the last corner. So the first way that arrives is the shortest one. The ends of blind alleys are marked when ground is built, and the search does not enter them. Where the price of the ground changes, it tries a few places along the border, which is why such ways can be a little longer than the best one. A link is one more step, with its seconds and with the time of the queue in front of it.
+**The shortest way.** Most games search from polygon to polygon and pull the way straight afterwards, which can leave it on the wrong side of a building. [The search](../../engine/navigation/search.cpp) follows [Polyanya](https://www.ijcai.org/proceedings/2017/0070.pdf): each step is what one can see of an edge from the last corner. So the first way that arrives is the shortest one. Points nearer than a millimetre are one point to it, and a line that is moved to such a point may still turn there. The ends of blind alleys are marked when ground is built, and the search does not enter them. Where the price of the ground changes, it tries a few places along the border, which is why such ways can be a little longer than the best one. A link is one more step, with its seconds and with the time of the queue in front of it.
 
 **What hangs together** is known before anybody searches, so a goal without a way costs next to nothing. Each tile falls into pieces, and pieces that touch or have a link between them carry the same label. After a change only the pieces around it are looked at. If they may have come apart, [a search from each side](../../engine/navigation/joined.cpp) goes on in turns until the sides meet or one of them has seen everything, and that one gets a new label. So a wall costs what the smaller part has, not the whole world. Blind alleys and corners are kept up to date the same way.
 
 **Long ways in short steps.** `update` goes through a number of polygons and then stops. A search that is not done keeps its state and goes on in the next step with half of the work, while new questions share the other half. If the ground changes meanwhile it starts again with twice the work in each step, so it always ends. An agent sets out straight for its goal until its way is there.
+
+**Ground that moves.** Each platform is a space of its own beside the world. Its tiles stand in the same table, four million places further on, so tiles of two spaces are never neighbours and nothing else treats them in a special way. All numbers on deck are those of the ship at rest, which is why a crowd on a ship that turns does the same as on one that lies still, to the last bit. Only questions, answers and agents are turned into the world and back. A search takes the poses as they were when it began, and sees its goal and all short cuts from the space it is in. A link leads from one space to another. The search goes over it at any time, and an agent waits in its queue until the two ends are near each other in the world.
+
+**A world that is not all there.** [The overview](../../engine/navigation/overview.cpp) cuts the world into square regions. A room is ground of one region that hangs together inside of it, and gates lead from room to room: stretches of a border, and links. It keeps the metres between the gates of each room and an outline of every room in cells of a metre. When the ground that is loaded has no way, a search from gate to gate says whether the whole world has one. The path then ends at the last gate that can be reached, or where the loaded ground ends beside a tile that is missing. If all of the next room is there, a door or an obstacle is the reason, and the answer is that there is no way. Without an overview the map remembers which tiles it has had. `stream` and `unload` do three tiles in each step and more when many wait. They hold back for up to ten steps while a long search is on, since that starts again when the ground changes.
 
 **A crowd in one step.** Each agent looks at the next corner of its way and at up to a few neighbours. [The step](../../engine/navigation/walkers.hpp) tries speeds in directions around the wish and takes the one with the least cost: away from the wish, towards a bump, towards a wall. Both sides of a meeting take half of the way around, and both choose the same side. Then bodies that still touch are pushed apart, and the ground has the last word, so nobody is pushed through a wall. All of them decide from the same picture of the last step.
 
@@ -2059,6 +2063,140 @@ Guide: [Count frame work on the CPU](../frame-stats.md).
 **Timing on D3D12.** `Device::render` can wait for a frame slot and for presentation, so the figure can include display pacing. `Device::present` submits what `renderTo` recorded. Neither backend reports when the GPU completed the work.
 
 **Sleep overshoot.** An overshooting Windows sleep delays or skips frames.
+
+## Shapes and words in the world
+
+Guide: [Draw shapes and words in the world](../debug-draw.md).
+
+**Sources.** [Shapes](../../engine/render/debug-draw.hpp) · [Constants](../../engine/device/debug-draw.hpp) · [Shader](../../engine/device/shaders/debug-draw.slang) · [D3D12](../../engine/device/d3d12/debug-draw.hpp) · [WebGPU](../../engine/device/webgpu/debug-draw.hpp) · [Tests](../../engine/render/debug-draw-tests.cpp)
+
+**One list.** Every shape becomes lines and triangles of 48 bytes. Faces come first, then lines, then letters. The vertex program reads the list by number, six corners for each entry, so all shapes are one draw without a vertex buffer.
+
+**Lines.** The program cuts a line at the near plane and lays a rectangle around it on the screen. Each pixel measures its distance to the line, which gives round ends and smooth edges at every width.
+
+**Depth.** The shapes come after the output pass, below the HUD, at the size of the output. The resolved picture holds the distance of the visible surface beside its colour, so a pixel knows whether something stands in front. A line counts as hidden only if that is so at the pixel and at its four corners, because a line on a slope is wider than the place it stands for. The room between shape and surface is one centimetre and a 256th of the distance.
+
+**Time.** There are three lists: of this frame, of the last fixed step and of shapes with a duration. `step()` empties the second one. A shape from a step therefore stays through frames without a step, and two steps in one frame do not draw it twice.
+
+**Letters** are strokes on a grid of 4 by 6, drawn for this file. They become lines in the plane of the camera, sized by their distance.
+
+## Picture layers
+
+Guide: [See the layers of a picture](../picture-layers.md).
+
+**Sources.** [Names](../../engine/device/picture-layers.hpp) · [Shader](../../engine/device/shaders/picture-layers.slang) · [Programs of the browser](../../engine/device/webgpu/scene-pass.cpp) · [Tests](../../engine/device/tests.cpp)
+
+**Where a layer is taken.** The camera programs work out the surface of a pixel first: its maps, its host shader and the way it faces. A layer of the surfaces ends the program there and writes display colours. The resolve passes them on without tone mapping, history or sky. `light` replaces colour and metal by grey and goes on. `faults` goes on too and tests the bits of the result, because a compiler may assume that every number is finite. Layers 1 to 5 are colours of the resolve.
+
+**What is turned off.** `revealLayer` runs before anything else in a view. It takes out averages over frames and footprints for layers that show values, and sharpening, bloom and lens blur for all of them.
+
+**Programs in a browser.** The largest camera program is close to what Apple's compiler accepts: with the layers in it, one with a surface shader made that compiler stop. So no usual program has them. Every program remembers how it was made. When a view shows a layer, the draw loop asks for the same program with other parts: only the surface and the layer, or the light as well. The view shows the finished picture until every program it drew with has its other version. On D3D12 the code is in all programs behind a branch.
+
+## The report of a stopped graphics card
+
+Guide: [Know why the graphics card failed](../graphics-failures.md).
+
+**Sources.** [Report](../../engine/device/lost-device.hpp) · [Windows](../../engine/device/d3d12/context.cpp) · [Browser](../../engine/device/webgpu/watch.hpp) · [Tests](../../engine/device/lost-device-tests.cpp) · [Tests on Windows](../../engine/device/d3d12/failure-tests.cpp)
+
+**Marks.** A buffer of a lost device cannot be read any more, unless its memory belongs to the program. So the marks lie in memory from `VirtualAlloc`, which the device opens as a heap. Each step writes the number of its submission twice with `WriteBufferImmediate`: once when it begins and once when all its work has ended. Eight submissions take turns. A place that has the number is done, one that has an older number is not, so nothing needs to be cleared.
+
+**The report.** After a failure, the oldest submission with a step that has not ended is the one. A step that began and did not end was running. Where every call may fail, one place asks: `check` sees the code of a stopped device, finds the context that has stopped and throws `DeviceLost`.
+
+**Wrong addresses.** With the debug layer, Windows keeps the names of memory that lies, or lay, at an address that a shader used wrongly (DRED). Its own record of steps is not used, because ours has the names of the profiler and costs less.
+
+**Messages.** The debug layer stores what it finds, and the renderer reads the store at the calls that already waited for it. The text of a message is its key. The first goes to the log and the rest are counted.
+
+**Browser.** `uncapturederror` and `device.lost` fill a list on the page's side, and the next frame takes it. The page can listen to the same device. WebGPU tells nothing about how far the card came, so the names of the newest submission are all there is.
+
+## Looking back
+
+Guide: [Look back at what just happened](../look-back.md).
+
+**Source.** [History](../../engine/render/debug-history.hpp)
+
+The list of shapes is cut into pieces of about 64, and a cut falls where the content of a shape says so. One more shape at the start of the list therefore leaves the other pieces as they were. A piece that the frame before also had is shared. A new one is written in runs of the same look, and a line that goes on from the last one stores one point. Nothing is rounded.
+
+When the memory is full, the frame loses its shapes whose loss leaves the smallest gap for its age. So the last second stays complete, and the frames of ten seconds ago are farther apart. The method follows the [in-game scrubbing of Treyarch](http://www.gameaipro.com/GameAIPro3/GameAIPro3_Chapter06_Debugging_AI_with_Instant_In-Game_Scrubbing.pdf), which also keeps the primitives of a frame and not the game itself.
+
+## Own panels
+
+Guide: [Draw your own tools over the picture](../own-panels.md).
+
+**Source.** [Interface](../../engine/device/last-pass.hpp)
+
+After the HUD both transports open one more pass on the picture of the window, without clearing it, and call `LastPass::draw` with borrowed handles. The header only announces the types of Direct3D 12 and WebGPU, so a game that does not use it includes neither. On Windows your code may set its own descriptor heaps and root signature, because the renderer draws nothing into that command list afterwards. It only readies the picture for presentation. Like debug shapes, the object does not touch the history of the view.
+
+## Frame capture
+
+Guide: [Record a frame for RenderDoc or PIX](../frame-capture.md).
+
+**Sources.** [Calls](../../engine/device/capture-tool.hpp) · [Windows](../../engine/device/d3d12/capture-tool.cpp)
+
+Nothing is linked. RenderDoc is used only if `renderdoc.dll` is already in the program, through version 1.1.2 of its [in-application interface](https://renderdoc.org/docs/in_application_api.html), which later versions keep. PIX needs its library in the program before the first call to Direct3D 12, so `prepareCapture` loads the newest installed one, as [its makers describe](https://devblogs.microsoft.com/pix/programmatic-capture/). In a browser the same calls answer that no tool is there.
+
+## Pause and inspect
+
+Guide: [Pause the game and look at one thing](../pause-and-inspect.md).
+
+**Sources.** [Time](../../engine/render/time-control.hpp) · [Keys](../../engine/input/time-keys.hpp) · [Inspector](../../engine/stage/inspect.hpp)
+
+`TimeControl` holds no clock. It turns the real seconds of a frame into those of the game, so a test can drive it too. A step gives the same seconds each time, whatever the frame took. `Stage::part` reads the level that the last camera chose for a copy, and does not choose one itself.
+
+## The check for a slower build
+
+Guide: [Check if a change made it slower](../measure.md).
+
+**Sources.** [Comparison](../../examples/starter/measure.mjs) · [Recorder in the game](../../examples/starter/template/host/record.hpp) · [Browser runner](../../examples/starter/browser.mjs)
+
+**Why it keeps a build and not its numbers.** The first version saved the times of five runs. The same build, measured again a minute later on a laptop without a fan, came out as slower. The slow frames of the graphics card took longer in every run, 12% in the middle and up to 35%, because the computer had become warm. So the earlier build itself is kept, and both play in turns. Each run is compared with its neighbour only. In every second pair the order changes, so that the second place helps neither.
+
+**The answer.** Each pair gives one ratio. The range between the smallest and the largest of six ratios holds the true middle in 97 of 100 cases, whatever the shape of the noise. With more pairs the outer ones are left out, as in a sign test, and the range becomes narrower. It is slower only when the whole range is above zero and the middle is above the tolerance.
+
+**The runs.** The browser plays without waiting for the display, with at most two frames under way. The page is served isolated, which gives it a clock of 5 microseconds instead of 100, and Chromium's developer features do the same for the times of the graphics card.
+
+## The list of what fills the memory
+
+Guide: [See what fills the memory](../memory.md).
+
+**Sources.** [Report](../../engine/render/memory.hpp) · [Windows](../../engine/device/d3d12/context.cpp) · [Browser](../../engine/device/webgpu/watch.hpp)
+
+**Windows.** Almost every resource comes from one function, which knows its label and asks the device for the size with its padding. To hear when it ends, the resource gets a small COM object as private data. The device releases that object together with the resource, on whatever thread, also after the pipeline is gone. Images that stream count by the heap they lie in, because that heap is used again.
+
+**Browser.** The two functions of the device that make buffers and images are wrapped for this device only. The size of an image is worked out from its format, its levels and its samples. `destroy` takes an entry out at once. The renderer mostly just lets go of what it does not need, and then a `FinalizationRegistry` hears it when the page collects its garbage.
+
+## The console and the log
+
+Guide: [Change the game while it runs](../console.md).
+
+**Sources.** [Log and console](../../engine/render/console.hpp) · [Panel](../../engine/render/console-panel.hpp) · [Keyboard](../../engine/input/console-keys.hpp) · [Tests](../../engine/render/console-tests.cpp)
+
+**Entries.** Each setting is two functions that close over your variable: one reads it as text, one takes words. The text of the first moment is kept, so `reset`, `changes` and the mark in `json()` need no more than a comparison. Numbers go through the shortest text that reads back as the same value, so `changes()` loses nothing.
+
+**Lines.** One parser splits by spaces, quotes, `;`, `#` and new lines. The panel, a file and a script all end in `run`, so what works in one works in the others. Mistakes are answers and never exceptions. A wrong name is compared with all names by the letters that would have to change.
+
+**The log.** Any thread writes under one lock. A line equal to the one before raises its count and is not passed on, so a warning in each frame does not fill a file. The panel remembers the number of the last line it has shown.
+
+**Typing.** Keys are places on the keyboard and say nothing about letters. So `Devices::typed` takes text from the system: `WM_CHAR` on Windows, where two messages make one letter outside the first plane, and `KeyboardEvent.key` in a browser. It is heard only between `write(true)` and `write(false)`.
+
+## The profiler
+
+Guide: [Find what makes a frame slow](../profiler.md).
+
+**Sources.** [Recorder](../../engine/render/profile.hpp) · [Panel](../../engine/render/profile-panel.hpp) · [D3D12 times](../../engine/device/d3d12/timing.hpp) · [WebGPU times](../../engine/device/webgpu/timing.hpp) · [Tests](../../engine/render/profile-tests.cpp)
+
+**Zones.** A zone reads the clock twice and writes 32 bytes into a ring of its own thread. No thread waits for another. `frame()` empties the rings into one ring for all, and the frame keeps the numbers of its first and last entry. The order in which zones end, and their depth, give the tree exactly. The start times would not, because a browser gives several zones the same one.
+
+**Work and waiting.** The work of a frame ends with its last zone. What follows is the browser before its next callback, or a loop that sleeps. Zones of the kind `wait` inside are taken off too: the wait for the graphics card and for the screen.
+
+**The graphics card.** Each pass writes the clock at its start and end into one query set that lives as long as the pipeline. On D3D12 the last command copies them to memory that the processor reads once the fence has passed. In a browser a submission of its own copies them, because some drivers write the last times only when the first one has ended, and four buffers take turns to be read. If none is free, the frame goes unmeasured. Nothing waits.
+
+**Overlap.** A card starts the next pass while the last still runs, and tiled ones do so for most of a frame. So the raw times count the same moment several times. Sorted by their ends, each pass gets what lies between the end before it and its own. The sum is the time in which the card was busy.
+
+**Two clocks.** D3D12 reads both clocks at one moment. WebGPU has no call for this, but no pass starts before it was sent. The smallest distance ever seen between the two is the offset.
+
+**The limit.** Work of 80% of the frame or more counts as full, as clocks and drivers take a part. Both full, one, or none name the limit.
+
+**Names in other tools.** On D3D12 each step is also an event in the layout that [PIX publishes](https://github.com/microsoft/PixEvents). In a browser the passes have labels.
 
 ## Debug lines and transparency
 

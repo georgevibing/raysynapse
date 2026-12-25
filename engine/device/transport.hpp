@@ -650,8 +650,20 @@ enum CameraPart : unsigned {
     PART_CONTACT_LAMPS = 32768, // And those of lamps.
     PART_ALL = 4095 | PART_CUTAWAYS | PART_CONTACT | PART_CONTACT_LAMPS,
     // The reflection pass alone: the program ends with the surface that it records. No camera has it.
-    PART_SURFACE = 4096
+    PART_SURFACE = 4096,
+    // A layer of the picture. In a browser only the programs of ScenePass::layered have it. With
+    // PART_SURFACE the program ends with the layer and has no light. See PictureLayer.
+    PART_LAYERS = 32768
 };
+// The parts of the programs that show a layer, for a frame that needs `camera`. Zero without one, and for
+// the three layers of the surfaces that every program with PART_RARE has.
+inline unsigned layerParts(unsigned camera, int debug) {
+    if (debug <= Finish::layers)
+        return 0;
+    if (debug < int(PictureLayer::light))
+        return (camera & (PART_COATS | PART_DETAIL | PART_CUTAWAYS)) | PART_RARE | PART_SURFACE | PART_LAYERS;
+    return camera | PART_RARE | PART_LAYERS;
+}
 // The parts that lead to the surface of a pixel, of those a frame needs.
 inline unsigned surfaceParts(unsigned camera) {
     return (camera & (PART_RARE | PART_COATS | PART_DETAIL | PART_CUTAWAYS)) | PART_REFLECT | PART_SURFACE;
@@ -666,7 +678,7 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
     const bool parallel = frame.vp[0].w == 0 && frame.vp[1].w == 0 && frame.vp[2].w == 0;
     const bool point = glm::any(glm::greaterThan(glm::vec3(frame.pointIntensity), glm::vec3(0)));
     const bool sun = pages && pages->size() > 4 && (*pages)[4] != 0;
-    const bool rare = frame.finishBloom.y >= 6 || frame.reserved[0].y == 1 || parallel || frame.reserved[1].z > 0 ||
+    const bool rare = (frame.finishBloom.y >= Finish::shadedNormals && frame.finishBloom.y <= Finish::layers) || frame.reserved[0].y == 1 || parallel || frame.reserved[1].z > 0 ||
                       point || (pages && !sun);
     const bool reflect = frame.occlusion.y < 0 || frame.occlusion.y >= 2;
     const bool bounce = frame.bounce.x > 0 && frame.bounce.y > 0 && frame.bounce.w >= 0;

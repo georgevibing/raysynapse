@@ -10,6 +10,7 @@
 #include "scene-pass.hpp"
 #include "../hud.hpp"
 #include "../output.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -59,13 +60,13 @@ class OutputPass {
         showPipelineLayout = pipelineLayout(showLayout);
         sdr = show(OUTPUT);
         constexpr size_t frameBytes = 256; // Uniform offsets align to 256 bytes.
-        const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst,
+        const BufferDescriptor frames{.label = "Output and exposure", .usage = BufferUsage::Uniform | BufferUsage::CopyDst,
                                       .size = frameBytes * SLOTS};
         for (auto& set : constants)
             set = gpu.CreateBuffer(&frames);
-        const BufferDescriptor histogram{.usage = BufferUsage::Storage, .size = gpu::detail::outputBins * 8};
+        const BufferDescriptor histogram{.label = "Output and exposure", .usage = BufferUsage::Storage, .size = gpu::detail::outputBins * 8};
         bins = gpu.CreateBuffer(&histogram); // WebGPU zeroes new buffers.
-        const BufferDescriptor state{.usage = BufferUsage::Storage | BufferUsage::CopySrc, .size = SLOTS * STRIDE};
+        const BufferDescriptor state{.label = "Output and exposure", .usage = BufferUsage::Storage | BufferUsage::CopySrc, .size = SLOTS * STRIDE};
         states = gpu.CreateBuffer(&state);
         // The linear resolve reads its view's state as bind group 1.
         const BindGroupLayoutEntry viewState{.binding = 0, .visibility = FRAGMENT,
@@ -177,7 +178,7 @@ class OutputPass {
         }
         const auto& source = view.sources.at(view.source);
         if (frame.exposure.y > 0) {
-            auto pass = encoder.BeginComputePass();
+            auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Exposure"});
             pass.SetPipeline(meter);
             pass.SetBindGroup(0, source.meter[view.turn]);
             pass.DispatchWorkgroups((frame.view.y / 2 + 16) / 16, (frame.view.z / 2 + 16) / 16, 1);
@@ -199,7 +200,7 @@ class OutputPass {
         auto color = attachment(output);
         const wgpu::RenderPassDescriptor desc{.label = "Output", .colorAttachmentCount = 1,
                                               .colorAttachments = &color};
-        auto pass = encoder.BeginRenderPass(&desc);
+        auto pass = beginPass(encoder, desc);
         pass.SetPipeline(hdrOutput ? hdr : sdr);
         pass.SetBindGroup(0, source.show[view.turn]);
         pass.Draw(3);
@@ -306,7 +307,7 @@ class OutputPass {
         if (created == SPARE)
             return {};
         ++created;
-        const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, .size = 32};
+        const wgpu::BufferDescriptor desc{.label = "Output and exposure", .usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, .size = 32};
         return {gpu.CreateBuffer(&desc)};
     }
     wgpu::RenderPipeline show(wgpu::TextureFormat format) const {

@@ -58,7 +58,7 @@ export function pruneRunDirs(parentDir, prefix, keep = MAX_KEPT_RUNS) {
   }
 }
 
-function markAutoRunDir(dir) {
+export function markAutoRunDir(dir) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, AUTO_RUN_SENTINEL), '');
 }
@@ -399,7 +399,7 @@ export async function runDoctor(project, context, { env = process.env } = {}) {
   };
 }
 
-function setupProblemsFor(doctorReport, target) {
+export function setupProblemsFor(doctorReport, target) {
   const problems = [];
   const need = (key, code, message) => {
     if (!doctorReport.checks[key].ok)
@@ -710,7 +710,7 @@ function parseD3D12DebugMessages(stderr) {
   const problems = [];
   for (const raw of String(stderr ?? '').split(/\r?\n/)) {
     const line = raw.trim();
-    if (/^D3D12 \[\d+\]/.test(line) || /^D3D12 (?:ERROR|WARNING|CORRUPTION):/i.test(line)) {
+    if (/^(?:gpu: )?D3D12 \[\d+\]/.test(line) || /^D3D12 (?:ERROR|WARNING|CORRUPTION):/i.test(line)) {
       problems.push(makeProblem('RS-RUN-D3D12-DEBUG', { stage: 'run', message: line }));
     }
   }
@@ -741,7 +741,7 @@ function formatWindowsException(report, stage, frames, projectDir) {
   return makeProblem(code, { stage, file, line, message });
 }
 
-async function runWindowsPlayer({ project, player, args, reportPath, logPath, timeoutMs, limitSeconds, log, locale = 'en-US' }) {
+export async function runWindowsPlayer({ project, player, args, reportPath, logPath, timeoutMs, limitSeconds, log, locale = 'en-US' }) {
   const exe = builtProgram(player);
   const absReport = resolve(reportPath);
   rmSync(absReport, { force: true });
@@ -1264,6 +1264,7 @@ export function runList(project, context) {
       { name: 'build', description: 'Build without starting (--windows|--web, --clean)' },
       { name: 'check', description: 'Build and run headless scripted verification (--windows|--web|--all)' },
       { name: 'shot', description: 'Play a JSON input script (60 Hz default; Windows on Windows, web elsewhere) and save named PNGs and UTF-8 states (--input)' },
+      { name: 'measure', description: 'Play the same frames several times, report their times and compare with an earlier build (--keep, --against, --budget)' },
       { name: 'compare', description: 'Compare two PNGs and report pixel diff metrics (--out, --threshold, --max-percent)' },
       { name: 'doctor', description: 'Check compilers, Emscripten, Slang, Playwright, Chromium and GPU' },
       { name: 'docs', description: 'Read offline API digest index, module, recipe or symbol lookup' },

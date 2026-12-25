@@ -567,6 +567,7 @@ class VolumePass {
             return {};
         check(result, "Create a volume of gas");
         (void)made->SetName(label);
+        context.follow(*made.Get(), "Gas", render::MemoryKind::texture, context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes);
         return made;
     }
     bool allocate(Context& context, const detail::VolumeJob& job) {

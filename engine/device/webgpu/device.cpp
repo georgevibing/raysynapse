@@ -123,7 +123,7 @@ struct Device::Impl : MapScene {
             feed.view = feed.texture.CreateView();
             const wgpu::TextureViewDescriptor albedo{.format = decoded};
             feed.albedo = feed.texture.CreateView(&albedo);
-            feed.depth = image(extent, DEPTH, wgpu::TextureUsage::RenderAttachment);
+            feed.depth = image(extent, DEPTH, wgpu::TextureUsage::RenderAttachment, "Camera depth");
             feed.shape = list[i];
             // Opaque black until the first view, so monitors never read undefined alpha.
             auto color = attachment(feed.view);

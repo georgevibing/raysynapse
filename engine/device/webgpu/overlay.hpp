@@ -5,6 +5,7 @@
 
 #include "scene-pass.hpp"
 #include "../hud.hpp"
+#include "timing.hpp"
 #include <array>
 #include <bit>
 #include <stdexcept>
@@ -31,14 +32,14 @@ class HudPass {
         pixelModule = ps;
         layout = pipelineLayout;
         auto nextState = makeState(OUTPUT);
-        const BufferDescriptor constants{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 16};
+        const BufferDescriptor constants{.label = "HUD", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 16};
         for (auto& set : sets)
             set.frame = gpu.CreateBuffer(&constants);
         const SamplerDescriptor linear{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear,
                                        .mipmapFilter = MipmapFilterMode::Linear};
         clamp = gpu.CreateSampler(&linear);
         // Untextured batches sample white. The shader ignores it, but the group must be bound.
-        const TextureDescriptor white{.usage = TextureUsage::TextureBinding | TextureUsage::CopyDst,
+        const TextureDescriptor white{.label = "Empty image", .usage = TextureUsage::TextureBinding | TextureUsage::CopyDst,
                                       .dimension = TextureDimension::e2D,
                                       .size = {1, 1, 1},
                                       .format = TextureFormat::RGBA8Unorm};
@@ -105,7 +106,7 @@ class HudPass {
             color.clearValue = *clear;
         const wgpu::RenderPassDescriptor desc{
             .label = "HUD", .colorAttachmentCount = 1, .colorAttachments = &color};
-        auto pass = encoder.BeginRenderPass(&desc);
+        auto pass = beginPass(encoder, desc);
         if (!quads.empty()) {
             pass.SetPipeline(hdr ? hdrState : state);
             pass.SetBindGroup(0, sets[turn].group);

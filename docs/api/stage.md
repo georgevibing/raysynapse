@@ -78,6 +78,18 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `std::string_view clipName`
 - `double clipTime = 0`
 
+### `engine::stage::PartInfo`
+- `std::uint32_t parts = 0` — Of the model.
+- `std::uint32_t triangles = 0` — At its finest.
+- `std::uint32_t drawn = 0` — In the last frame, with the level below. The same as triangles for an animated copy. One part of a live object: what it is made of and how much of it was drawn. The pointers stay valid until the next call that changes the stage.
+- `std::uint32_t level = 0` — 0 is the finest. How many simpler versions there are.
+- `std::uint32_t levels = 0`
+- `bool clusters = false` — Virtual geometry chooses its triangles by itself.
+- `const render::Material* material = nullptr`
+- `const render::Texture* colour = nullptr` — Null without one, as the next two.
+- `const render::Texture* normal = nullptr`
+- `const render::Texture* surface = nullptr` — Roughness and metal.
+
 ### `engine::stage::Hit` — What Stage::pick() found, in world space.
 - `Object object{}` — The copy that was hit.
 - `std::uint32_t part = 0` — Which of the model's draws, in load order.
@@ -118,6 +130,8 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `std::string_view modelName(Model model) const noexcept` — Returned string_views remain valid across other load(), spawn(), move() and remove() calls until the owning model is unloaded or this stage is destroyed. Empty on stale or foreign handles.
 - `std::string_view clipName(Model model, int clip) const noexcept`
 - `std::vector<ObjectInfo> objects() const` — Snapshot every live object on the stage in slot order. Allocates only when called. Borrowed string_views stay valid until each object's owning model is unloaded or the stage is destroyed.
+- `std::optional<ObjectInfo> info(Object object) const` — The same for one object. Empty for a stale or foreign handle.
+- `std::optional<PartInfo> part(Object object, std::uint32_t number) const` — One part of an object, for example Hit::part. Empty for a stale handle or a part that it does not have.
 - `bool move(Object object, const glm::mat4& at, Motion motion = Motion::continuous)` — A teleport draws no motion blur or reprojection across the jump.
 - `glm::mat4 where(Object object) const`
 - `bool tint(Object object, glm::vec3 colour)` — Multiplies the model's colour.

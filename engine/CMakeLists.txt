@@ -210,7 +210,7 @@ if(BUILD_TESTING)
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
     foreach(component IN ITEMS photometry lights shadow-pages atmosphere volumes fx emission fx-runtime trail medium
-                               mesh primitives paths instancing camera camera-director camera-shots weather lod gameplay draw-tools roughness terrain
+                               mesh primitives paths instancing camera camera-director camera-shots weather lod gameplay draw-tools debug-draw profile console roughness terrain
                                lobes body-shade)
         set(test engine-${component}-tests)
         add_executable(${test} render/${component}-tests.cpp)
@@ -222,7 +222,7 @@ if(BUILD_TESTING)
     endforeach()
     # CPU contracts for device-side helpers. They need only the header-only
     # render core, so they run without a GPU on every platform.
-    foreach(component IN ITEMS hud frame-stats pacing cull output focus texture-format vertex-motion ambient-occlusion fog volume reflections raster-options light-points contact-shadows clusters hidden)
+    foreach(component IN ITEMS hud frame-stats lost-device pacing cull output focus texture-format vertex-motion ambient-occlusion fog volume reflections raster-options light-points contact-shadows clusters hidden)
         set(test engine-${component}-tests)
         add_executable(${test} device/${component}-tests.cpp)
         target_link_libraries(${test} PRIVATE engine::render)

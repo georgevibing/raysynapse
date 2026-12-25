@@ -9,6 +9,7 @@
 #include "bloom.hpp"
 #include "../output.hpp"
 #include "pipeline.hpp"
+#include "timing.hpp"
 #include <cstring>
 #include <optional>
 #include <vector>
@@ -123,14 +124,17 @@ class OutputPass {
         constexpr auto shaderRead =
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         transition(list, linear, D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
-        if (frame.view.w > 0)
+        if (frame.view.w > 0) {
+            const TimedPass pass(list, "Bloom pyramid");
             bloom.record(list, slot);
+        }
         ID3D12DescriptorHeap* heaps[] = {heap.get()};
         list.SetDescriptorHeaps(1, heaps);
         constexpr UINT words = sizeof(detail::OutputFrame) / 4;
         const bool automatic = frame.exposure.y > 0;
         auto& state = *states.Get();
         if (automatic) {
+            const TimedPass pass(list, "Exposure");
             list.SetComputeRootSignature(root.Get());
             list.SetComputeRoot32BitConstants(0, words, &frame, 0);
             list.SetComputeRootDescriptorTable(1, heap.gpu(slot));
@@ -155,6 +159,7 @@ class OutputPass {
             }
         }
         move(list, state, statesState, readable);
+        const TimedPass pass(list, "Output");
         list.SetGraphicsRootSignature(root.Get());
         list.SetGraphicsRoot32BitConstants(0, words, &frame, 0);
         list.SetGraphicsRootDescriptorTable(1, heap.gpu(slot));

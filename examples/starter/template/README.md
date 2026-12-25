@@ -6,6 +6,7 @@
 ./dev check       # Build and run headless verification (--all for both players, --json for agents)
 ./dev shot        # Play a JSON input script and save named PNGs + state JSONs (--input ...)
 ./dev compare A B # Compare two PNG screenshots (--out diff.png)
+./dev measure     # Time the frames, and compare with an earlier build (--keep NAME, --against NAME)
 ./dev package     # Write dist/ to share
 ./dev help        # Every command
 ```

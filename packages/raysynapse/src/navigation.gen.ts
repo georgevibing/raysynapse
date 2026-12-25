@@ -2,8 +2,8 @@
 import type { Input, Vec3, Vector3Tuple } from './types.js';
 
 export type Doing = 'standing' | 'going' | 'waiting' | 'crossing' | 'arrived' | 'stopped';
-export type Is = 'complete' | 'ends' | 'none';
-export type Why = 'nothing' | 'unreachable' | 'noGround';
+export type Is = 'complete' | 'ends' | 'notLoaded' | 'none';
+export type Why = 'nothing' | 'unreachable' | 'noGround' | 'notLoaded';
 
 /** Who walks. */
 export interface Body {
@@ -122,6 +122,16 @@ export interface LinkSettings {
    * @defaultValue 0.5
    */
   reach: number;
+  /**
+   * Metres.
+   * @defaultValue 2
+   */
+  gap: number;
+  /**
+   * Seconds that one usually stands there first, for a lift or a ship. Only the search counts them.
+   * @defaultValue 0
+   */
+  wait: number;
 }
 
 export interface Stats {
@@ -141,7 +151,7 @@ export interface Stats {
    */
   readonly islands: number;
   /**
-   * Tiles that are not built yet.
+   * Tiles that are not built or streamed yet.
    * @defaultValue 0
    */
   readonly waiting: number;
@@ -263,8 +273,8 @@ export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefin
 
 export const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>> = {
   Doing: [['standing', 0], ['going', 1], ['waiting', 2], ['crossing', 3], ['arrived', 4], ['stopped', 5]],
-  Is: [['complete', 0], ['ends', 1], ['none', 2]],
-  Why: [['nothing', 0], ['unreachable', 1], ['noGround', 2]],
+  Is: [['complete', 0], ['ends', 1], ['notLoaded', 2], ['none', 3]],
+  Why: [['nothing', 0], ['unreachable', 1], ['noGround', 2], ['notLoaded', 3]],
 };
 
 export const structs: readonly (readonly [name: keyof Structs, fields: readonly FieldRow[]])[] = [
@@ -300,6 +310,8 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['both', 'bool'],
     ['room', 'u32'],
     ['reach', 'f32'],
+    ['gap', 'f32'],
+    ['wait', 'f32'],
   ]],
   ['Stats', [
     ['tiles', 'u32'],

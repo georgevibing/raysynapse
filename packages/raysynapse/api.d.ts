@@ -468,7 +468,7 @@ export declare class Quaternion {
 
 // navigation.d.ts
 import { type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
-import type { Input, Quat, Vec3, Vector3Tuple } from './types.js';
+import type { Input, Quat, Vec2, Vec3, Vector3Tuple } from './types.js';
 export { RaySynapseError, type ErrorCode } from './errors.js';
 export type { AgentSettings, Body, CrowdSettings, Doing, Go, Is, LinkSettings, Reach, Settings, Stats, Who, Why } from './navigation.gen.js';
 export type { Input, Quat, Vec3, Vector3Tuple } from './types.js';
@@ -493,6 +493,10 @@ export interface Place {
     readonly position?: Vec3;
     readonly rotation?: Quat;
 }
+/** For what is on a platform: the place is in its space, and moves with it. */
+export interface PlaceOn extends Place {
+    readonly on?: Platform | null;
+}
 /** The room that an obstacle, a door or a zone takes, around its place: the size of a box, an upright cylinder, or the points of a convex body, three numbers each. */
 export type Shape = {
     readonly box: Vec3;
@@ -508,12 +512,14 @@ export interface Handle<Type extends HandleType> {
     readonly number: number;
     readonly map: number;
 }
-export type HandleType = 'ground' | 'obstacle' | 'zone' | 'door' | 'link';
+export type HandleType = 'ground' | 'obstacle' | 'zone' | 'door' | 'link' | 'platform';
 export type Ground = Handle<'ground'>;
 export type Obstacle = Handle<'obstacle'>;
 export type Zone = Handle<'zone'>;
 export type Door = Handle<'door'>;
 export type Link = Handle<'link'>;
+/** Ground that moves, such as a ship, a train or a lift. See {@link NavigationMap.platform}. */
+export type Platform = Handle<'platform'>;
 /** What this walker may do and likes. */
 export interface Walker extends Input<Who> {
     /** Of a metre on each kind of ground, from kind 0 on. 2 is avoided, and `Infinity` is not entered. What the list leaves out costs 1. */
@@ -522,19 +528,26 @@ export interface Walker extends Input<Who> {
 /** A place on the ground. */
 export interface Spot {
     readonly at: Vector3Tuple;
-    /** For the calls that take a spot. Only until the ground there changes. */
+    /** For the calls that take a spot. Only until the ground there changes or moves. */
     readonly polygon: number;
     readonly kind: number;
+    /** Null on ground that stays. */
+    readonly on: Platform | null;
 }
 export interface Corner {
+    /** In the world, when the path was given out. */
     readonly at: Vector3Tuple;
     /** From here to the next corner it goes over this link. */
     readonly link: Link | null;
+    /** The platform that it is on, and its place there, which stays the same while that moves. {@link NavigationMap.now} says where it is now. */
+    readonly on: Platform | null;
+    readonly local: Vector3Tuple;
 }
 export interface Path {
     /**
      * - `complete`: it reaches the goal
      * - `ends`: there is no way, or no ground at the goal. The path goes to the nearest place that can be reached
+     * - `notLoaded`: the way leads over ground that is not loaded, as far as the map knows. The path goes to the last place before it. Ask again later
      * - `none`: there is no ground at the start
      */
     readonly is: Is;
@@ -544,6 +557,9 @@ export interface Path {
     readonly length: number;
     /** At `speed` of the walker, with links. */
     readonly seconds: number;
+    /** For `notLoaded`: what has to be loaded for it to go on, and the metres from its end to the goal, roughly. */
+    readonly missing: Vector3Tuple | null;
+    readonly rest: number;
     /** Polygons that it took. */
     readonly searched: number;
     /** For {@link NavigationMap.fresh}. */
@@ -557,6 +573,12 @@ export interface Hit {
     /** Of the wall, away from it. */
     readonly normal: Vector3Tuple;
     readonly distance: number;
+}
+/** A part of the world from above. A tile belongs to the part that its middle is in, so parts that touch share none. Let the outer ones reach a few metres beyond the world. */
+export interface Area {
+    /** x and z. */
+    readonly low: Vec2;
+    readonly high: Vec2;
 }
 /** How reading baked ground went. */
 export interface Report {
@@ -574,6 +596,17 @@ export interface Report {
 export interface AgentOptions extends Input<AgentSettings> {
     /** Its `speed` is that of the agent. */
     readonly who?: Omit<Walker, 'speed'>;
+    /** `at` is in the space of this platform. Without it, `at` is in the world, and the agent is on whatever is there. */
+    readonly on?: Platform | null;
+}
+export interface GoOptions extends Input<Go> {
+    /** The goal is in the space of this platform, and moves with it. So does a goal in the world that is on a platform. */
+    readonly on?: Platform | null;
+}
+export interface LinkOptions extends Input<LinkSettings> {
+    /** Ends that are on a platform, in its space. Ways lead over such a link at any time, but an agent crosses it only while its ends are no further apart than `gap`, and waits for that. */
+    readonly fromOn?: Platform | null;
+    readonly toOn?: Platform | null;
 }
 /** An agent has begun to cross a link in this update. */
 export interface Crossing {
@@ -595,26 +628,51 @@ export declare class NavigationMap {
     /** For handles that a save kept: `{ type: 'door', number, map: map.id }`. */
     readonly id: number;
     /** Put triangles into the ground. They are copied. With a place that has a `scale`, such as a copy from `renderer.spawn`, they are scaled too. */
-    add(mesh: Mesh, place?: Place & {
+    add(mesh: Mesh, place?: PlaceOn & {
         readonly scale?: Vec3 | number;
     }): Ground;
-    /** Take ground, an obstacle, a zone, a door or a link away again. */
+    /** Take ground, an obstacle, a zone, a door, a link or a platform with all that is on it away again. */
     remove(handle: Handle<HandleType>): void;
     /** Once in every step of the game: new ground, obstacles and the answers of `find` appear here and nowhere else. */
     update(): void;
     /** Build everything that waits, now. For loading. */
     finish(): void;
-    /** The finished ground as bytes for {@link load}, so that a page does not have to build it. */
-    bake(): Uint8Array;
-    load(baked: Uint8Array | ArrayBuffer): Report;
+    /** The finished ground as bytes for {@link load}, so that a page does not have to build it. With an area, only that part. With a platform, what is on that. */
+    bake(area?: Area | null, platform?: Platform | null): Uint8Array;
+    /** At once, and beside what is there. */
+    load(baked: Uint8Array | ArrayBuffer, platform?: Platform | null): Report;
+    /**
+     * Ground that moves, such as a ship, a train or a lift. It has its own space, whose origin is at the place. What is put
+     * `on` it is given in that space. Questions are in the world, and find it where it is now. Moving costs nothing.
+     */
+    platform(place?: Place): Platform;
+    /** In every step in which it moves, before `update`. */
+    drive(platform: Platform, place: Place): void;
+    /** Where it is. */
+    pose(platform: Platform): {
+        readonly position: Vector3Tuple;
+        readonly rotation: readonly [x: number, y: number, z: number, w: number];
+    };
+    /** Where the corner of a path is now, when its platform has moved. */
+    now(corner: Corner): Vector3Tuple;
+    /** The same, but a few tiles in every `update`, for a world that is loaded while the game plays. Damaged tiles are in {@link problems}. */
+    stream(baked: Uint8Array | ArrayBuffer): Report;
+    /** Take out what was loaded there, a few tiles in every `update`. Obstacles, doors and links there wait for its return. Without an area it is everything. */
+    unload(area?: Area): void;
+    /** False if ground that the map knows of is missing around this place. */
+    loaded(point: Vec3, side?: number): boolean;
+    /** Regions of about `side` metres and the ways between them, for {@link loadOverview}. Make it while the whole world is there. */
+    bakeOverview(side?: number, who?: Walker): Uint8Array;
+    /** With it the map knows of ground that is not loaded, and paths over it say `notLoaded`. Without it, it knows only what it had once. */
+    loadOverview(baked: Uint8Array | ArrayBuffer): Report;
     /** Nobody walks there, and in the room of a body around it. With `saved` false it is left out of `save`, for what the game puts there again by itself after a load. */
-    block(shape: Shape, place?: Place, saved?: boolean): Obstacle;
+    block(shape: Shape, place?: PlaceOn, saved?: boolean): Obstacle;
     /** Make the ground there another kind, such as mud. */
-    mark(shape: Shape, kind: number, place?: Place): Zone;
+    mark(shape: Shape, kind: number, place?: PlaceOn): Zone;
     /** A door is shut at first. `keys` are bits: whoever has one of them in {@link Who.keys} goes through anyway. */
-    door(shape: Shape, place?: Place, keys?: number): Door;
+    door(shape: Shape, place?: PlaceOn, keys?: number): Door;
     /** A way that is no ground: a jump, a ladder, a lift. */
-    link(settings: Input<LinkSettings>): Link;
+    link({ fromOn, toOn, ...settings }: LinkOptions): Link;
     /** Open or shut a door or a link. It counts at once. */
     open(handle: Door | Link, open: boolean): void;
     isOpen(door: Door): boolean;
@@ -680,16 +738,19 @@ export declare class Agent {
     /**
      * - `unreachable`: there is no way to the goal, or no ground there. It goes to the nearest place
      * - `noGround`: under the agent
+     * - `notLoaded`: the way goes on over ground that is not loaded. It waits there, and goes on by itself when the ground has come
      */
     get why(): Why;
     /** Metres to the goal. */
     get left(): number;
     /** Seconds without getting on, for example in a queue. */
     get held(): number;
+    /** The platform that it moves with, or null. `velocity` is as seen from there. */
+    get on(): Platform | null;
     /** Give it everything anew but its place. */
     change(options: AgentOptions): void;
     /** Walk there. */
-    go(goal: Vec3, how?: Input<Go>): void;
+    go(goal: Vec3, how?: GoOptions): void;
     follow(whom: Agent, distance?: number): void;
     stop(): void;
     /** Put it there without walking. */
@@ -708,7 +769,7 @@ export declare class Crowd {
     /** Add somebody. The radius cannot be more than that of the map: make a second map for larger bodies. */
     add(options: AgentOptions): Agent;
     /** Send many together: each to its own place around the goal, at the pace of the slowest. */
-    go(agents: readonly Agent[], goal: Vec3, how?: Input<Go>): void;
+    go(agents: readonly Agent[], goal: Vec3, how?: GoOptions): void;
     /** Once in every step of the game, after `map.update()`. */
     update(seconds: number): void;
     /** Who is near to this place, such as the camera, is moved with most care. */
@@ -719,6 +780,8 @@ export declare class Crowd {
     agent(number: number): Agent | null;
     /** Who has begun to cross a link in the last update. */
     get crossings(): readonly Crossing[];
+    /** How many stand in front of a link, on both sides. Then a lift can come. */
+    waiting(link: Link): number;
     /** Agents, goals and places, but not the map. */
     save(): Uint8Array;
     /** False if the bytes are damaged, and then nothing changes. The agents that were there before and are in the save stay the same objects. */

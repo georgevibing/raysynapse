@@ -104,7 +104,7 @@ class Readback {
         pending = inbox->idle.back();
         inbox->idle.pop_back();
         if (!pending || pending.GetSize() < sizeof(T) + more) {
-            const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, .size = sizeof(T) + more};
+            const wgpu::BufferDescriptor desc{.label = "Readback", .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, .size = sizeof(T) + more};
             pending = gpu.CreateBuffer(&desc);
         }
         return pending;

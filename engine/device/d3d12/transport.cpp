@@ -12,6 +12,7 @@
 #include "overlay.hpp"
 #include "focus.hpp"
 #include "outline.hpp"
+#include "debug-draw.hpp"
 #include "output.hpp"
 #include "fog.hpp"
 #include "volumes.hpp"
@@ -28,6 +29,7 @@
 #include "scatter.hpp"
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -840,6 +842,7 @@ struct Pipeline::Impl {
     std::unique_ptr<Raster> alternate;
     Raster* raster = &primary;
     std::array<d3d12::Slot, d3d12::FRAME_COUNT> slots;
+    d3d12::PassTimer timing;
 #ifdef ENGINE_STUDIO_BENCHMARK
     std::array<d3d12::StudioTimestamps, d3d12::FRAME_COUNT> timestamps;
     // Targets use independent command slots. A dedicated query heap cannot
@@ -972,6 +975,7 @@ struct Pipeline::Impl {
     d3d12::OutputPass mapping;
     d3d12::FocusPass focus; // Quality::focusBlur.
     d3d12::OutlinePass outlines;
+    d3d12::DebugPass debugShapes;
     detail::OutputTrack track{d3d12::OutputPass::SLOTS};
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
     d3d12::OcclusionPass occlusion;
@@ -1026,8 +1030,8 @@ struct Pipeline::Impl {
 #endif
 
     Impl(render::Scene& scene, const Config& config, Quality& quality)
-        : context(config.debug, config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
-                                                        : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
+        : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter, .follow = config.trackMemory,
+                   .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE}),
           scene(scene), skin(scene) {
         using namespace d3d12;
         moving = detail::movingShaders(config.shaderDirectory, quality);
@@ -1282,6 +1286,8 @@ struct Pipeline::Impl {
             focus.create(context, config.shaderDirectory, d3d12::OutputPass::SLOTS);
         if (quality.outlineSamples)
             outlines.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
+        if (quality.debugDraw)
+            debugShapes.create(context, config.shaderDirectory);
         if (primary.states.fogVolume)
             fogOff = FogPass::offHeader(context);
         if (quality.fogTile)
@@ -2015,6 +2021,7 @@ struct Pipeline::Impl {
         checkDisplay();
         v.failed = true;
         auto& slot = v.slots[v.cursor];
+        PassTimer::Submission timed(timing, context);
         auto& list = openCommands(context, slot);
         auto& ring = v.rings[v.cursor];
         ring.reset();
@@ -2035,13 +2042,18 @@ struct Pipeline::Impl {
             pass.enableHdr(context);
             clear = encodeClear(clear, scale);
         }
-        list.ClearRenderTargetView(output, &clear.x, 0, nullptr);
-        pass.draw(context, list, ring, output, width, height, hud.quads(), hud.glyphSheet(), scale);
+        {
+            const TimedPass hudPass(list, "HUD");
+            list.ClearRenderTargetView(output, &clear.x, 0, nullptr);
+            pass.draw(context, list, ring, output, width, height, hud.quads(), hud.glyphSheet(), scale);
+        }
         transition(list, window, DRAWING, PRESENTING);
 #ifdef ENGINE_STUDIO_BENCHMARK
         targetTimer.mark(list, StudioTimestamps::FRAME_END);
 #endif
+        timed.close(list);
         slot.serial = context.submit(list);
+        timed.sent(slot.serial);
 #ifdef ENGINE_STUDIO_BENCHMARK
         measureTarget(slot.serial, true);
         lastTargetSerial = slot.serial;
@@ -2163,6 +2175,8 @@ struct Pipeline::Impl {
             if (!offscreen && hdrActive)
                 outlines.enableHdr(context);
         }
+        if (packet.debug.active() && !offscreen && hdrActive)
+            debugShapes.enableHdr(context);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (defocused)
             frame.optics.y = 0; // The resolve then draws the motion streaks alone.
@@ -2311,6 +2325,7 @@ struct Pipeline::Impl {
         };
         auto& list = separateResolve ? slot.begin(context, std::array{frame, post()}, packet.instances)
                                      : slot.begin(context, frame, packet.instances);
+        PassTimer::Submission timed(timing, context); // After the wait for this slot, so that its times are there.
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
         if (pictures)
@@ -2384,10 +2399,14 @@ struct Pipeline::Impl {
             gas.owner = &slot;
             gas.view = outputSlot;
             gas.flight = UINT(offscreen ? offscreen->cursor : cursor);
-            volumes.step(context, list, smoke, *packet.volumes, gas);
+            {
+                const TimedPass pass(list, "Fire and smoke");
+                volumes.step(context, list, smoke, *packet.volumes, gas);
+            }
         }
         bool deformed = packet.bend.count != 0;
         if (skinning.count || deformed) {
+            const TimedPass pass(list, skinning.count ? "Skinning" : "Bend");
             (void)skin.bindPose();
             // A skipped still pose keeps the resident tail and the current BLAS.
             // The views of one window frame share the pose the first of them wrote. A window that starts
@@ -2412,7 +2431,10 @@ struct Pipeline::Impl {
 #endif
         if (rays) {
             rays->setMasks(packet.masks);
-            rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
+            {
+                const TimedPass pass(list, "Ray tracing structures");
+                rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
+            }
         }
         const auto base = slot.upload->GetGPUVirtualAddress();
         const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
@@ -2438,9 +2460,11 @@ struct Pipeline::Impl {
                         all.views[view] = {packet.changes[i].matrix, glm::vec2(float(packet.shadowWords.front()))};
             picks.begin(context, list, outputSlot, flightIndex, *packet.store, packet.picked, all, pixels, samples, reverse, seen, farthest.address(outputSlot));
         }
-        if (packet.diffuseOffset)
+        if (packet.diffuseOffset) {
+            const TimedPass pass(list, "Bounce light");
             diffuse.encode(list, *localData.Get(), base, packet.diffuseCells, packet.diffuseWide, technique,
                            packet.diffuseReuse, packet.masks, packet.instances, deformed, packet.diffuseField);
+        }
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(states.mesh.Get());
@@ -2622,6 +2646,7 @@ struct Pipeline::Impl {
                 viewport(list, side, side);
                 transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 const auto render = [&](const render::shadows::Update& update, std::span<const unsigned> casting, bool clear) {
+                    const TimedPass pass(list, "Shadow page");
                     view(clusters::Lists::page(std::size_t(&update - packet.changes.data()), !clear), clusters::Current::Rounds::first);
                     const auto layer = dsv.cpu(2 + update.slot);
                     list.OMSetRenderTargets(0, nullptr, FALSE, &layer);
@@ -2647,8 +2672,10 @@ struct Pipeline::Impl {
                     drawPages(packet.changes);
                 else
                     for (unsigned turn = clusters::SHADOWS; turn < packet.picked.turns(); ++turn) {
-                        if (packet.picked.parts[turn].active())
+                        if (packet.picked.parts[turn].active()) {
+                            const TimedPass pass(list, "Pick clusters for shadows");
                             picks.pick(list, outputSlot, flightIndex, turn, instances);
+                        }
                         drawPages(packet.picked.changed(turn));
                     }
                 transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
@@ -2688,6 +2715,7 @@ struct Pipeline::Impl {
             list.SetGraphicsRootShaderResourceView(OFFSETS, geometry.hitDraws->GetGPUVirtualAddress());
             list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(firstMaterial));
         } else {
+            const TimedPass pass(list, "Reflective shadow map");
             viewport(list, resolution, resolution);
             start(NORMALS, 1, glm::vec4(0));
             detail::splitShaders(packet.shadows[0], scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
@@ -2702,6 +2730,7 @@ struct Pipeline::Impl {
             fog.disable(outputSlot);
         D3D12_GPU_VIRTUAL_ADDRESS volume = 0;
         if (states.fogVolume) {
+            const TimedPass pass(list, "Fog");
             volume = fogged ? fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot,
                                         {packet.temporal.width, packet.temporal.height}, offscreen)
                             : fogOff->GetGPUVirtualAddress();
@@ -2738,6 +2767,7 @@ struct Pipeline::Impl {
             geometry.bind(list);
         };
         if (smoke.any()) {
+            const TimedPass pass(list, "Light on smoke");
             volumes.shine(context, list, smoke, gas);
             rebind();
         }
@@ -2773,22 +2803,35 @@ struct Pipeline::Impl {
             // What stood in front a frame ago goes first. Behind its depth the graphics card looks again
             // for what it held back, so nothing that shows is missing.
             const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-            if (picking)
+            if (picking) {
+                const TimedPass pass(list, "Pick clusters");
                 picks.pick(list, outputSlot, flightIndex, clusters::PICTURE, instances);
+            }
+            TimedPass nearest(list, "Depth");
             list.OMSetRenderTargets(0, nullptr, FALSE, &z);
             list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, reverse ? 0.f : 1.f, 0, 0, nullptr);
             view(clusters::Lists::CAMERA, clusters::Current::Rounds::first);
             depthFirst(opaqueDraws, true);
-            farthest.cover(context, list, outputSlot, flightIndex,
-                           offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get(), samples);
-            if (picking)
+            nearest.end();
+            {
+                const TimedPass pass(list, "Depth pyramid");
+                farthest.cover(context, list, outputSlot, flightIndex,
+                               offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get(), samples);
+            }
+            if (picking) {
+                const TimedPass pass(list, "Pick clusters again");
                 picks.pickAgain(list, outputSlot, flightIndex, instances);
-            if (culling)
+            }
+            if (culling) {
+                const TimedPass pass(list, "Look for hidden objects");
                 hiding.look(list);
+            }
             restore(false);
             view(clusters::Lists::CAMERA, clusters::Current::Rounds::second);
-            if (picking || packet.hidden.looks())
+            if (picking || packet.hidden.looks()) {
+                const TimedPass pass(list, "Depth");
                 depthFirst(opaqueDraws, true);
+            }
             view(clusters::Lists::CAMERA);
             depthDrawn = true;
         }
@@ -2838,6 +2881,7 @@ struct Pipeline::Impl {
                 reflect.upload(outputSlot, flightIndex, cfg, frame,
                                mirrored ? &*mirrored : nullptr);
             if (mirrorActive) {
+                const TimedPass pass(list, "Mirrored view");
                 list.SetGraphicsRootConstantBufferView(
                     FRAME, address + ReflectionPass::STRIDE);
                 viewport(list, packet.mirror.size.x, packet.mirror.size.y);
@@ -2850,6 +2894,7 @@ struct Pipeline::Impl {
                 targetMirror.end(list);
                 viewport(list, packet.temporal.width, packet.temporal.height);
             }
+            TimedPass surfaces(list, "Reflection surfaces");
             list.SetGraphicsRootConstantBufferView(FRAME, address + 256);
             start(HDR, 0, glm::vec4(0), depthDrawn);
             if (packet.captureFront()) {
@@ -2873,6 +2918,8 @@ struct Pipeline::Impl {
                              opaqueDraws.size() == packet.opaque.size() && (!points || receivers.whole.empty());
             }
             finish(HDR);
+            surfaces.end();
+            TimedPass tracing(list, "Trace reflections");
             auto& output = offscreen ? offscreen->reflection : windowReflection.result;
             auto& prefiltered = offscreen ? offscreen->pyramid : windowReflection.pyramid;
             auto& bounds = offscreen ? offscreen->depthRange : windowReflection.range;
@@ -2880,6 +2927,7 @@ struct Pipeline::Impl {
                                  *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
                                  *surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get(), *output.Get(),
                                  *prefiltered.Get(), *bounds.Get(), targetMirror, cfg);
+            tracing.end();
             list.SetDescriptorHeaps(1, heaps);
             list.SetGraphicsRootConstantBufferView(FRAME, base);
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
@@ -2909,18 +2957,24 @@ struct Pipeline::Impl {
         const std::optional<TransportStates::Sides> holes =
             cutFirst ? std::optional(stock->shaded) : std::nullopt;
         const auto& cutouts = inspect ? states.maskedLayers : cutFirst ? holes : states.masked;
-        if (early && !inspect && !depthDrawn)
+        if (early && !inspect && !depthDrawn) {
+            const TimedPass pass(list, "Depth");
             depthFirst(opaqueDraws, whole);
+        }
         auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
-        if (contact)
+        if (contact) {
+            const TimedPass pass(list, "Contact shadows");
             contacts.record(context, list, outputSlot, flightIndex, samples, depth, *localData.Get(), contactPlan);
-        if (points)
+        }
+        if (points) {
+            const TimedPass pass(list, "Light points");
             lightPoints.record(context, list, outputSlot, flightIndex, samples, depth,
                                *localData.Get(),
                                detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), packet.temporal.width,
                                                   packet.temporal.height, reverse, atPoints.probes ? diffuseBegin / 4 : 0,
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                {.probes = atPoints.probes, .occlusion = shadeAtPoints});
+        }
         if (points || contact)
             restore(reflecting);
         pointsDrawn = atPoints.probes;
@@ -2928,6 +2982,7 @@ struct Pipeline::Impl {
         lastPointBytes = points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0;
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
+        TimedPass solids(list, "Opaque");
         detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
@@ -2976,7 +3031,9 @@ struct Pipeline::Impl {
             sky.draw(list, active, MATERIAL, DRAW, reverse);
         if (fogged) // The background has no surface to carry the fog in front of it.
             fog.background(list, DRAW, reverse);
+        solids.end();
         if (blurs) {
+            const TimedPass pass(list, "Scattered light");
             const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
             scatter.record(list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), rtv(HDR),
                            *surface(*raster, MOTION, offscreen).Get(), rtv(MOTION), z, packet.scatter, frame.vp,
@@ -2994,6 +3051,7 @@ struct Pipeline::Impl {
         }
         VolumePass::Scene behind;
         const auto drawGas = [&](std::size_t begin, std::size_t end) {
+            const TimedPass pass(list, "Smoke over the scene");
             volumes.draw(list, smoke, begin, end, gas, behind);
             rebind();
             const auto first = rtv(HDR);
@@ -3020,6 +3078,7 @@ struct Pipeline::Impl {
         }
         if (needColour) {
             // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
+            const TimedPass pass(list, "Transmissive");
             colour->record(list, *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
                            active.gpu(raster->srv + HDR), viewWidth, viewHeight, active, rtvs, MATERIAL, DRAW,
                            reflecting ? surface(*raster, HISTORY0 + historyWrite, offscreen).Get() : nullptr,
@@ -3052,6 +3111,9 @@ struct Pipeline::Impl {
             });
         };
         const auto blendedSurfaces = [&](std::span<const unsigned> some) {
+            if (some.empty())
+                return;
+            const TimedPass pass(list, "Transparent");
             if (states.emitters && !inspect)
                 detail::splitEmitters(some, std::span(std::as_const(packet.instances)), [&](auto ids, bool emitter) {
                     if (emitter)
@@ -3086,6 +3148,7 @@ struct Pipeline::Impl {
                 if (raysAtPoints)
                     lens.eye.w = float(pointsBegin / 4);
             }
+            const TimedPass pass(list, "Ambient occlusion");
             occlusion.record(context, list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), depth,
                              *surface(*raster, MOTION, offscreen).Get(),
                              lens, occlude, localData.Get());
@@ -3096,7 +3159,11 @@ struct Pipeline::Impl {
 #endif
         if (packet.temporal.scale != TemporalScale::off)
             viewport(list, viewWidth, viewHeight);
-        const unsigned fieldResult = field ? field->encode(list, cursor, packet.field, plan) : 0;
+        unsigned fieldResult = 0;
+        if (field) {
+            const TimedPass pass(list, "Field");
+            fieldResult = field->encode(list, cursor, packet.field, plan);
+        }
         // Offscreen views never touch the swap chain. presentTargets acquires it once per frame.
         const UINT index = offscreen ? 0 : display.acquire();
         auto& target = offscreen ? *offscreen->images[TargetView::COLOR].Get() : display.surface(index);
@@ -3107,6 +3174,7 @@ struct Pipeline::Impl {
         const auto shown = offscreen ? offscreen->rtvs.cpu(TargetView::COLOR) : rtvs.cpu(index);
         if (linear)
             transition(list, mapping.image(outputSlot), READ, DRAWING);
+        TimedPass resolving(list, "Temporal resolve");
         const D3D12_CPU_DESCRIPTOR_HANDLE resolved[]{linear ? linearTarget : shown, rtv(HISTORY0 + historyWrite)};
         list.OMSetRenderTargets(2, resolved, FALSE, nullptr);
         list.SetGraphicsRootSignature(linear ? states.screenLinear.Get() : states.screen.Get());
@@ -3132,6 +3200,7 @@ struct Pipeline::Impl {
             list.SetGraphicsRootUnorderedAccessView(states.historyState + 1, destination.GetGPUVirtualAddress());
         }
         list.DrawInstanced(3, 1, 0, 0);
+        resolving.end();
         if (states.historyState)
             transition(list, *(detailPair.bytes ? detailPair : noDetail).data[historyWrite].Get(),
                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
@@ -3168,6 +3237,7 @@ struct Pipeline::Impl {
         if (!thin.features.empty() && packet.temporal.scale != TemporalScale::off) {
             // The camera sources are dead. Reuse the full allocation for
             // the unjittered foreground and its independent depth/motion.
+            const TimedPass pass(list, "Thin foreground");
             bindMesh();
             start(HDR, 0, glm::vec4(0));
             list.IASetVertexBuffers(1, 1, &widthView);
@@ -3180,14 +3250,17 @@ struct Pipeline::Impl {
             list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite)));
             list.DrawInstanced(3, 1, 0, 0);
         }
-        if (defocused)
+        if (defocused) {
+            const TimedPass pass(list, "Focus blur");
             focus.record(list, outputSlot, historyWrite,
                          detail::focusFrame(viewWidth, viewHeight, effects.finish.focusDistance, effects.finish.defocus,
                                             effects.finish.maxBlurPixels),
                          linearTarget);
+        }
         if (linear)
             mapping.record(list, finalPass, shown, !offscreen && hdrActive, track.generation(outputSlot));
         if (packet.outline.active()) {
+            const TimedPass pass(list, "Outlines");
             list.SetDescriptorHeaps(1, heaps);
             bindMesh();
             list.SetGraphicsRootConstantBufferView(
@@ -3202,8 +3275,13 @@ struct Pipeline::Impl {
             outlines.finish(context, list, outputSlot, flightIndex, packet.outline, feedback, shown,
                             offscreen ? 0.f : hdrScale());
         }
+        if (packet.debug.active()) {
+            const TimedPass pass(list, "Debug shapes");
+            debugShapes.draw(context, list, outputSlot, flightIndex, packet.debug, feedback, shown, offscreen ? 0.f : hdrScale());
+        }
         if (!offscreen && overlay && !overlay->quads.empty()) {
             // After display mapping, before presentation. Slot::begin retired this ring.
+            const TimedPass pass(list, "HUD");
             auto& ring = overlay->rings[cursor];
             ring.reset();
             if (hdrActive)
@@ -3211,10 +3289,19 @@ struct Pipeline::Impl {
             overlay->pass.draw(context, list, ring, rtvs.cpu(index), width, height, overlay->quads,
                                overlay->sheet, hdrScale());
         }
+        if (!offscreen && effects.lastPass) {
+            const TimedPass pass(list, "Last pass");
+            const auto output = rtvs.cpu(index);
+            viewport(list, width, height);
+            list.OMSetRenderTargets(1, &output, FALSE, nullptr);
+            effects.lastPass->draw({.width = width, .height = height, .format = std::uint32_t(hdrActive ? HDR_FORMAT : OUTPUT_FORMAT), .hdr = hdrActive,
+                                    .white = hdrActive ? hdrScale() : 1.f, .device = context.gpu.Get(), .queue = context.queue.Get(), .list = &list});
+        }
         transition(list, target, DRAWING, idle);
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::FRAME_END);
 #endif
+        timed.close(list);
         try {
             if (culling)
                 hiding.close(packet.hidden);
@@ -3222,6 +3309,7 @@ struct Pipeline::Impl {
                 slot.serial = context.submit(*transfer);
             }
             slot.serial = context.submit(list);
+            timed.sent(slot.serial);
             pictures.submitted();
             if (field)
                 field->submitted(fieldResult, plan, slot.serial);
@@ -3320,6 +3408,18 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
 }
 std::string Pipeline::adapter() const {
     return impl_->context.name;
+}
+std::optional<LostDevice> Pipeline::lost() const {
+    return impl_->context.lost();
+}
+void Pipeline::loseDevice() {
+    impl_->context.gpu->RemoveDevice();
+}
+double Pipeline::graphicsBytes() const {
+    return double(impl_->context.allocated());
+}
+render::MemoryReport Pipeline::memory() const {
+    return impl_->context.memory();
 }
 TextureStats Pipeline::textureStats() const {
     return impl_->geometry.textureStats();
@@ -3468,6 +3568,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activeContact = impl_->lastContact;
     activeContactLamps = impl_->lastContactLamps;
     activeScatter = impl_->lastScatter;
+    activeLayer = PictureLayer(effects.finish.debug);
     if (!impl_->smoke.jobs.empty())
         volumeLayer = impl_->smoke.layerScale;
     volumeStorage = impl_->volumes.ready() ? impl_->volumes.bytes() : 0;

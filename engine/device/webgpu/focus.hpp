@@ -5,6 +5,7 @@
 
 #include "scene-pass.hpp"
 #include "../focus.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -85,7 +86,7 @@ class FocusPass {
         const auto sizes = gpu::detail::focusSizes(width, height);
         const auto& groups = v.groups[v.turn];
         const wgpu::ComputePassDescriptor label{.label = "Focus layers"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         const auto run = [&](const Program& with, const wgpu::BindGroup& group, glm::uvec2 size) {
             pass.SetPipeline(with.pipeline);
             pass.SetBindGroup(0, group);
@@ -100,7 +101,7 @@ class FocusPass {
         pass.End();
         const wgpu::RenderPassColorAttachment color{.view = picture, .loadOp = wgpu::LoadOp::Load, .storeOp = wgpu::StoreOp::Store};
         const wgpu::RenderPassDescriptor desc{.label = "Focus blur", .colorAttachmentCount = 1, .colorAttachments = &color};
-        auto over = encoder.BeginRenderPass(&desc);
+        auto over = beginPass(encoder, desc);
         over.SetPipeline(draw);
         over.SetBindGroup(0, known->draw[v.turn]);
         over.Draw(3);
@@ -190,7 +191,7 @@ class FocusPass {
         v.behind = image(sizes.layer, "Focus behind");
         v.front = image(sizes.layer, "Focus in front");
         v.shares = image(sizes.layer, "Focus silhouettes", wgpu::TextureFormat::RGBA16Uint);
-        const wgpu::BufferDescriptor constants{.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
+        const wgpu::BufferDescriptor constants{.label = "Focus constants", .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
                                                .size = sizeof(gpu::detail::FocusFrame)};
         for (unsigned turn = 0; turn < TURNS; ++turn) {
             const auto& frame = v.constants[turn] = gpu.CreateBuffer(&constants);

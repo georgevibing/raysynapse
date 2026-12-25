@@ -292,9 +292,8 @@ To find repeated camera coverage, opt in when creating a raster Pipeline. Use th
 engine::gpu::Quality quality;
 quality.layerInspection = true;
 engine::gpu::Pipeline pipeline(scene, config, quality);
-view.sampling = engine::render::Sampling::single;
 auto inspect = effects;
-inspect.finish.debug = engine::gpu::Finish::layers;
+inspect.finish.layer = engine::gpu::PictureLayer::overdraw;
 pipeline.draw(view, lights, inspect);
 pipeline.draw(view, lights, effects); // restore on the next frame
 ```
@@ -303,7 +302,7 @@ The [known-count control](../../examples/layer-check/README.md) runs with a phot
 
 Counts include occluded triangles in submitted draws and blended fragments even when nearly transparent. Clipping, culling, deformation and material discard still apply. The image excludes the shadow pass and HUD and cannot measure shader invocations, quad occupancy or frame time. At reduced scale the composed image may filter the colours. Inspect a native-resolution capture for exact values.
 
-Use raster tracing mode without separate transparent coverage. Request single-frame sampling, turn off meters and footprint integration and set `Quality::layerInspection` before using mode 8. Invalid combinations throw. Recreate the pipeline without the opt-in to release the diagnostic states. See the [fault injection and timing evidence](../../docs/progress.md#inspect-overlapping-draws).
+Use raster tracing mode without separate transparent coverage. Turn off meters and set `Quality::layerInspection` before using this layer. The pipeline turns off averages over frames and footprints by itself. Invalid combinations throw. [All layers](../../docs/picture-layers.md). Recreate the pipeline without the opt-in to release the diagnostic states. See the [fault injection and timing evidence](../../docs/progress.md#inspect-overlapping-draws).
 
 ## Meter light in a player
 

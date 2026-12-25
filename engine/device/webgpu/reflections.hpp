@@ -4,6 +4,7 @@
 
 #include "../reflections.hpp"
 #include "scene-pass.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -275,7 +276,7 @@ class ReflectionPass {
                  unsigned height) const {
         queue.WriteBuffer(uniform, 0, &values, sizeof(values));
         const wgpu::ComputePassDescriptor desc{.label = "Trace reflections"};
-        auto pass = encoder.BeginComputePass(&desc);
+        auto pass = beginPass(encoder, desc);
         const auto& inputs = values.mirror.w > 0 && r.frontRow ? r.combined[write] : r.trace[write];
         pass.SetPipeline(reset);
         pass.SetBindGroup(0, inputs);

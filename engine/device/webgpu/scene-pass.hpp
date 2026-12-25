@@ -41,6 +41,7 @@ struct SurfaceMaterial {
     bool doubleSided;
     wgpu::BindGroup lobes; // Quality::lobes: packed or independent maps, group 2.
 };
+struct Recipe;
 // A render pipeline the browser compiles in the background, so the page keeps running and
 // several compile at once. Reading one that is not ready compiles it at that moment, which
 // holds the page until it is done. ScenePass::compiling() counts those still on their way.
@@ -82,6 +83,8 @@ class Prepared {
         std::function<void()> start; // Set until want() for a program that nothing has asked for.
         std::vector<std::function<void()>> then; // Programs that wait for this one: its twin, or the next version.
         bool done = false;                       // The browser answered.
+        std::shared_ptr<const Recipe> recipe;    // How it was made, for ScenePass::layered.
+        std::map<unsigned, std::shared_ptr<Prepared>> layers; // By their parts.
         std::weak_ptr<Doze> doze; // That holds this, and the ScenePass holds that.
         bool wanted = false;
         [[nodiscard]] bool sleeps() const {
@@ -268,8 +271,8 @@ class ScenePass {
     // `what` starts the message when the device allows less: "Scene vertices need 296 MB."
     wgpu::Buffer buffer(wgpu::BufferUsage type, size_t bytes, const void* data = nullptr,
                         const char* what = "The buffers of a WebGPU scene") const;
-    Image image(wgpu::Extent3D extent, wgpu::TextureFormat fmt, wgpu::TextureUsage usage, unsigned mips = 1,
-                unsigned samples = 1) const;
+    Image image(wgpu::Extent3D extent, wgpu::TextureFormat fmt, wgpu::TextureUsage usage, const char* name,
+                unsigned mips = 1, unsigned samples = 1) const;
     wgpu::BindGroupLayout layout(std::initializer_list<wgpu::BindGroupLayoutEntry> entries) const;
     wgpu::BindGroupLayout layout(std::span<const wgpu::BindGroupLayoutEntry> entries) const;
     // Sampled texture bindings in a layout this pass created, for limit checks.
@@ -344,6 +347,15 @@ class ScenePass {
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
               const Prepared* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr, bool lobed = false,
               std::span<const render::Draw> ranges = {}, const wgpu::Buffer* split = nullptr) const;
+    // Set while a view shows a layer of the picture. See gpu::detail::layerParts. Every camera program
+    // is then replaced by the same one with these parts. The browser compiles it when it is first drawn,
+    // and the camera program draws until then.
+    struct Layer {
+        unsigned parts = 0;
+        bool wait = false;            // Compile on the spot.
+        bool hold = false;            // Only prepare them. The camera programs draw.
+        mutable unsigned missing = 0; // Draws that had to do without.
+    } layer;
     // FramePacket::ranges of the frame being drawn. Empty for the scene's own triangles.
     std::span<const render::Draw> chosen;
     wgpu::Limits limits; // The device's.
@@ -366,6 +378,7 @@ class ScenePass {
     void number(size_t count);
     void drawOwn(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet, const Prepared* wire,
                  gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const wgpu::Buffer* split) const;
+    const Prepared& layered(const Prepared& program) const;
     Prepared single(const Program& program, bool blend, bool bothSides, bool lines, bool counted, const Prepared* after, bool begin) const;
     std::shared_ptr<unsigned> pending = std::make_shared<unsigned>(0);
     // Programs that wait until nothing counted is on its way. One of them compiles at a time.

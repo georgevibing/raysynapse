@@ -1,6 +1,6 @@
 # Draw debug lines and sort glass
 
-Draw boxes, axes and camera volumes over a running game, and fix blended meshes whose far walls cover their near walls. Both tools are experimental, opt-in headers. Projects that do not include them keep the same code and output.
+Draw boxes, axes and camera volumes over a running game, and fix blended meshes whose far walls cover their near walls. Both are experimental, opt-in headers. With the HDR Pipeline, [shapes and words in the world](debug-draw.md) do more.
 
 ## Use it
 

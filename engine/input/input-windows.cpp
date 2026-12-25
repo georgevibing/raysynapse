@@ -292,6 +292,7 @@ class Desktop final : public Backend {
     std::map<std::uint32_t, Other> others; // By the number that their reader gave.
     std::optional<DirectPads> direct;
     std::array<bool, 256> down{}; // By the number of the key.
+    char32_t high = 0;            // The first half of a letter that Windows sends in two.
     unsigned buttons = 0;         // One bit for each mouse button.
     POINT last{};
     bool capturedByUs = false, inside = false;
@@ -609,6 +610,22 @@ class Desktop final : public Backend {
             if ((first & 0xFFF0) == SC_KEYMENU && !second && !GetMenu(window))
                 return 0;
             break;
+        case WM_CHAR: { // Two of them make one letter outside the first 65,536.
+            const auto unit = char32_t(first & 0xFFFF);
+            if (unit >= 0xD800 && unit < 0xDC00) {
+                high = unit;
+                break;
+            }
+            const auto half = std::exchange(high, U'\0');
+            if (unit >= 0xDC00 && unit < 0xE000) {
+                if (half)
+                    typed(0x10000 + ((half - 0xD800) << 10) + (unit - 0xDC00));
+            } else if (unit == U'\r')
+                typed(U'\n');
+            else if (unit == U'\b' || (unit >= 0x20 && unit != 0x7F))
+                typed(unit);
+            break;
+        }
         case WM_SYSCHAR: // And Alt with a letter would beep. Alt and Space still open the window's own menu.
             if (first != L' ' && !GetMenu(window))
                 return 0;

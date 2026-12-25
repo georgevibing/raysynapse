@@ -98,6 +98,8 @@ class Vehicle {
     [[nodiscard]] Body body() const;
     [[nodiscard]] const VehicleSettings& settings() const;
     void settings(const VehicleSettings& settings); // At any time, with the same number of wheels.
+    // Its wheels, green while they roll and red while they slide, what each one carries, and speed, gear and engine in words.
+    void draw(render::DebugDraw& draws, const Picture& picture = {}) const;
 
   private:
     struct Rig;

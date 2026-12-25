@@ -95,7 +95,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Hear keys, mouse, gamepads and touch](input.md) | Window messages, raw input, XInput and PlayStation and Switch gamepads by HID | Page events and the Gamepad API | All | See guide | Link engine::input and name the actions. Under 0.01 ms a frame and 35 kB in the browser. Browsers show a gamepad after its first button. Joy-Cons need Steam on Windows. |
 | [Let players choose their controls](own-controls.md) | Yes | Yes | All | See guide | listen() waits for the next press, bind() swaps with an action that has it already, and save() writes only the changes. One control at a time, no chords. |
 | [Record and replay input](input-recordings.md) | Yes | Yes | All | See guide | The same presses in the same steps when the frames take the same time. Up to 2 MB a minute. Keys that no action uses are left out. |
-| [Find the way](navigation.md) | Ground built on threads | Ground built in small steps | All | See guide | Link engine::navigation and give it the triangles of the level. Shortest ways, obstacles, doors, ladders and crowds. 1,000 people take about 0.4 ms a frame, or 0.6 ms in a browser. Nobody flies yet. |
+| [Find the way](navigation.md) | Ground built on threads | Ground built in small steps | All | See guide | Link engine::navigation and give it the triangles of the level. Shortest ways, obstacles, doors, ladders, lifts, ships and crowds. 1,000 people take about 0.4 ms a frame, or 0.6 ms in a browser. Nobody flies yet. |
 | [Save games and settings](saving.md) | Files, on a thread | Browser storage, in small steps | All | See guide | Link engine::save and name what belongs to a type. Slots, autosaves, pictures and older versions. Under 2 ms a frame while it saves. A browser may delete what a site stores. |
 | [Bodies that fall and collide](physics.md) | Threads | One thread | All | See guide | Link engine::physics. 1,000 bodies in one restless pile take about 2 ms a step on one core. 200 kB in the browser. The same run gives the same result on both. |
 | [A character that walks](walking.md) | Yes | Yes | All | See guide | Part of engine::physics. Stairs, slopes, lifts, crouching, ladders and shoving. Under 0.01 ms a step. |
@@ -118,7 +118,18 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Show a live view in the HUD](display.md#show-a-live-view-in-the-hud) | Yes | Yes | All | See guide | A character in an inventory, a portrait or a mirror over a window that draws as before. One more view of its scene. Opaque background. Uses the bounce light of the window, or none. |
 | [Stream a level](streaming.md) | Yes | Yes | Opt-in | See guide | Set a resident budget. Include in-flight and replacement uploads. |
 | [Drive a game with an agent](agents.md) | Yes | Yes | Developer tools | See guide | Use ./dev check --all --json. Rebuilds cost time. GPU-free Linux play is unavailable. |
-| [Collect a frame and pass times](frame-stats.md) | Yes | Yes | Opt-in | See guide | Check timestamp support. Readbacks can stall. |
+| [Draw shapes and words in the world](debug-draw.md) | Yes | Yes | Opt-in | `Quality::debugDraw`, `Effects::debugDraw` | Lines, solid shapes and names for whoever makes the game, dimmed behind walls. One draw for all of them, 48 bytes for each line or triangle. Up to 65,536 a view. Nothing without shapes. |
+| [See the layers of a picture](picture-layers.md) | Yes | Yes | Developer tools | See guide | Show colour, roughness, light, shadow maps, texture levels, overdraw or broken numbers alone, by name or with a key. Nothing while off. Ray tracing has the layers of the light only. |
+| [Find what makes a frame slow](profiler.md) | Yes | Yes | Opt-in | See guide | Times of the game and of every pass, what holds the frame back, and why it stuttered. On the screen, in code and as a file for a timeline viewer. Browsers round to 0.1 ms. |
+| [Change the game while it runs](console.md) | Yes | Yes | Opt-in | See guide | A console with your settings and commands over the picture, and a log. The same lines work from a script. No keyboard on a touchscreen. |
+| [Know why the graphics card failed](graphics-failures.md) | Yes | Yes | Developer tools | See guide | The reason in words and the steps that were running. Browsers do not tell the step, so there the last frame is named. Mistakes go to the log. |
+| [Look back at what just happened](look-back.md) | Yes | Yes | Developer tools | See guide | Pause and go back frame by frame through the debug shapes, values and notes of the last twenty seconds. |
+| [Draw your own tools over the picture](own-panels.md) | Yes | Yes | Developer tools | `Effects::lastPass` | An object of yours draws last in each frame, for example the panels of Dear ImGui. |
+| [Record a frame for RenderDoc or PIX](frame-capture.md) | Yes | Yes | Developer tools | See guide | One call or console command records a frame on Windows. The steps have the names of the profiler. |
+| [Pause the game and look at one thing](pause-and-inspect.md) | Yes | Yes | Developer tools | See guide | Pause, single steps and slow motion. Point at an object to read its model, part, triangles, material and images. |
+| [Check if a change made it slower](measure.md) | Yes | Yes | Developer tools | See guide | `./dev measure` plays two builds in turns and names the part of the frame that grew. Chromium in the browser. |
+| [See what fills the memory](memory.md) | Yes | Yes | Developer tools | See guide | Every buffer and image by name, with its size and peak. Windows also tells the budget. Browsers do not, so there the sizes are worked out. |
+| [Count what each camera draws](frame-stats.md) | Yes | Yes | Opt-in | See guide | Draws, triangles and target memory on the processor. A cap for the frame rate. |
 | [Run particles](fx.md) | Yes | Yes | Opt-in | See guide | Use an explicit particle budget. Simulation and draw costs scale with live count. |
 
 ## Pair restrictions
@@ -128,7 +139,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::outlineSamples`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::volumes`, `Quality::sky` |
+| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::outlineSamples`, `Quality::debugDraw`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::volumes`, `Quality::sky` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -168,13 +179,14 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
 | `Quality::focusBlur` | Requires `Quality::outputPass`. Stage output before focus | — |
 | `Quality::outlineSamples` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::resolve`, `Quality::field`, `Quality::tracing` |
+| `Quality::debugDraw` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::resolve`, `Quality::field`, `Quality::tracing` |
 | `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere` |
 | `Quality::reflectionPlanes` | Requires `Quality::screenReflections`. Enable the shared reflection pass or omit the planes | — |
 | `Quality::reflectionTechnique` | Choose automatic or force the shared screen trace | — |
 | `Quality::temporalHistory` | Limit opted-in temporal views to output-size history | — |
 | `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::resolve`, `Quality::field` |
-| `Quality::resolve` | Requires `Quality::photometric`. Stage engine_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples` |
-| `Quality::field` | Requires `Quality::photometric`. Stage engine_stage_field or engine_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples` |
+| `Quality::resolve` | Requires `Quality::photometric`. Stage engine_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples`, `Quality::debugDraw` |
+| `Quality::field` | Requires `Quality::photometric`. Stage engine_stage_field or engine_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples`, `Quality::debugDraw` |
 | `Quality::diffuseGrid` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::indirectSurfaces`, `Quality::tracing`, `Quality::bakedLight` |
 | `Quality::diffuseDraws` | 1 to 2048 draws | — |
 | `Quality::bakedLight` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::diffuseGrid`, `Quality::indirectSurfaces`, `Quality::tracing`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement` |
@@ -209,6 +221,8 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::finish` | Display finish | — |
 | `Effects::outlines` | Requires `Quality::outlineSamples`. Reserve outlines with 1 or 4 samples and stage engine_stage_outlines | — |
 | `Effects::outlineMargin` | Metres from 0 to 1000 | — |
+| `Effects::debugDraw` | Requires `Quality::debugDraw`. Reserve debug shapes and stage engine_stage_debug_draw | — |
+| `Effects::lastPass` | Your own drawing over the picture of the window | — |
 | `Effects::cutaways` | Up to four soft holes | — |
 | `Effects::recenter` | Temporal view with jitter | `Quality::atmosphere`, `Effects::measurement` |
 | `Effects::firstPackedDraw` | Start in the packed dynamic suffix | — |

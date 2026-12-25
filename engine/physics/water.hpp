@@ -48,6 +48,8 @@ class Water {
     [[nodiscard]] std::span<const Splash> splashes() const; // Since the last update.
     [[nodiscard]] std::vector<Body> inside() const; // Who is in it now, also when it sleeps.
     [[nodiscard]] const WaterSettings& settings() const;
+    // The surface with its waves near the eye, and who is in it.
+    void draw(render::DebugDraw& draws, const Picture& picture = {}) const;
 
   private:
     struct Pool;

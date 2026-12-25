@@ -22,8 +22,10 @@ std::string pair(glm::vec2 v) { return "[" + std::to_string(v.x) + "," + std::to
 } // namespace
 
 extern "C" {
+std::string written;
 EMSCRIPTEN_KEEPALIVE void frame() {
     devices->poll();
+    written += devices->typed();
     input->update();
     for (const auto action : {Do::jump, Do::fire, Do::pause, Do::crouch, Do::save, Do::alt}) {
         auto& count = counts[std::size_t(action)];
@@ -33,6 +35,8 @@ EMSCRIPTEN_KEEPALIVE void frame() {
     zoomed += input->change(Do::zoom);
 }
 EMSCRIPTEN_KEEPALIVE void capture(int on) { devices->capture(on != 0); }
+EMSCRIPTEN_KEEPALIVE void write(int on) { devices->write(on != 0), written.clear(); }
+EMSCRIPTEN_KEEPALIVE const char* typed() { return written.c_str(); }
 EMSCRIPTEN_KEEPALIVE void rumble(float low, float high, float trigger, float seconds) { input->rumble({low, high, trigger, 0, seconds}); }
 EMSCRIPTEN_KEEPALIVE void leavePage() {
     delete input, delete devices;

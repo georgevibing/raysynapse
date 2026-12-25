@@ -30,6 +30,7 @@ Two hundred wooden people run errands in a small town. Get in their way: drop cr
 | Put crates across a street | The crowd bends around them, and takes the next street when the last gap is shut | [Changes](../../docs/navigation.md#change-the-world) |
 | Lift the bridge | It waits until it is empty. Then everybody hops over the stepping stones, two at a time, and a queue grows | [Links](../../docs/navigation.md#change-the-world) |
 | Let it down again | Those at the end of the queue leave it and walk over the bridge | [Links](../../docs/navigation.md#change-the-world) |
+| Wait at the raft | It comes when somebody wants to cross, and leaves when it is full or nobody else gets on. Step on and ride along | [Ships and lifts](../../docs/navigation.md#walk-on-a-ship-a-train-or-a-lift) |
 | Shut the garden gate | They walk around to the way in at the back | [Doors](../../docs/navigation.md#change-the-world) |
 | Watch the lawn | Most keep to the pavement, because grass costs more than twice as much | [Prices](../../docs/navigation.md#change-the-world) |
 | Press 3 | Two hundred find a place around you and come to rest | [Groups](../../docs/navigation.md#send-a-group-or-follow-somebody) |
@@ -38,8 +39,8 @@ Two hundred wooden people run errands in a small town. Get in their way: drop cr
 
 [main.cpp](main.cpp) is the game: the player, the errands and the keys. [town.hpp](town.hpp) builds the town and its people from simple shapes. No model, picture or recording is needed.
 
-Two parts are worth copying. The bridge is a door for people and a model that turns: it shuts first and lifts when the last one has left it. Errands ask for `map.random` from where somebody stands, so nobody is sent to a place without a way.
+Three parts are worth copying. The raft is ground that moves: `moveRaft` decides when it goes, and the crowd does the waiting and the riding. The bridge is a door for people and a model that turns: it shuts first and lifts when the last one has left it. Errands ask for `map.random` from where somebody stands, so nobody is sent to a place without a way.
 
 ## Check it
 
-`?smoke=1500` plays the same scene each time. `window.game.snapshot()` has `game.town` with how many walk, wait, hop, have arrived or stand without a way, and the time of a step.
+`?smoke=1500` plays the same scene each time. `window.game.snapshot()` has `game.town` with how many walk, wait, hop, have arrived or stand without a way, where the raft is, and the time of a step.

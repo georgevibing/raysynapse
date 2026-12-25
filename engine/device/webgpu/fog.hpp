@@ -8,6 +8,7 @@
 #include "scene-pass.hpp"
 #include "../fog.hpp"
 #include "../hud.hpp"
+#include "timing.hpp"
 #include <array>
 #include <vector>
 
@@ -198,7 +199,7 @@ class FogPass {
         }
         const BindGroupDescriptor injectGroup{.layout = injectLayout, .entryCount = entries.size(),
                                               .entries = entries.data()};
-        auto pass = encoder.BeginComputePass();
+        auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Fog"});
         pass.SetPipeline(inject);
         pass.SetBindGroup(0, gpu.CreateBindGroup(&injectGroup));
         pass.DispatchWorkgroups((grid.x + 7) / 8, (grid.y + 7) / 8, grid.z);

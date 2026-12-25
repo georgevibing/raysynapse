@@ -79,8 +79,9 @@ export async function check(env) {
       'Update the graphics driver.', 'On a remote desktop or virtual machine, open the page on the computer itself.');
   // Ask for whichever compressed texture formats the adapter supports and for the buffers of a
   // large scene, without requiring either. A device without the formats transcodes universal
-  // textures to RGBA8. One that refuses the buffers starts with the smallest ones of WebGPU.
-  const requiredFeatures = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2']
+  // textures to RGBA8. One that refuses the buffers starts with the smallest ones of WebGPU. Time stamps
+  // let a profiler see how long the graphics card takes.
+  const requiredFeatures = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', 'timestamp-query']
     .filter((feature) => adapter.features?.has?.(feature));
   let device = null;
   for (const wanted of [{ requiredFeatures, requiredLimits: largeBuffers(adapter.limits) }, { requiredFeatures }, {}]) {

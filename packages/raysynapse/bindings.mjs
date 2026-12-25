@@ -15,6 +15,7 @@ export const structs = [
     name: 'Quality', cpp: 'engine::gpu::Quality', file: pipeline,
     skip: {
       photometric: 'always on in the package',
+      debugDraw: 'the shapes are filled in C++ for now',
       tracing: 'browsers have no ray tracing',
       computeBend: 'needs a bend field, which only C++ supplies',
       environment: 'set with the sky option',
@@ -43,6 +44,8 @@ export const structs = [
       resolve: 'a custom resolve needs the Slang compiler',
       firstPackedDraw: 'set by the stage',
       packedMotion: 'set by the stage',
+      lastPass: 'draws with the graphics interface of C++',
+      debugDraw: 'the shapes are filled in C++ for now',
     },
     lists: { outlines: true, cutaways: true }, // Always all of them.
   },
@@ -134,7 +137,7 @@ export const otherStructs = {
   },
   [stage]: {
     Model: 'the class Model', Object: 'the class SceneObject', Full: 'an error with the code budget', UpdateReport: 'an error with the code animation',
-    ObjectInfo: 'renderer.objects', Hit: 'returned by pick and raycast', Policy: 'inside the frame loop',
+    ObjectInfo: 'renderer.objects', PartInfo: 'for the C++ inspector', Hit: 'returned by pick and raycast', Policy: 'inside the frame loop',
   },
 };
 
@@ -151,7 +154,7 @@ export const classes = [
       budget: { to: 'createRenderer budget', overloads: 2 }, images: 'Renderer.stats', textureSupport: skipped('inside the frame loop'), setTextureSupport: skipped('inside the frame loop'),
       reserve: 'Renderer.reserve', load: { to: 'Renderer.load, Renderer.createMesh', overloads: 2 }, unload: 'Model.unload',
       spawn: 'Renderer.spawn', remove: 'SceneObject.remove', alive: 'SceneObject.alive', loaded: 'Model.loaded', visible: 'SceneObject.visible',
-      modelOf: 'SceneObject.model', modelName: 'Model.name', clipName: 'Model.clips', objects: 'Renderer.objects',
+      modelOf: 'SceneObject.model', modelName: 'Model.name', clipName: 'Model.clips', objects: 'Renderer.objects', info: 'Renderer.objects', part: skipped('for the C++ inspector'),
       move: 'SceneObject.position, rotation, scale', where: skipped('TypeScript keeps the placement'), tint: 'SceneObject.tint', glow: 'SceneObject.glow', layers: 'SceneObject.layers', outline: 'SceneObject.outline', cutaway: 'SceneObject.cutaway',
       opacity: 'SceneObject.opacity', show: { to: 'SceneObject.visible, SceneObject.showPart', overloads: 2 }, reshape: 'Model.reshape',
       materials: 'Model.materials', material: 'Model.material', retexture: 'Model.setTexture', bakeThickness: 'Model.bakeThickness', fitCornea: 'Model.fitCornea', clip: 'SceneObject.play', clips: 'Model.clips',
@@ -167,7 +170,7 @@ export const classes = [
       Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
       localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
       diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', contactShadows: 'Renderer.stats', contactLamps: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
-      editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
+      editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', debugDrawStats: skipped('the shapes are filled in C++ for now'), lost: skipped('onError hears it'), loseDevice: skipped('device.destroy() does it'), memory: skipped('C++ only for now'), layerShown: skipped('effects.finish.layer takes a name'), shows: skipped('effects.finish.layer takes a name'), layerAfter: skipped('effects.finish.layer takes a name'), virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
       hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats', focusBlur: 'Renderer.stats',
       rasterProfile: skipped('inside setQuality'), selectRaster: { skip: 'inside setQuality', overloads: 2 }, selectViews: skipped('inside setQuality'), viewProfile: skipped('inside setQuality'),
       reset: 'Renderer.resetHistory', setTargets: targets, targetStorage: targets, rasterStorage: 'Renderer.stats', present: targets, renderTo: targets,
@@ -298,6 +301,7 @@ const inputs = {
         keyboard: 'Devices.keyboard', mouse: 'Devices.mouse', touch: 'Devices.touch', connect: 'Devices.connect', disconnect: 'Devices.disconnect', post: { to: 'Devices.post', overloads: 2 },
         focusLost: 'Devices.focusLost', capture: 'Devices.capture', captured: 'Devices.captured', pointer: 'Devices.pointer', contacts: 'Devices.contacts', rumble: 'Devices.rumble', stopRumble: 'Devices.stopRumble',
         pressed: 'Devices.pressed', record: 'Devices.record', recording: 'Devices.recording', play: 'Devices.play', stop: 'Devices.stop', playing: 'Devices.playing', interrupted: 'Devices.interrupted', label: 'Devices.label',
+        write: skipped('a page has text fields'), writing: skipped('a page has text fields'), typed: skipped('a page has text fields'), use: skipped('a page prevents the default itself'),
       },
     },
     {
@@ -361,15 +365,15 @@ const ground = {
     { name: 'Settings', cpp: 'engine::navigation::Settings', file: navigation, skip: { threads: 'a browser has none, and update() builds the ground' } },
     { name: 'Who', cpp: 'engine::navigation::Who', file: navigation, skip: { price: 'a list of any length in src/navigation.ts' } },
     { name: 'Reach', cpp: 'engine::navigation::Reach', file: navigation },
-    { name: 'LinkSettings', cpp: 'engine::navigation::LinkSettings', file: navigation },
+    { name: 'LinkSettings', cpp: 'engine::navigation::LinkSettings', file: navigation, skip: { fromOn: 'LinkOptions in src/navigation.ts has it', toOn: 'LinkOptions in src/navigation.ts has it' } },
     { name: 'Stats', cpp: 'engine::navigation::Stats', file: navigation, state: true },
-    { name: 'AgentSettings', cpp: 'engine::navigation::AgentSettings', file: crowd, skip: { who: 'AgentOptions in src/navigation.ts has it' } },
-    { name: 'Go', cpp: 'engine::navigation::Go', file: crowd },
+    { name: 'AgentSettings', cpp: 'engine::navigation::AgentSettings', file: crowd, skip: { who: 'AgentOptions in src/navigation.ts has it', on: 'AgentOptions in src/navigation.ts has it' } },
+    { name: 'Go', cpp: 'engine::navigation::Go', file: crowd, skip: { on: 'GoOptions in src/navigation.ts has it' } },
     { name: 'CrowdSettings', cpp: 'engine::navigation::CrowdSettings', file: crowd },
   ],
   otherStructs: {
     [navigation]: {
-      Pose: 'position and rotation in Place', Triangles: 'Mesh in src/navigation.ts', Shape: inScript, Handle: inScript, Spot: inScript, Corner: inScript, Path: inScript, Hit: inScript, Refused: inScript, Report: inScript,
+      Pose: 'position and rotation in Place', Triangles: 'Mesh in src/navigation.ts', Shape: inScript, Handle: inScript, Spot: inScript, Corner: inScript, Path: inScript, Hit: inScript, Refused: inScript, Report: inScript, Area: inScript,
       Picture: 'the package draws no debug lines',
     },
     [crowd]: { Agent: 'a class in src/navigation.ts', Crossing: inScript },
@@ -378,7 +382,9 @@ const ground = {
     {
       cpp: 'engine::navigation::Map', file: navigation,
       methods: {
-        Map: { to: 'createMap', overloads: 2 }, add: 'NavigationMap.add', remove: { to: 'NavigationMap.remove', overloads: 5 }, update: 'NavigationMap.update', finish: 'NavigationMap.finish', bake: 'NavigationMap.bake', load: 'NavigationMap.load',
+        Map: { to: 'createMap', overloads: 2 }, add: 'NavigationMap.add', remove: { to: 'NavigationMap.remove', overloads: 6 }, update: 'NavigationMap.update', finish: 'NavigationMap.finish', bake: 'NavigationMap.bake', load: 'NavigationMap.load',
+        stream: 'NavigationMap.stream', unload: 'NavigationMap.unload', loaded: 'NavigationMap.loaded', bakeOverview: 'NavigationMap.bakeOverview', loadOverview: 'NavigationMap.loadOverview',
+        platform: 'NavigationMap.platform', drive: 'NavigationMap.drive', pose: 'NavigationMap.pose', now: 'NavigationMap.now',
         block: 'NavigationMap.block', mark: 'NavigationMap.mark', door: 'NavigationMap.door', open: { to: 'NavigationMap.open', overloads: 2 }, isOpen: 'NavigationMap.isOpen', link: 'NavigationMap.link',
         save: 'NavigationMap.save', restore: 'NavigationMap.restore', nearest: 'NavigationMap.nearest', path: 'NavigationMap.path', find: 'NavigationMap.find', take: 'NavigationMap.find', forget: skipped('an answer that nobody waits for costs one search'),
         fresh: 'NavigationMap.fresh', reaches: 'NavigationMap.reaches', line: 'NavigationMap.line', wall: 'NavigationMap.wall', slide: 'NavigationMap.slide', random: { to: 'NavigationMap.random and NavigationMap.randomNear', overloads: 2 },
@@ -389,7 +395,7 @@ const ground = {
       cpp: 'engine::navigation::Crowd', file: crowd,
       methods: {
         Crowd: { to: 'NavigationMap.crowd', overloads: 2 }, add: 'Crowd.add', remove: 'Agent.remove', change: 'Agent.change', go: { to: 'Agent.go and Crowd.go', overloads: 2 }, follow: 'Agent.follow', stop: 'Agent.stop', place: 'Agent.place',
-        update: 'Crowd.update', moved: 'Agent.moved', look: 'Crowd.look', agents: 'Crowd.agents', state: 'the fields of Agent', crossings: 'Crowd.crossings', finish: 'Agent.finish', abort: 'Agent.abort',
+        update: 'Crowd.update', moved: 'Agent.moved', look: 'Crowd.look', agents: 'Crowd.agents', state: 'the fields of Agent', crossings: 'Crowd.crossings', waiting: 'Crowd.waiting', finish: 'Agent.finish', abort: 'Agent.abort',
         draw: noLines, save: 'Crowd.save', restore: 'Crowd.restore', id: skipped('Crowd.agent takes the number alone'),
       },
     },
@@ -397,4 +403,4 @@ const ground = {
 };
 
 // The WebAssembly modules of the package, each with its own table of options.
-export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground };
+export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp', 'engine/device/picture-layers.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground };

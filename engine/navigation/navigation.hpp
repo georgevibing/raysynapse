@@ -38,6 +38,11 @@ struct Body {
     float step = .4f;   // How high it climbs without a jump.
     float slope = .87f; // Radians. Ground that is steeper is no ground.
 };
+// A part of the world from above, in x and z. A tile belongs to the part that its middle is in, so parts that touch share none.
+// Let the outer parts reach a few metres beyond the world, or the tiles on its edge are in no part.
+struct Area {
+    glm::vec2 low{-never}, high{never};
+};
 struct Settings {
     Body body{};
     float cell = 0;          // Metres. How finely the ground is measured. 0 is a third of the radius, or less when a low step and a steep slope need it.
@@ -78,6 +83,7 @@ using Zone = Handle<struct ZoneTag>;
 using Door = Handle<struct DoorTag>;
 using Link = Handle<struct LinkTag>;
 using Ticket = Handle<struct TicketTag>;
+using Platform = Handle<struct PlatformTag>;
 
 // What different walkers may do and like.
 struct Who {
@@ -91,8 +97,9 @@ struct Who {
 // A place on the ground.
 struct Spot {
     glm::vec3 at{0};
-    std::uint32_t polygon = 0; // For the calls that take a Spot. Only until the ground there changes.
+    std::uint32_t polygon = 0; // For the calls that take a Spot. Only until the ground there changes or moves.
     std::uint8_t kind = 0;
+    Platform on{};             // None on ground that stays.
 };
 // How far from a point its ground may be.
 struct Reach {
@@ -103,12 +110,15 @@ struct Reach {
 enum class Is : std::uint8_t {
     complete,
     ends, // There is no way, or no ground at the goal. The path goes to the nearest place that can be reached.
+    notLoaded, // The way leads over ground that is not loaded, as far as the map knows. The path goes to the last place before it. Ask again later.
     none, // No ground at the start.
 };
 [[nodiscard]] const char* name(Is is);
 struct Corner {
-    glm::vec3 at{0};
-    Link link; // Goes from here to the next corner over this link.
+    glm::vec3 at{0}; // In the world, when the path was given out.
+    Link link{};     // Goes from here to the next corner over this link.
+    Platform on{};   // The platform that it is on.
+    glm::vec3 local{0}; // Its place on that, which stays the same while it moves. See Map::now().
 };
 struct Path {
     Is is = Is::none;
@@ -116,6 +126,9 @@ struct Path {
     std::vector<std::uint32_t> polygons;
     float length = 0;  // Metres on the ground, without links.
     float seconds = 0; // At Who::speed, with links and the queues in front of them.
+    // For Is::notLoaded: what has to be loaded for it to go on, and the metres from its end to the goal, roughly.
+    glm::vec3 missing{0};
+    float rest = 0;
     unsigned searched = 0; // Polygons that it took.
     std::uint64_t version = 0; // Of the ground. See Map::fresh().
     [[nodiscard]] explicit operator bool() const { return is == Is::complete; }
@@ -140,7 +153,7 @@ struct Stats {
     unsigned tiles = 0;     // Squares with ground.
     unsigned polygons = 0;  // Of all tiles.
     unsigned islands = 0;   // Parts of the ground with no ground between them.
-    unsigned waiting = 0;   // Tiles that are not built yet.
+    unsigned waiting = 0;   // Tiles that are not built or streamed yet.
     unsigned searched = 0;  // Polygons that the last update() went through for paths.
     std::uint64_t step = 0; // How often update() ran.
     std::size_t bytes = 0;  // Memory for the ground.
@@ -154,6 +167,11 @@ struct LinkSettings {
     bool both = true;     // Also from `to` to `from`.
     unsigned room = 1;    // How many of a crowd can be on it at once, all in one direction.
     float reach = .5f;    // How far its ends may be from the ground, in metres.
+    // Ends that are on a platform, in its own space. Ways lead over such a link at any time, but one crosses it only while
+    // its ends are no further apart than `gap`, and waits for that. So people wait for a lift, and step off where it stops.
+    Platform fromOn{}, toOn{};
+    float gap = 2;  // Metres.
+    float wait = 0; // Seconds that one usually stands there first, for a lift or a ship. Only the search counts them.
 };
 
 // What Map::draw() shows.
@@ -165,7 +183,6 @@ struct Picture {
 
 namespace detail {
 struct World;
-struct Tile;
 }
 class Map {
   public:
@@ -175,22 +192,41 @@ class Map {
     Map& operator=(Map&&) noexcept;
 
     // ---- The ground ----
-    Ground add(const Triangles& triangles, const Pose& pose = {}, float scale = 1);
+    Ground add(const Triangles& triangles, const Pose& pose = {}, float scale = 1, Platform on = {});
     void remove(Ground ground);
     void update(); // Once in every step of the game.
     void finish(); // Everything that waits, now. For loading.
-    [[nodiscard]] std::vector<std::byte> bake() const; // All tiles, to load them next time.
-    Report load(std::span<const std::byte> bytes);
+    [[nodiscard]] std::vector<std::byte> bake(const Area& area = {}, Platform on = {}) const; // Its tiles, to load them next time.
+    Report load(std::span<const std::byte> bytes, Platform on = {}); // At once, and beside what is there.
+
+    // ---- Ground that moves ----
+    // A ship, a train or a lift: ground with its own space, whose origin is at the pose. What is put `on` it is given in
+    // that space. Questions are in the world, and find it where it is now. Moving costs nothing.
+    Platform platform(const Pose& pose = {});
+    void drive(Platform platform, const Pose& pose); // In every step in which it moves, before update().
+    [[nodiscard]] Pose pose(Platform platform) const;
+    void remove(Platform platform); // With all that is on it.
+    [[nodiscard]] glm::vec3 now(const Corner& corner) const; // Where the corner of a path is now.
+
+    // ---- A world that is loaded in parts ----
+    // Bake each part by itself, and an overview of all of them while the whole world is there. The game loads the
+    // overview once. It keeps the parts around the player with stream() and unload(). A path that needs more says notLoaded.
+    Report stream(std::vector<std::byte> bytes); // As load(), but a few tiles in every update(). Damaged tiles are in problems().
+    void unload(const Area& area); // What was loaded there, a few tiles in every update(). Obstacles, doors and links there wait for its return.
+    [[nodiscard]] bool loaded(glm::vec3 point, float side = 1) const; // False if ground that the map knows of is missing around it.
+    // Regions of about `side` metres and the ways between them for `who`. Without it, the map knows only what it had once.
+    [[nodiscard]] std::vector<std::byte> bakeOverview(float side = 100, const Who& who = {}) const;
+    Report loadOverview(std::span<const std::byte> bytes);
 
     // ---- Changes ----
     // remove() with an empty handle does nothing.
     // Nobody walks there, and in the room of a body around it. With `saved` false it is left out of save(), for what the
     // game puts there again by itself after a load.
-    Obstacle block(const Shape& shape, const Pose& pose, bool saved = true);
+    Obstacle block(const Shape& shape, const Pose& pose, bool saved = true, Platform on = {});
     void remove(Obstacle obstacle);
-    Zone mark(const Shape& shape, const Pose& pose, std::uint8_t kind); // Ground of another kind, such as mud.
+    Zone mark(const Shape& shape, const Pose& pose, std::uint8_t kind, Platform on = {}); // Ground of another kind, such as mud.
     void remove(Zone zone);
-    Door door(const Shape& shape, const Pose& pose, std::uint32_t keys = 0); // Its ground opens and closes at once.
+    Door door(const Shape& shape, const Pose& pose, std::uint32_t keys = 0, Platform on = {}); // Its ground opens and closes at once.
     void open(Door door, bool open);
     [[nodiscard]] bool isOpen(Door door) const;
     void remove(Door door);
@@ -228,7 +264,6 @@ class Map {
     void draw(render::DebugLines& lines, const Picture& picture = {}) const;
 
   private:
-    void publishLoaded(std::span<const std::shared_ptr<const detail::Tile>> tiles);
     std::unique_ptr<detail::World> world;
     friend struct Access;
 };
