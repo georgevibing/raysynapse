@@ -1,6 +1,7 @@
 // Entry points for the browser. web/host.mjs calls them. Your game is in main.cpp.
 #include "game.hpp"
 #include "input.hpp"
+#include "keep.hpp"
 #include "live.hpp"
 #include "state.hpp"
 #ifdef RS_TIER_REPLAY
@@ -8,6 +9,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <emscripten/emscripten.h>
 #include <exception>
 #include <fstream>

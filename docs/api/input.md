@@ -97,6 +97,13 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `std::span<const Contact> contacts() const`
 - `void rumble(Device device, Rumble effect)` — Effects add up to the strongest.
 - `void stopRumble()`
+- `std::optional<Device> pressed() const` — The device whose button or key went down since the last frame.
+- `void record(bool on)` — Write down all that happens, as text, and play it back: for a test, a demo or a report of a mistake.
+- `std::string recording() const` — Since record(true).
+- `bool play(std::string_view recording)` — False when this is none, and then nothing changes.
+- `void stop()` — Ends it. The player is heard again.
+- `bool playing() const`
+- `std::optional<Device> interrupted() const` — The real device whose button went down since the last frame while a recording plays.
 - `std::string label(Key key) const` — What the player's own keyboard shows on this key, as far as the system tells. "W" is "Z" in France.
 
 ### `engine::input::Id` — The number of an action or of a set of actions.
@@ -157,6 +164,14 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `Family family = Family::generic`
 - `std::string text` — "Space", "A" or "Cross". Draw your own picture for it where you have one.
 
+### `engine::input::Change` — A new control that a player chose.
+- `Id action`
+- `Control from` — Which button, key or stick gave way to which. `from` is empty when one is added.
+- `Control to`
+- `Binding before`
+- `Binding after`
+- `std::vector<Id> others` — Actions of the same set that use the new one already.
+
 ### `engine::input::Actions` — The actions of one player.
 - `Actions(Devices& devices, std::vector<Action> actions, const Settings& settings = {})`
 - `void update()` — Once a frame, after Devices::poll.
@@ -173,6 +188,18 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `Source source() const`
 - `Prompt prompt(Id action) const` — For the device in use, or for another one where this action has nothing on it.
 - `Prompt prompt(Id action, Source source) const`
+- `std::string text(const Binding& binding) const` — The words for a control, as in a prompt. "" for an empty one.
+- `void listen(Id action, Source source, unsigned slot = 0, unsigned part = 0, float seconds = 8)` — Let players choose their controls. Escape or the time ends the wait.
+- `void stopListening()`
+- `float listening() const` — Seconds that are left. 0 when it is over.
+- `std::optional<Change> heard()` — Once. Look at `others`, ask the player and call bind.
+- `bool bind(const Change& change, bool share = false)` — The others get the control that became free, so nobody is left without one.
+- `void bind(Id action, std::vector<Binding> bindings)` — All of them. Throws like the constructor.
+- `void reset(Id action)` — To what the game made.
+- `void reset()` — All controls and toggles. The settings stay.
+- `std::vector<Id> without(Source source) const` — Actions that this source cannot reach.
+- `std::string save() const` — The player's changes and settings as text.
+- `std::vector<std::string> load(std::string_view saved)`
 - `void rumble(Rumble effect)` — On the pad that the player uses, as strong as the settings allow.
 - `void own(Device device)` — For several players. The first call limits this one to the devices that it owns.
 - `void disown(Device device)`

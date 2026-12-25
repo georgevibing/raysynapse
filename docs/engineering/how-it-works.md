@@ -1759,6 +1759,14 @@ Guide: [Keyboard, mouse, gamepads and touch](../input.md).
 
 **Which button to show.** A press or a clear movement of another device changes the prompt. After that it stays for a quarter of a second at least, so two devices in use do not make it flicker.
 
+**The sets of a moment.** A step runs a little behind the frame, so each has its own list of sets. An event carries the sets that were on when it happened. A button that closed a menu still belongs to the menu when a step hears of it later. When a game takes no steps for a quarter of a second, it is paused, and what waits is used up without pressing anything.
+
+**Choosing a control.** While `listen` waits, events go to it and not to the actions. A trigger or a stick counts when it moved 0.6 of its way, so a pedal that rests at one end is not taken for a press. What was held before is cancelled, and the release of the chosen key is ignored.
+
+**Saved controls.** One line for each action, toggle or setting that differs from what the game made, by name. Loading starts from what the game made, takes the lines that fit and keeps those it does not know for the next save. So an older version of the game does not lose the choices of a newer one.
+
+**Recordings.** Each event is a line with its time, device, control and value, in the shortest digits that give the same number back. A line `frame` ends what one frame heard. Playback hands over whole frames, so an event on the border of two frames lands in the right one.
+
 **In the browser.** [A script](../../engine/input/input-web.cpp) listens to the page and writes rows of seven numbers. The game drains them once a frame in one call. Gamepads have no events, so they are compared with their last state each frame. The page corrects what browsers get wrong: the DualShock 4 without the standard order, the hat of a joystick as one axis, keys that macOS never lets go while Cmd is held, and the Escape press that ends the mouse lock without a key event.
 
 **On Windows.** [The backend](../../engine/input/input-windows.cpp) hooks the window procedure of the game's window, takes keys by scan code and passes every message on. Raw mouse movement is read in batches on a thread of its own with a hidden window, so a mouse with 8000 reports a second does not fill the queue of the game. The same thread looks for gamepads in empty XInput slots, which can take milliseconds each, and ends a rumble on time also when the game hangs. Gamepads in use are read in `poll`, as late as possible.

@@ -113,7 +113,7 @@ It runs on the gamepad in use, as strong as `Settings::rumble` allows, and stops
 
 ### Set the feel
 
-`player.settings()` holds dead zones, curves, speeds, inverted axes and the times of the table above. Change a copy and give it back with `player.settings(copy)`. Offer at least the camera speeds, both inversions and the strength of rumble. Set `toggle` in an action, and one press holds it until the next.
+`player.settings()` holds dead zones, curves, speeds, inverted axes and the times of the table above. Change a copy and give it back with `player.settings(copy)`. Offer at least the camera speeds, both inversions and the strength of rumble. [Let players choose their controls](own-controls.md) too.
 
 ### Put a stick and buttons on a touchscreen
 
@@ -128,11 +128,11 @@ It gets the class `down` while it is held, and a stick has `--x` and `--y` from 
 
 ### Play with several people
 
-Make one `Actions` for each player and call `own(device)` with an entry of `devices.list()`. A player without a device hears all of them.
+Make one `Actions` for each player and call `own(device)`. `devices.pressed()` is the device of the last press, to join with. A player without a device hears all of them.
 
 ### Bring your own events
 
-A game that already has a window library, a test or a replay makes `Devices` without a window. Add devices with `connect`, send what happens with `post`, and call `advance(seconds)` in place of `poll`.
+A game with a window library or a test makes `Devices` without a window. Add devices with `connect`, send what happens with `post`, and call `advance(seconds)` in place of `poll`. [Recordings](input-recordings.md) do this for you.
 
 ## Cost
 

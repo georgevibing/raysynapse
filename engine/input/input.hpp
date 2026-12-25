@@ -135,6 +135,19 @@ class Devices {
     void rumble(Device device, Rumble effect);
     void stopRumble();
 
+    // The device whose button or key went down since the last frame. Let a new player join with it.
+    [[nodiscard]] std::optional<Device> pressed() const;
+
+    // Write down all that happens, as text, and play it back: for a test, a demo or a report of a mistake.
+    // Keys that no action uses are left out. While a recording plays, the real devices are not heard.
+    void record(bool on);
+    [[nodiscard]] std::string recording() const; // Since record(true).
+    bool play(std::string_view recording);       // False when this is none, and then nothing changes.
+    void stop();                                 // Ends it. The player is heard again.
+    [[nodiscard]] bool playing() const { return bool(played); }
+    // The real device whose button went down since the last frame while a recording plays. End a demo with stop().
+    [[nodiscard]] std::optional<Device> interrupted() const { return interrupting; }
+
     // What the player's own keyboard shows on this key, as far as the system tells. "W" is "Z" in France.
     [[nodiscard]] std::string label(Key key) const;
 
@@ -154,11 +167,16 @@ class Devices {
     double time = 0, zero = 0;
     std::uint32_t slots = 0;
     std::uint64_t polls = 0;
+    struct Tape;
+    std::shared_ptr<Tape> tape, played; // The one that is written and the one that plays.
+    std::optional<Device> interrupting;
+    std::array<bool, 256> needed{};     // Keys that an action uses.
     bool virtualTime = false, wanted = false, holding = false;
     std::unique_ptr<detail::Backend> backend; // Goes first.
 
     [[nodiscard]] double clock() const;
     void move();
+    void exchangeTape();
     void use(Control control); // An action needs it, so the page must not scroll or search with it.
     friend struct detail::Backend;
     friend class Actions;
@@ -306,6 +324,14 @@ struct Prompt {
     std::string text;    // "Space", "A" or "Cross". Draw your own picture for it where you have one.
 };
 
+// A new control that a player chose. See Actions::listen.
+struct Change {
+    Id action;
+    Control from, to;       // Which button, key or stick gave way to which. `from` is empty when one is added.
+    Binding before, after;
+    std::vector<Id> others; // Actions of the same set that use the new one already.
+};
+
 // The actions of one player. The questions of State are answered for the last update.
 class Actions : public State {
   public:
@@ -336,6 +362,29 @@ class Actions : public State {
     [[nodiscard]] Prompt prompt(Id action) const;
     [[nodiscard]] Prompt prompt(Id action, Source source) const;
 
+    // The words for a control, as in a prompt. "" for an empty one.
+    [[nodiscard]] std::string text(const Binding& binding) const;
+
+    // Let players choose their controls. After listen() the next key, button or stick that fits is the new one,
+    // and nothing else hears it. Escape or the time ends the wait. `slot` counts the controls that the action has
+    // for this source, and one more than there are adds one. `part` is the direction of four keys: 0 up, 1 left,
+    // 2 down, 3 right. Of a pair it is 0 or 1.
+    void listen(Id action, Source source, unsigned slot = 0, unsigned part = 0, float seconds = 8);
+    void stopListening();
+    [[nodiscard]] float listening() const; // Seconds that are left. 0 when it is over.
+    [[nodiscard]] std::optional<Change> heard(); // Once. Look at `others`, ask the player and call bind.
+    // The others get the control that became free, so nobody is left without one. With `share` both use the new one.
+    bool bind(const Change& change, bool share = false); // False when the action has changed since.
+    void bind(Id action, std::vector<Binding> bindings); // All of them. Throws like the constructor.
+    void reset(Id action); // To what the game made.
+    void reset();          // All controls and toggles. The settings stay.
+    [[nodiscard]] std::vector<Id> without(Source source) const; // Actions that this source cannot reach.
+
+    // The player's changes and settings as text. Keep it where your game keeps its files. Loading starts from what
+    // the game made and returns what could not be used. When the text is no saved controls, nothing changes.
+    [[nodiscard]] std::string save() const;
+    std::vector<std::string> load(std::string_view saved);
+
     void rumble(Rumble effect); // On the pad that the player uses, as strong as the settings allow.
 
     // For several players. The first call limits this one to the devices that it owns.
@@ -361,5 +410,19 @@ class Actions : public State {
     void notice(const Event& event);
     void turn(Id set, bool on, bool only);
     void hand(double now); // What waits, to the steps.
+    struct Wait {
+        Id action;
+        Source source;
+        unsigned slot, part;
+        double until;
+        std::vector<Analog> rest; // Where triggers and sticks were at first.
+        float wheel = 0;
+    };
+    std::optional<Wait> waiting;
+    std::optional<Change> chosen;
+    void hear(const Event& event);
+    void rebuilt(); // The controls are others now.
+    [[nodiscard]] std::string text(const Binding& binding, Family family) const;
+    [[nodiscard]] std::size_t index(Id action, const char* question) const; // Or as many as there are.
 };
 } // namespace engine::input

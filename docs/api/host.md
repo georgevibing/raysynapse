@@ -14,6 +14,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline engine::input::Devices* host::devices = nullptr` — Keyboard, mouse, gamepads and touch.
 - `inline const engine::input::Actions* host::keys = nullptr` — The actions behind Input, for prompts.
 - `enum class host::Saved { values, models, shaders, sounds }` — What ./dev saw saved while the game runs.
+- `bool host::keep(std::string_view name, std::string_view text)` — Small texts that stay on the player's device: their controls, their volume, how far they came. False when the device refuses.
+- `std::string host::kept(std::string_view name)` — Empty when there is none.
 - `inline void host::settle(Game& game, const Input& input, unsigned width, unsigned height)` — For ./dev shot with "record", after the draw of a picture.
 - `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`

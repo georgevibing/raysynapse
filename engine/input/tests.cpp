@@ -643,9 +643,189 @@ void toggleEndsWithItsSet() {
     b.frame();
     check(b.input.cancelled(Do::step) && !b.input.down(Do::step), "and ends with its own set");
 }
+
+// Players choose their own controls.
+void remapping() {
+    Bench b;
+    const auto press = [&](Key key) { b.key(key, true), b.frame(), b.key(key, false), b.frame(); };
+    b.key(Key::d, true);
+    b.frame();
+    b.input.listen(Do::jump, Source::keyboard);
+    check(b.input.listening() > 7.9f, "it listens");
+    b.frame();
+    check(b.input.stick(Do::move) == vec2(0) && !b.input.heard(), "what was held neither goes on nor counts");
+    b.key(Key::d, false);
+    b.set(Pad::south, {1, 0}), b.set(Pad::south, {0, 0});
+    b.frame();
+    check(!b.input.heard() && !b.input.pressed(Do::jump), "another device is not meant");
+    b.key(Key::f, true);
+    b.frame();
+    auto change = b.input.heard();
+    check(change && !b.input.heard() && !b.input.listening(), "one answer, once");
+    check(change && change->from == Control(Key::space) && change->to == Control(Key::f) && change->others.empty(), "F for Space");
+    check(!b.input.pressed(Do::jump) && b.input.bind(*change), "it does nothing before it is bound");
+    b.key(Key::f, false);
+    b.frame();
+    press(Key::space);
+    check(!b.input.tapped(Do::jump), "Space is free");
+    b.key(Key::f, true);
+    b.frame();
+    check(b.input.pressed(Do::jump) && b.input.prompt(Do::jump, Source::keyboard).text == "F", "F jumps, and the prompt says so");
+    b.key(Key::f, false);
+    b.set(Pad::south, {1, 0});
+    b.frame();
+    check(b.input.pressed(Do::jump), "the pad stays as it was");
+    b.set(Pad::south, {0, 0});
+    check(!b.input.bind(*change), "a change that is out of date is refused");
+
+    // One direction of four, and a key that is in use.
+    b.input.listen(Do::move, Source::keyboard, 0, 0);
+    b.key(Key::s, true), b.key(Key::s, false);
+    b.frame();
+    change = b.input.heard();
+    check(change && change->after == cross(Key::s, Key::a, Key::w, Key::d), "two directions change places");
+    b.input.listen(Do::pause, Source::keyboard);
+    b.key(Key::f, true), b.key(Key::f, false);
+    b.frame();
+    change = b.input.heard();
+    check(change && change->others.size() == 1 && change->others[0] == Id(Do::jump), "F jumps already");
+    check(change && b.input.bind(*change) && b.input.prompt(Do::jump, Source::keyboard).text == "Esc" && b.input.prompt(Do::pause, Source::keyboard).text == "F", "they swap");
+    b.input.reset();
+    check(b.input.prompt(Do::jump, Source::keyboard).text == "Space" && b.input.save() == "controls 1\n", "back to the start");
+
+    // Ways out, and things that do not fit.
+    b.input.listen(Do::jump, Source::keyboard);
+    press(Key::escape);
+    check(!b.input.listening() && !b.input.heard() && !b.input.pressed(Do::pause), "Escape leaves");
+    b.input.listen(Do::pause, Source::keyboard);
+    press(Key::escape);
+    check(b.input.heard().has_value(), "but it can be chosen for what it does");
+    b.input.listen(Do::jump, Source::keyboard, 0, 0, 1);
+    for (int i = 0; i < 70; ++i) b.frame();
+    check(!b.input.listening(), "the time ends");
+    b.input.listen(Do::jump, Source::pad);
+    b.set(Pad::rightTrigger, {.3f, 0}), b.frame();
+    b.set(Pad::leftStick, {1, 0}), b.frame();
+    check(b.input.listening() > 0, "neither half a trigger nor a stick is a button");
+    b.set(Pad::rightTrigger, {.9f, 0}), b.frame();
+    change = b.input.heard();
+    check(change && change->to == Control(Pad::rightTrigger), "a trigger is");
+    b.input.listen(Do::move, Source::pad);
+    b.set(Pad::rightStick, {0, .9f}), b.frame();
+    change = b.input.heard();
+    check(change && change->after == Binding(Pad::rightStick), "the other stick walks");
+    b.input.listen(Do::fire, Source::keyboard, 1);
+    b.devices.post(b.devices.mouse(), Mouse::wheel, vec2(0, 1)), b.frame();
+    change = b.input.heard();
+    check(change && !change->from && change->to == Control(Mouse::wheelUp) && b.input.bind(*change), "a notch of the wheel, as one more");
+    check(b.input.save() == "controls 1\nbind fire: Mouse.left, Pad.rightTrigger, Mouse.wheelUp\n", b.input.save());
+    b.input.bind(Do::fire, {Mouse::left});
+    const auto missing = b.input.without(Source::pad);
+    check(std::ranges::find(missing, Id(Do::fire)) != missing.end() && std::ranges::find(missing, Id(Do::jump)) == missing.end(), "fire cannot be reached with a pad");
+    refuses([&] { b.input.bind(Do::jump, {Pad::leftStick}); }, "does not work as a button", "a stick for a button");
+}
+void savedControls() {
+    Bench a, b;
+    a.input.bind(Do::jump, {Key::f, chord(Key::leftControl, Key::j), Pad::west});
+    a.input.bind(Do::move, {cross(Key::up, Key::left, Key::down, Key::right), Pad::rightStick});
+    a.input.toggle(Do::fire, true);
+    auto settings = a.input.settings();
+    settings.mouseTurn = .00137f, settings.invertLookY = true, settings.leftStick.inner = .2f, settings.stickTurn.y = 1.1f;
+    a.input.settings(settings);
+    const auto text = a.input.save();
+    check(b.input.load(text).empty() && b.input.save() == text && b.input.settings() == settings, "saved and loaded:\n" + b.input.save());
+    b.key(Key::f, true), b.frame();
+    check(b.input.pressed(Do::jump), "the loaded key works");
+    check(b.input.load("controls 1\r\n  bind jump :  KeyG \r\n").empty() && b.input.prompt(Do::jump, Source::keyboard).text == "G" && b.input.settings() == Settings(), "by hand, and without the rest");
+
+    const auto before = b.input.save();
+    for (const auto* damaged : {"", "x", "controls", "controls x\nbind jump: KeyH", "{\"jump\": 1}"})
+        check(b.input.load(damaged).size() == 1 && b.input.save() == before, "a damaged file changes nothing");
+    const auto said = b.input.load("controls 7\nbind jump: KeyH, Pad.leftStick\nbind fly: KeyV\nset rumble: loud\nset hold: 99\nset gyro: 2\ntoggle move: on\n");
+    check(said.size() == 3 && b.input.prompt(Do::jump, Source::keyboard).text == "Space" && b.input.settings().hold == 10, "what fits is used");
+    check(b.input.save() == "controls 1\nset hold: 10\nbind fly: KeyV\nset gyro: 2\n", "and what is not known is kept:\n" + b.input.save());
+
+    // Any damage: no crash, and the game can be played.
+    std::mt19937 random(7);
+    for (int i = 0; i < 4000; ++i) {
+        auto broken = text;
+        for (int n = 0; n < 1 + i % 6; ++n)
+            broken[random() % broken.size()] = char(random() % 3 ? 32 + random() % 95 : random() % 256);
+        (void)b.input.load(broken);
+        b.key(Key(4 + random() % 30), random() % 2), b.set(Pad::leftStick, {float(random() % 200) / 100 - 1, 0});
+        b.frame(), (void)b.input.step(1.f / 60);
+        check(b.input.load(b.input.save()).empty(), "what was saved can be loaded");
+    }
+}
+void recordings() {
+    const auto digest = [](Actions& input, const State& step) {
+        std::string out;
+        for (const State* s : {static_cast<const State*>(&input), &step})
+            for (const auto id : {Do::jump, Do::fire, Do::pause})
+                out += std::to_string(s->presses(id)) + (s->down(id) ? "d" : "") + (s->tapped(id) ? "t" : "") + (s->longPressed(id) ? "l" : "") + (s->cancelled(id) ? "c" : "") + ' ';
+        const auto way = input.stick(Do::move), turn = input.look(Do::look);
+        return out + std::to_string(way.x) + ' ' + std::to_string(way.y) + ' ' + std::to_string(turn.x) + ' ' + std::to_string(turn.y);
+    };
+    std::vector<std::string> first, second;
+    std::string tape;
+    {
+        Bench b;
+        std::mt19937 random(3);
+        b.devices.record(true);
+        auto late = Device{};
+        for (int i = 0; i < 900; ++i) {
+            if (random() % 9 == 0) b.key(random() % 2 ? Key::space : Key::w, random() % 2);
+            if (random() % 40 == 0) b.key(Key::p, random() % 2); // Of no action, so of no concern.
+            if (random() % 7 == 0) b.set(Pad::leftStick, {float(random() % 2001) / 1000 - 1, float(random() % 2001) / 1000 - 1});
+            if (random() % 11 == 0) b.set(Pad::rightTrigger, {float(random() % 256) / 255, 0});
+            b.devices.post(b.devices.mouse(), Mouse::move, vec2(float(random() % 21) - 10, float(random() % 21) - 10));
+            if (i == 200) late = b.devices.connect({.kind = DeviceKind::pad, .name = "Late one"});
+            if (i > 200 && i < 400 && random() % 5 == 0) b.devices.post(late, Pad::south, float(random() % 2));
+            if (i == 400) b.devices.disconnect(late);
+            if (i == 600) b.devices.focusLost();
+            b.frame();
+            first.push_back(digest(b.input, b.input.step(1.f / 60)));
+        }
+        tape = b.devices.recording();
+    }
+    check(!tape.contains("KeyP") && tape.contains("Late one"), "only the keys of the game are written");
+    Bench b;
+    const auto there = b.devices.list().size();
+    check(b.devices.play(tape) && b.devices.playing(), "it plays");
+    for (int i = 0; i < 900; ++i) {
+        b.key(Key::space, i % 3 == 0), b.set(Pad::rightTrigger, {1, 0}); // Nobody listens.
+        b.frame();
+        second.push_back(digest(b.input, b.input.step(1.f / 60)));
+    }
+    const auto [one, two] = std::ranges::mismatch(first, second);
+    check(one == first.end(), "the same in every step, but at " + std::to_string(one - first.begin()) + (one == first.end() ? "" : ": " + *one + " / " + *two));
+    b.frame();
+    check(!b.devices.playing() && b.devices.list().size() == there, "and leaves nothing behind");
+    b.key(Key::space, false), b.key(Key::space, true), b.frame();
+    check(b.input.pressed(Do::jump), "then the player is heard again");
+    for (const std::string& bad : {std::string(), std::string("input 1\n"), tape.substr(0, tape.size() / 2), "x" + tape})
+        check(!b.devices.play(bad) && !b.devices.playing(), "a damaged recording is refused");
+    check(b.devices.pressed() == b.devices.keyboard(), "who pressed");
+
+    // A demo that the player ends, and a second recording over the first.
+    b.key(Key::space, false), b.frame();
+    check(b.devices.play(tape), "again");
+    for (int i = 0; i < 250; ++i) b.frame();
+    check(b.devices.list().size() > there && !b.devices.interrupted(), "its gamepads are there");
+    b.key(Key::space, true), b.frame();
+    check(b.devices.interrupted() == b.devices.keyboard() && !b.input.pressed(Do::jump), "a real key is told, but does nothing");
+    check(b.devices.play(tape) && b.devices.list().size() == there, "the second starts without the gamepads of the first");
+    for (int i = 0; i < 250; ++i) b.frame();
+    b.devices.stop();
+    b.frame();
+    check(!b.devices.playing() && !b.devices.interrupted() && b.devices.list().size() == there && !b.input.down(Do::jump) && b.input.stick(Do::move) == vec2(0), "stopped, and all is let go");
+    b.key(Key::space, false), b.key(Key::space, true), b.frame();
+    check(b.input.pressed(Do::jump), "and the player plays");
+}
 } // namespace
 
 int main() {
+    remapping(), savedControls(), recordings();
     handover(), menuOpensWhileWalking(), chordAcrossSets(), joinWhileHeld(), toggleEndsWithItsSet();
     comingBack();
     names();

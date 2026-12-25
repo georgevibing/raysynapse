@@ -2,6 +2,28 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Choose controls and record input
+
+25 December 2026 · [Choose controls](own-controls.md), [recordings](input-recordings.md), `engine::input` · Apple M5, WebAssembly and Chromium · [How it works](engineering/how-it-works.md#input)
+
+**Outcome.** A player can change every key, button and stick of a game, and finds the choice again after a restart. What a player does can be written down and played back.
+
+| Check | Result |
+|---|---|
+| Keys, mouse buttons, a notch of the wheel, triggers and sticks as the new control | Each is heard once, and starts nothing |
+| Two actions on one key, two directions of the same stick | They change places, and no action is left without a control |
+| Saved text with 4,000 random kinds of damage | No crash, no memory error, and what was saved loads again |
+| 900 frames of random keys, sticks, triggers, mouse, a gamepad that comes and goes, and lost focus, recorded and played back | The same actions in every frame and every step |
+| [The recipe](recipes/choose-controls.md) in the browser | F takes the place of Space |
+
+**What the review of the first version found.** Five mistakes that a player would have felt, each with a test now: a button that closed a menu also jumped in a game with fixed steps. A stick that was pushed while a menu opened moved its cursor. A button of another player stayed down after `own`. Ctrl+S in one set hid S from the sets below. A toggle outlived its set.
+
+**Measured** on the M5, native, 16 actions: a change takes 1 µs (99 of 100 below 3 µs), loading 13 changes 7 µs, and their text has 294 bytes. A recording grows by 499 kB a minute with both sticks in motion, 613 kB with a mouse at 250 reports a second and 2.2 MB at 1,000.
+
+**The saved text** was checked in Chromium: chosen, reloaded and found again. When the browser refuses storage, the game plays on and forgets the choice. On Windows [a test](../tests/keep.cpp) writes and reads the file on CI.
+
+**Not tried.** A real gamepad, a phone, and a restart of a game on a real Windows computer.
+
 ## Play with gamepads and touch
 
 25 December 2026 · [Keyboard, mouse, gamepads and touch](input.md), `engine::input` · Apple M5 with Chromium, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#input)
@@ -22,7 +44,7 @@
 
 **No hand has tried this.** The gamepads in these tests are made by the test. No Xbox, PlayStation, Switch or other real gamepad was connected, no rumble was felt, and no phone, tablet, pen or touchscreen was used. Firefox and Safari were not run. The rules for them come from their documentation and source code.
 
-**Next.** Players who choose their own controls, saved controls, recordings, PlayStation and Switch gamepads on Windows without Steam, gyros, and the module in the TypeScript package.
+**Next.** PlayStation and Switch gamepads on Windows without Steam, gyros, and the module in the TypeScript package.
 
 ## New eyes and a shot of the headlights in Salt Flats
 

@@ -61,6 +61,12 @@ enum class Saved {
     sounds,  // A file in sounds/.
 };
 
+// Small texts that stay on the player's device: their controls, their volume, how far they came. Windows keeps
+// them in the player's local app data, a browser in the storage of the page. False when the device refuses.
+// Scripted runs keep nothing and find nothing, so a test never depends on who runs it.
+bool keep(std::string_view name, std::string_view text);
+[[nodiscard]] std::string kept(std::string_view name); // Empty when there is none.
+
 inline Input scripted(unsigned frame);
 
 struct StateSnapshot;

@@ -87,6 +87,8 @@ const sources = [
   ["Features", "Game kit", "film-shots", "Film shots", "docs/film-shots.md", "Cutscenes with cuts, lenses and focus."],
   ["Features", "Game kit", "text", "Text and fonts", "docs/text.md", "Draw text in any language."],
   ["Features", "Game kit", "input", "Keys, gamepads and touch", "docs/input.md", "Name what the player can do, and hear it from any device."],
+  ["Features", "Game kit", "own-controls", "Let players choose controls", "docs/own-controls.md", "Change every key and button, and keep the choice."],
+  ["Features", "Game kit", "input-recordings", "Record and replay input", "docs/input-recordings.md", "Repeat a mistake, test a level or run a demo."],
   ["Features", "Game kit", "sound", "Play sounds", "docs/sound.md", "Effects, loops and volume groups on Windows and the web."],
   ["Features", "Game kit", "sound-space", "Place sounds in the world", "docs/sound-space.md", "Hear where a sound is, on speakers and headphones."],
   ["Features", "Game kit", "sound-mix", "Mix music, speech and effects", "docs/sound-mix.md", "Keep speech clear and the game at the right loudness."],
