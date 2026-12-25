@@ -2,6 +2,29 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## See inside a running game
+
+25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw` · MacBook Air M5, native and Chromium with WebGPU; Windows and Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [How it works](engineering/how-it-works.md#the-profiler)
+
+**Outcome.** A game shows where the time of a frame goes, what holds it back and why it stuttered. It draws shapes and words in the world, dimmed behind walls, and the physics shows its colliders, joints, contacts and questions with them. [Physics Yard](../examples/physics-yard/README.md) has both on keys **4** and **5**.
+
+| Check | Result |
+|---|---|
+| Memory and undefined behaviour checks of the profiler, the shapes and the physics views | Clean. The profiler also under a thread check |
+| A recording with threads, passes, counters and a hitch in Perfetto | Opens with a row for each |
+| 487 files of the lobe and shade checks against `main` in Chromium, with everything off | 453 the same to the byte. The other 34 use probe light and differ between two runs of `main` in the same way |
+| Fog and reflection pictures | The same results as `main`, with its known failures |
+| D3D12 pass times and markers | Compile. Not yet seen on a Windows computer |
+
+| Cost | Native | WebAssembly |
+|---|---:|---:|
+| A zone while nothing records | 1.5 ns | 2.9 ns |
+| A zone while recording | 55 to 66 ns | about 100 ns |
+| The panel, for each frame | | 0.02 ms |
+| 14,142 records of physics shapes at 1280 by 720 | | 0.28 ms of the graphics card |
+
+**Found on the way.** The raw times of the passes overlap on this graphics card and counted some moments twice. Each pass now gets the time that it adds. Chromium gives several zones the same start, so the tree follows the order in which they ended. Bodies with a moved weight or another size were missing from the old lines of the physics too.
+
 ## Find the way
 
 25 December 2026 · `engine::navigation` · `raysynapse/navigation` · MacBook Air M5, native and WebAssembly, Chromium; Linux, Windows and WebAssembly in CI · [How it works](engineering/how-it-works.md#find-the-way)
