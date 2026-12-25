@@ -6,11 +6,13 @@ import { MeshoptClusterizer, MeshoptEncoder, MeshoptSimplifier } from 'meshoptim
 // group, once simplified, is not. All clusters made from a group carry the group's number, so the two
 // versions change over together and always meet their neighbours without a gap.
 export const CLUSTER_TRIANGLES = 128;
-const CORNERS = 128, GROUP = 16, GROUP_LIMIT = 24, STUCK = 0.85;
+const CORNERS = 128, GROUP = 16, GROUP_LIMIT = 24, SKIN_LIMIT = 20, STUCK = 0.85;
 // What else changes counts as distance too. A surface that turns by an angle over the length of a triangle
 // ends up that angle times that length away, so directions and colours weigh by the size of the triangles.
 // Texture coordinates weigh by the length they cover.
 const TURN = 2, SLIDE = 0.5;
+// Weight on another joint moves a corner by as much as the joints part, which is about the radius of the group.
+const BEND = 1;
 // The simplifier reports the mean error of what it moved, and only of its last step. A picture shows the largest,
 // and light shows it before the outline does. With this factor one pixel looks as one pixel of the detail levels.
 const SEEN = 8;
@@ -72,6 +74,14 @@ function around(spheres) {
   const reach = Math.max(...spheres.map(([x, y, z, r]) => Math.hypot(x - c[0], y - c[1], z - c[2]) + r));
   return [...c, Math.fround(reach * (1 + 2 ** -20))];
 }
+
+const sorted = (set) => [...set].sort((a, b) => a - b);
+// Half of the largest side of a box around some positions.
+const radius = (positions) => Math.max(...[0, 1, 2].map((k) => {
+  let low = Infinity, high = -Infinity;
+  for (let i = k; i < positions.length; i += 3) low = Math.min(low, positions[i]), high = Math.max(high, positions[i]);
+  return (high - low) / 2;
+}));
 
 const surface = (index, positions) => {
   let sum = 0;
@@ -161,7 +171,7 @@ function spread(index, positions, extra) {
 }
 
 // Triangles as clusters, each a list of vertex numbers of the whole mesh.
-function split(mesh, index) {
+function split(mesh, index, skin) {
   const { vertices, local, positions } = part(mesh, index);
   const buffers = MeshoptClusterizer.buildMeshletsFlex(local, positions, 3, CORNERS, 40, CLUSTER_TRIANGLES, 0, 2), out = [];
   for (let i = 0; i < buffers.meshletCount; ++i) {
@@ -169,13 +179,14 @@ function split(mesh, index) {
     // In an order that reuses the corners a GPU has just transformed.
     const own = Uint32Array.from(triangles), [remap] = MeshoptEncoder.reorderMesh(own, true, false), from = new Uint32Array(remap.length);
     remap.forEach((to, old) => { if (to < from.length) from[to] = old; });
-    out.push(Uint32Array.from(own, (corner) => vertices[corners[from[corner]]]));
+    const made = Uint32Array.from(own, (corner) => vertices[corners[from[corner]]]);
+    out.push(...(skin?.fit(made) ?? [made]));
   }
   return out;
 }
 
 // Join clusters that share edges into groups of about GROUP. What touches nothing joins what is near.
-function gather(clusters, at) {
+function gather(clusters, at, limit) {
   const edges = new Map(), touching = clusters.map(() => new Map());
   clusters.forEach(({ index }, id) => {
     for (let t = 0; t < index.length; t += 3)
@@ -200,7 +211,7 @@ function gather(clusters, at) {
     let best = -1, most = 0;
     for (const [other, shared] of group.near) {
       const length = groups[other].members.length;
-      if (length + size > GROUP_LIMIT) continue;
+      if (length + size > limit) continue;
       const score = shared / Math.sqrt(length);
       if (score > most || (score === most && other < best)) most = score, best = other;
     }
@@ -236,7 +247,7 @@ function gather(clusters, at) {
     const order = loose.map((id) => [code(id), id]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     let open = null;
     for (const [, id] of order) {
-      if (open !== null && groups[open].members.length + groups[id].members.length <= GROUP_LIMIT) {
+      if (open !== null && groups[open].members.length + groups[id].members.length <= limit) {
         groups[open].members.push(...groups[id].members);
         groups[id] = null;
       } else open = id;
@@ -287,9 +298,14 @@ function mend(v, face) {
 //     sphere, error        what the cluster itself strays from the mesh, and around what
 //     group                the group it belongs to
 //     from                 the group whose simpler version it is part of, -1 for the mesh itself
-export function clusterMesh(vertex, indices, first = 0, held = null) {
-  if (!indices.length) return { vertex, index: new Uint32Array(0), clusters: [], groups: [], levels: [] };
+// `skin` is a Skin of cluster-skin.mjs for a mesh whose vertices follow joints. The result then has it too, with the
+// joints of the added vertices, and
+//   clusters  joints        those of its own corners
+//   groups    joints        those of its clusters, and of all that they were made from
+export function clusterMesh(vertex, indices, first = 0, held = null, skin = null) {
+  if (!indices.length) return { vertex, index: new Uint32Array(0), clusters: [], groups: [], levels: [], ...(skin && { skin }) };
   const mesh = new Vertices(vertex), clusters = [], groups = [], levels = [], stays = new Set();
+  const limit = skin ? SKIN_LIMIT : GROUP_LIMIT; // So that a group with its joints fits a page.
   if (held) for (let i = 0; i < vertex.length / 16; ++i) if (held[i]) stays.add(mesh.at[i]);
   const bounds = (index) => {
     const own = new Float32Array(index.length * 3);
@@ -301,21 +317,22 @@ export function clusterMesh(vertex, indices, first = 0, held = null) {
   };
   const add = (index, sphere, error, from) => {
     const own = bounds(index);
-    return { index, bounds: own, sphere: sphere ?? own, error, group: -1, from };
+    return { index, bounds: own, sphere: sphere ?? own, error, group: -1, from, ...(skin && { joints: skin.joints(index) }) };
   };
   const close = (members, sphere, error) => {
     for (const c of members) c.group = groups.length;
-    groups.push({ members: members.map((c) => c.id), sphere, error });
+    const joints = skin && new Set(members.flatMap((c) => [...c.joints, ...(groups[c.from]?.joints ?? [])]));
+    groups.push({ members: members.map((c) => c.id), sphere, error, ...(skin && { joints }) });
     return groups.length - 1;
   };
-  let pending = split(mesh, Uint32Array.from(indices, (i) => i - first)).map((index) => add(index, null, 0, -1));
+  let pending = split(mesh, Uint32Array.from(indices, (i) => i - first), skin).map((index) => add(index, null, 0, -1));
   while (pending.length) {
     levels.push({ first: clusters.length, count: pending.length });
     for (const c of pending) c.id = clusters.push(c) - 1;
     const next = [], ends = [];
     if (pending.length === 1) ends.push(pending);
     else {
-      const gathered = gather(pending, mesh.at), used = new Uint32Array(mesh.ids.size), several = 0xffffffff;
+      const gathered = gather(pending, mesh.at, limit), used = new Uint32Array(mesh.ids.size), several = 0xffffffff;
       // The group that uses a place, or `several` where groups meet.
       gathered.forEach((members, g) => {
         for (const id of members) for (const v of pending[id].index) used[mesh.at[v]] = used[mesh.at[v]] === 0 || used[mesh.at[v]] === g + 1 ? g + 1 : several;
@@ -323,15 +340,16 @@ export function clusterMesh(vertex, indices, first = 0, held = null) {
       for (const members of gathered.map((list) => list.map((id) => pending[id]))) {
         const whole = new Uint32Array(members.reduce((n, c) => n + c.index.length, 0));
         members.reduce((n, c) => (whole.set(c.index, n), n + c.index.length), 0);
-        const { vertices, local, positions, extra } = part(mesh, whole), lock = Uint8Array.from(vertices, (v) => (used[mesh.at[v]] === several || stays.has(mesh.at[v]) ? 1 : 0));
-        const { size, texture } = spread(local, positions, extra), scale = MeshoptSimplifier.getScale(positions, 3);
+        const { vertices, local, positions, extra: own } = part(mesh, whole), lock = Uint8Array.from(vertices, (v) => (used[mesh.at[v]] === several || stays.has(mesh.at[v]) ? 1 : 0));
+        const { size, texture } = spread(local, positions, own), scale = MeshoptSimplifier.getScale(positions, 3);
         const turn = (TURN * size) / scale, slide = (SLIDE * texture) / scale, target = Math.floor(whole.length / 6) * 3;
-        const weights = [turn, turn, turn, slide, slide, turn, turn, turn, turn];
+        const plain = { wide: 9, extra: own, weights: [turn, turn, turn, slide, slide, turn, turn, turn, turn] };
+        const { wide, extra, weights } = skin?.widen(vertices, own, plain.weights, (BEND * radius(positions)) / scale) ?? plain;
         const place = (v) => mesh.at[vertices[v]], leaves = whole.length / 3 <= LEAF * pieces(local, place).count;
         let simpler, stray, moved;
         for (const flags of [['ErrorAbsolute'], ['ErrorAbsolute', 'Permissive']]) {
           moved = { positions: positions.slice(), extra: extra.slice() };
-          const index = local.slice(), [count, error] = MeshoptSimplifier.simplifyWithUpdate(index, moved.positions, 3, moved.extra, 9, weights, lock, target, 1e30, flags);
+          const index = local.slice(), [count, error] = MeshoptSimplifier.simplifyWithUpdate(index, moved.positions, 3, moved.extra, wide, weights, lock, target, 1e30, flags);
           simpler = index.subarray(0, count);
           stray = (leaves ? SEEN_LEAF : SEEN) * error;
           if (count && count <= STUCK * whole.length) break;
@@ -339,28 +357,30 @@ export function clusterMesh(vertex, indices, first = 0, held = null) {
         if (!simpler.length || simpler.length > STUCK * whole.length) { ends.push(members); continue; }
         if (leaves) stray = Math.max(stray, fill(simpler, moved, lock, place, surface(local, positions)));
         const sphere = around(members.map((c) => c.sphere)), error = Math.fround(Math.max(stray, ...members.map((c) => c.error)));
-        const group = close(members, sphere, error), fresh = new Map(), old = new Float32Array(16), faces = facing(simpler, moved.positions);
+        const woven = skin?.weave(vertices, local, positions), group = close(members, sphere, error), fresh = new Map(), old = new Float32Array(16), faces = facing(simpler, moved.positions);
         const index = Uint32Array.from(simpler, (i) => {
           let id = fresh.get(i);
           if (id !== undefined) return id;
           mesh.get(vertices[i], old);
-          const v = old.slice(), mean = moved.extra.subarray(9 * i, 9 * i + 3);
+          const v = old.slice(), mean = moved.extra.subarray(wide * i, wide * i + 3);
           if (!lock[i]) {
             v.set(moved.positions.subarray(3 * i, 3 * i + 3), 0);
-            v.set(moved.extra.subarray(9 * i, 9 * i + 5), 3);
-            v.set(moved.extra.subarray(9 * i + 5, 9 * i + 9), 12);
+            v.set(moved.extra.subarray(wide * i, wide * i + 5), 3);
+            v.set(moved.extra.subarray(wide * i + 5, wide * i + 9), 12);
             mend(v, faces.subarray(3 * i, 3 * i + 3));
           }
-          fresh.set(i, id = v.every((x, k) => x === old[k]) ? vertices[i] : mesh.add(v, mean));
+          const joints = skin && (lock[i] ? skin.list[vertices[i]] : woven(i, moved.positions)), same = !skin || skin.same(vertices[i], joints);
+          fresh.set(i, id = same && v.every((x, k) => x === old[k]) ? vertices[i] : mesh.add(v, mean));
+          if (skin && id !== vertices[i]) skin.add(joints);
           return id;
         });
-        for (const piece of split(mesh, index)) next.push(add(piece, sphere, error, group));
+        for (const piece of split(mesh, index, skin)) next.push(add(piece, sphere, error, group));
       }
     }
     // Nothing simpler replaces these.
     const last = ends.flat();
-    for (let i = 0; i < last.length; i += GROUP_LIMIT) {
-      const members = last.slice(i, i + GROUP_LIMIT);
+    for (let i = 0; i < last.length; i += limit) {
+      const members = last.slice(i, i + limit);
       close(members, around(members.map((c) => c.sphere)), Infinity);
     }
     pending = next;
@@ -368,12 +388,13 @@ export function clusterMesh(vertex, indices, first = 0, held = null) {
   const index = new Uint32Array(clusters.reduce((n, c) => n + c.index.length, 0)), all = new Float32Array(mesh.count * 16);
   for (let i = 0; i < mesh.count; ++i) mesh.get(i, all, 16 * i);
   let next = 0;
-  const table = clusters.map(({ index: own, bounds, sphere, error, group, from }) => {
+  const table = clusters.map(({ index: own, bounds, sphere, error, group, from, joints }) => {
     index.set(own, next);
     next += own.length;
-    return { first: next - own.length, count: own.length, bounds, sphere, error, group, from };
+    return { first: next - own.length, count: own.length, bounds, sphere, error, group, from, ...(skin && { joints: sorted(joints) }) };
   });
-  return { vertex: all, index, clusters: table, groups, levels };
+  if (skin) for (const g of groups) g.joints = sorted(g.joints);
+  return { vertex: all, index, clusters: table, groups, levels, ...(skin && { skin }) };
 }
 
 // The triangles of the mesh with one error everywhere. The whole mesh for 0.
