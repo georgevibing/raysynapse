@@ -1,4 +1,5 @@
 // The mix, rendered into a buffer and measured. No sound card, no files in the repository.
+#include "debug-shapes.hpp"
 #include "decode.hpp"
 #include "sound.hpp"
 #include "test-files.inc"
@@ -1065,6 +1066,9 @@ void reasons(const std::filesystem::path& folder) {
     s.run(.2), why("a", "Louder or more important sounds use all 2 places");
     const auto all = s.sounds.voices();
     check(all.size() == 3 && all[0].file == "b" && all[0].heard && all[2].file == "a" && !all[2].heard && all[2].voice == a && all[2].group == "effects", "voices() lists them, heard ones first");
+    engine::render::DebugDraw shapes;
+    drawVoices(shapes, s.sounds);
+    check(shapes.labelCount() == std::size_t(std::ranges::count_if(all, [](const auto& v) { return v.at.has_value(); })), "each sound with a place is drawn");
     if (all.size() == 3)
         near(all[2].distance, 4, .001, "with their distance"), check(all[2].level < all[0].level && all[0].level < 0, "and their level");
     s.sounds.stop(b1), s.sounds.stop(b2), s.run(.2), why("b", "It has ended, 0.2 s ago");

@@ -2092,6 +2092,14 @@ The list of shapes is cut into pieces of about 64, and a cut falls where the con
 
 When the memory is full, the frame loses its shapes whose loss leaves the smallest gap for its age. So the last second stays complete, and the frames of ten seconds ago are farther apart. The method follows the [in-game scrubbing of Treyarch](http://www.gameaipro.com/GameAIPro3/GameAIPro3_Chapter06_Debugging_AI_with_Instant_In-Game_Scrubbing.pdf), which also keeps the primitives of a frame and not the game itself.
 
+## Own panels
+
+Guide: [Draw your own tools over the picture](../own-panels.md).
+
+**Source.** [Interface](../../engine/device/last-pass.hpp)
+
+After the HUD both transports open one more pass on the picture of the window, without clearing it, and call `LastPass::draw` with borrowed handles. The header only announces the types of Direct3D 12 and WebGPU, so a game that does not use it includes neither. On Windows your code may set its own descriptor heaps and root signature, because the renderer draws nothing into that command list afterwards. It only readies the picture for presentation. Like debug shapes, the object does not touch the history of the view.
+
 ## Frame capture
 
 Guide: [Record a frame for RenderDoc or PIX](../frame-capture.md).

@@ -758,6 +758,15 @@ void animated(const std::vector<std::byte>& rig) {
         const auto model = lit.load(rig, "walker");
         const auto first = lit.spawn(model), second = lit.spawn(model, glm::translate(glm::mat4(1), glm::vec3(0, 0, 5)));
         (void)lit.update(0);
+        render::DebugDraw shapes;
+        stage::drawJoints(shapes, lit, second, true);
+        const auto joints = lit.player(second)->joints().size();
+        check(joints > 0 && shapes.labelCount() == joints && shapes.size() >= joints, "Each joint is drawn with its name");
+        shapes.clear();
+        stage::drawJoints(shapes, lit, {});
+        check(shapes.empty(), "A stale copy has no joints");
+        stage::drawBounds(shapes, lit);
+        check(shapes.size() == 24, "A box around each copy");
         check(lit.bodyShade({}).empty() && !lit.fitBodyShade({}) && lit.fitBodyShade(model, 2), "Bodies need a fitted model");
         const auto near = lit.bodyShade({0, 0, 6});
         const auto parts = near.size() / 2;

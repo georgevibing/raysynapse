@@ -36,7 +36,7 @@ void Guards::think() {
 }
 ```
 
-`profiler.count("Guards", all.size())` adds a number of your own. Put `ZoneKind::wait` behind the name of a zone that only waits. The renderer names its own work, so there is nothing to add for it.
+`profiler.count("Guards", all.size())` adds a number of your own. Put `ZoneKind::wait` behind the name of a zone that only waits. RaySynapse names its own work, so there is nothing to add for it: loading a model, animation, the changes sent to the graphics card, physics steps, shaders that Windows compiles and every pass. `Graphics MB` and `Shaders to compile` are among its numbers.
 
 ### Read it in code
 

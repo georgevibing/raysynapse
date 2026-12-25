@@ -72,6 +72,34 @@ inline void draw(render::DebugDraw& draws, const Stage& stage, const Hit& hit, g
     }
 }
 
+// Lines from each joint of an animated copy to its parent, with the names if you want them. Call it after
+// Stage::update.
+inline void drawJoints(render::DebugDraw& draws, Stage& stage, Object object, bool names = false, const render::DebugStyle& style = {.depth = render::DebugDepth::always}) {
+    const auto info = stage.info(object);
+    const auto* const player = stage.player(object);
+    const auto* const rig = info ? stage.rig(info->model) : nullptr;
+    if (!player || !rig)
+        return;
+    const auto joints = player->joints();
+    const auto place = [&](std::size_t i) { return glm::vec3(info->world * joints[i] * glm::vec4(0, 0, 0, 1)); };
+    for (std::size_t i = 0; i < joints.size() && i < rig->bones.size(); ++i) {
+        const auto at = place(i);
+        if (const auto parent = rig->bones[i].parent; parent >= 0)
+            draws.line(place(std::size_t(parent)), at, style);
+        else
+            draws.cross(at, .05f, style);
+        if (names)
+            draws.text(at, rig->bones[i].name, style, 8);
+    }
+}
+// A box around every visible copy, in its rest pose.
+inline void drawBounds(render::DebugDraw& draws, const Stage& stage, const render::DebugStyle& style = {}) {
+    glm::vec3 low, high;
+    for (const auto& each : stage.objects())
+        if (each.visible && stage.bounds(each.model, low, high))
+            draws.box(low, high, each.world, style);
+}
+
 // Adds `what`, which describes the thing that the ray meets, such as the middle of the picture. The stage and
 // all that the ray needs must outlive the console.
 inline void addCommands(render::Console& console, Stage& stage, std::function<std::optional<render::Ray>()> ray) {

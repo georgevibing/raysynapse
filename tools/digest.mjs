@@ -224,7 +224,7 @@ export const MODULES = Object.freeze([
     target: 'engine::render',
     include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, console.hpp, console-panel.hpp, memory.hpp, time-control.hpp, debug-draw.hpp, ../stage/inspect.hpp, ../device/picture-layers.hpp, ../device/lost-device.hpp',
     summary: 'A profiler for the game and the graphics card, a console and a log, what fills the memory, pause and single steps, what a picked object is, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card.',
-    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/console.hpp', 'engine/render/console-panel.hpp', 'engine/render/memory.hpp', 'engine/device/console-commands.hpp', 'engine/device/capture-tool.hpp', 'engine/render/time-control.hpp', 'engine/render/debug-history.hpp', 'engine/input/time-keys.hpp', 'engine/stage/inspect.hpp', 'engine/render/debug-draw.hpp', 'engine/device/picture-layers.hpp', 'engine/device/lost-device.hpp'],
+    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/console.hpp', 'engine/render/console-panel.hpp', 'engine/render/memory.hpp', 'engine/device/console-commands.hpp', 'engine/device/capture-tool.hpp', 'engine/device/last-pass.hpp', 'engine/render/time-control.hpp', 'engine/render/debug-history.hpp', 'engine/input/time-keys.hpp', 'engine/stage/inspect.hpp', 'engine/render/debug-draw.hpp', 'engine/render/light-shapes.hpp', 'engine/sound/debug-shapes.hpp', 'engine/device/picture-layers.hpp', 'engine/device/lost-device.hpp'],
     skipSymbols: new Set(),
   },
 ]);

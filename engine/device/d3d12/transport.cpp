@@ -3285,6 +3285,14 @@ struct Pipeline::Impl {
             overlay->pass.draw(context, list, ring, rtvs.cpu(index), width, height, overlay->quads,
                                overlay->sheet, hdrScale());
         }
+        if (!offscreen && effects.lastPass) {
+            const TimedPass pass(list, "Last pass");
+            const auto output = rtvs.cpu(index);
+            viewport(list, width, height);
+            list.OMSetRenderTargets(1, &output, FALSE, nullptr);
+            effects.lastPass->draw({.width = width, .height = height, .format = std::uint32_t(hdrActive ? HDR_FORMAT : OUTPUT_FORMAT), .hdr = hdrActive,
+                                    .white = hdrActive ? hdrScale() : 1.f, .device = context.gpu.Get(), .queue = context.queue.Get(), .list = &list});
+        }
         transition(list, target, DRAWING, idle);
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::FRAME_END);
@@ -3402,6 +3410,9 @@ std::optional<LostDevice> Pipeline::lost() const {
 }
 void Pipeline::loseDevice() {
     impl_->context.gpu->RemoveDevice();
+}
+double Pipeline::graphicsBytes() const {
+    return double(impl_->context.allocated());
 }
 render::MemoryReport Pipeline::memory() const {
     return impl_->context.memory();

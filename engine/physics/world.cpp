@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "../render/profile.hpp"
 
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
@@ -837,6 +838,7 @@ unsigned World::begin(float seconds) {
     return unsigned(count);
 }
 void World::step() {
+    const render::Zone zone("Physics step");
     const std::unique_lock lock(data->guard);
     const bool alone = !data->updating;
     if (alone) {

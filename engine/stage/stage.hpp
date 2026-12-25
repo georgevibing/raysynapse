@@ -18,6 +18,7 @@
 #include "../render/error-scale.hpp"
 #include "../render/map-charges.hpp"
 #include "../render/mesh.hpp"
+#include "../render/profile.hpp"
 #include "../render/renderer.hpp"
 #include "../render/thickness.hpp"
 
@@ -914,6 +915,7 @@ class Stage {
     // file, from assets::openPages().
     [[nodiscard]] Model load(std::span<const std::byte> pack, std::string name = {},
                              std::shared_ptr<render::clusters::Source> pages = {}) {
+        const render::Zone zone("Load a model");
         const auto isRigMagic = [](std::span<const std::byte> bytes) {
             if (bytes.size() < 8)
                 return false;
@@ -935,6 +937,7 @@ class Stage {
     }
     // Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
     [[nodiscard]] Model load(render::Scene&& mesh, std::string name = {}) {
+        const render::Zone zone("Load a model");
         if (mesh.deform.firstDraw != UINT32_MAX || mesh.deform.firstVertex != UINT32_MAX)
             throw std::invalid_argument("Load an animated model from its rigged pack");
         render::checkTopology(mesh);
@@ -1958,6 +1961,7 @@ class Stage {
     // Advance every animated copy and pose its vertices. Call once a frame before sync.
     // Invalid time rejects the whole step. A bad copy is reported independently.
     UpdateReport update(float seconds) {
+        const render::Zone zone("Animate");
         const bool invalidTime = !std::isfinite(seconds) || seconds < 0;
         UpdateReport report;
         if (invalidTime)
@@ -2063,6 +2067,7 @@ class Stage {
         }
         if (still && !levelsOnly)
             return std::nullopt;
+        const render::Zone zone("Send changes of the scene");
         if (budget_.editBytes != UINT64_MAX) {
             const auto requested = pendingEditBytes();
             if (requested > budget_.editBytes)

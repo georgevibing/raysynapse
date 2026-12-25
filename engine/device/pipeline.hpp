@@ -7,6 +7,7 @@
 #include "light-points.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
+#include "last-pass.hpp"
 #include "lost-device.hpp"
 #include "outline.hpp"
 #include "picture-layers.hpp"
@@ -508,6 +509,9 @@ struct Effects {
     // Shapes and words to draw over this view. Borrowed until the draw call returns. Null draws none. Needs
     // Quality::debugDraw. See docs/debug-draw.md.
     const render::DebugDraw* debugDraw = nullptr;
+    // Your own drawing over everything else in the window, such as a panel of Dear ImGui. Borrowed until the draw
+    // call returns. Views into a render target do not call it. See docs/own-panels.md.
+    LastPass* lastPass = nullptr;
     // Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that
     // has to stay in sight. Shadows stay whole. See docs/cutaways.md.
     std::array<Cutaway, maxCutaways> cutaways{};
@@ -555,6 +559,7 @@ struct Effects {
         previous.outlines = outlines; // Drawn over the finished picture.
         previous.outlineMargin = outlineMargin;
         previous.debugDraw = debugDraw;
+        previous.lastPass = lastPass;
         previous.cutaways = cutaways; // They follow somebody who walks. The resolve settles each pixel.
         if (continuousLighting && previous.continuousLighting)
             previous.environmentScale = environmentScale; // Dims smoothly, like the other lights.
@@ -1324,6 +1329,7 @@ class Pipeline final {
     // Slot 0 is the window, slot 1 + i render target i.
     [[nodiscard]] std::optional<ExposureReading> reading(unsigned slot) const;
     [[nodiscard]] std::optional<ExposureReading> manualReading(const History& history) const;
+    [[nodiscard]] double graphicsBytes() const; // In use now, for the profiler. 0 when that is not known.
     template <class Policy>
     void run(render::Renderer<1, Packet>& active, History& history, unsigned target, unsigned w,
              unsigned h, render::ViewInput input, const Lighting& lighting, Effects effects,
@@ -1602,6 +1608,10 @@ class Pipeline final {
                             profiler->count("Draws", double(stats->opaque.calls + stats->transparent.calls));
                             profiler->count("Triangles", double(stats->opaque.triangles + stats->transparent.triangles));
                             profiler->count("Objects", double(stats->opaque.instances + stats->transparent.instances));
+                            if (const auto bytes = graphicsBytes())
+                                profiler->count("Graphics MB", bytes / 1048576);
+                            if (const auto waiting = compiling())
+                                profiler->count("Shaders to compile", double(waiting));
                         }
                     }
                 }

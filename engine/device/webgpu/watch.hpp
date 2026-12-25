@@ -83,6 +83,7 @@ EM_JS(char*, engine_memory_read, (), {
   for (const use of book.names.values()) if (use.count) lines.push(`${use.kind} ${use.bytes} ${use.peak} ${use.count} ${use.name}`);
   return stringToNewUTF8(lines.join('\n'));
 });
+EM_JS(double, engine_memory_bytes, (), { return Module['preinitializedWebGPUDevice']?.['engineMemory']?.bytes ?? 0; });
 EM_JS(void, engine_gpu_lose, (), { Module['preinitializedWebGPUDevice']?.destroy(); });
 
 namespace engine::webgpu {
@@ -117,6 +118,7 @@ class Watch {
 
     // Before anything is made.
     static void followMemory() { engine_memory_watch(); }
+    [[nodiscard]] static double bytes() { return engine_memory_bytes(); } // 0 without Config::trackMemory.
     [[nodiscard]] static render::MemoryReport memory() {
         render::MemoryReport report;
         report.program = emscripten_get_heap_size();

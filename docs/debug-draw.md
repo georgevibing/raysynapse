@@ -61,6 +61,21 @@ world.draw(draws, {.eye = camera.eye});
 
 [Physics Yard](../examples/physics-yard/README.md) does this on key **4**. The colours are in the [physics guide](physics.md#see-it).
 
+### See joints, lamps and sounds
+
+One call shows what the engine already knows:
+
+```cpp
+#include <engine/render/light-shapes.hpp>
+#include <engine/sound/debug-shapes.hpp>
+#include <engine/stage/inspect.hpp>
+
+stage::drawJoints(draws, stage, hero, true); // Bones and joints as they stand now, with their names.
+stage::drawBounds(draws, stage);             // A box around every object.
+render::drawLights(draws, lamps);            // The list of setLights: how far each reaches, and the cone of a spot.
+sound::drawVoices(draws, sounds);            // Every sound with a place: how loud, how far, or why nobody hears it.
+```
+
 ### Switch groups
 
 ```cpp

@@ -1,5 +1,6 @@
 // CPU contract for shapes and words in the world. No device required.
 #include "debug-draw.hpp"
+#include "light-shapes.hpp"
 
 #include <array>
 #include <cmath>
@@ -214,6 +215,12 @@ void mistakes() {
     for (std::size_t i = 0; i < DebugDraw::maxLabels + 5; ++i)
         d.text({0, 0, 0}, "");
     require(d.labelCount() == DebugDraw::maxLabels && list(d, out).dropped == 5, "words have a limit");
+
+    d.clear(), d.frame(0);
+    const lights::Light lamps[]{{.position = {0, 1, 0}, .range = 3, .intensity = {4, 2, 0}}, {.position = {0, 3, 0}, .range = 5, .intensity = glm::vec3(1), .direction = {0, -1, 0}, .outer = .6f, .inner = .3f}, {.range = 1}};
+    drawLights(d, lamps);
+    stats = list(d, out);
+    require(stats.refused == 0 && out.front().color == 0xff0080ffu && stats.lines > 100, "lamps in their own colour, also one that is off");
 }
 
 void sight() {

@@ -44,6 +44,7 @@ export const structs = [
       resolve: 'a custom resolve needs the Slang compiler',
       firstPackedDraw: 'set by the stage',
       packedMotion: 'set by the stage',
+      lastPass: 'draws with the graphics interface of C++',
       debugDraw: 'the shapes are filled in C++ for now',
     },
     lists: { outlines: true, cutaways: true }, // Always all of them.

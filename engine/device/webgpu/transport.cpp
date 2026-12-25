@@ -2966,6 +2966,14 @@ fn gone(p: vec3<f32>) -> f32 {
             overlay->pass.encode(queue, encoder, output, size, overlay->quads, modes, sceneViews, nullptr,
                                  overlay->sheet, hdrActive);
         }
+        if (!target && effects.lastPass) {
+            const auto color = attachment(output, true);
+            const wgpu::RenderPassDescriptor desc{.label = "Last pass", .colorAttachmentCount = 1, .colorAttachments = &color};
+            auto pass = beginPass(encoder, desc);
+            effects.lastPass->draw({.width = size.width, .height = size.height, .format = std::uint32_t(hdrActive ? HDR : OUTPUT), .hdr = hdrActive,
+                                    .device = gpu.Get(), .queue = queue.Get(), .pass = pass.Get()});
+            pass.End();
+        }
         if (culling)
             hiding.close(queue, packet.hidden);
         showing = {}; // The shadow pages of the next frame draw every object.
@@ -3052,6 +3060,9 @@ std::optional<LostDevice> Pipeline::lost() const {
 }
 void Pipeline::loseDevice() {
     engine_gpu_lose();
+}
+double Pipeline::graphicsBytes() const {
+    return impl_->watch.bytes();
 }
 render::MemoryReport Pipeline::memory() const {
     return impl_->watch.memory();
