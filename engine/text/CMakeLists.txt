@@ -4,7 +4,9 @@ if(RAYSYNAPSE_INSTALL)
 else()
     include(FetchContent)
     FetchContent_Declare(stb_truetype
+        # The same file from two servers, because each is busy at times.
         URL https://raw.githubusercontent.com/nothings/stb/31c1ad37456438565541f4919958214b6e762fb4/stb_truetype.h
+            https://cdn.jsdelivr.net/gh/nothings/stb@31c1ad37456438565541f4919958214b6e762fb4/stb_truetype.h
         URL_HASH SHA256=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab
         DOWNLOAD_NO_EXTRACT TRUE)
     FetchContent_MakeAvailable(stb_truetype)

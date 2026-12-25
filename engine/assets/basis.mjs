@@ -13,7 +13,11 @@ import { compileFunction } from 'node:vm';
 export const BASIS = Object.freeze({
   version: 'v1_50_0_2',
   commit: 'b76a431c6a39c07fe8bb2edf1cbf44781150ed6b',
-  baseUrl: 'https://raw.githubusercontent.com/BinomialLLC/basis_universal/b76a431c6a39c07fe8bb2edf1cbf44781150ed6b/',
+  // The same files from two servers. The hashes below decide, not the address.
+  addresses: Object.freeze([
+    'https://raw.githubusercontent.com/BinomialLLC/basis_universal/b76a431c6a39c07fe8bb2edf1cbf44781150ed6b/',
+    'https://cdn.jsdelivr.net/gh/BinomialLLC/basis_universal@b76a431c6a39c07fe8bb2edf1cbf44781150ed6b/',
+  ]),
   files: Object.freeze({
     transcoder: Object.freeze([
       ['webgl/transcoder/build/basis_transcoder.js', 'basis_transcoder.js', '8478b5b6d6b74e7d3082b89f6417321d8d1dc0307f2b30d4484bb11b441696a1'],
@@ -136,15 +140,19 @@ async function fetchPinned(dir, list, { offline = process.env.RAYSYNAPSE_OFFLINE
       );
     }
     mkdirSync(dirname(dest), { recursive: true });
-    const url = BASIS.baseUrl + remotePath;
-    let reply;
+    let reply, url, lost;
     try {
-      // The server is busy at times and answers a moment later.
+      // A server is busy at times. The other one has the same file, and a moment later both may answer.
       for (const wait of [2, 6, 20, 0]) {
-        reply = await fetch(url).catch((error) => { if (!wait) throw error; });
-        if (!wait || (reply && reply.status !== 429 && reply.status < 500)) break;
+        for (const address of BASIS.addresses) {
+          url = address + remotePath, reply = undefined;
+          reply = await fetch(url).catch((error) => { lost = error; });
+          if (reply?.ok) break;
+        }
+        if (reply?.ok || !wait) break;
         await new Promise((resume) => setTimeout(resume, wait * 1000));
       }
+      if (!reply) throw lost;
     } catch (error) {
       throw new Error(
         `Cannot download Basis Universal file ${localName} into ${dir} (${error?.cause?.code ?? error?.message ?? error}). ` +

@@ -35,19 +35,21 @@ function(basis_file path checksum)
     if(DEFINED ENV{RAYSYNAPSE_OFFLINE} AND NOT "$ENV{RAYSYNAPSE_OFFLINE}" STREQUAL "" AND NOT "$ENV{RAYSYNAPSE_OFFLINE}" STREQUAL "0")
         message(FATAL_ERROR "Basis Universal ${path} is not in cache and RAYSYNAPSE_OFFLINE is set. Run `node engine/assets/basis.mjs --fetch` while online.")
     endif()
-    # The server is busy at times and answers a moment later.
+    # A server is busy at times. The other one has the same file, and a moment later both may answer.
     foreach(wait 2 6 20 0)
-        file(DOWNLOAD
-            "https://raw.githubusercontent.com/BinomialLLC/basis_universal/${BASIS_COMMIT}/${path}"
-            "${file}" STATUS status TLS_VERIFY ON)
-        list(GET status 0 code)
-        if(code EQUAL 0)
-            file(SHA256 "${file}" actual)
-            if(actual STREQUAL checksum)
-                return()
+        foreach(address
+                "https://raw.githubusercontent.com/BinomialLLC/basis_universal/${BASIS_COMMIT}"
+                "https://cdn.jsdelivr.net/gh/BinomialLLC/basis_universal@${BASIS_COMMIT}")
+            file(DOWNLOAD "${address}/${path}" "${file}" STATUS status TLS_VERIFY ON)
+            list(GET status 0 code)
+            if(code EQUAL 0)
+                file(SHA256 "${file}" actual)
+                if(actual STREQUAL checksum)
+                    return()
+                endif()
+                set(status "unexpected SHA-256 ${actual}")
             endif()
-            set(status "unexpected SHA-256 ${actual}")
-        endif()
+        endforeach()
         execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep ${wait})
     endforeach()
     file(REMOVE "${file}")
