@@ -151,7 +151,8 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
         "${engine}/engine/assets/tool-revision.mjs"
         "${engine}/engine/animation/pack.mjs"
         "${engine}/engine/animation/model.mjs"
-        "${engine}/engine/animation/level.mjs")
+        "${engine}/engine/animation/level.mjs"
+        "${engine}/engine/animation/shots.mjs")
         if(NOT EXISTS "${_writer}")
             message(FATAL_ERROR "Missing RaySynapse pack writer dependency: ${_writer}")
         endif()

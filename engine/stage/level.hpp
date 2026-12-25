@@ -9,15 +9,19 @@
 // it away again. The rest of the stage is never touched.
 
 #include "stage.hpp"
+#include "../render/camera-shots.hpp"
 #include "../render/camera.hpp"
 #include "../render/lights.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -45,7 +49,7 @@ struct LevelLimits {
                                    packBytes = 1u << 30, textures = 65536, textureBytes = 512u << 20,
                                    modelTextures = 4096, lights = 65536, cameras = 4096, nodes = 1u << 20,
                                    properties = 256, numbers = 16, localLights = render::lights::MAX_LIGHTS,
-                                   extensions = 64, extensionBytes = 64u << 20;
+                                   extensions = 64, extensionBytes = 64u << 20, shots = 4096, shotKeys = 1u << 20;
 };
 
 // A custom property of a node. Blender writes them as glTF extras. A group is kept with dotted
@@ -115,6 +119,16 @@ struct LevelInfo {
     std::uint32_t version = 0, requiredFeatures = 0, headerFlags = 0, skippedOptionalExtensions = 0;
 };
 
+// A camera that moves in the scene, as a shot of a film. engine/animation/shots.mjs makes it.
+struct LevelShot {
+    std::string name;       // Of the camera's node.
+    std::uint32_t node = 0; // That node.
+    std::vector<camera::Key> keys;
+    float seconds = 0, handheld = 0, frame = 0; // As in camera::Shot.
+
+    [[nodiscard]] camera::Shot shot() const { return {.keys = keys, .seconds = seconds, .handheld = handheld, .frame = frame}; }
+};
+
 struct LevelFile {
     std::string name;
     std::vector<LevelModel> models;
@@ -122,6 +136,7 @@ struct LevelFile {
     std::vector<LevelLight> lights;
     std::vector<LevelCamera> cameras;
     std::vector<LevelNode> nodes;
+    std::vector<LevelShot> shots; // In the order they begin on the timeline.
     LevelInfo info;
 
     // One model as a mesh for Stage::load, with its textures. Throws std::runtime_error for a damaged pack.
@@ -213,8 +228,37 @@ class Reader {
         at += n;
     }
     [[nodiscard]] bool done() const noexcept { return at == bytes.size(); }
+    [[nodiscard]] std::size_t place() const noexcept { return at; }
     [[nodiscard]] const std::string& name() const noexcept { return source; }
 };
+
+// The film shots of a level, version 1. The chunk is optional, but a damaged one is refused.
+inline void readShots(Reader& in, LevelFile& out) {
+    const LevelLimits L;
+    out.shots.resize(in.count(L.shots, "film shot"));
+    for (auto& shot : out.shots) {
+        shot.name = in.string(L.name, "the name of a film shot");
+        shot.node = in.scalar<std::uint32_t>();
+        for (float* field : {&shot.seconds, &shot.handheld, &shot.frame})
+            *field = in.scalar<float>();
+        const auto keys = in.count(L.shotKeys, "film key");
+        in.need(std::uint64_t(keys) * 40);
+        shot.keys.resize(keys);
+        const auto camera = shot.node < out.nodes.size() ? out.nodes[shot.node].camera : -1;
+        bool ok = keys && camera >= 0 && out.cameras[std::size_t(camera)].type == LevelCamera::Type::perspective &&
+                  std::min({shot.seconds, shot.handheld, shot.frame}) >= 0 && std::max({shot.seconds, shot.handheld, shot.frame}) <= 1e6f;
+        float before = 0;
+        for (auto& key : shot.keys) {
+            for (float* field : {&key.at, &key.eye.x, &key.eye.y, &key.eye.z, &key.target.x, &key.target.y, &key.target.z, &key.roll,
+                                 &key.focal, &key.stop})
+                ok = std::abs(*field = in.scalar<float>()) <= 1e6f && ok; // Also false for a number that is none.
+            ok = ok && key.focal >= .01f && key.stop >= 0 && glm::distance(key.eye, key.target) > 1e-6f && (&key == shot.keys.data() ? key.at == 0 : key.at > before);
+            before = key.at;
+        }
+        if (!ok || !(shot.seconds > 0 || before > 0))
+            in.fail("the film shot " + shot.name + " has keys or a length a camera cannot follow");
+    }
+}
 
 inline bool finite(float x) { return std::isfinite(x); }
 inline bool affine(const glm::mat4& m) {
@@ -441,6 +485,13 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
         if (flags & ~LevelExtensionFlag::knownMask)
             in.fail("level file v1 extension '" + tag + "' has unsupported extension flags" + range);
         in.need(length);
+        if (tag == "SHOT" && chunkVersion == 1) {
+            const auto end = in.place() + length;
+            level_detail::readShots(in, out);
+            if (in.place() != end)
+                in.fail("its film shots do not fill their part of the file");
+            continue;
+        }
         if (flags & LevelExtensionFlag::required)
             in.fail("level file v1 requires unsupported extension '" + tag + "' v" + std::to_string(chunkVersion) + range);
         in.skip(length);
@@ -591,6 +642,25 @@ class Level {
     [[nodiscard]] render::Perspective camera(std::size_t i, float aspect) const {
         const auto& node = cameraNode(i);
         return levelView(file_.cameras[std::size_t(node.camera)], node.world, aspect);
+    }
+    // The cameras that move, as film shots in the order they begin on the timeline.
+    [[nodiscard]] std::span<const LevelShot> shots() const noexcept { return file_.shots; }
+    // A film of all of them, or of those named, in that order. It keeps a copy of the keys, so it may
+    // outlive the level. Throws std::invalid_argument for a name no shot has.
+    [[nodiscard]] camera::Film film(std::initializer_list<std::string_view> names = {}) const {
+        auto kept = std::make_shared<std::vector<LevelShot>>();
+        for (const auto name : names) {
+            const auto found = std::ranges::find(file_.shots, name, &LevelShot::name);
+            if (found == file_.shots.end())
+                throw std::invalid_argument("The level has no film shot \"" + std::string(name) + "\". Its camera must move or have the property seconds");
+            kept->push_back(*found);
+        }
+        if (!names.size())
+            *kept = file_.shots;
+        std::vector<camera::Shot> list;
+        for (const auto& shot : *kept)
+            list.push_back(shot.shot());
+        return camera::Film(list, std::move(kept));
     }
     // The index of the first node with this name, or nothing.
     [[nodiscard]] std::optional<std::size_t> find(std::string_view name) const noexcept {

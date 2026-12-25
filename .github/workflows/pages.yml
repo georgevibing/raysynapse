@@ -45,6 +45,12 @@ jobs:
           echo "7f2475990613c8d4c7ac5697803fcf40d09541c1fd8c23936f4b07a169a920c7  blender.tar.xz" | sha256sum --check
           tar -xf blender.tar.xz
           echo "BLENDER=$RUNNER_TEMP/blender-5.1.0-linux-x64/blender" >> "$GITHUB_ENV"
+      - name: Follow cameras that this Blender animates
+        run: |
+          for more in "" --actions --tall; do
+            "$BLENDER" --background --factory-startup --python-exit-code 1 --python examples/starter/review/blender-shots.py -- "out/shots$more.glb" $more
+            node examples/starter/review/blender-shots.mjs "out/shots$more.glb"
+          done
       # Their server is busy at times. They are pinned by SHA-256, so one copy can serve every build.
       - name: Keep the pinned Basis Universal files between builds
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

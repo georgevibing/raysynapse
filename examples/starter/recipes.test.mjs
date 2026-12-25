@@ -534,6 +534,7 @@ class RecipeHarness final : public host::Game {
     FollowCamera followCam;
     FightCamera fightCam;
     Cutscene cutscene;
+    LevelFilm levelFilm;
     engine::camera::Director filmCameras;
     PlayerControl playerCtrl;
     raster::Controls tierControls;

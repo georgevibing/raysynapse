@@ -16,6 +16,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `inline constexpr std::uint32_t engine::stage::LevelExtensionFlag::required = 1u << 0, knownMask = 1u << 0`
 - `inline std::string engine::stage::level_detail::label(std::string_view source)`
 - `inline constexpr std::string_view engine::stage::level_detail::rebuild = "Import the level again from its .glb: node engine/animation/level.mjs <level.glb> <out.level>, or ./dev build in a game"`
+- `inline void engine::stage::level_detail::readShots(Reader& in, LevelFile& out)` — The film shots of a level, version 1. The chunk is optional, but a damaged one is refused.
 - `inline bool engine::stage::level_detail::finite(float x)`
 - `inline bool engine::stage::level_detail::affine(const glm::mat4& m)`
 - `inline LevelFile engine::stage::readLevel(std::span<const std::byte> bytes, std::string_view sourceName = {})` — Decode a level file. Refuses a newer version, an unknown feature bit or required chunk, a truncated or damaged file and references that point nowhere, with an exception that names the file, what is wrong and the command that rebuilds it.
@@ -158,7 +159,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `static constexpr std::uint32_t text = 4096`
 - `static constexpr std::uint32_t toolRevision = 128`
 - `static constexpr std::uint32_t models = 4096`
-- `static constexpr std::uint32_t packBytes = 1u << 30, textures = 65536, textureBytes = 512u << 20, modelTextures = 4096, lights = 65536, cameras = 4096, nodes = 1u << 20, properties = 256, numbers = 16, localLights = render::lights::MAX_LIGHTS, extensions = 64, extensionBytes = 64u << 20`
+- `static constexpr std::uint32_t packBytes = 1u << 30, textures = 65536, textureBytes = 512u << 20, modelTextures = 4096, lights = 65536, cameras = 4096, nodes = 1u << 20, properties = 256, numbers = 16, localLights = render::lights::MAX_LIGHTS, extensions = 64, extensionBytes = 64u << 20, shots = 4096, shotKeys = 1u << 20`
 
 ### `engine::stage::LevelProperty` — A custom property of a node.
 - `enum class Type : std::uint32_t { flag, number, text, numbers }`
@@ -217,6 +218,15 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `std::uint32_t headerFlags = 0`
 - `std::uint32_t skippedOptionalExtensions = 0`
 
+### `engine::stage::LevelShot` — A camera that moves in the scene, as a shot of a film. engine/animation/shots.mjs makes it.
+- `std::string name` — Of the camera's node.
+- `std::uint32_t node = 0` — That node.
+- `std::vector<camera::Key> keys`
+- `float seconds = 0` — As in camera::Shot.
+- `float handheld = 0`
+- `float frame = 0`
+- `camera::Shot shot() const`
+
 ### `engine::stage::LevelFile`
 - `std::string name`
 - `std::vector<LevelModel> models`
@@ -224,6 +234,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `std::vector<LevelLight> lights`
 - `std::vector<LevelCamera> cameras`
 - `std::vector<LevelNode> nodes`
+- `std::vector<LevelShot> shots` — In the order they begin on the timeline.
 - `LevelInfo info`
 - `render::Scene scene(std::size_t model) const` — One model as a mesh for Stage::load, with its textures. Throws std::runtime_error for a damaged pack.
 - `const LevelNode* node(std::string_view nodeName) const noexcept` — The first node with this name, or null.
@@ -240,6 +251,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `glm::mat4 matrix()`
 - `void skip(std::uint32_t n)`
 - `bool done() const noexcept`
+- `std::size_t place() const noexcept`
 - `const std::string& name() const noexcept`
 
 ### `engine::stage::LevelSun` — The sun of a level, as gpu::Lighting takes it: a unit direction toward the sun, and its colour times its illuminance in lux.
@@ -260,6 +272,8 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `std::size_t cameras() const noexcept` — Nodes with a camera, in node order.
 - `const LevelNode& cameraNode(std::size_t i) const`
 - `render::Perspective camera(std::size_t i, float aspect) const`
+- `std::span<const LevelShot> shots() const noexcept` — The cameras that move, as film shots in the order they begin on the timeline.
+- `camera::Film film(std::initializer_list<std::string_view> names = {}) const` — A film of all of them, or of those named, in that order. It keeps a copy of the keys, so it may outlive the level. Throws std::invalid_argument for a name no shot has.
 - `std::optional<std::size_t> find(std::string_view name) const noexcept` — The index of the first node with this name, or nothing.
 - `std::vector<std::size_t> having(std::string_view key) const` — Indices of every node with this custom property, in node order.
 - `Object object(std::size_t node) const` — The copy placed for a node. Empty for a node without a model or before build placed it.

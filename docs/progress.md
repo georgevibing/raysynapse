@@ -76,6 +76,34 @@
 
 **Example.** The robot game was played with keys and the pointer: walking where the camera looks, a crate that holds the camera back, the glide to the face with a soft background and back, a copy behind the robot, free flight and the return from it.
 
+## Film shots from Blender
+
+25 December 2026 · [Animate the camera in Blender](film-shots.md#animate-the-camera-in-blender) · Blender 5.1.0 on Linux, both readers of the level file on Linux, Windows and macOS, and Chromium WebGPU on a MacBook Air with an Apple M5. No picture was seen on Windows
+
+**Outcome.** A camera that moves in a level is a film shot. `level.film()` plays them as Blender's timeline does, cut at its camera markers.
+
+**Compared with Blender.** [This scene](../examples/starter/review/blender-shots.py) has a camera with keys, one that rides on a turning cart, one that a constraint turns towards a moving object, a zoom and a still one. The [check](../examples/starter/review/blender-shots.mjs) runs in every build of the site, with the lines of the guide, in landscape and in portrait.
+
+| Export | Shots | Largest difference to Blender |
+|---|---|---|
+| As the guide says, 16:9 | 5, 240 frames | 0.001 mm for the place and the focus, under 0.000001 radians for the view and the lens |
+| The same in portrait, 9:16 | 5, 240 frames | The same |
+| Blender's default mode, no markers | 4, 192 frames | The same. The zoom stays behind |
+
+**Between the keys.** Against exact curves at 201 moments a shot, the camera is at most 0.8 mm and 0.001 radians off. The largest angle belongs to a camera that looks straight down, which is leaned by a thousandth to give it a heading.
+
+**In a game.** A new game with [the recipe](recipes/film-from-blender.md) and three cameras in its yard recorded 241 pictures: two cuts, a soft background behind the robot and the glide back to the player.
+
+**Found on the way.**
+
+- A film stopped the game with an error when the target passed through the eye between two keys that look opposite ways. The view of the earlier key now holds there. A damaged level file showed it.
+- Blender exports a moving lens only in the animation modes Scene and NLA Tracks. Scene gives every camera keys for the whole timeline, which loses the cuts. So the shots carry `start` and `seconds`, which the lines of the guide take from the markers.
+- GCC warned about camera fields without a default value. They have one now.
+
+**The file.** The shots lie in an optional part of `LEVEL001`. A level without them keeps its bytes, a later version of the part is skipped, and every cut and every flipped bit of [the frozen file](../tests/fixtures/golden/README.md) is either refused by name or can be played.
+
+**Left out.** Two markers on one camera, an animated f-stop and the shutter.
+
 ## Record a film as a video
 
 25 December 2026 · [Record it as a video](film-shots.md#record-it-as-a-video) · Chromium WebGPU on a MacBook Air with an Apple M5. The Windows player was only built, without a recording

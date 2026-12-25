@@ -8,6 +8,7 @@
 #include "../engine/materials/io.hpp"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -708,6 +710,57 @@ void verifyLevelGolden(const std::filesystem::path& dir) {
         }
 }
 
+// The film shots of a level: the frozen fixture gives a film, a later version of the chunk is skipped, and
+// damage is refused by name.
+void verifyShotsGolden(const std::filesystem::path& dir) {
+    const auto bytes = readFile(dir / "v1-shots.level");
+    const stage::Level level(stage::readLevel(bytes, "v1-shots.level"));
+    checkFrozenRevision(level.file().info.toolRevision, dir / "v1-shots.level");
+    check(level.shots().size() == 2 && level.shots()[0].name == "Arrive" && level.shots()[0].keys.size() == 3 &&
+              level.shots()[0].keys[1].focal == 50 && level.shots()[0].keys[1].stop == 2.8f && level.shots()[0].keys[2].roll == .25f &&
+              level.shots()[0].handheld == .5f && level.shots()[1].seconds == 2 && level.shots()[1].node == 1,
+          "v1-shots.level: shots and keys");
+    camera::Film film;
+    {
+        const stage::Level gone(level);
+        film = gone.film({"Hold", "Arrive"});
+    }
+    film.play(3.5f); // The film keeps its keys after the level is gone.
+    const auto state = film.state();
+    check(film.length() == 5 && film.shot() == 1 && glm::distance(state.eye, glm::vec3(2, 1.75f, 4)) < 1e-5f &&
+              std::abs(state.lens.focal - 50) < 1e-3f && std::abs(state.lens.stop - 2.8f) < 1e-3f && level.film().length() == 5,
+          "v1-shots.level: a film of named shots");
+    try {
+        (void)level.film({"Nobody"});
+        check(false, "v1-shots.level: a shot that is not there is refused");
+    } catch (const std::invalid_argument& e) {
+        checkContains(e.what(), "no film shot \"Nobody\"", "v1-shots.level");
+    }
+    auto later = bytes;
+    const std::array tag{std::byte{'S'}, std::byte{'H'}, std::byte{'O'}, std::byte{'T'}};
+    *(std::ranges::search(later, tag).begin() + 4) = std::byte{2};
+    const auto skipped = stage::readLevel(later, "v1-shots.level");
+    check(skipped.shots.empty() && skipped.info.skippedOptionalExtensions == 1, "v1-shots.level: a later version of the chunk is skipped");
+    const auto named = [&](std::span<const std::byte> damaged, const char* context) {
+        try {
+            const stage::Level read(stage::readLevel(damaged, "v1-shots.level"));
+            for (float t = 0; t < 6 && !read.shots().empty(); t += .7f)
+                (void)camera::sample(read.shots()[0].keys, t); // What is read can be played.
+        } catch (const std::runtime_error& e) {
+            checkContains(e.what(), "v1-shots.level: ", context);
+        }
+    };
+    for (std::size_t cut = 0; cut < bytes.size(); ++cut)
+        named(std::span(bytes).first(cut), "film shot truncation");
+    auto mutated = bytes;
+    for (std::size_t i = 0; i < bytes.size(); ++i)
+        for (int b = 0; b < 8; ++b) {
+            mutated[i] = bytes[i] ^ std::byte(1u << b);
+            named(mutated, "film shot bit flip");
+            mutated[i] = bytes[i];
+        }
+}
+
 void writeV2FixturesAndPrintDigests(const std::filesystem::path& dir) {
     // 1. Write v2-env.rse
     const auto env = makeDeterministicEnvironment();
@@ -790,6 +843,7 @@ int main(int argc, char** argv) try {
     verifyMaterialGolden(dir);
     verifyStageErrorNaming(dir);
     verifyLevelGolden(dir);
+    verifyShotsGolden(dir);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

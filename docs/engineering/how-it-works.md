@@ -439,11 +439,13 @@ Guide: [Game cameras](../game-cameras.md). Source: [camera-rig.hpp](../../engine
 
 ## Film shots
 
-Guide: [Film shots](../film-shots.md). Source: [camera-shots.hpp](../../engine/render/camera-shots.hpp).
+Guide: [Film shots](../film-shots.md). Source: [camera-shots.hpp](../../engine/render/camera-shots.hpp) and, for Blender, [shots.mjs](../../engine/animation/shots.mjs).
 
-**Between keys.** `sample` runs one cubic curve through the keys for the eye, the target, the roll, the logarithm of the focal length, one over the stop and the point in focus. The speed at a key is the mean of the two slopes beside it, weighted by their times, and at most twice the smaller one. So a camera never swings far past a key and two equal keys stand still. The picture is a function of the time alone, which makes seeking equal to playing.
+**Between keys.** `sample` runs one cubic curve through the keys for the eye, the target, the roll, the logarithm of the focal length, one over the stop and the point in focus. The speed at a key is the mean of the two slopes beside it, weighted by their times, and at most twice the smaller one. So a camera never swings far past a key and two equal keys stand still. The picture is a function of the time alone, which makes seeking equal to playing. Between two keys that look opposite ways the target passes through the eye. The direction of the earlier key holds there.
 
 **The film.** `Film` maps its clock to a shot and raises `State::jumps` when the shot changes. The director turns that into a new shot number. A frame that starts exactly on a cut belongs to the new shot.
+
+**From Blender.** The importer follows each camera together with everything that carries it, and writes a key where the file has one and at least 24 a second. So a turn between two distant keys stays the turn of the file. The shots lie in the optional part `SHOT` of a `LEVEL001` file. An older reader skips it and a level without shots keeps its bytes. `Level::film` copies the keys, so a film goes on when the level is loaded again.
 
 **The rail.** Its points become keys whose times are the square root of their distance. That keeps loops out of tight bends. The curve is cut into 32 pieces between two points and a table of lengths turns metres into places.
 

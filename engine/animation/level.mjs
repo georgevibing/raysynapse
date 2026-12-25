@@ -23,6 +23,7 @@
 //                       { string key, uint32 type, value } } type 0 flag (uint32), 1 number
 //                       (double), 2 text (string), 3 numbers (uint32 count, double[count])
 //   uint32 extensions { char tag[4], uint32 version, uint32 flags, uint32 byteLength, payload }
+//                     SHOT holds the cameras that move, see shots.mjs. A reader may skip it.
 // Units are those of KHR_lights_punctual and glTF: metres, radians, lux for a directional light
 // and candela for point and spot lights. Matrices are column-major. -1 means none.
 import { createHash } from 'node:crypto';
@@ -33,6 +34,7 @@ import { pathToFileURL } from 'node:url';
 import { FORMAT, formatByteSize } from '../assets/formats.mjs';
 import { TOOL_REVISION } from '../assets/tool-revision.mjs';
 import { ImportError, NOTES, advise, foresee } from './model-report.mjs';
+import { SHOT_TAG, SHOT_VERSION, cameraShots, readShots, shotSection } from './shots.mjs';
 
 export const LEVEL_MAGIC = 'LEVEL001';
 export const LEVEL_VERSION = 1;
@@ -239,7 +241,7 @@ export function decodeLevel(input, sourceName = 'level') {
   if (headerFlags) fail(`it has unsupported headerFlags 0x${headerFlags.toString(16).padStart(8, '0')}`);
   const toolRevision = str(L.toolRevision, 'the tool revision');
   if (!toolRevision) fail('the tool revision is empty');
-  const level = { magic, version, requiredFeatures, headerFlags, toolRevision, name: str(L.name, 'the level name'), models: [], lights: [], cameras: [], nodes: [], skippedOptionalExtensions: 0 };
+  const level = { magic, version, requiredFeatures, headerFlags, toolRevision, name: str(L.name, 'the level name'), models: [], lights: [], cameras: [], nodes: [], shots: [], skippedOptionalExtensions: 0 };
   for (let i = 0, n = count(L.models, 'model'); i < n; ++i) {
     const name = str(L.name, 'a model name'), length = count(L.packBytes, 'pack byte');
     if (!length) fail(`model ${name} is empty`);
@@ -322,10 +324,12 @@ export function decodeLevel(input, sourceName = 'level') {
     if (!v) fail(`extension '${tag}' has invalid chunk version 0`);
     if (flags & ~LEVEL_EXTENSION_FLAG.knownMask) fail(`extension '${tag}' has unsupported extension flags 0x${flags.toString(16).padStart(8, '0')}`);
     need(length);
-    if (flags & LEVEL_EXTENSION_FLAG.required)
+    const film = tag === SHOT_TAG && v === SHOT_VERSION;
+    if (!film && flags & LEVEL_EXTENSION_FLAG.required)
       throw new LevelError('damaged', `${sourceName}: level file v1 requires unsupported extension '${tag}' v${v} (reader supports v1..v1). ${rebuild}`);
+    if (film) level.shots = readShots(buf.subarray(p, p + length), level.nodes, level.cameras, fail);
+    else ++level.skippedOptionalExtensions;
     p += length;
-    ++level.skippedOptionalExtensions;
   }
   if (p !== buf.length) fail('it has bytes after its last section');
   return level;
@@ -449,7 +453,9 @@ export async function importLevel(input, output, options = {}) {
   const notes = [];
   if (root.listScenes().length > 1) notes.push(`Only the scene "${scene?.getName() || 'Scene'}" is imported. The file has ${root.listScenes().length} scenes.`);
   // What the file asks for that no model shows. A level keeps lights and cameras.
-  const leftOut = foresee(json).leftOut.filter((f) => f !== 'lights' && f !== 'cameras');
+  const leftOut = foresee(json).leftOut.filter((f) => !['lights', 'cameras', 'KHR_animation_pointer'].includes(f));
+  const accessors = root.listAccessors();
+  const film = cameraShots(json, (accessor, i) => accessors[accessor].getElement(i, []));
 
   // Nodes in the order of the scene, each parent before its children.
   const order = [], index = new Map();
@@ -569,7 +575,7 @@ export async function importLevel(input, output, options = {}) {
     }
     const { kept, skipped: left } = readProperties(raw.extras);
     for (const s of left) skipped.push(`"${name}": the custom property "${s.key}" is not kept, because ${s.why}.`);
-    if (animated.has(node)) stillNodes.push(`"${name}" (${animated.get(node)})`);
+    if (animated.has(node) && !film.serves.has(i)) stillNodes.push(`"${name}" (${animated.get(node)})`);
     nodes.push({ name, parent, local: [...local], world: [...world], model, light, camera: raw.camera ?? -1, properties: kept });
   }
   if (localLights > LEVEL_LIMITS.localLights)
@@ -577,7 +583,12 @@ export async function importLevel(input, output, options = {}) {
   if (suns.length > 1) notes.push(`It has ${suns.length} suns: ${suns.join(', ')}. The renderer draws one sun, so ${suns[0]} lights the level and the others are not shown.`);
   if (stillNodes.length) notes.push(`Animated objects stand where they are in the file: ${stillNodes.join(', ')}. Export moving things as models and animate them from your game.`);
 
-  const level = { name: scene?.getName() || basename(input).replace(/\.glb$/i, ''), models: models.map(({ name, pack, textures: used }) => ({ name, pack, textures: used })), textures, lights, cameras, nodes };
+  // A camera outside the imported scene has no place in the level.
+  const placeOf = new Map(order.map(({ node }, i) => [jsonIndex.get(node), i]));
+  const shots = film.shots.filter((shot) => placeOf.has(shot.node)).map((shot) => ({ ...shot, node: placeOf.get(shot.node) }));
+  notes.push(...film.notes);
+
+  const level = { name: scene?.getName() || basename(input).replace(/\.glb$/i, ''), models: models.map(({ name, pack, textures: used }) => ({ name, pack, textures: used })), textures, lights, cameras, nodes, extensions: shotSection(shots) };
   const bytes = writeLevel(level);
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output + '.part', bytes);
@@ -588,6 +599,8 @@ export async function importLevel(input, output, options = {}) {
     models: models.map((m) => ({ name: m.name, placements: m.placements, mirrored: m.mirrored, draws: m.result.draws, dropped: m.result.dropped ?? [], frozen: m.result.frozen })),
     lights: nodes.filter((n) => n.light >= 0).map((n) => ({ node: n.name, ...lights[n.light] })),
     cameras: nodes.filter((n) => n.camera >= 0).map((n) => ({ node: n.name, ...cameras[n.camera] })),
+    shots: shots.map(({ name, seconds, focus, keys }) => ({ name, seconds: seconds || keys.at(-1).at, stop: keys[0].stop, focus,
+      yfov: [keys[0], keys.at(-1)].map((key) => 2 * Math.atan(12 / key.focal)) })),
     properties: nodes.filter((n) => n.properties.length).map((n) => ({ node: n.name, properties: n.properties })),
     nodes: nodes.length, sun: suns[0] ?? null, leftOut, notes, skipped,
   };
@@ -617,6 +630,10 @@ export function levelReport(name, result) {
   }
   for (const c of result.cameras)
     lines.push(`${name}: camera "${c.node}": ${c.type === 'perspective' ? `${degrees(c.yfov)} high` : `orthographic ${round(c.xmag * 2)} by ${round(c.ymag * 2)} m`}, ${round(c.znear)} to ${c.zfar ? `${round(c.zfar)} m` : 'no far plane'}`);
+  for (const s of result.shots) {
+    const [from, to] = s.yfov.map(degrees), sharp = typeof s.focus === 'string' ? ` on "${s.focus}"` : s.focus ? ` at ${round(s.focus)} m` : '';
+    lines.push(`${name}: shot "${s.name}": ${s.seconds.toFixed(1)} s, ${from === to ? from : `${from} to ${to}`} high${s.stop ? `, f/${round(s.stop)}` : ''}${sharp && `, sharp${sharp}`}`);
+  }
   for (const p of result.properties) lines.push(`${name}: "${p.node}": ${p.properties.map((x) => `${x.key} = ${valueText(x)}`).join(', ')}`);
   if (result.leftOut.length) lines.push(`${name}: It also asks for ${result.leftOut.join(', ')}. ${result.leftOut.length === 1 ? 'That is' : 'Those are'} not shown.`);
   for (const note of result.notes) lines.push(`${name}: ${note}`);
