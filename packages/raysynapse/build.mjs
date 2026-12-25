@@ -5,7 +5,7 @@
 // `make npm` compiles the module first. The result is out/npm/package, the folder that npm would
 // install, and out/npm/raysynapse-<version>-npm.tgz, the file that a release publishes unchanged.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -120,6 +120,14 @@ export async function assemble({ native = join(root, 'out/npm/native'), out = jo
   const asked = [...readFileSync(join(dist, 'shaders.js'), 'utf8').matchAll(/'\.\/shaders\/([\w-]+\.json)'/g)].map((m) => m[1]).sort();
   const shipped = readdirSync(join(dist, 'shaders')).sort();
   if (String(asked) !== String(shipped)) throw Error(`src/shaders.ts asks for ${asked}\nbut native/CMakeLists.txt makes ${shipped}`);
+  // The same bytes on every computer. Emscripten ends the lines of its scripts with two bytes on Windows, and
+  // on Linux its modules are marked as programs.
+  for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = join(entry.parentPath, entry.name);
+    if (/^raysynapse.*\.js$/.test(entry.name)) writeFileSync(file, readFileSync(file, 'utf8').replaceAll('\r\n', '\n'));
+    chmodSync(file, 0o644);
+  }
   if (!pack) return { folder };
   // npm is a script on Windows, so it runs through the shell. The command has no outside text.
   const [made] = JSON.parse(run('npm pack --json --ignore-scripts --pack-destination ..', [], { cwd: folder, shell: true }));
