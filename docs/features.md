@@ -124,6 +124,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Change the game while it runs](console.md) | Yes | Yes | Opt-in | See guide | A console with your settings and commands over the picture, and a log. The same lines work from a script. No keyboard on a touchscreen. |
 | [Know why the graphics card failed](graphics-failures.md) | Yes | Yes | Developer tools | See guide | The reason in words and the steps that were running. Browsers do not tell the step, so there the last frame is named. Mistakes go to the log. |
 | [Look back at what just happened](look-back.md) | Yes | Yes | Developer tools | See guide | Pause and go back frame by frame through the debug shapes, values and notes of the last twenty seconds. |
+| [Draw your own tools over the picture](own-panels.md) | Yes | Yes | Developer tools | `Effects::lastPass` | An object of yours draws last in each frame, for example the panels of Dear ImGui. |
 | [Record a frame for RenderDoc or PIX](frame-capture.md) | Yes | Yes | Developer tools | See guide | One call or console command records a frame on Windows. The steps have the names of the profiler. |
 | [Pause the game and look at one thing](pause-and-inspect.md) | Yes | Yes | Developer tools | See guide | Pause, single steps and slow motion. Point at an object to read its model, part, triangles, material and images. |
 | [Check if a change made it slower](measure.md) | Yes | Yes | Developer tools | See guide | `./dev measure` plays two builds in turns and names the part of the frame that grew. Chromium in the browser. |
@@ -221,6 +222,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::outlines` | Requires `Quality::outlineSamples`. Reserve outlines with 1 or 4 samples and stage engine_stage_outlines | — |
 | `Effects::outlineMargin` | Metres from 0 to 1000 | — |
 | `Effects::debugDraw` | Requires `Quality::debugDraw`. Reserve debug shapes and stage engine_stage_debug_draw | — |
+| `Effects::lastPass` | Your own drawing over the picture of the window | — |
 | `Effects::cutaways` | Up to four soft holes | — |
 | `Effects::recenter` | Temporal view with jitter | `Quality::atmosphere`, `Effects::measurement` |
 | `Effects::firstPackedDraw` | Start in the packed dynamic suffix | — |

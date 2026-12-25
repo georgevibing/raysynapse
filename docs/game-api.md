@@ -210,6 +210,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Effects::outlines` | Requires `Quality::outlineSamples`. Reserve outlines with 1 or 4 samples and stage engine_stage_outlines | — |
 | `Effects::outlineMargin` | Metres from 0 to 1000 | — |
 | `Effects::debugDraw` | Requires `Quality::debugDraw`. Reserve debug shapes and stage engine_stage_debug_draw | — |
+| `Effects::lastPass` | Your own drawing over the picture of the window | — |
 | `Effects::cutaways` | Up to four soft holes | — |
 | `Effects::recenter` | Temporal view with jitter | `Quality::atmosphere`, `Effects::measurement` |
 | `Effects::firstPackedDraw` | Start in the packed dynamic suffix | — |

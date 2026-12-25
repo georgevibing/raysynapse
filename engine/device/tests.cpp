@@ -2785,6 +2785,11 @@ void debugShapes() {
     gpu::Effects effects;
     effects.debugDraw = &shapes;
     require(effects.sharesHistory({}), "Debug shapes lie over the finished picture");
+    struct Panels final : gpu::LastPass {
+        void draw(const Frame&) override {}
+    } panels;
+    effects.lastPass = &panels;
+    require(effects.sharesHistory({}), "So do the panels of the game");
     gpu::Quality quality{.photometric = true};
     quality.debugDraw = true;
     gpu::detail::validateQuality(quality);

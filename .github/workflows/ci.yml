@@ -298,7 +298,7 @@ jobs:
         shell: bash
         run: |
           "$(find out/failures -name engine-graphics-failure-tests.exe | head -n 1)"
-          node tools/draw-windows.mjs out/drawn out/physics-yard/player/physics-yard.exe:low:debug out/physics-yard/player/physics-yard.exe:high out/toy-town/player/toy-town.exe:high
+          node tools/draw-windows.mjs out/drawn out/physics-yard/player/physics-yard.exe:low:debug 'out/physics-yard/player/physics-yard.exe:low:debug:shapes on; layer triangles; memory 5' out/physics-yard/player/physics-yard.exe:high out/toy-town/player/toy-town.exe:high
 
       - name: Keep the pictures of Windows
         if: always() && matrix.player == 'windows'

@@ -8,6 +8,7 @@
 #include "state.hpp"
 
 #include <engine/device/capture-tool.hpp>
+#include <engine/render/console.hpp>
 #ifdef RS_TIER_REPLAY
 #include <tier-replay.hpp>
 #endif
@@ -50,6 +51,7 @@ constexpr const char* usage = R"(Options
   --quality NAME  auto, low, medium or high. F5 through F8 change it during play
   --no-vsync      Do not wait for the display
   --uncompressed-textures  Transcode universal textures to RGBA8 instead of BC7
+  --console LINES Run lines of the game's console before the first frame and print the answers
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
   --debug-shaders The same, and check what shaders read and write. Very slow
   --software      Draw with the processor, for a test without a graphics card. Very slow
@@ -84,7 +86,7 @@ struct Options {
     fs::path capture, frames, state, script, outDir, report, record;
     unsigned warm = 60;
     fs::path live, resume; // Given by ./dev. See live.hpp.
-    std::string locale = "en-US";
+    std::string locale = "en-US", console;
     fs::path gpuCapture;
     bool captureTool = false;
     bool vsync = true, debug = false, debugShaders = false, software = false, help = false, uncompressedTextures = false;
@@ -151,6 +153,8 @@ Options parse(int argc, wchar_t** argv) {
             out.warm = number(next());
         else if (arg == L"--locale")
             out.locale = narrow(next());
+        else if (arg == L"--console")
+            out.console = narrow(next());
         else if (arg == L"--live")
             out.live = fs::path(next());
         else if (arg == L"--resume")
@@ -191,6 +195,12 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
     if (!options.resume.empty())
         game->restore(host::Live::saved(options.resume));
     std::cout << game->renderer().adapter() << std::endl;
+    if (!options.console.empty()) {
+        const auto console = engine::render::Console::active();
+        if (!console)
+            throw std::invalid_argument("--console needs a game that has a console. See docs/console.md");
+        std::cout << console->run(options.console) << std::endl;
+    }
     return game;
 }
 

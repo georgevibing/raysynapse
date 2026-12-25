@@ -227,6 +227,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `std::array<Outline, maxOutlines> outlines{}` — Lines around chosen draws, also through what hides them. Needs Quality::outlineSamples.
 - `float outlineMargin = .05f` — Metres in front of a draw from which something counts as hiding it.
 - `const render::DebugDraw* debugDraw = nullptr` — Shapes and words to draw over this view. Borrowed until the draw call returns. Null draws none. Needs Quality::debugDraw.
+- `LastPass* lastPass = nullptr` — Your own drawing over everything else in the window, such as a panel of Dear ImGui. Borrowed until the draw call returns.
 - `std::array<Cutaway, maxCutaways> cutaways{}` — Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that has to stay in sight.
 - `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
 - `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.

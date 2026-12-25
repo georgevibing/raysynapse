@@ -4,9 +4,9 @@
 
 ## See inside a running game
 
-25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw`, `Finish::layer`, `render::Console`, `render::Log`, `Pipeline::lost`, `Pipeline::memory`, `./dev measure` · MacBook Air M5, native and Chromium with WebGPU; Windows in CI with Direct3D 12 on the processor; Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [Picture layers](picture-layers.md) · [Console](console.md) · [Failures](graphics-failures.md) · [Memory](memory.md) · [Slower or not](measure.md) · [How it works](engineering/how-it-works.md#the-profiler)
+25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw`, `Finish::layer`, `render::Console`, `render::Log`, `Pipeline::lost`, `Pipeline::memory`, `./dev measure`, `render::TimeControl`, `render::DebugHistory`, `gpu::captureFrames`, `Effects::lastPass` · MacBook Air M5, native and Chromium with WebGPU; Windows in CI with Direct3D 12 on the processor; Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [Picture layers](picture-layers.md) · [Console](console.md) · [Failures](graphics-failures.md) · [Memory](memory.md) · [Slower or not](measure.md) · [Pause and inspect](pause-and-inspect.md) · [Look back](look-back.md) · [RenderDoc and PIX](frame-capture.md) · [Own panels](own-panels.md) · [How it works](engineering/how-it-works.md#the-profiler)
 
-**Outcome.** A game shows where the time of a frame goes, what holds it back and why it stuttered. It draws shapes and words in the world, dimmed behind walls, and the physics shows its colliders, joints, contacts and questions with them. A console changes settings while the game runs, a report says why a graphics card stopped, a list names what fills the memory, and a command tells whether a change made the game slower. [Physics Yard](../examples/physics-yard/README.md) has them on keys **4**, **5**, **6** and **F1**.
+**Outcome.** A game shows where the time of a frame goes, what holds it back and why it stuttered. It draws shapes and words in the world, dimmed behind walls, and the physics shows its colliders, joints, contacts and questions with them. A console changes settings while the game runs, a report says why a graphics card stopped, a list names what fills the memory, and a command tells whether a change made the game slower. The game pauses, steps and goes back through the shapes of the last seconds, says what an object is, hands a frame to RenderDoc or PIX and draws panels of its own. [Physics Yard](../examples/physics-yard/README.md) has them on its keys, listed at the bottom of the picture.
 
 | Check | Result |
 |---|---|
@@ -14,12 +14,15 @@
 | A recording with threads, passes, counters and a hitch in Perfetto | Opens with a row for each |
 | 487 files of the lobe and shade checks against `main` in Chromium, with everything off | 453 the same to the byte. The other 34 use probe light and differ between two runs of `main` in the same way |
 | Fog and reflection pictures | The same results as `main`, with its known failures |
-| Direct3D 12 on the processor of a CI machine, Physics Yard and Toy Town | The pictures are complete at Low, Medium and High, and the debug layer says nothing. Not yet seen on a Windows computer with a graphics card |
+| Direct3D 12 on the processor of a CI machine, Physics Yard and Toy Town | The pictures of the Yard are complete at Low and High, and those of the town at High. The debug layer, on for Low, says nothing. Not yet seen on a Windows computer with a graphics card |
 | A graphics device that is taken away, on both backends | The report says why. On Windows it also names the steps that had finished, ran or waited |
 | The same game kept and measured again, in turns | Same for the graphics card, within 2% on a quiet computer. The processor, with 1 ms of work, needs a quiet computer |
 | A game with contact shadows against one without | Slower, and it names contact shadows with 0.72 ms as the only part that grew |
 | Picture layers in Physics Yard at High, all of them in turn | Each shows what its name says. The finished picture is back after the last |
-| Picture layers on D3D12, and with a surface shader on 4x samples | Compile. Not yet seen |
+| Picture layers with a surface shader on 4x samples | Compile. Not yet seen |
+| A frame for RenderDoc 1.47 and for PIX 2612.15, on the same CI machine | A file of 35 MB and one of 16 MB. The steps have our names in the first. Nobody has opened either in the window of its tool |
+| Looking back in Physics Yard, with 60,000 shapes in a frame | The shapes of an earlier frame, its notes and its graphs show while the game rests. Shapes are thinned to stay within 64 MB |
+| Dear ImGui 1.93.1 in a new game, with the code of the guide | A slider and a panel move with the mouse in Chromium, and the camera stays still |
 | Memory of Physics Yard at High, 1280 by 720, in Chromium | 365 MB. Draw records 89 MB, the history of the picture 70 MB, the sun map 64 MB |
 
 | Cost | Native | WebAssembly |
@@ -28,10 +31,15 @@
 | A zone while recording | 55 to 66 ns | about 100 ns |
 | The panel, for each frame | | 0.02 ms |
 | 14,142 records of physics shapes at 1280 by 720 | | 0.28 ms of the graphics card |
+| Keeping a frame with 300 moving lines to look back at | 0.004 ms | 0.010 ms |
+| The same with 3,000 lines | 0.040 ms | 0.081 ms |
+| The same with 30,000 lines | 0.404 ms | 0.831 ms |
 
 **Found on the way.** The raw times of the passes overlap on this graphics card and counted some moments twice. Each pass now gets the time that it adds. Chromium gives several zones the same start, so the tree follows the order in which they ended. Bodies with a moved weight or another size were missing from the old lines of the physics too.
 
 **Layers and Apple's compiler.** The first version had the layers in every camera program. The marks check then failed on a Mac: the Metal compiler stopped with a fatal error in the program for a cut-out surface shader, twice in a row. The layers now have programs of their own, made on demand, and the check passes. `light` needs about a second when it is first shown, layers of the surfaces less.
+
+**A full world hid the tools.** Physics Yard filled the list of shapes, and then the console and the profiler had no room left. What is drawn on the screen has room of its own now.
 
 **Numbers from yesterday.** The first `./dev measure` saved its times and compared with them later. The same build then came out as slower on a laptop that had become warm. It now keeps the build and plays both in turns.
 

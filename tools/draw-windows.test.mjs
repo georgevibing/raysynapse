@@ -18,4 +18,5 @@ test('a black picture, a message of the debug layer and an early end are found',
   assert.deepEqual(problemsOf({ code: 1, output: 'one\nCannot create a device\n' }), ['it ended with 1: Cannot create a device']);
   assert.match(problemsOf({ ...good, profile: { graphics: [] } }).join(), /no pass was timed/);
   assert.match(problemsOf({ ...good, state: {} }).join(), /nothing was drawn/);
+  assert.deepEqual(problemsOf({ ...good, lines: 'shapes on; memory' }), ['the debug shapes are missing']);
 });

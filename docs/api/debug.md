@@ -2,7 +2,7 @@
 # Debugging Tools
 
 Target: `engine::render` · `#include <engine/render/profile-panel.hpp> // + profile.hpp, console.hpp, console-panel.hpp, memory.hpp, time-control.hpp, debug-draw.hpp, ../stage/inspect.hpp, ../device/picture-layers.hpp, ../device/lost-device.hpp`
-Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine/render/console.hpp`, `engine/render/console-panel.hpp`, `engine/render/memory.hpp`, `engine/device/console-commands.hpp`, `engine/device/capture-tool.hpp`, `engine/render/time-control.hpp`, `engine/render/debug-history.hpp`, `engine/input/time-keys.hpp`, `engine/stage/inspect.hpp`, `engine/render/debug-draw.hpp`, `engine/device/picture-layers.hpp`, `engine/device/lost-device.hpp`
+Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine/render/console.hpp`, `engine/render/console-panel.hpp`, `engine/render/memory.hpp`, `engine/device/console-commands.hpp`, `engine/device/capture-tool.hpp`, `engine/device/last-pass.hpp`, `engine/render/time-control.hpp`, `engine/render/debug-history.hpp`, `engine/input/time-keys.hpp`, `engine/stage/inspect.hpp`, `engine/render/debug-draw.hpp`, `engine/render/light-shapes.hpp`, `engine/sound/debug-shapes.hpp`, `engine/device/picture-layers.hpp`, `engine/device/lost-device.hpp`
 
 ## Free Functions, Enums and Constants
 - `enum class engine::render::ZoneKind : std::uint8_t { work, wait }`
@@ -30,8 +30,12 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `inline void engine::input::drive(render::DebugHistory& history, render::TimeControl& time, Devices& devices, Key back = Key::comma, Key forward = Key::period)` — Pauses and shows an earlier frame with one key, and a later one with another.
 - `inline std::string engine::stage::describe(const Stage& stage, const Hit& hit)` — What a ray has met, in a few lines for a person: the model, the part, its triangles, material and images.
 - `inline void engine::stage::draw(render::DebugDraw& draws, const Stage& stage, const Hit& hit, glm::vec2 corner = {16, 96}, const render::DebugStyle& style = {})` — Draws a box around the copy, an arrow where it was hit and the words in a corner of the picture, in pixels.
+- `inline void engine::stage::drawJoints(render::DebugDraw& draws, Stage& stage, Object object, bool names = false, const render::DebugStyle& style = {.depth = render::DebugDepth::always})` — Lines from each joint of an animated copy to its parent, with the names if you want them.
+- `inline void engine::stage::drawBounds(render::DebugDraw& draws, const Stage& stage, const render::DebugStyle& style = {})` — A box around every visible copy, in its rest pose.
 - `inline void engine::stage::addCommands(render::Console& console, Stage& stage, std::function<std::optional<render::Ray>()> ray)` — Adds `what`, which describes the thing that the ray meets, such as the middle of the picture. The stage and all that the ray needs must outlive the console.
 - `enum class engine::render::DebugDepth : std::uint8_t { faded, tested, always }` — What happens to the part of a shape that something in the scene hides.
+- `inline void engine::render::drawLights(DebugDraw& draws, std::span<const lights::Light> all, DebugStyle style = {})` — Each lamp in its own colour: where it is, how far it reaches and the cone of a spot.
+- `inline void engine::sound::drawVoices(render::DebugDraw& draws, const Mixer& mixer, const render::DebugStyle& style = {.depth = render::DebugDepth::always})` — Every playing sound that has a place: its file, how loud it is and how far away, or why nobody hears it.
 - `enum class engine::gpu::PictureLayer { finished = 0, brightness = 1, motion = 2, depth = 3, history = 4, headroom = 5, normals = 6, textureDetail = 7, overdraw = 8, baseColor = 9, roughness = 10, metalness = 11, occlusion = 12, emission = 13, triangles = 14, facing = 15, objects = 16, textureSpace = 17, sunMaps = 18, light = 32, faults = 33 }` — What a camera shows instead of the finished picture, to find out why it looks as it does.
 - `std::span<const PictureLayerName> engine::gpu::pictureLayers() noexcept` — All layers in the order in which a key should go through them.
 - `const char* engine::gpu::pictureLayerName(PictureLayer layer) noexcept`
@@ -233,6 +237,19 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `std::string text` — For a person.
 - `std::filesystem::path file` — Where it goes. RenderDoc puts the number of the frame in the name.
 - `explicit operator bool() const noexcept`
+
+### `engine::gpu::LastPass` — Code of the game that draws over the finished picture by itself, such as a panel of Dear ImGui.
+  - **`struct Frame`** — Borrowed until draw returns.
+  - `unsigned width = 0` — Of the picture, in pixels.
+  - `unsigned height = 0`
+  - `std::uint32_t format = 0` — A DXGI_FORMAT on Windows and a WGPUTextureFormat in a browser.
+  - `bool hdr = false` — On an HDR display the picture is not in the usual 8 bits. On Windows they must be linear light then, and in a browser sRGB as always.
+  - `float white = 1`
+  - `ID3D12Device* device = nullptr`
+  - `ID3D12CommandQueue* queue = nullptr`
+  - `ID3D12GraphicsCommandList* list = nullptr`
+- `static constexpr unsigned framesInFlight = 3` — How many frames the graphics card can still read from.
+- `virtual void draw(const Frame& frame) = 0`
 
 ### `engine::render::TimeControl` — How the time of a game runs. Give it the real seconds of each frame and move the game by what comes back. Move the free camera and the menus by the real seconds, so that they work while the game stands still.
 - `static constexpr float maxSpeed = 100`

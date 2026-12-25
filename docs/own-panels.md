@@ -23,10 +23,14 @@ RaySynapse does not bring the library. Put it in your project, for example under
 #include <engine/device/last-pass.hpp>
 #include <engine/input/input.hpp>
 #include <imgui.h>
+#include <stdexcept>
+#include <vector>
 #ifdef _WIN32
+#define NOMINMAX
 #include <d3d12.h>
 #include <imgui_impl_dx12.h>
-#include <vector>
+#undef near // Windows takes these two words. Your code and the engine use them.
+#undef far
 #else
 #include <imgui_impl_wgpu.h>
 #endif
@@ -81,7 +85,7 @@ class Panels final : public engine::gpu::LastPass {
         using namespace engine::input;
         const auto at = devices.pointer();
         io.AddMousePosEvent(at ? at->x : -FLT_MAX, at ? at->y : -FLT_MAX);
-        constexpr std::pair<Key, ImGuiKey> keys[]{{Key::tab, ImGuiKey_Tab}, {Key::left, ImGuiKey_LeftArrow}, {Key::right, ImGuiKey_RightArrow},
+        constexpr std::pair<Key, ImGuiKey> known[]{{Key::tab, ImGuiKey_Tab}, {Key::left, ImGuiKey_LeftArrow}, {Key::right, ImGuiKey_RightArrow},
             {Key::up, ImGuiKey_UpArrow}, {Key::down, ImGuiKey_DownArrow}, {Key::home, ImGuiKey_Home}, {Key::end, ImGuiKey_End},
             {Key::del, ImGuiKey_Delete}, {Key::backspace, ImGuiKey_Backspace}, {Key::enter, ImGuiKey_Enter}, {Key::escape, ImGuiKey_Escape},
             {Key::leftControl, ImGuiMod_Ctrl}, {Key::leftShift, ImGuiMod_Shift}};
@@ -93,7 +97,7 @@ class Panels final : public engine::gpu::LastPass {
                 io.AddMouseWheelEvent(event.value.x, event.value.y);
             else if (kind == Kind::mouse && Mouse(code) >= Mouse::left && Mouse(code) <= Mouse::middle)
                 io.AddMouseButtonEvent(int(code) - int(Mouse::left), event.value.x > 0);
-            for (const auto& [key, theirs] : keys)
+            for (const auto& [key, theirs] : known)
                 if (kind == Kind::key && Key(code) == key)
                     io.AddKeyEvent(theirs, event.value.x > 0);
         }
@@ -169,7 +173,7 @@ target_sources(game PRIVATE ${imgui}/imgui.cpp ${imgui}/imgui_draw.cpp ${imgui}/
 target_include_directories(game PRIVATE ${imgui} ${imgui}/backends)
 ```
 
-Add `Panels panels;` to your game as its last member, so that it goes before the pipeline. In `draw`, after the line that starts with `auto effects =`:
+In `main.cpp`, include `panels.hpp` after all other headers, and add `Panels panels;` to your game as its last member, so that it goes before the pipeline. In `draw`, after the line that starts with `auto effects =`:
 
 ```cpp
 if (panels.begin(*host::devices, width, height, 1.f / 60)) {
@@ -203,5 +207,6 @@ Nothing without an object. With one, a render pass and what you draw in it. The 
 
 - **The text is missing or the first frame is empty.** Dear ImGui needs one frame to start. `begin` is false until then.
 - **`Attachment state ... is not compatible`, or a message about the render target format.** Your program was made for another format. Use `Frame::format`.
+- **Windows stops at `near` or `far` in a header.** Another file includes `windows.h` too early. Include it last.
 - **The game crashes at the end on Windows.** The panels must go before the pipeline.
 - **A click also shoots.** Ask `busy()` before you ask your [actions](input.md) too.

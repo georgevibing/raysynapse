@@ -74,7 +74,7 @@ The levels are `detail`, `info`, `warning` and `error`. A line that comes again 
 
 ### Use it from outside
 
-In the starter's page, `game.console('sun.height 20')` in the browser's own console returns the answer. `game.log()` has the last lines and [`game.profile()`](profiler.md) the times. A script or an [agent](agents.md) calls the same. In code, use `console.run(...)`, `console.json()` and `log.json()`.
+In the starter's page, `game.console('sun.height 20')` in the browser's own console returns the answer. `game.log()` has the last lines and [`game.profile()`](profiler.md) the times. A script or an [agent](agents.md) calls the same. On Windows, `--console "sun.height 20; memory"` runs lines before the first frame and prints the answers. In code, use `console.run(...)`, `console.json()` and `log.json()`.
 
 ## Cost
 
