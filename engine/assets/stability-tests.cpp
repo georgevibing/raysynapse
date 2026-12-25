@@ -194,8 +194,11 @@ void testClusterChunk(const std::vector<std::byte>& bytes) {
     check(engine::render::clusters::pick(mesh, [](const glm::vec4&, float error) { return error < 1; }).size() == 1 &&
               engine::render::clusters::pick(mesh, [](const glm::vec4&, float) { return true; }).empty(),
           "The only cluster draws until its own replacement would do");
-    check(loadScene(withExtension(bytes, "CLUS", 3u, 0, good), {.sourceName = "scan.pack"}).clusters.empty(),
+    check(loadScene(withExtension(bytes, "CLUS", 4u, 0, good), {.sourceName = "scan.pack"}).clusters.empty(),
           "Another version of CLUS is optional");
+    const auto joints = expectFailure([&] { (void)loadScene(withExtension(bytes, "CLUS", 3u, 0, good), {.sourceName = "scan.pack"}); }, "CLUS v3");
+    checkContains(joints, "scan.pack", "CLUS v3");
+    checkContains(joints, "follow joints in a model without any", "CLUS v3");
     const auto refused = [&](std::span<const std::byte> damaged, std::string_view reason) {
         const auto error = expectFailure([&] { (void)loadScene(withExtension(bytes, "CLUS", 1u, 0, damaged), {.sourceName = "scan.pack"}); },
                                         "CLUS");

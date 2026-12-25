@@ -50,6 +50,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `PackInfo* info = nullptr` — Optional output filled with decoded pack header metadata on success.
 - `bool deriveThinFeatures = false` — Derive local widths for rigid rods, strips and rectangular emitters after decoding.
 - `std::shared_ptr<render::clusters::Source> pages = {}` — The .pages file of a pack that was imported with --stream, from openPages() in pages.hpp. Such a pack does not load without it, and any other ignores it.
+- `uint32_t joints = 0` — How many joints the vertices of the scene can follow.
 
 ### `engine::assets::Cancelled` — Thrown by a reader whose load was cancelled through CancelScope. Plain loads never throw it.
 - `Cancelled()`

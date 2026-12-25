@@ -161,6 +161,8 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
         "${engine}/engine/assets/simpler.mjs"
         "${engine}/engine/assets/clusters.mjs"
         "${engine}/engine/assets/cluster-pack.mjs"
+        "${engine}/engine/assets/cluster-skin.mjs"
+        "${engine}/engine/assets/skinned.mjs"
         "${engine}/engine/assets/mips.mjs"
         "${engine}/engine/assets/tool-revision.mjs"
         "${engine}/engine/animation/pack.mjs"

@@ -216,7 +216,8 @@ class Stage {
         // The same for mirrored copies, which draw the model's triangles in the opposite order.
         std::vector<Range> flippedChunks;
         std::vector<std::uint32_t> flippedSpare;
-        // Simpler versions from fine to coarse, as scene indices.
+        // Simpler versions from fine to coarse, as scene indices. Those of an animated model count from the start of
+        // the triangles of a copy.
         std::vector<render::MeshLevel> simpler;
         std::uint32_t clusters = render::clusters::NONE; // Its mesh in Scene::clusters.
         // Its images that stream, as ImageLevels numbers them, and how densely the part wears them.
@@ -235,7 +236,7 @@ class Stage {
         std::uint32_t objects = 0;
         // Animated models keep one skeleton and their mesh. Every copy gets its own vertices.
         std::unique_ptr<animation::Rig> rig;
-        std::vector<std::uint32_t> triangles;
+        std::vector<std::uint32_t> triangles, simplerTriangles;
         struct Repaint {
             std::uint32_t material, texture; // Scene indices.
             Map map;
@@ -261,6 +262,7 @@ class Stage {
         bool rested = false; // Time passed while it was hidden, so its last pose is old.
         std::uint32_t actor = none; // With GPU skinning.
         std::vector<float> shaped;  // Shape key weights its rest vertices were made with.
+        std::uint32_t levelled = 0; // How many joints it has when its triangles end with the simpler versions.
     };
     struct Thing {
         std::uint32_t version = 0;
@@ -292,6 +294,7 @@ class Stage {
     Budget budget_;
     std::optional<render::Skinning> gpu_;
     std::vector<render::Vertex> scratch; // One pending CPU pose or GPU morph, shared across copies.
+    std::vector<glm::mat4> joints;       // The same for the matrices of a CPU pose with simpler versions.
     std::vector<Asset> assets;
     std::vector<Thing> things;
     std::vector<std::uint32_t> spareAssets, spareThings, posed;
@@ -306,10 +309,13 @@ class Stage {
     std::vector<Shown> shown;
     std::vector<std::uint64_t> stamps;
     std::uint64_t stamp = 0;
-    // The static part a scene draw belongs to, and the simpler version it drew last.
+    // The part whose simpler versions a scene draw can use, and the one it drew last. Each animated copy has its own
+    // triangles, from `first` on, and its joints stretch the mesh by `stretch` at most.
     struct Source {
         std::uint32_t model = none, part = 0;
-        bool mirrored = false;
+        bool mirrored = false, animated = false;
+        std::uint32_t first = 0;
+        float stretch = 1;
     };
     std::vector<Source> sources;
     // The part of a model that a scene draw shows, for static and animated copies.
@@ -388,8 +394,9 @@ class Stage {
         const auto& part = assets[source.model].parts[source.part];
         if (part.simpler.empty())
             return nullptr;
-        const double unit = scale.pixels(worlds[id], .5f * (part.minimum + part.maximum),
-                                         .5f * glm::length(part.maximum - part.minimum));
+        const auto& box = source.animated ? glm::mat2x3(scene_.draws[id].minimum, scene_.draws[id].maximum)
+                                          : glm::mat2x3(part.minimum, part.maximum);
+        const double unit = source.stretch * scale.pixels(worlds[id], .5f * (box[0] + box[1]), .5f * glm::length(box[1] - box[0]));
         const auto fits = [&](std::size_t level, double limit) {
             const double error = part.simpler[level].error;
             return error <= 0 || error * unit <= limit;
@@ -576,12 +583,16 @@ class Stage {
             worlds[id + by] = worlds[id];
             shown[id + by] = shown[id];
             shows[id + by] = shows[id];
+            sources[id + by] = sources[id];
+            drawn[id + by] = drawn[id];
             stamps[id + by] = ++stamp;
         }
         for (auto id = old; id < old + by; ++id) {
             scene_.draws[id] = scene_.draws.front();
             shown[id] = {};
             shows[id] = {};
+            sources[id] = {};
+            drawn[id] = 0;
         }
         for (const auto id : posed)
             things[id].pose->draws.first += by;
@@ -722,6 +733,14 @@ class Stage {
     static bool finite(const glm::vec3& value) {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
     }
+    // How far the joints stretch the mesh, for the errors of its simpler versions.
+    void stretched(const Pose& pose, std::span<const glm::mat4> palette) {
+        double most = 0;
+        for (const auto& matrix : palette)
+            most = std::max(most, render::ErrorScale::stretch(matrix));
+        for (auto id = pose.draws.first; id < pose.draws.first + pose.draws.count; ++id)
+            sources[id].stretch = float(most);
+    }
     bool skin(Pose& pose, bool restart) {
         // A late overflow can leave a partly written span. Pose in scratch and publish once.
         const auto candidate = std::span(scratch).first(pose.vertices.count);
@@ -739,6 +758,11 @@ class Stage {
         for (auto id = pose.draws.first; id < pose.draws.first + pose.draws.count; ++id) {
             scene_.draws[id].minimum = pose.player.minimum();
             scene_.draws[id].maximum = pose.player.maximum();
+        }
+        if (pose.levelled) {
+            const auto palette = std::span(joints).first(pose.levelled);
+            if (pose.player.writePalette(palette))
+                stretched(pose, palette);
         }
         return true;
     }
@@ -778,6 +802,8 @@ class Stage {
                 std::ranges::copy(weights, pose.shaped.begin());
                 pose.restExtent = reach;
             }
+            if (pose.levelled)
+                stretched(pose, out);
             return true;
         };
         if (!gpu_->writePalette(pose.actor, commit))
@@ -913,7 +939,10 @@ class Stage {
         };
         render::Scene source;
         if (isRigMagic(pack)) {
-            auto actor = animation::appendActor(source, pack, {.sourceName = name, .pages = std::move(pages)});
+            animation::ActorDetail detail;
+            auto actor = animation::appendActor(source, pack, {.sourceName = name, .pages = std::move(pages), .detail = &detail});
+            source.levels = std::move(detail.levels);
+            source.levelIndices = std::move(detail.levelIndices);
             return admit(std::move(source), std::make_unique<animation::Rig>(std::move(actor.rig)), std::move(name));
         }
         auto scene = assets::loadScene(pack, {.sourceName = name, .pages = std::move(pages)});
@@ -981,8 +1010,8 @@ class Stage {
         const std::uint64_t vertexBytes = animated ? 0 : source.vertices.size() * sizeof(render::Vertex);
         std::uint64_t indexBytes = animated ? 0 : source.indices.size() * sizeof(std::uint32_t);
         // Simpler versions are worth their memory but not a refusal.
-        const std::uint64_t levelBytes = source.levelIndices.size() * sizeof(std::uint32_t);
-        const bool levels = !animated && levelBytes && usedIndices + indexBytes + levelBytes <= budget_.indexBytes &&
+        const std::uint64_t levelBytes = animated ? 0 : source.levelIndices.size() * sizeof(std::uint32_t);
+        const bool levels = levelBytes && usedIndices + indexBytes + levelBytes <= budget_.indexBytes &&
                             source.indices.size() + source.levelIndices.size() <= UINT32_MAX;
         if (levels)
             indexBytes += levelBytes;
@@ -1029,6 +1058,7 @@ class Stage {
         std::uint32_t firstIndex = 0;
         if (animated) {
             next.triangles = std::move(source.indices);
+            next.simplerTriangles = std::move(source.levelIndices); // Every copy pays for its own, see spawn().
             if (gpu_)
                 next.weights = animation::skinWeights(*next.rig);
             next.shapes = std::ranges::any_of(next.rig->morphs, [](const auto& m) { return !m.deltas.empty(); });
@@ -1058,8 +1088,9 @@ class Stage {
                 part.placed = part.rest != glm::mat4(1);
             }
         }
-        if (levels) {
-            const auto first = firstIndex + std::uint32_t(source.indices.size() - source.levelIndices.size());
+        if (levels || !next.simplerTriangles.empty()) {
+            const auto first = animated ? std::uint32_t(next.triangles.size())
+                                        : firstIndex + std::uint32_t(source.indices.size() - source.levelIndices.size());
             for (const auto& level : source.levels)
                 if (auto& simpler = next.parts[level.draw].simpler; simpler.size() < UINT8_MAX)
                     simpler.push_back({first + level.firstIndex, level.indexCount, level.error});
@@ -1172,9 +1203,9 @@ class Stage {
         const std::uint32_t slot = spareThings.empty() ? std::uint32_t(things.size()) : spareThings.back();
         if (asset->rig) {
             const auto vertices = std::uint32_t(asset->rig->vertices.size());
-            const auto indices = std::uint32_t(asset->triangles.size());
+            auto indices = std::uint32_t(asset->triangles.size());
             const std::uint64_t vertexBytes = std::uint64_t(vertices) * sizeof(render::Vertex);
-            const std::uint64_t indexBytes = std::uint64_t(indices) * sizeof(std::uint32_t);
+            std::uint64_t indexBytes = std::uint64_t(indices) * sizeof(std::uint32_t);
             fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
             fits("indexBytes", "index", budget_.indexBytes, usedIndices, indexBytes, "MiB");
             if (gpu_) {
@@ -1203,6 +1234,16 @@ class Stage {
                 scene_.packedMotion = true;
                 firstMovingDraw = scene_.deform.firstDraw = std::uint32_t(scene_.draws.size());
             }
+            // As for a static model, simpler versions are worth their memory but not a refusal.
+            const std::uint64_t levelBytes = asset->simplerTriangles.size() * sizeof(std::uint32_t);
+            if (levelBytes && usedIndices + indexBytes + levelBytes <= budget_.indexBytes &&
+                indices + asset->simplerTriangles.size() <= UINT32_MAX) {
+                pose->levelled = std::uint32_t(asset->rig->bindings.size());
+                indices += std::uint32_t(asset->simplerTriangles.size());
+                indexBytes += levelBytes;
+                if (!gpu_ && joints.size() < pose->levelled)
+                    joints.resize(pose->levelled);
+            }
             pose->vertices = {takeEnd(movingVertices, scene_.vertices, vertices, render::Vertex{}), vertices};
             pose->indices = {takeEnd(triangles, scene_.indices, indices, 0u), indices};
             pose->draws.count = parts;
@@ -1210,8 +1251,11 @@ class Stage {
                 pose->draws.first = std::uint32_t(scene_.draws.size());
                 resizeDraws(pose->draws.first + parts);
             }
-            for (std::uint32_t i = 0; i < indices; ++i)
-                scene_.indices[pose->indices.first + i] = asset->triangles[i] + pose->vertices.first;
+            auto index = scene_.indices.begin() + pose->indices.first;
+            for (const auto i : asset->triangles)
+                *index++ = i + pose->vertices.first;
+            for (const auto i : pose->levelled ? std::span(asset->simplerTriangles) : std::span<const std::uint32_t>())
+                *index++ = i + pose->vertices.first;
             if (thing.mirrored)
                 for (std::uint32_t i = 0; i + 2 < indices; i += 3)
                     std::swap(scene_.indices[pose->indices.first + i + 1], scene_.indices[pose->indices.first + i + 2]);
@@ -1220,6 +1264,9 @@ class Stage {
                 scene_.draws[pose->draws.first + i] = {0, part.material, part.firstIndex + pose->indices.first,
                                                        part.indexCount, part.minimum, part.maximum};
                 shows[pose->draws.first + i] = {model.slot, i};
+                if (pose->levelled && !part.simpler.empty())
+                    sources[pose->draws.first + i] = {model.slot, i, thing.mirrored, true, pose->indices.first};
+                drawn[pose->draws.first + i] = 0;
             }
             if (gpu_) {
                 std::ranges::copy(asset->rig->vertices, scene_.vertices.begin() + pose->vertices.first);
@@ -2077,12 +2124,19 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
     const auto& part = asset.parts[source.part];
     // Bounce light takes a simpler version even where the camera and the shadows draw every triangle.
     const bool simplifies = stage->detailError > 0;
-    if (simplifies)
-        style.clusters = part.clusters, style.clusterError = style.levelError = stage->detailError;
+    if (simplifies) {
+        style.clusters = part.clusters;
+        style.clusterError = style.levelError = stage->detailError;
+        // Shadows know the transform of a draw and not what its joints do.
+        if (source.animated && source.stretch > 0)
+            style.levelError /= source.stretch;
+    }
     if (part.simpler.empty())
         return;
     // A mirrored copy has the same triangles, turned round, in a place of their own.
-    const std::uint32_t shift = source.mirrored ? asset.flipped.first - asset.indices.first : 0;
+    const std::uint32_t shift = source.animated   ? source.first
+                                : source.mirrored ? asset.flipped.first - asset.indices.first
+                                                  : 0;
     style.levels = part.simpler;
     style.levelShift = shift;
     if (const auto* level = simplifies ? stage->simpler(id, scale) : nullptr) {

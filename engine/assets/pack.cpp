@@ -157,10 +157,11 @@ void readLevels(Reader& file, uint32_t byteLength, render::Scene& scene) {
 }
 
 // Clusters of the draws. engine/assets/cluster-pack.mjs writes them.
-// Version 2 keeps the pages with this bit in the file beside the pack.
+// Version 2 keeps the pages with this bit in the file beside the pack. Version 3 is one of the two for meshes that
+// follow joints.
 constexpr uint32_t AWAY = 0x80000000u;
 void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std::shared_ptr<render::clusters::Source>& source,
-                  render::Scene& scene) {
+                  uint32_t body, render::Scene& scene) {
     auto& set = scene.clusters;
     uint64_t left = byteLength;
     const auto count = [&](uint64_t each, const char* what) {
@@ -171,14 +172,24 @@ void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std
         left -= uint64_t(n) * each;
         return n;
     };
+    const bool skinned = version == 3;
+    if (skinned) {
+        require(body, "clusters that follow joints in a model without any");
+        require(left >= 4, "the chunk is shorter than its counts");
+        version = file.scalar<uint32_t>();
+        left -= 4;
+        require(version == 1 || version == 2, "invalid layout of the clusters");
+    }
     const auto draws = count(4, "invalid draw count");
     require(draws == scene.draws.size(), "the draw count does not match the scene");
     file.array(set.draws, draws);
     std::vector<render::clusters::Mesh> heads;
     std::vector<render::clusters::Record> records;
-    std::vector<uint32_t> sizes;
+    std::vector<uint32_t> sizes, joints;
     file.array(heads, count(sizeof(render::clusters::Mesh), "invalid mesh count"));
     file.array(records, count(sizeof(render::clusters::Record), "invalid record count"));
+    if (skinned)
+        file.array(joints, count(4, "invalid joint count"));
     file.array(sizes, count(4, "invalid page count"));
     uint64_t place = 0, link = 0; // In the other file, and in `above`.
     // For every page: its checksum, how many others hold the coarser versions of what is in it, and those.
@@ -204,6 +215,7 @@ void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std
     for (const auto size : sizes)
         words += version == 2 && size & AWAY ? 0 : size;
     require(words * 4 == left, "the chunk length does not match its counts");
+    size_t joint = 0; // Where the next mesh that follows joints has its own.
     // The meshes follow each other in every list.
     for (size_t i = 0, record = 0, page = 0; i < heads.size(); ++i) {
         const auto last = i + 1 == heads.size();
@@ -213,7 +225,17 @@ void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std
                 "a mesh outside the lists");
         auto mesh = std::make_shared<render::clusters::Data>();
         mesh->head = heads[i];
-        mesh->head.record = mesh->head.page = 0;
+        mesh->head.record = mesh->head.page = mesh->head.joints = 0;
+        if (skinned && heads[i].joints != render::clusters::NONE) {
+            size_t end = joints.size();
+            for (size_t k = i + 1; k < heads.size() && end == joints.size(); ++k)
+                if (heads[k].joints != render::clusters::NONE)
+                    end = heads[k].joints;
+            require(heads[i].joints == joint && end > joint && end <= joints.size(), "the joints of a mesh outside the list");
+            mesh->body = body;
+            mesh->joints.assign(joints.begin() + std::ptrdiff_t(joint), joints.begin() + std::ptrdiff_t(end));
+            joint = end;
+        }
         mesh->records.assign(records.begin() + std::ptrdiff_t(record), records.begin() + std::ptrdiff_t(nextRecord));
         uint64_t total = 0;
         for (; page < nextPage; ++page) {
@@ -240,6 +262,7 @@ void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std
         set.meshes.push_back(std::move(mesh));
         record = nextRecord;
     }
+    require(joint == joints.size(), "joints without a mesh");
     render::clusters::check(set, scene.draws.size());
 }
 
@@ -326,7 +349,7 @@ void readCoats(Reader& file, uint32_t byteLength, std::vector<render::Material>&
     }
 }
 
-// Reads the chunks it knows (LOBE, COAT, LODS and MIPS, version 1, and CLUS, version 1 or 2), skips and counts any other optional chunk, and
+// Reads the chunks it knows (LOBE, COAT, LODS and MIPS, version 1, and CLUS, version 1 to 3), skips and counts any other optional chunk, and
 // refuses a required one by name. A LOBE chunk of another version is optional data this reader
 // cannot draw: it is skipped and counted, and the materials keep their base surface.
 uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version, std::string_view rebuild,
@@ -361,7 +384,7 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
             throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
                                      " extension '" + tagStr + "' v" + std::to_string(chunkVersion) +
                                      " is longer than the file (Truncated asset pack). " + std::string(rebuild));
-        if ((tagStr == "LOBE" || tagStr == "COAT" || tagStr == "LODS" || tagStr == "CLUS" || tagStr == "MIPS") && (chunkVersion == 1 || (chunkVersion == 2 && tagStr == "CLUS"))) {
+        if ((tagStr == "LOBE" || tagStr == "COAT" || tagStr == "LODS" || tagStr == "CLUS" || tagStr == "MIPS") && (chunkVersion == 1 || (chunkVersion <= 3 && tagStr == "CLUS"))) {
             const std::string where = fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
                                       " extension '" + tagStr + "' v" + std::to_string(chunkVersion) + ": ";
             auto& read = tagStr == "LOBE" ? lobes : tagStr == "COAT" ? coats : tagStr == "LODS" ? levels : tagStr == "MIPS" ? mips : clusters;
@@ -380,7 +403,7 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
                     file.array(chunk, byteLength);
                     render::readMips(chunk, scene.textures, options.pages);
                 } else
-                    readClusters(file, byteLength, chunkVersion, options.pages, scene);
+                    readClusters(file, byteLength, chunkVersion, options.pages, options.joints, scene);
             } catch (const Cancelled&) {
                 throw;
             } catch (const std::runtime_error& error) {

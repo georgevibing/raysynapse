@@ -18,7 +18,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | [text](text.md) | `engine::text` | 38 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. |
 | [input](input.md) | `engine::input` | 214 | Actions of a player from keyboard, mouse, gamepads and touch: presses, holds, sticks, camera turns, sets, prompts, rumble and the devices behind them. |
 | [sound](sound.md) | `engine::sound` | 321 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
-| [assets](assets.md) | `engine::assets + engine::assets-stream` | 87 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
+| [assets](assets.md) | `engine::assets + engine::assets-stream` | 88 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
 | [gameplay](gameplay.md) | `engine::render` | 74 | Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops. |
 
 ## Quick Lookup

@@ -1,6 +1,6 @@
 # Draw distant meshes with fewer triangles
 
-Near objects keep every triangle and far ones draw a simpler version that looks the same on screen. Static models on a [stage](stage.md) and in a [level](levels.md) do this by themselves. For a renderer of your own, generate the versions once while loading and let each camera pick.
+Near objects keep every triangle and far ones draw a simpler version that looks the same on screen. Static models on a [stage](stage.md) and in a [level](levels.md) do this by themselves. Animated models do it on request. For a renderer of your own, generate the versions once while loading and let each camera pick.
 
 ## Use it
 
@@ -15,6 +15,16 @@ stage.detail(0);    // Always draw every triangle.
 ```
 
 `stage.stats().simplified` counts the parts the last frame drew with fewer triangles.
+
+### Animated models on a stage
+
+Import an animated model with `--virtual-characters`. The game's code stays the same.
+
+```sh
+node engine/animation/model.mjs hero.glb out/hero --virtual-characters
+```
+
+The importer bends every joint in a few poses and measures there how far each simpler version strays, so that it still fits when an arm bends. From a script pass `virtualCharacters: true` to `importModel`. The [starter](../examples/starter/README.md) does not pass it for you.
 
 ### Your own mesh
 
@@ -113,6 +123,7 @@ A named policy is held by reference and must outlive the call. A temporary is mo
 ## Cost
 
 - **On a stage.** The versions share the model's vertices. Their indices take about as much memory as the model's own. A stage without room for them in `Budget::indexBytes` loads the model without them.
+- **Animated copies.** Every copy has its own indices, so every copy pays for its versions. All its vertices are still posed, near or far. The file grows by a fifth to a third, because it also holds pieces for a later version of [virtual geometry](virtual-geometry.md) that nothing draws yet. The import takes about [five times as long](engineering/virtual-characters.md#the-option-the-reader-and-the-detail-levels).
 - **Memory.** Extra mesh levels cost storage. In exchange distant objects draw less geometry.
 - **Draws.** Every placement adds one draw per level and section toward the 65,536 draw limit.
 - **CPU.** Hidden levels still cost CPU work per frame. Create the chain while loading, not during play.
@@ -121,20 +132,22 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 
 ## Limits
 
-- **A stage simplifies static models from a file.** Animated models, wireframes, meshes made in code and models changed with `Stage::reshape` draw every triangle. So do bounce light and ray tracing.
+- **A stage simplifies models from a file.** Animated models without `--virtual-characters`, wireframes, meshes made in code and models changed with `Stage::reshape` draw every triangle. So do bounce light and ray tracing.
+- **Watch your animated models in motion.** Their simpler versions are measured in bent poses, but nobody has reviewed the switch in a player yet. If you see it, lower `stage.detail()` or import without the option.
+- **Faces keep their detail.** Vertices that a shape key moves stay in every version. Where two parts of an animated model meet, both keep their corners.
 - **Meshes under 128 triangles** and blended surfaces have no simpler version from the importer.
 - **The error covers original vertices only.** It does not bound every point inside a face, or changes in normals, UVs and texture detail. Inspect silhouettes and normal maps in motion.
 - **Some meshes barely reduce.** Flat-shaded meshes have their own vertices on every face. So do scans whose faces were never joined. Join them in your modelling tool first. Pole fans and points where several seams meet also stay fixed.
 - **A model has one version at a time.** A wall that reaches from the camera into the distance draws all of it finely. [Virtual geometry](virtual-geometry.md) picks the detail of each piece.
 - **Levels pop.** They switch in a single frame without a fade. Keep silhouettes compatible across levels. On a stage the default of one pixel hides the change and two pixels can show it.
 - **Cutout textures have no coverage test.** Compare foliage and fences before using a coarse level.
-- **Skinned meshes are measured in the input pose.** Shared vertices follow CPU deformation. Keep draw bounds current and test skinned meshes through their full motion. The player's skinning path has not been qualified with LOD.
+- **`generateLods` measures skinned meshes in the input pose.** Shared vertices follow CPU deformation. Keep draw bounds current and test skinned meshes through their full motion. The player's skinning path has not been qualified with LOD.
 - **Projection decides.** An orthographic projection selects by scale and ignores distance. If the bounding sphere crosses the eye plane, the finest allowed level is used.
 - **`raycast` ignores policies** and can hit any level. Keep a separate scene for exact picking or collision.
 
 ## When it fails
 
-- **`stats().simplified` stays 0 on a stage.** The model has too few triangles, stands too close or came from an older file. Import it again.
+- **`stats().simplified` stays 0 on a stage.** The model has too few triangles, stands too close or came from an older file. Import it again, an animated one with `--virtual-characters`. A full index budget also leaves the versions out.
 - **A distant shape looks wrong on a stage.** Lower `stage.detail()`, for example to 0.5.
 - **All levels draw on top of each other.** The scene stores every level as a draw. Pass `LodPolicy` to every `prepare` and `draw`.
 - **The chain is shorter than you asked.** Level 0 is always your input. If simplification is unsafe, the chain ends early and `chain.stop` gives the reason.

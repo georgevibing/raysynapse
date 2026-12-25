@@ -2,15 +2,15 @@
 
 25 December 2026 · [Dense scenes plan](dense-scenes.md) · [Virtual geometry](../virtual-geometry.md) · [Skinning on the graphics card](../skinning.md) · [Release gate](../qualification.md)
 
-[Virtual geometry](../virtual-geometry.md) draws static models and plants from small clusters. Bodies that follow joints still draw every triangle. This page says how other renderers solve that, what we should build, in which order, and what "done" means. A limit here never moves to fit a result.
+[Virtual geometry](../virtual-geometry.md) draws static models and plants from small clusters. Bodies that follow joints do not use them yet. This page says how other renderers solve that, what we should build, in which order, and what "done" means. A limit here never moves to fit a result.
 
-**State.** The first step is done. The importer code can cut a skinned mesh into clusters that keep their joints. No file uses it yet and no renderer reads it. Lines in our code are those of `ea0f3220`.
+**State.** Two of eight stages are done. With `--virtual-characters` the importer gives a skinned model simpler versions and clusters that keep their joints. A [stage](../lod.md#animated-models-on-a-stage) draws the simpler versions. The reader checks the clusters, and nothing draws them yet. The option is off by default. No part of this has been drawn on a graphics card. Lines in our code are those of `ea0f3220`.
 
 **The short answer**
 
 - Pose the corners of a cluster when it draws, from one shared copy of the model and one small list of matrices for each body. Do not store posed vertices for each body.
 - Bound a cluster by what its own joints do to its sphere. That is safe for any matrices.
-- Judge the detail error as it is in the file, times the largest stretch of the joints. Count joint weights when the importer simplifies.
+- Judge the detail error as it is in the file, times the largest stretch of the joints. The importer simplifies with bent joints in view.
 - Faces with blend shapes, hair and cloth stay on today's path at first. One body mixes both, draw by draw.
 
 ## What a game brings
@@ -66,7 +66,7 @@ Read in the installed source, version 5.9.0. Paths are below `Engine/`.
 **Why it is safe.** The weights of a corner are not negative and sum to one. So a posed corner lies between the places to which each of its joints would take it. A cluster lies in the box around its sphere as moved by each of its joints. This holds for every matrix. `Skinning::bounds` uses the same argument for a whole body today (`engine/render/skinning.hpp:346`).
 
 - **Each cluster names its joints.** Each group and each tree node names those of everything below it. The compute pass reads those matrices and joins the moved spheres to a box.
-- **Few are needed.** In the two skinned models of this repository a cluster follows 1 or 2 joints in the middle, 4 at the 99th percentile and 12 at most.
+- **Few are needed.** In the two skinned models of this repository a cluster follows 1 or 2 joints in the middle, 5 at the 99th percentile and 13 at most.
 - **At most 32 for a cluster.** The importer splits a cluster that would need more. A group or node with more follows all joints of the body. Unreal's limit is 16.
 - **How tight.** On the driver the box is 1.6 times as long as the tightest one, 2.1 times at the 90th percentile. A test body with eight soft weights on every corner has 2.7. A sphere for each joint would be tighter. Build it only if the hidden-object test turns out weak.
 - **No cones.** Our clusters have none. The index pass tests every triangle by its posed corners, so back faces go exactly as they do today (`clusterIndices` in `engine/device/shaders/clusters.slang`).
@@ -82,32 +82,37 @@ Both sides of a border between groups must decide alike, or a crack opens. So th
 
 This sphere holds the shape before simplifying. A corner that simplifying moved can lie a little outside it, by 4 cm in one cluster of the static test cables too. So it only judges detail. What is hidden goes by another sphere, around the corners that draw, and that one holds them all.
 
-**What a pose adds.** Simplifying also moves weight from one joint to another. At rest nobody sees it. In a bend it shows. Two answers were tried on the whale and the driver, with every joint turned by up to 40 degrees and one pixel allowed.
+**What a pose adds.** Simplifying also moves weight from one joint to another, and an edge that now crosses a joint cuts its corner when the joint bends. At rest nobody sees either. Four answers were tried, with every joint turned by up to 40 degrees and one pixel allowed.
 
-| | Result |
+| Answer | Result |
 |---|---|
 | Store how much weight moved and add a proven limit for it to the error | **Dropped.** The whale at 20 times its size takes 69,600 triangles instead of 15,300, and 0.15 instead of 0.32 pixels is no gain that anyone sees. Measured with an earlier version of this code |
-| Count weights when simplifying, as a move across the group | **Kept.** See below |
+| Count weights when simplifying, as a move across the group | **Replaced.** Enough for bodies. Bent cables near the camera missed the pixel in 35 of 528 poses, by up to 4 pixels |
+| Let the error grow with how far the joints of a cluster turn against each other, from the matrices of the frame | **Dropped.** It never missed, up to 70 degrees. But bent cables take 38,600 triangles instead of 11,600 at 1.6 m and 18,500 instead of 1,200 at 25 m, and a body at 25 m 27,900 instead of 6,500 |
+| Show the simplifier each group in seven bent poses, beside its rest | **Kept.** No number more in the file and no work for the graphics card |
+
+The last one follows [Pose-independent Simplification of Articulated Meshes](https://pixl.cs.princeton.edu/pubs/DeCoro_2005_PSO/skeleton.pdf) by DeCoro and Rusinkiewicz, 2005. They use 16 poses and find that 8 or even 4 give good results. Ours turn each joint by up to about 45 degrees around each axis. They are the same on every machine.
 
 The largest stray of a posed surface in pixels, at 3, 8, 20 and 60 times the size of the model:
 
-| Part | Weights ignored | Weights counted | Triangles |
+| Part | Joints ignored | Seven poses | Triangles |
 |---|---|---|---|
-| Whale, body | 1.23, 1.49, 0.98, 0.83 | 0.68, 0.53, 0.37, 0.29 | 21%, 42%, 27% and 15% more |
-| Driver, eyelids | 2.61, 2.15, 1.31, 0.69 | 0.97, 0.41, 0.24, 0.17 | 12% more, then the same |
-| Driver, face | 0.09, 0.58, 0.23, 0.18 | 0.09, 0.20, 0.20, 0.14 | The same or fewer |
+| Whale, body | 1.23, 1.49, 0.98, 0.83 | 0.64, 0.64, 0.46, 0.26 | 18%, 7%, 21% and 17% more |
+| Driver, eyelids | 2.61, 2.15, 1.31, 0.69 | 1.00, 0.54, 0.29, 0.56 | 12% more, then the same |
+| Driver, face | 0.09, 0.58, 0.23, 0.18 | 0.09, 0.20, 0.14, 0.09 | The same or fewer |
 
 Unreal does not count them. That says nothing yet about its picture, which nobody here has compared.
 
-**This is an estimate, not a proof.** Our error is an estimate for static models too. These are the test meshes in 1,600 random poses, half bent by up to 20 degrees a joint and half by up to 40, from 1.6 to 25 m. One pixel is allowed. "Missed" means that more than 1 of 100 points strayed further.
+**This is an estimate, not a proof.** Our error is an estimate for static models too. These are the test meshes in random poses that were not used to choose anything, from 1.6 to 25 m. One pixel is allowed. "Missed" means that more than 1 of 100 points strayed further. No pose showed a gap.
 
-| Mesh | Poses that missed | Largest stray of one point |
-|---|---|---:|
-| Body, both bends | 0 of 544 | 0.44 |
-| Cables, up to 20 degrees | 0 of 528 | 2.0, and 2.2 in a further run |
-| Cables, up to 40 degrees | 35 of 528, all within 3 m | 4.0 |
+| Mesh, largest bend of a joint | Poses that missed | 99 of 100 points, worst pose | Largest stray of one point |
+|---|---|---:|---:|
+| Body, 40 degrees | 0 of 72 | 0.18 | 0.35 |
+| Body, 69 degrees | 0 of 72 | 0.28 | 0.65 |
+| Cables, 40 degrees | 0 of 288 | 0.83 | 1.34 |
+| Cables, 69 degrees | 11 of 288 | 1.24 | 2.09 |
 
-So a sharply bent cable close to the camera **misses the pixel** in about one of eight such poses. It has a row under [Risks](#risks). Eyelashes strayed 3 to 5 pixels far away in this measure, because some lashes go and others grow in their place, as leaves do. The frozen limits below decide on pictures.
+So a cable that bends by 40 degrees at every joint now holds the pixel. It costs triangles only near the camera: 12,810 instead of 11,630 at 1.6 m, about 2% more at 3 m and none from 8 m on. **Beyond 45 degrees a joint it can still miss**, by a quarter of a pixel in 4% of the poses. Eyelashes strayed 3 to 5 pixels far away in this measure, because some lashes go and others grow in their place, as leaves do. The frozen limits below decide on pictures.
 
 ## Where vertices are posed
 
@@ -125,8 +130,8 @@ Three ways, for a body of 55,360 triangles and 27,855 vertices with 150 joints. 
 |---|---:|---:|---:|
 | Today | 28,000 | 1.4 million | 13.9 million |
 | Once for each body, all versions | 76,000 | 3.8 million | 38 million |
-| Corners that draw on demand | 37,000 | 0.7 million | 1.3 million |
-| Posed on demand, about 2.5 times each | 93,000 | 1.8 million | 3.4 million |
+| Corners that draw on demand | 37,000 | 0.8 million | 1.4 million |
+| Posed on demand, about 2.5 times each | 93,000 | 1.9 million | 3.5 million |
 
 On demand, the index pass poses a corner once and the vertex shader once or twice. 2.5 is an assumption. Each shadow page is one more view.
 
@@ -210,13 +215,13 @@ Everything the game asks for stays the same. Each case below draws a complete pi
 | A page cannot be read | The coarser clusters of that body |
 | Matrices that are not finite | The last good pose of that body |
 
-**Detail levels for skinned bodies do not exist yet.** A [stage](../lod.md#limits) simplifies static models only. The cluster tree can give them: one error for the whole mesh is a closed mesh with its joints. The game's own three levels keep working as `DrawStyle::levels`.
+**Detail levels for skinned bodies** exist since stage 2. They use the vertices of the model, so today's path draws them with nothing new, as `DrawStyle::levels`. The cluster tree could give them too, but its corners are new vertices that every copy would have to pose.
 
 Today's path reserves its memory when a body is added. A body with clusters must not do that, or nothing is saved. It reserves on its first fallback and keeps its last technique for that frame.
 
 ### One body on both paths
 
-Clusters are chosen draw by draw. The trunk, limbs and clothes of a person take clusters. A face with blend shapes, hair and simulated cloth stay in the skinned tail. All use one pose, so they move together. Three things keep the seam at the neck closed: the importer holds the corners where draws meet, both paths use the same arithmetic, and both read the same rounded weights. So the importer has to write the rounded weights for today's path as well.
+Clusters are chosen draw by draw. The trunk, limbs and clothes of a person take clusters. A face with blend shapes, hair and simulated cloth stay in the skinned tail. All use one pose, so they move together. Three things keep the seam at the neck closed: the importer holds the corners where draws meet, both paths use the same arithmetic, and both read the same rounded weights. So the importer writes the rounded weights for today's path as well.
 
 ## The scene
 
@@ -238,7 +243,7 @@ Clusters are chosen draw by draw. The trunk, limbs and clothes of a person take 
 
 ## Done means
 
-One build, one set of settings, all six parts. The shipped reference is Unreal Engine 5.9 with Nanite skinned meshes and virtual shadow maps, on the same files and the same card, an RTX 4090 at 1920 × 1080. Unreal has not been measured on this scene. **A number marked "proposal" is not measured either.** The owner confirms or changes it before stage 2 begins. After that it stays.
+One build, one set of settings, all six parts. The shipped reference is Unreal Engine 5.9 with Nanite skinned meshes and virtual shadow maps, on the same files and the same card, an RTX 4090 at 1920 × 1080. Unreal has not been measured on this scene. **A number marked "proposal" is not measured either.** The owner has not confirmed these yet. The owner confirms or changes them before stage 3 begins. After that they stay.
 
 | Row | Direct3D 12 | WebGPU in Chromium |
 |---|---|---|
@@ -267,7 +272,7 @@ Each stage leaves every player working, with the feature off until stage 7.
 | Stage | Delivers | Ends when |
 |---|---|---|
 | 1 | Clusters that keep their joints, and their form in a file | **Done, on this branch.** [What was built](#what-was-built) |
-| 2 | The rig importer writes them on request, with detail levels for skinned bodies. The C++ reader checks them. A stage draws the detail levels | Old readers skip the new chunk. A damaged file is refused. A distant body draws a simpler level |
+| 2 | The rig importer writes them on request, with detail levels for skinned bodies. The C++ reader checks them. A stage draws the detail levels | **Done, on this branch, on the processor alone.** Old readers skip the new chunk. A damaged file is refused. A distant body draws a simpler level. [How](#the-option-the-reader-and-the-detail-levels) |
 | 3 | The camera draws posed clusters on both backends, without the hidden-object test, for one body | The picture is that of today's path within 3 of 255, in still and moving poses |
 | 4 | Motion vectors, last frame's box and both rounds | No trail behind a hand and nothing missing for a frame |
 | 5 | Shadows of the sun and the lamps | The shadow rows hold |
@@ -281,32 +286,34 @@ Later work: blend shapes on clusters. Unreal has none, so this would go past the
 
 | Risk | How we would see it | What then |
 |---|---|---|
-| Reading many matrices slows the walk. A near body reads about 4,000 to 5,600 for one view | Stage 3, time of the walk | A sphere and a box for each body first. Fewer joints for nodes |
+| Reading many matrices slows the walk. A near body reads about 3,000 to 5,600 for one view | Stage 3, time of the walk | A sphere and a box for each body first. Fewer joints for nodes |
 | One close body gets slower | One, in stage 3 | Keep today's path for a body that fills the view |
-| A sharply bent cable near the camera strays by up to 4 pixels and could be seen to change | Cables in Near, in stage 3 | A smaller error for that draw, with `DrawStyle::clusterError`. Then weights that count more in thin groups. Else such cables keep today's path near the camera |
+| A cable that bends by more than 45 degrees at a joint strays by up to 2 pixels near the camera | Cables in Near, in stage 3 | A smaller error for that draw, with `DrawStyle::clusterError`. Else such cables keep today's path near the camera |
 | Loose boxes hide little | Clusters drawn beside those truly seen, in stage 4 | A sphere for each joint |
 | Weights in 11 bits show on a large hero | Hero against full weights, in stage 3 | Two words for a corner more |
 | Hair and lashes hardly simplify. 75,000 triangles of the driver's hair stay whole up to 20 m | Five hundred | They stay on today's path with levels of their own |
-| Import time doubles again. The driver takes 7 seconds instead of 4 | Stage 2 | Search the nearest triangle through a grid |
+| Import takes about five times as long with the option | [Measured](#the-option-the-reader-and-the-detail-levels) | It is off by default. Before stage 7, make the parts of a model at the same time |
 | Two changes meet in the same shader files | Always | Wait for the shadow work to land before stage 3 |
 
 ## What was built
 
-[cluster-skin.mjs](../../engine/assets/cluster-skin.mjs) holds everything about joints. [clusters.mjs](../../engine/assets/clusters.mjs) takes it as an optional last argument, and [cluster-pack.mjs](../../engine/assets/cluster-pack.mjs) stores the result. Nothing calls it with joints yet, so every file comes out as before.
+### Clusters that keep their joints
+
+[cluster-skin.mjs](../../engine/assets/cluster-skin.mjs) holds everything about joints. [clusters.mjs](../../engine/assets/clusters.mjs) takes it as an optional last argument, and [cluster-pack.mjs](../../engine/assets/cluster-pack.mjs) stores the result.
 
 - **Weights** are rounded once, to 11 bits that sum to exactly one. What the test measures is what the file holds. A corner takes 16 bits for each joint.
 - **When a corner moves**, it takes the weights of the nearest point on the triangles before. They depend on its place alone, so corners at one place never part. Corners on a border keep theirs.
-- **When simplifying**, the weights of the 23 strongest joints of a group count, and weaker joints share those numbers.
+- **When simplifying**, a group shows itself at rest and in seven poses, in which every joint turns and shifts at random.
 - **A cluster** has the list of its own joints and that of its error. **A record** of the tree has one list for all below it.
-- **The file** is version 3 of the `CLUS` chunk. Today's reader knows 1 and 2 and skips others, so such a file still draws the old way (`engine/assets/pack.cpp:364`).
+- **The file** is version 3 of the `CLUS` chunk. A reader from before this branch knows 1 and 2 and skips others.
 - **A group has at most 20 clusters** instead of 24, so that eight joints a corner always fit a page.
 
 | Model | Triangles | Clusters without joints | With joints | Joints of a cluster: middle, 99%, most |
 |---|---:|---:|---:|---|
-| [Whale](../../examples/worlds/README.md) | 150,860 | 7.7 MB | 8.7 MB | 2, 4, 12 |
-| [Driver](../../examples/worlds/flats.md) | 210,279 | 12.6 MB | 14.2 MB | 1, 4, 9 |
+| [Whale](../../examples/worlds/README.md) | 150,860 | 7.7 MB | 8.7 MB | 2, 5, 13 |
+| [Driver](../../examples/worlds/flats.md) | 210,279 | 12.6 MB | 14.3 MB | 1, 4, 9 |
 
-Without joints, old and new code gave the same bytes for all 14 parts of these two models.
+This counts every part of the models. A file holds less, because small parts and surfaces that are seen through get no clusters. Without joints, old and new code gave the same bytes for all 14 parts.
 
 ```sh
 node --test tools/skinned-clusters.test.mjs tools/clusters.test.mjs
@@ -317,9 +324,47 @@ The [test](../../tools/skinned-clusters.test.mjs) has a body with a head and fou
 - a mesh without joints gives the bytes it gave before, against sums taken from the code before this change
 - weights sum to one, corners at one place agree, and a coarser group knows every joint of a finer one
 - every posed corner lies in the box of its cluster and of its record, and that one joint would not be enough
-- picked clusters have no gap, bent or with random matrices, 99 of 100 points stray less than allowed, and ignoring weights is worse. Its cables bend by up to 20 degrees a joint, because sharper ones miss, as above
+- picked clusters have no gap, bent or with random matrices, 99 of 100 points stray less than allowed, and ignoring weights is worse
+- cables near the camera that bend by up to 40 degrees at every joint stay within a pixel in 24 of 24 poses, and that a simplifier without the seven poses misses
 - cables one and two pixels wide stay in one piece from end to end, between 0.85 and 1.1 of their thickness
 - loose lashes cover as much from far away, held corners keep their joints and the stored form gives everything back
+
+### The option, the reader and the detail levels
+
+```sh
+node engine/animation/model.mjs hero.glb out/hero --virtual-characters
+```
+
+From a script it is `virtualCharacters: true` for `importModel` and `compileRig`. [skinned.mjs](../../engine/assets/skinned.mjs) then gives each part of the model
+
+- **clusters**, from 10,000 triangles on, or 1,000 for loose leaves and strips, as for static models. A part with blend shapes gets none.
+- **up to six simpler versions** over the vertices that are there. Every vertex that a blend shape moves stays, and so does every corner where two parts meet. A surface that is seen through keeps its triangles.
+- **rounded weights**, the same for the clusters, the versions and today's path.
+
+**The error of a version is measured in bent poses.** The simplifier sees every vertex at rest and in seven poses of the whole skeleton, where straying counts eight times as much. Then the importer measures 2,000 points in those poses and stores what 99 of 100 stay within. Other poses, with 40 degrees a joint, stray by 0.3 to 1.1 times that on the whale and at most 0.5 times on the driver. Versions that were made and judged at rest strayed by up to 9 times their error. A version that strays by more than 5% of the size of the part is left out.
+
+**The stage** judges a version by the posed box of the body and by the largest stretch of its joints. Every copy has its own indices, so it pays for its own versions. Without room for them in `Budget::indexBytes` the copy spawns without. Posing still covers every vertex. Clusters are what will change that.
+
+**The reader** hands both to `animation::ReadOptions::detail`. It refuses a joint that the body does not have, weights that do not add up, a record that does not know a joint of what lies below it, and everything that it refused before. The message names the model.
+
+| Model | Without the option | With it | Simpler versions | Clusters | Import |
+|---|---:|---:|---:|---:|---|
+| [Driver](../../examples/worlds/flats.md), 210,279 triangles, 176 joints, CC0 | 78.8 MB | 93.3 MB | 2.2 MB | 12.4 MB | 2.6 s, then 11.7 s |
+| [Whale](../../examples/worlds/README.md), 150,860 triangles, 19 joints | 32.7 MB | 42.9 MB | 1.8 MB | 8.4 MB | 1.5 s, then 7.9 s |
+
+The times are the shortest of three on a computer that did other work too. Under load the driver once took 69 s.
+
+```sh
+node --test engine/animation/body-tests.mjs # Runs the C++ part when RAYSYNAPSE_BODY_TESTS names engine-body-tests. CTest does.
+```
+
+The [importer test](../../engine/animation/body-tests.mjs) and the [reader test](../../engine/stage/body-tests.cpp) check that
+
+- a file without the option is the same to the last byte as from the importer before this branch, for two test models and for both models above
+- an older reader opens a file with the option. The reader of `ea0f3220` was built once for this. It skipped the clusters and gave the same triangles and vertices for the driver, the whale and both test models. A test keeps a part of this: a `CLUS` chunk of an unknown version is skipped and counted
+- a file that is cut off at any of 400 lengths is refused by name, and so are 19 kinds of damage. 600 files with one random wrong byte either load or are refused by name
+- a stage draws a simpler version for a distant copy and all triangles for `detail(0)`, on the paths for processor and graphics card. This looks at the list of draws, not at a picture
+- mirrored copies, joints that scale, a full index budget and draws that move to another place keep the right versions
 
 ## Changes that wait
 
@@ -334,16 +379,17 @@ These files were being changed by other work, so this branch leaves them alone.
 | `engine/device/shaders/shadow-pages.slang:13` | 5 | `vsPage`: the same call, without the last corner |
 | `engine/device/d3d12/transport.cpp:201` and `:2430` | 3 | A third buffer for the vertex shader, the tree with the matrices |
 | `engine/device/webgpu/transport.cpp` | 3 | Nothing in the layouts it owns. The third buffer goes into `cornerLayout` (`webgpu/scene-pass.cpp:310`) |
-| `examples/kit-check/CMakeLists.txt:145` | 2 | Add `cluster-skin.mjs` to the files that its models depend on |
+| `examples/kit-check/CMakeLists.txt:145` | 3 | Add `cluster-skin.mjs` and `skinned.mjs` to the files that its models depend on. Until then a change of these two alone does not import its models again |
 | `packages/raysynapse` | 7 | The new shaders and the number of bodies that fell back, in `renderer.stats.geometry` |
 
 `constants.slang`, `raster-options.def`, `engine/CMakeLists.txt`, `engine/device/CMakeLists.txt`, `stage.cmake` and `NOTICES.md` need nothing up to stage 6: no new setting, no new program, no new content. The scene of stage 7 needs its credits in `NOTICES.md`.
 
-Files outside that list which later stages change: `engine/stage/stage.hpp:1067` (drops the clusters of animated models), `engine/assets/pack.cpp:364`, `engine/render/clusters.hpp`, `engine/render/shadow-pages.hpp:586`, `engine/animation/gltf.mjs`, `engine/device/clusters.hpp`, both `clusters.hpp` of the backends, `clusters.slang`, `mesh.slang` and the file list in `examples/starter/template/CMakeLists.txt:162`.
+Files outside that list which later stages change: `engine/stage/stage.hpp` (`load` checks the clusters of an animated model and lets them go), `engine/render/shadow-pages.hpp:586`, `engine/device/clusters.hpp`, both `clusters.hpp` of the backends, `clusters.slang` and `mesh.slang`.
 
 ## Not known yet
 
 - How fast or how close to every triangle Unreal is on this scene. Nothing was drawn for this plan.
 - Any time on a graphics card. All numbers here come from the importer and from counting.
+- How the simpler versions of a body look when they switch. Nobody has watched them.
 - Whether cloth simulation reaches a Nanite mesh in some way that its source did not show.
 - Whether other shipped engines draw bodies from clusters. Ubisoft's article does not say.

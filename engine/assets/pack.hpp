@@ -89,6 +89,9 @@ struct ReadOptions {
     // The .pages file of a pack that was imported with --stream, from openPages() in pages.hpp. Such a
     // pack does not load without it, and any other ignores it.
     std::shared_ptr<render::clusters::Source> pages = {};
+    // How many joints the vertices of the scene can follow. The reader of rigs sets it, and clusters that follow joints
+    // are refused without it.
+    uint32_t joints = 0;
 };
 
 inline void require(bool valid, const char* message) {

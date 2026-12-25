@@ -1118,6 +1118,8 @@ Guide: [Draw distant meshes with fewer triangles](../lod.md).
 
 **Models on a stage.** The importer simplifies each static mesh with [meshoptimizer](https://github.com/zeux/meshoptimizer), over the same vertices, and measures each version from the one before. Changes of normal, UV and colour count as distance, so creases and seams last longer. The versions travel in an optional `LODS` chunk of the model file, which older readers skip.
 
+**Animated models.** With `--virtual-characters` the simplifier also sees each vertex in seven poses of the skeleton, and the stored error is measured in them. The stage multiplies it by the largest stretch of the joints. [More](virtual-characters.md#the-option-the-reader-and-the-detail-levels).
+
 Each frame the stage's policy turns the error into pixels at the nearest point of the copy's bounding sphere and names a triangle range in `DrawStyle`. `Renderer` collects these ranges in `FramePacket::ranges`, and only the raster passes read them. The scene keeps its draws, so probes and ray tracing never see a version change. A copy refines at once and coarsens when the error falls a quarter below the limit, so a small movement does not switch back and forth.
 
 **Models in shadows.** The policy also hands `DrawStyle::levels` to the shadow pages. Each page measures the error in its own texels and draws the simplest version below the limit. A texel of a far cascade covers centimetres, so most casters there need few triangles. The choice depends on the page and the caster alone. A camera that switches a version therefore redraws no shadow.

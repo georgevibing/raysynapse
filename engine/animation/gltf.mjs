@@ -21,6 +21,7 @@ import {
 } from '../assets/textures.mjs';
 import { IDENTITY, writeRig } from './pack.mjs';
 import { pagesBeside } from '../assets/cluster-pack.mjs';
+import { skinnedDetail } from '../assets/skinned.mjs';
 
 function hierarchy(scene) {
   const bones = [],
@@ -241,10 +242,12 @@ function geometry(root, bones, ids, preserveMaterial, file) {
       const count = position.getCount();
       assert.equal(prim.getAttribute('NORMAL')?.getCount(), count, 'Export normals for every mesh');
       assert.equal(prim.listTargets().length, targets.length);
+      const shaped = new Set();
       for (const [i, target] of prim.listTargets().entries()) {
         const shape = morphs[offset + i];
         const chunk = deltas(target, vertices, count);
         shape.chunks.push(chunk);
+        for (let at = 0; at < chunk.length; at += 10) shaped.add(chunk[at]);
       }
       const vertex = interleave(prim);
       const index = Uint32Array.from(prim.getIndices().getArray(), (i) => {
@@ -262,6 +265,10 @@ function geometry(root, bones, ids, preserveMaterial, file) {
         min: position.getMin([]),
         max: position.getMax([]),
         weights: skinWeights(prim, count, skin),
+        start: vertices,
+        skin,
+        shaped: [...shaped],
+        blends: !!surfaces[surface].slots[3],
       });
       vertices += count;
       indices += index.length;
@@ -401,6 +408,11 @@ export async function compileRig(input, output, options = {}) {
   // Only compiled clips count. Source channels may all point outside this scene.
   if (options.requireClip)
     assert(clips.length, 'No animation clip in the selected scene. Export animation on its nodes and retry.');
+  // Off until the devices draw them. A pack without them stays the same to the last byte.
+  if (options.virtualCharacters) {
+    assert((options.version ?? 2) >= 2, 'virtualCharacters needs version 2 of the rig format, which holds more than the triangles');
+    await skinnedDetail(draws, bones.map(({ parent }) => ({ parent })), bindings);
+  }
   const originalMimes = images.map(({ image }) => image.getMimeType());
   for (const { image } of images) await decodeJPEG(image);
   const maps = images.map((entry) => (encodeImage ? encodeImage(entry) : entry.image));
@@ -433,6 +445,8 @@ export async function compileRig(input, output, options = {}) {
       count: draw.index.length,
       min: draw.min,
       max: draw.max,
+      ...(draw.levels?.length ? { levels: draw.levels } : {}),
+      ...(draw.clusters ? { clusters: draw.clusters } : {}),
     })),
     materials: surfaces.map(({ name, factors, slots, lobes }) => ({
       name,
