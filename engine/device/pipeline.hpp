@@ -8,6 +8,7 @@
 #include "device.hpp"
 #include "frame-stats.hpp"
 #include "outline.hpp"
+#include "picture-layers.hpp"
 #include "debug-draw.hpp"
 #include "cutaway.hpp"
 #include "output.hpp"
@@ -399,7 +400,9 @@ struct Finish {
     float contrast = 1;    // Display-linear contrast about 0.18 in [0.5, 2].
     float saturation = 1;  // Display-linear chroma scale in [0, 2].
     float bloom = 0;       // Local HDR bloom in [0, 1].
-    int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
+    // Show one layer of the picture. The pipeline leaves out what would change it, such as fog or blur.
+    PictureLayer layer = PictureLayer::finished;
+    int debug = 0;         // The number of a PictureLayer, for code from before `layer`. A layer wins.
     float focusDistance = 1;  // Depth in metres that stays sharp. See docs/game-optics.md.
     float defocus = 0;        // Focus blur: radius in pixels at an endless distance, in [0, 128].
     float shutter = 0;        // Motion blur: how many frames of motion one streak covers, in [0, 8].
@@ -419,7 +422,8 @@ struct Finish {
     void blur(const render::LensBlur& lens) {
         focusDistance = lens.focusDistance, defocus = lens.defocus, shutter = lens.shutter, maxBlurPixels = lens.maxBlurPixels;
     }
-    [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip || debug == layers; }
+    // Whether the camera shows a value of the surfaces, without any light.
+    [[nodiscard]] bool inspectsSurface() const { return debug >= shadedNormals && debug < int(PictureLayer::light); }
     bool operator==(const Finish&) const = default;
 };
 
@@ -535,7 +539,7 @@ struct Effects {
     // strength) changes the scene colour smoothly and keeps history, like fog.
     [[nodiscard]] bool sharesHistory(Effects previous, bool reflectionsReserved = false) const {
         if (finish.debug != previous.finish.debug &&
-            (finish.inspectsSurface() || previous.finish.inspectsSurface()))
+            (finish.debug >= Finish::shadedNormals || previous.finish.debug >= Finish::shadedNormals))
             return false;
         previous.finish = finish;
         previous.exposure = exposure; // The output pass rescales history as exposure adapts.
@@ -558,6 +562,8 @@ struct Effects {
     }
 };
 namespace detail {
+// Prepares a view for Finish::layer: takes its number and turns off what would falsify the layer.
+void revealLayer(render::ViewInput& input, Effects& effects);
 // Whether a view with these effects blurs what lies out of focus. Inspection and measurements stay sharp.
 inline bool defocuses(const Effects& effects) noexcept {
     return effects.finish.defocus > 0 && effects.finish.debug == 0 && effects.measurement == Measurement::none;
@@ -829,6 +835,12 @@ class Pipeline final {
     // storage buffer throws std::length_error, both before anything changes.
     SceneStorage edit(const render::SceneEdit& change);
 
+    // The layer in the last picture. A browser keeps the finished one until it has compiled a new layer.
+    [[nodiscard]] PictureLayer layerShown() const noexcept { return activeLayer; }
+    // Whether this pipeline can show a layer, and the next one that it can show, for a key that goes
+    // through them. After the last comes the finished picture. See Finish::layer.
+    [[nodiscard]] bool shows(PictureLayer layer) const;
+    [[nodiscard]] PictureLayer layerAfter(PictureLayer layer) const;
     // Textured layers for terrain drawn with `material`, which must select terrainLayersShader
     // in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps
     // into three texture arrays, the terrain's weight map into a texture sampled per pixel
@@ -1169,6 +1181,7 @@ class Pipeline final {
     LightPointState activePoints;
     bool activeContact = false;
     ScatterMode activeScatter = ScatterMode::none;
+    PictureLayer activeLayer = PictureLayer::finished;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
     bool patchesReserved = false;
     std::vector<IndirectSurface> patches;
@@ -1307,6 +1320,7 @@ class Pipeline final {
              Policy&& policy, const render::Bend* bend, FrameStats::Totals* stats,
              FieldFrame field = {}) {
         const render::Zone zone(target == UINT32_MAX ? render::ProfileName("Draw") : render::ProfileName("Draw a render target"));
+        detail::revealLayer(input, effects);
         auto* const profiler = render::Profiler::active();
         FrameStats::Totals counted;
         if (profiler && !stats)

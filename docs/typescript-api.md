@@ -786,6 +786,8 @@ export type LightMethod = 'exhaustive' | 'tiled' | 'clustered';
 export type OcclusionQuality = 'low' | 'medium' | 'high' | 'traced';
 /** Edge filter for shadow pages, from best looking to cheapest. */
 export type PageFilter = 'soft' | 'compact' | 'hard';
+/** What a camera shows instead of the finished picture, to find out why it looks as it does. */
+export type PictureLayer = 'finished' | 'brightness' | 'motion' | 'depth' | 'history' | 'headroom' | 'normals' | 'textureDetail' | 'overdraw' | 'baseColor' | 'roughness' | 'metalness' | 'occlusion' | 'emission' | 'triangles' | 'facing' | 'objects' | 'textureSpace' | 'sunMaps' | 'light' | 'faults';
 /** Steps along each ray and binary refinements of its first crossing. */
 export type ReflectionQuality = 'low' | 'medium' | 'high';
 /** One request. */
@@ -1254,7 +1256,12 @@ export interface Finish {
      */
     bloom: number;
     /**
-     * 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
+     * Show one layer of the picture.
+     * @defaultValue 'finished'
+     */
+    layer: PictureLayer;
+    /**
+     * The number of a PictureLayer, for code from before `layer`. A layer wins.
      * @defaultValue 0
      */
     debug: number;

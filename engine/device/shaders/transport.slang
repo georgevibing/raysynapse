@@ -522,6 +522,7 @@ Varying vsScene(Input v,uint object:TEXCOORD6
         o.previous=float4(0.);
     return o;
 }
+#include "picture-layers.slang"
 
 // Estimate an isotropic footprint. Hardware anisotropy and sampler bias may differ.
 float3 albedoMipColor(float2 du,float2 dv) {
@@ -631,6 +632,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 ) {
     float2 cameraPixel=i.clip.xy;
+#ifdef PHOTOMETRIC
+    bool faulty=false; // See showingFaults.
+#endif
 #ifdef SURFACE_SAMPLES
     float2 acrossX=ddx(i.coveredTint.xz),acrossY=ddy(i.coveredTint.xz);
     // Convert back to camera coordinates for lighting, fog and velocity.
@@ -734,7 +738,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // It keeps one surface for each pixel. A blended one counts from half opacity,
     // so what stands behind smoke or a pane is not replaced by a solid sheet.
     if(holds(PART_REFLECT) && frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && s.base.a<.5))) discard;
-    [branch] if(holds(PART_SURFACE) || (holds(PART_REFLECT) && frame.occlusion.y==-1.)) {
+    [branch] if((holds(PART_SURFACE) && !holds(PART_LAYERS)) || (holds(PART_REFLECT) && frame.occlusion.y==-1.)) {
         Result surface;
         float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));
         float2 packed=encodeSurface(mirrorNormal(s),mirrorRough(s),transmitting(s));
@@ -754,10 +758,13 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     // Preserve material coverage and straight alpha. Bypass all lighting
     // and exposure once the normal map and face orientation are known.
-    [branch] if(holds(PART_RARE) && inspectingSurface()) {
+    [branch] if((holds(PART_LAYERS) && holds(PART_SURFACE)) || (holds(PART_RARE) && inspectingSurface())) {
         Result inspection;
         float3 rgb=saturate(s.n*.5+.5);
         [branch] if(inspectingMip()) rgb=albedoMipColor(du,dv);
+        else [branch] if(holds(PART_LAYERS) && frame.finishBloom.y>8.)
+            rgb=pictureLayer(uint(frame.finishBloom.y),s,a.emissive.rgb*frame.reserved[1].x*frame.reserved[1].w,i.id,
+                             facePlane,front,i.uv,i.position,v);
         // Count each surviving layer once, including a blended surface regardless
         // of opacity. The diagnostic PSO adds red and skips the depth test.
         inspection.hdr=inspectingLayers()?float4(1,0,0,0):float4(rgb,s.base.a);
@@ -766,6 +773,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         inspection.lit=inspection.pigment=0;
 #endif
         return inspection;
+    }
+    // The light alone, as it falls on matte grey.
+    [branch] if(holds(PART_LAYERS) && showingLightOnly()) {
+        s.base.rgb=.5;
+        s.metal=0.;
     }
     float3 d=frame.pointPosition.xyz-i.position;
     float3 key=keyLight(a);
@@ -1316,7 +1328,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     lit=lit*frame.reserved[1].x+exposedBounce/max(s.base.rgb,1e-3);
 #endif
 #ifdef MATERIAL
-    light=max(materialColor(hostInput(a,i.position,i.normal,i.uv,tint,front),hostView(s,a),v,light),0.);
+    float3 hosted=materialColor(hostInput(a,i.position,i.normal,i.uv,tint,front),hostView(s,a),v,light);
+    [branch] if(holds(PART_LAYERS) && showingFaults()) faulty=faulty || faultyLight(hosted);
+    light=max(hosted,0.);
 #endif
     [branch] if(holds(PART_EFFECTS) && frame.fog.w>0 && !meter) {
         float path=parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz);
@@ -1382,6 +1396,10 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
         return source;
     }
+#endif
+#ifdef PHOTOMETRIC
+    [branch] if(holds(PART_LAYERS) && showingFaults())
+        light=faulty || faultyLight(light) ? float3(16,0,16) : float3(.25*dot(light,float3(.2126,.7152,.0722)));
 #endif
     Result o;
     o.hdr=float4(min(light,65000),s.base.a);

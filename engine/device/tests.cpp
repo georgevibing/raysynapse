@@ -11,7 +11,9 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -629,6 +631,16 @@ void cameraVersions() {
     require(one([](auto&) {}) == 0, "A plain frame needs no optional part");
     require(one([](auto& f) { f.finishBloom.y = 6; }) == PART_RARE, "Inspection view");
     require(one([](auto& f) { f.finishBloom.y = 5; }) == 0, "Finish views read the picture afterwards");
+    require(one([](auto& f) { f.finishBloom.y = 9; }) == 0 && one([](auto& f) { f.finishBloom.y = 33; }) == 0,
+            "The other layers have programs of their own");
+    for (const auto& entry : engine::gpu::pictureLayers()) {
+        const auto layer = entry.layer;
+        const unsigned parts = engine::gpu::detail::layerParts(PART_ALL, int(layer));
+        const bool surface = int(layer) > engine::gpu::Finish::layers && int(layer) < int(engine::gpu::PictureLayer::light);
+        require(parts == (surface ? PART_RARE | PART_COATS | PART_DETAIL | PART_CUTAWAYS | PART_SURFACE | PART_LAYERS
+                          : layer == engine::gpu::PictureLayer::light || layer == engine::gpu::PictureLayer::faults ? PART_ALL | PART_LAYERS : 0u),
+                "A layer of the surfaces has no light in its program");
+    }
     require(one([](auto& f) { f.reserved[0].y = 1; }) == PART_RARE, "Light meter");
     require(one([](auto& f) { f.reserved[1].z = 1; }) == PART_RARE, "Filtered normals");
     require(one([](auto& f) { f.pointIntensity = {0, 0, .1f, 7}; }) == PART_RARE, "Built-in point light");
@@ -1824,7 +1836,7 @@ void finish() {
         rejectFinish({.saturation = bad});
     for (float bad : {-0.01f, 1.01f, nan, inf, -inf})
         rejectFinish({.bloom = bad});
-    for (int bad : {-1, 9, 99})
+    for (int bad : {-1, 19, 31, 34, 99})
         rejectFinish({.debug = bad});
 
     for (float bad : {0.f, -1.f, nan, inf, -inf})
@@ -1879,6 +1891,48 @@ void finish() {
                 !layers.sharesHistory(normals) && layers.sharesHistory(layers) &&
                 gpu::detail::constants(packet, light, layers, 512, UINT32_MAX).finishBloom.y == 8,
             "Layer counts must not enter colour history");
+    {
+        std::set<std::string_view> names;
+        std::set<int> numbers;
+        for (const auto& entry : gpu::pictureLayers()) {
+            require(names.insert(entry.name).second && numbers.insert(int(entry.layer)).second && *entry.shows,
+                    "Every layer has a name and a number of its own");
+            require(gpu::pictureLayerNamed(entry.name) == entry.layer &&
+                        std::string_view(gpu::pictureLayerName(entry.layer)) == entry.name,
+                    "A layer is found by its name");
+            auto shown = base;
+            shown.finish.layer = entry.layer;
+            shown.finish.bloom = .3f;
+            shown.finish.defocus = 4;
+            shown.finish.sharpen = .5f;
+            shown.filterNormals = true;
+            render::ViewInput view;
+            view.sampling = render::Sampling::temporal;
+            gpu::detail::revealLayer(view, shown);
+            gpu::detail::validateFinish(shown.finish);
+            const bool plain = entry.layer == gpu::PictureLayer::finished, light = entry.layer == gpu::PictureLayer::light;
+            const bool surfaces = shown.finish.inspectsSurface(), faults = entry.layer == gpu::PictureLayer::faults;
+            require(shown.finish.debug == int(entry.layer) && (shown.finish.bloom > 0) == plain &&
+                        (shown.finish.defocus > 0) == plain && (shown.finish.sharpen > 0) == plain,
+                    "A layer leaves out what is added to the picture");
+            require((view.sampling == render::Sampling::single) == (surfaces || faults) &&
+                        bool(shown.filterNormals) == !(surfaces || light || faults),
+                    "Values of surfaces are not averaged");
+            require(gpu::detail::constants(packet, gpu::Lighting{}, shown, 512, UINT32_MAX).finishBloom.y ==
+                        float(int(entry.layer)),
+                    "The number of the layer reaches the shaders");
+        }
+        require(gpu::pictureLayers().front().layer == gpu::PictureLayer::finished && names.size() == 21, "All layers are listed");
+        require(!gpu::pictureLayerNamed("nothing") && !*gpu::pictureLayerName(gpu::PictureLayer(20)), "Unknown layers have no name");
+        auto wrong = base;
+        wrong.finish.debug = 20;
+        rejects([&] { gpu::detail::validateFinish(wrong.finish); });
+        auto grey = base, magenta = base;
+        grey.finish.debug = int(gpu::PictureLayer::light);
+        magenta.finish.debug = int(gpu::PictureLayer::faults);
+        require(!grey.sharesHistory(base) && !base.sharesHistory(grey) && !magenta.sharesHistory(grey) && grey.sharesHistory(grey),
+                "Light on grey must not enter the history of the picture");
+    }
     auto dimmer = base;
     dimmer.reflections = .5f;
     require(!dimmer.sharesHistory(base) && dimmer.sharesHistory(base, true) && !layers.sharesHistory(base, true),

@@ -78,23 +78,20 @@ Start at 0.5 and compare with 0 in motion. You can change it every frame without
 
 ### Diagnostic modes
 
-| `debug` | What to look for |
+[See the layers of a picture](picture-layers.md) explains all layers by name. `debug` takes the number of a layer. Eight have an exact colour key:
+
+| `debug` | Colours |
 |---|---|
-| 0 | Regular display |
-| 1 | Exposed linear luminance over −6 to +6 stops relative to unity. Black at zero, blue through green and yellow to red, white at 64 or above |
-| 2 | Reprojection in pixels. Red and green encode horizontal and vertical displacement over ±16 px. Blue shows speed up to 16 px |
-| 3 | View depth in metres. Logarithmic grey fades from white at the eye to black at 1,023 m |
-| 4 | History contribution. Red means zero weight. Amber to green shows increasing reuse. Check a static light and moving camera before testing a cut |
-| 5 | HDR headroom before grading. Yellow, orange and magenta begin at peak RGB values of 1, 4 and 16. Bright colours can still retain detail after tone mapping |
-| 6 | [Shaded world normals](controls.md#check-a-shading-normal). Red, green and blue encode X, Y and Z from −1 to +1. A face pointing along +Z gives approximately (128, 128, 255) |
-| 7 | [Albedo mip estimate](controls.md#check-texture-detail). Cyan 0, green 2, yellow 4, red 6, magenta 8+. Grey means one level |
-| 8 | [Camera layers](night-shift.md#find-overlapping-geometry) after cutouts and before depth rejection, including transparent surfaces. Counts saturate at 64. Requires [Quality::layerInspection](../engine/device/README.md#inspect-raster-layers) with single-frame raster. |
+| 1 `brightness` | Exposed linear luminance over −6 to +6 stops relative to unity. Black at zero, blue through green and yellow to red, white at 64 or above |
+| 2 `motion` | Reprojection in pixels. Red and green encode horizontal and vertical displacement over ±16 px. Blue shows speed up to 16 px |
+| 3 `depth` | View depth in metres. Logarithmic grey fades from white at the eye to black at 1,023 m |
+| 4 `history` | Red means zero weight. Amber to green shows increasing reuse. Check a static light and moving camera before testing a cut |
+| 5 `headroom` | HDR headroom before grading. Yellow, orange and magenta begin at peak RGB values of 1, 4 and 16. Bright colours can still retain detail after tone mapping |
+| 6 `normals` | [Shaded world normals](controls.md#check-a-shading-normal). Red, green and blue encode X, Y and Z from −1 to +1. A face pointing along +Z gives approximately (128, 128, 255) |
+| 7 `textureDetail` | [Albedo mip estimate](controls.md#check-texture-detail). Cyan 0, green 2, yellow 4, red 6, magenta 8+. Grey means one level. It estimates the footprint before anisotropy, bias or sampler clamps |
+| 8 `overdraw` | [Camera layers](night-shift.md#find-overlapping-geometry) after cutouts and before depth rejection, including transparent surfaces. Counts saturate at 64 |
 
-**Normals.** For a raster `gpu::Pipeline`, set `effects.finish.debug = gpu::Finish::shadedNormals` and `view.sampling = render::Sampling::single`. The viewer switches automatically. It shows the normal after mapping, tangent handedness and face orientation, over black and without exposure, bloom or temporal filtering. Single-frame sampling works at 1× and 4× MSAA. Disable ray tracing, meters, recentring, footprint and joint filtering first.
-
-**Texture detail.** Set `effects.finish.debug = gpu::Finish::albedoMip` under the same restrictions to inspect the base-colour map. It estimates the footprint before anisotropy, bias or sampler clamps. It cannot identify resident bytes or describe normal, emission or roughness maps.
-
-Read both on fully covered, opaque interiors. At edges and on transparent surfaces the colour mixes samples or layers. Debug modes 1 to 8 show their view without bloom.
+Read 6 to 8 on fully covered, opaque interiors. At edges and on transparent surfaces the colour mixes samples or layers.
 
 ## Cost
 

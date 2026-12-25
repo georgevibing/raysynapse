@@ -1,6 +1,7 @@
 #include "../transport.hpp"
 #include "../lobe-packing.hpp"
 #include <map>
+#include <set>
 #include "hidden.hpp"
 #include "map-scene.hpp"
 #include "../../materials/sky.hpp"
@@ -2099,7 +2100,16 @@ fn gone(p: vec3<f32>) -> f32 {
 
     // Each view is one submission. Queue writes to the shared frame, instance
     // and light buffers stay ordered with it, so views need no extra copies.
-    bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
+    std::set<int> layersMade;   // Of PictureLayer, whose programs were all there in some frame.
+    PictureLayer lastLayer{};   // In the last picture.
+    bool record(const Packet& packet, const Lighting& lights, const Effects& asked, FrameStats::Totals* stats) {
+        // The finished picture stays until the browser has compiled what draws a layer.
+        const int wanted = asked.finish.debug;
+        auto effects = asked;
+        if (wanted > Finish::layers && !repeatable && !layersMade.contains(wanted))
+            effects.finish.debug = 0;
+        lastLayer = PictureLayer(effects.finish.debug);
+        layer = {};
         std::vector<detail::FieldDispatch> schedule;
         if (field.program.graph)
             schedule = detail::fieldSchedule(field.program, packet.field);
@@ -2435,6 +2445,7 @@ fn gone(p: vec3<f32>) -> f32 {
         const auto parts = detail::cameraParts(uniforms, pageTable ? &packet.shadowWords : nullptr,
                                                packet.shadeOffset > 0, packet.generalLamps, packet.coated,
                                                fogged, packet.diffuseField != 0);
+        layer = {.parts = detail::layerParts(parts, wanted), .wait = repeatable, .hold = effects.finish.debug != wanted};
         const auto sidesOf = [&](std::span<const unsigned> ids) {
             Versions::Drawn drawn{};
             for (const auto id : ids)
@@ -2971,6 +2982,9 @@ fn gone(p: vec3<f32>) -> f32 {
             reflection.source.store(packet.camera, uniforms.reserved[1].x, {viewWidth, viewHeight},
                                     !shaded || !reflections, packet.mirror);
         }
+        if (layer.parts && !layer.missing)
+            layersMade.insert(wanted);
+        layer = {};
         skin.committed();
         skins.committed();
         lastHistoryBytes = images.temporal.bytes;
@@ -3165,6 +3179,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activePoints = impl_->lastPoints;
     activeContact = impl_->lastContact;
     activeScatter = impl_->lastScatter;
+    activeLayer = impl_->lastLayer;
     activeDiffuseBytes = impl_->lastPointBytes;
     if (!impl_->smoke.jobs.empty())
         volumeLayer = impl_->smoke.layerScale;

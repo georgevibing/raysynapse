@@ -3543,6 +3543,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activePoints = impl_->lastPoints;
     activeContact = impl_->lastContact;
     activeScatter = impl_->lastScatter;
+    activeLayer = PictureLayer(effects.finish.debug);
     if (!impl_->smoke.jobs.empty())
         volumeLayer = impl_->smoke.layerScale;
     volumeStorage = impl_->volumes.ready() ? impl_->volumes.bytes() : 0;

@@ -136,7 +136,7 @@ For options that exclude `alternateRaster` or custom shaders, leave `switchQuali
 
 ### Timing and inspection
 
-**Timing and inspection are off** because a blocking readback can hitch and diagnostic channels replace the normal picture. There is no tier entry in `raster.hpp`. With `ENGINE_STUDIO_BENCHMARK` defined consistently in the host and device, set `q.benchmark = true;` in `prepared` and read `pipeline.benchmarkSample()` when ready. There is no Effects field for timing. For single-frame inspection use `q.layerInspection = true;` and `fx.finish.debug = engine::gpu::Finish::layers;` in a separate raster host with [one profile](choose.md#one-profile-without-material-hooks). Restore `fx.finish.debug = 0;` for play.
+**Timing and inspection are off** because a blocking readback can hitch and diagnostic channels replace the normal picture. There is no tier entry in `raster.hpp`. With `ENGINE_STUDIO_BENCHMARK` defined consistently in the host and device, set `q.benchmark = true;` in `prepared` and read `pipeline.benchmarkSample()` when ready. There is no Effects field for timing. To count overdraw use `q.layerInspection = true;` and `fx.finish.layer = engine::gpu::PictureLayer::overdraw;` in a raster host with [one profile](choose.md#one-profile-without-material-hooks). [See the layers of a picture](picture-layers.md) has the others.
 
 ### Other raster settings
 

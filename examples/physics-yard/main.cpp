@@ -130,6 +130,7 @@ class PhysicsYard final : public host::Game {
     camera::Orbit follow{.distance = 4.2f, .shoulder = {.62f, .22f, 0}, .settle = .22f, .pitch = -.07f, .lens = {.frame = .6f}};
     camera::Fly fly{.lens = {.frame = .6f}};
     bool flying = false, shapes = false;
+    gpu::PictureLayer picture = gpu::PictureLayer::finished;
     render::DebugDraw draws; // What is solid, and names. Key 4.
     render::Profiler profiler; // Key 5.
     render::ProfilePanel panel;
@@ -374,12 +375,14 @@ class PhysicsYard final : public host::Game {
         const float low = float(height) / unit;
         line("Physics Yard", {32, 22}, 36);
         line(hint(), {34, 74}, 18);
-        line(mode == Mode::drive ? "W S drive   A D steer   Space handbrake   E get out   1 throw   2 bomb   Q back in time   4 shapes   5 times"
-                                 : "W A S D walk   Shift run   Space jump   E car   1 throw   2 bomb   3 let go   Q back in time   4 shapes   5 times", {34, low - 42}, 18);
+        line(mode == Mode::drive ? "W S drive   A D steer   Space handbrake   E get out   1 throw   2 bomb   Q back in time   4 shapes   5 times   6 layers"
+                                 : "W A S D walk   Shift run   Space jump   E car   1 throw   2 bomb   3 let go   Q back in time   4 shapes   5 times   6 layers", {34, low - 42}, 18);
         const auto s = world.stats();
         const auto shown = pipeline->debugDrawStats();
         if (shapes)
             line(std::to_string(s.awake) + " of " + std::to_string(s.bodies) + " bodies awake, " + std::to_string(s.milliseconds).substr(0, 4) + " ms a step, " + std::to_string(shown.lines + shown.triangles) + " shapes" + (shown.dropped ? ", no room for " + std::to_string(shown.dropped) : ""), {34, 104}, 18, {.7f, 1, .75f, 1});
+        if (picture != gpu::PictureLayer::finished)
+            line(std::string("Layer: ") + gpu::pictureLayerName(picture) + (pipeline->layerShown() == picture ? "" : ", one moment"), {34, 130}, 18, {1, .82f, .3f, 1});
         if (rewinding)
             line("Back in time", {34, 104}, 26, {1, .8f, .35f, 1});
         if (!problem.empty())
@@ -466,6 +469,8 @@ class PhysicsYard final : public host::Game {
             shapes = !shapes, world.watch(shapes, shapes);
         if (input.pressed(host::Key::digit5))
             profiler.running() ? profiler.stop() : profiler.start();
+        if (input.pressed(host::Key::digit6))
+            picture = pipeline->layerAfter(picture);
         profiler.frame();
         const render::Zone zone("Update");
         rewinding = !flying && input.down(host::Key::q) && !past.empty();
@@ -612,6 +617,7 @@ class PhysicsYard final : public host::Game {
         if (profiler.running())
             panel.corner = {float(width) - 510, 40}, panel.draw(draws, profiler);
         effects.debugDraw = &draws;
+        effects.finish.layer = picture;
         write(shot, width, height);
         pipeline->resize(width, height);
         (void)stage.sync(*pipeline);

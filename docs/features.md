@@ -119,6 +119,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Stream a level](streaming.md) | Yes | Yes | Opt-in | See guide | Set a resident budget. Include in-flight and replacement uploads. |
 | [Drive a game with an agent](agents.md) | Yes | Yes | Developer tools | See guide | Use ./dev check --all --json. Rebuilds cost time. GPU-free Linux play is unavailable. |
 | [Draw shapes and words in the world](debug-draw.md) | Yes | Yes | Opt-in | `Quality::debugDraw`, `Effects::debugDraw` | Lines, solid shapes and names for whoever makes the game, dimmed behind walls. One draw for all of them, 48 bytes for each line or triangle. Up to 65,536 a view. Nothing without shapes. |
+| [See the layers of a picture](picture-layers.md) | Yes | Yes | Developer tools | See guide | Show colour, roughness, light, shadow maps, texture levels, overdraw or broken numbers alone, by name or with a key. Nothing while off. Ray tracing has the layers of the light only. |
 | [Find what makes a frame slow](profiler.md) | Yes | Yes | Opt-in | See guide | Times of the game and of every pass, what holds the frame back, and why it stuttered. On the screen, in code and as a file for a timeline viewer. Browsers round to 0.1 ms. |
 | [Count what each camera draws](frame-stats.md) | Yes | Yes | Opt-in | See guide | Draws, triangles and target memory on the processor. A cap for the frame rate. |
 | [Run particles](fx.md) | Yes | Yes | Opt-in | See guide | Use an explicit particle budget. Simulation and draw costs scale with live count. |

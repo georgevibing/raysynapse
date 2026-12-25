@@ -110,6 +110,7 @@ const sources = [
   ["Features", "Game kit", "reach", "Quality tiers and touch", "docs/reach.md", "Fit each device and play with fingers."],
   ["Features", "Game kit", "devices", "Devices and browsers", "docs/devices.md", "Where the players run and how to test a device."],
   ["Features", "Game kit", "loading", "Loading", "docs/loading.md", "Load without freezing the frame."],
+  ["Features", "Game kit", "picture-layers", "See the layers of a picture", "docs/picture-layers.md", "Colour, roughness, light or shadow maps alone, to find what looks wrong."],
   ["Features", "Game kit", "profiler", "Find what makes a frame slow", "docs/profiler.md", "Times of the game and the graphics card, and why it stuttered."],
   ["Features", "Game kit", "frame-stats", "Frame statistics", "docs/frame-stats.md", "Count draws and triangles, and cap the frame rate."],
   ["Features", "Game kit", "debug-draw", "Shapes and words in the world", "docs/debug-draw.md", "See what your game thinks: colliders, ways, ranges and names."],

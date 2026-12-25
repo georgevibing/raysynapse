@@ -4,7 +4,7 @@
 
 ## See inside a running game
 
-25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw` · MacBook Air M5, native and Chromium with WebGPU; Windows and Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [How it works](engineering/how-it-works.md#the-profiler)
+25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw`, `Finish::layer` · MacBook Air M5, native and Chromium with WebGPU; Windows and Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [Picture layers](picture-layers.md) · [How it works](engineering/how-it-works.md#the-profiler)
 
 **Outcome.** A game shows where the time of a frame goes, what holds it back and why it stuttered. It draws shapes and words in the world, dimmed behind walls, and the physics shows its colliders, joints, contacts and questions with them. [Physics Yard](../examples/physics-yard/README.md) has both on keys **4** and **5**.
 
@@ -15,6 +15,8 @@
 | 487 files of the lobe and shade checks against `main` in Chromium, with everything off | 453 the same to the byte. The other 34 use probe light and differ between two runs of `main` in the same way |
 | Fog and reflection pictures | The same results as `main`, with its known failures |
 | D3D12 pass times and markers | Compile. Not yet seen on a Windows computer |
+| Picture layers in Physics Yard at High, all of them in turn | Each shows what its name says. The finished picture is back after the last |
+| Picture layers on D3D12, and with a surface shader on 4x samples | Compile. Not yet seen |
 
 | Cost | Native | WebAssembly |
 |---|---:|---:|
@@ -24,6 +26,8 @@
 | 14,142 records of physics shapes at 1280 by 720 | | 0.28 ms of the graphics card |
 
 **Found on the way.** The raw times of the passes overlap on this graphics card and counted some moments twice. Each pass now gets the time that it adds. Chromium gives several zones the same start, so the tree follows the order in which they ended. Bodies with a moved weight or another size were missing from the old lines of the physics too.
+
+**Layers and Apple's compiler.** The first version had the layers in every camera program. The marks check then failed on a Mac: the Metal compiler stopped with a fatal error in the program for a cut-out surface shader, twice in a row. The layers now have programs of their own, made on demand, and the check passes. `light` needs about a second when it is first shown, layers of the surfaces less.
 
 ## Find the way
 

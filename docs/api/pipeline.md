@@ -178,7 +178,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `float contrast = 1` — Display-linear contrast about 0.18 in [0.5, 2].
 - `float saturation = 1` — Display-linear chroma scale in [0, 2].
 - `float bloom = 0` — Local HDR bloom in [0, 1].
-- `int debug = 0` — 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
+- `PictureLayer layer = PictureLayer::finished` — Show one layer of the picture.
+- `int debug = 0` — The number of a PictureLayer, for code from before `layer`. A layer wins.
 - `float focusDistance = 1` — Depth in metres that stays sharp. See docs/game-optics.md.
 - `float defocus = 0` — Focus blur: radius in pixels at an endless distance, in [0, 128].
 - `float shutter = 0` — Motion blur: how many frames of motion one streak covers, in [0, 8].
@@ -187,7 +188,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `BloomFilter bloomFilter = BloomFilter::local` — pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom). Requires Quality::bloomPyramid. local keeps the original filter.
 - `float sharpen = 0` — Contrast-adaptive sharpening of the finished scene in [0, 1], before bloom and the HUD. Zero turns it off. Requires Quality::outputPass.
 - `void blur(const render::LensBlur& lens)` — Takes the focus and motion blur of a camera lens, as camera::Director::frame gives them.
-- `bool inspectsSurface() const`
+- `bool inspectsSurface() const` — Whether the camera shows a value of the surfaces, without any light.
 
 ### `engine::gpu::Effects`
 - `glm::vec3 center{0}` — World-space focus point (metres) for the non-cascaded sun shadow map.
@@ -336,6 +337,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `MaterialMapVersion cacheMaterialMaps(std::span<const MaterialMap> maps)` — A fresh nonempty replacement. A stale, foreign or unsubmitted version returns false without changing state.
 - `bool selectMaterialMaps(const MaterialMapVersion& version, bool enabled)`
 - `SceneStorage edit(const render::SceneEdit& change)` — The caller appended to the scene or rewrote part of it. Call between frames, after changing the arrays and before the next draw. Returns without waiting for the GPU: frames already submitted finish with the old data, and storage they still read is released when they are done. Throws std::invalid_argument before anything changes when the edit is not usable, and std::length_error naming the limit when the scene outgrows the device. D3D12 reports texture data that does not match its size as std::runtime_error, also before any change. Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. With Quality::skinning, add or remove the actor before the call. A setup that did not follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a storage buffer throws std::length_error, both before anything changes.
+- `PictureLayer layerShown() const noexcept` — The layer in the last picture.
+- `bool shows(PictureLayer layer) const` — Whether this pipeline can show a layer, and the next one that it can show, for a key that goes through them.
+- `PictureLayer layerAfter(PictureLayer layer) const`
 - `std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers, const render::Terrain& terrain)` — Textured layers for terrain drawn with `material`, which must select terrainLayersShader in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps into three texture arrays, the terrain's weight map into a texture sampled per pixel and the factors into a small buffer; the host can free its data after the call. Between frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming the layer and field (render::checkTerrainLayers), the material or the setting before anything changes. At most 4 materials; calling it again for a material replaces its layers. Returns the bytes uploaded. Needs Tracing::raster and Quality::materialMaps = false.
 - `std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows)` — Send a rectangle of the terrain's weight map after Terrain::paint changed it, in samples. Between frames. Does not wait for the GPU. Returns the bytes uploaded, 4 a sample.
 - `std::uint64_t paint(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride = 0)` — Write a rectangle of a picture from Quality::hostPictures, for the next frame and every one after it. Between frames, as often as you like. `pixels` holds the rows from the first, 1 byte a texel for Picture::r8 and 4 for rgba8, and is free after the call. With `stride`, the texels from one row to the next, it can be a part of a larger array. Does not wait for the GPU. Throws std::invalid_argument before anything changes. Returns the bytes taken.

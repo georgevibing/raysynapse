@@ -2050,6 +2050,18 @@ Guide: [Draw shapes and words in the world](../debug-draw.md).
 
 **Letters** are strokes on a grid of 4 by 6, drawn for this file. They become lines in the plane of the camera, sized by their distance.
 
+## Picture layers
+
+Guide: [See the layers of a picture](../picture-layers.md).
+
+**Sources.** [Names](../../engine/device/picture-layers.hpp) · [Shader](../../engine/device/shaders/picture-layers.slang) · [Programs of the browser](../../engine/device/webgpu/scene-pass.cpp) · [Tests](../../engine/device/tests.cpp)
+
+**Where a layer is taken.** The camera programs work out the surface of a pixel first: its maps, its host shader and the way it faces. A layer of the surfaces ends the program there and writes display colours. The resolve passes them on without tone mapping, history or sky. `light` replaces colour and metal by grey and goes on. `faults` goes on too and tests the bits of the result, because a compiler may assume that every number is finite. Layers 1 to 5 are colours of the resolve.
+
+**What is turned off.** `revealLayer` runs before anything else in a view. It takes out averages over frames and footprints for layers that show values, and sharpening, bloom and lens blur for all of them.
+
+**Programs in a browser.** The largest camera program is close to what Apple's compiler accepts: with the layers in it, one with a surface shader made that compiler stop. So no usual program has them. Every program remembers how it was made. When a view shows a layer, the draw loop asks for the same program with other parts: only the surface and the layer, or the light as well. The view shows the finished picture until every program it drew with has its other version. On D3D12 the code is in all programs behind a branch.
+
 ## The profiler
 
 Guide: [Find what makes a frame slow](../profiler.md).

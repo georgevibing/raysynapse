@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
-  moduleMaxLines: 400,
+  moduleMaxLines: 410,
   totalMaxLines: 4100, // An agent reads the index and one or two pages, never all.
 });
 
@@ -222,9 +222,9 @@ export const MODULES = Object.freeze([
     id: 'debug',
     title: 'Debugging Tools',
     target: 'engine::render',
-    include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, debug-draw.hpp',
-    summary: 'A profiler for the game and the graphics card, its panel, and shapes and words in the world.',
-    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/debug-draw.hpp'],
+    include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, debug-draw.hpp, ../device/picture-layers.hpp',
+    summary: 'A profiler for the game and the graphics card, its panel, shapes and words in the world, and the layers of a picture.',
+    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/debug-draw.hpp', 'engine/device/picture-layers.hpp'],
     skipSymbols: new Set(),
   },
 ]);

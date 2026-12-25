@@ -112,6 +112,27 @@ static_assert(unsigned(engine::gpu::OcclusionQuality::traced) == 3);
 static_assert(unsigned(engine::gpu::PageFilter::soft) == 0);
 static_assert(unsigned(engine::gpu::PageFilter::compact) == 1);
 static_assert(unsigned(engine::gpu::PageFilter::hard) == 2);
+static_assert(unsigned(engine::gpu::PictureLayer::finished) == 0);
+static_assert(unsigned(engine::gpu::PictureLayer::brightness) == 1);
+static_assert(unsigned(engine::gpu::PictureLayer::motion) == 2);
+static_assert(unsigned(engine::gpu::PictureLayer::depth) == 3);
+static_assert(unsigned(engine::gpu::PictureLayer::history) == 4);
+static_assert(unsigned(engine::gpu::PictureLayer::headroom) == 5);
+static_assert(unsigned(engine::gpu::PictureLayer::normals) == 6);
+static_assert(unsigned(engine::gpu::PictureLayer::textureDetail) == 7);
+static_assert(unsigned(engine::gpu::PictureLayer::overdraw) == 8);
+static_assert(unsigned(engine::gpu::PictureLayer::baseColor) == 9);
+static_assert(unsigned(engine::gpu::PictureLayer::roughness) == 10);
+static_assert(unsigned(engine::gpu::PictureLayer::metalness) == 11);
+static_assert(unsigned(engine::gpu::PictureLayer::occlusion) == 12);
+static_assert(unsigned(engine::gpu::PictureLayer::emission) == 13);
+static_assert(unsigned(engine::gpu::PictureLayer::triangles) == 14);
+static_assert(unsigned(engine::gpu::PictureLayer::facing) == 15);
+static_assert(unsigned(engine::gpu::PictureLayer::objects) == 16);
+static_assert(unsigned(engine::gpu::PictureLayer::textureSpace) == 17);
+static_assert(unsigned(engine::gpu::PictureLayer::sunMaps) == 18);
+static_assert(unsigned(engine::gpu::PictureLayer::light) == 32);
+static_assert(unsigned(engine::gpu::PictureLayer::faults) == 33);
 static_assert(unsigned(engine::gpu::ReflectionQuality::low) == 0);
 static_assert(unsigned(engine::gpu::ReflectionQuality::medium) == 1);
 static_assert(unsigned(engine::gpu::ReflectionQuality::high) == 2);
@@ -238,13 +259,14 @@ static_assert(kindOf<decltype(engine::gpu::Cutaway::softness)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::Cutaway::margin)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::Cutaway::strength)>() == Kind::f32);
 
-static_assert(complete<engine::gpu::Finish>({PACKAGE_FIELD(engine::gpu::Finish, filmic), PACKAGE_FIELD(engine::gpu::Finish, temperature), PACKAGE_FIELD(engine::gpu::Finish, contrast), PACKAGE_FIELD(engine::gpu::Finish, saturation), PACKAGE_FIELD(engine::gpu::Finish, bloom), PACKAGE_FIELD(engine::gpu::Finish, debug), PACKAGE_FIELD(engine::gpu::Finish, focusDistance), PACKAGE_FIELD(engine::gpu::Finish, defocus), PACKAGE_FIELD(engine::gpu::Finish, shutter), PACKAGE_FIELD(engine::gpu::Finish, maxBlurPixels), PACKAGE_FIELD(engine::gpu::Finish, coverageBloom), PACKAGE_FIELD(engine::gpu::Finish, bloomFilter), PACKAGE_FIELD(engine::gpu::Finish, sharpen)}),
+static_assert(complete<engine::gpu::Finish>({PACKAGE_FIELD(engine::gpu::Finish, filmic), PACKAGE_FIELD(engine::gpu::Finish, temperature), PACKAGE_FIELD(engine::gpu::Finish, contrast), PACKAGE_FIELD(engine::gpu::Finish, saturation), PACKAGE_FIELD(engine::gpu::Finish, bloom), PACKAGE_FIELD(engine::gpu::Finish, layer), PACKAGE_FIELD(engine::gpu::Finish, debug), PACKAGE_FIELD(engine::gpu::Finish, focusDistance), PACKAGE_FIELD(engine::gpu::Finish, defocus), PACKAGE_FIELD(engine::gpu::Finish, shutter), PACKAGE_FIELD(engine::gpu::Finish, maxBlurPixels), PACKAGE_FIELD(engine::gpu::Finish, coverageBloom), PACKAGE_FIELD(engine::gpu::Finish, bloomFilter), PACKAGE_FIELD(engine::gpu::Finish, sharpen)}),
               "packages/raysynapse/generate.mjs missed a field of engine::gpu::Finish");
 static_assert(kindOf<decltype(engine::gpu::Finish::filmic)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::Finish::temperature)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::Finish::contrast)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::Finish::saturation)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::Finish::bloom)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::gpu::Finish::layer)>() == Kind::enum_);
 static_assert(kindOf<decltype(engine::gpu::Finish::debug)>() == Kind::i32);
 static_assert(kindOf<decltype(engine::gpu::Finish::focusDistance)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::Finish::defocus)>() == Kind::f32);
@@ -665,7 +687,7 @@ inline constexpr std::uint32_t layout[]{
     sizeof(engine::gpu::Effects), std::uint32_t(offsetof(engine::gpu::Effects, center)), std::uint32_t(offsetof(engine::gpu::Effects, extent)), std::uint32_t(offsetof(engine::gpu::Effects, bias)), std::uint32_t(offsetof(engine::gpu::Effects, penumbra)), std::uint32_t(offsetof(engine::gpu::Effects, indirect)), std::uint32_t(offsetof(engine::gpu::Effects, bounceRadius)), std::uint32_t(offsetof(engine::gpu::Effects, feedback)), std::uint32_t(offsetof(engine::gpu::Effects, reflections)), std::uint32_t(offsetof(engine::gpu::Effects, shadows)), std::uint32_t(offsetof(engine::gpu::Effects, samples)), std::uint32_t(offsetof(engine::gpu::Effects, environmentScale)), std::uint32_t(offsetof(engine::gpu::Effects, measurement)), std::uint32_t(offsetof(engine::gpu::Effects, channel)), std::uint32_t(offsetof(engine::gpu::Effects, traceLocalShadows)), std::uint32_t(offsetof(engine::gpu::Effects, filterNormals)), std::uint32_t(offsetof(engine::gpu::Effects, continuousLighting)), std::uint32_t(offsetof(engine::gpu::Effects, preciseShadowDepth)), std::uint32_t(offsetof(engine::gpu::Effects, extendSunReceivers)), std::uint32_t(offsetof(engine::gpu::Effects, jointFiltering)), std::uint32_t(offsetof(engine::gpu::Effects, exposedPeak)), std::uint32_t(offsetof(engine::gpu::Effects, finish)), std::uint32_t(offsetof(engine::gpu::Effects, recenter)), std::uint32_t(offsetof(engine::gpu::Effects, guardHistory)), std::uint32_t(offsetof(engine::gpu::Effects, exposure)), std::uint32_t(offsetof(engine::gpu::Effects, ambientOcclusion)), std::uint32_t(offsetof(engine::gpu::Effects, contactShadows)), std::uint32_t(offsetof(engine::gpu::Effects, fog)), std::uint32_t(offsetof(engine::gpu::Effects, screenReflections)), std::uint32_t(offsetof(engine::gpu::Effects, outlines)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::gpu::Effects::outlines){}.size()), std::uint32_t(offsetof(engine::gpu::Effects, outlineMargin)), std::uint32_t(offsetof(engine::gpu::Effects, cutaways)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::gpu::Effects::cutaways){}.size()), std::uint32_t(offsetof(engine::gpu::Effects, indirectGrid)), std::uint32_t(offsetof(engine::gpu::Effects, disableLobes)), std::uint32_t(offsetof(engine::gpu::Effects, scatterBlur)), std::uint32_t(offsetof(engine::gpu::Effects, diffuseLight)), std::uint32_t(offsetof(engine::gpu::Effects, lightPoints)), std::uint32_t(offsetof(engine::gpu::Effects, diffuseSamples)),
     sizeof(engine::gpu::Outline), std::uint32_t(offsetof(engine::gpu::Outline, line)), std::uint32_t(offsetof(engine::gpu::Outline, hiddenLine)), std::uint32_t(offsetof(engine::gpu::Outline, fill)), std::uint32_t(offsetof(engine::gpu::Outline, hiddenFill)), std::uint32_t(offsetof(engine::gpu::Outline, width)),
     sizeof(engine::gpu::Cutaway), std::uint32_t(offsetof(engine::gpu::Cutaway, position)), std::uint32_t(offsetof(engine::gpu::Cutaway, radius)), std::uint32_t(offsetof(engine::gpu::Cutaway, softness)), std::uint32_t(offsetof(engine::gpu::Cutaway, margin)), std::uint32_t(offsetof(engine::gpu::Cutaway, strength)),
-    sizeof(engine::gpu::Finish), std::uint32_t(offsetof(engine::gpu::Finish, filmic)), std::uint32_t(offsetof(engine::gpu::Finish, temperature)), std::uint32_t(offsetof(engine::gpu::Finish, contrast)), std::uint32_t(offsetof(engine::gpu::Finish, saturation)), std::uint32_t(offsetof(engine::gpu::Finish, bloom)), std::uint32_t(offsetof(engine::gpu::Finish, debug)), std::uint32_t(offsetof(engine::gpu::Finish, focusDistance)), std::uint32_t(offsetof(engine::gpu::Finish, defocus)), std::uint32_t(offsetof(engine::gpu::Finish, shutter)), std::uint32_t(offsetof(engine::gpu::Finish, maxBlurPixels)), std::uint32_t(offsetof(engine::gpu::Finish, coverageBloom)), std::uint32_t(offsetof(engine::gpu::Finish, bloomFilter)), std::uint32_t(offsetof(engine::gpu::Finish, sharpen)),
+    sizeof(engine::gpu::Finish), std::uint32_t(offsetof(engine::gpu::Finish, filmic)), std::uint32_t(offsetof(engine::gpu::Finish, temperature)), std::uint32_t(offsetof(engine::gpu::Finish, contrast)), std::uint32_t(offsetof(engine::gpu::Finish, saturation)), std::uint32_t(offsetof(engine::gpu::Finish, bloom)), std::uint32_t(offsetof(engine::gpu::Finish, layer)), std::uint32_t(offsetof(engine::gpu::Finish, debug)), std::uint32_t(offsetof(engine::gpu::Finish, focusDistance)), std::uint32_t(offsetof(engine::gpu::Finish, defocus)), std::uint32_t(offsetof(engine::gpu::Finish, shutter)), std::uint32_t(offsetof(engine::gpu::Finish, maxBlurPixels)), std::uint32_t(offsetof(engine::gpu::Finish, coverageBloom)), std::uint32_t(offsetof(engine::gpu::Finish, bloomFilter)), std::uint32_t(offsetof(engine::gpu::Finish, sharpen)),
     sizeof(engine::gpu::Exposure), std::uint32_t(offsetof(engine::gpu::Exposure, mode)), std::uint32_t(offsetof(engine::gpu::Exposure, compensation)), std::uint32_t(offsetof(engine::gpu::Exposure, minimum)), std::uint32_t(offsetof(engine::gpu::Exposure, maximum)), std::uint32_t(offsetof(engine::gpu::Exposure, brighter)), std::uint32_t(offsetof(engine::gpu::Exposure, darker)), std::uint32_t(offsetof(engine::gpu::Exposure, low)), std::uint32_t(offsetof(engine::gpu::Exposure, high)), std::uint32_t(offsetof(engine::gpu::Exposure, seconds)),
     sizeof(engine::gpu::AmbientOcclusion), std::uint32_t(offsetof(engine::gpu::AmbientOcclusion, enabled)), std::uint32_t(offsetof(engine::gpu::AmbientOcclusion, radius)), std::uint32_t(offsetof(engine::gpu::AmbientOcclusion, strength)), std::uint32_t(offsetof(engine::gpu::AmbientOcclusion, quality)),
     sizeof(engine::gpu::ContactShadows), std::uint32_t(offsetof(engine::gpu::ContactShadows, enabled)), std::uint32_t(offsetof(engine::gpu::ContactShadows, strength)), std::uint32_t(offsetof(engine::gpu::ContactShadows, thickness)),

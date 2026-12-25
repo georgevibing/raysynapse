@@ -828,7 +828,7 @@ Resolved psResolve(float4 position:SV_Position) {
             bloomExposureScale=state.y/frame.reserved[1].x;
         float luminance=dot(exposed,float3(.2126,.7152,.0722));
         int debugMode=int(frame.finishBloom.y+.5);
-        if(frame.finishBloom.z>0. && debugMode>0) {
+        if(frame.finishBloom.z>0. && debugMode>0 && debugMode<32) {
             o.display=float4(finishDebug(debugMode,exposed,mv,historyWeight),-1);
         } else {
             [branch] if(frame.finishBloom.z>0. && frame.finishBloom.x>0.)
@@ -842,7 +842,7 @@ Resolved psResolve(float4 position:SV_Position) {
     } else {
         float3 exposed=max(0,value*frame.ambientExposure.w);
         int debugMode=int(frame.finishBloom.y+.5);
-        if(debugMode>0) {
+        if(debugMode>0 && debugMode<32) {
             o.display=float4(finishDebug(debugMode,exposed,mv,historyWeight),1);
         } else {
             [branch] if(frame.finishBloom.x>0.)

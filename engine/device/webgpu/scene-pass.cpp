@@ -330,6 +330,52 @@ void ScenePass::bindCollected(const Buffer& drawn, const Buffer& pool, const Buf
     collected.arguments = arguments;
 }
 
+// A program borrows its parts. This keeps them, because it may start later or be asked for before it is ready.
+struct Recipe {
+    PipelineLayout layout;
+    ShaderModule vertex, fragment;
+    std::vector<TextureFormat> colors;
+    std::string vs, ps;
+    bool fullscreen;
+    DepthBias bias;
+    bool invalidateMotion;
+    unsigned samples;
+    bool reversed;
+    unsigned mask;
+    bool countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth;
+    unsigned parts;
+    bool bakedLight, marks, collects, transparent, bothSides, lines;
+    Recipe(const Program& of, bool transparent, bool bothSides, bool lines)
+        : layout(of.layout), vertex(of.vertex), fragment(of.fragment), colors(of.colors.begin(), of.colors.end()), vs(of.vs),
+          ps(of.ps), fullscreen(of.fullscreen), bias(of.bias), invalidateMotion(of.invalidateMotion), samples(of.samples),
+          reversed(of.reversed), mask(of.mask), countLayers(of.countLayers), emitterPass(of.emitterPass), thin(of.thin),
+          splitCoverage(of.splitCoverage), depthFirst(of.depthFirst), afterDepth(of.afterDepth), parts(of.parts),
+          bakedLight(of.bakedLight), marks(of.marks), collects(of.collects), transparent(transparent), bothSides(bothSides),
+          lines(lines) {}
+    [[nodiscard]] Program program(unsigned with) const {
+        return {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidateMotion, samples, reversed, mask,
+                countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth, with, bakedLight, marks, collects};
+    }
+    // Whether it shades surfaces for the camera. The reflection pass records them for itself.
+    [[nodiscard]] bool camera() const {
+        return ps == "psScene" && !countLayers && !lines && (parts == ~0u || !(parts & gpu::detail::PART_SURFACE));
+    }
+};
+
+const Prepared& ScenePass::layered(const Prepared& program) const {
+    if (!layer.parts || !program.state || !program.state->recipe || !program.state->recipe->camera())
+        return program;
+    const auto& recipe = *program.state->recipe;
+    auto& other = program.state->layers[layer.parts];
+    if (!other)
+        other = std::make_shared<Prepared>(pipeline(recipe.program(layer.parts), recipe.transparent, recipe.bothSides, false, false));
+    if (!layer.wait && !other->ready()) {
+        ++layer.missing;
+        return program;
+    }
+    return layer.hold ? program : *other;
+}
+
 Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides, bool lines,
                              bool counted, const Prepared* after, bool begin) const {
     auto result = single(program, transparent, bothSides, lines, counted, after, begin);
@@ -359,20 +405,10 @@ Prepared ScenePass::single(const Program& program, bool transparent, bool bothSi
                            bool counted, const Prepared* after, bool begin) const {
     Prepared result;
     result.state = std::make_shared<Prepared::State>();
-    // The program borrows its parts. Keep them, it may start later or be asked for before it is ready.
-    const auto make = [gpu = gpu, most = limits.maxColorAttachments, layout = program.layout, vertex = program.vertex,
-                       fragment = program.fragment, colors = std::vector(program.colors.begin(), program.colors.end()),
-                       vs = std::string(program.vs), ps = std::string(program.ps), fullscreen = program.fullscreen,
-                       bias = program.bias, invalidate = program.invalidateMotion, samples = program.samples,
-                       reversed = program.reversed, mask = program.mask, count = program.countLayers,
-                       emitter = program.emitterPass, thin = program.thin, split = program.splitCoverage,
-                       depthFirst = program.depthFirst, afterDepth = program.afterDepth, parts = program.parts,
-                       baked = program.bakedLight, marks = program.marks, collects = program.collects, transparent, bothSides,
-                       lines](std::function<void(RenderPipeline)> later) {
-        return build(gpu, most,
-                     {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidate, samples,
-                      reversed, mask, count, emitter, thin, split, depthFirst, afterDepth, parts, baked, marks, collects},
-                     transparent, bothSides, lines, std::move(later));
+    const auto recipe = std::make_shared<const Recipe>(program, transparent, bothSides, lines);
+    result.state->recipe = recipe;
+    const auto make = [gpu = gpu, most = limits.maxColorAttachments, recipe](std::function<void(RenderPipeline)> later) {
+        return build(gpu, most, recipe->program(recipe->parts), recipe->transparent, recipe->bothSides, recipe->lines, std::move(later));
     };
     result.state->now = [make] { return make({}); };
     // The queue holds this, so it must not hold the queue.
@@ -909,7 +945,7 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
     pass.SetBindGroup(3, collected.corners);
     for (const auto id : stand) {
         const auto& m = materials.at(draws[id].material);
-        const auto& program = pipelineSet[m.doubleSided ? 1 : 0];
+        const auto& program = layered(pipelineSet[m.doubleSided ? 1 : 0]);
         pass.SetPipeline(program.collecting());
         pass.SetBindGroup(1, m.maps);
         if (lobed)
@@ -941,7 +977,7 @@ void ScenePass::drawOwn(const RenderPassEncoder& pass, std::span<const unsigned>
             if (active != side) {
                 if (lines || active == 2)
                     pass.SetIndexBuffer(lines ? wireIndices : indices, IndexFormat::Uint32);
-                pass.SetPipeline(lines ? *wire : pipelineSet[side]);
+                pass.SetPipeline(lines ? *wire : layered(pipelineSet[side]));
                 active = side;
             }
             pass.SetBindGroup(1, m.maps);

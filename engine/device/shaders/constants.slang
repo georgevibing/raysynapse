@@ -30,18 +30,21 @@ static const uint PART_PROBES=2048u;  // The search for probes at every pixel. W
 static const uint PART_CUTAWAYS=8192u; // Soft holes in what hides a place. See cutaway.slang.
 static const uint PART_CONTACT=16384u; // Contact shadows of the sun. See contact-shadows.slang.
 static const uint PART_SURFACE=4096u; // The reflection pass alone: only the surface it records. No other frame has it.
+static const uint PART_LAYERS=32768u; // A layer of the picture. With PART_SURFACE nothing else. See layerParts.
 #ifdef WEB
 [[vk::constant_id(14)]] const uint cameraParts = 28639u;
 #elif defined(SURFACE_ONLY)
 static const uint cameraParts = 13571u; // detail::surfaceParts of all.
 #else
-static const uint cameraParts = 28639u;
+static const uint cameraParts = 61407u;
 #endif
 bool holds(uint part) { return (cameraParts&part)!=0u; }
-// Mirrors Finish::inspectsSurface. The mode is uniform across a draw.
+// Mirrors PictureLayer and Finish::inspectsSurface. The mode is uniform across a draw.
 bool inspectingMip() { return frame.finishBloom.y==7.; }
 bool inspectingLayers() { return frame.finishBloom.y==8.; }
-bool inspectingSurface() { return frame.finishBloom.y>=6.; }
+bool inspectingSurface() { return frame.finishBloom.y>=6. && frame.finishBloom.y<32.; }
+bool showingLightOnly() { return frame.finishBloom.y==32.; }
+bool showingFaults() { return frame.finishBloom.y==33.; }
 float2 projectUV(float4 clip) {
     return clip.xy/max(1e-6,clip.w)*float2(.5,-.5)+.5;
 }
