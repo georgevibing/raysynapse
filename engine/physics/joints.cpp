@@ -56,6 +56,7 @@ Joint WorldData::addTie(Tie tie) {
         index = std::uint32_t(ties.size());
         ties.emplace_back();
     }
+    made = nullptr;
     tie.version = ++versions;
     system.AddConstraint(tie.constraint);
     wakeTie(tie);
@@ -70,8 +71,40 @@ void WorldData::removeTie(std::uint32_t index) {
     if (tie.b && !tie.settings.touch)
         part(tie.a.slot, tie.b.slot, false);
     system.RemoveConstraint(tie.constraint);
+    made = nullptr;
     tie = {};
     freeTies.push_back(index);
+}
+void WorldData::moveTie(Tie& tie, const JPH::BodyID& body, JPH::Vec3 by) {
+    tie.constraint->NotifyShapeChanged(body, by);
+    const bool first = tie.constraint->GetBody1()->GetID() == body;
+    const auto move = [&](JPH::RVec3& one, JPH::RVec3& two) { (first ? one : two) -= by; };
+    switch (tie.type) {
+    case Tie::Type::weld: {
+        auto& s = static_cast<JPH::FixedConstraintSettings&>(*tie.how);
+        return move(s.mPoint1, s.mPoint2);
+    }
+    case Tie::Type::pin: {
+        auto& s = static_cast<JPH::PointConstraintSettings&>(*tie.how);
+        return move(s.mPoint1, s.mPoint2);
+    }
+    case Tie::Type::hinge: {
+        auto& s = static_cast<JPH::HingeConstraintSettings&>(*tie.how);
+        return move(s.mPoint1, s.mPoint2);
+    }
+    case Tie::Type::slider: {
+        auto& s = static_cast<JPH::SliderConstraintSettings&>(*tie.how);
+        return move(s.mPoint1, s.mPoint2);
+    }
+    case Tie::Type::rope: {
+        auto& s = static_cast<JPH::DistanceConstraintSettings&>(*tie.how);
+        return move(s.mPoint1, s.mPoint2);
+    }
+    case Tie::Type::limb: {
+        auto& s = static_cast<JPH::SwingTwistConstraintSettings&>(*tie.how);
+        return move(s.mPosition1, s.mPosition2);
+    }
+    }
 }
 void WorldData::wakeTie(const Tie& tie) {
     for (const auto body : {tie.a, tie.b})
@@ -134,13 +167,15 @@ bool WorldData::snapped(const Tie& tie) const {
 } // namespace detail
 using namespace detail;
 
-static Joint tie(WorldData& world, Tie::Type type, Body a, Body b, const JointSettings& settings, JPH::TwoBodyConstraint* made) {
+static Joint tie(WorldData& world, Tie::Type type, Body a, Body b, const JointSettings& settings, JPH::Ref<JPH::TwoBodyConstraint> made) {
     if (settings.rounds) {
         made->SetNumVelocityStepsOverride(JPH::uint(settings.rounds));
         made->SetNumPositionStepsOverride(JPH::uint(std::max(1, settings.rounds / 4)));
     }
     Tie out;
-    out.type = type, out.a = a, out.b = b, out.settings = settings, out.constraint = made;
+    out.type = type, out.a = a, out.b = b, out.settings = settings;
+    out.how = static_cast<JPH::TwoBodyConstraintSettings*>(made->GetConstraintSettings().GetPtr());
+    out.constraint = out.how->Create(*made->GetBody1(), *made->GetBody2());
     return world.addTie(std::move(out));
 }
 Joint World::join(Body a, Body b, const Weld&, const JointSettings& settings) {

@@ -1839,6 +1839,30 @@ Guides: [Bodies that fall and collide](../physics.md), [A character that walks](
 
 **Levels.** `LevelBodies` splits the work: reading the nodes, making the shapes and adding the bodies. Shapes take the time, belong to no world and can be made on any thread. Bodies are added in batches that are sorted into the search tree at once.
 
+### Saves of the physics
+
+**Two halves.** A save has a list of what there is (bodies, their settings, joints) and a list of how it moves. The first half changes only when a body or a joint does, so saves share it.
+
+**All that a step reads.** Jolt can write its state, but leaves out what a game sets: springs and limits of motors, gravity of a body, the order of joints, the free places in its list of bodies and the friction that a tyre had in the last step. The world keeps these and puts them back in the same order, because the order of work changes the last digits.
+
+**Joints from one description.** A joint that is built from places in the world rounds differently after its bodies moved. So each joint is made from places inside its two bodies from the start, and is built again from the same numbers.
+
+**Names.** A body is a slot and a version. The world hands out the slots itself, so a body that comes back has its old handle, and one that came later has none.
+
+**Read first, change later.** `load` checks a sum over all bytes, reads the whole list and finds a shape for every body before it touches the world. A shape is compared by a short number made from its geometry.
+
+### Things that break
+
+**One body until it is hit.** All pieces are one compound, so a wall costs as much as a box. The part that keeps its hold, or the largest one, keeps the body with its handle and its joints. Others become bodies of their own, with the speed that their place in the old one had.
+
+**Joints from faces.** Two pieces hold each other where their faces lie against each other. The area of the common part is the strength of the joint, by the average of all. Contact with an edge or a corner counts only for a piece that has nothing better.
+
+**A blow.** It counts fully within the size of a piece and falls with the square of the distance beyond, so four times the blow makes a hole twice as wide. Each joint remembers what it took. Blows below 15% of its strength leave no trace, so nothing breaks because somebody leans on it.
+
+**Who goes on.** The step that finds the contact treats a wall as if nothing could move it, and the ball loses all its speed. Once the wall gave way, what is left of the blow after the joints took theirs is shared between the two by weight. So a car keeps nearly all of it and a ball little.
+
+**Weight.** With `carries`, the weight of each piece flows through the joints to where the wall is held, as current flows through wires. A joint that has to carry too much breaks, one round in each update, so a roof comes down in steps. It counts weight and no leverage.
+
 ### Ragdolls
 
 **Two sources of a pose.** The clips play on a player that belongs to the ragdoll. While they lead, each limb is a driven body that follows its bone. When it lets go, the limbs fall, and the bones follow them. Bones take only the rotation of their limb, and the hips also its place, so an arm never gets longer when a joint gives way under a hard blow.

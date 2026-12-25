@@ -383,6 +383,36 @@ void stacks() {
     world.remove(still[0]);
     run(world, 1);
     near(world.exact(still[1]).at.y, .5, .1, "Without the lowest the next one lies on the ground");
+    // What falls asleep in a trigger is still inside.
+    World plate(rules());
+    floor(plate);
+    const auto zone = plate.add(box({4, 4, 4}), {.motion = Motion::still, .trigger = true});
+    const auto weight = plate.add(box({1, 1, 1}), {.at = {0, 3, 0}});
+    int in = 0, out = 0, began = 0, ended = 0;
+    const auto listen = [&](float seconds) {
+        for (int i = 0; i < int(seconds * 60); ++i) {
+            plate.update(frame);
+            for (const auto& visit : plate.visits())
+                ++(visit.entered ? in : out);
+            for (const auto& contact : plate.contacts())
+                began += contact.type == Contact::Type::began, ended += contact.type == Contact::Type::ended;
+        }
+    };
+    listen(4);
+    check(!plate.awake(weight) && in == 1 && out == 0 && plate.inside(zone).size() == 1, "It went in once and stays inside while it sleeps");
+    check(began == 1 && ended == 0 && plate.touching(weight).size() == 2, "And it still touches the floor");
+    plate.wake(weight);
+    listen(2);
+    check(in == 1 && out == 0 && began == 1 && ended == 0, "Nothing happened when it woke up and slept again");
+    plate.place(weight, {{9, .5f, 0}});
+    plate.sleep(weight);
+    listen(.1f);
+    check(out == 1 && plate.inside(zone).empty(), "Placed somewhere else it left, also when it sleeps there");
+    plate.place(weight, {{0, .5f, 0}});
+    listen(3);
+    plate.push(weight, {0, 20000, 0});
+    listen(.5f);
+    check(in == 2 && out == 2 && plate.touching(weight).empty(), "Thrown out it left");
     // Asleep they wait, also when the ground is taken away.
     World sleepy(rules());
     const auto ground = floor(sleepy);
@@ -611,7 +641,7 @@ void blasts() {
     }
     const auto far = world.add(box({.5f, .5f, .5f}), {.at = {20, .25f, 0}, .mass = 10});
     run(world, 1);
-    check(world.blast({0, 0, 0}, 5, 100) == 8, "A blast reaches eight");
+    check(world.blast({0, 0, 0}, 5, 500) == 8, "A blast reaches eight");
     check(world.blast({0, 0, 0}, 5, 0, {.ignore = ring[0]}) == 7, "And leaves out who is ignored");
     run(world, 1);
     float least = 100;
@@ -1055,7 +1085,7 @@ void sameness() {
     check(first == heap(3), "And with four threads");
     check(first == heap(1), "And with two");
 #endif
-    constexpr std::uint64_t everywhere = 13211667411401017988u;
+    constexpr std::uint64_t everywhere = 16452773034490472130u;
     check(first == everywhere, "The result is " + std::to_string(first) + ". Every platform has " + std::to_string(everywhere) +
                                    ". If the change is meant to move bodies differently, write the new number here");
 }

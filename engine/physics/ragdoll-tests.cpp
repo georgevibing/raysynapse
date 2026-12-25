@@ -325,6 +325,55 @@ void same() {
     quiet.limp();
     check(world.stats().bodies == 1 + parts().size(), "And there when it does");
 }
+void goesBack() {
+    // In each of its states, and into a world and a ragdoll that have moved on.
+    for (const bool touchable : {true, false})
+        for (const int moment : {20, 70, 200, 420}) {
+            auto world = ground();
+            Ragdoll doll(world, figure().rig, parts(), stand({0, 0, 0}), {.touchable = touchable});
+            doll.animation().play(0);
+            const auto play = [&](int from, int count) {
+                for (int i = from; i < from + count; ++i) {
+                    if (i == 60 && touchable)
+                        doll.hit(doll.body(1), {0, 0, -40}, doll.pose(1).at);
+                    if (i == 100)
+                        doll.limp(.4f), doll.push({60, 0, 90});
+                    if (i == 410)
+                        doll.animation().play(1, false), doll.rise(.5f);
+                    world.update(frame);
+                    doll.update(frame);
+                }
+            };
+            const auto look = [&] {
+                std::vector<vec3> out;
+                for (const auto& bone : doll.locals())
+                    out.push_back(vec3(doll.where() * glm::vec4(bone.translation, 1))), out.push_back(vec3(bone.rotation.x, bone.rotation.y, bone.rotation.z));
+                for (std::size_t i = 0; i < doll.parts().size(); ++i)
+                    out.push_back(doll.pose(i).at);
+                return out;
+            };
+            play(0, moment);
+            const auto save = world.save();
+            const auto rest = doll.save();
+            const auto then = look();
+            play(moment, 250);
+            const auto end = look();
+            const auto when = " at " + std::to_string(moment) + (touchable ? "" : ", not touchable");
+            check(world.load(save) && doll.load(rest) && look() == then, "It goes back" + when);
+            play(moment, 250);
+            check(look() == end, "And goes on as it did" + when);
+
+            auto wrong = rest;
+            wrong[wrong.size() / 2] ^= std::byte(4);
+            check(!doll.load(wrong) && !doll.load({}) && !doll.load(std::span(rest).first(rest.size() - 9)) && look() == end, "A damaged one changes nothing" + when);
+            if (moment == 200 && !touchable) {
+                doll.animation().play(1, false), doll.rise(.1f);
+                for (int i = 0; i < 20; ++i)
+                    world.update(frame), doll.update(frame);
+                check(!doll.load(rest) && doll.state() == Ragdoll::State::playing, "Without its world it changes nothing");
+            }
+        }
+}
 void times() {
     for (const bool limp : {false, true}) {
         World world({.threads = 0});
@@ -356,7 +405,7 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
-    for (const auto test : {limits, follows, falls, thrown, flinches, rises, same})
+    for (const auto test : {limits, follows, falls, thrown, flinches, rises, same, goesBack})
         try {
             test();
         } catch (const std::exception& error) {

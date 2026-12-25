@@ -100,6 +100,62 @@ So row 4 stays open.
 
 **Limits.** The same fall of a ragdoll gives the same result only on one kind of computer, because clips use the sines of the compiler.
 
+## Break things
+
+25 December 2026 · [Things that break](breaking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#things-that-break)
+
+**Outcome.** A game can give the physics a model that is cut into pieces, and it breaks where it is hit. Levels do it with custom properties.
+
+| Check | Result |
+|---|---|
+| A ball of 5 kg at 14 m/s against a wall of 36 blocks | 4 blocks out, the ball goes on with 1.8 m/s, the rest stands |
+| The same ball at 2 m/s, and forty taps | Nothing breaks |
+| A box of 1,400 kg at 15 m/s against a fence of 60 kg | Goes on with more than 10 m/s |
+| A vase that falls 3 cm, and 1.5 m | Whole, and in pieces with the weight of the whole |
+| A spinning vase that is shot without gravity | Its pieces fly on together, with the push of the bullet |
+| A bridge that loses one of two pillars | Hangs on the other one, or comes down when that is too much for a joint |
+| Saved in the middle of a collapse, loaded, also from bytes in a new world | The same to the last bit |
+| Three walls, a ball and a bomb for 5 seconds, compared bit by bit | The same on ARM and in WebAssembly, and on x86 in CI |
+
+| Pieces | Find the joints, once | Break 24 off | Work out the weight | Break all |
+|---|---|---|---|---|
+| 100 | 0.08 ms (1.9) | 0.03 ms (0.8) | 0.01 ms (0.06) | 0.04 ms (0.6) |
+| 1,024 | 0.91 ms (3.9) | 0.09 ms (0.3) | 0.34 ms (0.46) | 0.43 ms (1.6) |
+
+The numbers in brackets are for WebAssembly, where the first row also has the time to compile.
+
+**Changed on the way.** `World::blast` now pushes each square metre that faces it. Before, each body got the same push, so a pebble flew off at hundreds of metres a second.
+
+## Save the physics
+
+25 December 2026 · [Save the physics and go back](physics-saves.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#saves-of-the-physics)
+
+**Outcome.** A game can save all bodies, joints, characters and vehicles at any moment, and the world goes on from there as it did the first time.
+
+| Check | Result |
+|---|---|
+| 130 bodies, every kind of joint, motors, a lift, a trigger, a character and a car, saved at several moments and played on for 300 steps | Every place and speed the same to the last bit |
+| The same save loaded into a new world from its bytes | Goes on the same, and saves the same bytes again |
+| The bytes on ARM and in WebAssembly, and on Windows and Linux in CI | The same |
+| A ragdoll that plays, flinches, falls and gets up | Goes back in each state and goes on the same |
+| Cut files, a changed byte, another version, a missing or another shape, a load in the middle of a step | Refused with a reason, and the world as it was |
+
+**Time and size**, all bodies in one pile and none at rest:
+
+| Bodies | First save | Next save | Load | File |
+|---|---|---|---|---|
+| 100 | 0.03 ms (0.22) | 0.02 ms (0.05) | 0.02 ms (0.17) | 56 kB |
+| 1,000 | 0.30 ms (1.1) | 0.21 ms (0.38) | 0.18 ms (1.2) | 559 kB |
+| 5,000 | 1.6 ms (5.8) | 1.1 ms (1.9) | 0.92 ms (4.3) | 2.8 MB |
+
+The numbers in brackets are for WebAssembly.
+
+**Download.** The program of [Add physics](#add-physics) now adds 194 kB with Brotli in place of 171 kB, because a box above 500 metres becomes a mesh. Saving adds 29 kB when it is used.
+
+**Found on the way.** Jolt forgets who touches whom when both rest, so a crate that fell asleep in a trigger seemed to leave it. It stays inside now.
+
+**Limits.** Files of another version are refused.
+
 ## Add physics
 
 25 December 2026 · [Bodies](physics.md), [characters](walking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#physics)

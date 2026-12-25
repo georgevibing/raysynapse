@@ -119,6 +119,7 @@ class Player {
     bool seek(double seconds);
     double time() const { return bound() ? current.time : 0; }
     int clip() const { return bound() ? current.id : -1; }
+    bool looping() const { return bound() && current.loop; }
     bool finished() const;
 
     // Pose layers expire on the next sample. Targets and poles are actor-space points.

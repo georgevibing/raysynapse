@@ -82,6 +82,7 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
         inside = capsule(s.height - .2f * s.radius, r).moved({.at = {0, .5f * s.height, 0}});
         insideDucked = capsule(std::max(2 * r, s.crouched - .2f * s.radius), r).moved({.at = {0, .5f * s.crouched, 0}});
         body = data.add(inside, {.at = s.at, .motion = Motion::driven, .layer = s.layer, .material = s.material, .mass = s.mass, .tag = s.tag});
+        data.find(body)->held = true;
         data.enter(this);
         JPH::CharacterVirtualSettings v;
         v.mID = JPH::CharacterID(order + 1);
@@ -200,10 +201,8 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
                                 world->system.GetDefaultBroadPhaseLayerFilter(layer()), world->system.GetDefaultLayerFilter(layer()), others, {}, *world->scratch))
             return;
         small = ducking;
-        if (auto* slot = world->find(body)) {
-            slot->shape = small ? insideDucked : inside;
-            world->bodies().SetShape(slot->body->GetID(), ShapeAccess::get(slot->shape), false, JPH::EActivation::Activate);
-        }
+        if (auto* slot = world->find(body))
+            world->dress(*slot, small ? insideDucked : inside);
     }
     void act(float tick) override {
         duck();
@@ -350,6 +349,38 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
     [[nodiscard]] glm::vec3 drift(Body on) const {
         const auto* slot = world->find(on);
         return slot && slot->motion != Motion::still ? to(slot->body->GetPointVelocity(JPH::RVec3(to(now)))) : glm::vec3(0);
+    }
+    template <class Each> void all(Each&& each) {
+        each(wish), each(kick), each(jump), each(jumpAge), each(ducking), each(flying), each(cutting), each(before), each(now), each(walk), each(real), each(base), each(frame);
+        each(carrier.slot), each(carrier.version), each(glideBefore), each(glide), each(air), each(sinceJump), each(hit), each(turn), each(small), each(leapt), each(rising), each(brink);
+        each(ground.body.slot), each(ground.body.version), each(ground.at), each(ground.normal), each(ground.material.value), each(ground.steep);
+    }
+    void save(JPH::StateRecorder& out) const override {
+        const_cast<Walker*>(this)->all([&](const auto& value) { out.Write(value); });
+        out.Write(std::uint32_t(touched.size()));
+        for (const auto index : touched)
+            out.Write(index);
+        virtual_->SaveState(out);
+    }
+    void load(JPH::StateRecorder& in) override {
+        const bool was = small;
+        all([&](auto& value) { in.Read(value); });
+        for (auto* one : {&carrier, &ground.body})
+            one->owner = one->version ? world->owner : 0;
+        JPH::Array<std::uint32_t> list;
+        in.Read(list);
+        touched.assign(list.begin(), list.end());
+        std::erase_if(touched, [&](std::uint32_t index) { return index >= world->used || !world->slots[index].version; });
+        if (small != was) {
+            const Others others(*world, body.slot);
+            virtual_->SetShape(ShapeAccess::get(small ? ducked : standing), FLT_MAX, world->system.GetDefaultBroadPhaseLayerFilter(layer()), world->system.GetDefaultLayerFilter(layer()), others, {},
+                               *world->scratch);
+            if (auto* slot = world->find(body)) {
+                slot->shape = small ? insideDucked : inside;
+                slot->body->SetShapeInternal(ShapeAccess::get(slot->shape), false);
+            }
+        }
+        virtual_->RestoreState(in);
     }
     // Tells the game which moving things it runs into, as if it were a body.
     void meet(glm::vec3 speed) {

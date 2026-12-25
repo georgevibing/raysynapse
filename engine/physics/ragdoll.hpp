@@ -19,10 +19,12 @@
 // CMake: engine::physics and engine::animation.
 
 #include "../animation/limbs.hpp"
+#include "notes.hpp"
 #include "physics.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <numbers>
 #include <string>
 #include <string_view>
@@ -477,6 +479,48 @@ class Ragdoll {
         return player && player->drive(shown, weights_) && stage.move(object, root);
     }
 
+    // ---- Save and go back ----
+    // Its bodies and joints are in the save of the world. This is the rest. Load it after World::load, into a ragdoll of
+    // the same model. False for a damaged one, or when the world was not loaded with it. A fade between two clips ends at
+    // once.
+    [[nodiscard]] std::vector<std::byte> save() const {
+        detail::Notes out;
+        const_cast<Ragdoll*>(this)->notes(out);
+        return out.sealed();
+    }
+    bool load(std::span<const std::byte> bytes) {
+        detail::Notes in(bytes);
+        if (!in.good())
+            return false;
+        Ragdoll next; // Reads all of it before it changes anything.
+        next.world = world, next.rig = rig, next.limbs.resize(limbs.size()), next.shown = shown;
+        next.notes(in);
+        next.here = false; // It must not remove the bodies.
+        if (!in.good() || !in.done() || next.shown.size() != shown.size())
+            return false;
+        const auto clip = next.clipNow;
+        if (clip.held ? next.pose_.size() != rig->bones.size() : clip.id >= int(rig->clips.size()))
+            return false;
+        if (clip.here)
+            for (const auto& limb : next.limbs)
+                if (!world->alive(limb.body) || (limb.joint && !world->alive(limb.joint)))
+                    return false;
+        if (here && !clip.here)
+            leave();
+        limbs.swap(next.limbs);
+        for (std::size_t i = 0; i < limbs.size(); ++i) // These never change.
+            limbs[i].mass = next.limbs[i].mass, limbs[i].beyond = next.limbs[i].beyond, limbs[i].torque = next.limbs[i].torque;
+        shown.swap(next.shown), from.swap(next.from), weights_.swap(next.weights_);
+        root = next.root, state_ = next.state_, here = clip.here;
+        muscle = next.muscle, tires = next.tires, time = next.time, length = next.length, quiet = next.quiet, flinch = next.flinch, flinchFor = next.flinchFor;
+        if (clip.held)
+            mind.drive(next.pose_, weights_);
+        else if (clip.id >= 0 && mind.play(clip.id, clip.loop))
+            mind.seek(clip.time);
+        next.limbs.clear();
+        return true;
+    }
+
     [[nodiscard]] State state() const { return state_; }
     [[nodiscard]] std::span<const RagdollPart> parts() const { return list; }
     [[nodiscard]] Body body(std::size_t part) const { return limbs.at(part).body; }
@@ -514,6 +558,34 @@ class Ragdoll {
     State state_ = State::playing;
     float muscle = 0, tires = 0, time = 0, length = 0, quiet = 0, flinch = 0, flinchFor = 1;
     bool here = false; // The bodies are in the world.
+    struct Clip { // For a save.
+        int id = -1;
+        bool loop = false, held = false, here = false;
+        double time = 0;
+    } clipNow;
+    std::vector<animation::Transform> pose_;
+
+    Ragdoll() = default;
+    void notes(detail::Notes& n) {
+        if (n.writing()) {
+            clipNow = {mind.clip(), mind.looping(), mind.driven(), here, mind.time()};
+            pose_.assign(mind.locals().begin(), mind.locals().end());
+            if (!clipNow.held)
+                pose_.clear();
+        }
+        auto count = std::uint32_t(limbs.size());
+        n(count);
+        if (count != limbs.size())
+            return n.refuse();
+        for (auto& limb : limbs) {
+            n(limb.body.slot), n(limb.body.version), n(limb.joint.slot), n(limb.joint.version), n(limb.pose.at), n(limb.pose.turn), n(limb.free);
+            if (!n.writing())
+                limb.body = world->mine(limb.body), limb.joint = world->mine(limb.joint);
+        }
+        n(root), n(state_), n(muscle), n(tires), n(time), n(length), n(quiet), n(flinch), n(flinchFor);
+        n(clipNow.id), n(clipNow.loop), n(clipNow.held), n(clipNow.here), n(clipNow.time);
+        n.list(shown), n.list(from), n.list(weights_), n.list(pose_);
+    }
 
     // Sizes that count for all its life, in the units of the rig and in the rest pose.
     void measure() {

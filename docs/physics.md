@@ -151,14 +151,14 @@ world.update(seconds, [&](float tick) {
 
 ### Go on from here
 
-[Characters that walk](walking.md), [characters that fall](ragdolls.md) and [vehicles](vehicles.md) are part of the module.
+[Characters that walk](walking.md), [characters that fall](ragdolls.md), [vehicles](vehicles.md), [things that break](breaking.md) and [going back in time](physics-saves.md) are part of the module.
 
 ## Cost
 
 - **Processor.** 1,000 bodies in one pile that never rests take about 1.8 ms a step on one core of a laptop, and 2.2 ms in a browser. Bodies at rest cost almost nothing. `world.stats()` has the time of the last step.
 - **Threads.** Windows uses half of the cores, at most eight. A browser uses one. `Settings::threads` changes it.
 - **Memory.** 33 MB for a world of 16,384 bodies, and 14 MB with `Settings::bodies` at 2,000. A triangle of a mesh takes 15 bytes, a height 3.
-- **Download.** About 170 kB in a browser.
+- **Download.** About 200 kB in a browser.
 
 ## Limits
 

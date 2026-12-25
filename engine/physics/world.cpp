@@ -127,9 +127,6 @@ double weigh(const WorldData& world, const JPH::Shape& shape, std::uint32_t fall
     }
     return double(shape.GetVolume()) * density(fallback);
 }
-JPH::EMotionType type(Motion motion) {
-    return motion == Motion::still ? JPH::EMotionType::Static : motion == Motion::moving ? JPH::EMotionType::Dynamic : JPH::EMotionType::Kinematic;
-}
 Pose poseOf(const JPH::Body& body) {
     return {to(JPH::Vec3(body.GetPosition())), to(body.GetRotation())};
 }
@@ -172,6 +169,7 @@ WorldData::WorldData(const Settings& wanted) : settings(checked(wanted)), owner(
         }
     }
     slots.resize(settings.bodies);
+    sequences.resize(settings.bodies);
     groups = new Groups(*this);
     system.Init(settings.bodies, 0, 4 * settings.contacts, settings.contacts, *this, *this, *this);
     system.SetGravity(to(settings.gravity));
@@ -242,13 +240,26 @@ void WorldData::wake(Slot& slot) {
     if (slot.motion != Motion::still)
         bodies().ActivateBody(slot.body->GetID());
 }
-void WorldData::reshape(Slot& slot, const Shape& shape) {
-    const bool weighs = slot.motion == Motion::moving;
-    const float mass = weighs ? 1 / slot.body->GetMotionProperties()->GetInverseMassUnchecked() : 0;
-    const auto centre = slot.body->GetShape()->GetCenterOfMass();
+// Jolt has to forget what touched the old shape. It is told in the next step, because it would remember that it was told
+// and no save would know of it.
+void WorldData::dress(Slot& slot, const Shape& shape) {
+    auto& body = *slot.body;
+    const auto at = body.GetPosition();
+    const auto index = body.GetID().GetIndex();
     slot.shape = shape;
-    bodies().SetShape(slot.body->GetID(), ShapeAccess::get(shape), false, slot.motion == Motion::still ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
-    if (weighs) { // It weighs what it did, spread over the new shape.
+    body.SetShapeInternal(ShapeAccess::get(shape), false);
+    bodies().SetPositionAndRotation(body.GetID(), at, body.GetRotation(), slot.motion == Motion::still ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+    if (!std::ranges::contains(reshaped, index))
+        reshaped.push_back(index);
+}
+void WorldData::reshape(Slot& slot, const Shape& shape, float mass) {
+    made = nullptr;
+    const bool weighs = slot.motion == Motion::moving;
+    if (weighs && !(mass > 0))
+        mass = 1 / slot.body->GetMotionProperties()->GetInverseMassUnchecked();
+    const auto centre = slot.body->GetShape()->GetCenterOfMass();
+    dress(slot, shape);
+    if (weighs) { // Spread over the new shape.
         auto properties = ShapeAccess::get(shape)->GetMassProperties();
         properties.ScaleToMass(mass);
         properties.mInertia *= slot.inertia;
@@ -260,7 +271,7 @@ void WorldData::reshape(Slot& slot, const Shape& shape) {
     const auto by = slot.body->GetShape()->GetCenterOfMass() - centre;
     for (auto& tie : ties) // Joints count from the centre of the weight.
         if (tie.version && ((tie.a && tie.a.slot == index) || (tie.b && tie.b.slot == index)))
-            tie.constraint->NotifyShapeChanged(slot.body->GetID(), by);
+            moveTie(tie, slot.body->GetID(), by);
 }
 void WorldData::enter(Actor* actor) {
     actor->order = actorsMade++;
@@ -282,7 +293,7 @@ bool WorldData::ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const {
 
 // ---- Bodies ----
 
-std::uint32_t WorldData::create(const Shape& shape, const BodySettings& s) {
+std::uint32_t WorldData::create(const Shape& shape, const BodySettings& s, const Seat* seat) {
     if (!shape)
         refuse("The body has no shape. Give it a box, a ball, a hull");
     const auto turn = unit(s.turn);
@@ -335,13 +346,22 @@ std::uint32_t WorldData::create(const Shape& shape, const BodySettings& s) {
     }
 
     auto& interface = bodies();
-    auto* made = interface.CreateBody(b);
-    if (!made)
+    const auto index = seat ? seat->slot : freeSlots.empty() ? used : freeSlots.back();
+    if (index >= settings.bodies)
         throw Full("Physics: The world has its " + std::to_string(settings.bodies) + " bodies. Raise Settings::bodies, or remove some");
-    const auto index = made->GetID().GetIndex();
+    const auto sequence = seat ? seat->sequence : std::uint8_t(sequences[index] + 1);
+    auto* body = interface.CreateBodyWithID(JPH::BodyID(index, sequence), b);
+    if (!body)
+        throw Full("Physics: There is no memory for another body");
+    if (index == used)
+        ++used;
+    else if (!seat)
+        freeSlots.pop_back();
+    sequences[index] = sequence;
+    made = nullptr;
     auto& slot = slots[index];
     slot = {};
-    slot.version = ++versions;
+    slot.version = seat ? seat->version : ++versions;
     slot.motion = s.motion;
     slot.trigger = s.trigger;
     slot.layer = s.layer;
@@ -351,9 +371,9 @@ std::uint32_t WorldData::create(const Shape& shape, const BodySettings& s) {
     slot.inertia = s.inertia;
     slot.shape = shape;
     slot.belt = s.belt;
-    slot.body = made;
-    slot.before = slot.now = poseOf(*made);
-    made->SetUserData(index);
+    slot.body = body;
+    slot.before = slot.now = poseOf(*body);
+    body->SetUserData(index);
     if (s.group)
         sortGroup(index);
     return index;
@@ -366,9 +386,12 @@ std::vector<Body> WorldData::add(std::span<const New> list) {
         for (const auto& one : list)
             out.push_back(handle(create(one.shape, one.body)));
     } catch (...) { // None of them was in the world yet.
-        for (const auto body : out) {
-            interface.DestroyBody(slots[body.slot].body->GetID());
-            slots[body.slot] = {};
+        while (!out.empty()) {
+            const auto index = out.back().slot;
+            interface.DestroyBody(slots[index].body->GetID());
+            slots[index] = {};
+            freeSlots.push_back(index);
+            out.pop_back();
         }
         throw;
     }
@@ -392,6 +415,7 @@ std::vector<Body> WorldData::add(std::span<const New> list) {
 }
 void WorldData::sortGroup(std::uint32_t index) {
     auto& slot = slots[index];
+    made = nullptr;
     const bool needed = slot.group || slot.partners;
     slot.body->SetCollisionGroup(needed ? JPH::CollisionGroup(groups, slot.group, index) : JPH::CollisionGroup());
 }
@@ -444,6 +468,9 @@ void WorldData::removeBodies(std::span<const std::uint32_t> list) {
         slots[index] = {};
     interface.RemoveBodies(ids.data(), int(ids.size())); // Puts them into another order.
     interface.DestroyBodies(ids.data(), int(ids.size()));
+    for (const auto id : ids)
+        freeSlots.push_back(id.GetIndex());
+    made = nullptr;
 }
 
 // ---- A step ----
@@ -532,8 +559,21 @@ void WorldData::OnContactRemoved(const JPH::SubShapeIDPair& pair) {
 }
 // Turns what the threads heard about parts of bodies into news about pairs of bodies, in one order.
 void WorldData::sortTouches() {
-    if (raw.empty())
+    if (raw.empty() && !resting)
         return;
+    const auto still = [&](std::uint32_t id) { // Neither moves by itself nor was moved.
+        const auto& slot = slots[JPH::BodyID(id).GetIndex()];
+        return !slot.body->IsActive() && !std::ranges::contains(put, JPH::BodyID(id).GetIndex());
+    };
+    const auto end = [&](const Pair& pair) {
+        const auto a = JPH::BodyID(pair.a).GetIndex(), b = JPH::BodyID(pair.b).GetIndex();
+        if (slots[a].trigger || slots[b].trigger) {
+            const auto trigger = slots[a].trigger ? a : b, other = slots[a].trigger ? b : a;
+            visits.push_back({handle(trigger), handle(other), slots[trigger].tag, slots[other].tag, false});
+        } else {
+            contacts.push_back({.type = Contact::Type::ended, .a = handle(a), .b = handle(b), .tagA = slots[a].tag, .tagB = slots[b].tag});
+        }
+    };
     std::ranges::sort(raw, [](const Raw& x, const Raw& y) {
         return std::tie(x.a, x.b, x.subA, x.subB, x.type) < std::tie(y.a, y.b, y.subA, y.subB, y.type);
     });
@@ -559,23 +599,27 @@ void WorldData::sortTouches() {
         while (old != touches.end() && old->pair < pair)
             merged.push_back(*old++);
         std::uint32_t before = 0;
-        if (old != touches.end() && old->pair == pair)
+        const bool was = old != touches.end() && old->pair == pair;
+        if (was)
             before = (old++)->count;
         if (!known(pair.a) || !known(pair.b))
             continue; // One of them is gone. That was told when it went.
         const auto after = before + added - std::min(before + added, removed);
-        if (after)
+        const bool is = after || (was && still(pair.a) && still(pair.b));
+        if (is)
             merged.push_back({pair, after});
         const auto a = JPH::BodyID(pair.a).GetIndex(), b = JPH::BodyID(pair.b).GetIndex();
         if (slots[a].trigger || slots[b].trigger) {
             const auto trigger = slots[a].trigger ? a : b, other = slots[a].trigger ? b : a;
-            if (!before != !after)
-                visits.push_back({handle(trigger), handle(other), slots[trigger].tag, slots[other].tag, after > 0});
+            if (is && !was)
+                visits.push_back({handle(trigger), handle(other), slots[trigger].tag, slots[other].tag, true});
+            else if (was && !is)
+                end(pair);
             continue;
         }
         Contact news{.a = handle(a), .b = handle(b), .tagA = slots[a].tag, .tagB = slots[b].tag};
-        if (strongest && (!before || strongest->speed > hitSpeed)) {
-            news.type = before ? Contact::Type::hit : Contact::Type::began;
+        if (strongest && (!was || strongest->speed > hitSpeed)) {
+            news.type = was ? Contact::Type::hit : Contact::Type::began;
             news.materialA = Id(std::uint16_t(strongest->materialA));
             news.materialB = Id(std::uint16_t(strongest->materialB));
             news.at = strongest->at;
@@ -585,14 +629,23 @@ void WorldData::sortTouches() {
             news.impulse = strongest->impulse;
             contacts.push_back(news);
         }
-        if (before && !after) {
-            news = {.type = Contact::Type::ended, .a = handle(a), .b = handle(b), .tagA = slots[a].tag, .tagB = slots[b].tag};
-            contacts.push_back(news);
-        }
+        if (was && !is)
+            end(pair);
     }
     merged.insert(merged.end(), old, touches.end());
     touches = std::move(merged);
     raw.clear();
+    // One that woke up touches again in the same step, or no longer.
+    resting = false;
+    std::erase_if(touches, [&](const Touch& touch) {
+        if (touch.count)
+            return false;
+        const bool goes = !still(touch.pair.a) || !still(touch.pair.b);
+        if (goes)
+            end(touch.pair);
+        resting |= !goes;
+        return goes;
+    });
 }
 // Jolt tests the way of a fast body, but not how it turns on that way, so a long one that tumbles could still end up
 // behind a wall thinner than itself. The centre of a body never passes one.
@@ -651,6 +704,10 @@ void WorldData::step() {
     }
     for (auto* actor : actors)
         actor->act(tick);
+    for (const auto index : reshaped)
+        if (slots[index].version)
+            interface.InvalidateContactCache(slots[index].body->GetID());
+    reshaped.clear();
     static_cast<Scratch&>(*scratch).fit();
     const auto error = system.Update(tick, 1, scratch.get(), jobs.get());
     if (error != JPH::EPhysicsUpdateError::None)
@@ -683,6 +740,7 @@ void WorldData::step() {
     for (const auto index : tracked)
         slots[index].tracked = true;
     sortTouches();
+    put.clear();
     for (std::uint32_t i = 0; i < ties.size(); ++i)
         if (ties[i].version && (ties[i].settings.force > 0 || ties[i].settings.torque > 0) && snapped(ties[i])) {
             broken.push_back({i, ties[i].version, owner});
@@ -704,14 +762,16 @@ void WorldData::open() {
         actor->open();
     stepsNow = 0;
 }
-void WorldData::close() {
+void WorldData::list() {
     std::ranges::sort(pending);
     moved.clear();
-    for (const auto index : pending) {
-        auto& slot = slots[index];
-        moved.push_back({handle(index), slot.tag, smooth(slot), slot.placed});
-        slot.pending = slot.placed = false;
-    }
+    for (const auto index : pending)
+        moved.push_back({handle(index), slots[index].tag, smooth(slots[index]), slots[index].placed});
+}
+void WorldData::close() {
+    list();
+    for (const auto index : pending)
+        slots[index].pending = slots[index].placed = false;
     pending.clear();
     if (blend < 1)
         for (const auto index : tracked)
@@ -839,7 +899,7 @@ glm::vec3 World::velocity(Body body) const {
     const auto* slot = data->find(body);
     return slot && slot->motion != Motion::still ? to(slot->body->GetLinearVelocity()) : glm::vec3(0);
 }
-glm::vec3 World::velocity(Body body, glm::vec3 at) const {
+glm::vec3 World::velocityAt(Body body, glm::vec3 at) const {
     const std::shared_lock lock(data->guard);
     const auto* slot = data->find(body);
     return slot && slot->motion != Motion::still ? to(slot->body->GetPointVelocity(JPH::RVec3(to(at)))) : glm::vec3(0);
@@ -878,8 +938,12 @@ bool World::place(Body body, const Pose& pose) {
         return false;
     data->bodies().SetPositionAndRotation(slot->body->GetID(), JPH::RVec3(to(pose.at)), to(*turn), slot->motion == Motion::still ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
     slot->before = slot->now = {pose.at, *turn};
+    if (slot->motion == Motion::still)
+        data->made = nullptr;
     slot->driven = false;
     slot->placed = true;
+    if (!std::ranges::contains(data->put, body.slot))
+        data->put.push_back(body.slot);
     data->track(body.slot);
     return true;
 }
@@ -960,6 +1024,7 @@ bool World::gravity(Body body, float factor) {
     auto* slot = data->change(body, finite(factor), "gravity()");
     if (!slot || slot->motion != Motion::moving)
         return false;
+    data->made = nullptr;
     data->bodies().SetGravityFactor(slot->body->GetID(), factor);
     data->wake(*slot);
     return true;
@@ -969,6 +1034,7 @@ bool World::layer(Body body, Id layer) {
     auto* slot = data->find(body);
     if (!slot || layer.value > 31)
         return false;
+    data->made = nullptr;
     slot->layer = layer;
     data->bodies().SetObjectLayer(slot->body->GetID(), layerOf(layer, data->kind(*slot)));
     data->wake(*slot);
@@ -979,6 +1045,7 @@ bool World::material(Body body, Id material) {
     auto* slot = data->find(body);
     if (!slot)
         return false;
+    data->made = nullptr;
     slot->material = material;
     data->wake(*slot);
     return true;
@@ -994,6 +1061,7 @@ bool World::motion(Body body, Motion motion) {
         data->report("A mesh or a ground keeps the Motion that it was made with");
         return false;
     }
+    data->made = nullptr;
     slot->motion = motion;
     slot->driven = false;
     const auto id = slot->body->GetID();
@@ -1022,6 +1090,7 @@ bool World::belt(Body body, glm::vec3 velocity) {
         return false;
     if (slot->belt == velocity)
         return true;
+    data->made = nullptr;
     slot->belt = velocity;
     auto box = slot->body->GetWorldSpaceBounds(); // Who lies on it starts to move.
     box.ExpandBy(JPH::Vec3::sReplicate(.05f));
@@ -1071,7 +1140,9 @@ unsigned World::blast(glm::vec3 at, float radius, float impulse, const Filter& f
             continue;
         way = way.NormalizedOr(JPH::Vec3::sAxisY());
         const auto centre = JPH::Vec3(slot.body->GetCenterOfMassPosition());
-        data->bodies().AddImpulse(id, impulse * (1 - distance / radius) * way, JPH::RVec3(centre + .3f * (near - centre))); // Off its centre, so it tumbles.
+        const auto size = slot.body->GetWorldSpaceBounds().GetSize(), side = way.Abs();
+        const float area = side.GetX() * size.GetY() * size.GetZ() + side.GetY() * size.GetZ() * size.GetX() + side.GetZ() * size.GetX() * size.GetY();
+        data->bodies().AddImpulse(id, impulse * area * (1 - distance / radius) * way, JPH::RVec3(centre + .3f * (near - centre))); // Off its centre, so it tumbles.
         ++count;
     }
     return count;

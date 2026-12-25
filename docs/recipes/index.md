@@ -20,6 +20,8 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [walk-the-level](walk-the-level.md) — Walk, jump and crouch through a level that is solid.
 - [fall-and-rise](fall-and-rise.md) — Flinch from a blow, fall as a ragdoll and get up again.
 - [drive-a-car](drive-a-car.md) — Drive a car with four wheels and let the camera follow.
+- [break-a-wall](break-a-wall.md) — Throw a ball through a wall and blow up the rest.
+- [rewind-time](rewind-time.md) — Hold a key and everything that fell flies back.
 - [load-unload-level](load-unload-level.md) — Load a `.pack` zone and unload it to reclaim GPU memory.
 - [load-a-level](load-a-level.md) — Read the spawn point and triggers of the Blender level `game.json` names.
 
