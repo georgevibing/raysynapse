@@ -2,6 +2,36 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Release alpha 9
+
+25 December 2026 · Adoption P0.1 · [v0.1.0-alpha.9](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.9) · [Release checklist](releases.md#maintain-a-release)
+
+| Check on the release commit `b165434` | Result |
+| --- | --- |
+| `make check` on Windows | Pass, in parts. With a browser and a graphics card the recipes alone took longer than the ten minutes its runner allows, so they ran by themselves: every recipe on Direct3D 12 and in Chromium |
+| The portable suite, in the checkout and in the unpacked source archive | Pass |
+| `packaging/candidate.mjs` on Windows | All 15 steps pass, vcpkg and Conan, with the device and the new sound module |
+| `make site` on Windows, lint, boundary and packaging tests | Pass. The largest world is 25,348 of 25,600 KiB |
+| The packaged viewer in Chromium on an RTX 4090, and without WebGPU | Opens a dropped model. Explains itself before the download |
+| The npm file: installed, compiled and bundled on Windows and Linux | Pass. The release has the file that CI built on Linux |
+| The TypeScript example with that file in Chromium on the RTX 4090 | Plays without an error. Without WebGPU it explains itself and downloads nothing |
+| CI on the branch and on the tag | Pass. The parked software WebGPU job fails on the branch as before |
+| The six published files, downloaded again | Match `SHA256SUMS.txt` |
+
+**Safari.** The npm file of the release was drawn in Safari 26.6 and in Playwright's WebKit on a MacBook Air M5. All 34 library checks pass, and so do the new cameras, films, focus blur, outlines and sounds. The TypeScript example plays at Low, Medium and High. A film of two shots played in all four runs. With the package of `f6f7f82`, the commit before the version change, it did not play at its time in 1 of 19 runs and the follow camera stayed. No error was reported and the cause is not known. Sound was not heard in Safari itself. Cutaways and phones were not tried.
+
+**Kit-check.** All 23 modes ran on Direct3D 12 with the debug layer and in Chromium, on an RTX 4090, without a message from either. 20 pass on both.
+
+- `--occlusion` has no new failure. Its known misses are at their records or smaller.
+- `--reflections` misses the same 11 checks as alpha 8, the orthographic mirror and `crossing-step`.
+- `--fog` has no new failure. `target` reads 14.66 codes against a record of 14.06 in alpha 8. It rose before [fog and fire shared the light of a lamp](#live-fire-and-smoke-on-the-stock-pipeline), and nobody has looked for the commit. `stability` now passes on both and `resize` fell from 15.4 to 2.5.
+
+**A path in four pictures.** The reference pictures of the light room held the folder of their Blender file on the computer that made them. Alphas 5 to 8 have them that way. Alpha 9 has the same pixels without it.
+
+**An npm file made on Windows had other bytes.** Emscripten ends the lines of its two scripts with two bytes there, and on Linux it marks its modules as programs. The other 106 of 112 files were the same. The packer now writes the same contents on both. The release has the file from CI, so what players get is what was tested in Safari.
+
+**The vcpkg port has `sound` from this version on.** The version tool no longer touches the note of the stored `v1-shots.level`, which alpha 8 made.
+
 ## Water, evening light and a new film in Salt Flats
 
 25 December 2026 · [Salt Flats](../examples/worlds/flats.md) · Chromium WebGPU · MacBook Air M5, 32 GB, mains power
