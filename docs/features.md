@@ -33,6 +33,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Adapt to the room](exposure.md) | Yes | Yes | Medium, High | `Effects::exposure` | Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation. |
 | [Send highlights to the display](hdr-display.md) | Yes | Yes | All if available | `Quality::outputPass`, `Pipeline::setOutput` | One output pass. SDR on unsupported displays. Check actual headroom on the panel. |
 | [Spread bright highlights](finish.md#bloom-pyramid) | Yes | Yes | Medium, High | `Quality::bloomPyramid`, `Effects::finish` | About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse. |
+| [Blur what a lens leaves out of focus](game-optics.md) | Yes | Yes | All, with a lens stop | `Quality::focusBlur` | About 7 bytes a pixel and no time until a camera has a stop. A simpler filter draws without it. |
 | [Sharpen a soft picture](finish.md#sharpen-the-picture) | Yes | Yes | Opt-in | See guide | Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there. |
 | [Outline objects, also behind walls](outlines.md) | Yes | Yes | Opt-in | `Quality::outlineSamples`, `Effects::outlines`, `Effects::outlineMargin` | Draws the outlined objects once more, then three short passes over the part of the picture that holds them. Seven looks a frame. See-through surfaces hide nothing. Read outlineState. |
 | [See under roofs](cutaways.md) | Yes | Yes | Opt-in | `Effects::cutaways` | A soft hole in marked objects around up to four places. No memory. Shadows and mirrors keep the whole roof. DrawStyle::cutaway marks what may open. |
@@ -63,6 +64,8 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Put a picture behind the scene](sky.md) | Yes | Yes | Opt-in | `Quality::sky` | Supply a panorama and the environment baked from it. Takes 43 MiB at 4096 × 2048. One picture per Pipeline. |
 | [Draw a sky from altitude](weather.md) | Yes | Yes | Opt-in | `Quality::atmosphere`, `Effects::atmosphereSteps`, `Effects::seaLevel` | Perspective view within the shell. More integration steps cost more per pixel. |
 | [Keep a wire visible](meshes.md#keep-a-wire-visible) | Yes | Yes | Opt-in | See guide | Scene::thin takes 32 bytes per vertex. Opaque fixed meshes or a rigid single-joint part. With one sample, flat strips can use split coverage. Closed rods stay opaque. |
+| [Follow, blend and cut cameras](game-cameras.md) | Yes | Yes | New games | See guide | Runs on the CPU. Offer your cameras each frame and the highest priority wins. Keeps a whole fight in the picture. A wall check asks five rays a step. |
+| [Film a cutscene](film-shots.md) | Yes | Yes | All | See guide | Runs on the CPU. Give each shot a few keys. Focus and motion blur cost time on the graphics card. |
 | [Animate a rig](animation-graph.md) | Yes | Yes | Starter robot | See guide | Keep a controller per actor. Pose work grows with active layers and joints. |
 | [Skin on the device](skinning.md) | Yes | Yes | Opt-in | `Quality::skinning` | Stage the skinned program. Palette buffers and pose history consume storage. |
 | [Render another view](game-api.md) | Yes | Yes | Opt-in | `Pipeline::setTargets` | Reserve render targets and retain histories per view. Each extra camera repeats its draws. |
@@ -86,6 +89,8 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Draw scanned models and dense foliage](virtual-geometry.md) | Clusters, or detail levels | Clusters, or detail levels | All | `Quality::virtualGeometry` | Clusters picked on the graphics card, for static models from 10,000 triangles and plants in the wind. Memory follows the scene, 25 to 232 MB of lists. 0 turns it off. |
 | [Import FBX, OBJ, USD, STL, PLY and VRM](import-support.md) | Yes | Yes | All | See guide | Converted once, when you build. The picture is the same as from a GLB. A level is a GLB. |
 | [Compress maps](import-support.md) | Yes | Yes | Packages | See guide | UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps. |
+| [Play sounds](sound.md) | WASAPI | AudioWorklet | All | See guide | Link engine::sound and supply the files. Mixes beside the game. A second of stereo takes 192 kB. Browsers wait for the first click or key. |
+| [Place sounds in the world](sound-space.md) | Headphones, stereo, 5.1 or 7.1 | Headphones, stereo or 5.1 | All | See guide | Pass a place and the camera. Distance, direction, air, cones and Doppler. 64 moving sounds take 0.15 ms of every 21 ms with headphones. Browsers do not tell headphones from speakers. |
 | [Draw text](text.md) | Yes | Yes | All | See guide | Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory. |
 | [Draw a HUD that turns, sweeps and glows](display.md#turn-sweep-and-light-up-the-hud) | Yes | Yes | All | See guide | Give a rectangle, sprite or view a HudStyle. 96 bytes for each quad on screen. Supply the smaller levels of a picture that is drawn small. |
 | [Show a live view in the HUD](display.md#show-a-live-view-in-the-hud) | Yes | Yes | All | See guide | A character in an inventory, a portrait or a mirror over a window that draws as before. One more view of its scene. Opaque background. Uses the bounce light of the window, or none. |
@@ -136,6 +141,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::volumeCells` | Cells of each volume | — |
 | `Quality::volumeTechnique` | Ask for the fallback of volumes | — |
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
+| `Quality::focusBlur` | Requires `Quality::outputPass`. Stage output before focus | — |
 | `Quality::outlineSamples` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::resolve`, `Quality::field`, `Quality::tracing` |
 | `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere` |
 | `Quality::reflectionPlanes` | Requires `Quality::screenReflections`. Enable the shared reflection pass or omit the planes | — |

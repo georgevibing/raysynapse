@@ -73,6 +73,7 @@ export interface NativeRenderer {
   state(name: string): number;
   diffuseTechnique(): string;
   scatterMode(): string;
+  focusBlur(): string;
   diffuseLimited(): boolean;
   diffuseBytes(): number;
   occlusionTraced(): boolean;

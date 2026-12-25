@@ -82,6 +82,7 @@ inline unsigned sunMap() {
 inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     engine::gpu::Quality q{.shadowResolution = level().shadowMap, .photometric = true, .environment = &sky};
     q.outputPass = true; // Keep key 5 even without automatic exposure.
+    q.focusBlur = true;  // Takes nothing until a camera has a lens.stop. See docs/game-optics.md.
     q.temporalScale = level().detail;
     q.temporalHistory = level().history;
     q.bloomPyramid = level().bloom > 0;

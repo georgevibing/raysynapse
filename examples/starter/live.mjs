@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Keep a running game in step with the files of its project. Started by ./dev.
 //   models/*, levels/*.glb, game.json, shaders/*.slang   imported or compiled again and shown in the running game
-//   *.cpp, *.hpp, host/, fonts/, CMakeLists.txt built again, then the game restarts where it was
+//   *.cpp, *.hpp, host/, fonts/, sounds/, CMakeLists.txt built again, then the game restarts where it was
 // A save that cannot be used leaves the game as it was and puts the reason on screen.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -19,7 +19,7 @@ import { builtProgram } from './package.mjs';
 export function classify(path) {
   if (/^(out|dist|\.raysynapse|\.git|node_modules)(\/|$)/.test(path) || /(^|\/)[.~#][^/]*$|~$|\.(tmp|swp|bak|blend1?)$/i.test(path)) return null;
   if (path === 'game.json' || (/^models\/[^/]+$/.test(path) && isModel(path)) || /^models\/.+\.(png|jpe?g|webp|avif|tga|bmp|ktx2|mtl|bin|usd[ac]?)$/i.test(path) || /^levels\/[^/]+\.glb$/i.test(path) || /^shaders\/[^/]+\.slang$/i.test(path)) return 'content';
-  if (/\.(cpp|hpp|h|c|cc|cxx|ixx)$/i.test(path) || /^host\//.test(path) || /^fonts\//.test(path) || path === 'CMakeLists.txt' || path === 'raysynapse.json') return 'code';
+  if (/\.(cpp|hpp|h|c|cc|cxx|ixx)$/i.test(path) || /^host\//.test(path) || /^(fonts|sounds)\//.test(path) || path === 'CMakeLists.txt' || path === 'raysynapse.json') return 'code';
   return null;
 }
 

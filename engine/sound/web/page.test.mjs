@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: MIT
+// Plays the test page in real browsers and listens to what leaves the mixer. No GPU and no speakers needed.
+//   emcmake cmake -S . -B out/sound-web -DENGINE_BUILD_SOUND=ON -DBUILD_TESTING=ON && cmake --build out/sound-web
+//   PLAYWRIGHT_PATH=<folder of playwright-core> ENGINE_SOUND_PAGE=out/sound-web/engine/sound node --test engine/sound/web/page.test.mjs
+// ENGINE_SOUND_BROWSERS names others than chromium. ENGINE_SOUND_WEBKIT is a WebKit that Playwright does not find.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { extname, join, resolve } from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+const { PLAYWRIGHT_PATH, ENGINE_SOUND_PAGE, ENGINE_SOUND_BROWSERS = 'chromium', ENGINE_SOUND_WEBKIT } = process.env;
+const skip = !PLAYWRIGHT_PATH || !ENGINE_SOUND_PAGE ? 'Set PLAYWRIGHT_PATH and ENGINE_SOUND_PAGE' : false;
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
+const options = {
+  // The rule that players meet: no sound before a click or a key.
+  chromium: { channel: 'chromium', args: ['--autoplay-policy=document-user-activation-required'], ignoreDefaultArgs: ['--mute-audio'] },
+  webkit: ENGINE_SOUND_WEBKIT ? { executablePath: ENGINE_SOUND_WEBKIT } : {},
+};
+
+for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) describe(name, { skip }, () => {
+  let server, browser, page;
+  const logs = [];
+  const state = () => page.evaluate(() => JSON.parse(Module.ccall('json', 'string', [], [])));
+  const until = async (what, done) => {
+    let now;
+    for (let i = 0; i < 100; ++i) {
+      now = await state();
+      if (done(now)) return now;
+      await new Promise((wake) => setTimeout(wake, 100));
+    }
+    assert.fail(`${what} did not happen in 10 seconds: ${JSON.stringify(now)}\n${logs.join('\n')}`);
+  };
+  // The last 0.6 seconds that left the mixer: its level and the largest bend between neighbours.
+  // A smooth wave bends little. A gap or a click bends a lot.
+  const listen = () => page.evaluate(async () => {
+    const { context, node } = Module.engineSound[0];
+    const ear = new AnalyserNode(context, { fftSize: 32768 });
+    node.connect(ear);
+    await new Promise((wake) => setTimeout(wake, 1000));
+    const heard = new Float32Array(32768);
+    ear.getFloatTimeDomainData(heard);
+    node.disconnect(ear);
+    let sum = 0, bend = 0;
+    for (let i = 2; i < heard.length; ++i) {
+      sum += heard[i] ** 2;
+      bend = Math.max(bend, Math.abs(heard[i] - 2 * heard[i - 1] + heard[i - 2]));
+    }
+    return { level: Math.sqrt(sum / heard.length), bend, rate: context.sampleRate };
+  });
+  // The level of each channel that leaves the mixer.
+  const levels = () => page.evaluate(async () => {
+    const { context, node, channels } = Module.engineSound[0];
+    const split = new ChannelSplitterNode(context, { numberOfOutputs: channels });
+    const ears = Array.from({ length: channels }, (_, i) => { const ear = new AnalyserNode(context, { fftSize: 8192 }); split.connect(ear, i); return ear; });
+    node.connect(split);
+    await new Promise((wake) => setTimeout(wake, 400));
+    const heard = ears.map((ear) => { const x = new Float32Array(8192); ear.getFloatTimeDomainData(x); return Math.hypot(...x) / Math.sqrt(8192); });
+    node.disconnect(split);
+    return heard;
+  });
+  const smoothHum = ({ level, bend, rate }, label) => {
+    const amplitude = 9000 / 32768;
+    // The analyser folds both speakers into one. A mono sound has the same samples in both, 3 dB down.
+    assert(Math.abs(level / (amplitude / Math.SQRT2 * Math.SQRT1_2) - 1) < .02, `${label}: level ${level}`);
+    const smooth = amplitude * Math.SQRT1_2 * (2 * Math.PI * 220 / rate) ** 2;
+    assert(bend < smooth * 1.5 + 2e-4, `${label}: a gap or a click, bend ${bend} of ${smooth}`);
+  };
+
+  before(async () => {
+    // From a folder below the root and without special headers, as a plain web host serves a game.
+    server = createServer((request, response) => {
+      const file = join(resolve(ENGINE_SOUND_PAGE), new URL(request.url, 'http://x').pathname.replace(/^\/games\/sound\//, ''));
+      if (!types[extname(file)] || !existsSync(file)) return response.writeHead(404).end();
+      response.writeHead(200, { 'content-type': types[extname(file)] }).end(readFileSync(file));
+    });
+    await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
+    const playwright = await import(pathToFileURL(join(PLAYWRIGHT_PATH, 'index.mjs')).href);
+    browser = await playwright[name].launch({ headless: true, ...options[name] });
+    page = await browser.newPage();
+    page.on('console', (message) => logs.push(message.text()));
+    page.on('pageerror', (error) => logs.push('page error: ' + error.message));
+  });
+  after(async () => { await browser?.close(); server?.close(); });
+
+  test('waits for the first click, says so and then plays', async () => {
+    // The page itself writes down what it sees. A script from outside counts as a click.
+    await page.addInitScript(() => {
+      window.seen = [];
+      setInterval(() => { if (window.Module?.engineSound) window.seen.push(JSON.parse(Module.ccall('json', 'string', [], [])).status); }, 50);
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/games/sound/engine-sound-page.html`);
+    await new Promise((wake) => setTimeout(wake, 1000));
+    await page.mouse.click(300, 300);
+    const now = await until('sound after the click', (s) => s.status === 'playing' && s.heard === 1 && !s.loading);
+    const seen = await page.evaluate(() => window.seen);
+    if (name === 'chromium') assert(seen.includes('blocked'), `seen: ${[...new Set(seen)]}`);
+    assert.equal(now.playing, 1, 'the loop plays and the beep from before the click is over');
+    assert(now.latency > 0 && now.latency < .2, `latency ${now.latency}`);
+    assert.deepEqual(now.problems.map((problem) => problem.sound).sort(), ['bad', 'nothing']);
+    assert(!logs.some((line) => line.startsWith('page error')), logs.join('\n'));
+  });
+  test('a loop has no gap and no click', async () => smoothHum(await listen(), 'hum'));
+  test('a place is heard on its side, and with headphones in both ears', async () => {
+    const loud = 9000 / 32768 / Math.SQRT2;
+    await page.evaluate(() => Module._place(1, 0));
+    const [left, right] = await levels();
+    assert(left < loud * .01 && Math.abs(right / loud - 1) < .02, `on the right: ${left} ${right}`);
+    await page.evaluate(() => Module._headphones(1));
+    await until('headphones', (s) => s.headphones);
+    const [far, near] = await levels();
+    assert(far > loud * .2 && near > far, `with headphones: ${far} ${near}`);
+    await page.evaluate(() => { Module._headphones(0); Module._place(0, 1); });
+    await until('speakers', (s) => !s.headphones);
+    smoothHum(await listen(), 'in front');
+  });
+  test('a short sound starts, is counted and ends', async () => {
+    await page.evaluate(() => Module._beep());
+    await until('the beep', (s) => s.heard === 2);
+    await until('its end', (s) => s.playing === 1);
+  });
+  test('the sound rests when the game stops and comes back', async () => {
+    await page.evaluate(() => Module._freeze());
+    await new Promise((wake) => setTimeout(wake, 1500));
+    assert((await listen()).level < 1e-6, 'silent while nobody calls update()');
+    await page.evaluate(() => Module._go());
+    await until('sound again', (s) => s.status === 'playing' && s.peak > .1);
+    smoothHum(await listen(), 'after the rest');
+  });
+  test('opening the output again keeps the loop and every file', async () => {
+    await page.evaluate(() => { Module._replace(); Module._restart(); });
+    await until('sound after a restart', (s) => s.status === 'playing' && s.heard === 1 && s.peak > .1);
+    assert.equal(await page.evaluate(() => Module._humming()), 1);
+    smoothHum(await listen(), 'after the restart');
+    await page.evaluate(() => Module._beep());
+    await until('the new beep', (s) => s.heard === 2);
+  });
+  test('six speakers get six channels', async () => {
+    // Test computers have two. The destination only says that it has more, and the mixer does the rest.
+    await page.addInitScript(() => {
+      const { prototype } = AudioDestinationNode, count = Object.getOwnPropertyDescriptor(AudioNode.prototype, 'channelCount');
+      Object.defineProperty(prototype, 'maxChannelCount', { get: () => 6 });
+      Object.defineProperty(prototype, 'channelCount', { get() { return count.get.call(this); }, set() {} });
+    });
+    await page.reload();
+    await new Promise((wake) => setTimeout(wake, 500));
+    await page.mouse.click(300, 300);
+    await until('sound in 5.1', (s) => s.status === 'playing' && s.channels === 6 && s.heard === 1 && !s.loading);
+    await page.evaluate(() => Module._place(Math.sin(110 * Math.PI / 180), Math.cos(110 * Math.PI / 180)));
+    const heard = await levels();
+    heard.forEach((level, i) => assert(i === 5 ? level > .15 : level < .005, `behind on the right: ${heard}`));
+  });
+});

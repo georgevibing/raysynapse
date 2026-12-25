@@ -571,6 +571,10 @@ class Renderer {
         constexpr const char* names[]{"none", "edge", "blur"};
         return active ? names[unsigned(active->scatterMode())] : "none";
     }
+    std::string focusBlur() const {
+        constexpr const char* names[]{"none", "compact", "layered"};
+        return active ? names[unsigned(active->focusBlur())] : "none";
+    }
     bool diffuseLimited() const { return active && active->diffuseLimited(); }
     double diffuseBytes() const { return active ? double(active->diffuseBytes()) : 0; }
     bool occlusionTraced() const { return active && active->occlusionTraced(); }
@@ -725,6 +729,6 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
         METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)
         METHOD(advance) METHOD(draw) METHOD(pick) METHOD(cast) METHOD(project)
-        METHOD(state) METHOD(diffuseTechnique) METHOD(scatterMode) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(coatMapsLimited);
+        METHOD(state) METHOD(diffuseTechnique) METHOD(scatterMode) METHOD(focusBlur) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(coatMapsLimited);
 #undef METHOD
 }

@@ -96,6 +96,15 @@ export const MODULES = Object.freeze([
     note: 'Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `Weather`, `Fx`) stays in `engine/render/README.md`.',
   },
   {
+    id: 'cameras',
+    title: 'Game Cameras',
+    target: 'engine::render',
+    include: '#include <engine/render/camera-director.hpp> // + camera-rig.hpp, camera-shots.hpp',
+    summary: 'Follow, orbit and free-flight cameras, lenses, and a `Director` that blends, cuts, shakes and keeps out of walls, and film shots.',
+    headers: ['engine/render/camera-rig.hpp', 'engine/render/camera-director.hpp', 'engine/render/camera-shots.hpp'],
+    skipSymbols: new Set(),
+  },
+  {
     id: 'lights',
     title: 'Local Lights, Shadow Pages and Environment',
     target: 'engine::render + engine::materials',
@@ -131,6 +140,16 @@ export const MODULES = Object.freeze([
     summary: 'TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing.',
     headers: ['engine/text/fonts.hpp', 'engine/text/hud.hpp'],
     skipSymbols: new Set(),
+  },
+  {
+    id: 'sound',
+    title: 'Sound',
+    target: 'engine::sound',
+    include: '#include <engine/sound/sound.hpp>',
+    summary: 'Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems.',
+    headers: ['engine/sound/sound.hpp', 'engine/sound/backend.hpp'],
+    skipSymbols: new Set(['statusName', 'readFile']),
+    note: 'The mixing core and its commands are in `engine/sound/core.hpp`.',
   },
   {
     id: 'assets',

@@ -104,6 +104,11 @@ class StateWriter {
         key(name);
         appendJsonVec3(body, value);
     }
+    // A part that writes its own JSON, for example engine::sound::Mixer::json().
+    void json(std::string_view name, std::string_view value) {
+        key(name);
+        body += value;
+    }
     [[nodiscard]] std::string finish() const { return "{" + body + "}"; }
 };
 
@@ -124,6 +129,7 @@ struct ObjectState {
 struct StateSnapshot {
     bool hasCamera = false;
     engine::render::Perspective camera{};
+    std::string cameraWhy; // Which camera has the picture and why, or empty.
     engine::gpu::Lighting lighting{};
     engine::gpu::FrameStats::Totals stats{};
     std::uint32_t localLights = 0;
@@ -143,8 +149,9 @@ struct StateSnapshot {
 };
 
 inline void fillState(StateSnapshot& out, const World& world, const Observed& observed,
-                      std::string_view playerGraphState = {}) {
+                      std::string_view playerGraphState = {}, std::string_view cameraWhy = {}) {
     out.hasCamera = observed.hasCamera;
+    out.cameraWhy = cameraWhy;
     out.camera = observed.camera;
     out.lighting = observed.lighting;
     out.stats = observed.stats;
@@ -275,6 +282,10 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     const auto scatter = game.renderer().scatterMode();
     out += ",\"scatterMode\":"; // How the last view drew skin, wax and marble.
     appendJsonString(out, scatter == Scatter::blur ? "blur" : scatter == Scatter::edge ? "edge" : "none");
+    // Which filter drew what a lens leaves out of focus.
+    constexpr const char* blurs[]{"none", "compact", "layered"};
+    out += ",\"focusBlur\":";
+    appendJsonString(out, blurs[unsigned(game.renderer().focusBlur())]);
     // Which technique drew bounce light in the last view.
     constexpr const char* bounces[]{"off", "surface", "rayTraced", "probes"};
     out += ",\"bounceLight\":";
@@ -335,6 +346,10 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
         appendJsonNumber(out, snap.camera.nearClip);
         out += ",\"far\":";
         appendJsonNumber(out, snap.camera.farClip);
+        if (!snap.cameraWhy.empty()) {
+            out += ",\"why\":";
+            appendJsonString(out, snap.cameraWhy);
+        }
         out += '}';
     } else {
         out += "null";

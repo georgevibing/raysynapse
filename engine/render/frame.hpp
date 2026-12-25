@@ -4,6 +4,7 @@
 #include "scene.hpp"
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <type_traits>
 
 namespace engine::render {
@@ -27,15 +28,23 @@ struct ViewInput {
     Sampling sampling = Sampling::single;   // Single-frame, temporal TAA, or progressive sampling.
     bool gpuDriven = false;                 // Forward Device::render only; rejected by Pipeline.
     bool jitter = true;                     // Sub-pixel jitter when Sampling::temporal.
-    bool cut = false; // Discontinuity in host state, e.g. a lighting change.
+    bool cut = false; // This frame shows another place, or the host state jumped, e.g. a lighting change.
     unsigned period = 32;                   // Temporal sequence length in frames.
     float jitterScale = 1;                   // Fraction of a pixel, (0, 1]. Temporal sampling only.
     bool sobol = false;                      // Stratified 256-phase temporal sequence instead of Halton.
     unsigned movingPeriod = 0;               // Optional Halton cycle at restart and in motion.
+    // The shot this frame belongs to, from camera::Director or a counter of your own. A new number is a
+    // cut. While it stays the same the renderer does not guess a cut from movement. 0 leaves it to guess.
+    std::uint64_t shot = 0;
 };
 
+// How far one frame may go beyond the pace of the frame before it until the view counts as a jump.
+// Speed alone is no jump, so a fast car, a roll and a zoom keep their history. Declare a real
+// jump with ViewInput::cut. This guess stays for the ones a host forgets.
 struct CutPolicy {
-    float translation = .25f, directionCosine = .94f, verticalFov = .02f;
+    float translation = .25f;     // World units the eye may move beyond its pace.
+    float directionCosine = .94f; // Cosine of the angle the view may turn or roll beyond its pace.
+    float verticalFov = .02f;     // Radians beyond the pace of a zoom. Parallel: share of the height.
 };
 
 struct FrameView {

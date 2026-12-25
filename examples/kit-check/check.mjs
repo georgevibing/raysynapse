@@ -30,6 +30,7 @@
 // Temporal antialiasing behind blended panes, the same way: --panes instead of --baked.
 // A panorama behind the scene, the same way: --sky instead of --baked.
 // Light layers and outlines, the same way: --marks instead of --baked. See marks.mjs.
+// Focus blur, the same way: --focus. See focus.mjs.
 // Models drawn from clusters, the same way: --clusters. See clusters.mjs.
 // Probe light among detailed models, the same way: --dense-light. See dense-light.mjs.
 // HUD quads against a CPU drawing of the same quads, the same way: --hud instead of --baked. See hud.mjs.
@@ -618,6 +619,11 @@ if (args[0] === '--vectors') {
   else if (args.length !== 2) throw Error(`Usage: node check.mjs --${kind} [--web <player folder>] <directory>`);
   check(args.at(-1), kind);
   if (kind === 'marks') (await import('./marks.mjs')).checkMarks(args.at(-1));
+} else if (args[0] === '--focus') {
+  const [{ capture }, { checkFocus }] = await Promise.all([import('./baked.mjs'), import('./focus.mjs')]);
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'focus');
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --focus [--web <player folder>] <directory>');
+  checkFocus(args.at(-1));
 } else if (args[0] === '--clusters') {
   const [{ capture }, { checkClusters }] = await Promise.all([import('./baked.mjs'), import('./clusters.mjs')]);
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'clusters');

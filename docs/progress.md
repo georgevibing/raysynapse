@@ -2,6 +2,188 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Blur what is out of focus in layers
+
+25 December 2026 · [Focus and motion blur](game-optics.md) · New games reserve it · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 was only built, without a picture
+
+**Outcome.** A close-up has a soft, clean background and a sharp outline. Before, wide blur was grainy, speckled where dark met bright, and drew streaks around hair.
+
+| Test, 960 × 540 | Result | Limit |
+|---|---|---:|
+| Radius of a small lamp, far and near, 6 to 64 pixels | Within 1.1 pixels | 1.5 pixels or 6% |
+| Its light against the sharp lamp | 93.6 to 105.0% | ±8% |
+| The light of a lamp that moves by quarter pixels | Within 1.6% | 3% |
+| Evenness of a near disc | 7.2 to 11.8% | 12% |
+| Evenness of a far disc before a sky that blurs twice as wide | 0 to 19.7% | 12%, **not met** by 4 of 7 |
+| A sharp card before a blurred wall | Unchanged, the wall within 1 code | 1 and 2 codes |
+| A blurred card before a sharp wall | Covers 0.50 to 0.51 at its edge and never grows denser outwards | 0.38 to 0.62, 0.02 |
+| A slanted near edge that blurs by 1.5 pixels, with 4 samples, at native size and at 67% | Pixels at one distance from it differ by 0.058 to 0.075. In focus it is 0.117 to 0.142 | 0.085 |
+| No blur, a render target, a resize, automatic exposure | The same picture as without the feature or by the direct way | |
+
+Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver sharp and everything behind blurred. Median of 60 frames each, in turns with the same view without blur:
+
+| Filter | Without blur | With blur | Difference |
+|---|---:|---:|---:|
+| Layers | 26.3 ms | 30.7 ms | 4.4 ms |
+| Compact | 26.0 ms | 35.1 ms | 9.1 ms |
+
+[Watch it in motion](https://raysynapse.com/?world=flats&variant=film): five shots with the layers in every one.
+
+**Changed limits.** Three limits were wrong for what they compared. A moving lamp covers more or fewer pixels by itself, so its light is now compared with its own sharp picture. The card after reconstruction is compared with the sharp card after reconstruction. The layers have half the pixels, so the last four pixels of a disc belong to its edge.
+
+**Found in the film.** While the bonnet was only just out of focus, light specks ran along its edge. The part of the surface that is still sharp had the colour of the background. Its own colour stands there now, and the check has a case for it.
+
+**Open.** The far discs. A finer sample level and a fifth ring moved the unevenness around and did not remove it. The rings are spaced for the blur of the sky, so a lamp before it gets a quarter of the samples. It shows in a picture enlarged six times. The check holds it at 22%. Drawing small lamps as discs of their own would remove it, and is worth it when a game shows strings of lights out of focus.
+
+## Film shots, lenses and shaking
+
+25 December 2026 · [Film shots](film-shots.md), [focus and motion blur](game-optics.md) and [game cameras](game-cameras.md) · CPU tests
+
+**Outcome.** A game can play a cutscene from a few keys, with cuts, real lenses, focus and a shutter, and glide back to the player. Focus blur no longer depends on the size of the picture and motion blur no longer on the frame rate.
+
+| Test | Result |
+|---|---|
+| Four keys with their own lens, stop, focus and roll | The camera passes through each of them, and its speed does not jump there |
+| Three keys 10 m, 0.1 m and 10 m apart | It never moves backwards |
+| Two shots at 24, 60 and 144 frames a second | One cut on time and the same pictures. Going to a moment equals playing up to it |
+| 50 mm at f/2, sharp at 3 m, at 1080 lines | 9.5 pixels, as calculated by hand, and twice that at 2160 lines |
+| A shutter of 180 degrees at 24, 30, 60, 144 and 240 frames a second | A streak of 1/48 s each time |
+| A blow of full strength | The view turns by less than 7 degrees, ends within a second and looks the same in every run |
+
+**Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
+
+## Place sounds in the world
+
+25 December 2026 · [Place sounds in the world](sound-space.md), `engine::sound` · Apple M5, Chromium and WebKit, a Windows build in CI · [How it works](engineering/how-it-works.md#sounds-in-space)
+
+**Outcome.** A sound has a place, and the player hears it from there: louder when near, dull when far, higher as it comes and lower as it goes. Headphones play every sound through a measured head. Speakers play stereo, 5.1 or 7.1. The starter's robot and its copies are heard from where they stand.
+
+**Tested without a sound card.** [The tests](../engine/sound/tests.cpp) mix into a buffer.
+
+| Check | Result |
+|---|---|
+| Distance, air and cone against their formulas | Within 0.05 dB, 0.3 dB for air |
+| 5.1 and 7.1: a sound at each speaker, and between them | Only that speaker. The same power everywhere |
+| Headphones, 90 degrees to the right | 0.69 ms later in the left ear, louder in the right at every tone |
+| Left against right | The same, mirrored |
+| Doppler at 20 m/s, sound or listener moving | Within 1.5 Hz of 1000 Hz |
+| Through the head, around it, a camera cut, headphones on and off | No click |
+| 30, 60 and 144 frames a second against 240 | 0.05, 0.03 and 0.02 dB |
+| macOS and WebAssembly against one stored mix, with headphones, 5.1 and 7.1 | −144 dB. The limit for every platform is −80 dB |
+| In real browsers | A sound on the right is on the right. Six channels when the computer has them |
+
+**The head.** Eight shared filters stand in for 8,802 measured directions. They are 0.9 dB off on average over the bands of hearing, 1.7 dB for the worst 5% of directions and 1.2 dB in the difference between the ears. Ten filters gave 0.7 dB and twelve 0.55 dB for a quarter and a half more work. Two people differ by several dB, so eight are enough.
+
+**Cost.** One thread, time to mix 21.3 ms of sound:
+
+| Voices | Speakers | Headphones | Headphones, changed pitch and air |
+|---|---:|---:|---:|
+| 64 | 0.03 ms | 0.15 ms | 0.30 ms |
+| 256 | 0.09 ms | 0.45 ms | 0.97 ms |
+| 64 in WebAssembly | 0.05 ms | 0.20 ms | 0.42 ms |
+| 256 in WebAssembly | 0.15 ms | 0.63 ms | 1.52 ms |
+
+The loops were written for four numbers at a time in this step. A changed pitch now takes a third of what it took before. The module for the audio thread is 205 kB, 99 kB compressed, of which the head is 10 kB.
+
+**Found on the way.** A sound that starts in the middle of a block could carry samples of another sound before it. The stored mix had the fault in it. A test with two sounds now covers it. After a change of the mixer, the first web build still held the old module.
+
+**Not tested on real hardware.** Surround speakers, the headphone sign of Windows, and what several listeners think of the headphone sound.
+
+## Play sounds
+
+25 December 2026 · [Play sounds](sound.md), `engine::sound` · Apple M5, Chromium and WebKit, a Windows build in CI · [How it works](engineering/how-it-works.md#sound)
+
+**Outcome.** The starter plays sound on Windows and in the browser from the same C++. Files start, stop, loop, fade and change pitch, belong to groups, and never clip. Browsers wait for the first click or key, and the game says so.
+
+**Our own mixer.** Libraries were compared first. A mixer has to run on a single thread beside a page that cannot share memory, give the same samples on both platforms and later carry reverb and headphone sound. A library would have covered the simple part and left us its threads to fight. Only the readers for Ogg Vorbis and MP3 are libraries.
+
+**Tested without a sound card.** [The tests](../engine/sound/tests.cpp) mix into a buffer and look at the samples.
+
+| Check | Result |
+|---|---|
+| A file at volume 1 and its own pitch | Same samples as the file |
+| Start, stop, delay, fade, loop | At the exact sample, largest step no more than the sound itself makes |
+| 200 full volume sounds together | Peak at −1 dBFS, no sample above |
+| The same game at 15 to 375 frames a second | Same samples |
+| Windows, macOS, Linux and WebAssembly against one stored mix | Limit −80 dB, met on all four. macOS and WebAssembly −117 dB |
+| Loudness against the EBU Tech 3341 tones | Within 0.1 LU |
+| Thousands of damaged files | Refused or read, no crash, with address and undefined behaviour checks |
+| One sound replaced 3,000 times while the game runs | Nothing leaks |
+| Mixing on its own thread, without a device | No race, with a thread checker |
+
+**Cost.** One thread, time to mix 21.3 ms of sound:
+
+| Voices | At their own pitch | Changed pitch |
+|---|---:|---:|
+| 64 mono | 0.08 ms | 0.32 ms |
+| 64 stereo | 0.14 ms | 0.49 ms |
+| 256 stereo | | 1.76 ms |
+
+WebAssembly takes 10 to 20% more on the same computer. Chromium reports 29 ms from the mix to the output and WebKit 16 ms, both without a real device. The module for the audio thread is 182 kB, 81 kB as a host sends it compressed.
+
+**Not tested on real hardware.** Speakers and unplugged headphones on Windows, phones, and Bluetooth. CI computers have no sound device, so CI proves the path without one.
+
+## Follow, blend and cut cameras
+
+25 December 2026 · [Game cameras](game-cameras.md) · New games use it · CPU tests, and the starter in Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 runs the same code and was only built and tested without a picture
+
+**Outcome.** A new game follows its player with a soft camera that turns with the mouse, the right stick or a finger, stays out of walls and glides to free flight and back. Before, the camera was fixed to the player and every switch was a cut.
+
+| Test | Result |
+|---|---|
+| Follow a runner for two seconds at 30, 60 and 144 frames a second and with uneven frames | The camera ends within 3 cm of the same place |
+| Blend in, back, back halfway, into a third camera and between two follow cameras | No jump in place or in speed |
+| Blend halfway around one subject, 5 m away | The camera stays 4.95 to 5.05 m away and level |
+| A wall behind, a corridor, a corner, a low ceiling, a row of posts and a doorway, at 30 and 144 frames a second | The subject stays in sight, the eye 5 cm out of every wall |
+| A teleport, a camera change and a leap that nobody declared | One new shot number each, and none for running or looking around |
+
+| A hero at 6 m/s with enemies that come, die and stand 70 m away, in wide, square and upright windows, at the same rates | The hero stays inside 88% of the picture. Whoever fits shows. Nothing cuts or jumps |
+| Turn behind a walking hero after a second without look input | The same turn at every rate, at most 1.5 rad/s, and it sets off softly |
+
+Time for one step with a blend in every second part of the run, median of 6,000 frames:
+
+| Walls | Time |
+|---|---:|
+| None | 0.1 µs |
+| None, with eight others in the picture | 0.4 µs |
+| `stage.pick` in the starter's yard, 73 triangles | 1.2 µs |
+| The same over one ground of 10,000 triangles | 163 µs |
+| The same over one ground of 100,000 triangles | 1,570 µs |
+
+**Limits.** `stage.pick` reads every triangle of an object whose box the ray crosses. That is right for a click and too slow for a camera over a detailed ground. Ask a physics engine or simple shapes there. The camera does not look for a better side when a wall is in the way.
+
+## Keep a clean picture at any speed
+
+25 December 2026 · [History and jitter](cameras.md#history-and-jitter), on by default · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 shares the code and was only built and tested without a picture
+
+**Outcome.** A camera that is fast, rolls or zooms keeps what earlier frames know about the picture. Before, every move of more than 0.25 m between two frames started it again, which is 15 m/s at 60 frames a second and 7.5 at 30. So did any change of the up vector. Now a jump is movement that the frames before do not explain.
+
+How often the picture started again, on the CPU:
+
+| Camera | Before | After |
+|---|---:|---:|
+| Car up to 60 m/s, 180 frames at 60 a second | 150 | 0 |
+| The same car, 90 frames at 30 a second | 83 | 0 |
+| A roll with a shake, 180 frames | 180 | 0 |
+| A camera change beside the fast car | 180 | 1 |
+| A respawn one metre away, a look behind, another lens | 1 | 1 |
+
+The [picture check](../examples/kit-check/README.md#thin-detail-in-motion) draws a pan over thin wires at walking pace and again in a world 100 times larger, where the camera covers 22.5 m/s. Error against a reference with 16 × 16 samples, in codes of 255:
+
+| | Walking pace | 22.5 m/s, before | 22.5 m/s, after |
+|---|---:|---:|---:|
+| One sample a pixel, no history | 10.6 | 10.6 | 10.6 |
+| Native scale | 3.4 | 10.4 | 3.4 |
+| 67% | 4.3 | 8.8 | 4.3 |
+| 50% | 5.4 | 10.6 | 5.4 |
+
+A camera that rolls 6 degrees to each side was as far from its reference as a picture without history, 10.3 against 10.5. It is now at 3.6.
+
+**Ambient occlusion** had the same limit of its own in views that look at every pixel. It dropped out for each frame of a fast move. It now follows the renderer. A stale field also stayed marked as good when occlusion was switched off and on again, and no longer does.
+
+**What did not change.** The other runs of the temporal check give the same results. Fog, reflections and baked light draw the same pictures as before, bit for bit. Materials stay within one code. Shade and bounce light differ from the old build as much as the old build differs from itself.
+
+**Limits.** A camera that jumps by the same step again within eight frames looks like physics at a low rate and keeps its history. The renderer still checks every pixel against its old depth. A jump that the game does not declare does not move automatic exposure at once.
 ## Light a place full of detailed models
 
 24 December 2026 · [Indirect light](indirect-light.md#light-a-place-full-of-detailed-models), `Quality::diffuseDraws`, `DrawStyle::bounces` · D3D12 and Chromium WebGPU on an RTX 4090

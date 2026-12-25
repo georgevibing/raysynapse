@@ -1,37 +1,40 @@
-# Smooth third-person follow camera
+# Follow the player and cut to a second camera
 
-Orbit around the player with mouse/stick `input.look` and smoothly damp the camera position behind the character.
+Trail the player with a camera that turns with `input.look`, and show another view while a key is down. A new game already has this in `views.hpp`. Use the recipe in a game made earlier.
 
 ```cpp
 #include "host/game.hpp"
-#include <algorithm>
-#include <cmath>
+
+#include <engine/render/camera-director.hpp>
 
 struct FollowCamera {
-    float yaw = 0.f, pitch = 0.35f, distance = 4.6f;
-    glm::vec3 eye{0.f, 2.2f, 4.6f};
+    enum class View { play, above };
+    engine::camera::Subject hero;
+    engine::camera::Orbit follow{.distance = 4.6f, .settle = .3f};
+    engine::camera::Director cameras;
 
-    engine::render::Perspective update(const host::Input& input, glm::vec3 targetPos,
-                                       float aspect, float seconds) {
-        yaw += input.look.x;
-        pitch = std::clamp(pitch - input.look.y, 0.08f, 1.15f);
-        const glm::vec3 focus = targetPos + glm::vec3(0.f, 0.9f, 0.f);
-        const glm::vec3 offset(std::sin(yaw) * std::cos(pitch), std::sin(pitch),
-                               std::cos(yaw) * std::cos(pitch));
-        const glm::vec3 desiredEye = focus + offset * distance;
-        const float blend = 1.f - std::exp(-8.f * std::max(seconds, 0.f));
-        eye = glm::mix(eye, desiredEye, blend);
-        const glm::vec3 forward = glm::normalize(focus - eye);
-        return {eye, forward, 0.75f, aspect, 0.05f, 120.f};
+    // Once a frame, after the player has moved.
+    void update(const host::Input& input, glm::vec3 player, float seconds) {
+        hero.move(player + glm::vec3(0, .9f, 0));
+        cameras.offer(View::play, follow.update(hero, input.look, seconds), {.name = "follow"});
+        if (input.down(host::Key::e))
+            cameras.offer(View::above, engine::camera::look(player + glm::vec3(0, 9, 3), player),
+                          {.priority = 1, .enter = .6f, .leave = .4f, .name = "above"});
+        cameras.step(seconds);
     }
 };
 ```
 
+Call `update` at the end of your own `update`. In `draw` take the view with `const auto shot = followCam.cameras.frame(width, height);` and set `.camera = shot.camera` and `.shot = shot.number` in `ViewInput`.
+
 ## What you should see
 
-The camera smoothly trails behind the character as it runs and orbits freely when dragging the mouse or right stick, never flipping upside down or clipping through the floor.
+The camera trails softly behind the player and turns at once when you drag or move the right stick. Hold E to glide above the player, let go to glide back. You can change your mind halfway.
 
 ## Likely mistakes
 
-- **Allowing `pitch` to reach `+-pi/2`**: when `forward` becomes parallel to `up` (`{0, 1, 0}`), `Perspective::valid()` returns `false` and `Pipeline::draw` rejects the camera.
-- **Using linear `eye += (desired - eye) * rate * dt` without clamping**: a slow frame with large `dt` overshoots; use exponential damping `1 - exp(-rate * dt)`.
+- **Moving the camera before the player**: the player shakes against the world. Call `update` last.
+- **Leaving out `.shot`**: a cut then has to be guessed, and exposure takes a moment to follow.
+- **Setting the position after a respawn with `move`**: call `hero.teleport(place)` so that the camera jumps along.
+
+See [the guide](../game-cameras.md) for walls, lenses and your own cameras.

@@ -17,6 +17,7 @@ option(ENGINE_MATERIAL_MAPS "Enable experimental live material map replacement" 
 option(ENGINE_BASIS_TRANSCODER "Enable optional pinned Basis Universal transcoder for runtime UASTC textures" OFF)
 option(ENGINE_BUILD_ANIMATION "Build the skeletal animation runtime" OFF)
 option(ENGINE_BUILD_TEXT "Build Unicode HUD text with stb_truetype" OFF)
+option(ENGINE_BUILD_SOUND "Build the sound mixer for Windows and the browser" OFF)
 option(ENGINE_BUILD_MATERIALS "Build material definitions and authoring" OFF)
 option(RAYSYNAPSE_INSTALL "Install a relocatable C++ SDK using package-managed dependencies" OFF)
 if(RAYSYNAPSE_INSTALL)
@@ -74,6 +75,9 @@ if(TARGET engine-animation AND TARGET engine-assets)
 endif()
 if(ENGINE_BUILD_TEXT)
     add_subdirectory(text)
+endif()
+if(ENGINE_BUILD_SOUND)
+    add_subdirectory(sound)
 endif()
 
 option(ENGINE_MATERIAL_JSON "Enable JSON sidecars without linking the editor" OFF)
@@ -189,7 +193,7 @@ if(BUILD_TESTING)
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
     foreach(component IN ITEMS photometry lights shadow-pages atmosphere volumes fx emission fx-runtime trail medium
-                               mesh primitives paths instancing camera weather lod gameplay draw-tools roughness terrain
+                               mesh primitives paths instancing camera camera-director camera-shots weather lod gameplay draw-tools roughness terrain
                                lobes body-shade)
         set(test engine-${component}-tests)
         add_executable(${test} render/${component}-tests.cpp)
@@ -201,7 +205,7 @@ if(BUILD_TESTING)
     endforeach()
     # CPU contracts for device-side helpers. They need only the header-only
     # render core, so they run without a GPU on every platform.
-    foreach(component IN ITEMS hud frame-stats pacing cull output texture-format vertex-motion ambient-occlusion fog volume reflections raster-options light-points clusters)
+    foreach(component IN ITEMS hud frame-stats pacing cull output focus texture-format vertex-motion ambient-occlusion fog volume reflections raster-options light-points clusters)
         set(test engine-${component}-tests)
         add_executable(${test} device/${component}-tests.cpp)
         target_link_libraries(${test} PRIVATE engine::render)

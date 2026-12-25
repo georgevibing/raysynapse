@@ -93,6 +93,9 @@ test("the starter game and District are hosted under their own paths and check t
     // Each hosted game carries the licences of what is built into it.
     for (const file of ["NOTICES.txt","RaySynapse.txt","GLM.txt","stb_truetype.txt","Emscripten.txt","Emdawnwebgpu.txt","fonts-OFL.txt"])
       assert.ok(statSync(output+game+"/licenses/"+file).size > 0, game+"/licenses/"+file);
+    // The starter plays sound, so it carries the two readers of sound files and the head for headphones.
+    for (const file of ["stb_vorbis.txt","dr_mp3.txt","SADIE-II.txt"])
+      assert.equal(existsSync(output+game+"/licenses/"+file), game === "starter", game+"/licenses/"+file);
     const notices=readFileSync(output+game+"/licenses/NOTICES.txt","utf8");
     assert.doesNotMatch(notices,/was not found/);
     // The texture transcoder is optional. Its licence ships exactly when the build has it.
@@ -186,13 +189,24 @@ test("each world is one download within its budget and brings its player", async
   assert.doesNotMatch(readFileSync(output+"worlds/licenses/NOTICES.txt","utf8"),/was not found/);
 });
 
-test("a scene that the front page does not show opens by its address", () => {
+test("a scene that the first screen does not show opens by its address, and its film from the row of frames", () => {
   const home = readFileSync(output+"home.mjs","utf8"), play = readFileSync(output+"play.mjs","utf8");
   for (const [id,name] of guests) {
     assert.ok(home.includes(`${id}: "${name}"`),id);
     assert.match(play,new RegExp(`^    ${id}: \\[`,"m"),id+" has a moment on the timeline");
-    assert.ok(!readFileSync(output+"index.html","utf8").includes(name),name);
+    const page = readFileSync(output+"index.html","utf8");
+    assert.ok(!page.slice(0,page.indexOf('<section class="play"')).includes(name),name);
   }
+});
+
+test("the film of Salt Flats plays from its picture, live", () => {
+  const page = readFileSync(output+"index.html","utf8");
+  assert.match(page,/<a href="\?world=flats&amp;variant=film"[^>]*><img src="media\/flats-film\.webp"/);
+  assert.ok(statSync(output+"media/flats-film.webp").size < 400*1024);
+  assert.match(readFileSync("examples/worlds/flats/scene.hpp","utf8"),/name == "film"/);
+  assert.match(readFileSync(output+"play.mjs","utf8"),/^    film: \[/m);
+  // Closing the film leaves nothing of it in the address, or the next world would ask for it.
+  assert.match(readFileSync(output+"home.mjs","utf8"),/searchParams\.delete\("variant"\)/);
 });
 
 test("each motion preview is optional and fits its transfer budget", () => {

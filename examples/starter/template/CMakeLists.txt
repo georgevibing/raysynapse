@@ -42,7 +42,7 @@ if(NOT GAME_TEXTURES STREQUAL "fast" AND NOT GAME_TEXTURES STREQUAL "compressed"
     message(FATAL_ERROR "Unknown GAME_TEXTURES=\"${GAME_TEXTURES}\". Use fast or compressed.")
 endif()
 if(RAYSYNAPSE_USE_PACKAGE)
-    find_package(RaySynapse CONFIG REQUIRED COMPONENTS device stage text)
+    find_package(RaySynapse CONFIG REQUIRED COMPONENTS device stage text sound)
     get_target_property(device_features RaySynapse::device INTERFACE_COMPILE_DEFINITIONS)
     if(GAME_TEXTURES STREQUAL "compressed" AND NOT "ENGINE_BASIS_TRANSCODER=1" IN_LIST device_features)
         message(FATAL_ERROR "GAME_TEXTURES=compressed needs an SDK built with ENGINE_BASIS_TRANSCODER=ON. Install that SDK or use -DGAME_TEXTURES=fast.")
@@ -52,6 +52,7 @@ else()
     set(ENGINE_BUILD_ASSETS ON)
     set(ENGINE_BUILD_ANIMATION ON)
     set(ENGINE_BUILD_TEXT ON)
+    set(ENGINE_BUILD_SOUND ON)
     # Keep default ./dev offline: enable the Basis transcoder when packing compressed textures or
     # when the unified cache already holds the C++ sources. Recompute whenever GAME_TEXTURES or the
     # Basis cache changes so a stale OFF from an earlier ./dev build never leaks into ./dev package.
@@ -90,9 +91,9 @@ add_executable(game main.cpp)
 target_compile_features(game PRIVATE cxx_std_23)
 target_compile_definitions(game PRIVATE GAME_TITLE="${GAME_TITLE}")
 if(RAYSYNAPSE_USE_PACKAGE)
-    target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text)
+    target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound)
 else()
-    target_link_libraries(game PRIVATE engine::device engine::stage engine::text)
+    target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)
 endif()
 set_target_properties(game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
 # Windows takes a program called game.exe for a known game and starts its Game Bar, which
@@ -104,6 +105,7 @@ endif()
 engine_stage_pipeline(game)
 engine_stage_output(game)
 engine_stage_bloom(game) # Quality::bloomPyramid on Medium and High (raster.hpp).
+engine_stage_focus(game) # Quality::focusBlur, for a camera with a lens.stop.
 engine_stage_photometric(game)
 engine_stage_lobes(game) # Glass, cloth, brushed metal, car paint, skin, eyes and hair. See raster.hpp.
 engine_stage_scatter(game) # Light that spreads under skin at Medium and High.
@@ -241,6 +243,14 @@ foreach(font IN LISTS fonts)
         COMMAND "${CMAKE_COMMAND}" -E copy "${font}" "${content}/fonts/${name}"
         DEPENDS "${font}" COMMENT "Copying fonts/${name}" VERBATIM)
     list(APPEND files "${content}/fonts/${name}")
+endforeach()
+# Every .wav, .ogg and .mp3 in sounds/ and its folders. main.cpp plays them by name. See docs/sound.md.
+file(GLOB_RECURSE sounds CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "sounds/*.wav" "sounds/*.ogg" "sounds/*.mp3")
+foreach(sound IN LISTS sounds)
+    add_custom_command(OUTPUT "${content}/${sound}"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_SOURCE_DIR}/${sound}" "${content}/${sound}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${sound}" COMMENT "Copying ${sound}" VERBATIM)
+    list(APPEND files "${content}/${sound}")
 endforeach()
 add_custom_target(content DEPENDS ${files})
 add_dependencies(game content)

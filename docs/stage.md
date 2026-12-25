@@ -207,10 +207,10 @@ The [test log](progress.md#spawn-and-remove-models-without-a-pause) has the meas
 ## Limits
 
 - **One stage serves one pipeline at a time.** A pipeline created later uploads the whole scene itself.
-- **Raster only.** Bends, ray tracing and `Quality::materialMaps` cannot be combined with scene edits yet.
+- **Raster only.** Bends, ray tracing and `Quality::materialMaps` exclude scene edits.
 - **A single very large model** still arrives in one frame.
 - **A model keeps the shape of its file.** Parts move separately only if the file animates them.
-- **GPU posing** poses at most 8,388,480 vertices at once. `stage.scene().vertices` keeps the rest pose, so use `stage.pick(ray)` for hit tests. [GPU skinning](skinning.md) is experimental and has not passed [qualification](qualification.md).
+- **GPU posing** poses at most 8,388,480 vertices at once. `stage.scene().vertices` keeps the rest pose. Use `stage.pick(ray)` for hit tests, or `stage.pick(ray, among)` to skip copies. [GPU skinning](skinning.md) is experimental and has not passed [qualification](qualification.md).
 - **Device buffers.** All vertices share one buffer. `pipeline.limits()` gives its largest size, 4 GB on Direct3D 12. In a browser the starter's [support.js](../examples/starter/template/host/web/support.js) asks for up to 1 GB. A page that asks for nothing gets 256 MB, about 4 million vertices.
 - **On D3D12 a HUD sprite** shows a scene texture only if the scene had it when the HUD was first used.
 - **No lights, cameras, sound or physics.** A [level](levels.md) brings lights and cameras.

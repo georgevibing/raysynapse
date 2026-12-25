@@ -385,7 +385,7 @@ async function boot() {
     try { runtime.FS.writeFile('/locale.txt', loc); } catch {}
   }
   const forceUncompressed = params.get('textures') === 'uncompressed' ? 1 : 0;
-  if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality), forceUncompressed)) throw Error(failure());
+  if (!runtime._startGame(canvas.width, canvas.height, PRESETS.indexOf(status.quality), forceUncompressed, total > 0 || scripted ? 1 : 0)) throw Error(failure());
   await prepared();
   if (status.state === 'failed') return;
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.

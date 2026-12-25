@@ -84,6 +84,8 @@ export interface RendererStats {
   readonly indirectLight: { readonly technique: string; readonly limited: boolean; readonly bytes: number };
   /** How light under skin, wax and marble draws: `'none'` in view, a softer `'edge'` of the shadow, or a `'blur'`. */
   readonly scatter: 'none' | 'edge' | 'blur';
+  /** What blurs the parts out of focus: `'none'` while everything is sharp, else soft layers or a simpler `'compact'` filter. */
+  readonly focus: 'none' | 'compact' | 'layered';
 }
 /** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
 export interface MeshInput {
@@ -567,6 +569,7 @@ export class Renderer {
       outlines: state('OutlineState', 'outlines'), geometry: state('GeometryState', 'geometry'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
       indirectLight: Object.freeze({ technique: native.run('diffuseTechnique'), limited: native.run('diffuseLimited'), bytes: native.run('diffuseBytes') }),
       scatter: native.run('scatterMode') as RendererStats['scatter'],
+      focus: native.run('focusBlur') as RendererStats['focus'],
     });
   }
 

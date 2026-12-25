@@ -295,6 +295,36 @@ export function checkTemporal(dir, { strict = true } = {}) {
     results.push(`${step.name}: ${t.peak} codes over ${t.count} pixel-frames after three frames, worst [frame,x,y,channel] ${JSON.stringify(t.at)}`);
     if (t.peak > 2) gate(`${step.name}: bright trail ${t.peak} exceeds 2 codes`);
   }
+  // The pan in a world 100 times larger is the same picture. A camera that loses its history at speed shows here.
+  for (const step of steps.filter(s => s.event === 'drive')) {
+    let sum = 0, slowError = 0, fastError = 0, peak = 0;
+    for (let i = 0; i < step.frames; ++i) {
+      const slow = red(png(dir, `pan-${step.mode}-${step.samples}x-${i}`)), fast = red(png(dir, `${step.name}-${i}`));
+      const ref = reference('pan', i);
+      for (let k = 0; k < slow.length; ++k) {
+        const d = fast[k] - slow[k];
+        sum += d * d; slowError += (slow[k] - ref[k]) ** 2; fastError += (fast[k] - ref[k]) ** 2;
+        peak = Math.max(peak, Math.abs(d));
+      }
+    }
+    const [rms, walking, driving] = [sum, slowError, fastError].map(v => Math.sqrt(v / (step.frames * W * H)));
+    table[step.name] = { rms, peak, walking, driving };
+    results.push(`${step.name}: ${driving.toFixed(3)} codes RMS from the reference at 22.5 m/s, ${walking.toFixed(3)} at walking pace; ` +
+      `the two differ by ${rms.toFixed(3)}, ${peak} at most`);
+    if (rms > 1) fail(`${step.name}: ${rms.toFixed(3)} codes from the same pan at walking pace, more than 1: speed costs history`);
+  }
+  // A rolling camera passes level at two frames, where the still reference holds.
+  for (const step of steps.filter(s => s.event === 'roll')) {
+    const ref = referenceAt(still16, 16, 0);
+    let sum = 0, n = 0;
+    for (const at of [20, 40]) {
+      const image = red(png(dir, `${step.name}-${at}`));
+      for (let k = 0; k < image.length; ++k) { const d = image[k] - ref[k]; sum += d * d; ++n; }
+    }
+    const t = table[step.name] = { error: Math.sqrt(sum / n) };
+    t.ratio = t.error / (table[`roll-single-${step.samples}x`]?.error ?? t.error);
+    results.push(`${step.name}: ${t.error.toFixed(3)} codes RMS from the reference while it rolls, ${t.ratio.toFixed(3)} of single sampling`);
+  }
   // Outlines that move over what is behind them.
   const slides = new Map();
   for (const step of steps.filter(s => ['slide', 'skyline', 'mirror'].includes(s.event))) {

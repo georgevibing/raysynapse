@@ -2,7 +2,7 @@
 // recipe against engine/ + examples/starter/template/ on both Windows (MSVC) and Emscripten (WebGPU).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -101,7 +101,7 @@ function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlan
 add_library(all_recipes OBJECT ${cppFiles.join(' ')})
 target_compile_features(all_recipes PRIVATE cxx_std_23)
 target_include_directories(all_recipes PRIVATE "${templatePath}")
-target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::assets-stream)
+target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::sound engine::assets-stream)
 ` : '';
 
   const cmake = `cmake_minimum_required(VERSION 3.28)
@@ -111,6 +111,7 @@ set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_TEXT ON)
+set(ENGINE_BUILD_SOUND ON)
 set(ENGINE_BUILD_MATERIALS ON)
 add_subdirectory("${enginePath}" engine)
 ${objBlock}
@@ -173,7 +174,7 @@ test('docs/recipes/ meets count (>= 25), <= 60 line budget, sections, index, gam
   assert.throws(() => readGame(jsonCheckDir));
 });
 
-test('all 28 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
+test('all 29 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows MSVC recipe build runs on win32');
     return;
@@ -254,7 +255,7 @@ test('all 28 recipes compile as separate TUs on Windows (MSVC) + Slang with nega
   }
 });
 
-test('all 28 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
+test('all 29 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
   const emscripten = findEmscripten(process.env);
   if (!emscripten) {
     t.skip('Emscripten not found (set EMSDK to compile recipes for WebGPU)');
@@ -452,19 +453,20 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
     writeFileSync(join(project, hdr), '#pragma once\n' + cppOf(r.id), 'utf8');
   }
   writeFileSync(join(project, 'shaders/pulse.slang'), slangOf('custom-surface-shader'), 'utf8');
+  for (const [from, to] of [['copy', 'jump'], ['motor', 'wind'], ['motor', 'engine']]) copyFileSync(join(project, `sounds/${from}.wav`), join(project, `sounds/${to}.wav`));
 
   // Wire pulse.slang and engine::assets-stream in CMakeLists.txt as documented in custom-surface-shader & loading-state.
   const cmakePath = join(project, 'CMakeLists.txt');
   let cmakeText = readFileSync(cmakePath, 'utf8');
   assert(cmakeText.includes('engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)'));
-  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text)'));
+  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)'));
   cmakeText = cmakeText.replace(
     'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)',
     'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nengine_stage_material(game NAME pulse SOURCE shaders/pulse.slang)',
   );
   cmakeText = cmakeText.replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::assets-stream)',
   );
   // day-and-night reads bounce light from the programs that the starter stages last, after every material.
   assert(cmakeText.includes('cmake_language(DEFER CALL engine_stage_diffuse_grid game)'));
@@ -530,6 +532,9 @@ class RecipeHarness final : public host::Game {
     float heading = 0.5f;
     CharacterGraph charGraph;
     FollowCamera followCam;
+    FightCamera fightCam;
+    Cutscene cutscene;
+    engine::camera::Director filmCameras;
     PlayerControl playerCtrl;
     raster::Controls tierControls;
     Pickups pickups;
@@ -550,6 +555,9 @@ class RecipeHarness final : public host::Game {
     bool loadStarted = false;
     int loadingFrames = 0, levelFrames = 0;
     std::filesystem::path zonePackPath;
+    std::unique_ptr<sound::Mixer> sounds;
+    GameSounds gameSounds;
+    CarSound carSound;
     host::Input lastInput{};
     float lastDt = 1.f / 60.f;
 
@@ -593,6 +601,7 @@ class RecipeHarness final : public host::Game {
             zonePackPath = content / "models/slow_zone.pack";
             writeLargeZonePack(zonePackPath);
         }
+        if (mode == "play-a-sound" || mode == "place-a-sound") sounds = std::make_unique<sound::Mixer>(c / "sounds", sound::Config{.volume = 0});
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
@@ -601,6 +610,7 @@ class RecipeHarness final : public host::Game {
         out.text("recipe", mode);
 #endif
         if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
+        if (sounds) out.json("sound", sounds->json());
         if (mode == "day-and-night") {
             writeDaylight(out, *pipeline);
             out.flag("sharedDaylight", sharedDaylight);
@@ -624,6 +634,11 @@ class RecipeHarness final : public host::Game {
         time += seconds;
         ++tick;
         output.update(input, seconds);
+        if (sounds) {
+            if (mode == "play-a-sound") gameSounds.update(*sounds, tick == 3, 4.f);
+            else carSound.update(*sounds, render::Perspective{.eye = {0, 1, 5}, .forward = {0, 0, -1}}, 1, {time * 9 - 5, 0, 0});
+            sounds->update(seconds);
+        }
         auto& player = world->models.front();
         if (mode == "input-key-pad-touch") {
             playerCtrl.step(input, seconds);
@@ -783,9 +798,26 @@ class RecipeHarness final : public host::Game {
         output.apply(*pipeline);
 
         const float aspect = float(width) / float(height);
-        const auto shot = mode == "follow-camera" ? followCam.update(lastInput, position, aspect, lastDt) : camera(aspect);
+        if (mode == "follow-camera") followCam.update(lastInput, position, lastDt);
+        if (mode == "keep-everyone-in-view") {
+            // An enemy joins after two frames. The camera must make room and keep the player in sight.
+            fightCam.update(lastInput, position, tick < 2 ? std::vector<vec3>{} : std::vector<vec3>{position + vec3(6, 0, -3)}, lastDt);
+            const auto& seen = fightCam.cameras.shown();
+            if (tick == 6 && !(glm::distance(seen.eye, *seen.pivot) > 4.6f && glm::distance(*seen.sight, *seen.pivot) > 0))
+                throw std::runtime_error("The camera makes no room for an enemy");
+        }
+        if (mode == "cutscene") {
+            if (tick < 2) cutscene.film.play(2.95f); // The cut to the second shot falls into the test.
+            cutscene.update(lastInput, filmCameras, lastDt);
+            filmCameras.step(lastDt);
+        }
+        const bool directed = mode == "follow-camera" || mode == "cutscene" || mode == "keep-everyone-in-view";
+        const auto follow = (mode == "cutscene" ? filmCameras : mode == "keep-everyone-in-view" ? fightCam.cameras : followCam.cameras).frame(width, height);
+        if (mode == "cutscene") effects.finish.blur(follow.blur);
+        const auto shot = directed ? follow.camera : camera(aspect);
         const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
-                                     .sampling = render::Sampling::temporal};
+                                     .sampling = render::Sampling::temporal,
+                                     .shot = directed ? follow.number : 0};
         pipeline->resize(width, height);
         const unsigned cascades = mode == "sun-shadow-cascades" ? 4u : (raster::cascades() ? raster::level().cascades : 0u);
         const auto outStatus = output.status(*pipeline, raster::level().autoExposure);
@@ -872,6 +904,14 @@ export function assertRecipeFrame(state, r, native) {
     assert(state.game.loadingFrames >= 1, `loading-state must spend >= 1 frame loading, got ${state.game.loadingFrames}`);
     assert(state.game.levelFrames >= 1, `loading-state must enter gameplay after load, got ${state.game.levelFrames}`);
     assert(state.objects.some((o) => o.model === 'zone'), `loading-state must spawn loaded "zone" model: ${JSON.stringify(state.objects)}`);
+  } else if (r.id === 'play-a-sound') {
+    // Both files are found and both sounds count, also while the browser waits for a key and on a computer without speakers.
+    const { status, playing, files, failed, problems } = state.game.sound;
+    assert.deepEqual({ playing, files, failed, problems }, { playing: 2, files: 2, failed: 0, problems: [] });
+    assert(['playing', 'starting', 'blocked', 'silent'].includes(status), status);
+  } else if (r.id === 'place-a-sound') {
+    const { playing, files, problems } = state.game.sound;
+    assert.deepEqual({ playing, files, problems }, { playing: 1, files: 1, problems: [] });
   } else if (r.id === 'save-screenshot') {
     assert.equal(state.game.score, 7);
     assert.equal(state.game.savedPng, native);
@@ -1059,20 +1099,24 @@ export function writeLoadingMainCpp(projectDir, baseMainText, placement = 'befor
     std::filesystem::path zonePackPath;`,
   );
   // The constructor may hold more lines after raster::select (the level's spawn point), so match up to it.
-  const constructorMarker = '          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::select(*pipeline);\n';
+  const constructorMarker = '          hud(content), sounds(content / "sounds", {.volume = host::quiet ? 0.f : 1.f}),\n          pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::select(*pipeline);\n';
   assert(mainText.includes(constructorMarker), 'Expected the MyGame constructor in template main.cpp');
   mainText = mainText.replace(
     constructorMarker,
-    `          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())),
+    `          hud(content), sounds(content / "sounds", {.volume = 0}),
+          pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())),
           loadFont(loadFonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {
         raster::select(*pipeline);
         zonePackPath = content / "models/slow_zone.pack";
         writeLargeZonePack(zonePackPath);
 `,
   );
+  mainText = mainText.replace('    void state(host::StateWriter& out) const override { out.json("sound", sounds.json()); }\n', '');
+  const inspectMarker = '    void choose() override { controls.choose(*pipeline, problem); }';
+  assert(mainText.includes(inspectMarker), 'Expected choose() in template main.cpp');
   mainText = mainText.replace(
-    '    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }',
-    `    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
+    inspectMarker,
+    `${inspectMarker}
     void state(host::StateWriter& out) const override {
         out.integer("loadingFrames", loadingFrames);
         out.integer("levelFrames", levelFrames);
@@ -1112,8 +1156,8 @@ export function buildLoadingStateProject(projectDir, rendererRoot = root, placem
 
   const cmakePath = join(projectDir, 'CMakeLists.txt');
   const cmakeText = readFileSync(cmakePath, 'utf8').replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::assets-stream)',
   );
   writeFileSync(cmakePath, cmakeText, 'utf8');
 

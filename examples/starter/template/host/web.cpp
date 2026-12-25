@@ -36,13 +36,14 @@ template <class Body> int guarded(const char* phase, Body&& body) {
 } // namespace
 
 extern "C" {
-// preset is 0, 1 or 2 for low, medium and high. forceUncompressed != 0 forces RGBA8 fallback.
-EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned preset, int forceUncompressed) {
+// preset is 0, 1 or 2 for low, medium and high. forceUncompressed != 0 forces RGBA8 fallback. quiet != 0 plays no sound.
+EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned preset, int forceUncompressed, int quiet) {
     return guarded("createGame", [&] {
         engine::gpu::Config config{.width = width, .height = height, .shaderDirectory = "/shaders"};
         config.canvas = "#view";
         config.forceUncompressedTextures = forceUncompressed != 0;
         host::preset = host::Preset(std::min(preset, 2u));
+        host::quiet = quiet != 0;
         if (std::ifstream locFile("/locale.txt"); locFile) {
             std::string tag;
             if (std::getline(locFile, tag) && !tag.empty())

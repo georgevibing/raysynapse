@@ -291,6 +291,7 @@ flight.onclose = () => {
   updateMotion();
   const url = new URL(location.href);
   url.searchParams.delete("world");
+  url.searchParams.delete("variant");
   history.replaceState(null, "", url);
 };
 async function enter(id = worlds[current], name = names[current]) {

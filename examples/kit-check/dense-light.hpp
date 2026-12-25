@@ -229,7 +229,7 @@ struct Check {
         e.ambientOcclusion = {.enabled = shot.look.contact, .quality = gpu::OcclusionQuality::traced};
         if (shot.numbers)
             e.measurement = gpu::Measurement::exposed, e.channel = 1;
-        const render::ViewInput view{.camera = camera, .width = width, .height = height, .time = float(i) / 60, .jitter = false};
+        const render::ViewInput view{.camera = camera, .width = width, .height = height, .time = float(i) / 60, .jitter = false, .cut = i == 0};
         Policy policy;
         policy.place = place.get();
         policy.quiet = shot.look.quiet;

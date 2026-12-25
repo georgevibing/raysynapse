@@ -382,15 +382,26 @@ Guide: [Studio camera settings](../optics.md).
 
 **Verification.** Build and run [`examples/model-viewer/optics-tests.cpp`](../../examples/model-viewer/optics-tests.cpp) against `engine::render` (C++23 + GLM, CPU-only). Use the [capture guide](viewer-review.md) for device checks and consult the [test log](../progress.md) for open comparisons.
 
-**When the renderer cuts history.** `engine::render::Renderer` (constructed by `Pipeline` with default `CutPolicy`) resets history when eye movement exceeds `0.25` world units/frame (fixed world-space threshold, so large-radius models can reset during fast orbit), direction dot `< 0.94`, `|ΔfovY| > 0.02`, or `nearClip`/`farClip` changes. `makePerspective` keeps clip planes bitwise constant during fixed-zoom orbit and close free flight; zoom changes or distant free flight update clip planes and reset history.
+**When the renderer cuts history.** `engine::render::Renderer` compares each step of the view with the step before it (`detail::jumped` in [renderer.hpp](../../engine/render/renderer.hpp)). A step is the travel of the eye, the whole rotation with its roll, and the change of zoom. The view may rest, repeat its last step, or repeat it over the time that passed. What remains after the closest of these must stay within `CutPolicy`: `0.25` world units, a cosine of `0.94` and `0.02` of zoom. Anything else is a jump and resets history. The renderer also remembers the other pace of the last eight frames. So a camera change beside a fast car costs one reset, and a camera that moves with 60 Hz physics on a 144 Hz screen keeps its history. After a declared cut any pace is accepted once, because only the host knows it. A change of `nearClip`, `farClip`, aspect, size or sampling always resets. An equivalent `up` vector never does. The [camera tests](../../engine/render/camera-tests.cpp) hold every case. The resolve still checks each pixel against its old depth, so kept history that does not fit is rejected there.
 
 ## Focus and motion blur
 
 Guide: [Add depth of field and motion blur](../game-optics.md).
 
-**Where the blur runs.** The [resolve shader](../../engine/device/shaders/resolve.slang) writes the sharp linear history first. It then filters the displayed colour before local bloom is added and tone mapping runs, so blur never accumulates from frame to frame.
+**The layers.** With `Quality::focusBlur` the passes of [focus.slang](../../engine/device/shaders/focus.slang) run after the resolve and before bloom, on the finished linear picture. They work in half the pixels each way:
+
+1. The picture with its signed radius, and three smaller copies. A texel takes the radius of the nearest surface around it, because antialiasing spreads a silhouette over a pixel. A texel that touches a sharp edge gives no colour.
+2. The widest near and far radius of each 16 × 16 tile, and how far near surfaces reach into it.
+3. A gather along rings of 8, 16, 24 and 32 samples, and 40 for the widest blurs. Every sample stands for the same area and gives its light over the area of its own disc. Nine pixels share nine turns of the pattern.
+4. One draw over the picture. It averages each 3 × 3 block, which holds every turn once, so no noise is left to hide.
+
+What is far takes only samples that lie as far or whose own disc reaches the pixel. What is near is drawn over it by the share of the lens that it covers. The pixels under it take the colour of what its surroundings show further back.
+
+**Where the compact blur runs.** Without the layers the [resolve shader](../../engine/device/shaders/resolve.slang) writes the sharp linear history first. It then filters the displayed colour before local bloom is added and tone mapping runs, so blur never accumulates from frame to frame.
 
 **How a pixel gathers.** Each pixel checks its own surface and 8 neighbours for a nearer blurred surface. If the radius and the half streak are both below half a pixel, the colour passes through unchanged. Otherwise 16 taps cover the lens and the shutter together. A nearer tap contributes when its own blur reaches the pixel. A farther tap contributes only as far as the surface at the pixel is blurred. Rejected taps return their weight to the centre. This limits background colour leaking onto a sharp foreground.
+
+**From a lens to pixels.** `camera::State::blur` in [camera-rig.hpp](../../engine/render/camera-rig.hpp) turns a lens into these fields. With the picture height `H` in pixels, the focal length `f`, the stop `N`, the sensor height `h` and the focus distance `D`, all in millimetres, the radius at an endless distance is `H f² / (2 N h (D − f))` pixels. The shutter is its opening time divided by the time of the frame, so a streak lasts as long at 30 frames a second as at 240.
 
 **Jitter and samples.** Taps follow the stable pixel grid under temporal jitter. With four scene samples, each tap averages the colour and takes depth and motion from its nearest covered sample. An atmospheric sky adds at most one sky integration to a pixel that did not already need one.
 
@@ -405,6 +416,34 @@ Guide: [Frame a scene with a camera](../cameras.md).
 **Verification.** Run `ctest --test-dir out/core -R "engine-(camera|lights)-tests" -V`. The [camera tests](../../engine/render/camera-tests.cpp) check projection, picking, culling, jitter, history and the parallel receiver calculation. The [light tests](../../engine/render/lights-tests.cpp) check tile and depth boundaries, including oblique cameras and subpixel offsets.
 
 **Parallel jitter.** The parallel lens shifts every depth by the same amount and reports it in `frame.view.jitter` like the perspective lens.
+
+## Game cameras
+
+Guide: [Game cameras](../game-cameras.md). Source: [camera-rig.hpp](../../engine/render/camera-rig.hpp) and [camera-director.hpp](../../engine/render/camera-director.hpp). GLM only.
+
+**Following.** `Smooth` is a critically damped spring, solved exactly for the length of the frame while its goal moves in a straight line. Two half steps give the same place as one whole step, so an uneven frame rate does not show. It trails a steady goal by `2 / rate` seconds, with `rate = 6.63835 / settle`. Looking around turns the arm of the camera directly and never passes through the spring.
+
+**Blending.** A blend does not mix two cameras. At its start the director takes the difference between the picture on screen and the new camera, with its speed, and lets that difference fade to nothing. The old camera may stop or disappear. An interrupted blend starts again from what is on screen, so there is no jump in place or speed. The fade is a fifth-degree curve with no speed and no acceleration at both ends. The leftover speed runs out within half a second. Both cameras are written as a pivot, an arm in the axes of the picture, yaw, pitch, roll and the logarithm of the zoom. With the same subject the arm swings around it, and the horizon stays level.
+
+**Cuts.** Every shot has a number from one counter for the whole program. The renderer compares it with the last one and restarts all history together. The director also looks for leaps that nobody declared. It compares the travel of the live camera with the last two paces it had, so physics at a low rate is no leap. For a camera around a subject it takes the travel of the subject, because a fast look with the mouse swings the eye far and is no cut.
+
+**Several in the picture.** A box around everybody gives a middle and a ball. From its radius and the angle of view follows how far back shows all of it. The way from the subject to the middle and the extra distance pass through one spring each. The value of such a spring is a weighted mean of its past goals. Every goal keeps the subject in the picture and the set of such goals is convex, so every value between them does too. When the ball does not fit, it shrinks towards the subject.
+
+**Turning behind.** The yaw falls to the direction of travel with a speed that follows the sine of the angle between them. That has an exact solution, `tan(a / 2)` times an exponential, so the frame rate does not matter. A subject that walks towards the camera gives almost no turn.
+
+**Walls.** Five rays go from the subject to the eye and to four points around it. The shortest free part decides. The camera comes closer in the same frame, waits, then eases back. Easing in would draw the inside of the wall.
+
+**Shaking.** Blows add up to one strength that falls to zero in 0.9 seconds. Its square scales smooth noise in yaw, pitch and roll. The noise is a function of time and an axis number, so the same blow looks the same at every frame rate and in every run. It turns the view in `frame()` only.
+
+## Film shots
+
+Guide: [Film shots](../film-shots.md). Source: [camera-shots.hpp](../../engine/render/camera-shots.hpp).
+
+**Between keys.** `sample` runs one cubic curve through the keys for the eye, the target, the roll, the logarithm of the focal length, one over the stop and the point in focus. The speed at a key is the mean of the two slopes beside it, weighted by their times, and at most twice the smaller one. So a camera never swings far past a key and two equal keys stand still. The picture is a function of the time alone, which makes seeking equal to playing.
+
+**The film.** `Film` maps its clock to a shot and raises `State::jumps` when the shot changes. The director turns that into a new shot number. A frame that starts exactly on a cut belongs to the new shot.
+
+**The rail.** Its points become keys whose times are the square root of their distance. That keeps loops out of tight bends. The curve is cut into 32 pieces between two points and a table of lengths turns metres into places.
 
 ## Second views, HUD and vsync
 
@@ -1536,6 +1575,52 @@ Guide: [Draw text with your own fonts](../text.md).
 
 **Line breaks.** Closing marks stay with the previous character. `missing` characters draw as a box or the font's own replacement mark.
 
+## Sound
+
+Guide: [Play sounds](../sound.md).
+
+**Three parts.** `Mixer` runs in the game and keeps a ledger of every voice: its file, age, loop, volume and group. The [core](../../engine/sound/core.hpp) does the mixing and knows nothing of files or devices. A backend carries commands one way and a snapshot of what ended the other way. Tests use the backend that mixes into a buffer.
+
+**The same mix everywhere.** The core works at 48 kHz in blocks of 128 samples, 2.7 ms. Windows, the browser and the tests run the same C++ with fused multiplies turned off, so a mix differs only by rounding. Commands take effect at a sample position, not at the frame that sent them, so the frame rate is not audible.
+
+**The audio thread.** It never allocates, locks or reads a file. Commands arrive through a ring of 32-bit words. Samples are handed over by pointer once a worker has decoded them, and memory goes back to the game to be freed.
+
+**Groups.** A group is a factor, not a mix of its own. The core multiplies the volumes from the root down once a block and each voice takes the product, so a group costs nothing while it plays.
+
+**Pitch.** A windowed sinc of 8 taps and 256 phases, with five cutoffs, reads between samples. A sound at its own pitch that starts on a sample skips the filter and is copied exactly.
+
+**The limiter.** It looks 96 samples ahead and keeps the largest sample at −1 dBFS. Below that it changes nothing, not one bit, and does not even look at the gains.
+
+**Windows.** WASAPI in shared mode, driven by its event, at 48 kHz in floats, with the two, six or eight speakers that are set up in Windows. Windows converts to the rate of the device. A notification says when the default device changes and the output moves over. Without a device the mix goes on at the pace of the clock, so timing in the game stays the same, and the output looks for a device every two seconds.
+
+**The browser.** Shared memory needs server headers that a plain web host does not send, so the page and the audio thread exchange messages. The core is compiled a second time as a small module for an `AudioWorklet`, and a worker with the same module decodes files. Both are embedded in the game and start from a blob address, so there is no other file to serve. One buffer per frame carries the commands and comes back with the snapshot. Samples go in pieces of 128 kB, each acknowledged, so that a large file never holds up the audio thread. The output accepts any device rate and converts from 48 kHz.
+
+**Blocked, interrupted and stuck.** The page listens for keys, clicks and taps for as long as it lives, because a phone can stop the sound again after a call. When the clock of the browser stands still for two seconds the page suspends and resumes it, and then builds the output again. `Backend::live()` numbers each mixer that runs. When the number changes, the ledger starts every loop and long sound again where it would be, and drops short ones that are over.
+
+**Files.** Our own reader takes WAV. [stb_vorbis](https://github.com/nothings/stb) and [dr_mp3](https://github.com/mackron/dr_libs) read the other two formats and are included unchanged, so a file sounds the same everywhere. Every file becomes 16-bit samples at 48 kHz. Loops are converted as a circle, so the end meets the start at any source rate. Loudness is measured by ITU-R BS.1770-5.
+
+## Sounds in space
+
+Guide: [Place sounds in the world](../sound-space.md).
+
+**Who does what.** The game's side knows metres. Once a frame `Mixer` works out for each voice a direction, a volume, a cutoff for high tones and a change of pitch, and sends them when they changed. The core knows no positions. It glides to the new values over the length of the frame, so the same ride at 30 and at 240 frames a second differs by 0.05 dB.
+
+**A direction with a length.** The direction is a vector to the right, up and to the front of the head. Its length is 1 for a point and falls to 0 when the listener stands inside the source. Then the sound comes from everywhere. So a sound passes through the head without jumping from ear to ear.
+
+**Headphones.** A head changes a sound in two ways: it arrives at one ear later, and each ear hears another colour. The colours of all directions are close to weighted sums of a few filters. [The table](../../engine/sound/headphones.inc) has 8 filters of 64 samples and, every 10 degrees, their weights and the delay. Each voice is delayed and added to 8 lines for each ear with its weights. Then the 16 lines are filtered once, for any number of voices. A direct filter pair for each voice takes 128 multiplies a sample and this takes 16, and no sound has to be singled out as important. The usual way to share the work, a sphere of virtual speakers of third order, blurs the time difference between the ears, on which direction depends most. Here it stays exact.
+
+**The table.** [A script](../../engine/sound/headphones.py) makes it from the [SADIE II](https://www.york.ac.uk/sadie-project/database.html) measurements of a dummy head, 8,802 directions. It makes the head symmetric, takes out the colour that all directions share, splits each response into a delay and the shortest filter with the same loudness, and fits filters and weights in turn. Errors count relative to the loudness of each tone and evenly over the bands of hearing. The first fit counted plain energy. It favoured high tones, and at 220 Hz the far ear came out louder.
+
+**Between the samples.** The delay to an ear uses the filter of 8 taps that also changes pitch. While the direction moves, a block fades from the old delay to the new one. That is a small fraction of a sample, so nothing is heard of it.
+
+**Speakers.** Two speakers share a sound by equal power from its side alone. With 5.1 and 7.1 the two speakers next to the direction share it. What has no direction, because it is above or all around, goes to all of them. Nothing is sent to the low effects channel.
+
+**Distance.** `curves::natural` is `close / metres`, lowered a little so that it is exactly 0 at `reach`. Air takes 3 dB at 4 kHz after 100 metres and at 8 kHz after 30 metres, near ISO 9613-1 for a mild day, as one low-pass filter of 12 dB for each octave. The cone uses the same filter.
+
+**Doppler.** The speed comes from how far a place moved in a frame, smoothed over 50 ms. A step faster than sound is a jump and leaves the speed as it was. The number of the shot marks jumps of the listener.
+
+**Four at a time.** The loops that take the time use [four numbers at once](../../engine/sound/four.hpp) with the instructions of each processor, in the same order everywhere. Native and WebAssembly mixes stay within −144 dB of each other.
+
 ## Quality tiers and touch
 
 Guide: [Choose quality and use touch controls](../reach.md).
@@ -1872,7 +1957,7 @@ With [shared temporal reconstruction](../lighting-motion.md), the field matches 
 |---|---|---|
 | Nothing changed but the camera and objects | Last frame's field through each surface's motion, blended with earlier fields under temporal sampling | Two dispatches |
 | Motion restarted with `TemporalScale::off`, for example after a lens change | The camera stored in the previous field projects each surface's world position. The new field uses only the current frame and keeps its noise pattern still | Two dispatches without a history read |
-| First frame, `ViewInput::cut`, `Pipeline::reset()`, a shared history reset, new size or occlusion settings, or a camera jump of more than 0.25 m or about 20° | No occlusion. The next frame has it again | Two dispatches |
+| First frame, `ViewInput::cut`, `Pipeline::reset()`, a shared history reset, new size or occlusion settings, or a camera jump that the [renderer detects](#camera-settings) | No occlusion. The next frame has it again | Two dispatches |
 
 Moving `Effects::center` with a walking player keeps history. The trail behind a moving occluder can persist while the field accumulates. In kit-check, a ball rolling past a camera with the centre following it measures the same as with a fixed centre.
 

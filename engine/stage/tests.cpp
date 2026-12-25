@@ -1314,6 +1314,8 @@ void picking(const std::vector<std::byte>& rig) {
     check(stage.show(high, false) && stage.pick(down(.4f, .3f))->object == low, "A hidden copy is passed over");
     check(stage.show(high, true) && stage.opacity(high, 0) && stage.pick(down(.4f, .3f))->object == low, "So is a clear one");
     check(stage.opacity(high, .5f) && stage.pick(down(.4f, .3f))->object == high, "A see-through copy is hit");
+    check(stage.pick(down(.4f, .3f), [&](stage::Object o) { return o != high; })->object == low, "A copy left out is passed over");
+    check(!stage.pick(down(.4f, .3f), [](stage::Object) { return false; }), "Nothing among no copies");
     check(!stage.pick(down(40, 40)) && !stage.pick({{.4f, 50, .3f}, {0, -1, 0}, 10}), "Nothing beside it or past the reach");
     // Turned, stretched and mirrored copies are tested where they are drawn.
     for (auto& m : stage.materials(plank))

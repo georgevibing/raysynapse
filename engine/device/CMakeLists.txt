@@ -312,6 +312,20 @@ engine_shader(bloomUp "${dir}" bloom-up "${bloom}" bloomUp compute)
 add_custom_target(engine-bloom-shaders DEPENDS "${bloomDown}" "${bloomUp}")
 set_property(TARGET engine-bloom-shaders PROPERTY FILES "${bloomDown};${bloomUp}")
 
+# Layered focus blur of the output pass. Staged only by engine_stage_focus.
+set(focus "${CMAKE_CURRENT_SOURCE_DIR}/shaders/focus.slang")
+set(focusPrograms)
+foreach(entry IN ITEMS Half Level Tiles Spread Gather)
+    string(TOLOWER ${entry} name)
+    string(TOUPPER ${entry} flag)
+    engine_shader(one "${dir}" focus-${name} "${focus}" focus${entry} compute -DCOMPUTE=1 -D${flag}=1)
+    list(APPEND focusPrograms "${one}")
+endforeach()
+engine_shader(focusPS "${dir}" focus-ps "${focus}" psFocus fragment -DDISPLAY=1)
+list(APPEND focusPrograms "${focusPS}")
+add_custom_target(engine-focus-shaders DEPENDS ${focusPrograms})
+set_property(TARGET engine-focus-shaders PROPERTY FILES "${focusPrograms}")
+
 # Outlines around chosen draws. Staged only by engine_stage_outlines.
 set(outline "${CMAKE_CURRENT_SOURCE_DIR}/shaders/outline.slang")
 engine_shader(outlineVS "${dir}" outline-vs "${outline}" vsOutline vertex)
@@ -530,7 +544,7 @@ add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
-                     engine-output-shaders engine-bloom-shaders engine-outline-shaders engine-reflection-shaders
+                     engine-output-shaders engine-bloom-shaders engine-focus-shaders engine-outline-shaders engine-reflection-shaders
                      engine-ambient-occlusion-shaders)
 endif()
 if(BUILD_TESTING)

@@ -6,6 +6,17 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Sound](docs/sound.md) as an optional module. `sounds.play("jump")` plays a `.wav`, `.ogg` or `.mp3` from a folder, on Windows and in the browser. Loops have no gap, volumes and pitch glide, groups turn down music or effects, and the mix never clips. New games have it. A game that does not link `engine::sound` pays nothing.
+- [Sounds in the world](docs/sound-space.md). Give a sound a place and the camera to `listen`, and it comes from there, fades and dulls with distance and changes pitch as it passes. Headphones play in front, behind and above. Speakers play stereo, 5.1 or 7.1.
+- [Game cameras](docs/game-cameras.md). `camera::Orbit` follows and turns around the player, `camera::Fly` flies and `camera::Director` picks the camera with the highest priority, blends or cuts to it and keeps it out of walls. Offer your own camera beside them. New games have it in `views.hpp`: drag or move the right stick to look around. The state that tools read says why a camera has the picture, as `camera.why`.
+- [Film shots](docs/film-shots.md). `camera::Film` plays shots made of a few keys, with cuts, lenses, focus and a hand-held look, and glides back to the player. `camera::Rail` slides a camera along a path. [A recipe](docs/recipes/cutscene.md) has a whole cutscene.
+- A follow camera [keeps several in the picture](docs/game-cameras.md#keep-several-in-the-picture), so a fight shows the player and the enemies. It can wait before it follows small steps, and turn behind a player who walks.
+- A game camera has a [real lens](docs/game-optics.md). `Lens::stop` and `Lens::shutter` give focus and motion blur that look alike at every resolution and frame rate, through `Finish::blur`. `Finish::shutter` now goes up to 8 frames.
+- [A film in Salt Flats](https://raysynapse.com/?world=flats&variant=film), with five shots, a focus pull and cuts, drawn live. [How it is cut](examples/worlds/flats.md#watch-the-film).
+- [Focus blur in layers](docs/game-optics.md#reserve-the-layers-in-your-own-pipeline). `Quality::focusBlur` gives a wide, clean blur with sharp edges on what is in focus, in half the time of the filter before it. New games reserve it. `Finish::defocus` and `Finish::maxBlurPixels` go up to 128 pixels, and `Pipeline::focusBlur()` says which filter drew.
+- `Director::shake` [shakes the picture](docs/game-cameras.md#shake-the-picture-and-let-players-turn-it-off) without moving the aim, and `Director::comfort` lets players turn shaking and blur down.
+- `ViewInput::shot` numbers the shots of a game. A new number is a [cut](docs/cameras.md#history-and-jitter), and while it stays the same the renderer guesses none.
+- `stage.pick(ray, among)` tests only the copies that `among(object)` accepts.
 - [Bounce light over larger places](docs/indirect-light.md#light-a-place-full-of-detailed-models). `Quality::diffuseDraws` sets how many draws live light sees at once, up to 2048. Use it for halls full of props and for cameras high above a level. `style.bounces = false` in the draw policy leaves out what is small and many. It still receives the light.
 - [Virtual geometry](docs/virtual-geometry.md) for scanned models and dense foliage, on by default. The graphics card picks the detail of each small piece of a model and skips what is hidden, for the camera and the shadows. Leaves that a shader moves in the wind take part. The importer makes the pieces for static models with 10,000 triangles or more, so import your models again to use it. It draws on D3D12 and WebGPU. Elsewhere the detail levels of the same file draw, and `Pipeline::virtualGeometry()` says why. `Quality::virtualGeometry = 0` turns it off.
 - [See under roofs](docs/cutaways.md). A soft hole opens in marked roofs and walls where they hide a character, and moves with them. `Effects::cutaways` takes up to four places and `stage.cutaway(roof, true)` marks what may open. Shadows stay whole.
@@ -38,6 +49,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
+- A camera that is fast, rolls or zooms keeps a [clean picture](docs/cameras.md#history-and-jitter). Edges and soft shade started again in every frame above 15 m/s at 60 frames a second, and above half of that at 30. [Pictures and numbers](docs/progress.md#keep-a-clean-picture-at-any-speed).
 - `dev new` works right under a drive letter on Windows, for example `D:\my-game`. It ended there without a message.
 - Thin hair, wires and rails no longer leave dark specks beside them for a moment when the camera [sets off](docs/progress.md#a-face-and-a-car-on-a-macbook-air).
 - Outlines no longer flicker at Low and wherever [temporal scaling](docs/lighting-motion.md) is off. The edge of every object jumped by about a pixel in every frame, even at rest. Lines thinner than a pixel still flicker. [Cost and check](docs/progress.md#smooth-the-outlines-at-low).

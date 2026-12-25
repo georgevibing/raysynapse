@@ -10,11 +10,13 @@
 // Everything that moves is a function of the time t in seconds. t = 18 looks like t = 0.
 #pragma once
 #include <engine/device/pipeline.hpp>
+#include <engine/render/camera-shots.hpp>
 
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -31,7 +33,19 @@ struct Pose {
   glm::vec3 eye{0, 1.7f, 0}, target{0, 1.7f, -1};
   float fov = 50; // Vertical, in degrees.
   float speed = 4;
+  // A film camera with a lens of its own. It then says all of the above but the speed.
+  std::optional<engine::camera::State> film;
+  std::uint64_t shot = 0; // Of a film. Another number is a cut.
 };
+// The camera of a film t seconds after its start, on something that moves in the world.
+inline Pose filmed(engine::camera::Film &film, double t, const glm::mat4 &place) {
+  film.play(float(t));
+  Pose pose;
+  pose.film = engine::camera::within(place, film.state());
+  pose.shot = film.shot();
+  pose.eye = pose.film->eye, pose.target = pose.eye + pose.film->forward();
+  return pose;
+}
 
 struct View {
   double time = 0;       // Seconds in the loop, from 0 up to 18.
@@ -41,6 +55,7 @@ struct View {
   bool still = false;    // The time stands still and frames may gather detail.
   Tier tier = Tier::high;
   engine::render::Perspective camera;
+  engine::render::LensBlur blur; // For Finish::blur. Only a film has one.
 };
 
 // The files that world.cmake lists, read by name.

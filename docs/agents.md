@@ -133,6 +133,8 @@ Plays a deterministic JSON input script at a fixed time step (`1 / fps`, default
 }
 ```
 
+**Sound.** `game.sound` in the state of a new game says what plays: `status`, `reason`, `playing`, the files and `problems`, which names each file that did not play. `headphones` and `channels` say how places are heard. Scripted runs are silent but count as if they were heard. See [Play sounds](sound.md) and [Place sounds in the world](sound-space.md).
+
 **Precedence with `Game::script`.** Supplying `--input` (or `--script` on Windows / `?script=1` in the browser) overrides `Game::script(unsigned frame)` for that run. Without an external input script (`./dev check`, `--smoke`, `--tour`, `?smoke=N`), the player calls `Game::script(frame)` as before.
 
 ### `./dev compare <a.png> <b.png> [--out diff.png] [--threshold N] [--max-percent N] [--json]`
@@ -269,7 +271,7 @@ Read `rendering.temporal` (`single`, `stock`, `shared` or `supersampled`), `rend
   "elapsedSeconds": 2.01667,
   "quality": "high",
   "locale": "en-US",
-  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "screenReflections": false, "reflectionTechnique": "off", "reflectionPlane": null, "reflectionProbe": false, "roughFallback": false, "movingMirror": false, "glassFallback": false, "scatterMode": "none", "bounceLight": "probes", "geometry": "levels", "geometryReason": "No model in the scene has clusters", "receiverHistory": false, "splitCoverage": false, "solidFallback": false, "radialCoverage": false, "recovering": false, "historyFrames": 119, "fog": true, "textureFormats": "srgb8", "temporal": "stock", "temporalCoverage": "none", "internalSize": { "width": 1280, "height": 720 }, "imageBytes": 180555776 },
+  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "screenReflections": false, "reflectionTechnique": "off", "reflectionPlane": null, "reflectionProbe": false, "roughFallback": false, "movingMirror": false, "glassFallback": false, "scatterMode": "none", "focusBlur": "none", "bounceLight": "probes", "geometry": "levels", "geometryReason": "No model in the scene has clusters", "receiverHistory": false, "splitCoverage": false, "solidFallback": false, "radialCoverage": false, "recovering": false, "historyFrames": 119, "fog": true, "textureFormats": "srgb8", "temporal": "stock", "temporalCoverage": "none", "internalSize": { "width": 1280, "height": 720 }, "imageBytes": 180555776 },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": {
     "eye": [0, 2.1, -3.8],
@@ -277,7 +279,8 @@ Read `rendering.temporal` (`single`, `stock`, `shared` or `supersampled`), `rend
     "fovY": 0.75,
     "aspect": 1.77778,
     "near": 0.05,
-    "far": 120
+    "far": 120,
+    "why": "follow, priority 0 of 1 offer. First picture"
   },
   "stats": {
     "draws": 7,

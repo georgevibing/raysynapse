@@ -27,6 +27,8 @@ enum class Preset : unsigned { low, medium, high };
 inline Preset preset = Preset::high;
 // Pinned locale for deterministic automated captures (default "en-US").
 inline std::string locale = "en-US";
+// True in automated runs, which make no noise. The platform file sets it before createGame.
+inline bool quiet = false;
 
 struct Input {
     std::uint32_t held = 0, edges = 0; // One bit for each Key.

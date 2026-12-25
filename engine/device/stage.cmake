@@ -183,6 +183,11 @@ function(engine_stage_bloom target)
     engine_stage_shaders(${target} engine-bloom-shaders)
 endfunction()
 
+# Finish::defocus in layers. Pair with Quality::focusBlur and engine_stage_output. See docs/game-optics.md.
+function(engine_stage_focus target)
+    engine_stage_shaders(${target} engine-focus-shaders)
+endfunction()
+
 # Effects::outlines. Pair with Quality::outlineSamples. See docs/outlines.md.
 function(engine_stage_outlines target)
     engine_stage_shaders(${target} engine-outline-shaders)

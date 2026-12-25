@@ -37,10 +37,14 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 ## HUD, input, cameras and quality
 - [text-and-counter](text-and-counter.md) — Draw Unicode text and a live score counter on the HUD.
 - [picture-on-screen](picture-on-screen.md) — Upload a texture and draw a sprite quad on the HUD.
+- [play-a-sound](play-a-sound.md) — Play an effect, and a loop that follows the speed.
+- [place-a-sound](place-a-sound.md) — Let a car be heard from where it is.
 - [input-key-pad-touch](input-key-pad-touch.md) — Handle keyboard, gamepad and touch through `host::Input`.
 - [pick-under-pointer](pick-under-pointer.md) — Cast a normalized camera ray and test live `Stage` object bounds.
 - [second-camera-monitor](second-camera-monitor.md) — Show another camera, a character or a mirror live in the HUD.
-- [follow-camera](follow-camera.md) — Orbit and smoothly damp a third-person camera behind the player.
+- [follow-camera](follow-camera.md) — Trail the player, look around and glide to a second camera.
+- [keep-everyone-in-view](keep-everyone-in-view.md) — Make room for enemies beside the player and turn behind a walking one.
+- [cutscene](cutscene.md) — Play film shots with a cut and focus, then glide back to the player.
 - [change-quality-slow-device](change-quality-slow-device.md) — Select prepared settings when `host::preset` changes.
 - [loading-state](loading-state.md) — Stream packs with `assets::Stream` and wait for WebGPU shader compilation.
 - [report-error-to-player](report-error-to-player.md) — Catch stage/reload errors into `Game::problem` without crashing.

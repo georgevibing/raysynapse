@@ -144,6 +144,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `unsigned volumeCells = 1u << 19`
 - `VolumeTechnique volumeTechnique = VolumeTechnique::full` — VolumeTechnique::reduced takes an eighth of the cells and draws in half the pixels, also where the device has room for more.
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
+- `bool focusBlur = false` — Draw Finish::defocus in near and far layers after the resolve: wider, smoother and with the light of small lamps kept. Requires outputPass and engine_stage_focus. About 7 bytes a pixel of each view that blurs, from its first blurred frame on.
 - `unsigned outlineSamples = 0` — Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires photometric raster and engine_stage_outlines.
 - `bool screenReflections = false` — Reserve screen-space reflections of the previous frame for Effects::screenReflections. Requires photometric raster and engine_stage_reflections.
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
@@ -170,13 +171,14 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float saturation = 1` — Display-linear chroma scale in [0, 2].
 - `float bloom = 0` — Local HDR bloom in [0, 1].
 - `int debug = 0` — 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
-- `float focusDistance = 1`
-- `float defocus = 0`
-- `float shutter = 0`
-- `float maxBlurPixels = 12`
+- `float focusDistance = 1` — Depth in metres that stays sharp. See docs/game-optics.md.
+- `float defocus = 0` — Focus blur: radius in pixels at an endless distance, in [0, 128].
+- `float shutter = 0` — Motion blur: how many frames of motion one streak covers, in [0, 8].
+- `float maxBlurPixels = 12` — Limit in pixels for the radius and for half a streak, in [1, 128].
 - `bool coverageBloom = false` — Extract bloom before averaging raster samples. Dormant when bloom is zero.
 - `BloomFilter bloomFilter = BloomFilter::local` — pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom). Requires Quality::bloomPyramid. local keeps the original filter.
 - `float sharpen = 0` — Contrast-adaptive sharpening of the finished scene in [0, 1], before bloom and the HUD. Zero turns it off. Requires Quality::outputPass.
+- `void blur(const render::LensBlur& lens)` — Takes the focus and motion blur of a camera lens, as camera::Director::frame gives them.
 - `bool inspectsSurface() const`
 
 ### `engine::gpu::InferredFlag` — World-space bounds of the directional light. One texel covers 2*extent/resolution.
@@ -281,6 +283,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `ShadowTechnique shadowTechnique() const noexcept`
 - `DiffuseTechnique diffuseLight() const noexcept` — Last submitted view. Working bytes include the share of the existing light buffer, the light points and the peak acceleration payload, excluding driver alignment and shader binaries.
 - `bool diffuseLimited() const noexcept` — True when the last submitted view used a reduced region or incomplete geometry.
+- `FocusTechnique focusBlur() const noexcept` — Which filter drew Finish::defocus in the last submitted view.
 - `LightPointState lightPoints() const noexcept` — What the last submitted view worked out at light points and not at every pixel.
 - `bool occlusionTraced() const noexcept` — True when the last submitted view ran OcclusionQuality::traced and not its fallback.
 - `std::uint64_t diffuseBytes() const noexcept`
