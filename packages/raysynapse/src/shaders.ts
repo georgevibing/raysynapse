@@ -28,6 +28,7 @@ export const addresses = {
   hidden: () => new URL('./shaders/hidden.json', import.meta.url),
   clusters: () => new URL('./shaders/clusters.json', import.meta.url),
   occlusion: () => new URL('./shaders/occlusion.json', import.meta.url),
+  contact: () => new URL('./shaders/contact.json', import.meta.url),
   probes: () => new URL('./shaders/probes.json', import.meta.url),
   indirect: () => new URL('./shaders/indirect.json', import.meta.url),
   filters: () => new URL('./shaders/filters.json', import.meta.url),
@@ -58,7 +59,7 @@ export function groupsFor(quality: Partial<Quality>, sky: boolean): Group[] {
   if (quality.sceneSamples === 4) groups.push('samples');
   else if (quality.temporalScale === undefined || quality.temporalScale === 'off') groups.push('direct');
   const cameras: [boolean | undefined, Group][] = [
-    [quality.lobes, 'lobes'], [quality.scatterBlur, 'scatter'], [quality.ambientOcclusion, 'occlusion'], [(quality.pageFilter ?? 'soft') !== 'soft', 'filters'],
+    [quality.lobes, 'lobes'], [quality.scatterBlur, 'scatter'], [quality.ambientOcclusion, 'occlusion'], [quality.contactShadows, 'contact'], [(quality.pageFilter ?? 'soft') !== 'soft', 'filters'],
     [quality.directionalRefinement, 'refinement'], [quality.sampleCutouts, 'cutouts'], [quality.differentialMotion, 'motion'], [quality.jointFiltering, 'joint'],
   ];
   for (const [on, group] of cameras) if (on) groups.push(group);

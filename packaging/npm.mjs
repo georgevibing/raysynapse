@@ -30,7 +30,7 @@ export function check(what) {
     npm("install --prefer-online --no-audit --no-fund", folder);
     const library = join(folder, "node_modules/raysynapse"), {version, dependencies} = JSON.parse(readFileSync(join(library, "package.json"), "utf8"));
     if (dependencies) throw new Error("The package brings others with it: " + Object.keys(dependencies));
-    for (const file of ["README.md", "NOTICES.md", "LICENSE", "licenses/emscripten-license.txt", "licenses/draco3dgltf-license.txt", "licenses/sound-readers-license.txt"])
+    for (const file of ["README.md", "NOTICES.md", "LICENSE", "licenses/emscripten-license.txt", "licenses/draco3dgltf-license.txt", "licenses/sound-readers-license.txt", "licenses/contact-shadows-license.txt"])
       if (!existsSync(join(library, file))) throw new Error("The package has no " + file);
 
     // A server renders pages without a browser. The import works there, and a browser without WebGPU downloads nothing.

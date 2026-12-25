@@ -89,7 +89,7 @@ struct Town {
     // reflections, bloom, tone curve and metering.
     // `clusters` takes Quality::virtualGeometry, for packs that were imported with it, and `most` MiB for them.
     // `medium` is that level of the starter.
-    [[nodiscard]] gpu::Quality quality(bool clusters = false, bool culling = true, unsigned most = 1024, bool medium = false) const {
+    [[nodiscard]] gpu::Quality quality(bool clusters = false, bool culling = true, unsigned most = 1024, bool medium = false, bool contact = false) const {
         gpu::Quality q{.shadowResolution = 128, .photometric = true, .environment = &light};
         q.temporalScale = gpu::TemporalScale::native;
         q.temporalHistory = medium ? gpu::TemporalHistory::output : gpu::TemporalHistory::automatic;
@@ -98,12 +98,14 @@ struct Town {
         q.sunDistance = medium ? 40.f : 80.f;
         q.virtualGeometry = clusters ? most : 0;
         q.occlusionCulling = culling;
+        q.contactShadows = contact;
         if (windy)
             q.shaders = {"sway"};
         return q;
     }
-    [[nodiscard]] static gpu::Effects effects() {
+    [[nodiscard]] static gpu::Effects effects(bool contact = false) {
         gpu::Effects e;
+        e.contactShadows.enabled = contact;
         e.extent = 80;
         e.bias = .01f;
         e.indirect = e.bounceRadius = e.reflections = 0;
@@ -157,20 +159,22 @@ inline void report(const gpu::Pipeline& pipeline) {
 // Writes ours-<shot>-<frame>.png of the first, the middle and the last pose of each shot, held until it settles,
 // and full-<shot>-<frame>.png of the same pose with every triangle. The two differ by what the detail levels change.
 // With packs that have clusters it also writes clusters-<shot>-<frame>.png. With `film` it writes the first 60
-// frames of each shot as they play, to compare what changes from one to the next.
-inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool film, float detail) {
+// frames of each shot as they play, to compare what changes from one to the next. With `contact` it writes only
+// plain-*.png and contact-*.png, every triangle without and with contact shadows.
+inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool film, float detail, bool contact = false) {
     Town town(folder, folder);
     town.stage.detail(detail);
     gpu::Config config{.width = town.wide, .height = town.high, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
     config.debug = debug;
     const float usual = town.stage.detail();
-    for (const std::string kind : {"ours", "full", "clusters"}) {
-        const bool full = kind == "full", clusters = kind == "clusters";
+    const auto kinds = contact ? std::vector<std::string>{"plain", "contact"} : std::vector<std::string>{"ours", "full", "clusters"};
+    for (const auto& kind : kinds) {
+        const bool full = kind == "full" || contact, clusters = kind == "clusters", fine = kind == "contact";
         if (clusters && town.stage.scene().clusters.empty())
             break;
         town.stage.detail(full ? 0 : usual);
-        gpu::Pipeline pipeline(town.stage.scene(), config, town.quality(clusters));
-        if (kind == "ours")
+        gpu::Pipeline pipeline(town.stage.scene(), config, town.quality(clusters, true, 1024, false, fine));
+        if (kind == kinds.front())
             std::cout << pipeline.adapter() << ", millions of triangles before the camera\n" << std::fixed << std::setprecision(2);
         float time = 0;
         for (const auto& [name, list] : town.shots) {
@@ -185,7 +189,7 @@ inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool 
                     (void)town.stage.sync(pipeline);
                     auto view = town.view(list[i], time);
                     view.cut = hold == 0 && !(film && i);
-                    pipeline.draw(view, town.lighting(), Town::effects(), town.stage.policy(), nullptr, &camera);
+                    pipeline.draw(view, town.lighting(), Town::effects(fine), town.stage.policy(), nullptr, &camera);
                     time += 1.f / float(town.rate);
                 }
                 pipeline.capture(folder / (kind + "-" + name + "-" + std::to_string(i) + ".png"));
@@ -271,6 +275,37 @@ inline void travel(const fs::path& shaders, const fs::path& folder) {
 namespace densecheck {
 // What the town costs: kit-check <folder> --dense-cost in a build with -DKIT_CHECK_COST=ON. Each shot plays
 // twice, forwards and backwards, after it has settled on its first pose. With and without the test for hidden objects.
+// What contact shadows cost: each path without, with, without and with them again, in one renderer. Switching from
+// one frame to the next would also time what the search for hidden objects does after a switch.
+inline void contactCost(const fs::path& shaders, const fs::path& folder) {
+    Town town(folder, folder);
+    costcheck::Busy busy;
+    auto quality = town.quality(!town.stage.scene().clusters.empty(), true, 1024, false, true);
+    quality.benchmark = true;
+    gpu::Pipeline pipeline(town.stage.scene(), {.width = town.wide, .height = town.high, .shaderDirectory = shaders, .repeatable = true}, quality);
+    std::cout << pipeline.adapter() << ' ' << town.wide << " x " << town.high
+              << ", median ms of the graphics card without, with, without and with contact shadows\n" << std::fixed << std::setprecision(3);
+    float time = 0;
+    for (const auto& [name, list] : town.shots) {
+        std::cout << "  " << std::setw(7) << std::left << name;
+        for (const bool contact : {false, true, false, true}) {
+            std::vector<double> times;
+            for (int i = -20; i < int(list.size()); ++i) {
+                town.stage.update(1.f / float(town.rate));
+                (void)town.stage.sync(pipeline);
+                pipeline.draw(town.view(list[std::size_t(std::max(i, 0))], time), town.lighting(), Town::effects(contact), town.stage.policy());
+                time += 1.f / float(town.rate);
+                pipeline.benchmarkWait();
+                if (i >= 0)
+                    times.push_back(pipeline.benchmarkSample().gpuMs);
+                busy();
+            }
+            std::ranges::sort(times);
+            std::cout << "  " << times[times.size() / 2];
+        }
+        std::cout << std::endl;
+    }
+}
 inline void cost(const fs::path& shaders, const fs::path& folder, float detail) {
     Town town(folder, folder);
     town.stage.detail(detail);
@@ -322,12 +357,13 @@ struct Browser {
     explicit Browser(std::uint64_t images) : town("/dense", "dense", images) {}
     std::optional<gpu::Pipeline> pipeline;
     float time = 0;
+    bool contact = false; // Reserves contact shadows when the renderer opens, and draws them.
     void open(bool clusters, bool culling, unsigned most, bool medium) {
         pipeline.reset();
         time = 0; // The same wind for both.
         pipeline.emplace(town.stage.scene(),
                          gpu::Config{.width = town.wide, .height = town.high, .shaderDirectory = "/shaders", .canvas = "#view", .repeatable = true},
-                         town.quality(clusters, culling, most, medium));
+                         town.quality(clusters, culling, most, medium, contact));
     }
     [[nodiscard]] std::string state() const {
         const auto s = pipeline->virtualGeometry();
@@ -342,7 +378,7 @@ struct Browser {
         (void)town.stage.sync(*pipeline);
         auto view = town.view(town.shots.at(shot).second.at(pose), time);
         view.cut = cut;
-        pipeline->draw(view, town.lighting(), Town::effects(), town.stage.policy());
+        pipeline->draw(view, town.lighting(), Town::effects(contact), town.stage.policy());
         time += 1.f / float(town.rate);
     }
 };

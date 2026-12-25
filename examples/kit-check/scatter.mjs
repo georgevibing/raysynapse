@@ -10,9 +10,9 @@
 // half as wide again came to 1.5. Without the blur each panel matches the reference that has none,
 // and Pipeline says which of the two it drew. Upscaled from two thirds, every panel stays within
 // UPSCALED codes.
-// The shadow of a strap on cloth and on skin has no teeth: within 3 mm along the strap its width changes
-// by JUMP millimetres at most, and it keeps at least CONTACT of its width. On a surface that is neither,
-// the steps show. The first limit was 0.6 mm on the swing along the whole strap. Cloth missed it with
+// The shadow of a strap on cloth, on skin and on a body that changes its shape has no teeth: within 3 mm
+// along the strap its width changes by JUMP millimetres at most, and it keeps at least CONTACT of its
+// width. On any other surface the steps show. The first limit was 0.6 mm on the swing along the whole strap. Cloth missed it with
 // 1.3 mm, but most of that is a slow wave as the strap crosses the texels, which is no tooth. It is
 // printed and not judged.
 // Controls that must miss: that surface; the step without a blur, with one and a half times the distance and with
@@ -121,10 +121,10 @@ export function scatter(read, ref, dir, references) {
   const through = change('scatter-fog', 'scatter-fog-edge') / change('scatter', 'scatter-edge');
   lines.push(`scatter-fog: ${through.toFixed(3)} of the blur comes through the fog (${FOG.toFixed(3)} by its extinction)`);
   assert(Math.abs(through / FOG - 1) < 0.05, `scatter-fog: ${through.toFixed(3)} of the blur comes through the fog`);
-  for (const step of ['strap-cloth', 'strap-skin', 'strap-plain']) {
+  for (const step of ['strap-cloth', 'strap-skin', 'strap-body', 'strap-contact', 'strap-plain']) {
     const { wide, jump, swing } = strap(read(step));
     lines.push(`${step}: the shadow is ${wide.toFixed(2)} mm wide of ${RISE}, jumps by ${jump.toFixed(2)} mm and swings by ${swing.toFixed(2)} mm`);
-    if (step === 'strap-plain') { assert(jump > 2 * JUMP, 'negative control passed: no steps on a surface that is neither skin nor cloth'); continue; }
+    if (step === 'strap-plain') { assert(jump > 2 * JUMP, 'negative control passed: no steps on a surface that is neither skin, cloth nor a body'); continue; }
     assert(jump <= JUMP, `${step}: the edge of the shadow jumps by ${jump.toFixed(2)} mm`);
     assert(wide >= CONTACT * RISE, `${step}: the shadow is ${wide.toFixed(2)} mm wide of ${RISE}`);
   }

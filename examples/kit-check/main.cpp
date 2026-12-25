@@ -1177,8 +1177,10 @@ std::unique_ptr<densecheck::Browser> dense;
 extern "C" EMSCRIPTEN_KEEPALIVE int denseOpen(int clusters, int culling, int most, int images, int medium) try {
     static int room = 0;
     if (!dense || room != images) {
+        const bool contact = dense && dense->contact;
         dense.reset();
         dense = std::make_unique<densecheck::Browser>(std::uint64_t(images) << 20);
+        dense->contact = contact;
         room = images;
     }
     dense->open(clusters != 0, culling != 0, unsigned(most), medium != 0);
@@ -1193,6 +1195,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE int denseDraw(unsigned shot, unsigned pose, int 
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 0;
+}
+// Before denseOpen it also reserves them.
+extern "C" EMSCRIPTEN_KEEPALIVE void denseContact(int on) {
+    if (!dense)
+        dense = std::make_unique<densecheck::Browser>(std::uint64_t(1024) << 20);
+    dense->contact = on != 0;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* denseState() {
     static std::string text;
@@ -1822,8 +1830,9 @@ int main(int argc, char** argv) try {
     // Both take the largest error on screen as a last argument. See Stage::detail().
     const bool dense = (argc == 3 || argc == 4) && std::string_view(argv[2]).starts_with("--dense-");
     const float denseDetail = dense && argc == 4 ? std::stof(argv[3]) : 1.f;
-    if (dense && std::string_view(argv[2]) == "--dense-film") {
-        densecheck::draw(fs::absolute(argv[0]).parent_path(), fs::path(argv[1]), false, true, denseDetail);
+    if (dense && (std::string_view(argv[2]) == "--dense-film" || std::string_view(argv[2]) == "--dense-contact")) {
+        densecheck::draw(fs::absolute(argv[0]).parent_path(), fs::path(argv[1]), false, true, denseDetail,
+                         std::string_view(argv[2]) == "--dense-contact");
         return 0;
     }
     if (argc == 3 && std::string_view(argv[2]) == "--dense-travel") {
@@ -1854,6 +1863,10 @@ int main(int argc, char** argv) try {
     }
     if (argc == 3 && std::string_view(argv[2]) == "--motion-cost") {
         lobecheck::motionCost(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]));
+        return 0;
+    }
+    if (dense && std::string_view(argv[2]) == "--dense-contact-cost") {
+        densecheck::contactCost(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]));
         return 0;
     }
     if (dense && std::string_view(argv[2]) == "--dense-cost") {

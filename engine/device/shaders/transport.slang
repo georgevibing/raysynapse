@@ -130,6 +130,15 @@ float lobeSun(Surface s,float coat,float3 position,float3 surface,float3 plane,b
 }
 #endif
 #include "lights.slang"
+// The sun that contact-shadows.slang leaves to a pixel. `steep` is the change of its depth to the next one.
+// Glass and thin lines wrote no depth, so the shade there is that of a surface behind them.
+float sunContact(float3 clip,float steep) {
+    if(!holds(PART_CONTACT) || frame.contact.z<=0.) return 1.;
+    uint word=lightSet[uint(frame.contact.x)+uint(clip.y)*uint(frame.contact.y)+uint(clip.x)];
+    float depth=asfloat(word&0xffffff00u);
+    bool own=abs(depth-clip.z)<=2.*steep+1e-4*clip.z;
+    return own?1.-frame.contact.z*(1.-float(word&255u)/255.):1.;
+}
 #if (defined(MATERIAL) || defined(LOBES)) && !defined(DIFFUSE_GRID) && defined(REFLECT)
 #define MATERIAL_PATCHES 1
 #endif
@@ -643,6 +652,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef OCCLUSION_APPLY
     float occlusionSlope=fwidth(i.previous.w);
 #endif
+#if defined(PHOTOMETRIC) && !defined(RAY)
+    float depthSteep=fwidth(i.clip.z);
+#endif
     Instance a=instances[i.id];
 #ifdef WEB
     if(!holds(PART_COATS)) a.detail.xyz=0.;
@@ -842,8 +854,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         localLit=frame.pointIntensity.rgb*scatterLit/max(.001,dot(d,d));
 #endif
     }
-#if defined(LOBES) && defined(SHADOW_PAGES)
-    pageContact=s.lobe.scatter>0 || any(s.lobe.sheen>0) ? 1. : 0.;
+#ifdef SHADOW_PAGES
+    pageContact=bends(a)
+#ifdef LOBES
+                || s.lobe.scatter>0 || any(s.lobe.sheen>0)
+#endif
+                ? 1. : 0.;
 #endif
     float3 diffuse=frame.ambientExposure.rgb*s.ao;
 #ifdef BAKED_LIGHT
@@ -980,7 +996,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
                 local=frame.pointIntensity.rgb*hairLight(s.lobe,s.rough,s.n,v,toward,deep)/max(.001,dot(d,d));
             }
         } else {
-        float open=lobeSun(s,a.detail.z,i.position,i.normal,plane,front,false);
+        // What the map and the picture both see darkens once.
+        float open=min(lobeSun(s,a.detail.z,i.position,i.normal,plane,front,false),sunContact(i.clip.xyz,depthSteep));
         direct*=open;
         irisEntry=directEntry;
         [branch] if(any(directBack>0)) directBack*=lobeSun(s,a.detail.z,i.position,i.normal,plane,front,true);
@@ -1006,11 +1023,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
         }
 #else
+        float open=1.;
 #ifdef SHADOW_PAGES
 #ifdef CENTER_PAGES
         if(!holds(PART_RARE) || shadowTable[4]!=0u)
-            direct*=holds(PART_SUN_PAGES)?pageVisibility(PAGE_SUN,i.position,plane,frame.direction.xyz)
-                                         :fittedSun(i.position,plane,frame.direction.xyz);
+            open=holds(PART_SUN_PAGES)?pageVisibility(PAGE_SUN,i.position,plane,frame.direction.xyz)
+                                      :fittedSun(i.position,plane,frame.direction.xyz);
         else
 #else
         uint sun=shadowTable[4];
@@ -1018,17 +1036,21 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             // At a partially covered pixel, centre interpolation can land
             // outside the receiver and across an unrequested page boundary.
             float3 hit=shadowTable[sun+3u]!=0u?i.sunReceiver:i.position;
-            direct*=holds(PART_SUN_PAGES)?pageVisibility(PAGE_SUN,hit,plane,frame.direction.xyz)
-                                         :fittedSun(hit,plane,frame.direction.xyz);
+            open=holds(PART_SUN_PAGES)?pageVisibility(PAGE_SUN,hit,plane,frame.direction.xyz)
+                                      :fittedSun(hit,plane,frame.direction.xyz);
         } else
 #endif
-            direct*=surfaceSun(s,a.detail.z,i.position,i.normal,front);
+            open=surfaceSun(s,a.detail.z,i.position,i.normal,front);
 #ifndef BARE_CAMERA
         if(any(local>0)) local*=pageVisibility(PAGE_POINT,i.position,plane,unit(d));
 #endif
 #else
-        direct*=surfaceSun(s,a.detail.z,i.position,i.normal,front);
+        open=surfaceSun(s,a.detail.z,i.position,i.normal,front);
 #endif
+#ifdef PHOTOMETRIC
+        open=min(open,sunContact(i.clip.xyz,depthSteep)); // What the map and the picture both see darkens once.
+#endif
+        direct*=open;
 #endif
 #ifdef PHOTOMETRIC
 #ifdef INDIRECT_SURFACES

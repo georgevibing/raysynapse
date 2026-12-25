@@ -2,6 +2,7 @@
 #pragma once
 
 #include <engine/device/ambient-occlusion.hpp>
+#include <engine/device/contact-shadows.hpp>
 #include <engine/device/cutaway.hpp>
 #include <engine/device/device.hpp>
 #include <engine/device/fog.hpp>
@@ -136,7 +137,7 @@ static_assert(unsigned(engine::gpu::TemporalTechnique::stock) == 1);
 static_assert(unsigned(engine::gpu::TemporalTechnique::shared) == 2);
 static_assert(unsigned(engine::gpu::TemporalTechnique::supersampled) == 3);
 
-static_assert(complete<engine::gpu::Quality>({PACKAGE_FIELD(engine::gpu::Quality, shadowResolution), PACKAGE_FIELD(engine::gpu::Quality, tracing), PACKAGE_FIELD(engine::gpu::Quality, computeBend), PACKAGE_FIELD(engine::gpu::Quality, sceneSamples), PACKAGE_FIELD(engine::gpu::Quality, photometric), PACKAGE_FIELD(engine::gpu::Quality, reversedDepth), PACKAGE_FIELD(engine::gpu::Quality, shadowPages), PACKAGE_FIELD(engine::gpu::Quality, pageSize), PACKAGE_FIELD(engine::gpu::Quality, movingShadows), PACKAGE_FIELD(engine::gpu::Quality, virtualGeometry), PACKAGE_FIELD(engine::gpu::Quality, occlusionCulling), PACKAGE_FIELD(engine::gpu::Quality, environment), PACKAGE_FIELD(engine::gpu::Quality, sky), PACKAGE_FIELD(engine::gpu::Quality, atmosphere), PACKAGE_FIELD(engine::gpu::Quality, sampleCutouts), PACKAGE_FIELD(engine::gpu::Quality, directionalRefinement), PACKAGE_FIELD(engine::gpu::Quality, pageFilter), PACKAGE_FIELD(engine::gpu::Quality, jointFiltering), PACKAGE_FIELD(engine::gpu::Quality, materialMaps), PACKAGE_FIELD(engine::gpu::Quality, differentialMotion), PACKAGE_FIELD(engine::gpu::Quality, separateCoverage), PACKAGE_FIELD(engine::gpu::Quality, skinning), PACKAGE_FIELD(engine::gpu::Quality, layerInspection), PACKAGE_FIELD(engine::gpu::Quality, shaders), PACKAGE_FIELD(engine::gpu::Quality, hostPictures), PACKAGE_FIELD(engine::gpu::Quality, fixedMaterials), PACKAGE_FIELD(engine::gpu::Quality, alternateRaster), PACKAGE_FIELD(engine::gpu::Quality, outputPass), PACKAGE_FIELD(engine::gpu::Quality, lobes), PACKAGE_FIELD(engine::gpu::Quality, scatterBlur), PACKAGE_FIELD(engine::gpu::Quality, ambientOcclusion), PACKAGE_FIELD(engine::gpu::Quality, fogTile), PACKAGE_FIELD(engine::gpu::Quality, fogSlices), PACKAGE_FIELD(engine::gpu::Quality, volumes), PACKAGE_FIELD(engine::gpu::Quality, volumeCells), PACKAGE_FIELD(engine::gpu::Quality, volumeTechnique), PACKAGE_FIELD(engine::gpu::Quality, bloomPyramid), PACKAGE_FIELD(engine::gpu::Quality, focusBlur), PACKAGE_FIELD(engine::gpu::Quality, outlineSamples), PACKAGE_FIELD(engine::gpu::Quality, screenReflections), PACKAGE_FIELD(engine::gpu::Quality, indirectSurfaces), PACKAGE_FIELD(engine::gpu::Quality, sunCascades), PACKAGE_FIELD(engine::gpu::Quality, sunDistance), PACKAGE_FIELD(engine::gpu::Quality, diffuseGrid), PACKAGE_FIELD(engine::gpu::Quality, diffuseDraws), PACKAGE_FIELD(engine::gpu::Quality, bakedLight), PACKAGE_FIELD(engine::gpu::Quality, temporalScale), PACKAGE_FIELD(engine::gpu::Quality, temporalHistory), PACKAGE_FIELD(engine::gpu::Quality, resolve), PACKAGE_FIELD(engine::gpu::Quality, field), PACKAGE_FIELD(engine::gpu::Quality, reflectionTechnique), PACKAGE_FIELD(engine::gpu::Quality, probeEnvironment), PACKAGE_FIELD(engine::gpu::Quality, reflectionPlanes)}),
+static_assert(complete<engine::gpu::Quality>({PACKAGE_FIELD(engine::gpu::Quality, shadowResolution), PACKAGE_FIELD(engine::gpu::Quality, tracing), PACKAGE_FIELD(engine::gpu::Quality, computeBend), PACKAGE_FIELD(engine::gpu::Quality, sceneSamples), PACKAGE_FIELD(engine::gpu::Quality, photometric), PACKAGE_FIELD(engine::gpu::Quality, reversedDepth), PACKAGE_FIELD(engine::gpu::Quality, shadowPages), PACKAGE_FIELD(engine::gpu::Quality, pageSize), PACKAGE_FIELD(engine::gpu::Quality, movingShadows), PACKAGE_FIELD(engine::gpu::Quality, virtualGeometry), PACKAGE_FIELD(engine::gpu::Quality, occlusionCulling), PACKAGE_FIELD(engine::gpu::Quality, environment), PACKAGE_FIELD(engine::gpu::Quality, sky), PACKAGE_FIELD(engine::gpu::Quality, atmosphere), PACKAGE_FIELD(engine::gpu::Quality, sampleCutouts), PACKAGE_FIELD(engine::gpu::Quality, directionalRefinement), PACKAGE_FIELD(engine::gpu::Quality, pageFilter), PACKAGE_FIELD(engine::gpu::Quality, jointFiltering), PACKAGE_FIELD(engine::gpu::Quality, materialMaps), PACKAGE_FIELD(engine::gpu::Quality, differentialMotion), PACKAGE_FIELD(engine::gpu::Quality, separateCoverage), PACKAGE_FIELD(engine::gpu::Quality, skinning), PACKAGE_FIELD(engine::gpu::Quality, layerInspection), PACKAGE_FIELD(engine::gpu::Quality, shaders), PACKAGE_FIELD(engine::gpu::Quality, hostPictures), PACKAGE_FIELD(engine::gpu::Quality, fixedMaterials), PACKAGE_FIELD(engine::gpu::Quality, alternateRaster), PACKAGE_FIELD(engine::gpu::Quality, outputPass), PACKAGE_FIELD(engine::gpu::Quality, lobes), PACKAGE_FIELD(engine::gpu::Quality, scatterBlur), PACKAGE_FIELD(engine::gpu::Quality, ambientOcclusion), PACKAGE_FIELD(engine::gpu::Quality, contactShadows), PACKAGE_FIELD(engine::gpu::Quality, fogTile), PACKAGE_FIELD(engine::gpu::Quality, fogSlices), PACKAGE_FIELD(engine::gpu::Quality, volumes), PACKAGE_FIELD(engine::gpu::Quality, volumeCells), PACKAGE_FIELD(engine::gpu::Quality, volumeTechnique), PACKAGE_FIELD(engine::gpu::Quality, bloomPyramid), PACKAGE_FIELD(engine::gpu::Quality, focusBlur), PACKAGE_FIELD(engine::gpu::Quality, outlineSamples), PACKAGE_FIELD(engine::gpu::Quality, screenReflections), PACKAGE_FIELD(engine::gpu::Quality, indirectSurfaces), PACKAGE_FIELD(engine::gpu::Quality, sunCascades), PACKAGE_FIELD(engine::gpu::Quality, sunDistance), PACKAGE_FIELD(engine::gpu::Quality, diffuseGrid), PACKAGE_FIELD(engine::gpu::Quality, diffuseDraws), PACKAGE_FIELD(engine::gpu::Quality, bakedLight), PACKAGE_FIELD(engine::gpu::Quality, temporalScale), PACKAGE_FIELD(engine::gpu::Quality, temporalHistory), PACKAGE_FIELD(engine::gpu::Quality, resolve), PACKAGE_FIELD(engine::gpu::Quality, field), PACKAGE_FIELD(engine::gpu::Quality, reflectionTechnique), PACKAGE_FIELD(engine::gpu::Quality, probeEnvironment), PACKAGE_FIELD(engine::gpu::Quality, reflectionPlanes)}),
               "packages/raysynapse/generate.mjs missed a field of engine::gpu::Quality");
 static_assert(kindOf<decltype(engine::gpu::Quality::shadowResolution)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::gpu::Quality::sceneSamples)>() == Kind::u32);
@@ -158,6 +159,7 @@ static_assert(kindOf<decltype(engine::gpu::Quality::outputPass)>() == Kind::bool
 static_assert(kindOf<decltype(engine::gpu::Quality::lobes)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::Quality::scatterBlur)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::Quality::ambientOcclusion)>() == Kind::bool_);
+static_assert(kindOf<decltype(engine::gpu::Quality::contactShadows)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::Quality::fogTile)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::gpu::Quality::fogSlices)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::gpu::Quality::bloomPyramid)>() == Kind::bool_);
@@ -173,7 +175,7 @@ static_assert(kindOf<decltype(engine::gpu::Quality::temporalScale)>() == Kind::e
 static_assert(kindOf<decltype(engine::gpu::Quality::temporalHistory)>() == Kind::enum_);
 static_assert(kindOf<decltype(engine::gpu::Quality::reflectionTechnique)>() == Kind::enum_);
 
-static_assert(complete<engine::gpu::Effects>({PACKAGE_FIELD(engine::gpu::Effects, center), PACKAGE_FIELD(engine::gpu::Effects, extent), PACKAGE_FIELD(engine::gpu::Effects, bias), PACKAGE_FIELD(engine::gpu::Effects, penumbra), PACKAGE_FIELD(engine::gpu::Effects, indirect), PACKAGE_FIELD(engine::gpu::Effects, bounceRadius), PACKAGE_FIELD(engine::gpu::Effects, feedback), PACKAGE_FIELD(engine::gpu::Effects, reflections), PACKAGE_FIELD(engine::gpu::Effects, shadows), PACKAGE_FIELD(engine::gpu::Effects, samples), PACKAGE_FIELD(engine::gpu::Effects, packedMotion), PACKAGE_FIELD(engine::gpu::Effects, environmentScale), PACKAGE_FIELD(engine::gpu::Effects, measurement), PACKAGE_FIELD(engine::gpu::Effects, channel), PACKAGE_FIELD(engine::gpu::Effects, traceLocalShadows), PACKAGE_FIELD(engine::gpu::Effects, filterNormals), PACKAGE_FIELD(engine::gpu::Effects, continuousLighting), PACKAGE_FIELD(engine::gpu::Effects, seaLevel), PACKAGE_FIELD(engine::gpu::Effects, atmosphereSteps), PACKAGE_FIELD(engine::gpu::Effects, preciseShadowDepth), PACKAGE_FIELD(engine::gpu::Effects, extendSunReceivers), PACKAGE_FIELD(engine::gpu::Effects, jointFiltering), PACKAGE_FIELD(engine::gpu::Effects, exposedPeak), PACKAGE_FIELD(engine::gpu::Effects, finish), PACKAGE_FIELD(engine::gpu::Effects, recenter), PACKAGE_FIELD(engine::gpu::Effects, firstPackedDraw), PACKAGE_FIELD(engine::gpu::Effects, probes), PACKAGE_FIELD(engine::gpu::Effects, guardHistory), PACKAGE_FIELD(engine::gpu::Effects, exposure), PACKAGE_FIELD(engine::gpu::Effects, ambientOcclusion), PACKAGE_FIELD(engine::gpu::Effects, fog), PACKAGE_FIELD(engine::gpu::Effects, screenReflections), PACKAGE_FIELD(engine::gpu::Effects, outlines), PACKAGE_FIELD(engine::gpu::Effects, outlineMargin), PACKAGE_FIELD(engine::gpu::Effects, cutaways), PACKAGE_FIELD(engine::gpu::Effects, indirectGrid), PACKAGE_FIELD(engine::gpu::Effects, disableLobes), PACKAGE_FIELD(engine::gpu::Effects, scatterBlur), PACKAGE_FIELD(engine::gpu::Effects, diffuseLight), PACKAGE_FIELD(engine::gpu::Effects, lightPoints), PACKAGE_FIELD(engine::gpu::Effects, diffuseSamples), PACKAGE_FIELD(engine::gpu::Effects, resolve)}),
+static_assert(complete<engine::gpu::Effects>({PACKAGE_FIELD(engine::gpu::Effects, center), PACKAGE_FIELD(engine::gpu::Effects, extent), PACKAGE_FIELD(engine::gpu::Effects, bias), PACKAGE_FIELD(engine::gpu::Effects, penumbra), PACKAGE_FIELD(engine::gpu::Effects, indirect), PACKAGE_FIELD(engine::gpu::Effects, bounceRadius), PACKAGE_FIELD(engine::gpu::Effects, feedback), PACKAGE_FIELD(engine::gpu::Effects, reflections), PACKAGE_FIELD(engine::gpu::Effects, shadows), PACKAGE_FIELD(engine::gpu::Effects, samples), PACKAGE_FIELD(engine::gpu::Effects, packedMotion), PACKAGE_FIELD(engine::gpu::Effects, environmentScale), PACKAGE_FIELD(engine::gpu::Effects, measurement), PACKAGE_FIELD(engine::gpu::Effects, channel), PACKAGE_FIELD(engine::gpu::Effects, traceLocalShadows), PACKAGE_FIELD(engine::gpu::Effects, filterNormals), PACKAGE_FIELD(engine::gpu::Effects, continuousLighting), PACKAGE_FIELD(engine::gpu::Effects, seaLevel), PACKAGE_FIELD(engine::gpu::Effects, atmosphereSteps), PACKAGE_FIELD(engine::gpu::Effects, preciseShadowDepth), PACKAGE_FIELD(engine::gpu::Effects, extendSunReceivers), PACKAGE_FIELD(engine::gpu::Effects, jointFiltering), PACKAGE_FIELD(engine::gpu::Effects, exposedPeak), PACKAGE_FIELD(engine::gpu::Effects, finish), PACKAGE_FIELD(engine::gpu::Effects, recenter), PACKAGE_FIELD(engine::gpu::Effects, firstPackedDraw), PACKAGE_FIELD(engine::gpu::Effects, probes), PACKAGE_FIELD(engine::gpu::Effects, guardHistory), PACKAGE_FIELD(engine::gpu::Effects, exposure), PACKAGE_FIELD(engine::gpu::Effects, ambientOcclusion), PACKAGE_FIELD(engine::gpu::Effects, contactShadows), PACKAGE_FIELD(engine::gpu::Effects, fog), PACKAGE_FIELD(engine::gpu::Effects, screenReflections), PACKAGE_FIELD(engine::gpu::Effects, outlines), PACKAGE_FIELD(engine::gpu::Effects, outlineMargin), PACKAGE_FIELD(engine::gpu::Effects, cutaways), PACKAGE_FIELD(engine::gpu::Effects, indirectGrid), PACKAGE_FIELD(engine::gpu::Effects, disableLobes), PACKAGE_FIELD(engine::gpu::Effects, scatterBlur), PACKAGE_FIELD(engine::gpu::Effects, diffuseLight), PACKAGE_FIELD(engine::gpu::Effects, lightPoints), PACKAGE_FIELD(engine::gpu::Effects, diffuseSamples), PACKAGE_FIELD(engine::gpu::Effects, resolve)}),
               "packages/raysynapse/generate.mjs missed a field of engine::gpu::Effects");
 static_assert(kindOf<decltype(engine::gpu::Effects::center)>() == Kind::vec3);
 static_assert(kindOf<decltype(engine::gpu::Effects::extent)>() == Kind::f32);
@@ -203,6 +205,8 @@ static_assert(kindOf<decltype(engine::gpu::Effects::exposure)>() == Kind::struct
 static_assert(std::is_same_v<decltype(engine::gpu::Effects::exposure), engine::gpu::Exposure>);
 static_assert(kindOf<decltype(engine::gpu::Effects::ambientOcclusion)>() == Kind::struct_);
 static_assert(std::is_same_v<decltype(engine::gpu::Effects::ambientOcclusion), engine::gpu::AmbientOcclusion>);
+static_assert(kindOf<decltype(engine::gpu::Effects::contactShadows)>() == Kind::struct_);
+static_assert(std::is_same_v<decltype(engine::gpu::Effects::contactShadows), engine::gpu::ContactShadows>);
 static_assert(kindOf<decltype(engine::gpu::Effects::fog)>() == Kind::struct_);
 static_assert(std::is_same_v<decltype(engine::gpu::Effects::fog), engine::gpu::Fog>);
 static_assert(kindOf<decltype(engine::gpu::Effects::screenReflections)>() == Kind::struct_);
@@ -267,6 +271,12 @@ static_assert(kindOf<decltype(engine::gpu::AmbientOcclusion::enabled)>() == Kind
 static_assert(kindOf<decltype(engine::gpu::AmbientOcclusion::radius)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::AmbientOcclusion::strength)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::AmbientOcclusion::quality)>() == Kind::enum_);
+
+static_assert(complete<engine::gpu::ContactShadows>({PACKAGE_FIELD(engine::gpu::ContactShadows, enabled), PACKAGE_FIELD(engine::gpu::ContactShadows, strength), PACKAGE_FIELD(engine::gpu::ContactShadows, thickness)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::gpu::ContactShadows");
+static_assert(kindOf<decltype(engine::gpu::ContactShadows::enabled)>() == Kind::bool_);
+static_assert(kindOf<decltype(engine::gpu::ContactShadows::strength)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::gpu::ContactShadows::thickness)>() == Kind::f32);
 
 static_assert(complete<engine::gpu::Fog>({PACKAGE_FIELD(engine::gpu::Fog, extinction), PACKAGE_FIELD(engine::gpu::Fog, albedo), PACKAGE_FIELD(engine::gpu::Fog, anisotropy), PACKAGE_FIELD(engine::gpu::Fog, layerExtinction), PACKAGE_FIELD(engine::gpu::Fog, layerHeight), PACKAGE_FIELD(engine::gpu::Fog, layerFalloff), PACKAGE_FIELD(engine::gpu::Fog, distance), PACKAGE_FIELD(engine::gpu::Fog, ambientScale), PACKAGE_FIELD(engine::gpu::Fog, volumes), PACKAGE_FIELD(engine::gpu::Fog, volumeCount)}),
               "packages/raysynapse/generate.mjs missed a field of engine::gpu::Fog");
@@ -650,13 +660,14 @@ static_assert(kindOf<decltype(engine::gpu::TextureStats::fallbackReason)>() == K
 
 // For each struct its size, then where each field is. src/options.gen.ts lists them in the same order.
 inline constexpr std::uint32_t layout[]{
-    sizeof(engine::gpu::Quality), std::uint32_t(offsetof(engine::gpu::Quality, shadowResolution)), std::uint32_t(offsetof(engine::gpu::Quality, sceneSamples)), std::uint32_t(offsetof(engine::gpu::Quality, reversedDepth)), std::uint32_t(offsetof(engine::gpu::Quality, shadowPages)), std::uint32_t(offsetof(engine::gpu::Quality, pageSize)), std::uint32_t(offsetof(engine::gpu::Quality, movingShadows)), std::uint32_t(offsetof(engine::gpu::Quality, virtualGeometry)), std::uint32_t(offsetof(engine::gpu::Quality, occlusionCulling)), std::uint32_t(offsetof(engine::gpu::Quality, sampleCutouts)), std::uint32_t(offsetof(engine::gpu::Quality, directionalRefinement)), std::uint32_t(offsetof(engine::gpu::Quality, pageFilter)), std::uint32_t(offsetof(engine::gpu::Quality, jointFiltering)), std::uint32_t(offsetof(engine::gpu::Quality, differentialMotion)), std::uint32_t(offsetof(engine::gpu::Quality, separateCoverage)), std::uint32_t(offsetof(engine::gpu::Quality, layerInspection)), std::uint32_t(offsetof(engine::gpu::Quality, fixedMaterials)), std::uint32_t(offsetof(engine::gpu::Quality, outputPass)), std::uint32_t(offsetof(engine::gpu::Quality, lobes)), std::uint32_t(offsetof(engine::gpu::Quality, scatterBlur)), std::uint32_t(offsetof(engine::gpu::Quality, ambientOcclusion)), std::uint32_t(offsetof(engine::gpu::Quality, fogTile)), std::uint32_t(offsetof(engine::gpu::Quality, fogSlices)), std::uint32_t(offsetof(engine::gpu::Quality, bloomPyramid)), std::uint32_t(offsetof(engine::gpu::Quality, focusBlur)), std::uint32_t(offsetof(engine::gpu::Quality, outlineSamples)), std::uint32_t(offsetof(engine::gpu::Quality, screenReflections)), std::uint32_t(offsetof(engine::gpu::Quality, indirectSurfaces)), std::uint32_t(offsetof(engine::gpu::Quality, sunCascades)), std::uint32_t(offsetof(engine::gpu::Quality, sunDistance)), std::uint32_t(offsetof(engine::gpu::Quality, diffuseGrid)), std::uint32_t(offsetof(engine::gpu::Quality, diffuseDraws)), std::uint32_t(offsetof(engine::gpu::Quality, temporalScale)), std::uint32_t(offsetof(engine::gpu::Quality, temporalHistory)), std::uint32_t(offsetof(engine::gpu::Quality, reflectionTechnique)),
-    sizeof(engine::gpu::Effects), std::uint32_t(offsetof(engine::gpu::Effects, center)), std::uint32_t(offsetof(engine::gpu::Effects, extent)), std::uint32_t(offsetof(engine::gpu::Effects, bias)), std::uint32_t(offsetof(engine::gpu::Effects, penumbra)), std::uint32_t(offsetof(engine::gpu::Effects, indirect)), std::uint32_t(offsetof(engine::gpu::Effects, bounceRadius)), std::uint32_t(offsetof(engine::gpu::Effects, feedback)), std::uint32_t(offsetof(engine::gpu::Effects, reflections)), std::uint32_t(offsetof(engine::gpu::Effects, shadows)), std::uint32_t(offsetof(engine::gpu::Effects, samples)), std::uint32_t(offsetof(engine::gpu::Effects, environmentScale)), std::uint32_t(offsetof(engine::gpu::Effects, measurement)), std::uint32_t(offsetof(engine::gpu::Effects, channel)), std::uint32_t(offsetof(engine::gpu::Effects, traceLocalShadows)), std::uint32_t(offsetof(engine::gpu::Effects, filterNormals)), std::uint32_t(offsetof(engine::gpu::Effects, continuousLighting)), std::uint32_t(offsetof(engine::gpu::Effects, preciseShadowDepth)), std::uint32_t(offsetof(engine::gpu::Effects, extendSunReceivers)), std::uint32_t(offsetof(engine::gpu::Effects, jointFiltering)), std::uint32_t(offsetof(engine::gpu::Effects, exposedPeak)), std::uint32_t(offsetof(engine::gpu::Effects, finish)), std::uint32_t(offsetof(engine::gpu::Effects, recenter)), std::uint32_t(offsetof(engine::gpu::Effects, guardHistory)), std::uint32_t(offsetof(engine::gpu::Effects, exposure)), std::uint32_t(offsetof(engine::gpu::Effects, ambientOcclusion)), std::uint32_t(offsetof(engine::gpu::Effects, fog)), std::uint32_t(offsetof(engine::gpu::Effects, screenReflections)), std::uint32_t(offsetof(engine::gpu::Effects, outlines)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::gpu::Effects::outlines){}.size()), std::uint32_t(offsetof(engine::gpu::Effects, outlineMargin)), std::uint32_t(offsetof(engine::gpu::Effects, cutaways)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::gpu::Effects::cutaways){}.size()), std::uint32_t(offsetof(engine::gpu::Effects, indirectGrid)), std::uint32_t(offsetof(engine::gpu::Effects, disableLobes)), std::uint32_t(offsetof(engine::gpu::Effects, scatterBlur)), std::uint32_t(offsetof(engine::gpu::Effects, diffuseLight)), std::uint32_t(offsetof(engine::gpu::Effects, lightPoints)), std::uint32_t(offsetof(engine::gpu::Effects, diffuseSamples)),
+    sizeof(engine::gpu::Quality), std::uint32_t(offsetof(engine::gpu::Quality, shadowResolution)), std::uint32_t(offsetof(engine::gpu::Quality, sceneSamples)), std::uint32_t(offsetof(engine::gpu::Quality, reversedDepth)), std::uint32_t(offsetof(engine::gpu::Quality, shadowPages)), std::uint32_t(offsetof(engine::gpu::Quality, pageSize)), std::uint32_t(offsetof(engine::gpu::Quality, movingShadows)), std::uint32_t(offsetof(engine::gpu::Quality, virtualGeometry)), std::uint32_t(offsetof(engine::gpu::Quality, occlusionCulling)), std::uint32_t(offsetof(engine::gpu::Quality, sampleCutouts)), std::uint32_t(offsetof(engine::gpu::Quality, directionalRefinement)), std::uint32_t(offsetof(engine::gpu::Quality, pageFilter)), std::uint32_t(offsetof(engine::gpu::Quality, jointFiltering)), std::uint32_t(offsetof(engine::gpu::Quality, differentialMotion)), std::uint32_t(offsetof(engine::gpu::Quality, separateCoverage)), std::uint32_t(offsetof(engine::gpu::Quality, layerInspection)), std::uint32_t(offsetof(engine::gpu::Quality, fixedMaterials)), std::uint32_t(offsetof(engine::gpu::Quality, outputPass)), std::uint32_t(offsetof(engine::gpu::Quality, lobes)), std::uint32_t(offsetof(engine::gpu::Quality, scatterBlur)), std::uint32_t(offsetof(engine::gpu::Quality, ambientOcclusion)), std::uint32_t(offsetof(engine::gpu::Quality, contactShadows)), std::uint32_t(offsetof(engine::gpu::Quality, fogTile)), std::uint32_t(offsetof(engine::gpu::Quality, fogSlices)), std::uint32_t(offsetof(engine::gpu::Quality, bloomPyramid)), std::uint32_t(offsetof(engine::gpu::Quality, focusBlur)), std::uint32_t(offsetof(engine::gpu::Quality, outlineSamples)), std::uint32_t(offsetof(engine::gpu::Quality, screenReflections)), std::uint32_t(offsetof(engine::gpu::Quality, indirectSurfaces)), std::uint32_t(offsetof(engine::gpu::Quality, sunCascades)), std::uint32_t(offsetof(engine::gpu::Quality, sunDistance)), std::uint32_t(offsetof(engine::gpu::Quality, diffuseGrid)), std::uint32_t(offsetof(engine::gpu::Quality, diffuseDraws)), std::uint32_t(offsetof(engine::gpu::Quality, temporalScale)), std::uint32_t(offsetof(engine::gpu::Quality, temporalHistory)), std::uint32_t(offsetof(engine::gpu::Quality, reflectionTechnique)),
+    sizeof(engine::gpu::Effects), std::uint32_t(offsetof(engine::gpu::Effects, center)), std::uint32_t(offsetof(engine::gpu::Effects, extent)), std::uint32_t(offsetof(engine::gpu::Effects, bias)), std::uint32_t(offsetof(engine::gpu::Effects, penumbra)), std::uint32_t(offsetof(engine::gpu::Effects, indirect)), std::uint32_t(offsetof(engine::gpu::Effects, bounceRadius)), std::uint32_t(offsetof(engine::gpu::Effects, feedback)), std::uint32_t(offsetof(engine::gpu::Effects, reflections)), std::uint32_t(offsetof(engine::gpu::Effects, shadows)), std::uint32_t(offsetof(engine::gpu::Effects, samples)), std::uint32_t(offsetof(engine::gpu::Effects, environmentScale)), std::uint32_t(offsetof(engine::gpu::Effects, measurement)), std::uint32_t(offsetof(engine::gpu::Effects, channel)), std::uint32_t(offsetof(engine::gpu::Effects, traceLocalShadows)), std::uint32_t(offsetof(engine::gpu::Effects, filterNormals)), std::uint32_t(offsetof(engine::gpu::Effects, continuousLighting)), std::uint32_t(offsetof(engine::gpu::Effects, preciseShadowDepth)), std::uint32_t(offsetof(engine::gpu::Effects, extendSunReceivers)), std::uint32_t(offsetof(engine::gpu::Effects, jointFiltering)), std::uint32_t(offsetof(engine::gpu::Effects, exposedPeak)), std::uint32_t(offsetof(engine::gpu::Effects, finish)), std::uint32_t(offsetof(engine::gpu::Effects, recenter)), std::uint32_t(offsetof(engine::gpu::Effects, guardHistory)), std::uint32_t(offsetof(engine::gpu::Effects, exposure)), std::uint32_t(offsetof(engine::gpu::Effects, ambientOcclusion)), std::uint32_t(offsetof(engine::gpu::Effects, contactShadows)), std::uint32_t(offsetof(engine::gpu::Effects, fog)), std::uint32_t(offsetof(engine::gpu::Effects, screenReflections)), std::uint32_t(offsetof(engine::gpu::Effects, outlines)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::gpu::Effects::outlines){}.size()), std::uint32_t(offsetof(engine::gpu::Effects, outlineMargin)), std::uint32_t(offsetof(engine::gpu::Effects, cutaways)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::gpu::Effects::cutaways){}.size()), std::uint32_t(offsetof(engine::gpu::Effects, indirectGrid)), std::uint32_t(offsetof(engine::gpu::Effects, disableLobes)), std::uint32_t(offsetof(engine::gpu::Effects, scatterBlur)), std::uint32_t(offsetof(engine::gpu::Effects, diffuseLight)), std::uint32_t(offsetof(engine::gpu::Effects, lightPoints)), std::uint32_t(offsetof(engine::gpu::Effects, diffuseSamples)),
     sizeof(engine::gpu::Outline), std::uint32_t(offsetof(engine::gpu::Outline, line)), std::uint32_t(offsetof(engine::gpu::Outline, hiddenLine)), std::uint32_t(offsetof(engine::gpu::Outline, fill)), std::uint32_t(offsetof(engine::gpu::Outline, hiddenFill)), std::uint32_t(offsetof(engine::gpu::Outline, width)),
     sizeof(engine::gpu::Cutaway), std::uint32_t(offsetof(engine::gpu::Cutaway, position)), std::uint32_t(offsetof(engine::gpu::Cutaway, radius)), std::uint32_t(offsetof(engine::gpu::Cutaway, softness)), std::uint32_t(offsetof(engine::gpu::Cutaway, margin)), std::uint32_t(offsetof(engine::gpu::Cutaway, strength)),
     sizeof(engine::gpu::Finish), std::uint32_t(offsetof(engine::gpu::Finish, filmic)), std::uint32_t(offsetof(engine::gpu::Finish, temperature)), std::uint32_t(offsetof(engine::gpu::Finish, contrast)), std::uint32_t(offsetof(engine::gpu::Finish, saturation)), std::uint32_t(offsetof(engine::gpu::Finish, bloom)), std::uint32_t(offsetof(engine::gpu::Finish, debug)), std::uint32_t(offsetof(engine::gpu::Finish, focusDistance)), std::uint32_t(offsetof(engine::gpu::Finish, defocus)), std::uint32_t(offsetof(engine::gpu::Finish, shutter)), std::uint32_t(offsetof(engine::gpu::Finish, maxBlurPixels)), std::uint32_t(offsetof(engine::gpu::Finish, coverageBloom)), std::uint32_t(offsetof(engine::gpu::Finish, bloomFilter)), std::uint32_t(offsetof(engine::gpu::Finish, sharpen)),
     sizeof(engine::gpu::Exposure), std::uint32_t(offsetof(engine::gpu::Exposure, mode)), std::uint32_t(offsetof(engine::gpu::Exposure, compensation)), std::uint32_t(offsetof(engine::gpu::Exposure, minimum)), std::uint32_t(offsetof(engine::gpu::Exposure, maximum)), std::uint32_t(offsetof(engine::gpu::Exposure, brighter)), std::uint32_t(offsetof(engine::gpu::Exposure, darker)), std::uint32_t(offsetof(engine::gpu::Exposure, low)), std::uint32_t(offsetof(engine::gpu::Exposure, high)), std::uint32_t(offsetof(engine::gpu::Exposure, seconds)),
     sizeof(engine::gpu::AmbientOcclusion), std::uint32_t(offsetof(engine::gpu::AmbientOcclusion, enabled)), std::uint32_t(offsetof(engine::gpu::AmbientOcclusion, radius)), std::uint32_t(offsetof(engine::gpu::AmbientOcclusion, strength)), std::uint32_t(offsetof(engine::gpu::AmbientOcclusion, quality)),
+    sizeof(engine::gpu::ContactShadows), std::uint32_t(offsetof(engine::gpu::ContactShadows, enabled)), std::uint32_t(offsetof(engine::gpu::ContactShadows, strength)), std::uint32_t(offsetof(engine::gpu::ContactShadows, thickness)),
     sizeof(engine::gpu::Fog), std::uint32_t(offsetof(engine::gpu::Fog, extinction)), std::uint32_t(offsetof(engine::gpu::Fog, albedo)), std::uint32_t(offsetof(engine::gpu::Fog, anisotropy)), std::uint32_t(offsetof(engine::gpu::Fog, layerExtinction)), std::uint32_t(offsetof(engine::gpu::Fog, layerHeight)), std::uint32_t(offsetof(engine::gpu::Fog, layerFalloff)), std::uint32_t(offsetof(engine::gpu::Fog, distance)), std::uint32_t(offsetof(engine::gpu::Fog, ambientScale)), std::uint32_t(offsetof(engine::gpu::Fog, volumes)), std::uint32_t(offsetof(engine::gpu::Fog, volumeCount)), std::uint32_t(decltype(engine::gpu::Fog::volumes){}.size()),
     sizeof(engine::gpu::FogVolume), std::uint32_t(offsetof(engine::gpu::FogVolume, shape)), std::uint32_t(offsetof(engine::gpu::FogVolume, center)), std::uint32_t(offsetof(engine::gpu::FogVolume, size)), std::uint32_t(offsetof(engine::gpu::FogVolume, extinction)), std::uint32_t(offsetof(engine::gpu::FogVolume, falloff)),
     sizeof(engine::gpu::ScreenReflections), std::uint32_t(offsetof(engine::gpu::ScreenReflections, maxRoughness)), std::uint32_t(offsetof(engine::gpu::ScreenReflections, maxDistance)), std::uint32_t(offsetof(engine::gpu::ScreenReflections, thickness)), std::uint32_t(offsetof(engine::gpu::ScreenReflections, edgeFade)), std::uint32_t(offsetof(engine::gpu::ScreenReflections, quality)),
@@ -728,150 +739,154 @@ inline const void* defaults(unsigned index) {
         return &value;
     }
     case 7: {
-        static const engine::gpu::Fog value{};
+        static const engine::gpu::ContactShadows value{};
         return &value;
     }
     case 8: {
-        static const engine::gpu::FogVolume value{};
+        static const engine::gpu::Fog value{};
         return &value;
     }
     case 9: {
-        static const engine::gpu::ScreenReflections value{};
+        static const engine::gpu::FogVolume value{};
         return &value;
     }
     case 10: {
-        static const engine::gpu::ReflectionPlane value{};
+        static const engine::gpu::ScreenReflections value{};
         return &value;
     }
     case 11: {
-        static const engine::gpu::Lighting value{};
+        static const engine::gpu::ReflectionPlane value{};
         return &value;
     }
     case 12: {
-        static const engine::render::ViewInput value{};
+        static const engine::gpu::Lighting value{};
         return &value;
     }
     case 13: {
-        static const engine::gpu::Output value{};
+        static const engine::render::ViewInput value{};
         return &value;
     }
     case 14: {
-        static const engine::render::shade::Options value{};
+        static const engine::gpu::Output value{};
         return &value;
     }
     case 15: {
-        static const engine::render::lights::Options value{};
+        static const engine::render::shade::Options value{};
         return &value;
     }
     case 16: {
-        static const engine::render::lights::Light value{};
+        static const engine::render::lights::Options value{};
         return &value;
     }
     case 17: {
-        static const engine::gpu::IndirectSurface value{};
+        static const engine::render::lights::Light value{};
         return &value;
     }
     case 18: {
-        static const engine::render::Material value{};
+        static const engine::gpu::IndirectSurface value{};
         return &value;
     }
     case 19: {
-        static const engine::render::MaterialLobes value{};
+        static const engine::render::Material value{};
         return &value;
     }
     case 20: {
-        static const engine::stage::Budget value{};
+        static const engine::render::MaterialLobes value{};
         return &value;
     }
     case 21: {
-        static const engine::camera::Lens value{};
+        static const engine::stage::Budget value{};
         return &value;
     }
     case 22: {
-        static const engine::camera::State value{};
+        static const engine::camera::Lens value{};
         return &value;
     }
     case 23: {
-        static const engine::camera::Body value{};
+        static const engine::camera::State value{};
         return &value;
     }
     case 24: {
-        static const engine::camera::Orbit value{};
+        static const engine::camera::Body value{};
         return &value;
     }
     case 25: {
-        static const engine::camera::Offer value{};
+        static const engine::camera::Orbit value{};
         return &value;
     }
     case 26: {
-        static const engine::camera::Comfort value{};
+        static const engine::camera::Offer value{};
         return &value;
     }
     case 27: {
-        static const engine::camera::Key value{};
+        static const engine::camera::Comfort value{};
         return &value;
     }
     case 28: {
-        static const engine::camera::Shot value{};
+        static const engine::camera::Key value{};
         return &value;
     }
     case 29: {
-        static const engine::stage::Stats value{};
+        static const engine::camera::Shot value{};
         return &value;
     }
     case 30: {
-        static const engine::render::lights::Stats value{};
+        static const engine::stage::Stats value{};
         return &value;
     }
     case 31: {
-        static const engine::render::shadows::Stats value{};
+        static const engine::render::lights::Stats value{};
         return &value;
     }
     case 32: {
-        static const engine::render::shade::Stats value{};
+        static const engine::render::shadows::Stats value{};
         return &value;
     }
     case 33: {
-        static const engine::gpu::TemporalState value{};
+        static const engine::render::shade::Stats value{};
         return &value;
     }
     case 34: {
-        static const engine::gpu::ReflectionState value{};
+        static const engine::gpu::TemporalState value{};
         return &value;
     }
     case 35: {
-        static const engine::gpu::OutlineState value{};
+        static const engine::gpu::ReflectionState value{};
         return &value;
     }
     case 36: {
-        static const engine::gpu::GeometryState value{};
+        static const engine::gpu::OutlineState value{};
         return &value;
     }
     case 37: {
-        static const engine::gpu::CullingState value{};
+        static const engine::gpu::GeometryState value{};
         return &value;
     }
     case 38: {
-        static const engine::stage::ImageState value{};
+        static const engine::gpu::CullingState value{};
         return &value;
     }
     case 39: {
-        static const engine::gpu::LightPointState value{};
+        static const engine::stage::ImageState value{};
         return &value;
     }
     case 40: {
-        static const engine::gpu::OutputState value{};
+        static const engine::gpu::LightPointState value{};
         return &value;
     }
     case 41: {
-        static const engine::gpu::ExposureReading value{};
+        static const engine::gpu::OutputState value{};
         return &value;
     }
     case 42: {
-        static const engine::gpu::RasterStorage value{};
+        static const engine::gpu::ExposureReading value{};
         return &value;
     }
     case 43: {
+        static const engine::gpu::RasterStorage value{};
+        return &value;
+    }
+    case 44: {
         static const engine::gpu::TextureStats value{};
         return &value;
     }

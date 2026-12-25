@@ -72,6 +72,7 @@ window.ready = (async () => {
         // One frame without waiting for the graphics card, as a game draws it.
         window.denseFrame = (shot, pose, cut) => checked(mod._denseDraw(shot, pose, Number(cut)));
         window.denseReport = () => mod._denseReport();
+        window.denseContact = on => mod._denseContact(Number(on)); // On before denseOpen, then for each frame.
         const stamps = gpu.createQuerySet({type: 'timestamp', count: 2});
         const found = gpu.createBuffer({size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
         const read = gpu.createBuffer({size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
@@ -103,6 +104,29 @@ window.ready = (async () => {
             const [from, to] = new BigUint64Array(read.getMappedRange());
             read.unmap();
             return [sent - start, Number(to - from) / 1e6];
+        };
+        // What one compute pass of the renderer takes by itself, by its label. Null without such a pass.
+        const inside = gpu.createQuerySet({type: 'timestamp', count: 2});
+        const begin = GPUCommandEncoder.prototype.beginComputePass;
+        window.densePass = async (label, shot, pose, cut) => {
+            let met = false;
+            GPUCommandEncoder.prototype.beginComputePass = function (pass) {
+                if (pass?.label !== label) return begin.call(this, pass);
+                met = true;
+                return begin.call(this, {...pass, timestampWrites: {querySet: inside, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1}});
+            };
+            const drawn = mod._denseDraw(shot, pose, Number(cut));
+            GPUCommandEncoder.prototype.beginComputePass = begin;
+            checked(drawn);
+            if (!met) return null;
+            const commands = gpu.createCommandEncoder();
+            commands.resolveQuerySet(inside, 0, 2, found, 0);
+            commands.copyBufferToBuffer(found, 0, read, 0, 16);
+            submit([commands.finish()]);
+            await read.mapAsync(GPUMapMode.READ);
+            const [from, to] = new BigUint64Array(read.getMappedRange());
+            read.unmap();
+            return Number(to - from) / 1e6;
         };
         // Work of some milliseconds between two frames that are timed. A card with little to do lowers its clock,
         // and the faster way to draw would then be timed on a slower card.

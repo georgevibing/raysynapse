@@ -60,6 +60,7 @@ function writeLicences(folder, native, { outputs }) {
   const readers = join(root, 'packages/readers/licenses');
   for (const file of readdirSync(readers)) files.set(file, readFileSync(join(readers, file)));
   files.set('sound-readers-license.txt', readFileSync(join(root, 'engine/sound/third-party/LICENSE.txt')));
+  files.set('contact-shadows-license.txt', readFileSync(join(root, 'engine/device/third-party/LICENSE.txt')));
   const used = Object.values(outputs).flatMap((output) => Object.entries(output.inputs)).filter(([, { bytesInOutput }]) => bytesInOutput).map(([file]) => file);
   for (const file of new Set(used)) {
     const [, at, name] = file.match(/^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//) ?? [];

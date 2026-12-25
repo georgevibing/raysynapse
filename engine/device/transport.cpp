@@ -1072,6 +1072,8 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     detail::validateExposure(effects.exposure);
     if (effects.ambientOcclusion.enabled)
         detail::validateOcclusion(effects.ambientOcclusion);
+    if (effects.contactShadows.enabled)
+        detail::validateContact(effects.contactShadows);
     if (hdrRequested && effects.measurement != Measurement::none)
         throw std::invalid_argument("Effects::measurement cannot use HDR. Choose SDR with Pipeline::setOutput");
     if (effects.finish.debug == Finish::layers && !layerInspection)
@@ -1350,6 +1352,10 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Quality::ambientOcclusion requires Quality::photometric");
     if (quality.ambientOcclusion && quality.tracing != Tracing::raster)
         throw std::invalid_argument("Quality::ambientOcclusion requires raster. Disable Tracing::automatic or Tracing::required");
+    if (quality.contactShadows && !quality.photometric)
+        throw std::invalid_argument("Quality::contactShadows requires Quality::photometric");
+    if (quality.contactShadows && quality.tracing != Tracing::raster)
+        throw std::invalid_argument("Quality::contactShadows requires raster. Disable Tracing::automatic or Tracing::required");
     if (quality.outputPass && !quality.photometric)
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
     if (quality.outputPass && quality.tracing != Tracing::raster)

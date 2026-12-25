@@ -34,6 +34,7 @@ struct Setup {
     Sun sun;
     gpu::PageFilter filter;
     unsigned samples;
+    bool contact = false; // With Effects::contactShadows.
 };
 using enum gpu::PageFilter;
 constexpr std::array setups{
@@ -44,6 +45,7 @@ constexpr std::array setups{
     Setup{"pages-compact-1x", Sun::pages, compact, 1},    Setup{"pages-compact-4x", Sun::pages, compact, 4},
     Setup{"pages-hard-1x", Sun::pages, hard, 1},          Setup{"pages-hard-4x", Sun::pages, hard, 4},
     Setup{"map-1x", Sun::map, soft, 1},
+    Setup{"cascades-contact-1x", Sun::cascades, soft, 1, true}, Setup{"cascades-contact-4x", Sun::cascades, soft, 4, true},
 };
 // Sun elevations in degrees for the speck views and for the contact views.
 constexpr std::array elevations{5.f, 11.f, 25.f, 60.f};
@@ -234,6 +236,7 @@ struct Check {
         gpu::Quality quality{.shadowResolution = setup.sun == Sun::map ? 2048u : 1024u, .sceneSamples = setup.samples,
                              .photometric = true};
         quality.pageFilter = setup.filter;
+        quality.contactShadows = setup.contact;
         if (setup.sun == Sun::cascades) {
             quality.shadowPages = cascades;
             quality.pageSize = cascadePage;
@@ -325,6 +328,7 @@ struct Check {
                                                                                 : nestedExtent,
                              .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
         effects.shadows = f.kind != off;
+        effects.contactShadows.enabled = setup.contact;
         // The contact views use a point sun: the penumbra of the sun's disc lightens the middle
         // of a 5 cm cube's shadow a few texels from it, which is not the receiver's doing.
         if (f.fixture > saddle)

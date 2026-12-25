@@ -156,7 +156,9 @@ async function captureReceiver(player, out) {
   mkdirSync(out, { recursive: true });
   const { browser, open, close } = await serve(player);
   try {
-    for (let setup = 0, count = 1; setup < count; ++setup) {
+    // Each setup has a page and a device of its own, so a few of them draw at the same time.
+    let next = 1, count = 1;
+    const draw = async (setup) => {
       const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
       await open(page, `?receiver=${setup}`);
       const ready = await page.evaluate(() => window.ready);
@@ -169,14 +171,16 @@ async function captureReceiver(player, out) {
         writeFileSync(join(out, `receiver-${meta.setup}-${frame.name}.png`), await page.locator('#view').screenshot());
       }
       await page.close();
-    }
+    };
+    await draw(0);
+    await Promise.all(Array.from({ length: 5 }, async () => { while (next < count) await draw(next++); }));
   } finally {
     await close();
   }
 }
 
-function receivers(dir) {
-  const { results, failures, unmet } = checkReceiver(dir);
+async function receivers(dir) {
+  const { results, failures, unmet } = await checkReceiver(dir);
   for (const line of results) console.log(line);
   assert.equal(failures.length, 0, `receiver: ${failures.length} failures\n${failures.join('\n')}`);
   console.log('receiver: contacts attached, wall and post shadows whole, cascade specks within the regression bound');
@@ -525,7 +529,7 @@ function agree(a, b) {
   console.log(`backends agree within ${worst.toFixed(4)} EV`);
 }
 
-function check(dir) {
+async function check(dir) {
   for (const mode of MODES) {
     const image = Object.fromEntries(FRAMES.map((name) => {
       const png = PNG.sync.read(readFileSync(join(dir, `${mode}-${name}.png`)));
@@ -577,7 +581,7 @@ function check(dir) {
   }
   vertex.check(dir);
   reach(dir);
-  receivers(dir);
+  await receivers(dir);
 }
 
 function bloom(dir) {
@@ -674,8 +678,8 @@ else if (args[0] === '--lobes' && args[1] === '--web' && args.length === 5) {
   occlusion(args.at(-1));
 } else if (args[0] === '--receiver' && args[1] === '--web' && args.length === 4) {
   await captureReceiver(args[2], args[3]);
-  receivers(args[3]);
-} else if (args[0] === '--receiver' && args.length === 2) receivers(args[1]);
+  await receivers(args[3]);
+} else if (args[0] === '--receiver' && args.length === 2) await receivers(args[1]);
 else if (args[0] === '--temporal' && args[1] === '--web' && args.length === 4) {
   await captureTemporal(args[2], args[3]);
   temporal(args[3], gates);
@@ -704,6 +708,6 @@ else if (args[0] === '--terrain' && args[1] === '--web' && args.length === 4) {
 else if (args[0] === '--web' && args.length === 3) {
   await capture(args[1], args[2]);
   await captureReceiver(args[1], args[2]);
-  check(args[2]);
-} else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
+  await check(args[2]);
+} else if (args.length === 1 && !args[0].startsWith('-')) await check(args[0]);
 else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --lobes <directory> | --lobes --web <player folder> <new directory> <native lobes directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --vectors [--web <player folder>] <directory> | --options [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --indirect-cost [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory> | --baked [--web <player folder>] <directory> | --views [--web <player folder>] <directory> | --views --cost <player folder>');

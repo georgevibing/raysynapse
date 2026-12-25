@@ -455,7 +455,7 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "scatterMode", "focusBlur", "bounceLight", "geometry", "geometryReason", "culling", "cullingReason", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "historyFrames", "fog", "textureFormats", "images", "temporal", "temporalCoverage", "internalSize", "imageBytes"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "contactShadows", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "scatterMode", "focusBlur", "bounceLight", "geometry", "geometryReason", "culling", "cullingReason", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "historyFrames", "fog", "textureFormats", "images", "temporal", "temporalCoverage", "internalSize", "imageBytes"],
           "oneOf": [
             { "properties": { "reflectionTechnique": { "const": "planar" }, "reflectionPlane": { "type": "integer" } } },
             { "properties": { "reflectionTechnique": { "enum": ["off", "screen"] }, "reflectionPlane": { "type": "null" } } }
@@ -464,6 +464,7 @@
             "cascades": { "type": "integer", "minimum": 0 },
             "autoExposure": { "type": "boolean" },
             "ambientOcclusion": { "type": "boolean" },
+            "contactShadows": { "type": "boolean", "description": "True when the last view drew the sun's fine shadows where things touch. On at Medium and High of an unchanged game" },
             "screenReflections": { "type": "boolean" },
             "reflectionTechnique": { "enum": ["off", "screen", "planar"] },
             "reflectionPlane": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967294 },

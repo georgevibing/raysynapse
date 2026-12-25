@@ -207,6 +207,11 @@ function(engine_stage_ambient_occlusion target)
     engine_stage_shaders(${target} engine-ambient-occlusion-shaders)
 endfunction()
 
+# Effects::contactShadows. Pair with Quality::contactShadows. See docs/contact-shadows.md.
+function(engine_stage_contact_shadows target)
+    engine_stage_shaders(${target} engine-contact-shadow-shaders)
+endfunction()
+
 function(engine_stage_joint_filtering target)
     engine_stage_shaders(${target} engine-joint-filtering-shaders)
 endfunction()

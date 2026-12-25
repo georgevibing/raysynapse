@@ -112,6 +112,7 @@ engine_stage_focus(game) # Quality::focusBlur, for a camera with a lens.stop.
 engine_stage_photometric(game)
 engine_stage_lobes(game) # Glass, cloth, brushed metal, car paint, skin, eyes and hair. See raster.hpp.
 engine_stage_scatter(game) # Light that spreads under skin at Medium and High.
+engine_stage_contact_shadows(game) # Fine shadows where things touch, at Medium and High. See raster.hpp.
 engine_stage_reflections(game) # Glossy surfaces at High. See raster.hpp.
 engine_stage_fog(game)
 engine_stage_hud(game)

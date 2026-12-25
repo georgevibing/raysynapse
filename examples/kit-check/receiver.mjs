@@ -32,15 +32,18 @@
 //    texel to fit in the width, which no cascade here does, so it enforced nothing. It was made
 //    stricter before any shader change.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { parentPort, Worker, workerData } from 'node:worker_threads';
 import { PNG } from 'pngjs';
 
 const SPECK_CODES = 6, SPECK_EDGE = 4, SPECK_LIMIT = 0;
 // A regression bound, chosen after the measurement and not the quality limit: twice the specks
 // that sun cascades at 1x drew over all 88 views with the per-tap reference of 20 December 2026
 // (11 on D3D12 and on WebGPU for each filter). The shaders before it drew about 10,570.
-const SPECK_BOUND = { 'cascades-soft-1x': 22, 'cascades-compact-1x': 22, 'cascades-hard-1x': 22 };
+const SPECK_BOUND = { 'cascades-soft-1x': 22, 'cascades-compact-1x': 22, 'cascades-hard-1x': 22, 'cascades-contact-1x': 22 };
 const CONTACT_TEXELS = 1, LEAK_TEXELS = 2, DARK = 0.5, POST_DROP = 0.3;
 const LID_LIGHT = 0.02, PANEL_CLEAR = 0.3;
 const SILHOUETTE = 1; // Pixels around a measured ground pixel that must all show the ground.
@@ -184,13 +187,18 @@ function lens(meta, frame) {
 }
 
 // Per pixel: 0 sky, 1 ground, 2 a box; the hit; and whether the ground sees the sun.
-const traced = new Map();
+const traced = new Map(), given = new Map(); // given: from another thread, without the scene and the lens.
+const viewOf = (frame) => `${frame.fixture}|${frame.elevation}|${frame.step}`;
 function trace(meta, frame) {
-  const key = `${frame.fixture}|${frame.elevation}|${frame.step}`;
+  const key = viewOf(frame);
   if (traced.has(key)) return traced.get(key);
   const scene = sceneOf(meta, frame.fixture), cam = lens(meta, frame), { width, height } = meta;
-  const kind = new Uint8Array(width * height), lit = new Uint8Array(width * height);
-  const points = new Float64Array(width * height * 3);
+  if (given.has(key)) {
+    traced.set(key, { ...given.get(key), cam, scene });
+    return traced.get(key);
+  }
+  const shared = (Type, count) => new Type(new SharedArrayBuffer(count * Type.BYTES_PER_ELEMENT));
+  const kind = shared(Uint8Array, width * height), lit = shared(Uint8Array, width * height), points = shared(Float64Array, width * height * 3);
   for (let y = 0; y < height; ++y)
     for (let x = 0; x < width; ++x) {
       const d = cam.ray(x + 0.5, y + 0.5), i = y * width + x;
@@ -434,8 +442,27 @@ function postShadow(dir, meta, frames) {
   return { enforced, broken, reported, weak, faintest, where };
 }
 
-export function checkReceiver(dir) {
-  const setups = JSON.parse(readFileSync(join(dir, 'receiver-cascades-soft-1x.json'), 'utf8')).setups;
+// A few at a time: every view is traced once, then every setup is measured with what was found.
+export async function checkReceiver(dir) {
+  const { setups } = JSON.parse(readFileSync(join(dir, 'receiver-cascades-soft-1x.json'), 'utf8'));
+  const run = async (jobs) => {
+    const done = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(jobs.length, Math.max(1, Math.floor(availableParallelism() / 2))) }, async () => {
+      while (next < jobs.length) {
+        const at = next++;
+        [done[at]] = await once(new Worker(new URL(import.meta.url), { workerData: { receiver: dir, ...jobs[at] } }), 'message');
+      }
+    }));
+    return done;
+  };
+  const { frames } = JSON.parse(readFileSync(join(dir, `receiver-${setups[0]}.json`), 'utf8'));
+  const views = await run([...new Map(frames.map((frame) => [viewOf(frame), frame.name]))].map(([, view]) => ({ view, setup: setups[0] })));
+  const parts = await run(setups.map((setup) => ({ setup, views })));
+  return Object.fromEntries(['results', 'failures', 'unmet'].map((key) => [key, parts.flatMap((part) => part[key])]));
+}
+
+function checkSetups(dir, setups) {
   const results = [], failures = [], unmet = [];
   for (const setup of setups) {
     const meta = JSON.parse(readFileSync(join(dir, `receiver-${setup}.json`), 'utf8'));
@@ -487,4 +514,16 @@ export function checkReceiver(dir) {
     }
   }
   return { results, failures, unmet };
+}
+
+if (workerData?.receiver) {
+  const { receiver: dir, setup, view, views } = workerData;
+  if (view) {
+    const meta = JSON.parse(readFileSync(join(dir, `receiver-${setup}.json`), 'utf8')), frame = meta.frames.find((f) => f.name === view);
+    const { kind, lit, points } = trace(meta, frame);
+    parentPort.postMessage([viewOf(frame), { kind, lit, points }]);
+  } else {
+    for (const [key, found] of views) given.set(key, found);
+    parentPort.postMessage(checkSetups(dir, [setup]));
+  }
 }
