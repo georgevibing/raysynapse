@@ -11,7 +11,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline Preset host::preset = Preset::high` — The quality in use.
 - `inline std::string host::locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
 - `inline bool host::quiet = false` — True in automated runs, which make no noise.
-- `enum class host::Saved { values, models, shaders }` — What ./dev saw saved while the game runs.
+- `enum class host::Saved { values, models, shaders, sounds }` — What ./dev saw saved while the game runs.
 - `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`
 - `inline engine::materials::Environment host::makeSky()` — A soft sky over a grey floor.

@@ -178,6 +178,7 @@ struct Snapshot {
     std::uint32_t tune = 0, place = 0;    // The music that plays, and the frame of its file.
     std::uint32_t stalls = 0;             // Times a piece of a long file came too late.
     std::uint32_t crowded = 0;            // Long files that stay silent now because STREAMS others play.
+    std::uint32_t mixed[128]{};           // One bit for each voice that was mixed in the last block.
 };
 
 // One writer and one reader, no lock. Holds N - 1 items.

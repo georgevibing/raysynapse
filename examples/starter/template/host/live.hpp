@@ -6,6 +6,7 @@
 //   reload all       a shader changed, and perhaps models too
 //   reload models    a model or the list of models changed
 //   reload look      only values in game.json changed
+//   reload sounds    a file in sounds/ changed
 //   problem <text>   the last save could not be used. \n separates lines
 //   clear            the next save was fine
 //   quit <file>      write Game::save() there and close, before a restart
@@ -54,7 +55,7 @@ class Live {
             const auto word = line.substr(0, space), rest = space == line.npos ? std::string() : line.substr(space + 1);
             if (word == "reload") {
                 try {
-                    game.reload(rest == "look" ? Saved::values : rest == "models" ? Saved::models : Saved::shaders);
+                    game.reload(rest == "look" ? Saved::values : rest == "models" ? Saved::models : rest == "sounds" ? Saved::sounds : Saved::shaders);
                     game.problem.clear();
                 } catch (const Lost&) {
                     throw;

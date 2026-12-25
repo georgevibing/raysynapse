@@ -51,6 +51,7 @@ enum class Saved {
     values,  // Only numbers and words in game.json.
     models,  // A model, or the list of models in game.json.
     shaders, // A surface shader, and perhaps the rest too.
+    sounds,  // A file in sounds/.
 };
 
 inline Input scripted(unsigned frame);
@@ -153,7 +154,7 @@ class Game {
     virtual bool escape() { return false; }
 
     // Used by ./dev while the game runs. A packaged game never calls these.
-    // A model, a shader or game.json was saved.
+    // A model, a shader, a sound or game.json was saved.
     virtual void reload(Saved saved) { (void)saved; }
     // What to keep when a C++ edit restarts the game, and how to take it back.
     [[nodiscard]] virtual std::vector<float> save() const { return {}; }

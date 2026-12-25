@@ -207,6 +207,16 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `std::uint32_t muffled = 0` — Copies that something blocks by a tenth or more.
 - `std::uint32_t channels = 2` — Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
 
+### `engine::sound::Heard` — One copy that plays, for a debug view.
+- `Voice voice`
+- `std::string file`
+- `std::string group`
+- `float level = -120` — Decibels at which it should be heard, with its file, group, distance and walls.
+- `std::optional<glm::vec3> at` — Where it is, if it has a place.
+- `float distance = 0` — Metres to the listener.
+- `bool heard = false` — It is in the mix now.
+- `std::string why` — Why it is not. Empty when it is heard.
+
 ### `engine::sound::Problem`
 - `std::string sound` — The file or name.
 - `std::string message` — What is wrong and what to do.
@@ -218,6 +228,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `Sound load(std::string_view file)` — Read a file ahead of time, so that its first play is not late. "steps/stone" finds steps/stone.wav.
 - `Sound load(std::string_view name, std::vector<std::byte> file)` — From memory.
 - `bool unload(Sound sound)` — Its copies stop.
+- `std::uint32_t reload()` — Read files of the folder again that were saved since, and find new ones.
 - `Info info(Sound sound) const`
 - `bool ready() const` — Nothing is loading any more.
 - `Voice play(std::string_view file, const Play& play = {})`
@@ -266,7 +277,9 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `void update(float seconds)` — Once a frame, with the seconds since the last.
 - `State state() const`
 - `std::span<const Problem> problems() const` — Every different one, oldest first.
-- `std::string json() const` — state() and problems() for tools and agents.
+- `std::vector<Heard> voices() const` — For a debug view: every copy that plays, the loudest first, and why some of them are not heard.
+- `std::string why(std::string_view file) const` — One sentence: why this sound is not heard, or how loud it is.
+- `std::string json() const` — All of this for tools and agents.
 
 ### `engine::sound::OutputState`
 - `Status status = Status::starting`

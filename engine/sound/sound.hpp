@@ -268,6 +268,17 @@ struct State {
     std::uint32_t channels = 2; // Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
 };
 
+// One copy that plays, for a debug view.
+struct Heard {
+    Voice voice;
+    std::string file, group;
+    float level = -120;            // Decibels at which it should be heard, with its file, group, distance and walls.
+    std::optional<glm::vec3> at;   // Where it is, if it has a place.
+    float distance = 0;            // Metres to the listener.
+    bool heard = false;            // It is in the mix now.
+    std::string why;               // Why it is not. Empty when it is heard.
+};
+
 struct Problem {
     std::string sound;   // The file or name.
     std::string message; // What is wrong and what to do.
@@ -288,6 +299,9 @@ class Mixer {
     // From memory. A name that is in use gets the new samples, and copies that play go on with the old ones.
     Sound load(std::string_view name, std::vector<std::byte> file);
     bool unload(Sound sound); // Its copies stop.
+    // Read files of the folder again that were saved since, and find new ones. Copies that play go on with the old
+    // samples. Reads the date of every file, so call it when something was saved. Returns how many files it reads.
+    std::uint32_t reload();
     [[nodiscard]] Info info(Sound sound) const;
     [[nodiscard]] bool ready() const; // Nothing is loading any more.
 
@@ -370,7 +384,11 @@ class Mixer {
 
     [[nodiscard]] State state() const;
     [[nodiscard]] std::span<const Problem> problems() const; // Every different one, oldest first.
-    [[nodiscard]] std::string json() const; // state() and problems() for tools and agents.
+    // For a debug view: every copy that plays, the loudest first, and why some of them are not heard.
+    [[nodiscard]] std::vector<Heard> voices() const;
+    // One sentence: why this sound is not heard, or how loud it is.
+    [[nodiscard]] std::string why(std::string_view file) const;
+    [[nodiscard]] std::string json() const; // All of this for tools and agents.
 
   private:
     struct Impl;
