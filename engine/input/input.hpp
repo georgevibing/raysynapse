@@ -142,7 +142,7 @@ class Devices {
     // Write down all that happens, as text, and play it back: for a test, a demo or a report of a mistake.
     // Keys that no action uses are left out. While a recording plays, the real devices are not heard.
     void record(bool on);
-    [[nodiscard]] std::string recording() const; // Since record(true).
+    [[nodiscard]] std::string recording() const; // Since record(true), up to record(false) or now.
     bool play(std::string_view recording);       // False when this is none, and then nothing changes.
     void stop();                                 // Ends it. The player is heard again.
     [[nodiscard]] bool playing() const { return bool(played); }
@@ -170,6 +170,7 @@ class Devices {
     std::uint64_t polls = 0;
     struct Tape;
     std::shared_ptr<Tape> tape, played; // The one that is written and the one that plays.
+    std::string recorded;               // The one that is finished.
     std::optional<Device> interrupting;
     std::array<bool, 256> needed{};     // Keys that an action uses.
     bool virtualTime = false, wanted = false, holding = false;

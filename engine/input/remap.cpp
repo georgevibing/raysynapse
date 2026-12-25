@@ -38,10 +38,7 @@ template <class S, class F> void each(S& s, F f) {
     f("repeatDelay", s.repeatDelay, 0.f, 10.f), f("repeatEvery", s.repeatEvery, .01f, 10.f);
     f("rumble", s.rumble, 0.f, 1.f);
 }
-std::string written(float value) {
-    std::array<char, 32> room{};
-    return {room.data(), std::to_chars(room.data(), room.data() + room.size(), value).ptr};
-}
+std::string written(float value) { return detail::shortest(value); }
 std::string written(bool value) { return value ? "on" : "off"; }
 
 std::string_view trimmed(std::string_view text) {

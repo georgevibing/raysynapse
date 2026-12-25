@@ -1,6 +1,6 @@
 // What players do, as text, and back.
 #include "backend.hpp"
-#include "input.hpp"
+#include "table.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,7 +9,44 @@
 #include <span>
 #include <utility>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/em_js.h>
+// std::to_chars brings 100 kB of tables for this, and the browser knows how. A float has fewer digits than the
+// double that a script makes of it.
+EM_JS_DEPS(engine_input_number, "$stringToUTF8");
+EM_JS(void, engine_input_number, (double value, int single, char* out), {
+  let text = String(value);
+  for (let digits = 6; single && digits < 10; ++digits) {
+    const short = Number(value.toPrecision(digits));
+    if (Math.fround(short) === value) text = String(short), single = 0;
+  }
+  stringToUTF8(text, out, 32);
+});
+#endif
+
 namespace engine::input {
+namespace detail {
+#ifdef __EMSCRIPTEN__
+std::string shortest(double value) {
+    std::array<char, 32> room{};
+    engine_input_number(value, 0, room.data());
+    return room.data();
+}
+std::string shortest(float value) {
+    std::array<char, 32> room{};
+    engine_input_number(double(value), 1, room.data());
+    return room.data();
+}
+#else
+template <class T> std::string write(T value) {
+    std::array<char, 32> room{};
+    return {room.data(), std::to_chars(room.data(), room.data() + room.size(), value).ptr};
+}
+std::string shortest(double value) { return write(value); }
+std::string shortest(float value) { return write(value); }
+#endif
+} // namespace detail
+
 struct Devices::Tape {
     struct Entry {
         Event event;     // With the time since the start, and the number that the device had.
@@ -29,10 +66,9 @@ constexpr std::string_view header = "input 1\n";
 constexpr double same = 1e-9; // Two sums of the same steps differ a little.
 constexpr std::size_t longest = 256u << 20; // Hours. A test that forgot to stop must not fill the memory.
 
-template <class T> void add(std::string& out, T value, char after) {
-    std::array<char, 32> room{};
-    out.append(room.data(), std::to_chars(room.data(), room.data() + room.size(), value).ptr) += after;
-}
+void add(std::string& out, double value, char after) { (out += detail::shortest(value)) += after; }
+void add(std::string& out, float value, char after) { (out += detail::shortest(value)) += after; }
+void add(std::string& out, unsigned value, char after) { (out += std::to_string(value)) += after; }
 void addDevice(std::string& out, double at, std::uint32_t number, const DeviceInfo& info) {
     add(out, at, ' ');
     out += "on ";
@@ -68,9 +104,13 @@ std::optional<Device> whoPressed(std::span<const Event> events) {
 
 std::optional<Device> Devices::pressed() const { return whoPressed(current); }
 void Devices::record(bool on) {
-    tape = on ? std::make_shared<Tape>() : nullptr;
-    if (!on)
+    if (!on) {
+        recorded = recording();
+        tape = nullptr;
         return;
+    }
+    recorded.clear();
+    tape = std::make_shared<Tape>();
     tape->start = time;
     tape->text = header;
     for (const auto& info : infos)
@@ -79,7 +119,7 @@ void Devices::record(bool on) {
 }
 std::string Devices::recording() const {
     if (!tape)
-        return "";
+        return recorded;
     auto out = tape->text;
     add(out, time - tape->start, ' ');
     return out + "end\n";

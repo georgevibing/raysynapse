@@ -100,7 +100,7 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `void stopRumble()`
 - `std::optional<Device> pressed() const` — The device whose button or key went down since the last frame.
 - `void record(bool on)` — Write down all that happens, as text, and play it back: for a test, a demo or a report of a mistake.
-- `std::string recording() const` — Since record(true).
+- `std::string recording() const` — Since record(true), up to record(false) or now.
 - `bool play(std::string_view recording)` — False when this is none, and then nothing changes.
 - `void stop()` — Ends it. The player is heard again.
 - `bool playing() const`

@@ -10,6 +10,10 @@
 
 namespace engine::input {
 namespace detail {
+// The shortest text that reads back as the same number.
+std::string shortest(double value);
+std::string shortest(float value);
+
 struct Table {
     std::vector<Action> actions, defaults; // As they are now, and as the game made them.
     std::vector<std::uint16_t> byId;       // Index into actions, or none.
@@ -21,7 +25,7 @@ struct Table {
     void report(Id action, std::string text) {
         if (problems.size() >= 64 || std::ranges::contains(problems, action, &std::pair<Id, std::string>::first))
             return;
-        std::fprintf(stderr, "Input: %s\n", text.c_str());
+        std::fputs(("Input: " + text + "\n").c_str(), stderr); // printf would be 8 kB of a page.
         problems.emplace_back(action, std::move(text));
     }
 };

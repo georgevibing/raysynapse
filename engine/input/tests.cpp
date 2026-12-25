@@ -2,6 +2,7 @@
 #include "backend.hpp"
 #include "hid.hpp"
 #include "input.hpp"
+#include "table.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -787,8 +788,17 @@ void recordings() {
             b.frame();
             first.push_back(digest(b.input, b.input.step(1.f / 60)));
         }
+        const auto soFar = b.devices.recording();
+        b.devices.record(false);
         tape = b.devices.recording();
+        check(tape == soFar, "a recording that ended is still there");
+        b.frame();
+        check(b.devices.recording() == tape, "and nothing is added");
     }
+    for (const auto& [value, text] : {std::pair(.1, "0.1"), {0., "0"}, {-2.5, "-2.5"}, {1. / 3, "0.3333333333333333"}, {123456.789, "123456.789"}})
+        check(detail::shortest(value) == text, "a number has the same text everywhere: " + detail::shortest(value));
+    for (const auto& [value, text] : {std::pair(.1f, "0.1"), {1.f, "1"}, {-.70710678f, "-0.70710677"}, {.25f, "0.25"}, {.12345679f, "0.12345679"}})
+        check(detail::shortest(value) == text, "and so has a short one: " + detail::shortest(value));
     check(!tape.contains("KeyP") && tape.contains("Late one"), "only the keys of the game are written");
     Bench b;
     const auto there = b.devices.list().size();

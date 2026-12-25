@@ -7,6 +7,7 @@ Write down what a player does and play it back later, press by press. Use it to 
 ```cpp
 devices.record(true);
 // The player plays.
+devices.record(false);
 const std::string tape = devices.recording(); // Text. Save it or send it with a report.
 ```
 
