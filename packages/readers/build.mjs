@@ -11,30 +11,48 @@ import { join, resolve } from 'node:path';
 
 const here = import.meta.dirname, tools = resolve(here, '../../out/tools/readers');
 export const EMSCRIPTEN = '7.0.5';
+// The same files from two servers where there are two. The hashes decide, not the address.
 export const SOURCES = Object.freeze({
-  ufbx: { version: '0.25.0', base: 'https://raw.githubusercontent.com/ufbx/ufbx/29903ab594e6c569e41ec1bf683aff23a5356116/', files: {
+  ufbx: { version: '0.25.0', addresses: [
+    'https://raw.githubusercontent.com/ufbx/ufbx/29903ab594e6c569e41ec1bf683aff23a5356116/',
+    'https://cdn.jsdelivr.net/gh/ufbx/ufbx@29903ab594e6c569e41ec1bf683aff23a5356116/',
+  ], files: {
     'ufbx.c': 'fec0fc4fc19b5448bda73107a55ad3a64f84a05db87137f00d1cb06e77216f97',
     'ufbx.h': '8143498efaf5d79b78366e1c5017cf6a43302b0d3f80837d051530571ba9ce65',
     LICENSE: '0dd48ebadf52273c736256325c8f078c03c8bb4facee22a4122de0ad3f615391',
   } },
-  openexr: { version: '3.4.19', base: 'https://codeload.github.com/AcademySoftwareFoundation/openexr/tar.gz/refs/tags/', files: {
+  openexr: { version: '3.4.19', addresses: ['https://codeload.github.com/AcademySoftwareFoundation/openexr/tar.gz/refs/tags/'], files: {
     'v3.4.19': 'edcab6ca8ccdf69ee8d3efe93f7e31744716c03102aa7497a000a1f22a250754',
   } },
-  three: { version: '0.188.0', base: 'https://raw.githubusercontent.com/mrdoob/three.js/r188/examples/jsm/loaders/usd/', files: {
+  three: { version: '0.188.0', addresses: [
+    'https://raw.githubusercontent.com/mrdoob/three.js/r188/examples/jsm/loaders/usd/',
+    'https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/loaders/usd/',
+  ], files: {
     'USDCParser.js': 'f3c2bf3ba4fb8764222f8d4fd341079b7015efc0b39d283d09759fd8ef2714ac',
   } },
 });
 
 async function fetchSource(name) {
-  const { version, base, files } = SOURCES[name], folder = join(tools, `${name}-${version}`);
+  const { version, addresses, files } = SOURCES[name], folder = join(tools, `${name}-${version}`);
   mkdirSync(folder, { recursive: true });
   for (const [file, sha256] of Object.entries(files)) {
     const path = join(folder, file), right = (data) => createHash('sha256').update(data).digest('hex') === sha256;
     if (existsSync(path) && right(readFileSync(path))) continue;
-    const response = await fetch(base + file);
-    if (!response.ok) throw new Error(`${base + file} answered ${response.status}`);
-    const data = Buffer.from(await response.arrayBuffer());
-    if (!right(data)) throw new Error(`${base + file} is not the pinned file`);
+    const problems = [];
+    let data = null;
+    for (const address of addresses) {
+      try {
+        const response = await fetch(address + file);
+        if (!response.ok) throw new Error(`answered ${response.status}`);
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (!right(bytes)) throw new Error('is not the pinned file');
+        data = bytes;
+        break;
+      } catch (error) {
+        problems.push(`${address + file}: ${error.message}`);
+      }
+    }
+    if (!data) throw new Error(`Could not fetch ${file}.\n${problems.join('\n')}`);
     writeFileSync(path, data);
   }
   return folder;
