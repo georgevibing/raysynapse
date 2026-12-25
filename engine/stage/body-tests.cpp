@@ -172,6 +172,7 @@ void damage(const std::filesystem::path& dir) {
     const auto head = [&](std::size_t field) { return pages + field; };
     said(refusal(with(at(head(13)), 9u << 16 | (w(head(13)) & 0xffff))), "the weights of a cluster outside its page");
     said(refusal(with(at(head(13)), 0xffffu | (w(head(13)) & 0xffff0000))), "the weights of a cluster outside its page");
+    said(refusal(with(at(head(13)), w(head(13)) - 1)), "the weights of a cluster in another place"); // Where the shaders would not look.
     said(refusal(with(at(head(14)), w(head(14)) & 0xffff)), "the joints of a cluster outside its page");
     said(refusal(with(at(head(15)), 33u << 16 | (w(head(15)) & 0xffff))), "the joints of a cluster outside its page");
     const auto skin = pages + (w(head(13)) & 0xffff), own = pages + (w(head(14)) & 0xffff);

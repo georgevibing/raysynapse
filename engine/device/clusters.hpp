@@ -180,8 +180,8 @@ class Places {
 };
 
 // What is on the graphics card. `tree` holds the entries of the frame with the matrices of its bodies, the meshes, their
-// records, where each page lies in `pool`, and which joints each record follows. Both grow with the meshes. When treeBytes() rises everything in the tree copies
-// again. When poolBytes() rises the device keeps what the pool held.
+// records, where each page lies in `pool`, and which joints each record follows. Both grow with the meshes. When
+// treeBytes() rises everything in the tree copies again. When poolBytes() rises the device keeps what the pool held.
 //
 // A mesh is there with the pages of its simplest version. The others come at once while all of them fit the pool.
 // Otherwise the graphics card says each frame which pages it looked for, and the most useful ones stay.

@@ -22,6 +22,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - [Paint pictures that surfaces read](docs/painted-pictures.md). `Quality::hostPictures` reserves up to two pictures, `Pipeline::paint` writes any part of them while the game runs, and your surface shaders read them as `hostPicture0` and `hostPicture1`. For footprints, soot, wet spots or a fog of war: thousands of marks cost the same as one. [A recipe](docs/recipes/leave-marks.md) leaves a trail behind the player.
 - [Bounce light over larger places](docs/indirect-light.md#light-a-place-full-of-detailed-models). `Quality::diffuseDraws` sets how many draws live light sees at once, up to 2048. Use it for halls full of props and for cameras high above a level. `style.bounces = false` in the draw policy leaves out what is small and many. It still receives the light.
 - [Simpler versions of animated models](docs/lod.md#animated-models-on-a-stage). Import one with `--virtual-characters` and a stage draws distant copies with fewer triangles. The importer measures each version with bent joints. Off by default.
+- [Animated models from virtual geometry](docs/virtual-geometry.md#animated-models), with the same `--virtual-characters`. Each part of a body gets the detail that the camera needs, on Windows and in the browser. Without a stage, `DrawStyle::joints` hands over the pose. `virtualGeometry().kept` and `keeps` say what still draws its triangles. Shadows use the simpler versions. How much time it takes or saves is not measured yet. Off by default.
 
 ### Changed
 

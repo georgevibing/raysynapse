@@ -233,6 +233,7 @@ inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, st
     (void)names(c.made, 0);
     need(most >= 1 && most <= WEIGHTS && first <= page.size() && std::uint64_t(c.corners()) * wide <= page.size() - first,
          "the weights of a cluster outside its page");
+    need(first == c.triangle + c.triangles() && (c.own & 0xffff) == first + c.corners() * wide, "the weights of a cluster in another place");
     for (std::uint32_t i = 0; i < c.corners(); ++i) {
         std::uint32_t sum = 0;
         for (const auto n : numbers(page, first + std::size_t(i) * wide, most)) {
@@ -241,7 +242,6 @@ inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, st
         }
         need(sum == WHOLE, "a corner whose weights do not add up");
     }
-    need(first == c.triangle + c.triangles() && (c.own & 0xffff) == first + c.corners() * wide, "the weights of a cluster in another place");
     return c;
 }
 // Whether a record that knows `all` also knows these. An empty list stands for the whole body.
