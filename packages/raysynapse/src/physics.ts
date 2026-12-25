@@ -1063,7 +1063,7 @@ export class World {
         return lend(module, [all, own], (from, ids) => module.heights(from!, columns, rows, spacing, ids!, own?.length ?? 0));
       }
       if ('parts' in input) return this.#inside.forms(input.parts, `${path}: parts`, (forms) => lend(module, [Float32Array.from(input.parts.flatMap(() => [...placed({ position: none, rotation: upright })]))], (places) => module.compound(forms, places!)));
-      if ('shape' in input) return input.shape._form.scaled(1, 1, 1);
+      if ('shape' in input) return input.shape instanceof Shape ? input.shape._form.scaled(1, 1, 1) : fail('option', `${path}: shape takes what world.shape made. Give other shapes by themselves, such as { box: [1, 1, 1] }`);
       if ('height' in input) return module.simple(3, size(input.height, 'height'), size(input.radius, 'radius'), 0, made);
       return fail('option', `${path} takes a shape with one of box, ball, capsule, height and radius, hull, mesh, heights, parts or shape, and got ${Object.keys(input).join(', ') || 'nothing'}`);
     };

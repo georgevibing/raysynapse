@@ -29,6 +29,9 @@ export class Buffer extends Uint8Array {
   readUInt32BE(at = 0) { return this.#view.getUint32(at); }
   readInt32BE(at = 0) { return this.#view.getInt32(at); }
   writeUInt32LE(value, at = 0) { this.#view.setUint32(at, value, true); return at + 4; }
+  writeInt32LE(value, at = 0) { this.#view.setInt32(at, value, true); return at + 4; }
+  writeFloatLE(value, at = 0) { this.#view.setFloat32(at, value, true); return at + 4; }
+  writeDoubleLE(value, at = 0) { this.#view.setFloat64(at, value, true); return at + 8; }
   copy(target, at = 0, start = 0, end = this.length) {
     const part = this.subarray(start, Math.min(end, start + target.length - at));
     target.set(part, at);

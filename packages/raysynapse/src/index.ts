@@ -1,6 +1,7 @@
 export { createRenderer, Renderer, type Hit, type LoadOptions, type MeshInput, type Projected, type RendererOptions, type RendererStats, type Shapes, type SunShadows } from './renderer.js';
 export { checkSupport, type Support } from './support.js';
 export { Model, SceneObject, type Clip, type Light, type PlayOptions, type SpawnOptions, type TextureSlot } from './objects.js';
+export { Level as SceneLevel, Terrain, type Fire, type FireOptions, type FireParts, type FirePattern, type LevelNode, type LevelOptions, type LevelValue, type LevelView, type TerrainHit, type TerrainLayer, type TerrainOptions } from './scenery.js';
 export { Camera } from './camera.js';
 export { Debug, type DebugChannel, type DebugOptions, type DebugPlace } from './debug.js';
 export type { DebugTarget, DebugWords } from './sheet.js';

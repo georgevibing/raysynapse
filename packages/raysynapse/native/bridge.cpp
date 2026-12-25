@@ -4,8 +4,9 @@
 // Options live here, in the structs of the engine. TypeScript reads and writes them in place with
 // the layout in options.gen.hpp. A handle crosses as one double: slot + version * 2^32.
 
-#include "cameras.hpp"
 #include "options.gen.hpp"
+#include "picture.hpp"
+#include "scenery.hpp"
 #include "skeleton.hpp"
 
 #include <engine/assets/pages.hpp>
@@ -64,6 +65,7 @@ void writeShader(const std::string& name, const std::string& text) {
         throw std::runtime_error("Cannot store the shader " + name);
 }
 std::string readString(Address text) { return *reinterpret_cast<const std::string*>(text); }
+std::string readView(Address text) { return std::string(*reinterpret_cast<const std::string_view*>(text)); }
 void writeString(Address text, const std::string& value) { *reinterpret_cast<std::string*>(text) = value; }
 Address defaultsOf(unsigned index) { return reinterpret_cast<Address>(package::defaults(index)); }
 Address layoutTable() { return address(package::layout); }
@@ -84,61 +86,11 @@ struct Found {
 };
 static_assert(sizeof(Found) == 48);
 
-// A full mip chain of 8-bit RGBA. Colours average in linear light and normals stay unit length.
-render::Texture picture(std::string name, unsigned width, unsigned height, Address pixels, stage::Map map) {
-    if (!width || !height || width > 16384 || height > 16384)
-        throw std::invalid_argument("An image needs 1 to 16384 pixels on each side");
-    render::Texture out{std::move(name), width, height, 1, map == stage::Map::colour ? render::Format::srgb8 : render::Format::rgba8, {}};
-    const auto source = view<std::uint8_t>(pixels, std::size_t(width) * height * 4);
-    out.bytes.assign(source.begin(), source.end());
-    static const auto linear = [] {
-        std::array<float, 256> table{};
-        for (unsigned i = 0; i < 256; ++i) {
-            const float c = float(i) / 255;
-            table[i] = c <= .04045f ? c / 12.92f : std::pow((c + .055f) / 1.055f, 2.4f);
-        }
-        return table;
-    }();
-    const auto byte = [](float x) { return std::uint8_t(std::clamp(x, 0.f, 1.f) * 255 + .5f); };
-    std::size_t from = 0;
-    while (width > 1 || height > 1) {
-        const unsigned w = std::max(1u, width / 2), h = std::max(1u, height / 2);
-        const auto to = out.bytes.size();
-        out.bytes.resize(to + std::size_t(w) * h * 4);
-        for (unsigned y = 0; y < h; ++y)
-            for (unsigned x = 0; x < w; ++x) {
-                glm::vec4 sum(0);
-                for (unsigned k = 0; k < 4; ++k) {
-                    const auto* p = &out.bytes[from + (std::size_t(std::min(y * 2 + k / 2, height - 1)) * width +
-                                                       std::min(x * 2 + k % 2, width - 1)) * 4];
-                    sum += map == stage::Map::colour ? glm::vec4(linear[p[0]], linear[p[1]], linear[p[2]], p[3] / 255.f)
-                                                     : glm::vec4(p[0], p[1], p[2], p[3]) / 255.f;
-                }
-                sum /= 4.f;
-                if (map == stage::Map::normal) {
-                    const auto n = glm::vec3(sum) * 2.f - 1.f;
-                    if (const float length = glm::length(n); length > 1e-4f)
-                        sum = glm::vec4(n / length * .5f + .5f, sum.w);
-                }
-                if (map == stage::Map::colour)
-                    for (int c = 0; c < 3; ++c)
-                        sum[c] = sum[c] <= .0031308f ? sum[c] * 12.92f : 1.055f * std::pow(sum[c], 1 / 2.4f) - .055f;
-                for (int c = 0; c < 4; ++c)
-                    out.bytes[to + (std::size_t(y) * w + x) * 4 + std::size_t(c)] = byte(sum[c]);
-            }
-        from = to;
-        width = w;
-        height = h;
-        ++out.levels;
-    }
-    return out;
-}
-
-class Renderer : public package::Cameras {
+class Renderer : public package::Scenery {
     using Option = gpu::detail::Option;
 
   public:
-    explicit Renderer(bool gpuAnimation) : Cameras(stage, effects), stage(stage::Budget{}, gpuAnimation ? stage::Skin::gpu : stage::Skin::cpu) {}
+    explicit Renderer(bool gpuAnimation) : Scenery(stage, effects), stage(stage::Budget{}, gpuAnimation ? stage::Skin::gpu : stage::Skin::cpu) {}
 
     // Where an option struct is. The address of a light or a material changes when others arrive.
     Address root(const std::string& name) {
@@ -162,7 +114,7 @@ class Renderer : public package::Cameras {
             return address(input.camera);
         if (name == "draft")
             return address(draft);
-        if (const auto at = cameraRoot(name))
+        if (const auto at = sceneryRoot(name))
             return at;
         throw std::invalid_argument("No option struct is called " + name);
     }
@@ -182,9 +134,12 @@ class Renderer : public package::Cameras {
         q.sky = background ? &*background : nullptr;
         q.skinning = stage.skinning();
         q.reflectionPlanes = planes;
+        reserveScenery(q);
         next = std::make_unique<gpu::Pipeline>(stage.scene(), config, q);
         gpu::detail::resolveCascades(q);
         nextOptions = gpu::detail::rasterOptions(q);
+        nextQuality.volumes = q.volumes;
+        nextQuality.shaders = q.shaders;
     }
     unsigned preparing() const { return next ? next->compiling() : 0; }
     unsigned compiling() const { return active ? active->compiling() : 0; }
@@ -195,6 +150,7 @@ class Renderer : public package::Cameras {
             throw std::logic_error("Prepare a pipeline first");
         active = std::move(next);
         options = nextOptions;
+        useScenery(nextQuality);
         lightsChanged = surfacesChanged = true;
         sentOutput = {};
         shaded = false;
@@ -240,8 +196,11 @@ class Renderer : public package::Cameras {
                 return m.name != "free" && !m.unlit && (m.orm >= 0 || m.roughness < cutoff || coated);
             }))
             add("Quality::screenReflections");
+        if (firesWanted())
+            add("Quality::volumes");
         return out;
     }
+    unsigned firesToReserve() const { return firesWanted(); }
 
     // Linear radiance, three floats a texel, twice as wide as high, +Y up.
     void setSky(unsigned width, unsigned height, Address pixels, float turn, bool visible) {
@@ -384,10 +343,10 @@ class Renderer : public package::Cameras {
             return val::null();
         return val::global("Float32Array").new_(typed_memory_view(corners.size() * 3, &corners.data()->x));
     }
-    bool reshape(double id, unsigned first, unsigned count, Address positions, Address normals) {
+    bool reshape(double id, unsigned first, unsigned count, Address positions, Address normals, Address uvs, Address colours) {
         const auto asked = model(id);
         std::vector<render::Vertex> vertices(count);
-        // Texture coordinates and colours stay as the model has them.
+        // What the page leaves out stays as the model was made.
         const auto old = original(id);
         if (first > old.size() || count > old.size() - first)
             throw std::invalid_argument("The new vertices lie outside the " + std::to_string(old.size()) + " of the model");
@@ -396,11 +355,15 @@ class Renderer : public package::Cameras {
             vertices[i].position = view<glm::vec3>(positions, count)[i];
             if (normals)
                 vertices[i].normal = view<glm::vec3>(normals, count)[i];
+            if (uvs)
+                vertices[i].uv = view<glm::vec2>(uvs, count)[i];
+            if (colours)
+                vertices[i].color = view<glm::vec4>(colours, count)[i];
         }
         return stage.reshape(asked, first, vertices);
     }
     bool setTexture(double id, const std::string& material, unsigned map, unsigned width, unsigned height, Address pixels) {
-        return stage.retexture(model(id), material, picture(material, width, height, pixels, stage::Map(map)), stage::Map(map));
+        return stage.retexture(model(id), material, package::picture(material, width, height, pixels, stage::Map(map)), stage::Map(map));
     }
     bool bakeThickness(double id, const std::string& material, float most, unsigned size) { return stage.bakeThickness(model(id), material, most, size); }
     bool fitCornea(double id, const std::string& material) { return stage.fitCornea(model(id), material); }
@@ -585,6 +548,7 @@ class Renderer : public package::Cameras {
     // Advance every animation. Empty, or what is wrong with the first copy that could not be posed.
     std::string advance(float seconds) {
         input.time += seconds;
+        passed = seconds;
         return std::string(stage.update(seconds).message());
     }
     void draw(unsigned width, unsigned height, bool cut, double shot) {
@@ -626,7 +590,10 @@ class Renderer : public package::Cameras {
             bool editable() const { return shown.editable(); }
             gpu::DeviceLimits limits() const { return shown.limits(); }
         } both{p, next.get()};
+        updateScenery(input.camera, height);
         (void)stage.sync(both);
+        drawScenery(p, passed, lights.size());
+        passed = 0;
         p.draw(input, lighting, possible(), stage.policy());
     }
 
@@ -682,6 +649,8 @@ class Renderer : public package::Cameras {
             return put(states.storage, active->rasterStorage());
         if (name == "textures")
             return put(states.textures, active->textureStats());
+        if (name == "volumes")
+            return put(states.volumes, active->volumeState());
         if (name == "debug")
             return put(states.debug, active->debugDrawStats());
         if (name == "exposure") {
@@ -801,7 +770,6 @@ class Renderer : public package::Cameras {
 
     // Pipelines read the scene, the sky and the skeletons. They are last here, so they go first.
     stage::Stage stage;
-    std::uint64_t owner = 0;
     std::optional<materials::Environment> light;
     std::optional<materials::SkyPicture> background;
     gpu::Quality quality;
@@ -812,7 +780,6 @@ class Renderer : public package::Cameras {
     render::shade::Options shade;
     render::lights::Options lightGrid, sentGrid;
     stage::Budget budget;
-    render::Material draft;
     std::vector<render::lights::Light> lights;
     std::vector<gpu::IndirectSurface> surfaces;
     std::vector<gpu::ReflectionPlane> planes;
@@ -844,8 +811,11 @@ class Renderer : public package::Cameras {
         gpu::RasterStorage storage;
         gpu::TextureStats textures;
         render::DebugDrawStats debug;
+        gpu::VolumeState volumes;
     } states;
     gpu::detail::RasterOptions options, nextOptions;
+    gpu::Quality nextQuality;
+    float passed = 0; // Seconds since the last frame.
     std::unique_ptr<gpu::Pipeline> active, next;
 };
 } // namespace
@@ -853,6 +823,7 @@ class Renderer : public package::Cameras {
 EMSCRIPTEN_BINDINGS(raysynapse) {
     function("writeShader", &writeShader);
     function("readString", &readString);
+    function("readView", &readView);
     function("writeString", &writeString);
     function("defaultsOf", &defaultsOf);
     function("layoutTable", &layoutTable);
@@ -865,11 +836,16 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(makeRail) METHOD(railLength) METHOD(railAt) METHOD(railNearest) METHOD(lookAt) METHOD(withinPlace)
         METHOD(nameCamera) METHOD(offerCamera) METHOD(ignoreWalls) METHOD(setWalls) METHOD(stepCameras) METHOD(shakeCamera) METHOD(cutCameras)
         METHOD(shownCamera) METHOD(cameraLives) METHOD(cameraProgress) METHOD(cameraChange) METHOD(cameraPulled) METHOD(cameraDistance) METHOD(whyCamera);
-    class_<Renderer, base<package::Cameras>>("Renderer")
+    class_<package::Scenery, base<package::Cameras>>("Scenery")
+        METHOD(makeFire) METHOD(fireAt) METHOD(firePart) METHOD(firePattern) METHOD(fireLamps) METHOD(removeFire) METHOD(checkFire)
+        METHOD(clearLayers) METHOD(addLayer) METHOD(layerMap) METHOD(wantLayers) METHOD(layersReady) METHOD(makeGround) METHOD(groundModel) METHOD(groundObject) METHOD(editGround) METHOD(paintGround)
+        METHOD(groundHeight) METHOD(groundRay) METHOD(groundCost) METHOD(groundHeights) METHOD(removeGround)
+        METHOD(readLevel) METHOD(buildLevel) METHOD(levelNodes) METHOD(levelShots) METHOD(levelLights) METHOD(levelLightCount) METHOD(levelSun) METHOD(levelCamera) METHOD(levelKeys) METHOD(clearLevel) METHOD(removeLevel);
+    class_<Renderer, base<package::Scenery>>("Renderer")
         .constructor<bool>()
         METHOD(root) METHOD(useBudget) METHOD(clearDraft)
         METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)
-        METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
+        METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(firesToReserve) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
         METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(triangles) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
         METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity)

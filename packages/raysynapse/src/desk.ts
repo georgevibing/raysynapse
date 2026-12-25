@@ -32,6 +32,7 @@ export class Desk<Module extends DeskModule> implements Source {
     this.layout = readLayout(module.HEAPU32.slice(at, at + module.layoutSize()), structs, enums);
   }
   readString(at: number): string { return this.module.readString(at); }
+  readView(at: number): string { return this.module.readView(at); }
   writeString(at: number, value: string): void { this.module.writeString(at, value); }
   defaultsOf(index: number): number { return this.module.defaultsOf(index); }
 

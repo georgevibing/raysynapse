@@ -22,12 +22,14 @@ export interface Source {
   readonly memory: Memory;
   readonly layout: Layout;
   readString(at: number): string;
+  /** The same for a string_view. */
+  readView(at: number): string;
   writeString(at: number, value: string): void;
   defaultsOf(index: number): number;
   /** For a table where C++ has a number and the page a name, such as that of a material. */
   names?: { numberOf(of: string, name: unknown, path: string): number; nameOf(of: string, number: number): string };
   /** For a table with lists of any length. `resize` fills a list with defaults and returns its first entry. */
-  readonly lists?: { readView(at: number): string; clear(index: number, at: number): void; resize(index: number, at: number, count: number): number };
+  readonly lists?: { clear(index: number, at: number): void; resize(index: number, at: number, count: number): number };
 }
 
 interface View { readonly native: Source; readonly struct: Struct; readonly address: () => number; readonly changed: () => void; readonly path: string; readonly children: Map<string, object> }
@@ -76,7 +78,7 @@ function read(view: View, field: Field): unknown {
       return bits === 0xffffffff ? null : Object.freeze(Array.from({ length: 32 }, (_, i) => i).filter((i) => (bits >>> i) & 1).map((i) => native.names!.nameOf(field.of, i)));
     }
     case 'string': return native.readString(at);
-    case 'view': return native.lists!.readView(at);
+    case 'view': return native.readView(at);
     case 'enum': case 'enum8': {
       const value = field.kind === 'enum' ? memory.HEAPU32[at >> 2] : memory.HEAPU8[at];
       return native.layout.enums[field.of]!.find((entry) => entry[1] === value)?.[0] ?? fail('internal', `${view.path}.${field.name} holds the unknown value ${value}`);

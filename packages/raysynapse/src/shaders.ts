@@ -26,6 +26,8 @@ export const addresses = {
   fog: () => new URL('./shaders/fog.json', import.meta.url),
   outlines: () => new URL('./shaders/outlines.json', import.meta.url),
   debug: () => new URL('./shaders/debug.json', import.meta.url),
+  fire: () => new URL('./shaders/fire.json', import.meta.url),
+  ground: () => new URL('./shaders/ground.json', import.meta.url),
   hidden: () => new URL('./shaders/hidden.json', import.meta.url),
   clusters: () => new URL('./shaders/clusters.json', import.meta.url),
   occlusion: () => new URL('./shaders/occlusion.json', import.meta.url),
@@ -40,6 +42,7 @@ export const addresses = {
   'grid-base': () => new URL('./shaders/grid-base.json', import.meta.url),
   'grid-lobes': () => new URL('./shaders/grid-lobes.json', import.meta.url),
   'grid-scatter': () => new URL('./shaders/grid-scatter.json', import.meta.url),
+  'grid-ground': () => new URL('./shaders/grid-ground.json', import.meta.url),
   'grid-occlusion': () => new URL('./shaders/grid-occlusion.json', import.meta.url),
   'grid-filters': () => new URL('./shaders/grid-filters.json', import.meta.url),
   'grid-refinement': () => new URL('./shaders/grid-refinement.json', import.meta.url),
@@ -52,8 +55,8 @@ export type Group = keyof typeof addresses;
 /** What groupsFor may leave out by mistake. The engine names a program that it misses, and then these load. */
 export const spare: readonly Group[] = ['sky', 'plain', 'direct', 'samples', 'rest'];
 
-/** The groups that a pipeline with these settings draws with. base is always first. `sky` tells whether a picture is behind the scene. */
-export function groupsFor(quality: Partial<Quality>, sky: boolean): Group[] {
+/** The groups that a pipeline with these settings draws with. base is always first. `sky` tells whether a picture is behind the scene, and `ground` whether terrain has layers. */
+export function groupsFor(quality: Partial<Quality>, sky: boolean, ground = false): Group[] {
   const groups: Group[] = ['base'];
   if (sky) groups.push('sky');
   if (!quality.shadowPages) groups.push('plain');
@@ -61,13 +64,14 @@ export function groupsFor(quality: Partial<Quality>, sky: boolean): Group[] {
   else if (quality.temporalScale === undefined || quality.temporalScale === 'off') groups.push('direct');
   const cameras: [boolean | undefined, Group][] = [
     [quality.lobes, 'lobes'], [quality.scatterBlur, 'scatter'], [quality.ambientOcclusion, 'occlusion'], [quality.contactShadows, 'contact'], [(quality.pageFilter ?? 'soft') !== 'soft', 'filters'],
-    [quality.directionalRefinement, 'refinement'], [quality.sampleCutouts, 'cutouts'], [quality.differentialMotion, 'motion'], [quality.jointFiltering, 'joint'],
+    [quality.directionalRefinement, 'refinement'], [quality.sampleCutouts, 'cutouts'], [quality.differentialMotion, 'motion'], [quality.jointFiltering, 'joint'], [ground, 'ground'],
   ];
   for (const [on, group] of cameras) if (on) groups.push(group);
   if (quality.screenReflections) groups.push('reflections');
   if (quality.fogTile) groups.push('fog');
   if (quality.outlineSamples) groups.push('outlines');
   if (quality.debugDraw) groups.push('debug');
+  if (quality.volumes) groups.push('fire');
   // Both are on unless a game turns them off, and read the same depth.
   if (quality.shadowPages && (quality.occlusionCulling !== false || quality.virtualGeometry !== 0)) groups.push('hidden');
   if (quality.shadowPages && quality.virtualGeometry !== 0) groups.push('clusters');

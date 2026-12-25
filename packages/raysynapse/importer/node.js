@@ -10,7 +10,8 @@ const missing = (path) => Object.assign(Error(`ENOENT: no such file, open '${pat
 // node:fs
 export const existsSync = (path) => files.has(path);
 export const mkdirSync = () => {};
-export const rmSync = (path) => void files.delete(path);
+export const rmSync = (path) => { for (const name of [...files.keys()]) if (name === path || name.startsWith(path + '/')) files.delete(name); };
+export const mkdtempSync = (path) => path + 'work';
 export const readdirSync = () => [];
 export const statSync = (path, { throwIfNoEntry = true } = {}) => {
   if (files.has(path)) return { dev: 0n, ino: BigInt([...files.keys()].indexOf(path)), size: files.get(path).length };
@@ -56,13 +57,67 @@ export const join = (...parts) => parts.join('/');
 export const resolve = join;
 
 // node:os, node:url and node:util
+export const tmpdir = () => 'tmp';
 export const endianness = () => 'LE';
 export const pathToFileURL = (path) => new URL('file:///' + path);
 export const fileURLToPath = (url) => new URL(url).pathname;
 export const inherits = () => {};
-// Only the command line and the texture cache use these.
+// Only the command line uses these.
 const absent = (name) => () => { throw Error(`${name} is not in the browser`); };
-export const createHash = absent('createHash'), createRequire = absent('createRequire'), compileFunction = absent('compileFunction');
+export const createRequire = absent('createRequire'), compileFunction = absent('compileFunction');
+
+// node:crypto. SHA-256 (FIPS 180-4), which tells equal textures. The one of the browser cannot answer at once.
+const roots = (power, count) => {
+  const out = [];
+  for (let n = 2; out.length < count; ++n) if (!Array.from({ length: n - 2 }, (_, i) => i + 2).some((d) => n % d === 0)) out.push(((n ** power % 1) * 2 ** 32) | 0);
+  return out;
+};
+const K = Int32Array.from(roots(1 / 3, 64)), start = roots(1 / 2, 8);
+export function createHash() {
+  const state = Int32Array.from(start), w = new Int32Array(64), rest = new Uint8Array(64);
+  let held = 0, total = 0;
+  const block = (b, at) => {
+    for (let i = 0; i < 16; ++i) w[i] = (b[at + 4 * i] << 24) | (b[at + 4 * i + 1] << 16) | (b[at + 4 * i + 2] << 8) | b[at + 4 * i + 3];
+    for (let i = 16; i < 64; ++i) {
+      const x = w[i - 15], y = w[i - 2];
+      w[i] = (w[i - 16] + w[i - 7] + (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) + (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10))) | 0;
+    }
+    let [a, c, d, e, f, g, h, j] = state;
+    for (let i = 0; i < 64; ++i) {
+      const one = (j + (((f >>> 6) | (f << 26)) ^ ((f >>> 11) | (f << 21)) ^ ((f >>> 25) | (f << 7))) + ((f & g) ^ (~f & h)) + K[i] + w[i]) | 0;
+      const two = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & c) ^ (a & d) ^ (c & d))) | 0;
+      [j, h, g, f, e, d, c, a] = [h, g, f, (e + one) | 0, d, c, a, (one + two) | 0];
+    }
+    [a, c, d, e, f, g, h, j].forEach((n, i) => { state[i] = (state[i] + n) | 0; });
+  };
+  const hash = {
+    update(data) {
+      const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+      let at = 0;
+      total += bytes.length;
+      if (held) {
+        at = Math.min(64 - held, bytes.length);
+        rest.set(bytes.subarray(0, at), held);
+        held += at;
+        if (held < 64) return hash;
+        block(rest, 0);
+      }
+      for (; at + 64 <= bytes.length; at += 64) block(bytes, at);
+      rest.set(bytes.subarray(at));
+      held = bytes.length - at;
+      return hash;
+    },
+    digest() {
+      const bits = total * 8, end = new Uint8Array(held < 56 ? 64 - held : 128 - held), view = new DataView(end.buffer);
+      end[0] = 0x80;
+      view.setUint32(end.length - 8, Math.floor(bits / 2 ** 32));
+      view.setUint32(end.length - 4, bits >>> 0);
+      hash.update(end);
+      return Array.from(state, (n) => (n >>> 0).toString(16).padStart(8, '0')).join('');
+    },
+  };
+  return hash;
+}
 
 // node:assert
 const same = (a, b) => Object.is(a, b) || (a && b && typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b));

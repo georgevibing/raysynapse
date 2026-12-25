@@ -5,10 +5,12 @@ import { renderSize, tuner } from './device-support.js';
 import { fail, RaySynapseError } from './errors.js';
 import { components } from './math.js';
 import { Native, preload } from './native.js';
+import { readImage, type Pixels } from './images.js';
 import { Lights, Model, SceneObject, type Light, type SpawnOptions } from './objects.js';
 import { enums, type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
 import { assign, makeView, snapshot } from './options.js';
 import { daylight, effectsOf, levels, look, reserved, wideMaps } from './presets.js';
+import { draftGround, Fires, Level as SceneLevel, Terrain, type Fire, type FireOptions, type LevelOptions, type TerrainOptions } from './scenery.js';
 import { groupsFor } from './shaders.js';
 import { applySky, type SkyOptions, type SkySource } from './sky.js';
 import { takeDevice, type Started, type Support } from './support.js';
@@ -76,6 +78,8 @@ export interface RendererStats {
   readonly reflections: Structs['ReflectionState'] | null;
   readonly lightPoints: Structs['LightPointState'] | null;
   readonly outlines: Structs['OutlineState'] | null;
+  /** What the fires of `addFire` cost, and which technique draws them. */
+  readonly fires: Structs['VolumeState'] | null;
   /** What `virtualGeometry` does for packs imported with it. */
   readonly geometry: Structs['GeometryState'] | null;
   /** The images of packs made with `--stream`. */
@@ -170,6 +174,17 @@ const floats = (value: Float32Array | readonly number[] | undefined, name: strin
   return out;
 };
 
+const fetchFile = async (source: string | URL | ArrayBuffer | Uint8Array | Blob, name: string | undefined, kind: string, signal?: AbortSignal): Promise<{ address: string | null; title: string; bytes: Uint8Array; magic: string }> => {
+  const address = typeof source === 'string' || source instanceof URL ? String(source) : null;
+  const title = name ?? (address ? decodeURIComponent(address.split(/[?#]/)[0]!.split('/').at(-1)!) || address : source instanceof Blob && 'name' in source ? String(source.name) : kind);
+  let bytes: Uint8Array;
+  if (address) bytes = new Uint8Array(await (await download(address, signal ? { signal } : {})).arrayBuffer());
+  else bytes = source instanceof Uint8Array ? source : new Uint8Array(source instanceof Blob ? await source.arrayBuffer() : (source as ArrayBuffer));
+  const magic = String.fromCharCode(...bytes.subarray(0, 4));
+  if (/^\s*</.test(magic)) fail('asset', `${title} is a web page, not a ${kind}. The address may be wrong: the server answered with HTML`);
+  return { address, title, bytes, magic };
+};
+
 /** Draws one scene into one canvas. Make it with {@link createRenderer}. */
 export class Renderer {
   readonly canvas: HTMLCanvasElement;
@@ -200,13 +215,14 @@ export class Renderer {
   /** @internal */
   readonly _inside: {
     readonly native: Native; readonly moved: SceneObject[]; readonly touch: () => void;
-    remove(id: number): void; unload(model: Model, id: number): void;
+    remove(id: number): void; unload(model: Model, id: number): void; forget(models: readonly Model[]): void;
   };
 
   readonly #native: Native;
   readonly #quality: Quality;
   readonly #objects = new Map<number, SceneObject>();
   readonly #lights: Lights;
+  readonly #fires: Fires;
   readonly #onError: (error: RaySynapseError) => void;
   readonly #limit: number;
   readonly #base: string | URL | undefined;
@@ -232,6 +248,7 @@ export class Renderer {
   #width = 16;
   #height = 16;
   #centre: Vector3Tuple | null = null;
+  #ground = false; // Whether terrain with layers was made.
 
   private constructor(options: RendererOptions, started: Started, native: Native, ending: { ending: boolean; done: Promise<void> }) {
     const touch = (): void => { this.#touched = true; };
@@ -248,8 +265,9 @@ export class Renderer {
       remove: (id) => { native.run('remove', id); this.#objects.delete(id); },
       unload: (model, id) => {
         native.run('unload', id);
-        for (const [key, object] of this.#objects) if (object.model === model) this.#objects.delete(key);
+        this._inside.forget([model]);
       },
+      forget: (models) => { for (const [key, object] of this.#objects) if (models.includes(object.model)) this.#objects.delete(key); },
     };
     const root = <K extends keyof Structs>(struct: K, name: string): Structs[K] => {
       const at = native.run('root', name);
@@ -263,6 +281,7 @@ export class Renderer {
     this.lightGrid = root('LightGrid', 'lightGrid');
     this.bodyShade = root('BodyShade', 'bodyShade');
     this.#lights = new Lights(this);
+    this.#fires = new Fires(this, this.#lights);
     this.cameras = new Cameras({ native, camera: this.camera, size: () => [this.#width, this.#height], touch, flush: () => this.#flush() });
     this.debug = new Debug({ native, camera: this.camera, aspect: () => this.#width / this.#height, touch });
     this.#penumbra = this.effects.penumbra;
@@ -364,13 +383,9 @@ export class Renderer {
   async load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files = [], pages, signal }: LoadOptions = {}): Promise<Model> {
     this.#alive();
     signal?.throwIfAborted();
-    const address = typeof source === 'string' || source instanceof URL ? String(source) : null;
-    const title = name ?? (address ? decodeURIComponent(address.split(/[?#]/)[0]!.split('/').at(-1)!) || address : source instanceof Blob && 'name' in source ? String(source.name) : 'model');
-    let bytes: Uint8Array, notes: readonly string[] = [];
-    if (address) bytes = new Uint8Array(await (await download(address, signal ? { signal } : {})).arrayBuffer());
-    else bytes = source instanceof Uint8Array ? source : new Uint8Array(source instanceof Blob ? await source.arrayBuffer() : (source as ArrayBuffer));
-    const magic = String.fromCharCode(...bytes.subarray(0, 4));
-    if (/^\s*</.test(magic)) fail('asset', `${title} is a web page, not a model. The address may be wrong: the server answered with HTML`);
+    const { address, title, magic, ...read } = await fetchFile(source, name, 'model', signal);
+    let { bytes } = read, notes: readonly string[] = [];
+    if (magic === 'LEVE') fail('asset', `${title} is a level. Load it with renderer.loadLevel`);
     if (magic !== 'SKIN' && magic !== 'SCEN') {
       const { importModel } = await import('./importer.js');
       ({ bytes, notes } = await importModel(bytes, title, address, this.#base, [...files], signal));
@@ -432,6 +447,95 @@ export class Renderer {
   addLight(settings: Input<LightSettings>): Light {
     this.#alive();
     return this.#lights.add((light) => assign(light, settings));
+  }
+  /**
+   * Add fire or smoke that burns in a box, with `sources` where the gas comes in. It moves around
+   * `solids`, and its `lamps` flicker with it. Change its fields at any time. At most 16 burn at once.
+   */
+  addFire(options: FireOptions): Fire {
+    this.#alive();
+    return this.#fires.add(options);
+  }
+  /** Make ground from a grid of heights. With `layers` the promise waits until they can draw. */
+  async createTerrain(options: TerrainOptions): Promise<Terrain> {
+    this.#alive();
+    const { name = 'terrain', columns, rows, metres, codes, weights, material, layers = [], origin = [0, 0, 0], spacing = 1 } = options, native = this.#native, count = columns * rows;
+    const known = ['name', 'columns', 'rows', 'metres', 'codes', 'weights', 'material', 'layers', 'origin', 'spacing', 'metresPerCode', 'chunk', 'pixelError', 'chunks', 'tiling'];
+    for (const key of Object.keys(options)) if (!known.includes(key)) fail('option', `createTerrain has no option ${key}. It takes ${known.join(', ')}`);
+    if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns < 2 || rows < 2) fail('option', 'createTerrain takes columns and rows as whole numbers from 2');
+    if (!metres === !codes) fail('option', 'createTerrain takes either metres or codes for its heights');
+    if ((metres ?? codes)!.length !== count) fail('option', `createTerrain takes ${count} heights for ${columns} columns and ${rows} rows, not ${(metres ?? codes)!.length}`);
+    if (weights && weights.length !== count * 4) fail('option', `createTerrain takes ${count * 4} weights, four bytes for each height, not ${weights.length}`);
+    if (layers.length > 4) fail('option', `Terrain has at most four layers, not ${layers.length}`);
+    if (layers.length && !weights) fail('option', 'Layers need weights: four bytes for each height, which say how much of each layer lies there');
+    if (layers.length && material) fail('option', 'createTerrain takes one material or layers, not both');
+    const pictures = await Promise.all(layers.map(({ colour, normalMap, surface }) => Promise.all(([colour, normalMap, surface] as const).map((source, map) => (source === undefined ? null : readImage(source, map === 0))))));
+    this.#alive();
+    // Everything up to makeGround happens in one go, because the drafts are shared.
+    const draft = (): void => {
+      native.run('clearLayers');
+      layers.forEach(({ tiling = 4, colour: _c, normalMap: _n, surface: _s, ...settings }, i) => {
+        this.#draft(settings);
+        native.run('addLayer', tiling);
+        pictures[i]!.forEach((picture: Pixels | null, map) => { if (picture) native.lend([picture.data], (at) => native.run('layerMap', map, picture.width, picture.height, at!)); });
+      });
+    };
+    if (layers.length && !this.#ground) {
+      draft();
+      native.run('wantLayers');
+      native.run('clearLayers');
+      this.#ground = true;
+    }
+    // The program for layers comes with a pipeline of its own. Ground that drew before it would have no picture.
+    while (layers.length && !native.run('layersReady')) {
+      await this.ready;
+      await this.#remake();
+      this.#alive();
+    }
+    draft();
+    this.#draft(material);
+    draftGround(native, options);
+    const id = native.lend([metres && (metres instanceof Float32Array ? metres : Float32Array.from(metres)), codes, weights], (m, c, w) => native.run('makeGround', name, columns, rows, m!, c!, w!));
+    const model = new Model(this, native.run('groundModel', id), name), object = new SceneObject(this, model, native.run('groundObject', id), [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
+    this.#objects.set(native.run('groundObject', id), object);
+    this.#touched = true;
+    return new Terrain(this, id, model, object, { columns, rows, spacing, origin: Object.freeze(components(origin, 3, 'origin')) as unknown as Vector3Tuple });
+  }
+  /**
+   * Load a level that was laid out in Blender: its objects, lamps, sun, cameras, film shots and custom
+   * properties. Takes a `.glb` with the export settings of docs/levels.md, or a pack made by the command line tools.
+   */
+  async loadLevel(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, lights = true, sun = true, pages, signal }: LevelOptions = {}): Promise<SceneLevel> {
+    this.#alive();
+    signal?.throwIfAborted();
+    const { address, title, magic, ...read } = await fetchFile(source, name, 'level', signal);
+    let { bytes } = read, notes: readonly string[] = [];
+    if (magic !== 'LEVE') {
+      const { importModel } = await import('./importer.js');
+      ({ bytes, notes } = await importModel(bytes, title, address, this.#base, [], signal, true));
+    }
+    signal?.throwIfAborted();
+    this.#alive();
+    const native = this.#native, id = native.lend([bytes], (at) => native.attempt('asset', 'readLevel', at!, bytes.length, title, String(pages ?? address?.replace(/\.pack(?=[?#]|$)/, '.pages') ?? '')));
+    try {
+      // A few models a frame, so that the picture does not stop.
+      while (!native.attempt('asset', 'buildLevel', id, 4)) {
+        await wait(0);
+        signal?.throwIfAborted();
+        this.#alive();
+      }
+      const level = new SceneLevel(this, id, notes, lights, (model, object, place) => {
+        const made = new SceneObject(this, model, object, place);
+        this.#objects.set(object, made);
+        return made;
+      }, (at) => this.#lights.add((light) => assign(light, snapshot(native, 'LightSettings', at))));
+      if (sun && level.sun) assign(this.lighting, level.sun);
+      this.#touched = true;
+      return level;
+    } catch (error) {
+      if (!this.#disposed) native.run('removeLevel', id);
+      throw error;
+    }
   }
   /** Change the sky and the light it gives. The old one stays until the new one is ready. */
   async setSky(sky: SkySource, options: SkyOptions = {}): Promise<void> {
@@ -539,6 +643,8 @@ export class Renderer {
     const cut = this.camera._write(native, this.#width / this.#height);
     this.#centreShadows();
     this.debug._show(seconds, again);
+    const wrong = this.#fires.flush();
+    if (wrong) this.#report(new RaySynapseError('option', wrong));
     if (this.#touched) this.#provide();
     native.run('draw', this.#width, this.#height, cut, this.camera._shot);
   }
@@ -594,7 +700,7 @@ export class Renderer {
       quality: this.#level, width: this.#width, height: this.#height, memory: native.memory.HEAPU8.byteLength,
       scene: state('StageStats', 'stage')!, lights: state('LightStats', 'lights'), shadows: state('ShadowStats', 'shadows'), bodyShade: state('BodyShadeStats', 'bodyShade'),
       temporal: state('TemporalState', 'temporal'), reflections: state('ReflectionState', 'reflections'), lightPoints: state('LightPointState', 'lightPoints'),
-      outlines: state('OutlineState', 'outlines'), geometry: state('GeometryState', 'geometry'), images: state('ImageState', 'images'), culling: state('CullingState', 'culling'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
+      outlines: state('OutlineState', 'outlines'), fires: state('VolumeState', 'volumes'), geometry: state('GeometryState', 'geometry'), images: state('ImageState', 'images'), culling: state('CullingState', 'culling'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
       indirectLight: Object.freeze({ technique: native.run('diffuseTechnique'), limited: native.run('diffuseLimited'), bytes: native.run('diffuseBytes') }),
       scatter: native.run('scatterMode') as RendererStats['scatter'],
       focus: native.run('focusBlur') as RendererStats['focus'],
@@ -758,7 +864,7 @@ export class Renderer {
   }
   /** Start a pipeline for the current quality. `when` picks the moment. */
   #make(when: (run: () => void) => void | Promise<void>): Promise<void> {
-    return this.#native.withShaders(groupsFor(this.#quality, this.#native.run('drawsSky')), () => when(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false)));
+    return this.#native.withShaders(groupsFor(this.#quality, this.#native.run('drawsSky'), this.#ground), () => when(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false)));
   }
   /** Make another pipeline while this one keeps drawing, and change over between two frames. */
   async #remake(): Promise<void> {
@@ -772,7 +878,7 @@ export class Renderer {
     this.#rebuild = false;
     const wanted = this.#missing(), quality = this.#quality as unknown as Record<string, unknown>, before = new Map(wanted.map((name) => [name, quality[name]]));
     try {
-      for (const name of wanted) quality[name] = name === 'fogTile' ? (this.#level === 'high' ? 8 : 16) : name === 'outlineSamples' ? 4 : true;
+      for (const name of wanted) quality[name] = name === 'fogTile' ? (this.#level === 'high' ? 8 : 16) : name === 'outlineSamples' ? 4 : name === 'volumes' ? Math.min(16, Math.max(4, this.#native.run('firesToReserve'))) : true;
       await this.#make((run) => this.#between(run));
       while (!this.#disposed && !this.#lost && this.#native.run('preparing')) await wait(8);
       await this.#between(() => { this.#native.run('adopt'); this.#select(); });

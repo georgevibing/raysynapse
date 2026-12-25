@@ -124,11 +124,12 @@ export class Model {
   triangles(): Float32Array { return this.#owner._inside.native.run('triangles', this._id) ?? fail('option', `${this.name} is animated. Its triangles have no fixed place`); }
   /** The joints, clips and limbs of an animated model as bytes, for a ragdoll of `raysynapse/physics` or an animator of `raysynapse/animation`. Those ask for it by themselves. */
   skeleton(): Uint8Array { return this.#owner._inside.native.run('skeleton', this._id) ?? fail('option', `${this.name} has no joints`); }
-  /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. */
-  reshape(positions: Float32Array, { normals, first = 0 }: { normals?: Float32Array; first?: number } = {}): void {
-    if (positions.length % 3 || (normals && normals.length !== positions.length)) fail('option', 'reshape takes three numbers for each vertex, and as many for the normals');
+  /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. What is left out stays as it was made. */
+  reshape(positions: Float32Array, { normals, uvs, colours, first = 0 }: { normals?: Float32Array; uvs?: Float32Array; colours?: Float32Array; first?: number } = {}): void {
+    const count = positions.length / 3;
+    if (!Number.isInteger(count) || (normals && normals.length !== count * 3) || (uvs && uvs.length !== count * 2) || (colours && colours.length !== count * 4)) fail('option', 'reshape takes three numbers for each vertex, and for as many vertices three a normal, two a texture coordinate and four a colour');
     const { native } = this.#owner._inside;
-    native.lend([positions, normals], (at, normal) => native.run('reshape', this._id, first, positions.length / 3, at!, normal!));
+    native.lend([positions, normals, uvs, colours], (...at) => native.run('reshape', this._id, first, count, ...(at as [number, number, number, number])));
   }
   /** Free the model and remove every copy of it. */
   unload(): void { this.#owner._inside.unload(this, this._id); }
@@ -166,7 +167,7 @@ export class SceneObject {
   #jump = true;
   #waiting = false;
   /** @internal */
-  constructor(owner: Renderer, model: Model, id: number) {
+  constructor(owner: Renderer, model: Model, id: number, place?: readonly number[]) {
     const moved = (): void => {
       if (this.#waiting) return;
       void this._id;
@@ -179,6 +180,12 @@ export class SceneObject {
     this.#position = new Vector3('position', 0, 0, 0, moved);
     this.#rotation = new Quaternion('rotation', moved);
     this.#scale = new Vector3('scale', 1, 1, 1, moved);
+    if (!place) return;
+    this.#waiting = true; // It is there already.
+    this.#position.set(place.slice(0, 3) as unknown as Vec3);
+    this.#rotation.set(place.slice(3, 7) as unknown as Quat);
+    this.#scale.set(place.slice(7) as unknown as Vec3);
+    this.#waiting = this.#jump = false;
   }
   /** False after {@link remove}, or when its model was unloaded. */
   get alive(): boolean { return !this.#owner.disposed && this.#owner._inside.native.run('alive', this.#id); }
@@ -323,6 +330,8 @@ export class Lights {
   #base = 0;
   constructor(owner: Renderer) { this.#owner = owner; }
   get count(): number { return this.#all.length; }
+  /** Its place in the list, or -1. */
+  index(light: object): number { return this.#all.indexOf(light); }
   add(set: (light: LightSettings) => void): Light {
     const { native } = this.#owner._inside, size = native.layout.get('LightSettings')!.size;
     this.#base = native.run('lightsAt', this.#all.length + 1);

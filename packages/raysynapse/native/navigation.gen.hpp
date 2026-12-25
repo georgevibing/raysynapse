@@ -28,7 +28,6 @@ template <class T> consteval Kind kindOf() {
     else if constexpr (std::is_same_v<T, glm::vec4>) return vec4;
     else if constexpr (std::is_same_v<T, std::string>) return string;
     else if constexpr (std::is_same_v<T, std::optional<glm::vec3>>) return point;
-    else if constexpr (std::is_same_v<T, std::string_view>) return view;
     else if constexpr (requires { typename T::allocator_type; }) return vector;
     else if constexpr (std::is_enum_v<T> && sizeof(T) == 1) return enum8;
     else if constexpr (std::is_same_v<T, std::uint16_t>) return u16;

@@ -37,7 +37,6 @@ template <class T> consteval Kind kindOf() {
     else if constexpr (std::is_same_v<T, engine::physics::Id>) return id;
     else if constexpr (std::is_same_v<T, std::optional<engine::physics::Id>>) return maybe;
     else if constexpr (std::is_same_v<T, engine::physics::Layers>) return layers;
-    else if constexpr (std::is_same_v<T, std::string_view>) return view;
     else if constexpr (requires { typename T::allocator_type; }) return vector;
     else if constexpr (std::is_enum_v<T> && sizeof(T) == 1) return enum8;
     else if constexpr (std::is_same_v<T, std::uint16_t>) return u16;

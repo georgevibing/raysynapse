@@ -7,7 +7,7 @@
 // has it, or why it does not. bindings.test.mjs fails for a field or method nobody decided on.
 
 const pipeline = 'engine/device/pipeline.hpp', stage = 'engine/stage/stage.hpp', lights = 'engine/render/lights.hpp';
-const rig = 'engine/render/camera-rig.hpp', shapesOver = 'engine/render/debug-draw.hpp', director = 'engine/render/camera-director.hpp', shots = 'engine/render/camera-shots.hpp';
+const rig = 'engine/render/camera-rig.hpp', shapesOver = 'engine/render/debug-draw.hpp', director = 'engine/render/camera-director.hpp', volume = 'engine/device/volume.hpp', terrain = 'engine/render/terrain.hpp', land = 'engine/stage/terrain.hpp', levels = 'engine/stage/level.hpp', shots = 'engine/render/camera-shots.hpp';
 
 // Structs in the order of the generated table. `state` structs are read-only results.
 export const structs = [
@@ -21,13 +21,10 @@ export const structs = [
       sky: 'set with the sky option',
       atmosphere: 'the atmosphere programs are not in the package',
       skinning: 'set by the renderer option animation',
-      shaders: 'surface shaders need the Slang compiler', hostPictures: 'surface shaders need the Slang compiler',
+      shaders: 'surface shaders need the Slang compiler. Renderer.createTerrain sets the one for ground', hostPictures: 'surface shaders need the Slang compiler',
       alternateRaster: 'quality levels are switched with setQuality',
       resolve: 'a custom resolve needs the Slang compiler',
       field: 'field programs need the Slang compiler',
-      volumes: 'live fire and smoke are not in the package yet',
-      volumeCells: 'live fire and smoke are not in the package yet',
-      volumeTechnique: 'live fire and smoke are not in the package yet',
       bakedLight: 'needs light worked out ahead of time in C++',
       materialMaps: 'cannot be combined with loading models during play',
       probeEnvironment: 'needs a second baked environment',
@@ -101,6 +98,20 @@ export const structs = [
   { name: 'Comfort', cpp: 'engine::camera::Comfort', file: director },
   { name: 'CameraKey', cpp: 'engine::camera::Key', file: shots },
   { name: 'FilmShot', cpp: 'engine::camera::Shot', file: shots, skip: { keys: 'a list beside the other fields of a shot' } },
+  {
+    name: 'Volume', cpp: 'engine::gpu::Volume', file: volume,
+    skip: { id: 'given by the renderer', sources: 'a list of Fire in src/scenery.ts', solids: 'a list of Fire in src/scenery.ts', movers: 'a list of Fire in src/scenery.ts', pattern: 'Fire.pattern in src/scenery.ts', lamps: 'the lights themselves in Fire.lamps' },
+  },
+  { name: 'VolumeSource', cpp: 'engine::gpu::VolumeSource', file: volume },
+  { name: 'VolumeSolid', cpp: 'engine::gpu::VolumeSolid', file: volume },
+  { name: 'VolumeMover', cpp: 'engine::gpu::VolumeMover', file: volume },
+  { name: 'FlameLook', cpp: 'engine::gpu::FlameLook', file: volume },
+  { name: 'SmokeLook', cpp: 'engine::gpu::SmokeLook', file: volume },
+  { name: 'VolumeSparks', cpp: 'engine::gpu::VolumeSparks', file: volume },
+  { name: 'VolumeState', cpp: 'engine::gpu::VolumeState', file: volume, state: true, skip: { cells: 'for tests' } },
+  { name: 'Heights', cpp: 'engine::render::Heights', file: terrain, skip: Object.fromEntries(['columns', 'rows', 'metres', 'codes', 'weights'].map((name) => [name, 'arrays of TerrainOptions in src/scenery.ts'])) },
+  { name: 'TerrainSettings', cpp: 'engine::render::TerrainSettings', file: terrain },
+  { name: 'TerrainCost', cpp: 'engine::render::TerrainCost', file: terrain, state: true },
   { name: 'DebugStyle', cpp: 'engine::render::DebugStyle', file: shapesOver, skip: { channel: 'a name in DebugOptions in src/debug.ts' } },
   { name: 'DebugDrawStats', cpp: 'engine::render::DebugDrawStats', file: shapesOver, state: true },
   { name: 'StageStats', cpp: 'engine::stage::Stats', file: stage, state: true },
@@ -130,6 +141,12 @@ export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat', Stop:
 export const otherStructs = {
   [rig]: { Smooth: 'inside a follow camera', Subject: 'the arguments of FollowCamera.update and teleport', Fly: 'a page flies with a camera of its own' },
   [director]: { Frame: 'inside cameras.step' },
+  [volume]: { VolumePattern: 'Fire.pattern in src/scenery.ts' },
+  [terrain]: { TerrainChunk: 'inside Terrain', TerrainHit: 'returned by Terrain.raycast', TerrainScene: 'for a loop without a stage' },
+  [levels]: {
+    ...Object.fromEntries(['LevelLimits', 'LevelLight', 'LevelCamera', 'LevelModel', 'LevelInfo', 'LevelShot', 'LevelFile', 'Reader'].map((name) => [name, 'inside loadLevel'])),
+    LevelProperty: 'a plain value in LevelNode.properties', LevelNode: 'LevelNode in src/scenery.ts', LevelSun: 'Level.sun in src/scenery.ts',
+  },
   [shapesOver]: { DebugRecord: 'one line or triangle of DebugTarget.put', DebugLabel: 'DebugWords in src/sheet.ts' },
   [pipeline]: {
     ResolveTexture: 'custom resolve', ResolveProgram: 'custom resolve', ResolveFrame: 'custom resolve',
@@ -178,13 +195,29 @@ export const classes = [
       reset: 'Renderer.resetHistory', setTargets: targets, targetStorage: targets, rasterStorage: 'Renderer.stats', present: targets, renderTo: targets,
       setOutput: 'Renderer.output', output: 'Renderer.stats', exposure: { to: 'Renderer.stats', overloads: 2 },
       setHud: skipped('put HTML over the canvas'), setMaterialMaps: skipped('use Model.setTexture'), cacheMaterialMaps: skipped('use Model.setTexture'), selectMaterialMaps: skipped('use Model.setTexture'),
-      edit: skipped('inside the frame loop'), setTerrainLayers: skipped('terrain is not in the package yet'), paintTerrainLayers: skipped('terrain is not in the package yet'),
+      edit: skipped('inside the frame loop'), setTerrainLayers: 'Renderer.createTerrain', paintTerrainLayers: 'Terrain.paint',
       paint: skipped('surface shaders need the Slang compiler'),
       setIndirectSurfaces: 'Renderer.setIndirectSurfaces', setLights: 'Renderer.addLight', lightStats: 'Renderer.stats', setBodyShade: 'Renderer.bodyShade', bodyShadeStats: 'Renderer.stats',
-      setVolumes: skipped('live fire and smoke are not in the package yet'), volumeState: skipped('live fire and smoke are not in the package yet'),
+      setVolumes: 'Renderer.addFire', volumeState: 'Renderer.stats',
       setShadowPages: skipped('the package fits the sun cascades'), setSunCascades: 'Renderer.setSunShadows', shadowStats: 'Renderer.stats',
       setTriangleOrder: skipped('cannot be combined with GPU animation'), triangleOrderStats: skipped('cannot be combined with GPU animation'),
       pollField: slang, drawField: slang, draw: 'Renderer.render', capture: skipped('Windows only. Use canvas.toBlob after renderer.render'),
+    },
+  },
+  {
+    cpp: 'engine::render::Terrain', file: terrain,
+    methods: {
+      Terrain: 'Renderer.createTerrain', empty: skipped('createTerrain refuses it'), columns: 'Terrain.columns', rows: 'Terrain.rows', spacing: 'Terrain.spacing', origin: 'Terrain.origin', settings: skipped('the page has what it passed'),
+      levels: skipped('inside update'), heights: 'Terrain.heights', height: 'Terrain.height', normal: 'Terrain.normal', raycast: 'Terrain.raycast', edit: 'Terrain.edit', paint: 'Terrain.paint', update: skipped('inside the frame loop'),
+      ...Object.fromEntries(['weightBytes', 'attach', 'detach', 'weighted', 'weight', 'chunkVertices', 'chunkIndices', 'chunkTriangles', 'slots', 'vertexBytes', 'indexBytes', 'cpuBytes', 'indices', 'shown', 'pending', 'written', 'chunk', 'position', 'error', 'levelHeight', 'triangle'].map((name) => [name, skipped('for TerrainModel')])), write: { skip: 'for TerrainModel', overloads: 2 },
+    },
+  },
+  { cpp: 'engine::stage::TerrainModel', file: land, methods: { TerrainModel: 'Renderer.createTerrain', model: 'Terrain.model', object: 'Terrain.object', update: skipped('inside the frame loop'), edit: 'Terrain.edit', paint: 'Terrain.paint' } },
+  {
+    cpp: 'engine::stage::Level', file: levels,
+    methods: {
+      Level: { to: 'Renderer.loadLevel', overloads: 2 }, build: 'Renderer.loadLevel', built: skipped('loadLevel waits for it'), clear: 'Level.remove', file: skipped('Level.nodes has what it holds'), nodes: 'Level.nodes', lights: 'Level.lights', lightNode: 'LevelNode.light', sun: 'Level.sun',
+      cameras: 'Level.cameras', cameraNode: 'Level.cameras', camera: 'Level.view', shots: 'Level.shots', film: 'Level.film', find: 'Level.find', having: 'Level.having', object: 'LevelNode.object', nodeOf: 'Level.nodeOf', models: 'Level.models', placements: skipped('count the nodes with an object'),
     },
   },
   {
