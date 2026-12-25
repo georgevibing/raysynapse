@@ -127,7 +127,7 @@ inline Cluster cluster(std::span<const std::uint32_t> page, std::uint32_t slot) 
 inline Coarser coarser(const Data& mesh) {
     if (!mesh.away.empty())
         return mesh.above;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> pairs;
     for (const auto& r : mesh.records)
         for (std::uint32_t k = 0; r.group() && k < (r.count & ~GROUP); ++k)
             if (const auto finer = cluster(mesh.page(r.to), r.at + k).finer; finer != NONE && finer != r.to)

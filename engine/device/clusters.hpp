@@ -288,17 +288,18 @@ class Store {
         lacking = broken = 0;
         forget();
         if (!asks.empty()) {
-            const auto before = [&](unsigned a, unsigned b) { return pages[a].want != pages[b].want ? pages[a].want > pages[b].want : a < b; };
-            std::ranges::sort(asks, before);
+            // What shows the most error comes first.
+            order(asks, [&](unsigned i) { return ~std::uint64_t(pages[i].want); }, false);
             asks.erase(std::ranges::unique(asks).begin(), asks.end());
             leaving.clear();
             for (unsigned i = 0; i < pages.size(); ++i)
                 if (pages[i].at != NONE && !pages[i].pinned)
                     leaving.push_back(i);
-            std::ranges::sort(leaving, [&](unsigned a, unsigned b) {
-                const bool idle = this->idle(a), other = this->idle(b);
-                return idle != other ? idle : idle && pages[a].seen != pages[b].seen ? pages[a].seen < pages[b].seen : before(b, a);
-            });
+            // What nobody has looked for goes first, the longest ago first of all, and then what shows the least error.
+            order(leaving, [&](unsigned i) {
+                constexpr auto MOST = (std::uint64_t(1) << 31) - 1;
+                return (idle(i) ? (std::min)(pages[i].seen, MOST) : MOST + 1) << 32 | pages[i].want;
+            }, true);
             next = 0;
             std::uint64_t taken = 0;
             bool room = true;
@@ -358,6 +359,15 @@ class Store {
     static constexpr std::uint64_t IDLE = 60; // Pictures without a look, after which a page may go for any other.
     static constexpr unsigned READS = 64;     // Pages on their way or waiting for room, 8 MiB at most.
     [[nodiscard]] bool idle(unsigned i) const { return pages[i].seen + IDLE < clock; }
+    // By rank, then by number, or by falling number with `down`. One kind of sort keeps a browser game small.
+    void order(std::vector<unsigned>& list, const auto& rank, bool down) {
+        ranked.clear();
+        for (const auto i : list)
+            ranked.emplace_back(rank(i), down ? ~i : i);
+        std::ranges::sort(ranked);
+        for (std::size_t k = 0; k < list.size(); ++k)
+            list[k] = down ? ~ranked[k].second : ranked[k].second;
+    }
 
     // Room for this much, as far as it may. Grows by half at least, so that a world that loads piece by piece does
     // not move everything each time. Returns whether anything did.
@@ -617,6 +627,7 @@ class Store {
     std::vector<Slot> slots;
     std::vector<Page> pages;
     std::vector<unsigned> asks, leaving; // Of the table. The first ones of `leaving` go first.
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> ranked;
     std::vector<unsigned> reads;         // Of the table: on their way, or waiting for room.
     std::size_t next = 0;                // In `leaving`.
 };

@@ -48,6 +48,8 @@ The paths look along four districts at once and ask for more than there is. Besi
 
 **Review.** A second reader found eight faults in the first version, now fixed and tested. An image larger than the device takes stopped every later edit. So did a small `Budget::editBytes`. `retexture` failed while streamed images filled the budget. A level that never came could hold up the others. A device that refuses an image now gets a smaller one, and `stage.images()` says why.
 
+**What a browser game downloads.** The code for all this added 126 KB to the program of every browser game, also of those that stream nothing. A third of it was one sort compiled seven times. The lists now share one kind, which leaves 83 KB before compression. The [worlds](../examples/worlds/README.md) are built with the [smaller exceptions](build.md#build-a-smaller-browser-module) since then. That takes 318 KB off Salt Flats, which had gone over its limit of 25 MB.
+
 **Nothing streams, nothing costs.** The scan with whole packs took the same time before and after, within 0.02 ms on the graphics card in two alternating runs.
 
 **Checks.** [clusters.mjs](../examples/kit-check/clusters.mjs) draws one scene from a file, from a server that only sends whole files and with every read failing, and compares it with the whole model. Tests cover pages from another import, a damaged page, a file replaced while it is open and a budget too small for the view. The TypeScript package loads the same packs. A missing file is named in the state and tried again.

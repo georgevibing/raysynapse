@@ -16,6 +16,8 @@ set(ENGINE_BUILD_MATERIALS ON)
 set(BUILD_TESTING OFF)
 # Packs hold textures that every GPU can read after a short conversion at load time.
 set(ENGINE_BASIS_TRANSCODER ON)
+# The smaller kind of exceptions. It takes a sixth off each program, and every browser with WebGPU runs it.
+set(ENGINE_WEB_EXCEPTIONS "-fwasm-exceptions" CACHE STRING "How the browser players throw")
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 
 find_program(WORLDS_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)

@@ -5,6 +5,7 @@
 
 #include "../render/scene.hpp"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -35,7 +36,9 @@ inline float texelDensity(std::span<const render::Vertex> vertices, std::span<co
     constexpr std::size_t MOST = 4096; // Triangles looked at.
     const std::size_t count = indices.size() / 3, step = count / MOST + 1;
     const glm::vec2 shape{std::sqrt(aspect), 1 / std::sqrt(aspect)};
-    std::vector<std::pair<float, float>> found; // Density and area.
+    // The bits of the density and of the area. Those of positive numbers have the same order. All lists of this library
+    // sort pairs of these types, because a browser game carries the code of every other kind of sort.
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> found;
     double whole = 0;
     for (std::size_t t = 0; t < count; t += step) {
         const auto &a = vertices[indices[t * 3]], &b = vertices[indices[t * 3 + 1]], &c = vertices[indices[t * 3 + 2]];
@@ -52,14 +55,14 @@ inline float texelDensity(std::span<const render::Vertex> vertices, std::span<co
         const float least = std::sqrt((std::max)(0.f, .5f * (sum - std::sqrt((std::max)(0.f, sum * sum - 4 * det * det)))));
         if (!(least > 0) || !std::isfinite(least))
             continue;
-        found.emplace_back(least, area);
+        found.emplace_back(std::bit_cast<std::uint32_t>(least), std::bit_cast<std::uint32_t>(area));
         whole += area;
     }
     std::ranges::sort(found);
     double below = 0;
     for (const auto& [density, area] : found)
-        if ((below += area) >= .25 * whole)
-            return density;
+        if ((below += std::bit_cast<float>(area)) >= .25 * whole)
+            return std::bit_cast<float>(std::uint32_t(density));
     return 0;
 }
 
@@ -190,16 +193,13 @@ class ImageLevels {
         std::uint64_t taken = 0, now = used(support), converted = 0, flying = 0, arrived = 0;
         // Levels go only where another image or a new model needs their room. All at once would be a long frame.
         // What is out of view goes first, then what gives the most.
-        const auto gain = [&](const Image& i) { return bytes(i, i.first, support) - bytes(i, i.aim, support); };
-        order.clear();
+        constexpr auto LAST = std::uint64_t(1) << 63;
+        ranked.clear();
         for (std::uint32_t id = 0; id < images.size(); ++id)
-            if (images[id].slot != NONE && images[id].aim > images[id].first)
-                order.push_back(id);
-        std::ranges::sort(order, [&](std::uint32_t a, std::uint32_t b) {
-            const auto &x = images[a], &y = images[b];
-            return x.inView != y.inView ? y.inView : gain(x) != gain(y) ? gain(x) > gain(y) : a < b;
-        });
-        const auto spare = std::exchange(order, {});
+            if (const auto& i = images[id]; i.slot != NONE && i.aim > i.first)
+                ranked.emplace_back((i.inView ? LAST : 0) + (LAST - 1 - (bytes(i, i.first, support) - bytes(i, i.aim, support))), id);
+        std::ranges::sort(ranked);
+        const auto spare = std::exchange(ranked, {});
         std::size_t next = 0;
         const auto shrink = [&](Image& image) {
             auto& texture = textures[image.slot];
@@ -216,8 +216,8 @@ class ImageLevels {
             changed.push_back(image.slot);
         };
         const auto fits = [&](std::uint64_t more) {
-            while (now + more > room && next < spare.size() && taken + bytes(images[spare[next]], images[spare[next]].aim, support) <= limits.now)
-                shrink(images[spare[next++]]);
+            while (now + more > room && next < spare.size() && taken + bytes(images[spare[next].second], images[spare[next].second].aim, support) <= limits.now)
+                shrink(images[spare[next++].second]);
             return now + more <= room;
         };
         (void)fits(0);
@@ -228,16 +228,11 @@ class ImageLevels {
             forget(image, image.aim);
             for (const auto& level : image.levels)
                 flying += level.reading || !level.got.empty() ? level.words * 4ull : 0;
-            if (image.aim < image.first)
-                order.push_back(id);
+            if (image.aim < image.first) // What is in view first, then what is blurred most.
+                ranked.emplace_back((image.inView ? 0 : LAST) + (LAST - 1 - (image.first - image.aim)), id);
         }
-        // What is in view first, then what is blurred most, then what is quick to read.
-        std::ranges::sort(order, [&](std::uint32_t a, std::uint32_t b) {
-            const auto &x = images[a], &y = images[b];
-            const auto steps = [](const Image& i) { return i.first - i.aim; };
-            return x.inView != y.inView ? x.inView : steps(x) != steps(y) ? steps(x) > steps(y) : a < b;
-        });
-        for (const auto id : order) {
+        std::ranges::sort(ranked);
+        for (const auto& [rank, id] : ranked) {
             auto& image = images[id];
             const auto& finer = *image.tail.finer;
             const auto target = converts ? render::selectTextureFormat(finer.format, support) : finer.format;
@@ -363,6 +358,7 @@ class ImageLevels {
     };
     std::vector<Image> images;
     std::vector<std::uint32_t> order;
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> ranked; // What goes first has the smallest number.
     std::uint32_t live = 0;
     std::uint64_t frame = 0;
     ImageState state;
