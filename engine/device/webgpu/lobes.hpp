@@ -2,6 +2,7 @@
 // Opaque scene colour for transmissive materials (Quality::lobes), one per view at the view's
 // size, with a box-filtered mip chain for rough transmission. See lobes-mip.slang.
 #include "scene-pass.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -40,7 +41,7 @@ struct SceneColour {
             const wgpu::RenderPassDescriptor desc{.label = "Transmission scene colour",
                                                   .colorAttachmentCount = !i && destination ? 2u : 1u,
                                                   .colorAttachments = targets.data()};
-            auto pass = encoder.BeginRenderPass(&desc);
+            auto pass = beginPass(encoder, desc);
             pass.SetPipeline(i ? mip : copy);
             pass.SetBindGroup(0, steps[i]);
             pass.Draw(3);

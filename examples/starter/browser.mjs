@@ -65,7 +65,7 @@ async function forceClose(browser, server) {
   }
 }
 
-function startStaticServer(playerDir) {
+function startStaticServer(playerDir, headers = {}) {
   const root = resolve(playerDir);
   const server = createServer((req, res) => {
     let reqPath;
@@ -85,6 +85,7 @@ function startStaticServer(playerDir) {
       'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
       'Content-Length': data.length,
       'Cache-Control': 'no-store',
+      ...headers,
     });
     res.end(req.method === 'HEAD' ? undefined : data);
   });
@@ -629,5 +630,50 @@ export async function runWebScript({
       };
     }
     throw error;
+  }
+}
+
+// Plays frames once in a new browser for ./dev measure, not held back by the display, and returns what the profiler
+// wrote. Developer features make the clock of the graphics card exact.
+export async function runWebMeasure({ player, frames, seconds, warm, width, height, quality, locale = 'en-US', timeoutMs, limitSeconds, browserInfo, env = process.env }) {
+  const logLines = [], consoleErrors = [], pageErrors = [];
+  let lastFrame = 0, adapter = '';
+  const stopped = (stage, problems, more = {}) => ({ ok: false, stage, frames: lastFrame, adapter, rawLog: logLines.join('\n'), problems, ...more });
+  try {
+    return await runWithWatchdog(timeoutMs, async (ctx) => {
+      // A page on its own gets a clock of 5 microseconds. Others get steps of 100.
+      ctx.server = await startStaticServer(player, { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' });
+      const executable = env.RAYSYNAPSE_CHROMIUM_EXECUTABLE || env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+      ctx.browser = await browserInfo.module.chromium.launch({
+        headless: true, ...(executable ? { executablePath: browserInfo.executable } : { channel: 'chromium' }),
+        args: [...launchArgs(false, env, locale), '--enable-webgpu-developer-features', '--disable-gpu-vsync', '--disable-frame-rate-limit'],
+      });
+      if (ctx.timedOut) throw new WatchdogTimeout(timeoutMs);
+      const page = await ctx.browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, locale });
+      page.on('console', (msg) => {
+        logLines.push(`[console:${msg.type()}] ${msg.text()}`);
+        if (msg.type() === 'error') consoleErrors.push(msg.text());
+      });
+      page.on('pageerror', (error) => { logLines.push(`[pageerror] ${error.message}`); pageErrors.push(error.message); });
+      await page.exposeFunction('__rsProgress', (n) => { lastFrame = n; });
+      await page.goto(`http://127.0.0.1:${ctx.server.port}/?record&quality=${encodeURIComponent(quality)}&locale=${encodeURIComponent(locale)}`, { timeout: ctx.remaining() });
+      await page.waitForFunction(() => ['record', 'failed'].includes(window.game?.state), null, { timeout: ctx.remaining() });
+      const recording = await page.evaluate(([list, step, skip]) => window.game.measure?.(list, step, skip) ?? null, [frames, seconds, warm]);
+      const info = await page.evaluate(() => {
+        const { state, frames: count, error, failurePhase, deviceLost, support, adapter: card } = window.game;
+        return { state, frames: count, error, failurePhase, deviceLost, support, adapter: card };
+      });
+      adapter = [info.adapter?.vendor, info.adapter?.architecture, info.adapter?.description].filter(Boolean).join(' ');
+      lastFrame = info.frames;
+      const softwareAdapter = detectSoftwareAdapter(info);
+      if (info.state !== 'done' || pageErrors.length || !recording?.summary) {
+        const failed = classifyWebFailure(info, consoleErrors, pageErrors, { softwareAdapter });
+        return stopped(failed.stage, failed.problems, { softwareAdapter });
+      }
+      return { ok: true, stage: null, frames: lastFrame, adapter, softwareAdapter, recording, rawLog: logLines.join('\n'), problems: [] };
+    });
+  } catch (error) {
+    if (!error?.isTimeout && !/Timeout \d+ms exceeded/i.test(error?.message ?? '')) throw error;
+    return stopped('run', [makeProblem('RS-RUN-TIMEOUT', { stage: 'run', message: `Browser player timed out after ${limitSeconds !== undefined ? `the ${limitSeconds} s timeout limit` : `${timeoutMs} ms`} at frame ${lastFrame}.` })]);
   }
 }

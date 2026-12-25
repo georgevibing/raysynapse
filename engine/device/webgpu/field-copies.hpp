@@ -22,7 +22,7 @@ class FieldCopies {
                     const wgpu::Buffer& source, gpu::FieldCopy request) {
             if (!staging) {
                 constexpr auto maxBytes = uint64_t(gpu::FieldCopy::maxRecords) * sizeof(glm::vec4);
-                const wgpu::BufferDescriptor desc{.usage =
+                const wgpu::BufferDescriptor desc{.label = "Readback", .usage =
                                                       wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst,
                                                   .size = std::min(maxBytes, source.GetSize()) + trailer};
                 staging = device.CreateBuffer(&desc);

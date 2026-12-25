@@ -329,6 +329,24 @@ export const CODES = Object.freeze({
     cause: 'A build or player run did not finish within the configured timeout (for example due to an infinite loop in update()).',
     fix: 'Check for an infinite loop or stall in update()/draw(), or raise --timeout if a cold build needs longer.',
   },
+  'RS-MEASURE-SLOWER': {
+    category: 'Measure',
+    summary: 'The game became slower than the kept build',
+    cause: 'Played in turns, this build took longer than the one given to --against, by more than --tolerance.',
+    fix: 'Look at against.parts for what takes longer, or open trace.json of a run in Perfetto. If the change is wanted, keep this build with --keep.',
+  },
+  'RS-MEASURE-BUDGET': {
+    category: 'Measure',
+    summary: 'Slow frames take longer than the budget',
+    cause: 'In every run, one frame in twenty kept the processor or the graphics card busy for longer than --budget.',
+    fix: 'Look at trace.json of a run in Perfetto, lower the quality or raise the budget.',
+  },
+  'RS-MEASURE-KEPT': {
+    category: 'Measure',
+    summary: 'No such kept build',
+    cause: 'The name given to --against was never kept with --keep for this player, or out/ was deleted.',
+    fix: 'Build the version to compare with and run ./dev measure --keep NAME there.',
+  },
   'RS-RUN-CRASH': {
     category: 'Run',
     summary: 'Player exited abnormally',
@@ -754,7 +772,7 @@ export function renderErrorsDoc() {
   const lines = [
     '# Error codes',
     '',
-    'Generated from [`examples/starter/errors.mjs`](../examples/starter/errors.mjs). Every problem reported by `./dev check`, `./dev shot`, `./dev compare`, `./dev doctor`, `./dev build`, `./dev package`, `./dev serve`, `./dev upgrade`, `./dev new` and the model importer uses one of these stable codes.',
+    'Generated from [`examples/starter/errors.mjs`](../examples/starter/errors.mjs). Every problem reported by `./dev check`, `./dev shot`, `./dev measure`, `./dev compare`, `./dev doctor`, `./dev build`, `./dev package`, `./dev serve`, `./dev upgrade`, `./dev new` and the model importer uses one of these stable codes.',
     '',
     'In `--json` mode each entry in `problems` has the shape:',
     '',

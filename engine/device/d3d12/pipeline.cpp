@@ -1,4 +1,5 @@
 #include "pipeline.hpp"
+#include "../../render/profile.hpp"
 #include "../../render/scene.hpp"
 #include "cache.hpp"
 #include <atomic>
@@ -247,10 +248,12 @@ void save(Context& context, ID3D12PipelineState& pipeline, const Entry& entry) n
 }
 
 HRESULT make(Context& context, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, Pipeline& result) {
+    const render::Zone zone("Compile shaders");
     return context.gpu->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&result));
 }
 
 HRESULT make(Context& context, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc, Pipeline& result) {
+    const render::Zone zone("Compile shaders");
     return context.gpu->CreateComputePipelineState(&desc, IID_PPV_ARGS(&result));
 }
 

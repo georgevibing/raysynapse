@@ -54,6 +54,17 @@ int main() {
                                 {Do::alt, "alt", Type::button, {Key::rightAlt}}});
         const auto frame = [&] { pump(), devices.poll(), input.update(); };
         frame();
+        SendMessageW(window, WM_CHAR, 'x', 1);
+        frame();
+        check(devices.typed().empty(), "nobody asked for text");
+        devices.write(true);
+        for (const WPARAM unit : {WPARAM('a'), WPARAM(0xE9), WPARAM(0xD83D), WPARAM(0xDE00), WPARAM('\b'), WPARAM('\r'), WPARAM(27)})
+            SendMessageW(window, WM_CHAR, unit, 1);
+        frame();
+        check(devices.typed() == "a\xC3\xA9\xF0\x9F\x98\x80\b\n", "text as the keyboard makes it");
+        frame();
+        check(devices.typed().empty(), "each letter once");
+        devices.write(false);
         SendMessageW(window, WM_KEYDOWN, 'W', key(0x11));
         SendMessageW(window, WM_KEYDOWN, VK_RIGHT, key(0x4D, true));
         frame();

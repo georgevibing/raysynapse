@@ -55,15 +55,15 @@ Shape shape(unsigned kind, Address numbers, unsigned count) {
 }
 void prices(Address from, unsigned count) { std::ranges::copy(view<float>(from, std::min(count, unsigned(kinds))), given<Who>().price.begin()); }
 Address shown(const Path& path) {
-    row.start().add(path.is, path.length, path.seconds, path.searched, path.version, path.corners.size(), path.polygons.size());
+    row.start().add(path.is, path.length, path.seconds, path.searched, path.version, path.corners.size(), path.polygons.size(), path.rest).add(path.missing);
     for (const auto& corner : path.corners)
-        row.add(corner.at).add(corner.link.number);
+        row.add(corner.at).add(corner.link.number, corner.on.number).add(corner.local);
     for (const auto polygon : path.polygons)
         row.add(polygon);
     return row.at();
 }
 Address shown(const Hit& hit) { return row.start().add(hit.wall, hit.distance).add(hit.at).add(hit.normal).at(); }
-Address shown(const std::optional<Spot>& spot) { return spot ? row.start().add(spot->at).add(spot->polygon, spot->kind).at() : 0; }
+Address shown(const std::optional<Spot>& spot) { return spot ? row.start().add(spot->at).add(spot->polygon, spot->kind, spot->on.number, spot->low).at() : 0; }
 Spot spot(float x, float y, float z, unsigned polygon) { return {.at = {x, y, z}, .polygon = polygon}; }
 
 class Ways {
@@ -73,13 +73,13 @@ class Ways {
   public:
     Map& inside() { return map; }
 
-    unsigned add(Address points, unsigned count, Address indices, unsigned corners, unsigned kind, bool walkable, Address place) {
+    unsigned add(Address points, unsigned count, Address indices, unsigned corners, unsigned kind, bool walkable, Address place, unsigned on, unsigned of) {
         const Place at(place);
         const auto s = at.scale;
         auto from = view<glm::vec3>(points, count);
         auto order = view<std::uint32_t>(indices, indices ? corners : 0);
         if (s.x == s.y && s.y == s.z && s.x > 0)
-            return map.add({from, order, std::uint8_t(kind), walkable}, at.pose, s.x).number;
+            return map.add({from, order, std::uint8_t(kind), walkable}, at.pose, s.x, {on, of}).number;
         std::vector<glm::vec3> scaled(from.begin(), from.end());
         std::vector<std::uint32_t> turned(order.begin(), order.end());
         for (auto& p : scaled)
@@ -90,19 +90,30 @@ class Ways {
             for (std::size_t i = 0; turned.empty() && i + 2 < scaled.size(); i += 3)
                 std::swap(scaled[i + 1], scaled[i + 2]);
         }
-        return map.add({scaled, turned, std::uint8_t(kind), walkable}, at.pose).number;
+        return map.add({scaled, turned, std::uint8_t(kind), walkable}, at.pose, 1, {on, of}).number;
     }
-    unsigned block(unsigned kind, Address numbers, unsigned count, Address place, bool saved) { return map.block(shape(kind, numbers, count), Place(place).pose, saved).number; }
-    unsigned mark(unsigned kind, Address numbers, unsigned count, Address place, unsigned ground) { return map.mark(shape(kind, numbers, count), Place(place).pose, std::uint8_t(std::min(ground, 255u))).number; }
-    unsigned door(unsigned kind, Address numbers, unsigned count, Address place, unsigned keys) { return map.door(shape(kind, numbers, count), Place(place).pose, keys).number; }
-    unsigned link() { return map.link(given<LinkSettings>()).number; }
+    unsigned block(unsigned kind, Address numbers, unsigned count, Address place, unsigned on, unsigned of, bool saved) { return map.block(shape(kind, numbers, count), Place(place).pose, saved, {on, of}).number; }
+    unsigned mark(unsigned kind, Address numbers, unsigned count, Address place, unsigned on, unsigned of, unsigned ground) { return map.mark(shape(kind, numbers, count), Place(place).pose, std::uint8_t(std::min(ground, 255u)), {on, of}).number; }
+    unsigned door(unsigned kind, Address numbers, unsigned count, Address place, unsigned on, unsigned of, unsigned keys) { return map.door(shape(kind, numbers, count), Place(place).pose, keys, {on, of}).number; }
+    unsigned link(unsigned from, unsigned fromMap, unsigned to, unsigned toMap) {
+        auto set = given<LinkSettings>();
+        set.fromOn = {from, fromMap}, set.toOn = {to, toMap};
+        return map.link(set).number;
+    }
+    unsigned platform(Address place) { return map.platform(Place(place).pose).number; }
+    void drive(unsigned number, unsigned of, Address place) { map.drive({number, of}, Place(place).pose); }
+    Address pose(unsigned number, unsigned of) const {
+        const auto [at, turn] = map.pose({number, of});
+        return row.start().add(at).add(turn.x, turn.y, turn.z, turn.w).at();
+    }
     void remove(unsigned what, unsigned number, unsigned of) { // In the order of `handles` in the script.
         switch (what) {
         case 0: return map.remove(Ground{number, of});
         case 1: return map.remove(Obstacle{number, of});
         case 2: return map.remove(Zone{number, of});
         case 3: return map.remove(Door{number, of});
-        default: return map.remove(Link{number, of});
+        case 4: return map.remove(Link{number, of});
+        default: return map.remove(Platform{number, of});
         }
     }
     void open(bool link, unsigned number, unsigned of, bool open) { link ? map.open(Link{number, of}, open) : map.open(Door{number, of}, open); }
@@ -110,9 +121,17 @@ class Ways {
 
     void update() { map.update(); }
     void finish() { map.finish(); }
-    val bake() const { return array(map.bake()); }
-    val load(Address at, unsigned size) {
-        const auto report = map.load(bytes(at, size));
+    val bake(float x0, float z0, float x1, float z1, unsigned on, unsigned of) const { return array(map.bake({{x0, z0}, {x1, z1}}, {on, of})); }
+    val load(Address at, unsigned size, unsigned on, unsigned of) { return told(map.load(bytes(at, size), {on, of})); }
+    val stream(Address at, unsigned size) {
+        const auto all = bytes(at, size);
+        return told(map.stream({all.begin(), all.end()}));
+    }
+    void unload(float x0, float z0, float x1, float z1) { map.unload({{x0, z0}, {x1, z1}}); }
+    bool loaded(float x, float y, float z, float side) const { return map.loaded({x, y, z}, side); }
+    val bakeOverview(float side) const { return array(map.bakeOverview(side, given<Who>())); }
+    val loadOverview(Address at, unsigned size) { return told(map.loadOverview(bytes(at, size))); }
+    static val told(const Report& report) {
         auto out = val::object(), refused = val::array();
         for (const auto& [x, z, why] : report.refused) {
             auto one = val::object();
@@ -137,7 +156,7 @@ class Ways {
         const auto all = view<std::uint32_t>(polygons, count);
         Path path{.is = Is::complete, .corners = {}, .polygons = {all.begin(), all.end()}, .version = std::uint64_t(version)};
         for (const auto link : view<std::uint32_t>(links, crossed))
-            path.corners.push_back({.at = {}, .link = {link, own()}});
+            path.corners.push_back({.at = {}, .link = {link, own()}, .on = {}, .local = {}});
         return map.fresh(path, given<Who>());
     }
     bool reaches(float x, float y, float z, float a, float b, float c) const { return map.reaches({x, y, z}, {a, b, c}, given<Who>(), given<Reach>()); }
@@ -159,26 +178,28 @@ class Ways {
 class People {
     Crowd crowd;
     Member member(unsigned number) const { return {number, crowd.id()}; }
-    static AgentSettings settings() {
+    static AgentSettings settings(Platform on = {}) {
         auto out = given<AgentSettings>();
-        out.who = given<Who>();
+        out.who = given<Who>(), out.on = on;
         return out;
     }
     static void list(const Agent& a) { // In the order of `columns` in the script.
-        row.add(a.member.number, a.tag).add(a.at).add(a.velocity).add(a.wanted).add(a.facing).add(a.doing, a.why, a.left, a.held);
+        row.add(a.member.number, a.tag).add(a.at).add(a.velocity).add(a.wanted).add(a.facing).add(a.doing, a.why, a.left, a.held, a.on.number, a.crouched);
     }
 
   public:
     explicit People(Ways& ways) : crowd(ways.inside(), CrowdSettings(given<CrowdSettings>())) {}
 
-    unsigned add() { return crowd.add(settings()).number; }
+    unsigned add(unsigned on, unsigned of) { return crowd.add(settings({on, of})).number; }
     void remove(unsigned number) { crowd.remove(member(number)); }
     void change(unsigned number) { crowd.change(member(number), settings()); }
-    void go(Address numbers, unsigned count, float x, float y, float z) {
+    void go(Address numbers, unsigned count, float x, float y, float z, unsigned on, unsigned of) {
+        auto how = given<Go>();
+        how.on = {on, of};
         std::vector<Member> all;
         for (const auto number : view<std::uint32_t>(numbers, count))
             all.push_back(member(number));
-        all.size() == 1 ? crowd.go(all.front(), {x, y, z}, given<Go>()) : crowd.go(all, {x, y, z}, given<Go>());
+        all.size() == 1 ? crowd.go(all.front(), {x, y, z}, how) : crowd.go(all, {x, y, z}, how);
     }
     void follow(unsigned number, unsigned whom, float distance) { crowd.follow(member(number), member(whom), distance); }
     void stop(unsigned number) { crowd.stop(member(number)); }
@@ -188,6 +209,7 @@ class People {
     void abort(unsigned number, float x, float y, float z) { crowd.abort(member(number), {x, y, z}); }
     void look(float x, float y, float z) { crowd.look({x, y, z}); }
     void update(float seconds) { crowd.update(seconds); }
+    unsigned waiting(unsigned link, unsigned of) const { return crowd.waiting(Link{link, of}); }
 
     unsigned count() const { return unsigned(crowd.agents().size()); }
     Address agents() const {
@@ -217,14 +239,14 @@ EMSCRIPTEN_BINDINGS(raysynapse_navigation) {
     function("prices", &prices);
 #define METHOD(name) .function(#name, &Ways::name)
     class_<Ways>("Ways").constructor<>()
-        METHOD(add) METHOD(block) METHOD(mark) METHOD(door) METHOD(link) METHOD(remove) METHOD(open) METHOD(isOpen)
-        METHOD(update) METHOD(finish) METHOD(bake) METHOD(load) METHOD(save) METHOD(restore)
+        METHOD(add) METHOD(block) METHOD(mark) METHOD(door) METHOD(link) METHOD(platform) METHOD(drive) METHOD(pose) METHOD(remove) METHOD(open) METHOD(isOpen)
+        METHOD(update) METHOD(finish) METHOD(bake) METHOD(load) METHOD(stream) METHOD(unload) METHOD(loaded) METHOD(bakeOverview) METHOD(loadOverview) METHOD(save) METHOD(restore)
         METHOD(nearest) METHOD(path) METHOD(find) METHOD(take) METHOD(fresh) METHOD(reaches) METHOD(line) METHOD(wall) METHOD(slide) METHOD(random)
         METHOD(id) METHOD(stats) METHOD(problems) METHOD(problem);
 #undef METHOD
 #define METHOD(name) .function(#name, &People::name)
     class_<People>("Crowd").constructor<Ways&>()
-        METHOD(change) METHOD(go) METHOD(follow) METHOD(stop) METHOD(place) METHOD(moved) METHOD(finish) METHOD(abort) METHOD(look) METHOD(update)
+        METHOD(change) METHOD(go) METHOD(follow) METHOD(stop) METHOD(place) METHOD(moved) METHOD(finish) METHOD(abort) METHOD(look) METHOD(update) METHOD(waiting)
         METHOD(count) METHOD(agents) METHOD(state) METHOD(crossings) METHOD(save) METHOD(restore) METHOD(remove) METHOD(add);
 #undef METHOD
 }

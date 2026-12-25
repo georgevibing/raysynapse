@@ -14,7 +14,7 @@ Always use `--json` so stdout is a single JSON object (human logs go to stderr, 
 5. Inspect the saved PNG (`players.<target>.screenshot`) and UTF-8 JSON state (`players.<target>.state`).
 6. Test gameplay input sequences without editing C++ (`--windows` or `--web`; defaults to Windows on Windows, web elsewhere; `shot --json` includes each capture's `shots[*].game` block):
    `./dev shot --input '[{"shot":"start"},{"hold":"w","seconds":2},{"shot":"moved"},{"press":"space"},{"shot":"copied"}]' --json`
-7. Compare frames quantitatively: `./dev compare a.png b.png --out diff.png --json`.
+7. Compare frames quantitatively: `./dev compare a.png b.png --out diff.png --json`. Compare speed: `./dev measure --keep before`, change the game, then `./dev measure --against before --json`.
 8. Package when ready to share: `./dev package --json`.
 
 Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"event":"ready"` line with `url`, `port`, `pid` and `stop`, then keep running until stopped via `SIGINT`/`SIGTERM` (or `taskkill /PID <pid> /T /F` on Windows). In a live browser page call `await window.game.snapshot()` to capture a complete state snapshot on the next frame.
@@ -104,12 +104,12 @@ Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynap
 - `lights` — `lights::Light`, `shadows::Options`, `shadows::sunSplits`, `materials::Environment`, `bakeEnvironment`
 - `animation` — `Rig`, `Player`, `Graph`, `Animator` (blend spaces, transitions, IK, look-at, root motion), `attachment()`
 - `text` — `Fonts`, `Style`, `Layout`, `text::draw` · `sound` — `sound::Mixer`, `Voice`, `Group`, `Play` · `assets` — `loadScene`, `CancelScope`, background `Stream<T>`, `Source`, `sceneDecoder`
-- `gameplay` — fixed-topology pooled `game::World`, `game::Style`, BVH `game::Picker` · `save` — `save::Store`, `Parts`, `Facts`, `Settings`, `Fields`, `Value`, `changes` · `navigation` — `navigation::Map`, `Crowd`, `Path`, `LevelGround`, `meshOf`
+- `gameplay` — fixed-topology pooled `game::World`, `game::Style`, BVH `game::Picker` · `debug` — `render::Profiler`, `Zone`, `ProfilePanel`, `DebugDraw` · `save` — `save::Store`, `Parts`, `Facts`, `Settings`, `Fields`, `Value`, `changes` · `navigation` — `navigation::Map`, `Crowd`, `Path`, `LevelGround`, `meshOf`
 
 **Compiled recipes (`.raysynapse/recipes/` — fetch any with `./dev docs <name>`):**
-- Scene & animation: `place-a-model`, `pickup`, `move-each-frame`, `play-and-blend-clips`, `animation-graph`, `attach-to-hand`, `load-unload-level`, `load-a-level`, `drop-and-hear`, `walk-the-level`, `fall-and-rise`, `drive-a-car`, `break-a-wall`, `guards-and-chase`, `people-with-errands`, `float-and-swim`, `rewind-time`
+- Scene & animation: `place-a-model`, `pickup`, `move-each-frame`, `play-and-blend-clips`, `animation-graph`, `attach-to-hand`, `load-unload-level`, `load-a-level`, `drop-and-hear`, `walk-the-level`, `fall-and-rise`, `drive-a-car`, `break-a-wall`, `guards-and-chase`, `people-with-errands`, `lift-between-floors`, `world-in-parts`, `float-and-swim`, `rewind-time`
 - Lighting & materials: `add-and-move-light`, `campfire`, `day-and-night`, `custom-surface-shader`, `leave-marks`, `change-material-runtime`, `car-paint`, `skin`, `eyes`, `hair`, `sun-shadow-cascades`, `automatic-exposure`, `hdr-display`, `compressed-textures`
-- HUD, input, cameras & sound: `text-and-counter`, `write-in-any-script`, `picture-on-screen`, `input-key-pad-touch`, `choose-controls`, `settings-that-stay`, `save-and-continue`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `keep-everyone-in-view`, `cutscene`, `film-from-blender`, `change-quality-slow-device`, `loading-state`, `report-error-to-player`, `save-screenshot`, `play-a-sound`, `place-a-sound`, `duck-the-music`, `many-shots`, `echo-and-walls`, `music-with-danger`, `steps-and-engine`, `show-the-sounds`
+- HUD, input, cameras & sound: `text-and-counter`, `write-in-any-script`, `picture-on-screen`, `input-key-pad-touch`, `choose-controls`, `settings-that-stay`, `save-and-continue`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `keep-everyone-in-view`, `cutscene`, `film-from-blender`, `change-quality-slow-device`, `loading-state`, `find-slow-frames`, `tune-while-playing`, `report-error-to-player`, `save-screenshot`, `play-a-sound`, `place-a-sound`, `duck-the-music`, `many-shots`, `echo-and-walls`, `music-with-danger`, `steps-and-engine`, `show-the-sounds`
 <!-- raysynapse:digest:end -->
 <!-- raysynapse:managed:end -->
 

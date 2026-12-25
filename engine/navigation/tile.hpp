@@ -25,8 +25,10 @@ struct Recipe {
     int longest = 0;                       // Cells of an edge at a wall, or 0 for no limit.
     int smallest = 64;                     // Cells of an island that is kept.
     float samples = 6, sampleError = 1;    // Of the heights inside a polygon. Cells and voxels.
+    int low = 0;                           // Voxels of the body when it crouches, or 0.
     bool operator==(const Recipe&) const = default;
 };
+inline constexpr std::uint8_t crouch = 32; // Added to the kind of ground where a body has to crouch. There are twice as many inside.
 struct Triangle {
     std::array<glm::vec3, 3> points; // World.
     std::uint8_t area = 1;           // From 1. 0 is ground that nobody walks on.

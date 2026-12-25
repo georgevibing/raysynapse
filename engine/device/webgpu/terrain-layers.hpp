@@ -118,7 +118,7 @@ class TerrainLayerSet {
     }
     Image texture(std::uint32_t width, std::uint32_t height, std::uint32_t layers, wgpu::TextureFormat fmt,
                   std::uint32_t levels, bool array) const {
-        const wgpu::TextureDescriptor desc{.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst,
+        const wgpu::TextureDescriptor desc{.label = "Terrain layers", .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst,
                                            .dimension = wgpu::TextureDimension::e2D,
                                            .size = {width, height, layers},
                                            .format = fmt,
@@ -169,7 +169,7 @@ class TerrainLayerSet {
         return target;
     }
     wgpu::Buffer placementBuffer(const gpu::detail::TerrainPlacementData& data) const {
-        const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst,
+        const wgpu::BufferDescriptor desc{.label = "Terrain layers", .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst,
                                           .size = sizeof(data)};
         auto made = gpu.CreateBuffer(&desc);
         writer.WriteBuffer(made, 0, &data, sizeof(data));

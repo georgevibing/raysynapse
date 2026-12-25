@@ -2,6 +2,7 @@
 
 #include "scene-pass.hpp"
 #include "../../render/skinning.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -96,7 +97,7 @@ class SkinPass {
             std::memcpy(profiles.data() + i * profileStride, &job, sizeof(job));
         }
         queue.WriteBuffer(profileBuffer, 0, profiles.data(), plan.runs.size() * profileStride);
-        auto pass = encoder.BeginComputePass();
+        auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Skinning"});
         pass.SetPipeline(pipeline);
         for (size_t i = 0; i < plan.runs.size(); ++i) {
             pass.SetBindGroup(0, groups[i]);
@@ -141,7 +142,7 @@ class SkinPass {
         const auto weights = setup->influences();
         const auto count = rest.size();
         const auto allocate = [&](BufferUsage usage, uint64_t bytes) {
-            BufferDescriptor desc{.usage = usage, .size = bytes};
+            BufferDescriptor desc{.label = "Skinning", .usage = usage, .size = bytes};
             return gpu.CreateBuffer(&desc);
         };
         bool rebind = groups.empty();

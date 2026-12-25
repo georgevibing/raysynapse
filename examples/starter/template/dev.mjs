@@ -268,6 +268,12 @@ function moduleOrderFromIndex(apiDir, modules) {
 }
 
 // Extract the declared C++ identifier from a digest line (ignoring comments after '—' and parameter names).
+function digestDecls(line) { // One line can name several handles.
+  const several = /^\s*-\s+`using\s+([\w:]+(?:,\s*[\w:]+)*)\s*=/.exec(line);
+  if (several) return several[1].split(/,\s*/).map((name) => ({ kind: 'alias', name: name.split('::').pop(), qualified: name }));
+  const one = extractDigestDeclName(line);
+  return one ? [one] : [];
+}
 function extractDigestDeclName(line) {
   const hm = /^###\s+`([^`]+)`/.exec(line);
   if (hm) {
@@ -279,8 +285,6 @@ function extractDigestDeclName(line) {
   let sig = bm[1].trim();
   const enumM = /^enum(?:\s+(?:class|struct))?\s+([A-Za-z_][\w:]*)/.exec(sig);
   if (enumM) return { kind: 'enum', name: enumM[1].split('::').pop(), qualified: enumM[1] };
-  const usingM = /^using\s+([A-Za-z_]\w*)\s*=/.exec(sig);
-  if (usingM) return { kind: 'alias', name: usingM[1], qualified: usingM[1] };
   const structM = /^(?:template\s*<[^>]*>\s+)?(?:struct|class)\s+([A-Za-z_]\w*)/.exec(sig);
   if (structM) return { kind: 'type', name: structM[1], qualified: structM[1] };
   // Strip leading template<...> / requires(...)
@@ -432,46 +436,46 @@ function docs(settings, rest, pinned) {
       if (/^##\s+/.test(line)) { currentType = ''; continue; }
       const hm = /^###\s+`([^`]+)`/.exec(line);
       if (hm) currentType = hm[1].trim();
-      const decl = extractDigestDeclName(line);
-      if (!decl) continue;
-      const qualName = decl.kind === 'type' && line.startsWith('### ')
-        ? decl.qualified
-        : (currentType ? `${currentType}::${decl.name}` : decl.qualified);
-      const declLc = decl.name.toLowerCase();
-      const qualLc = qualName.toLowerCase();
-      const exactCaseName = decl.name === tail;
-      const exactFoldName = declLc === tailLc;
-      let matchTier = 0;
-      if (parentQuery) {
-        const parentLc = currentType.toLowerCase();
-        const fullMatches = qualLc === rawQuery.toLowerCase() || qualLc.endsWith('::' + rawQuery.toLowerCase());
-        const parentMatches = parentLc === parentQuery || parentLc.endsWith('::' + parentQuery);
-        if (fullMatches) matchTier = 100;
-        else if (parentMatches && exactFoldName) matchTier = 90;
-      } else if (exactFoldName) {
-        const isStarter = STARTER_CALLED.has(qualName);
-        matchTier = (isStarter ? 70 : 40) + (decl.kind === 'type' ? 12 : decl.kind === 'func' ? 6 : 0) + (exactCaseName ? 3 : 0);
+      for (const decl of digestDecls(line)) {
+        const qualName = decl.kind === 'type' && line.startsWith('### ')
+          ? decl.qualified
+          : (currentType ? `${currentType}::${decl.name}` : decl.qualified);
+        const declLc = decl.name.toLowerCase();
+        const qualLc = qualName.toLowerCase();
+        const exactCaseName = decl.name === tail;
+        const exactFoldName = declLc === tailLc;
+        let matchTier = 0;
+        if (parentQuery) {
+          const parentLc = currentType.toLowerCase();
+          const fullMatches = qualLc === rawQuery.toLowerCase() || qualLc.endsWith('::' + rawQuery.toLowerCase());
+          const parentMatches = parentLc === parentQuery || parentLc.endsWith('::' + parentQuery);
+          if (fullMatches) matchTier = 100;
+          else if (parentMatches && exactFoldName) matchTier = 90;
+        } else if (exactFoldName) {
+          const isStarter = STARTER_CALLED.has(qualName);
+          matchTier = (isStarter ? 70 : 40) + (decl.kind === 'type' ? 12 : decl.kind === 'func' ? 6 : 0) + (exactCaseName ? 3 : 0);
+        }
+        if (!matchTier) continue;
+        const shortQual = qualName.includes('::') ? qualName.split('::').slice(-2).join('::') : null;
+        let entryText = line.trim();
+        if (line.startsWith('### ')) {
+          const section = [line];
+          for (let j = i + 1; j < lines.length && !/^##[#]?\s+/.test(lines[j]); ++j) section.push(lines[j]);
+          entryText = section.join('\n').trimEnd();
+        }
+        hits.push({
+          name: decl.name,
+          qualifiedName: qualName,
+          module: mod,
+          modRank,
+          file,
+          line: i + 1,
+          command: shortQual ? `./dev docs ${shortQual}` : `./dev docs ${mod}`,
+          text: line.trim(),
+          entryText,
+          score: matchTier,
+        });
       }
-      if (!matchTier) continue;
-      const shortQual = qualName.includes('::') ? qualName.split('::').slice(-2).join('::') : null;
-      let entryText = line.trim();
-      if (line.startsWith('### ')) {
-        const section = [line];
-        for (let j = i + 1; j < lines.length && !/^##[#]?\s+/.test(lines[j]); ++j) section.push(lines[j]);
-        entryText = section.join('\n').trimEnd();
-      }
-      hits.push({
-        name: decl.name,
-        qualifiedName: qualName,
-        module: mod,
-        modRank,
-        file,
-        line: i + 1,
-        command: shortQual ? `./dev docs ${shortQual}` : `./dev docs ${mod}`,
-        text: line.trim(),
-        entryText,
-        score: matchTier,
-      });
     }
   }
   if (hits.length) {

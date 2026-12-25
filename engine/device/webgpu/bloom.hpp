@@ -6,6 +6,7 @@
 
 #include "scene-pass.hpp"
 #include "../output.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -76,7 +77,7 @@ class BloomPyramid {
             }
             v.width = width;
             v.height = height;
-            const wgpu::BufferDescriptor constants{.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
+            const wgpu::BufferDescriptor constants{.label = "Bloom constants", .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
                                                    .size = PASSES * 256};
             v.constants = gpu.CreateBuffer(&constants);
         }
@@ -113,7 +114,7 @@ class BloomPyramid {
     void encode(const wgpu::CommandEncoder& encoder, unsigned slot) {
         auto& v = views.at(slot);
         const wgpu::ComputePassDescriptor desc{.label = "Bloom pyramid"};
-        auto pass = encoder.BeginComputePass(&desc);
+        auto pass = beginPass(encoder, desc);
         unsigned p = 0;
         for (unsigned i = 0; i < v.levels; ++i, ++p) {
             pass.SetPipeline(down);

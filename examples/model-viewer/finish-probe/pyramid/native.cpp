@@ -42,7 +42,7 @@ int run(int argc, char** argv) {
     if (!in || in.peek() != EOF)
         throw std::invalid_argument("Pyramid request length does not match its header");
 
-    Context context(debug);
+    Context context({.validate = debug});
     if (context.name.find("RTX 4090") == std::string::npos)
         throw std::runtime_error("Expected the RTX 4090, found " + context.name);
     LARGE_INTEGER umd{};

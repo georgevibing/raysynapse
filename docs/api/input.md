@@ -105,6 +105,10 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 - `void stop()` — Ends it. The player is heard again.
 - `bool playing() const`
 - `std::optional<Device> interrupted() const` — The real device whose button went down since the last frame while a recording plays.
+- `void write(bool on)` — Listen to what the player writes, for a name or a console. typed() is what came since the last poll, in UTF-8 as their own keyboard makes it, with "\b" for backspace and "\n" for Enter.
+- `bool writing() const`
+- `std::string_view typed() const`
+- `void use(Control control)` — Keeps the page from acting on a control, such as F1 for the help of the browser.
 - `std::string label(Key key) const` — What the player's own keyboard shows on this key, as far as the system tells. "W" is "Z" in France.
 
 ### `engine::input::Id` — The number of an action or of a set of actions.

@@ -1394,6 +1394,12 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   assert.equal(qualStage.matches[0].qualifiedName, 'engine::stage::Stage::spawn');
   const qualPipe = JSON.parse(runDocs('Pipeline::draw', '--json').stdout);
   assertCliSchema(qualPipe, 'docs Pipeline::draw --json');
+  // Handles share a line of the digest, and each of them is still found.
+  for (const name of ['Obstacle', 'navigation::Platform']) {
+    const handle = JSON.parse(runDocs(name, '--json').stdout);
+    assert.equal(handle.kind, 'symbol');
+    assert.match(handle.content ?? JSON.stringify(handle), /using engine::navigation::Ground, .*engine::navigation::Obstacle.* = Handle</);
+  }
   assert.equal(qualPipe.matches[0].qualifiedName, 'engine::gpu::Pipeline::draw');
 
   const miss = runDocs('notARealRaySynapseSymbol', '--json');

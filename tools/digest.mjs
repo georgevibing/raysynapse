@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
-  moduleMaxLines: 400,
-  totalMaxLines: 3800, // An agent reads the index and one or two pages, never all.
+  moduleMaxLines: 410,
+  totalMaxLines: 4300, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -216,6 +216,15 @@ export const MODULES = Object.freeze([
     include: '#include <engine/render/gameplay.hpp>',
     summary: 'Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops.',
     headers: ['engine/render/gameplay.hpp'],
+    skipSymbols: new Set(),
+  },
+  {
+    id: 'debug',
+    title: 'Debugging Tools',
+    target: 'engine::render',
+    include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, console.hpp, console-panel.hpp, memory.hpp, time-control.hpp, debug-draw.hpp, ../stage/inspect.hpp, ../device/picture-layers.hpp, ../device/lost-device.hpp',
+    summary: 'A profiler for the game and the graphics card, a console and a log, what fills the memory, pause and single steps, what a picked object is, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card.',
+    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/console.hpp', 'engine/render/console-panel.hpp', 'engine/render/memory.hpp', 'engine/device/console-commands.hpp', 'engine/device/capture-tool.hpp', 'engine/device/last-pass.hpp', 'engine/render/time-control.hpp', 'engine/render/debug-history.hpp', 'engine/input/time-keys.hpp', 'engine/stage/inspect.hpp', 'engine/render/debug-draw.hpp', 'engine/render/light-shapes.hpp', 'engine/sound/debug-shapes.hpp', 'engine/device/picture-layers.hpp', 'engine/device/lost-device.hpp'],
     skipSymbols: new Set(),
   },
 ]);
@@ -993,8 +1002,13 @@ export function renderDigest(rootDir) {
 
     if (freeItems.length) {
       lines.push('## Free Functions, Enums and Constants');
+      // Handles that differ only in their tag share a line, where the first of them stands.
+      const handle = /^using (\S+) = Handle<struct \w+Tag>$/;
+      const handles = freeItems.map((item) => (item.comment || item.winOnly ? null : handle.exec(qualifyFreeSignature(item))?.[1])).filter(Boolean);
       for (const item of freeItems) {
-        lines.push(formatLine(qualifyFreeSignature(item), item.comment, item.winOnly));
+        const signature = qualifyFreeSignature(item), name = item.comment || item.winOnly ? null : handle.exec(signature)?.[1];
+        if (!name || handles.length < 2) lines.push(formatLine(signature, item.comment, item.winOnly));
+        else if (name === handles[0]) lines.push(formatLine(`using ${handles.join(', ')} = Handle<…>`, 'Each is a type of its own.', false));
       }
       lines.push('');
     }

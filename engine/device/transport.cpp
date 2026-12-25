@@ -14,8 +14,63 @@
 #include <cmath>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
+#include <iterator>
 
 namespace engine::gpu {
+namespace {
+constexpr PictureLayerName layerNames[] = {
+    {PictureLayer::finished, "finished", "The finished picture"},
+    {PictureLayer::baseColor, "baseColor", "Colour without light"},
+    {PictureLayer::roughness, "roughness", "Roughness. Black is smooth"},
+    {PictureLayer::metalness, "metalness", "Metal is white"},
+    {PictureLayer::occlusion, "occlusion", "Occlusion of the materials"},
+    {PictureLayer::emission, "emission", "Light that surfaces send out"},
+    {PictureLayer::normals, "normals", "The way surfaces face, with normal maps"},
+    {PictureLayer::light, "light", "The light alone, on matte grey"},
+    {PictureLayer::sunMaps, "sunMaps", "Shadow maps of the sun, one colour each"},
+    {PictureLayer::triangles, "triangles", "Triangles, by the way they face"},
+    {PictureLayer::facing, "facing", "Front sides blue, back sides red"},
+    {PictureLayer::objects, "objects", "A colour for each instance"},
+    {PictureLayer::textureSpace, "textureSpace", "Texture coordinates, eight fields for one repeat"},
+    {PictureLayer::textureDetail, "textureDetail", "Texture levels. Cyan is the sharpest"},
+    {PictureLayer::overdraw, "overdraw", "Surfaces drawn over each other"},
+    {PictureLayer::brightness, "brightness", "Light after exposure. Blue is dark, red is bright"},
+    {PictureLayer::headroom, "headroom", "Light above the screen's white"},
+    {PictureLayer::depth, "depth", "Distance. Near is white"},
+    {PictureLayer::motion, "motion", "Movement since the last frame"},
+    {PictureLayer::history, "history", "Reuse of earlier frames. Red has none"},
+    {PictureLayer::faults, "faults", "Light that is no number or below zero, in magenta"},
+};
+} // namespace
+std::span<const PictureLayerName> pictureLayers() noexcept { return layerNames; }
+const char* pictureLayerName(PictureLayer layer) noexcept {
+    const auto found = std::ranges::find(layerNames, layer, &PictureLayerName::layer);
+    return found == std::end(layerNames) ? "" : found->name;
+}
+std::optional<PictureLayer> pictureLayerNamed(std::string_view name) noexcept {
+    for (const auto& entry : layerNames)
+        if (name == entry.name)
+            return entry.layer;
+    return {};
+}
+bool Pipeline::shows(PictureLayer layer) const {
+    if (!*pictureLayerName(layer))
+        return false;
+    const auto finish = Finish{.debug = int(layer)};
+    if (tracing() && finish.inspectsSurface())
+        return false;
+    return layer != PictureLayer::overdraw || layerInspection;
+}
+PictureLayer Pipeline::layerAfter(PictureLayer layer) const {
+    const auto count = std::size(layerNames);
+    auto at = size_t(std::ranges::find(layerNames, layer, &PictureLayerName::layer) - std::begin(layerNames));
+    for (size_t step = 0; step < count; ++step) {
+        at = (at + 1) % count;
+        if (shows(layerNames[at].layer))
+            break;
+    }
+    return at < count ? layerNames[at].layer : PictureLayer::finished;
+}
 void FieldFrame::validate(FieldProgram program) const {
     static_assert(sizeof(glm::vec4) == 16);
     if (steps > maxSteps)
@@ -1086,8 +1141,7 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     if (effects.finish.inspectsSurface() &&
         (tracing() || effects.measurement != Measurement::none || effects.filterNormals ||
          effects.jointFiltering || input.sampling != render::Sampling::single))
-        throw std::invalid_argument("Surface inspection requires single-frame raster without meters or footprint "
-                                    "integration");
+        throw std::invalid_argument("A layer of the surfaces requires raster without Effects::measurement");
     effects.probes.validate();
     if (lighting.spotOuterCos > -1)
         throw std::invalid_argument("Use Pipeline::setLights to supply photometric spots");
@@ -1514,13 +1568,28 @@ void configurePhotometry(Constants& frame, const Effects& effects, bool environm
                       ? glm::vec4(glm::vec3(frame.clear) * gain, frame.clear.w)
                       : glm::vec4(0);
 }
+void revealLayer(render::ViewInput& input, Effects& effects) {
+    auto& finish = effects.finish;
+    if (finish.layer != PictureLayer::finished)
+        finish.debug = int(finish.layer);
+    if (finish.debug == 0)
+        return;
+    finish.sharpen = finish.bloom = finish.defocus = finish.shutter = 0;
+    if (finish.debug < Finish::shadedNormals)
+        return; // These look at the finished light.
+    // Averages over frames and over a footprint would mix values that belong to different surfaces.
+    effects.filterNormals = false;
+    effects.jointFiltering = false;
+    if (PictureLayer(finish.debug) != PictureLayer::light && input.sampling == render::Sampling::temporal)
+        input.sampling = render::Sampling::single;
+}
 void validateFinish(const Finish& finish) {
     if (!std::isfinite(finish.temperature) || finish.temperature < -1.f || finish.temperature > 1.f ||
         !std::isfinite(finish.contrast) || finish.contrast < .5f || finish.contrast > 2.f ||
         !std::isfinite(finish.saturation) || finish.saturation < 0.f || finish.saturation > 2.f ||
         !std::isfinite(finish.bloom) || finish.bloom < 0.f || finish.bloom > 1.f || finish.debug < 0 ||
         !(finish.sharpen >= 0.f && finish.sharpen <= 1.f) ||
-        finish.debug > Finish::layers || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
+        !*pictureLayerName(PictureLayer(finish.debug)) || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
         !(finish.defocus >= 0 && finish.defocus <= render::LensBlur::widest) || !(finish.shutter >= 0 && finish.shutter <= render::LensBlur::longest) ||
         !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= render::LensBlur::widest))
         throw std::invalid_argument("Invalid display finish parameters");

@@ -75,7 +75,7 @@ ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size
         throw std::runtime_error("Missing WebGPU canvas " + canvasName);
 
     materialLayout = layout({sampled(0), sampled(1), sampled(2)});
-    frame = buffer(BufferUsage::Uniform, uniformSize);
+    frame = buffer(BufferUsage::Uniform, uniformSize, nullptr, "Frame constants");
     instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity, nullptr, "Scene draws");
     SamplerDescriptor s{.addressModeU = AddressMode::Repeat,
                         .addressModeV = AddressMode::Repeat,
@@ -95,7 +95,7 @@ bool ScenePass::configure(unsigned width, unsigned height, unsigned samples) {
         throw std::invalid_argument("Canvas exceeds WebGPU texture limits");
     size = {width, height, 1};
     encodeSurface(hdrSurface);
-    depth = image(size, DEPTH, ATTACH, 1, samples);
+    depth = image(size, DEPTH, ATTACH, "Camera depth", 1, samples);
     return true;
 }
 
@@ -330,6 +330,52 @@ void ScenePass::bindCollected(const Buffer& drawn, const Buffer& pool, const Buf
     collected.arguments = arguments;
 }
 
+// A program borrows its parts. This keeps them, because it may start later or be asked for before it is ready.
+struct Recipe {
+    PipelineLayout layout;
+    ShaderModule vertex, fragment;
+    std::vector<TextureFormat> colors;
+    std::string vs, ps;
+    bool fullscreen;
+    DepthBias bias;
+    bool invalidateMotion;
+    unsigned samples;
+    bool reversed;
+    unsigned mask;
+    bool countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth;
+    unsigned parts;
+    bool bakedLight, marks, collects, transparent, bothSides, lines;
+    Recipe(const Program& of, bool transparent, bool bothSides, bool lines)
+        : layout(of.layout), vertex(of.vertex), fragment(of.fragment), colors(of.colors.begin(), of.colors.end()), vs(of.vs),
+          ps(of.ps), fullscreen(of.fullscreen), bias(of.bias), invalidateMotion(of.invalidateMotion), samples(of.samples),
+          reversed(of.reversed), mask(of.mask), countLayers(of.countLayers), emitterPass(of.emitterPass), thin(of.thin),
+          splitCoverage(of.splitCoverage), depthFirst(of.depthFirst), afterDepth(of.afterDepth), parts(of.parts),
+          bakedLight(of.bakedLight), marks(of.marks), collects(of.collects), transparent(transparent), bothSides(bothSides),
+          lines(lines) {}
+    [[nodiscard]] Program program(unsigned with) const {
+        return {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidateMotion, samples, reversed, mask,
+                countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth, with, bakedLight, marks, collects};
+    }
+    // Whether it shades surfaces for the camera. The reflection pass records them for itself.
+    [[nodiscard]] bool camera() const {
+        return ps == "psScene" && !countLayers && !lines && (parts == ~0u || !(parts & gpu::detail::PART_SURFACE));
+    }
+};
+
+const Prepared& ScenePass::layered(const Prepared& program) const {
+    if (!layer.parts || !program.state || !program.state->recipe || !program.state->recipe->camera())
+        return program;
+    const auto& recipe = *program.state->recipe;
+    auto& other = program.state->layers[layer.parts];
+    if (!other)
+        other = std::make_shared<Prepared>(pipeline(recipe.program(layer.parts), recipe.transparent, recipe.bothSides, false, false));
+    if (!layer.wait && !other->ready()) {
+        ++layer.missing;
+        return program;
+    }
+    return layer.hold ? program : *other;
+}
+
 Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides, bool lines,
                              bool counted, const Prepared* after, bool begin) const {
     auto result = single(program, transparent, bothSides, lines, counted, after, begin);
@@ -359,20 +405,10 @@ Prepared ScenePass::single(const Program& program, bool transparent, bool bothSi
                            bool counted, const Prepared* after, bool begin) const {
     Prepared result;
     result.state = std::make_shared<Prepared::State>();
-    // The program borrows its parts. Keep them, it may start later or be asked for before it is ready.
-    const auto make = [gpu = gpu, most = limits.maxColorAttachments, layout = program.layout, vertex = program.vertex,
-                       fragment = program.fragment, colors = std::vector(program.colors.begin(), program.colors.end()),
-                       vs = std::string(program.vs), ps = std::string(program.ps), fullscreen = program.fullscreen,
-                       bias = program.bias, invalidate = program.invalidateMotion, samples = program.samples,
-                       reversed = program.reversed, mask = program.mask, count = program.countLayers,
-                       emitter = program.emitterPass, thin = program.thin, split = program.splitCoverage,
-                       depthFirst = program.depthFirst, afterDepth = program.afterDepth, parts = program.parts,
-                       baked = program.bakedLight, marks = program.marks, collects = program.collects, transparent, bothSides,
-                       lines](std::function<void(RenderPipeline)> later) {
-        return build(gpu, most,
-                     {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidate, samples,
-                      reversed, mask, count, emitter, thin, split, depthFirst, afterDepth, parts, baked, marks, collects},
-                     transparent, bothSides, lines, std::move(later));
+    const auto recipe = std::make_shared<const Recipe>(program, transparent, bothSides, lines);
+    result.state->recipe = recipe;
+    const auto make = [gpu = gpu, most = limits.maxColorAttachments, recipe](std::function<void(RenderPipeline)> later) {
+        return build(gpu, most, recipe->program(recipe->parts), recipe->transparent, recipe->bothSides, recipe->lines, std::move(later));
     };
     result.state->now = [make] { return make({}); };
     // The queue holds this, so it must not hold the queue.
@@ -483,21 +519,22 @@ Buffer ScenePass::buffer(BufferUsage type, size_t bytes, const void* data, const
     const bool bound = (type & BufferUsage::Storage) != BufferUsage::None;
     gpu::detail::requireBuffer(bytes, bound ? std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize)
                                             : limits.maxBufferSize, what);
-    BufferDescriptor desc{.usage = type | BufferUsage::CopyDst, .size = bytes};
+    BufferDescriptor desc{.label = what, .usage = type | BufferUsage::CopyDst, .size = bytes};
     auto buf = gpu.CreateBuffer(&desc);
     if (data)
         queue.WriteBuffer(buf, 0, data, bytes);
     return buf;
 }
 
-Image ScenePass::image(Extent3D extent, TextureFormat fmt, TextureUsage usage, unsigned mips,
+Image ScenePass::image(Extent3D extent, TextureFormat fmt, TextureUsage usage, const char* name, unsigned mips,
                        unsigned samples) const {
     if (!extent.width || !extent.height || !extent.depthOrArrayLayers ||
         extent.width > limits.maxTextureDimension2D || extent.height > limits.maxTextureDimension2D ||
         extent.depthOrArrayLayers > limits.maxTextureArrayLayers || !mips ||
         mips > static_cast<unsigned>(std::bit_width(std::max(extent.width, extent.height))))
         throw std::invalid_argument("Invalid WebGPU texture extent or mip count");
-    TextureDescriptor desc{.usage = usage,
+    TextureDescriptor desc{.label = name,
+                           .usage = usage,
                            .dimension = TextureDimension::e2D,
                            .size = extent,
                            .format = fmt,
@@ -523,7 +560,7 @@ TextureView ScenePass::uploadLayers(std::span<const render::Texture> layers) con
         throw std::invalid_argument("Invalid WebGPU texture layer count");
     const auto& src = layers.front();
     auto target = image({src.width, src.height, unsigned(layers.size())}, format(src.format),
-                        TextureUsage::TextureBinding | TextureUsage::CopyDst, src.levels);
+                        TextureUsage::TextureBinding | TextureUsage::CopyDst, "Material maps", src.levels);
     for (unsigned i = 0; i < layers.size(); ++i)
         upload(target.texture, layers[i], i);
     return target.view;
@@ -645,7 +682,7 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
         const auto& firstReady = firstResolved.texture();
         auto target = image({firstReady.width, firstReady.height, static_cast<unsigned>(layers.size())},
                             format(firstReady.format), TextureUsage::TextureBinding | TextureUsage::CopyDst,
-                            firstReady.levels);
+                            "Textures", firstReady.levels);
         for (unsigned layer = 0; layer < layers.size(); ++layer) {
             const auto id = layers[layer];
             const auto& item = scene.textures[id];
@@ -691,7 +728,7 @@ void ScenePass::number(size_t count) {
         return;
     std::vector<uint32_t> all(std::bit_ceil(std::max<size_t>(count, 64)));
     std::iota(all.begin(), all.end(), 0u);
-    numbers = buffer(BufferUsage::Vertex, all.size() * sizeof(uint32_t), all.data());
+    numbers = buffer(BufferUsage::Vertex, all.size() * sizeof(uint32_t), all.data(), "Draw numbers");
 }
 
 ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::SceneEdit& change,
@@ -748,7 +785,8 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     const auto grow = [&](Buffer& held, uint64_t& capacity, uint64_t used, uint64_t need, BufferUsage type, Buffer& retired) {
         if (need <= capacity)
             return;
-        const BufferDescriptor desc{.usage = type | BufferUsage::CopySrc | BufferUsage::CopyDst,
+        const BufferDescriptor desc{.label = &held == &vertices ? "Scene vertices" : &held == &indices ? "Scene indices" : "Baked light",
+                                    .usage = type | BufferUsage::CopySrc | BufferUsage::CopyDst,
                                     .size = std::min(std::bit_ceil(need), most)};
         auto next = gpu.CreateBuffer(&desc);
         if (!next)
@@ -811,7 +849,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
             spareImages.erase(same);
         } else {
             target = image({ready.width, ready.height, 1}, format(ready.format),
-                           TextureUsage::TextureBinding | TextureUsage::CopyDst, ready.levels);
+                           TextureUsage::TextureBinding | TextureUsage::CopyDst, "Textures", ready.levels);
         }
         upload(target.texture, ready, 0);
         views[id] = target.view;
@@ -887,7 +925,7 @@ void ScenePass::updateWires(const std::vector<bool>& selected) {
         }
     }
     wireIndices =
-        lines.empty() ? Buffer{} : buffer(BufferUsage::Index, lines.size() * sizeof(uint32_t), lines.data());
+        lines.empty() ? Buffer{} : buffer(BufferUsage::Index, lines.size() * sizeof(uint32_t), lines.data(), "Wireframe");
 }
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
@@ -909,7 +947,7 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
     pass.SetBindGroup(3, collected.corners);
     for (const auto id : stand) {
         const auto& m = materials.at(draws[id].material);
-        const auto& program = pipelineSet[m.doubleSided ? 1 : 0];
+        const auto& program = layered(pipelineSet[m.doubleSided ? 1 : 0]);
         pass.SetPipeline(program.collecting());
         pass.SetBindGroup(1, m.maps);
         if (lobed)
@@ -941,7 +979,7 @@ void ScenePass::drawOwn(const RenderPassEncoder& pass, std::span<const unsigned>
             if (active != side) {
                 if (lines || active == 2)
                     pass.SetIndexBuffer(lines ? wireIndices : indices, IndexFormat::Uint32);
-                pass.SetPipeline(lines ? *wire : pipelineSet[side]);
+                pass.SetPipeline(lines ? *wire : layered(pipelineSet[side]));
                 active = side;
             }
             pass.SetBindGroup(1, m.maps);

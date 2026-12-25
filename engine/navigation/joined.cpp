@@ -6,18 +6,19 @@ namespace engine::navigation::detail {
 void World::anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& again, std::vector<std::uint32_t>& tied) {
     if (links.empty() && ends.empty() && joints.empty())
         return;
-    const auto changed = [&](glm::vec3 at, float side) {
+    const auto changed = [&](glm::vec3 at, float side, std::uint32_t in, std::uint32_t body_) {
         for (int z = tileAt(double(at.z) - double(side)); z <= tileAt(double(at.z) + double(side)); ++z)
             for (int x = tileAt(double(at.x) - double(side)); x <= tileAt(double(at.x) + double(side)); ++x)
-                if (std::ranges::binary_search(placed, Key(z, x)))
+                if (std::ranges::binary_search(placed, keyOf(x, z, in, body_)))
                     return true;
         return false;
     };
     const auto flag = [&](bool on) { // Also where a link of one direction ends, since a way leads on from there.
         for (const auto& [number_, link] : links)
-            for (const auto polygon : {link.from, link.to})
-                if (there(polygon))
-                    slots[polygon >> 12].polys[polygon & 0xfff].links = on;
+            for (const auto& one : link.anchors)
+                for (const auto polygon : {one.from, one.to})
+                    if (there(polygon))
+                        slots[polygon >> 12].polys[polygon & 0xfff].links = on;
     };
     for (const auto polygon : again) // Of links that are gone.
         if (there(polygon))
@@ -25,44 +26,66 @@ void World::anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& a
     flag(false);
     bool any = newLinks;
     for (auto& [number_, link] : links) {
-        // Its ground can be on another tile than its end, but no further away than its reach.
-        if (!std::exchange(link.fresh, false) && !changed(link.set.from, link.set.reach) && !changed(link.set.to, link.set.reach))
-            continue;
-        any = true;
-        const auto touch = [&] {
-            if (link.from != nobody)
-                for (const auto polygon : {link.from, link.to})
-                    again.push_back(polygon), tied.push_back(polygon);
-        };
-        touch();
-        std::erase_if(ends, [&](const End& end) { return end.link == number_; });
-        const Who anybody;
-        const Reach reach{.side = link.set.reach, .up = settings.body.step + link.set.reach, .down = settings.body.step + link.set.reach};
-        const auto a = nearest(link.set.from, reach, anybody), b = nearest(link.set.to, reach, anybody);
-        link.from = a.polygon, link.to = b.polygon, link.start = a.at, link.end = b.at;
-        if (a.polygon == nobody || b.polygon == nobody) {
-            link.from = link.to = nobody;
-            const auto p = a.polygon == nobody ? link.set.from : link.set.to;
-            problem("Link " + std::to_string(number_) + (a.polygon == nobody ? " starts" : " ends") + " at " + number(double(p.x)) + ", " + number(double(p.y)) + ", " + number(double(p.z)) + ", where no ground is within " + number(double(link.set.reach)) + " m. Nobody can use it");
-            continue;
+        const auto fromIn = indexOf(link.set.fromOn.number), toIn = indexOf(link.set.toOn.number);
+        const bool fresh_ = std::exchange(link.fresh, false);
+        bool looked = false, waits = false;
+        const Anchor* half = nullptr; // Of the first body for which an end has no ground.
+        link.anchors.resize(recipes.size());
+        for (std::uint32_t one = 0; one < recipes.size(); ++one) {
+            // Its ground can be on another tile than its end, but no further away than its reach.
+            if (!fresh_ && !changed(link.set.from, link.set.reach, fromIn, one) && !changed(link.set.to, link.set.reach, toIn, one))
+                continue;
+            any = looked = true;
+            auto& on = link.anchors[one];
+            const auto touch = [&] {
+                if (on.from != nobody)
+                    for (const auto polygon : {on.from, on.to})
+                        again.push_back(polygon), tied.push_back(polygon);
+            };
+            touch();
+            for (auto* all : {&ends, &arrivals})
+                std::erase_if(*all, [&](const End& end) { return end.link == number_ && end.body == one; });
+            Who anybody;
+            anybody.body = std::uint8_t(one);
+            const float up = body(one).step + link.set.reach;
+            const Reach reach{.side = link.set.reach, .up = up, .down = up};
+            const auto a = nearest(link.set.from, reach, anybody, fromIn), b = nearest(link.set.to, reach, anybody, toIn);
+            on = {a.polygon, b.polygon, a.at, b.at, fromIn, toIn};
+            if (a.polygon == nobody || b.polygon == nobody) {
+                waits |= (!fromIn && missing(link.set.from, link.set.reach, one)) || (!toIn && missing(link.set.to, link.set.reach, one)); // It comes back with its ground.
+                if (!half)
+                    half = &on;
+                continue;
+            }
+            touch();
+            ends.push_back({a.polygon, number_, one, false}), arrivals.push_back({b.polygon, number_, one, false});
+            if (link.set.both)
+                ends.push_back({b.polygon, number_, one, true}), arrivals.push_back({a.polygon, number_, one, true});
         }
-        touch();
-        ends.push_back({a.polygon, number_, false});
-        if (link.set.both)
-            ends.push_back({b.polygon, number_, true});
+        if (looked && !waits && half && std::ranges::none_of(link.anchors, [](const Anchor& on) { return on.from != nobody && on.to != nobody; })) {
+            const bool starts = half->from == nobody;
+            const auto p = starts ? link.set.from : link.set.to;
+            problem("Link " + std::to_string(number_) + (starts ? " starts" : " ends") + " at " + number(double(p.x)) + ", " + number(double(p.y)) + ", " + number(double(p.z)) + ", where no ground is within " + number(double(link.set.reach)) + " m. Nobody can use it");
+        }
+        for (auto& on : link.anchors)
+            if (on.from == nobody || on.to == nobody)
+                on.from = on.to = nobody;
     }
     if (any) {
-        detail::sort(ends, [](const End& a, const End& b) { return a.polygon != b.polygon ? a.polygon < b.polygon : a.link < b.link; });
+        for (auto* all : {&ends, &arrivals})
+            detail::sort(*all, [](const End& a, const End& b) { return a.polygon != b.polygon ? a.polygon < b.polygon : a.link < b.link; });
         joints.clear();
         for (const auto& [number_, link] : links)
-            if (link.from != nobody)
-                joints.emplace_back(poly(link.from).piece, poly(link.to).piece), joints.emplace_back(poly(link.to).piece, poly(link.from).piece);
+            for (const auto& on : link.anchors)
+                if (on.from != nobody)
+                    joints.emplace_back(poly(on.from).piece, poly(on.to).piece), joints.emplace_back(poly(on.to).piece, poly(on.from).piece);
         detail::sort(joints);
     }
     flag(true);
     for (const auto& [number_, link] : links)
-        if (link.from != nobody)
-            reopen(link.from, again), reopen(link.to, again);
+        for (const auto& on : link.anchors)
+            if (on.from != nobody)
+                reopen(on.from, again), reopen(on.to, again);
 }
 
 // Pieces around a change that had one label before may be apart now, and others may have come together. Everybody who

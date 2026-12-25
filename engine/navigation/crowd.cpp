@@ -12,16 +12,19 @@ namespace engine::navigation {
 using namespace detail;
 namespace {
 AgentSettings checked(AgentSettings s, const World& world) {
-    const auto& body = world.settings.body;
+    detail::checked(world, s.who);
+    const auto& body = world.body(s.who.body);
     const auto refuse = [](const std::string& why) { throw std::invalid_argument("Navigation: " + why); };
     if (s.radius == 0)
         s.radius = body.radius;
     if (!number(s.at))
         refuse("AgentSettings::at is no place");
     if (!(s.radius > 0) || s.radius > body.radius * 1.001f)
-        refuse("AgentSettings::radius is " + number(double(s.radius)) + " m, and the map was made for " + number(double(body.radius)) + " m. Make a second map for larger bodies");
+        refuse("AgentSettings::radius is " + number(double(s.radius)) + " m, and its body has " + number(double(body.radius)) + " m. Give the map a larger one in Settings::others, and choose it with Who::body");
     if (!(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !std::isfinite(s.speed) || !std::isfinite(s.acceleration) || !std::isfinite(s.weight))
         refuse("An agent needs a speed of 0 or more, and an acceleration, a turning and a weight of more than 0");
+    if (!(s.creep > 0) || !std::isfinite(s.creep))
+        refuse("AgentSettings::creep must be more than 0");
     s.who.speed = std::max(s.speed, .01f);
     return s;
 }
@@ -35,7 +38,7 @@ const char* name(Doing doing) {
     return names[std::size_t(doing)];
 }
 const char* name(Why why) {
-    constexpr const char* names[]{"nothing", "unreachable", "no ground"};
+    constexpr const char* names[]{"nothing", "unreachable", "no ground", "not loaded"};
     return names[std::size_t(why)];
 }
 
@@ -54,8 +57,12 @@ Member Crowd::add(const AgentSettings& settings) {
     if (c.all.size() >= c.set.most)
         throw std::invalid_argument("Navigation: The crowd has " + std::to_string(c.set.most) + " members already. CrowdSettings::most allows more");
     Walker w;
-    w.set = checked(settings, c.world()), w.number = ++c.numbers, w.at = w.post = w.goal = settings.at;
-    const auto found = c.world().nearest(w.at, c.reach(), w.set.who);
+    auto& m = c.world();
+    const auto on = m.indexOf(settings.on, "add");
+    w.set = checked(settings, m), w.number = ++c.numbers;
+    const auto where = settings.on && on != nobody ? Place{settings.at, on} : c.whereIs(settings.at, w.set.who);
+    w.space = where.space, w.on = m.spaces[where.space].number, w.at = w.post = where.at, c.aimFor(w, where);
+    const auto found = m.nearest(w.at, c.reach(w.set.who), w.set.who, w.space);
     if (found.polygon != nobody)
         w.at = w.post = found.at, w.polygon = found.polygon;
     c.where[w.number] = std::uint32_t(c.all.size());
@@ -80,24 +87,37 @@ void Crowd::change(Member member, const AgentSettings& settings) {
         w->set = checked(settings, walkers->world());
 }
 void Crowd::go(Member member, glm::vec3 goal, const Go& how) {
-    if (auto* w = walkers->need(member, "go"); w && number(goal))
-        w->follows = 0, w->party = 0, walkers->depart(*w, goal, how), walkers->show(*w);
+    auto* w = walkers->need(member, "go");
+    if (!w || !number(goal))
+        return;
+    const auto on = walkers->world().indexOf(how.on, "go");
+    if (on == nobody)
+        return;
+    w->follows = 0, w->party = 0, walkers->depart(*w, how.on ? Place{goal, on} : walkers->whereIs(goal, w->set.who), how), walkers->show(*w);
 }
-void Crowd::go(std::span<const Member> members, glm::vec3 goal, const Go& how) {
+void Crowd::go(std::span<const Member> members, glm::vec3 goal_, const Go& how) {
     auto& c = *walkers;
     std::vector<Walker*> who;
-    glm::vec2 middle(0);
-    float wide = 0;
     for (const auto member : members)
         if (auto* w = c.need(member, "go"); w && std::ranges::find(who, w) == who.end())
-            who.push_back(w), middle += flat(w->at), wide = std::max(wide, w->set.radius);
-    if (who.empty() || !number(goal))
+            who.push_back(w);
+    if (who.empty() || !number(goal_))
         return;
     if (who.size() == 1)
-        return go(Member{who[0]->number, c.id}, goal, how);
+        return go(Member{who[0]->number, c.id}, goal_, how);
+    const auto on = c.world().indexOf(how.on, "go");
+    if (on == nobody)
+        return;
+    const auto& widest = (*std::ranges::max_element(who, {}, [&](const Walker* w) { return c.bodyOf(*w).radius; }))->set.who; // There is room for the others where it can stand.
+    const auto [goal, space] = how.on ? Place{goal_, on} : c.whereIs(goal_, widest); // All that follows is seen from there.
+    const auto seen = [&, in = space](const Walker* w) { return flat(c.world().seenFrom(in, c.placeOf(*w))); };
+    glm::vec2 middle(0);
+    float wide = 0;
+    for (const auto* w : who)
+        middle += seen(w), wide = std::max(wide, w->set.radius);
     middle /= float(who.size());
     // Places in rows across the way there, as many as members.
-    const auto spot = c.world().nearest(goal, c.reach(), who[0]->set.who);
+    const auto spot = c.world().nearest(goal, c.reach(widest), widest, space);
     auto forward = unit(flat(goal) - middle);
     if (forward == glm::vec2(0))
         forward = {0, 1};
@@ -118,23 +138,23 @@ void Crowd::go(std::span<const Member> members, glm::vec3 goal, const Go& how) {
         const glm::vec2 local(float(at.first) * gap * .866f, (float(at.second) + (at.first & 1 ? .5f : 0)) * gap);
         const auto there = flat(spot.at) + forward * local.x + side * local.y;
         auto polygon = spot.polygon;
-        if (const auto hit = c.world().walk(polygon, flat(spot.at), there, who[0]->set.who); !hit.wall)
+        if (const auto hit = c.world().walk(polygon, flat(spot.at), there, widest); !hit.wall)
             places.emplace_back(local, hit.at);
     }
     while (places.size() < who.size())
         places.emplace_back(glm::vec2(0), goal);
     // The ones on the left go to the left, and those in front to the front, so that nobody crosses.
     const auto rows = std::size_t(std::ceil(std::sqrt(float(who.size()))));
-    detail::sort(who, [&](const Walker* a, const Walker* b) { const float x = dot(flat(a->at) - middle, side), y = dot(flat(b->at) - middle, side); return x != y ? x < y : a->number < b->number; });
+    detail::sort(who, [&](const Walker* a, const Walker* b) { const float x = dot(seen(a) - middle, side), y = dot(seen(b) - middle, side); return x != y ? x < y : a->number < b->number; });
     detail::sort(places, [](const auto& a, const auto& b) { return a.first.y != b.first.y ? a.first.y < b.first.y : a.first.x < b.first.x; });
     for (std::size_t i = 0; i < who.size(); i += rows) {
         const auto end = std::min(i + rows, who.size());
-        detail::sort(std::span(who).subspan(i, end - i), [&](const Walker* a, const Walker* b) { const float x = dot(flat(a->at), forward), y = dot(flat(b->at), forward); return x != y ? x < y : a->number < b->number; });
+        detail::sort(std::span(who).subspan(i, end - i), [&](const Walker* a, const Walker* b) { const float x = dot(seen(a), forward), y = dot(seen(b), forward); return x != y ? x < y : a->number < b->number; });
         detail::sort(std::span(places).subspan(i, end - i), [](const auto& a, const auto& b) { return a.first.x != b.first.x ? a.first.x < b.first.x : a.first.y < b.first.y; });
     }
     const auto party = ++c.parties;
     for (std::size_t i = 0; i < who.size(); ++i)
-        who[i]->follows = 0, c.depart(*who[i], places[i].second, how), who[i]->party = party, c.show(*who[i]);
+        who[i]->follows = 0, c.depart(*who[i], {places[i].second, space}, how), who[i]->party = party, c.show(*who[i]);
 }
 void Crowd::follow(Member member, Member whom, float distance) {
     auto* w = walkers->need(member, "follow");
@@ -150,30 +170,37 @@ void Crowd::place(Member member, glm::vec3 at) {
     if (!w || !number(at))
         return;
     walkers->release(*w), w->follows = 0, w->why = Why::nothing, w->doing = Doing::standing;
-    const auto found = walkers->world().nearest(at, walkers->reach(), w->set.who);
-    w->polygon = found.polygon, w->at = found.polygon == nobody ? at : found.at, w->velocity = w->wanted = glm::vec2(0), w->nears = 0, w->walled = glm::vec2(1e9f);
+    const auto where = walkers->whereIs(at, w->set.who);
+    const auto found = walkers->world().nearest(where, walkers->reach(w->set.who), w->set.who);
+    walkers->enter(*w, where.space);
+    w->polygon = found.polygon, w->at = found.polygon == nobody ? where.at : found.at, w->velocity = w->wanted = glm::vec2(0), w->nears = 0, w->walled = glm::vec2(1e9f);
     walkers->rest(*w, Doing::standing), walkers->show(*w);
 }
 void Crowd::update(float seconds) { walkers->update(seconds); }
-void Crowd::moved(Member member, glm::vec3 at, glm::vec3 velocity) {
+void Crowd::moved(Member member, glm::vec3 at_, glm::vec3 velocity) {
     auto* w = walkers->find(member);
-    if (!w || !number(at) || !number(velocity))
+    if (!w || !number(at_) || !number(velocity))
         return;
-    w->velocity = flat(velocity);
+    const auto& m = walkers->world();
+    const auto at = m.seenFrom(w->space, {at_, 0});
+    w->velocity = flat(w->space ? glm::conjugate(m.spaces[w->space].turn) * velocity : velocity);
     if (w->doing == Doing::crossing) {
         w->at = at;
         return;
     }
-    const auto& body = walkers->world().settings.body;
+    const auto& body = walkers->bodyOf(*w);
     walkers->current(*w);
     if (w->polygon != nobody && length(flat(at) - flat(w->at)) < body.radius * 2) { // Along the ground, so that it stays on its floor.
-        const auto spot = walkers->map->slide({w->at, w->polygon, 0}, at, w->set.who);
+        const auto spot = m.slide(w->polygon, flat(w->at), flat(at), w->set.who);
         if (std::abs(spot.at.y - at.y) < body.step * 2 && length(flat(spot.at) - flat(at)) < body.radius) {
             w->polygon = spot.polygon, w->at = spot.at;
             return;
         }
     }
-    const auto found = walkers->world().nearest(at, {.side = body.radius * 2, .up = body.step * 2, .down = body.height}, w->set.who);
+    // It may have got onto a platform, or off one.
+    const auto found = m.nearest(Place{at_, nobody}, {.side = body.radius * 2, .up = body.step * 2, .down = body.height}, w->set.who);
+    if (found.polygon != nobody)
+        walkers->enter(*w, m.space(found.polygon));
     w->at = found.polygon == nobody ? at : found.at, w->polygon = found.polygon, w->walled = glm::vec2(1e9f);
 }
 void Crowd::look(glm::vec3 from) {
@@ -188,40 +215,54 @@ Agent Crowd::state(Member member) const {
 std::span<const Crossing> Crowd::crossings() const { return walkers->crossings; }
 void Crowd::finish(Member member) {
     if (auto* w = walkers->need(member, "finish"); w && w->doing == Doing::crossing)
-        walkers->land(*w, w->path.corners[w->next + 1].at);
+        walkers->land(*w, walkers->cornerOf(w->path, w->next + 1));
 }
 void Crowd::abort(Member member, glm::vec3 at) {
     auto* w = walkers->need(member, "abort");
     if (!w || w->doing != Doing::crossing || !number(at))
         return;
-    walkers->release(*w), w->at = at, w->doing = Doing::going, w->next = 0;
+    const auto where = walkers->whereIs(at, w->set.who);
+    walkers->release(*w), walkers->enter(*w, where.space), w->at = where.at, w->doing = Doing::going, w->next = 0;
     walkers->settle(*w), walkers->depart(*w, w->goal, w->how);
+}
+unsigned Crowd::waiting(Link link) const {
+    const auto at = walkers->uses.find(link.number);
+    return link.map != walkers->world().id || at == walkers->uses.end() ? 0 : unsigned(at->second.queue.size());
 }
 std::uint32_t Crowd::id() const { return walkers->id; }
 
 namespace {
-constexpr std::uint32_t crowdSave = 0x31434e52; // RNC1
-void note(Notes& n, Walker& w) {
+constexpr std::uint32_t crowdSave = 0x33434e52; // RNC3
+void note(Notes& n, Walker& w, const World& m) {
     auto& s = w.set;
-    n(w.number, s.radius, s.speed, s.acceleration, s.turning, s.weight, s.who.keys, s.who.links, s.who.speed, s.driven, s.crosses, s.tag);
-    for (auto& price : s.who.price) { // `never` is not a number for some platforms.
+    n(w.number, s.radius, s.speed, s.acceleration, s.turning, s.weight, s.creep, s.who.body, s.who.keys, s.who.links, s.who.speed, s.driven, s.crosses, s.tag);
+    const auto priced = [&](float& price) { // `never` is not a number for some platforms.
         float value = price < never ? price : -1;
         n(value);
         price = value < 0 ? never : value;
-    }
-    n(w.at, w.velocity, w.wanted, w.facing, w.doing, w.why, w.goal, w.post, w.how.stop, w.how.pace, w.follows, w.party, w.distance, w.held, w.progress, w.last, w.idle, w.free, w.tries, w.returning, w.was);
+    };
+    for (auto& price : s.who.price)
+        priced(price);
+    priced(s.who.crouching);
+    n(w.on, w.at, w.velocity, w.wanted, w.facing, w.doing, w.why, w.goalOn, w.goal.at, w.post, w.how.stop, w.how.pace, w.follows, w.party, w.distance, w.held, w.progress, w.last, w.idle, w.free, w.tries, w.returning, w.was, w.crouched);
     // A link that it is on.
-    std::uint32_t link = 0;
+    std::uint32_t link = 0, on = 0;
     glm::vec3 from(0), to(0);
     if (n.writing() && w.doing == Doing::crossing)
-        link = w.path.corners[w.next].link.number, from = w.path.corners[w.next].at, to = w.path.corners[w.next + 1].at;
-    n(link, w.back, w.crossed, from, to);
-    if (!n.writing() && w.doing == Doing::crossing)
-        w.path.corners = {{from, {link, 0}}, {to, {}}};
+        link = w.path.corners[w.next].link.number, from = w.path.corners[w.next].local, to = w.path.corners[w.next + 1].local, on = w.path.corners[w.next + 1].on.number;
+    n(link, w.back, w.crossed, from, to, on);
+    if (n.writing())
+        return;
+    if (w.doing == Doing::crossing)
+        w.path.corners = {{from, {link, m.id}, {w.on, w.on ? m.id : 0}, from}, {to, {}, {on, on ? m.id : 0}, to}};
+    w.space = m.indexOf(w.on), w.goal.space = w.goalOn == nobody ? 0 : m.indexOf(w.goalOn);
+    if (w.space == nobody || w.goal.space == nobody || m.indexOf(on) == nobody)
+        w.doing = Doing(255); // A platform that is not there.
 }
 } // namespace
 std::vector<std::byte> Crowd::save() const {
-    const auto& c = *walkers;
+    auto& c = *walkers;
+    c.keepUp();
     Notes n;
     auto kind = crowdSave, numbers = c.numbers, parties = c.parties;
     auto tick = c.tick;
@@ -229,7 +270,7 @@ std::vector<std::byte> Crowd::save() const {
     n.count(c.all.size(), 1);
     for (const auto& w : c.all) {
         auto copy = w;
-        note(n, copy);
+        note(n, copy, c.world());
     }
     return n.sealed();
 }
@@ -243,10 +284,10 @@ bool Crowd::restore(std::span<const std::byte> bytes) {
         return false;
     std::vector<Walker> all(n.count(0, 200));
     for (auto& w : all) {
-        note(n, w);
+        note(n, w, c.world());
         const auto& s = w.set;
-        if (!n.good() || w.number <= last || w.number > numbers || w.doing > Doing::stopped || w.was > Doing::stopped || w.why > Why::noGround || !number(w.at) || !number(w.goal) || !number(w.post) || !number(lift(w.velocity)) || !number(lift(w.wanted)) || !number(lift(w.facing)) ||
-            !(s.radius > 0) || s.radius > c.world().settings.body.radius * 1.001f || !(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !(w.how.stop >= 0) || !(w.how.pace >= 0) || !(w.held >= 0) || (w.doing == Doing::crossing && !number(w.path.corners[0].at)))
+        if (!n.good() || w.number <= last || w.number > numbers || w.doing > Doing::stopped || w.was > Doing::stopped || w.why > Why::notLoaded || !number(w.at) || !number(w.goal.at) || !number(w.post) || !number(lift(w.velocity)) || !number(lift(w.wanted)) || !number(lift(w.facing)) ||
+            s.who.body >= c.world().recipes.size() || !(s.radius > 0) || s.radius > c.world().body(s.who.body).radius * 1.001f || !(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !(s.creep > 0) || !(w.how.stop >= 0) || !(w.how.pace >= 0) || !(w.held >= 0) || (w.doing == Doing::crossing && !number(w.path.corners[0].at)))
             return false;
         last = w.number;
     }
@@ -260,8 +301,7 @@ bool Crowd::restore(std::span<const std::byte> bytes) {
         auto& w = c.all[i];
         c.where[w.number] = i;
         if (w.doing == Doing::crossing) {
-            w.path.corners[0].link.map = c.world().id;
-            w.after.assign(2, 0), w.aim = w.path.corners[1].at; // The rest of its way it finds at the other end.
+            w.after.assign(2, 0), w.aim = c.cornerOf(w.path, 1); // The rest of its way it finds at the other end.
             auto& use = c.uses[w.path.corners[0].link.number];
             ++use.count, use.back = w.back;
         } else {

@@ -111,7 +111,18 @@ const sources = [
   ["Features", "Game kit", "reach", "Quality tiers and touch", "docs/reach.md", "Fit each device and play with fingers."],
   ["Features", "Game kit", "devices", "Devices and browsers", "docs/devices.md", "Where the players run and how to test a device."],
   ["Features", "Game kit", "loading", "Loading", "docs/loading.md", "Load without freezing the frame."],
-  ["Features", "Game kit", "frame-stats", "Frame statistics", "docs/frame-stats.md", "Measure what each frame costs."],
+  ["Features", "Game kit", "picture-layers", "See the layers of a picture", "docs/picture-layers.md", "Colour, roughness, light or shadow maps alone, to find what looks wrong."],
+  ["Features", "Game kit", "profiler", "Find what makes a frame slow", "docs/profiler.md", "Times of the game and the graphics card, and why it stuttered."],
+  ["Features", "Game kit", "console", "Change the game while it runs", "docs/console.md", "Settings, commands and a log on a line over the picture."],
+  ["Features", "Game kit", "graphics-failures", "When the graphics card fails", "docs/graphics-failures.md", "A report in plain words, and mistakes found while you develop."],
+  ["Features", "Game kit", "look-back", "Look back in time", "docs/look-back.md", "Replay the debug shapes and values of the last seconds."],
+  ["Features", "Game kit", "own-panels", "Your own tool panels", "docs/own-panels.md", "Draw Dear ImGui or your own tools over the picture."],
+  ["Features", "Game kit", "frame-capture", "Record a frame for RenderDoc", "docs/frame-capture.md", "Hand one frame to RenderDoc or PIX on Windows."],
+  ["Features", "Game kit", "pause-and-inspect", "Pause, step and inspect", "docs/pause-and-inspect.md", "Freeze the game and ask what any object is."],
+  ["Features", "Game kit", "measure", "Check if it became slower", "docs/measure.md", "Compare two builds of your game, played in turns."],
+  ["Features", "Game kit", "memory", "See what fills the memory", "docs/memory.md", "Every buffer and image by name, and how much is left."],
+  ["Features", "Game kit", "frame-stats", "Frame statistics", "docs/frame-stats.md", "Count draws and triangles, and cap the frame rate."],
+  ["Features", "Game kit", "debug-draw", "Shapes and words in the world", "docs/debug-draw.md", "See what your game thinks: colliders, ways, ranges and names."],
   ["Features", "Game kit", "draw-tools", "Debug lines and transparency", "docs/draw-tools.md", "Draw helpers and see-through surfaces."],
   ["Features", "Game kit", "pipeline-cache", "Faster starts on Windows", "docs/pipeline-cache.md", "Cache compiled pipelines between runs."],
 
@@ -120,7 +131,7 @@ const sources = [
   ["Reference", "", "recipes", "Recipes", "docs/recipes/index.md", "Short tasks with code that compiles."],
   ["Reference", "", "errors", "Error codes", "docs/errors.md", "Every error the tools report, with its fix."],
   ["Reference", "", "dev", "Commands", "docs/dev.md", "What ./dev can do."],
-  ...["animation","assets","cameras","characters","device","gameplay","host","input","lights","navigation","physics","pipeline","render","save","sound","stage","text","volumes"].map(name =>
+  ...["animation","assets","cameras","characters","debug","device","gameplay","host","input","lights","navigation","physics","pipeline","render","save","sound","stage","text","volumes"].map(name =>
     ["Reference", "API by module", "api-" + name, name[0].toUpperCase() + name.slice(1) + " API", "docs/api/" + name + ".md",
      (/^#\s+(.+)$/m.exec(readFileSync("docs/api/" + name + ".md", "utf8"))?.[1].trim() ?? name) + "."]),
   ["Reference", "How each module works", "render", "Frame and scene", "engine/render/README.md", "The render core: turn a scene and a camera into draws."],

@@ -71,27 +71,18 @@ float3 placeOf(float2 p,float axial) {
 float3 pixelPlace(int2 p,float z) { return placeOf(float2(p)+.5,axialOf(z)); }
 float3 toEye(float3 p) { return rays.forward.w>0.?-rays.forward.xyz:-p; }
 float across(float3 place) { return rays.eye.w*(rays.forward.w>0.?1.:abs(dot(place,rays.forward.xyz))); } // Metres of a pixel.
-// Whether the next two pixels go on in one line with this one. Depth values do on a flat surface.
-bool goesOn(float z,float one,float two) { return one!=rays.down.w && two!=rays.down.w && abs(2.*one-two-z)<=.25*abs(one-z); }
-// The distance of the neighbour on an axis that lies on the same surface, the closer one, and on which side it is.
-// A wire or the tip of a leaf may have none. It counts as facing the eye.
-float stepAt(int2 p,int2 axis,float z,float own,float pixel,out bool after) {
+// The distance of the neighbour on an axis that lies closer, most likely on the same surface, and on which side it is.
+float stepAt(int2 p,int2 axis,float own,out bool after) {
     float a=depthAt(p+axis),b=depthAt(p-axis);
     float farA=a==rays.down.w?1e30:axialOf(a),farB=b==rays.down.w?1e30:axialOf(b);
     after=abs(farA-own)<=abs(farB-own);
-    float far=after?farA:farB;
-    [branch] if(abs(far-own)>2.*pixel) {
-        bool goodA=goesOn(z,a,depthAt(p+2*axis)),goodB=goesOn(z,b,depthAt(p-2*axis));
-        if(!goodA && !goodB) return own;
-        if(goodA!=goodB) { after=goodA; far=goodA?farA:farB; }
-    }
-    return far;
+    return after?farA:farB;
 }
 // One step across and one down on the surface.
 void surfaceAt(int2 p,float z,float3 place,out float3 right,out float3 low) {
-    float own=axialOf(z),pixel=across(place);
+    float own=axialOf(z);
     bool east,south;
-    float x=stepAt(p,int2(1,0),z,own,pixel,east),y=stepAt(p,int2(0,1),z,own,pixel,south);
+    float x=stepAt(p,int2(1,0),own,east),y=stepAt(p,int2(0,1),own,south);
     float3 a=placeOf(float2(p)+.5+(east?float2(1,0):float2(-1,0)),x);
     float3 b=placeOf(float2(p)+.5+(south?float2(0,1):float2(0,-1)),y);
     right=east?a-place:place-a;

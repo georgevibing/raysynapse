@@ -185,6 +185,25 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.ok(Math.abs(got.x - 4) < 0.2 && Math.abs(got.apart - 2) < 0.5, JSON.stringify(got));
   });
 
+  test('a dog, a giant, and somebody who crouches', async () => {
+    const got = await run(async () => {
+      const map = await yard({ body: { crouched: 1.1 }, others: [{ radius: 0.15, height: 0.7 }, { radius: 1.2, height: 3 }] });
+      const across = (who) => map.path([0, 0, -5], [0, 0, 5], who).is, sizes = [across(), across({ body: 1 }), across({ body: 2 })];
+      const bar = map.block({ box: [3, 1, 0.4] }, { position: [0, 1.9, 0] }); // Its lower side is at 1.4 m.
+      map.finish();
+      const low = [across(), across({ crouching: Infinity }), map.nearest([0, 0, 0]).low, map.nearest([0, 0, -5]).low];
+      const crowd = map.crowd(), one = crowd.add({ at: [0, 0, -5] }), dog = crowd.add({ at: [0.5, 0, -5], who: { body: 1 } }), seen = new Set();
+      one.go([0, 0, 5]), dog.go([0.5, 0, 5]);
+      for (let step = 0; step < 600; ++step) map.update(), crowd.update(1 / 60), one.crouched && seen.add(Math.sign(one.at[2])), dog.crouched && seen.add('dog');
+      return { sizes, low, seen: [...seen], there: [one.doing, dog.doing, one.crouched], wrong: await refusal(() => across({ body: 3 })), bar: bar.number };
+    });
+    assert.deepEqual(got.sizes, ['complete', 'complete', 'ends']);
+    assert.deepEqual(got.low, ['complete', 'ends', true, false]);
+    assert.deepEqual(got.there, ['arrived', 'arrived', false]);
+    assert.deepEqual(got.seen, [-1, 1]);
+    assert.match(got.wrong, /^option: .*Who::body is 3/);
+  });
+
   test('a save goes on in the next page', async () => {
     const saved = await run(async () => {
       const map = await yard(), crowd = map.crowd(), door = map.door({ box: [2.6, 3, 0.4] }, { position: [0, 1.5, 0] }), guard = crowd.add({ at: [0, 0, -8], tag: 7 });
@@ -230,6 +249,45 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.deepEqual(got, [[true, true, true], [true, true, false], [true, true, true]]);
   });
 
+  test('a lift between two floors, and a ship that turns', async () => {
+    const got = await run(async () => {
+      const plate = (x, z, y = 0) => ({ positions: [-x, y, -z, x, y, -z, -x, y, z, x, y, z], indices: floor.indices });
+      const map = await createMap(), lift = map.platform({ position: [0, 0, 6.6] });
+      map.add(plate(5, 5)), map.add(plate(5, 5), { position: [0, 4, 13.2] }), map.add(plate(1.5, 1.5), { on: lift });
+      const low = map.link({ from: [0, 0, 4.5], to: [0, 0, -0.6], seconds: 0.5, toOn: lift }), high = map.link({ from: [0, 4, 8.7], to: [0, 0, 0.6], seconds: 0.5, toOn: lift });
+      map.finish();
+      const crowd = map.crowd(), one = crowd.add({ at: [2, 0, 0] }), step = (height) => { map.drive(lift, { position: [0, height, 6.6] }), map.update(), crowd.update(1 / 60); };
+      const way = map.path([2, 0, 0], [0, 4, 14]), corner = way.corners.find(({ on }) => on);
+      one.go([0, 4, 14]), step(4);
+      for (let i = 0; i < 300; ++i) step(4);
+      const waits = [one.doing, one.on, crowd.waiting(low), crowd.waiting(high)];
+      for (let i = 0; i < 120; ++i) step(0);
+      const aboard = one.on;
+      for (let i = 0; i <= 120; ++i) step(i / 30);
+      for (let i = 0; i < 400; ++i) step(4);
+      const there = [one.doing, one.on, one.at[1] > 3.9, one.at[2]], moved = [corner.local[1], corner.at[1], map.now(corner)[1]];
+
+      const ship = map.platform({ position: [100, 0, 0], rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2] });
+      const loaded = map.load(map.bake(null, lift), ship), spot = map.nearest([100, 0, 0]), crate = map.block({ box: [1, 1, 1] }, { on: ship });
+      map.finish();
+      const blocked = map.nearest([100, 0, 0], { side: 0.2 }), sailor = crowd.add({ at: [1, 0, 1], on: ship }), turned = sailor.at;
+      sailor.go([-1, 0, 1], { on: ship });
+      for (let i = 0; i < 200; ++i) map.drive(ship, { position: [100 + i / 10, 0, 0], rotation: [0, 0, 0, 1] }), map.update(), crowd.update(1 / 60);
+      const walked = [sailor.doing, sailor.at[0], sailor.at[2]], pose = map.pose(ship), corners = map.path(sailor.at, map.now({ on: ship, local: [1, 0, -1] })).corners.map(({ on }) => on.number === ship.number);
+      map.remove(ship), map.update(), crowd.update(1 / 60);
+      map.drive(ship, {});
+      return { ids: [lift.number, ship.number], way: way.is, waits, aboard, there, moved, loaded: loaded.ok, on: spot.on, blocked, turned, walked, pose, corners, crate: crate.type, after: [sailor.on, map.nearest([120, 0, 1])], problems: map.problems };
+    });
+    const platform = (number) => ({ type: 'platform', number, map: got.on.map });
+    assert.deepEqual([got.way, got.waits, got.aboard, got.there.slice(0, 3)], ['complete', ['waiting', null, 1, 0], platform(got.ids[0]), ['arrived', null, true]], JSON.stringify(got));
+    assert.ok(Math.abs(got.there[3] - 14) < 0.3 && got.moved[0] === got.moved[1] && Math.abs(got.moved[2] - got.moved[0] - 4) < 1e-4, JSON.stringify(got.moved));
+    assert.deepEqual([got.loaded, got.on, got.blocked, got.crate, got.after], [true, platform(got.ids[1]), null, 'obstacle', [null, null]]);
+    assert.ok(Math.abs(got.turned[0] - 101) < 0.01 && Math.abs(got.turned[2] + 1) < 0.01, String(got.turned));
+    assert.ok(got.walked[0] === 'arrived' && Math.abs(got.walked[1] - 118.9) < 0.2 && Math.abs(got.walked[2] - 1) < 0.2, String(got.walked));
+    assert.ok(Math.abs(got.pose.position[0] - 119.9) < 1e-4 && got.pose.rotation[3] === 1 && got.corners.length > 1 && got.corners.every(Boolean));
+    assert.ok(got.problems.length === 1 && got.problems[0].includes('platform'), String(got.problems));
+  });
+
   test('mistakes say what to do', async () => {
     const got = await run(async () => {
       const map = await yard(), crowd = map.crowd(), other = await createMap(), door = map.door({ box: [1, 1, 1] });
@@ -242,11 +300,37 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
       other.dispose(), map.dispose();
       return { all, problems, waiting: await waiting, gone: [await refusal(() => map.update()), await refusal(() => crowd.update(1))] };
     });
-    const expected = [/^option: .*radius/, /^option: createMap has no setting radius/, /^option: add: positions takes three numbers/, /^option: .*uses point 1/, /^option: path: from takes 3 finite numbers/, /^option: who.price takes/, /^option: .*second map/, /^option: .*kind/];
+    const expected = [/^option: .*radius/, /^option: createMap has no setting radius/, /^option: add: positions takes three numbers/, /^option: .*uses point 1/, /^option: path: from takes 3 finite numbers/, /^option: who.price takes/, /^option: .*Settings::others/, /^option: .*kind/];
     expected.forEach((pattern, i) => assert.match(got.all[i], pattern));
     assert.equal(got.problems.length, 1);
     assert.ok(logs.some((line) => line.startsWith('raysynapse/navigation:') && line.includes(got.problems[0])), logs.join('\n'));
     assert.match(got.waiting, /^disposed: /);
     assert.ok(got.gone.every((text) => text.startsWith('disposed: ')), String(got.gone));
+  });
+
+  test('a world in parts', async () => {
+    const said = await run(async () => {
+      const whole = await createMap();
+      whole.add({ positions: [0, 0, 0, 96, 0, 0, 0, 0, 20, 96, 0, 20], indices: [0, 2, 3, 0, 3, 1] }), whole.finish();
+      const part = (i) => ({ low: [i * 32, -10], high: [i * 32 + 32, 30] }), baked = [0, 1, 2].map((i) => whole.bake(part(i))), all = whole.bake().length;
+      const map = await createMap(), from = [3, 0, 10], to = [90, 0, 10], steps = (count) => { for (let i = 0; i < count; ++i) map.update(); };
+      const known = map.loadOverview(whole.bakeOverview(32)), first = map.load(baked[0]), away = map.path(from, to);
+      const crowd = map.crowd(), agent = crowd.add({ at: from, speed: 20, acceleration: 80 }), walk = (count) => { for (let i = 0; i < count; ++i) map.update(), crowd.update(1 / 60); };
+      agent.go(to), walk(240);
+      const waits = [agent.doing, agent.why, agent.at[0]], beside = [map.loaded(from), map.loaded([50, 0, 10])];
+      map.stream(baked[1]), map.stream(baked[2]);
+      const waiting = map.stats.waiting;
+      walk(480);
+      const there = [agent.doing, agent.why], near = map.path(from, to);
+      map.unload(part(1)), steps(60);
+      const gone = map.path(from, to).is, none = map.stream(new Uint8Array(9)).why;
+      return { sizes: baked.reduce((sum, one) => sum + one.length, 0) - all, known: known.ok, first: first.ok, away, waits, beside, waiting, there, near: [near.is, near.missing, near.rest, near.length], gone, none };
+    });
+    assert.ok(said.sizes >= 0 && said.sizes < 200 && said.known && said.first && said.waiting > 10);
+    assert.equal(said.away.is, 'notLoaded'), assert.ok(said.away.missing[0] > 30 && said.away.missing[0] < 42 && Math.abs(said.away.length + said.away.rest - 87) < 4, JSON.stringify(said.away));
+    assert.deepEqual(said.waits.slice(0, 2), ['stopped', 'notLoaded']), assert.ok(said.waits[2] > 25 && said.waits[2] < 40);
+    assert.deepEqual([said.beside, said.there, said.gone], [[true, false], ['arrived', 'nothing'], 'notLoaded']);
+    assert.deepEqual(said.near.slice(0, 3), ['complete', null, 0]), assert.ok(Math.abs(said.near[3] - 87) < 0.1);
+    assert.match(said.none, /cut off or empty/);
   });
 });

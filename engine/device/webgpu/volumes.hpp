@@ -6,6 +6,7 @@
 #include "../hud.hpp"
 #include "../volume.hpp"
 #include "scene-pass.hpp"
+#include "timing.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -180,7 +181,7 @@ class VolumePass {
         if (!steps && !frame.follows)
             return;
         const wgpu::ComputePassDescriptor label{.label = "Fire and smoke"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         const auto over = [&](std::size_t turn, const wgpu::ComputePipeline& program, auto&& group, auto&& when) {
             bool any = false;
             for (std::size_t j = 0; j < frame.jobs.size(); ++j) {
@@ -246,7 +247,7 @@ class VolumePass {
         if (!frame.any())
             return;
         const wgpu::ComputePassDescriptor label{.label = "Light on smoke"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         pass.SetPipeline(light);
         for (std::size_t j = 0; j < frame.jobs.size(); ++j) {
             const auto& job = frame.jobs[j];
@@ -302,7 +303,7 @@ class VolumePass {
         const auto offsetOf = [&](std::size_t j) { return std::uint32_t(offsets[j]); };
         const auto targets = [&](const char* label, std::initializer_list<wgpu::RenderPassColorAttachment> colors, glm::uvec2 size) {
             const wgpu::RenderPassDescriptor desc{.label = label, .colorAttachmentCount = colors.size(), .colorAttachments = colors.begin()};
-            auto pass = encoder.BeginRenderPass(&desc);
+            auto pass = beginPass(encoder, desc);
             pass.SetViewport(0, 0, float(size.x), float(size.y), 0, 1);
             return pass;
         };

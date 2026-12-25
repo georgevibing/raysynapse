@@ -11,7 +11,9 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -30,6 +32,10 @@ using std::clamp;
 using std::sqrt;
 #include "shaders/outline.slang"
 } // namespace outlineMath
+namespace debugMath {
+using std::clamp;
+#include "shaders/debug-draw.slang"
+} // namespace debugMath
 namespace cutawayMath {
 using std::clamp;
 using std::floor;
@@ -625,6 +631,16 @@ void cameraVersions() {
     require(one([](auto&) {}) == 0, "A plain frame needs no optional part");
     require(one([](auto& f) { f.finishBloom.y = 6; }) == PART_RARE, "Inspection view");
     require(one([](auto& f) { f.finishBloom.y = 5; }) == 0, "Finish views read the picture afterwards");
+    require(one([](auto& f) { f.finishBloom.y = 9; }) == 0 && one([](auto& f) { f.finishBloom.y = 33; }) == 0,
+            "The other layers have programs of their own");
+    for (const auto& entry : engine::gpu::pictureLayers()) {
+        const auto layer = entry.layer;
+        const unsigned parts = engine::gpu::detail::layerParts(PART_ALL, int(layer));
+        const bool surface = int(layer) > engine::gpu::Finish::layers && int(layer) < int(engine::gpu::PictureLayer::light);
+        require(parts == (surface ? PART_RARE | PART_COATS | PART_DETAIL | PART_CUTAWAYS | PART_SURFACE | PART_LAYERS
+                          : layer == engine::gpu::PictureLayer::light || layer == engine::gpu::PictureLayer::faults ? PART_ALL | PART_LAYERS : 0u),
+                "A layer of the surfaces has no light in its program");
+    }
     require(one([](auto& f) { f.reserved[0].y = 1; }) == PART_RARE, "Light meter");
     require(one([](auto& f) { f.reserved[1].z = 1; }) == PART_RARE, "Filtered normals");
     require(one([](auto& f) { f.pointIntensity = {0, 0, .1f, 7}; }) == PART_RARE, "Built-in point light");
@@ -1822,7 +1838,7 @@ void finish() {
         rejectFinish({.saturation = bad});
     for (float bad : {-0.01f, 1.01f, nan, inf, -inf})
         rejectFinish({.bloom = bad});
-    for (int bad : {-1, 9, 99})
+    for (int bad : {-1, 19, 31, 34, 99})
         rejectFinish({.debug = bad});
 
     for (float bad : {0.f, -1.f, nan, inf, -inf})
@@ -1877,6 +1893,48 @@ void finish() {
                 !layers.sharesHistory(normals) && layers.sharesHistory(layers) &&
                 gpu::detail::constants(packet, light, layers, 512, UINT32_MAX).finishBloom.y == 8,
             "Layer counts must not enter colour history");
+    {
+        std::set<std::string_view> names;
+        std::set<int> numbers;
+        for (const auto& entry : gpu::pictureLayers()) {
+            require(names.insert(entry.name).second && numbers.insert(int(entry.layer)).second && *entry.shows,
+                    "Every layer has a name and a number of its own");
+            require(gpu::pictureLayerNamed(entry.name) == entry.layer &&
+                        std::string_view(gpu::pictureLayerName(entry.layer)) == entry.name,
+                    "A layer is found by its name");
+            auto shown = base;
+            shown.finish.layer = entry.layer;
+            shown.finish.bloom = .3f;
+            shown.finish.defocus = 4;
+            shown.finish.sharpen = .5f;
+            shown.filterNormals = true;
+            render::ViewInput view;
+            view.sampling = render::Sampling::temporal;
+            gpu::detail::revealLayer(view, shown);
+            gpu::detail::validateFinish(shown.finish);
+            const bool plain = entry.layer == gpu::PictureLayer::finished, light = entry.layer == gpu::PictureLayer::light;
+            const bool surfaces = shown.finish.inspectsSurface(), faults = entry.layer == gpu::PictureLayer::faults;
+            require(shown.finish.debug == int(entry.layer) && (shown.finish.bloom > 0) == plain &&
+                        (shown.finish.defocus > 0) == plain && (shown.finish.sharpen > 0) == plain,
+                    "A layer leaves out what is added to the picture");
+            require((view.sampling == render::Sampling::single) == (surfaces || faults) &&
+                        bool(shown.filterNormals) == !(surfaces || light || faults),
+                    "Values of surfaces are not averaged");
+            require(gpu::detail::constants(packet, gpu::Lighting{}, shown, 512, UINT32_MAX).finishBloom.y ==
+                        float(int(entry.layer)),
+                    "The number of the layer reaches the shaders");
+        }
+        require(gpu::pictureLayers().front().layer == gpu::PictureLayer::finished && names.size() == 21, "All layers are listed");
+        require(!gpu::pictureLayerNamed("nothing") && !*gpu::pictureLayerName(gpu::PictureLayer(20)), "Unknown layers have no name");
+        auto wrong = base;
+        wrong.finish.debug = 20;
+        rejects([&] { gpu::detail::validateFinish(wrong.finish); });
+        auto grey = base, magenta = base;
+        grey.finish.debug = int(gpu::PictureLayer::light);
+        magenta.finish.debug = int(gpu::PictureLayer::faults);
+        require(!grey.sharesHistory(base) && !base.sharesHistory(grey) && !magenta.sharesHistory(grey) && grey.sharesHistory(grey),
+                "Light on grey must not enter the history of the picture");
+    }
     auto dimmer = base;
     dimmer.reflections = .5f;
     require(!dimmer.sharesHistory(base) && dimmer.sharesHistory(base, true) && !layers.sharesHistory(base, true),
@@ -2691,6 +2749,56 @@ void outlines() {
     rejects([&] { gpu::detail::validateQuality(quality); });
 }
 
+// Debug shapes: the constants of both lenses, the maths the shader shares and the setting.
+void debugShapes() {
+    using namespace engine;
+    using debugMath::debugCover;
+    using debugMath::debugHides;
+    for (const float parallel : {0.f, 12.f}) {
+        const render::Perspective lens{.eye = {3, 2, 8}, .forward = glm::normalize(glm::vec3(-.3f, -.2f, -1)), .fovY = .9f,
+                                       .aspect = 16.f / 9, .nearClip = .1f, .farClip = 200, .orthoHeight = parallel};
+        const glm::uvec2 size(1280, 720);
+        const auto frame = gpu::detail::debugFrame(lens, size, 0);
+        // What the vertex program does with a point lands where the camera puts it.
+        for (const glm::vec3 world : {glm::vec3(0), glm::vec3(2, 1, -4), glm::vec3(-3, -1, 1)}) {
+            const auto way = world - glm::vec3(frame.eye);
+            const glm::vec3 seen(glm::dot(way, glm::vec3(frame.right)), glm::dot(way, glm::vec3(frame.up)),
+                                 glm::dot(way, glm::vec3(frame.forward)));
+            const float w = frame.eye.w > 0 ? 1.f : seen.z;
+            const auto clip = lens.projection() * lens.view() * glm::vec4(world, 1);
+            require(glm::length(glm::vec2(seen.x / frame.right.w, seen.y / frame.up.w) / w - glm::vec2(clip) / clip.w) < 1e-4f,
+                    "A debug shape stands where the scene has that point");
+            require(std::abs(seen.z - glm::dot(world - glm::vec3(lens.eye), glm::vec3(lens.forward))) < 1e-4f,
+                    "Its distance is measured as the scene measures its own");
+        }
+        render::DebugDraw shapes;
+        gpu::detail::DebugWork work;
+        shapes.line({0, 0, 0}, {1, 0, 0}).text({0, 0, 0}, "ok");
+        work.prepare(shapes, lens, size);
+        require(work.active() && work.stats.lines == work.records.size() && work.stats.labels == 1, "A view gets its shapes");
+        work.clear();
+        require(!work.active() && work.stats == render::DebugDrawStats{}, "The next one starts empty");
+    }
+    require(debugCover(0, 2) == 1 && debugCover(1, 2) == .5f && debugCover(1.5f, 2) == 0, "A line covers its width");
+    require(!debugHides(0, 50) && !debugHides(10, 10) && !debugHides(9.99f, 10), "Sky and its own surface hide nothing");
+    require(debugHides(9.9f, 10) && debugHides(400, 410) && !debugHides(400, 401), "What stands in front hides, near and far");
+
+    render::DebugDraw shapes;
+    gpu::Effects effects;
+    effects.debugDraw = &shapes;
+    require(effects.sharesHistory({}), "Debug shapes lie over the finished picture");
+    struct Panels final : gpu::LastPass {
+        void draw(const Frame&) override {}
+    } panels;
+    effects.lastPass = &panels;
+    require(effects.sharesHistory({}), "So do the panels of the game");
+    gpu::Quality quality{.photometric = true};
+    quality.debugDraw = true;
+    gpu::detail::validateQuality(quality);
+    quality.photometric = false;
+    rejects([&] { gpu::detail::validateQuality(quality); });
+}
+
 // Soft holes in what hides a place: the setting, the maths the shaders share and the draws it picks.
 void cutaways() {
     using namespace engine;
@@ -2772,6 +2880,7 @@ void cutaways() {
 int main() try {
     lightLayers();
     outlines();
+    debugShapes();
     cutaways();
     widthEdits();
     mixedWidths();

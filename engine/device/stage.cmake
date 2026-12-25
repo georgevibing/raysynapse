@@ -201,6 +201,11 @@ function(engine_stage_outlines target)
     engine_stage_shaders(${target} engine-outline-shaders)
 endfunction()
 
+# Effects::debugDraw. Pair with Quality::debugDraw. See docs/debug-draw.md.
+function(engine_stage_debug_draw target)
+    engine_stage_shaders(${target} engine-debug-draw-shaders)
+endfunction()
+
 # Ambient occlusion. Pair with Quality::ambientOcclusion, and stage host surface shaders with
 # engine_stage_material(... OCCLUSION). See docs/ambient-occlusion.md.
 function(engine_stage_ambient_occlusion target)

@@ -23,14 +23,14 @@
 
 | Path | Ours | Unreal, rays | Unreal, maps | Limit we had set |
 |---|---|---|---|---|
-| Day, street | 0.31 | 0.79 | 0.74 | 0.58 |
-| Day, roofs | 0.33 | 0.71 | 0.65 | 0.57 |
-| Day, close | 0.23 | 0.72 | 0.76 | 0.55 |
-| Night, street | 0.82 | 2.63 | 1.40 | 0.52, missed |
-| Night, roofs | 0.27 | 0.76 | 0.70 | 0.51 |
-| Night, close | 0.66 | 2.80 | 1.27 | 0.44, missed |
+| Day, street | 0.38 | 0.79 | 0.74 | 0.58 |
+| Day, roofs | 0.37 | 0.71 | 0.65 | 0.57 |
+| Day, close | 0.30 | 0.72 | 0.76 | 0.55 |
+| Night, street | 1.12 | 2.63 | 1.40 | 0.52, missed |
+| Night, roofs | 0.44 | 0.76 | 0.70 | 0.51 |
+| Night, close | 0.84 | 2.80 | 1.27 | 0.44, missed |
 
-The limits came from runs of Unreal that traced nothing and were [read too low](engineering/shadows.md#ray-traced-shadows). They were not moved. Against Unreal read right, ours is faster in every view.
+One lamp alone takes 0.23 to 0.40 ms. Other programs used the card a little while these times were taken. An earlier run without them was within 0.07 ms of each. The limits came from runs of Unreal that traced nothing and were [read too low](engineering/shadows.md#ray-traced-shadows). They were not moved. Against Unreal read right, ours is faster in every view.
 
 **Checks**
 
@@ -47,12 +47,56 @@ The limits came from runs of Unreal that traced nothing and were [read too low](
 
 **Found on the way**
 
-- The range of a lamp never reached the pass, so pixels that a lamp cannot light sent rays too. The street at night fell from 1.10 to 0.82 ms.
+- The range of a lamp never reached the pass, so pixels that a lamp cannot light sent rays too. The street at night then took a quarter less.
 - The filter first widened hard edges by a pixel and drew a light rim at night. It now leaves an edge that is sharp as it is.
 - Clear glass would have thrown a black shadow, and a host shader that cuts holes the shadow of a whole body. Glass throws none now, and the maps hold the other.
+- Flat triangles near the edge of light showed as hard dark blocks on the arch and on stones close to a lamp. A ray may now leave its own body again within a pixel of depth. [How that works](engineering/how-it-works.md#ray-traced-shadows) and [what else was tried](engineering/shadows.md#tried-and-left-out).
+- Every new game stopped its first check on a note of the debug layer, about the state in which one buffer was made. There are no notes now.
 - A scene too large for the card had no limit. The trees now take at most half of the memory that is free, and otherwise the maps draw.
 
 **Not tried.** Another make of card, a laptop, and a crowd in which every body has a tree of its own.
+
+## See inside a running game
+
+25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw`, `Finish::layer`, `render::Console`, `render::Log`, `Pipeline::lost`, `Pipeline::memory`, `./dev measure`, `render::TimeControl`, `render::DebugHistory`, `gpu::captureFrames`, `Effects::lastPass` · MacBook Air M5, native and Chromium with WebGPU; Windows in CI with Direct3D 12 on the processor; Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [Picture layers](picture-layers.md) · [Console](console.md) · [Failures](graphics-failures.md) · [Memory](memory.md) · [Slower or not](measure.md) · [Pause and inspect](pause-and-inspect.md) · [Look back](look-back.md) · [RenderDoc and PIX](frame-capture.md) · [Own panels](own-panels.md) · [How it works](engineering/how-it-works.md#the-profiler)
+
+**Outcome.** A game shows where the time of a frame goes, what holds it back and why it stuttered. It draws shapes and words in the world, dimmed behind walls, and the physics shows its colliders, joints, contacts and questions with them. A console changes settings while the game runs, a report says why a graphics card stopped, a list names what fills the memory, and a command tells whether a change made the game slower. The game pauses, steps and goes back through the shapes of the last seconds, says what an object is, hands a frame to RenderDoc or PIX and draws panels of its own. [Physics Yard](../examples/physics-yard/README.md) has them on its keys, listed at the bottom of the picture.
+
+| Check | Result |
+|---|---|
+| Memory and undefined behaviour checks of the profiler, the shapes and the physics views | Clean. The profiler also under a thread check |
+| A recording with threads, passes, counters and a hitch in Perfetto | Opens with a row for each |
+| 487 files of the lobe and shade checks against `main` in Chromium, with everything off | 453 the same to the byte. The other 34 use probe light and differ between two runs of `main` in the same way |
+| Fog and reflection pictures | The same results as `main`, with its known failures |
+| Direct3D 12 on the processor of a CI machine, Physics Yard and Toy Town | The pictures of the Yard are complete at Low and High, and those of the town at High. The debug layer, on for Low, says nothing. Not yet seen on a Windows computer with a graphics card |
+| The same machine, with the shapes of the physics, the triangle layer and the memory list on | All three are there: 54,790 shapes over the coloured triangles, and the names of the buffers with the budget that Windows gives. The other layers have not been looked at on Direct3D 12 |
+| A graphics device that is taken away, on both backends | The report says why. On Windows it also names the steps that had finished, ran or waited |
+| The same game kept and measured again, in turns | Same for the graphics card, within 2% on a quiet computer. The processor, with 1 ms of work, needs a quiet computer |
+| A game with contact shadows against one without | Slower, and it names contact shadows with 0.72 ms as the only part that grew |
+| Picture layers in Physics Yard at High, all of them in turn | Each shows what its name says. The finished picture is back after the last |
+| Picture layers with a surface shader on 4x samples | Compile. Not yet seen |
+| A frame for RenderDoc 1.47 and for PIX 2612.15, on the same CI machine | A file of 35 MB and one of 16 MB. The steps have our names in the first. Nobody has opened either in the window of its tool |
+| Looking back in Physics Yard, with 60,000 shapes in a frame | The shapes of an earlier frame, its notes and its graphs show while the game rests. Shapes are thinned to stay within 64 MB |
+| Dear ImGui 1.93.1 in a new game, with the code of the guide | A slider and a panel move with the mouse in Chromium, and the camera stays still. On the CI machine Direct3D 12 draws the panel at Low and High, and the debug layer, on for Low, says nothing. No HDR display was tried |
+| Memory of Physics Yard at High, 1280 by 720, in Chromium | 365 MB. Draw records 89 MB, the history of the picture 70 MB, the sun map 64 MB |
+
+| Cost | Native | WebAssembly |
+|---|---:|---:|
+| A zone while nothing records | 1.5 ns | 2.9 ns |
+| A zone while recording | 55 to 66 ns | about 100 ns |
+| The panel, for each frame | | 0.02 ms |
+| 14,142 records of physics shapes at 1280 by 720 | | 0.28 ms of the graphics card |
+| Keeping a frame with 300 moving lines to look back at | 0.004 ms | 0.010 ms |
+| The same with 3,000 lines | 0.040 ms | 0.081 ms |
+| The same with 30,000 lines | 0.404 ms | 0.831 ms |
+
+**Found on the way.** The raw times of the passes overlap on this graphics card and counted some moments twice. Each pass now gets the time that it adds. Chromium gives several zones the same start, so the tree follows the order in which they ended. Bodies with a moved weight or another size were missing from the old lines of the physics too.
+
+**Layers and Apple's compiler.** The first version had the layers in every camera program. The marks check then failed on a Mac: the Metal compiler stopped with a fatal error in the program for a cut-out surface shader, twice in a row. The layers now have programs of their own, made on demand, and the check passes. `light` needs about a second when it is first shown, layers of the surfaces less.
+
+**A full world hid the tools.** Physics Yard filled the list of shapes, and then the console and the profiler had no room left. What is drawn on the screen has room of its own now.
+
+**Numbers from yesterday.** The first `./dev measure` saved its times and compared with them later. The same build then came out as slower on a laptop that had become warm. It now keeps the build and plays both in turns.
 
 ## Contact shadows from lamps
 
@@ -133,15 +177,17 @@ Whole frames in Chromium grew by 0.06 to 0.63 ms with four lamps, and two runs w
 
 | Crowd | There | The last one after | Overlap |
 |---|---|---:|---:|
-| 20 through a door | 20 | 16.1 s | 1% |
+| 20 through a door | 20 | 18.4 s | 3% |
 | 50 around a corner | 50 | 19.2 s | 0% |
-| 80 in a corridor, half of them against the others | 80 | 52.2 s | 14% |
+| 80 in a corridor, half of them against the others | 80 | 48.8 s | 14% |
 | 200 at a crossing, from four sides | 200 | 43.4 s | 1% |
 | 250 across a circle, each to the other side | 250 | 35.0 s | 14% |
 | 100 to one place | 100 | 4.3 s | |
 | 40 with stepping stones near and a bridge further away | 40 | 54.4 s | |
 
 Nobody stood still for longer than 0.9 s on the way. In the last row 18 took the stones and the others the bridge, because the queue counts. Over the stones alone it would take 80 s.
+
+**Places that are taken.** Four people stand close around a goal, at four distances, and one more is sent there from 16 sides. In 6 of 64 cases it stood in front of them and never said that it had arrived. Now it does in all of them, after 11 s at the latest, and moves up when there is room.
 
 **Speed.** One processor thread. The town has 8 by 8 blocks, 180 m on a side, with 40,000 triangles and 9,090 polygons of ground.
 
@@ -171,15 +217,69 @@ The limit is 2 ms of an `update` natively and 4 ms in the browser. There a tile 
 
 In WebAssembly the longest step in 500 m was 1.6 ms for `find` and 4.2 ms after an obstacle, whose tile is built on the same thread there. Other work was running on the computer.
 
-**Download.** The TypeScript module has 109 kB with Brotli. The limit was 105. The first version had 103, and the corrections and long searches in parts took the rest.
+**Hundreds with one goal.** 1,000 people anywhere in the town ask for the way to its middle in the same step. Before, each had a search of its own.
+
+| | 180 m | 500 m |
+|---|---:|---:|
+| Everybody has a way after, before | 134 steps | 1,528 steps |
+| Now | 34 steps | 245 steps |
+| Work for all of them, before and now | 23, 5.9 ms | 267, 41 ms |
+| The longest step | 0.6 ms | 0.9 ms |
+
+The ways are as long as those of single searches, to 0.1%. If every one of them has a place of its own within 4 m of the middle they are 0.2% longer on average and 4% at most. In WebAssembly the town of 180 m takes 9.9 ms in all. 1,000 people who hunt somebody through a town of 300 m were 47 m away on average after half a minute. Before it was 70 m. A frame takes 0.73 ms, and took 0.69 ms.
+
+**Several bodies.** The town of 180 m again, built on one thread. The dog has a radius of 0.2 m, the giant 0.9 m. A box is put down in 40 places, and all bodies get their new ground in the same step.
+
+| | One person | Who can crouch | Person and giant | Person, dog and giant |
+|---|---:|---:|---:|---:|
+| Cells | 10 cm | 10 cm | 10 cm | 6.7 cm |
+| To build all of it | 0.53 s | 0.58 s | 1.1 s | 3.6 s |
+| Memory, and as a file | 2.5, 5.2 MB | 2.5, 5.2 MB | 4.1, 11.7 MB | 9.4, 36 MB |
+| 1,000 agents for one frame, native | 0.31 ms | 0.37 ms | 0.37 ms | 0.38 ms |
+| The same in WebAssembly | 0.46 ms | 0.54 ms | 0.55 ms | 0.57 ms |
+| A box is in the ground after | 3.4 steps | 3.5 steps | 8.0 steps | 10.6 steps |
+| The longest step then, native and WebAssembly | 2.1, 2.2 ms | 2.3, 2.6 ms | 2.1, 2.2 ms | 4.5, 8.4 ms |
+
+The ground, 1,200 ways and the overviews of three bodies in one map are those of three maps with one body each, to the last bit. With three bodies the longest step was 13.9 ms at first, because the plan counted every tile alike. It goes by the size of a tile and by how broken up its ground is now. 36 dogs, people and giants who cross each other among pillars are there after 11.7 s and never overlap.
+
+Whoever stands upright in a map with crouching has the ground of a map without it: 6,000 places in a town agree, and ways differ by 0.1% at most. Twelve people go through a duct of 1.3 m at 1.8 m/s, and each is down at least half a metre before it.
+
+**Ground that moves.** 200 people wander about on a deck of 120 by 30 metres with 24 huts, for 50 seconds. The same deck lies on land, or sails and turns. Other work was running on the computer.
+
+| | Native | WebAssembly |
+|---|---:|---:|
+| On land, median and 99% of a frame | 0.21, 0.31 ms | 0.23, 0.38 ms |
+| On the ship | 0.15, 0.23 ms | 0.21, 0.35 ms |
+| To drive the ship | 6 ns | 15 ns |
+| `nearest` in a map with 0, 10 and 100 platforms | 0.15, 0.36, 1.8 µs | 0.26, 1.0, 6.9 µs |
+
+A crowd of 20 on a ship that sails, turns and rolls has the same places on deck in all of 1,200 steps as on one at rest, to the last bit. Ten people change floors with one lift, and the lift of the recipe takes 18 people between three floors in 83 s. In Toy Town a raft carries people over the river, and the player rides along.
+
+**A world in parts.** Parts of 64 m around a player who crosses the town of 500 m in 40 s, with 200 people on errands. 1,500 of 6,241 tiles are there at once.
+
+| | Native | WebAssembly |
+|---|---:|---:|
+| One frame of map and crowd, median, 99% and longest | 0.11, 0.49, 0.81 ms | 0.19, 0.74, 1.2 ms |
+| A question for a way across the town, longest | 0.30 ms | 0.42 ms |
+
+The overview has 389 kB for 500 m, 119 kB with Brotli, and 1.6 MB for 1 km. That one takes 3.5 s to make and 1.3 ms to read. A part of 64 m has 0.7 MB, and 0.12 MB with Brotli.
+
+1,440 ways in worlds of which random parts are missing were compared with the whole world. None that exists was called impossible, and with an overview none that is impossible was called missing. What is said to be left was 1.01 times the truth on average and 1.97 times at most. Somebody who loads only the parts around walked across the world in the same time as somebody who has all of it. After 60 rounds of loading and unloading no table had grown by more than a tenth, and the ground was the same to the last bit.
+
+The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest were questions for ways that are not complete, which looked at the edge of every tile and did not count as work.
+
+**Download.** The TypeScript module has 142 kB with Brotli. The limit was 105. The first version had 103, corrections and long searches in parts took 6, a world in parts 10, and ships, one search for hundreds and several bodies 23. A page that does not import it downloads nothing of it.
 
 **Found on the way**
 
+- Random worlds whose parts come and go said "no way" six times in about 400 worlds where there was one. A line of sight that ends within a millimetre of a wall's corner forgot that one can turn there, and 15 m further on that hid a door. An opening in the line of a wall was not seen when the part beside it was made at another time. A start that is a rounding error beside a corner sent the search around that corner until it gave up: 1,107 of 27,081 such starts found nothing, and now all do. 2,392 ways through rooms on corridors are as long back as there, and each one is as long from any of its corners.
+- Somebody whose goal was at a wall stood 10 cm beside it for good if anybody else was near.
 - People kept queueing at the stepping stones of Toy Town after the bridge came down. An agent now looks for a better way when something opens, and a queue has a price.
 - The floor inside of closed houses is ground too, and errands led there. `random` takes a place to start from now, and gives only what can be reached.
 - Detailed models made new obstacles wait for up to four seconds, because the plan expected 27 times the work that a triangle takes.
 - Loading a saved crowd could crash when somebody waited for a link. The new test for queues found it.
 - An independent review with random worlds and random orders found 15 mistakes, most of them on links: an agent that got a new goal, a stop, a load or a changed ground at the wrong moment could hang or crash. Each has a test now. After that, 400 more random worlds ran without a crash. In three of them somebody stood before a place that others had filled.
+- Somebody could not find a way that is there, once in tens of thousands of random questions. Three zones across each other gave a polygon that bends inwards, one in 240,000 tiles, and a line of sight ran around in it. Such a tile is drawn again now with every cell of its outline, as already happens when an outline crosses itself. And a line that leaves a polygon where several of its sides lie in one line could take the wrong one and report a wall beside its way.
 - A runner at 8 m/s overshot a sharp corner, came back and overshot it again, for ever. Whoever is past a corner looks for the way from there now.
 
 **Not tried.** Safari, a phone, and levels of more than two kilometres. Moving ground, links that place themselves and ways through air and water come later.

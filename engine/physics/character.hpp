@@ -71,6 +71,8 @@ class Character {
     [[nodiscard]] float height() const;
     [[nodiscard]] Body body() const;      // Stands for it in the world: rays and triggers find it. Give it to Filter::ignore.
     [[nodiscard]] const CharacterSettings& settings() const;
+    // Its outline, green on the ground and yellow in the air, where it goes, what it stands on, and its speed in words.
+    void draw(render::DebugDraw& draws, const Picture& picture = {}) const;
 
   private:
     struct Walker;

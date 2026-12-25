@@ -153,6 +153,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
 - `bool focusBlur = false` — Draw Finish::defocus in near and far layers after the resolve: wider, smoother and with the light of small lamps kept. Requires outputPass and engine_stage_focus. About 7 bytes a pixel of each view that blurs, from its first blurred frame on.
 - `unsigned outlineSamples = 0` — Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires photometric raster and engine_stage_outlines.
+- `bool debugDraw = false` — Reserve Effects::debugDraw. Requires photometric raster and engine_stage_debug_draw.
 - `bool screenReflections = false` — Reserve screen-space reflections of the previous frame for Effects::screenReflections. Requires photometric raster and engine_stage_reflections.
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
 - `unsigned sunCascades = 0` — Fitted cascades at construction. Zero for both leaves page selection to the caller.
@@ -178,7 +179,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `float contrast = 1` — Display-linear contrast about 0.18 in [0.5, 2].
 - `float saturation = 1` — Display-linear chroma scale in [0, 2].
 - `float bloom = 0` — Local HDR bloom in [0, 1].
-- `int debug = 0` — 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
+- `PictureLayer layer = PictureLayer::finished` — Show one layer of the picture.
+- `int debug = 0` — The number of a PictureLayer, for code from before `layer`. A layer wins.
 - `float focusDistance = 1` — Depth in metres that stays sharp. See docs/game-optics.md.
 - `float defocus = 0` — Focus blur: radius in pixels at an endless distance, in [0, 128].
 - `float shutter = 0` — Motion blur: how many frames of motion one streak covers, in [0, 8].
@@ -187,7 +189,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `BloomFilter bloomFilter = BloomFilter::local` — pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom). Requires Quality::bloomPyramid. local keeps the original filter.
 - `float sharpen = 0` — Contrast-adaptive sharpening of the finished scene in [0, 1], before bloom and the HUD. Zero turns it off. Requires Quality::outputPass.
 - `void blur(const render::LensBlur& lens)` — Takes the focus and motion blur of a camera lens, as camera::Director::frame gives them.
-- `bool inspectsSurface() const`
+- `bool inspectsSurface() const` — Whether the camera shows a value of the surfaces, without any light.
 
 ### `engine::gpu::Effects`
 - `glm::vec3 center{0}` — World-space focus point (metres) for the non-cascaded sun shadow map.
@@ -226,6 +228,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `std::array<Outline, maxOutlines> outlines{}` — Lines around chosen draws, also through what hides them. Needs Quality::outlineSamples.
 - `float outlineMargin = .05f` — Metres in front of a draw from which something counts as hiding it.
+- `const render::DebugDraw* debugDraw = nullptr` — Shapes and words to draw over this view. Borrowed until the draw call returns. Null draws none. Needs Quality::debugDraw.
+- `LastPass* lastPass = nullptr` — Your own drawing over everything else in the window, such as a panel of Dear ImGui. Borrowed until the draw call returns.
 - `std::array<Cutaway, maxCutaways> cutaways{}` — Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that has to stay in sight.
 - `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
 - `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.
@@ -287,6 +291,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 ### `engine::gpu::Pipeline`
 - `Pipeline(render::Scene& scene, const Config& config, Quality quality = {})`
 - `std::string adapter() const` — Active GPU adapter description string.
+- `std::optional<LostDevice> lost() const` — What is known about the graphics card if it has stopped. From then on every frame throws DeviceLost with the same report.
+- `render::MemoryReport memory() const` — What lies in memory now, by name with Config::trackMemory. Sorts a list, so ask once a second and not in every frame.
+- `void loseDevice()` — Ends the graphics device as a failing driver would, without harm, to see what your game does then.
 - `TextureStats textureStats() const` — Uploaded texture counts, memory bytes and selected compression formats.
 - `render::CompressionSupport compressionSupport() const` — Hardware block-compression support detected on this adapter.
 - `render::Texture prepareTexture(const render::Texture& image) const` — The image in the format this device draws.
@@ -311,6 +318,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `TemporalState temporalState() const noexcept` — Last submitted view (window or target). Zero extent before the first successful draw.
 - `ReflectionState reflectionState() const noexcept`
 - `OutlineState outlineState() const noexcept` — What Effects::outlines drew in the last submitted view.
+- `render::DebugDrawStats debugDrawStats() const noexcept` — What Effects::debugDraw drew in the last submitted view, and what it left out.
 - `bool hasScreenReflections() const noexcept` — True when this pipeline reserved the previous-frame screen tracer.
 - `bool hasLobes() const noexcept`
 - `bool hasScatterBlur() const noexcept` — True when this pipeline reserved Quality::scatterBlur.
@@ -337,6 +345,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `MaterialMapVersion cacheMaterialMaps(std::span<const MaterialMap> maps)` — A fresh nonempty replacement. A stale, foreign or unsubmitted version returns false without changing state.
 - `bool selectMaterialMaps(const MaterialMapVersion& version, bool enabled)`
 - `SceneStorage edit(const render::SceneEdit& change)` — The caller appended to the scene or rewrote part of it. Call between frames, after changing the arrays and before the next draw. Returns without waiting for the GPU: frames already submitted finish with the old data, and storage they still read is released when they are done. Throws std::invalid_argument before anything changes when the edit is not usable, and std::length_error naming the limit when the scene outgrows the device. D3D12 reports texture data that does not match its size as std::runtime_error, also before any change. Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. With Quality::skinning, add or remove the actor before the call. A setup that did not follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a storage buffer throws std::length_error, both before anything changes.
+- `PictureLayer layerShown() const noexcept` — The layer in the last picture.
+- `bool shows(PictureLayer layer) const` — Whether this pipeline can show a layer, and the next one that it can show, for a key that goes through them.
+- `PictureLayer layerAfter(PictureLayer layer) const`
 - `std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers, const render::Terrain& terrain)` — Textured layers for terrain drawn with `material`, which must select terrainLayersShader in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps into three texture arrays, the terrain's weight map into a texture sampled per pixel and the factors into a small buffer; the host can free its data after the call. Between frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming the layer and field (render::checkTerrainLayers), the material or the setting before anything changes. At most 4 materials; calling it again for a material replaces its layers. Returns the bytes uploaded. Needs Tracing::raster and Quality::materialMaps = false.
 - `std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows)` — Send a rectangle of the terrain's weight map after Terrain::paint changed it, in samples. Between frames. Does not wait for the GPU. Returns the bytes uploaded, 4 a sample.
 - `std::uint64_t paint(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride = 0)` — Write a rectangle of a picture from Quality::hostPictures, for the next frame and every one after it. Between frames, as often as you like. `pixels` holds the rows from the first, 1 byte a texel for Picture::r8 and 4 for rgba8, and is free after the call. With `stride`, the texels from one row to the next, it can be a part of a larger array. Does not wait for the GPU. Throws std::invalid_argument before anything changes. Returns the bytes taken.

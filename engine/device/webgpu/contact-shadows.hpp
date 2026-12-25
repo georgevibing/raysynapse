@@ -6,6 +6,7 @@
 #include "scene-pass.hpp"
 #include "../contact-shadows.hpp"
 #include "../output.hpp"
+#include "timing.hpp"
 #include <array>
 #include <functional>
 #include <vector>
@@ -23,7 +24,7 @@ class ContactPass {
         using namespace wgpu;
         gpu = device;
         if (!constants) {
-            const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS * LIGHTS};
+            const BufferDescriptor frames{.label = "Contact shadows", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS * LIGHTS};
             constants = gpu.CreateBuffer(&frames);
             groups.resize(SLOTS);
         }
@@ -69,7 +70,7 @@ class ContactPass {
             }
         }
         const wgpu::ComputePassDescriptor label{.label = "Contact shadows"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         const auto run = [&](const wgpu::ComputePipeline& program, unsigned which, unsigned count) {
             constexpr auto row = gpu::detail::contactRow;
             pass.SetPipeline(program);

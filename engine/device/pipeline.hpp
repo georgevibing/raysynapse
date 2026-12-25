@@ -8,7 +8,11 @@
 #include "light-points.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
+#include "last-pass.hpp"
+#include "lost-device.hpp"
 #include "outline.hpp"
+#include "picture-layers.hpp"
+#include "debug-draw.hpp"
 #include "cutaway.hpp"
 #include "output.hpp"
 #include "focus.hpp"
@@ -21,6 +25,8 @@
 #include <map>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
+#include "../render/memory.hpp"
+#include "../render/profile.hpp"
 #include "../render/shadow-pages.hpp"
 #include "../render/body-shade.hpp"
 #include "../render/renderer.hpp"
@@ -337,6 +343,9 @@ struct Quality {
     // Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires
     // photometric raster and engine_stage_outlines. See docs/outlines.md.
     unsigned outlineSamples = 0;
+    // Reserve Effects::debugDraw. Requires photometric raster and engine_stage_debug_draw. Costs nothing in a
+    // frame without shapes. See docs/debug-draw.md.
+    bool debugDraw = false;
     // Reserve screen-space reflections of the previous frame for Effects::screenReflections.
     // Requires photometric raster and engine_stage_reflections. See docs/reflections.md.
     bool screenReflections = false;
@@ -399,7 +408,9 @@ struct Finish {
     float contrast = 1;    // Display-linear contrast about 0.18 in [0.5, 2].
     float saturation = 1;  // Display-linear chroma scale in [0, 2].
     float bloom = 0;       // Local HDR bloom in [0, 1].
-    int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
+    // Show one layer of the picture. The pipeline leaves out what would change it, such as fog or blur.
+    PictureLayer layer = PictureLayer::finished;
+    int debug = 0;         // The number of a PictureLayer, for code from before `layer`. A layer wins.
     float focusDistance = 1;  // Depth in metres that stays sharp. See docs/game-optics.md.
     float defocus = 0;        // Focus blur: radius in pixels at an endless distance, in [0, 128].
     float shutter = 0;        // Motion blur: how many frames of motion one streak covers, in [0, 8].
@@ -419,7 +430,8 @@ struct Finish {
     void blur(const render::LensBlur& lens) {
         focusDistance = lens.focusDistance, defocus = lens.defocus, shutter = lens.shutter, maxBlurPixels = lens.maxBlurPixels;
     }
-    [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip || debug == layers; }
+    // Whether the camera shows a value of the surfaces, without any light.
+    [[nodiscard]] bool inspectsSurface() const { return debug >= shadedNormals && debug < int(PictureLayer::light); }
     bool operator==(const Finish&) const = default;
 };
 
@@ -501,6 +513,12 @@ struct Effects {
     // Needs Quality::outlineSamples. See docs/outlines.md.
     std::array<Outline, maxOutlines> outlines{};
     float outlineMargin = .05f; // Metres in front of a draw from which something counts as hiding it.
+    // Shapes and words to draw over this view. Borrowed until the draw call returns. Null draws none. Needs
+    // Quality::debugDraw. See docs/debug-draw.md.
+    const render::DebugDraw* debugDraw = nullptr;
+    // Your own drawing over everything else in the window, such as a panel of Dear ImGui. Borrowed until the draw
+    // call returns. Views into a render target do not call it. See docs/own-panels.md.
+    LastPass* lastPass = nullptr;
     // Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that
     // has to stay in sight. Shadows stay whole. See docs/cutaways.md.
     std::array<Cutaway, maxCutaways> cutaways{};
@@ -534,7 +552,7 @@ struct Effects {
     // strength) changes the scene colour smoothly and keeps history, like fog.
     [[nodiscard]] bool sharesHistory(Effects previous, bool reflectionsReserved = false) const {
         if (finish.debug != previous.finish.debug &&
-            (finish.inspectsSurface() || previous.finish.inspectsSurface()))
+            (finish.debug >= Finish::shadedNormals || previous.finish.debug >= Finish::shadedNormals))
             return false;
         previous.finish = finish;
         previous.exposure = exposure; // The output pass rescales history as exposure adapts.
@@ -547,6 +565,8 @@ struct Effects {
         previous.screenReflections = screenReflections; // Reflections read history, they keep none.
         previous.outlines = outlines; // Drawn over the finished picture.
         previous.outlineMargin = outlineMargin;
+        previous.debugDraw = debugDraw;
+        previous.lastPass = lastPass;
         previous.cutaways = cutaways; // They follow somebody who walks. The resolve settles each pixel.
         if (continuousLighting && previous.continuousLighting)
             previous.environmentScale = environmentScale; // Dims smoothly, like the other lights.
@@ -556,6 +576,8 @@ struct Effects {
     }
 };
 namespace detail {
+// Prepares a view for Finish::layer: takes its number and turns off what would falsify the layer.
+void revealLayer(render::ViewInput& input, Effects& effects);
 // Whether a view with these effects blurs what lies out of focus. Inspection and measurements stay sharp.
 inline bool defocuses(const Effects& effects) noexcept {
     return effects.finish.defocus > 0 && effects.finish.debug == 0 && effects.measurement == Measurement::none;
@@ -664,6 +686,14 @@ class Pipeline final {
 
     // Active GPU adapter description string.
     [[nodiscard]] std::string adapter() const;
+    // What is known about the graphics card if it has stopped. From then on every frame throws DeviceLost with
+    // the same report. Make a new Pipeline to go on, in a browser with a new GPUDevice from the page.
+    [[nodiscard]] std::optional<LostDevice> lost() const;
+    // What lies in memory now, by name with Config::trackMemory. Sorts a list, so ask once a second and not in
+    // every frame.
+    [[nodiscard]] render::MemoryReport memory() const;
+    // Ends the graphics device as a failing driver would, without harm, to see what your game does then.
+    void loseDevice();
     // Uploaded texture counts, memory bytes and selected compression formats.
     [[nodiscard]] TextureStats textureStats() const;
     // Hardware block-compression support detected on this adapter.
@@ -725,6 +755,8 @@ class Pipeline final {
     [[nodiscard]] ReflectionState reflectionState() const noexcept { return activeReflection; }
     // What Effects::outlines drew in the last submitted view.
     [[nodiscard]] OutlineState outlineState() const noexcept { return activeOutline; }
+    // What Effects::debugDraw drew in the last submitted view, and what it left out.
+    [[nodiscard]] render::DebugDrawStats debugDrawStats() const noexcept { return activeDebug; }
     // True when this pipeline reserved the previous-frame screen tracer.
     [[nodiscard]] bool hasScreenReflections() const noexcept { return screenReflections; }
     [[nodiscard]] bool hasLobes() const noexcept { return preparedOptions.active[unsigned(detail::Option::Quality_lobes)]; }
@@ -829,6 +861,12 @@ class Pipeline final {
     // storage buffer throws std::length_error, both before anything changes.
     SceneStorage edit(const render::SceneEdit& change);
 
+    // The layer in the last picture. A browser keeps the finished one until it has compiled a new layer.
+    [[nodiscard]] PictureLayer layerShown() const noexcept { return activeLayer; }
+    // Whether this pipeline can show a layer, and the next one that it can show, for a key that goes
+    // through them. After the last comes the finished picture. See Finish::layer.
+    [[nodiscard]] bool shows(PictureLayer layer) const;
+    [[nodiscard]] PictureLayer layerAfter(PictureLayer layer) const;
     // Textured layers for terrain drawn with `material`, which must select terrainLayersShader
     // in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps
     // into three texture arrays, the terrain's weight map into a texture sampled per pixel
@@ -1037,6 +1075,7 @@ class Pipeline final {
         detail::VertexMotion motion;
         std::vector<detail::Outlined> outlined; // Every visible draw with an outline, in scene order.
         detail::OutlineWork outline;
+        detail::DebugWork debug;
         // A changed generation has no correspondence, even when it replaces
         // a surface at the same depth. A whole-view cut already rejects history.
         void invalidateMotion(unsigned id) {
@@ -1170,6 +1209,7 @@ class Pipeline final {
     RayShadowState activeRays;
     unsigned activeContactLamps = 0;
     ScatterMode activeScatter = ScatterMode::none;
+    PictureLayer activeLayer = PictureLayer::finished;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
     bool patchesReserved = false;
     std::vector<IndirectSurface> patches;
@@ -1294,6 +1334,7 @@ class Pipeline final {
     unsigned volumeLayer = 1;       // Scene pixels across a pixel of the layer in the last view.
     std::uint64_t volumeStorage = 0; // Bytes of the volumes and their layer.
     OutlineState activeOutline{};
+    render::DebugDrawStats activeDebug{};
     unsigned outlineSamples = 0;
     void prepareOutlines(Packet& packet, const Effects& effects, const render::Perspective& camera, glm::uvec2 size);
     void applyOutput(const Output& output);
@@ -1301,11 +1342,18 @@ class Pipeline final {
     // Slot 0 is the window, slot 1 + i render target i.
     [[nodiscard]] std::optional<ExposureReading> reading(unsigned slot) const;
     [[nodiscard]] std::optional<ExposureReading> manualReading(const History& history) const;
+    [[nodiscard]] double graphicsBytes() const; // In use now, for the profiler. 0 when that is not known.
     template <class Policy>
     void run(render::Renderer<1, Packet>& active, History& history, unsigned target, unsigned w,
              unsigned h, render::ViewInput input, const Lighting& lighting, Effects effects,
              Policy&& policy, const render::Bend* bend, FrameStats::Totals* stats,
              FieldFrame field = {}) {
+        const render::Zone zone(target == UINT32_MAX ? render::ProfileName("Draw") : render::ProfileName("Draw a render target"));
+        detail::revealLayer(input, effects);
+        auto* const profiler = render::Profiler::active();
+        FrameStats::Totals counted;
+        if (profiler && !stats)
+            stats = &counted;
         field.validate(fieldProgram);
         input.cut |= input.shot && input.shot != history.shot;
         if (!field.inputs.empty() && effects.measurement != Measurement::none)
@@ -1442,8 +1490,10 @@ class Pipeline final {
         // would destroy or desynchronize the view being prepared.
         output.outlined.clear();
         output.outline.clear();
+        output.debug.clear();
         const auto& packet = [&]() -> decltype(auto) {
             const Preparing guard(preparing);
+            const render::Zone choosing("Choose what to draw");
             return active.prepare(input, {sun}, std::forward<Policy>(policy));
         }();
         output.accumulate = integrate && output.unchangedSurfaces;
@@ -1469,6 +1519,8 @@ class Pipeline final {
             prepareHidden(output, effects);
             if (!output.outlined.empty())
                 prepareOutlines(output, effects, input.camera, {w, h});
+            if (effects.debugDraw)
+                output.debug.prepare(*effects.debugDraw, input.camera, {w, h});
             output.receivers.clear();
             output.panes.clear();
             if (reflecting)
@@ -1506,7 +1558,10 @@ class Pipeline final {
                 if (output.store)
                     prepareGeometryPages(output);
             }
-            if (submit(packet, lighting, effects, stats)) {
+            render::Zone recording("Record commands");
+            const bool submitted = submit(packet, lighting, effects, stats);
+            recording.end();
+            if (submitted) {
                 volumePlan.recorded();
                 activeTemporal = packet.temporal;
                 activeTemporal.recovering = packet.view.recovering;
@@ -1521,6 +1576,7 @@ class Pipeline final {
                 activeFocus = !detail::defocuses(effects)  ? FocusTechnique::none
                               : focusReserved ? FocusTechnique::layered : FocusTechnique::compact;
                 activeOutline = {unsigned(packet.outline.draws.size()), packet.outline.area, outlineSamples};
+                activeDebug = packet.debug.stats;
                 activeReflection.draws = unsigned(packet.receivers.size() + packet.panes.size());
                 for (const auto* list : {&packet.receivers, &packet.panes})
                     for (const auto id : *list)
@@ -1561,6 +1617,15 @@ class Pipeline final {
                     if (!stats->opaque.saturated && !stats->transparent.saturated && pixels <= FrameStats::limit) {
                         stats->views = 1;
                         stats->pixels = pixels;
+                        if (profiler) {
+                            profiler->count("Draws", double(stats->opaque.calls + stats->transparent.calls));
+                            profiler->count("Triangles", double(stats->opaque.triangles + stats->transparent.triangles));
+                            profiler->count("Objects", double(stats->opaque.instances + stats->transparent.instances));
+                            if (const auto bytes = graphicsBytes())
+                                profiler->count("Graphics MB", bytes / 1048576);
+                            if (const auto waiting = compiling())
+                                profiler->count("Shaders to compile", double(waiting));
+                        }
                     }
                 }
             } else {

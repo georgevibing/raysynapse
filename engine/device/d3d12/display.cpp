@@ -1,4 +1,5 @@
 #include "display.hpp"
+#include "../../render/profile.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -145,7 +146,9 @@ void Display::present(Context& context, bool vsync) {
     if (!swap)
         return;
     const auto flags = (!vsync && context.tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0U;
+    render::Zone showing("Show the picture", render::ZoneKind::wait);
     const auto hr = swap->Present(vsync ? 1U : 0U, flags);
+    showing.end();
     if (FAILED(hr)) {
         context.diagnostics();
         check(context.gpu->GetDeviceRemovedReason(), "Present device status");

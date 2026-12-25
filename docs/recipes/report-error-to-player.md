@@ -36,4 +36,5 @@ When a budget limit or invalid reload hits, the game continues rendering its las
 ## Likely mistakes
 
 - **Letting `Stage::load()` or `Stage::spawn()` throw uncaught from `update()`**: an uncaught exception aborts the frame loop (`RS-RUN-EXCEPTION`) instead of recovering.
+- **Treating a stopped graphics card like a small mistake**: `engine::gpu::DeviceLost` means that no frame will follow. [Its report](../graphics-failures.md) says why.
 - **Swallowing `host::Lost`**: when `host::restartRenderer()` throws `host::Lost`, there is no live renderer left — let `host::Lost` propagate so the host closes cleanly.

@@ -156,7 +156,7 @@ A game with a window library or a test makes `Devices` without a window. Add dev
 
 - **A page sees no gamepad** until the player presses a button on it.
 - **Some keys belong to the system.** Browsers keep Ctrl+W, Ctrl+T and Ctrl+N, and Windows keeps its own key. With Ctrl, Alt or Cmd a key goes to the browser, unless one of your actions uses that one.
-- **Typing.** This is no text field. In a page, keys typed into one do not reach the game.
+- **Typing.** This is no text field, but `devices.write(true)` makes `devices.typed()` return what the player writes, as their keyboard makes it. It opens no keyboard on a touchscreen. In a page, keys typed into a text field do not reach the game.
 - **Not there yet.** Gyros, touchpads as pointers, lights, adaptive triggers and force feedback of wheels.
 - **Tested so far** with real keys, mice and window messages, and with gamepads that a test pretends to have. The [test log](progress.md#play-with-gamepads-and-touch) says what nobody has tried.
 

@@ -37,10 +37,17 @@ static Hit hit(const WorldData& world, const JPH::BodyID& id, const JPH::SubShap
 static bool asked(glm::vec3 from, glm::vec3 way) {
     return finite(from) && finite(way) && way != glm::vec3(0);
 }
+void WorldData::note(Question question) const {
+    const std::scoped_lock lock(questionGuard);
+    if (questions.size() >= mostQuestions)
+        questions.erase(questions.begin(), questions.begin() + mostQuestions / 8);
+    questions.push_back(std::move(question));
+}
 } // namespace detail
 using namespace detail;
 
-std::optional<Hit> World::ray(glm::vec3 from, glm::vec3 way, const Filter& filter) const {
+// Each question has its answer here. The public ones below also note it for draw().
+static std::optional<Hit> askRay(const WorldData* data, glm::vec3 from, glm::vec3 way, const Filter& filter) {
     const std::shared_lock lock(data->guard);
     if (!asked(from, way))
         return std::nullopt;
@@ -56,7 +63,7 @@ std::optional<Hit> World::ray(glm::vec3 from, glm::vec3 way, const Filter& filte
         normal = -normal;
     return hit(*data, found.mBodyID, found.mSubShapeID2, to(JPH::Vec3(at)), normal, found.mFraction * to(way).Length());
 }
-std::vector<Hit> World::through(glm::vec3 from, glm::vec3 way, const Filter& filter) const {
+static std::vector<Hit> askThrough(const WorldData* data, glm::vec3 from, glm::vec3 way, const Filter& filter) {
     const std::shared_lock lock(data->guard);
     std::vector<Hit> out;
     if (!asked(from, way))
@@ -80,7 +87,7 @@ std::vector<Hit> World::through(glm::vec3 from, glm::vec3 way, const Filter& fil
     }
     return out;
 }
-std::optional<Hit> World::sweep(const Shape& shape, const Pose& from, glm::vec3 way, const Filter& filter) const {
+static std::optional<Hit> askSweep(const WorldData* data, const Shape& shape, const Pose& from, glm::vec3 way, const Filter& filter) {
     const std::shared_lock lock(data->guard);
     const auto turn = unit(from.turn);
     if (!shape.solid() || !turn || !asked(from.at, way))
@@ -97,7 +104,7 @@ std::optional<Hit> World::sweep(const Shape& shape, const Pose& from, glm::vec3 
     const auto normal = -found.mHit.mPenetrationAxis.NormalizedOr(to(way).Normalized());
     return hit(*data, found.mHit.mBodyID2, found.mHit.mSubShapeID2, to(found.mHit.mContactPointOn2), to(normal), found.mHit.mFraction * to(way).Length());
 }
-std::vector<Body> World::overlap(const Shape& shape, const Pose& pose, const Filter& filter) const {
+static std::vector<Body> askOverlap(const WorldData* data, const Shape& shape, const Pose& pose, const Filter& filter) {
     const std::shared_lock lock(data->guard);
     std::vector<Body> out;
     const auto turn = unit(pose.turn);
@@ -120,5 +127,48 @@ std::vector<Body> World::overlap(const Shape& shape, const Pose& pose, const Fil
     for (const auto index : found.list)
         out.push_back(data->handle(index));
     return out;
+}
+
+std::optional<Hit> World::ray(glm::vec3 from, glm::vec3 way, const Filter& filter) const {
+    const auto found = askRay(data.get(), from, way, filter);
+    if (data->asking) {
+        WorldData::Question question{.from = from, .way = way};
+        if (found)
+            question.found.push_back({found->at, found->normal});
+        data->note(std::move(question));
+    }
+    return found;
+}
+std::vector<Hit> World::through(glm::vec3 from, glm::vec3 way, const Filter& filter) const {
+    auto found = askThrough(data.get(), from, way, filter);
+    if (data->asking) {
+        WorldData::Question question{.from = from, .way = way};
+        for (const auto& one : found)
+            question.found.push_back({one.at, one.normal});
+        data->note(std::move(question));
+    }
+    return found;
+}
+std::optional<Hit> World::sweep(const Shape& shape, const Pose& from, glm::vec3 way, const Filter& filter) const {
+    const auto found = askSweep(data.get(), shape, from, way, filter);
+    if (data->asking && shape.solid()) {
+        WorldData::Question question{.from = from.at, .way = way, .turn = from.turn, .shape = shape};
+        if (found) {
+            question.found.push_back({found->at, found->normal});
+            question.way *= found->distance / glm::length(way); // As far as it came.
+        }
+        data->note(std::move(question));
+    }
+    return found;
+}
+std::vector<Body> World::overlap(const Shape& shape, const Pose& pose, const Filter& filter) const {
+    auto found = askOverlap(data.get(), shape, pose, filter);
+    if (data->asking && shape.solid()) {
+        WorldData::Question question{.from = pose.at, .turn = pose.turn, .shape = shape, .overlap = true};
+        for (const auto body : found)
+            question.found.push_back({where(body).at, glm::vec3(0)});
+        data->note(std::move(question));
+    }
+    return found;
 }
 } // namespace engine::physics

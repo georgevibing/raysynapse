@@ -186,7 +186,7 @@ The default side limit is 8192, which every WebGPU device supports. Pass 16384 a
 
 ### Turn on timing and layer inspection
 
-**Timing and inspection are off** because a blocking readback can hitch and diagnostic channels replace the normal picture. There is no tier entry in `raster.hpp`. With `ENGINE_STUDIO_BENCHMARK` defined consistently in the host and device, set `q.benchmark = true;` in `prepared` and read `pipeline.benchmarkSample()` when ready. There is no Effects field for timing. For single-frame inspection use `q.layerInspection = true;` and `fx.finish.debug = engine::gpu::Finish::layers;` in a separate raster host with [one profile](choose.md#one-profile-without-material-hooks). Restore `fx.finish.debug = 0;` for play.
+**Timing and inspection are off** because a blocking readback can hitch and diagnostic channels replace the normal picture. There is no tier entry in `raster.hpp`. With `ENGINE_STUDIO_BENCHMARK` defined consistently in the host and device, set `q.benchmark = true;` in `prepared` and read `pipeline.benchmarkSample()` when ready. There is no Effects field for timing. To count overdraw use `q.layerInspection = true;` and `fx.finish.layer = engine::gpu::PictureLayer::overdraw;` in a raster host with [one profile](choose.md#one-profile-without-material-hooks). [See the layers of a picture](picture-layers.md) has the others.
 
 ## Cost
 
@@ -199,7 +199,7 @@ The default side limit is 8192, which every WebGPU device supports. Pass 16384 a
 
 - **Pipeline counts cover the camera draws only.** Shadow passes, post-processing, indirect work and HUD are outside the report. A submitted view can still fail to reach the screen. Keep [GPU and pacing measurements](../examples/game/measure/README.md) separate.
 - **`FrameStats` counts what is submitted.** It leaves out GPU time, fragments and overdraw, every pass but the camera draws, state changes, uploads, skinning, memory, culled draws, HUD quads, GPU-driven packets and frames the device drops or rejects.
-- **`time()` measures the CPU.** It covers recording, submission and any blocking inside the command. On D3D12 `Device::render` can include display pacing. `Device::renderTo` only records its view, so time `present` as well. WebGPU submission returns before the GPU finishes. Use GPU timestamp queries or a platform profiler for GPU time, and check timestamp availability before interpreting a zero.
+- **`time()` measures the CPU.** It covers recording, submission and any blocking inside the command. On D3D12 `Device::render` can include display pacing. `Device::renderTo` only records its view, so time `present` as well. WebGPU submission returns before the GPU finishes. Use [the profiler](profiler.md) for the time of the graphics card.
 - **Pass the same scene.** Pass the scene that built the renderer and device. Both devices copy `instanceRuns` at construction. Rebuild all three after changing it.
 - **View size is not checked.** The collector checks only that each side is a whole number in range, not that it matches the device or target.
 - **One collector per thread or per view.** It has no internal synchronisation. `record` does not accept `FramePacket<N>` for N > 0. A host type derived from `FramePacket<>` is accepted.

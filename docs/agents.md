@@ -139,6 +139,10 @@ Plays a deterministic JSON input script at a fixed time step (`1 / fps`, default
 
 **Precedence with `Game::script`.** Supplying `--input` (or `--script` on Windows / `?script=1` in the browser) overrides `Game::script(unsigned frame)` for that run. Without an external input script (`./dev check`, `--smoke`, `--tour`, `?smoke=N`), the player calls `Game::script(frame)` as before.
 
+### `./dev measure [--keep NAME] [--against NAME] [--budget MS] [--runs N] [--input SCRIPT] [--json]`
+
+Plays the same frames several times and reports how long the processor and the graphics card work on one. `--keep` stores the build, and `--against` plays it and the new one in turns. `against.verdict` is `slower`, `faster`, `same` or `cannot tell`, and `against.parts` names what grew or shrank. Slower fails with `RS-MEASURE-SLOWER`, and slow frames over `--budget` fail with `RS-MEASURE-BUDGET`. See [Check if a change made it slower](measure.md).
+
 ### `./dev compare <a.png> <b.png> [--out diff.png] [--threshold N] [--max-percent N] [--json]`
 
 Compares two PNGs pixel by pixel. A pixel counts as differing when `max(|dR|, |dG|, |dB|, |dA|) > threshold` (default `0`). Exits `0` when `percent <= maxPercent` (default `0.5`) and `1` otherwise.

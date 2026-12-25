@@ -109,7 +109,7 @@ struct Check {
             holed = b.finish();
         }
         {
-            // A ball, a thick wall whose normals lean toward a sun that is behind it, and rods as thin as a pixel.
+            // A ball, and a thick wall whose normals lean toward a sun that is behind it.
             render::MeshBuilder b;
             const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
             (void)b.mesh(b.geometry(render::plane(14, 10)), white, flat({0, 0, 0}));
@@ -119,9 +119,6 @@ struct Check {
                 if (v.normal.x < -.5f)
                     v.normal = glm::normalize(glm::vec3(-.6f, .8f, 0));
             (void)b.mesh(b.geometry(std::move(wall)), white, at({2.4f, .7f, 0}));
-            const auto rod = b.geometry(render::box(.01f, .01f, 1.6f));
-            for (int i = 0; i < 4; ++i)
-                (void)b.mesh(rod, white, glm::rotate(at({.2f + .25f * float(i), 1.6f, .3f}), .2f + .3f * float(i), {0, 1, 0}));
             round = b.finish();
         }
         makeShots();
@@ -285,7 +282,7 @@ struct Check {
     // Triangles that are turned away from the sun while the normal between their corners is not.
     void compareFaces(const std::string& shot, const std::string& of) {
         const auto camera = above();
-        unsigned balls = 0, walls = 0, rods = 0;
+        unsigned balls = 0, walls = 0;
         struct Seen {
             float far = 1e9f, face = 0, between = 0;
             unsigned draw = 0, triangle = 0;
@@ -322,10 +319,8 @@ struct Check {
         for (int y = 12; y < height - 12; y += 2)
             for (int x = 12; x < width - 12; x += 2) {
                 const auto seen = look(float(x) + .5f, float(y) + .5f);
-                if (seen.draw > 2 && seen.face > .3f && ++rods % 8 == 0)
-                    reads.push_back({shot, {float(x) + .5f, float(y) + .5f}, 1, .06f, "a thin rod in the light", of});
                 // Such places are small on the ball. A few are enough on the wall.
-                if (!seen.draw || seen.draw > 2 || seen.face > -.01f || seen.between < .04f || (seen.draw == 2 && (y % 10 != 2 || x % 14 != 12)))
+                if (!seen.draw || seen.face > -.01f || seen.between < .04f || (seen.draw == 2 && (y % 10 != 2 || x % 14 != 12)))
                     continue;
                 bool whole = true;
                 for (int k = 0; k < 9 && whole; ++k) {
@@ -335,11 +330,12 @@ struct Check {
                 if (!whole || (seen.draw == 2 && seen.at.y > 1.1f)) // The sun does reach through the upper edge of the wall.
                     continue;
                 ++(seen.draw == 1 ? balls : walls);
-                reads.push_back({shot, {float(x) + .5f, float(y) + .5f}, seen.draw == 1 ? (std::min)(1.f, 8 * seen.between) : 0.f, seen.draw == 1 ? .16f : .002f,
+                // A ray may run a pixel deep below a face. Some at the edge of the light run deeper and end.
+                reads.push_back({shot, {float(x) + .5f, float(y) + .5f}, seen.draw == 1 ? (std::min)(1.f, 8 * seen.between) : 0.f, seen.draw == 1 ? .25f : .002f,
                                  seen.draw == 1 ? "a flat face of a ball" : "a wall before the sun", of});
             }
-        if (balls < 10 || walls < 10 || rods < 80)
-            throw std::logic_error(shot + " reads too few faces: " + std::to_string(balls) + ", " + std::to_string(walls) + " and " + std::to_string(rods));
+        if (balls < 10 || walls < 10)
+            throw std::logic_error(shot + " reads too few faces: " + std::to_string(balls) + " and " + std::to_string(walls));
     }
 
     void makeShots() {

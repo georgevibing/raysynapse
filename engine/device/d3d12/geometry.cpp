@@ -189,6 +189,7 @@ class Upload {
             heap.Properties.CreationNodeMask = heap.Properties.VisibleNodeMask = 1;
             heap.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | (context.notZeroed ? D3D12_HEAP_FLAG_CREATE_NOT_ZEROED : D3D12_HEAP_FLAG_NONE);
             check(context.gpu->CreateHeap(&heap, IID_PPV_ARGS(&place)), "Create memory for an image");
+            context.follow(*place.Get(), "Streamed textures", render::MemoryKind::texture, need);
         }
         Resource target;
         check(context.gpu->CreatePlacedResource(place.Get(), 0, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&target)),

@@ -107,6 +107,8 @@ class Breakables {
     [[nodiscard]] Part part(Body body) const; // An empty one for a body of something else.
     [[nodiscard]] std::uint32_t loose() const; // Bodies that broke off.
     [[nodiscard]] World& world() const;
+    // What holds the pieces together, from green to red as it gives way.
+    void draw(render::DebugDraw& draws, const Picture& picture = {}) const;
 
     // Load both in place of World::load. Things that are gone are back. In a new session, use the same Cracks as then
     // first, in the same order: know() is enough for those that no thing uses yet.

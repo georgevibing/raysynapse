@@ -17,8 +17,8 @@
 //     ground     The kind of the ground in the box.
 //     door       true, or a number for Door keys: whoever has one of these bits in Who::keys goes through when it is shut.
 //     open       true for a door that is open at first.
-//     link       The name of the node where a jump, a ladder or a lift goes to from here. With `seconds`, `kind`, `room`
-//                and `oneway`, as in LinkSettings.
+//     link       The name of the node where a jump, a ladder or a lift goes to from here. With `seconds`, `wait`, `kind`,
+//                `room` and `oneway`, as in LinkSettings.
 //
 // CMake: engine::navigation and engine::stage.
 
@@ -33,6 +33,7 @@ namespace engine::navigation {
 struct LevelRules {
     std::vector<std::string> kinds;  // The names of the kinds of ground, from kind 0 on.
     glm::mat4 at{1};                 // Where the level is. Without scale.
+    Platform on{};                   // All of it is on this one, such as a ship, and `at` is in its space.
     bool triangles = true;           // False when Map::load() has read them from a baked file.
 };
 class LevelGround {
@@ -87,7 +88,7 @@ class LevelGround {
                     known = models.emplace(node.model, level.scene(std::size_t(node.model))).first;
                 if (std::ranges::none_of(known->second.draws, [](const auto& draw) { return draw.indexCount > 0; }))
                     continue;
-                grounds.push_back(map.add(meshOf(known->second, place).as(kind, !wall)));
+                grounds.push_back(map.add(meshOf(known->second, place).as(kind, !wall), {}, 1, rules.on));
                 continue;
             }
             // The box of an empty, or the place where a link begins.
@@ -108,11 +109,11 @@ class LevelGround {
                 return box(size * 2.f);
             };
             if (says && !none && !wall && !node.property("door"))
-                zones[node.name] = map.mark(room(), pose, kind);
+                zones[node.name] = map.mark(room(), pose, kind, rules.on);
             else if (wall)
-                map.block(room(), pose);
+                map.block(room(), pose, true, rules.on);
             if (const auto* door = node.property("door"); door && (on(node, "door") || door->type == stage::LevelProperty::Type::number)) {
-                const auto made = map.door(room(), pose, door->type == stage::LevelProperty::Type::number ? std::uint32_t(door->number) : 0);
+                const auto made = map.door(room(), pose, door->type == stage::LevelProperty::Type::number ? std::uint32_t(door->number) : 0, rules.on);
                 map.open(made, on(node, "open"));
                 doors[node.name] = made;
             }
@@ -120,11 +121,11 @@ class LevelGround {
                 const auto* to = level.node(link->text);
                 if (!to)
                     throw wrong(node, "links to \"" + link->text + "\", and the level has no node with this name");
-                LinkSettings set{.from = pose.at, .to = glm::vec3(rules.at * to->world[3])};
-                set.seconds = number(node, "seconds", 1);
+                LinkSettings set{.from = pose.at, .to = glm::vec3(rules.at * to->world[3]), .fromOn = rules.on, .toOn = rules.on};
+                set.seconds = number(node, "seconds", 1), set.wait = number(node, "wait", 0);
                 const float use = number(node, "kind", 0), most = number(node, "room", 1);
-                if (use < 0 || use > 31 || most < 1 || !(set.seconds >= 0))
-                    throw wrong(node, "has a link with a kind that is not 0 to 31, or with room or seconds below 0");
+                if (use < 0 || use > 31 || most < 1 || !(set.seconds >= 0) || !(set.wait >= 0))
+                    throw wrong(node, "has a link with a kind that is not 0 to 31, or with room, seconds or wait below 0");
                 set.kind = std::uint8_t(use), set.room = unsigned(most), set.both = !on(node, "oneway");
                 links[node.name] = map.link(set);
             }

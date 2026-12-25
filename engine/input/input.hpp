@@ -149,6 +149,17 @@ class Devices {
     // The real device whose button went down since the last frame while a recording plays. End a demo with stop().
     [[nodiscard]] std::optional<Device> interrupted() const { return interrupting; }
 
+    // Listen to what the player writes, for a name or a console. typed() is what came since the last poll, in
+    // UTF-8 as their own keyboard makes it, with "\b" for backspace and "\n" for Enter. A held key repeats.
+    // events() goes on as before, so let the game rest meanwhile. A browser keeps its shortcuts with Ctrl and Cmd.
+    // It opens no keyboard on a touchscreen.
+    void write(bool on);
+    [[nodiscard]] bool writing() const { return listens; }
+    [[nodiscard]] std::string_view typed() const { return written; }
+
+    // Keeps the page from acting on a control, such as F1 for the help of the browser. Actions do so for theirs.
+    void use(Control control);
+
     // What the player's own keyboard shows on this key, as far as the system tells. "W" is "Z" in France.
     [[nodiscard]] std::string label(Key key) const;
 
@@ -171,15 +182,15 @@ class Devices {
     struct Tape;
     std::shared_ptr<Tape> tape, played; // The one that is written and the one that plays.
     std::string recorded;               // The one that is finished.
+    std::string arriving, written;      // Text for the next poll, and of the last one.
     std::optional<Device> interrupting;
     std::array<bool, 256> needed{};     // Keys that an action uses.
-    bool virtualTime = true, wanted = false, holding = false; // Its own time until a window or poll brings the real one.
+    bool virtualTime = true, wanted = false, holding = false, listens = false; // Its own time until a window or poll brings the real one.
     std::unique_ptr<detail::Backend> backend; // Goes first.
 
     [[nodiscard]] double clock() const;
     void move();
     void exchangeTape();
-    void use(Control control); // An action needs it, so the page must not scroll or search with it.
     friend struct detail::Backend;
     friend class Actions;
 };

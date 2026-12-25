@@ -1,5 +1,7 @@
 #include "breakable.hpp"
 #include "internal.hpp"
+
+#include "../render/debug-draw.hpp"
 #include "notes.hpp"
 
 #include <Jolt/Physics/Collision/CollideShape.h>
@@ -797,6 +799,29 @@ Pose Breakables::where(Thing thing, std::uint32_t piece) const {
     auto last = lump.last;
     last.at += data->world->origin();
     return (lump.size < 1 ? last : data->world->where(lump.body)) * (lump.origin.inverse() * data->cracks(*entry).pieces[piece].pose);
+}
+void Breakables::draw(render::DebugDraw& draws, const Picture& picture) const {
+    for (std::uint32_t i = 0; i < data->things.size(); ++i) {
+        const auto& entry = data->things[i];
+        if (!entry.version)
+            continue;
+        const auto& cracks = data->cracks(entry);
+        const auto thing = data->handle(i);
+        const auto middle = [&](std::uint32_t piece) {
+            const auto* shape = ShapeAccess::get(cracks.pieces[piece].shape);
+            return where(thing, piece) * glm::vec3(to(shape->GetCenterOfMass()));
+        };
+        for (std::size_t bond = 0; bond < cracks.bonds.size(); ++bond) {
+            const auto& [a, b, at, strength] = cracks.bonds[bond];
+            const float health = entry.health[bond];
+            if (!(health > 0) || entry.lumpOf[a] == none || entry.lumpOf[a] != entry.lumpOf[b])
+                continue;
+            const auto from = middle(a), to = middle(b);
+            if (glm::length(from - picture.eye) < picture.distance)
+                draws.line(from, to, {.color = {glm::min(1.f, 2.2f - 2 * health), glm::min(1.f, 2 * health), .2f, 1}, .width = picture.width,
+                                      .depth = picture.depth, .channel = picture.channel});
+        }
+    }
 }
 float Breakables::size(Thing thing, std::uint32_t piece) const {
     const auto* entry = data->find(thing);

@@ -2,6 +2,7 @@
 #ifdef TEST_PHYSICS
 #include "bodies.hpp"
 #endif
+#include "../render/debug.hpp"
 #include "level.hpp"
 
 #include <cmath>
@@ -107,6 +108,19 @@ void levels() { // Only empties: what a model gives is tested above and in the s
     CHECK(map.reaches({-3, 0, 0}, {3, 0, 0}) && map.reaches({3, 0, 0}, {3, 5, 14}) && !map.reaches({3, 5, 14}, {3, 0, 0}) && !map.reaches({3, 0, 0}, {3, 5, 14}, {.links = 7}));
     ground.remove(map), map.finish();
     CHECK(map.nearest({-6, 0, 0})->kind == 0 && !map.reaches({3, 0, 0}, {3, 5, 14}) && map.reaches({-3, 0, 0}, {3, 0, 0}) && map.problems().empty());
+    { // The same level as a ship, 100 metres away and turned around.
+        const auto ship = map.platform({.at = {100, 0, 0}, .turn = {0, 0, 1, 0}});
+        map.add({.points = points, .indices = indices}, {}, 1, ship);
+        LevelGround deck(level, map, {.kinds = {"ground", "mud"}, .on = ship});
+        map.finish();
+        CHECK(map.nearest({106, 0, 0})->kind == 1 && map.nearest({106, 0, 0})->on == ship && !map.nearest({94, 0, 0}, {.side = .2f}) && !map.reaches({103, 0, 0}, {97, 0, 0}));
+        map.open(deck.door("Gate"), true);
+        CHECK(map.reaches({103, 0, 0}, {97, 0, 0}) && map.reaches({97, 0, 0}, {97, 5, -14}) && map.problems().empty());
+        engine::render::DebugLines lines;
+        map.draw(lines, {.eye = {100, 5, 0}});
+        CHECK(!lines.empty());
+        map.remove(ship);
+    }
     const auto wrong = [&](std::vector<engine::stage::LevelProperty> properties) {
         level.nodes.back().properties = std::move(properties);
         Map other({.threads = 0});

@@ -18,6 +18,7 @@
 #include "../render/error-scale.hpp"
 #include "../render/map-charges.hpp"
 #include "../render/mesh.hpp"
+#include "../render/profile.hpp"
 #include "../render/renderer.hpp"
 #include "../render/thickness.hpp"
 
@@ -128,6 +129,20 @@ struct ObjectInfo {
     int clip = -1;
     std::string_view clipName;
     double clipTime = 0;
+};
+
+// One part of a live object: what it is made of and how much of it was drawn. The pointers stay valid until
+// the next call that changes the stage.
+struct PartInfo {
+    std::uint32_t parts = 0;     // Of the model.
+    std::uint32_t triangles = 0; // At its finest.
+    std::uint32_t drawn = 0;     // In the last frame, with the level below. The same as triangles for an animated copy.
+    std::uint32_t level = 0, levels = 0; // 0 is the finest. How many simpler versions there are.
+    bool clusters = false;       // Virtual geometry chooses its triangles by itself.
+    const render::Material* material = nullptr;
+    const render::Texture* colour = nullptr; // Null without one, as the next two.
+    const render::Texture* normal = nullptr;
+    const render::Texture* surface = nullptr; // Roughness and metal.
 };
 
 // What Stage::pick() found, in world space.
@@ -900,6 +915,7 @@ class Stage {
     // file, from assets::openPages().
     [[nodiscard]] Model load(std::span<const std::byte> pack, std::string name = {},
                              std::shared_ptr<render::clusters::Source> pages = {}) {
+        const render::Zone zone("Load a model");
         const auto isRigMagic = [](std::span<const std::byte> bytes) {
             if (bytes.size() < 8)
                 return false;
@@ -921,6 +937,7 @@ class Stage {
     }
     // Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
     [[nodiscard]] Model load(render::Scene&& mesh, std::string name = {}) {
+        const render::Zone zone("Load a model");
         if (mesh.deform.firstDraw != UINT32_MAX || mesh.deform.firstVertex != UINT32_MAX)
             throw std::invalid_argument("Load an animated model from its rigged pack");
         render::checkTopology(mesh);
@@ -1306,27 +1323,33 @@ class Stage {
     [[nodiscard]] std::vector<ObjectInfo> objects() const {
         std::vector<ObjectInfo> out;
         out.reserve(liveObjects);
-        for (std::uint32_t slot = 0; slot < things.size(); ++slot) {
-            const auto& thing = things[slot];
-            if (!thing.alive)
-                continue;
-            const auto& asset = assets[thing.model];
-            ObjectInfo info;
-            info.object = {slot, thing.version, owner};
-            info.model = {thing.model, asset.version, owner};
-            info.modelName = asset.name ? std::string_view(*asset.name) : std::string_view{};
-            info.world = thing.at;
-            info.visible = thing.look.visible && thing.look.opacity > 0;
-            if (thing.pose) {
-                info.animated = true;
-                info.driven = thing.pose->player.driven();
-                info.clip = thing.pose->player.clip();
-                info.clipTime = thing.pose->player.time();
-                if (asset.rig && info.clip >= 0 && std::size_t(info.clip) < asset.rig->clips.size())
-                    info.clipName = asset.rig->clips[std::size_t(info.clip)].name;
-            }
-            out.push_back(info);
-        }
+        for (std::uint32_t slot = 0; slot < things.size(); ++slot)
+            if (things[slot].alive)
+                out.push_back(infoOf(slot));
+        return out;
+    }
+    // The same for one object. Empty for a stale or foreign handle.
+    [[nodiscard]] std::optional<ObjectInfo> info(Object object) const {
+        return find(object) ? std::optional(infoOf(object.slot)) : std::nullopt;
+    }
+    // One part of an object, for example Hit::part. Empty for a stale handle or a part that it does not have.
+    [[nodiscard]] std::optional<PartInfo> part(Object object, std::uint32_t number) const {
+        const auto* thing = find(object);
+        if (!thing || number >= assets[thing->model].parts.size())
+            return std::nullopt;
+        const auto& source = assets[thing->model].parts[number];
+        const auto id = thing->pose ? thing->pose->draws.first + number : thing->slots[number];
+        PartInfo out;
+        out.parts = std::uint32_t(assets[thing->model].parts.size());
+        out.triangles = out.drawn = source.indexCount / 3;
+        out.clusters = source.clusters != render::clusters::NONE;
+        out.levels = std::uint32_t(source.simpler.size());
+        if (!thing->pose && detailError > 0 && drawn[id] && drawn[id] <= source.simpler.size())
+            out.level = drawn[id], out.drawn = source.simpler[out.level - 1].indexCount / 3;
+        const auto& material = scene_.materials[scene_.draws[id].material];
+        const auto image = [&](int texture) { return texture < 0 ? nullptr : &scene_.textures[std::size_t(texture)]; };
+        out.material = &material;
+        out.colour = image(material.albedo), out.normal = image(material.normal), out.surface = image(material.orm);
         return out;
     }
 
@@ -1895,6 +1918,25 @@ class Stage {
     }
 
   private:
+    [[nodiscard]] ObjectInfo infoOf(std::uint32_t slot) const {
+        const auto& thing = things[slot];
+        const auto& asset = assets[thing.model];
+        ObjectInfo info;
+        info.object = {slot, thing.version, owner};
+        info.model = {thing.model, asset.version, owner};
+        info.modelName = asset.name ? std::string_view(*asset.name) : std::string_view{};
+        info.world = thing.at;
+        info.visible = thing.look.visible && thing.look.opacity > 0;
+        if (thing.pose) {
+            info.animated = true;
+            info.driven = thing.pose->player.driven();
+            info.clip = thing.pose->player.clip();
+            info.clipTime = thing.pose->player.time();
+            if (asset.rig && info.clip >= 0 && std::size_t(info.clip) < asset.rig->clips.size())
+                info.clipName = asset.rig->clips[std::size_t(info.clip)].name;
+        }
+        return info;
+    }
     // Whether a ray meets a box placed by `world` before `limit`.
     static bool crosses(const render::mesh_detail::RayFrame& ray, const glm::mat4& world, glm::vec3 minimum,
                         glm::vec3 maximum, double limit) {
@@ -1919,6 +1961,7 @@ class Stage {
     // Advance every animated copy and pose its vertices. Call once a frame before sync.
     // Invalid time rejects the whole step. A bad copy is reported independently.
     UpdateReport update(float seconds) {
+        const render::Zone zone("Animate");
         const bool invalidTime = !std::isfinite(seconds) || seconds < 0;
         UpdateReport report;
         if (invalidTime)
@@ -2024,6 +2067,7 @@ class Stage {
         }
         if (still && !levelsOnly)
             return std::nullopt;
+        const render::Zone zone("Send changes of the scene");
         if (budget_.editBytes != UINT64_MAX) {
             const auto requested = pendingEditBytes();
             if (requested > budget_.editBytes)

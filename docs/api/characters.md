@@ -64,6 +64,7 @@ Note: Ragdolls also need `engine::animation`.
 - `float height() const`
 - `Body body() const` — Stands for it in the world: rays and triggers find it. Give it to Filter::ignore.
 - `const CharacterSettings& settings() const`
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Its outline, green on the ground and yellow in the air, where it goes, what it stands on, and its speed in words.
 
 ### `engine::physics::RagdollPart`
 - `int bone = 0` — One limb: a capsule around a bone, and how it can turn on the limb above it.
@@ -181,6 +182,7 @@ Note: Ragdolls also need `engine::animation`.
 - `Body body() const`
 - `const VehicleSettings& settings() const`
 - `void settings(const VehicleSettings& settings)` — At any time, with the same number of wheels.
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — Its wheels, green while they roll and red while they slide, what each one carries, and speed, gear and engine in words.
 
 ### `engine::physics::Piece`
 - `Shape shape{}` — A hull, a box or a compound.
@@ -244,6 +246,7 @@ Note: Ragdolls also need `engine::animation`.
 - `Part part(Body body) const` — An empty one for a body of something else.
 - `std::uint32_t loose() const` — Bodies that broke off.
 - `World& world() const`
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — What holds the pieces together, from green to red as it gives way.
 - `std::vector<std::byte> save() const` — Load both in place of World::load.
 - `bool load(const Save& world, std::span<const std::byte> own, const std::function<Shape(std::uint64_t tag)>& shape = {})`
 - `void know(const Cracks& cracks)`
@@ -277,3 +280,4 @@ Note: Ragdolls also need `engine::animation`.
 - `std::span<const Splash> splashes() const` — Since the last update.
 - `std::vector<Body> inside() const` — Who is in it now, also when it sleeps.
 - `const WaterSettings& settings() const`
+- `void draw(render::DebugDraw& draws, const Picture& picture = {}) const` — The surface with its waves near the eye, and who is in it.
