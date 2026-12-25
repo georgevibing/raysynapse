@@ -5,6 +5,7 @@
 
 #include "scene-pass.hpp"
 #include "../outline.hpp"
+#include "timing.hpp"
 #include <array>
 #include <functional>
 #include <utility>
@@ -75,7 +76,7 @@ class OutlinePass {
                                                       .stencilLoadOp = LoadOp::Clear,
                                                       .stencilStoreOp = StoreOp::Store};
         const RenderPassDescriptor drawing{.label = "Outlined draws", .depthStencilAttachment = &target};
-        auto pass = encoder.BeginRenderPass(&drawing);
+        auto pass = beginPass(encoder, drawing);
         pass.SetViewport(0, 0, float(work.area.z), float(work.area.w), 0, 1);
         pass.SetScissorRect(0, 0, work.area.z, work.area.w);
         marks(pass, turn.page);
@@ -85,7 +86,7 @@ class OutlinePass {
                                 const BindGroup& inputs, glm::uvec4 area) {
             const auto color = attachment(to, keep);
             const RenderPassDescriptor desc{.label = label, .colorAttachmentCount = 1, .colorAttachments = &color};
-            auto commands = encoder.BeginRenderPass(&desc);
+            auto commands = beginPass(encoder, desc);
             commands.SetViewport(float(area.x), float(area.y), float(area.z), float(area.w), 0, 1);
             commands.SetScissorRect(area.x, area.y, area.z, area.w);
             commands.SetPipeline(program);

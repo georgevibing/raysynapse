@@ -4,6 +4,7 @@
 #include "../output.hpp"
 #include "../scatter.hpp"
 #include "scene-pass.hpp"
+#include "timing.hpp"
 #include <functional>
 
 namespace engine::webgpu {
@@ -118,7 +119,7 @@ class ScatterPass {
                                                        .depthStoreOp = wgpu::StoreOp::Store, .depthClearValue = 0};
         const wgpu::RenderPassDescriptor desc{.label = "Scattering surfaces", .colorAttachmentCount = targets.size(),
                                               .colorAttachments = targets.data(), .depthStencilAttachment = &z};
-        auto surfaces = encoder.BeginRenderPass(&desc);
+        auto surfaces = beginPass(encoder, desc);
         surfaces.SetViewport(0, 0, float(area.x), float(area.y), 0, 1);
         draw(surfaces);
         surfaces.End();
@@ -134,7 +135,7 @@ class ScatterPass {
                               unsigned level) {
             const wgpu::RenderPassDescriptor pass{.label = "Scattered light", .colorAttachmentCount = 1,
                                                   .colorAttachments = &output};
-            auto commands = encoder.BeginRenderPass(&pass);
+            auto commands = beginPass(encoder, pass);
             commands.SetViewport(0, 0, float(gpu::detail::scatterSide(area.x, level)), float(gpu::detail::scatterSide(area.y, level)), 0, 1);
             commands.SetPipeline(steps[step]);
             commands.SetBindGroup(0, inputs);

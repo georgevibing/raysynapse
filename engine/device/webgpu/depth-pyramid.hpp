@@ -6,6 +6,7 @@
 #include "scene-pass.hpp"
 #include "../depth-pyramid.hpp"
 #include "../hud.hpp"
+#include "timing.hpp"
 #include <array>
 #include <utility>
 #include <vector>
@@ -84,7 +85,7 @@ class DepthPyramid {
             eye.cover = programs.group(covers, {bind(0, eye.constants), bind(1, eye.texels), level});
         }
         const wgpu::ComputePassDescriptor label{.label = "Depth pyramid"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         const auto fill = [&](unsigned level) {
             pass.DispatchWorkgroups((eye.shape.mips[level].y + 7) / 8, (eye.shape.mips[level].z + 7) / 8);
         };

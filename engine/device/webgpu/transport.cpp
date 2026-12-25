@@ -26,6 +26,7 @@
 #include "reflections.hpp"
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
+#include "timing.hpp"
 #include <emscripten/emscripten.h>
 #include <algorithm>
 #include <cmath>
@@ -158,7 +159,7 @@ struct Pipeline::Impl final : MapScene {
     void solveDiffuse(const wgpu::CommandEncoder& encoder, unsigned cells, bool wide, unsigned field) {
         const auto dispatch = [&](unsigned index) {
             auto& kernel = diffuseKernels[index];
-            auto pass = encoder.BeginComputePass();
+            auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Bounce light"});
             pass.SetPipeline(kernel.program);
             pass.SetBindGroup(0, kernel.bindings);
             pass.DispatchWorkgroups(index >= 4 ? cells : (cells + 63) / 64);
@@ -324,6 +325,7 @@ struct Pipeline::Impl final : MapScene {
     webgpu::OutputPass mapping;
     webgpu::FocusPass focus; // Quality::focusBlur.
     webgpu::OutlinePass outlines;
+    webgpu::PassTimer timing{gpu};
     webgpu::DebugPass debugShapes;
     Sides outlined; // Stock draws with an outline.
     detail::OutputTrack track{webgpu::OutputPass::SLOTS};
@@ -435,7 +437,7 @@ struct Pipeline::Impl final : MapScene {
                 dispatch.words = {field.program.inputs, field.program.states, i, request.steps};
         }
         queue.WriteBuffer(field.parameters, 0, field.steps.data(), count * sizeof(FieldStage::Step));
-        auto pass = encoder.BeginComputePass();
+        auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Field"});
         pass.SetPipeline(field.compute);
         // Each dispatch is a separate usage scope. Graph passes share one
         // atomic arena, while ordinary steps alternate their state buffers.
@@ -1398,7 +1400,7 @@ fn gone(p: vec3<f32>) -> f32 {
                                                            .depthStoreOp = wgpu::StoreOp::Store,
                                                            .depthClearValue = 0};
             const wgpu::RenderPassDescriptor desc{.label = "Shadow page", .depthStencilAttachment = &z};
-            auto pass = encoder.BeginRenderPass(&desc);
+            auto pass = beginPass(encoder, desc);
             const auto side = float(extent);
             pass.SetViewport(0, 0, side, side, 0, 1);
             pass.SetBindGroup(0, pageGroups[change]);
@@ -2010,7 +2012,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 const wgpu::RenderPassDescriptor clear{.label = "HDR display target clear",
                                                        .colorAttachmentCount = 1,
                                                        .colorAttachments = &color};
-                encoder.BeginRenderPass(&clear).End();
+                beginPass(encoder, clear).End();
                 feeds.push_back(target.view);
                 next.items.push_back(std::move(target));
             }
@@ -2060,6 +2062,7 @@ fn gone(p: vec3<f32>) -> f32 {
             display.recorded = 0;
             return;
         }
+        webgpu::PassTimer::Submission timed(timing);
         auto encoder = gpu.CreateCommandEncoder();
         const wgpu::Color background{clear.r, clear.g, clear.b, clear.a};
         if (hdrActive)
@@ -2067,6 +2070,7 @@ fn gone(p: vec3<f32>) -> f32 {
         overlay->pass.encode(queue, encoder, output.CreateView(), size, hud.quads(), modes, sceneViews,
                              &background, hud.glyphSheet(), hdrActive);
         ScenePass::submit(encoder);
+        timed.sent();
         display.recorded = 0;
     }
 
@@ -2269,6 +2273,7 @@ fn gone(p: vec3<f32>) -> f32 {
         for (unsigned i = 0; i < 2; ++i)
             if (i == images.write || !thin.features.empty()) // The foreground composite binds the other group.
                 queue.WriteBuffer(images.frames[i], 0, &uniforms, sizeof(uniforms));
+        webgpu::PassTimer::Submission timed(timing);
         auto encoder = gpu.CreateCommandEncoder();
         const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
                             effects.finish.debug != Finish::layers;
@@ -2379,7 +2384,7 @@ fn gone(p: vec3<f32>) -> f32 {
                                                   .colorAttachmentCount = colors.size(),
                                                   .colorAttachments = colors.data(),
                                                   .depthStencilAttachment = z ? &depthTarget : nullptr};
-            auto commands = encoder.BeginRenderPass(&desc);
+            auto commands = beginPass(encoder, desc);
             commands.SetBindGroup(0, bindings);
             emit(commands);
             commands.End();
@@ -2517,7 +2522,7 @@ fn gone(p: vec3<f32>) -> f32 {
                                                   .colorAttachmentCount = colors.size(),
                                                   .colorAttachments = colors.data(),
                                                   .depthStencilAttachment = &depthTarget};
-            auto cmds = encoder.BeginRenderPass(&desc);
+            auto cmds = beginPass(encoder, desc);
             cmds.SetBindGroup(0, shading);
             viewport(cmds);
             depthDraws(cmds, opaqueDraws, everyHost);
@@ -2822,7 +2827,7 @@ fn gone(p: vec3<f32>) -> f32 {
                                                       .colorAttachmentCount = colors.size(),
                                                       .colorAttachments = colors.data(),
                                                       .depthStencilAttachment = &depthTarget};
-                cmds = encoder.BeginRenderPass(&desc);
+                cmds = beginPass(encoder, desc);
                 if (packet.temporal.scale != TemporalScale::off)
                     cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
                 cmds.SetBindGroup(0, bindings);
@@ -2904,7 +2909,7 @@ fn gone(p: vec3<f32>) -> f32 {
             const auto color = attachment(linear ? linearTarget : output, true);
             const wgpu::RenderPassDescriptor desc{.label = "Depth-tested foreground",
                                                   .colorAttachmentCount = 1, .colorAttachments = &color};
-            auto cmds = encoder.BeginRenderPass(&desc);
+            auto cmds = beginPass(encoder, desc);
             cmds.SetPipeline(linear ? camera.compositeLinear : camera.composite);
             cmds.SetBindGroup(0, images.resolve[1 - images.write]);
             cmds.Draw(3);
@@ -2949,6 +2954,7 @@ fn gone(p: vec3<f32>) -> f32 {
             hiding.close(queue, packet.hidden);
         showing = {}; // The shadow pages of the next frame draw every object.
         ScenePass::submit(encoder);
+        timed.sent();
         field.read = fieldRead;
         if (snapshot)
             snapshot->submitted(packet.field.copy);

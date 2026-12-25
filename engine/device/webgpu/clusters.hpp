@@ -6,6 +6,7 @@
 #include "scene-pass.hpp"
 #include "../clusters.hpp"
 #include "../output.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -156,7 +157,7 @@ class ClusterPass {
             encoder.CopyBufferToBuffer(waiting, from.seeds, items, 0, from.seedBytes);
         encoder.CopyBufferToBuffer(waiting, from.counters, counters, 0, from.counterBytes);
         const wgpu::ComputePassDescriptor label{.label = turn == clusters::PICTURE ? "Pick clusters" : "Pick clusters for shadows"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         for (unsigned t = 0; t <= clusters::RETRIES; ++t) {
             if (t)
                 run(pass, retry, turn);
@@ -179,7 +180,7 @@ class ClusterPass {
         namespace clusters = gpu::clusters;
         const auto& eye = eyes.at(slot);
         const wgpu::ComputePassDescriptor label{.label = "Pick clusters again"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         for (unsigned t = 0; t <= clusters::RETRIES; ++t) {
             constexpr auto turn = clusters::PICTURE;
             run(pass, t ? retry : next, turn);

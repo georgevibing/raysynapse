@@ -6,6 +6,7 @@
 #include "scene-pass.hpp"
 #include "../hidden.hpp"
 #include "../hud.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -108,7 +109,7 @@ class HiddenPass {
     // Between the two rounds, with the pyramid of what the first one drew.
     void look(const wgpu::CommandEncoder& encoder) {
         const wgpu::ComputePassDescriptor label{.label = "Look for hidden objects"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         const auto run = [&](const wgpu::ComputePipeline& program, const wgpu::BindGroup& group, unsigned threads) {
             pass.SetPipeline(program);
             pass.SetBindGroup(0, group);

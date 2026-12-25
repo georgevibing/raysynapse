@@ -5,6 +5,7 @@
 
 #include "scene-pass.hpp"
 #include "../hud.hpp"
+#include "timing.hpp"
 #include <array>
 #include <bit>
 #include <stdexcept>
@@ -105,7 +106,7 @@ class HudPass {
             color.clearValue = *clear;
         const wgpu::RenderPassDescriptor desc{
             .label = "HUD", .colorAttachmentCount = 1, .colorAttachments = &color};
-        auto pass = encoder.BeginRenderPass(&desc);
+        auto pass = beginPass(encoder, desc);
         if (!quads.empty()) {
             pass.SetPipeline(hdr ? hdrState : state);
             pass.SetBindGroup(0, sets[turn].group);

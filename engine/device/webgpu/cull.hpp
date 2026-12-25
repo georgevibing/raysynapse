@@ -2,6 +2,7 @@
 
 #include "../cull.hpp"
 #include "scene-pass.hpp"
+#include "timing.hpp"
 #include <cstdio>
 #include <stdexcept>
 
@@ -116,7 +117,7 @@ class CullPass {
         queue.WriteBuffer(params, 0, &p, sizeof(p));
         queue.WriteBuffer(list, 0, plan.commands.data(), count * sizeof(gpu::cull::Command));
         const wgpu::ComputePassDescriptor label{.label = "Cull"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         pass.SetPipeline(pipeline);
         pass.SetBindGroup(0, resources);
         pass.DispatchWorkgroups(gpu::cull::groups(count), 1, 1);

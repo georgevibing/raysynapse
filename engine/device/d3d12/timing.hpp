@@ -1,0 +1,169 @@
+#pragma once
+
+#include "context.hpp"
+#include "../../render/profile.hpp"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <string_view>
+#include <vector>
+
+namespace engine::gpu::d3d12 {
+// Times the passes of a frame while a render::Profiler records, and costs nothing else. The results are
+// read when their submission has finished and nothing waits for them.
+class PassTimer {
+  public:
+    static constexpr UINT SLOTS = 8, PASSES = 256;
+
+    PassTimer() = default;
+    PassTimer(const PassTimer&) = delete;
+    PassTimer& operator=(const PassTimer&) = delete;
+
+    // The passes of one submission. Those that begin while it exists are timed.
+    class Submission {
+      public:
+        Submission(PassTimer& owner, Context& context) : timer(owner) {
+            timer.open(context);
+            current = timer.slot ? &timer : nullptr;
+        }
+        ~Submission() {
+            timer.slot = nullptr;
+            current = nullptr;
+        }
+        // As the last command of the list.
+        void close(List& list) {
+            current = nullptr;
+            if (auto* const slot = timer.slot; slot && !slot->names.empty())
+                list.ResolveQueryData(timer.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot->first, 2 * UINT(slot->names.size()),
+                                      timer.readback.Get(), UINT64(slot->first) * sizeof(UINT64));
+        }
+        // After the queue has the list.
+        void sent(UINT64 serial) {
+            if (timer.slot && !timer.slot->names.empty())
+                timer.slot->serial = serial;
+            timer.slot = nullptr;
+        }
+        Submission(const Submission&) = delete;
+        Submission& operator=(const Submission&) = delete;
+
+      private:
+        PassTimer& timer;
+    };
+
+  private:
+    friend class TimedPass;
+    static constexpr UINT QUERIES = 2 * PASSES;
+    struct Slot {
+        std::vector<const char*> names; // Literals.
+        UINT first = 0;
+        UINT64 serial = 0; // 0 is free.
+        std::uint64_t ticket = 0;
+    };
+    static inline PassTimer* current = nullptr;
+
+    void open(Context& context) {
+        slot = nullptr;
+        auto* const profiler = render::Profiler::active();
+        if (!profiler)
+            return;
+        if (!queries) {
+            const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, SLOTS * QUERIES, 0};
+            check(context.gpu->CreateQueryHeap(&desc, IID_PPV_ARGS(&queries)), "Create pass times");
+            readback = context.buffer(SLOTS * QUERIES * sizeof(UINT64), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK,
+                                      L"Pass times readback");
+            for (UINT i = 0; i < SLOTS; ++i)
+                slots[i].first = i * QUERIES;
+        }
+        for (auto& ready : slots)
+            if (ready.serial && context.finished(ready.serial))
+                collect(context, ready, *profiler);
+        if (!profiler->ticket())
+            return;
+        // While all wait for their results, this frame goes without.
+        const auto free = std::ranges::find(slots, UINT64(0), &Slot::serial);
+        if (free == slots.end())
+            return;
+        slot = &*free;
+        slot->names.clear();
+        slot->ticket = profiler->ticket();
+    }
+    void collect(Context& context, Slot& from, render::Profiler& profiler) {
+        from.serial = 0;
+        // The clocks drift apart slowly, so compare them about once a second.
+        LARGE_INTEGER rate{};
+        if (!context.frequency || !QueryPerformanceFrequency(&rate) ||
+            (compared++ % 64 == 0 && FAILED(context.queue->GetClockCalibration(&card, &processor)))) {
+            compared = 0;
+            return;
+        }
+        std::array<UINT64, QUERIES> times{};
+        const auto begin = from.first * sizeof(UINT64), bytes = 2 * from.names.size() * sizeof(UINT64);
+        {
+            const Mapping mapped(*readback.Get(), {begin, begin + bytes});
+            std::memcpy(times.data(), mapped.data() + begin, bytes);
+        }
+        // steady_clock counts the same clock as the calibration, in nanoseconds.
+        const auto ticks = UINT64(rate.QuadPart);
+        const auto now = std::int64_t(processor / ticks * 1'000'000'000 + processor % ticks * 1'000'000'000 / ticks);
+        const auto local = [&](UINT64 time) {
+            return now + std::int64_t(double(std::int64_t(time - card)) * 1e9 / double(context.frequency));
+        };
+        spans.clear();
+        for (std::size_t i = 0; i < from.names.size(); ++i)
+            if (times[2 * i] && times[2 * i + 1] >= times[2 * i])
+                spans.push_back({from.names[i], local(times[2 * i]), local(times[2 * i + 1]), 0, 0, render::ZoneKind::work});
+        profiler.addPasses(from.ticket, spans);
+    }
+
+    ComPtr<ID3D12QueryHeap> queries;
+    Resource readback;
+    std::array<Slot, SLOTS> slots;
+    Slot* slot = nullptr;
+    std::vector<render::ProfileSpan> spans;
+    UINT64 card = 0, processor = 0; // The same moment on both clocks.
+    unsigned compared = 0;
+};
+
+// Names the commands of its scope for the profiler, for PIX and for RenderDoc. The names are literals and
+// the same as in the browser. Passes do not nest.
+class [[nodiscard]] TimedPass {
+  public:
+    TimedPass(List& target, const char* name) : list(&target) {
+        mark(name);
+        auto* const timer = PassTimer::current;
+        if (!timer || timer->slot->names.size() >= PassTimer::PASSES)
+            return;
+        query = timer->slot->first + 2 * UINT(timer->slot->names.size());
+        timer->slot->names.push_back(name);
+        queries = timer->queries.Get();
+        list->EndQuery(queries, D3D12_QUERY_TYPE_TIMESTAMP, query);
+    }
+    ~TimedPass() { end(); }
+    // Ends before the scope does.
+    void end() {
+        if (!list)
+            return;
+        if (queries)
+            list->EndQuery(queries, D3D12_QUERY_TYPE_TIMESTAMP, query + 1);
+        list->EndEvent();
+        list = nullptr;
+    }
+    TimedPass(const TimedPass&) = delete;
+    TimedPass& operator=(const TimedPass&) = delete;
+
+  private:
+    // The layout that PIX publishes in https://github.com/microsoft/PixEvents (MIT) for an event without
+    // arguments: its type, a colour, the kind of text, and the text in steps of eight bytes.
+    void mark(std::string_view name) {
+        std::array<UINT64, 3 + 8> event{UINT64(2) << 10, 0, UINT64(8) << 55 | UINT64(1) << 54};
+        const auto size = (std::min)(name.size(), std::size_t(63));
+        std::memcpy(event.data() + 3, name.data(), size);
+        list->BeginEvent(2, event.data(), UINT((3 + size / 8 + 1) * sizeof(UINT64)));
+    }
+
+    List* list;
+    ID3D12QueryHeap* queries = nullptr;
+    UINT query = 0;
+};
+} // namespace engine::gpu::d3d12

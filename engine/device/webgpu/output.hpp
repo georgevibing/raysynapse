@@ -10,6 +10,7 @@
 #include "scene-pass.hpp"
 #include "../hud.hpp"
 #include "../output.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -177,7 +178,7 @@ class OutputPass {
         }
         const auto& source = view.sources.at(view.source);
         if (frame.exposure.y > 0) {
-            auto pass = encoder.BeginComputePass();
+            auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Exposure"});
             pass.SetPipeline(meter);
             pass.SetBindGroup(0, source.meter[view.turn]);
             pass.DispatchWorkgroups((frame.view.y / 2 + 16) / 16, (frame.view.z / 2 + 16) / 16, 1);
@@ -199,7 +200,7 @@ class OutputPass {
         auto color = attachment(output);
         const wgpu::RenderPassDescriptor desc{.label = "Output", .colorAttachmentCount = 1,
                                               .colorAttachments = &color};
-        auto pass = encoder.BeginRenderPass(&desc);
+        auto pass = beginPass(encoder, desc);
         pass.SetPipeline(hdrOutput ? hdr : sdr);
         pass.SetBindGroup(0, source.show[view.turn]);
         pass.Draw(3);

@@ -1,4 +1,5 @@
 #include "context.hpp"
+#include "../../render/profile.hpp"
 #include <cstdio>
 #include <format>
 #include <limits>
@@ -119,6 +120,7 @@ UINT64 Context::submit(List& list) {
 
 void Context::wait(UINT64 serial) {
     if (fence->GetCompletedValue() < serial) {
+        const render::Zone zone("Wait for the graphics card", render::ZoneKind::wait);
         check(fence->SetEventOnCompletion(serial, event.get()), "Set graphics queue event");
         const auto result = WaitForSingleObject(event.get(), INFINITE);
         if (result != WAIT_OBJECT_0)

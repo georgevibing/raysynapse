@@ -21,6 +21,7 @@
 #include <map>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
+#include "../render/profile.hpp"
 #include "../render/shadow-pages.hpp"
 #include "../render/body-shade.hpp"
 #include "../render/renderer.hpp"
@@ -1300,6 +1301,11 @@ class Pipeline final {
              unsigned h, render::ViewInput input, const Lighting& lighting, Effects effects,
              Policy&& policy, const render::Bend* bend, FrameStats::Totals* stats,
              FieldFrame field = {}) {
+        const render::Zone zone(target == UINT32_MAX ? render::ProfileName("Draw") : render::ProfileName("Draw a render target"));
+        auto* const profiler = render::Profiler::active();
+        FrameStats::Totals counted;
+        if (profiler && !stats)
+            stats = &counted;
         field.validate(fieldProgram);
         input.cut |= input.shot && input.shot != history.shot;
         if (!field.inputs.empty() && effects.measurement != Measurement::none)
@@ -1439,6 +1445,7 @@ class Pipeline final {
         output.debug.clear();
         const auto& packet = [&]() -> decltype(auto) {
             const Preparing guard(preparing);
+            const render::Zone choosing("Choose what to draw");
             return active.prepare(input, {sun}, std::forward<Policy>(policy));
         }();
         output.accumulate = integrate && output.unchangedSurfaces;
@@ -1503,7 +1510,10 @@ class Pipeline final {
                 if (output.store)
                     prepareGeometryPages(output);
             }
-            if (submit(packet, lighting, effects, stats)) {
+            render::Zone recording("Record commands");
+            const bool submitted = submit(packet, lighting, effects, stats);
+            recording.end();
+            if (submitted) {
                 volumePlan.recorded();
                 activeTemporal = packet.temporal;
                 activeTemporal.recovering = packet.view.recovering;
@@ -1559,6 +1569,11 @@ class Pipeline final {
                     if (!stats->opaque.saturated && !stats->transparent.saturated && pixels <= FrameStats::limit) {
                         stats->views = 1;
                         stats->pixels = pixels;
+                        if (profiler) {
+                            profiler->count("Draws", double(stats->opaque.calls + stats->transparent.calls));
+                            profiler->count("Triangles", double(stats->opaque.triangles + stats->transparent.triangles));
+                            profiler->count("Objects", double(stats->opaque.instances + stats->transparent.instances));
+                        }
                     }
                 }
             } else {

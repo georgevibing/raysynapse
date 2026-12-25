@@ -4,6 +4,7 @@
 
 #include "scene-pass.hpp"
 #include "../debug-draw.hpp"
+#include "timing.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -58,7 +59,7 @@ class DebugPass {
         const wgpu::BindGroupDescriptor inputs{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
         const auto color = attachment(output, true);
         const wgpu::RenderPassDescriptor desc{.label = "Debug shapes", .colorAttachmentCount = 1, .colorAttachments = &color};
-        auto pass = encoder.BeginRenderPass(&desc);
+        auto pass = beginPass(encoder, desc);
         pass.SetPipeline(hdr ? programs.showHdr : programs.show);
         pass.SetBindGroup(0, gpu.CreateBindGroup(&inputs));
         pass.Draw(6, std::uint32_t(work.records.size()));

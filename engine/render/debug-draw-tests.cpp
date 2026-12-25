@@ -239,11 +239,40 @@ void sight() {
     d.text({0, 0, 30}, "behind");
     require(list(d, out).labels == 0 && out.empty(), "words behind the camera are left out");
 }
+
+void screen() {
+    for (const float parallel : {0.f, 12.f}) {
+        // Far from the origin, where a place near the camera is no longer exact.
+        const Perspective camera{.eye = parallel > 0 ? glm::vec3(300, 20, -200) : glm::vec3(90000, 20, -70000), .forward = glm::normalize(glm::vec3(.3f, -.2f, -1)), .fovY = .9f,
+                                 .aspect = 1280.f / 720, .nearClip = .1f, .farClip = 5000, .orthoHeight = parallel};
+        DebugDraw d;
+        std::vector<DebugRecord> out;
+        d.frame(0);
+        d.freeze(true);
+        d.line(camera.eye + camera.forward * 5.f, camera.eye + camera.forward * 6.f);
+        d.screenBox({10, 20}, {110, 60}, {.width = 0, .fill = 1}).screenLine({0, 0}, {1280, 720}).screenText({10, 20}, "H", {}, 60);
+        const auto stats = d.build(camera, 720, out);
+        require(stats.triangles == 2 && stats.lines == 1 + 3 && stats.labels == 1, "only the screen draws while the world is frozen");
+        const auto pixel = [&](glm::vec3 world) {
+            const auto clip = camera.projection() * camera.view() * glm::vec4(world, 1);
+            return glm::vec2(clip.x / clip.w * .5f + .5f, .5f - clip.y / clip.w * .5f) * glm::vec2(1280, 720);
+        };
+        const auto at = [&](glm::vec3 world, glm::vec2 wanted) { return glm::length(pixel(world) - wanted) < .3f; };
+        require(at(out[0].a, {10, 20}) && at(out[0].b, {110, 20}) && at(out[0].c, {110, 60}), "a box lies on its pixels");
+        require(at(out[2].a, {0, 0}) && at(out[2].b, {1280, 720}), "from corner to corner");
+        bool top = false, bottom = false;
+        for (std::size_t i = 3; i < out.size(); ++i)
+            top |= at(out[i].a, {10, 20}) || at(out[i].b, {10, 20}), bottom |= at(out[i].a, {10, 80}) || at(out[i].b, {10, 80});
+        require(top && bottom, "a text begins at its corner and is as high as it says");
+        d.frame(0);
+        require(d.empty(), "for one frame");
+    }
+}
 } // namespace
 
 int main() {
     try {
-        letters(), time(), groups(), shapes(), mistakes(), sight();
+        letters(), time(), groups(), shapes(), mistakes(), sight(), screen();
         std::cout << "Debug draw checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << "Failed: " << e.what() << '\n';

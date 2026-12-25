@@ -19,6 +19,7 @@
 #include <engine/render/camera-director.hpp>
 #include <engine/text/hud.hpp>
 
+#include <engine/render/profile-panel.hpp>
 #include <deque>
 #include <optional>
 
@@ -130,6 +131,8 @@ class PhysicsYard final : public host::Game {
     camera::Fly fly{.lens = {.frame = .6f}};
     bool flying = false, shapes = false;
     render::DebugDraw draws; // What is solid, and names. Key 4.
+    render::Profiler profiler; // Key 5.
+    render::ProfilePanel panel;
 
     // What is solid. The world comes first, because all others use it.
     physics::World world{rules()};
@@ -371,8 +374,8 @@ class PhysicsYard final : public host::Game {
         const float low = float(height) / unit;
         line("Physics Yard", {32, 22}, 36);
         line(hint(), {34, 74}, 18);
-        line(mode == Mode::drive ? "W S drive   A D steer   Space handbrake   E get out   1 throw   2 bomb   Q back in time   4 shapes"
-                                 : "W A S D walk   Shift run   Space jump   E car   1 throw   2 bomb   3 let go   Q back in time   4 shapes", {34, low - 42}, 18);
+        line(mode == Mode::drive ? "W S drive   A D steer   Space handbrake   E get out   1 throw   2 bomb   Q back in time   4 shapes   5 times"
+                                 : "W A S D walk   Shift run   Space jump   E car   1 throw   2 bomb   3 let go   Q back in time   4 shapes   5 times", {34, low - 42}, 18);
         const auto s = world.stats();
         if (shapes)
             line(std::to_string(s.awake) + " of " + std::to_string(s.bodies) + " bodies awake, " + std::to_string(s.milliseconds).substr(0, 4) + " ms a step", {34, 104}, 18, {.7f, 1, .75f, 1});
@@ -460,6 +463,10 @@ class PhysicsYard final : public host::Game {
             flying = !flying, fly.begin(cameras.shown());
         if (input.pressed(host::Key::digit4))
             shapes = !shapes;
+        if (input.pressed(host::Key::digit5))
+            profiler.running() ? profiler.stop() : profiler.start();
+        profiler.frame();
+        const render::Zone zone("Update");
         rewinding = !flying && input.down(host::Key::q) && !past.empty();
         flash = std::max(0.f, flash - 5 * seconds);
         ++frames;
@@ -566,11 +573,13 @@ class PhysicsYard final : public host::Game {
         }
 
         carSpeed = world.velocity(car->body());
+        render::Zone moving("Physics");
         world.update(seconds, [&](float tick) {
             const float cycle = std::fmod(float(world.steps()) * tick, 9.f); // Up, wait, down, wait.
             const float part = cycle < 2.5f ? glm::smoothstep(0.f, 1.f, cycle / 2.5f) : cycle < 4.5f ? 1 : cycle < 7 ? 1 - glm::smoothstep(0.f, 1.f, (cycle - 4.5f) / 2.5f) : 0;
             (void)world.drive(lift, {liftAt + vec3(0, -.05f + (top - .01f) * part, 0)});
         });
+        moving.end();
         things.update(seconds);
         // Who stops much faster than brakes do leaves the car.
         if (mode == Mode::drive && glm::distance(carSpeed, world.velocity(car->body())) > 6.5f)
@@ -599,6 +608,8 @@ class PhysicsYard final : public host::Game {
         draws.frame(0);
         if (shapes)
             showShapes(shot.camera);
+        if (profiler.running())
+            panel.corner = {float(width) - 510, 40}, panel.draw(draws, profiler);
         effects.debugDraw = &draws;
         write(shot, width, height);
         pipeline->resize(width, height);

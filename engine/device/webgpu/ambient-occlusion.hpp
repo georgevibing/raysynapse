@@ -7,6 +7,7 @@
 #include "scene-pass.hpp"
 #include "../ambient-occlusion.hpp"
 #include "../output.hpp"
+#include "timing.hpp"
 #include <functional>
 #include <vector>
 
@@ -137,7 +138,7 @@ class OcclusionPass {
         }
         const unsigned groupsX = (view.width + 7) / 8, groupsY = (view.height + 7) / 8;
         const wgpu::ComputePassDescriptor label{.label = "Ambient occlusion"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         pass.SetBindGroup(0, images.group);
         // Dispatches in one pass see each other's storage writes.
         const bool points = frame.eye.w > 0;

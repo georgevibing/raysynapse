@@ -6,6 +6,7 @@
 #include "scene-pass.hpp"
 #include "../contact-shadows.hpp"
 #include "../output.hpp"
+#include "timing.hpp"
 #include <array>
 #include <functional>
 #include <vector>
@@ -64,7 +65,7 @@ class ContactPass {
             cached = {gpu.CreateBindGroup(&desc), depth, light};
         }
         const wgpu::ComputePassDescriptor label{.label = "Contact shadows"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         pass.SetBindGroup(0, cached.group);
         const auto run = [&](const wgpu::ComputePipeline& program, unsigned count) {
             constexpr auto row = gpu::detail::contactRow;

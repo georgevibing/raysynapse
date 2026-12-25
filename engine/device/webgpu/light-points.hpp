@@ -6,6 +6,7 @@
 #include "scene-pass.hpp"
 #include "../light-points.hpp"
 #include "../output.hpp"
+#include "timing.hpp"
 #include <array>
 #include <functional>
 #include <vector>
@@ -74,7 +75,7 @@ class LightPointPass {
             cached = {gpu.CreateBindGroup(&desc), depth, light};
         }
         const wgpu::ComputePassDescriptor label{.label = "Light points"};
-        auto pass = encoder.BeginComputePass(&label);
+        auto pass = beginPass(encoder, label);
         pass.SetBindGroup(0, cached.group);
         // Dispatches in one pass see each other's storage writes. The second layer has its own groups.
         const auto run = [&](const wgpu::ComputePipeline& program, unsigned layers) {

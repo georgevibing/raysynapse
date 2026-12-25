@@ -95,8 +95,11 @@ inline constexpr float STROKE_HEIGHT = 6, STROKE_ADVANCE = 6, STROKE_LINE = 10;
     return c >= 32 && c < 127 ? STROKES[c - 32u] : UNKNOWN_STROKE;
 }
 // Calls line(from, to) with points in letter units around the middle of the text. Every line of it is centred.
-template <class F> void writeStrokes(std::string_view text, F&& line) {
+// With `left` they run right and down from the upper left corner.
+template <class F> void writeStrokes(std::string_view text, F&& line, bool left = false) {
     const auto start = [&](std::size_t from) { // Left end of the line that begins there.
+        if (left)
+            return 0.f;
         float letters = 0;
         for (auto i = from; i < text.size() && text[i] != '\n'; ++i)
             if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80)
@@ -104,7 +107,7 @@ template <class F> void writeStrokes(std::string_view text, F&& line) {
         return -.5f * (letters * STROKE_ADVANCE - (STROKE_ADVANCE - 4));
     };
     const auto more = float(std::count(text.begin(), text.end(), '\n'));
-    glm::vec2 pen(start(0), .5f * (more * STROKE_LINE - STROKE_HEIGHT));
+    glm::vec2 pen(start(0), left ? -STROKE_HEIGHT : .5f * (more * STROKE_LINE - STROKE_HEIGHT));
     for (std::size_t letter = 0; letter < text.size(); ++letter) {
         const auto c = static_cast<unsigned char>(text[letter]);
         if (c == '\n') {
@@ -154,6 +157,7 @@ class DebugDraw {
             streams[FRAME].clear();
             streams[TIMED].expire(now);
         }
+        streams[SCREEN].clear();
         into = FRAME;
         turned.dropped = turned.refused = 0;
     }
@@ -484,21 +488,26 @@ class DebugDraw {
     }
     // Words that face the camera, with their middle at the position. ASCII. Every other character is a box.
     DebugDraw& text(glm::vec3 position, std::string_view words, const DebugStyle& style = {}, float size = 12) {
-        if (!takes(style))
-            return *this;
-        if (!fine(position) || !(size >= 4 && size <= 256) || !valid(style)) {
-            ++turned.refused;
-            return *this;
-        }
-        auto& stream = streams[style.seconds > 0 ? TIMED : into];
-        if (labelCount() >= maxLabels) {
-            ++turned.dropped;
-            return *this;
-        }
-        stream.labels.push_back({{position, std::string(words.substr(0, maxText)), size, style.color, style.depth},
-                                 now + double(style.seconds), style.channel});
-        return *this;
+        return write(position, words, style, size, false);
     }
+
+    // ---- On the screen, in pixels from the upper left corner of the picture, for one frame ----
+    // Over everything else, and also while the shapes in the world are frozen. A box covers what lies
+    // below it with its fill. The corner of a text is that of its first letter.
+    DebugDraw& screenLine(glm::vec2 from, glm::vec2 to, const DebugStyle& style = {}) {
+        return shape(style, [&](Pen& pen) { pen.line({from, 0}, {to, 0}); }, true);
+    }
+    DebugDraw& screenBox(glm::vec2 low, glm::vec2 high, const DebugStyle& style = {}) {
+        return shape(style, [&](Pen& pen) {
+            const glm::vec3 a(low, 0), b(high.x, low.y, 0), c(high, 0), d(low.x, high.y, 0);
+            pen.face(a, b, c), pen.face(a, c, d);
+            pen.line(a, b), pen.line(b, c), pen.line(c, d), pen.line(d, a);
+        }, true);
+    }
+    DebugDraw& screenText(glm::vec2 corner, std::string_view words, const DebugStyle& style = {}, float size = 12) {
+        return write({corner, 0}, words, style, size, true);
+    }
+
     // Everything another one holds now, such as that of a second thread, for one frame. Groups go by their name.
     DebugDraw& add(const DebugDraw& other) {
         if (!on || still || &other == this)
@@ -506,8 +515,9 @@ class DebugDraw {
         std::array<unsigned, maxChannels> same{};
         for (std::size_t i = 0; i < other.groups.size(); ++i)
             same[i] = channel(other.groups[i].name, other.groups[i].shown);
-        auto& stream = streams[into];
-        for (const auto& from : other.streams) {
+        for (std::size_t kind = 0; kind < streams.size(); ++kind) {
+            const auto& from = other.streams[kind];
+            auto& stream = streams[kind == SCREEN ? SCREEN : into];
             for (const auto& item : from.items) {
                 if (size() >= capacity) {
                     ++turned.dropped;
@@ -525,10 +535,10 @@ class DebugDraw {
     }
 
     [[nodiscard]] std::size_t size() const noexcept {
-        return streams[0].items.size() + streams[1].items.size() + streams[2].items.size();
+        return streams[0].items.size() + streams[1].items.size() + streams[2].items.size() + streams[3].items.size();
     }
     [[nodiscard]] std::size_t labelCount() const noexcept {
-        return streams[0].labels.size() + streams[1].labels.size() + streams[2].labels.size();
+        return streams[0].labels.size() + streams[1].labels.size() + streams[2].labels.size() + streams[3].labels.size();
     }
     [[nodiscard]] bool empty() const noexcept { return size() == 0 && labelCount() == 0; }
 
@@ -551,13 +561,25 @@ class DebugDraw {
                 ++(face ? stats.triangles : stats.lines);
             }
         };
+        const auto shapes = [&](const Stream& stream, bool faces, auto&& place) {
+            for (const auto& item : stream.items)
+                if (bool(item.record.flags & DebugRecord::triangle) == faces && shown(item.channel))
+                    put(place(item.record));
+        };
         for (const bool faces : {true, false})
-            for (const auto& stream : streams)
-                for (const auto& item : stream.items)
-                    if (bool(item.record.flags & DebugRecord::triangle) == faces && shown(item.channel))
-                        put(item.record);
-        for (const auto& stream : streams)
-            for (const auto& item : stream.labels) {
+            for (const auto kind : {FRAME, STEP, TIMED})
+                shapes(streams[kind], faces, [](const DebugRecord& record) { return record; });
+        const auto letters = [&](const DebugLabel& label, bool left, auto&& place) {
+            const auto width = (std::max)(1.5f, label.size * .14f);
+            const auto unit = label.size / detail::STROKE_HEIGHT;
+            ++stats.labels;
+            detail::writeStrokes(label.text, [&](glm::vec2 from, glm::vec2 to) {
+                put({place(from * unit), pack(label.color), place(to * unit), width, glm::vec3(0),
+                     std::uint32_t(label.depth) << DebugRecord::depthShift});
+            }, left);
+        };
+        for (const auto kind : {FRAME, STEP, TIMED})
+            for (const auto& item : streams[kind].labels) {
                 if (!shown(item.channel))
                     continue;
                 const auto distance = sight.distance(item.label.position);
@@ -566,23 +588,31 @@ class DebugDraw {
                     continue;
                 }
                 const auto pixel = 2 * sight.extent.y * (sight.parallel ? 1 : distance) / height;
-                const auto unitSize = pixel * item.label.size / detail::STROKE_HEIGHT;
-                const auto place = [&](glm::vec2 p) {
-                    return item.label.position + (sight.right * p.x + sight.up * p.y) * unitSize;
-                };
-                const auto width = (std::max)(1.5f, item.label.size * .14f);
-                ++stats.labels;
-                detail::writeStrokes(item.label.text, [&](glm::vec2 from, glm::vec2 to) {
-                    put({place(from), pack(item.label.color), place(to), width, glm::vec3(0),
-                         std::uint32_t(item.label.depth) << DebugRecord::depthShift});
-                });
+                letters(item.label, false, [&](glm::vec2 p) { return item.label.position + (sight.right * p.x + sight.up * p.y) * pixel; });
             }
+        // The screen is a plane before the camera, far enough away for exact pixels at a large coordinate.
+        const auto away = (std::min)((std::max)({2 * sight.nearClip, 1.f, glm::length(sight.eye) * .01f}), .5f * (sight.nearClip + sight.farClip));
+        const auto pixel = 2 * sight.extent.y * (sight.parallel ? 1 : away) / height;
+        const auto corner = sight.eye + sight.forward * away + (sight.up - sight.right * (sight.extent.x / sight.extent.y)) * (pixel * height * .5f);
+        const auto onScreen = [&](glm::vec3 p) { return corner + (sight.right * p.x - sight.up * p.y) * pixel; };
+        const auto over = std::uint32_t(DebugDepth::always) << DebugRecord::depthShift;
+        for (const bool faces : {true, false})
+            shapes(streams[SCREEN], faces, [&](DebugRecord record) {
+                record.a = onScreen(record.a), record.b = onScreen(record.b), record.c = onScreen(record.c);
+                record.flags = (record.flags & DebugRecord::triangle) | over;
+                return record;
+            });
+        for (auto item : streams[SCREEN].labels) {
+            item.label.depth = DebugDepth::always;
+            if (shown(item.channel))
+                letters(item.label, true, [&](glm::vec2 p) { return onScreen(item.label.position + glm::vec3(p.x, -p.y, 0)); });
+        }
         return stats;
     }
 
   private:
     static constexpr float TURN = 2 * std::numbers::pi_v<float>;
-    enum Kind : std::size_t { FRAME, STEP, TIMED };
+    enum Kind : std::size_t { FRAME, STEP, TIMED, SCREEN }; // The last one is in pixels.
     struct Item {
         DebugRecord record;
         double until;
@@ -696,16 +726,34 @@ class DebugDraw {
         const auto angle = TURN * float(i % SEGMENTS) / float(SEGMENTS);
         return u * std::cos(angle) + v * std::sin(angle);
     }
-    [[nodiscard]] bool takes(const DebugStyle& style) const { return on && !still && (style.channel >= groups.size() || shown(style.channel)); }
+    [[nodiscard]] bool takes(const DebugStyle& style, bool screen) const {
+        return on && (!still || screen) && (style.channel >= groups.size() || shown(style.channel));
+    }
 
-    template <class F> DebugDraw& shape(const DebugStyle& style, F&& draw) {
-        if (!takes(style))
+    DebugDraw& write(glm::vec3 position, std::string_view words, const DebugStyle& style, float size, bool screen) {
+        if (!takes(style, screen))
+            return *this;
+        if (!fine(position) || !(size >= 4 && size <= 256) || !valid(style) || style.channel >= groups.size()) {
+            ++turned.refused;
+            return *this;
+        }
+        auto& stream = streams[screen ? SCREEN : style.seconds > 0 ? TIMED : into];
+        if (labelCount() >= maxLabels) {
+            ++turned.dropped;
+            return *this;
+        }
+        stream.labels.push_back({{position, std::string(words.substr(0, maxText)), size, style.color, style.depth},
+                                 now + double(style.seconds), style.channel});
+        return *this;
+    }
+    template <class F> DebugDraw& shape(const DebugStyle& style, F&& draw, bool screen = false) {
+        if (!takes(style, screen))
             return *this;
         if (!valid(style) || style.channel >= groups.size()) {
             ++turned.refused;
             return *this;
         }
-        auto& items = streams[style.seconds > 0 ? TIMED : into].items;
+        auto& items = streams[screen ? SCREEN : style.seconds > 0 ? TIMED : into].items;
         const auto before = items.size();
         Pen pen{items, capacity - (std::min)(capacity, size()), now + double(style.seconds), style.channel,
                 std::uint32_t(style.depth), style.color, style.width, style.fill};
@@ -717,7 +765,7 @@ class DebugDraw {
         return *this;
     }
 
-    std::array<Stream, 3> streams;
+    std::array<Stream, 4> streams;
     std::vector<Channel> groups{{"other", true}};
     DebugDrawStats turned;
     double now = 0;
