@@ -40,7 +40,7 @@ jobs:
       - name: Configure, build and test C++23 CPU core
         shell: bash
         run: |
-          cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_PHYSICS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build out/core --config Release --parallel
           ctest --test-dir out/core -C Release --output-on-failure --no-tests=error
 
@@ -51,9 +51,9 @@ jobs:
       - name: Test loading, spawning, golden fixtures and fuzz stability on the CPU
         shell: bash
         run: |
-          cmake -S . -B out/stage -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/stage --config Release --parallel --target engine-stage-tests engine-physics-stage-tests engine-physics-ragdoll-tests golden-assets-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
-          ctest --test-dir out/stage -C Release -R "engine-stage-tests|engine-physics-stage-tests|engine-physics-ragdoll-tests|golden-assets-tests|golden-v2-tests|tool-revision-tests|engine-pack-stability-tests|engine-stability-tests|engine-environment-tests|engine-material-tests|engine-material-io-tests" --output-on-failure --no-tests=error
+          cmake -S . -B out/stage -DBUILD_TESTING=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/stage --config Release --parallel --target engine-stage-tests golden-assets-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
+          ctest --test-dir out/stage -C Release -R "engine-stage-tests|golden-assets-tests|golden-v2-tests|tool-revision-tests|engine-pack-stability-tests|engine-stability-tests|engine-environment-tests|engine-material-tests|engine-material-io-tests" --output-on-failure --no-tests=error
 
       - name: Build and run first-frame example
         shell: bash
@@ -77,6 +77,31 @@ jobs:
           cmake -S examples/light-selection -B out/light-selection -DCMAKE_BUILD_TYPE=Release
           cmake --build out/light-selection --config Release --parallel
           ctest --test-dir out/light-selection -C Release -V --no-tests=error
+
+  # Beside the core, because the physics engine takes as long to compile as all the rest.
+  physics:
+    name: Physics (${{ matrix.os }})
+    if: github.event.repository.private == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build and test bodies, characters, vehicles, saves and what breaks
+        shell: bash
+        run: |
+          cmake -S . -B out/physics -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/physics --config Release --parallel --target engine-physics-tests engine-physics-vehicle-tests engine-physics-save-tests engine-physics-break-tests engine-physics-ragdoll-tests engine-physics-stage-tests
+          ctest --test-dir out/physics -C Release -R engine-physics --output-on-failure --no-tests=error
 
   node-tests:
     name: Model viewer and release metadata
@@ -526,7 +551,7 @@ jobs:
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -S . -B out/physics-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/physics-web --target engine-physics-tests engine-physics-vehicle-tests engine-physics-ragdoll-tests engine-physics-save-tests
+          cmake --build out/physics-web --target engine-physics-tests engine-physics-vehicle-tests engine-physics-ragdoll-tests engine-physics-save-tests engine-physics-break-tests
           ctest --test-dir out/physics-web -R engine-physics -V --no-tests=error
 
   agent-linux-no-gpu:

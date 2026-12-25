@@ -173,6 +173,51 @@ stage::LevelNode node(std::string name, int model, vec3 at, std::vector<stage::L
     n.local = n.world = glm::scale(glm::translate(mat4(1), at), vec3(scale));
     return n;
 }
+// Two rows of three bricks, one metre wide each, as a wall that breaks.
+void shards() {
+    stage::Stage stage;
+    const auto brick = stage.load(boxModel({1, .5f, .4f}), "brick"), wall = stage.load(boxModel({3, 1, .4f}, .5f), "wall");
+    World world;
+    world.add(box({40, 1, 40}), {.at = {0, -.5f, 0}, .motion = Motion::still});
+    Breakables things(world);
+    Shards pictures(things, stage);
+    const Pose at{{2, 0, 1}, glm::angleAxis(.5f, vec3(0, 1, 0))};
+    std::vector<stage::Object> objects;
+    for (int i = 0; i < 6; ++i)
+        objects.push_back(stage.spawn(brick, (at * Pose{{float(i % 3) - 1, .25f + .5f * float(i / 3), 0}}).matrix()));
+    const auto whole = stage.spawn(wall, at.matrix());
+    const Cracks cracks(piecesOf(stage, objects, at));
+    check(cracks.bonds().size() == 7, "Bricks from objects fit together: " + std::to_string(cracks.bonds().size()));
+    const auto thing = things.add(cracks, {.strength = 10}, {.at = at.at, .turn = at.turn, .motion = Motion::still, .mass = 60});
+    pictures.add(thing, objects, whole);
+    refuses([&] { pictures.add(thing, std::span(objects).first(2)); }, "one object for each", "Too few objects");
+    check(stage.visible(whole) && !stage.visible(objects[0]), "The wall is shown and its bricks wait");
+    const auto frame = [&] {
+        world.update(sixtieth);
+        things.update(sixtieth);
+        pictures.show();
+    };
+    frame();
+    check(stage.visible(whole), "Nothing happens by itself");
+    const auto before = world.save();
+    const auto own = things.save();
+    const auto then = stage.where(objects[4]);
+    things.hit(things.body(thing), at.turn * vec3(0, 0, 90), at * vec3(0, .75f, -.2f));
+    pictures.show();
+    check(!stage.visible(whole) && stage.visible(objects[4]) && glm::distance(vec3(stage.where(objects[4])[3]), vec3(then[3])) < 1e-3f, "The bricks take its place where it stood");
+    for (int i = 0; i < 90; ++i)
+        frame();
+    check(stage.where(objects[4])[3].y < .5f && glm::distance(vec3(stage.where(objects[4])[3]), things.where(thing, 4).at) < 1e-3f, "A brick falls with its body");
+    check(things.load(before, own), "It goes back");
+    pictures.show();
+    check(stage.visible(whole) && !stage.visible(objects[4]), "And the wall is shown again");
+    things.hit(things.body(thing), at.turn * vec3(0, 0, 90), at * vec3(0, .75f, -.2f));
+    frame();
+    world.remove(things.body(thing, 4));
+    frame();
+    check(!stage.visible(objects[4]), "A brick that is gone is not drawn");
+    check(pictures.remove(thing) && !stage.alive(objects[0]) && !stage.alive(whole) && world.stats().bodies == 1, "All of it goes together");
+}
 void levels(const std::vector<std::byte>& pack) {
     stage::LevelFile file;
     file.models.push_back({"House", pack, {}});
@@ -214,6 +259,39 @@ void levels(const std::vector<std::byte>& pack) {
     check(world.stats().bodies == 0, "The level leaves again");
     check(solid.add(world) && world.stats().bodies == 5, "And comes back");
 
+    // Things that break.
+    {
+        auto more = file;
+        const auto size = hull(more.scene(0)).maximum() - hull(more.scene(0)).minimum();
+        for (int copy = 0; copy < 2; ++copy) {
+            const auto parent = std::int32_t(more.nodes.size());
+            more.nodes.push_back(node("Tower", copy ? 0 : -1, {500 + 100 * copy, 0, 0}, {number("breaks", 40), text("material", "stone"), text("rubble", "things"), number("carries", 1e9)}));
+            for (int i = 0; i < 3; ++i) {
+                more.nodes.push_back(node("Piece", 0, {500 + 100 * copy, size.y * float(i), 0}));
+                more.nodes.back().parent = parent;
+            }
+        }
+        World place(settings);
+        refuses([&] { LevelBodies made(more, place); }, "LevelRules::things", "A level that breaks without Breakables");
+        Breakables things(place);
+        LevelBodies parts(more, place, {.things = &things});
+        while (!parts.make(1)) {}
+        while (!parts.add(place, 3)) {}
+        check(place.stats().bodies == 7 && things.whole(parts.thing(7)) && things.whole(parts.thing(11)) && !parts.thing(8), "Two towers of three pieces: " + std::to_string(place.stats().bodies));
+        stage::Stage scene;
+        stage::Level built(more);
+        built.build(scene);
+        Shards pictures(things, scene);
+        parts.follow(pictures, built);
+        check(scene.visible(built.object(8)) && !scene.visible(built.object(12)) && scene.visible(built.object(11)), "Pieces are shown at once, or when the whole one breaks");
+        things.blast({600, size.y, 0}, 60, 1e9f);
+        place.update(sixtieth), things.update(sixtieth);
+        pictures.show();
+        check(!things.whole(parts.thing(11)) && things.whole(parts.thing(7)) && scene.visible(built.object(12)) && !scene.visible(built.object(11)), "One of them breaks");
+        while (!parts.remove(place, 2)) {}
+        check(place.stats().bodies == 0 && !things.alive(parts.thing(7)), "The level leaves with all pieces");
+    }
+
     const auto wrong = [&](stage::LevelNode bad, const std::string& part) {
         auto copy = file;
         copy.nodes.push_back(std::move(bad));
@@ -231,6 +309,7 @@ int main(int count, char** arguments) {
     try {
         models();
         props();
+        shards();
         if (count > 1) {
             std::ifstream input(arguments[1], std::ios::binary | std::ios::ate);
             std::vector<std::byte> bytes(input ? std::size_t(input.tellg()) : 0);

@@ -29,6 +29,10 @@ const std::vector<std::byte> hero = doll.save();
 world.load(save) && doll.load(hero);
 ```
 
+### Take what broke with you
+
+[Things that break](breaking.md#save-it) know which pieces came off. Load them together with the world: `things.load(save, broken)`.
+
 ### Put it in a file
 
 `bytes()` is the save for your file. Write it with the rest of your saved game:

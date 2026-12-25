@@ -252,13 +252,14 @@ void WorldData::dress(Slot& slot, const Shape& shape) {
     if (!std::ranges::contains(reshaped, index))
         reshaped.push_back(index);
 }
-void WorldData::reshape(Slot& slot, const Shape& shape) {
+void WorldData::reshape(Slot& slot, const Shape& shape, float mass) {
     made = nullptr;
     const bool weighs = slot.motion == Motion::moving;
-    const float mass = weighs ? 1 / slot.body->GetMotionProperties()->GetInverseMassUnchecked() : 0;
+    if (weighs && !(mass > 0))
+        mass = 1 / slot.body->GetMotionProperties()->GetInverseMassUnchecked();
     const auto centre = slot.body->GetShape()->GetCenterOfMass();
     dress(slot, shape);
-    if (weighs) { // It weighs what it did, spread over the new shape.
+    if (weighs) { // Spread over the new shape.
         auto properties = ShapeAccess::get(shape)->GetMassProperties();
         properties.ScaleToMass(mass);
         properties.mInertia *= slot.inertia;
@@ -898,7 +899,7 @@ glm::vec3 World::velocity(Body body) const {
     const auto* slot = data->find(body);
     return slot && slot->motion != Motion::still ? to(slot->body->GetLinearVelocity()) : glm::vec3(0);
 }
-glm::vec3 World::velocity(Body body, glm::vec3 at) const {
+glm::vec3 World::velocityAt(Body body, glm::vec3 at) const {
     const std::shared_lock lock(data->guard);
     const auto* slot = data->find(body);
     return slot && slot->motion != Motion::still ? to(slot->body->GetPointVelocity(JPH::RVec3(to(at)))) : glm::vec3(0);
@@ -1139,7 +1140,9 @@ unsigned World::blast(glm::vec3 at, float radius, float impulse, const Filter& f
             continue;
         way = way.NormalizedOr(JPH::Vec3::sAxisY());
         const auto centre = JPH::Vec3(slot.body->GetCenterOfMassPosition());
-        data->bodies().AddImpulse(id, impulse * (1 - distance / radius) * way, JPH::RVec3(centre + .3f * (near - centre))); // Off its centre, so it tumbles.
+        const auto size = slot.body->GetWorldSpaceBounds().GetSize(), side = way.Abs();
+        const float area = side.GetX() * size.GetY() * size.GetZ() + side.GetY() * size.GetZ() * size.GetX() + side.GetZ() * size.GetX() * size.GetY();
+        data->bodies().AddImpulse(id, impulse * area * (1 - distance / radius) * way, JPH::RVec3(centre + .3f * (near - centre))); // Off its centre, so it tumbles.
         ++count;
     }
     return count;

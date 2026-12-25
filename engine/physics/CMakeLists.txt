@@ -5,7 +5,7 @@ if(MSVC)
 endif()
 include(jolt.cmake)
 
-add_library(engine-physics STATIC shapes.cpp world.cpp queries.cpp joints.cpp draw.cpp character.cpp vehicle.cpp save.cpp $<TARGET_OBJECTS:engine-jolt>)
+add_library(engine-physics STATIC shapes.cpp world.cpp queries.cpp joints.cpp draw.cpp character.cpp vehicle.cpp save.cpp breakable.cpp $<TARGET_OBJECTS:engine-jolt>)
 add_library(engine::physics ALIAS engine-physics)
 target_link_libraries(engine-physics PUBLIC engine::render)
 # What the two share: the settings that change how Jolt lays out its data and rounds its numbers.
@@ -19,7 +19,7 @@ if(NOT EMSCRIPTEN)
 endif()
 
 if(BUILD_TESTING)
-    foreach(test IN ITEMS tests vehicle-tests save-tests)
+    foreach(test IN ITEMS tests vehicle-tests save-tests break-tests)
         add_executable(engine-physics-${test} ${test}.cpp)
         target_link_libraries(engine-physics-${test} PRIVATE engine::physics)
         target_compile_options(engine-physics-${test} PRIVATE ${warnings} $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>)

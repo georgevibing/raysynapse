@@ -206,7 +206,7 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
     [[nodiscard]] Surface surface(std::uint32_t id, const Slot& slot) const;
     void track(std::uint32_t slot);
     void wake(Slot& slot);
-    void reshape(Slot& slot, const Shape& shape);
+    void reshape(Slot& slot, const Shape& shape, float mass = 0); // 0 keeps its weight.
     void dress(Slot& slot, const Shape& shape); // The same, without a word about its weight.
     [[nodiscard]] Slot* change(Body body, bool good, const char* what);
     void open();  // An update begins.
@@ -215,7 +215,7 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
     std::uint32_t create(const Shape& shape, const BodySettings& settings, const Seat* seat = nullptr); // Not in the world yet.
     std::shared_ptr<const Roster> makeUp();
     [[nodiscard]] std::vector<std::byte> moves() const;
-    bool load(const Save::Data& save, const std::function<Shape(std::uint64_t)>& shape);
+    bool load(const Save::Data& save, const std::function<Shape(std::uint64_t, Body)>& shape);
     std::vector<Body> add(std::span<const New> bodies);
     Body add(const Shape& shape, const BodySettings& body) { return add(std::array{New{shape, body}})[0]; }
     void removeBodies(std::span<const std::uint32_t> slots);
@@ -261,5 +261,6 @@ struct Asked final : JPH::BroadPhaseLayerFilter, JPH::ObjectLayerFilter, JPH::Bo
 struct Access {
     static WorldData& data(World& world) { return *world.data; }
     static const WorldData& data(const World& world) { return *world.data; }
+    static bool load(World& world, const Save& save, const std::function<Shape(std::uint64_t, Body)>& shape);
 };
 } // namespace engine::physics::detail

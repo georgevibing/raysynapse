@@ -641,7 +641,7 @@ void blasts() {
     }
     const auto far = world.add(box({.5f, .5f, .5f}), {.at = {20, .25f, 0}, .mass = 10});
     run(world, 1);
-    check(world.blast({0, 0, 0}, 5, 100) == 8, "A blast reaches eight");
+    check(world.blast({0, 0, 0}, 5, 500) == 8, "A blast reaches eight");
     check(world.blast({0, 0, 0}, 5, 0, {.ignore = ring[0]}) == 7, "And leaves out who is ignored");
     run(world, 1);
     float least = 100;
@@ -1085,7 +1085,7 @@ void sameness() {
     check(first == heap(3), "And with four threads");
     check(first == heap(1), "And with two");
 #endif
-    constexpr std::uint64_t everywhere = 3077886297019719109u;
+    constexpr std::uint64_t everywhere = 16452773034490472130u;
     check(first == everywhere, "The result is " + std::to_string(first) + ". Every platform has " + std::to_string(everywhere) +
                                    ". If the change is meant to move bodies differently, write the new number here");
 }

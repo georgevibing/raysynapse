@@ -49,6 +49,32 @@
 
 **Limits.** The same fall of a ragdoll gives the same result only on one kind of computer, because clips use the sines of the compiler.
 
+## Break things
+
+25 December 2026 · [Things that break](breaking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#things-that-break)
+
+**Outcome.** A game can give the physics a model that is cut into pieces, and it breaks where it is hit. Levels do it with custom properties.
+
+| Check | Result |
+|---|---|
+| A ball of 5 kg at 14 m/s against a wall of 36 blocks | 4 blocks out, the ball goes on with 1.8 m/s, the rest stands |
+| The same ball at 2 m/s, and forty taps | Nothing breaks |
+| A box of 1,400 kg at 15 m/s against a fence of 60 kg | Goes on with more than 10 m/s |
+| A vase that falls 3 cm, and 1.5 m | Whole, and in pieces with the weight of the whole |
+| A spinning vase that is shot without gravity | Its pieces fly on together, with the push of the bullet |
+| A bridge that loses one of two pillars | Hangs on the other one, or comes down when that is too much for a joint |
+| Saved in the middle of a collapse, loaded, also from bytes in a new world | The same to the last bit |
+| Three walls, a ball and a bomb for 5 seconds, compared bit by bit | The same on ARM and in WebAssembly, and on x86 in CI |
+
+| Pieces | Find the joints, once | Break 24 off | Work out the weight | Break all |
+|---|---|---|---|---|
+| 100 | 0.08 ms (1.9) | 0.03 ms (0.8) | 0.01 ms (0.06) | 0.04 ms (0.6) |
+| 1,024 | 0.91 ms (3.9) | 0.09 ms (0.3) | 0.34 ms (0.46) | 0.43 ms (1.6) |
+
+The numbers in brackets are for WebAssembly, where the first row also has the time to compile.
+
+**Changed on the way.** `World::blast` now pushes each square metre that faces it. Before, each body got the same push, so a pebble flew off at hundreds of metres a second.
+
 ## Save the physics
 
 25 December 2026 · [Save the physics and go back](physics-saves.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#saves-of-the-physics)

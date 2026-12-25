@@ -17,8 +17,8 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | [animation](animation.md) | `engine::animation` | 200 | Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment(). |
 | [text](text.md) | `engine::text` | 49 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. engine::shaping adds joined letters and both directions. |
 | [input](input.md) | `engine::input` | 242 | Actions of a player from keyboard, mouse, gamepads and touch: presses, holds, sticks, camera turns, sets, prompts, rumble and the devices behind them. |
-| [characters](characters.md) | `engine::physics` | 181 | Characters that walk, ragdolls that flinch, fall and get up, and cars, bikes and tanks. Part of the physics module. |
-| [physics](physics.md) | `engine::physics` | 356 | Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid. |
+| [characters](characters.md) | `engine::physics` | 248 | Characters that walk, ragdolls that flinch, fall and get up, cars, bikes and tanks, and walls that fall to pieces. Part of the physics module. |
+| [physics](physics.md) | `engine::physics` | 366 | Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid. |
 | [sound](sound.md) | `engine::sound` | 321 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
 | [assets](assets.md) | `engine::assets + engine::assets-stream` | 87 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
 | [gameplay](gameplay.md) | `engine::render` | 74 | Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops. |

@@ -27,6 +27,7 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `inline Shape engine::physics::heights(const render::Heights& ground, std::span<const Id> materials = {})` — The ground that engine/stage/terrain.hpp draws, split along the same lines.
 - `inline Stand engine::physics::standOf(const glm::mat4& at)`
 - `inline Triangles engine::physics::trianglesOf(const stage::Stage& stage, stage::Model model)` — The triangles of a model on a stage, for shapes: hull(trianglesOf(stage, model)).
+- `inline std::vector<Piece> engine::physics::piecesOf(const stage::Stage& stage, std::span<const stage::Object> objects, const Pose& origin = {})` — The pieces of a thing that breaks, from objects that stand where they belong.
 - `enum class engine::physics::Collider { none, mesh, hull, box }` — A node without a model gets a body only when it has a collider or a trigger: a box of twice its scale, which is what a cube-shaped empty shows in Blender.
 
 ### `engine::physics::Material`
@@ -227,7 +228,7 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `Pose where(Body body) const` — Where to draw it, between the last two steps.
 - `Pose exact(Body body) const`
 - `glm::vec3 velocity(Body body) const`
-- `glm::vec3 velocity(Body body, glm::vec3 at) const` — Of a point of it, given in the world.
+- `glm::vec3 velocityAt(Body body, glm::vec3 at) const` — Of a point of it, given in the world.
 - `glm::vec3 spin(Body body) const`
 - `glm::vec3 centre(Body body) const` — Of its mass, in the world.
 - `bool awake(Body body) const`
@@ -249,7 +250,7 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `bool wake(Body body)`
 - `bool sleep(Body body)`
 - `void wake(glm::vec3 minimum, glm::vec3 maximum)` — All in this box.
-- `unsigned blast(glm::vec3 at, float radius, float impulse, const Filter& filter = {})` — Pushes everything within `radius` away, hardest in the middle.
+- `unsigned blast(glm::vec3 at, float radius, float impulse, const Filter& filter = {})` — Pushes everything within `radius` away. In the middle it gives `impulse` newton seconds to each square metre that faces it, so a pebble does not fly faster than a crate for being small.
 - `void gravity(glm::vec3 value)`
 - `glm::vec3 gravity() const`
 - `unsigned update(float seconds)` — Once a frame. `each` is called with the length of the step before every one, for what must act in all of them: forces, a character, input::Actions::step.
@@ -342,15 +343,24 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `std::vector<stage::Object> objects(Body body) const` — The objects of a body, to colour or hide them.
 - `void show()` — Once a frame, after World::update.
 
+### `engine::physics::Shards` — The pictures of what breaks. All three must outlive it.
+- `Shards(Breakables& things, stage::Stage& stage)`
+- `void add(Thing thing, std::span<const stage::Object> pieces, stage::Object whole = {})` — One object for each piece, in the order of the Cracks, where they are now. With `whole`, that object is shown until the thing breaks and the pieces wait unseen.
+- `bool remove(Thing thing)` — Takes away the thing and its objects.
+- `void show()` — Once a frame, after Breakables::update.
+
 ### `engine::physics::LevelRules`
 - `Collider collider = Collider::mesh` — For nodes with a model that say nothing.
 - `Id layer{}`
 - `std::uint64_t firstTag = 0` — The body of node n has the tag firstTag + n.
+- `Breakables* things = nullptr` — For the nodes that break. It has to outlive the bodies.
 
 ### `engine::physics::LevelBodies` — engine::physics::LevelBodies solid(level.file(), world); std::thread maker([&] { while (!solid.make()) {} }); // Or once a frame: solid.make(1); Then, once a frame: solid.add(world, 200);
 - `LevelBodies(const stage::LevelFile& level, const World& world, const LevelRules& rules = {})` — Reads what the nodes say and throws with the name of the one that says something wrong. The file must outlive the calls of make().
 - `bool make(std::size_t models = SIZE_MAX)` — Makes the shapes of at most so many models. Any thread, one at a time.
 - `bool add(World& world, std::size_t bodies = SIZE_MAX)` — Puts at most so many bodies into the world.
 - `bool remove(World& world, std::size_t bodies = SIZE_MAX)` — Takes at most so many away again.
+- `Thing thing(std::size_t node) const` — The thing of a node that breaks, or an empty one.
 - `Body body(std::size_t node) const` — The body of a node, or an empty one.
 - `void follow(Props& props, const stage::Level& level, const World& world) const` — Lets the objects of the level that move follow their bodies.
+- `void follow(Shards& shards, const stage::Level& level) const` — And lets the pictures of what breaks do the same.

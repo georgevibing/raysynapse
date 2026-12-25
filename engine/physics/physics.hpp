@@ -235,6 +235,7 @@ class Save {
     struct Data;
     std::shared_ptr<const Data> data;
     friend class World;
+    friend struct detail::Access;
     friend struct detail::WorldData;
 };
 
@@ -262,7 +263,7 @@ class World {
     [[nodiscard]] Pose where(Body body) const;
     [[nodiscard]] Pose exact(Body body) const;
     [[nodiscard]] glm::vec3 velocity(Body body) const;
-    [[nodiscard]] glm::vec3 velocity(Body body, glm::vec3 at) const; // Of a point of it, given in the world.
+    [[nodiscard]] glm::vec3 velocityAt(Body body, glm::vec3 at) const; // Of a point of it, given in the world.
     [[nodiscard]] glm::vec3 spin(Body body) const;
     [[nodiscard]] glm::vec3 centre(Body body) const; // Of its mass, in the world.
     [[nodiscard]] bool awake(Body body) const;
@@ -285,7 +286,8 @@ class World {
     bool wake(Body body);
     bool sleep(Body body);
     void wake(glm::vec3 minimum, glm::vec3 maximum); // All in this box.
-    // Pushes everything within `radius` away, hardest in the middle. Returns how many bodies it moved.
+    // Pushes everything within `radius` away. In the middle it gives `impulse` newton seconds to each square metre that
+    // faces it, so a pebble does not fly faster than a crate for being small. Returns how many bodies it moved.
     unsigned blast(glm::vec3 at, float radius, float impulse, const Filter& filter = {});
 
     void gravity(glm::vec3 value);

@@ -318,7 +318,7 @@ std::vector<std::byte> WorldData::moves() const {
     return std::move(out.out);
 }
 // Reads all of it and finds a shape for every body before it changes anything.
-bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint64_t)>& give) {
+bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint64_t, Body)>& give) {
     const auto no = [&](const std::string& why) {
         report("load() changed nothing. " + why);
         return false;
@@ -370,7 +370,7 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
             shapes[i] = slot.shape;
         const auto fits = [&](const Shape& shape) { return shape && print(Bare(shape).shape) == k.shape; };
         if (!fits(shapes[i]))
-            shapes[i] = give ? give(k.tag) : Shape{};
+            shapes[i] = give ? give(k.tag, {k.slot, k.version, owner}) : Shape{};
         if (!shapes[i])
             return no("The save has a body with the tag " + std::to_string(k.tag) + ", which this world has not or in another shape. Make the same bodies in the same order as then, or give load() the shape for a tag");
         if (!fits(shapes[i]))
@@ -597,13 +597,18 @@ Save World::save() const {
     out.data = std::move(all);
     return out;
 }
-bool World::load(const Save& save, const std::function<Shape(std::uint64_t)>& shape) {
-    const std::unique_lock lock(data->guard);
+bool Access::load(World& world, const Save& save, const std::function<Shape(std::uint64_t, Body)>& shape) {
+    const std::unique_lock lock(world.data->guard);
     if (!save) {
-        data->report("load() changed nothing. The save is empty");
+        world.data->report("load() changed nothing. The save is empty");
         return false;
     }
-    return data->load(*save.data, shape);
+    return world.data->load(*save.data, shape);
+}
+bool World::load(const Save& save, const std::function<Shape(std::uint64_t)>& shape) {
+    if (!shape)
+        return Access::load(*this, save, {});
+    return Access::load(*this, save, [&](std::uint64_t tag, Body) { return shape(tag); });
 }
 Body World::mine(Body body) const {
     body.owner = body.version ? data->owner : 0;

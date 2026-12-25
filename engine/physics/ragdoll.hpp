@@ -19,16 +19,15 @@
 // CMake: engine::physics and engine::animation.
 
 #include "../animation/limbs.hpp"
+#include "notes.hpp"
 #include "physics.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
-#include <cstring>
 #include <numbers>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <vector>
 
 namespace engine::physics {
@@ -248,65 +247,6 @@ inline float apartness(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d) { // 
     }
     return parts;
 }
-
-namespace doll_detail {
-// Writes values one after the other, or reads them again in the same order.
-class Notes {
-    std::vector<std::byte> bytes;
-    std::size_t at = 0;
-    bool writes, fine = true;
-    static std::uint64_t sum(std::span<const std::byte> all) {
-        std::uint64_t hash = 14695981039346656037u;
-        for (const auto byte : all)
-            hash = (hash ^ std::uint64_t(byte)) * 1099511628211u;
-        return hash;
-    }
-
-  public:
-    Notes() : writes(true) {}
-    explicit Notes(std::span<const std::byte> all) : bytes(all.begin(), all.end()), writes(false) {
-        std::uint64_t check = 0;
-        fine = bytes.size() >= sizeof(check);
-        if (!fine)
-            return;
-        std::memcpy(&check, bytes.data() + bytes.size() - sizeof(check), sizeof(check));
-        bytes.resize(bytes.size() - sizeof(check));
-        fine = check == sum(bytes);
-    }
-    std::vector<std::byte> sealed() {
-        auto check = sum(bytes);
-        (*this)(check);
-        return std::move(bytes);
-    }
-    [[nodiscard]] bool writing() const { return writes; }
-    [[nodiscard]] bool good() const { return fine; }
-    [[nodiscard]] bool done() const { return at == bytes.size(); }
-    void refuse() { fine = false; }
-    template <class T> void operator()(T& value) {
-        static_assert(std::is_trivially_copyable_v<T>);
-        if (writes) {
-            const auto* from = reinterpret_cast<const std::byte*>(&value);
-            bytes.insert(bytes.end(), from, from + sizeof(T));
-        } else if (fine && sizeof(T) <= bytes.size() - at) {
-            std::memcpy(&value, bytes.data() + at, sizeof(T));
-            at += sizeof(T);
-        } else {
-            fine = false;
-        }
-    }
-    template <class T> void list(std::vector<T>& values) {
-        auto count = std::uint32_t(values.size());
-        (*this)(count);
-        if (!writes) {
-            if (!fine || count > (bytes.size() - at) / sizeof(T))
-                return refuse();
-            values.resize(count);
-        }
-        for (auto& value : values)
-            (*this)(value);
-    }
-};
-} // namespace doll_detail
 
 struct RagdollSettings {
     float mass = 75;         // Kilograms, all of it.
@@ -544,12 +484,12 @@ class Ragdoll {
     // the same model. False for a damaged one, or when the world was not loaded with it. A fade between two clips ends at
     // once.
     [[nodiscard]] std::vector<std::byte> save() const {
-        doll_detail::Notes out;
+        detail::Notes out;
         const_cast<Ragdoll*>(this)->notes(out);
         return out.sealed();
     }
     bool load(std::span<const std::byte> bytes) {
-        doll_detail::Notes in(bytes);
+        detail::Notes in(bytes);
         if (!in.good())
             return false;
         Ragdoll next; // Reads all of it before it changes anything.
@@ -626,7 +566,7 @@ class Ragdoll {
     std::vector<animation::Transform> pose_;
 
     Ragdoll() = default;
-    void notes(doll_detail::Notes& n) {
+    void notes(detail::Notes& n) {
         if (n.writing()) {
             clipNow = {mind.clip(), mind.looping(), mind.driven(), here, mind.time()};
             pose_.assign(mind.locals().begin(), mind.locals().end());
