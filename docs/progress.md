@@ -209,6 +209,7 @@ The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest
 - Detailed models made new obstacles wait for up to four seconds, because the plan expected 27 times the work that a triangle takes.
 - Loading a saved crowd could crash when somebody waited for a link. The new test for queues found it.
 - An independent review with random worlds and random orders found 15 mistakes, most of them on links: an agent that got a new goal, a stop, a load or a changed ground at the wrong moment could hang or crash. Each has a test now. After that, 400 more random worlds ran without a crash. In three of them somebody stood before a place that others had filled.
+- Somebody could not find a way that is there, once in tens of thousands of random questions. Three zones across each other gave a polygon that bends inwards, one in 240,000 tiles, and a line of sight ran around in it. Such a tile is drawn again now with every cell of its outline, as already happens when an outline crosses itself. And a line that leaves a polygon where several of its sides lie in one line could take the wrong one and report a wall beside its way.
 - A runner at 8 m/s overshot a sharp corner, came back and overshot it again, for ever. Whoever is past a corner looks for the way from there now.
 
 **Not tried.** Safari, a phone, and levels of more than two kilometres. Moving ground, links that place themselves and ways through air and water come later.

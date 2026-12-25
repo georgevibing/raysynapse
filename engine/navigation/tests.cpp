@@ -680,6 +680,63 @@ void hangsTogether() { // Walls, doors, links and ground come and go, and what h
     CHECK(wrongParts(map).empty());
 }
 
+void openings() { // One side of a polygon, and beyond it openings with walls between them, from a part made at another time. A line goes through the one that it meets.
+    test::Level before;
+    floor(before, 0, 0, 25.6f, 25.6f);
+    auto after = before;
+    for (const float x : {1.5f, 4.f, 8.f, 11.f, 14.f, 17.f, 20.5f, 23.f})
+        test::box(after, {}, {x, 0, 11.4f}, {x + .5f, 3, 12.6f});
+    Map old({.threads = 0}), now({.threads = 0}), map({.threads = 0});
+    old.add(view(before)), old.finish(), now.add(view(after)), now.finish();
+    CHECK(map.load(old.bake({{0, 12.8f}, {25.6f, 25.6f}})) && map.load(now.bake({{0, 0}, {25.6f, 12.8f}})));
+    map.finish();
+    Dice dice{17};
+    int free = 0, shut = 0;
+    for (int i = 0; i < 30000; ++i) {
+        const glm::vec3 from(1 + dice() * 23, 0, 13 + dice() * 5), to(from.x + (i % 3 ? (dice() - .5f) * 8 : 0), 0, 10.5f);
+        const auto start = map.nearest(from, {.side = .01f});
+        if (!start || to.x < 1 || to.x > 24)
+            continue;
+        bool open = true, close = false;
+        for (float z = 12.8f; z > 10.6f; z -= .01f) {
+            const auto at = start->at + (to - start->at) * ((z - start->at.z) / (to.z - start->at.z));
+            open = open && map.nearest(at, {.side = .002f});
+            if (const auto near = map.nearest(at, {.side = .5f}))
+                close = close || map.wall(*near, .1f).distance < .03f;
+        }
+        const auto hit = map.line(*start, to);
+        CHECK(close || hit.wall == !open);
+        const auto seen = hit.at - start->at, wanted = to - start->at;
+        CHECK(std::abs(seen.x * wanted.z - seen.z * wanted.x) < .003f * length(wanted));
+        ++(hit.wall ? shut : free);
+    }
+    std::printf("  %d lines are free and %d are not\n", free, shut);
+    CHECK(free > 5000 && shut > 5000);
+}
+
+void convex() { // Three zones across each other, whose outline in few points gave a polygon that bends inwards. A line of sight ran around in it for ever.
+    const glm::vec3 a(-2, 0, -2), b(9, 0, -2), c(9, 0, 9), d(-2, 0, 9);
+    const std::vector<glm::vec2> zones[]{{{-.066f, -1.348f}, {5.162f, .553f}, {4.377f, 2.713f}, {-.851f, .811f}}, {{9.819f, 3.165f}, {2.907f, 3.685f}, {2.449f, -2.411f}, {9.36f, -2.931f}}, {{2.753f, -1.505f}, {3.275f, 3.584f}, {-2.652f, 4.192f}, {-3.174f, -.897f}}};
+    std::vector<detail::Mark> marks;
+    for (const auto& zone : zones) {
+        detail::Mark mark;
+        mark.outline = zone, mark.low = -1, mark.high = 1, mark.area = std::uint8_t(marks.size() + 1);
+        marks.push_back(mark);
+    }
+    detail::Triangle one, two;
+    one.points = {a, d, c}, two.points = {a, c, b};
+    detail::Builder builder({}, 0, 0, {one, two}, marks);
+    while (!builder.step()) {}
+    CHECK(builder.result() && builder.result()->polygons.size() > 3);
+    const auto& tile = *builder.result();
+    for (const auto& polygon : tile.polygons)
+        for (std::size_t i = 0; i < polygon.count; ++i) {
+            const auto at = [&](std::size_t k) { const auto& p = tile.points[polygon.points[k % polygon.count]]; return glm::ivec2(p.x, p.z); };
+            const auto in = at(i + 1) - at(i), out = at(i + 2) - at(i + 1);
+            CHECK(in.x * out.y >= in.y * out.x);
+        }
+}
+
 void longWays() { // A search that is too much for one step goes on in the next ones, and gives the same way.
     test::Level level;
     floor(level, 0, 0, 80, 80);
@@ -1336,7 +1393,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"platforms", platforms}, {"crowded", crowded}};
+constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"convex", convex}, {"openings", openings}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"platforms", platforms}, {"crowded", crowded}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

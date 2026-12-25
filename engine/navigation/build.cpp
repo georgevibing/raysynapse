@@ -412,6 +412,21 @@ struct Builder::Work {
         }
         return out;
     }
+    // A line of sight could run around in a polygon that is not.
+    bool convex() const {
+        const auto& pm = *mesh.it;
+        for (int i = 0; i < pm.npolys; ++i) {
+            const auto* polygon = pm.polys + i * pm.nvp * 2;
+            int count = 0;
+            while (count < pm.nvp && polygon[count] != RC_MESH_NULL_IDX)
+                ++count;
+            const auto at = [&](int k) { return pm.verts + polygon[k % count] * 3; };
+            for (int k = 0; k < count; ++k)
+                if (const auto *a = at(k), *b = at(k + 1), *c = at(k + 2); (b[0] - a[0]) * (c[2] - b[2]) > (b[2] - a[2]) * (c[0] - b[0]))
+                    return false;
+        }
+        return true;
+    }
     // Empty, or why it cannot be. Goes on to the next stage.
     std::string next(std::shared_ptr<const Tile>& tile) {
         const auto said = [&](bool worked) { return worked && log.first.empty() ? std::string() : log.first.empty() ? std::string("there is not enough memory") : log.first; };
@@ -430,13 +445,17 @@ struct Builder::Work {
         case 3: return said(rcBuildLayerRegions(&log, *open.it, recipe.edge, recipe.smallest));
         case 4: {
             outlines.it = rcAllocContourSet();
-            // An outline that crosses itself or loses a hole is drawn again with every cell in it.
+            // An outline that crosses itself, loses a hole or gives a polygon that bends inwards is drawn again with every cell in it.
             const bool fine = outlines.it && rcBuildContours(&log, *open.it, tries ? 0.f : recipe.outline, recipe.longest, *outlines.it, RC_CONTOUR_TESS_WALL_EDGES | RC_CONTOUR_TESS_HEIGHT_ERROR, recipe.outlineHeight);
             return said(fine);
         }
         case 5:
             mesh.it = rcAllocPolyMesh();
-            return !outlines.it->nconts ? std::string() : said(mesh.it && rcBuildPolyMesh(&log, *outlines.it, corners, *mesh.it));
+            if (!outlines.it->nconts)
+                return {};
+            if (auto why = said(mesh.it && rcBuildPolyMesh(&log, *outlines.it, corners, *mesh.it)); !why.empty())
+                return why;
+            return tries || convex() ? std::string() : std::string("a polygon bends inwards");
         case 6:
             heights.it = rcAllocPolyMeshDetail();
             return !mesh.it->npolys ? std::string() : said(heights.it && rcBuildPolyMeshDetail(&log, *mesh.it, *open.it, recipe.samples * recipe.cell, recipe.sampleError * recipe.rise, *heights.it));

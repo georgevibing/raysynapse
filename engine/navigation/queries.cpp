@@ -222,6 +222,24 @@ Hit World::walk(std::uint32_t& polygon, glm::vec2 from, glm::vec2 to, const Who&
             if (at < leave || (at == leave && all[i].to != nobody && all[i].to != last))
                 leave = at, side = i;
         }
+        // Of several sides in one line, as at the border of a tile, it is the one that the way passes through.
+        const auto inLine = [&](std::size_t one, std::size_t two) {
+            const auto a = all[(one + 1) % all.size()].at - all[one].at, b = all[(two + 1) % all.size()].at - all[two].at;
+            const float off = cross(a, b);
+            return dot(a, b) > 0 && off * off < 1e-6f * std::max(dot(a, a), dot(b, b));
+        };
+        while (leave < 1) {
+            const auto next = (side + 1) % all.size();
+            if (cross(way, all[next].at - from) >= 0 || !inLine(side, next))
+                break;
+            side = next;
+        }
+        while (leave < 1) {
+            const auto before = (side + all.size() - 1) % all.size();
+            if (cross(way, all[side].at - from) <= 0 || !inLine(before, side))
+                break;
+            side = before;
+        }
         if (leave >= 1) {
             out.at = {to.x, height(polygon, to), to.y};
             out.distance = length(way);
