@@ -1767,6 +1767,16 @@ Guide: [Keyboard, mouse, gamepads and touch](../input.md).
 
 **Recordings.** Each event is a line with its time, device, control and value, in the shortest digits that give the same number back. A line `frame` ends what one frame heard. Playback hands over whole frames, so an event on the border of two frames lands in the right one.
 
+**PlayStation and Switch gamepads on Windows.** XInput does not know them. [A thread](../../engine/input/hid-windows.hpp) looks for the few models it can read when Windows says that a device came or went, and opens nothing else. [A part without any system call](../../engine/input/hid.cpp) turns their bytes into buttons and sticks, so its tests run everywhere. Some rules keep the peace with others:
+
+- Steam lists the gamepads that it passes on itself, and these are left alone.
+- By Bluetooth a PlayStation gamepad speaks briefly until a game first wants it to shake. Asking for more can disturb other programs until the gamepad is switched off.
+- One that hangs on a cable and on Bluetooth is one gamepad. Its address tells, and the cable wins.
+- A Switch gamepad is asked for the rest and the ends of its sticks. Empty or damaged answers are not used.
+- Only a change of buttons gets an entry of its own. The sticks of one frame share the last value.
+
+Through Steam every gamepad looks like one for Xbox. Steam writes a file that says which one the player holds, so a PlayStation gamepad still gets its own names in prompts.
+
 **In the browser.** [A script](../../engine/input/input-web.cpp) listens to the page and writes rows of seven numbers. The game drains them once a frame in one call. Gamepads have no events, so they are compared with their last state each frame. The page corrects what browsers get wrong: the DualShock 4 without the standard order, the hat of a joystick as one axis, keys that macOS never lets go while Cmd is held, and the Escape press that ends the mouse lock without a key event.
 
 **On Windows.** [The backend](../../engine/input/input-windows.cpp) hooks the window procedure of the game's window, takes keys by scan code and passes every message on. Raw mouse movement is read in batches on a thread of its own with a hidden window, so a mouse with 8000 reports a second does not fill the queue of the game. The same thread looks for gamepads in empty XInput slots, which can take milliseconds each, and ends a rumble on time also when the game hangs. Gamepads in use are read in `poll`, as late as possible.

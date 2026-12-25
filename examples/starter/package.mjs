@@ -48,7 +48,7 @@ export function imports(exe) {
 }
 
 // Part of every Windows 10 and 11 installation. Anything else must ship beside the program.
-const SYSTEM = /^(?:kernel32|user32|gdi32|ole32|oleaut32|advapi32|comctl32|shell32|shlwapi|d3d12|dxgi|dwmapi|winmm|xinput1_4|ws2_32|bcrypt|ntdll|ucrtbase|api-ms-win-[\w-]+)\.dll$/i;
+const SYSTEM = /^(?:kernel32|user32|gdi32|ole32|oleaut32|advapi32|comctl32|hid|cfgmgr32|shell32|shlwapi|d3d12|dxgi|dwmapi|winmm|xinput1_4|ws2_32|bcrypt|ntdll|ucrtbase|api-ms-win-[\w-]+)\.dll$/i;
 export const foreign = (names) => names.filter((name) => !SYSTEM.test(name));
 
 // A zip archive with deflate. Entries are [{ name, data }] with forward slashes.

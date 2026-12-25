@@ -10,7 +10,7 @@ if(EMSCRIPTEN)
 elseif(WIN32)
     set(platform input-windows.cpp)
 endif()
-add_library(engine-input STATIC controls.cpp input.cpp remap.cpp tape.cpp ${platform})
+add_library(engine-input STATIC controls.cpp input.cpp remap.cpp tape.cpp hid.cpp ${platform})
 add_library(engine::input ALIAS engine-input)
 target_link_libraries(engine-input PUBLIC engine::render)
 target_compile_options(engine-input PRIVATE ${warnings})
@@ -18,7 +18,7 @@ if(EMSCRIPTEN)
     target_compile_options(engine-input PRIVATE -Os) # A few events a frame. The download matters more.
 endif()
 if(WIN32)
-    target_link_libraries(engine-input PRIVATE user32 comctl32) # XInput is loaded when it is there.
+    target_link_libraries(engine-input PRIVATE user32 comctl32 hid cfgmgr32) # XInput is loaded when it is there.
 endif()
 
 if(BUILD_TESTING)

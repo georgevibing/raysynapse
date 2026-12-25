@@ -2,6 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Read PlayStation and Switch gamepads on Windows
+
+25 December 2026 · [Input](input.md), `engine::input` · Tests on Apple M5 and WebAssembly, compiled on Windows by CI · [How it works](engineering/how-it-works.md#input)
+
+**Outcome.** DualShock 4, DualSense, DualSense Edge and Switch Pro gamepads should work in a Windows game that does not run through Steam. **Nobody has tried a real one.** The layouts come from what the drivers of Linux and SDL document, because no official ones are public.
+
+| Check, with reports made byte by byte | Result |
+|---|---|
+| Buttons, sticks, triggers and battery of each model, by cable and Bluetooth, before and after it is awake | As documented |
+| Damaged Bluetooth reports | Dropped |
+| Orders for the motors, at rest and at full strength | The bytes that the drivers send |
+| 40,000 random reports and calibrations with memory checks | No error, and no stick left its range |
+
+**First things to try with real gamepads.** The upper end of the left stick on a Switch Pro, because its direction is written down nowhere. Rumble on a DualSense by Bluetooth. The same gamepad on both connections. A game through Steam, which must see it once.
+
+**Left out.** Joy-Cons, the gamepads of Switch 2, touchpads, gyros, lights and adaptive triggers.
+
 ## Choose controls and record input
 
 25 December 2026 · [Choose controls](own-controls.md), [recordings](input-recordings.md), `engine::input` · Apple M5, WebAssembly and Chromium · [How it works](engineering/how-it-works.md#input)
@@ -44,7 +61,7 @@
 
 **No hand has tried this.** The gamepads in these tests are made by the test. No Xbox, PlayStation, Switch or other real gamepad was connected, no rumble was felt, and no phone, tablet, pen or touchscreen was used. Firefox and Safari were not run. The rules for them come from their documentation and source code.
 
-**Next.** PlayStation and Switch gamepads on Windows without Steam, gyros, and the module in the TypeScript package.
+**Next.** Gyros, and the module in the TypeScript package.
 
 ## New eyes and a shot of the headlights in Salt Flats
 

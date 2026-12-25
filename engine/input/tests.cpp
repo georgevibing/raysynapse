@@ -1,5 +1,6 @@
 // Input without a device: every press, stick and mouse here is made up.
 #include "backend.hpp"
+#include "hid.hpp"
 #include "input.hpp"
 
 #include <algorithm>
@@ -822,9 +823,134 @@ void recordings() {
     b.key(Key::space, false), b.key(Key::space, true), b.frame();
     check(b.input.pressed(Do::jump), "and the player plays");
 }
+
+// Gamepads that Windows does not read by itself. Their reports are made here, byte by byte.
+void pads() {
+    namespace hid = detail::hid;
+    using hid::Model;
+    using Report = std::vector<std::uint8_t>;
+    const auto has = [](const hid::Reading& r, std::initializer_list<Pad> wanted) {
+        std::uint32_t bits = 0;
+        for (const auto pad : wanted)
+            bits |= 1u << unsigned(pad);
+        return r.buttons == bits;
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < .01f; };
+    const auto sealed = [](Report report) { // As the pad does it, by Bluetooth.
+        const auto sum = hid::checksum(0xA1, hid::Bytes(report).first(74));
+        for (unsigned i = 0; i < 4; ++i)
+            report[74 + i] = std::uint8_t(sum >> 8 * i);
+        return report;
+    };
+    const Report digits{'2', '3', '4', '5', '6', '7', '8', '9'};
+    check(hid::checksum('1', digits) == 0xCBF43926, "the sum that every CRC-32 has");
+
+    // Who is it?
+    using Numbers = std::pair<std::uint16_t, std::uint16_t>;
+    check(hid::numbers(R"(\\?\HID#VID_054C&PID_0CE6&MI_03#7&1b2c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030})") == Numbers(0x054C, 0x0CE6), "by cable");
+    check(hid::numbers(R"(\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8&2f&0&0000#{4d1e55b2})") == Numbers(0x054C, 0x09CC), "by Bluetooth");
+    for (const auto* other : {"", "vid", "vid_", "vid_12&pid_0ce6", "HID#CONVERTEDDEVICE", "vid_054c", "pid_0ce6&vid"})
+        check(!hid::numbers(other), other);
+    check(hid::find(0x054C, 0x0CE6) && hid::find(0x057E, 0x2009) && !hid::find(0x3434, 0xD030) && !hid::find(0x045E, 0x0B12), "only those it can read");
+    check(hid::listed("0x054c/0x0ce6, 0x057E/0x2009", 0x057E, 0x2009) && hid::listed("054c/0ce6", 0x054C, 0x0CE6), "Steam has it");
+    check(!hid::listed("0x054c/0x0ce6", 0x054C, 0x09CC) && !hid::listed("", 1, 1) && !hid::listed("/,x/y,0x/0x,054c", 0x054C, 0x0CE6), "or not");
+    const auto real = hid::steamPad("[slot 0]\r\nname=Xbox\r\nVID=0x045e\r\nPID=0x0b12\r\n[slot 1]\nname = DualSense Wireless Controller\nVID=0x054c\nPID=3302\n", 1);
+    check(real && real->vendor == 0x054C && real->product == 0x0CE6 && real->name == "DualSense Wireless Controller", "the pad behind Steam's");
+    check(!hid::steamPad("[slot 0]\nname=x\n", 0) && !hid::steamPad("VID=0x054c", 0) && !hid::steamPad("", 0), "or nothing");
+
+    // DualSense by cable, by Bluetooth, and by Bluetooth before it is awake.
+    Report sense(64);
+    sense[0] = 1, sense[1] = 255, sense[2] = 0, sense[3] = 128, sense[4] = 127, sense[5] = 255, sense[6] = 51;
+    sense[8] = 0x20 | 1, sense[9] = 0x01 | 0x20, sense[10] = 0x02 | 0x40, sense[53] = 0x17;
+    auto r = hid::read(Model::dualSense, true, sense);
+    check(r && has(*r, {Pad::south, Pad::up, Pad::right, Pad::leftBumper, Pad::start, Pad::touchpad}), "the buttons of a DualSense");
+    check(r && r->left == vec2(1, 1) && near(r->right.x, 0) && near(r->right.y, 0) && r->leftTrigger == 1 && near(r->rightTrigger, .2f) && near(r->battery, .7f), "its sticks, triggers and battery");
+    const auto edge = hid::read(Model::dualSenseEdge, true, sense);
+    check(edge && has(*edge, {Pad::south, Pad::up, Pad::right, Pad::leftBumper, Pad::start, Pad::touchpad, Pad::paddle2}), "an Edge has more");
+    Report air(78);
+    air[0] = 0x31, air[1] = 0x10;
+    std::copy(sense.begin() + 1, sense.end(), air.begin() + 2);
+    check(hid::read(Model::dualSense, false, sealed(air)) == r, "the same by Bluetooth");
+    auto broken = sealed(air);
+    broken[10] ^= 0x80;
+    check(!hid::read(Model::dualSense, false, broken), "a damaged one is dropped");
+    Report brief(78);
+    brief[0] = 1, brief[1] = 0, brief[2] = 255, brief[3] = brief[4] = 128, brief[5] = 0x80 | 8, brief[6] = 0x08, brief[7] = 1, brief[9] = 255;
+    r = hid::read(Model::dualSense, false, brief);
+    check(r && has(*r, {Pad::north, Pad::guide}) && r->left == vec2(-1, -1) && r->rightTrigger == 1 && r->leftTrigger == 0 && r->battery == -1, "a brief one");
+
+    // DualShock 4.
+    Report shock(64);
+    shock[0] = 1, shock[1] = shock[2] = shock[3] = shock[4] = 128, shock[5] = 0x10 | 5, shock[6] = 0x10 | 0x80, shock[7] = 0xFC | 1, shock[8] = 128, shock[30] = 0x1B;
+    r = hid::read(Model::dualShock4, true, shock);
+    check(r && has(*r, {Pad::west, Pad::down, Pad::left, Pad::select, Pad::rightStickPress, Pad::guide}) && near(r->leftTrigger, .5f) && r->battery == 1, "a DualShock 4");
+    Report wide(547);
+    wide[0] = 0x11, wide[1] = 0xC0;
+    std::copy(shock.begin() + 1, shock.end(), wide.begin() + 3);
+    check(hid::read(Model::dualShock4, false, sealed(wide)) == r, "by Bluetooth");
+    wide[1] = 0;
+    check(!hid::read(Model::dualShock4, false, sealed(wide)), "one about sound");
+
+    // Switch Pro, whose sticks have to be asked where they rest.
+    const auto pack = [](unsigned x, unsigned y) { return std::array{std::uint8_t(x), std::uint8_t(x >> 8 | (y & 15) << 4), std::uint8_t(y >> 4)}; };
+    const auto memory = [&](std::initializer_list<std::pair<unsigned, unsigned>> values, bool own) {
+        Report out;
+        if (own)
+            out = {0xB2, 0xA1};
+        for (const auto& [x, y] : values)
+            for (const auto byte : pack(x, y))
+                out.push_back(byte);
+        return out;
+    };
+    hid::Calibration calibration;
+    check(hid::calibrate(calibration, hid::leftStickMade, memory({{1400, 1300}, {2000, 2100}, {1200, 1100}}, false)), "the left stick");
+    check(hid::calibrate(calibration, hid::rightStickMade, memory({{2050, 1950}, {1250, 1150}, {1450, 1350}}, false)), "the right one, in another order");
+    check(!hid::calibrate(calibration, hid::leftStickOwn, Report(11, 0xFF)) && !hid::calibrate(calibration, hid::leftStickMade, Report(9, 0xFF)) &&
+          !hid::calibrate(calibration, hid::leftStickMade, {}) && !hid::calibrate(calibration, 0x1234, Report(11)), "empty memory changes nothing");
+    Report nintendo(64);
+    nintendo[0] = 0x30, nintendo[2] = 0x60, nintendo[3] = 0x04 | 0x80, nintendo[4] = 0x20 | 0x02, nintendo[5] = 0x02 | 0x40;
+    std::ranges::copy(pack(3400, 2100), nintendo.begin() + 6), std::ranges::copy(pack(2050 - 1250, 1950 + 675), nintendo.begin() + 9);
+    r = hid::read(Model::switchPro, true, nintendo, calibration);
+    check(r && has(*r, {Pad::south, Pad::share, Pad::start, Pad::up, Pad::leftBumper}) && r->rightTrigger == 1 && r->leftTrigger == 0 && near(r->battery, .75f), "a Switch pad");
+    check(r && near(r->left.x, 1) && near(r->left.y, 0) && near(r->right.x, -1) && near(r->right.y, .5f), "and its sticks");
+    check(hid::calibrate(calibration, hid::rightStickOwn, memory({{2150, 1950}, {1250, 1150}, {1450, 1350}}, true)) && near(calibration.axes[2].middle, 2150), "the player's own goes first");
+    nintendo[0] = 0x3F;
+    check(!hid::read(Model::switchPro, true, nintendo) && !hid::read(Model::switchPro, true, Report{0x30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}), "not awake yet");
+
+    // What makes them shake.
+    auto out = hid::motors(Model::dualShock4, true, 0, 1, .5f, false);
+    check(out.size() == 32 && out[0] == 5 && out[1] == 1 && out[4] == 128 && out[5] == 255, "a DualShock 4 shakes");
+    out = hid::motors(Model::dualSense, true, 0, 1, .5f, true);
+    check(out.size() == 48 && out[0] == 2 && out[1] == 2 && out[3] == 128 && out[4] == 255 && out[39] == 4, "a DualSense shakes");
+    out = hid::motors(Model::dualSense, false, 18, 1, 0, false);
+    check(out.size() == 78 && out[0] == 0x31 && out[1] == 0x20 && out[2] == 0x10 && out[3] == 3 && out[5] == 0 && out[6] == 128 && out[41] == 0, "an older one, by Bluetooth");
+    const auto sum = hid::checksum(0xA2, hid::Bytes(out).first(74));
+    check(out[74] == std::uint8_t(sum) && out[77] == std::uint8_t(sum >> 24), "with a sum");
+    check(hid::motors(Model::switchPro, true, 17, 0, 0, false) == Report{0x10, 1, 0, 1, 0x40, 0x40, 0, 1, 0x40, 0x40}, "a Switch pad at rest");
+    check(hid::motors(Model::switchPro, true, 0, 1, 1, false) == Report{0x10, 0, 0, 0xC9, 0x40, 0x72, 0, 0xC9, 0x40, 0x72}, "and at full strength");
+    check(hid::order(3, 0x03, Report{0x30}) == Report{1, 3, 0, 1, 0x40, 0x40, 0, 1, 0x40, 0x40, 3, 0x30}, "an order");
+
+    // Any bytes: nothing breaks, and no stick leaves its circle.
+    std::mt19937 random(11);
+    for (int i = 0; i < 40000; ++i) {
+        Report any(random() % 4 ? 64 + random() % 20 : random() % 600);
+        for (auto& byte : any)
+            byte = std::uint8_t(random());
+        if (!any.empty())
+            any[0] = std::array<std::uint8_t, 6>{0x01, 0x11, 0x31, 0x30, 0x21, std::uint8_t(random())}[random() % 6];
+        if (any.size() >= 78 && random() % 2)
+            any = sealed(any);
+        hid::Calibration odd;
+        (void)hid::calibrate(odd, std::array{hid::leftStickMade, hid::rightStickMade, hid::leftStickOwn, hid::rightStickOwn}[random() % 4], any);
+        if (const auto got = hid::read(Model(random() % 4), random() % 2, any, odd))
+            for (const float v : {got->left.x, got->left.y, got->right.x, got->right.y, got->leftTrigger, got->rightTrigger})
+                check(v >= -1 && v <= 1, "within its way");
+    }
+}
 } // namespace
 
 int main() {
+    pads();
     remapping(), savedControls(), recordings();
     handover(), menuOpensWhileWalking(), chordAcrossSets(), joinWhileHeld(), toggleEndsWithItsSet();
     comingBack();

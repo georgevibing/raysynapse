@@ -138,7 +138,7 @@ A game with a window library or a test makes `Devices` without a window. Add dev
 
 - **Processor.** 40 actions and a mouse with 8000 reports a second take under 0.01 ms a frame.
 - **Delay.** None is added. `poll` hands over all that has happened until then.
-- **Threads.** One on Windows, for raw mouse movement, new gamepads and rumble. None in the browser.
+- **Threads.** Two on Windows, asleep unless needed. None in the browser.
 - **Download.** About 35 kB in the browser.
 
 ## Limits
@@ -147,7 +147,8 @@ A game with a window library or a test makes `Devices` without a window. Add dev
 |---|---|---|
 | Keyboard, mouse, wheel | Yes | Yes |
 | Xbox gamepads, and those that act like one | Up to four | Yes |
-| PlayStation and Switch gamepads | Through Steam | Yes |
+| DualShock 4, DualSense, Switch Pro | Yes | Yes |
+| Joy-Cons and others | Through Steam | Yes |
 | Rumble | Yes | Chrome and Edge, and Safari on a Mac |
 | Raw mouse movement | Yes | Yes. On Linux as the system moves the pointer |
 | Hold the mouse | At once | At the next click. Not on iPhones, so offer a drag |
@@ -157,11 +158,11 @@ A game with a window library or a test makes `Devices` without a window. Add dev
 - **Some keys belong to the system.** Browsers keep Ctrl+W, Ctrl+T and Ctrl+N, and Windows keeps its own key. With Ctrl, Alt or Cmd a key goes to the browser, unless one of your actions uses that one.
 - **Typing.** This is no text field. In a page, keys typed into one do not reach the game.
 - **Not there yet.** Gyros, touchpads as pointers, lights, adaptive triggers and force feedback of wheels.
-- **Tested so far** with real keys, mice and window messages, and with gamepads that a test pretends to have. The [test log](progress.md#play-with-gamepads-and-touch) says what no hand has tried.
+- **Tested so far** with real keys, mice and window messages, and with gamepads that a test pretends to have. The [test log](progress.md#play-with-gamepads-and-touch) says what nobody has tried.
 
 ## When it fails
 
-A wrong list of actions throws where you make it and names the action. Nothing throws while you play. A wrong question gives nothing, is printed once and kept in `player.problems()`:
+A wrong list of actions throws at once and names the action. Nothing throws in play. A wrong question gives nothing, is printed once and kept in `player.problems()`:
 
 - **pressed() was asked about "move", which is a stick.** Call `stick`, or change its type.
 - **It was asked about an action which is not in the list.** Add it to `actions.hpp`.
@@ -169,5 +170,6 @@ A wrong list of actions throws where you make it and names the action. Nothing t
 - **Input: make Devices on the thread that made the window.** Windows sends messages only there.
 - **A gamepad does nothing in a page.** Press a button on it first. A page that shows yours in a frame can turn gamepads off.
 - **A key does nothing.** A set above it may use it. `player.enabled(set)` tells.
+- **One gamepad acts twice on Windows.** A remapping program adds a copy. Hide the original there, or set `Window::directPads` to false.
 
 [Compiled example](../examples/starter/template/actions.hpp) · [How this was measured](progress.md#play-with-gamepads-and-touch) · [How it works](engineering/how-it-works.md#input)

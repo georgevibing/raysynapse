@@ -60,6 +60,7 @@ Note: The table of keys with their codes is in `engine/input/keys.hpp`.
 ### `engine::input::Window` — The window of the game.
 - `void* window = nullptr` — Windows: the HWND.
 - `std::string canvas = "#view"` — Browser: a CSS selector.
+- `bool directPads = true` — Windows: PlayStation and Switch gamepads that do not come through Steam.
 
 ### `engine::input::Contact` — A finger or a pen on the picture.
 - `std::uint32_t id = 0`

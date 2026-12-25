@@ -18,6 +18,11 @@ struct Backend {
     [[nodiscard]] double clock() const { return devices.clock(); }
     [[nodiscard]] double lastPoll() const { return devices.time; }
     void captured(bool on) { devices.holding = on; }
+    void battery(Device device, float left) {
+        for (auto& info : devices.infos)
+            if (info.id == device)
+                info.battery = left;
+    }
     void pointer(std::optional<glm::vec2> at) { devices.pointerAt = at; }
     void label(Key key, std::string text) {
         std::erase_if(devices.labels, [&](const auto& label) { return label.first == key; });

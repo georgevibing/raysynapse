@@ -75,6 +75,7 @@ struct Event {
 struct Window {
     void* window = nullptr;        // Windows: the HWND.
     std::string canvas = "#view";  // Browser: a CSS selector.
+    bool directPads = true;        // Windows: PlayStation and Switch gamepads that do not come through Steam.
 };
 // A finger or a pen on the picture.
 struct Contact {

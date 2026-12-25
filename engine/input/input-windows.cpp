@@ -2,6 +2,7 @@
 // window. Raw mouse movement, the search for gamepads and rumble have a thread of their own, because each of them
 // can take longer than a frame has time for. Gamepads are read at every poll.
 #include "backend.hpp"
+#include "hid.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -11,6 +12,7 @@
 #endif
 #include <windows.h>
 // After windows.h.
+#include "hid-windows.hpp"
 #include <commctrl.h>
 #include <windowsx.h>
 #include <xinput.h>
@@ -21,6 +23,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -93,6 +97,16 @@ class XInput {
         else if (aboutCall)
             aboutCall(slot, 0, &all.known);
         out.wireless = (all.known.Flags & 2) != 0; // XINPUT_CAPS_WIRELESS.
+        // Steam passes every pad on as an Xbox pad and tells in a file which one the player holds.
+        if (std::array<wchar_t, 1024> path{}; out.vendor == 0x28DE && out.product == 0x11FF &&
+                                              GetEnvironmentVariableW(L"SteamVirtualGamepadInfo", path.data(), DWORD(path.size())) - 1 < path.size() - 1) {
+            std::ifstream file(path.data(), std::ios::binary);
+            if (const auto real = hid::steamPad(std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()), all.more)) {
+                out.vendor = real->vendor, out.product = real->product, out.name = real->name;
+                if (real->vendor == 0x054C) // Others can have their letters swapped by Steam.
+                    out.family = Family::playstation;
+            }
+        }
         return out;
     }
 };
@@ -270,6 +284,13 @@ class Desktop final : public Backend {
         Held held;
     };
     std::array<Slot, 4> slots;
+    struct Other {
+        Device device{};
+        Held held;
+        hid::Reading last;
+    };
+    std::map<std::uint32_t, Other> others; // By the number that their reader gave.
+    std::optional<DirectPads> direct;
     std::array<bool, 256> down{}; // By the number of the key.
     unsigned buttons = 0;         // One bit for each mouse button.
     POINT last{};
@@ -287,7 +308,9 @@ class Desktop final : public Backend {
     std::map<UINT32, Finger> fingers;
 
   public:
-    Desktop(Devices& devices, HWND window) : Backend(devices), window(window) {
+    Desktop(Devices& devices, HWND window, bool all) : Backend(devices), window(window) {
+        if (all)
+            direct.emplace(&seconds);
         for (auto& slot : slots)
             slot.held.away(); // What is held before the game starts is not meant for it.
         readLabels();
@@ -308,6 +331,9 @@ class Desktop final : public Backend {
         for (unsigned i = 0; i < 4; ++i)
             if (slots[i].device == device && device)
                 reader.shake(i, effect);
+        for (const auto& [pad, other] : others)
+            if (other.device == device && device)
+                direct->shake(pad, effect);
     }
     void poll() override {
         const double here = clock(), now = seconds();
@@ -326,12 +352,46 @@ class Desktop final : public Backend {
                                        std::pair(Key::leftMeta, VK_LWIN), std::pair(Key::rightMeta, VK_RWIN)})
             if (down[std::size_t(key)] && !(GetAsyncKeyState(code) & 0x8000))
                 press(key, false, here);
-        readPads(here);
+        const bool front = window && GetForegroundWindow() == GetAncestor(window, GA_ROOT);
+        readPads(here, front);
+        if (direct)
+            readOthers(here, now, front);
     }
 
   private:
-    void readPads(double here) {
-        const bool front = window && GetForegroundWindow() == GetAncestor(window, GA_ROOT);
+    void readOthers(double here, double now, bool front) {
+        const auto say = [&](Other& pad, double at) {
+            const auto put = [&](Pad control, glm::vec2 value) { pad.held.say(devices, pad.device, control, value, at); };
+            const auto& all = pad.last;
+            for (auto i = unsigned(Pad::south); i <= unsigned(Pad::paddle4); ++i)
+                if (Pad(i) != Pad::leftTrigger && Pad(i) != Pad::rightTrigger)
+                    put(Pad(i), {all.buttons >> i & 1 ? 1.f : 0.f, 0});
+            put(Pad::leftTrigger, {all.leftTrigger, 0}), put(Pad::rightTrigger, {all.rightTrigger, 0});
+            put(Pad::leftStick, all.left), put(Pad::rightStick, all.right);
+        };
+        for (const auto& entry : direct->take()) {
+            auto& pad = others[entry.pad];
+            if (entry.what == DirectPads::News::What::came) {
+                pad.device = devices.connect(entry.info);
+                pad.held.away(); // What is held already is not meant for the game.
+            } else if (entry.what == DirectPads::News::What::gone) {
+                devices.disconnect(pad.device);
+                others.erase(entry.pad);
+            } else {
+                if (entry.reading.battery != pad.last.battery)
+                    battery(pad.device, entry.reading.battery);
+                pad.last = entry.reading;
+                if (front)
+                    say(pad, std::clamp(here - (now - entry.at), lastPoll(), std::max(here, lastPoll())));
+            }
+        }
+        for (auto& [number, pad] : others)
+            if (front)
+                say(pad, here), pad.held.back();
+            else
+                pad.held.away();
+    }
+    void readPads(double here, bool front) {
         for (unsigned i = 0; i < 4; ++i) {
             auto& slot = slots[i];
             XINPUT_GAMEPAD pad{};
@@ -603,7 +663,11 @@ class Desktop final : public Backend {
                 hold();
             break;
         case WM_INPUTLANGCHANGE: readLabels(); break;
-        case WM_DEVICECHANGE: reader.look(); break;
+        case WM_DEVICECHANGE:
+            reader.look();
+            if (direct)
+                direct->look();
+            break;
         }
         return std::nullopt;
     }
@@ -616,7 +680,7 @@ std::unique_ptr<Backend> openBackend(Devices& devices, const Window& window) {
         std::fprintf(stderr, "Input: Window::window is no window\n");
         return nullptr;
     }
-    auto desktop = std::make_unique<Desktop>(devices, handle);
+    auto desktop = std::make_unique<Desktop>(devices, handle, window.directPads);
     if (!desktop->listen()) {
         std::fprintf(stderr, "Input: make Devices on the thread that made the window\n");
         return nullptr;
