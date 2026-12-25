@@ -1,6 +1,6 @@
-# React to a key, a pad and touch
+# React to a key and touch
 
-Read `host::Input::move()`, `down()`, `pressed()`, and `look` — the same code responds to keyboard, gamepad, and browser touch controls.
+Read `host::Input::move()`, `down()`, `pressed()`, and `look` — the same code responds to the keyboard and to the touch controls in the browser. The starter does not read gamepads yet.
 
 ```cpp
 #include "host/game.hpp"
@@ -12,7 +12,7 @@ struct PlayerControl {
     float heading = 0.f, verticalSpeed = 0.f;
     bool grounded = true;
 
-    // Works identically for WASD/arrows, gamepad left stick, and the web touch thumbstick.
+    // The same for WASD, the arrows and the touch stick in the browser.
     void step(const host::Input& input, float seconds) {
         const glm::vec2 stick = input.move(); // x = right, y = forward; length <= 1.
         const float runSpeed = input.down(host::Key::shift) ? 7.f : 4.f;
@@ -20,7 +20,7 @@ struct PlayerControl {
         position += wish * (runSpeed * seconds);
         if (glm::length(stick) > 0.05f) heading = std::atan2(wish.x, wish.z); // yaw 0 faces +Z.
 
-        // Space (or touch/pad action button) triggers once on press, never repeats while held.
+        // Space, or the touch button, triggers once on press and never repeats while held.
         if (grounded && input.pressed(host::Key::space)) {
             verticalSpeed = 5.5f;
             grounded = false;
