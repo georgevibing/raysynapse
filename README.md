@@ -116,7 +116,7 @@ Stock-pipeline examples use only what a new game gets. The worlds add their own 
 | Desktop Chromium browsers | WebGPU | Supported |
 | Phones and other WebGPU browsers | WebGPU | Runs where the browser provides WebGPU. Test your device. |
 
-Browser rendering is WebGPU only. A browser without it gets clear guidance before any game data downloads. There is no native mobile or console backend, and no visual editor, physics or audio engine. [Read the limits](docs/fit.md#limits) before you commit.
+Browser rendering is WebGPU only. A browser without it gets clear guidance before any game data downloads. There is no native mobile or console backend, and no visual editor or physics engine. [Read the limits](docs/fit.md#limits) before you commit.
 
 ## Project status
 
