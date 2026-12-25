@@ -422,6 +422,7 @@ void diffuseTreeRelocation() {
 
 // Live light traces the simplest version of a mesh that stays close enough, wherever the version comes from.
 void diffuseMeshes() {
+    using namespace engine;
     using namespace engine::gpu::detail;
     render::Scene scene;
     for (const glm::vec3 p : {glm::vec3(0), {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}})
@@ -446,7 +447,7 @@ void diffuseMeshes() {
     // Two triangles, and one that replaces them within .05.
     auto data = std::make_shared<render::clusters::Data>();
     data->head = {.origin = glm::vec3(-1), .step = .5f, .roots = 2, .depth = 1, .pages = 1, .clusters = 2, .triangles = 2};
-    data->records = {{.error = .05f, .count = render::clusters::GROUP | 1}, {.error = 3.e38f, .count = render::clusters::GROUP | 1, .at = 1}};
+    data->records = {{.error = .05f, .count = render::clusters::GROUP | 1}, {.error = (std::numeric_limits<float>::max)(), .count = render::clusters::GROUP | 1, .at = 1}};
     const auto cluster = [&](unsigned slot, float error, std::initializer_list<unsigned> triangles, std::initializer_list<glm::uvec3> corners) {
         render::clusters::Cluster c{.error = error, .size = unsigned(triangles.size()) | unsigned(corners.size()) << 16,
                                     .corner = unsigned(data->words.size()), .finer = slot ? 0u : render::clusters::NONE};
@@ -539,15 +540,15 @@ void diffuseSets() {
     all[ground].low.y -= .01f;
     set.choose(all, {}, eye + glm::vec3(1, 0, 0), 128);
     require(std::ranges::equal(first, set.taken()), "A step keeps the choice");
-    unsigned changes = 0;
-    std::vector<unsigned> last = first;
-    for (int i = 0; i < 200; ++i) {
-        set.choose(all, {}, eye + glm::vec3(3 * std::sin(float(i) * .3f), 0, 0), 128);
-        changes += !std::ranges::equal(last, set.taken());
-        last.assign(set.taken().begin(), set.taken().end());
-        require(!dark(set, lamp), "The lamp stays on");
-    }
-    require(changes <= 4, "A camera that sways does not make it flicker");
+    for (const float reach : {1.4f, 3.f})
+        for (int i = 0; i < 200; ++i) {
+            set.choose(all, {}, eye + glm::vec3(reach * std::sin(float(i) * .3f), 0, 0), 128);
+            require(reach > 2 || std::ranges::equal(first, set.taken()), "A camera that sways changes nothing");
+            // One that walks to and fro swaps bolts, never the ground or the walls of the lamp.
+            for (unsigned k = ground; k < all.size(); ++k)
+                require(has(set, k), "What counts stays");
+            require(!dark(set, lamp), "The lamp stays on");
+        }
     // Without room for the walls the lamp stands there and gives no light.
     DiffuseSet small;
     small.choose(all, {}, {30, 1.5f, -28}, 5);
