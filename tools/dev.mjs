@@ -119,6 +119,14 @@ export const TARGETS = Object.freeze({
     native: {make: "district", exe: "out/district/player/district.exe"},
     web: {make: "district-web", player: "out/district-web/player", server: "site"},
   },
+  "sound-walk": {
+    title: "Sound Walk",
+    summary: "A yard to listen to: a fire, a hall that echoes, a drone that flies by and music that follows you",
+    aliases: ["sound"],
+    guide: "examples/sound-walk/README.md",
+    native: {make: "sound-walk", exe: "out/sound-walk/player/sound-walk.exe"},
+    web: {make: "sound-walk-web", player: "out/sound-walk-web/player", server: "site"},
+  },
   hills: {
     title: "Hills",
     summary: "The robot walks over generated hills with a painted path, ground layers and tracks it leaves",
