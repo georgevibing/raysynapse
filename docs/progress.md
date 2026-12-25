@@ -46,6 +46,8 @@
 2. Narrow steps in the walls far down the street stay lit. A texel is 0.4 m there, as wide as the steps are deep. They were lit before.
 3. Small patches of sun far away are blurred.
 
+**In games.** The starter and Physics Yard in Chromium, and Hills, Fires and Sound Walk on Windows, each at Low, Medium and High. Physics Yard refused to start at first, because `raster::quality` did not reserve the new pages. A test holds the two together now.
+
 **Not tried.** A laptop, a phone and another make of card. The film has every second frame, so flicker between two frames could not be judged from it.
 
 ## Contact shadows from the sun

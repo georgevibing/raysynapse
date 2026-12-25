@@ -95,6 +95,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     q.bloomPyramid = level().bloom > 0;
     q.sunCascades = level().cascades;
     q.sunDistance = level().sunDistance;
+    q.sunReach = level().sunReach;
     q.pageSize = level().pageSize;
     q.ambientOcclusion = level().occlusion.enabled;
     q.contactShadows = level().contactShadows;
