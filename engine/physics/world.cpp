@@ -1159,6 +1159,34 @@ void World::gravity(glm::vec3 value) {
         if (slot.version && slot.motion == Motion::moving)
             data->wake(slot);
 }
+void World::shift(glm::vec3 by) {
+    const std::unique_lock lock(data->guard);
+    auto& d = *data;
+    if (!finite(by) || d.updating) {
+        d.report("shift() needs numbers, and the moment between two updates. Nothing moved");
+        return;
+    }
+    d.made = nullptr;
+    d.origin += by;
+    for (std::uint32_t i = 0; i < d.used; ++i) {
+        auto& slot = d.slots[i];
+        if (!slot.version)
+            continue;
+        d.bodies().SetPosition(slot.body->GetID(), slot.body->GetPosition() + JPH::RVec3(to(by)), JPH::EActivation::DontActivate);
+        slot.before.at += by, slot.now.at += by, slot.goal.at += by;
+        slot.placed = true;
+        d.track(i);
+    }
+    for (auto& tie : d.ties) // Those that hang on the world hold a place in it.
+        if (tie.version && !tie.b)
+            WorldData::moveTie(tie, JPH::Body::sFixedToWorld.GetID(), -to(by));
+    for (auto* actor : d.actors)
+        actor->shift(by);
+}
+glm::vec3 World::origin() const {
+    const std::shared_lock lock(data->guard);
+    return data->origin;
+}
 glm::vec3 World::gravity() const {
     return data->settings.gravity;
 }

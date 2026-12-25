@@ -664,6 +664,16 @@ void cameraVersions() {
     require(listed([](auto& w) { w[source + 1] = 5; }) == PART_SUN_PAGES && listed([](auto& w) { w.pop_back(); }) == PART_SUN_PAGES &&
                 listed([](auto& w) { w.resize(source); }) == PART_SUN_PAGES,
             "So does a table that is not what fittedSun reads");
+    // Four cascades and the two wide maps are six faces. Without the mark six are too many.
+    const auto six = [&](uint32_t mark) {
+        return listed([&](auto& w) {
+            w[source + 1] = 6, w[source + 4] = mark;
+            w.resize(source + 12 + 6 * stride);
+            for (uint32_t face = 0; face < 6; ++face)
+                w[source + 12 + face * stride + 19] = 1;
+        });
+    };
+    require(six(3) == 0 && six(1) == PART_SUN_PAGES && six(4) == PART_SUN_PAGES, "The wide maps read as two more cascades");
     require(listed([](auto& w) { w[4] = 0; }) == PART_RARE, "Without sun pages there is no lookup to choose");
     require(parts([](auto&, auto&) {}, true) == PART_BODIES, "Bodies");
     require(cameraParts(still, nullptr, false, false, false, false, false) == 0, "A program without pages always has its single map");

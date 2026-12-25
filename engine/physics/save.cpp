@@ -280,6 +280,7 @@ std::vector<std::byte> WorldData::moves() const {
     out.Write(behind);
     out.Write(blend);
     out.Write(settings.gravity);
+    out.Write(origin);
     out.Write(std::uint32_t(actors.size()));
     for (const auto* actor : actors) {
         out.Write(actor->order);
@@ -469,6 +470,7 @@ bool WorldData::load(const Save::Data& save, const std::function<Shape(std::uint
     from.Read(behind);
     from.Read(blend);
     from.Read(settings.gravity);
+    from.Read(origin);
     // Before the bodies: a character that crouches has another shape, and Jolt counts places from the centre of a shape.
     const auto people = from.count(8);
     for (std::uint32_t i = 0; i < people; ++i) {

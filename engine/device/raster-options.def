@@ -55,6 +55,7 @@ RS_OPTION(Quality, bakedLight, q.bakedLight, "Stage engine_stage_baked_light las
 RS_OPTION(Quality, indirectSurfaces, q.indirectSurfaces, "Register opaque rectangles and stage indirect light")
 RS_OPTION(Quality, sunCascades, q.sunCascades != 0, "One to four fitted cascades")
 RS_OPTION(Quality, sunDistance, q.sunDistance != 0, "Positive metres with sunCascades")
+RS_OPTION(Quality, sunReach, q.sunReach != 0, "More metres than sunDistance")
 RS_OPTION(Quality, probeEnvironment, q.probeEnvironment != nullptr, "Borrow a local atlas matching the sky dimensions")
 
 RS_OPTION(Effects, center, true, "Focus of the directional map")

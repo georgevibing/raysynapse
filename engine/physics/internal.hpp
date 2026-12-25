@@ -108,6 +108,7 @@ struct Actor {
     virtual void after(float) {}  // And after it.
     virtual void leave() = 0;     // The world ends first.
     virtual void lose() {}        // Bodies are about to go, with Slot::leaving.
+    virtual void shift(glm::vec3) {} // Everything moves.
     [[nodiscard]] virtual JPH::Constraint* tie() const { return nullptr; } // That it put into the world.
     virtual void save(JPH::StateRecorder&) const {}
     virtual void load(JPH::StateRecorder&) {}
@@ -160,6 +161,7 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
     std::vector<Actor*> actors;
     std::uint32_t actorsMade = 0;
 
+    glm::vec3 origin{0}; // The sum of all shifts.
     double behind = 0;  // Seconds that no step has taken yet.
     float blend = 1;    // Between the last two steps.
     std::uint64_t stepCount = 0;

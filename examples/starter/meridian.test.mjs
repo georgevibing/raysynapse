@@ -19,13 +19,24 @@ test('Meridian owns content and one optional material hook', () => {
   assert.match('encoder.beginRenderPass()', externalPass);
 });
 
+test('quality() of the starter reserves every part of the sun shadows that shadows() asks for', () => {
+  const starter = read(resolve(import.meta.dirname, 'template/raster.hpp'));
+  const body = name => starter.slice(starter.indexOf(name)).split('\n}\n')[0];
+  const reserved = body('inline engine::gpu::Quality quality(const engine::materials::Environment& sky)');
+  const asked = body('inline void shadows(engine::gpu::Pipeline& pipeline)').match(/setSunCascades\(([^;]+)\);/)[1];
+  const fields = { cascades: 'sunCascades', sunDistance: 'sunDistance', sunReach: 'sunReach' };
+  const names = [...asked.matchAll(/level\(\)\.(\w+)/g)].map(m => m[1]);
+  assert.deepEqual(names, Object.keys(fields));
+  for (const name of names) assert(reserved.includes(`q.${fields[name]} = level().${name};`), name);
+});
+
 test('Generate each lighting choice into an existing marked project without Blender', t => {
   const dir = mkdtempSync(join(tmpdir(), 'meridian-'));
   t.after(() => rmSync(dir, {recursive:true, force:true}));
   for (const name of ['.raysynapse','shaders','levels','host']) mkdirSync(join(dir, name));
   for (const name of ['.raysynapse/meridian','levels/meridian.glb']) writeFileSync(join(dir, name), '');
   const starter = read(resolve(import.meta.dirname, 'template/raster.hpp'));
-  assert.match(starter, /Scale::native, History::automatic, true\}/);
+  assert.match(starter, /Scale::native, History::automatic, true, 320\}/);
   const generate = name => execFileSync(process.execPath, [join(example, 'create.mjs'), dir, name, '--reuse-level']);
   for (const name of ['off','mirror','mist','return','glass']) {
     generate(name);

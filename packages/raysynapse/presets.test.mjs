@@ -39,8 +39,8 @@ test('the levels have the numbers of raster.hpp', () => {
   });
   assert.equal(rows.length, 3);
   ['low', 'medium', 'high'].forEach((level, i) => {
-    const { shadowMap, bloom, cascades, pageSize, sunDistance, reflections, detail, history, fogTile } = rows[i];
-    assert.deepEqual(presets.levels[level], { shadowMap, bloom, cascades, pageSize, sunDistance, reflections, scale: detail, history }, level);
+    const { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, detail, history, fogTile } = rows[i];
+    assert.deepEqual(presets.levels[level], { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, scale: detail, history }, level);
     assert.equal(fogTile, 0, 'The starter now has fog. Give presets.ts the same');
   });
 });

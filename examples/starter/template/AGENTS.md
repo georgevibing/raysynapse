@@ -24,10 +24,10 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - Run `./dev docs recipes` for the topic map and `./dev docs load-a-level` for level code. Check [tier edits](https://raysynapse.com/docs/choose/) and [feature costs and restrictions](https://raysynapse.com/docs/features/) before combining options.
 
 **Edit these:**
-- [main.cpp](main.cpp) — game rules, camera, lighting and `Game::state(host::StateWriter&)` for custom state assertions. [actions.hpp](actions.hpp) — what the player can do (`enum class Do`), with keys, gamepad buttons and touch. Ask `player.pressed(Do::jump)` or `player.stick(Do::move)`. See `docs/input.md` in the renderer.
+- [main.cpp](main.cpp) — game rules, camera, lighting and `Game::state(host::StateWriter&)` for custom state assertions. [actions.hpp](actions.hpp) — what the player can do (`enum class Do`), with keys, gamepad buttons and touch. Ask `player.pressed(Do::jump)` or `player.stick(Do::move)`. See `docs/input.md` in the renderer. `host::settings()` keeps what the player chose and `host::saveOptions()` starts a `save::Store`: `docs/saving.md`.
 - [game.json](game.json) — player model, animation actions, sky, sun, scenery placement, material overrides and HUD text (validated strictly against [game.schema.json](game.schema.json)).
 - [moves.hpp](moves.hpp) — player animation graph (blend spaces, transitions, look-at).
-- [raster.hpp](raster.hpp) — prepared quality profiles, keys 4 to 6, light, frame effects and sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), volumetric fog (`fogTile`, `fogExtinction`, off by default), rebuilt detail at Medium and High (`detail`, `history`, off with `Scale::off`), reflections on glossy surfaces at High (`reflections`, off with `false`), shadow map size and bloom.
+- [raster.hpp](raster.hpp) — prepared quality profiles, keys 4 to 6, light, frame effects and sun shadow cascades (`cascades`, `pageSize`, `sunDistance`, `sunReach`), automatic exposure (`autoExposure`), volumetric fog (`fogTile`, `fogExtinction`, off by default), rebuilt detail at Medium and High (`detail`, `history`, off with `Scale::off`), reflections on glossy surfaces at High (`reflections`, off with `false`), shadow map size and bloom.
 - `models/` — `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz` files (player and scenery), with their pictures beside them. Export walks in place; apply transforms in Blender.
 - `levels/` — `.glb` levels laid out in Blender; `"level"` in [game.json](game.json) picks one. Custom property `spawn` = `player` marks the start. See `docs/levels.md` in the renderer.
 - `shaders/` — Slang surface shaders (list names in `CMakeLists.txt` and `Quality::shaders`).
@@ -104,12 +104,12 @@ Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynap
 - `lights` — `lights::Light`, `shadows::Options`, `shadows::sunSplits`, `materials::Environment`, `bakeEnvironment`
 - `animation` — `Rig`, `Player`, `Graph`, `Animator` (blend spaces, transitions, IK, look-at, root motion), `attachment()`
 - `text` — `Fonts`, `Style`, `Layout`, `text::draw` · `sound` — `sound::Mixer`, `Voice`, `Group`, `Play` · `assets` — `loadScene`, `CancelScope`, background `Stream<T>`, `Source`, `sceneDecoder`
-- `gameplay` — fixed-topology pooled `game::World`, `game::Style`, BVH `game::Picker`
+- `gameplay` — fixed-topology pooled `game::World`, `game::Style`, BVH `game::Picker` · `save` — `save::Store`, `Parts`, `Facts`, `Settings`, `Fields`, `Value`, `changes`
 
 **Compiled recipes (`.raysynapse/recipes/` — fetch any with `./dev docs <name>`):**
-- Scene & animation: `place-a-model`, `pickup`, `move-each-frame`, `play-and-blend-clips`, `animation-graph`, `attach-to-hand`, `load-unload-level`, `load-a-level`, `drop-and-hear`, `walk-the-level`, `fall-and-rise`, `drive-a-car`, `break-a-wall`, `rewind-time`
+- Scene & animation: `place-a-model`, `pickup`, `move-each-frame`, `play-and-blend-clips`, `animation-graph`, `attach-to-hand`, `load-unload-level`, `load-a-level`, `drop-and-hear`, `walk-the-level`, `fall-and-rise`, `drive-a-car`, `break-a-wall`, `float-and-swim`, `rewind-time`
 - Lighting & materials: `add-and-move-light`, `campfire`, `day-and-night`, `custom-surface-shader`, `leave-marks`, `change-material-runtime`, `car-paint`, `skin`, `eyes`, `hair`, `sun-shadow-cascades`, `automatic-exposure`, `hdr-display`, `compressed-textures`
-- HUD, input, cameras & sound: `text-and-counter`, `write-in-any-script`, `picture-on-screen`, `input-key-pad-touch`, `choose-controls`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `keep-everyone-in-view`, `cutscene`, `film-from-blender`, `change-quality-slow-device`, `loading-state`, `report-error-to-player`, `save-screenshot`, `play-a-sound`, `place-a-sound`, `duck-the-music`, `many-shots`, `echo-and-walls`, `music-with-danger`, `steps-and-engine`, `show-the-sounds`
+- HUD, input, cameras & sound: `text-and-counter`, `write-in-any-script`, `picture-on-screen`, `input-key-pad-touch`, `choose-controls`, `settings-that-stay`, `save-and-continue`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `keep-everyone-in-view`, `cutscene`, `film-from-blender`, `change-quality-slow-device`, `loading-state`, `report-error-to-player`, `save-screenshot`, `play-a-sound`, `place-a-sound`, `duck-the-music`, `many-shots`, `echo-and-walls`, `music-with-danger`, `steps-and-engine`, `show-the-sounds`
 <!-- raysynapse:digest:end -->
 <!-- raysynapse:managed:end -->
 

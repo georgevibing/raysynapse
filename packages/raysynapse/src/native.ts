@@ -16,7 +16,7 @@ export interface NativeRenderer {
   started(): boolean;
   cancel(): void;
   adopt(): void;
-  select(cascades: number, distance: number, page: number, scale: number, history: number, reflections: boolean): void;
+  select(cascades: number, distance: number, reach: number, page: number, scale: number, history: number, reflections: boolean): void;
   setSunCascades(cascades: number, distance: number): void;
   resetHistory(): void;
   missing(reflections: boolean): string;

@@ -12,7 +12,7 @@ struct ControlsMenu {
     std::optional<engine::input::Id> waiting;
 
     explicit ControlsMenu(engine::input::Actions& player) : player(player) {
-        player.load(host::kept("controls")); // The choices of last time. Nothing changes without any.
+        player.load(host::settings().get("controls", "")); // The choices of last time. Nothing changes without any.
     }
     // Call it when the player picks a line of the menu.
     void change(Do action) {
@@ -24,7 +24,7 @@ struct ControlsMenu {
     bool update() {
         if (const auto chosen = player.heard()) {
             player.bind(*chosen); // Another action that had this key gets the old one.
-            host::keep("controls", player.save());
+            host::settings().set("controls", player.save());
             waiting.reset();
             return true;
         }
@@ -51,4 +51,4 @@ A list such as `jump: Space`. After `change(Do::copy)` its line says `press the 
 
 - **The menu reacts to the key that the player chooses.** Skip the menu's own actions while `update()` returns true.
 - **Two actions on one key.** `bind(*chosen)` swaps them. To let both have it, look at `chosen->others`, ask the player and call `bind(*chosen, true)`.
-- **Nothing is kept in a test.** `host::keep` and `host::kept` do nothing in `./dev shot`, `check` and `--smoke`, so a test never depends on the choices of the person who runs it.
+- **Nothing is kept in a test.** `host::settings()` starts empty and writes nothing in `./dev shot`, `check` and `--smoke`, so a test never depends on the choices of the person who runs it.

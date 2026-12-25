@@ -17,6 +17,7 @@ set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_SOUND ON)
 set(ENGINE_BUILD_INPUT ON)
+set(ENGINE_BUILD_SAVE ON)
 set(ENGINE_ASSETS_THIN_FEATURES OFF CACHE BOOL "" FORCE) # Nothing in the package asks for them.
 set(BUILD_TESTING OFF)
 add_subdirectory("${root}/engine" engine)
@@ -36,7 +37,7 @@ target_link_options(raysynapse PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEM
     --no-entry)
 
 # A page without sound downloads nothing of this one, and a page with sound alone nothing of the other.
-# The same holds for input.
+# The same holds for input and for saves.
 function(small_module name memory methods)
     add_executable(raysynapse-${name} ${name}.cpp)
     set_source_files_properties(${name}.cpp PROPERTIES COMPILE_OPTIONS -Os)
@@ -51,6 +52,7 @@ function(small_module name memory methods)
 endfunction()
 small_module(sound 4MB "")
 small_module(input 1MB "specialHTMLTargets,")
+small_module(save 1MB "")
 
 # Shader programs stay outside the module, in one file for each group of settings. The library
 # fetches the groups that the chosen quality draws with. src/shaders.ts names the same groups.

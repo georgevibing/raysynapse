@@ -157,6 +157,9 @@ const PARTS = [
     see: 'https://github.com/harfbuzz/harfbuzz/blob/main/COPYING' },
   { name: 'SheenBidi', terms: 'Apache-2.0', file: 'SheenBidi.txt', absent: (at) => !existsSync(at.fetched('sheenbidi')), from: (at) => join(at.fetched('sheenbidi'), 'LICENSE'),
     see: 'https://github.com/Tehreer/SheenBidi/blob/master/LICENSE' },
+  // Only a build with the physics module fetches it.
+  { name: 'Jolt Physics', terms: 'MIT', file: 'JoltPhysics.txt', absent: (at) => !existsSync(at.fetched('jolt')), from: (at) => join(at.fetched('jolt'), 'LICENSE'),
+    see: 'https://github.com/jrouwe/JoltPhysics/blob/v5.7.0/LICENSE' },
   // The two sound readers end with their licences. A build without the sound module has neither.
   ...[['stb_vorbis', 'MIT or public domain', 'stb_vorbis.c', /This software is available under 2 licenses/, 'https://github.com/nothings/stb/blob/master/LICENSE'],
     ['dr_mp3', 'MIT-0 or public domain', 'dr_mp3.h', /This software is available as a choice of the following licenses/, 'https://github.com/mackron/dr_libs/blob/master/LICENSE']]

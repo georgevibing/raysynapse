@@ -12,7 +12,7 @@ const engine::physics::Save checkpoint = world.save();
 world.load(checkpoint);
 ```
 
-`props.show()` works right after a load. Places, speeds, joints, motors, what sleeps, who touches whom, [characters](walking.md) and [vehicles](vehicles.md) are in it. Bodies and joints that came later go. Those that are gone come back, and their old handles work again.
+`props.show()` works right after a load. Places, speeds, joints, motors, what sleeps, who touches whom, [characters](walking.md), [vehicles](vehicles.md) and [water](floating.md) are in it. Bodies and joints that came later go. Those that are gone come back, and their old handles work again.
 
 ### Rewind
 
@@ -35,17 +35,19 @@ world.load(save) && doll.load(hero);
 
 ### Put it in a file
 
-`bytes()` is the save for your file. Write it with the rest of your saved game:
+`bytes()` is the save as plain bytes. [Save games and settings](saving.md) writes them with the rest of your game, to the folder where players expect it on Windows and to the storage of the browser:
 
 ```cpp
-const std::vector<std::byte> bytes = world.save().bytes();
+parts.put("physics", world.save().bytes()); // Beside your own parts. Then saves.save("slot-1", parts).
 ```
 
-In the next session, load the level, make the same characters and vehicles in the same order and then load:
+In the next session, load the level, make the same characters, vehicles and water in the same order and then load:
 
 ```cpp
-if (!world.load(engine::physics::Save(bytes), [&](std::uint64_t tag) { return shapeOf(tag); }))
-    report(world.problems().back());
+std::vector<std::byte> bytes;
+if (!save.parts.get("physics", bytes)
+    || !world.load(engine::physics::Save(bytes), [&](std::uint64_t tag) { return shapeOf(tag); }))
+    report("The physics could not be loaded"); // world.problems() says why.
 ```
 
 Shapes are not in the file, because they come from your models. A body that is there already keeps its own. For any other, `load` asks for the shape by the `tag` that you gave the body. `world.bodies()` lists all of them afterwards, and `world.tag(body)` says who is who.
@@ -58,7 +60,7 @@ Save at the start and [record the input](input-recordings.md#get-the-same-game-a
 
 | What moves | Same computer | Windows and browser |
 |---|---|---|
-| Bodies, joints, characters, vehicles | The same | The same |
+| Bodies, joints, characters, vehicles, water | The same | The same |
 | Ragdolls, and what they touch | The same | Close, but not the same |
 
 Your own code has to do the same too. Sines and random numbers of the system differ between Windows and a browser.
@@ -72,7 +74,7 @@ Your own code has to do the same too. Sines and random numbers of the system dif
 
 ## Limits
 
-- **Characters, vehicles and ragdolls belong to you.** `load` puts back those that are there. It makes none. Remove characters that came after the save before you load it.
+- **Characters, vehicles, water and ragdolls belong to you.** `load` puts back those that are there. It makes none. Remove characters that came after the save before you load it.
 - **So do pictures.** An object that you despawned stays gone while its body comes back. Hide what may return.
 - **One version of the module.** A file from a release with another version of the physics is refused. Keep your own list of what matters, such as open doors and places, for saved games that live for years.
 - **A fade between two clips** of a ragdoll ends at once.
@@ -89,4 +91,4 @@ Your own code has to do the same too. Sines and random numbers of the system dif
 - **There is a character that was not there.** Remove it before the load.
 - **Call it between two updates.** Do not load inside the function that you give to `update`.
 
-[Recipe](recipes/rewind-time.md) · [How this was measured](progress.md#save-the-physics) · [How it works](engineering/how-it-works.md#saves-of-the-physics)
+[Recipe](recipes/rewind-time.md) · [Example](../examples/physics-yard/README.md) · [How this was measured](progress.md#save-the-physics) · [How it works](engineering/how-it-works.md#saves-of-the-physics)

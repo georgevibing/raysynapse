@@ -15,14 +15,14 @@ target_include_directories(engine-render INTERFACE "$<INSTALL_INTERFACE:${CMAKE_
 
 # Install only modules built in this configuration, including their header-only dependencies.
 set(_rs_dirs render world)
-foreach(module IN ITEMS assets animation stage materials editor text sound input physics device)
+foreach(module IN ITEMS assets animation stage materials editor text sound input save physics device)
     if(TARGET engine-${module})
         list(APPEND _rs_dirs "${module}")
     endif()
 endforeach()
 install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
-        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|input/web$" EXCLUDE
-        REGEX "input/(backend|table|hid|hid-windows).hpp$|physics/internal.hpp$|text/test-font.hpp$" EXCLUDE)
+        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|(input|save)/web$" EXCLUDE
+        REGEX "input/(backend|table|hid|hid-windows).hpp$|physics/internal.hpp$|save/(pack|storage).hpp$|text/test-font.hpp$" EXCLUDE)
 if(TARGET engine-sound) # The library contains two readers of sound files.
     install(FILES sound/third-party/LICENSE.txt DESTINATION "${_rs_data}/licenses" RENAME sound.txt)
 endif()
@@ -55,7 +55,7 @@ set(_rs_threads OFF)
 if(TARGET engine-sound AND NOT WIN32 AND NOT EMSCRIPTEN)
     set(_rs_threads ON)
 endif()
-if(TARGET engine-physics AND NOT EMSCRIPTEN)
+if((TARGET engine-physics OR TARGET engine-save) AND NOT EMSCRIPTEN)
     set(_rs_threads ON)
 endif()
 if(TARGET engine-assets-stream)
@@ -68,7 +68,7 @@ if(TARGET engine-assets-stream)
 endif()
 set(_rs_modules)
 foreach(module IN ITEMS render assets assets-stream animation stage materials material-io
-                        material-editor editor text shaping sound input physics device upscale)
+                        material-editor editor text shaping sound input save physics device upscale)
     if(TARGET engine-${module})
         set_property(TARGET engine-${module} PROPERTY EXPORT_NAME "${module}")
         install(TARGETS engine-${module} EXPORT RaySynapseTargets

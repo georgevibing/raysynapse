@@ -149,9 +149,23 @@ world.update(seconds, [&](float tick) {
 });
 ```
 
+### Travel far
+
+Places get less exact with the distance from 0. In a very large world, bring the player back to it now and then. Everything in the physics moves at once, and nothing notices:
+
+```cpp
+const auto far = hero.exact();
+if (glm::length(glm::vec2(far.x, far.z)) > 4096) {
+    const glm::vec3 by{-std::round(far.x), 0, -std::round(far.z)}; // Whole metres stay exact.
+    world.shift(by);
+}
+```
+
+Move your camera, lamps and still objects by the same, and draw that frame as a cut. `world.origin()` is the sum of all shifts.
+
 ### Go on from here
 
-[Characters that walk](walking.md), [characters that fall](ragdolls.md), [vehicles](vehicles.md), [things that break](breaking.md) and [going back in time](physics-saves.md) are part of the module.
+[Characters that walk](walking.md), [characters that fall](ragdolls.md), [vehicles](vehicles.md), [things that break](breaking.md), [things that float](floating.md) and [going back in time](physics-saves.md) are part of the module.
 
 ## Cost
 
@@ -165,8 +179,8 @@ world.update(seconds, [&](float tick) {
 - **Meshes and heights never fall.** Use a hull or a compound for what moves.
 - **Fast bodies stop at walls, but may skip a trigger.** Cast a ray along the way of a bullet.
 - **32 layers and 16,384 bodies** at once. Raise `Settings::bodies` for more.
-- **Large worlds.** Places are exact to a millimetre within 8 km of the origin.
-- **Not here:** cloth on the graphics card, fluids, networking and cutting models while the game runs.
+- **Large worlds.** Places are exact to a millimetre within 8 km of the origin. [Travel far](#travel-far) goes on from there.
+- **Not here:** cloth and other soft things, moving fluids, networking and cutting models while the game runs. [Water](floating.md) carries things and tells you about splashes, and drawing it is yours.
 - **Tested so far** on a Mac, in browsers and by Windows and Linux machines without a screen. The [test log](progress.md#add-physics) has the numbers.
 
 ## When it fails
@@ -180,4 +194,4 @@ Wrong settings throw where you give them and say what to change. Nothing throws 
 - **Everything moves in slow motion.** The computer cannot keep up, and `Settings::mostSteps` holds the game together. Look at `world.stats()`.
 - **A push does nothing.** The body is gone, or it does not fall. The call returned false.
 
-[Recipe](recipes/drop-and-hear.md) · [How this was measured](progress.md#add-physics) · [How it works](engineering/how-it-works.md#physics)
+[Recipe](recipes/drop-and-hear.md) · [Example](../examples/physics-yard/README.md) · [How this was measured](progress.md#add-physics) · [How it works](engineering/how-it-works.md#physics)

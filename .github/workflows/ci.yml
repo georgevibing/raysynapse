@@ -40,7 +40,7 @@ jobs:
       - name: Configure, build and test C++23 CPU core
         shell: bash
         run: |
-          cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build out/core --config Release --parallel
           ctest --test-dir out/core -C Release --output-on-failure --no-tests=error
 
@@ -100,7 +100,7 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B out/physics -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/physics --config Release --parallel --target engine-physics-tests engine-physics-vehicle-tests engine-physics-save-tests engine-physics-break-tests engine-physics-ragdoll-tests engine-physics-stage-tests
+          cmake --build out/physics --config Release --parallel --target engine-physics-tests engine-physics-vehicle-tests engine-physics-save-tests engine-physics-break-tests engine-physics-water-tests engine-physics-ragdoll-tests engine-physics-stage-tests
           ctest --test-dir out/physics -C Release -R engine-physics --output-on-failure --no-tests=error
 
   node-tests:
@@ -269,6 +269,24 @@ jobs:
           ls dist/windows/shaders/*.dxil > /dev/null
           dist/windows/ArchiveGame.exe --help
 
+      # The browser build of this example is made with the site. Drawing needs a graphics card.
+      - name: Build Physics Yard for Windows
+        if: matrix.player == 'windows'
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+            import { activate, fetchSlang } from "./tools/toolchain.mjs";
+            await fetchSlang(process.env);
+            const env = await activate(process.env);
+            for (const step of [["-S", "examples/physics-yard", "-B", "out/physics-yard", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", "out/physics-yard"]])
+              if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
+          '
+          test -s out/physics-yard/player/content/dummy.rig
+          ls out/physics-yard/player/shaders/*.dxil > /dev/null
+          out/physics-yard/player/physics-yard.exe --help
+
       - name: Check the browser package
         if: matrix.player == 'web'
         shell: bash
@@ -357,13 +375,13 @@ jobs:
       - name: Install it in a new project, compile strictly and bundle
         run: node packaging/npm.mjs check out/npm/*-npm.tgz
 
-      - name: Play its sound and its input in a browser
+      - name: Play its sound and its input and save in a browser
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/playwright"
           npm --prefix "$RUNNER_TEMP/playwright" install --no-save playwright-core@1.66.0
           "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium
-          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/sound.page.test.mjs packages/raysynapse/input.page.test.mjs
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/sound.page.test.mjs packages/raysynapse/input.page.test.mjs packages/raysynapse/save.page.test.mjs
 
       # Drawing needs a graphics card, which this machine does not have. Download this file to try the commit.
       - name: Keep the package
@@ -520,6 +538,53 @@ jobs:
           page="$(dirname "$(find out/input-web -name engine-input-page.html)")"
           PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" ENGINE_INPUT_PAGE="$page" node --test engine/input/web/page.test.mjs
 
+  save-web:
+    name: Saves and settings in browsers
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Install the pinned Emscripten
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          test "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+
+      - name: Pack and unpack in WebAssembly
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B out/save-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_SAVE=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/save-web --target engine-save-tests engine-save-page
+          ctest --test-dir out/save-web -R engine-save-tests -V --no-tests=error
+
+      - name: Install Chromium, Firefox and WebKit
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/playwright"
+          npm --prefix "$RUNNER_TEMP/playwright" install --no-save playwright-core@1.66.0
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium firefox webkit
+
+      - name: Save, reload, use two tabs and damage the storage
+        shell: bash
+        run: |
+          page="$(dirname "$(find out/save-web -name engine-save-page.html)")"
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" ENGINE_SAVE_BROWSERS=chromium,firefox,webkit ENGINE_SAVE_PAGE="$page" node --test engine/save/web/page.test.mjs
+
   physics-web:
     name: Physics in WebAssembly
     if: github.event.repository.private == false
@@ -551,7 +616,7 @@ jobs:
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -S . -B out/physics-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/physics-web --target engine-physics-tests engine-physics-vehicle-tests engine-physics-ragdoll-tests engine-physics-save-tests engine-physics-break-tests
+          cmake --build out/physics-web --target engine-physics-tests engine-physics-vehicle-tests engine-physics-ragdoll-tests engine-physics-save-tests engine-physics-break-tests engine-physics-water-tests
           ctest --test-dir out/physics-web -R engine-physics -V --no-tests=error
 
   agent-linux-no-gpu:

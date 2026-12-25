@@ -304,6 +304,23 @@ struct Site {
         }
     }
 };
+void shifts() {
+    // A wall with a hole, while the loose blocks lie, shrink and go.
+    Scene s;
+    s.things = Breakables(s.world, 4);
+    const auto thing = s.things.add(Cracks(blocks(5, 5)), {.strength = 20}, {.motion = Motion::still, .mass = 54});
+    s.things.blast({0, 1, -.5f}, 2, 400);
+    s.play(5);
+    std::vector<Pose> before;
+    for (std::uint32_t i = 0; i < 25; ++i)
+        before.push_back(s.things.where(thing, i));
+    const glm::vec3 by{2048, -16, 512};
+    s.world.shift(by);
+    float apart = 0;
+    for (std::uint32_t i = 0; i < 25; ++i)
+        apart = std::max(apart, glm::distance(s.things.where(thing, i).at, before[i].at + by));
+    check(!s.things.whole(thing) && apart < .001f, "All pieces move with the world: " + std::to_string(apart));
+}
 void goesBack() {
     for (const int moment : {5, 14, 40, 95}) {
         const auto when = " at " + std::to_string(moment);
@@ -373,7 +390,7 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
-    for (const auto test : {bonds, walls, vases, roofs, blasts, limits, goesBack, sameness})
+    for (const auto test : {bonds, walls, vases, roofs, blasts, limits, shifts, goesBack, sameness})
         try {
             test();
         } catch (const std::exception& error) {

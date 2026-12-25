@@ -42,6 +42,7 @@ for (unsigned i = 0; i < vehicle.wheels(); ++i)
 | `drag`, `down` | 0.4, 0 | The air. The first sets the top speed, the second presses it onto the road |
 | `sway` | 1 | 0 leans more in curves |
 | `help` | on | Turns less at speed, and no wheel spins or locks |
+| `roads` | all layers | What the wheels stand on. Leave out the layer of your [ragdolls](ragdolls.md), or a car that runs somebody over takes off |
 | `centre` | low, between the wheels | Of the weight. Higher tips over sooner |
 
 `vehicle.settings(s)` changes them while it drives, for an upgrade or a slider.
@@ -78,6 +79,7 @@ About 0.01 ms a step for each car on one core, and 0.02 ms in a browser. Nothing
 - **Tracks need wheels on both sides.** All have an x of the same sign.
 - **It drives backwards.** The model looks along -z. Turn it in Blender, or turn the shape.
 - **It does not move.** No wheel has `drive`, or the hull reaches below the wheels and drags on the ground.
+- **It jumps over people and small things.** Its wheels climb them. Leave their layer out of `roads`.
 - **It rolls over in curves.** The wheels are close together, or `centre` is high. Lower it or lower `grip`.
 
-[Recipe](recipes/drive-a-car.md) · [How this was measured](progress.md#add-ragdolls-and-vehicles) · [How it works](engineering/how-it-works.md#vehicles)
+[Recipe](recipes/drive-a-car.md) · [Example](../examples/physics-yard/README.md) · [How this was measured](progress.md#add-ragdolls-and-vehicles) · [How it works](engineering/how-it-works.md#vehicles)

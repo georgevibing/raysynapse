@@ -14,8 +14,9 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline engine::input::Devices* host::devices = nullptr` — Keyboard, mouse, gamepads and touch.
 - `inline const engine::input::Actions* host::keys = nullptr` — The actions behind Input, for prompts.
 - `enum class host::Saved { values, models, shaders, sounds }` — What ./dev saw saved while the game runs.
-- `bool host::keep(std::string_view name, std::string_view text)` — Small texts that stay on the player's device: their controls, their volume, how far they came. False when the device refuses.
-- `std::string host::kept(std::string_view name)` — Empty when there is none.
+- `engine::save::Settings& host::settings()` — What the player chose, from one start to the next: controls, volume, language.
+- `engine::save::Store::Options host::saveOptions()` — For the saved games of your game: engine::save::Store saves{host::saveOptions()};
+- `engine::save::Picture host::picture(unsigned width = 320, unsigned height = 180)` — What the player sees, small, for a list of saves.
 - `inline void host::settle(Game& game, const Input& input, unsigned width, unsigned height)` — For ./dev shot with "record", after the draw of a picture.
 - `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`
@@ -31,7 +32,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline bool raster::bounces()`
 - `using raster::Scale = engine::gpu::TemporalScale`
 - `using raster::History = engine::gpu::TemporalHistory`
-- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true}}` — Low, medium and high.
+- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320}}` — Low, medium and high. The last two values are contact shadows and the metres that sun shadows reach.
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline unsigned raster::sunMap()` — The one sun map serves the levels without cascades.
@@ -87,6 +88,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `virtual Input script(unsigned frame)` — Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
 - `virtual void choose()` — The active host::preset changed. A game that does not override this keeps the quality it started with.
 - `virtual bool escape()` — Escape or the start button of a gamepad went down.
+- `virtual void leave()` — The player closes the game or turns to another tab, and may never come back.
 - `virtual void reload(Saved saved)` — Used by ./dev while the game runs.
 - `virtual std::vector<float> save() const` — What to keep when a C++ edit restarts the game, and how to take it back.
 - `virtual void restore(std::span<const float> saved)`
@@ -200,6 +202,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off` — How frames build up detail. native draws every pixel and keeps thin lines steady. percent67 and percent50 draw a smaller scene and rebuild the full image. off is the plain resolve. The history is what a view keeps for it: output takes 16 bytes a pixel, automatic 80 where that fits.
 - `engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic`
 - `bool contactShadows = false` — Fine shadows of the sun where things touch: feet, stones, folds.
+- `float sunReach = 0` — Metres around the camera with sun shadows of what stands still, from two coarse maps beyond the cascades. Zero ends them at `sunDistance`.
 
 ### `raster::Controls`
 - `host::OutputSwitch output`

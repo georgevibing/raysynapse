@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 400,
-  totalMaxLines: 3400, // An agent reads the index and one or two pages, never all.
+  totalMaxLines: 3600, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -152,12 +152,21 @@ export const MODULES = Object.freeze([
     note: 'The table of keys with their codes is in `engine/input/keys.hpp`.',
   },
   {
+    id: 'save',
+    title: 'Save games and settings',
+    target: 'engine::save',
+    include: '#include <engine/save/save.hpp>',
+    summary: 'Saved games with slots, facts, parts and autosaves, settings that stay, and the functions that say what belongs to a type.',
+    headers: ['engine/save/store.hpp', 'engine/save/settings.hpp', 'engine/save/fields.hpp', 'engine/save/value.hpp'],
+    skipSymbols: new Set(),
+  },
+  {
     id: 'characters',
-    title: 'Characters, vehicles and what breaks',
+    title: 'Characters, vehicles, water and what breaks',
     target: 'engine::physics',
     include: '#include <engine/physics/character.hpp>',
-    summary: 'Characters that walk, ragdolls that flinch, fall and get up, cars, bikes and tanks, and walls that fall to pieces. Part of the physics module.',
-    headers: ['engine/physics/character.hpp', 'engine/physics/ragdoll.hpp', 'engine/physics/vehicle.hpp', 'engine/physics/breakable.hpp'],
+    summary: 'Characters that walk, ragdolls that flinch, fall and get up, cars, bikes and tanks, walls that fall to pieces and water that carries. Part of the physics module.',
+    headers: ['engine/physics/character.hpp', 'engine/physics/ragdoll.hpp', 'engine/physics/vehicle.hpp', 'engine/physics/breakable.hpp', 'engine/physics/water.hpp'],
     skipSymbols: new Set(),
     note: 'Ragdolls also need `engine::animation`.',
   },

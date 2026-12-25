@@ -312,7 +312,7 @@ export function generate(read) {
   for (const [name, module] of Object.entries(modules)) {
     const model = readModel(read, module);
     if (model.problems.length) throw Error(model.problems.join('\n'));
-    Object.assign(made, { [outputs[name].cpp]: writeCpp(model), [outputs[name].ts]: writeTs(model) });
+    if (outputs[name]) Object.assign(made, { [outputs[name].cpp]: writeCpp(model), [outputs[name].ts]: writeTs(model) });
   }
   return made;
 }

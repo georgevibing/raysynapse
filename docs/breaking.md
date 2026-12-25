@@ -112,4 +112,4 @@ Nothing while it is whole: a wall of 1,000 pieces is one body and one object. A 
 - **It hangs in the air.** Set `carries`, or `held` on fewer pieces.
 - **You see both the wall and its pieces.** Call `solid.follow(pictures, level)` before the first frame.
 
-[Recipe](recipes/break-a-wall.md) · [How this was measured](progress.md#break-things) · [How it works](engineering/how-it-works.md#things-that-break)
+[Recipe](recipes/break-a-wall.md) · [Example](../examples/physics-yard/README.md) · [How this was measured](progress.md#break-things) · [How it works](engineering/how-it-works.md#things-that-break)
