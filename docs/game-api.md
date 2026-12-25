@@ -150,6 +150,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
 | `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
 | `Quality::shaders` | Stage every named surface | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
+| `Quality::hostPictures` | Requires `Quality::shaders`. Name the surface shader that reads them, or omit the pictures | — |
 | `Quality::fixedMaterials` | For a browser game whose materials keep their shader, blend and doubleSided | — |
 | `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::volumes`, `Quality::sky`, `Quality::fogTile`, `Pipeline::setTargets`, `Quality::lobes` |
 | `Quality::outputPass` | Reserve display output and exposure | `Quality::resolve`, `Quality::field` |
@@ -221,6 +222,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Effects::indirectGrid` | One to eight cells per dimension | — |
 | `Effects::resolve` | Requires `Quality::resolve`. Reserve a resolve program or leave it disabled | — |
 | `Pipeline::setTerrainLayers` | Name terrain_layers in Quality::shaders | `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster`, `Quality::atmosphere` |
+| `Pipeline::paint` | Requires `Quality::hostPictures`. Reserve the pictures at construction | — |
 | `Pipeline::setSunCascades` | Requires `Quality::shadowPages`. Reserve a page pool at construction | `Effects::extendSunReceivers` |
 | `Pipeline::setShadowPages` | Requires `Quality::shadowPages`. Reserve a page pool at construction | — |
 | `Pipeline::setTargets` | Fixed maps, no compute bend | `Quality::resolve`, `Quality::field`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::alternateRaster` |

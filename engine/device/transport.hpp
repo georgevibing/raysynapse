@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <optional>
 #include <bit>
@@ -148,6 +149,18 @@ inline std::string materialVertexProgram(const std::string& name, const char* pa
 // discards by itself. Only its draws with an alpha cutoff can then have holes.
 inline bool neverDiscards(const std::filesystem::path& directory, const std::string& name) {
     return std::filesystem::exists(directory / ("material-" + name + "-solid.txt"));
+}
+// engine_stage_material leaves this file beside a shader that reads Quality::hostPictures, with how many it
+// needs. Throws before any GPU work when the pipeline has fewer.
+inline void checkPicturesRead(const std::filesystem::path& directory, const Quality& quality) {
+    for (const auto& name : quality.shaders) {
+        std::ifstream file(directory / ("material-" + name + "-pictures.txt"));
+        std::size_t needed = 0;
+        if (file >> needed && needed > quality.hostPictures.size())
+            throw std::invalid_argument("Host shader " + name + " reads hostPicture" + std::to_string(needed - 1) +
+                                        ". List " + std::to_string(needed) + (needed == 1 ? " picture" : " pictures") +
+                                        " in Quality::hostPictures, not " + std::to_string(quality.hostPictures.size()));
+    }
 }
 inline bool movesVertices(const std::filesystem::path& directory, const std::string& name) {
 #ifdef __EMSCRIPTEN__

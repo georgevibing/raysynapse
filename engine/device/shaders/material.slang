@@ -22,6 +22,10 @@ struct MaterialSurface {
     float3 emissive; // Linear radiance.
     float3 baked;    // Scales the bounce of Scene::baked and DrawStyle::baked. Starts at 1. Dim it with the lamps.
 };
+// Quality::hostPictures, painted with Pipeline::paint. Read them in materialSurface or materialColor,
+// for example hostPicture0.Sample(wrap, uv). wrap repeats a picture past its edges. A .r8 picture has red alone.
+[[vk::binding(5,2)]] Texture2D<float4> hostPicture0 : register(t0,space4);
+[[vk::binding(6,2)]] Texture2D<float4> hostPicture1 : register(t1,space4);
 #include "material-vertex.slang"
 #include <host-material.slang>
 

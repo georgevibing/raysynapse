@@ -2,6 +2,28 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Paint pictures that surfaces read
+
+25 December 2026 · [Painted pictures](painted-pictures.md) · D3D12 and Chromium WebGPU · Windows 11, RTX 4090
+
+**Outcome.** A surface shader can read up to two pictures that the game paints while it runs. Before this, the ways to keep a mark on a surface were to replace a texture or to edit vertices, and both start again from whole buffers.
+
+**Time.** One part in every frame of a picture of 1024 × 1024 with four bytes a texel, on D3D12 at 960 × 540. Medians of 720 frames in ms, from two runs in turns.
+
+| Part | `paint` | Paint and draw, processor | Frame, graphics card |
+|---|---:|---:|---:|
+| None | 0 | 0.073, 0.078 | 0.131, 0.121 |
+| 32 × 32 | 0.001, 0.001 | 0.088, 0.084 | 0.133, 0.123 |
+| 64 × 64 | 0.002, 0.002 | 0.086, 0.085 | 0.133, 0.123 |
+| 256 × 256 | 0.016, 0.013 | 0.111, 0.105 | 0.133, 0.123 |
+| The whole picture | 0.101, 0.079 | 0.377, 0.332 | 0.134, 0.125 |
+
+**Checks.** `kit-check --painted` draws 26 shots on each player. In 14 pairs the shader reads the pictures in one and works out the same texels in the other, and the frames differ by one step of 255 at most. Seven wrong calls are refused with a message and leave the picture as it was. The debug layer of D3D12 stays silent. `--marks`, `--panes`, `--options`, `--sky` and `--lobes` pass as before.
+
+**What the check found.** In a browser, surfaces whose depth is drawn first missed the group with the pictures. WebGPU also refuses `Sample` behind a condition that differs between pixels, which D3D12 accepts. The guide says what to write instead.
+
+**Not run.** The time in a browser, and any other graphics card.
+
 ## Release alpha 9
 
 25 December 2026 · Adoption P0.1 · [v0.1.0-alpha.9](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.9) · [Release checklist](releases.md#maintain-a-release)

@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "raster-options.hpp"
 #include "diffuse-cache.hpp"
 #include "lobe-packing.hpp"
 #include "scatter.hpp"
@@ -2268,6 +2269,76 @@ void hostShaders() {
     require(runs.empty(), "No draws");
 }
 
+// Quality::hostPictures and Pipeline::paint: what is refused, by name, and what a frame has to send.
+void hostPictures() {
+    using namespace engine::gpu;
+    Quality q{.photometric = true};
+    q.hostPictures = {{.width = 64, .height = 32}, {.width = 16, .height = 16, .format = Picture::r8}};
+    rejects([&] { detail::validateQuality(q); detail::rasterOptions(q).check(); }); // No shader reads them.
+    q.shaders = {"soot"};
+    detail::validateQuality(q);
+    detail::rasterOptions(q).check();
+    const auto refusal = [](auto&& call) -> std::string {
+        try {
+            call();
+        } catch (const std::invalid_argument& e) {
+            return e.what();
+        }
+        return {};
+    };
+    const auto refuses = [&](const char* words, auto change) {
+        auto other = q;
+        change(other);
+        require(refusal([&] { detail::validateQuality(other); }).find(words) != std::string::npos, words);
+    };
+    refuses("at most 2 pictures, not 3", [](auto& o) { o.hostPictures.push_back({.width = 1, .height = 1}); });
+    refuses("hostPictures 0 is 0 by 32", [](auto& o) { o.hostPictures[0].width = 0; });
+    refuses("hostPictures 1 is 16 by 8193", [](auto& o) { o.hostPictures[1].height = 8193; });
+    refuses("unknown format", [](auto& o) { o.hostPictures[1].format = Picture(7); });
+
+    const std::span<const HostPicture> pictures = q.hostPictures;
+    const auto paint = [&](unsigned id, PictureRect r, std::size_t bytes, unsigned stride = 0) {
+        return refusal([&] { (void)detail::checkPaint(pictures, id, r, bytes, stride); });
+    };
+    require(detail::checkPaint(pictures, 0, {0, 0, 64, 32}, 64 * 32 * 4, 0) == 64 &&
+                detail::checkPaint(pictures, 1, {15, 15, 1, 1}, 1, 0) == 1 &&
+                detail::checkPaint(pictures, 0, {8, 8, 4, 3}, (64 * 2 + 4) * 4, 64) == 64,
+            "A whole picture, its last texel and a part of a larger array");
+    require(paint(2, {0, 0, 1, 1}, 4).find("picture 2 is not in Quality::hostPictures") != std::string::npos, "Unknown picture");
+    for (const PictureRect r : {PictureRect{0, 0, 0, 4}, PictureRect{0, 0, 65, 1}, PictureRect{64, 0, 1, 1}, PictureRect{60, 0, 5, 1},
+                                PictureRect{0, 31, 1, 2}, PictureRect{1, 0, UINT32_MAX, 1}})
+        require(paint(0, r, 4).find("is empty or lies outside picture 0 of 64 by 32") != std::string::npos, "Outside the picture");
+    require(paint(0, {0, 0, 4, 4}, 63).find("got 63 bytes for a rectangle that takes 64") != std::string::npos, "Too few bytes");
+    require(!paint(0, {0, 0, 4, 4}, 65).empty() && !paint(1, {0, 0, 4, 4}, 64).empty(), "Too many bytes");
+    require(paint(0, {0, 0, 4, 4}, 4096, 3).find("stride of 3 texels") != std::string::npos, "Rows that overlap");
+    require(!paint(0, {8, 8, 4, 3}, (64 * 2 + 4) * 4 - 1, 64).empty(), "Too few bytes with a stride");
+
+    detail::PaintedParts parts;
+    const auto covers = [&](unsigned x, unsigned y) {
+        return std::ranges::any_of(parts.parts(), [&](const PictureRect& r) {
+            return x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+        });
+    };
+    parts.add({10, 10, 20, 20}), parts.add({12, 12, 4, 4});
+    require(parts.parts().size() == 1, "A part inside another adds nothing");
+    parts.add({0, 0, 100, 100});
+    require(parts.parts().size() == 1 && covers(99, 99), "A larger part takes the place of what it covers");
+    parts.clear();
+    require(parts.parts().empty(), "Nothing to send");
+    for (unsigned i = 0; i < 400; ++i)
+        parts.add({(i * 37) % 1000, (i * 91) % 1000, 1 + i % 9, 1 + i % 5});
+    require(parts.parts().size() <= detail::PaintedParts::MOST, "However often a game paints, a frame has few copies");
+    for (unsigned i = 0; i < 400; ++i)
+        require(covers((i * 37) % 1000, (i * 91) % 1000) && covers((i * 37) % 1000 + i % 9, (i * 91) % 1000 + i % 5), "Every texel is sent");
+    parts.clear();
+    for (unsigned i = 0; i < 17; ++i)
+        parts.add({i == 16 ? 903u : i * 50, 0, 2, 2});
+    std::int64_t sent = 0;
+    for (const auto& r : parts.parts())
+        sent += std::int64_t(r.width) * r.height;
+    require(sent < 200, "Parts that are far apart stay apart");
+}
+
 // Quality::lobes refuses each unsupported option by name, and routes lobed materials.
 void lobes() {
     using namespace engine;
@@ -2696,6 +2767,7 @@ int main() try {
     bindings();
     lobes();
     hostShaders();
+    hostPictures();
     bends();
     mirroredViews();
     diffuseTreeRelocation();

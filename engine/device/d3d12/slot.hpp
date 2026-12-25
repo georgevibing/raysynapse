@@ -17,6 +17,7 @@ struct Slot {
         std::vector<Resource> retired;
     } posing;
     Resource deformation, acceleration;
+    Resource pictures; // What Pipeline::paint sent with this submission. See PictureSet::record.
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<List> list;
     Resource upload;

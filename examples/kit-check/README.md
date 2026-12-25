@@ -401,6 +401,12 @@ Build with `-DKIT_CHECK_COST=ON` and run `kit-check --dense-light-cost` for the 
 
 Slanted bars stand behind a pane that passes half of the light. At twice the exposure the picture must match the one without the pane, still and in a pan, with the original filter, native and 67% reconstruction and four samples, for stock, host and lobed panes. A see-through card and a filtered lamp cross the view and must leave no trail. A polished wall whose opacity reads 254 of 255 must not show the reflection traced for the glass in front of it.
 
+## Painted pictures
+
+`kit-check <new folder> --painted [--debug]` draws 26 shots of [pictures that the game paints](../../docs/painted-pictures.md) from [painted.hpp](painted.hpp). `node examples/kit-check/check.mjs --painted <folder>` compares 14 pairs of them and reads seven refusals. In the browser use `--painted --web <player folder> <new folder>`.
+
+A surface shader reads two pictures that arrive a piece in each frame, or works out the same texels by itself. The two frames may differ by one step of 255, for rounding. The pairs cover four samples, native and 67% reconstruction, shadow pages with a hole that a picture cuts, reflections, glass, an outline and ambient occlusion, a render target, a scene that grows, and the filter against an ordinary texture. A build with `-DKIT_CHECK_COST=ON` times parts of a large picture with `--painted-cost`.
+
 ## Volumetric fog
 
 `kit-check <new folder> --fog [--games] [--debug]` draws 293 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder> [--games]`. `--games` moves `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does; each shot ends at the same centre so compared shots match. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.

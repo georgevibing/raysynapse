@@ -24,6 +24,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [campfire](campfire.md) — Burn a live fire with smoke, sparks and a lamp that flickers with it.
 - [day-and-night](day-and-night.md) — Cycle sun direction, sky and radiance with continuous temporal history.
 - [custom-surface-shader](custom-surface-shader.md) — Write a Slang surface shader and bind it via `Quality::shaders`.
+- [leave-marks](leave-marks.md) — Let the ground keep a trail with `Quality::hostPictures` and `Pipeline::paint`.
 - [change-material-runtime](change-material-runtime.md) — Edit PBR factors and swap textures at run time with `retexture`.
 - [car-paint](car-paint.md) — Lay a clear coat with its own finish over a metallic paint.
 - [skin](skin.md) — Spread light under a face and let it shine through the ears.

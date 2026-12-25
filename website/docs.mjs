@@ -53,6 +53,7 @@ const sources = [
   ["Features", "Materials", "eyes", "Eyes", "docs/eyes.md", "Put the iris behind a clear cornea."],
   ["Features", "Materials", "hair", "Hair and fur", "docs/hair.md", "Two highlights, and edges that glow in the sun."],
   ["Features", "Materials", "shaders", "Your own shaders", "docs/shaders.md", "Write surfaces and vertex motion in Slang."],
+  ["Features", "Materials", "painted-pictures", "Paint on surfaces", "docs/painted-pictures.md", "Footprints, soot or a fog of war that stays."],
   ["Features", "Materials", "primitives", "Built-in shapes", "docs/primitives.md", "Boxes, spheres and other shapes without a model file."],
   ["Features", "Materials", "paths", "Paths and outlines", "docs/paths.md", "Lines, curves and outlines as geometry."],
   ["Features", "Materials", "import-support", "What imports", "docs/import-support.md", "The model files you can use, and what each one keeps."],

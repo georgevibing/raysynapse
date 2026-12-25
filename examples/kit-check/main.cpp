@@ -27,6 +27,7 @@
 #include "clusters.hpp"
 #include "culling.hpp"
 #include "dense-light.hpp"
+#include "painted.hpp"
 #include "panes.hpp"
 #include "vectors.hpp"
 #include "fog.hpp"
@@ -1348,6 +1349,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* panesLog() {
     bakedText = panes->describe();
     return bakedText.c_str();
 }
+// Pictures that the game paints: the same page protocol.
+std::unique_ptr<paintcheck::Check> paintings;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawPainted(int shot) try {
+    if (!paintings)
+        paintings = std::make_unique<paintcheck::Check>("/shaders", false);
+    paintings->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* paintedLog() {
+    if (!paintings)
+        paintings = std::make_unique<paintcheck::Check>("/shaders", false);
+    bakedText = paintings->describe();
+    return bakedText.c_str();
+}
 // A panorama behind the scene: the same page protocol.
 std::unique_ptr<skycheck::Check> skies;
 extern "C" EMSCRIPTEN_KEEPALIVE int drawSky(int shot) try {
@@ -1851,6 +1869,10 @@ int main(int argc, char** argv) try {
         viewcheck::cost(folder / "shaders", folder / "robot.rig");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--painted-cost") {
+        paintcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--sky-cost") {
         skycheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
@@ -1897,6 +1919,7 @@ int main(int argc, char** argv) try {
     const bool baked = std::ranges::find(args, "--baked") != args.end();
     const bool shade = std::ranges::find(args, "--shade") != args.end();
     const bool blended = std::ranges::find(args, "--panes") != args.end();
+    const bool painted = std::ranges::find(args, "--painted") != args.end();
     const bool sky = std::ranges::find(args, "--sky") != args.end();
     const bool marks = std::ranges::find(args, "--marks") != args.end();
     const bool focus = std::ranges::find(args, "--focus") != args.end();
@@ -1915,10 +1938,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked + shade + blended + sky + marks + focus + clusters + culling + denseLit + overlay + views ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + marks + focus + clusters + culling + denseLit + overlay + views > 1 || (games && !fog))
+                           reflections + vectors + baked + shade + blended + painted + sky + marks + focus + clusters + culling + denseLit + overlay + views ||
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + painted + sky + marks + focus + clusters + culling + denseLit + overlay + views > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --dense-scene | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --marks | --focus | --clusters | --culling | --dense-light | --hud | --views] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --painted | --sky | --marks | --focus | --clusters | --culling | --dense-light | --hud | --views] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
         lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
@@ -2033,6 +2056,16 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "panes.json") << check.describe();
         std::cout << "panes " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (painted) {
+        paintcheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "painted.json") << check.describe();
+        std::cout << "painted " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (sky) {

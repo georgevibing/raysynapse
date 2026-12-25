@@ -50,7 +50,7 @@ export const MODULES = Object.freeze([
     target: 'engine::device',
     include: '#include <engine/device/pipeline.hpp>',
     summary: 'Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets.',
-    headers: ['engine/device/pipeline.hpp', 'engine/device/output.hpp'],
+    headers: ['engine/device/pipeline.hpp', 'engine/device/pictures.hpp', 'engine/device/output.hpp'],
     skipSymbols: new Set(['lightView']),
   },
   {

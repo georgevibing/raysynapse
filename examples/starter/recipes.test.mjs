@@ -453,6 +453,7 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
     writeFileSync(join(project, hdr), '#pragma once\n' + cppOf(r.id), 'utf8');
   }
   writeFileSync(join(project, 'shaders/pulse.slang'), slangOf('custom-surface-shader'), 'utf8');
+  writeFileSync(join(project, 'shaders/marks.slang'), slangOf('leave-marks'), 'utf8');
   for (const [from, to] of [['copy', 'jump'], ['motor', 'wind'], ['motor', 'engine'], ['motor', 'theme'], ['copy', 'hello'], ['copy', 'shot'], ['motor', 'alarm'], ['motor', 'strings'], ['motor', 'drums'], ['motor', 'fight'], ['copy', 'step1'], ['copy', 'step2'], ['copy', 'step3']]) copyFileSync(join(project, `sounds/${from}.wav`), join(project, `sounds/${to}.wav`));
 
   // Wire pulse.slang and engine::assets-stream in CMakeLists.txt as documented in custom-surface-shader & loading-state.
@@ -462,7 +463,7 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
   assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)'));
   cmakeText = cmakeText.replace(
     'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)',
-    'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nengine_stage_material(game NAME pulse SOURCE shaders/pulse.slang)',
+    'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nengine_stage_material(game NAME pulse SOURCE shaders/pulse.slang)\nengine_stage_material(game NAME marks SOURCE shaders/marks.slang)',
   );
   cmakeText = cmakeText.replace(
     'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)',
@@ -562,6 +563,7 @@ class RecipeHarness final : public host::Game {
     std::unique_ptr<GameMix> gameMix;
     std::unique_ptr<BattleSounds> battle;
     GameMusic gameMusic;
+    Marks marks;
     std::unique_ptr<LivelySounds> lively;
     std::unique_ptr<engine::animation::Graph> walk;
     std::unique_ptr<engine::animation::Animator> walker;
@@ -573,6 +575,7 @@ class RecipeHarness final : public host::Game {
         if (mode == "sun-shadow-cascades") return makeCascadedQuality(sky, 4);
         auto q = mode == "change-quality-slow-device" ? raster::prepared(sky) : raster::quality(sky);
         if (mode == "custom-surface-shader") q.shaders = {"pulse"};
+        else if (mode == "leave-marks") q.shaders.clear(), Marks::reserve(q);
         else q.shaders = {"toon", "dissolve"};
         if (mode == "day-and-night") q.diffuseGrid = true;
         return q;
@@ -785,6 +788,12 @@ class RecipeHarness final : public host::Game {
         } else if (mode == "custom-surface-shader") {
             auto q = quality();
             enablePulseShader(q, *world, player, time, 1.5f);
+        } else if (mode == "leave-marks") {
+            for (auto& material : world->materials(player)) material.shader = 0;
+            marks.step(*pipeline, position + vec3(float(tick) * .1f, 0, 0));
+            marks.step(*pipeline, vec3(1000, 0, 0)); // Outside the picture.
+            if (marks.ground[std::size_t((position.z / 32.f + .5f) * 512.f) * 512 + std::size_t((position.x / 32.f + .5f) * 512.f)] != 255 && tick > 1)
+                throw std::runtime_error("The step left no mark");
         } else if (mode == "report-error-to-player") {
             if (tick == 1) (void)trySpawnReward(*world, player, {2.f, 0.f, -1.f}, problem);
             checkAnimationReport(animation, problem);

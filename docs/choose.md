@@ -70,6 +70,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Vertex motion is a material choice.** The starter already sets `q.shaders = looks::shaders;` in `raster.hpp`. No tier or Effects switch controls it. Stage `engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)` and select wobble with 3. Use 1 to restore the ordinary material. In your loop supply the same shader list and a matching material shader index and displacement bound. Motion cannot be inferred safely because an understated bound clips the moving silhouette.
 
+### [Painted pictures](painted-pictures.md)
+
+**Painted pictures are off** until you say how large they are. In `prepared()` of `raster.hpp` add `q.hostPictures = {{.width = 1024, .height = 1024}};` after `q.shaders = looks::shaders;`. In your loop set the same field before creating the Pipeline. Then call `pipeline->paint` with the part that changed, between two frames. Remove the field to give the memory back.
+
 ### [Terrain layers](terrain.md)
 
 **Terrain is game content.** A new game's level has no heightfield. Supply your own samples to `TerrainModel` and call `update` before synchronising Stage. No tier or Effects switch creates geometry. For layers reserve `engine::gpu::terrainLayersShader` in `q.shaders` in `raster.hpp`, stage `engine_stage_terrain_layers(game)` and call `pipeline.setTerrainLayers(groundMaterial, layers, terrain);`. A single ground material needs none of these. Steep slopes stretch planar textures.

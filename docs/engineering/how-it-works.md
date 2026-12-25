@@ -704,6 +704,20 @@ Guide: [Write your own surface shader](../shaders.md).
 
 [kit-check](../../examples/kit-check/README.md) compares the surface shader paths on both GPU backends.
 
+## Painted pictures
+
+Guide: [Paint pictures that surfaces read](../painted-pictures.md).
+
+**Sources.** [Checks and changed parts](../../engine/device/pictures.hpp) · [Direct3D 12](../../engine/device/d3d12/pictures.hpp) · [WebGPU](../../engine/device/webgpu/pictures.hpp) · [Shader side](../../engine/device/shaders/material.slang) · [Hardware check](../../examples/kit-check/painted.hpp)
+
+**When a part arrives.** On Direct3D 12 `Pipeline::paint` writes into a copy in memory and notes the rectangle. The next view that is drawn records the copies into its own command list, before its first pass. Each frame slot keeps its staging buffer, so painting in every frame allocates nothing, submits nothing of its own and waits for nothing. Editing vertices works differently: an edit makes a buffer and submits a list each time. In a browser the queue keeps the order of writes and frames, so the part goes there at once.
+
+**However often a game paints.** Up to 16 rectangles are kept apart. A rectangle inside another is dropped. Past 16, the two that waste the least area together become one. The work of a frame therefore has a limit, and marks far apart do not send all that lies between them.
+
+**Where shaders find them.** Direct3D 12 binds one table with two textures to the pixel programs of host shaders. WebGPU binds a third group. Neither exists on a pipeline without `Quality::hostPictures`. The build looks for `hostPicture0` and `hostPicture1` in the shader and in the files it includes, and leaves the count beside the compiled programs. A pipeline that has fewer pictures can then name the shader instead of failing to create a program.
+
+**What games do.** Unreal Engine's [runtime virtual textures](https://dev.epicgames.com/documentation/en-us/unreal-engine/runtime-virtual-texturing-in-unreal-engine) and [render targets](https://dev.epicgames.com/documentation/en-us/unreal-engine/render-targets-in-unreal-engine), and Unity's [custom render textures](https://docs.unity3d.com/Manual/class-CustomRenderTexture.html), serve the same need by drawing on the graphics card. A rectangle from the game's own memory is simpler, works where a game keeps the same picture for its rules, such as who left tracks where, and costs little at the size of a brush.
+
 ## Built-in shapes
 
 Guide: [Build a mesh from a shape](../primitives.md).

@@ -2,7 +2,7 @@
 # Pipeline, Exposure and HDR Output
 
 Target: `engine::device` · `#include <engine/device/pipeline.hpp>`
-Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
+Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/device/output.hpp`
 
 ## Free Functions, Enums and Constants
 - `enum class engine::gpu::ResolveSampler { nearestClamp, linearClamp, linearRepeat, anisotropicRepeat }`
@@ -23,6 +23,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
 - `enum class engine::gpu::GeometryTechnique { off, levels, clusters }` — What draws the models that have clusters.
 - `enum class engine::gpu::CullingTechnique { view, occlusion }` — How the camera leaves out objects.
+- `enum class engine::gpu::Picture { r8, rgba8 }` — One or four channels a texel. A byte of 0 to 255 reads as 0 to 1, without a colour curve.
+- `inline constexpr unsigned engine::gpu::maxHostPictures = 2` — hostPicture0 and hostPicture1 in a surface shader.
 - `enum class engine::gpu::ExposureMode { manual, automatic }`
 - `enum class engine::gpu::Hdr { off, available, always }`
 
@@ -134,6 +136,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `const render::Skinning* skinning = nullptr` — Opt-in GPU skinning of the whole deformation tail (see docs/skinning.md). Borrowed for the pipeline lifetime; palettes are read at each draw. Exclusive with computeBend. Requires engine_stage_skinning.
 - `bool layerInspection = false` — Create additive raster states for Finish::layers.
 - `std::vector<std::string> shaders{}` — Host surface shaders selected by Material::shader, in index order. Requires photometric raster.
+- `std::vector<HostPicture> hostPictures{}` — Up to two pictures that the game paints with Pipeline::paint and its surface shaders read as hostPicture0 and hostPicture1. 1 or 4 bytes a texel on the graphics card, and on Direct3D 12 as much again in memory. Requires shaders.
 - `bool fixedMaterials = false` — No material will change its shader, blend or doubleSided, and no edit will bring a new combination of them. A combination that comes after all still draws, but the page can stand still for seconds.
 - `std::optional<RasterProfile> alternateRaster{}` — Reserve a second profile for direct photometric raster draws on the same display.
 - `bool outputPass = false` — Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires photometric raster and engine_stage_output.
@@ -336,6 +339,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `SceneStorage edit(const render::SceneEdit& change)` — The caller appended to the scene or rewrote part of it. Call between frames, after changing the arrays and before the next draw. Returns without waiting for the GPU: frames already submitted finish with the old data, and storage they still read is released when they are done. Throws std::invalid_argument before anything changes when the edit is not usable, and std::length_error naming the limit when the scene outgrows the device. D3D12 reports texture data that does not match its size as std::runtime_error, also before any change. Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. With Quality::skinning, add or remove the actor before the call. A setup that did not follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a storage buffer throws std::length_error, both before anything changes.
 - `std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers, const render::Terrain& terrain)` — Textured layers for terrain drawn with `material`, which must select terrainLayersShader in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps into three texture arrays, the terrain's weight map into a texture sampled per pixel and the factors into a small buffer; the host can free its data after the call. Between frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming the layer and field (render::checkTerrainLayers), the material or the setting before anything changes. At most 4 materials; calling it again for a material replaces its layers. Returns the bytes uploaded. Needs Tracing::raster and Quality::materialMaps = false.
 - `std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows)` — Send a rectangle of the terrain's weight map after Terrain::paint changed it, in samples. Between frames. Does not wait for the GPU. Returns the bytes uploaded, 4 a sample.
+- `std::uint64_t paint(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride = 0)` — Write a rectangle of a picture from Quality::hostPictures, for the next frame and every one after it. Between frames, as often as you like. `pixels` holds the rows from the first, 1 byte a texel for Picture::r8 and 4 for rgba8, and is free after the call. With `stride`, the texels from one row to the next, it can be a part of a larger array. Does not wait for the GPU. Throws std::invalid_argument before anything changes. Returns the bytes taken.
 - `void setIndirectSurfaces(std::span<const IndirectSurface> surfaces)` — Copy up to 32 rectangles between draws. Empty removes the dynamic return.
 - `void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {})` — Copies the sources.
 - `render::lights::Stats lightStats() const`
@@ -351,6 +355,17 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `template <class Policy = render::ScenePolicy> void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, const render::Bend* bend = nullptr, FrameStats::Totals* stats = nullptr, FieldFrame field = {})` — Lighting changes invalidate history unless continuous motion is declared. Optional snapshot is overwritten, never retained. views == 1 only after a successful submission. When the HUD shows a target without a picture (std::logic_error) or one that is no longer declared (std::invalid_argument) nothing is drawn, the window keeps its last picture and the frame stays open.
 - `template <class Policy = render::ScenePolicy> void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {}, Policy&& policy = Policy{}, FrameStats::Totals* stats = nullptr)` — Draw one offscreen view of this frame, before the draw or present that shows it.
 - `void capture(const std::filesystem::path& path) const` *(Windows only)* — Save the last presented frame as an 8-bit PNG at path (Windows only; waits for GPU).
+
+### `engine::gpu::HostPicture`
+- `unsigned width = 0` — Texels, 1 to 8192 each. One level, without smaller versions.
+- `unsigned height = 0`
+- `Picture format = Picture::rgba8`
+
+### `engine::gpu::PictureRect` — Texels from the first one of a picture, which lies at texture coordinate (0, 0).
+- `unsigned x = 0`
+- `unsigned y = 0`
+- `unsigned width = 0`
+- `unsigned height = 0`
 
 ### `engine::gpu::Exposure` — Per-frame, per-view metering. Automatic meters the scene luminance on the GPU after the temporal resolve, takes the mean log luminance between two percentiles of the pixels that are not black, and adapts towards it. Every EV value is EV100 at ISO 100 with the reflected-light constant K = 12.5 and the 1.2 lens factor of render::photometry::Camera, so the gain is 1 / (1.2 * 2^EV100).
 - `ExposureMode mode = ExposureMode::manual`

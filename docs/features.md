@@ -51,6 +51,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Hair and fur](hair.md) | Two highlights and light through strands | Two highlights and light through strands | With data | See guide | A longer light step and sixteen shadow texels per light with shadow pages where hair shows. No pass or image. Elsewhere a brushed surface draws. |
 | [Transmit glass, shade cloth and brush metal](surfaces.md#glass-cloth-and-brushed-metal) | Yes | Yes | With data | `Quality::lobes`, `Effects::disableLobes` | Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. |
 | [Displace a surface](shaders.md) | Yes | Yes | Opt-in, staged by starter | `Quality::shaders` | Stage the vertex program and bound displacement. Extra camera and shadow programs. Saves can exceed 2 s. |
+| [Paint pictures that surfaces read](painted-pictures.md) | Yes | Yes | Opt-in | `Quality::hostPictures`, `Pipeline::paint` | Footprints, soot or a fog of war at one cost however many. 1 or 4 bytes a texel. Two pictures, for your own surface shaders alone. |
 | [Start later visits sooner](shaders.md) | No effect | Yes | Opt-in | `Quality::fixedMaterials` | Materials must keep their shader, blending and sides. A new combination can hold the page for seconds. |
 | [Shade pixels and update fields](fields.md) | Yes | Yes | Experimental | `Quality::field`, `Quality::resolve`, `Effects::resolve` | Supply Slang for the primary view. Storage scales with field records and uploaded images. |
 | [Draw hills from heights](terrain.md) | Yes | Yes | Opt-in | See guide | TerrainModel updates visible chunks. 0.07–0.27 ms added on the 1 km test. Steep faces stretch. |
@@ -137,6 +138,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
 | `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
 | `Quality::shaders` | Stage every named surface | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
+| `Quality::hostPictures` | Requires `Quality::shaders`. Name the surface shader that reads them, or omit the pictures | — |
 | `Quality::fixedMaterials` | For a browser game whose materials keep their shader, blend and doubleSided | — |
 | `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::volumes`, `Quality::sky`, `Quality::fogTile`, `Pipeline::setTargets`, `Quality::lobes` |
 | `Quality::outputPass` | Reserve display output and exposure | `Quality::resolve`, `Quality::field` |
@@ -208,6 +210,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::indirectGrid` | One to eight cells per dimension | — |
 | `Effects::resolve` | Requires `Quality::resolve`. Reserve a resolve program or leave it disabled | — |
 | `Pipeline::setTerrainLayers` | Name terrain_layers in Quality::shaders | `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster`, `Quality::atmosphere` |
+| `Pipeline::paint` | Requires `Quality::hostPictures`. Reserve the pictures at construction | — |
 | `Pipeline::setSunCascades` | Requires `Quality::shadowPages`. Reserve a page pool at construction | `Effects::extendSunReceivers` |
 | `Pipeline::setShadowPages` | Requires `Quality::shadowPages`. Reserve a page pool at construction | — |
 | `Pipeline::setTargets` | Fixed maps, no compute bend | `Quality::resolve`, `Quality::field`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::alternateRaster` |

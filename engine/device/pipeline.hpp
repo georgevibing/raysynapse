@@ -11,6 +11,7 @@
 #include "output.hpp"
 #include "focus.hpp"
 #include "fog.hpp"
+#include "pictures.hpp"
 #include "reflections.hpp"
 #include "raster-rules.hpp"
 #include <cmath>
@@ -276,6 +277,10 @@ struct Quality {
     // engine_stage_material. Requires photometric raster. See docs/shaders.md. The name
     // terrainLayersShader selects the engine's terrain layer program (setTerrainLayers).
     std::vector<std::string> shaders{};
+    // Up to two pictures that the game paints with Pipeline::paint and its surface shaders read as
+    // hostPicture0 and hostPicture1. They start as zeros. 1 or 4 bytes a texel on the graphics card, and on
+    // Direct3D 12 as much again in memory. Requires shaders. See docs/painted-pictures.md.
+    std::vector<HostPicture> hostPictures{};
     // No material will change its shader, blend or doubleSided, and no edit will bring a new
     // combination of them. The browser then compiles only the camera programs that the scene
     // draws. That is less work after the start, and a later visit starts sooner. A combination
@@ -815,6 +820,15 @@ class Pipeline final {
     std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column,
                                      std::uint32_t row, std::uint32_t columns, std::uint32_t rows);
 
+    // Write a rectangle of a picture from Quality::hostPictures, for the next frame and every one after it.
+    // Between frames, as often as you like. `pixels` holds the rows from the first, 1 byte a texel for
+    // Picture::r8 and 4 for rgba8, and is free after the call. With `stride`, the texels from one row to the
+    // next, it can be a part of a larger array. Does not wait for the GPU. Cached shadows do not follow a
+    // picture: to cut holes with it also change Material::parameters. Throws std::invalid_argument before
+    // anything changes. Returns the bytes taken. See docs/painted-pictures.md.
+    std::uint64_t paint(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels,
+                        unsigned stride = 0);
+
     // Copy up to 32 rectangles between draws. Empty removes the dynamic return.
     void setIndirectSurfaces(std::span<const IndirectSurface> surfaces);
 
@@ -1153,6 +1167,8 @@ class Pipeline final {
     std::uint64_t layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack);
     std::uint64_t paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
                                std::uint32_t rows, std::span<const std::uint8_t> rgba);
+    std::vector<HostPicture> pictures;   // Quality::hostPictures.
+    void paintPicture(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride);
     bool selectResidentMaps(bool enabled);
     void prepareMaps(std::span<const MaterialMap> maps) const;
     void commitMaps(std::span<const MaterialMap> maps) noexcept;

@@ -25,6 +25,7 @@
 #include "light-points.hpp"
 #include "lobes.hpp"
 #include "scatter.hpp"
+#include "pictures.hpp"
 #include "terrain-layers.hpp"
 #include <algorithm>
 #include <bit>
@@ -132,7 +133,8 @@ struct StudioTimestamps {
 // the scene colour table (t10 on) is unbounded. With ambient occlusion or lobes the signature ends with
 // the occlusion field, at root parameter *field (t5 in space 1).
 ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky, bool lobes,
-                                               bool occlusion, UINT* field, bool reflect = false, UINT* clusters = nullptr) {
+                                               bool occlusion, UINT* field, bool reflect = false, UINT* clusters = nullptr,
+                                               UINT* pictures = nullptr) {
     const std::array<D3D12_DESCRIPTOR_RANGE, 2> materialRanges{
         D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
         D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT(std::tuple_size_v<render::LobeMaps>), 0, 2, 3}};
@@ -203,6 +205,12 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
             chosen.back().Descriptor.RegisterSpace = 3;
         }
     }
+    const D3D12_DESCRIPTOR_RANGE painted{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, PictureSet::VIEWS, 0, 4, 0};
+    if (pictures) { // Quality::hostPictures, for the pixel programs of host shaders.
+        *pictures = UINT(chosen.size());
+        chosen.push_back(table(painted));
+        chosen.back().ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    }
     return signature(gpu, chosen, std::span(samplers).first(pages ? 3 : 1));
 }
 
@@ -227,6 +235,7 @@ struct TransportStates {
     UINT historyState = 0; // First of the optional detail SRV and UAV.
     UINT linearState = 0;                     // Root parameter of that state.
     UINT occlusionField = 0;                  // Root parameter of the ambient occlusion field, if reserved.
+    UINT pictures = 0;                        // And of Quality::hostPictures.
     Sides light, opaque, blended, caster;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers, thin;
     std::optional<Sides> scattering; // Quality::scatterBlur: lobed surfaces that keep their light apart.
@@ -369,7 +378,8 @@ struct TransportStates {
         const UINT samples = quality.sceneSamples;
         const bool reflect = physical && !sky && !trace;
         mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes, quality.ambientOcclusion || quality.lobes,
-                                  &occlusionField, reflect, withClusters ? &clusterRoot : nullptr);
+                                  &occlusionField, reflect, withClusters ? &clusterRoot : nullptr,
+                                  quality.hostPictures.empty() ? nullptr : &pictures);
         if (withClusters)
             twins = std::make_shared<const Twins>(dir, quality);
         fogVolume = physical && !sky ? UINT(pages ? ATMOSPHERE : PAGE_TABLE) : 0;
@@ -782,6 +792,7 @@ struct Pipeline::Impl {
         detail::MapBudget<d3d12::Bindings, d3d12::FRAME_COUNT> budget;
     };
     std::unique_ptr<MapSets> sets;
+    d3d12::PictureSet pictures; // Quality::hostPictures.
     // The terrain_layers host shader reads each material's layers through the MAPS table.
     d3d12::TerrainLayerSet terrainLayers;
     int terrainHost = -1;
@@ -1018,6 +1029,7 @@ struct Pipeline::Impl {
           scene(scene), skin(scene) {
         using namespace d3d12;
         moving = detail::movingShaders(config.shaderDirectory, quality);
+        detail::checkPicturesRead(config.shaderDirectory, quality);
         checkExtent(config.width, config.height);
         shaderDirectory = config.shaderDirectory;
         vsync = config.vsync;
@@ -1107,6 +1119,11 @@ struct Pipeline::Impl {
                 terrainLayers.base = firstMaterial;
                 firstMaterial += TerrainLayerSet::DESCRIPTORS;
             }
+        if (!quality.hostPictures.empty()) {
+            pictures.create(context, quality.hostPictures);
+            pictures.base = firstMaterial;
+            firstMaterial += PictureSet::VIEWS;
+        }
         if (quality.atmosphere)
             ++firstMaterial;
         if (quality.resolve)
@@ -1139,6 +1156,8 @@ struct Pipeline::Impl {
             terrainLayers.create(context, geometry.compression, terrainLayers.base);
             terrainLayers.views(*context.gpu.Get(), heap);
         }
+        if (pictures)
+            pictures.views(*context.gpu.Get(), heap);
         if (quality.materialMaps) {
             sets = std::make_unique<MapSets>();
             sets->originals = std::move(bindings);
@@ -1494,6 +1513,8 @@ struct Pipeline::Impl {
             colour->views(context, table);
         if (terrainLayers)
             terrainLayers.views(*context.gpu.Get(), table);
+        if (pictures)
+            pictures.views(*context.gpu.Get(), table);
     }
     // Quality::alternateRaster and lobes exclude each other, so the window has one motion image.
     void scatterViews(UINT slot, d3d12::TargetView* offscreen) {
@@ -2269,6 +2290,8 @@ struct Pipeline::Impl {
                                      : slot.begin(context, frame, packet.instances);
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
+        if (pictures)
+            pictures.record(context, list, slot.pictures);
         // Hidden bindings stay charged as live. Resize refreshes their descriptor
         // prefix too. Only a submitted set can be hidden, so it has no transfer.
         const auto* current = sets && !sets->hidden ? sets->budget.active() : nullptr;
@@ -2443,6 +2466,11 @@ struct Pipeline::Impl {
             list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(RESERVED));
             list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, active.gpu(RESERVED));
         }
+        const auto bindPictures = [&](const d3d12::Descriptors& table) {
+            if (states.pictures)
+                list.SetGraphicsRootDescriptorTable(states.pictures, table.gpu(pictures.base));
+        };
+        bindPictures(active);
         geometry.bind(list);
         geometry.chosen = packet.ranges;
         const auto drawWith = [&](const d3d12::Descriptors& maps, const auto& ids, const auto& pipelines,
@@ -2562,6 +2590,7 @@ struct Pipeline::Impl {
                         list.SetGraphicsRootDescriptorTable(states.reflectTable, table.gpu(RESERVED));
                         list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, table.gpu(RESERVED));
                     }
+                    bindPictures(table);
                 };
                 if (offscreen)
                     select(maps);
@@ -2680,6 +2709,7 @@ struct Pipeline::Impl {
             }
             if (states.fogVolume)
                 list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
+            bindPictures(active);
             bindClusters();
             geometry.bind(list);
         };
@@ -2714,6 +2744,7 @@ struct Pipeline::Impl {
             }
             if (shadowDepth)
                 list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
+            bindPictures(active);
         };
         if (picking || culling) {
             // What stood in front a frame ago goes first. Behind its depth the graphics card looks again
@@ -2839,6 +2870,7 @@ struct Pipeline::Impl {
                 list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
             if (colour)
                 list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
+            bindPictures(active);
         }
         reflectReady = reflecting;
         start(HDR, 0, glm::vec4(0), depthDrawn);
@@ -3106,6 +3138,7 @@ struct Pipeline::Impl {
             }
             if (colour)
                 list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
+            bindPictures(active);
             geometry.bind(list);
         };
         if (!thin.features.empty() && packet.temporal.scale != TemporalScale::off) {
@@ -3165,6 +3198,7 @@ struct Pipeline::Impl {
                 slot.serial = context.submit(*transfer);
             }
             slot.serial = context.submit(list);
+            pictures.submitted();
             if (field)
                 field->submitted(fieldResult, plan, slot.serial);
             diffuse.submitted(technique, slot.serial, deformed);
@@ -3313,6 +3347,9 @@ std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detai
             impl.terrainLayers.views(*impl.context.gpu.Get(), target.heap);
     impl.context.diagnostics();
     return bytes;
+}
+void Pipeline::paintPicture(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride) {
+    impl_->pictures.paint(picture, where, pixels, stride);
 }
 std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
                                      std::uint32_t rows, std::span<const std::uint8_t> rgba) {

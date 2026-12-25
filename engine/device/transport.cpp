@@ -296,6 +296,7 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     reversedDepth = quality.reversedDepth;
     layerInspection = quality.layerInspection;
     shaderCount = quality.shaders.size();
+    pictures = quality.hostPictures;
     for (std::size_t i = 0; i < quality.shaders.size(); ++i)
         if (quality.shaders[i] == terrainLayersShader)
             terrainShader = int(i);
@@ -899,6 +900,15 @@ std::uint64_t Pipeline::paintTerrainLayers(unsigned material, const render::Terr
     return paintTerrain(unsigned(terrainSlots[material]), column, row, columns, rows, rgba);
 }
 
+std::uint64_t Pipeline::paint(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels,
+                              unsigned stride) {
+    if (batch || preparing)
+        throw std::logic_error("Paint pictures between frames");
+    const auto row = detail::checkPaint(pictures, picture, where, pixels.size(), stride);
+    paintPicture(picture, where, pixels, row);
+    return std::uint64_t(where.width) * where.height * detail::texelBytes(pictures[picture].format);
+}
+
 SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     if (batch || preparing)
         throw std::logic_error("Edit the scene between frames");
@@ -1430,6 +1440,7 @@ void validateQuality(const Quality& quality) {
                 throw std::invalid_argument("Name host shaders with unique a-z, 0-9 and _ of at most 32 characters");
         }
     }
+    detail::checkPictures(quality.hostPictures);
     if (quality.lobes) {
         if (!quality.photometric || quality.tracing != Tracing::raster)
             throw std::invalid_argument("Quality::lobes requires Quality::photometric with Tracing::raster");

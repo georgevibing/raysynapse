@@ -22,6 +22,7 @@
 #include "light-points.hpp"
 #include "scatter.hpp"
 #include "reflections.hpp"
+#include "pictures.hpp"
 #include "terrain-layers.hpp"
 #include <emscripten/emscripten.h>
 #include <algorithm>
@@ -225,12 +226,18 @@ struct Pipeline::Impl final : MapScene {
     wgpu::Buffer widths, splitIndices;
     std::vector<unsigned> held, heldSkin; // Transmissive and scattering draws, for their own passes.
     detail::ReceiverDraws receivers; // Of the reflection pass.
+    PictureSet pictures; // Quality::hostPictures, group 2 of every other host shader.
+    void bindPictures(const wgpu::RenderPassEncoder& cmds, int shader) const {
+        if (pictures && shader >= 0 && shader != terrainHost && shader != lobeProgram)
+            cmds.SetBindGroup(2, pictures.group);
+    }
     // The terrain_layers host shader binds each material's layers as group 2.
     TerrainLayerSet terrainLayers;
     int terrainHost = -1;
     template <class Emit> void layered(const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> ids, int shader,
                                        Emit&& emit) const {
         if (shader < 0 || shader != terrainHost) {
+            bindPictures(cmds, shader);
             emit(ids);
             return;
         }
@@ -572,6 +579,7 @@ struct Pipeline::Impl final : MapScene {
                                             " storage buffers and 3 bind groups on WebGPU. Use a stock ground material instead.");
         }
         moving = detail::movingShaders(cfg.shaderDirectory, quality);
+        detail::checkPicturesRead(cfg.shaderDirectory, quality);
         detail::checkBaked(scene, quality.bakedLight);
         bakedLight = quality.bakedLight; // Before uploadScene.
         detail::resolveShadowFallback(quality, false);
@@ -983,6 +991,8 @@ fn gone(p: vec3<f32>) -> f32 {
                 view.emitters = pipelines(transparent, true, counted, lead(view.blends, counted));
             }
         });
+        if (!quality.hostPictures.empty())
+            pictures.create(gpu, queue, quality.hostPictures);
         for (const auto& name : quality.shaders) {
             const auto host = [&](const std::string& pass) {
                 return shader(cfg.shaderDirectory, detail::materialProgram(name, pass.c_str()).c_str());
@@ -996,8 +1006,9 @@ fn gone(p: vec3<f32>) -> f32 {
                 terrainHost = int(hosts.size() - 1);
             }
             const auto layered = [&](const wgpu::BindGroupLayout& first) {
-                return terrain ? pipelineLayout({first, materialLayout, terrainLayers.layout})
-                               : pipelineLayout({first, materialLayout});
+                return terrain    ? pipelineLayout({first, materialLayout, terrainLayers.layout})
+                       : pictures ? pipelineLayout({first, materialLayout, pictures.layout})
+                                  : pipelineLayout({first, materialLayout});
             };
             const auto moved = [&](const char* pass, const char* stock) {
                 return moves ? shader(cfg.shaderDirectory, detail::materialVertexProgram(name, pass).c_str())
@@ -1014,7 +1025,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 const auto program = (bakedLight ? "baked-" : "") + detail::materialVertexProgram(name, "scene");
                 return shader(cfg.shaderDirectory, program.c_str(), true);
             };
-            Program colour{terrain ? layered(sceneLayout) : shaders, moves ? movedScene() : vs, surface, outputs,
+            Program colour{terrain || pictures ? layered(sceneLayout) : shaders, moves ? movedScene() : vs, surface, outputs,
                            "vsScene", "psScene"};
             colour.bakedLight = bakedLight;
             colour.reversed = reverse;
@@ -1049,13 +1060,15 @@ fn gone(p: vec3<f32>) -> f32 {
             if (quality.shadowPages) {
                 const auto pageVs = moved("page", "page-vs");
                 const auto pagePs = host("page");
-                Program depth{pageLayout, pageVs, pagePs, {}, "vsPage", "psPage"};
+                const auto bound = pictures && !terrain ? layered(pageBindings) : pageLayout;
+                Program depth{bound, pageVs, pagePs, {}, "vsPage", "psPage"};
                 depth.reversed = true;
                 set.caster = pipelines(depth);
             }
             if (quality.outlineSamples) {
                 const auto pageVs = moved("page", "page-vs"), pagePs = host("page");
-                set.outlined = pipelines(outlineProgram(pageVs, pagePs, quality.outlineSamples));
+                const auto bound = pictures && !terrain ? layered(pageBindings) : pageLayout;
+                set.outlined = pipelines(outlineProgram(bound, pageVs, pagePs, quality.outlineSamples));
             }
         }
         if (quality.lobes)
@@ -1301,8 +1314,9 @@ fn gone(p: vec3<f32>) -> f32 {
         pageLayout = pipelineLayout({pageBindings, materialLayout});
     }
     // The programs that draw a shape as a shadow page sees it, into the image of the outlines.
-    Program outlineProgram(const wgpu::ShaderModule& vs, const wgpu::ShaderModule& ps, unsigned samples) const {
-        Program program{pageLayout, vs, ps, {}, "vsPage", "psPage"};
+    Program outlineProgram(const wgpu::PipelineLayout& layout, const wgpu::ShaderModule& vs, const wgpu::ShaderModule& ps,
+                           unsigned samples) const {
+        Program program{layout, vs, ps, {}, "vsPage", "psPage"};
         program.reversed = program.marks = true;
         program.samples = samples;
         return program;
@@ -1311,7 +1325,7 @@ fn gone(p: vec3<f32>) -> f32 {
         bindPages();
         outlines.create(gpu, samples);
         const auto vs = shader(cfg.shaderDirectory, "page-vs"), ps = shader(cfg.shaderDirectory, "page-ps");
-        outlined = pipelines(outlineProgram(vs, ps, samples));
+        outlined = pipelines(outlineProgram(pageLayout, vs, ps, samples));
         const auto cover = shader(cfg.shaderDirectory, "outline-vs");
         const auto screen = [&](const char* name, const char* entry, const wgpu::BindGroupLayout& inputs,
                                 wgpu::TextureFormat format, bool blend, bool begin = true) {
@@ -1370,6 +1384,7 @@ fn gone(p: vec3<f32>) -> f32 {
             pass.SetViewport(0, 0, side, side, 0, 1);
             pass.SetBindGroup(0, pageGroups[change]);
             detail::splitShaders(casting, scene, !hosts.empty(), lobes, [&](auto ids, int shader) {
+                bindPictures(pass, shader);
                 if (shader >= 0)
                     draw(pass, ids, hosts[size_t(shader)].caster, nullptr, nullptr, false, page.ranges);
                 else
@@ -2694,12 +2709,13 @@ fn gone(p: vec3<f32>) -> f32 {
                          if (shader == lobeProgram && split)
                              detail::holdLobes(run, scene, needColour ? &held : nullptr, blurs ? &heldSkin : nullptr,
                                                [&](auto ids) { draw(cmds, ids, chosen, nullptr, opaqueStats, true); });
-                         else if (after)
+                         else if (after) {
+                             bindPictures(cmds, shader);
                              detail::drawOpaque(
                                  run, cutOut, chosen, std::optional<Sides>{},
                                  [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
                                  nullptr, after);
-                         else
+                         } else
                              layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, nullptr, opaqueStats, shader == lobeProgram); });
                          return;
                      }
@@ -2878,7 +2894,10 @@ fn gone(p: vec3<f32>) -> f32 {
                     cmds.SetStencilReference(run.outline);
                     // Lobes change nothing in a shape, so their draws keep the stock program.
                     detail::splitShaders(std::span(packet.outline.draws).subspan(run.first, run.count), scene, !hosts.empty(),
-                                         [&](auto ids, int shader) { draw(cmds, ids, shader < 0 ? outlined : hosts[size_t(shader)].outlined); });
+                                         [&](auto ids, int shader) {
+                                             bindPictures(cmds, shader);
+                                             draw(cmds, ids, shader < 0 ? outlined : hosts[size_t(shader)].outlined);
+                                         });
                 }
             };
             outlines.encode(queue, encoder, packet.outline, uniforms.temporal.z, uniforms.eyeTime.w, {viewWidth, viewHeight},
@@ -3007,6 +3026,9 @@ bool Pipeline::selectResidentMaps(bool enabled) {
 }
 std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
     return impl_->terrainLayers.place(material, slot, pack);
+}
+void Pipeline::paintPicture(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride) {
+    impl_->pictures.paint(picture, where, pixels, stride);
 }
 std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
                                      std::uint32_t rows, std::span<const std::uint8_t> rgba) {

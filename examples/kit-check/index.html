@@ -24,6 +24,7 @@ const reflections = query.has('reflections'); // The shots of reflect.hpp, in or
 const baked = query.has('baked'); // The shots of baked.hpp, in order.
 const shade = query.has('shade'); // The shots of shade.hpp, in order.
 const panes = query.has('panes'); // The shots of panes.hpp, in order.
+const painted = query.has('painted'); // The shots of painted.hpp, in order.
 const sky = query.has('sky'); // The shots of sky.hpp, in order.
 const hud = query.has('hud'); // The shots of hud-check.hpp, in order.
 const views = query.has('views'); // The shots of views.hpp, in order. ?views=cost times its frames.
@@ -147,14 +148,14 @@ window.ready = (async () => {
         window.device = gpu;
         window.viewsTime = (...args) => mod._viewsTime(...args);
     }
-    window.shotLog = () => mod.UTF8ToString(views ? mod._viewsLog() : shade ? mod._shadeLog() : panes ? mod._panesLog() : sky ? mod._skyLog() : marks ? mod._marksLog() : focus ? mod._focusLog() : clusters ? mod._clustersLog() : culling ? mod._cullingLog() : denseLight ? mod._denseLightLog() : hud ? mod._hudLog() : mod._bakedLog());
+    window.shotLog = () => mod.UTF8ToString(views ? mod._viewsLog() : shade ? mod._shadeLog() : panes ? mod._panesLog() : painted ? mod._paintedLog() : sky ? mod._skyLog() : marks ? mod._marksLog() : focus ? mod._focusLog() : clusters ? mod._clustersLog() : culling ? mod._cullingLog() : denseLight ? mod._denseLightLog() : hud ? mod._hudLog() : mod._bakedLog());
     window.reflectionLog = () => mod.UTF8ToString(mod._reflectionLog());
     if (fog && query.has('games')) mod._fogGames(); // Effects::center moves 1 mm a frame.
     window.terrainFrames = () => mod.UTF8ToString(mod._terrainFrames(ground)).split(',');
     window.terrainMask = () => mod.UTF8ToString(mod._terrainMask());
     window.terrainLog = () => mod.UTF8ToString(mod._terrainLog());
     window.draw = async (frame, tries = 0) => {
-        const drawn = options ? mod._drawOptions(frame) : indirect ? mod._drawIndirect(frame) : fog ? mod._drawFog(frame) : reflections ? mod._drawReflections(frame) : baked ? mod._drawBaked(frame) : shade ? mod._drawShade(frame) : panes ? mod._drawPanes(frame) : sky ? mod._drawSky(frame) : marks ? mod._drawMarks(frame) : focus ? mod._drawFocus(frame) : clusters ? mod._drawClusters(frame) : culling ? mod._drawCulling(frame) : denseLight ? mod._drawDenseLight(frame) : hud ? mod._drawHud(frame) : views ? mod._drawViews(frame) : ground >= 0 ? mod._drawTerrain(ground, frame)
+        const drawn = options ? mod._drawOptions(frame) : indirect ? mod._drawIndirect(frame) : fog ? mod._drawFog(frame) : reflections ? mod._drawReflections(frame) : baked ? mod._drawBaked(frame) : shade ? mod._drawShade(frame) : panes ? mod._drawPanes(frame) : painted ? mod._drawPainted(frame) : sky ? mod._drawSky(frame) : marks ? mod._drawMarks(frame) : focus ? mod._drawFocus(frame) : clusters ? mod._drawClusters(frame) : culling ? mod._drawCulling(frame) : denseLight ? mod._drawDenseLight(frame) : hud ? mod._drawHud(frame) : views ? mod._drawViews(frame) : ground >= 0 ? mod._drawTerrain(ground, frame)
                     : reach >= 0 ? mod._drawReach(reach, frame) : receiver >= 0 ? mod._drawReceiver(receiver, frame)
                     : vertex >= 0 ? mod._drawVertex(vertex, frame) : mod._drawFrame(sun, frame);
         if (drawn === 2 && tries < 3000) { // The shot has more frames.
@@ -268,7 +269,7 @@ window.ready = (async () => {
             return { vendor, architecture, description, primitiveIndex: adapter.features.has('primitive-index') };
         return { vendor, architecture, description };
     }
-    if (reach < 0 && vertex < 0 && receiver < 0 && !options && !indirect && !fog && !reflections && !baked && !shade && !panes && !sky && !marks && !focus && !clusters && !culling && !denseLight && !hud && !views && ground < 0) await window.draw(5);
+    if (reach < 0 && vertex < 0 && receiver < 0 && !options && !indirect && !fog && !reflections && !baked && !shade && !panes && !painted && !sky && !marks && !focus && !clusters && !culling && !denseLight && !hud && !views && ground < 0) await window.draw(5);
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };
 })();
