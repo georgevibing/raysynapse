@@ -4,7 +4,7 @@ Contact shadows add the fine shadows of the sun that a shadow map is too coarse 
 
 ## Turn it on
 
-**The starter draws them at Medium and High.** The last value of a row in `raster.hpp` turns them on or off. After a draw, read `rendering.contactShadows` in the [starter state](../examples/starter/template/AGENTS.md).
+**The starter draws them at Medium and High.** The `true` near the end of a row in `raster.hpp` turns them on or off. After a draw, read `rendering.contactShadows` in the [starter state](../examples/starter/template/AGENTS.md).
 
 ### Use your own loop
 

@@ -151,8 +151,8 @@ class Hills final : public host::Game {
     bool scripted = false;
     unsigned tick = 0;
     double buildMs = 0;
-    // Metered EV100 of the walk at compensation 0 (0.8) minus log2(1 / 1.2) for Lighting::exposure 1.
-    float exposureCompensation = 1;
+    // Stops above the metered exposure, and what the walk meters in EV100. Low has no meter and takes its exposure from both.
+    float exposureCompensation = 1, walkEv = -1.3f;
 
     gpu::Quality quality() const {
         auto q = raster::quality(sky, stage.scene()); // Lobes only when a material uses them.
@@ -354,6 +354,8 @@ class Hills final : public host::Game {
         write("W S walk   A D turn   1 tracks   2 dig   ` fly", {34, 680}, 18);
 
         gpu::Lighting light;
+        if (!raster::level().autoExposure)
+            light.exposure = 1 / (1.2f * std::exp2(walkEv - exposureCompensation));
         light.clear = vec4(.42f, .58f, .82f, 1);
         light.direction = glm::normalize(vec3(-.55f, .42f, .5f));
         light.radiance = vec3(3.3f, 3.1f, 2.8f);
