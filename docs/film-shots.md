@@ -69,28 +69,79 @@ const cam::Rail rail{points};
 cameras.offer(View::scene, cam::look(rail.at(rail.nearest(player)), player), {.priority = 1, .enter = 1});
 ```
 
+### Animate the camera in Blender
+
+A [level](levels.md) brings its moving cameras as film shots. Give each shot its own camera. It may ride on another object, follow one with a constraint or zoom.
+
+1. Bind each camera to a marker where its shot begins, with **Marker > Bind Camera to Markers**.
+2. Run these lines in Blender's Python console. They write the cuts and the focus into custom properties, because glTF has no place for them.
+3. Export as [the level guide](levels.md#export-settings) says, but with **Animation** on, **Animation Mode: Scene** and **Export Animation Pointer** on.
+
+```python
+import bpy
+scene = bpy.context.scene
+rate = scene.render.fps / scene.render.fps_base
+cuts = sorted((m for m in scene.timeline_markers if m.camera), key=lambda m: m.frame)
+for cut, end in zip(cuts, [m.frame for m in cuts[1:]] + [scene.frame_end + 1]):
+    cut.camera["start"], cut.camera["seconds"] = cut.frame / rate, (end - cut.frame) / rate
+for o in scene.objects:
+    if o.type == "CAMERA" and o.data.dof.use_dof:
+        o["stop"] = o.data.dof.aperture_fstop
+        o["focus"] = o.data.dof.focus_object or o.data.dof.focus_distance
+```
+
+[This recipe](recipes/film-from-blender.md) plays the film, cut as in Blender:
+
+```cpp
+cam::Film scene = world->level->film();                    // All of them.
+cam::Film ending = world->level->film({"Arrive", "Face"}); // Or these, by the name of the camera.
+```
+
+You can also write the properties by hand, in any tool:
+
+| Property | Meaning |
+|---|---|
+| `start` | Where the shot begins on the timeline, in seconds. Without it, at the first key |
+| `seconds` | Its length. Without it, up to the last key. A still camera needs it |
+| `stop` | The f-number |
+| `focus` | Metres, or the object that stays sharp, also while it moves |
+| `handheld` | As in a shot |
+
 ### Use a single shot
 
 `cam::sample(keys, seconds)` gives the camera at one moment without a film. It works without a director too: `cam::sample(keys, t).view(aspect)` is a [`Perspective`](cameras.md).
 
+### Record it as a video
+
+Save this as `film.json` beside the game. It presses Enter, which starts the film in [the recipe](recipes/cutscene.md), and keeps every frame.
+
+```json
+{ "fps": 24, "size": [1920, 1080], "steps": [{ "wait": 1 }, { "record": "intro", "steps": [{ "press": "enter" }, { "wait": 8 }] }] }
+```
+
+Then run `./dev shot --input film.json --out film`. The game moves by exactly 1/24 of a second a picture, however long a picture takes, so nothing stutters. The answer names the folder and the [ffmpeg](https://ffmpeg.org) command that makes an `.mp4` of it. For finer edges record at twice the size and add `-vf scale=iw/2:ih/2` to that command. Every other step is in the [script format](agents.md#input-script-format).
+
 ## Cost
 
-A film runs on the CPU in under a microsecond a frame and allocates only when you make it. Focus and motion blur cost time on the graphics card, as [their guide](game-optics.md#cost) says.
+A film runs on the CPU in under a microsecond a frame and allocates only when you make it. A recording at 1280 × 720 saves about 6 pictures a second in a browser on a MacBook Air. Focus and motion blur cost time on the graphics card, as [their guide](game-optics.md#cost) says.
 
 ## Limits
 
 - Shots follow each other with a cut. For a move between two of them write one shot with more keys.
 - The camera turns on the shortest way from target to target. Keep the target away from the eye.
 - The film moves the camera only. Start animations, lights and speech with `passed(seconds)`.
-- Keys are written in code. A [level from Blender](levels.md) brings still cameras.
+- A recording has no sound and shows the HUD. Draw none while the film plays for a clean picture. Two runs of it look alike and may differ by 1 of 255 in single pixels.
+- After a cut a recording calls `update` with a step of 0 seconds up to 16 times, so the first picture is as clean as the others. Do not divide by the step.
+- From Blender comes one shot for each camera. Shutter, an animated f-stop and a second marker on the same camera stay behind.
 - The film stays inside walls when its keys do. The director never moves an authored camera.
 
 ## When it fails
 
 - **`Key 2 of a shot must come later than the key before it`.** Sort the keys by `at` and give each its own time.
 - **`Shot 1 has no length. Set its seconds`.** A shot with one key does not know when to end.
-- **`A camera needs a target away from its eye`.** Move the target of the key.
+- **`Key 1 of a shot needs a target away from its eye`.** Move the target of that key. The first key is 0.
 - **The game camera has the picture.** The film needs the highest priority. Print `cameras.why()`.
+- **`The level has no film shot "Face"`.** That camera stands still in the file. The report of `./dev` lists the shots it found, and says why a camera is not one.
 - **Nothing is blurred.** Set `stop` on the keys and call `effects.finish.blur(shot.blur)`.
 - **The moment never passes.** Call `intro.update` once in every frame, also while it does not play.
 

@@ -1,16 +1,19 @@
 // Make the scene of the dense comparison: a generated stone town that every renderer draws the same way.
-//   node dense-scene.mjs <new folder> [town | scan | grove]
+//   node dense-scene.mjs <new folder> [town | scan | grove | painted] [--stream]
 // `town` has more than a hundred times the triangles of Meridian. `scan` has the same objects in the same
 // places with twenty times finer meshes. `grove` has trees, bushes and grass on the same streets, with every
-// leaf and blade a mesh that moves in the wind. Writes one <mesh>.glb and <mesh>.pack for each shape, scene.json for
+// leaf and blade a mesh that moves in the wind. `painted` is the town with four kinds of every mesh, one for each
+// district, and three compressed images of 2048 texels for each kind. With --stream the packs leave their detail in .pages files.
+// Writes one <mesh>.glb and <mesh>.pack for each shape, scene.json for
 // the other renderers and scene.txt for kit-check, with the placements, the light and every camera pose.
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dress, paint } from './mesh.mjs';
 
-const [, , to, size = 'town'] = process.argv;
-if (!to || !['town', 'scan', 'grove'].includes(size)) throw Error('Usage: node dense-scene.mjs <new folder> [town | scan | grove]');
+const stream = process.argv.includes('--stream'), [, , to, size = 'town'] = process.argv.filter((a) => a !== '--stream');
+if (!to || !['town', 'scan', 'grove', 'painted'].includes(size)) throw Error('Usage: node dense-scene.mjs <new folder> [town | scan | grove | painted] [--stream]');
 const folder = resolve(to), finer = size === 'scan' ? Math.sqrt(20) : 1, turn = 2 * Math.PI;
 mkdirSync(folder, { recursive: true });
 
@@ -52,14 +55,17 @@ function glb({ position, normal, uv, index }, name) {
   for (let i = 0; i < position.length; ++i) { low[i % 3] = Math.min(low[i % 3], position[i]); high[i % 3] = Math.max(high[i % 3], position[i]); }
   let offset = 0;
   const parts = [position, normal, uv, index], views = parts.map((p) => { const v = { buffer: 0, byteOffset: offset, byteLength: p.byteLength }; offset += p.byteLength; return v; });
-  let text = JSON.stringify({
+  const json = {
     asset: { version: '2.0' }, buffers: [{ byteLength: offset }], bufferViews: views, scenes: [{ nodes: [0] }], scene: 0, nodes: [{ mesh: 0, name }],
     materials: [{ name, pbrMetallicRoughness: { baseColorFactor: [...shapes[name].colour, 1], metallicFactor: 0, roughnessFactor: .85 }, doubleSided: !!shapes[name].thin }],
     meshes: [{ name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
     accessors: [{ bufferView: 0, componentType: 5126, count: position.length / 3, type: 'VEC3', min: low, max: high },
                 { bufferView: 1, componentType: 5126, count: position.length / 3, type: 'VEC3' }, { bufferView: 2, componentType: 5126, count: uv.length / 2, type: 'VEC2' },
                 { bufferView: 3, componentType: 5125, count: index.length, type: 'SCALAR' }],
-  });
+  };
+  if (size === 'painted') dress(json, parts, paint(2048, Object.keys(shapes).indexOf(name), shapes[name].colour));
+  offset = json.buffers[0].byteLength;
+  let text = JSON.stringify(json);
   text = text.padEnd(Math.ceil(text.length / 4) * 4);
   const head = Buffer.alloc(20 + text.length + 8);
   head.write('glTF'); head.writeUInt32LE(2, 4); head.writeUInt32LE(head.length + offset, 8);
@@ -175,12 +181,15 @@ function plants() {
     rock: stones.rock, rubble: stones.rubble,
   };
 }
-const shapes = size === 'grove' ? plants() : stones;
+const KINDS = [[1, 1, 1], [1.2, .9, .75], [.75, .9, 1.15], [.9, 1.1, .8]];
+const shapes = size === 'grove' ? plants() : size !== 'painted' ? stones : Object.fromEntries(Object.entries(stones).flatMap(([name, shape]) =>
+  KINDS.map((tint, kind) => [name + kind, { ...shape, colour: shape.colour.map((c, k) => c * tint[k]) }])));
 
 // Blocks of three by three cells of 4 m with a street between them, two storeys of wall, and a court inside.
 state = 20261224;
 const CELL = 4, BLOCKS = 10, SPAN = BLOCKS * 4 + 1, half = SPAN * CELL / 2, placed = [];
-const put = (name, x, y, z, yaw = 0, scale = 1) => placed.push({ mesh: name, at: [x, y, z], yaw, scale });
+const district = (x, z) => (size === 'painted' ? (Math.floor((x + half) / 40) + 2 * Math.floor((z + half) / 40)) % 4 : '');
+const put = (name, x, y, z, yaw = 0, scale = 1) => placed.push({ mesh: name + district(x, z), at: [x, y, z], yaw, scale });
 for (let i = 0; i < SPAN; ++i) for (let j = 0; j < SPAN; ++j) put(size === 'grove' ? 'soil' : 'slab', (i + .5) * CELL - half, -.1, (j + .5) * CELL - half, Math.floor(4 * chance()) * turn / 4);
 for (let bx = 0; bx < BLOCKS; ++bx) for (let bz = 0; bz < BLOCKS; ++bz) {
   const x = (bx * 4 + 2.5) * CELL - half, z = (bz * 4 + 2.5) * CELL - half;
@@ -208,15 +217,19 @@ for (let bx = 0; bx < BLOCKS; ++bx) for (let bz = 0; bz < BLOCKS; ++bz) {
 
 let unique = 0;
 const triangles = {};
-for (const [name, { patches }] of Object.entries(shapes)) {
+const waiting = Object.entries(shapes), compile = async ([name, { patches }]) => {
   const made = mesh(patches), file = join(folder, `${name}.glb`);
   triangles[name] = made.index.length / 3; unique += triangles[name];
   writeFileSync(file, glb(made, name));
   const start = performance.now();
-  const run = spawnSync(process.execPath, ['--max-old-space-size=8192', fileURLToPath(new URL('../../../engine/animation/model.mjs', import.meta.url)), file, join(folder, `${name}.pack`)], { encoding: 'utf8' });
-  if (run.status) throw Error(`The model compiler refused ${name}:\n${run.stdout}${run.stderr}`);
+  const run = spawn(process.execPath, ['--max-old-space-size=8192', fileURLToPath(new URL('../../../engine/animation/model.mjs', import.meta.url)), file, join(folder, `${name}.pack`), ...(stream ? ['--stream'] : []), ...(size === 'painted' ? ['--textures', 'compressed'] : [])]);
+  let said = '';
+  for (const from of [run.stdout, run.stderr]) from.on('data', (text) => { said += text; });
+  if (await new Promise((done) => run.on('close', done))) throw Error(`The model compiler refused ${name}:\n${said}`);
   console.log(`${name}: ${triangles[name]} triangles, ${placed.filter((p) => p.mesh === name).length} placed, compiled in ${((performance.now() - start) / 1000).toFixed(1)} s`);
-}
+};
+// The meshes of the scan need much memory each, so one at a time.
+await Promise.all(Array.from({ length: size === 'painted' ? 6 : 1 }, async () => { while (waiting.length) await compile(waiting.shift()); }));
 const total = placed.reduce((n, p) => n + triangles[p.mesh], 0);
 console.log(`${placed.length} objects, ${unique} triangles in ${Object.keys(shapes).length} meshes, ${total} triangles placed`);
 

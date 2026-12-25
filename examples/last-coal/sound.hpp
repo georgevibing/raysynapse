@@ -6,15 +6,18 @@
 
 namespace coal::sound {
 
+inline constexpr vec3 bowl{0, .39f, 0}; // Where the flame and the embers sound from.
+
 // Linear gains for the four mastered recordings, then listener-relative
 // balance and the low-pass corner of the two sources attached to the bowl.
+// The players place the bowl in the world themselves. The balance is for the film.
 struct Gains {
     float fire, embers, wind, score, pan, cutoff;
 };
 static_assert(sizeof(Gains) == 6 * sizeof(float));
 
 inline Gains mix(const Frame& frame) {
-    const auto offset = vec3(0, .39f, 0) - vec3(frame.eye);
+    const auto offset = bowl - vec3(frame.eye);
     const float distance = glm::length(offset);
     const float pan = std::clamp(glm::dot(offset, vec3(frame.right)) / std::max(.28f, distance), -.94f, .94f);
     const float front = glm::dot(offset, vec3(frame.forward)) / std::max(.28f, distance);

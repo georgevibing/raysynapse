@@ -47,11 +47,12 @@ inline float focusRadius(const FocusFrame& frame, float depth) {
     const float ratio = depth > 0 ? frame.lens.x / depth : 0;
     return std::clamp(frame.lens.y * (1 - ratio), -frame.lens.z, frame.lens.z);
 }
-// Bytes of the images for a view: the levels, two layers and two grids of tiles, 8 bytes a pixel.
+// Bytes of the images for a view: the levels, two layers and two grids of tiles, and the shares at
+// silhouettes, 8 bytes a pixel.
 inline std::uint64_t focusBytes(unsigned width, unsigned height) {
     const auto s = focusSizes(width, height);
     const auto pixels = [](glm::uvec2 v) { return std::uint64_t(v.x) * v.y; };
-    std::uint64_t sum = 2 * pixels(s.layer) + 2 * pixels(s.tiles);
+    std::uint64_t sum = 3 * pixels(s.layer) + 2 * pixels(s.tiles);
     for (const auto& level : s.levels)
         sum += pixels(level);
     return sum * 8;

@@ -376,6 +376,14 @@ export function clusterMesh(vertex, indices, first = 0, held = null) {
   return { vertex: all, index, clusters: table, groups, levels };
 }
 
+// The triangles of the mesh with one error everywhere. The whole mesh for 0.
+export function cutClusters({ index, clusters, groups }, error) {
+  const parts = clusters.filter((c) => c.error <= error && groups[c.group].error > error), out = new Uint32Array(parts.reduce((n, c) => n + c.count, 0));
+  let next = 0;
+  for (const { first, count } of parts) { out.set(index.subarray(first, first + count), next); next += count; }
+  return out;
+}
+
 // What the graphics card picks, for tests and tools: the clusters to draw for an eye in the mesh's own
 // space, where a unit at distance one covers `focal` pixels and `limit` pixels of error are allowed.
 export function pickClusters({ clusters, groups }, eye, focal, limit) {

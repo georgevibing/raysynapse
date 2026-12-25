@@ -42,6 +42,26 @@ inline float diffuseTolerance(const render::Draw& draw, const glm::mat4& world, 
     return stretch > 0 && std::isfinite(stretch) ? metres / stretch : 0.f;
 }
 
+// The smallest error, and at least this one, whose cut needs no page that its Source still has. The coarsest version is
+// always here. Visits what is coarser than the answer.
+inline float diffuseHere(const render::clusters::Data& mesh, float error) {
+    if (mesh.away.empty())
+        return error;
+    const auto visit = [&](const auto& self, std::uint32_t first, std::uint32_t count) -> void {
+        for (auto i = first; i < first + count; ++i) {
+            const auto& r = mesh.records[i];
+            if (r.error <= error)
+                continue;
+            if (!r.group())
+                self(self, r.to, r.count);
+            else if (!mesh.here(r.to))
+                error = r.error;
+        }
+    };
+    visit(visit, 0, mesh.head.roots);
+    return error;
+}
+
 // The levels of a DrawStyle, then those of the scene, then a cut of its clusters, then the mesh itself.
 inline DiffuseSource diffuseSource(const render::Scene& scene, unsigned id, const DiffuseDetail& detail, float tolerance) {
     const auto take = [](std::span<const std::uint32_t> all, std::uint64_t first, std::uint64_t count) {
@@ -70,7 +90,7 @@ inline DiffuseSource diffuseSource(const render::Scene& scene, unsigned id, cons
                           : id < set.draws.size() ? set.draws[id] : render::clusters::NONE;
         // Copies of about one size share a cut.
         if (mesh < set.meshes.size() && set.meshes[mesh])
-            return {{}, set.meshes[mesh].get(), std::exp2(std::floor(std::log2(tolerance))), true};
+            return {{}, set.meshes[mesh].get(), diffuseHere(*set.meshes[mesh], std::exp2(std::floor(std::log2(tolerance)))), true};
     }
     return take(scene.indices, scene.draws[id].firstIndex, scene.draws[id].indexCount);
 }

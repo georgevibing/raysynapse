@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Real-time 3D for the browser with WebGPU: animated glTF models, sun shadows, reflections, fog and bloom, typed for TypeScript",
-  "keywords": ["3d", "webgpu", "renderer", "game", "gltf", "typescript", "wasm", "graphics"],
+  "keywords": ["3d", "webgpu", "renderer", "game", "gltf", "typescript", "wasm", "graphics", "audio"],
   "homepage": "https://raysynapse.com/",
   "repository": { "type": "git", "url": "git+https://github.com/georgevibing/raysynapse.git", "directory": "packages/raysynapse" },
   "bugs": "https://github.com/georgevibing/raysynapse/issues",
@@ -12,6 +12,7 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./sound": { "types": "./dist/sound.d.ts", "default": "./dist/sound.js" },
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },

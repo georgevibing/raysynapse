@@ -1,8 +1,8 @@
 # Draw and time the stone town of dense-scene.mjs with Unreal Engine 5.9, the shipped reference.
-#   node dense-unreal.mjs <Unreal folder> <folder of dense-scene.mjs> [unreal | unreal-full | unreal-lods | unreal-lods-full]
+#   node dense-unreal.mjs <Unreal folder> <folder of dense-scene.mjs> [unreal | unreal-full | unreal-lods | unreal-lods-full | unreal-every]
 # starts the editor with this script. Every mesh keeps the detail that the option asks for: Nanite, or detail
 # levels that Unreal makes and switches itself. No Unreal code or content is copied.
-import json, math, os, time
+import array, json, math, os, time
 import unreal
 
 folder, name, options = os.environ['REFERENCE_SCENE'], os.environ['REFERENCE_NAME'], json.loads(os.environ['REFERENCE_OPTIONS'])
@@ -46,13 +46,17 @@ for part, about in data['materials'].items():
     mesh = load(part + '.glb', unreal.StaticMesh)
     nanite = mesh.get_editor_property('nanite_settings')
     nanite.set_editor_property('enabled', options['nanite'])
+    if options['every']:  # What draws once Nanite is off.
+        nanite.set_editor_property('fallback_target', unreal.NaniteFallbackTarget.PERCENT_TRIANGLES)
+        nanite.set_editor_property('fallback_percent_triangles', 1.0)
+        nanite.set_editor_property('fallback_relative_error', 0.0)
     meshes.set_nanite_settings(mesh, nanite, True)
     if not options['nanite'] and not options['full']:
         steps = [unreal.StaticMeshReductionSettings(.5 ** i, 1) for i in range(7)]
         meshes.set_lods(mesh, unreal.StaticMeshReductionOptions(True, steps))
     mesh.set_material(0, material(part, about))
     parts[part] = mesh
-    unreal.log(f'DENSE {part}: {meshes.get_number_verts(mesh, 0)} vertices, {meshes.get_lod_count(mesh)} levels, {time.time() - begun:.1f} s')
+    unreal.log(f'DENSE {part}: {meshes.get_number_verts(mesh, 0)} vertices and {mesh.get_num_triangles(0)} triangles without Nanite, {meshes.get_lod_count(mesh)} levels, {time.time() - begun:.1f} s')
 begun = time.time()
 for p in data['placed']:
     actor = actors.spawn_actor_from_object(parts[p['mesh']], place(p['at']), unreal.Rotator(0, 0, 90 - math.degrees(p['yaw'])))
@@ -83,6 +87,7 @@ sky.recapture_sky()
 
 width, height = data['width'], data['height']
 target = unreal.RenderingLibrary.create_render_target2d(world, width, height, unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB)
+light = unreal.RenderingLibrary.create_render_target2d(world, width, height, unreal.TextureRenderTargetFormat.RTF_RGBA32F)
 eye = actors.spawn_actor_from_class(unreal.SceneCapture2D, unreal.Vector(0, 0, 0))
 view = eye.capture_component2d
 view.set_editor_property('texture_target', target)
@@ -102,8 +107,7 @@ view.set_editor_property('override_custom_near_clipping_plane', True)
 view.set_editor_property('custom_near_clipping_plane', 100 * data['near'])
 view.set_editor_property('fov_angle', math.degrees(2 * math.atan(math.tan(data['fov'] / 2) * width / height)))
 settings = view.get_editor_property('post_process_settings')
-for key, value in (('auto_exposure_method', unreal.AutoExposureMethod.AEM_MANUAL), ('auto_exposure_bias', -1.6),  # Lit walls as bright as ours.
-                  
+for key, value in (('auto_exposure_method', unreal.AutoExposureMethod.AEM_MANUAL), ('auto_exposure_bias', -1.6),  # dense-compare.mjs brings the light of both to one brightness.
                    ('auto_exposure_apply_physical_camera_exposure', False), ('bloom_intensity', 0), ('vignette_intensity', 0)):
     settings.set_editor_property('override_' + key, True)
     settings.set_editor_property(key, value)
@@ -116,9 +120,24 @@ def pose(f):
     view.capture_scene()
 
 
+def still(file):
+    """The picture, and the light in it after the temporal resolve and before the tone curve."""
+    unreal.RenderingLibrary.export_render_target(world, target, folder, file + '.png')
+    view.set_editor_property('capture_source', unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR)
+    view.set_editor_property('texture_target', light)
+    view.capture_scene()
+    pixels = unreal.RenderingLibrary.read_render_target_raw(world, light, False)
+    with open(os.path.join(folder, file + '.f32'), 'wb') as out:
+        array.array('f', (c for p in pixels for c in (p.r, p.g, p.b))).tofile(out)
+    view.set_editor_property('capture_source', unreal.SceneCaptureSource.SCS_FINAL_COLOR_LDR)
+    view.set_editor_property('texture_target', target)
+
+
 def run():
     """Each shot plays from its start to six places on its way, several pictures a step to keep the card fast."""
     first = data['shots']['street'][0]
+    if options['every']:
+        unreal.SystemLibrary.execute_console_command(world, 'r.Nanite 0')
     until = time.time() + 90
     while time.time() < until:  # Shaders compile and Nanite streams its clusters in the background.
         pose(first)
@@ -140,7 +159,7 @@ def run():
                 for _ in range(20):
                     pose(f)
                     yield
-                unreal.RenderingLibrary.export_render_target(world, target, folder, f'{name}-{shot}-{i}.png')
+                still(f'{name}-{shot}-{i}')
         yield
 
 

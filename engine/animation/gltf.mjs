@@ -20,6 +20,7 @@ import {
   validateTextureMode,
 } from '../assets/textures.mjs';
 import { IDENTITY, writeRig } from './pack.mjs';
+import { pagesBeside } from '../assets/cluster-pack.mjs';
 
 function hierarchy(scene) {
   const bones = [],
@@ -456,11 +457,12 @@ export async function compileRig(input, output, options = {}) {
         basisEncoder,
         legacyBc7,
         originalMime: originalMimes[index],
+        stream: options.stream,
       });
       if (cutout && baseMap.format === 1) preserveCoverage(baseMap.mips, cutout);
       const finalMap =
         cutout && effectiveMode === 'compressed' && baseMap.format === 1
-          ? compressMipsToUastc(basisEncoder, baseMap, srgb)
+          ? compressMipsToUastc(basisEncoder, baseMap, srgb, { stream: options.stream })
           : baseMap;
       return { name: textureNames[index], ...finalMap, sourceFormat: srcFormat };
     }),
@@ -474,7 +476,7 @@ export async function compileRig(input, output, options = {}) {
       options.describeMaterial(source, record, textures);
     }
   }
-  const counts = writeRig(output, rig, mesh, options);
+  const counts = writeRig(output, rig, mesh, { ...options, pages: options.stream ? options.pages ?? pagesBeside(output) : undefined });
   return {
     ...counts,
     textures: counts.textures.map(describeTextureCost),

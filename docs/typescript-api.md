@@ -70,6 +70,8 @@ export interface RendererStats {
     readonly outlines: Structs['OutlineState'] | null;
     /** What `virtualGeometry` does for packs imported with it. */
     readonly geometry: Structs['GeometryState'] | null;
+    /** The images of packs made with `--stream`. */
+    readonly images: Structs['ImageState'] | null;
     /** What `occlusionCulling` leaves out. */
     readonly culling: Structs['CullingState'] | null;
     readonly output: Structs['OutputState'] | null;
@@ -173,6 +175,11 @@ export interface LoadOptions {
      * list. A model with an address finds the files next to it by itself.
      */
     readonly files?: Iterable<File>;
+    /**
+     * The address of the `.pages` file of a pack that was imported with `--stream`. A pack with an
+     * address finds the file next to it by itself.
+     */
+    readonly pages?: string | URL;
     readonly signal?: AbortSignal;
 }
 /** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
@@ -211,7 +218,7 @@ export declare class Renderer {
      * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz`,
      * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
      */
-    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files, signal }?: LoadOptions): Promise<Model>;
+    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files, pages, signal }?: LoadOptions): Promise<Model>;
     /** Make a model from your own vertices. */
     createMesh(input: MeshInput): Model;
     /** Make a model of a simple shape around the origin, such as `createShape('box', { size: [2, 1, 1] })`. */
@@ -2297,6 +2304,18 @@ export interface GeometryState {
      */
     readonly missing: number;
     /**
+     * Pieces that the picture looked for and that are not there yet. Coarser ones draw.
+     * @defaultValue 0
+     */
+    readonly waiting: number;
+    /**
+     * Those of them that a .pages file did not give. They are tried again.
+     * @defaultValue 0
+     */
+    readonly failed: number;
+    /** Why the last one failed, or empty. */
+    readonly error: string;
+    /**
      * Draws of the last view that it stood for, the camera's alone.
      * @defaultValue 0
      */
@@ -2348,6 +2367,41 @@ export interface CullingState {
      * @defaultValue 0
      */
     readonly bytes: number;
+}
+/** The images that stream. */
+export interface ImageState {
+    /**
+     * How many there are.
+     * @defaultValue 0
+     */
+    readonly images: number;
+    /**
+     * Those that draw with fewer levels than the last frames asked for.
+     * @defaultValue 0
+     */
+    readonly waiting: number;
+    /**
+     * Levels that a .pages file did not give. They are tried again.
+     * @defaultValue 0
+     */
+    readonly failed: number;
+    /**
+     * Bytes that all of them take on the graphics card.
+     * @defaultValue 0
+     */
+    readonly used: number;
+    /**
+     * Bytes that the last frames asked for.
+     * @defaultValue 0
+     */
+    readonly wanted: number;
+    /**
+     * Bytes that `Budget.textureBytes` leaves for them.
+     * @defaultValue 0
+     */
+    readonly room: number;
+    /** Why the last level failed, or empty. */
+    readonly error: string;
 }
 /**
  * What the last view read at light points. False for a term that is off or was read at every
@@ -2493,15 +2547,807 @@ export interface Structs {
     OutlineState: OutlineState;
     GeometryState: GeometryState;
     CullingState: CullingState;
+    ImageState: ImageState;
     LightPointState: LightPointState;
     OutputState: OutputState;
     ExposureReading: ExposureReading;
     RasterStorage: RasterStorage;
     TextureStats: TextureStats;
 }
-export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point';
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector';
 /** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
 export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
+export declare const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;
+export declare const structs: readonly (readonly [name: keyof Structs, fields: readonly FieldRow[]])[];
+```
+
+## Sound, from raysynapse/sound
+
+```ts
+/** What {@link createSounds} takes: the options of the mixer, and where its module is. */
+export interface SoundOptions extends Input<Config> {
+    /** The address of the `dist` folder, when your bundler or server puts `raysynapse-sound.wasm` somewhere else. */
+    readonly assetBase?: string | URL;
+}
+/** Where the player hears from. `renderer.camera` is one. */
+export interface Ear {
+    readonly position: Vec3;
+    readonly direction: Vec3;
+    readonly up: Vec3;
+}
+/** Say what stands between a sound and the listener, for example with a ray of your physics engine. */
+export type Walls = (sound: Vector3Tuple, listener: Vector3Tuple) => Input<Barrier>;
+/** An address, or the bytes of a .wav, .ogg or .mp3 file. */
+export type SoundSource = string | URL | Blob | ArrayBuffer | ArrayBufferView;
+/** Volumes are factors: 1 is as recorded and 0 is silent. `decibels(-6)` is 0.5. */
+export declare const decibels: (value: number) => number;
+/**
+ * Make a mixer. Browsers let a page sound after the first click, tap or key press, and the mixer waits
+ * for it by itself. `sounds.state.status` says so.
+ */
+export declare function createSounds(options?: SoundOptions): Promise<Sounds>;
+/**
+ * Loads, plays and mixes sounds. Play them by the name you load them with. A sound that cannot play is
+ * skipped, and `problems` and the console say why. A call for a voice that ended returns false.
+ */
+export declare class Sounds {
+    /** Once a frame, with the seconds since the last. Sends what changed and hears what ended. */
+    update(seconds: number): void;
+    /** Download or take a sound and give it a name. A name that is in use gets the new samples, and copies that play go on with the old ones. */
+    load(name: string, source: SoundSource): Promise<Info>;
+    /** Forget a sound. Its copies stop. */
+    unload(name: string): boolean;
+    info(name: string): Info;
+    /** Nothing is being read any more. */
+    get ready(): boolean;
+    /** Play a sound. Returns null when a limit or a mistake kept it from starting. */
+    play(name: string, options?: Input<Play>): Voice | null;
+    /** Sounds that are never quite the same. `step1`, `step2` and `step3` need no more than `play('step')`. This changes pitch and volume a little too, and with `files` it makes a new name. */
+    vary(name: string, how?: Input<Vary>): boolean;
+    /** Start a sound that follows a value, then tell it the value every frame. The voice moves, fades and stops as one. */
+    drive(sound: readonly Input<Loop>[], value: number, options?: Input<Play>): Voice | null;
+    drive(voice: Voice | null, value: number, seconds?: number): boolean;
+    stop(target: Voice | Group | null, fade?: number): boolean;
+    /** A group is paused with everything below it. */
+    pause(target: Voice | Group | null): boolean;
+    resume(target: Voice | Group | null): boolean;
+    /** Set the volume of a voice or a group, or read that of a group. */
+    volume(group: Group): number;
+    volume(target: Voice | Group | null, volume: number, seconds?: number): boolean;
+    pitch(voice: Voice | null, pitch: number, seconds?: number): boolean;
+    /** Cut tones above so many hertz: 800 is behind a wall, 24000 is nothing. */
+    treble(target: Voice | Group | null, hertz: number, seconds?: number): boolean;
+    /** Give a voice a place, or a new one. Call it every frame for something that moves. */
+    move(voice: Voice | null, at: Vec3, facing?: Vec3): boolean;
+    /** Also true while it is paused, delayed or loading. */
+    playing(voice: Voice | null): boolean;
+    /** Play this music, and fade over from what plays now. Call it as often as you like: the same piece goes on. */
+    music(piece: string | Input<Music>, how?: Input<Change>): void;
+    stopMusic(how?: Input<Change>): void;
+    /** Turn a layer of the music up or down, for example with the danger the player is in. False: there is no such layer. */
+    layer(index: number, volume: number, seconds?: number): boolean;
+    /** Beats of the music since the first one, for lights and steps that follow it. 0 without a tempo. */
+    get beat(): number;
+    /** A group of your own, for example `group('engines')`. The same name gives the same group. */
+    group(name: string, parent?: Group): Group;
+    /** Turn `group` down while `under` is heard: `duck(groups.music, groups.speech)`. Call it once. */
+    duck(group: Group, under: Group, how?: Input<Duck>): boolean;
+    /** Save a mix, then `blend` it in and out. Several can be in use at once. The volumes the player chose stay. */
+    save(mix: string, parts: readonly Input<Part>[]): boolean;
+    /** 0 takes a saved mix out again. */
+    blend(mix: string, amount?: number, seconds?: number): boolean;
+    /** Play every file of a group as if it was recorded at this loudness, in LUFS. It counts for sounds that start from now on. 0 ends it. */
+    level(group: Group, lufs: number): void;
+    /** Start `state.loudness` again. */
+    measure(): void;
+    /** Limit the copies of one sound or of a whole group. */
+    limit(target: string | Group, limit: Input<Limit>): void;
+    /** Of what starts in the group from now on. */
+    priority(group: Group, priority: Priority): void;
+    /** Where the player hears from: `renderer.camera`, or a place of your own. Call it every frame, before `update`. Distances are measured from `body`, for example the character of a game seen from behind. */
+    listen(from: Ear | Input<Listener>, body?: Vec3 | null): void;
+    /** For the settings of the game. */
+    headphones(choice: Headphones): void;
+    /** The echo where the listener is. Zones blend, and where they overlap the last one counts. The list replaces the one before. Only sounds with a place echo. */
+    rooms(zones: readonly Input<Zone>[], outside?: Input<Room>): void;
+    /** Muffle what is behind walls. The query is asked during `play` and `update`. What it throws comes out of the next `update`. Null ends it. */
+    walls(query: Walls | null, how?: Input<Muffle>): void;
+    /** Open the speakers again. For a button in the settings: some phones lose the sound of a page without telling it. */
+    restart(): void;
+    /** Whether sound comes out and why not, how many copies play, how loud it is and what the music does. */
+    get state(): State;
+    /** Everything that went wrong, each once, oldest first. */
+    get problems(): readonly Problem[];
+    /** For a debug view: every copy that plays, the loudest first, and why some of them are not heard. */
+    voices(): readonly Heard[];
+    /** One sentence: why this sound is not heard, or how loud it is. */
+    why(name: string): string;
+    /** All of this as text, for tools and agents. */
+    json(): string;
+    /** Stop everything and give the memory back. */
+    dispose(): void;
+}
+```
+
+## Sound options and state
+
+```ts
+/** How sounds with a place reach the ears. */
+export type Headphones = 'automatic' | 'on' | 'off';
+/** Who is heard when too much plays at once. */
+export type Priority = 'low' | 'normal' | 'high' | 'vital' | 'automatic';
+export type SoundStage = 'loading' | 'ready' | 'failed';
+/** Why sound comes out of the speakers, or does not. */
+export type SoundStatus = 'playing' | 'starting' | 'blocked' | 'paused' | 'silent' | 'failed' | 'offline';
+/**
+ * What makes room for a new copy: the quietest, which may be the new one, or the one that began
+ * first. With `none` the new one does not start.
+ */
+export type LimitStop = 'quietest' | 'oldest' | 'none';
+/** What something waits for in the music. */
+export type When = 'now' | 'beat' | 'bar' | 'end';
+/**
+ * How the volume falls with the distance: half as loud at twice the distance, in a straight line,
+ * or not at all up to `reach`.
+ */
+export type Falloff = 'natural' | 'linear' | 'flat';
+/**
+ * One copy that plays. It may end by itself at any time, and then calls with it do nothing and
+ * return false.
+ */
+export interface Voice {
+    readonly slot: number;
+    /** @defaultValue 0 */
+    readonly version: number;
+    /** @defaultValue 0 */
+    readonly owner: number;
+}
+/** Sounds that share a volume control. */
+export interface Group {
+    /** @defaultValue 0 */
+    index: number;
+}
+/**
+ * A sound that is louder in front of its source, such as a voice or a loudspeaker. Angles from the
+ * middle, in radians.
+ */
+export interface Cone {
+    /**
+     * Full volume up to here.
+     * @defaultValue Math.PI
+     */
+    inner: number;
+    /**
+     * From here on it has the two values below.
+     * @defaultValue Math.PI
+     */
+    outer: number;
+    /** @defaultValue 0.3 */
+    volume: number;
+    /**
+     * Hertz. Higher tones are cut.
+     * @defaultValue 4000
+     */
+    treble: number;
+}
+/** How a sound at a place reaches the listener. */
+export interface Space {
+    /**
+     * Metres up to which it is as loud as recorded.
+     * @defaultValue 1
+     */
+    close: number;
+    /**
+     * Metres from which on it is silent.
+     * @defaultValue 50
+     */
+    reach: number;
+    /** @defaultValue 'natural' */
+    curve: Falloff;
+    /**
+     * Radius of what sounds, in metres. Within it the sound is all around.
+     * @defaultValue 0.5
+     */
+    size: number;
+    /**
+     * Pitch of fast things: 1 is as in nature, 0 is off.
+     * @defaultValue 0
+     */
+    doppler: number;
+    /**
+     * Dulls what is far away: 1 is as outdoors, 0 is off.
+     * @defaultValue 1
+     */
+    air: number;
+    /** Around `Play.facing`. */
+    get cone(): Cone;
+    set cone(value: Input<Cone>);
+    /**
+     * How much of it the rooms() give back. 0 is none.
+     * @defaultValue 1
+     */
+    echo: number;
+    /**
+     * Ask walls() about it.
+     * @defaultValue true
+     */
+    walls: boolean;
+}
+/** The echo of a room. */
+export interface Room {
+    /**
+     * Until the echo is 60 dB quieter.
+     * @defaultValue 0.8
+     */
+    seconds: number;
+    /**
+     * Of the echo of a near sound, next to the sound itself.
+     * @defaultValue 0.3
+     */
+    volume: number;
+    /**
+     * Hertz at which it dies away twice as fast: 2000 for carpets, 8000 for stone.
+     * @defaultValue 5000
+     */
+    treble: number;
+    /**
+     * Metres from wall to wall, 2 to 37. A large room answers later.
+     * @defaultValue 6
+     */
+    size: number;
+}
+/** A box in the world that has an echo of its own. */
+export interface Zone {
+    /**
+     * Its centre, and from there to its sides. Metres.
+     * @defaultValue [0, 0, 0]
+     */
+    get at(): Vector3Tuple;
+    set at(value: Vec3);
+    /** @defaultValue [4, 4, 4] */
+    get half(): Vector3Tuple;
+    set half(value: Vec3);
+    /**
+     * Around the vertical axis, in radians.
+     * @defaultValue 0
+     */
+    turn: number;
+    /**
+     * Metres around the box over which the echo fades in.
+     * @defaultValue 2
+     */
+    blend: number;
+    get room(): Room;
+    set room(value: Input<Room>);
+}
+/** What is between a sound and the listener. */
+export interface Barrier {
+    /**
+     * How much of the straight way is blocked: 0 is nothing, 1 is a wall.
+     * @defaultValue 0
+     */
+    direct: number;
+    /**
+     * How much of the echo: 0 behind a pillar in the same room, 1 in a closed room next door.
+     * @defaultValue 0
+     */
+    echo: number;
+    /**
+     * Heard from here, for example from an open door on the way.
+     * @defaultValue null
+     */
+    get through(): Vector3Tuple | null;
+    set through(value: Vec3 | null);
+}
+export interface Muffle {
+    /**
+     * Of a sound that is fully blocked. Hertz: higher tones are cut.
+     * @defaultValue 0.3
+     */
+    volume: number;
+    /** @defaultValue 700 */
+    treble: number;
+    /**
+     * Seconds between two questions about the same sound.
+     * @defaultValue 0.15
+     */
+    every: number;
+    /**
+     * Seconds to change by about two thirds.
+     * @defaultValue 0.1
+     */
+    glide: number;
+    /**
+     * Questions in one frame, besides one for each sound that starts.
+     * @defaultValue 8
+     */
+    most: number;
+}
+/** How a group is turned down while another one is heard. */
+export interface Duck {
+    /**
+     * While the other is heard. .35 is 9 dB quieter. 1 ends the rule.
+     * @defaultValue 0.35
+     */
+    volume: number;
+    /**
+     * Seconds to go down, to wait in a pause, and to come back.
+     * @defaultValue 0.15
+     */
+    attack: number;
+    /** @defaultValue 0.4 */
+    hold: number;
+    /** @defaultValue 0.8 */
+    release: number;
+    /**
+     * Level at which the other counts as heard: -50 dB. Far away speech changes nothing.
+     * @defaultValue 0.003
+     */
+    above: number;
+}
+/** What a saved mix does to a group and everything below it. */
+export interface Part {
+    get group(): Group;
+    set group(value: Input<Group>);
+    /**
+     * On top of the volume that the game or the player chose.
+     * @defaultValue 1
+     */
+    volume: number;
+    /**
+     * Hertz. Higher tones are cut, as behind a wall or under water.
+     * @defaultValue 24000
+     */
+    treble: number;
+}
+/** How many copies of a sound, or of all sounds in a group, may play at once. */
+export interface Limit {
+    /** @defaultValue 8 */
+    copies: number;
+    /** @defaultValue 'quietest' */
+    stop: LimitStop;
+    /**
+     * Seconds between two starts. What comes sooner is skipped. .03 keeps equal shots from adding up.
+     * @defaultValue 0
+     */
+    apart: number;
+}
+export interface Play {
+    /** @defaultValue 1 */
+    volume: number;
+    /**
+     * Speed, from 1/16 to 8. 2 is an octave higher and half as long.
+     * @defaultValue 1
+     */
+    pitch: number;
+    /**
+     * -1 is left, 1 is right.
+     * @defaultValue 0
+     */
+    pan: number;
+    /**
+     * Hertz. Higher tones are cut, as behind a door.
+     * @defaultValue 24000
+     */
+    treble: number;
+    /**
+     * Again and again, without a gap, between the loop points of the file if it has them.
+     * @defaultValue false
+     */
+    loop: boolean;
+    /**
+     * Seconds until it is at full volume.
+     * @defaultValue 0
+     */
+    fade: number;
+    /**
+     * Seconds to wait.
+     * @defaultValue 0
+     */
+    delay: number;
+    /**
+     * Seconds into the file.
+     * @defaultValue 0
+     */
+    from: number;
+    /**
+     * Start with resume().
+     * @defaultValue false
+     */
+    paused: boolean;
+    /**
+     * Start on a beat of the music. Without music it starts at once.
+     * @defaultValue 'now'
+     */
+    when: When;
+    /** @defaultValue groups.effects */
+    get group(): Group;
+    set group(value: Input<Group>);
+    /** @defaultValue 'automatic' */
+    priority: Priority;
+    /**
+     * Place in the world, in metres. Empty: right at the player, as music and menus.
+     * @defaultValue null
+     */
+    get at(): Vector3Tuple | null;
+    set at(value: Vec3 | null);
+    /**
+     * Where the cone points to.
+     * @defaultValue [0, 0, -1]
+     */
+    get facing(): Vector3Tuple;
+    set facing(value: Vec3);
+    get space(): Space;
+    set space(value: Input<Space>);
+}
+/** How a sound differs each time, so that repeats do not sound like a machine. */
+export interface Vary {
+    /**
+     * One of them plays, never the last one, and of four or more none of the last two. Empty: those
+     * the name stands for.
+     */
+    files: readonly string[];
+    /**
+     * Higher or lower by at most this share. .06 is a semitone.
+     * @defaultValue 0.06
+     */
+    pitch: number;
+    /**
+     * Quieter by at most this share.
+     * @defaultValue 0.2
+     */
+    volume: number;
+}
+/** A line through points {value, result}, in rising order. */
+export interface Curve {
+    points: readonly Vec2[];
+}
+/** A sound that follows a value of the game, such as the revs of an engine. */
+export interface Loop {
+    file: string;
+    /** Without points: 1, 1 and 24000 hertz. */
+    get volume(): Curve;
+    set volume(value: Input<Curve>);
+    get pitch(): Curve;
+    set pitch(value: Input<Curve>);
+    get treble(): Curve;
+    set treble(value: Input<Curve>);
+}
+/** A piece of music. */
+export interface Layer {
+    file: string;
+    /**
+     * 0 is silent, and costs nothing until layer() turns it up.
+     * @defaultValue 1
+     */
+    volume: number;
+}
+export interface Music {
+    get layers(): readonly Layer[];
+    set layers(value: readonly Input<Layer>[]);
+    /**
+     * Beats a minute. 0: not known, and a change does not wait for a beat.
+     * @defaultValue 0
+     */
+    tempo: number;
+    /**
+     * In a bar.
+     * @defaultValue 4
+     */
+    beats: number;
+    /**
+     * Seconds into the file at which the first beat comes.
+     * @defaultValue 0
+     */
+    first: number;
+    /** @defaultValue true */
+    loop: boolean;
+}
+/** How the music that plays gives way to another piece. */
+export interface Change {
+    /** @defaultValue 'bar' */
+    when: When;
+    /**
+     * Seconds in which one goes and the other comes. 0 cuts on the beat.
+     * @defaultValue 1
+     */
+    fade: number;
+    /**
+     * The new piece goes on at the same place, for two versions of one tune.
+     * @defaultValue false
+     */
+    along: boolean;
+}
+/** Who hears the sounds that have a place. */
+export interface Listener {
+    /** @defaultValue [0, 0, 0] */
+    get position(): Vector3Tuple;
+    set position(value: Vec3);
+    /** @defaultValue [0, 0, -1] */
+    get forward(): Vector3Tuple;
+    set forward(value: Vec3);
+    /** @defaultValue [0, 1, 0] */
+    get up(): Vector3Tuple;
+    set up(value: Vec3);
+    /**
+     * Where distances are measured from, for example the character of a game seen from behind.
+     * @defaultValue null
+     */
+    get body(): Vector3Tuple | null;
+    set body(value: Vec3 | null);
+    /**
+     * A new number means a jump. Sounds do not glide there.
+     * @defaultValue 0
+     */
+    shot: number;
+}
+export interface Config {
+    /**
+     * Of everything. The same as volume(groups.all, ...).
+     * @defaultValue 1
+     */
+    volume: number;
+    /**
+     * Copies that can play at once. The least important one makes room for one more.
+     * @defaultValue 512
+     */
+    voices: number;
+    /**
+     * The most that are mixed at once. The rest go on in silence and come back in time.
+     * @defaultValue 64
+     */
+    heard: number;
+    /**
+     * Bytes of samples. A second in stereo takes 192 kB.
+     * @defaultValue 134217728
+     */
+    memory: number;
+    /**
+     * Of what vary() chooses. The same seed gives the same choices.
+     * @defaultValue 1
+     */
+    seed: number;
+    /**
+     * Seconds. A longer file stays compressed in memory and is read while it plays.
+     * @defaultValue 20
+     */
+    stream: number;
+    /**
+     * The mix fades out and waits when update() has not been called for a second: the page is hidden,
+     * the window is minimized or a debugger stopped the game.
+     * @defaultValue false
+     */
+    keepPlaying: boolean;
+    /** @defaultValue 'automatic' */
+    headphones: Headphones;
+}
+export interface Info {
+    /** Valid until the next load or unload. */
+    readonly name: string;
+    /** @defaultValue 'loading' */
+    readonly stage: SoundStage;
+    /** @defaultValue 0 */
+    readonly seconds: number;
+    /** @defaultValue 0 */
+    readonly channels: number;
+    /**
+     * rate is the file's. Every sound plays at 48 kHz.
+     * @defaultValue 0
+     */
+    readonly rate: number;
+    readonly format: string;
+    /**
+     * LUFS of the whole file.
+     * @defaultValue -70
+     */
+    readonly loudness: number;
+    /** @defaultValue 0 */
+    readonly bytes: number;
+    /**
+     * It is read while it plays. 16 copies of such files can be heard at once.
+     * @defaultValue false
+     */
+    readonly streamed: boolean;
+    /** Why it failed. */
+    readonly problem: string;
+}
+export interface State {
+    /** @defaultValue 'starting' */
+    readonly status: SoundStatus;
+    readonly reason: string;
+    readonly device: string;
+    /**
+     * Seconds, from the mixer to the ear.
+     * @defaultValue 0
+     */
+    readonly latency: number;
+    /**
+     * Times the speakers ran out of sound.
+     * @defaultValue 0
+     */
+    readonly gaps: number;
+    /**
+     * Copies that play, and those of them that are mixed now.
+     * @defaultValue 0
+     */
+    readonly playing: number;
+    /** @defaultValue 0 */
+    readonly heard: number;
+    /**
+     * Calls of play() that a limit turned away, since the start.
+     * @defaultValue 0
+     */
+    readonly skipped: number;
+    /**
+     * Copies that stopped to make room, since the start.
+     * @defaultValue 0
+     */
+    readonly replaced: number;
+    /**
+     * Files.
+     * @defaultValue 0
+     */
+    readonly sounds: number;
+    /** @defaultValue 0 */
+    readonly loading: number;
+    /** @defaultValue 0 */
+    readonly failed: number;
+    /**
+     * Of samples in memory.
+     * @defaultValue 0
+     */
+    readonly bytes: number;
+    /**
+     * Largest sample of the last frame, 1 is full scale.
+     * @defaultValue 0
+     */
+    readonly peak: number;
+    /**
+     * Decibels the limiter took off in the last frame, 0 or less.
+     * @defaultValue 0
+     */
+    readonly limited: number;
+    /**
+     * Decibels that duck() takes off now, 0 or less.
+     * @defaultValue 0
+     */
+    readonly ducked: number;
+    /**
+     * LUFS of all that was heard since the start or measure(). Silence does not count.
+     * @defaultValue -70
+     */
+    readonly loudness: number;
+    /**
+     * LUFS of the last 3 seconds.
+     * @defaultValue -70
+     */
+    readonly loudnessNow: number;
+    /**
+     * Seconds mixed.
+     * @defaultValue 0
+     */
+    readonly time: number;
+    /** First layer of the piece that plays, and of the one that waits for its bar. */
+    readonly music: string;
+    readonly musicNext: string;
+    /**
+     * Seconds into its file, and beats since the first one. Both as heard now.
+     * @defaultValue 0
+     */
+    readonly musicTime: number;
+    /** @defaultValue 0 */
+    readonly beat: number;
+    /**
+     * Times a long file was not read in time and was silent for a moment.
+     * @defaultValue 0
+     */
+    readonly stalls: number;
+    /**
+     * Sounds with a place are made for headphones now.
+     * @defaultValue false
+     */
+    readonly headphones: boolean;
+    /**
+     * Seconds of the echo where the listener is. 0: there is none.
+     * @defaultValue 0
+     */
+    readonly echo: number;
+    /**
+     * Copies that something blocks by a tenth or more.
+     * @defaultValue 0
+     */
+    readonly muffled: number;
+    /**
+     * Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
+     * @defaultValue 2
+     */
+    readonly channels: number;
+}
+/** One copy that plays, for a debug view. */
+export interface Heard {
+    readonly voice: Voice;
+    readonly file: string;
+    readonly group: string;
+    /**
+     * Decibels at which it should be heard, with its file, group, distance and walls.
+     * @defaultValue -120
+     */
+    readonly level: number;
+    /**
+     * Where it is, if it has a place.
+     * @defaultValue null
+     */
+    readonly at: Vector3Tuple | null;
+    /**
+     * Metres to the listener.
+     * @defaultValue 0
+     */
+    readonly distance: number;
+    /**
+     * It is in the mix now.
+     * @defaultValue false
+     */
+    readonly heard: boolean;
+    /** Why it is not. Empty when it is heard. */
+    readonly why: string;
+}
+export interface Problem {
+    /** The file or name. */
+    readonly sound: string;
+    /** What is wrong and what to do. */
+    readonly message: string;
+    /** @defaultValue 1 */
+    readonly times: number;
+}
+/** Every struct by name, for the functions that read and write them. */
+export interface Structs {
+    Voice: Voice;
+    Group: Group;
+    Cone: Cone;
+    Space: Space;
+    Room: Room;
+    Zone: Zone;
+    Barrier: Barrier;
+    Muffle: Muffle;
+    Duck: Duck;
+    Part: Part;
+    Limit: Limit;
+    Play: Play;
+    Vary: Vary;
+    Curve: Curve;
+    Loop: Loop;
+    Layer: Layer;
+    Music: Music;
+    Change: Change;
+    Listener: Listener;
+    Config: Config;
+    Info: Info;
+    State: State;
+    Heard: Heard;
+    Problem: Problem;
+}
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector';
+/** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
+export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
+export declare const groups: Readonly<{
+    all: Readonly<{
+        index: 0;
+    }>;
+    music: Readonly<{
+        index: 1;
+    }>;
+    effects: Readonly<{
+        index: 2;
+    }>;
+    speech: Readonly<{
+        index: 3;
+    }>;
+    menus: Readonly<{
+        index: 4;
+    }>;
+}>;
+/** What a setting that is a function in C++ can be. The module says where each function is. */
+export declare const choices: Readonly<Record<string, readonly string[]>>;
 export declare const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;
 export declare const structs: readonly (readonly [name: keyof Structs, fields: readonly FieldRow[]])[];
 ```

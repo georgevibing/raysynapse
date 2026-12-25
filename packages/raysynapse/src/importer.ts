@@ -1,6 +1,6 @@
 // Loading models. The importer is a separate download that starts with the first model file.
 import { fail } from './errors.js';
-import { download } from './native.js';
+import { download } from './wasm.js';
 
 export interface Imported { readonly bytes: Uint8Array; readonly notes: readonly string[] }
 interface Answer extends Imported { readonly id: number; readonly error?: string; readonly ready?: boolean }

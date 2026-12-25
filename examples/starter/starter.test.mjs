@@ -13,7 +13,7 @@ import { ImportError, advise, bakeTransforms, bindActions, failure, foresee, for
 import { changedFiles, classify, devServer, develop, message, problemFrom, removedFiles, snapshot } from './live.mjs';
 import { builtProgram, describe, knownToWindows, fileName, foreign, imports, packageWeb, packageWindows, serveFolder, writeNotices, zip } from './package.mjs';
 import { SLANG, parse } from './run.mjs';
-import { describeScene, gameList, publishModels, modelsOf, refreshModels, requireActions } from './publish.mjs';
+import { describeScene, gameList, publishModels, modelsOf, refreshModels, requireActions, settingsOf } from './publish.mjs';
 import { importLevelForGame } from './import.mjs';
 import { buildYard } from './yard.mjs';
 import { check, largeBuffers, suggest, tuner } from './template/host/web/support.js';
@@ -289,8 +289,11 @@ test('a web package works from a subfolder of any plain host', async (t) => {
   cpSync(join(template, 'host/web'), player, { recursive: true });
   for (const name of ['game.js', 'game.wasm', 'game.data']) writeFileSync(join(player, name), name);
   writeFileSync(join(player, 'content/loose.txt'), 'already inside game.data');
+  mkdirSync(join(player, 'content/models'));
+  for (const name of ['wall.pack', 'wall.pages']) writeFileSync(join(player, 'content/models', name), 'the ' + name);
   const made = packageWeb(project, 'My game');
-  assert.deepEqual(readdirSync(made.folder).sort(), ['game.data', 'game.js', 'game.wasm', 'host.js', 'index.html', 'licenses', 'support.js']);
+  assert.deepEqual(filesIn(join(made.folder, 'content')), ['models/wall.pages'], 'what the game reads while it plays');
+  assert.deepEqual(readdirSync(made.folder).sort(), ['content', 'game.data', 'game.js', 'game.wasm', 'host.js', 'index.html', 'licenses', 'support.js']);
   assert.deepEqual(Object.keys(unzip(readFileSync(made.archive))).sort(), filesIn(made.folder));
   // The template itself never reaches for the site root.
   writeFileSync(join(player, 'host.js'), "fetch('/game.data')");
@@ -306,6 +309,8 @@ test('a web package works from a subfolder of any plain host', async (t) => {
   assert.equal((await get('/games/mygame/host.js')).headers.get('content-type'), 'text/javascript');
   assert.equal((await get('/games/mygame/game.wasm')).headers.get('content-type'), 'application/wasm');
   assert.equal((await get('/games/mygame/game.data')).headers.get('content-length'), '9');
+  const part = await fetch(base + '/games/mygame/content/models/wall.pages?1', { headers: { Range: 'bytes=4-7' } });
+  assert.deepEqual([part.status, part.headers.get('content-range'), await part.text()], [206, 'bytes 4-7/14', 'wall']);
   assert.equal((await get('/game.js')).status, 404);
   assert.equal((await get('/games/mygame/%2e%2e/%2e%2e/secret')).status, 404);
 });
@@ -1294,7 +1299,7 @@ test('a page foresees a skipped glow texture exactly when the import skips it', 
 });
 
 test('a saved file is taken by the running game, restarts it or is ignored', () => {
-  for (const path of ['game.json', 'models/robot.glb', 'models/Hero.GLB', 'models/tree.fbx', 'models/tree.usdz', 'models/parts/leaf.usdc', 'models/textures/bark.png', 'levels/yard.glb', 'shaders/toon.slang'])
+  for (const path of ['game.json', 'models/robot.glb', 'models/Hero.GLB', 'models/tree.fbx', 'models/tree.usdz', 'models/parts/leaf.usdc', 'models/textures/bark.png', 'levels/yard.glb', 'shaders/toon.slang', 'sounds/jump.wav', 'sounds/steps/Wood1.OGG'])
     assert.equal(classify(path), 'content', path);
   for (const path of ['main.cpp', 'raster.hpp', 'host/world.hpp', 'host/web/host.js', 'host/web/index.html', 'fonts/NotoSans.ttf', 'CMakeLists.txt', 'src/enemy.cpp', 'raysynapse.json'])
     assert.equal(classify(path), 'code', path);
@@ -1541,6 +1546,46 @@ test('live saves and full builds use the same clips, validation and installed fi
   publishModels(full, join(project, 'built'), project, ['idle', 'walk']);
   for (const name of ['list.txt', 'scene.txt', 'robot.pack'])
     assert.deepEqual(readFileSync(join(output, name)), readFileSync(join(project, 'built', name)));
+});
+
+test('a detailed model leaves its detail beside it when the project streams', converter, async (t) => {
+  const project = temporary(t), stage = join(project, 'imports'), output = join(project, 'output'), cache = new Map(), messages = [];
+  cpSync(join(template, 'models'), join(project, 'models'), { recursive: true });
+  const { level, ...game } = JSON.parse(readFileSync(join(template, 'game.json')));
+  writeFileSync(join(project, 'game.json'), JSON.stringify(game));
+  const text = readFileSync(join(template, 'CMakeLists.txt'), 'utf8'), rules = (change) => writeFileSync(join(project, 'CMakeLists.txt'), change(text));
+  rules((x) => x);
+  assert.deepEqual(settingsOf(project), { stream: false });
+  rules((x) => x.replace('GAME_STREAM_MODELS OFF', 'GAME_STREAM_MODELS ON'));
+  assert.deepEqual(settingsOf(project), { stream: true });
+  // A hill with 20,000 triangles.
+  const { Document, NodeIO } = await import('@gltf-transform/core');
+  const doc = new Document(), buffer = doc.createBuffer(), n = 100, position = [], index = [];
+  for (let z = 0; z <= n; ++z) for (let x = 0; x <= n; ++x) position.push(x / n, .1 * Math.sin(9 * x / n) * Math.cos(7 * z / n), z / n);
+  for (let z = 0; z < n; ++z) for (let x = 0; x < n; ++x) { const a = z * (n + 1) + x; index.push(a, a + n + 1, a + n + 2, a, a + n + 2, a + 1); }
+  const accessor = (type, array) => doc.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+  doc.createScene().addChild(doc.createNode('Hill').setMesh(doc.createMesh('Hill').addPrimitive(doc.createPrimitive()
+    .setAttribute('POSITION', accessor('VEC3', new Float32Array(position))).setIndices(accessor('SCALAR', new Uint32Array(index))))));
+  await new NodeIO().write(join(project, 'models/hill.glb'), doc);
+  const save = async () => {
+    const result = await refreshModels(project, stage, output, 'idle,walk', cache, (line) => messages.push(line));
+    assert.ok(result.ok, result.output);
+  };
+  await save();
+  assert.match(messages.join('\n'), /models\/hill\.glb: .* of its detail load while the game plays, from hill\.pages/);
+  const installed = readFileSync(join(output, 'hill.pages')), pack = readFileSync(join(output, 'hill.pack'));
+  assert.deepEqual(readFileSync(join(stage, 'hill.pages')), installed);
+  assert(!existsSync(join(output, 'robot.pages')), 'nothing for the player');
+  // Nothing changed, and nothing goes.
+  await save();
+  assert.deepEqual(readFileSync(join(output, 'hill.pages')), installed);
+  // The switch turned off again.
+  rules((x) => x);
+  rmSync(join(stage, 'hill.pack'));
+  await save();
+  assert(!existsSync(join(output, 'hill.pages')) && readFileSync(join(output, 'hill.pack')).length > pack.length);
+  rules((x) => x.replace('GAME_VIRTUAL_GEOMETRY ON', 'GAME_VIRTUAL_GEOMETRY OFF'));
+  assert.deepEqual(settingsOf(project), { stream: false, virtualGeometry: false });
 });
 
 test('a model that is not a GLB saves live with the pictures beside it', converter, async (t) => {

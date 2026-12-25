@@ -128,12 +128,14 @@ EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned h
 }
 // Deterministic frame driven by ./dev shot (overrides Game::script).
 EMSCRIPTEN_KEEPALIVE int stepScriptGame(float seconds, unsigned width, unsigned height, unsigned held, unsigned edges,
-                                        float lookX, float lookY, int wantState) {
+                                        float lookX, float lookY, int wantState, int film) {
     return guarded("Game::update", [&] {
         game->observeState(wantState != 0);
         game->update({held, edges, {lookX, lookY}}, seconds);
         failurePhase = "Game::draw";
         game->draw(width, height);
+        if (film)
+            host::settle(*game, {held, edges, {lookX, lookY}}, width, height);
         game->observeState(false);
         ++frameCount;
         elapsedSeconds += double(seconds);

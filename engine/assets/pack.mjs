@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { endianness } from 'node:os';
 import { dirname } from 'node:path';
-import { coatSection, lobeSection } from './lobes.mjs';
-import { clusterSection } from './cluster-pack.mjs';
+import { MATERIAL_MAPS, coatSection, lobeSection } from './lobes.mjs';
+import { PAGES_WORDS, clusterSection, pagesHead } from './cluster-pack.mjs';
 import { levelSection } from './levels.mjs';
+import { mipSection, streamImage } from './mips.mjs';
 import { TOOL_REVISION } from './tool-revision.mjs';
 
 export { TOOL_REVISION };
@@ -80,6 +81,7 @@ function emit(
     toolRevision,
     extensions,
     sceneOffset,
+    pages,
   },
 ) {
   const vertexCount = count(elements(vertices, Float32Array, 16), 16_000_000);
@@ -107,8 +109,14 @@ function emit(
     if (bytes.length) write(bytes);
   }
   let detectedFeatures = requiredFeatures >>> 0;
-  const textureRecords = [];
-  function image({ name, width, height, format, mips, sourceFormat }) {
+  const textureRecords = [], streamed = [];
+  // The colour, normal and roughness maps of materials can stream. A browser joins the maps of a lobe into one
+  // texture, and a program may read any other image from its first level.
+  const shown = new Set(materials.flatMap((m) => m.maps)), lobed = lobeMaps(materials);
+  function image(source, id) {
+    const cut = pages && shown.has(id) && !lobed.has(id) ? streamImage(source, pages) : null;
+    if (cut) streamed.push({ image: id, ...cut.record });
+    const { name, width, height, format, mips, sourceFormat } = cut?.tail ?? source;
     string(name);
     const levels = Math.floor(Math.log2(Math.max(width, height))) + 1;
     ints(
@@ -139,11 +147,11 @@ function emit(
     }
     textureRecords.push({
       name,
-      width,
-      height,
-      levels: mips.length,
+      width: source.width,
+      height: source.height,
+      levels: source.mips.length,
       format,
-      storedBytes: bytes,
+      storedBytes: source.mips.reduce((sum, mip) => sum + mip.byteLength, 0),
       ...(sourceFormat ? { sourceFormat } : {}),
     });
   }
@@ -206,7 +214,7 @@ function emit(
       if (chunk[i] >= vertexCount) throw Error('Vertex index outside scene mesh');
     write(chunk);
   }
-  for (const source of textures) image(typeof source === 'function' ? source() : source);
+  for (const [id, source] of textures.entries()) image(typeof source === 'function' ? source() : source, id);
   if (version >= 2) {
     assert(Array.isArray(extensions), 'Invalid extensions list');
     // Material lobes and clear coats travel as the optional LOBE and COAT chunks (engine/assets/lobes.mjs).
@@ -216,9 +224,12 @@ function emit(
     assert(!coats || !extensions.some((ext) => ext.tag === coats.tag), 'The COAT extension is written from materials');
     const levels = levelSection(draws);
     assert(!levels || !extensions.some((ext) => ext.tag === levels.tag), 'The LODS extension is written from draws');
-    const clusters = clusterSection(draws);
+    const clusters = clusterSection(draws, pages ? { apart: true, first: pages.first } : {});
+    if (clusters?.apart) pages.add(clusters.apart);
     assert(!clusters || !extensions.some((ext) => ext.tag === clusters.tag), 'The CLUS extension is written from draws');
-    const chunks = [lobes, coats, levels, clusters, ...extensions].filter(Boolean);
+    const mips = mipSection(streamed);
+    assert(!mips || !extensions.some((ext) => ext.tag === mips.tag), 'The MIPS extension is written from textures');
+    const chunks = [lobes, coats, levels, clusters, mips, ...extensions].filter(Boolean);
     assert(chunks.length <= 64, 'Invalid extensions list');
     uints(chunks.length);
     for (const ext of chunks) {
@@ -251,6 +262,44 @@ function emit(
   };
 }
 
+// The images that a lobe or a coat of these materials shows.
+export const lobeMaps = (materials) => new Set(materials.flatMap((m) => MATERIAL_MAPS.map(({ field }) => m.lobes?.[field] ?? -1)));
+
+// The file with the detail that streams (cluster-pack.mjs and mips.mjs), for one pack or for all packs of a level.
+export class PagesFile {
+  #file; #name; #words = 0;
+  constructor(name) {
+    this.#name = name;
+    this.#file = openSync(this.#part, 'w');
+    writeSync(this.#file, pagesHead(0));
+  }
+  get #part() { return `${this.#name}.${process.pid}.tmp`; }
+  // Where the next page goes, in words from the start of the file.
+  get first() { return PAGES_WORDS + this.#words; }
+  get bytes() { return this.#words ? 4 * this.first : 0; }
+  add(pages) {
+    for (const page of pages) {
+      assert.equal(writeSync(this.#file, page), page.byteLength, 'Incomplete pages');
+      this.#words += page.length;
+    }
+  }
+  // The file appears whole, and only when a pack put something into it. Then an old one goes too.
+  finish() {
+    writeSync(this.#file, pagesHead(this.#words), 0, 4 * PAGES_WORDS, 0);
+    closeSync(this.#file);
+    this.#file = null;
+    if (this.#words) return renameSync(this.#part, this.#name);
+    rmSync(this.#part, { force: true });
+    rmSync(this.#name, { force: true });
+  }
+  abandon() {
+    if (this.#file === null) return;
+    closeSync(this.#file);
+    this.#file = null;
+    rmSync(this.#part, { force: true });
+  }
+}
+
 // A synchronous prefix writer lets a container share all mesh records and
 // atomic replacement. Its callback is valid only for the duration of this call.
 export function writePack(
@@ -264,9 +313,11 @@ export function writePack(
     toolRevision = TOOL_REVISION,
     extensions = [],
     writePrefix,
+    pages, // Where the detail that streams goes: a file name, or a PagesFile that others share. Without it the pack keeps it.
   } = {},
 ) {
   mkdirSync(dirname(output), { recursive: true });
+  const own = typeof pages === 'string' ? new PagesFile(pages) : null;
   const tmp = `${output}.${process.pid}.tmp`;
   const fd = openSync(tmp, 'w');
   try {
@@ -291,13 +342,16 @@ export function writePack(
         toolRevision,
         extensions,
         sceneOffset,
+        pages: own ?? pages,
       });
     } finally {
       closeSync(fd);
     }
+    own?.finish();
     renameSync(tmp, output);
-    return result;
+    return { ...result, ...(own?.bytes ? { pages: { file: pages, bytes: own.bytes } } : {}) };
   } catch (error) {
+    own?.abandon();
     rmSync(tmp, { force: true });
     throw error;
   }

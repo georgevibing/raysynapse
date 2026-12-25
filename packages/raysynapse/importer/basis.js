@@ -1,5 +1,5 @@
 // engine/assets/basis.mjs with the pinned transcoder of the package instead of a download to disk.
-export { BASIS, encodeUastcMip, inspectKtx2Header } from '../../../engine/assets/basis.mjs';
+export { BASIS, encodeMipTwice, encodeUastcMip, inspectKtx2Header } from '../../../engine/assets/basis.mjs';
 import { fetchCodec, importCodec } from './codec.js';
 
 let made;

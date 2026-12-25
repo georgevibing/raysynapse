@@ -23,7 +23,7 @@ import { readGame } from './import.mjs';
 import { packageWeb } from './package.mjs';
 import { parse, usage } from './run.mjs';
 import { diffStateKeys, validateSchema } from './schema-validate.mjs';
-import { DEFAULT_FPS, KEY_NAMES, compileScript, loadScript } from './script.mjs';
+import { DEFAULT_FPS, KEY_NAMES, compileScript, filmReport, loadScript, prepareFilms } from './script.mjs';
 
 const here = import.meta.dirname;
 const root = resolve(here, '../..');
@@ -432,6 +432,10 @@ test('input script parser matches host::Key order and rejects every invalid form
     [{ look: [NaN, 0] }], [{ pointer: [1, 2, 3] }],
     [{ shot: '../escape' }], [{ shot: '' }],
     [{ shot: 'dup' }, { wait: 0.1 }, { shot: 'dup' }],
+    [{ record: 'film' }], [{ record: '../film', seconds: 1 }], [{ record: 'film', seconds: 0 }],
+    [{ record: 'film', steps: [] }], [{ record: 'film', steps: [{ wait: 1 }], seconds: 1 }], [{ record: 'film', steps: 'wait' }],
+    [{ record: 'film', steps: [{ record: 'inner', seconds: 1 }] }],
+    [{ record: 'dup', seconds: 1 }, { record: 'dup', seconds: 1 }], [{ shot: 'dup' }, { record: 'dup', seconds: 1 }],
   ];
   for (const bad of badScripts) {
     assert.throws(() => compileScript(bad), (err) => err.code === 'RS-SHOT-SCRIPT-INVALID', JSON.stringify(bad));
@@ -461,7 +465,7 @@ test('input script parser matches host::Key order and rejects every invalid form
       }
     }
     // 3. Individual documented step objects like `{"wait":true,"frames":n}` or `{"hold":"key","seconds":s}`
-    for (const m of text.matchAll(/`(\{(?:"(?:shot|wait|hold|press|stick|look|pointer)":[^`]+)\})`/g)) {
+    for (const m of text.matchAll(/`(\{(?:"(?:shot|record|wait|hold|press|stick|look|pointer)":[^`]+)\})`/g)) {
       const concrete = m[1]
         .replace(/"key"/g, '"w"')
         .replace(/:\s*s\b/g, ':1')
@@ -474,6 +478,41 @@ test('input script parser matches host::Key order and rejects every invalid form
     }
   }
   assert(parsedExamples >= 8, `Expected >= 8 parsed doc input-script examples, got ${parsedExamples}`);
+});
+
+test('a recording names a picture for every frame and leaves other files alone', (t) => {
+  const compiled = compileScript({ fps: 24, steps: [
+    { wait: 1 }, { record: 'intro', steps: [{ press: 'enter' }, { wait: 2 }, { shot: 'title' }] }, { press: 'space' }, { record: 'end', frames: 3 },
+  ] });
+  assert.deepEqual(compiled.films, [{ name: 'intro', pictures: 49 }, { name: 'end', pictures: 3 }]);
+  assert.deepEqual(compiled.shotNames, ['title']);
+  const pictures = compiled.frames.map((f) => f.picture);
+  assert.deepEqual(pictures.slice(0, 26), [...Array(24).fill(null), 'intro/00001', 'intro/00002']);
+  assert.deepEqual(pictures.slice(-5), ['intro/00049', null, 'end/00001', 'end/00002', 'end/00003']);
+  // host/script.hpp reads version 2, a + before the picture of a film and the names of shots before it.
+  const lines = compiled.scheduleText.trimEnd().split('\n');
+  assert.equal(lines[0], 'script 2 24 1280 720');
+  assert.equal(lines[1], '0 0 0 0');
+  assert.equal(lines[25], `${1 << KEY_NAMES.indexOf('enter')} ${1 << KEY_NAMES.indexOf('enter')} 0 0 +intro/00001`);
+  assert.equal(lines[73], '0 0 0 0 title +intro/00049');
+
+  const dir = temporary(t);
+  prepareFilms(compiled.films, dir);
+  for (const file of ['00001.png', '00050.png', 'notes.txt', 'cover.png', '1.png']) writeFileSync(join(dir, 'intro', file), 'x');
+  prepareFilms(compiled.films, dir);
+  assert.deepEqual(readdirSync(join(dir, 'intro')).sort(), ['1.png', 'cover.png', 'notes.txt'], 'Only pictures of an earlier run go');
+  const [intro, end] = filmReport(compiled, dir);
+  assert.deepEqual([intro.name, intro.folder, intro.pictures, intro.fps, intro.seconds], ['intro', join(dir, 'intro'), 49, 24, 2.042]);
+  assert.equal(end.seconds, 0.125);
+
+  // The command of the report makes a video, where ffmpeg is installed.
+  if (spawnSync('ffmpeg', ['-version']).status !== 0) return t.diagnostic('ffmpeg is not installed: the command was not run');
+  const picture = encodePng(64, 36, Buffer.alloc(64 * 36 * 4, 128));
+  for (let i = 1; i <= end.pictures; ++i) writeFileSync(join(end.folder, `${String(i).padStart(5, '0')}.png`), picture);
+  const made = spawnSync(end.video, { shell: true, encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+  assert(statSync(`${end.folder}.mp4`).size > 500);
+  t.diagnostic('ffmpeg made a video with the command');
 });
 
 // ---------- I6: Exhaustive key enumeration, seeded mutation generator & drift meta-test ----------
@@ -684,6 +723,7 @@ test('game.schema.json and readGame() agree on 250+ generated mutations, and dri
   const patchedImport = importSrc
     .replaceAll("'../../engine/animation/model.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/model.mjs')).href))
     .replaceAll("'../../engine/animation/level.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/level.mjs')).href))
+    .replaceAll("'../../engine/assets/cluster-pack.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/assets/cluster-pack.mjs')).href))
     .replaceAll("'./errors.mjs'", JSON.stringify(pathToFileURL(join(here, 'errors.mjs')).href))
     .replaceAll("'./game-schema.mjs'", JSON.stringify(pathToFileURL(join(here, 'game-schema.mjs')).href))
     .replace('R.sceneKeys', "R.sceneKeys.concat('fog')");
@@ -918,7 +958,7 @@ test('cli-output.schema.json validates complete success shapes for every command
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const sampleState = {
     frame: 121, elapsedSeconds: 2.01666667, quality: 'high', locale: 'en-US',
-    rendering: { cascades: 4, autoExposure: true, ambientOcclusion: true, screenReflections: true, reflectionTechnique: 'screen', reflectionPlane: null, reflectionProbe: false, roughFallback: false, movingMirror: false, glassFallback: false, scatterMode: 'none', focusBlur: 'none', bounceLight: 'probes', geometry: 'off', geometryReason: '', culling: 'occlusion', cullingReason: '', receiverHistory: false, splitCoverage: false, solidFallback: false, radialCoverage: false, recovering: false, historyFrames: 120, fog: true, textureFormats: 'srgb8', temporal: 'stock', temporalCoverage: 'none', internalSize: { width: 1280, height: 720 }, imageBytes: 224395264 },
+    rendering: { cascades: 4, autoExposure: true, ambientOcclusion: true, screenReflections: true, reflectionTechnique: 'screen', reflectionPlane: null, reflectionProbe: false, roughFallback: false, movingMirror: false, glassFallback: false, scatterMode: 'none', focusBlur: 'none', bounceLight: 'probes', geometry: 'off', geometryReason: '', culling: 'occlusion', cullingReason: '', receiverHistory: false, splitCoverage: false, solidFallback: false, radialCoverage: false, recovering: false, historyFrames: 120, fog: true, textureFormats: 'srgb8', images: { streaming: 0, waiting: 0, failed: 0, error: '' }, temporal: 'stock', temporalCoverage: 'none', internalSize: { width: 1280, height: 720 }, imageBytes: 224395264 },
     renderSize: { width: 1280, height: 720 },
     camera: { eye: [0, 2.1, -3.8], direction: [0, -0.285227, -0.95846], fovY: 0.75, aspect: 1.77777778, near: 0.05, far: 120 },
     stats: { draws: 7, triangles: 4216, opaqueCalls: 7, opaqueTriangles: 4216, transparentCalls: 0, transparentTriangles: 0, instances: 7 },

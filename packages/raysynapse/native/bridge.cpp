@@ -7,6 +7,7 @@
 #include "cameras.hpp"
 #include "options.gen.hpp"
 
+#include <engine/assets/pages.hpp>
 #include <engine/device/pipeline.hpp>
 #include <engine/device/raster-options.hpp>
 #include <engine/materials/environment.hpp>
@@ -257,7 +258,10 @@ class Renderer : public package::Cameras {
         background.reset();
     }
 
-    double load(Address data, std::size_t bytes, const std::string& name) { return keep(stage.load(view<std::byte>(data, bytes), name)); }
+    // `pages` is the address of the detail that a pack leaves in another file, or empty.
+    double load(Address data, std::size_t bytes, const std::string& name, const std::string& pages) {
+        return keep(stage.load(view<std::byte>(data, bytes), name, pages.empty() ? nullptr : assets::openPages(pages)));
+    }
     double createMesh(const std::string& name, unsigned vertices, Address positions, Address normals, Address uvs,
                       Address colours, unsigned indices, Address index) {
         const auto some = [&]<class T>(Address data, T) { return data ? view<T>(data, vertices) : std::span<const T>{}; };
@@ -509,6 +513,9 @@ class Renderer : public package::Cameras {
                 return shown.edit(change);
             }
             render::CompressionSupport compressionSupport() const { return shown.compressionSupport(); }
+            render::Texture prepareTexture(const render::Texture& image) const { return shown.prepareTexture(image); }
+            bool editable() const { return shown.editable(); }
+            gpu::DeviceLimits limits() const { return shown.limits(); }
         } both{p, next.get()};
         (void)stage.sync(both);
         p.draw(input, lighting, possible(), stage.policy());
@@ -538,6 +545,8 @@ class Renderer : public package::Cameras {
         };
         if (name == "stage")
             return put(states.stage, stage.stats());
+        if (name == "images")
+            return put(states.images, stage.images());
         if (!active)
             return 0;
         if (name == "lights")
@@ -699,6 +708,7 @@ class Renderer : public package::Cameras {
     float shadeDistance = 0;
     struct {
         stage::Stats stage;
+        stage::ImageState images;
         render::lights::Stats lights;
         render::shadows::Stats shadows;
         render::shade::Stats shade;

@@ -5,6 +5,7 @@
 // while the camera moves. Where it cannot draw, the state says why and the detail levels do. clusters.mjs compares.
 #include "baked.hpp"
 
+#include <engine/assets/pages.hpp>
 #include <engine/stage/stage.hpp>
 #include <fstream>
 
@@ -16,8 +17,11 @@ struct Check {
     struct Look {
         unsigned most = 256; // Quality::virtualGeometry.
         bool full = false, wind = false, moves = false, pages = true, far = false, opens = false, target = false;
+        int near = 0;        // Frames in front of the models before it is far away.
+        int streams = 0;     // 1 reads their detail from files, or in a browser from a server. 2 finds no file.
         int reloads = 0; // Every ten frames the models leave and come back.
         int things = 24;
+        int board = 0; // A painted board before the models. 1 has whole images. 2 to 4 read them as `streams` 1 to 3 does.
         float error = 1;     // Stage::detail.
         bool reveal = false; // A wall in front of everything goes away in the last frame.
         bool smoke = false;  // Glass before smoke, which Pipeline::setVolumes draws in between with programs of its own.
@@ -32,7 +36,7 @@ struct Check {
         std::string state = "null";
     };
     std::vector<Shot> shots;
-    std::filesystem::path shaders, models;
+    std::filesystem::path shaders, models, pages;
     bool debug;
     std::string canvas;
     materials::Environment light = materials::bakeEnvironment(64, 32, std::vector<glm::vec3>(64 * 32, {.42f, .48f, .58f}), 32, 64);
@@ -50,10 +54,25 @@ struct Check {
         }
     };
 
-    stage::Model load(const char* name) {
-        std::ifstream file(models / (std::string(name) + ".pack"), std::ios::binary);
+    // index.html answers these like a server that only sends whole files.
+#ifdef __EMSCRIPTEN__
+    static constexpr auto WHOLE = ".pages?whole";
+#else
+    static constexpr auto WHOLE = ".pages";
+#endif
+    struct Lost : render::clusters::Source {
+        void ask(std::uint64_t, std::uint32_t) override {}
+        State take(std::uint64_t, std::vector<std::uint32_t>&) override { return State::failed; }
+        void drop(std::uint64_t) override {}
+        std::string error() const override { return "No such file"; }
+    };
+    stage::Model load(const char* name, int streams = 0) {
+        std::ifstream file(models / (std::string(name) + (streams ? "-s.pack" : ".pack")), std::ios::binary);
         const std::vector<char> bytes(std::istreambuf_iterator<char>(file), {});
-        return place->load(std::as_bytes(std::span(bytes)), name);
+        std::shared_ptr<render::clusters::Source> from;
+        if (streams)
+            from = streams == 2 ? std::make_shared<Lost>() : assets::openPages(pages / (std::string(name) + (streams == 3 ? WHOLE : ".pages")));
+        return place->load(std::as_bytes(std::span(bytes)), name, std::move(from));
     }
     void ground() {
         pipeline = nullptr;
@@ -64,7 +83,7 @@ struct Check {
     void things(const Look& look) {
         // The other way round every second time, so that they get each other's places.
         const bool swap = turn++ % 2;
-        const auto first = load(swap ? "crown" : "ring"), second = load(swap ? "ring" : "crown");
+        const auto first = load(swap ? "crown" : "ring", look.streams), second = load(swap ? "ring" : "crown", look.streams);
         const auto ring = swap ? second : first, crown = swap ? first : second;
         models_ = {ring, crown};
         place->materials(ring)[0].base = {.5f, .3f, .2f, 1};
@@ -85,6 +104,8 @@ struct Check {
                                           glm::vec3(.8f)));
             (void)place->cutaway(thing, look.opens);
         }
+        if (look.board)
+            (void)place->spawn(load("board", look.board - 1), glm::rotate(glm::translate(glm::mat4(1), {.2f, .3f, 1.8f}), .5f, {0, 1, 0}));
         if (look.reveal)
             wall = place->spawn(load("plate"), glm::rotate(glm::translate(glm::mat4(1), {0, 1.5f, 3}), 1.5707963f, {1, 0, 0}));
     }
@@ -123,11 +144,11 @@ struct Check {
         if (look.smoke)
             pipeline->setVolumes(std::span(&fire, 1), 1. / 30);
         const float along = look.moves ? .02f * float(i - 40) : 0.f;
-        const glm::vec3 eye = look.far ? glm::vec3(3, 9, 26) : glm::vec3(along, 1.7f, 4.5f + along);
+        const glm::vec3 eye = look.far && i >= look.near ? glm::vec3(3, 9, 26) : glm::vec3(along, 1.7f, 4.5f + along);
         render::ViewInput view{.camera = {eye, glm::normalize(glm::vec3(0, .6f, -6) - eye), .8f, float(width) / height, .05f, 200},
                                .width = width, .height = height, .time = 2.5f + (look.moves ? float(i) / 60 : 0.f),
                                .sampling = render::Sampling::temporal};
-        view.cut = i == 0;
+        view.cut = i == 0 || i == look.near;
         if (look.cuts)
             return pipeline->draw(view, l, e, Cuts(place->policy()));
         if (!look.target && !look.beside)
@@ -155,12 +176,17 @@ struct Check {
         text << R"({"technique":")" << (s.technique == gpu::GeometryTechnique::clusters ? "clusters" : s.technique == gpu::GeometryTechnique::levels ? "levels" : "off")
              << R"(","reason":")" << s.reason << R"(","draws":)" << s.draws << R"(,"used":)" << s.used << R"(,"working":)" << s.working
              << R"(,"coarser":)" << s.coarser << R"(,"coarserShadows":)" << s.coarserShadows << R"(,"triangles":)" << s.triangles
-             << R"(,"smoke":)" << pipeline->volumeState().drawn << R"(,"missing":)" << s.missing << R"(,"full":)" << (s.full ? "true" : "false") << '}';
+             << R"(,"waiting":)" << s.waiting << R"(,"failed":)" << s.failed << R"(,"error":")" << s.error << '"' << R"(,"smoke":)" << pipeline->volumeState().drawn << R"(,"missing":)" << s.missing << R"(,"full":)" << (s.full ? "true" : "false") << '}';
+        const auto& images = place->images();
+        text.seekp(-1, std::ios::end); // Before the bracket.
+        text << R"(,"images":{"images":)" << images.images << R"(,"waiting":)" << images.waiting << R"(,"failed":)" << images.failed << R"(,"used":)" << images.used
+             << R"(,"wanted":)" << images.wanted << R"(,"error":")" << images.error << R"("}})";
         to = text.str();
     }
 
-    Check(const std::filesystem::path& programs, const std::filesystem::path& folder, bool debugLayer, std::string selector = "#view")
-        : shaders(programs), models(folder), debug(debugLayer), canvas(std::move(selector)) {
+    Check(const std::filesystem::path& programs, const std::filesystem::path& folder, const std::filesystem::path& apart, bool debugLayer,
+          std::string selector = "#view")
+        : shaders(programs), models(folder), pages(apart), debug(debugLayer), canvas(std::move(selector)) {
         const auto shot = [this](std::string name, Look look) {
             shots.push_back({std::move(name), look, [this, look] {
                                  ground();
@@ -183,6 +209,18 @@ struct Check {
         shot("shown", {.beside = 2});
         shot("reload", {.reloads = 5});
         shots.back().frames = 86; // With the two extra ones it ends at the same place of the jitter as the others.
+        // The two models take 4.1 MiB. With less, the pieces that show come and go.
+        for (const auto& [name, look] : {std::pair<std::string, Look>{"stream", {.most = 3, .far = true, .near = 40}}, {"tight", {.most = 1}},
+                                         {"disk", {.most = 3, .far = true, .near = 40, .streams = 1}},
+                                         {"host", {.most = 3, .far = true, .near = 40, .streams = 3}}, {"lost", {.streams = 2}}, {"light", {.most = 0, .streams = 1}}}) {
+            shot(name, look);
+            shots.back().frames = 120;
+        }
+        // Images that stream, from a file or a server, beside the same images in the pack. One file is not there.
+        for (const auto& [name, board] : {std::pair<std::string, int>{"board", 1}, {"board-disk", 2}, {"board-lost", 3}, {"board-host", 4}}) {
+            shot(name, {.board = board});
+            shots.back().frames = 120;
+        }
         // The scene has nothing with clusters when the Pipeline starts. A browser then compiles behind the levels.
         shots.push_back({"late-0", {}, [this] {
                              ground();

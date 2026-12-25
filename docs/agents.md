@@ -133,7 +133,9 @@ Plays a deterministic JSON input script at a fixed time step (`1 / fps`, default
 }
 ```
 
-**Sound.** `game.sound` in the state of a new game says what plays: `status`, `reason`, `playing`, the files and `problems`, which names each file that did not play. `headphones` and `channels` say how places are heard. `playing` counts sounds and `heard` those that are mixed. `skipped` and `replaced` count what a [limit](sound-voices.md) turned away or stopped. `loudness` and `limitedDb` say whether the mix is too loud, and `duckedDb` how far music is turned down for speech. Scripted runs are silent but count as if they were heard. See [Play sounds](sound.md) and [Place sounds in the world](sound-space.md).
+**Films.** With a `record` step the report has `films`, each with `name`, `folder`, `pictures`, `fps`, `seconds` and `video`, the ffmpeg command that makes a video of it. ffmpeg is not part of RaySynapse. Without `--timeout` every picture adds a second to the time limits. See [Record it as a video](film-shots.md#record-it-as-a-video).
+
+**Sound.** `game.sound` in the state of a new game says what plays: `status`, `reason`, `playing`, the files and `problems`, which names each file that did not play. `voices` lists the sounds with level, distance and `heard`, or `why` they are silent, and `away` those that a limit turned away ([tools](sound-tools.md)). `headphones` and `channels` say how places are heard. `playing` counts sounds and `heard` those that are mixed. `skipped` and `replaced` count what a [limit](sound-voices.md) turned away or stopped. `music` and `musicNext` name the [music](music.md) that plays and the one that waits for its bar, and `stalls` counts gaps in long files. `echo` is the length of the echo where the listener is, and `muffled` counts sounds behind [walls](sound-rooms.md). `loudness` and `limitedDb` say whether the mix is too loud, and `duckedDb` how far music is turned down for speech. Scripted runs are silent but count as if they were heard. See [Play sounds](sound.md) and [Place sounds in the world](sound-space.md).
 
 **Precedence with `Game::script`.** Supplying `--input` (or `--script` on Windows / `?script=1` in the browser) overrides `Game::script(unsigned frame)` for that run. Without an external input script (`./dev check`, `--smoke`, `--tour`, `?smoke=N`), the player calls `Game::script(frame)` as before.
 
@@ -246,6 +248,7 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 | `stick` | `"stick": [x, y]` (`-1..1`, `x` right, `y` forward), plus `"seconds"` or `"frames"` | Virtual thumbstick quantised to digital `w`/`a`/`s`/`d` outside a `0.25` deadzone (`host::Input` has no analog speed axis, so half-tilt moves at full speed) |
 | `look` / `pointer` | `"look": [dx, dy]` (radians, right and up positive), optional `"seconds"` / `"frames"` (default 1 frame) | Spreads a pointer drag evenly across the step's frames |
 | `shot` | `"shot": "name"` (letters, digits, `.`, `_`, `-`; unique) | Captures `<out>/<name>.png` and `<out>/<name>.json` at the current frame (draws 1 idle frame if first) |
+| `record` | `"record": "name"` plus `"seconds"`, `"frames"` or `"steps": [...]` to play meanwhile | Saves every frame as `<out>/<name>/00001.png`, `00002.png` and so on, `fps` pictures for a second. No state files. Takes out the numbered pictures of an earlier run in that folder first |
 
 **Key names** are the exact enumerators of `host::Key` in `host/game.hpp` (case-sensitive):
 
@@ -271,7 +274,7 @@ Read `rendering.temporal` (`single`, `stock`, `shared` or `supersampled`), `rend
   "elapsedSeconds": 2.01667,
   "quality": "high",
   "locale": "en-US",
-  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "screenReflections": false, "reflectionTechnique": "off", "reflectionPlane": null, "reflectionProbe": false, "roughFallback": false, "movingMirror": false, "glassFallback": false, "scatterMode": "none", "focusBlur": "none", "bounceLight": "probes", "geometry": "levels", "geometryReason": "No model in the scene has clusters", "culling": "occlusion", "cullingReason": "", "receiverHistory": false, "splitCoverage": false, "solidFallback": false, "radialCoverage": false, "recovering": false, "historyFrames": 119, "fog": true, "textureFormats": "srgb8", "temporal": "stock", "temporalCoverage": "none", "internalSize": { "width": 1280, "height": 720 }, "imageBytes": 180555776 },
+  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "screenReflections": false, "reflectionTechnique": "off", "reflectionPlane": null, "reflectionProbe": false, "roughFallback": false, "movingMirror": false, "glassFallback": false, "scatterMode": "none", "focusBlur": "none", "bounceLight": "probes", "geometry": "levels", "geometryReason": "No model in the scene has clusters", "culling": "occlusion", "cullingReason": "", "receiverHistory": false, "splitCoverage": false, "solidFallback": false, "radialCoverage": false, "recovering": false, "historyFrames": 119, "fog": true, "textureFormats": "srgb8", "images": { "streaming": 0, "waiting": 0, "failed": 0, "error": "" }, "temporal": "stock", "temporalCoverage": "none", "internalSize": { "width": 1280, "height": 720 }, "imageBytes": 180555776 },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": {
     "eye": [0, 2.1, -3.8],

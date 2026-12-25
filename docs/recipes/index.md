@@ -41,12 +41,17 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [place-a-sound](place-a-sound.md) — Let a car be heard from where it is.
 - [duck-the-music](duck-the-music.md) — Turn music down under speech and muffle the game in a menu.
 - [many-shots](many-shots.md) — Limit equal sounds and never lose the alarm.
+- [music-with-danger](music-with-danger.md) — Raise the drums as enemies come near and change to a fight on the bar.
+- [steps-and-engine](steps-and-engine.md) — Play steps from the walk of a character and an engine that follows its revs.
+- [show-the-sounds](show-the-sounds.md) — Write the name of each sound where it comes from, and why others are silent.
+- [echo-and-walls](echo-and-walls.md) — Give a cave an echo and muffle what is behind a wall.
 - [input-key-pad-touch](input-key-pad-touch.md) — Handle keyboard, gamepad and touch through `host::Input`.
 - [pick-under-pointer](pick-under-pointer.md) — Cast a normalized camera ray and test live `Stage` object bounds.
 - [second-camera-monitor](second-camera-monitor.md) — Show another camera, a character or a mirror live in the HUD.
 - [follow-camera](follow-camera.md) — Trail the player, look around and glide to a second camera.
 - [keep-everyone-in-view](keep-everyone-in-view.md) — Make room for enemies beside the player and turn behind a walking one.
 - [cutscene](cutscene.md) — Play film shots with a cut and focus, then glide back to the player.
+- [film-from-blender](film-from-blender.md) — Play the cameras that move in the Blender level.
 - [change-quality-slow-device](change-quality-slow-device.md) — Select prepared settings when `host::preset` changes.
 - [loading-state](loading-state.md) — Stream packs with `assets::Stream` and wait for WebGPU shader compilation.
 - [report-error-to-player](report-error-to-player.md) — Catch stage/reload errors into `Game::problem` without crashing.

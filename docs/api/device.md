@@ -65,6 +65,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `std::string adapter() const`
 - `TextureStats textureStats() const`
 - `render::CompressionSupport compressionSupport() const`
+- `render::Texture prepareTexture(const render::Texture& image) const`
 - `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is not zero is correct, and compiles what the frame needs at that moment, which can hold the page for a second. To avoid that, skip drawing until it is zero.
 - `void resize(unsigned width, unsigned height)`
 - `void resize(unsigned width, unsigned height, glm::vec4 offscreenClear)` — Replace the hint when changing extent.

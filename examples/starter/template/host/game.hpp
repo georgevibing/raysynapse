@@ -51,6 +51,7 @@ enum class Saved {
     values,  // Only numbers and words in game.json.
     models,  // A model, or the list of models in game.json.
     shaders, // A surface shader, and perhaps the rest too.
+    sounds,  // A file in sounds/.
 };
 
 inline Input scripted(unsigned frame);
@@ -153,7 +154,7 @@ class Game {
     virtual bool escape() { return false; }
 
     // Used by ./dev while the game runs. A packaged game never calls these.
-    // A model, a shader or game.json was saved.
+    // A model, a shader, a sound or game.json was saved.
     virtual void reload(Saved saved) { (void)saved; }
     // What to keep when a C++ edit restarts the game, and how to take it back.
     [[nodiscard]] virtual std::vector<float> save() const { return {}; }
@@ -174,6 +175,16 @@ class Game {
     virtual void state(StateWriter& out) const { (void)out; }
     std::string problem; // Why the last save could not be used. Show it until ./dev clears it.
 };
+
+// For ./dev shot with "record", after the draw of a picture. The first one after a cut has no earlier
+// ones to build on and would look rough. Hold its moment in frames of no length until it is as clean
+// as the others.
+inline void settle(Game& game, const Input& input, unsigned width, unsigned height) {
+    for (unsigned held = 0; held < 16 && game.renderer().temporalState().historyFrames == held; ++held) {
+        game.update({.held = input.held}, 0);
+        game.draw(width, height);
+    }
+}
 
 // Defined in main.cpp. content holds fonts/ and the imported models/.
 std::unique_ptr<Game> createGame(const engine::gpu::Config& config, const std::filesystem::path& content);

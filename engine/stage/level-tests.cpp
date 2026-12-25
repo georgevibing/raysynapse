@@ -371,6 +371,21 @@ int dump(const std::filesystem::path& path) {
             << '\t' << c.yfov << '\t' << c.aspect << '\t' << c.znear << '\t' << c.zfar << '\t' << c.xmag << '\t' << c.ymag << '\t'
             << (view.valid() ? "valid" : "invalid") << '\n';
     }
+    for (const auto& shot : level.shots()) {
+        out << "shot\t" << shot.name << '\t' << level.nodes()[shot.node].name << '\t' << shot.seconds << '\t' << shot.handheld << '\t'
+            << shot.frame << '\t' << shot.keys.size() << '\n';
+        auto film = level.film({shot.name});
+        for (int i = 0; i <= 200; ++i) { // What the film shows, also between the keys.
+            const float time = film.length() * float(i) / 200;
+            film.play(time);
+            const auto s = film.state();
+            const auto axes = s.axes();
+            out << "moment\t" << shot.name << '\t' << time;
+            for (const auto v : {s.eye, -axes[2], axes[1]})
+                out << '\t' << v.x << ' ' << v.y << ' ' << v.z;
+            out << '\t' << s.lens.fov() << '\t' << s.focusing() << '\t' << s.lens.stop << '\n';
+        }
+    }
     std::cout << out.str();
     return 0;
 }

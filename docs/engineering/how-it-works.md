@@ -397,6 +397,8 @@ Guide: [Add depth of field and motion blur](../game-optics.md).
 
 What is far takes only samples that lie as far or whose own disc reaches the pixel. What is near is drawn over it by the share of the lens that it covers. The pixels under it take the colour of what its surroundings show further back.
 
+**A sharp outline before a blurred background.** Antialiasing shares a pixel at the outline between both surfaces, while its depth belongs to one of them. So the first pass compares the pixel with the colours on both sides of the edge and stores how much of it is the sharp surface, for the four pixels of a texel. The last draw leaves that part in the picture and swaps only the rest: the plain background beside the edge goes out and the blurred one comes in. This holds for a surface that blurs by less than half a pixel and fades out up to one. Beyond that its own blur makes the edge smooth.
+
 **Where the compact blur runs.** Without the layers the [resolve shader](../../engine/device/shaders/resolve.slang) writes the sharp linear history first. It then filters the displayed colour before local bloom is added and tone mapping runs, so blur never accumulates from frame to frame.
 
 **How a pixel gathers.** Each pixel checks its own surface and 8 neighbours for a nearer blurred surface. If the radius and the half streak are both below half a pixel, the colour passes through unchanged. Otherwise 16 taps cover the lens and the shutter together. A nearer tap contributes when its own blur reaches the pixel. A farther tap contributes only as far as the surface at the pixel is blurred. Rejected taps return their weight to the centre. This limits background colour leaking onto a sharp foreground.
@@ -437,11 +439,13 @@ Guide: [Game cameras](../game-cameras.md). Source: [camera-rig.hpp](../../engine
 
 ## Film shots
 
-Guide: [Film shots](../film-shots.md). Source: [camera-shots.hpp](../../engine/render/camera-shots.hpp).
+Guide: [Film shots](../film-shots.md). Source: [camera-shots.hpp](../../engine/render/camera-shots.hpp) and, for Blender, [shots.mjs](../../engine/animation/shots.mjs).
 
-**Between keys.** `sample` runs one cubic curve through the keys for the eye, the target, the roll, the logarithm of the focal length, one over the stop and the point in focus. The speed at a key is the mean of the two slopes beside it, weighted by their times, and at most twice the smaller one. So a camera never swings far past a key and two equal keys stand still. The picture is a function of the time alone, which makes seeking equal to playing.
+**Between keys.** `sample` runs one cubic curve through the keys for the eye, the target, the roll, the logarithm of the focal length, one over the stop and the point in focus. The speed at a key is the mean of the two slopes beside it, weighted by their times, and at most twice the smaller one. So a camera never swings far past a key and two equal keys stand still. The picture is a function of the time alone, which makes seeking equal to playing. Between two keys that look opposite ways the target passes through the eye. The direction of the earlier key holds there.
 
 **The film.** `Film` maps its clock to a shot and raises `State::jumps` when the shot changes. The director turns that into a new shot number. A frame that starts exactly on a cut belongs to the new shot.
+
+**From Blender.** The importer follows each camera together with everything that carries it, and writes a key where the file has one and at least 24 a second. So a turn between two distant keys stays the turn of the file. The shots lie in the optional part `SHOT` of a `LEVEL001` file. An older reader skips it and a level without shots keeps its bytes. `Level::film` copies the keys, so a film goes on when the level is loaded again.
 
 **The rail.** Its points become keys whose times are the square root of their distance. That keeps loops out of tight bends. The curve is cut into 32 pieces between two points and a table of lengths turns metres into places.
 
@@ -1130,13 +1134,33 @@ Guide: [Draw scanned and sculpted models](../virtual-geometry.md).
 
 **When a list is too short.** The round starts again with more error, up to twice in a frame. Shadows take it first, up to three times what was asked, because a coarser one would darken the surface that casts it. Then the picture does, up to three times. Only a frame that needs still more, such as the first after a cut, draws coarser shadows, and the next frames replace them. So a walk through a scan, which redraws many shadows, does not cost the picture its detail. A second round that does not fit walks down from the whole models again, because the first one kept nothing coarser for what it found hidden. For that frame it also draws what is there already. The last try of a picture takes the square of what seems to be missing: coarser for one frame is better than a hole. The next frame starts with the error that fits. A shadow page drawn that way is noted and drawn again once there is room, because it would stay coarse for as long as nothing in it moves. The same happens when the count of a frame never comes back.
 
+**Streaming.** The pages are in order from coarse to fine. Those with nothing coarser hold the simplest version of the whole model and stay in the pack, with the tree. The others lie in the [`.pages` file](../../engine/assets/cluster-pack.mjs), and the pack has a checksum of each. The walk knows the whole tree. Where it wants a group whose page is away, it draws the coarser clusters and notes the error that shows without the page. The notes of a frame come back with its counts. The [store](../../engine/device/clusters.hpp) then reads the pages with the largest error first, at most 64 at a time, and puts about 8 MB a frame on the card. A page goes in after all pages with its coarser versions and leaves before them, so there is always something to draw and a group still changes over as a whole. When the room is full, a page that no frame wanted for a while gives way first, and then the one with the smallest error. Pages with less error than the first one that found no room are not read at all. The same store feeds a model that is whole in memory but larger than the room on the card.
+
+**Shadows of something that streams.** A shadow page is drawn once and kept. One that wanted a page and drew something coarser is noted and drawn again when no page has arrived for a few frames, or after 30 frames at the latest. Without that, the shadows of the first second would stay coarse.
+
+**Reads that fail.** What arrives is checked against its checksum and its own numbers before it goes to the card, so a file from another import cannot lead a shader outside its page. A failed page is tried again after 60 frames, and after twice as many each time. Natively a [thread](../../engine/assets/pages.cpp) reads the file. A browser asks the server for ranges of bytes. If the server only sends whole files, the first answer is kept and serves every later read.
+
 **Memory.** The store starts small and grows by half as models arrive, up to `Quality::virtualGeometry`. The lists begin with room for a million triangles and grow with the detail in the scene, up to 16 million.
 
 **Two backends.** [D3D12](../../engine/device/d3d12/clusters.hpp) and [WebGPU](../../engine/device/webgpu/clusters.hpp) run the same programs over the same lists. A browser turns the read of an atomic number into a write on Direct3D. With thousands of threads reading one counter, picking took five times longer there. The threads now read a plain copy. D3D12 makes the programs with the pipeline, which takes 35 ms. A browser needs up to half a second, so a scene that starts without clusters does not wait. The first model that has some starts the compiler in the background, and detail levels draw until it is done. The shadow pages they filled are then drawn once more.
 
 **The fallback.** The stage names a cluster mesh and a detail level for every part. A pipeline without the feature draws the level. A pipeline with it takes a draw out of the ordinary list only if its mesh is on the graphics card and nothing about the draw is in the way.
 
-[Measurements](../progress.md#draw-scanned-models-and-forests-from-clusters) and [the comparison with Unreal](dense-scenes.md).
+### Images that stream
+
+**What stays.** The importer keeps the mip levels of an image from 128 texels down in the pack and puts the larger ones into the same `.pages` file, one read for each level. A required [`MIPS` chunk](../../engine/assets/mips.mjs) says where they are. A lobe map stays whole, because a browser joins several of them into one texture.
+
+**What a view needs.** A sampler takes the level with about one texel for a pixel. The stage works that out on the processor, as Unreal does. At import time of a model it measures how densely each part wears its images: texels of a unit image for each unit of length, along the direction in which the surface stretches the image most. A quarter of the area may be denser than the value it keeps. For each draw it then takes the nearest point of the box to the eye, projects one unit of length there and divides. Every draw gets its turn once in eight frames. The largest demand of a round counts, and the finer level at once but the coarser one only after a quarter more distance.
+
+**What fits.** Levels stay until something else needs their room. When the demand is larger than the room, images that nobody asks for give up levels first, then those out of view, then the largest in view, one level at a time. An image drops levels only in the frame that needs the bytes, so a cut to another place does not send dozens of images at once.
+
+**How they get there.** The [stage](../../engine/stage/images.hpp) asks for up to 64 MiB of reads, the coarsest missing level of each image first. A frame puts 8 MiB on the graphics card, or one larger image. The texture is made again with its new first level, so no sampler needs a limit. It goes into the memory of one that was replaced before, because new memory can take Windows 40 ms and a browser 100. The shadows of cut-out leaves are drawn once more. Nothing else restarts: the edit has a [flag of its own](../../engine/render/scene.hpp), `SceneEdit::levelsOnly`.
+
+**When something is too large.** No image grows past what the device takes along a side or past `Budget::editBytes`. If the device still refuses an edit, the images go back to their small levels, the last picture stays, and the level is asked for again after 60 frames, then after twice as many. A level that fails to load holds up only its own image.
+
+**Universal blocks.** `--textures compressed` stores UASTC, which every device can convert. That takes 10 ms for each MiB, too long for a frame. The file therefore has the same levels as BC7 blocks too, and a desktop card reads those. Other devices convert 128 KiB a frame.
+
+[Measurements](../progress.md#draw-scanned-models-and-forests-from-clusters), [streaming](../progress.md#read-the-detail-of-a-model-while-you-play) and [the comparison with Unreal](dense-scenes.md).
 
 ## Culling
 
@@ -1607,6 +1631,8 @@ Guide: [Play sounds](../sound.md).
 
 **Files.** Our own reader takes WAV. [stb_vorbis](https://github.com/nothings/stb) and [dr_mp3](https://github.com/mackron/dr_libs) read the other two formats and are included unchanged, so a file sounds the same everywhere. Every file becomes 16-bit samples at 48 kHz. Loops are converted as a circle, so the end meets the start at any source rate. Loudness is measured by ITU-R BS.1770-5.
 
+**TypeScript.** `raysynapse/sound` is the same `Mixer` in a WebAssembly module of its own, which all mixers of a page share. The generator that reads the renderer's options reads `sound.hpp` too and proves where each field lies. A call writes its options into one struct that waits in the module, and what it leaves out is set by C++, so no default is written twice.
+
 ## Mixing
 
 Guide: [Mix music, speech and effects](../sound-mix.md).
@@ -1630,6 +1656,56 @@ Guide: [Play many sounds at once](../sound-voices.md).
 **Going on in silence.** A silent voice only moves its position, with the same whole numbers as the reader uses. So it comes back at the very sample where it would be. It reads no memory of the file. It takes about 36 cycles for a block and fades for 5 ms each way.
 
 **Limits.** `play` checks them in the game's thread, before anything is sent. It estimates loudness from the volume, the groups, the distance and the file. A copy that makes room fades for 8 ms. The core keeps 32 more places than the game may use, for voices that fade out.
+
+## Echo and walls
+
+Guide: [Echo and walls](../sound-rooms.md).
+
+**One echo for all.** Each voice adds a part of itself to one line, and [one network](../../engine/sound/echo.cpp) makes the echo of it. So the cost does not grow with the number of sounds. The part falls with the root of the volume over distance, because an echo fills a room and a sound does not.
+
+**The network.** Four filters turn one sound into many. Then 16 delays of different lengths feed each other through a matrix that loses nothing. A loss in each delay sets how long the echo lasts, and a filter lets high tones die sooner. The losses follow Jot's formulas for the time and the frequency that were asked for. Every speaker hears the delays with other signs, so the echo is a different one in each ear. The first four walls are heard on their own before that.
+
+**Zones blend settings.** The game's side works out one room from all zones around the listener and the core glides to it. The volume moves evenly, times and frequencies in ratios. A zone without a volume has no say in how the echo sounds. When the size changes, the delays fade over to new lengths in steps of 4%. Sliding them would change the pitch of the tail.
+
+**Walls.** The mixer keeps a queue of sounds within reach and asks about those that waited longest. Answers glide with a time constant of 0.1 seconds. A sound that starts has its answer before its first sample. A way through a door moves the sound to the door and adds the metres behind it.
+
+**Not chosen.** Recorded rooms sound more real, but each costs a long convolution, and the browser has one audio thread for everything. Finding ways around corners belongs to the game, which has the level and its navigation.
+
+## Music that follows the game
+
+Guide: [Music that follows the game](../music.md).
+
+**A long file in pieces.** The first 16384 frames of a long file stay in memory, so it starts at once. The rest comes in pieces of 8192 frames. The core asks for four of them ahead, about 0.6 seconds, and a thread or a worker reads them into memory that was set aside before. Pieces count on when a file loops, so the seam is no special case. What comes out is the same as from memory, to the last bit.
+
+**One reader, in slices.** Loading and reading ahead share one thread, or one worker in the browser. A file is loaded in parts of a third of a second of sound, and requests are answered in between. Loading a level therefore never holds up the music.
+
+**When a piece is late.** The core looks two blocks further than it mixes. If they are not there it fades the voice out, lets its position go on in silence and fades it in again when the piece arrives. The state counts it.
+
+**The beat is found in the core.** The game cannot know where the music is to the sample. So it only sends what should happen and at which kind of line. In each block the core compares the position of the piece that plays with the next beat, bar or end, and starts the new layers at that sample. Pauses and pitch need no special care, and the frame rate has no influence.
+
+**Layers.** All layers of a piece wait until each one has its samples and then start together. They share no clock, but take the same integer steps, so they cannot drift. Layers below −60 dB are not read.
+
+**Changing one's mind.** Each request has a new number. A piece that has not begun when the next request arrives ends without a sound. When the game returns to a piece that is still fading out, that piece comes back.
+
+## See and fix sounds
+
+Guide: [See and fix sounds](../sound-tools.md).
+
+**Who is heard** is decided in the mixer, so the mixer says it: each report has one bit for each voice that was mixed in the last block. Everything else about a silent voice is known on the side of the game, which goes through the reasons in a fixed order, from the speakers to the crowd, and gives the first one.
+
+**What did not start** leaves no voice behind. The last 16 of them are kept with a fixed text and a time, which costs no memory request in a busy moment.
+
+**Saved files.** `./dev` copies the file beside the running game, or the page fetches it, and one word in the command file calls `reload()`. The new samples are read like any other and take the place of the old ones once they are known to be good. The old ones go when the last copy that plays them has ended.
+
+## Sounds that feel alive
+
+Guide: [Sounds that feel alive](../sound-feel.md).
+
+**A name for several files** is an entry like a file, without samples of its own. Starting it picks one of its files that are ready and starts that one. Of four files or more the last two stay out, and of three the last one, because otherwise they would come in a fixed order. A start that a limit turns away does not count. Limits count both the file and the name.
+
+**Choices repeat.** They come from one small generator with a seed, whose results the C++ standard fixes. So a test, a replay and both platforms hear the same order.
+
+**A value drives several voices.** Each loop is a voice of its own that knows its curves. The first one is what the game holds, and it knows the others. What the mixer gets for each is the product of what the game asked for, the variation and the curve at the present value. The mixer glides to it in 0.05 seconds, which hides the steps between frames.
 
 ## Sounds in space
 
@@ -1773,7 +1849,7 @@ The [hardware proof](../../engine/device/d3d12/cache-proof.cpp) builds real grap
 ### What changes when you move
 
 1. **Find the surfaces that count.** Up to `Quality::diffuseDraws` enabled draws take part, 128 by default. Offscreen objects can contribute. If there are more, the renderer ranks them by the area of their box over the squared distance from the camera. The best third stands for the place around the camera. Then come the lamps, brightest from here first, up to 32, each with the blockers around it: all within 12 m that fill at least 0.02% of the sphere seen from the lamp, largest first. If more than 2% of that sphere would stay open, the lamp takes part as a surface and its light stays out, because light through a missing wall is worse than no light. The same holds when the triangles of a wall find no room. The four nearest local lights bring their walls too. The rest of the room goes to the next in rank. A draw with `DrawStyle::bounces` off takes no place in probe light, which any surface reads by its position. The surface grid keeps it as a receiver without light of its own, and rays pass it, with DXR too. The choice changes only when the camera has moved 1.5 m or something else half a metre, and what was in it counts 1.3 times, so a camera that sways does not make the light flicker. Distant geometry keeps its direct lighting but may lose bounce. [Comparison with 1,024 draws](../progress.md#light-a-place-full-of-detailed-models).
-2. **Test visibility.** The shared compute shader traces a tree of instances, then a tree of indexed triangles in each mesh’s local coordinates. Rigid copies share mesh data. A mesh enters as its simplest version that strays at most 9.4 cm, an eighth of the distance between two probes. The error is the importer's own, which also counts normals and is larger than the distance alone. It never exceeds half of the thinnest side of the mesh, or both faces of a wall could fall together, or an eighth for a mesh that glows, whose area gives its light. Detail levels come first, then a cut of the clusters by the same error, then the mesh. The cut rounds the error down to a power of two in the mesh's units, so copies of about one size share a tree. A verified closed box can use an exact intersection with its faces. A wall with an opening keeps its triangles. The renderer refreshes the instance tree when objects move. A geometry edit invalidates cached mesh data.
+2. **Test visibility.** The shared compute shader traces a tree of instances, then a tree of indexed triangles in each mesh’s local coordinates. Rigid copies share mesh data. A mesh enters as its simplest version that strays at most 9.4 cm, an eighth of the distance between two probes. The error is the importer's own, which also counts normals and is larger than the distance alone. It never exceeds half of the thinnest side of the mesh, or both faces of a wall could fall together, or an eighth for a mesh that glows, whose area gives its light. Detail levels come first, then a cut of the clusters by the same error, then the mesh. The cut rounds the error down to a power of two in the mesh's units, so copies of about one size share a tree. Where a page of the clusters is still in its file, the error rises until the cut needs none, so the light of a streamed model never waits for a read and never changes with one. A verified closed box can use an exact intersection with its faces. A wall with an opening keeps its triangles. The renderer refreshes the instance tree when objects move. A geometry edit invalidates cached mesh data.
 3. **Exchange diffuse light.** Surface grids hold up to 16,384 cells. The sun, built-in point, four [local lights](../many-lights.md) nearest the camera and up to four emissive draws nearest the camera feed them. Flat emitters shine from the authored side. A thick source is approximated by a two-sided rectangle. The solver transfers light four times and the camera interpolates the result at each receiver.
 4. **Update while moving.** The first solve fills the links between cells. Compatible window draws can update a quarter of those links at a time while recomputing the current illumination. A cut, a new layout or a change of technique starts a fresh solve. A settled view can reuse the result. Moving blockers can take several frames to settle.
 

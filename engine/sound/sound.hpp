@@ -6,6 +6,7 @@
 //     sounds.play("jump");     // content/sounds/jump.wav, .ogg or .mp3
 //     sounds.play("bark", {.at = dog.position}); // From a place in the world.
 //     sounds.listen(camera);   // Where the player hears from.
+//     sounds.music("calm");    // Loops. Another name fades over to it.
 //     sounds.duck(groups::music, groups::speech); // Music goes down while somebody speaks.
 //     sounds.update(seconds);  // Once a frame.
 //
@@ -18,6 +19,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <numbers>
@@ -33,6 +35,7 @@ struct Sound {
     std::uint32_t slot = UINT32_MAX, version = 0;
     std::uint64_t owner = 0;
     bool operator==(const Sound&) const = default;
+    explicit operator bool() const noexcept { return slot != UINT32_MAX; } // False when there is no such file.
 };
 // One copy that plays. It may end by itself at any time, and then calls with it do nothing and return false.
 struct Voice {
@@ -78,6 +81,37 @@ struct Space {
     float doppler = 0; // Pitch of fast things: 1 is as in nature, 0 is off.
     float air = 1;     // Dulls what is far away: 1 is as outdoors, 0 is off.
     Cone cone{};       // Around Play::facing.
+    float echo = 1;    // How much of it the rooms() give back. 0 is none.
+    bool walls = true; // Ask walls() about it.
+};
+
+// The echo of a room.
+struct Room {
+    float seconds = .8f; // Until the echo is 60 dB quieter.
+    float volume = .3f;  // Of the echo of a near sound, next to the sound itself.
+    float treble = 5000; // Hertz at which it dies away twice as fast: 2000 for carpets, 8000 for stone.
+    float size = 6;      // Metres from wall to wall, 2 to 37. A large room answers later.
+};
+// A box in the world that has an echo of its own.
+struct Zone {
+    glm::vec3 at{0}, half{4}; // Its centre, and from there to its sides. Metres.
+    float turn = 0;           // Around the vertical axis, in radians.
+    float blend = 2;          // Metres around the box over which the echo fades in.
+    Room room{};
+};
+
+// What is between a sound and the listener.
+struct Barrier {
+    float direct = 0; // How much of the straight way is blocked: 0 is nothing, 1 is a wall.
+    float echo = 0;   // How much of the echo: 0 behind a pillar in the same room, 1 in a closed room next door.
+    std::optional<glm::vec3> through{}; // Heard from here, for example from an open door on the way.
+};
+using Walls = std::function<Barrier(const glm::vec3& sound, const glm::vec3& listener)>;
+struct Muffle {
+    float volume = .3f, treble = 700; // Of a sound that is fully blocked. Hertz: higher tones are cut.
+    float every = .15f;               // Seconds between two questions about the same sound.
+    float glide = .1f;                // Seconds to change by about two thirds.
+    std::uint32_t most = 8;           // Questions in one frame, besides one for each sound that starts.
 };
 
 // How a group is turned down while another one is heard.
@@ -107,6 +141,9 @@ struct Limit {
     float apart = 0; // Seconds between two starts. What comes sooner is skipped. .03 keeps equal shots from adding up.
 };
 
+// What something waits for in the music.
+enum class When : std::uint32_t { now, beat, bar, end };
+
 struct Play {
     float volume = 1;
     float pitch = 1; // Speed, from 1/16 to 8. 2 is an octave higher and half as long.
@@ -117,11 +154,51 @@ struct Play {
     float delay = 0;    // Seconds to wait.
     float from = 0;     // Seconds into the file.
     bool paused = false; // Start with resume().
+    When when = When::now; // Start on a beat of the music. Without music it starts at once.
     Group group = groups::effects;
     Priority priority = Priority::automatic;
     std::optional<glm::vec3> at{}; // Place in the world, in metres. Empty: right at the player, as music and menus.
     glm::vec3 facing{0, 0, -1};    // Where the cone points to.
     Space space{};
+};
+
+// How a sound differs each time, so that repeats do not sound like a machine.
+struct Vary {
+    std::vector<std::string> files{}; // One of them plays, never the last one, and of four or more none of the last two. Empty: those the name stands for.
+    float pitch = .06f; // Higher or lower by at most this share. .06 is a semitone.
+    float volume = .2f; // Quieter by at most this share.
+};
+
+// A line through points {value, result}, in rising order. Before the first and after the last it is level.
+struct Curve {
+    std::vector<glm::vec2> points;
+    [[nodiscard]] float at(float value, float otherwise) const; // otherwise: without points.
+};
+// A sound that follows a value of the game, such as the revs of an engine. All of its loops play together, and the
+// value says how each one sounds.
+struct Loop {
+    std::string file;
+    Curve volume{}, pitch{}, treble{}; // Without points: 1, 1 and 24000 hertz.
+};
+using Driven = std::vector<Loop>;
+
+// A piece of music. Its layers are files of the same length that play together, for example drums, bass and lead.
+struct Layer {
+    std::string file;
+    float volume = 1; // 0 is silent, and costs nothing until layer() turns it up.
+};
+struct Music {
+    std::vector<Layer> layers;
+    float tempo = 0;         // Beats a minute. 0: not known, and a change does not wait for a beat.
+    std::uint32_t beats = 4; // In a bar.
+    float first = 0;         // Seconds into the file at which the first beat comes.
+    bool loop = true;
+};
+// How the music that plays gives way to another piece.
+struct Change {
+    When when = When::bar;
+    float fade = 1;     // Seconds in which one goes and the other comes. 0 cuts on the beat.
+    bool along = false; // The new piece goes on at the same place, for two versions of one tune.
 };
 
 // Who hears the sounds that have a place.
@@ -145,6 +222,8 @@ struct Config {
     std::uint32_t voices = 512; // Copies that can play at once. The least important one makes room for one more.
     std::uint32_t heard = 64;   // The most that are mixed at once. The rest go on in silence and come back in time.
     std::uint64_t memory = 128ull << 20;   // Bytes of samples. A second in stereo takes 192 kB.
+    std::uint32_t seed = 1; // Of what vary() chooses. The same seed gives the same choices.
+    float stream = 20; // Seconds. A longer file stays compressed in memory and is read while it plays.
     // The mix fades out and waits when update() has not been called for a second: the page is hidden, the
     // window is minimized or a debugger stopped the game. True plays on, for example in a music player.
     bool keepPlaying = false;
@@ -161,6 +240,7 @@ struct Info {
     std::string_view format;
     float loudness = -70; // LUFS of the whole file.
     std::uint64_t bytes = 0;
+    bool streamed = false;    // It is read while it plays. 16 copies of such files can be heard at once.
     std::string_view problem; // Why it failed.
 };
 
@@ -180,8 +260,24 @@ struct State {
     float loudness = -70;    // LUFS of all that was heard since the start or measure(). Silence does not count.
     float loudnessNow = -70; // LUFS of the last 3 seconds.
     double time = 0;         // Seconds mixed.
+    std::string music, musicNext; // First layer of the piece that plays, and of the one that waits for its bar.
+    float musicTime = 0, beat = 0; // Seconds into its file, and beats since the first one. Both as heard now.
+    std::uint32_t stalls = 0; // Times a long file was not read in time and was silent for a moment.
     bool headphones = false; // Sounds with a place are made for headphones now.
+    float echo = 0;          // Seconds of the echo where the listener is. 0: there is none.
+    std::uint32_t muffled = 0; // Copies that something blocks by a tenth or more.
     std::uint32_t channels = 2; // Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
+};
+
+// One copy that plays, for a debug view.
+struct Heard {
+    Voice voice;
+    std::string file, group;
+    float level = -120;            // Decibels at which it should be heard, with its file, group, distance and walls.
+    std::optional<glm::vec3> at;   // Where it is, if it has a place.
+    float distance = 0;            // Metres to the listener.
+    bool heard = false;            // It is in the mix now.
+    std::string why;               // Why it is not. Empty when it is heard.
 };
 
 struct Problem {
@@ -204,11 +300,20 @@ class Mixer {
     // From memory. A name that is in use gets the new samples, and copies that play go on with the old ones.
     Sound load(std::string_view name, std::vector<std::byte> file);
     bool unload(Sound sound); // Its copies stop.
+    // Read files of the folder again that were saved since, and find new ones. Copies that play go on with the old
+    // samples. Reads the date of every file, so call it when something was saved. Returns how many files it reads.
+    std::uint32_t reload();
     [[nodiscard]] Info info(Sound sound) const;
     [[nodiscard]] bool ready() const; // Nothing is loading any more.
 
     Voice play(std::string_view file, const Play& play = {});
     Voice play(Sound sound, const Play& play = {});
+    // Sounds that are never quite the same. step1.wav, step2.wav and step3.wav need no more than play("step").
+    // vary("step") changes pitch and volume a little too, and vary("hit", {.files = {"clang", "thud"}}) makes a new name.
+    bool vary(std::string_view name, const Vary& how = {});
+    // Start a sound that follows a value, then tell it the value every frame. The voice moves, fades and stops as one.
+    Voice drive(const Driven& sound, float value, const Play& play = {});
+    bool drive(Voice voice, float value, float seconds = .05f);
     bool stop(Voice voice, float fade = .02f);
     void stop(Group group, float fade = .02f);
     bool pause(Voice voice);
@@ -221,6 +326,15 @@ class Mixer {
     // Cut tones above so many hertz: 800 is behind a wall, 24000 is nothing.
     bool treble(Voice voice, float hertz, float seconds = .05f);
     void treble(Group group, float hertz, float seconds = .05f);
+    // Play this music, and fade over from what plays now. Call it as often as you like: the same piece goes on.
+    // It starts when all of its files are loaded. It plays in groups::music.
+    void music(std::string_view file, const Change& how = {});
+    void music(const Music& piece, const Change& how = {});
+    void stopMusic(const Change& how = {.when = When::now, .fade = 2});
+    // Turn a layer of the music up or down, for example with the danger the player is in. False: there is no such layer.
+    bool layer(std::size_t index, float volume, float seconds = .5f);
+    [[nodiscard]] float beat() const; // State::beat, for lights and steps that follow the music. 0 without a tempo.
+
     // Give a voice a place, or a new one. Call it every frame for something that moves.
     bool move(Voice voice, const glm::vec3& at);
     bool move(Voice voice, const glm::vec3& at, const glm::vec3& facing);
@@ -254,6 +368,14 @@ class Mixer {
     void listen(const render::Perspective& camera, std::uint64_t shot = 0, std::optional<glm::vec3> body = {});
     void headphones(Headphones choice); // For the settings of the game.
 
+    // The echo where the listener is. Zones blend, and where they overlap the last one counts. The list replaces
+    // the one before. Only sounds with a place echo.
+    void rooms(std::span<const Zone> zones, const Room& outside = {.volume = 0});
+    void rooms(std::initializer_list<Zone> zones, const Room& outside = {.volume = 0}) { rooms(std::span(zones.begin(), zones.size()), outside); }
+    // Muffle what is behind walls. The game knows its level, so it answers the question what stands between.
+    // It is asked during play() and update(). An empty function ends it.
+    void walls(Walls query, const Muffle& how = {});
+
     // Open the speakers again. For a button in the settings: some phones lose the sound of a page without
     // telling it. What plays goes on.
     void restart();
@@ -263,7 +385,11 @@ class Mixer {
 
     [[nodiscard]] State state() const;
     [[nodiscard]] std::span<const Problem> problems() const; // Every different one, oldest first.
-    [[nodiscard]] std::string json() const; // state() and problems() for tools and agents.
+    // For a debug view: every copy that plays, the loudest first, and why some of them are not heard.
+    [[nodiscard]] std::vector<Heard> voices() const;
+    // One sentence: why this sound is not heard, or how loud it is.
+    [[nodiscard]] std::string why(std::string_view file) const;
+    [[nodiscard]] std::string json() const; // All of this for tools and agents.
 
   private:
     struct Impl;

@@ -97,6 +97,7 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
     const seen = await page.evaluate(() => window.seen);
     if (name === 'chromium') assert(seen.includes('blocked'), `seen: ${[...new Set(seen)]}`);
     assert.equal(now.playing, 1, 'the loop plays and the beep from before the click is over');
+    assert(now.voices.length === 1 && now.voices[0].heard && now.voices[0].db < 0, JSON.stringify(now.voices));
     assert(now.latency > 0 && now.latency < .2, `latency ${now.latency}`);
     assert.deepEqual(now.problems.map((problem) => problem.sound).sort(), ['bad', 'nothing']);
     assert(!logs.some((line) => line.startsWith('page error')), logs.join('\n'));
@@ -119,6 +120,21 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
     await page.evaluate(() => Module._beep());
     await until('the beep', (s) => s.heard === 2);
     await until('its end', (s) => s.playing === 1);
+  });
+  test('music is read while it plays, also while a level loads', async () => {
+    await page.evaluate(() => { Module._hush(1); Module._music(1); });
+    const first = await until('music', (s) => s.music === 'long' && s.musicTime > 1);
+    assert.equal(first.voices.find((voice) => !voice.heard)?.why, 'It is paused');
+    assert(first.bytes < 9e6, `long files are not kept as samples of their own: ${first.bytes}`);
+    await page.evaluate(() => Module._music(2));
+    await until('the next piece', (s) => s.music === 'longer');
+    await page.evaluate(() => Module._music(2));
+    smoothHum(await listen(), 'music while files load');
+    const now = await until('all files', (s) => !s.loading);
+    assert.equal(now.stalls, 0);
+    smoothHum(await listen(), 'music after that');
+    await page.evaluate(() => { Module._music(0); Module._hush(0); });
+    await until('the end of the music', (s) => !s.music && s.playing === 1);
   });
   test('the sound rests when the game stops and comes back', async () => {
     await page.evaluate(() => Module._freeze());

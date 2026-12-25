@@ -42,6 +42,7 @@ struct OutputState {
 struct Source {
     std::filesystem::path path;
     std::vector<std::byte> bytes;
+    float whole = 20; // Seconds. A longer file is read while it plays.
 };
 // The whole file, or what is wrong.
 std::string readFile(const std::filesystem::path& path, std::vector<std::byte>& out);
@@ -53,6 +54,7 @@ struct Loaded {
     std::uint32_t frames = 0, channels = 0, rate = 0;
     float loudness = -70, peak = 0;
     std::uint64_t bytes = 0; // In memory, ready to mix.
+    bool streamed = false;   // It is read while it plays.
     const char* format = "";
 };
 

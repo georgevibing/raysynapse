@@ -15,7 +15,7 @@ endif()
 # Opt-in background loading. Built only for targets that link engine::assets-stream.
 # Emscripten never gains pthreads from this module. Without them streams run cooperatively.
 option(ENGINE_ASSETS_THREADS "Decode streamed assets on a worker thread where the platform allows" ON)
-add_library(engine-assets-stream STATIC EXCLUDE_FROM_ALL stream.cpp)
+add_library(engine-assets-stream STATIC EXCLUDE_FROM_ALL stream.cpp pages.cpp)
 add_library(engine::assets-stream ALIAS engine-assets-stream)
 target_link_libraries(engine-assets-stream PUBLIC engine::assets)
 if(MSVC)

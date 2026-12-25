@@ -75,7 +75,7 @@ sounds.headphones(sound::Headphones::on); // Or off, or automatic.
 - **Speakers.** With two of them, in front and behind sound the same.
 - **7.1.** Windows only. A browser gets up to 5.1.
 - **Height.** Heard with headphones. Speakers have no height.
-- **Walls.** A sound is not muffled by what stands between. Turn it down yourself.
+- **Walls.** They muffle a sound when you [answer what stands between](sound-rooms.md#muffle-what-is-behind-walls).
 - **One listener.** A split screen shares it.
 
 Surround speakers were tested as numbers in a buffer and not yet in a room.

@@ -13,7 +13,7 @@ if(WIN32)
 elseif(EMSCRIPTEN)
     set(output output-web.cpp)
 endif()
-add_library(engine-sound STATIC sound.cpp core.cpp decode.cpp codecs.cpp local.cpp ${output})
+add_library(engine-sound STATIC sound.cpp core.cpp echo.cpp decode.cpp codecs.cpp local.cpp ${output})
 add_library(engine::sound ALIAS engine-sound)
 target_link_libraries(engine-sound PUBLIC engine::render)
 target_compile_options(engine-sound PRIVATE ${warnings} ${rounding})
@@ -23,7 +23,7 @@ elseif(EMSCRIPTEN)
     # The mixer and the decoders again, as a module of their own for the audio thread of the browser. It is
     # built into the library, so a page has no other file to serve. Games link neither copy twice: the first
     # one is only there for offline().
-    add_executable(engine-sound-module web/module.cpp core.cpp decode.cpp codecs.cpp)
+    add_executable(engine-sound-module web/module.cpp core.cpp echo.cpp decode.cpp codecs.cpp)
     # A path that is known now, so that a change of the module builds output-web.cpp again in the same run.
     set(module "${CMAKE_CURRENT_BINARY_DIR}/engine-sound-module.wasm")
     set_target_properties(engine-sound-module PROPERTIES SUFFIX ".wasm" RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>")

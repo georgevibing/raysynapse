@@ -98,6 +98,14 @@ void checkSample() {
         check(x >= before - 1e-4f, "It never swings back at " + std::to_string(i / 100.f) + " s");
         before = x;
     }
+    // Two keys that look opposite ways: the target passes through the eye, and the film goes on.
+    const cam::Key about[] = {{.at = 0, .eye = {1, 2, 3}, .target = {1, 2, 0}, .rest = true}, {.at = 1, .eye = {1, 2, 3}, .target = {1, 2, 6}, .rest = true}};
+    for (int i = 0; i <= 1000; ++i) {
+        const auto forward = cam::sample(about, i / 1000.f).forward();
+        close(std::abs(forward.z), 1, 1e-4f, "It looks one way or the other");
+    }
+    const cam::Key blind[] = {{.at = 0}, {.at = 1, .eye = {4, 0, 0}, .target = {4, 0, 0}}};
+    rejects([&] { (void)cam::sample(blind, 0); }, "Key 1 of a shot needs a target");
     rejects([] { (void)cam::sample({}, 0); }, "needs a key");
     const cam::Key wrong[] = {{.at = 0}, {.at = 2}, {.at = 2}};
     rejects([&] { (void)cam::sample(wrong, 0); }, "Key 2");

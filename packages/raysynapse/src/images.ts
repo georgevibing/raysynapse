@@ -1,5 +1,5 @@
 import { fail } from './errors.js';
-import { download } from './native.js';
+import { download } from './wasm.js';
 
 /** A picture: its address, a file, or anything a canvas can draw. */
 export type ImageSource = string | URL | Blob | ImageData | ImageBitmap | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | HTMLVideoElement;

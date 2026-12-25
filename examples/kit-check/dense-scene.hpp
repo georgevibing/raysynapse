@@ -2,11 +2,13 @@
 // The dense comparison with other engines (reference/README.md): the stone town that reference/dense-scene.mjs
 // wrote, drawn by the stock path at the starter's High level. Included by main.cpp.
 #pragma once
+#include <engine/assets/pages.hpp>
 #include <engine/stage/stage.hpp>
 
 #include <chrono>
 #include <fstream>
 #include <iomanip>
+#include <thread>
 
 namespace densecheck {
 namespace fs = std::filesystem;
@@ -26,7 +28,9 @@ struct Town {
     stage::Stage stage;
     bool windy = false; // Some materials move in the wind. See sway.slang.
 
-    explicit Town(const fs::path& folder) {
+    static constexpr std::uint64_t IMAGES = 1ull << 30;
+    // `pages` has the .pages file of every model that was imported with --stream. `images` takes Budget::textureBytes.
+    Town(const fs::path& folder, const fs::path& pages, std::uint64_t images = IMAGES) : stage({.textureBytes = images}) {
         std::ifstream text(folder / "scene.txt");
         std::size_t count = 0, frames = 0;
         if (!(text >> wide >> high >> rate >> fov >> nearest >> farthest >> sun.x >> sun.y >> sun.z >> sunlight.x >> sunlight.y >> sunlight.z >>
@@ -39,7 +43,13 @@ struct Town {
             text >> name;
             std::ifstream file(folder / (name + ".pack"), std::ios::binary);
             const std::vector<char> bytes(std::istreambuf_iterator<char>(file), {});
-            model = stage.load(std::as_bytes(std::span(bytes)), name);
+            const auto apart = pages / (name + ".pages");
+#ifdef __EMSCRIPTEN__
+            const bool streams = true; // One that needs none ignores it.
+#else
+            const bool streams = fs::exists(apart);
+#endif
+            model = stage.load(std::as_bytes(std::span(bytes)), name, streams ? engine::assets::openPages(apart) : nullptr);
         }
         text >> count;
         for (std::size_t i = 0; i < count && text; ++i) {
@@ -77,14 +87,14 @@ struct Town {
     }
     // examples/starter/template/raster.hpp at High, without what the comparison leaves out in every engine:
     // reflections, bloom, tone curve and metering.
-    // `clusters` takes Quality::virtualGeometry, for packs that were imported with it.
-    [[nodiscard]] gpu::Quality quality(bool clusters = false, bool culling = true) const {
+    // `clusters` takes Quality::virtualGeometry, for packs that were imported with it, and `most` MiB for them.
+    [[nodiscard]] gpu::Quality quality(bool clusters = false, bool culling = true, unsigned most = 1024) const {
         gpu::Quality q{.shadowResolution = 128, .photometric = true, .environment = &light};
         q.temporalScale = gpu::TemporalScale::native;
         q.sunCascades = 4;
         q.pageSize = 1024;
         q.sunDistance = 80;
-        q.virtualGeometry = clusters ? 1024 : 0;
+        q.virtualGeometry = clusters ? most : 0;
         q.occlusionCulling = culling;
         if (windy)
             q.shaders = {"sway"};
@@ -98,6 +108,24 @@ struct Town {
         e.samples = 1;
         return e;
     }
+    // Bytes of the pieces of all models.
+    [[nodiscard]] std::uint64_t pieces() const {
+        std::uint64_t words = 0;
+        for (const auto& mesh : stage.scene().clusters.meshes)
+            for (std::uint32_t p = 0; mesh && p < mesh->head.pages; ++p)
+                words += mesh->size(p);
+        return words * 4;
+    }
+    // Bytes of all images that stream, with every level. 0 without any.
+    [[nodiscard]] std::uint64_t pictures() const {
+        std::uint64_t bytes = 0;
+        for (const auto& image : stage.scene().textures)
+            if (image.finer)
+                bytes += render::textureByteSize(image.format, image.finer->width, image.finer->height, image.finer->levels);
+        return bytes;
+    }
+    // Budget::textureBytes for a journey: a quarter of them.
+    [[nodiscard]] std::uint64_t quarter() const { return pictures() ? pictures() / 4 : IMAGES; }
     [[nodiscard]] gpu::Lighting lighting() const {
         gpu::Lighting l;
         l.direction = sun;
@@ -121,7 +149,7 @@ inline void report(const gpu::Pipeline& pipeline) {
     std::cout << "  virtual geometry: " << (state.technique == gpu::GeometryTechnique::clusters ? "clusters" : "levels") << ' ' << state.reason
               << ", " << state.draws << " objects, " << state.clusters << " clusters, " << double(state.triangles) / 1e6 << " M triangles with the shadows, "
               << (state.used >> 20) << " of " << (state.capacity >> 20) << " MiB and " << (state.working >> 20) << " MiB of lists, " << state.missing
-              << " meshes missing, error x" << state.coarser << ", shadows x" << state.coarserShadows << (state.full ? ", FULL" : "") << std::endl;
+              << " meshes missing, " << state.waiting << " pieces waiting, error x" << state.coarser << ", shadows x" << state.coarserShadows << (state.full ? ", FULL" : "") << std::endl;
 }
 #ifndef __EMSCRIPTEN__
 // Writes ours-<shot>-<frame>.png of the first, the middle and the last pose of each shot, held until it settles,
@@ -129,7 +157,7 @@ inline void report(const gpu::Pipeline& pipeline) {
 // With packs that have clusters it also writes clusters-<shot>-<frame>.png. With `film` it writes the first 60
 // frames of each shot as they play, to compare what changes from one to the next.
 inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool film) {
-    Town town(folder);
+    Town town(folder, folder);
     gpu::Config config{.width = town.wide, .height = town.high, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
     config.debug = debug;
     const float usual = town.stage.detail();
@@ -166,6 +194,74 @@ inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool 
     town.stage.detail(usual);
 }
 #endif
+#ifndef __EMSCRIPTEN__
+// Travels through the scene at 60 frames a second with room for a quarter of its pieces and of its images, all shots in turn with a cut
+// between them: kit-check <folder> --dense-travel. The first journey is timed. The second writes travel-<shot>-<frame>.png
+// a while after each cut and whole-*.png of the same frames with room for everything. images-*.png have every piece and a
+// quarter of the room for images, fits-*.png room for what the paths ask for. dense-compare.mjs compares them.
+inline void travel(const fs::path& shaders, const fs::path& folder) {
+    using Clock = std::chrono::steady_clock;
+    std::optional<Town> held(std::in_place, folder, folder);
+    const auto most = unsigned(held->pieces() / 4 >> 20);
+    const auto images = held->quarter();
+    const auto play = [&](const char* name, unsigned room, std::uint64_t textures, bool warm) {
+        auto& town = held.emplace(folder, folder, textures);
+        auto quality = town.quality(true, true, room);
+        gpu::Pipeline pipeline(town.stage.scene(), {.width = town.wide, .height = town.high, .shaderDirectory = shaders, .repeatable = true}, quality);
+        float time = 0;
+        const auto frame = [&](const std::vector<Town::Pose>& list, std::size_t i) {
+            town.stage.update(1.f / float(town.rate));
+            (void)town.stage.sync(pipeline);
+            auto view = town.view(list[i], time);
+            view.cut = i == 0;
+            time += 1.f / float(town.rate);
+            pipeline.draw(view, town.lighting(), Town::effects(), town.stage.policy());
+        };
+        // The end of the last path first, so the start of the renderer is not part of the journey.
+        for (int i = 0; i < 40; ++i)
+            frame(town.shots.back().second, town.shots.back().second.size() - 1);
+        for (int round = warm ? 0 : 1; round < 2; ++round, time = 0)
+            for (const auto& [shot, list] : town.shots) {
+                double longest = 0, sum = 0;
+                std::uint64_t used = 0, wanted = 0, memory = 0;
+                unsigned waiting = 0, failed = 0, blurred = 0;
+                std::size_t settled = 0, sharp = 0;
+                for (std::size_t i = 0; i < list.size(); ++i) {
+                    const auto start = Clock::now();
+                    frame(list, i);
+                    const double took = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+                    const auto state = pipeline.virtualGeometry();
+                    longest = (std::max)(longest, took), sum += took;
+                    used = (std::max)(used, state.used), waiting = (std::max)(waiting, state.waiting), failed = (std::max)(failed, state.failed);
+                    if (state.waiting || state.missing)
+                        settled = i + 1;
+                    const auto& look = town.stage.images();
+                    memory = (std::max)(memory, town.stage.stats().textureBytes), wanted = (std::max)(wanted, look.wanted), blurred = (std::max)(blurred, look.waiting);
+                    failed = (std::max)(failed, look.failed);
+                    if (look.waiting)
+                        sharp = i + 1;
+                    if (name && round && (i == 5 || i == 15 || i == 30 || i == 60 || i + 1 == list.size()))
+                        pipeline.capture(folder / (std::string(name) + "-" + shot + "-" + std::to_string(i) + ".png"));
+                    std::this_thread::sleep_until(start + std::chrono::microseconds(1000000 / town.rate));
+                }
+                if (round)
+                    std::cout << "  " << std::setw(7) << std::left << (name ? name : "timed") << std::setw(7) << shot << " frame " << sum / double(list.size()) << " ms, longest " << longest
+                              << " ms, pieces " << double(used) / 1048576 << " of " << double(town.pieces()) / 1048576 << " MiB with room for " << room << ", at most " << waiting
+                              << " waiting, none after frame " << settled << ", images " << double(memory) / 1048576 << " of " << double(town.pictures()) / 1048576
+                              << " MiB with room for " << (textures >> 20) << ", " << double(wanted) / 1048576 << " asked for, at most " << blurred << " waiting, none after frame " << sharp
+                              << ", " << failed << " failed" << std::endl;
+            }
+    };
+    std::cout << std::fixed << std::setprecision(2);
+    play(nullptr, most, images, false);
+    play("travel", most, images, false);
+    if (const auto all = held->pictures()) {
+        play("images", 1024, images, true);
+        play("fits", 1024, all / 8 * 5, true);
+    }
+    play("whole", 1024, Town::IMAGES, true);
+}
+#endif
 #ifdef ENGINE_STUDIO_BENCHMARK
 } // namespace densecheck
 #include "busy.hpp"
@@ -173,7 +269,7 @@ namespace densecheck {
 // What the town costs: kit-check <folder> --dense-cost in a build with -DKIT_CHECK_COST=ON. Each shot plays
 // twice, forwards and backwards, after it has settled on its first pose. With and without the test for hidden objects.
 inline void cost(const fs::path& shaders, const fs::path& folder) {
-    Town town(folder);
+    Town town(folder, folder);
     costcheck::Busy busy;
     for (const auto [clusters, culling] : {std::pair{false, false}, {false, true}, {true, false}, {true, true}}) {
         if (clusters && town.stage.scene().clusters.empty())
@@ -218,15 +314,24 @@ inline void cost(const fs::path& shaders, const fs::path& folder) {
 #ifdef __EMSCRIPTEN__
 // The same poses in a browser, one frame for each call. reference/dense-web.mjs puts the files into /dense.
 struct Browser {
-    Town town{"/dense"};
+    Town town;
+    explicit Browser(std::uint64_t images) : town("/dense", "dense", images) {}
     std::optional<gpu::Pipeline> pipeline;
     float time = 0;
-    void open(bool clusters, bool culling) {
+    void open(bool clusters, bool culling, unsigned most) {
         pipeline.reset();
         time = 0; // The same wind for both.
         pipeline.emplace(town.stage.scene(),
                          gpu::Config{.width = town.wide, .height = town.high, .shaderDirectory = "/shaders", .canvas = "#view", .repeatable = true},
-                         town.quality(clusters, culling));
+                         town.quality(clusters, culling, most));
+    }
+    [[nodiscard]] std::string state() const {
+        const auto s = pipeline->virtualGeometry();
+        std::ostringstream out;
+        out << R"({"used":)" << s.used << R"(,"waiting":)" << s.waiting << R"(,"failed":)" << s.failed << R"(,"error":")" << s.error << R"(","missing":)" << s.missing
+            << R"(,"all":)" << town.pieces() << R"(,"images":{"used":)" << town.stage.stats().textureBytes << R"(,"wanted":)" << town.stage.images().wanted << R"(,"waiting":)" << town.stage.images().waiting
+            << R"(,"failed":)" << town.stage.images().failed << R"(,"error":")" << town.stage.images().error << R"(","all":)" << town.pictures() << R"(,"quarter":)" << (town.quarter() >> 20) << "}}";
+        return out.str();
     }
     void draw(std::size_t shot, std::size_t pose, bool cut) {
         town.stage.update(1.f / float(town.rate));

@@ -15,7 +15,10 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float engine::sound::curves::natural(float metres, float close, float reach)` — Half as loud at twice the distance.
 - `float engine::sound::curves::linear(float metres, float close, float reach)`
 - `float engine::sound::curves::flat(float metres, float close, float reach)` — Full volume up to `reach`.
+- `using engine::sound::Walls = std::function<Barrier(const glm::vec3& sound, const glm::vec3& listener)>`
 - `enum class engine::sound::Priority : std::uint32_t { low, normal, high, vital, automatic }` — Who is heard when too much plays at once.
+- `enum class engine::sound::When : std::uint32_t { now, beat, bar, end }` — What something waits for in the music.
+- `using engine::sound::Driven = std::vector<Loop>`
 - `enum class engine::sound::Headphones { automatic, on, off }` — How sounds with a place reach the ears.
 - `enum class engine::sound::Status { playing, starting, blocked, paused, silent, failed, offline }` — Why sound comes out of the speakers, or does not.
 - `std::shared_ptr<Backend> engine::sound::speakers(const core::Limits& limits)` — Speakers of this computer or this page.
@@ -25,6 +28,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `std::uint32_t slot = UINT32_MAX`
 - `std::uint32_t version = 0`
 - `std::uint64_t owner = 0`
+- `explicit operator bool() const noexcept` — False when there is no such file.
 
 ### `engine::sound::Voice` — One copy that plays. It may end by itself at any time, and then calls with it do nothing and return false.
 - `std::uint32_t slot = UINT32_MAX`
@@ -49,6 +53,33 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float doppler = 0` — Pitch of fast things: 1 is as in nature, 0 is off.
 - `float air = 1` — Dulls what is far away: 1 is as outdoors, 0 is off.
 - `Cone cone{}` — Around Play::facing.
+- `float echo = 1` — How much of it the rooms() give back. 0 is none.
+- `bool walls = true` — Ask walls() about it.
+
+### `engine::sound::Room` — The echo of a room.
+- `float seconds = .8f` — Until the echo is 60 dB quieter.
+- `float volume = .3f` — Of the echo of a near sound, next to the sound itself.
+- `float treble = 5000` — Hertz at which it dies away twice as fast: 2000 for carpets, 8000 for stone.
+- `float size = 6` — Metres from wall to wall, 2 to 37. A large room answers later.
+
+### `engine::sound::Zone` — A box in the world that has an echo of its own.
+- `glm::vec3 at{0}` — Its centre, and from there to its sides. Metres.
+- `glm::vec3 half{4}`
+- `float turn = 0` — Around the vertical axis, in radians.
+- `float blend = 2` — Metres around the box over which the echo fades in.
+- `Room room{}`
+
+### `engine::sound::Barrier` — What is between a sound and the listener.
+- `float direct = 0` — How much of the straight way is blocked: 0 is nothing, 1 is a wall.
+- `float echo = 0` — How much of the echo: 0 behind a pillar in the same room, 1 in a closed room next door.
+- `std::optional<glm::vec3> through{}` — Heard from here, for example from an open door on the way.
+
+### `engine::sound::Muffle`
+- `float volume = .3f` — Of a sound that is fully blocked. Hertz: higher tones are cut.
+- `float treble = 700`
+- `float every = .15f` — Seconds between two questions about the same sound.
+- `float glide = .1f` — Seconds to change by about two thirds.
+- `std::uint32_t most = 8` — Questions in one frame, besides one for each sound that starts.
 
 ### `engine::sound::Duck` — How a group is turned down while another one is heard.
 - `float volume = .35f` — While the other is heard. .35 is 9 dB quieter. 1 ends the rule.
@@ -78,11 +109,43 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float delay = 0` — Seconds to wait.
 - `float from = 0` — Seconds into the file.
 - `bool paused = false` — Start with resume().
+- `When when = When::now` — Start on a beat of the music. Without music it starts at once.
 - `Group group = groups::effects`
 - `Priority priority = Priority::automatic`
 - `std::optional<glm::vec3> at{}` — Place in the world, in metres. Empty: right at the player, as music and menus.
 - `glm::vec3 facing{0, 0, -1}` — Where the cone points to.
 - `Space space{}`
+
+### `engine::sound::Vary` — How a sound differs each time, so that repeats do not sound like a machine.
+- `std::vector<std::string> files{}` — One of them plays, never the last one, and of four or more none of the last two. Empty: those the name stands for.
+- `float pitch = .06f` — Higher or lower by at most this share. .06 is a semitone.
+- `float volume = .2f` — Quieter by at most this share.
+
+### `engine::sound::Curve` — A line through points {value, result}, in rising order.
+- `std::vector<glm::vec2> points`
+- `float at(float value, float otherwise) const` — otherwise: without points.
+
+### `engine::sound::Loop` — A sound that follows a value of the game, such as the revs of an engine.
+- `std::string file`
+- `Curve volume{}` — Without points: 1, 1 and 24000 hertz.
+- `Curve pitch{}`
+- `Curve treble{}`
+
+### `engine::sound::Layer` — A piece of music.
+- `std::string file`
+- `float volume = 1` — 0 is silent, and costs nothing until layer() turns it up.
+
+### `engine::sound::Music`
+- `std::vector<Layer> layers`
+- `float tempo = 0` — Beats a minute. 0: not known, and a change does not wait for a beat.
+- `std::uint32_t beats = 4` — In a bar.
+- `float first = 0` — Seconds into the file at which the first beat comes.
+- `bool loop = true`
+
+### `engine::sound::Change` — How the music that plays gives way to another piece.
+- `When when = When::bar`
+- `float fade = 1` — Seconds in which one goes and the other comes. 0 cuts on the beat.
+- `bool along = false` — The new piece goes on at the same place, for two versions of one tune.
 
 ### `engine::sound::Listener` — Who hears the sounds that have a place.
 - `glm::vec3 position{0}`
@@ -96,6 +159,8 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `std::uint32_t voices = 512` — Copies that can play at once. The least important one makes room for one more.
 - `std::uint32_t heard = 64` — The most that are mixed at once. The rest go on in silence and come back in time.
 - `std::uint64_t memory = 128ull << 20` — Bytes of samples. A second in stereo takes 192 kB.
+- `std::uint32_t seed = 1` — Of what vary() chooses. The same seed gives the same choices.
+- `float stream = 20` — Seconds. A longer file stays compressed in memory and is read while it plays.
 - `bool keepPlaying = false` — The mix fades out and waits when update() has not been called for a second: the page is hidden, the window is minimized or a debugger stopped the game.
 - `Headphones headphones = Headphones::automatic`
 - `std::shared_ptr<Backend> output{}` — Empty: the speakers. offline() mixes into a buffer.
@@ -110,6 +175,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `std::string_view format`
 - `float loudness = -70` — LUFS of the whole file.
 - `std::uint64_t bytes = 0`
+- `bool streamed = false` — It is read while it plays. 16 copies of such files can be heard at once.
 - `std::string_view problem` — Why it failed.
 
 ### `engine::sound::State`
@@ -132,8 +198,25 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float loudness = -70` — LUFS of all that was heard since the start or measure(). Silence does not count.
 - `float loudnessNow = -70` — LUFS of the last 3 seconds.
 - `double time = 0` — Seconds mixed.
+- `std::string music` — First layer of the piece that plays, and of the one that waits for its bar.
+- `std::string musicNext`
+- `float musicTime = 0` — Seconds into its file, and beats since the first one. Both as heard now.
+- `float beat = 0`
+- `std::uint32_t stalls = 0` — Times a long file was not read in time and was silent for a moment.
 - `bool headphones = false` — Sounds with a place are made for headphones now.
+- `float echo = 0` — Seconds of the echo where the listener is. 0: there is none.
+- `std::uint32_t muffled = 0` — Copies that something blocks by a tenth or more.
 - `std::uint32_t channels = 2` — Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
+
+### `engine::sound::Heard` — One copy that plays, for a debug view.
+- `Voice voice`
+- `std::string file`
+- `std::string group`
+- `float level = -120` — Decibels at which it should be heard, with its file, group, distance and walls.
+- `std::optional<glm::vec3> at` — Where it is, if it has a place.
+- `float distance = 0` — Metres to the listener.
+- `bool heard = false` — It is in the mix now.
+- `std::string why` — Why it is not. Empty when it is heard.
 
 ### `engine::sound::Problem`
 - `std::string sound` — The file or name.
@@ -146,10 +229,14 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `Sound load(std::string_view file)` — Read a file ahead of time, so that its first play is not late. "steps/stone" finds steps/stone.wav.
 - `Sound load(std::string_view name, std::vector<std::byte> file)` — From memory.
 - `bool unload(Sound sound)` — Its copies stop.
+- `std::uint32_t reload()` — Read files of the folder again that were saved since, and find new ones.
 - `Info info(Sound sound) const`
 - `bool ready() const` — Nothing is loading any more.
 - `Voice play(std::string_view file, const Play& play = {})`
 - `Voice play(Sound sound, const Play& play = {})`
+- `bool vary(std::string_view name, const Vary& how = {})` — Sounds that are never quite the same. step1.wav, step2.wav and step3.wav need no more than play("step"). vary("step") changes pitch and volume a little too, and vary("hit", {.files = {"clang", "thud"}}) makes a new name.
+- `Voice drive(const Driven& sound, float value, const Play& play = {})` — Start a sound that follows a value, then tell it the value every frame.
+- `bool drive(Voice voice, float value, float seconds = .05f)`
 - `bool stop(Voice voice, float fade = .02f)`
 - `void stop(Group group, float fade = .02f)`
 - `bool pause(Voice voice)`
@@ -161,6 +248,11 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `bool pitch(Voice voice, float pitch, float seconds = .02f)`
 - `bool treble(Voice voice, float hertz, float seconds = .05f)` — Cut tones above so many hertz: 800 is behind a wall, 24000 is nothing.
 - `void treble(Group group, float hertz, float seconds = .05f)`
+- `void music(std::string_view file, const Change& how = {})` — Play this music, and fade over from what plays now.
+- `void music(const Music& piece, const Change& how = {})`
+- `void stopMusic(const Change& how = {.when = When::now, .fade = 2})`
+- `bool layer(std::size_t index, float volume, float seconds = .5f)` — Turn a layer of the music up or down, for example with the danger the player is in.
+- `float beat() const` — State::beat, for lights and steps that follow the music. 0 without a tempo.
 - `bool move(Voice voice, const glm::vec3& at)` — Give a voice a place, or a new one. Call it every frame for something that moves.
 - `bool move(Voice voice, const glm::vec3& at, const glm::vec3& facing)`
 - `bool playing(Voice voice) const` — Also while it is paused, delayed or loading.
@@ -179,11 +271,16 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `void listen(const Listener& listener)` — Where the player hears from. Call it every frame, before update().
 - `void listen(const render::Perspective& camera, std::uint64_t shot = 0, std::optional<glm::vec3> body = {})`
 - `void headphones(Headphones choice)` — For the settings of the game.
+- `void rooms(std::span<const Zone> zones, const Room& outside = {.volume = 0})` — The echo where the listener is.
+- `void rooms(std::initializer_list<Zone> zones, const Room& outside = {.volume = 0})`
+- `void walls(Walls query, const Muffle& how = {})` — Muffle what is behind walls.
 - `void restart()` — Open the speakers again.
 - `void update(float seconds)` — Once a frame, with the seconds since the last.
 - `State state() const`
 - `std::span<const Problem> problems() const` — Every different one, oldest first.
-- `std::string json() const` — state() and problems() for tools and agents.
+- `std::vector<Heard> voices() const` — For a debug view: every copy that plays, the loudest first, and why some of them are not heard.
+- `std::string why(std::string_view file) const` — One sentence: why this sound is not heard, or how loud it is.
+- `std::string json() const` — All of this for tools and agents.
 
 ### `engine::sound::OutputState`
 - `Status status = Status::starting`
@@ -197,6 +294,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 ### `engine::sound::Source` — A sound to read: a file, or its bytes when path is empty.
 - `std::filesystem::path path`
 - `std::vector<std::byte> bytes`
+- `float whole = 20` — Seconds. A longer file is read while it plays.
 
 ### `engine::sound::Loaded` — A file that was read, or could not be.
 - `std::uint32_t sound = 0`
@@ -208,6 +306,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float loudness = -70`
 - `float peak = 0`
 - `std::uint64_t bytes = 0` — In memory, ready to mix.
+- `bool streamed = false` — It is read while it plays.
 - `const char* format = ""`
 
 ### `engine::sound::Backend`

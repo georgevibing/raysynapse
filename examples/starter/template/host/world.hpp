@@ -3,6 +3,9 @@
 
 #include "game.hpp"
 
+#ifdef GAME_STREAM_MODELS
+#include <engine/assets/pages.hpp>
+#endif
 #include <engine/materials/environment.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/stage/level.hpp>
@@ -47,6 +50,24 @@ struct PackStamp {
     }
     bool operator==(const PackStamp&) const = default;
 };
+
+// The detail that GAME_STREAM_MODELS in CMakeLists.txt leaves in a file beside a model or a level. Null when it has none.
+inline std::shared_ptr<engine::render::clusters::Source> openPages([[maybe_unused]] std::filesystem::path file, [[maybe_unused]] const PackStamp& stamp) {
+#ifdef GAME_STREAM_MODELS
+    file.extension() == ".level" ? file += ".pages" : file.replace_extension(".pages");
+#ifdef __EMSCRIPTEN__
+    // From the web host, not from game.data. The address changes with the model, so a browser never keeps an old one.
+    std::string address;
+    for (const char c : file.relative_path().string())
+        address += c == '%' ? "%25" : c == '#' ? "%23" : c == '?' ? "%3F" : std::string(1, c);
+    return engine::assets::openPages(address + "?" + std::to_string(stamp.hash));
+#else
+    if (std::filesystem::exists(file))
+        return engine::assets::openPages(file);
+#endif
+#endif
+    return nullptr;
+}
 
 // One model of game.json and the copy of it the game shows.
 struct Model {
@@ -309,10 +330,11 @@ struct World {
         PackStamp stamp;
         bool change = description.level != levelName;
         if (!description.level.empty()) {
-            const auto bytes = readFile(content / "models" / std::filesystem::path(std::u8string(description.level.begin(), description.level.end())));
+            const auto file = content / "models" / std::filesystem::path(std::u8string(description.level.begin(), description.level.end()));
+            const auto bytes = readFile(file);
             stamp = PackStamp(bytes);
             if (change || stamp != levelStamp) {
-                fresh = std::make_unique<engine::stage::Level>(engine::stage::readLevel(bytes, description.level));
+                fresh = std::make_unique<engine::stage::Level>(engine::stage::readLevel(bytes, description.level, openPages(file, stamp)));
                 (void)fresh->build(stage);
                 change = true;
             }
@@ -373,7 +395,7 @@ struct World {
                 model.name = placed.name, model.size = placed.size, model.actions = placed.actions;
                 if (!stage.loaded(model.model)) {
                     model.stamp = stamp;
-                    model.model = stage.load(bytes, model.name);
+                    model.model = stage.load(bytes, model.name, openPages(content / "models" / file, stamp));
                     added.push_back(model.model);
                     model.animated = stage.animated(model.model);
                 }

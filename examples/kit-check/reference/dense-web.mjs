@@ -1,15 +1,16 @@
 // The dense comparison in a browser: the town of dense-scene.mjs, drawn by our WebGPU player.
-//   node dense-web.mjs <web player folder of kit-check> <folder of dense-scene.mjs> <new folder> [--time]
+//   node dense-web.mjs <web player folder of kit-check> <folder of dense-scene.mjs> <new folder> [--time | --travel]
 // Writes <kind>-<shot>-<frame>.png like kit-check --dense-scene, or prints times with --time: the median and the 95th
-// percentile of the processor and of the graphics card, in ms. `clusters` needs packs that have them.
+// percentile of the processor and of the graphics card, in ms. `clusters` needs packs that have them. --travel is the journey of
+// kit-check --dense-travel: models that were imported with --stream, read from a server while they draw.
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 
-const args = process.argv.slice(2), time = args.includes('--time');
-const [player, scene, to] = args.filter((a) => a !== '--time').map((a) => resolve(a));
-if (!to) throw Error('Usage: node dense-web.mjs <player folder> <scene folder> <new folder> [--time]');
+const args = process.argv.slice(2), time = args.includes('--time'), travel = args.includes('--travel');
+const [player, scene, to] = args.filter((a) => !a.startsWith('--')).map((a) => resolve(a));
+if (!to) throw Error('Usage: node dense-web.mjs <player folder> <scene folder> <new folder> [--time | --travel]');
 mkdirSync(to);
 const words = readFileSync(join(scene, 'scene.txt'), 'utf8').split(/\s+/);
 let at = 16 + Number(words[15]);
@@ -27,7 +28,16 @@ const browser = await chromium.launch({ channel: 'chromium', args: ['--enable-un
 try {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
   page.on('console', (m) => console.log(m.text()));
-  await page.route('**/dense/*', (route) => route.fulfill({ path: join(scene, new URL(route.request().url()).pathname.split('/').pop()) }));
+  let requests = 0, fetched = 0;
+  await page.route('**/dense/*', (route) => {
+    const path = join(scene, new URL(route.request().url()).pathname.split('/').pop()), range = /^bytes=(\d+)-(\d+)$/.exec(route.request().headers().range ?? '');
+    if (!range) return route.fulfill({ path });
+    const [from, last] = range.slice(1).map(Number), body = Buffer.alloc(last + 1 - from), file = openSync(path, 'r');
+    readSync(file, body, 0, body.length, from);
+    closeSync(file);
+    ++requests; fetched += body.length;
+    return route.fulfill({ status: 206, body, headers: { 'Content-Range': `bytes ${from}-${last}/*` } });
+  });
   for (let tries = 0; ; ++tries)
     try { await page.goto(`http://127.0.0.1:${port}/?dense`); break; } catch (error) {
       if (tries === 20) throw error;
@@ -35,8 +45,52 @@ try {
     }
   console.log(JSON.stringify(await page.evaluate(() => window.ready)));
   const middle = (list, part = .5) => list.sort((a, b) => a - b)[Math.floor(list.length * part)].toFixed(2);
+  // All shots in turn, a frame for each picture of the screen, with this much room.
+  const play = async (name, room, images, rounds) => {
+    // The end of the last path first, so the start of the renderer is not part of the journey.
+    await page.evaluate(async ([room, images, shot, pose]) => {
+      window.denseOpen(true, true, room, images);
+      for (let i = 0; i < 40; ++i) await window.denseDraw(shot, pose, i === 0);
+    }, [room, images, shots - 1, frames - 1]);
+    for (let round = 0; round < rounds; ++round)
+      for (const [shot, title] of names.entries()) {
+        const seen = await page.evaluate(async ([shot, frames, stops]) => {
+          const out = { gaps: [], calls: [], used: 0, all: 0, waiting: 0, failed: 0, error: '', settled: 0, images: { used: 0, wanted: 0, waiting: 0, sharp: 0 }, pictures: [] }, canvas = document.querySelector('#view');
+          let last = 0;
+          for (let i = 0; i < frames; ++i) {
+            const now = await new Promise(requestAnimationFrame);
+            if (i) out.gaps.push(now - last);
+            last = now;
+            const start = performance.now();
+            window.denseFrame(shot, i, i === 0);
+            out.calls.push(performance.now() - start);
+            const state = window.denseState();
+            out.used = Math.max(out.used, state.used); out.all = state.all; out.waiting = Math.max(out.waiting, state.waiting);
+            out.failed = Math.max(out.failed, state.failed); out.error ||= state.error;
+            if (state.waiting || state.missing) out.settled = i + 1;
+            for (const kind of ['used', 'wanted', 'waiting']) out.images[kind] = Math.max(out.images[kind], state.images[kind]);
+            out.images.all = state.images.all; out.failed = Math.max(out.failed, state.images.failed); out.error ||= state.images.error;
+            if (state.images.waiting) out.images.sharp = i + 1;
+            if (stops.includes(i)) out.pictures.push([i, canvas.toDataURL('image/png')]);
+          }
+          return out;
+        }, [shot, frames, name && round === rounds - 1 ? [5, 15, 30, 60, frames - 1] : []]);
+        for (const [i, url] of seen.pictures) writeFileSync(join(to, `${name}-${title}-${i}.png`), Buffer.from(url.split(',')[1], 'base64'));
+        const MiB = (bytes) => (bytes / 2 ** 20).toFixed(2);
+        console.log(`${(name || 'timed').padEnd(6)} ${title.padEnd(6)} processor ${middle(seen.calls)} longest ${middle(seen.calls, .9999)}  between frames ${middle(seen.gaps)} longest ${middle(seen.gaps, .9999)} ms, pieces ${MiB(seen.used)} of ${MiB(seen.all)} MiB with room for ${room}, at most ${seen.waiting} waiting, none after frame ${seen.settled}, images ${MiB(seen.images.used)} of ${MiB(seen.images.all)} MiB with room for ${images}, ${MiB(seen.images.wanted)} asked for, at most ${seen.images.waiting} waiting, none after frame ${seen.images.sharp}, ${seen.failed} failed ${seen.error}`);
+      }
+    console.log(`${requests} requests so far, ${(fetched / 2 ** 20).toFixed(1)} MiB`);
+  };
+  if (travel) {
+    await page.evaluate(() => window.denseOpen(true, true, 1024));
+    const { all, images: { quarter } } = await page.evaluate(() => window.denseState()), most = Math.floor(all / 4 / 2 ** 20);
+    await play('', most, quarter, 1);
+    await play('travel', most, quarter, 1);
+    if (quarter < 1024) for (const [name, room] of [['images', quarter], ['fits', quarter * 2.5]]) await play(name, 1024, room, 2);
+    await play('whole', 1024, 1024, 3);
+  }
   // With --time also without the test for hidden objects.
-  for (const kind of time ? ['ours-all', 'ours', 'clusters-all', 'clusters'] : ['ours', 'clusters']) {
+  if (!travel) for (const kind of time ? ['ours-all', 'ours', 'clusters-all', 'clusters'] : ['ours', 'clusters']) {
     await page.evaluate(([clusters, culling]) => window.denseOpen(clusters, culling), [kind.startsWith('clusters'), !kind.endsWith('-all')]);
     for (const [shot, name] of names.entries()) {
       if (time) {

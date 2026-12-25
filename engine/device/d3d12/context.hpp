@@ -55,6 +55,7 @@ class Context {
     UINT64 frequency = 0;
     bool raytracing = false;
     bool tearing = false;
+    bool notZeroed = false; // New memory can come without being cleared, which is quicker.
 
     // Submissions own all referenced resources until their fence completes.
     [[nodiscard]] UINT64 submit(List& list);

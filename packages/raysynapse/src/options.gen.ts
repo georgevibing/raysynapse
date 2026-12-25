@@ -1598,6 +1598,18 @@ export interface GeometryState {
    */
   readonly missing: number;
   /**
+   * Pieces that the picture looked for and that are not there yet. Coarser ones draw.
+   * @defaultValue 0
+   */
+  readonly waiting: number;
+  /**
+   * Those of them that a .pages file did not give. They are tried again.
+   * @defaultValue 0
+   */
+  readonly failed: number;
+  /** Why the last one failed, or empty. */
+  readonly error: string;
+  /**
    * Draws of the last view that it stood for, the camera's alone.
    * @defaultValue 0
    */
@@ -1650,6 +1662,42 @@ export interface CullingState {
    * @defaultValue 0
    */
   readonly bytes: number;
+}
+
+/** The images that stream. */
+export interface ImageState {
+  /**
+   * How many there are.
+   * @defaultValue 0
+   */
+  readonly images: number;
+  /**
+   * Those that draw with fewer levels than the last frames asked for.
+   * @defaultValue 0
+   */
+  readonly waiting: number;
+  /**
+   * Levels that a .pages file did not give. They are tried again.
+   * @defaultValue 0
+   */
+  readonly failed: number;
+  /**
+   * Bytes that all of them take on the graphics card.
+   * @defaultValue 0
+   */
+  readonly used: number;
+  /**
+   * Bytes that the last frames asked for.
+   * @defaultValue 0
+   */
+  readonly wanted: number;
+  /**
+   * Bytes that `Budget.textureBytes` leaves for them.
+   * @defaultValue 0
+   */
+  readonly room: number;
+  /** Why the last level failed, or empty. */
+  readonly error: string;
 }
 
 /**
@@ -1801,6 +1849,7 @@ export interface Structs {
   OutlineState: OutlineState;
   GeometryState: GeometryState;
   CullingState: CullingState;
+  ImageState: ImageState;
   LightPointState: LightPointState;
   OutputState: OutputState;
   ExposureReading: ExposureReading;
@@ -1808,7 +1857,7 @@ export interface Structs {
   TextureStats: TextureStats;
 }
 
-export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point';
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector';
 /** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
 export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
 
@@ -2235,6 +2284,9 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['used', 'u64'],
     ['working', 'u64'],
     ['missing', 'u32'],
+    ['waiting', 'u32'],
+    ['failed', 'u32'],
+    ['error', 'string'],
     ['draws', 'u32'],
     ['clusters', 'u32'],
     ['triangles', 'u32'],
@@ -2249,6 +2301,15 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['hidden', 'u32'],
     ['triangles', 'u32'],
     ['bytes', 'u64'],
+  ]],
+  ['ImageState', [
+    ['images', 'u32'],
+    ['waiting', 'u32'],
+    ['failed', 'u32'],
+    ['used', 'u64'],
+    ['wanted', 'u64'],
+    ['room', 'u64'],
+    ['error', 'string'],
   ]],
   ['LightPointState', [
     ['probes', 'bool'],

@@ -19,6 +19,7 @@
 #include <engine/render/lobes.hpp>
 #include <engine/render/material.hpp>
 #include <engine/render/shadow-pages.hpp>
+#include <engine/stage/images.hpp>
 #include <engine/stage/stage.hpp>
 
 #include <cstddef>
@@ -31,7 +32,7 @@
 #pragma clang diagnostic ignored "-Winvalid-offsetof"
 
 namespace package {
-enum class Kind : std::uint32_t { bool_, flag, i32, u32, u64, f32, f64, vec2, vec3, vec4, string, enum_, struct_, list, point };
+enum class Kind : std::uint32_t { bool_, flag, i32, u32, u64, f32, f64, vec2, vec3, vec4, string, enum_, struct_, list, point, view, vector };
 template <class T> consteval Kind kindOf() {
     using enum Kind;
     if constexpr (std::is_same_v<T, bool>) return bool_;
@@ -571,7 +572,7 @@ static_assert(complete<engine::gpu::OutlineState>({PACKAGE_FIELD(engine::gpu::Ou
 static_assert(kindOf<decltype(engine::gpu::OutlineState::draws)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::gpu::OutlineState::samples)>() == Kind::u32);
 
-static_assert(complete<engine::gpu::GeometryState>({PACKAGE_FIELD(engine::gpu::GeometryState, technique), PACKAGE_FIELD(engine::gpu::GeometryState, reason), PACKAGE_FIELD(engine::gpu::GeometryState, capacity), PACKAGE_FIELD(engine::gpu::GeometryState, used), PACKAGE_FIELD(engine::gpu::GeometryState, working), PACKAGE_FIELD(engine::gpu::GeometryState, missing), PACKAGE_FIELD(engine::gpu::GeometryState, draws), PACKAGE_FIELD(engine::gpu::GeometryState, clusters), PACKAGE_FIELD(engine::gpu::GeometryState, triangles), PACKAGE_FIELD(engine::gpu::GeometryState, coarser), PACKAGE_FIELD(engine::gpu::GeometryState, coarserShadows), PACKAGE_FIELD(engine::gpu::GeometryState, full)}),
+static_assert(complete<engine::gpu::GeometryState>({PACKAGE_FIELD(engine::gpu::GeometryState, technique), PACKAGE_FIELD(engine::gpu::GeometryState, reason), PACKAGE_FIELD(engine::gpu::GeometryState, capacity), PACKAGE_FIELD(engine::gpu::GeometryState, used), PACKAGE_FIELD(engine::gpu::GeometryState, working), PACKAGE_FIELD(engine::gpu::GeometryState, missing), PACKAGE_FIELD(engine::gpu::GeometryState, waiting), PACKAGE_FIELD(engine::gpu::GeometryState, failed), PACKAGE_FIELD(engine::gpu::GeometryState, error), PACKAGE_FIELD(engine::gpu::GeometryState, draws), PACKAGE_FIELD(engine::gpu::GeometryState, clusters), PACKAGE_FIELD(engine::gpu::GeometryState, triangles), PACKAGE_FIELD(engine::gpu::GeometryState, coarser), PACKAGE_FIELD(engine::gpu::GeometryState, coarserShadows), PACKAGE_FIELD(engine::gpu::GeometryState, full)}),
               "packages/raysynapse/generate.mjs missed a field of engine::gpu::GeometryState");
 static_assert(kindOf<decltype(engine::gpu::GeometryState::technique)>() == Kind::enum_);
 static_assert(kindOf<decltype(engine::gpu::GeometryState::reason)>() == Kind::string);
@@ -579,6 +580,9 @@ static_assert(kindOf<decltype(engine::gpu::GeometryState::capacity)>() == Kind::
 static_assert(kindOf<decltype(engine::gpu::GeometryState::used)>() == Kind::u64);
 static_assert(kindOf<decltype(engine::gpu::GeometryState::working)>() == Kind::u64);
 static_assert(kindOf<decltype(engine::gpu::GeometryState::missing)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::gpu::GeometryState::waiting)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::gpu::GeometryState::failed)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::gpu::GeometryState::error)>() == Kind::string);
 static_assert(kindOf<decltype(engine::gpu::GeometryState::draws)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::gpu::GeometryState::clusters)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::gpu::GeometryState::triangles)>() == Kind::u32);
@@ -594,6 +598,16 @@ static_assert(kindOf<decltype(engine::gpu::CullingState::tested)>() == Kind::u32
 static_assert(kindOf<decltype(engine::gpu::CullingState::hidden)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::gpu::CullingState::triangles)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::gpu::CullingState::bytes)>() == Kind::u64);
+
+static_assert(complete<engine::stage::ImageState>({PACKAGE_FIELD(engine::stage::ImageState, images), PACKAGE_FIELD(engine::stage::ImageState, waiting), PACKAGE_FIELD(engine::stage::ImageState, failed), PACKAGE_FIELD(engine::stage::ImageState, used), PACKAGE_FIELD(engine::stage::ImageState, wanted), PACKAGE_FIELD(engine::stage::ImageState, room), PACKAGE_FIELD(engine::stage::ImageState, error)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::stage::ImageState");
+static_assert(kindOf<decltype(engine::stage::ImageState::images)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::stage::ImageState::waiting)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::stage::ImageState::failed)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::stage::ImageState::used)>() == Kind::u64);
+static_assert(kindOf<decltype(engine::stage::ImageState::wanted)>() == Kind::u64);
+static_assert(kindOf<decltype(engine::stage::ImageState::room)>() == Kind::u64);
+static_assert(kindOf<decltype(engine::stage::ImageState::error)>() == Kind::string);
 
 static_assert(complete<engine::gpu::LightPointState>({PACKAGE_FIELD(engine::gpu::LightPointState, probes), PACKAGE_FIELD(engine::gpu::LightPointState, occlusion)}),
               "packages/raysynapse/generate.mjs missed a field of engine::gpu::LightPointState");
@@ -672,8 +686,9 @@ inline constexpr std::uint32_t layout[]{
     sizeof(engine::gpu::TemporalState), std::uint32_t(offsetof(engine::gpu::TemporalState, scale)), std::uint32_t(offsetof(engine::gpu::TemporalState, width)), std::uint32_t(offsetof(engine::gpu::TemporalState, height)), std::uint32_t(offsetof(engine::gpu::TemporalState, technique)), std::uint32_t(offsetof(engine::gpu::TemporalState, historyBytes)), std::uint32_t(offsetof(engine::gpu::TemporalState, receiverHistory)), std::uint32_t(offsetof(engine::gpu::TemporalState, coverage)), std::uint32_t(offsetof(engine::gpu::TemporalState, recovering)), std::uint32_t(offsetof(engine::gpu::TemporalState, splitCoverage)), std::uint32_t(offsetof(engine::gpu::TemporalState, solidFallback)), std::uint32_t(offsetof(engine::gpu::TemporalState, radialCoverage)), std::uint32_t(offsetof(engine::gpu::TemporalState, historyFrames)),
     sizeof(engine::gpu::ReflectionState), std::uint32_t(offsetof(engine::gpu::ReflectionState, technique)), std::uint32_t(offsetof(engine::gpu::ReflectionState, probe)), std::uint32_t(offsetof(engine::gpu::ReflectionState, target)), std::uint32_t(offsetof(engine::gpu::ReflectionState, plane)), std::uint32_t(offsetof(engine::gpu::ReflectionState, roughFallback)), std::uint32_t(offsetof(engine::gpu::ReflectionState, glassFallback)), std::uint32_t(offsetof(engine::gpu::ReflectionState, movingMirror)), std::uint32_t(offsetof(engine::gpu::ReflectionState, draws)), std::uint32_t(offsetof(engine::gpu::ReflectionState, triangles)),
     sizeof(engine::gpu::OutlineState), std::uint32_t(offsetof(engine::gpu::OutlineState, draws)), std::uint32_t(offsetof(engine::gpu::OutlineState, samples)),
-    sizeof(engine::gpu::GeometryState), std::uint32_t(offsetof(engine::gpu::GeometryState, technique)), std::uint32_t(offsetof(engine::gpu::GeometryState, reason)), std::uint32_t(offsetof(engine::gpu::GeometryState, capacity)), std::uint32_t(offsetof(engine::gpu::GeometryState, used)), std::uint32_t(offsetof(engine::gpu::GeometryState, working)), std::uint32_t(offsetof(engine::gpu::GeometryState, missing)), std::uint32_t(offsetof(engine::gpu::GeometryState, draws)), std::uint32_t(offsetof(engine::gpu::GeometryState, clusters)), std::uint32_t(offsetof(engine::gpu::GeometryState, triangles)), std::uint32_t(offsetof(engine::gpu::GeometryState, coarser)), std::uint32_t(offsetof(engine::gpu::GeometryState, coarserShadows)), std::uint32_t(offsetof(engine::gpu::GeometryState, full)),
+    sizeof(engine::gpu::GeometryState), std::uint32_t(offsetof(engine::gpu::GeometryState, technique)), std::uint32_t(offsetof(engine::gpu::GeometryState, reason)), std::uint32_t(offsetof(engine::gpu::GeometryState, capacity)), std::uint32_t(offsetof(engine::gpu::GeometryState, used)), std::uint32_t(offsetof(engine::gpu::GeometryState, working)), std::uint32_t(offsetof(engine::gpu::GeometryState, missing)), std::uint32_t(offsetof(engine::gpu::GeometryState, waiting)), std::uint32_t(offsetof(engine::gpu::GeometryState, failed)), std::uint32_t(offsetof(engine::gpu::GeometryState, error)), std::uint32_t(offsetof(engine::gpu::GeometryState, draws)), std::uint32_t(offsetof(engine::gpu::GeometryState, clusters)), std::uint32_t(offsetof(engine::gpu::GeometryState, triangles)), std::uint32_t(offsetof(engine::gpu::GeometryState, coarser)), std::uint32_t(offsetof(engine::gpu::GeometryState, coarserShadows)), std::uint32_t(offsetof(engine::gpu::GeometryState, full)),
     sizeof(engine::gpu::CullingState), std::uint32_t(offsetof(engine::gpu::CullingState, technique)), std::uint32_t(offsetof(engine::gpu::CullingState, reason)), std::uint32_t(offsetof(engine::gpu::CullingState, tested)), std::uint32_t(offsetof(engine::gpu::CullingState, hidden)), std::uint32_t(offsetof(engine::gpu::CullingState, triangles)), std::uint32_t(offsetof(engine::gpu::CullingState, bytes)),
+    sizeof(engine::stage::ImageState), std::uint32_t(offsetof(engine::stage::ImageState, images)), std::uint32_t(offsetof(engine::stage::ImageState, waiting)), std::uint32_t(offsetof(engine::stage::ImageState, failed)), std::uint32_t(offsetof(engine::stage::ImageState, used)), std::uint32_t(offsetof(engine::stage::ImageState, wanted)), std::uint32_t(offsetof(engine::stage::ImageState, room)), std::uint32_t(offsetof(engine::stage::ImageState, error)),
     sizeof(engine::gpu::LightPointState), std::uint32_t(offsetof(engine::gpu::LightPointState, probes)), std::uint32_t(offsetof(engine::gpu::LightPointState, occlusion)),
     sizeof(engine::gpu::OutputState), std::uint32_t(offsetof(engine::gpu::OutputState, hdr)), std::uint32_t(offsetof(engine::gpu::OutputState, format)), std::uint32_t(offsetof(engine::gpu::OutputState, paperWhite)), std::uint32_t(offsetof(engine::gpu::OutputState, peak)), std::uint32_t(offsetof(engine::gpu::OutputState, displayPeak)), std::uint32_t(offsetof(engine::gpu::OutputState, reason)),
     sizeof(engine::gpu::ExposureReading), std::uint32_t(offsetof(engine::gpu::ExposureReading, ev100)), std::uint32_t(offsetof(engine::gpu::ExposureReading, gain)), std::uint32_t(offsetof(engine::gpu::ExposureReading, metered)), std::uint32_t(offsetof(engine::gpu::ExposureReading, frame)),
@@ -837,22 +852,26 @@ inline const void* defaults(unsigned index) {
         return &value;
     }
     case 38: {
-        static const engine::gpu::LightPointState value{};
+        static const engine::stage::ImageState value{};
         return &value;
     }
     case 39: {
-        static const engine::gpu::OutputState value{};
+        static const engine::gpu::LightPointState value{};
         return &value;
     }
     case 40: {
-        static const engine::gpu::ExposureReading value{};
+        static const engine::gpu::OutputState value{};
         return &value;
     }
     case 41: {
-        static const engine::gpu::RasterStorage value{};
+        static const engine::gpu::ExposureReading value{};
         return &value;
     }
     case 42: {
+        static const engine::gpu::RasterStorage value{};
+        return &value;
+    }
+    case 43: {
         static const engine::gpu::TextureStats value{};
         return &value;
     }

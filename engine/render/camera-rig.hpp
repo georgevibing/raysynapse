@@ -86,14 +86,14 @@ struct State {
     glm::vec3 eye{0, 2, 6};
     float yaw = 0, pitch = 0;
     float roll = 0; // Leans the camera to the right.
-    Lens lens;
+    Lens lens{};
     float orthoHeight = 0; // A positive height in metres draws without perspective.
     // The point the camera turns around. A blend between two cameras around one point curves around it.
-    std::optional<glm::vec3> pivot;
+    std::optional<glm::vec3> pivot{};
     // What must stay in sight when it is not in the middle, like the player in a fight. Without it the pivot must.
-    std::optional<glm::vec3> sight;
+    std::optional<glm::vec3> sight{};
     // The point in the world that is sharp when the lens has a stop. Without it the one in sight is.
-    std::optional<glm::vec3> focus;
+    std::optional<glm::vec3> focus{};
     float handheld = 0; // 1 moves the picture like a camera on a shoulder. 0 is a tripod.
     bool walls = false; // Keep `sight` in sight. Director::walls says what is in the way.
     std::uint64_t jumps = 0; // Raise it when this camera jumps to another place. The picture then cuts.
@@ -197,7 +197,7 @@ struct Orbit {
     // under a person of 1.7 m. For a first-person view use -1.5 and 1.5.
     float lowest = -1.3f, highest = .14f;
     float yaw = 0, pitch = -.35f;
-    Lens lens;
+    Lens lens{};
     bool walls = true; // Comes closer when something is in the way. See Director::walls.
     float roam = 0;    // The subject can move this far, in metres, before the camera follows.
     float recentre = 0; // Seconds without look input until it turns behind a moving subject. 0 never does.
@@ -295,7 +295,7 @@ struct Fly {
     glm::vec3 eye{0, 2, 6};
     float yaw = 0, pitch = 0;
     float speed = 5; // Metres per second.
-    Lens lens;
+    Lens lens{};
 
     void begin(const State& at) { eye = at.eye, yaw = at.yaw, pitch = std::clamp(at.pitch, -1.5f, 1.5f), lens = at.lens; }
     // `move` goes right, up and forward, each from -1 to 1.

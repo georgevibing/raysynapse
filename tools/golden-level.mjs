@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
-// The frozen LEVEL001 fixture, tests/fixtures/golden/v1-level.level. It embeds the frozen
+// The frozen LEVEL001 fixtures. tests/fixtures/golden/v1-shots.level has two film shots in the optional
+// SHOT chunk and no model. The other is tests/fixtures/golden/v1-level.level. It embeds the frozen
 // v2-studio.pack twice, so it does not change when the glTF compiler does. tools/golden-v2.test.mjs
 // checks that writeLevel still writes these bytes; tests/golden-tests.cpp reads them.
 //   node tools/golden-level.mjs tests/fixtures/golden/v1-level.level --tool-revision "<revision>"
+//   node tools/golden-level.mjs tests/fixtures/golden/v1-shots.level --tool-revision "<revision>"
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { writeLevel } from '../engine/animation/level.mjs';
+import { shotSection } from '../engine/animation/shots.mjs';
 
 const GOLDEN = resolve(import.meta.dirname, '../tests/fixtures/golden');
 const at = (x, y, z) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
@@ -53,11 +56,26 @@ export function goldenLevel(toolRevision) {
   }, { toolRevision });
 }
 
+export function goldenShots(toolRevision) {
+  const place = at(0, 1.5, 6), node = (name, camera) => ({ name, parent: -1, local: place, world: place, model: -1, light: -1, camera, properties: [] });
+  return writeLevel({
+    name: 'Golden film', models: [], lights: [], nodes: [node('Arrive', 0), node('Hold', 0)],
+    cameras: [{ name: 'Wide', type: 'perspective', yfov: 0.6, aspect: 16 / 9, znear: 0.1, zfar: 100 }],
+    extensions: shotSection([
+      { name: 'Arrive', node: 0, seconds: 0, handheld: 0.5, frame: 16 / 9, keys: [
+        { at: 0, eye: [0, 1.5, 6], target: [0, 1, 0], roll: 0, focal: 35, stop: 0 },
+        { at: 1.5, eye: [2, 1.75, 4], target: [0, 1, 0], roll: 0.125, focal: 50, stop: 2.8 },
+        { at: 3, eye: [3, 2, 1], target: [0, 1.25, 0], roll: 0.25, focal: 85, stop: 2 }] },
+      { name: 'Hold', node: 1, seconds: 2, handheld: 0, frame: 0, keys: [{ at: 0, eye: [0, 1.5, 6], target: [0, 1.5, 0], roll: 0, focal: 24, stop: 4 }] },
+    ]),
+  }, { toolRevision });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [output, flag, revision] = process.argv.slice(2);
   if (!output || flag !== '--tool-revision' || !revision) {
     console.error('Usage: node tools/golden-level.mjs <out.level> --tool-revision <revision>');
     process.exit(2);
   }
-  writeFileSync(output, goldenLevel(revision));
+  writeFileSync(output, output.endsWith('v1-shots.level') ? goldenShots(revision) : goldenLevel(revision));
 }

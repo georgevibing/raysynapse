@@ -14,6 +14,7 @@ struct Frame {
     uint4 lists;   // Where the groups, the later records and the later clusters start in items, and end.
     uint4 tree;    // Where the meshes, the records and the page table start in tree, in uint4. The triangles to aim for while
                    // the error is at most SPARED times what was asked.
+    uint4 asks;    // Where the pages start in counters, 0 while all of them are there.
     float4 screen; // Drawn pixels or texels, 1 with reversed depth, and 1 when the depth of the last frame is of use. -1 for
                    // shadows, which have one round.
     uint4 mips[16]; // Of the pyramid: start, width, height.
@@ -36,7 +37,8 @@ static const uint TRIES=19; // How often a round began again.
 static const uint SERIAL=20; // The number of the frame, for the processor.
 static const uint SEEDS=21;  // Entries of the first queue, for the processor.
 static const uint SHOWN=22;  // Triangles that the draws got, for the processor.
-static const uint BINS=23;
+static const uint LACKED=23; // Clusters that stand for finer ones that are not there yet, for the processor.
+static const uint BINS=24;
 // Places in `args`, in words.
 static const uint RECORD_ARGS=0,GROUP_ARGS=4,LATER_ARGS=8,INDEX_ARGS=12;
 // Copies of the counters that every thread of a step reads. A browser turns each read of an atomic number into a
@@ -130,6 +132,15 @@ bool replaced(uint view,Entry e,float4 sphere,float error) {
     return fits(frame.views[view],sphereOf(instances[e.place.x].world,e.scale.z,sphere),seen);
 }
 void full(uint list) { counters[FULL].or(1u<<list); }
+// Tell the processor that a view looks for the page of a group, and how much more error than asked shows without it.
+// Shadows count half.
+void ask(uint view,Entry e,Record r) {
+    View v=frame.views[view];
+    float4 s=sphereOf(instances[e.place.x].world,e.scale.z,float4(r.sphere.xyz,r.sphere.w+asfloat(e.place.w)));
+    float w=abs(v.vp.apply(float4(s.xyz,1)).w),depth=max(w-v.depths.w*s.w,1e-3*w+1e-6);
+    float error=min(asfloat(r.rest.x),1e20)*(view==0 ? e.scale.x : .5*e.scale.y)*v.depths.z/depth;
+    counters[frame.asks.x+meshAt(e.place.y).records.w+r.rest.z].max(uint(clamp(error*256.,1.,4e9)));
+}
 
 // One cluster of a group: `draw` names its entry and its view and bin.
 void test(uint2 draw,uint record,uint number) {
@@ -144,7 +155,8 @@ void test(uint2 draw,uint record,uint number) {
     float4 sphere=asfloat(uint4(pool[head+4],pool[head+5],pool[head+6],pool[head+7]));
     uint finer=pool[head+12];
     // Something finer replaces it, if that is there.
-    if(!replaced(view,e,sphere,asfloat(pool[head+8])) && finer!=NONE && pageAt(m.records.w+finer)!=NONE) return;
+    bool wanted=finer!=NONE && !replaced(view,e,sphere,asfloat(pool[head+8]));
+    if(wanted && pageAt(m.records.w+finer)!=NONE) return;
     bool later;
     if(gone(view,e,bounds,later)) return;
     if(later) {
@@ -155,6 +167,7 @@ void test(uint2 draw,uint record,uint number) {
     }
     uint slot=counters[DRAWN_TAIL].add(1);
     if(slot>=frame.sizes.z) { full(4); return; }
+    if(wanted) counters[LACKED].add(1);
     uint size=pool[head+9],triangles=size&0xffffu,bin=draw.y&0xffffu;
     Drawn d;
     d.place=uint4(e.place.x,page+pool[head+10],head*2654435761u,view|e.place.z<<16);
@@ -188,6 +201,7 @@ void clusterRecords(uint3 at:SV_GroupID,uint thread:SV_GroupIndex) {
         uint slot=counters[GROUP_TAIL].add(1);
         if(slot<frame.lists.y-frame.lists.x) items[frame.lists.x+slot]=uint4(item.xy,number,r.rest.y&~GROUP);
         else full(1);
+        if(frame.asks.x!=0) ask(view,e,r);
         return;
     }
     uint slot=counters[QUEUE_TAIL].add(1);
@@ -307,6 +321,7 @@ void clusterRetry() {
     counters[COARSER].store(asuint(max(slim,1.15*more)));
     counters[TRIES].add(1);
     counters[FULL].store(0);
+    counters[LACKED].store(0);
     [loop] for(uint k=0;k<frame.sizes.x;++k) counters[BINS+first+k].store(0);
     uint tail=counters[QUEUE_BASE].load(),group=counters[GROUP_BASE].load();
     counters[QUEUE_TAIL].store(tail);

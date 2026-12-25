@@ -6,7 +6,7 @@ import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isModel } from '../../engine/assets/convert.mjs';
 import { coded } from './errors.mjs';
-import { failure, ImportError, importForGame, importLevelForGame, levelReport, readGame, report } from './import.mjs';
+import { failure, ImportError, importForGame, importLevelForGame, levelReport, pagesBeside, readGame, report } from './import.mjs';
 
 // Each line names a pack. The installed list can add the player's actions after tabs.
 function roster(folder) {
@@ -27,6 +27,13 @@ export function modelsOf(project) {
   const file = join(project, 'CMakeLists.txt'), names = readdirSync(join(project, 'models')).sort();
   const kinds = (existsSync(file) && /^set\(MODEL_KINDS ([^)]*)\)/m.exec(readFileSync(file, 'utf8'))?.[1].trim().split(/\s+/)) || ['glb'];
   return names.filter((name) => isModel(name) && kinds.includes(extname(name).slice(1).toLowerCase()) && (/\.glb$/i.test(name) || !names.includes(name.replace(/\.\w+$/, '.glb'))));
+}
+
+// What the project's CMakeLists.txt asks of every import.
+export function settingsOf(project) {
+  const file = join(project, 'CMakeLists.txt'), text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const on = (name, usual) => ({ ON: true, OFF: false })[new RegExp(`^set\\(${name} (ON|OFF)\\)`, 'm').exec(text)?.[1]] ?? usual;
+  return { stream: on('GAME_STREAM_MODELS', false), ...(on('GAME_VIRTUAL_GEOMETRY', true) ? {} : { virtualGeometry: false }) };
 }
 
 // levels.txt names each imported level. Projects made before levels have none.
@@ -149,7 +156,7 @@ export async function refreshModels(project, stage, output, actions, cache, log,
   try {
     const { player } = readGame(project);
     const models = join(project, 'models');
-    const names = modelsOf(project);
+    const names = modelsOf(project), settings = settingsOf(project);
     // The pictures and material files that a model can name. A .glb holds its own.
     const others = readdirSync(models, { recursive: true }).map(String).filter((name) => !isModel(name)).sort().map((name) => [name, stamp(join(models, name))]).filter(([, at]) => at);
     mkdirSync(stage, { recursive: true });
@@ -174,7 +181,7 @@ export async function refreshModels(project, stage, output, actions, cache, log,
           old.sidecar && old.sidecar === stamp(sidecar)) {
         if (old.installed && old.installed === stamp(join(output, file))) retained.add(file);
       } else {
-        const result = await importForGame(source, pack, project);
+        const result = await importForGame(source, pack, project, settings);
         for (const line of report(importing, result)) log(line);
       }
       if (input !== stamp(source)) throw coded(new ImportError('The source changed during import. Save it again.'), 'RS-IMPORT-PUBLISH', { stage: 'import', file: importing });
@@ -200,7 +207,7 @@ export async function refreshModels(project, stage, output, actions, cache, log,
       if (hash === old?.hash && old.pack && old.pack === stamp(level)) {
         if (old.installed && old.installed === stamp(join(output, file))) retained.add(file);
       } else {
-        for (const line of levelReport(importing, await importLevelForGame(source, level))) log(line);
+        for (const line of levelReport(importing, await importLevelForGame(source, level, settings))) log(line);
       }
       if (input !== stamp(source)) throw coded(new ImportError('The source changed during import. Save it again.'), 'RS-IMPORT-PUBLISH', { stage: 'import', file: importing });
       next.set(importing, { input, hash, pack: stamp(level), file });
@@ -233,7 +240,9 @@ export function publishModels(stage, output, project, required, retained = new S
   const extra = game ? { 'scene.txt': describeScene(names, stage, game, levels) } : {};
   // Projects made before levels have no levels.txt and get none.
   if (existsSync(join(stage, 'levels.txt'))) extra['levels.txt'] = levels.map((name) => name + '\n').join('');
-  const updates = [...names, ...levels].filter(name => !retained.has(name));
+  // With the detail that streams, for those that have some.
+  const updates = [...names, ...levels].filter(name => !retained.has(name))
+    .flatMap((name) => (existsSync(join(stage, pagesBeside(name))) ? [name, pagesBeside(name)] : [name]));
   const old = [...(existsSync(join(output, 'list.txt')) ? roster(output) : []), ...levelRoster(output)];
   mkdirSync(output, { recursive: true });
   const pending = mkdtempSync(join(output, '.pending-'));
@@ -250,8 +259,8 @@ export function publishModels(stage, output, project, required, retained = new S
     mkdirSync(backup);
     // Keep the last working files until the list is installed. Ignore files
     // outside the old and new sets, including any user-created directories.
-    for (const name of new Set([...old, ...names, ...levels, 'list.txt', 'scene.txt', 'levels.txt'])) {
-      if (retained.has(name)) continue;
+    const models = [...new Set([...old, ...names, ...levels])].filter((name) => !retained.has(name));
+    for (const name of [...models, ...models.map(pagesBeside), 'list.txt', 'scene.txt', 'levels.txt']) {
       const file = join(output, name);
       const info = lstatSync(file, { throwIfNoEntry: false });
       if (!info) continue;

@@ -146,6 +146,7 @@ struct StateSnapshot {
     bool hasLevel = false;
     std::string levelName, levelCamera;
     std::uint32_t levelModels = 0, levelPlacements = 0, levelLights = 0, levelCameras = 0;
+    engine::stage::ImageState images; // Of models that leave the detail of their images in a file.
 };
 
 inline void fillState(StateSnapshot& out, const World& world, const Observed& observed,
@@ -161,6 +162,7 @@ inline void fillState(StateSnapshot& out, const World& world, const Observed& ob
     out.ambientOcclusion = observed.ambientOcclusion;
     out.screenReflections = observed.screenReflections;
     out.fog = observed.fog;
+    out.images = world.stage.images();
     out.hostOverlay = detail::observedHud().hostOverlay;
     out.problemChannel = detail::observedHud().problemChannel;
     out.hudLines = detail::observedHud().lines;
@@ -295,7 +297,7 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += ",\"geometry\":"; // What Quality::virtualGeometry does, and what is in its way.
     appendJsonString(out, geometry.technique == Geometry::clusters ? "clusters" : geometry.technique == Geometry::levels ? "levels" : "off");
     out += ",\"geometryReason\":";
-    appendJsonString(out, geometry.reason);
+    appendJsonString(out, geometry.reason.empty() ? geometry.error : geometry.reason);
     const auto culling = game.renderer().occlusionCulling();
     out += ",\"culling\":"; // Whether objects behind others are left out, and what is in the way.
     appendJsonString(out, culling.technique == engine::gpu::CullingTechnique::occlusion ? "occlusion" : "view");
@@ -305,6 +307,10 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";
     appendJsonString(out, uploadedFormats);
+    out += ",\"images\":{\"streaming\":" + std::to_string(snap.images.images) + ",\"waiting\":" + std::to_string(snap.images.waiting) +
+           ",\"failed\":" + std::to_string(snap.images.failed) + ",\"error\":";
+    appendJsonString(out, snap.images.error);
+    out += '}';
     const auto temporal = game.renderer().temporalState();
     using Technique = engine::gpu::TemporalTechnique;
     out += ",\"temporal\":";

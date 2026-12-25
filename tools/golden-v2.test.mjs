@@ -13,7 +13,7 @@ import { writePack } from '../engine/assets/pack.mjs';
 import { decodeLevel } from '../engine/animation/level.mjs';
 import { writeRig } from '../engine/animation/pack.mjs';
 import { bakeSurfaces } from '../examples/game/bake-surfaces.mjs';
-import { goldenLevel } from './golden-level.mjs';
+import { goldenLevel, goldenShots } from './golden-level.mjs';
 import { decodeRigPack, decodeScenePack } from './pack-decode.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -192,6 +192,18 @@ test('writeLevel reproduces the frozen LEVEL001 fixture byte-for-byte and decode
   assert.throws(() => decodeLevel(thenRequired, 'v1-level.level'), /requires unsupported extension 'MUST' v1/);
   assert.throws(() => decodeLevel(filled.subarray(0, filled.length - 1), 'v1-level.level'), /v1-level\.level/);
   for (let cut = 0; cut < frozen.length; cut += 7) assert.throws(() => decodeLevel(frozen.subarray(0, cut), 'v1-level.level'), /v1-level\.level/);
+});
+
+test('writeLevel reproduces the frozen film shots byte-for-byte, and a reader that does not know them skips them', () => {
+  const frozen = readFileSync(join(GOLDEN, 'v1-shots.level'));
+  assert.ok(goldenShots(readV2ToolRevision(frozen, 'LEVEL001', 'v1-shots.level')).equals(frozen), 'the film shots drifted from frozen tests/fixtures/golden/v1-shots.level');
+  const { shots, skippedOptionalExtensions } = decodeLevel(frozen, 'v1-shots.level');
+  assert.deepEqual(shots.map((s) => [s.name, s.node, s.seconds, s.keys.length]), [['Arrive', 0, 0, 3], ['Hold', 1, 2, 1]]);
+  assert.equal(skippedOptionalExtensions, 0);
+  const later = Buffer.from(frozen), tag = later.indexOf('SHOT');
+  later.writeUInt32LE(2, tag + 4); // A later version of the chunk.
+  assert.equal(decodeLevel(later, 'v1-shots.level').skippedOptionalExtensions, 1);
+  for (let cut = 0; cut < frozen.length; ++cut) assert.throws(() => decodeLevel(frozen.subarray(0, cut), 'v1-shots.level'), /v1-shots\.level/);
 });
 
 test('examples/game/bake-surfaces.mjs rejects truncations, bad header/chunk flags and bit flips cleanly (M6)', () => {

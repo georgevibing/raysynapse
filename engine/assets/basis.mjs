@@ -13,7 +13,11 @@ import { compileFunction } from 'node:vm';
 export const BASIS = Object.freeze({
   version: 'v1_50_0_2',
   commit: 'b76a431c6a39c07fe8bb2edf1cbf44781150ed6b',
-  baseUrl: 'https://raw.githubusercontent.com/BinomialLLC/basis_universal/b76a431c6a39c07fe8bb2edf1cbf44781150ed6b/',
+  // The same files from two servers. The hashes below decide, not the address.
+  addresses: Object.freeze([
+    'https://raw.githubusercontent.com/BinomialLLC/basis_universal/b76a431c6a39c07fe8bb2edf1cbf44781150ed6b/',
+    'https://cdn.jsdelivr.net/gh/BinomialLLC/basis_universal@b76a431c6a39c07fe8bb2edf1cbf44781150ed6b/',
+  ]),
   files: Object.freeze({
     transcoder: Object.freeze([
       ['webgl/transcoder/build/basis_transcoder.js', 'basis_transcoder.js', '8478b5b6d6b74e7d3082b89f6417321d8d1dc0307f2b30d4484bb11b441696a1'],
@@ -136,15 +140,19 @@ async function fetchPinned(dir, list, { offline = process.env.RAYSYNAPSE_OFFLINE
       );
     }
     mkdirSync(dirname(dest), { recursive: true });
-    const url = BASIS.baseUrl + remotePath;
-    let reply;
+    let reply, url, lost;
     try {
-      // The server is busy at times and answers a moment later.
+      // A server is busy at times. The other one has the same file, and a moment later both may answer.
       for (const wait of [2, 6, 20, 0]) {
-        reply = await fetch(url).catch((error) => { if (!wait) throw error; });
-        if (!wait || (reply && reply.status !== 429 && reply.status < 500)) break;
+        for (const address of BASIS.addresses) {
+          url = address + remotePath, reply = undefined;
+          reply = await fetch(url).catch((error) => { lost = error; });
+          if (reply?.ok) break;
+        }
+        if (reply?.ok || !wait) break;
         await new Promise((resume) => setTimeout(resume, wait * 1000));
       }
+      if (!reply) throw lost;
     } catch (error) {
       throw new Error(
         `Cannot download Basis Universal file ${localName} into ${dir} (${error?.cause?.code ?? error?.message ?? error}). ` +
@@ -221,7 +229,23 @@ export async function fetchAllBasis({ cacheDir, offline } = {}) {
 // Encode one RGBA8 mip level into raw UASTC 4x4 LDR blocks (16 bytes per 4x4 block).
 // Uses level 3 (cPackUASTCLevelSlower, no RDO) for linear normal/ORM maps and level 2 for sRGB colour.
 // Deterministic for identical inputs and options.
-export function encodeUastcMip(encoder, rgba, width, height, { srgb = false, flags } = {}) {
+export const encodeUastcMip = (encoder, rgba, width, height, options) => encodeMip(encoder, rgba, width, height, options).blocks;
+
+// The same universal blocks, and the BC7 blocks that they become on a desktop graphics card.
+export function encodeMipTwice(encoder, rgba, width, height, options) {
+  const { blocks, file } = encodeMip(encoder, rgba, width, height, options), ktx = new encoder.KTX2File(file);
+  try {
+    assert(ktx.isValid() && ktx.startTranscoding(), 'Invalid Basis stream');
+    const target = encoder.transcoder_texture_format.cTFBC7_RGBA.value, bc7 = new Uint8Array(ktx.getImageTranscodedSizeInBytes(0, 0, 0, target));
+    assert(bc7.length === blocks.length && ktx.transcodeImage(bc7, 0, 0, 0, target, 0, -1, -1), 'Cannot transcode BC7 mip');
+    return { blocks, bc7 };
+  } finally {
+    ktx.close();
+    ktx.delete();
+  }
+}
+
+function encodeMip(encoder, rgba, width, height, { srgb = false, flags } = {}) {
   const level = flags ?? (srgb ? 2 : 3);
   assert(rgba.byteLength === width * height * 4, 'Expected tightly packed RGBA8 mip pixels');
   const raw = rgba instanceof Uint8Array && rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength
@@ -249,7 +273,7 @@ export function encodeUastcMip(encoder, rgba, width, height, { srgb = false, fla
     const offset = Number(view.getBigUint64(80, true));
     const byteLength = Number(view.getBigUint64(88, true));
     assert.equal(byteLength, blockBytes, 'Unexpected UASTC block byte length');
-    return new Uint8Array(out.slice(offset, offset + byteLength));
+    return { blocks: new Uint8Array(out.slice(offset, offset + byteLength)), file: out.slice(0, written) };
   } finally {
     enc.delete();
   }

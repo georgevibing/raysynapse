@@ -3,3 +3,4 @@
 export const clustersReady = Promise.resolve();
 export const dense = () => false;
 export const clusterMesh = () => { throw Error('The page makes no clusters. Import a pack ahead of time'); };
+export const cutClusters = clusterMesh;

@@ -40,7 +40,7 @@ sounds.pitch(motor, .7f + .4f * speed, .2f);
 sounds.stop(motor, .5f);                  // Fade out for half a second.
 ```
 
-A voice that has ended ignores these calls and they return false. It never touches another sound.
+A voice that has ended ignores these calls and they return false. It never touches another sound. For steps, shots and engines see [sounds that feel alive](sound-feel.md).
 
 | `Play` option | Meaning | Default |
 |---|---|---|
@@ -52,6 +52,7 @@ A voice that has ended ignores these calls and they return false. It never touch
 | `loop` | Repeat between the loop points of the file, or all of it | false |
 | `fade`, `delay`, `from` | Seconds to fade in, to wait and to skip | 0 |
 | `paused` | Start with `resume` | false |
+| `when` | Start on a [beat of the music](music.md#follow-the-beat) | `now` |
 | `group` | What it is turned down with | `groups::effects` |
 
 ### Set the volume of music, effects and speech
@@ -63,11 +64,11 @@ sounds.volume(sound::groups::music, .4f);
 sounds.pause(sound::groups::effects); // The menu is open. Music plays on.
 ```
 
-The groups are `all`, `music`, `effects`, `speech` and `menus`. Make your own with `sounds.group("engines")`. [Mixing](sound-mix.md) turns music down under speech.
+The groups are `all`, `music`, `effects`, `speech` and `menus`. Make your own with `sounds.group("engines")`. [Mixing](sound-mix.md) turns music down under speech, and [music](music.md) has calls of its own.
 
 ### Load before the first use
 
-A file is read when it is first played, in the background, and starts a moment later. Call `sounds.load("jump")` while the level loads and it starts at once. `load(name, bytes)` takes a file from memory, and replaces the sound of that name while the game runs.
+A file is read when it is first played, in the background, and starts a moment later. Call `sounds.load("jump")` while the level loads and it starts at once. `load(name, bytes)` takes a file from memory, and replaces the sound of that name while the game runs. [The Last Coal](../examples/last-coal/audio/README.md) downloads its tracks this way, after the player asks for sound. A page in [TypeScript](typescript.md#play-sound) loads all of its sounds by name.
 
 ### Tell the player when sound is blocked
 
@@ -78,20 +79,19 @@ if (sounds.state().status == sound::Status::blocked)
     hud.text("Click, tap or press a key for sound", {34, 195}, 18);
 ```
 
-`state()` also gives the reason in words, the speakers, the delay and the memory. `json()` gives the same to [tools and agents](agents.md).
+`sounds.why("jump")` says why [a sound is silent](sound-tools.md). `state()` also gives the reason in words, the speakers, the delay and the memory. `json()` gives the same to [tools and agents](agents.md).
 
 ## Cost
 
 - **Processor.** The mix runs beside the game, never in your frame. 64 sounds take less than 0.1 ms of every 21 ms, or 0.15 ms with changed pitch. The browser takes up to a half more.
-- **Memory.** A second of stereo takes 192 kB, whatever the size of the file. `Config::memory` allows 128 MB.
+- **Memory.** A second of stereo takes 192 kB, whatever the size of the file. Files over 20 seconds stay compressed and are [read while they play](music.md#cost). `Config::memory` allows 128 MB.
 - **Delay.** About 20 to 30 ms from `play` to the speakers, and one frame.
-- **Download.** About 120 kB in the browser.
+- **Download.** About 130 kB in the browser.
 
 ## Limits
 
 - **Formats.** WAV with 8 to 32 bits, Ogg Vorbis and MP3. No Opus, FLAC or AAC. Surround files fold down to stereo.
 - **Loops.** WAV and Ogg Vorbis repeat exactly. An MP3 does when its encoder wrote how much silence it added, as LAME does.
-- **Whole files.** Each file is unpacked into memory. Keep music short until streaming arrives.
 - **Voices.** 512 sounds at once, and the [64 most important](sound-voices.md) are heard.
 - **The game stops.** The mix fades out when `update` has not been called for a second, for example in a hidden tab, and goes on afterwards. `Config::keepPlaying` turns that off.
 - **iPhone.** The silent switch mutes the page.

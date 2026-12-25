@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { PNG } from 'pngjs';
 import { FORMAT, formatName, formatByteSize } from './formats.mjs';
 export { FORMAT, FORMAT_NAMES, formatName, formatByteSize } from './formats.mjs';
-import { encodeUastcMip, ensureBasisEncoder, ensureBasisTranscoder, inspectKtx2Header } from './basis.mjs';
+import { encodeMipTwice, encodeUastcMip, ensureBasisEncoder, ensureBasisTranscoder, inspectKtx2Header } from './basis.mjs';
+import { levelsAway } from './mips.mjs';
 
 // Compute per-device GPU bytes for a packed texture record.
 export function describeTextureCost(record) {
@@ -120,17 +121,22 @@ export function decodeKtx2ToRgba(basis, image, srgb) {
 // Encode an RGBA8/sRGB8 mip chain into universal UASTC 4x4 blocks when base
 // dimensions are 4x4 block-aligned. Non-block-aligned textures (including 1x1)
 // stay uncompressed so both D3D12 and WebGPU accept them without padding artefacts.
-export function compressMipsToUastc(basisEncoder, map, srgb, { flags = 2 } = {}) {
+// With `stream` the levels that go into a .pages file (mips.mjs) are in `bc7` as well.
+export function compressMipsToUastc(basisEncoder, map, srgb, { flags = 2, stream = false } = {}) {
   assert(basisEncoder, 'Basis encoder required for compressed textures');
   const { width, height, mips } = map;
   if (width % 4 !== 0 || height % 4 !== 0) {
     return { ...map, format: srgb ? FORMAT.srgb8 : FORMAT.rgba8 };
   }
-  const encodedMips = [];
+  const encodedMips = [], bc7 = [], away = stream ? levelsAway(map) : 0;
   let w = width,
     h = height;
   for (const mip of mips) {
-    encodedMips.push(encodeUastcMip(basisEncoder, mip, w, h, { srgb, flags }));
+    if (bc7.length < away) {
+      const both = encodeMipTwice(basisEncoder, mip, w, h, { srgb, flags });
+      encodedMips.push(both.blocks);
+      bc7.push(both.bc7);
+    } else encodedMips.push(encodeUastcMip(basisEncoder, mip, w, h, { srgb, flags }));
     w = Math.max(1, w >> 1);
     h = Math.max(1, h >> 1);
   }
@@ -140,6 +146,7 @@ export function compressMipsToUastc(basisEncoder, map, srgb, { flags = 2 } = {})
     height,
     format: srgb ? FORMAT.uastcsrgb : FORMAT.uastc,
     mips: encodedMips,
+    ...(away ? { bc7 } : {}),
   };
 }
 
@@ -201,7 +208,7 @@ export function decodePNG(source) {
 }
 
 export function texture(basis, source, srgb, options = {}) {
-  const { mode = 'fast', basisEncoder, legacyBc7 = false, originalMime } = options;
+  const { mode = 'fast', basisEncoder, legacyBc7 = false, originalMime, stream = false } = options;
   const sourceFormat = sourceFormatLabel(source, originalMime);
   const bytes = source.getImage();
   if (source.getMimeType() === 'image/ktx2') {
@@ -211,13 +218,13 @@ export function texture(basis, source, srgb, options = {}) {
     }
     const decoded = decodeKtx2ToRgba(basis, bytes, srgb);
     if (mode === 'compressed') {
-      return { ...compressMipsToUastc(basisEncoder, decoded, srgb), sourceFormat };
+      return { ...compressMipsToUastc(basisEncoder, decoded, srgb, { stream }), sourceFormat };
     }
     return { ...decoded, sourceFormat };
   }
   const map = pngMips(decodePNG(source), srgb);
   if (mode === 'compressed') {
-    return { ...compressMipsToUastc(basisEncoder, map, srgb), sourceFormat };
+    return { ...compressMipsToUastc(basisEncoder, map, srgb, { stream }), sourceFormat };
   }
   return { ...map, sourceFormat };
 }

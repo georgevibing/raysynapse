@@ -2,6 +2,120 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Read the detail of a model while you play
+
+25 December 2026 · [Virtual geometry](virtual-geometry.md#read-the-detail-while-you-play) · 1920 × 1080 · RTX 4090 · D3D12 and Chromium WebGPU
+
+**Outcome.** A model imported with `--stream` keeps its fine pieces and the large versions of its images in a `.pages` file, and the renderer reads what the camera needs. The limit of [the plan](engineering/dense-scenes.md#3-it-is-at-least-as-good-as-what-ships) holds on both backends: travel through four times the budget stays inside it, without a hole and without a wait above 33 ms.
+
+**The journey.** The three paths of the scan, 120 frames each, with a cut between them. The pieces take 89.5 MiB and have room for 22.
+
+| | Longest frame: street, roofs, close | Most memory | Reads that failed | Pictures with a hole |
+|---|---:|---:|---:|---:|
+| D3D12 at 60 Hz | 5.8, 10.0, 4.7 ms | 21.9 MiB | 0 | 0 of 15 |
+| Browser at 144 Hz | 7.1, 7.1, 7.1 ms | 21.9 MiB | 0 | 0 of 15 |
+
+The browser made about 1,700 requests for 171 MiB in that time. A hole is a pixel of sky where the whole model has stone.
+
+**How fast it gets sharp.** Changed blocks beside the whole model, at the worst of the three paths:
+
+| Frames after a cut | 5 | 15 | 30 | 60 | 119 |
+|---|---:|---:|---:|---:|---:|
+| D3D12 | 4.0% | 2.3% | 0.9% | 0.7% | 0.7% |
+| Browser | 3.2% | 2.6% | 1.2% | 0.2% | 0.9% |
+
+**The size.** The eight packs of the scan shrink from 197 MB to 9 MB, with 89 MB beside them. A trial game with a wall and a column of the scan downloads 10.6 MB before it starts, and 30 MB stay on the server.
+
+**Images.** The town in four stones, `painted`, has 96 images of 2,048 texels, 512 MiB as BC7. They have room for 128. The stone has hard pores of one to three texels, because a first version without them looked the same when it was blurred and proved nothing. The pieces have a quarter of their room at the same time.
+
+| | Longest frame: street, roofs, close | Most memory of images | Asked for | Reads that failed |
+|---|---:|---:|---:|---:|
+| D3D12 at 60 Hz | 13.0, 9.0, 8.0 ms | 127.9 MiB | 260, 172, 249 MiB | 0 |
+| Browser at 144 Hz, worst of 150 paths | 21.3 ms | 127.9 MiB | 260, 172, 249 MiB | 0 |
+
+The paths look along four districts at once and ask for more than there is. Beside the picture with all images in memory, at the worst of 15 places on both players:
+
+| Room for images | Pixels that differ by more than 2 of 255 | By more than 8 |
+|---|---:|---:|
+| 128 MiB, half of what the street asks for | 15.5% | 4.0% |
+| 320 MiB, enough | 0.007% | 0 |
+
+**Three things made frames wait.**
+
+- *Converting.* Universal blocks take 10 ms for each MiB. The file now has BC7 blocks beside them, and a device without BC7 converts 128 KiB a frame.
+- *Shrinking.* A cut took levels from 27 images at once, 124 ms. Levels now go only where another image needs the room.
+- *Memory.* About one path in seven had a frame above 20 ms, up to 65, while Windows found memory for a new image, and one browser path in 120 waited 97 ms. Both players now use the memory of replaced images again, up to 64 MiB. Afterwards the longest frames fell from between 13 and 21 ms to between 6 and 10 in 47 of 48 paths. The other one also had slow frames that sent nothing. On the merged version one path of the scan in 57 took 10.8 ms a frame with one of 162, right after the computer had compiled for minutes. The other 56 stayed under 18 ms and it did not come back, so its cause is open.
+
+**Review.** A second reader found eight faults in the first version, now fixed and tested. An image larger than the device takes stopped every later edit. So did a small `Budget::editBytes`. `retexture` failed while streamed images filled the budget. A level that never came could hold up the others. A device that refuses an image now gets a smaller one, and `stage.images()` says why.
+
+**What a browser game downloads.** The code for all this added 126 KB to the program of every browser game, also of those that stream nothing. A third of it was one sort compiled seven times. The lists now share one kind, which leaves 83 KB before compression. The [worlds](../examples/worlds/README.md) are built with the [smaller exceptions](build.md#build-a-smaller-browser-module) since then. That takes 318 KB off Salt Flats, which had gone over its limit of 25 MB.
+
+**Nothing streams, nothing costs.** The scan with whole packs took the same time before and after, within 0.02 ms on the graphics card in two alternating runs.
+
+**Checks.** [clusters.mjs](../examples/kit-check/clusters.mjs) draws one scene from a file, from a server that only sends whole files and with every read failing, and compares it with the whole model. Tests cover pages from another import, a damaged page, a file replaced while it is open and a budget too small for the view. The TypeScript package loads the same packs. A missing file is named in the state and tried again.
+
+**Limits.** Maps of coats, cloth and skin load with the model, because a browser joins several of them into one image. No run on a slow disk, a real network or a phone yet.
+
+## Compare the scan with every triangle
+
+25 December 2026 · [Virtual geometry](virtual-geometry.md) beside Unreal Engine 5.9 · 1920 × 1080 · RTX 4090
+
+**Outcome.** The dense scan meets its picture limit. Virtual geometry changes less of the picture than Nanite on all three paths. An earlier entry said that it misses this limit. That comparison was wrong.
+
+**What was wrong.** Nanite was compared with its own finest setting, `r.Nanite.MaxPixelsPerEdge=0.05`, as if that drew every triangle. On the scan it does not. The two pictures showed how far two settings of Nanite are apart, and ours how far we are from the whole model.
+
+**Now.** Unreal builds the ordinary mesh of each file with all its triangles and draws it with `r.Nanite 0` and the same virtual shadow maps. That is 1.6 billion triangles in the scene. Both engines give linear light after their temporal pass. Unreal's is scaled once for all pictures to the brightness of ours. Changed blocks at three places of each path, in percent:
+
+| Scan | Street | Roofs | Close |
+|---|---:|---:|---:|
+| Virtual geometry against every triangle | 0.27, 0.28, 0.19 | 0.63, 0.86, 0.76 | 0.16, 0.02, 0.09 |
+| Detail levels against every triangle | 0.45, 0.69, 0.38 | 0.40, 0.63, 0.71 | 0.47, 0.09, 0.38 |
+| Nanite against every triangle | 0.52, 0.60, 0.55 | 2.62, 2.87, 2.97 | 0.40, 0.03, 0.07 |
+| Nanite against its finest setting | 0.54, 0.69, 0.62 | 2.43, 2.60, 2.69 | 0.30, 0.03, 0.06 |
+| Its finest setting against every triangle | 0.46, 0.49, 0.45 | 0.34, 0.35, 0.39 | 0.18, 0.01, 0.04 |
+
+| Town | Street | Roofs | Close |
+|---|---:|---:|---:|
+| Virtual geometry against every triangle | 0.02, 0.01, 0.01 | 0.07, 0.05, 0.08 | 0.06, 0.00, 0.00 |
+| Nanite against every triangle | 0.40, 0.46, 0.26 | 0.97, 0.86, 0.84 | 0.14, 0.04, 0.13 |
+| Nanite against its finest setting | 0.13, 0.15, 0.11 | 0.72, 0.65, 0.62 | 0.01, 0.00, 0.00 |
+
+**Checks.** A second Nanite run of the scan gave the same pictures, so none of this is noise. Normals of higher precision in Unreal's meshes changed no block of the town. A map of the changed blocks shows the same thing in both engines, the relief of distant walls, and not the edges of shadows.
+
+**Limits.** The sky behind Unreal's roofs is black and ours is not, which makes a changed outline count more there. The scripts are in [reference](../examples/kit-check/reference/README.md#dense-scenes).
+
+## The Last Coal plays through the sound module
+
+25 December 2026 · MacBook Air M5, Chromium · offline mix, live page
+
+**Outcome.** The example had its own audio twice: XAudio2 with Media Foundation on Windows and Web Audio in the browser, 585 lines. [One file](../examples/last-coal/playback.hpp) for both and a button for the page replace them, 210 lines. The game no longer needs Media Foundation, which some editions of Windows lack.
+
+**Same mix.** Against the old formula with the same recordings, eight camera places and modes, each side is within 1.1 dB. The flame and the embers now have a place, so headphones on Windows hear them in front or behind.
+
+**Memory.** 3.0 MB, because the tracks stay compressed. The old players held 24.9 MB on Windows and 49.8 MB in the browser. The page downloads 0.16 MB more than before.
+
+**Check.** [Its test](../examples/last-coal/sound-tests.cpp) mixes into a buffer: levels, left and right, pause, restart, silence and missing files. [The live test](../examples/last-coal/review/README.md#check-the-live-mix) passes in Chromium with real clicks and two failed downloads.
+
+**Found on the way.** `load()` of a file that is not there gave a `Sound` that could not be asked. It converts to false now.
+
+## Sound in the TypeScript package
+
+25 December 2026 · `raysynapse/sound` · MacBook Air M5, Chromium and Playwright WebKit without speakers
+
+**Outcome.** A page loads sounds by address and plays them with the calls of the C++ mixer: places, groups, ducking, saved mixes, limits, rooms, walls, music, variations and driven loops. The options come from `sound.hpp`, and a test compares the names and the values that a call may leave out. The renderer is not needed for it.
+
+**Check.** [One test](../packages/raysynapse/sound.page.test.mjs) plays the finished package in both browsers, under a policy that allows only its own files, WebAssembly and `blob:`. It measures levels left and right, behind a wall and along a curve, and it makes nine ordinary mistakes. CI runs it in Chromium for every commit. The TypeScript example played with real keys: silent before the first click, the motor only while the robot walks, and a copy where it appears.
+
+**Download.** 186 kB with Brotli: 159 kB for the module, which holds the mixer for the audio thread and the headphone table, and 27 kB of script. A page that does not import it downloads nothing more. The package is 2.07 MB packed.
+
+**Calls.** Microseconds in Chromium and in WebKit, the slower of the two: `play` with a place 16, `volume` 5, `move` 0.6, `listen` 1 and `state` 7. A frame that moves 512 sounds and calls `update` takes 0.12 ms.
+
+**A C++ game in the browser.** The starter built with and without sound: 681 against 555 kB with Brotli, so sound is 126 kB.
+
+**Found on the way.** Emscripten's `--closure 1` renamed fields of the messages to the audio thread, so a browser game built with it had no sound. The names are fixed now. The file reader of the mixer brought 40 kB of text and locale code, compressed, and is replaced.
+
+**Left to check.** Safari itself, phones and a person who listens.
+
 ## Game cameras in the TypeScript package
 
 25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run
@@ -17,6 +131,79 @@
 **Found on the way.** Embind files an inherited method under the class that declares it and says nothing when that class is not registered. The test that compares the names cannot see this. The run in a browser did.
 
 **Example.** The robot game was played with keys and the pointer: walking where the camera looks, a crate that holds the camera back, the glide to the face with a soft background and back, a copy behind the robot, free flight and the return from it.
+
+## Film shots from Blender
+
+25 December 2026 · [Animate the camera in Blender](film-shots.md#animate-the-camera-in-blender) · Blender 5.1.0 on Linux, both readers of the level file on Linux, Windows and macOS, and Chromium WebGPU on a MacBook Air with an Apple M5. No picture was seen on Windows
+
+**Outcome.** A camera that moves in a level is a film shot. `level.film()` plays them as Blender's timeline does, cut at its camera markers.
+
+**Compared with Blender.** [This scene](../examples/starter/review/blender-shots.py) has a camera with keys, one that rides on a turning cart, one that a constraint turns towards a moving object, a zoom and a still one. The [check](../examples/starter/review/blender-shots.mjs) runs in every build of the site, with the lines of the guide, in landscape and in portrait.
+
+| Export | Shots | Largest difference to Blender |
+|---|---|---|
+| As the guide says, 16:9 | 5, 240 frames | 0.001 mm for the place and the focus, under 0.000001 radians for the view and the lens |
+| The same in portrait, 9:16 | 5, 240 frames | The same |
+| Blender's default mode, no markers | 4, 192 frames | The same. The zoom stays behind |
+
+**Between the keys.** Against exact curves at 201 moments a shot, the camera is at most 0.8 mm and 0.001 radians off. The largest angle belongs to a camera that looks straight down, which is leaned by a thousandth to give it a heading.
+
+**In a game.** A new game with [the recipe](recipes/film-from-blender.md) and three cameras in its yard recorded 241 pictures: two cuts, a soft background behind the robot and the glide back to the player.
+
+**Found on the way.**
+
+- A film stopped the game with an error when the target passed through the eye between two keys that look opposite ways. The view of the earlier key now holds there. A damaged level file showed it.
+- Blender exports a moving lens only in the animation modes Scene and NLA Tracks. Scene gives every camera keys for the whole timeline, which loses the cuts. So the shots carry `start` and `seconds`, which the lines of the guide take from the markers.
+- GCC warned about camera fields without a default value. They have one now.
+
+**The file.** The shots lie in an optional part of `LEVEL001`. A level without them keeps its bytes, a later version of the part is skipped, and every cut and every flipped bit of [the frozen file](../tests/fixtures/golden/README.md) is either refused by name or can be played.
+
+**Left out.** Two markers on one camera, an animated f-stop and the shutter.
+
+## Record a film as a video
+
+25 December 2026 · [Record it as a video](film-shots.md#record-it-as-a-video) · Chromium WebGPU on a MacBook Air with an Apple M5. The Windows player was only built, without a recording
+
+**Outcome.** A `record` step in the script of `./dev shot` saves every frame of a game as a picture, at an exact number a second. The answer has the command that makes a video of them.
+
+**As the guide says.** A new game with [the cutscene recipe](recipes/cutscene.md) recorded 193 pictures at 1920 × 1080, 8 seconds of film, in 67 seconds with the build. The film has one cut, and between cuts the picture changes evenly.
+
+| Test at 1280 × 720 | Result |
+|---|---|
+| The same script twice | Single pixels differ by 1 of 255 |
+| 24 against 60 pictures a second, at equal times | The cameras agree. What the game smooths itself, such as the turning head of the robot, is up to one step apart |
+| Speed in a browser | 169 pictures in 29 seconds |
+
+**After a cut.** The first picture of a shot has no earlier ones to build on, and showed grain and rough edges. A recording now holds that moment for up to 16 frames with a step of 0 seconds before it takes the picture. Things that move have no motion blur in that one picture.
+
+**Found on the way.** The recipe filmed the back of the robot. While nobody plays the starter turns it around, and nobody plays during a film. The keys now lie around the player, where they stand when it begins, and the player holds still.
+
+**Left out.** Pictures larger than the graphics card allows, put together from tiles, and sound.
+
+## Keep a sharp outline smooth before a blurred background
+
+25 December 2026 · [Focus and motion blur](game-optics.md) · `Quality::focusBlur` · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 was only built, without a picture
+
+**Outcome.** The outline of a character in focus is as smooth before a blurred background as it is without the blur. Before, it had hard steps.
+
+**Cause.** The last draw decided from the depth whether a pixel belongs to the background. Depth has one value for a pixel that antialiasing shares between both, so the blur replaced the character's part of it too.
+
+**Fix.** At such an edge the colours on both sides tell how much of the pixel is the sharp surface. That part stays, and only the background in the rest is swapped for the blurred one.
+
+| Test, a leaning card in focus, 4 samples, native size and 67% | Before | Now | Limit |
+|---|---:|---:|---:|
+| The card's share of the pixels along its edge, average error | 0.16 to 0.23 | 0.016 to 0.022 | 0.08 |
+| The same, largest | 0.66 to 0.73 | 0.17 to 0.20 | 0.35 |
+| Unblurred bars left beside the edge | 6 to 19% | 14 to 22% | 25% |
+| Before lights brighter than the display, average error of 255 | 15 to 18 | 3 to 5 | 8 |
+| The same, for 19 pixels in 20 | 53 to 57 | 8 to 17 | 25 |
+| The same, largest | 72 to 78 | 66 to 83 | 100 |
+
+**Cost.** Too small to measure: 8.7 to 9.1 ms for the whole blur in a close-up on a warm machine, against 8.9 to 9.3 without the fix, and 5.6 to 5.9 against 5.7 to 5.8 with a car wheel in focus. The layers take 9 instead of 7 bytes a pixel.
+
+**Two trials before it.** The first took the two colours that differ most around a pixel. Before small lights it was wrong by up to 198 of 255. The second also worked on surfaces that are slightly blurred themselves, and gave them steps: 0.16 to 0.19 between pixels at one distance from the edge, where 0.11 to 0.14 was there before. It now fades out while the surface in front blurs by half a pixel to one, and softer edges are drawn as before.
+
+**What stays.** A single pixel can still be wrong where a small bright light touches the outline. It is as strong as before and rarer: 6 to 8 instead of 66 to 103 of 492 pixels are off by more than 40 of 255.
 
 ## Blur what is out of focus in layers
 
@@ -36,12 +223,14 @@
 | A slanted near edge that blurs by 1.5 pixels, with 4 samples, at native size and at 67% | Pixels at one distance from it differ by 0.058 to 0.075. In focus it is 0.117 to 0.142 | 0.085 |
 | No blur, a render target, a resize, automatic exposure | The same picture as without the feature or by the direct way | |
 
-Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver sharp and everything behind blurred. Median of 60 frames each, in turns with the same view without blur:
+Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver sharp and everything behind blurred. Median of 60 frames each, in turns with the same view without blur. The two filters took turns as well, on a cool machine:
 
 | Filter | Without blur | With blur | Difference |
 |---|---:|---:|---:|
-| Layers | 26.3 ms | 30.7 ms | 4.4 ms |
-| Compact | 26.0 ms | 35.1 ms | 9.1 ms |
+| Layers | 18.2 and 19.9 ms | 20.4 and 22.6 ms | 2.2 and 2.7 ms |
+| Compact | 17.7 and 18.7 ms | 21.0 and 22.4 ms | 3.4 and 3.7 ms |
+
+**Corrected on 25 December.** This entry first said 4.4 against 9.1 ms, half the time. Those two runs came one after the other on a warming machine, and the filter still changed after them. Once this fanless computer is hot, the layers take 8.7 to 9.3 ms in a shot like this.
 
 [Watch it in motion](https://raysynapse.com/?world=flats&variant=film): five shots with the layers in every one.
 
@@ -67,6 +256,80 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 | A blow of full strength | The view turns by less than 7 degrees, ends within a second and looks the same in every run |
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
+
+## See and fix sounds
+
+25 December 2026 · [See and fix sounds](sound-tools.md), `engine::sound` and the starter · Apple M5, WebAssembly, Chromium, a Windows build in CI · [How it works](engineering/how-it-works.md#see-and-fix-sounds)
+
+**Outcome.** One call says why a sound is silent, one lists all that plays, and both are in the JSON state. A saved sound file is heard in the running game.
+
+**Tested without a sound card.** Each reason in the guide is brought about and read back: a missing, broken, paused, turned down, distant and crowded out sound, a limit and an end. A file that is saved again plays from its next start, a new file is found, a repaired one works and a broken save leaves the old one.
+
+**Saved while the starter runs.** `examples/starter/review/live.mjs --web` in Chromium on an Apple M5: the game had a saved sound 0.1 seconds after the save. All other saves ended as before. Three shader saves took 2.3 to 6.3 seconds, over the 2 second budget, while other builds used the computer.
+
+| Apple M5, 100 sounds that play | C++ | WebAssembly |
+|---|---:|---:|
+| `voices()` | 0.014 ms | 0.022 ms |
+| `why()` | 0.011 ms | 0.018 ms |
+| `json()` | 0.021 ms | 0.033 ms |
+| `reload()` with 200 loaded files, none of them saved | 0.45 ms | 1.5 ms, in Node |
+
+**Not tested.** The time from a save to the sound on Windows. Saving from a sound editor that keeps the file open.
+
+## Sounds that feel alive
+
+25 December 2026 · [Sounds that feel alive](sound-feel.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#sounds-that-feel-alive)
+
+**Outcome.** Numbered files play in turns that nobody can predict and never twice in a row. Engines, wind and the like follow a value. Footsteps come from animation events.
+
+**Tested without a sound card.** Of four files none of the last two plays again in 60 starts, and each has between 8 and 22 turns. Three files never play twice in a row and come in no fixed order, also when a limit turns two of three starts away. The same seed gives the same order on each platform. Pitch stays within its share both ways, and volume only falls. Two loops that follow a value have the level and pitch of their curves within 0.002, together with volume and pitch of the voice. A value that rises for two seconds sounds the same at 20, 60 and 144 frames a second within 0.012 of full scale, without a click.
+
+**Not tested.** By ear, with recorded steps and engines.
+
+## Music that follows the game
+
+25 December 2026 · [Music that follows the game](music.md), `engine::sound` · Apple M5, WebAssembly, Chromium and WebKit, a Windows build in CI · [How it works](engineering/how-it-works.md#music-that-follows-the-game)
+
+**Outcome.** One call plays music and changes it on the beat, the bar or the end. Layers follow the game. Long files are read while they play.
+
+**Tested without a sound card.** Files of 44.1, 48 and 96 kHz, with an intro and a loop, at normal, 1.37 times and double speed: read in pieces they give the same samples as from memory, all of them. A change lands on the sample of the bar at 20, 60 and 144 frames a second. Two layers of opposite noise cancel each other out to less than −120 dB, also after one of them was silent for four seconds. A fade between two pieces holds the level within 0.6 dB. When reading stops for 0.8 seconds the voice fades out without a click and comes back where it should be.
+
+**Tested in browsers.** In Chromium and WebKit the music goes on without a gap or a click while twelve files of 45 seconds load.
+
+| Apple M5, best of three | C++ | WebAssembly |
+|---|---:|---:|
+| Read three minutes of Ogg Vorbis once, before it plays | 155 ms | 174 ms |
+| Read it again while it plays | 0.05% of a core | 0.07% of a core |
+| The same for MP3 | 0.03% of a core | 0.06% of a core |
+| Longest work at once, for 43 ms of sound | 0.34 ms | 0.54 ms |
+| Memory for the 1.9 MB file | 1.9 MB + 64 kB | 1.9 MB + 64 kB |
+
+**Found on the way.** A damaged file could ask for so much memory that it opened once and not twice, and the reader went on without it. It is now reported like any broken file. ARM processors divide by zero in silence, so only the WebAssembly test showed it.
+
+**Not tested.** Real Windows audio hardware. Real music, by ear.
+
+## Echo and walls
+
+25 December 2026 · [Echo and walls](sound-rooms.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#echo-and-walls)
+
+**Outcome.** Parts of a level echo and blend as the player walks through. Sounds behind walls are dull, and can come through a door.
+
+**The echo, measured from a click.**
+
+| Room | Time at 250 Hz to 1 kHz against the setting | At `treble` | Dense after |
+|---|---|---:|---:|
+| 0.4 s, 3 m | 0.85 to 0.91 | 0.53 | 60 ms |
+| 1 s, 6 m | 0.97 to 0.99 | 0.54 | 60 ms |
+| 2 s, 12 m | 0.92 to 0.99 | 0.54 | 60 ms |
+| 4 s, 30 m | 0.88 to 0.97 | 0.54 | 200 ms |
+
+At `treble` it should last half as long. Dense means that the echo is at least 90% as even as noise. Left and right are unrelated: 0.02 or less, where 1 is the same. In a room of 37 metres single walls can still be told apart after 200 ms.
+
+**Tested without a sound card.** The echo has the volume that was asked for, less 1.3 dB for white noise because high tones die sooner. It ends in exact silence. A walk from a small room through a hall and out does not click. Walls take the share they should at each tone, are asked about every 0.1 seconds, at most 8 in a frame, and glide without a click. macOS and WebAssembly mix the same within −144 dB.
+
+**Cost.** 150,000 cycles for 21.3 ms of sound, 0.04 ms, and nothing when no room echoes. 0.6 MB.
+
+**Not tested.** Nobody has compared the echo with real rooms by ear.
 
 ## Play many sounds at once
 
@@ -113,6 +376,8 @@ The limit set before was 0.1 ms for 512 silent sounds.
 | macOS and WebAssembly against the stored mix | −144 dB |
 
 **Cost.** The meter takes 28,000 cycles for 21.3 ms of sound, about 0.007 ms. 64 sounds with a place take 0.05 ms, 0.10 ms when all of them are muffled.
+
+**Found on the way.** In a browser the first rule of `duck` did nothing. When the mixer starts there, it is told all rules, and the free places after them ended the first one. Tests that mix into a buffer never started a mixer twice. They do now, and compare the levels before and after.
 
 **Not tested.** Whether the default times suit real music and speech was judged from other tools and not by listeners.
 
@@ -299,6 +564,8 @@ The plain boxes fitted before and cost the same. The other scenes pay for walls 
 
 Other programs used the card on that day. A row counts only if none of them, apart from the desktop, drew while it was taken. One to three rows stand behind each number, and one alone behind the floor before. The processor was shared too, so read its times as a rough guide.
 
+**Models that stream.** Light takes the finest version that loads with the model. A device test leaves the finer half of a mesh in its file. Without the rule it stops with an error, because the light reads detail that is not there.
+
 **Tried.** Rays through 1,024 draws never ran out of their 1,024 steps. With eight times as many the pictures differed by at most 0.002, at a brightness of about 1.1.
 
 **How it is checked.** [`kit-check --dense-light`](../examples/kit-check/README.md#bounce-light-among-detailed-models). The engine before this change fails it. A room without simpler versions does not fit: the lamp goes out and `diffuseLimited()` says so.
@@ -378,7 +645,7 @@ Median of the path (95th percentile), whole frame on the graphics card, ms:
 | D3D12 time no more than Nanite, six paths | Met on all six, by 7% over the scan's roofs and by 19 to 47% elsewhere |
 | Browser time less than detail levels, six paths | Met on all six |
 | Browser picture within 3 of 255 of D3D12 | Met. No block of the town, the scan or the grove is further apart |
-| Changed blocks no more than Nanite | Met on the street of the town and close to the scan's wall. Missed elsewhere, by up to 0.8% of the picture over the scan's roofs |
+| Changed blocks no more than Nanite | Met on the street of the town and close to the scan's wall. Missed elsewhere, by up to 0.8% of the picture over the scan's roofs. [Corrected on 25 December](#compare-the-scan-with-every-triangle): Nanite was not compared with every triangle. With that it is met on all six paths |
 | Processor time under 2.7 ms | Missed. A frame takes 3.1 to 3.9 ms with either technique |
 | Largest jump between two frames no more than Nanite | Open. Unreal has not been filmed |
 | Memory while travelling | Open. Pieces do not stream yet |

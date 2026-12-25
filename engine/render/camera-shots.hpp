@@ -3,6 +3,7 @@
 #include <engine/render/camera-rig.hpp>
 
 #include <limits>
+#include <memory>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -20,7 +21,7 @@ struct Key {
     float roll = 0;
     float focal = 35;
     float stop = 0;                 // The f-number. 0 keeps everything sharp.
-    std::optional<glm::vec3> focus; // What is sharp. Without it the target is.
+    std::optional<glm::vec3> focus{}; // What is sharp. Without it the target is.
     bool rest = false;              // The camera comes to rest here. Without it the first and the last key are in motion.
 };
 
@@ -54,32 +55,50 @@ template <class T, class Read>
 }
 } // namespace shot_detail
 
-// The camera `time` seconds into a shot. The same time always gives the same picture. Before the first
-// key and after the last one it stands still.
-[[nodiscard]] inline State sample(std::span<const Key> keys, float time) {
+namespace shot_detail {
+inline void check(std::span<const Key> keys) {
     if (keys.empty())
         throw std::invalid_argument("A shot needs a key");
     for (std::size_t i = 1; i < keys.size(); ++i)
         if (!(keys[i].at > keys[i - 1].at))
             throw std::invalid_argument("Key " + std::to_string(i) + " of a shot must come later than the key before it");
-    if (std::isnan(time))
-        throw std::invalid_argument("The time of a shot is not a number");
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        if (const float way = glm::distance(keys[i].eye, keys[i].target); !(way > 0) || !std::isfinite(way))
+            throw std::invalid_argument("Key " + std::to_string(i) + " of a shot needs a target away from its eye");
+}
+// For keys that were checked. A shot from Blender has one for every picture.
+[[nodiscard]] inline State at(std::span<const Key> keys, float time) {
     std::size_t i = 0;
-    while (i + 2 < keys.size() && time >= keys[i + 1].at)
-        ++i;
+    if (keys.size() > 2)
+        i = std::size_t(std::upper_bound(keys.begin() + 1, keys.end() - 1, time, [](float t, const Key& k) { return t < k.at; }) - keys.begin()) - 1;
     const float t = std::clamp(time, keys.front().at, keys.back().at);
     const auto read = [&]<class T>(T, const auto& value) -> T {
-        return keys.size() == 1 ? T(value(keys[0])) : shot_detail::curve<T>(keys, i, t, value);
+        return keys.size() == 1 ? T(value(keys[0])) : curve<T>(keys, i, t, value);
     };
     const auto sharp = [](const Key& k) { return k.focus.value_or(k.target); };
     Lens lens;
     lens.focal = std::exp(read(0.f, [](const Key& k) { return std::log(k.focal); }));
     const float open = read(0.f, [](const Key& k) { return k.stop > 0 ? 1 / k.stop : 0.f; });
     lens.stop = open > 1e-3f ? 1 / open : 0;
-    auto s = look(read(glm::vec3(0), [](const Key& k) { return k.eye; }), read(glm::vec3(0), [](const Key& k) { return k.target; }),
-                  lens, read(0.f, [](const Key& k) { return k.roll; }));
+    const auto eye = read(glm::vec3(0), [](const Key& k) { return k.eye; });
+    auto target = read(glm::vec3(0), [](const Key& k) { return k.target; });
+    // Between two keys that look opposite ways the target passes through the eye. The view of the key holds.
+    const auto ahead = keys[i].target - keys[i].eye;
+    if (glm::distance(target, eye) < 1e-3f * glm::length(ahead))
+        target = eye + ahead;
+    auto s = look(eye, target, lens, read(0.f, [](const Key& k) { return k.roll; }));
     s.focus = read(glm::vec3(0), sharp);
     return s;
+}
+} // namespace shot_detail
+
+// The camera `time` seconds into a shot. The same time always gives the same picture. Before the first
+// key and after the last one it stands still.
+[[nodiscard]] inline State sample(std::span<const Key> keys, float time) {
+    shot_detail::check(keys);
+    if (std::isnan(time))
+        throw std::invalid_argument("The time of a shot is not a number");
+    return shot_detail::at(keys, time);
 }
 
 // The same camera beside something that stands or moves in the world, like a door or a ship.
@@ -151,7 +170,7 @@ class Rail {
 
 // One shot of a film.
 struct Shot {
-    std::span<const Key> keys; // Must outlive the film.
+    std::span<const Key> keys; // Must outlive the film, unless the film keeps their owner.
     float seconds = 0;         // 0 ends with the last key.
     float shutter = 180;       // Motion blur, as Lens::shutter.
     float handheld = 0;        // As State::handheld.
@@ -161,6 +180,7 @@ struct Shot {
 // Plays shots one after another with a cut between them. Offer its state() to a director while it plays.
 class Film {
     std::vector<Shot> shots;
+    std::shared_ptr<const void> owner;
     std::vector<float> starts{0}; // One more than there are shots. The last is the length.
     float now = 0, before = 0;
     std::size_t current = 0;
@@ -178,9 +198,11 @@ class Film {
 
   public:
     Film() = default;
-    explicit Film(std::span<const Shot> list) : shots(list.begin(), list.end()) {
+    // `keep` is what the keys live in, if the film shall hold on to it.
+    explicit Film(std::span<const Shot> list, std::shared_ptr<const void> keep = {})
+        : shots(list.begin(), list.end()), owner(std::move(keep)) {
         for (std::size_t i = 0; i < shots.size(); ++i) {
-            (void)sample(shots[i].keys, 0); // Names a key that is out of order.
+            shot_detail::check(shots[i].keys); // Names a key that is out of order.
             const float time = shots[i].seconds > 0 ? shots[i].seconds : shots[i].keys.back().at;
             if (!(time > 0) || !std::isfinite(time))
                 throw std::invalid_argument("Shot " + std::to_string(i) + " has no length. Set its seconds");
@@ -222,7 +244,7 @@ class Film {
         if (shots.empty())
             throw std::logic_error("A film without shots has no picture");
         const auto& shot = shots[current];
-        auto s = sample(shot.keys, now - starts[current]);
+        auto s = shot_detail::at(shot.keys, now - starts[current]);
         s.lens.shutter = shot.shutter, s.lens.frame = shot.frame;
         s.handheld = shot.handheld;
         s.jumps = cuts;

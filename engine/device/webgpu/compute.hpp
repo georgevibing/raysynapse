@@ -76,12 +76,14 @@ class ComputePrograms {
 };
 
 // Copy a T to room() in the encoder of a frame and call submitted() after its submission. Tag says what it was.
+// `more` bytes of numbers may follow the T. Ask for the same in every call of a frame.
 template <class T, class Tag>
 class Readback {
   public:
     struct Reading {
         Tag tag;
         T value;
+        std::vector<unsigned> more;
     };
     void create(const wgpu::Device& device) {
         gpu = device;
@@ -90,30 +92,37 @@ class Readback {
     // What came back since the last call, oldest first.
     [[nodiscard]] std::vector<Reading> take() { return std::exchange(inbox->readings, {}); }
     // The buffer of this frame. When the page is behind there is none, and the frame goes without.
-    [[nodiscard]] wgpu::Buffer room() {
+    [[nodiscard]] wgpu::Buffer room(std::uint64_t more = 0) {
         if (pending)
             return pending;
         if (inbox->idle.empty()) {
             if (inbox->made == 6)
                 return {};
-            const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, .size = sizeof(T)};
-            inbox->idle.push_back(gpu.CreateBuffer(&desc));
+            inbox->idle.emplace_back();
             ++inbox->made;
         }
         pending = inbox->idle.back();
         inbox->idle.pop_back();
+        if (!pending || pending.GetSize() < sizeof(T) + more) {
+            const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, .size = sizeof(T) + more};
+            pending = gpu.CreateBuffer(&desc);
+        }
         return pending;
     }
-    void submitted(const Tag& tag) {
+    void submitted(const Tag& tag, std::uint64_t more = 0) {
         const auto buffer = std::exchange(pending, {});
         if (!buffer)
             return;
-        buffer.MapAsync(wgpu::MapMode::Read, 0, sizeof(T), wgpu::CallbackMode::AllowSpontaneous,
-                        [box = inbox, buffer, tag](wgpu::MapAsyncStatus status, wgpu::StringView) {
+        buffer.MapAsync(wgpu::MapMode::Read, 0, sizeof(T) + more, wgpu::CallbackMode::AllowSpontaneous,
+                        [box = inbox, buffer, tag, more](wgpu::MapAsyncStatus status, wgpu::StringView) {
                             if (status == wgpu::MapAsyncStatus::Success) {
-                                Reading reading{tag, {}};
-                                std::memcpy(&reading.value, buffer.GetConstMappedRange(0, sizeof(T)), sizeof(T));
-                                box->readings.push_back(reading);
+                                Reading reading{tag, {}, {}};
+                                const auto* from = static_cast<const std::byte*>(buffer.GetConstMappedRange(0, sizeof(T) + more));
+                                std::memcpy(&reading.value, from, sizeof(T));
+                                reading.more.resize(more / 4);
+                                if (more)
+                                    std::memcpy(reading.more.data(), from + sizeof(T), more);
+                                box->readings.push_back(std::move(reading));
                             }
                             if (buffer.GetMapState() == wgpu::BufferMapState::Mapped)
                                 buffer.Unmap();

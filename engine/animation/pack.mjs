@@ -147,6 +147,7 @@ export function writeRig(
     toolRevision = TOOL_REVISION,
     rigExtensions = [],
     sceneExtensions = [],
+    pages, // As writePack takes it, for the images.
     name = 'Actor',
   } = {},
 ) {
@@ -157,6 +158,7 @@ export function writeRig(
     magic: meshSignature,
     toolRevision,
     extensions: sceneExtensions,
+    pages,
     writePrefix: (write) =>
       prefix(
         write,

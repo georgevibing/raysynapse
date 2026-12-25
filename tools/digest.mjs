@@ -157,7 +157,7 @@ export const MODULES = Object.freeze([
     target: 'engine::assets + engine::assets-stream',
     include: '#include <engine/assets/stream.hpp>',
     summary: 'Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`.',
-    headers: ['engine/assets/pack.hpp', 'engine/assets/stream.hpp'],
+    headers: ['engine/assets/pack.hpp', 'engine/assets/stream.hpp', 'engine/assets/pages.hpp'],
     skipSymbols: new Set(['require', 'Reader']),
     note: 'Low-level binary `Reader` stays in `engine/assets/pack.hpp`.',
   },

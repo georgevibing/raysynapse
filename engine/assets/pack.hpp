@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream> // For games that rely on it. Nothing here uses it.
 #include <limits>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -21,6 +22,10 @@
 namespace engine::assets {
 inline constexpr uint32_t kMinSceneVersion = 1;
 inline constexpr uint32_t kMaxSceneVersion = 2;
+// A .pages file starts with these eight bytes and its length in words of four bytes, a whole number of 64 bits. It
+// belongs to one pack or to all packs of a level.
+inline constexpr std::string_view PAGES_MAGIC = "PAGES001";
+inline constexpr size_t PAGES_HEADER = 16;
 
 // Feature bits carried in SCENE002 headers. Unknown bits are rejected by name so
 // an older reader never silently misinterprets a newer pack.
@@ -81,6 +86,9 @@ struct ReadOptions {
     PackInfo* info = nullptr;
     // Derive local widths for rigid rods, strips and rectangular emitters after decoding.
     bool deriveThinFeatures = false;
+    // The .pages file of a pack that was imported with --stream, from openPages() in pages.hpp. Such a
+    // pack does not load without it, and any other ignores it.
+    std::shared_ptr<render::clusters::Source> pages = {};
 };
 
 inline void require(bool valid, const char* message) {

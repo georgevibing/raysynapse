@@ -9,11 +9,15 @@ Both players read the same [C++ controls](../sound.hpp) after the [scene update]
 ~~~cpp
 shot.update(width, height, true);
 const auto levels = coal::sound::mix(shot.frame);
+sounds.volume(fire, levels.fire, .08f); // Over 0.08 seconds.
+sounds.treble(fire, levels.cutoff, .08f);
 ~~~
 
-Read `fire`, `embers`, `wind` and `score` as linear gains. Apply `pan` (−1 left, +1 right) and `cutoff` (Hz) to the first two layers. Smooth changes on your audio clock. Reading these values needs no GPU readback. The example owns this mix. The renderer has no audio dependency.
+Read `fire`, `embers`, `wind` and `score` as linear gains and `cutoff` in hertz. Reading these values needs no GPU readback. The example owns this mix.
 
-[Web Audio](../sound.mjs) and [XAudio2](../sound-win.cpp) play four seamless stereo loops at 48 kHz. Their different lengths keep the same crackle from landing on the same note every time. The two players use different filters and gain ramps. The mix follows the simulation, but individual pops are field recordings and do not track individual sparks.
+[One file](../playback.hpp) plays four seamless stereo loops with the [sound module](../../../docs/sound.md), the same on Windows and in the browser. The flame and the embers have a [place in the world](../../../docs/sound-space.md), the bowl, so they move across the speakers as you turn and sound from in front or behind with headphones on Windows. The different lengths of the loops keep the same crackle from landing on the same note every time. The mix follows the simulation, but individual pops are field recordings and do not track individual sparks.
+
+In the browser [the button](../sound.mjs) downloads the tracks after the first click and hands them over with `load(name, bytes)`. Copy it when your page should start small.
 
 | Layer | Length | CC0 recording |
 | --- | --- | --- |
@@ -24,7 +28,7 @@ Read `fire`, `embers`, `wind` and `score` as linear gains. Apply `pan` (−1 lef
 
 ## If you hear nothing
 
-The players start silent. The browser requests 2.60 MiB on the first click. Keep the tab visible or the Windows player in front. Press **R** to rewind all four tracks. If a track or playback device fails, the fire keeps running. Restore the four MP3s under `player/audio/`, check the output device and press **M** to retry. Windows needs Media Foundation and XAudio2. Native debug and capture runs stay silent. The [18-second film](https://raysynapse.com/media/last-coal.mp4) has its own stereo mix and volume control.
+The players start silent. The browser requests 2.60 MiB on the first click. Keep the tab visible or the Windows player in front. Press **R** to rewind all four tracks. If a track fails, the fire keeps running. Restore the four MP3s under `player/audio/` and press **M** to retry. Speakers that you plug in later are used by themselves. In the browser console, `inspectSound()` says what plays and what does not. Native debug and capture runs stay silent. The [18-second film](https://raysynapse.com/media/last-coal.mp4) has its own stereo mix and volume control.
 
 ## Rebuild the soundtrack
 

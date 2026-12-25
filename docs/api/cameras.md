@@ -9,6 +9,8 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `inline State engine::camera::from(const Perspective& own)` — Your own camera.
 - `enum class engine::camera::Change { none, first, cut, jump, guess, blend }` — What the last step did to the picture.
 - `template <class T, class Read> T engine::camera::shot_detail::curve(std::span<const Key> keys, std::size_t i, float t, const Read& read)` — A curve through the points of the keys.
+- `inline void engine::camera::shot_detail::check(std::span<const Key> keys)`
+- `inline State engine::camera::shot_detail::at(std::span<const Key> keys, float time)` — For keys that were checked.
 - `inline State engine::camera::sample(std::span<const Key> keys, float time)` — The camera `time` seconds into a shot.
 - `inline State engine::camera::within(const glm::mat4& place, State s)` — The same camera beside something that stands or moves in the world, like a door or a ship. It must not scale.
 
@@ -35,11 +37,11 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `float yaw = 0`
 - `float pitch = 0`
 - `float roll = 0` — Leans the camera to the right.
-- `Lens lens`
+- `Lens lens{}`
 - `float orthoHeight = 0` — A positive height in metres draws without perspective.
-- `std::optional<glm::vec3> pivot` — The point the camera turns around.
-- `std::optional<glm::vec3> sight` — What must stay in sight when it is not in the middle, like the player in a fight. Without it the pivot must.
-- `std::optional<glm::vec3> focus` — The point in the world that is sharp when the lens has a stop.
+- `std::optional<glm::vec3> pivot{}` — The point the camera turns around.
+- `std::optional<glm::vec3> sight{}` — What must stay in sight when it is not in the middle, like the player in a fight. Without it the pivot must.
+- `std::optional<glm::vec3> focus{}` — The point in the world that is sharp when the lens has a stop.
 - `float handheld = 0` — 1 moves the picture like a camera on a shoulder. 0 is a tripod.
 - `bool walls = false` — Keep `sight` in sight. Director::walls says what is in the way.
 - `std::uint64_t jumps = 0` — Raise it when this camera jumps to another place. The picture then cuts.
@@ -68,7 +70,7 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `float highest = .14f`
 - `float yaw = 0`
 - `float pitch = -.35f`
-- `Lens lens`
+- `Lens lens{}`
 - `bool walls = true` — Comes closer when something is in the way. See Director::walls.
 - `float roam = 0` — The subject can move this far, in metres, before the camera follows.
 - `float recentre = 0` — Seconds without look input until it turns behind a moving subject. 0 never does.
@@ -90,7 +92,7 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `float yaw = 0`
 - `float pitch = 0`
 - `float speed = 5` — Metres per second.
-- `Lens lens`
+- `Lens lens{}`
 - `void begin(const State& at)`
 - `State update(glm::vec3 move, glm::vec2 turn, float seconds)` — `move` goes right, up and forward, each from -1 to 1.
 
@@ -138,7 +140,7 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `float roll = 0`
 - `float focal = 35`
 - `float stop = 0` — The f-number. 0 keeps everything sharp.
-- `std::optional<glm::vec3> focus` — What is sharp. Without it the target is.
+- `std::optional<glm::vec3> focus{}` — What is sharp. Without it the target is.
 - `bool rest = false` — The camera comes to rest here. Without it the first and the last key are in motion.
 
 ### `engine::camera::Rail` — A smooth path through points, measured in metres.
@@ -148,7 +150,7 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `float nearest(glm::vec3 point) const` — How far along the rail its nearest place to `point` is.
 
 ### `engine::camera::Shot` — One shot of a film.
-- `std::span<const Key> keys` — Must outlive the film.
+- `std::span<const Key> keys` — Must outlive the film, unless the film keeps their owner.
 - `float seconds = 0` — 0 ends with the last key.
 - `float shutter = 180` — Motion blur, as Lens::shutter.
 - `float handheld = 0` — As State::handheld.
@@ -156,7 +158,7 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 
 ### `engine::camera::Film` — Plays shots one after another with a cut between them.
 - `Film() = default`
-- `explicit Film(std::span<const Shot> list)`
+- `explicit Film(std::span<const Shot> list, std::shared_ptr<const void> keep = {})` — `keep` is what the keys live in, if the film shall hold on to it.
 - `float length() const`
 - `float time() const`
 - `std::size_t shot() const`

@@ -38,11 +38,14 @@ const dense = query.has('dense'); // The town of reference/dense-scene.mjs. See 
 if (dense) [canvas.width, canvas.height] = [1920, 1080];
 const ground = query.has('terrain') ? Number(query.get('terrain')) : -1; // A mode of terrain.hpp.
 window.errors = [];
+// A server that only sends whole files, for the shot `host` of clusters.hpp.
+const usual = window.fetch;
+window.fetch = (where, how) => usual(where, String(where).endsWith('?whole') ? { ...how, headers: {} } : how);
 window.ready = (async () => {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
     if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
     const gpu = await adapter.requestDevice(timing || viewCost ? {requiredFeatures: ['timestamp-query']}
-        : dense ? {requiredFeatures: ['timestamp-query'], requiredLimits: {maxBufferSize: adapter.limits.maxBufferSize, maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize}} : {});
+        : dense ? {requiredFeatures: ['timestamp-query', ...['texture-compression-bc'].filter((f) => adapter.features.has(f))], requiredLimits: {maxBufferSize: adapter.limits.maxBufferSize, maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize}} : {});
     gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
     gpu.lost.then(info => window.errors.push(info.message));
     const { default: create } = await import('./kit-check.js');
@@ -63,7 +66,10 @@ window.ready = (async () => {
         for (const name of words.slice(16, 16 + count))
             mod.FS_createDataFile('/dense', name + '.pack', new Uint8Array(await (await fetch(`dense/${name}.pack`)).arrayBuffer()), true, false, true);
         const checked = drawn => { if (!drawn || window.errors.length) throw Error(window.errors.join('\n') || 'The town did not draw'); };
-        window.denseOpen = (clusters, culling = true) => checked(mod._denseOpen(Number(clusters), Number(culling)));
+        window.denseOpen = (clusters, culling = true, most = 1024, images = 1024) => checked(mod._denseOpen(Number(clusters), Number(culling), most, images));
+        window.denseState = () => JSON.parse(mod.UTF8ToString(mod._denseState()));
+        // One frame without waiting for the graphics card, as a game draws it.
+        window.denseFrame = (shot, pose, cut) => checked(mod._denseDraw(shot, pose, Number(cut)));
         window.denseReport = () => mod._denseReport();
         const stamps = gpu.createQuerySet({type: 'timestamp', count: 2});
         const found = gpu.createBuffer({size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});

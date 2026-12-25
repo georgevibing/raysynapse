@@ -37,6 +37,10 @@ class Upload {
             UploadBatch{std::move(allocator), std::move(list), std::move(staging)});
     }
 
+    // Take the memory of images from here. The memory of the last one is in `place`.
+    void reuse(ImageMemory& memory) { spare = &memory; }
+    ComPtr<ID3D12Heap> place;
+
     List& commands() { return *list.Get(); }
     [[nodiscard]] UINT64 staged() const { return stagedBytes; }
     [[nodiscard]] size_t pending() const { return staging.size(); }
@@ -129,6 +133,8 @@ class Upload {
                            D3D12_RESOURCE_STATE_COPY_DEST);
             }
         }
+        if (!target && spare)
+            target = placed(desc);
         if (!target)
             target = context.create(desc, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_DEFAULT,
                                     std::format(L"Scene texture {}", index));
@@ -173,6 +179,27 @@ class Upload {
     }
 
   private:
+    Resource placed(const D3D12_RESOURCE_DESC& desc) {
+        const auto need = context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
+        place = ImageMemory::take(spare->places, need, need + need / 4);
+        if (!place) {
+            D3D12_HEAP_DESC heap{};
+            heap.SizeInBytes = need;
+            heap.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+            heap.Properties.CreationNodeMask = heap.Properties.VisibleNodeMask = 1;
+            heap.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | (context.notZeroed ? D3D12_HEAP_FLAG_CREATE_NOT_ZEROED : D3D12_HEAP_FLAG_NONE);
+            check(context.gpu->CreateHeap(&heap, IID_PPV_ARGS(&place)), "Create memory for an image");
+        }
+        Resource target;
+        check(context.gpu->CreatePlacedResource(place.Get(), 0, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&target)),
+              "Create an image that streams");
+        check(target->SetName(L"Streamed texture"), "Label GPU resource");
+        D3D12_RESOURCE_BARRIER alias{};
+        alias.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+        alias.Aliasing.pResourceAfter = target.Get();
+        list->ResourceBarrier(1, &alias);
+        return target;
+    }
     void copyImage(const Resource& target, const D3D12_RESOURCE_DESC& desc, const Texture& source,
                    std::span<const std::byte> pixels, UINT firstSubresource) {
         std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_REQ_MIP_LEVELS> layouts{};
@@ -216,6 +243,12 @@ class Upload {
             flush();
         }
         stagedBytes += bytes;
+        if (spare) {
+            auto host = ImageMemory::take(spare->staging, bytes, bytes * 8);
+            if (!host)
+                host = context.buffer(std::bit_ceil(std::max<UINT64>(bytes, 65536)), D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Staging");
+            return *staging.emplace_back(std::move(host)).Get();
+        }
         if (staging.size() < reusable.size() && reusable[staging.size()]->GetDesc().Width == bytes)
             return *staging.emplace_back(std::move(reusable[staging.size()])).Get();
         return *staging
@@ -229,6 +262,7 @@ class Upload {
     ComPtr<List> list;
     std::vector<Resource> staging, reusable;
     UINT64 stagedBytes = 0;
+    ImageMemory* spare = nullptr;
     bool deferred, unbounded = false;
 };
 
@@ -405,16 +439,25 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
 
 UINT64 Geometry::collect(const Context& context) {
     UINT64 held = 0;
-    std::erase_if(retired, [&](const Retired& item) {
+    std::erase_if(retired, [&](Retired& item) {
         if (!context.finished(item.serial)) {
             held += item.bytes;
             return false;
         }
         if (item.table != UINT32_MAX)
             spareTables.push_back(item.table);
+        // Only when nobody else holds the image that was there.
+        if (item.place && item.object.Reset() == 0)
+            ImageMemory::keep(spareImages.places, std::move(item.place), item.bytes);
+        if (item.staging) {
+            const auto bytes = item.staging->GetDesc().Width;
+            ImageMemory::keep(spareImages.staging, std::move(item.staging), bytes);
+        }
         return true;
     });
-    return held;
+    if (spareImages.held() && std::ranges::none_of(places, [](const auto& p) { return p != nullptr; }))
+        spareImages = {}; // Nothing streams any more.
+    return held + spareImages.held();
 }
 
 SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Scene& scene,
@@ -477,7 +520,11 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         nextNumbers = context.buffer(all.size() * sizeof(uint32_t), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                      L"Object numbers");
     }
+    if (change.levelsOnly)
+        upload.reuse(spareImages);
     std::vector<Resource> images(textures);
+    std::vector<ComPtr<ID3D12Heap>> nextPlaces(places);
+    nextPlaces.resize(scene.textures.size());
     std::vector<TextureSlot> nextInfo(textureInfo);
     images.resize(scene.textures.size());
     nextInfo.resize(scene.textures.size());
@@ -486,11 +533,13 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
             continue;
         if (images[id]) {
             const auto old = images[id]->GetDesc();
-            leaving.push_back(
-                {serial, images[id], {}, UINT32_MAX, context.gpu->GetResourceAllocationInfo(0, 1, &old).SizeInBytes});
+            leaving.push_back({serial, images[id], {}, UINT32_MAX,
+                               nextPlaces[id] ? nextPlaces[id]->GetDesc().SizeInBytes : context.gpu->GetResourceAllocationInfo(0, 1, &old).SizeInBytes,
+                               nextPlaces[id], {}});
         }
         images[id] = upload.image(scene.textures[id], id, {}, {}, {}, compression, "D3D12 Pipeline::edit",
                                   &nextInfo[id]);
+        nextPlaces[id] = std::exchange(upload.place, {});
     }
     // Materials that are new, bound differently or showing a replaced image get a table
     // no submitted frame refers to.
@@ -587,9 +636,13 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     leaving.push_back({serial, batch->allocator, {}, UINT32_MAX, result.uploaded});
     leaving.push_back({serial, batch->list, {}, UINT32_MAX, 0});
     for (auto& host : batch->staging)
-        leaving.push_back({serial, host, {}, UINT32_MAX, 0});
+        if (change.levelsOnly)
+            leaving.push_back({serial, {}, {}, UINT32_MAX, 0, {}, std::move(host)});
+        else
+            leaving.push_back({serial, host, {}, UINT32_MAX, 0});
 
     textures = std::move(images);
+    places = std::move(nextPlaces);
     textureInfo = std::move(nextInfo);
     sourceFormatList.resize(textureInfo.size());
     for (size_t i = 0; i < textureInfo.size(); ++i)

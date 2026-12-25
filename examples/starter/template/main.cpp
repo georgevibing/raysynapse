@@ -55,9 +55,13 @@ class MyGame final : public host::Game {
     void state(host::StateWriter& out) const override { out.json("sound", sounds.json()); }
     void choose() override { controls.choose(*pipeline, problem); }
 
-    // ./dev calls this when you save a model, a shader or game.json while the game runs.
+    // ./dev calls this when you save a model, a shader, a sound or game.json while the game runs.
     // Position, camera and look stay. A file that cannot be used throws and nothing changes.
     void reload(host::Saved saved) override {
+        if (saved == host::Saved::sounds) {
+            sounds.reload(); // Heard from the next time each one is played.
+            return;
+        }
         world->reload(content, saved != host::Saved::values); // Unchanged models keep their copies.
         std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
         const auto& scene = world->stage.scene();

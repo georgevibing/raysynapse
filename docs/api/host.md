@@ -11,9 +11,11 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline Preset host::preset = Preset::high` — The quality in use.
 - `inline std::string host::locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
 - `inline bool host::quiet = false` — True in automated runs, which make no noise.
-- `enum class host::Saved { values, models, shaders }` — What ./dev saw saved while the game runs.
+- `enum class host::Saved { values, models, shaders, sounds }` — What ./dev saw saved while the game runs.
+- `inline void host::settle(Game& game, const Input& input, unsigned width, unsigned height)` — For ./dev shot with "record", after the draw of a picture.
 - `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`
+- `inline std::shared_ptr<engine::render::clusters::Source> host::openPages(std::filesystem::path file, const PackStamp& stamp)` — The detail that GAME_STREAM_MODELS in CMakeLists.txt leaves in a file beside a model or a level. Null when it has none.
 - `inline engine::materials::Environment host::makeSky()` — A soft sky over a grey floor.
 - `inline engine::render::Scene host::makeGround()` — Square tiles in two tones, so movement is visible.
 - `template <class MakeQuality> void host::restartRenderer(std::unique_ptr<engine::gpu::Pipeline>& pipeline, World& world, const engine::gpu::Config& config, MakeQuality&& quality)` — A saved shader is compiled into the renderer, so the renderer starts again on the same stage.

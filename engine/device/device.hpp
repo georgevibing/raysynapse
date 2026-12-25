@@ -130,6 +130,9 @@ class Device final {
     [[nodiscard]] std::string adapter() const;
     [[nodiscard]] TextureStats textureStats() const;
     [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
+    [[nodiscard]] render::Texture prepareTexture(const render::Texture& image) const {
+        return gpu::prepareTexture(image, compressionSupport(), "Device::prepareTexture");
+    }
     // Render pipelines the browser is still compiling in the background. Zero on Windows,
     // where they are ready when the constructor returns. Drawing while this is not zero is
     // correct, and compiles what the frame needs at that moment, which can hold the page for

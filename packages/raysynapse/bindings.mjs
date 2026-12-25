@@ -107,6 +107,7 @@ export const structs = [
   { name: 'OutlineState', cpp: 'engine::gpu::OutlineState', file: 'engine/device/outline.hpp', state: true, skip: { area: 'pixels, for tests' } },
   { name: 'GeometryState', cpp: 'engine::gpu::GeometryState', file: pipeline, state: true },
   { name: 'CullingState', cpp: 'engine::gpu::CullingState', file: pipeline, state: true },
+  { name: 'ImageState', cpp: 'engine::stage::ImageState', file: 'engine/stage/images.hpp', state: true },
   { name: 'LightPointState', cpp: 'engine::gpu::LightPointState', file: 'engine/device/light-points.hpp', state: true },
   { name: 'OutputState', cpp: 'engine::gpu::OutputState', file: 'engine/device/output.hpp', state: true },
   { name: 'ExposureReading', cpp: 'engine::gpu::ExposureReading', file: 'engine/device/output.hpp', state: true },
@@ -118,7 +119,7 @@ export const structs = [
 ];
 
 // Enums whose C++ name says too little without its namespace.
-export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat' };
+export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat', Stop: 'LimitStop', Stage: 'SoundStage', Status: 'SoundStatus' };
 
 // Structs of the pipeline headers that are not options of the package, so that a new one is noticed.
 export const otherStructs = {
@@ -146,7 +147,7 @@ export const classes = [
     methods: {
       Stage: 'createRenderer', scene: { skip: 'the renderer owns it', overloads: 2 }, policy: skipped('inside the frame loop'),
       detail: { to: 'Renderer.detail', overloads: 2 }, skinning: skipped('inside createRenderer'),
-      budget: { to: 'createRenderer budget', overloads: 2 }, textureSupport: skipped('inside the frame loop'), setTextureSupport: skipped('inside the frame loop'),
+      budget: { to: 'createRenderer budget', overloads: 2 }, images: 'Renderer.stats', textureSupport: skipped('inside the frame loop'), setTextureSupport: skipped('inside the frame loop'),
       reserve: 'Renderer.reserve', load: { to: 'Renderer.load, Renderer.createMesh', overloads: 2 }, unload: 'Model.unload',
       spawn: 'Renderer.spawn', remove: 'SceneObject.remove', alive: 'SceneObject.alive', loaded: 'Model.loaded', visible: 'SceneObject.visible',
       modelOf: 'SceneObject.model', modelName: 'Model.name', clipName: 'Model.clips', objects: 'Renderer.objects',
@@ -165,7 +166,7 @@ export const classes = [
       Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
       localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
       diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
-      editable: skipped('always true in the package'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
+      editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
       hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats', focusBlur: 'Renderer.stats',
       rasterProfile: skipped('inside setQuality'), selectRaster: { skip: 'inside setQuality', overloads: 2 }, selectViews: skipped('inside setQuality'), viewProfile: skipped('inside setQuality'),
       reset: 'Renderer.resetHistory', setTargets: targets, targetStorage: targets, rasterStorage: 'Renderer.stats', present: targets, renderTo: targets,
@@ -208,3 +209,59 @@ export const classes = [
     },
   },
 ];
+
+// The sound module, a WebAssembly module of its own. See src/sound.ts and native/sound.cpp.
+const sound = 'engine/sound/sound.hpp';
+const sounds = {
+  enumFiles: ['engine/sound/backend.hpp'],
+  constants: [{ name: 'groups', of: 'Group', file: sound }],
+  structs: [
+    { name: 'Voice', cpp: 'engine::sound::Voice', file: sound, state: true },
+    { name: 'Group', cpp: 'engine::sound::Group', file: sound },
+    { name: 'Cone', cpp: 'engine::sound::Cone', file: sound },
+    {
+      name: 'Space', cpp: 'engine::sound::Space', file: sound,
+      choices: { curve: { name: 'Falloff', of: 'engine::sound::curves', values: ['natural', 'linear', 'flat'], comment: 'How the volume falls with the distance: half as loud at twice the distance, in a straight line, or not at all up to `reach`.' } },
+    },
+    { name: 'Room', cpp: 'engine::sound::Room', file: sound },
+    { name: 'Zone', cpp: 'engine::sound::Zone', file: sound, listed: true },
+    { name: 'Barrier', cpp: 'engine::sound::Barrier', file: sound },
+    { name: 'Muffle', cpp: 'engine::sound::Muffle', file: sound },
+    { name: 'Duck', cpp: 'engine::sound::Duck', file: sound },
+    { name: 'Part', cpp: 'engine::sound::Part', file: sound, listed: true },
+    { name: 'Limit', cpp: 'engine::sound::Limit', file: sound },
+    { name: 'Play', cpp: 'engine::sound::Play', file: sound },
+    { name: 'Vary', cpp: 'engine::sound::Vary', file: sound },
+    { name: 'Curve', cpp: 'engine::sound::Curve', file: sound },
+    { name: 'Loop', cpp: 'engine::sound::Loop', file: sound, listed: true },
+    { name: 'Layer', cpp: 'engine::sound::Layer', file: sound },
+    { name: 'Music', cpp: 'engine::sound::Music', file: sound },
+    { name: 'Change', cpp: 'engine::sound::Change', file: sound },
+    { name: 'Listener', cpp: 'engine::sound::Listener', file: sound },
+    { name: 'Config', cpp: 'engine::sound::Config', file: sound, skip: { output: 'a mixer without speakers is for C++ tests' } },
+    { name: 'Info', cpp: 'engine::sound::Info', file: sound, state: true },
+    { name: 'State', cpp: 'engine::sound::State', file: sound, state: true },
+    { name: 'Heard', cpp: 'engine::sound::Heard', file: sound, state: true },
+    { name: 'Problem', cpp: 'engine::sound::Problem', file: sound, state: true },
+  ],
+  otherStructs: { [sound]: { Sound: 'TypeScript plays by name' } },
+  classes: [
+    {
+      cpp: 'engine::sound::Mixer', file: sound,
+      methods: {
+        Mixer: { to: 'createSounds', overloads: 2 }, load: { to: 'Sounds.load', overloads: 2 }, unload: 'Sounds.unload', reload: skipped('a page has no folder. Load the name again'),
+        info: 'Sounds.info', ready: 'Sounds.ready', play: { to: 'Sounds.play', overloads: 2 }, vary: 'Sounds.vary', drive: { to: 'Sounds.drive', overloads: 2 },
+        stop: { to: 'Sounds.stop', overloads: 2 }, pause: { to: 'Sounds.pause', overloads: 2 }, resume: { to: 'Sounds.resume', overloads: 2 },
+        volume: { to: 'Sounds.volume', overloads: 3 }, pitch: 'Sounds.pitch', treble: { to: 'Sounds.treble', overloads: 2 },
+        music: { to: 'Sounds.music', overloads: 2 }, stopMusic: 'Sounds.stopMusic', layer: 'Sounds.layer', beat: 'Sounds.beat', move: { to: 'Sounds.move', overloads: 2 }, playing: 'Sounds.playing',
+        group: 'Sounds.group', duck: 'Sounds.duck', save: { to: 'Sounds.save', overloads: 2 }, blend: 'Sounds.blend', level: 'Sounds.level', measure: 'Sounds.measure',
+        limit: { to: 'Sounds.limit', overloads: 3 }, priority: 'Sounds.priority', listen: { to: 'Sounds.listen', overloads: 2 }, headphones: 'Sounds.headphones',
+        rooms: { to: 'Sounds.rooms', overloads: 2 }, walls: 'Sounds.walls', restart: 'Sounds.restart', update: 'Sounds.update',
+        state: 'Sounds.state', problems: 'Sounds.problems', voices: 'Sounds.voices', why: 'Sounds.why', json: 'Sounds.json',
+      },
+    },
+  ],
+};
+
+// The WebAssembly modules of the package, each with its own table of options.
+export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp'] }, sound: sounds };

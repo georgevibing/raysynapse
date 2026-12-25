@@ -94,7 +94,7 @@ In `--json` mode each entry in `problems` has the shape:
 | Code | Cause | Fix |
 | --- | --- | --- |
 | `RS-SHOT-SCRIPT-READ` | The file passed to --input does not exist or the script text is not valid JSON. | Pass a valid JSON file path or inline JSON array/object to --input. |
-| `RS-SHOT-SCRIPT-INVALID` | A script step has an unknown action, invalid key name, negative/non-finite duration, out-of-range stick/size, or invalid/duplicate shot name. | Use valid steps (hold, press, wait, stick, look/pointer, shot) and key names from host/game.hpp (see docs/agents.md). |
+| `RS-SHOT-SCRIPT-INVALID` | A script step has an unknown action, invalid key name, negative/non-finite duration, out-of-range stick/size, or an invalid/duplicate name of a shot or recording. | Use valid steps (hold, press, wait, stick, look/pointer, shot, record) and key names from host/game.hpp (see docs/agents.md). |
 | `RS-SHOT-NO-OUTPUT` | A player finished without writing one of the PNG or JSON state files requested by the script. | Check the log file and ensure the player rendered at least one frame and the output directory is writable. |
 
 ## Compare

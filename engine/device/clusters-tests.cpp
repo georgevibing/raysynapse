@@ -74,7 +74,11 @@ void store() {
     render::clusters::Set set;
     set.meshes = {mesh(1000), mesh(1000, 2), nullptr};
     Store store(4 * 5000, 16);
-    store.follow(set);
+    const auto follow = [&] {
+        store.follow(set);
+        store.turn(0);
+    };
+    follow();
     expect(store.has(0) && store.has(1) && !store.has(2) && !store.has(9) && !store.missing() && store.used() == 4 * 3000,
            "meshes move in");
     // The head, the records and the page list go into the tree, and every page into the pool.
@@ -86,30 +90,30 @@ void store() {
     }
     expect(store.copies.size() == 9 && pool == 3 && heads == 2, "each mesh copies its parts once");
     store.copies.clear();
-    store.follow(set);
+    follow();
     expect(store.copies.empty(), "nothing copies twice");
     expect(store.poolBytes() == 4 * 5000 && store.mostBytes() == 4 * 5000, "the pool stays below its limit");
     // One too many. Its draws keep their detail levels until another one leaves.
     set.meshes[2] = mesh(2500);
-    store.follow(set);
+    follow();
     expect(!store.has(2) && store.missing() == 1 && store.copies.empty(), "a mesh that does not fit stays out");
     set.meshes[1] = nullptr;
-    store.follow(set);
+    follow();
     expect(!store.has(1) && store.has(2) && !store.missing() && store.used() == 4 * 3500, "a gap makes room");
     // The same place with other contents is another mesh.
     store.copies.clear();
     set.meshes[0] = mesh(1500);
-    store.follow(set);
+    follow();
     expect(store.has(0) && store.used() == 4 * 4000 && store.copies.size() == 4, "a new mesh takes the place of the old one");
     // The copies outlive the scene that asked for them, and leave with their mesh. No frame may come that takes them.
     const auto bytes = std::ranges::find(store.copies, true, &Store::Copy::pool)->bytes;
     set.meshes.clear();
     expect(bytes.size() == 4 * 1500 && !std::to_integer<int>(bytes.front()), "a copy keeps its mesh");
     for (int i = 0; i < 20; ++i) {
-        store.follow(set);
+        follow();
         expect(!store.has(0) && !store.used() && store.copies.empty(), "nothing waits for a mesh that left");
         set.meshes = {mesh(1500), mesh(800, 2)};
-        store.follow(set);
+        follow();
         expect(store.copies.size() == 9, "a mesh that comes back copies once");
         set.meshes.clear();
     }
@@ -125,6 +129,7 @@ void growth() {
     unsigned moves = 0;
     const auto run = [&] {
         store.follow(set);
+        store.turn(0);
         if (tree.size() * 4 < store.treeBytes())
             tree.assign(store.treeBytes() / 4, 0xdeadu); // Nothing of the old one stays.
         moves += pool.size() * 4 < store.poolBytes();
@@ -197,6 +202,279 @@ void growth() {
     for (int i = 0; i < 16; ++i)
         grown = (std::max)(grown, saw(60, 1, true, SHADOWS));
     expect(grown == AIM, "shadows never ask for more than they aim for");
+}
+
+// A model whose finer pages hang below coarser ones, FAN below each, and a device that holds a part of them.
+// A file that takes its time. Some reads fail and some return the words of something else.
+struct Slow : render::clusters::Source {
+    struct Read {
+        int left;
+        bool fails, wrong;
+        std::uint32_t words;
+    };
+    std::vector<std::uint32_t> file;
+    std::map<std::uint64_t, Read> reads;
+    std::mt19937 random{9};
+    int wait = 3; // Frames on average, or exactly so many when negative.
+    unsigned bad = 0, asked = 0, most = 0; // Of a hundred, reads so far, and how many at once.
+    void ask(std::uint64_t at, std::uint32_t words) override {
+        const unsigned luck = random() % 100;
+        asked += reads.try_emplace(at, Read{wait > 0 ? int(random() % unsigned(2 * wait)) : -wait, luck < bad, luck >= bad && luck < 2 * bad, words}).second;
+        most = (std::max)(most, unsigned(reads.size()));
+    }
+    State take(std::uint64_t at, std::vector<std::uint32_t>& out) override {
+        const auto read = reads.find(at);
+        if (read == reads.end())
+            return State::none;
+        if (read->second.left-- > 0)
+            return State::reading;
+        const auto [left, fails, wrong, words] = read->second;
+        reads.erase(read);
+        if (fails)
+            return State::failed;
+        out.assign(file.begin() + std::ptrdiff_t(at), file.begin() + std::ptrdiff_t(at + words));
+        out[0] += wrong;
+        return State::ready;
+    }
+    void drop(std::uint64_t at) override { reads.erase(at); }
+    std::string error() const override { return "the disk is gone"; }
+};
+struct Streamed {
+    static constexpr unsigned FAN = 4;
+    std::map<const Data*, std::shared_ptr<const Data>> wholes; // Of a mesh that keeps pages in `slow`.
+    // Leaves only the simplest page of a mesh in memory.
+    void apart(unsigned mesh, const std::shared_ptr<Slow>& slow) {
+        const auto whole = set.meshes[mesh];
+        auto made = std::make_shared<Data>();
+        made->head = whole->head;
+        made->records = whole->records;
+        made->source = slow;
+        made->above = render::clusters::coarser(*whole);
+        for (unsigned p = 0; p < whole->head.pages; ++p) {
+            const auto words = whole->page(p);
+            if (!p)
+                made->words.assign(words.begin(), words.end());
+            made->pages.push_back(unsigned(made->words.size()));
+            made->away.push_back({slow->file.size(), unsigned(words.size()), render::clusters::checksum(words), 0});
+            slow->file.insert(slow->file.end(), words.begin(), words.end());
+        }
+        wholes[made.get()] = whole;
+        set.meshes[mesh] = made;
+    }
+    render::clusters::Set set;
+    Store store;
+    std::vector<unsigned> pool, tree;
+    std::vector<std::shared_ptr<const Data>> drawn; // What the last frame knew. Only of that can it say what it looked for.
+    std::size_t copied = 0; // Words into the pool by the last frame.
+    std::mt19937 random{5};
+    Streamed(unsigned models, unsigned pages, std::uint64_t budget) : store(budget, 4) {
+        for (unsigned m = 0; m < models; ++m) {
+            auto made = std::make_shared<Data>();
+            made->head.roots = made->head.depth = 1;
+            made->head.pages = pages;
+            for (unsigned p = 0; p < pages; ++p) {
+                std::vector<render::clusters::Cluster> heads(FAN);
+                for (unsigned k = 0; k < FAN; ++k)
+                    heads[k].finer = FAN * p + k + 1 < pages ? FAN * p + k + 1 : NONE;
+                made->records.push_back({.count = FAN | render::clusters::GROUP, .to = p});
+                const auto from = made->words.size();
+                made->words.resize(from + 6000 + random() % 9000, 1000 * m + p);
+                std::memcpy(made->words.data() + from, heads.data(), FAN * sizeof(heads[0]));
+                made->pages.push_back(unsigned(made->words.size()));
+            }
+            set.meshes.push_back(made);
+        }
+    }
+    [[nodiscard]] unsigned at(unsigned mesh, unsigned page) const {
+        render::clusters::Mesh head;
+        std::memcpy(&head, tree.data() + 4 * (store.meshBase() + 3 * mesh), sizeof(head));
+        return tree[4 * store.pageBase() + head.page + page];
+    }
+    [[nodiscard]] unsigned there() const {
+        unsigned count = 0;
+        for (unsigned m = 0; m < set.meshes.size(); ++m)
+            for (unsigned p = 0; set.meshes[m] && p < set.meshes[m]->head.pages; ++p)
+                count += at(m, p) != NONE;
+        return count;
+    }
+    // One frame that looks for `wants`, by model and page.
+    void frame(const std::map<std::pair<unsigned, unsigned>, unsigned>& wants, std::uint64_t bytes = 1 << 20) {
+        store.follow(set);
+        std::vector<unsigned> asked(store.pageCount());
+        for (const auto& [which, want] : wants)
+            if (which.first < drawn.size() && drawn[which.first] && drawn[which.first] == set.meshes[which.first] && which.second < drawn[which.first]->head.pages) {
+                render::clusters::Mesh head;
+                std::memcpy(&head, tree.data() + 4 * (store.meshBase() + 3 * which.first), sizeof(head));
+                asked[head.page + which.second] = want;
+            }
+        store.asked(asked);
+        store.turn(bytes);
+        if (tree.size() * 4 < store.treeBytes())
+            tree.assign(store.treeBytes() / 4, 0xdeadu);
+        pool.resize(store.poolBytes() / 4);
+        copied = 0;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> written[2];
+        for (const auto& c : store.copies) {
+            auto& to = c.pool ? pool : tree;
+            expect(c.to + c.bytes.size() <= to.size() * 4, "a copy stays inside its buffer");
+            for (const auto& [from, end] : written[c.pool]) // A device may do them in any order.
+                expect(c.to >= end || c.to + c.bytes.size() <= from, "no two copies of a frame meet");
+            written[c.pool].emplace_back(c.to, c.to + c.bytes.size());
+            std::memcpy(reinterpret_cast<std::byte*>(to.data()) + c.to, c.bytes.data(), c.bytes.size());
+            copied += c.pool ? c.bytes.size() / 4 : 0;
+        }
+        store.copies.clear();
+        drawn = set.meshes;
+        expect(store.poolBytes() <= store.mostBytes() && store.used() <= store.poolBytes(), "the pool stays inside its budget");
+        for (unsigned m = 0; m < set.meshes.size(); ++m)
+            for (unsigned p = 0; store.has(m) && p < set.meshes[m]->head.pages; ++p) {
+                const auto place = at(m, p);
+                if (place == NONE) {
+                    expect(p > 0, "the simplest version never leaves");
+                    continue;
+                }
+                const auto& data = set.meshes[m];
+                const auto words = (data->away.empty() ? data : wholes.at(data.get()))->page(p);
+                expect(place + words.size() <= pool.size() && std::ranges::equal(words, std::span(pool).subspan(place, words.size())), "a page that is there has its words");
+                expect(!p || at(m, (p - 1) / FAN) != NONE, "a page is never there without its coarser one");
+            }
+    }
+};
+
+void streaming() {
+    using Wants = std::map<std::pair<unsigned, unsigned>, unsigned>;
+    constexpr unsigned PAGES = 1 + 4 + 16 + 64;
+    Streamed all(2, PAGES, 64ull << 20);
+    all.frame({});
+    expect(!all.store.streams() && all.there() == 2 * PAGES, "what fits is there at once");
+
+    // Three models with about 10 MB in 2 MB.
+    Streamed test(3, PAGES, 2ull << 20);
+    test.frame({});
+    expect(test.store.streams() && test.store.has(0) && test.store.has(2) && !test.store.missing(), "models that do not fit still draw their simplest version");
+    // A view that needs a branch down to its finest page.
+    const auto branch = [](unsigned model, unsigned leaf, unsigned want = 1000) {
+        Wants wants;
+        for (unsigned p = leaf;; p = (p - 1) / Streamed::FAN, want *= 2) {
+            wants[{model, p}] = want;
+            if (!p)
+                return wants;
+        }
+    };
+    for (int i = 0; i < 3; ++i)
+        test.frame(branch(1, 60));
+    expect(test.at(1, 60) != NONE && !test.store.waiting() && !test.copied, "what a view needs comes in, once");
+    // A step in time brings no more than it may, and the rest a little later.
+    test.frame(branch(2, 80), 1);
+    expect(test.store.waiting() == 2 && test.copied < 30000, "a frame takes no more than it may");
+    for (int i = 0; i < 4; ++i)
+        test.frame(branch(2, 80), 1);
+    expect(test.at(2, 80) != NONE && !test.store.waiting(), "the rest follows");
+    // It travels through all models. What nobody looks at makes room.
+    for (unsigned step = 0; step < 400; ++step) {
+        const unsigned leaf = 21 + step / 6 % 64;
+        test.frame(branch(step / 130 % 3, leaf));
+        if (step % 6 == 5)
+            expect(test.at(step / 130 % 3, leaf) != NONE, "the view gets what it needs all the way");
+    }
+    // It wants four times what fits. The pages that show most stay, and nothing swaps while it stands still.
+    Wants far;
+    for (unsigned m = 0; m < 3; ++m)
+        for (unsigned p = 0; p < PAGES; ++p)
+            far[{m, p}] = (p < 1 ? 64000 : p < 5 ? 16000 : p < 21 ? 4000 : 1000) + 7 * p + m;
+    for (int i = 0; i < 80; ++i)
+        test.frame(far);
+    expect(!test.copied && test.store.waiting() > 100, "a view that needs too much comes to rest");
+    bool coarse = true;
+    for (unsigned m = 0; m < 3; ++m)
+        for (unsigned p = 0; p < PAGES; ++p)
+            coarse &= (p >= 5 && p < 21) || (test.at(m, p) != NONE) == (p < 5);
+    expect(coarse && test.store.used() > test.store.mostBytes() * 7 / 10, "with the coarser pages first, in a full pool");
+    // Random views, models that come and go, and any budget for a frame.
+    for (int i = 0; i < 600; ++i) {
+        Wants wants;
+        for (unsigned k = 0; k < test.random() % 5; ++k)
+            for (const auto& [which, want] : branch(test.random() % 3, test.random() % PAGES, 1 + test.random() % 5000))
+                wants[which] = (std::max)(wants[which], want);
+        if (i % 40 == 20)
+            test.set.meshes[i / 40 % 3] = nullptr;
+        if (i % 40 == 30)
+            test.set.meshes[i / 40 % 3] = Streamed(1, PAGES - test.random() % 40, 1).set.meshes[0];
+        test.frame(wants, test.random() % (1 << 20));
+    }
+    // The same from a file, with room for everything: only what a view needs is read, once.
+    const auto slow = std::make_shared<Slow>();
+    Streamed file(3, PAGES, 64ull << 20);
+    for (unsigned m = 0; m < 3; ++m)
+        file.apart(m, slow);
+    file.frame({});
+    expect(file.store.streams() && file.there() == 3 && !slow->asked, "nothing is read before a view looks for it");
+    int frames = 0;
+    for (; frames < 40 && file.at(1, 60) == NONE; ++frames)
+        file.frame(branch(1, 60));
+    expect(frames > 1 && frames < 12 && slow->asked == 3 && slow->reads.empty(), "a branch is read together and not one after the other");
+    for (int i = 0; i < 100; ++i)
+        file.frame({});
+    expect(file.at(1, 60) != NONE && slow->asked == 3, "what has room stays");
+    // One that no view looks for any more is not placed, and a model that leaves takes its reads along.
+    slow->wait = -200;
+    file.frame(branch(2, 80));
+    expect(slow->reads.size() == 3 && file.store.waiting() && !file.store.quiet(), "it is on its way");
+    for (int i = 0; i < 70; ++i)
+        file.frame({});
+    expect(slow->reads.empty() && file.there() == 6, "and is dropped when the view has moved on");
+    file.frame(branch(2, 80));
+    file.set.meshes[2] = nullptr;
+    file.frame({});
+    expect(slow->reads.empty(), "reads of a model that left are dropped");
+    // A file that fails says so, the coarser version stays, and later it is tried again.
+    slow->wait = 0;
+    slow->bad = 50; // Every read fails or is wrong.
+    for (int i = 0; i < 50; ++i)
+        file.frame(branch(0, 40));
+    expect(file.store.waiting() == 3 && file.store.failed() == 3 && !file.store.error().empty() && slow->asked < 20, "a broken file is not read again every frame");
+    slow->bad = 0;
+    for (int i = 0; i < 300; ++i)
+        file.frame(branch(0, 40));
+    expect(!file.store.waiting() && !file.store.failed() && file.at(0, 40) != NONE, "it recovers");
+    // Four times the budget: the journey and the random views of before, now from a disk that also fails.
+    const auto disk = std::make_shared<Slow>();
+    disk->bad = 2;
+    Streamed far4(3, PAGES, 2ull << 20);
+    for (unsigned m = 0; m < 3; ++m)
+        far4.apart(m, disk);
+    for (int i = 0; i < 200; ++i)
+        far4.frame(far);
+    const auto before = disk->asked;
+    for (int i = 0; i < 200; ++i)
+        far4.frame(far);
+    expect(far4.store.waiting() > 100 && disk->asked == before && far4.store.used() > far4.store.mostBytes() * 7 / 10, "a view that needs too much stops reading");
+    for (int i = 0; i < 60 && far4.at(2, 84) == NONE; ++i)
+        far4.frame(branch(2, 84, 200000));
+    expect(far4.at(2, 84) != NONE, "and what shows more still gets through");
+    for (int i = 0; i < 600; ++i) {
+        Wants wants;
+        for (unsigned k = 0; k < far4.random() % 5; ++k)
+            for (const auto& [which, want] : branch(far4.random() % 3, far4.random() % PAGES, 1 + far4.random() % 5000))
+                wants[which] = (std::max)(wants[which], want);
+        if (i % 40 == 20)
+            far4.set.meshes[i / 40 % 3] = nullptr;
+        if (i % 40 == 30) {
+            far4.set.meshes[i / 40 % 3] = Streamed(1, PAGES - far4.random() % 40, 1).set.meshes[0];
+            far4.apart(unsigned(i / 40 % 3), disk);
+        }
+        far4.frame(wants, far4.random() % (1 << 20));
+    }
+    expect(disk->most <= 64, "at most so many reads at once");
+    // When a model leaves and the others fit, all of them come.
+    test.set.meshes = {test.set.meshes[1] ? test.set.meshes[1] : test.set.meshes[2]};
+    Streamed small(1, 21, 2ull << 20);
+    small.set.meshes.push_back(test.set.meshes[0]);
+    small.frame({});
+    expect(small.store.streams() && small.there() < 21 + small.set.meshes[1]->head.pages, "two are too many");
+    small.set.meshes[1] = nullptr;
+    small.frame({});
+    expect(!small.store.streams() && small.there() == 21, "one fits whole again");
 }
 
 struct Frame {
@@ -420,6 +698,32 @@ void watch() {
     Test several;
     const auto slow = several.drew({3}), after = several.drew({6});
     expect(several.done({Test::answer(slow, {{3, 300}}), Test::answer(after, {{1, 100}})}) == Slots{3}, "and every answer counts");
+    // One that drew something coarser waits until more clusters have come, and no longer than it must.
+    const auto lacks = [](Test& test, unsigned serial, bool lacked) {
+        auto answer = Test::answer(serial, {{1, 100}});
+        answer[SHADOWS][LACKED] = lacked;
+        return answer;
+    };
+    Test coarse;
+    const auto turn = [&](std::uint64_t arrivals, bool quiet, std::initializer_list<unsigned> slots, bool lacked) {
+        coarse.lists.begin(0, 0);
+        coarse.lists.changes.assign(slots.size(), {});
+        std::ranges::transform(slots, coarse.lists.changes.begin(), [](unsigned slot) { return render::shadows::Update{.slot = slot}; });
+        if (slots.size())
+            coarse.lists.page(0, 10, AIMED);
+        const auto answer = lacks(coarse, coarse.watch.drew(coarse.lists, arrivals), lacked);
+        const auto again = coarse.watch.again({&answer, 1}, AIMED, arrivals, quiet);
+        return Slots(again.begin(), again.end());
+    };
+    expect(turn(5, true, {3}, true).empty() && turn(5, true, {}, false).empty(), "nothing new came, so nothing draws again");
+    expect(turn(6, false, {}, false).empty(), "more is coming");
+    expect(turn(7, true, {}, false) == Slots{3}, "all of it is there");
+    expect(turn(7, true, {3}, false).empty() && turn(9, true, {}, false).empty(), "a page with all its detail stays");
+    expect(turn(9, false, {4}, true).empty(), "another one waits");
+    int waited = 0;
+    while (turn(std::uint64_t(10 + waited), false, {}, false).empty() && waited < 100)
+        ++waited;
+    expect(waited > 20 && waited < 40, "but not while a world never stops loading");
     Test silent;
     (void)silent.drew({2});
     for (int i = 0; i < 16; ++i)
@@ -432,6 +736,7 @@ int main() {
     places();
     store();
     growth();
+    streaming();
     lists();
     measure();
     room();

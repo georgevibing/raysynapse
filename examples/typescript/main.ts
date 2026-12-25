@@ -1,5 +1,6 @@
 // A small game in TypeScript. Change this file first.
 import { checkSupport, createRenderer, RaySynapseError, type SceneObject } from 'raysynapse';
+import { createSounds } from 'raysynapse/sound';
 import { Fly, Keys, Look } from './controls';
 
 const canvas = document.querySelector('canvas')!, message = document.querySelector<HTMLElement>('#message')!;
@@ -25,6 +26,11 @@ async function play(): Promise<void> {
   const keys = new Keys(canvas), look = new Look(canvas), fly = new Fly(canvas);
   let heading = 0.5;
 
+  // Sounds come from where things stand. The browser lets them play after the first click or key.
+  const sounds = await createSounds();
+  await Promise.all(['motor', 'copy', 'look'].map((name) => sounds.load(name, `sounds/${name}.wav`)));
+  const motor = sounds.drive([{ file: 'motor', volume: { points: [[0, 0], [4, 0.35]] }, pitch: { points: [[0, 0.7], [4, 1.1]] } }], 0, { at: hero.position });
+
   // One camera follows the robot, and one shows its face while E is down. Crates hold them back.
   const { cameras } = renderer, follow = cameras.orbit({ distance: 4.4, pitch: -0.28, recentre: 1 });
   cameras.walls = 'scene';
@@ -43,6 +49,7 @@ async function play(): Promise<void> {
       const { x, y, z } = hero.position;
       copies.push(renderer.spawn(robot, { position: [x - Math.sin(heading) * 1.2, y, z - Math.cos(heading) * 1.2], rotation: hero.rotation, tint: [0.5, 0.75, 1], play: 'Idle' }));
       cameras.ignore.add(copies.at(-1)!); // Only crates hold the camera back.
+      sounds.play('copy', { at: copies.at(-1)!.position });
       if (copies.length > 8) copies.shift()!.remove();
     }
 
@@ -69,13 +76,19 @@ async function play(): Promise<void> {
       }
       cameras.step(seconds);
     }
+    sounds.drive(motor, walking ? 4 : 0, 0.12);
+    sounds.move(motor, hero.position);
+    sounds.listen(renderer.camera, flying ? null : hero.position);
+    sounds.update(seconds);
     keys.next();
   });
 
   // Click a robot or a crate to light it up.
   canvas.addEventListener('click', (event) => {
     const hit = look.dragged ? null : renderer.pick(event);
-    if (hit && hit.object.model !== ground) hit.object.glow = hit.object.glow[0] ? [0, 0, 0] : [0.25, 0.12, 0.02];
+    if (!hit || hit.object.model === ground) return;
+    hit.object.glow = hit.object.glow[0] ? [0, 0, 0] : [0.25, 0.12, 0.02];
+    sounds.play('look', { at: hit.object.position, volume: 0.5 });
   });
 }
 

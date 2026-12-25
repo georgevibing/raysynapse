@@ -4,7 +4,7 @@
 //   node import.mjs model.glb model.pack [--project folder]    or .gltf .vrm .fbx .obj .stl .ply .usdz .usd
 //   node import.mjs --level levels/yard.glb yard.level     a level, see engine/animation/level.mjs
 // Detailed static models get the clusters of docs/virtual-geometry.md. --virtual-geometry makes them for every
-// static model and --no-virtual-geometry for none.
+// static model and --no-virtual-geometry for none. --stream leaves their detail in a .pages file beside them.
 // With --project the game's game.json decides whether this model is the player and which
 // clips its actions need. A missing clip stops the import.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,11 +12,13 @@ import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ImportError, failure, importModel, report } from '../../engine/animation/model.mjs';
 import { importLevel, levelArguments, levelFailure, levelReport } from '../../engine/animation/level.mjs';
+import { pagesBeside } from '../../engine/assets/cluster-pack.mjs';
 import { coded } from './errors.mjs';
 import { GAME_RULES } from './game-schema.mjs';
 
 export * from '../../engine/animation/model.mjs';
 export { levelReport } from '../../engine/animation/level.mjs';
+export { pagesBeside };
 
 // game.json describes the game without code. Everything but the player is optional.
 //   "player"     the model you play and the clip each action plays
@@ -139,6 +141,7 @@ export async function importForGame(input, output, project, options = {}) {
   const game = readGame(project), player = basename(input) === game.player.model;
   const name = 'models/' + basename(input);
   rmSync(output + '.json', { force: true });
+  rmSync(pagesBeside(output), { force: true });
   const result = await importModel(input, output, options);
   try {
     const actions = player ? bindActions(name, game.player.actions, result.clips, result.frozen) : undefined;
@@ -146,6 +149,7 @@ export async function importForGame(input, output, project, options = {}) {
     return { ...result, actions };
   } catch (error) {
     rmSync(output, { force: true }); // The build must not install a model the game cannot drive.
+    rmSync(pagesBeside(output), { force: true });
     throw error;
   }
 }
@@ -154,6 +158,7 @@ export async function importForGame(input, output, project, options = {}) {
 // under levels/ and carries RS-LEVEL-INVALID. Writes nothing unless the whole level imports.
 export async function importLevelForGame(input, output, options = {}) {
   const name = 'levels/' + basename(input);
+  rmSync(pagesBeside(output), { force: true });
   try {
     return await importLevel(input, output, { ...options, name });
   } catch (error) {
@@ -167,7 +172,7 @@ async function levelMain(args) {
   const { files: [input, output, ...extra], ...settings } = levelArguments(args);
   const name = 'levels/' + basename(input ?? '');
   if (!input || !output || extra.length) {
-    console.error('Usage: node import.mjs --level levels/yard.glb yard.level [--textures fast|compressed] [--virtual-geometry|--no-virtual-geometry]');
+    console.error('Usage: node import.mjs --level levels/yard.glb yard.level [--textures fast|compressed] [--virtual-geometry|--no-virtual-geometry] [--stream]');
     process.exit(2);
   }
   try {
@@ -184,7 +189,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href &
   await levelMain(process.argv.slice(3));
 } else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
-  let project = null, textures = 'fast', virtualGeometry = 'auto';
+  let project = null, textures = 'fast', virtualGeometry = 'auto', stream = false;
   const positional = [];
   for (let i = 0; i < args.length; ++i) {
     if (args[i] === '--project') project = args[++i] ?? null;
@@ -192,6 +197,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href &
     else if (args[i].startsWith('--textures=')) textures = args[i].slice('--textures='.length);
     else if (args[i] === '--virtual-geometry') virtualGeometry = true;
     else if (args[i] === '--no-virtual-geometry') virtualGeometry = false;
+    else if (args[i] === '--stream') stream = true;
     else positional.push(args[i]);
   }
   const [input, output] = positional;
@@ -211,7 +217,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href &
     process.exit(1);
   }
   try {
-    const settings = { textures, virtualGeometry };
+    const settings = { textures, virtualGeometry, stream };
     const result = project ? await importForGame(input, output, project, settings) : await importModel(input, output, settings);
     for (const line of report(name, result)) console.log(line);
   } catch (error) {

@@ -468,6 +468,10 @@ GeometryState Pipeline::virtualGeometry(unsigned target) const {
     out.capacity = clusterStore->poolBytes();
     out.used = clusterStore->used();
     out.missing = clusterStore->missing();
+    out.waiting = clusterStore->waiting();
+    out.failed = clusterStore->failed();
+    if (out.failed)
+        out.error = clusterStore->error();
     const auto slot = target == UINT32_MAX ? 0 : 1 + target;
     out.draws = slot < geometryDraws.size() ? geometryDraws[slot] : 0;
     const auto& all = geometryCounts(slot);
@@ -498,7 +502,7 @@ void Pipeline::prepareGeometryPages(Packet& packet) {
             picked.add(*packet.store, clusterRoom, renderer.source(), packet.instances, packet.choices, *ids,
                        [&](unsigned id) { return unsigned(holes(id)); });
     }
-    picked.serial = geometryPages.drew(picked);
+    picked.serial = geometryPages.drew(picked, packet.store->arrivals());
     packet.changes = picked.changes;
 }
 
@@ -837,7 +841,7 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
             for (unsigned slot = 0; slot < pageCount; ++slot)
                 shadowSet->redraw(slot);
         const auto finished = geometryFinished(target == UINT32_MAX ? 0 : 1 + target);
-        for (const auto slot : geometryPages.again(finished, clusters::aim(clusters::SHADOWS, geometryRoom())))
+        for (const auto slot : geometryPages.again(finished, clusters::aim(clusters::SHADOWS, geometryRoom()), packet.store->arrivals(), packet.store->quiet()))
             shadowSet->redraw(slot);
     }
     shadowSet->build(pageCount, pageSize, selected, *shadowScene,
@@ -905,6 +909,8 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     detail::checkBaked(scene, bakedLight, change.vertices);
     if (tracing())
         throw std::logic_error("Scene edits need Tracing::raster");
+    if (change.levelsOnly)
+        return editLevels(change);
     const auto before = renderer.output().instances.size();
     const auto count = scene.draws.size();
     if (count < before || count > UINT32_MAX)
@@ -945,6 +951,29 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
         for (const auto& r : change.draws)
             for (auto id = r.first; id < r.first + r.count; ++id)
                 ++drawRevision[id];
+    }
+    return storage;
+}
+
+// Images that show the same with other mip levels. Nothing on screen starts again. Only the shadow of a surface that an
+// image cuts out can look different.
+SceneStorage Pipeline::editLevels(const render::SceneEdit& change) {
+    const auto& scene = renderer.source();
+    if (!change.vertices.empty() || !change.indices.empty() || !change.draws.empty() ||
+        scene.draws.size() != renderer.output().instances.size())
+        throw std::invalid_argument("SceneEdit::levelsOnly takes images alone");
+    detail::checkImages(scene, change.textures);
+    const auto storage = store(change);
+    if (shadowSet) {
+        std::vector<bool> cut(scene.materials.size());
+        bool any = false;
+        for (std::size_t i = 0; i < cut.size(); ++i) {
+            const auto& m = scene.materials[i];
+            cut[i] = m.cutoff > 0 && m.albedo >= 0 && std::ranges::find(change.textures, std::uint32_t(m.albedo)) != change.textures.end();
+            any |= cut[i];
+        }
+        for (std::size_t id = 0; any && id < scene.draws.size(); ++id)
+            drawRevision[id] += cut[scene.draws[id].material];
     }
     return storage;
 }

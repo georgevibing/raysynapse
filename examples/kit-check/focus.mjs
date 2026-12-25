@@ -18,6 +18,12 @@
 // Added after the film of Salt Flats showed light specks inside the edge of a bonnet: a slanted near edge that
 // blurs by 1 to 2 pixels is no rougher than in focus. At 1.5 pixels it stays within 0.085, which lies between
 // the wrong weights of that film (0.089 to 0.091) and the right ones (0.058 to 0.075).
+// Added after a recorded cutscene showed steps at the outline of a sharp face: a leaning card in focus keeps its
+// share of every pixel at its edge within 0.08 on average and 0.35 at most, where depth alone gave 0.16 to 0.23
+// and 0.73, and at most a quarter of the bars behind it stay unblurred. Before lights the edge stays within 8
+// codes of the exact picture on average and 25 for 19 pixels in 20. Depth alone gave 15 to 18 and 53 to 57.
+// The same card blurred by 1 and 1.5 pixels keeps the smooth edge it had: 0.114 to 0.141 and 0.079 to 0.097. The
+// share of a sharp edge, used there too, gave 0.158 to 0.191 and 0.127 to 0.143.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -110,8 +116,8 @@ export function checkFocus(dir) {
     need(back <= 0.02, `${name}: the card grows denser outwards by ${back.toFixed(3)}`);
   }
   // How much pixels at the same distance from a slanted edge differ, in shares of the card.
-  const rough = (name) => {
-    const { data, width, height } = image(name), half = (width / 2 - log.card[0]) * 4 / 3.5, bins = Array.from({ length: 16 }, () => []);
+  const rough = (name, depth = 3.5) => {
+    const { data, width, height } = image(name), half = (width / 2 - log.card[0]) * 4 / depth, bins = Array.from({ length: 16 }, () => []);
     for (let y = height / 2 - 60; y < height / 2 + 60; ++y)
       for (let x = 0; x < width / 2; ++x) {
         const d = (x + 0.5 - width / 2) * Math.cos(0.2) - (y + 0.5 - height / 2) * Math.sin(0.2) + half;
@@ -124,6 +130,48 @@ export function checkFocus(dir) {
     notes.push(`slant-${setup}: steps of ${sharp.toFixed(3)} on the sharp edge, ${soft.map((v) => v.toFixed(3)).join(', ')} while it blurs by 1, 1.5 and 2 pixels`);
     need(soft[1] <= 0.085, `slant-${setup}: specks at the edge, ${soft[1].toFixed(3)}`);
     need(Math.max(...soft) <= sharp + 0.02, `slant-${setup}: blur makes the edge rougher, ${Math.max(...soft).toFixed(3)} after ${sharp.toFixed(3)}`);
+  }
+  for (const setup of ['samples', 'native', 'scale67']) {
+    const sharp = rough(`soft-${setup}-sharp`, 4.5), soft = [10, 15].map((r) => rough(`soft-${setup}-${r}`, 4.5));
+    notes.push(`soft-${setup}: steps of ${sharp.toFixed(3)} on the sharp edge, ${soft.map((v) => v.toFixed(3)).join(', ')} while it blurs by 1 and 1.5 pixels`);
+    need(soft[0] <= 0.15 && soft[1] <= 0.11, `soft-${setup}: a slightly blurred edge has steps of ${soft.map((v) => v.toFixed(3)).join(' and ')}`);
+  }
+  // The share of the sharp card in every pixel along its leaning left edge, blurred against sharp, and how much
+  // of the bars is left in the wall beside it.
+  for (const setup of ['samples', 'native', 'scale67']) {
+    const a = image(`crisp-${setup}-sharp`), b = image(`crisp-${setup}`), { width, height } = a, half = width / 2 - log.card[0];
+    let sum = 0, count = 0, worst = 0;
+    const left = [], were = [], share = (picture, at) => (light(picture.data[at + 1]) - 0.1) / 0.8;
+    for (let y = height / 2 - 60; y < height / 2 + 60; ++y)
+      for (let x = 0; x < width / 2; ++x) {
+        const d = (x + 0.5 - width / 2) * Math.cos(0.2) - (y + 0.5 - height / 2) * Math.sin(0.2) + half, at = (y * width + x) * 4;
+        if (Math.abs(d) < 2) {
+          const off = Math.abs(share(a, at) - share(b, at));
+          sum += off ** 2, ++count, worst = Math.max(worst, off);
+        }
+        if (d < 0 && d > -3 && share(a, at) < 0.5) left.push(light(b.data[at]) / (1 - share(b, at))), were.push(light(a.data[at]) / (1 - share(a, at)));
+      }
+    const spread = (v) => { const m = v.reduce((s, x) => s + x, 0) / v.length; return Math.sqrt(v.reduce((s, x) => s + (x - m) ** 2, 0) / v.length); };
+    const edge = Math.sqrt(sum / count), bars = spread(left) / spread(were);
+    notes.push(`crisp-${setup}: the edge is off by ${edge.toFixed(3)}, at most ${worst.toFixed(3)}. ${(100 * bars).toFixed(0)}% of the bars are left beside it`);
+    need(edge <= 0.08 && worst <= 0.35, `crisp-${setup}: the sharp edge has steps, ${edge.toFixed(3)} and at most ${worst.toFixed(3)}`);
+    need(bars <= 0.25, `crisp-${setup}: ${(100 * bars).toFixed(0)}% of the bars are left beside the edge`);
+  }
+  // Before lights: every pixel of the edge against the card's share over the blurred lights without a card.
+  for (const setup of ['samples', 'native', 'scale67']) {
+    const card = image(`crisp-${setup}-sharp`).data, wall = image(`night-${setup}-wall`).data, { data, width, height } = image(`night-${setup}`), half = width / 2 - log.card[0], off = [];
+    const shown = (v) => 255 * ((x) => (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055))(v / (1 + v)), own = [0.1, 0.9, 0.1];
+    for (let y = height / 2 - 60; y < height / 2 + 60; ++y)
+      for (let x = 0; x < width / 2; ++x) {
+        const d = (x + 0.5 - width / 2) * Math.cos(0.2) - (y + 0.5 - height / 2) * Math.sin(0.2) + half, at = (y * width + x) * 4;
+        if (Math.abs(d) >= 2) continue;
+        const part = Math.min(1, Math.max(0, (light(card[at + 1]) - 0.1) / 0.8));
+        off.push(Math.max(...own.map((c, k) => Math.abs(shown(part * c + (1 - part) * light(wall[at + k])) - data[at + k]))));
+      }
+    off.sort((p, q) => p - q);
+    const mean = off.reduce((s, v) => s + v, 0) / off.length, most = off[Math.floor(off.length * 0.95)];
+    notes.push(`night-${setup}: ${mean.toFixed(1)} codes from the exact edge, ${most.toFixed(0)} for 1 pixel in 20, ${off.at(-1).toFixed(0)} at most`);
+    need(mean <= 8 && most <= 25 && off.at(-1) <= 100, `night-${setup}: the edge before lights is off by ${mean.toFixed(1)} codes, ${off.at(-1).toFixed(0)} at most`);
   }
   for (const [a, b, most] of log.equal) {
     const x = image(a).data, y = image(b).data;

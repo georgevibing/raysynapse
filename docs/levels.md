@@ -45,7 +45,7 @@ A Standard export suits a game that meters exposure, as the starter does on Medi
 
 ### Cameras
 
-Each camera keeps its name, its vertical field of view (from the focal length and sensor) and its clip start and end. An orthographic camera keeps its width and height. The window sets the aspect ratio. In the starter, **C** cycles through the cameras in scene order, then back to the player's.
+Each camera keeps its name, its vertical field of view (from the focal length and sensor) and its clip start and end. An orthographic camera keeps its width and height. The window sets the aspect ratio. In the starter, **C** cycles through the cameras in scene order, then back to the player's. A camera that moves is also a [film shot](film-shots.md#animate-the-camera-in-blender).
 
 ### Custom properties
 
@@ -73,7 +73,7 @@ The engine gives them no meaning. The starter reads one: the object with `spawn`
 | Data > Mesh | Apply Modifiers on |
 | Data > Lighting | Lighting Mode: **Unitless** (`'COMPAT'` in a script) |
 | Data > Mesh | GPU Instances off |
-| Animation | off |
+| Animation | off, except for [cameras that move](film-shots.md#animate-the-camera-in-blender) |
 
 The same export from a script, as [the Blender check](../examples/starter/review/blender-level.py) runs it:
 
@@ -113,7 +113,7 @@ for (const auto node : level.having("spawn")) { /* level.nodes()[node].position(
 level.clear(stage); // Removes the level's models and copies. Everything else on the stage stays.
 ```
 
-`bytes` is the file's content, owned by you. `readLevel` copies it. `build` counts against the stage's [budgets](stage.md). To load one model yourself, pass `level.file().scene(i)` to `Stage::load`. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
+`bytes` is the file's content, owned by you. `readLevel` copies it. `build` counts against the stage's [budgets](stage.md). To load one model yourself, pass `level.file().scene(i)` to `Stage::load`. With `--stream` detailed models and large images leave their [detail in a file](virtual-geometry.md#read-the-detail-while-you-play), `out.level.pages`. Open it with `engine::assets::openPages()` and pass that to `readLevel` after the name. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
 
 ## Cost
 

@@ -31,6 +31,8 @@ struct ReadOptions {
     uint32_t formatVersion = 0;
     float coordinateLimit = std::numeric_limits<float>::max();
     RigPackInfo* info = nullptr;
+    // The .pages file of a model that was imported with --stream, for its images. See assets::ReadOptions::pages.
+    std::shared_ptr<render::clusters::Source> pages{};
 };
 
 // Keep the imported ranges unchanged. They use indices so the scene may move

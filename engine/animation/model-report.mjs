@@ -227,8 +227,10 @@ export function formatTextureCosts(textures = []) {
   return lines;
 }
 
+export const pagesLine = ({ file, bytes }) => `${(bytes / 2 ** 20).toFixed(1)} MiB of its detail load while the game plays, from ${file.replace(/^.*[/\\]/, '')}`;
+
 // What every tool prints after an import. name is the path shown to the developer.
-export function report(name, { draws, dropped = [], clips = [], frozen, actions, leftOut = [], textures = [], converted = [] }) {
+export function report(name, { draws, dropped = [], clips = [], frozen, actions, leftOut = [], textures = [], converted = [], pages }) {
   const plays = clips.length ? `, plays ${clips.join(', ')}` : '';
   const lines = [`${name} imported, ${draws} ${draws === 1 ? 'draw' : 'draws'}${plays}`];
   const bound = Object.keys(actions ?? {});
@@ -239,6 +241,7 @@ export function report(name, { draws, dropped = [], clips = [], frozen, actions,
   for (const note of dropped) lines.push(`${name}: ${NOTES[note]}`);
   if (leftOut.length) lines.push(`${name}: ${leftOutLine(leftOut)}`);
   for (const line of formatTextureCosts(textures)) lines.push(`${name}: ${line}`);
+  if (pages) lines.push(`${name}: ${pagesLine(pages)}`);
   return lines;
 }
 

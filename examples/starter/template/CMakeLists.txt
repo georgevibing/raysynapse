@@ -36,6 +36,9 @@ endif()
 # The graphics card picks what to draw of very detailed static models. The import makes the clusters for it where a
 # model has enough triangles. OFF draws detail levels alone. See docs/virtual-geometry.md in the renderer.
 set(GAME_VIRTUAL_GEOMETRY ON)
+# Models leave the detail of such geometry and of large images in a .pages file beside them, and the game reads what the
+# camera needs while it plays. It starts sooner and needs less memory.
+set(GAME_STREAM_MODELS OFF)
 
 set(GAME_TEXTURES "fast" CACHE STRING "Texture packing mode: fast or compressed")
 if(NOT GAME_TEXTURES STREQUAL "fast" AND NOT GAME_TEXTURES STREQUAL "compressed")
@@ -117,6 +120,15 @@ if(NOT GAME_VIRTUAL_GEOMETRY)
     target_compile_definitions(game PRIVATE GAME_NO_VIRTUAL_GEOMETRY=1) # Read in raster.hpp.
     set(import_options --no-virtual-geometry)
 endif()
+if(GAME_STREAM_MODELS)
+    target_compile_definitions(game PRIVATE GAME_STREAM_MODELS=1) # Read in host/world.hpp.
+    if(RAYSYNAPSE_USE_PACKAGE)
+        target_link_libraries(game PRIVATE RaySynapse::assets-stream)
+    else()
+        target_link_libraries(game PRIVATE engine::assets-stream)
+    endif()
+    list(APPEND import_options --stream)
+endif()
 # Your surface shaders. List the same names in looks.hpp, used by raster.hpp.
 engine_stage_material(game NAME toon SOURCE shaders/toon.slang)
 engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)
@@ -148,10 +160,12 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
         "${engine}/engine/assets/simpler.mjs"
         "${engine}/engine/assets/clusters.mjs"
         "${engine}/engine/assets/cluster-pack.mjs"
+        "${engine}/engine/assets/mips.mjs"
         "${engine}/engine/assets/tool-revision.mjs"
         "${engine}/engine/animation/pack.mjs"
         "${engine}/engine/animation/model.mjs"
-        "${engine}/engine/animation/level.mjs")
+        "${engine}/engine/animation/level.mjs"
+        "${engine}/engine/animation/shots.mjs")
         if(NOT EXISTS "${_writer}")
             message(FATAL_ERROR "Missing RaySynapse pack writer dependency: ${_writer}")
         endif()

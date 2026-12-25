@@ -88,9 +88,10 @@ With `./dev` or `./dev --web` running, edit the project and save. Nothing else i
 | `game.json` | Apply the new values in place | 0.1–0.3 s | 0.1–0.3 s |
 | A model | Import a changed model or add and remove a small prop | 0.1 s | 0.1 s |
 | `.slang` | Recompile a surface shader and reload it | 1.5–4.5 s | 0.9–2.7 s |
-| C++, a sound or a font | Rebuild, restart and restore the saved game state | 6.3–8.3 s | 9.2–11.0 s |
+| A sound | Play the new version from its next start | not timed | 0.1 s |
+| C++ or a font | Rebuild, restart and restore the saved game state | 6.3–8.3 s | 9.2–11.0 s |
 
-These are save-to-screen observations on an RTX 4090, rounded to tenths of a second, and indicative: the GPU and CPU were shared. The `.slang` row is from `review/live.mjs`, two runs on Windows and one in Chromium ([test log](../../docs/progress.md#draw-glass-cloth-and-brushed-metal)); the others are from [one 23-save check](../../docs/progress.md#game-developer-interface-review) per player. Larger scenes take longer. The first live model or JSON edit warms an import cache. Later HUD saves check file metadata and reuse unchanged packs. A model save hashes that file again, even if its length and timestamp match. Changed packs and the scene list are installed together. Packaging still uses the normal build. The packaged game has no editor.
+These are save-to-screen observations on an RTX 4090, rounded to tenths of a second, and indicative: the GPU and CPU were shared. The `.slang` row is from `review/live.mjs`, two runs on Windows and one in Chromium ([test log](../../docs/progress.md#draw-glass-cloth-and-brushed-metal)); the sound row is from [one run on an Apple M5](../../docs/progress.md#see-and-fix-sounds); the others are from [one 23-save check](../../docs/progress.md#game-developer-interface-review) per player. Larger scenes take longer. The first live model or JSON edit warms an import cache. Later HUD saves check file metadata and reuse unchanged packs. A model save hashes that file again, even if its length and timestamp match. Changed packs and the scene list are installed together. Packaging still uses the normal build. The packaged game has no editor.
 
 **When a save is wrong** the game keeps running with what it had and shows the reason in yellow. Try it. Rename the Walk action in Blender, or put a typing mistake into `game.json`. The message names the file and what to change. Save a good version and it clears.
 
@@ -147,6 +148,7 @@ Try the web folder with `./dev serve`. It serves `dist/web` from a subfolder wit
 | Any folder | Every file loads by relative address |
 | Usual types for `.html` and `.js` | With `.wasm` as `application/wasm` the program starts sooner. With any other type it still starts |
 | No extra headers | The game uses one thread and needs no cross-origin isolation |
+| Parts of files, with `GAME_STREAM_MODELS` | [Detailed models and large images](../../docs/virtual-geometry.md#read-the-detail-while-you-play) then load in pieces from `content/models/`. A host that only sends whole files works too, with one long download |
 | Compression if offered | 9.8 MB becomes 2.3 MB with gzip for the unchanged starter |
 
 This was checked in Chromium from a subfolder of a plain local server, with `.wasm` sent as `application/octet-stream`, and on GitHub Pages, where [the starter above](https://raysynapse.com/starter/) is hosted. Other hosts and game portals follow the same rules but were not tried.

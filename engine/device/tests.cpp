@@ -479,6 +479,33 @@ void diffuseMeshes() {
     require(diffuseSource(scene, 0, {.clusters = render::clusters::NONE}, .13f).clusters == data.get() &&
                 diffuseSource(scene, 0, {}, .13f).error == diffuseSource(scene, 0, {}, .24f).error,
             "Copies of about one size share a cut");
+    {
+        // The two fine triangles are in a file, so the light keeps to the one that is here.
+        struct Nowhere final : render::clusters::Source {
+            void ask(std::uint64_t, std::uint32_t) override {}
+            State take(std::uint64_t, std::vector<std::uint32_t>&) override { return State::none; }
+            void drop(std::uint64_t) override {}
+            [[nodiscard]] std::string error() const override { return {}; }
+        };
+        auto far = std::make_shared<render::clusters::Data>(*data);
+        const auto coarse = render::clusters::cluster(data->page(0), 1);
+        far->head.pages = 2;
+        far->words.assign(data->words.begin() + 16, data->words.begin() + 32);
+        far->words.insert(far->words.end(), data->words.begin() + coarse.corner, data->words.end());
+        auto moved = coarse;
+        moved.corner = 16, moved.triangle = 16 + coarse.triangle - coarse.corner, moved.finer = 1;
+        std::memcpy(far->words.data(), &moved, sizeof(moved));
+        far->pages = {0, unsigned(far->words.size()), unsigned(far->words.size())};
+        far->records[0].to = 1, far->records[1].at = 0;
+        far->source = std::make_shared<Nowhere>();
+        far->away = {{}, {.at = 4, .words = 60, .clusters = 1}};
+        far->above = {.first = {0, 0, 1}, .pages = {0}};
+        render::clusters::check(*far);
+        scene.clusters.meshes = {far};
+        require(!far->here(1) && corners(.04f) == corners(.13f) && corners(.04f).size() == 3,
+                "Detail that waits in a file leaves the light the finest version that is here");
+        scene.clusters.meshes = {data};
+    }
     scene.clusters.draws = {};
     require(diffuseSource(scene, 0, {.clusters = 0}, .13f).clusters == data.get(), "A DrawStyle names the clusters of a draw");
     // Thin walls keep both sides, and a lamp keeps its area. The scale of the draw counts.

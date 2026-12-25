@@ -1,4 +1,5 @@
 #include "pack.hpp"
+#include "../render/mips.hpp"
 #include "../render/thin.hpp"
 
 #include <algorithm>
@@ -156,7 +157,10 @@ void readLevels(Reader& file, uint32_t byteLength, render::Scene& scene) {
 }
 
 // Clusters of the draws. engine/assets/cluster-pack.mjs writes them.
-void readClusters(Reader& file, uint32_t byteLength, render::Scene& scene) {
+// Version 2 keeps the pages with this bit in the file beside the pack.
+constexpr uint32_t AWAY = 0x80000000u;
+void readClusters(Reader& file, uint32_t byteLength, uint32_t version, const std::shared_ptr<render::clusters::Source>& source,
+                  render::Scene& scene) {
     auto& set = scene.clusters;
     uint64_t left = byteLength;
     const auto count = [&](uint64_t each, const char* what) {
@@ -176,9 +180,29 @@ void readClusters(Reader& file, uint32_t byteLength, render::Scene& scene) {
     file.array(heads, count(sizeof(render::clusters::Mesh), "invalid mesh count"));
     file.array(records, count(sizeof(render::clusters::Record), "invalid record count"));
     file.array(sizes, count(4, "invalid page count"));
+    uint64_t place = 0, link = 0; // In the other file, and in `above`.
+    // For every page: its checksum, how many others hold the coarser versions of what is in it, and those.
+    std::vector<uint32_t> sums, counts, above;
+    if (version == 2) {
+        if (!source)
+            throw std::runtime_error("the detail of this model is in the .pages file beside it. Open that with openPages() and pass it to "
+                                     "Stage::load, readLevel or ReadOptions::pages");
+        require(left >= 8 + uint64_t(sizes.size()) * 8, "the chunk is shorter than its counts");
+        left -= 8 + uint64_t(sizes.size()) * 8;
+        place = file.scalar<uint64_t>();
+        require(place >= PAGES_HEADER / 4 && place <= UINT64_MAX / 8, "invalid start of the pages");
+        file.array(sums, sizes.size());
+        file.array(counts, sizes.size());
+        uint64_t total = 0;
+        for (const auto n : counts)
+            total += n;
+        require(total * 4 <= left, "invalid coarser pages");
+        left -= total * 4;
+        file.array(above, size_t(total));
+    }
     uint64_t words = 0;
     for (const auto size : sizes)
-        words += size;
+        words += version == 2 && size & AWAY ? 0 : size;
     require(words * 4 == left, "the chunk length does not match its counts");
     // The meshes follow each other in every list.
     for (size_t i = 0, record = 0, page = 0; i < heads.size(); ++i) {
@@ -193,8 +217,23 @@ void readClusters(Reader& file, uint32_t byteLength, render::Scene& scene) {
         mesh->records.assign(records.begin() + std::ptrdiff_t(record), records.begin() + std::ptrdiff_t(nextRecord));
         uint64_t total = 0;
         for (; page < nextPage; ++page) {
-            require(sizes[page] >= 1 && sizes[page] <= render::clusters::PAGE_WORDS, "invalid page size");
-            mesh->pages.push_back(uint32_t(total += sizes[page]));
+            const bool away = version == 2 && sizes[page] & AWAY;
+            const uint32_t size = away ? sizes[page] & ~AWAY : sizes[page];
+            require(size >= 1 && size <= render::clusters::PAGE_WORDS, "invalid page size");
+            mesh->pages.push_back(uint32_t(total += away ? 0 : size));
+            if (version != 2)
+                continue;
+            mesh->away.push_back({away ? place : 0, size, sums[page], 0});
+            place += away ? size : 0;
+            mesh->above.pages.insert(mesh->above.pages.end(), above.begin() + std::ptrdiff_t(link), above.begin() + std::ptrdiff_t(link + counts[page]));
+            mesh->above.first.push_back(uint32_t(mesh->above.pages.size()));
+            link += counts[page];
+        }
+        if (version == 2) {
+            mesh->source = source;
+            for (const auto& r : mesh->records)
+                if (r.group() && r.to < mesh->away.size())
+                    mesh->away[r.to].clusters = std::max(mesh->away[r.to].clusters, uint32_t(std::min<uint64_t>(uint64_t(r.at) + (r.count & ~render::clusters::GROUP), UINT32_MAX)));
         }
         file.array(mesh->words, size_t(total));
         render::clusters::check(*mesh);
@@ -287,12 +326,12 @@ void readCoats(Reader& file, uint32_t byteLength, std::vector<render::Material>&
     }
 }
 
-// Reads the chunks it knows (LOBE, COAT, LODS and CLUS, version 1), skips and counts any other optional chunk, and
+// Reads the chunks it knows (LOBE, COAT, LODS and MIPS, version 1, and CLUS, version 1 or 2), skips and counts any other optional chunk, and
 // refuses a required one by name. A LOBE chunk of another version is optional data this reader
 // cannot draw: it is skipped and counted, and the materials keep their base surface.
 uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version, std::string_view rebuild,
-                        render::Scene& scene, uint32_t textures) {
-    bool lobes = false, coats = false, levels = false, clusters = false;
+                        render::Scene& scene, uint32_t textures, const ReadOptions& options) {
+    bool lobes = false, coats = false, levels = false, clusters = false, mips = false;
     const uint32_t extCount = file.count(64, 0);
     file.requireBytes(static_cast<uint64_t>(extCount) * 16ULL);
     uint32_t skippedOptional = 0;
@@ -322,10 +361,10 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
             throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
                                      " extension '" + tagStr + "' v" + std::to_string(chunkVersion) +
                                      " is longer than the file (Truncated asset pack). " + std::string(rebuild));
-        if ((tagStr == "LOBE" || tagStr == "COAT" || tagStr == "LODS" || tagStr == "CLUS") && chunkVersion == 1) {
+        if ((tagStr == "LOBE" || tagStr == "COAT" || tagStr == "LODS" || tagStr == "CLUS" || tagStr == "MIPS") && (chunkVersion == 1 || (chunkVersion == 2 && tagStr == "CLUS"))) {
             const std::string where = fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
-                                      " extension '" + tagStr + "' v1: ";
-            auto& read = tagStr == "LOBE" ? lobes : tagStr == "COAT" ? coats : tagStr == "LODS" ? levels : clusters;
+                                      " extension '" + tagStr + "' v" + std::to_string(chunkVersion) + ": ";
+            auto& read = tagStr == "LOBE" ? lobes : tagStr == "COAT" ? coats : tagStr == "LODS" ? levels : tagStr == "MIPS" ? mips : clusters;
             if (read)
                 throw std::runtime_error(where + "repeated chunk. " + std::string(rebuild));
             read = true;
@@ -336,8 +375,12 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
                     readCoats(file, byteLength, scene.materials, textures);
                 else if (tagStr == "LODS")
                     readLevels(file, byteLength, scene);
-                else
-                    readClusters(file, byteLength, scene);
+                else if (tagStr == "MIPS") {
+                    std::vector<std::byte> chunk;
+                    file.array(chunk, byteLength);
+                    render::readMips(chunk, scene.textures, options.pages);
+                } else
+                    readClusters(file, byteLength, chunkVersion, options.pages, scene);
             } catch (const Cancelled&) {
                 throw;
             } catch (const std::runtime_error& error) {
@@ -517,7 +560,7 @@ static Scene readSceneImpl(Reader& file, ReadOptions options) {
         scene.textures.push_back(readTexture(file));
     if (version >= 2)
         info.skippedOptionalExtensions =
-            readExtensions(file, options.sourceName, version, rebuild, scene, textures);
+            readExtensions(file, options.sourceName, version, rebuild, scene, textures, options);
     file.finish();
     if (options.validateSurface)
         validateSurface(scene);

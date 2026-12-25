@@ -101,6 +101,13 @@ jobs:
           version: 12.29.0
       - run: pnpm install --frozen-lockfile --ignore-scripts
 
+      # Their server is busy at times. They are pinned by SHA-256, so one copy can serve every build.
+      - name: Keep the pinned Basis Universal files between builds
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/tools/basis-1.50.0.2
+          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+
       # The starter tests in lint pack compressed textures, and CI refuses to skip Basis tests.
       - name: Fetch the pinned Basis Universal tools
         run: node engine/assets/basis.mjs --fetch
@@ -183,6 +190,19 @@ jobs:
           ./emsdk install 7.0.5
           ./emsdk activate 7.0.5
           echo "EMSDK=$RUNNER_TEMP/emsdk" >> "$GITHUB_ENV"
+
+      # Their server is busy at times. They are pinned by SHA-256, so one copy can serve every build.
+      - name: Keep the pinned Basis Universal files between builds
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/tools/basis-1.50.0.2
+          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+
+      - name: Fetch the pinned Basis Universal files for the new game
+        shell: bash
+        run: |
+          node engine/assets/basis.mjs --fetch
+          node -p '`RAYSYNAPSE_BASIS_DIR=${process.cwd().replaceAll("\\", "/")}/out/tools/basis-1.50.0.2`' >> "$GITHUB_ENV"
 
       # The source archive is what a release distributes. It has no git folder.
       - name: Unpack the source archive outside the checkout
@@ -284,6 +304,13 @@ jobs:
             import { fetchSlang } from "./tools/toolchain.mjs";
             console.log(dirname(await fetchSlang(process.env, console.error)));' >> "$GITHUB_PATH"
 
+      # Their server is busy at times. They are pinned by SHA-256, so one copy can serve every build.
+      - name: Keep the pinned Basis Universal files between builds
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/tools/basis-1.50.0.2
+          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+
       - name: Fetch the pinned Basis Universal tools
         run: node engine/assets/basis.mjs --fetch
 
@@ -304,6 +331,14 @@ jobs:
 
       - name: Install it in a new project, compile strictly and bundle
         run: node packaging/npm.mjs check out/npm/*-npm.tgz
+
+      - name: Play its sound in a browser
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/playwright"
+          npm --prefix "$RUNNER_TEMP/playwright" install --no-save playwright-core@1.66.0
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/sound.page.test.mjs
 
       # Drawing needs a graphics card, which this machine does not have. Download this file to try the commit.
       - name: Keep the package
