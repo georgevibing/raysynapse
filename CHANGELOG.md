@@ -13,6 +13,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - [Things that break](docs/breaking.md): walls, windows and vases fall to pieces where they are hit, and what loses its hold comes down. You cut the pieces, and custom properties in Blender say how strong it is.
 - [Things that float](docs/floating.md): lakes, rivers and waves carry what is lighter than water, with splashes, boats and swimmers.
 - [Travel far](docs/physics.md#travel-far): `world.shift` moves everything in the physics at once, so a very large world stays exact near the player.
+- [Physics that keeps its time on a busy computer](docs/physics.md#cost). With `physics::Settings::urgent` a step on Windows goes before other programs, so a compiler or an encoder in the background no longer holds a frame up.
 - [Save the physics and go back](docs/physics-saves.md), for checkpoints, rewinds and saved games. The world goes on from there exactly as it did, and one file works on Windows and in the browser.
 - [Physics Yard](examples/physics-yard/README.md), an example that uses all of it. A crash test dummy climbs, swims, drives through a wall, falls over and winds time back.
 - [Picture layers](docs/picture-layers.md). `Finish::layer` shows one part of the picture alone: colour, roughness, metal, light on grey, shadow maps, triangles, texture levels, overdraw or broken numbers. Pick one by name or go through them with a key. The pipeline turns off what would falsify a layer, so a game needs no other setting. The numbers of `Finish::debug` still work.

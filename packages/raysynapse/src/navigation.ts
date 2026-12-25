@@ -1,17 +1,20 @@
-// Pathfinding for a page: engine/navigation/navigation.hpp and crowd.hpp under the same names. Import it from
+// Pathfinding for a page: engine/navigation/navigation.hpp and crowd.hpp under the same names. ./volume.ts has those who
+// fly and swim. Import it from
 // 'raysynapse/navigation'. It works without the renderer and downloads its own small module.
 import { Desk, type DeskModule } from './desk.js';
 import { fail } from './errors.js';
 import { components } from './math.js';
-import { enums, structs, type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Picture, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
+import { enums, structs, type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Picture, type Reach, type Settings, type Stats, type VolumeSettings, type Who, type Why } from './navigation.gen.js';
 import { copyOf } from './options.js';
 import { show, type DebugTarget } from './sheet.js';
 import type { Input, Quat, Vec2, Vec3, Vector3Tuple } from './types.js';
+import { Volume, type FlightModule, type NativeVolume, type Owned } from './volume.js';
 import { compile, guard, lend, locate, once, start } from './wasm.js';
 
 export { RaySynapseError, type ErrorCode } from './errors.js';
-export type { AgentSettings, Body, CrowdSettings, Doing, Go, Is, LinkSettings, Picture, Reach, Settings, Stats, Who, Why } from './navigation.gen.js';
+export type { AgentSettings, Body, CrowdSettings, Doing, FlockSettings, FlyerSettings, Go, Is, LinkSettings, Picture, Reach, Room, Settings, Stats, VolumeSettings, VolumeStats, Who, Why } from './navigation.gen.js';
 export type { DebugTarget, DebugWords } from './sheet.js';
+export { Flock, Flyer, Volume, type Route } from './volume.js';
 export type { Input, Quat, Vec3, Vector3Tuple } from './types.js';
 
 /** What {@link createMap} takes. */
@@ -229,10 +232,10 @@ type Three = [x: number, y: number, z: number];
 type On = [number: number, map: number]; // A handle.
 type Four = [x: number, z: number, a: number, b: number];
 type Six = [...Three, a: number, b: number, c: number];
-interface Owned { delete(): void }
-interface Module extends DeskModule {
+interface Module extends DeskModule, FlightModule {
   Ways: new () => NativeWays & Owned;
   Crowd: new (ways: NativeWays) => NativeCrowd & Owned;
+  Volume: new (ways: NativeWays) => NativeVolume & Owned;
   prices(at: number, count: number): void;
   sheetWords(index: number): string;
 }
@@ -278,6 +281,7 @@ export class NavigationMap {
   readonly #desk: Desk<Module>;
   readonly #waiting = new Map<number, { readonly done: (path: Path) => void; readonly failed: (error: unknown) => void }>();
   readonly #crowds = new Set<Crowd>();
+  readonly #volumes = new Set<Volume>();
   #ways: (NativeWays & Owned) | null;
   #told = 0; // Problems that the console has seen.
   /** For handles that a save kept: `{ type: 'door', number, map: map.id }`. */
@@ -305,6 +309,7 @@ export class NavigationMap {
       const at = this.#run((ways) => ways.take(ticket));
       if (at) this.#waiting.delete(ticket), done(this.#path(at));
     }
+    for (const volume of this.#volumes) volume._answer();
     this.#tell();
   }
   /** Build everything that waits, now. For loading. */
@@ -403,6 +408,16 @@ export class NavigationMap {
     });
   }
 
+  /** Its air or water, for those who fly or swim. `finish` and `update` build it from what `add` brings, and keep it as the map is. */
+  volume(settings: Input<VolumeSettings>): Volume {
+    return this.#run((ways) => {
+      this.#desk.give('VolumeSettings', settings, 'volume');
+      const made = new Volume(this.#desk, new this.#desk.module.Volume(ways), (volume) => this.#volumes.delete(volume));
+      this.#volumes.add(made);
+      return made;
+    });
+  }
+
   /** The ground and its edges, doors, links and obstacles as lines, for `renderer.debug`. What waits to be built is red. Call it once a frame. */
   draw(to: DebugTarget, options: PictureOptions = {}): void {
     const { channel = 'navigation', ...picture } = options;
@@ -412,9 +427,10 @@ export class NavigationMap {
   get stats(): Stats { return copyOf(this.#desk, 'Stats', this.#run((ways) => ways.stats())) as Stats; }
   /** What went wrong while the game played, each once, in words. The console has them too. */
   get problems(): readonly string[] { return this.#run((ways) => Array.from({ length: ways.problems() }, (_, i) => ways.problem(i))); }
-  /** Its crowds end with it. */
+  /** Its crowds and volumes end with it. */
   dispose(): void {
     for (const crowd of this.#crowds) crowd.dispose();
+    for (const volume of this.#volumes) volume.dispose();
     this.#ways?.delete();
     this.#ways = null;
     for (const { failed } of this.#waiting.values()) try { this.#alive(); } catch (error) { failed(error); }

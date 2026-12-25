@@ -10,6 +10,7 @@
 
 #include <engine/device/debug.hpp>
 #include <engine/navigation/crowd.hpp>
+#include <engine/navigation/flock.hpp>
 #include <engine/navigation/scene.hpp>
 #include <engine/render/camera-director.hpp>
 #include <engine/text/hud.hpp>
@@ -23,20 +24,26 @@ using namespace engine;
 using namespace town;
 
 namespace {
-constexpr unsigned people = 200, mostCrates = 24;
+constexpr unsigned people = 200, birds = 18, mostCrates = 24;
 constexpr float walkSpeed = 3.2f, runSpeed = 5.6f;
 constexpr std::uint8_t lawn = 1; // A kind of ground. The other one is 0, the paving.
 inline vec3 sunward() { return glm::normalize(vec3(.58f, .60f, .55f)); }
 
-// What people like: a lawn is worth a walk around it.
+// What people like: a lawn is worth a walk around it, and a jump is fun.
 navigation::Who townsfolk() {
     navigation::Who who;
-    who.price[lawn] = 2.5f;
+    who.price[lawn] = 2.5f, who.jumping = .3f;
     return who;
 }
 struct Person {
     stage::Object object;
     float size = 1, phase = 0, rest = 0; // The rest is in seconds, before the next errand.
+};
+struct Bird {
+    stage::Object body, left, right;
+    navigation::Member who;
+    std::size_t perch = 0;
+    float rest = 0, sits = 0, beat = 0, turn = 0; // `sits` goes from 0 in the air to 1 on its feet.
 };
 struct Crate {
     stage::Object object;
@@ -73,8 +80,13 @@ class ToyTown final : public host::Game {
     bool flying = false, ways = false;
 
     // Where people can walk, and who walks. The map comes first, because the crowd uses it.
-    navigation::Map map{{.body = {.radius = .28f, .height = 1.7f, .step = .3f}}};
+    navigation::Map map{{.body = {.radius = .28f, .height = 1.7f, .step = .3f, .jumpDown = 1.8f}}}; // It finds where people can jump down.
     navigation::Crowd crowd{map, {.near = 80}};
+    // The air above it reads the same walls, roofs and crates. Birds are balls of 60 centimetres there.
+    navigation::Volume air{map, {.radius = .3f, .rooms = {{.low = {-half, 0, -half}, .high = {half, 9, half}}}}};
+    navigation::Flock flock{air};
+    const std::vector<vec3> perch = perches();
+    std::vector<Bird> flyers;
     navigation::Door bridgeWay, gateWay;
     navigation::Platform raftGround;
     std::array<navigation::Link, 2> raftWays{}; // On the south bank, where z is above 0, and on the north bank.
@@ -88,7 +100,7 @@ class ToyTown final : public host::Game {
     float bridgeUp = 0, gateTurn = 1; // From 0 to 1.
     float raftZ = raftEnd, raftStill = 0; // Where it is, and seconds since somebody got on or off.
     std::size_t raftGoes = 0;             // To which bank.
-    unsigned rides = 0;
+    unsigned rides = 0, jumps = 0;
     Chance chance{20261225};
 
     // The player.
@@ -150,6 +162,12 @@ class ToyTown final : public host::Game {
             folk.push_back({.object = stage.spawn(bodies[i % bodies.size()], glm::translate(mat4(1), spot.at)), .size = size, .phase = chance() * 6, .rest = chance() * 2});
             members.push_back(crowd.add({.at = spot.at, .radius = .28f * std::min(size, 1.f), .speed = chance.between(1.3f, 2.3f), .acceleration = 6, .turning = 7, .weight = size, .who = who, .tag = i}));
         }
+        const auto left = stage.load(wing(Look::sky), "Wing");
+        for (unsigned i = 0; i < birds; ++i) {
+            Bird one{.body = stage.spawn(stage.load(bird(i % 3 ? Look::sky : Look::yellow), "Bird")), .left = stage.spawn(left), .right = stage.spawn(left), .who = {}, .perch = i * perch.size() / birds, .rest = chance.between(1, 12), .turn = chance.between(0, 6)};
+            one.who = flock.add({.at = overIt(perch[one.perch]), .speed = chance.between(4, 6), .acceleration = 9, .tag = i});
+            flyers.push_back(one);
+        }
         // The player is one of the crowd, so that all make way. The game moves this one itself.
         hero = stage.spawn(stage.load(person(Look::red, true), "Player"));
         me = crowd.add({.at = at, .speed = runSpeed, .weight = 1000, .driven = true, .tag = people});
@@ -163,6 +181,34 @@ class ToyTown final : public host::Game {
             crowd.go(members[i], spot->at, {.stop = .3f});
         folk[i].rest = chance.between(1, 7);
     }
+    [[nodiscard]] vec3 overIt(vec3 place) const { return air.nearest(place + vec3(0, .4f, 0), 1.5f).value_or(place + vec3(0, 2, 0)); }
+    // A bird sits for a while, or until the player comes near. Then it looks for a perch that nobody else has.
+    void moveBirds(float seconds) {
+        for (auto& one : flyers) {
+            const auto now = flock.state(one.who);
+            const bool there = now.doing == navigation::Doing::arrived || now.doing == navigation::Doing::standing;
+            one.sits = std::clamp(one.sits + (there ? 3.f : -5.f) * seconds, 0.f, 1.f);
+            const float scare = glm::distance(at + vec3(0, 1, 0), perch[one.perch]);
+            if ((there || now.doing == navigation::Doing::stopped) && ((one.rest -= seconds) <= 0 || scare < 2.6f)) {
+                const auto next = std::size_t(chance() * float(perch.size())) % perch.size();
+                if (std::ranges::none_of(flyers, [&](const Bird& other) { return other.perch == next; }) && glm::distance(at, perch[next]) > 4)
+                    one.perch = next, one.rest = chance.between(4, 18), flock.go(one.who, overIt(perch[next]), {.stop = .1f});
+            }
+            const vec3 level(now.velocity.x, 0, now.velocity.z);
+            if (glm::length(level) > .4f)
+                one.turn += std::remainder(std::atan2(level.x, level.z) - one.turn, glm::two_pi<float>()) * std::min(1.f, 8 * seconds);
+            // It glides on the way down, and beats its wings hard on the way up and before it lands.
+            const float effort = std::clamp(.55f + .35f * now.velocity.y + .5f / (.5f + now.left), .12f, 1.f), s = glm::smoothstep(0.f, 1.f, one.sits);
+            one.beat += (9 + 14 * effort) * seconds;
+            const float lift = glm::mix(.15f + .8f * effort * std::sin(one.beat), -1.25f, s);
+            const float nose = -.7f * (1 - s) * std::clamp(now.velocity.y / 6, -.8f, .8f);
+            const mat4 body = glm::scale(glm::rotate(glm::rotate(glm::translate(mat4(1), glm::mix(now.at - vec3(0, .2f, 0), perch[one.perch], s)), one.turn, vec3(0, 1, 0)), nose, vec3(1, 0, 0)), vec3(1.7f));
+            (void)stage.move(one.body, body);
+            const vec3 folded(1 - .55f * s, 1, 1);
+            (void)stage.move(one.right, glm::scale(glm::rotate(glm::translate(body, vec3(.07f, .17f, 0)), lift, vec3(0, 0, 1)), folded));
+            (void)stage.move(one.left, glm::scale(glm::rotate(glm::translate(body, vec3(-.07f, .17f, 0)), glm::pi<float>() - lift, vec3(0, 0, 1)), folded));
+        }
+    }
     void walk(const host::Input& input, float seconds) {
         const vec2 stick = input.move();
         const float s = std::sin(follow.yaw), c = std::cos(follow.yaw); // Up on the stick is away from the camera.
@@ -173,9 +219,13 @@ class ToyTown final : public host::Game {
         {
             auto next = map.slide(*here, here->at + velocity * seconds);
             const float pace = glm::length(velocity);
-            if (pace > .5f && glm::distance(next.at, here->at) < .5f * pace * seconds) // At the end of its ground. One long step leads onto the raft, or off it.
+            if (pace > .5f && glm::distance(next.at, here->at) < .5f * pace * seconds) { // At the end of its ground. One long step leads onto the raft, or off it.
                 if (const auto over = map.nearest(here->at + velocity / pace, {.side = .3f, .up = .3f, .down = .3f}); over && over->on != here->on)
                     step += here->at - over->at, next = *over;
+                else if (const auto below = map.nearest(here->at + velocity / pace, {.side = .3f, .down = 1.8f}); below && below->at.y < here->at.y - .4f)
+                    if (const auto way = map.path(here->at, below->at); way && way.length < 3 && std::ranges::any_of(way.corners, &navigation::Corner::jumps)) // Down from a ledge, where the crowd jumps too.
+                        step += here->at - below->at, next = *below;
+            }
             at = next.at, aboard = bool(next.on);
         }
         step *= std::exp(-9 * seconds);
@@ -199,7 +249,7 @@ class ToyTown final : public host::Game {
         const auto place = [&](float z) { return z * (raftGoes ? -1.f : 1.f); };
         raftStill += seconds;
         for (const auto& one : crowd.crossings())
-            if (one.link == raftWays[0] || one.link == raftWays[1])
+            if (jumps += one.jumps; one.link == raftWays[0] || one.link == raftWays[1])
                 raftStill = 0, ++rides;
         const bool there = place(raftZ) >= raftEnd;
         const bool full = std::ranges::count_if(crowd.agents(), [](const auto& agent) { return agent.on && agent.doing != navigation::Doing::crossing; }) >= raftHolds;
@@ -277,7 +327,7 @@ class ToyTown final : public host::Game {
         if (ways) {
             render::DebugLines lines;
             map.draw(lines, {.eye = at, .distance = 16});
-            crowd.draw(lines, at, 16);
+            crowd.draw(lines, at, 16), flock.draw(lines, at, 60);
             (void)gpu::drawDebug(hud, lines, shot.camera, {0, 0, width, height}, {.maxQuads = 12000});
         }
         const auto line = [&](std::string_view words, vec2 place, float size, vec4 colour = vec4(1)) {
@@ -312,6 +362,8 @@ class ToyTown final : public host::Game {
             return "The raft goes when nobody else gets on.";
         if (glm::distance(at, vec3(raftAt, 0, 0)) < 5.5f)
             return "The raft comes when somebody waits for it. Walk onto it when it is here.";
+        if (at.x > terraceLow.x - 1 && at.z < terraceHigh.z + 7 && at.z > terraceLow.z)
+            return at.y > 1 ? "There is a gap in the rail. Walk off the edge there, and you jump down." : "Some take the stairs, and some jump down where the rail has a gap.";
         if (glm::distance(at, gateAt) < 6)
             return gateOpen ? "Press Q to shut the garden. There is another way in at the back." : "The gate is shut, so they walk around. Press Q to open it.";
         if (!crates.empty())
@@ -344,7 +396,7 @@ class ToyTown final : public host::Game {
         const auto ground = map.stats();
         const auto number = [](const char* name, auto value) { return "\"" + std::string(name) + "\":" + std::to_string(value); };
         out.json("town", "{" + number("people", people) + "," + number("walking", doing[1]) + "," + number("waiting", doing[2]) + "," + number("crossing", doing[3]) + "," + number("arrived", doing[4]) + "," + number("stopped", doing[5]) + "," +
-                             number("polygons", ground.polygons) + "," + number("bytes", ground.bytes) + "," + number("crates", crates.size()) + "," + number("bridge", bridgeUp) + "," + number("raft", raftZ) + "," + number("rides", rides) + "," + "\"aboard\":" + (aboard ? "true" : "false") + "," + number("milliseconds", milliseconds) + "," +
+                             number("polygons", ground.polygons) + "," + number("bytes", ground.bytes) + "," + number("crates", crates.size()) + "," + number("bridge", bridgeUp) + "," + number("raft", raftZ) + "," + number("rides", rides) + "," + number("jumps", jumps) + "," + number("flying", std::ranges::count(flock.flyers(), navigation::Doing::going, &navigation::Flyer::doing)) + "," + "\"aboard\":" + (aboard ? "true" : "false") + "," + number("milliseconds", milliseconds) + "," +
                              "\"at\":[" + std::to_string(at.x) + "," + std::to_string(at.y) + "," + std::to_string(at.z) + "]," + number("problems", map.problems().size()) + "}");
     }
     void inspect(host::StateSnapshot& out) const override {
@@ -400,9 +452,11 @@ class ToyTown final : public host::Game {
         map.update();
         crowd.look(at);
         crowd.update(seconds);
+        flock.update(seconds);
         const float took = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - begun).count();
         milliseconds += (took - milliseconds) * .05f;
 
+        moveBirds(seconds);
         // The crowd says where everybody is, and the game shows it.
         for (const auto& agent : crowd.agents()) {
             const float pace = glm::length(vec2(agent.velocity.x, agent.velocity.z));
@@ -412,10 +466,10 @@ class ToyTown final : public host::Game {
                 continue;
             }
             auto& one = folk[agent.tag];
-            const bool hops = agent.doing == navigation::Doing::crossing && std::abs(agent.at.x - stonesAt) < 1;
+            const bool off = agent.doing == navigation::Doing::crossing, hops = off && std::abs(agent.at.x - stonesAt) < 1 && std::abs(agent.at.z) < 4; // A jump has its curve already.
             one.phase += pace * 4.2f / one.size * seconds;
             const vec3 where = agent.at + vec3(0, hops ? hop(agent.at) : 0, 0);
-            (void)stage.move(one.object, standing(where, std::atan2(agent.facing.x, agent.facing.z), one.phase, hops ? 0 : std::min(1.f, pace), one.size));
+            (void)stage.move(one.object, standing(where, std::atan2(agent.facing.x, agent.facing.z), one.phase, off ? 0 : std::min(1.f, pace), one.size));
             const bool idle = agent.doing == navigation::Doing::arrived || agent.doing == navigation::Doing::standing || agent.doing == navigation::Doing::stopped;
             if (idle && (one.rest -= seconds) <= 0)
                 send(unsigned(agent.tag));

@@ -91,6 +91,7 @@ const sources = [
   ["Features", "Game kit", "own-controls", "Let players choose controls", "docs/own-controls.md", "Change every key and button, and keep the choice."],
   ["Features", "Game kit", "input-recordings", "Record and replay input", "docs/input-recordings.md", "Repeat a mistake, test a level or run a demo."],
   ["Features", "Game kit", "navigation", "Find the way", "docs/navigation.md", "Let hundreds of people walk around walls and each other."],
+  ["Features", "Game kit", "flying", "Fly and swim", "docs/flying.md", "Let birds, drones and fish move through air and water."],
   ["Features", "Game kit", "saving", "Save games and settings", "docs/saving.md", "Keep how far players came and what they chose."],
   ["Features", "Game kit", "physics", "Bodies that fall and collide", "docs/physics.md", "Crates, stacks, doors and levels that are solid."],
   ["Features", "Game kit", "walking", "A character that walks", "docs/walking.md", "Stairs, slopes, lifts, jumps and ladders."],

@@ -179,6 +179,7 @@ Move your camera, lamps and still objects by the same, and draw that frame as a 
 
 - **Processor.** 1,000 bodies in one pile that never rests take about 1.8 ms a step on one core of a laptop, and 2.2 ms in a browser. Bodies at rest cost almost nothing. `world.stats()` has the time of the last step.
 - **Threads.** Windows uses half of the cores, at most eight. A browser uses one. `Settings::threads` changes it.
+- **A busy computer.** A step waits for its threads, and Windows can put one aside while a video is encoded or a compiler runs. Then the picture stands still for a tenth of a second or more. Set `Settings::urgent` in a game, and a step goes before other programs. It is off by default, for tools and servers that should not push others aside. It does nothing in a browser.
 - **Memory.** 33 MB for a world of 16,384 bodies, and 14 MB with `Settings::bodies` at 2,000. A triangle of a mesh takes 15 bytes, a height 3.
 - **Download.** About 200 kB in a browser.
 
@@ -200,6 +201,7 @@ Wrong settings throw where you give them and say what to change. Nothing throws 
 - **The node Rock has a mass and the collider mesh.** Set its `collider` to `hull` or `box`.
 - **A body floats beside its model.** The shape has the origin of the model. Add bodies with `Props`, which starts at the object.
 - **Everything moves in slow motion.** The computer cannot keep up, and `Settings::mostSteps` holds the game together. Look at `world.stats()`.
+- **It stutters only while other programs work.** Set [`Settings::urgent`](#cost).
 - **A push does nothing.** The body is gone, or it does not fall. The call returned false.
 
 [Recipe](recipes/drop-and-hear.md) · [Example](../examples/physics-yard/README.md) · [How this was measured](progress.md#add-physics) · [How it works](engineering/how-it-works.md#physics)

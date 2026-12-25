@@ -47,6 +47,22 @@ Address shown(const Path& path) {
 }
 Address shown(const Hit& hit) { return row.start().add(hit.wall, hit.distance).add(hit.at).add(hit.normal).at(); }
 Address shown(const std::optional<Spot>& spot) { return spot ? row.start().add(spot->at).add(spot->polygon, spot->kind, spot->on.number, spot->low).at() : 0; }
+Address shown(const Route& route) {
+    row.start().add(route.is, route.length, route.searched, route.corners.size());
+    for (const auto corner : route.corners)
+        row.add(corner);
+    return row.at();
+}
+Address shown(const std::optional<glm::vec3>& at) { return at ? row.start().add(*at).at() : 0; }
+auto rolls(const val& roll) { // The largest double below 1 is 1 as a float.
+    return [&roll] { return std::clamp(float(roll().as<double>()), 0.f, 0x1.fffffep-1f); };
+}
+Address drawn(const auto& draw) {
+    return package::sheet.draw([&](auto& draws) {
+        engine::render::DebugLines lines;
+        draw(lines), draws.add(lines);
+    });
+}
 Spot spot(float x, float y, float z, unsigned polygon) { return {.at = {x, y, z}, .polygon = polygon}; }
 
 class Ways {
@@ -153,14 +169,12 @@ class Ways {
     Address wall(float x, float y, float z, unsigned polygon, float within) const { return shown(map.wall(spot(x, y, z, polygon), within, given<Who>())); }
     Address slide(float x, float y, float z, unsigned polygon, float a, float b, float c) const { return shown(std::optional(map.slide(spot(x, y, z, polygon), {a, b, c}, given<Who>()))); }
     Address random(const val& roll, bool near, float x, float y, float z, float within) const {
-        // The largest double below 1 is 1 as a float.
-        const auto next = [&] { return std::clamp(float(roll().as<double>()), 0.f, 0x1.fffffep-1f); };
-        return shown(near ? map.random(next, {x, y, z}, within, given<Who>()) : map.random(next, given<Who>()));
+        return shown(near ? map.random(rolls(roll), {x, y, z}, within, given<Who>()) : map.random(rolls(roll), given<Who>()));
     }
 
     unsigned id() const { return own(); }
     Address stats() const { return keep(map.stats()); }
-    Address draw() const { return package::sheet.draw([&](auto& draws) { engine::render::DebugLines lines; map.draw(lines, given<Picture>()); draws.add(lines); }); }
+    Address draw() const { return drawn([&](auto& lines) { map.draw(lines, given<Picture>()); }); }
     unsigned problems() const { return unsigned(map.problems().size()); }
     std::string problem(unsigned index) const { return index < map.problems().size() ? map.problems()[index] : std::string(); }
 };
@@ -212,7 +226,7 @@ class People {
         row.start(), list(crowd.state(member(number)));
         return row.at();
     }
-    Address draw(float x, float y, float z, float distance) const { return package::sheet.draw([&](auto& draws) { engine::render::DebugLines lines; crowd.draw(lines, {x, y, z}, distance); draws.add(lines); }); }
+    Address draw(float x, float y, float z, float distance) const { return drawn([&](auto& lines) { crowd.draw(lines, {x, y, z}, distance); }); }
     Address crossings() const {
         const auto all = crowd.crossings();
         row.start().add(all.size());
@@ -222,6 +236,82 @@ class People {
     }
     val save() const { return array(crowd.save()); }
     bool restore(Address at, unsigned size) { return crowd.restore(bytes(at, size)); }
+};
+
+class Space {
+    Volume volume;
+
+  public:
+    explicit Space(Ways& ways) : volume(ways.inside(), VolumeSettings(given<VolumeSettings>())) {}
+    Volume& inside() { return volume; }
+
+    Address path(float x, float y, float z, float a, float b, float c, float within) const { return shown(volume.path({x, y, z}, {a, b, c}, within)); }
+    unsigned find(float x, float y, float z, float a, float b, float c, float within) { return volume.find({x, y, z}, {a, b, c}, within).number; }
+    Address take(unsigned ticket) {
+        const auto route = volume.take(Ticket{ticket, volume.id()});
+        return route ? shown(*route) : 0;
+    }
+    bool fresh(Address corners, unsigned count) const {
+        const auto all = view<glm::vec3>(corners, count);
+        return volume.fresh(Route{.is = Is::complete, .corners = {all.begin(), all.end()}});
+    }
+    bool reaches(float x, float y, float z, float a, float b, float c, float within) const { return volume.reaches({x, y, z}, {a, b, c}, within); }
+    Address nearest(float x, float y, float z, float within) const { return shown(volume.nearest({x, y, z}, within)); }
+    Address line(float x, float y, float z, float a, float b, float c) const { return shown(volume.line({x, y, z}, {a, b, c})); }
+    Address slide(float x, float y, float z, float a, float b, float c) const { return shown(std::optional(volume.slide({x, y, z}, {a, b, c}))); }
+    Address random(const val& roll, float x, float y, float z, float within) const { return shown(volume.random(rolls(roll), {x, y, z}, within)); }
+    val bake(float x0, float z0, float x1, float z1) const { return array(volume.bake({{x0, z0}, {x1, z1}})); }
+    val load(Address at, unsigned size) { return Ways::told(volume.load(bytes(at, size))); }
+    val stream(Address at, unsigned size) {
+        const auto all = bytes(at, size);
+        return Ways::told(volume.stream({all.begin(), all.end()}));
+    }
+    void unload(float x0, float z0, float x1, float z1) { volume.unload({{x0, z0}, {x1, z1}}); }
+    Address draw(float x, float y, float z, float distance) const { return drawn([&](auto& lines) { volume.draw(lines, {x, y, z}, distance); }); }
+    Address stats() const { return keep(volume.stats()); }
+};
+
+class Birds {
+    Flock flock;
+    Member member(unsigned number) const { return {number, flock.id()}; }
+    static void list(const Flyer& f) { // In the order of `columns` in volume.ts.
+        row.add(f.member.number, f.tag).add(f.at).add(f.velocity).add(f.wanted).add(f.facing).add(f.doing, f.why, f.left, f.held);
+    }
+
+  public:
+    explicit Birds(Space& space) : flock(space.inside(), FlockSettings(given<FlockSettings>())) {}
+
+    unsigned add() { return flock.add(given<FlyerSettings>()).number; }
+    void remove(unsigned number) { flock.remove(member(number)); }
+    void change(unsigned number) { flock.change(member(number), given<FlyerSettings>()); }
+    void go(Address numbers, unsigned count, float x, float y, float z, unsigned on, unsigned of) {
+        auto how = given<Go>();
+        how.on = {on, of};
+        std::vector<Member> all;
+        for (const auto number : view<std::uint32_t>(numbers, count))
+            all.push_back(member(number));
+        all.size() == 1 ? flock.go(all.front(), {x, y, z}, how) : flock.go(all, {x, y, z}, how);
+    }
+    void follow(unsigned number, unsigned whom, float distance) { flock.follow(member(number), member(whom), distance); }
+    void stop(unsigned number) { flock.stop(member(number)); }
+    void place(unsigned number, float x, float y, float z) { flock.place(member(number), {x, y, z}); }
+    void moved(unsigned number, float x, float y, float z, float vx, float vy, float vz) { flock.moved(member(number), {x, y, z}, {vx, vy, vz}); }
+    void update(float seconds) { flock.update(seconds); }
+
+    unsigned count() const { return unsigned(flock.flyers().size()); }
+    Address flyers() const {
+        row.start();
+        for (const auto& flyer : flock.flyers())
+            list(flyer);
+        return row.at();
+    }
+    Address state(unsigned number) const {
+        row.start(), list(flock.state(member(number)));
+        return row.at();
+    }
+    Address draw(float x, float y, float z, float distance) const { return drawn([&](auto& lines) { flock.draw(lines, {x, y, z}, distance); }); }
+    val save() const { return array(flock.save()); }
+    bool restore(Address at, unsigned size) { return flock.restore(bytes(at, size)); }
 };
 } // namespace
 
@@ -240,5 +330,15 @@ EMSCRIPTEN_BINDINGS(raysynapse_navigation) {
     class_<People>("Crowd").constructor<Ways&>()
         METHOD(change) METHOD(go) METHOD(follow) METHOD(stop) METHOD(place) METHOD(moved) METHOD(finish) METHOD(abort) METHOD(look) METHOD(update) METHOD(waiting)
         METHOD(count) METHOD(agents) METHOD(state) METHOD(crossings) METHOD(draw) METHOD(save) METHOD(restore) METHOD(remove) METHOD(add);
+#undef METHOD
+#define METHOD(name) .function(#name, &Space::name)
+    class_<Space>("Volume").constructor<Ways&>()
+        METHOD(path) METHOD(find) METHOD(take) METHOD(fresh) METHOD(reaches) METHOD(nearest) METHOD(line) METHOD(slide) METHOD(random)
+        METHOD(bake) METHOD(load) METHOD(stream) METHOD(unload) METHOD(draw) METHOD(stats);
+#undef METHOD
+#define METHOD(name) .function(#name, &Birds::name)
+    class_<Birds>("Flock").constructor<Space&>()
+        METHOD(change) METHOD(go) METHOD(follow) METHOD(stop) METHOD(place) METHOD(moved) METHOD(update)
+        METHOD(count) METHOD(flyers) METHOD(state) METHOD(draw) METHOD(save) METHOD(restore) METHOD(remove) METHOD(add);
 #undef METHOD
 }

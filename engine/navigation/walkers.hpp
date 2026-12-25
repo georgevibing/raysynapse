@@ -1255,8 +1255,12 @@ struct Walkers {
     }
     void finish(Walker& w, float dt) {
         w.crouched = ducks(w);
-        if (w.doing != Doing::crossing && !w.set.driven)
-            w.velocity = (flat(w.at) - w.before) / dt; // What it really did.
+        if (w.doing != Doing::crossing && !w.set.driven) { // What it really did. But far out, what is added in a small step is lost in the numbers of its place.
+            const auto did = (flat(w.at) - w.before) / dt;
+            const float finest = 2.5e-7f * std::max(std::abs(w.at.x), std::abs(w.at.z)) / dt;
+            if (w.set.acceleration * dt > finest * 4 || !(length(did - w.velocity) < finest))
+                w.velocity = did;
+        }
         const float speed = length(w.velocity);
         if (speed > .1f) { // Turns to where it goes, by no more than it can.
             const auto to = w.velocity / speed;

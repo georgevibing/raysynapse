@@ -1342,11 +1342,24 @@ void ducking() { // Twelve through a duct of 1.3 m. They bend down before it, cr
     for (const auto one : all)
         CHECK(crowd.state(one).doing == Doing::arrived && !crowd.state(one).crouched);
 }
+void slowStart() { // In small steps and far out, where a step is less than the last digit of a place.
+    test::Level level;
+    test::box(level, {}, {3000, -1, 3000}, {3064, 0, 3064});
+    Map map({.threads = 0});
+    map.add({level.points, level.indices}), map.finish();
+    Crowd crowd(map);
+    const auto one = crowd.add({.at = {3002, 0, 3002}, .speed = 3, .acceleration = 1});
+    crowd.go(one, {3020, 0, 3020});
+    for (int i = 0; i < 240 * 20; ++i)
+        map.update(), crowd.update(1.f / 240);
+    CHECK(crowd.state(one).doing == Doing::arrived);
+}
+
 struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"jumping", jumping}, {"jumping-changes", jumpingChanges}, {"orders", orders}, {"beside", beside}, {"boxed-in", boxedIn}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}, {"sizes", sizes}, {"ducking", ducking}};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"jumping", jumping}, {"jumping-changes", jumpingChanges}, {"orders", orders}, {"slow-start", slowStart}, {"beside", beside}, {"boxed-in", boxedIn}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}, {"sizes", sizes}, {"ducking", ducking}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

@@ -171,7 +171,7 @@ A way over ground that is not there says `notLoaded`. It leads to the last place
 ## Limits
 
 - **16 bodies** in one map. The smallest sets how finely the ground is measured for all, so give a mouse and a dragon a map each.
-- **People walk and jump.** Nobody flies or dives freely. The map finds jumps straight away from an edge, and you place ladders as links.
+- **People walk and jump.** The map finds jumps straight away from an edge, and you place ladders as links. Birds and fish have [a part of their own](flying.md).
 - **Two platforms are two places.** Whoever is on one does not make way for somebody beside it. Put a link between two carriages.
 - **An overview leaves platforms out.** Load all of a ship, with `map.load(bytes, ship)`.
 - **A closed house is hollow.** The floor inside is ground that nobody reaches. Put a `block` in it, add it with `walkable` set to false, or ask with `reaches`.

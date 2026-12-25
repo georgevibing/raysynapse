@@ -98,7 +98,7 @@ export function apiPage(dist) {
     ['Sound, from raysynapse/sound', 'sound.d.ts'], ['Sound options and state', 'sound.gen.d.ts'],
     ['Input, from raysynapse/input', 'input.d.ts'], ['Input settings, controls and devices', 'input.gen.d.ts'],
     ['Saves and settings, from raysynapse/save', 'save.d.ts'],
-    ['Pathfinding, from raysynapse/navigation', 'navigation.d.ts'], ['Pathfinding options and state', 'navigation.gen.d.ts'],
+    ['Pathfinding, from raysynapse/navigation', 'navigation.d.ts'], ['Air, water and flocks', 'volume.d.ts'], ['Pathfinding options and state', 'navigation.gen.d.ts'],
     ['Physics, from raysynapse/physics', 'physics.d.ts'], ['Physics options and state', 'physics.gen.d.ts'],
     ['Animation, from raysynapse/animation', 'animation.d.ts'], ['The parts of an animation graph', 'animation.gen.d.ts'],
     ['Particles, from raysynapse/particles', 'particles.d.ts'], ['Particle settings', 'particles.gen.d.ts'],

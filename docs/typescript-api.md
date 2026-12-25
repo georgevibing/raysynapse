@@ -5233,12 +5233,14 @@ export declare class NavigationMap {
     randomNear(from: Vec3, within: number, roll?: () => number, who?: Walker): Spot | null;
     /** Many who walk at once. */
     crowd(settings?: Input<CrowdSettings>): Crowd;
+    /** Its air or water, for those who fly or swim. `finish` and `update` build it from what `add` brings, and keep it as the map is. */
+    volume(settings: Input<VolumeSettings>): Volume;
     /** The ground and its edges, doors, links and obstacles as lines, for `renderer.debug`. What waits to be built is red. Call it once a frame. */
     draw(to: DebugTarget, options?: PictureOptions): void;
     get stats(): Stats;
     /** What went wrong while the game played, each once, in words. The console has them too. */
     get problems(): readonly string[];
-    /** Its crowds end with it. */
+    /** Its crowds and volumes end with it. */
     dispose(): void;
 }
 /** One who walks. Its places are those of the last `crowd.update`. */
@@ -5323,6 +5325,127 @@ export declare class Crowd {
     /** Agents, goals and places, but not the map. */
     save(): Uint8Array;
     /** False if the bytes are damaged, and then nothing changes. The agents that were there before and are in the save stay the same objects. */
+    restore(saved: Uint8Array): boolean;
+    dispose(): void;
+}
+```
+
+## Air, water and flocks
+
+```ts
+/** A way through a {@link Volume}. */
+export interface Route {
+    /**
+     * - `complete`: it reaches the goal
+     * - `ends`: there is no way, or no free place at the goal. The route goes to the nearest place that can be reached
+     * - `notLoaded`: cubes that are not loaded are in the way
+     * - `none`: there is no free place at the start
+     */
+    readonly is: Is;
+    /** From the start to the end, with a straight and free line from each to the next. */
+    readonly corners: readonly Vector3Tuple[];
+    readonly length: number;
+    /** Places that it took. */
+    readonly searched: number;
+}
+/**
+ * The air or the water of a map, for one size of body. It reads the ground, obstacles and doors of its map and changes
+ * with them. Water is a room whose top is its surface. Make it with {@link NavigationMap.volume}.
+ */
+export declare class Volume {
+    /** The best way, now. `within` is how far from a point its free place may be, in metres. */
+    path(from: Vec3, to: Vec3, within?: number): Route;
+    /** The same for later: it waits its turn in `map.update`, where `searched` of the volume's settings says how much is done in one step. */
+    find(from: Vec3, to: Vec3, within?: number): Promise<Route>;
+    /** False when something is in its way now. */
+    fresh(route: Route): boolean;
+    /** Whether there is a way. Much cheaper than the route. */
+    reaches(from: Vec3, to: Vec3, within?: number): boolean;
+    /** The nearest free place, or null. */
+    nearest(point: Vec3, within?: number): Vector3Tuple | null;
+    /** Straight on, for the whole body. */
+    line(from: Vec3, to: Vec3): Hit;
+    /** As far as walls allow, and along them. */
+    slide(from: Vec3, to: Vec3): Vector3Tuple;
+    /** Some place that can be reached from here, no further away than so many metres. Null without free air or water at `from`. */
+    random(from: Vec3, within: number, roll?: () => number): Vector3Tuple | null;
+    /** What is built, as bytes for {@link load}, so that a page does not have to build it. With an area, only that part. */
+    bake(area?: Area): Uint8Array;
+    /** At once, and beside what is there. */
+    load(baked: Uint8Array | ArrayBuffer): Report;
+    /** The same, but a few cubes in every `map.update`. */
+    stream(baked: Uint8Array | ArrayBuffer): Report;
+    /** Take out what was loaded there. Without an area it is everything. */
+    unload(area?: Area): void;
+    /** Many who fly or swim at once. */
+    flock(settings?: Input<FlockSettings>): Flock;
+    /** The edges of what is in the way for the middle of a body, as lines for `renderer.debug`. Call it once a frame. */
+    draw(to: DebugTarget, { distance, channel }?: {
+        readonly distance?: number;
+        readonly channel?: string;
+    }): void;
+    get stats(): VolumeStats;
+    /** Its flocks end with it. */
+    dispose(): void;
+}
+/** One who flies or swims. Its places are those of the last `flock.update`. */
+export declare class Flyer {
+    /** Stays the same in a save. See {@link Flock.flyer}. */
+    readonly number: number;
+    /** For your own data. The library never reads it, and a save does not keep it. */
+    userData: unknown;
+    /** False when it was removed, or a save without it was restored. */
+    get alive(): boolean;
+    /** The middle of its body. */
+    get at(): Vector3Tuple;
+    /** As it really moved, for its animation. */
+    get velocity(): Vector3Tuple;
+    /** As it wants to move, for a body that the game moves. */
+    get wanted(): Vector3Tuple;
+    /** Also up and down. */
+    get facing(): Vector3Tuple;
+    /** The number that you gave it. */
+    get tag(): number;
+    /** `standing` without a goal, `going`, `arrived`, or `stopped` when it cannot get any nearer. `why` says why. */
+    get doing(): Doing;
+    /** `unreachable`, `notLoaded`, or `noGround` in a place without free air or water. */
+    get why(): Why;
+    /** Metres to the goal. */
+    get left(): number;
+    /** Seconds without getting on. */
+    get held(): number;
+    /** Give it everything anew but its place. */
+    change(options: Input<FlyerSettings>): void;
+    /** Fly there. As often as you like, also in every step. */
+    go(goal: Vec3, how?: GoOptions): void;
+    follow(whom: Flyer, distance?: number): void;
+    stop(): void;
+    /** Put it there without flying. */
+    place(at: Vec3): void;
+    /** Where a flyer with `driven` really is. */
+    moved(at: Vec3, velocity: Vec3): void;
+    remove(): void;
+}
+/** Many who fly or swim at once: each to its own goal, in smooth curves and around each other. All of them can hover. Make it with {@link Volume.flock}. */
+export declare class Flock {
+    /** Add somebody. Its radius cannot be more than that of the volume. */
+    add(options: Input<FlyerSettings>): Flyer;
+    /** Send many together: each to its own place around the goal, at the pace of the slowest. */
+    go(flyers: readonly Flyer[], goal: Vec3, how?: GoOptions): void;
+    /** Once in every step of the game, after `map.update()`. */
+    update(seconds: number): void;
+    /** In the order of `add`. */
+    get flyers(): readonly Flyer[];
+    /** By the number that a save kept. */
+    flyer(number: number): Flyer | null;
+    /** Bodies, ways and velocities as lines, for `renderer.debug`. Call it once a frame. */
+    draw(to: DebugTarget, { distance, channel }?: {
+        readonly distance?: number;
+        readonly channel?: string;
+    }): void;
+    /** Flyers, goals and places, but not the volume. */
+    save(): Uint8Array;
+    /** False if the bytes are damaged, and then nothing changes. The flyers that were there before and are in the save stay the same objects. */
     restore(saved: Uint8Array): boolean;
     dispose(): void;
 }
@@ -5648,6 +5771,119 @@ export interface Picture {
      */
     body: number;
 }
+/** A box of air or water. Rooms that touch are one. */
+export interface Room {
+    /** @defaultValue [0, 0, 0] */
+    get low(): Vector3Tuple;
+    set low(value: Vec3);
+    /** @defaultValue [0, 0, 0] */
+    get high(): Vector3Tuple;
+    set high(value: Vec3);
+}
+export interface VolumeSettings {
+    /**
+     * Of a ball around the whole body. It nowhere touches the level, nor leaves the rooms.
+     * @defaultValue 0.5
+     */
+    radius: number;
+    get rooms(): readonly Room[];
+    set rooms(value: readonly Input<Room>[]);
+    /**
+     * Metres. How finely the level is measured. 0 is half the radius. Gaps of two radii and four cells
+     * are always found, and of two cells if they lie along x, y and z.
+     * @defaultValue 0
+     */
+    cell: number;
+    /**
+     * From the triangles of the map. Without it, the volume has only what load() and stream() bring.
+     * @defaultValue true
+     */
+    built: boolean;
+    /**
+     * Places that one `Map.update`() goes through for find() and for flocks.
+     * @defaultValue 500
+     */
+    searched: number;
+}
+export interface VolumeStats {
+    /**
+     * Of 64 cells on a side, that are there.
+     * @defaultValue 0
+     */
+    readonly cubes: number;
+    /**
+     * Parts with no way between them. The inside of a closed house or rock is one too.
+     * @defaultValue 0
+     */
+    readonly islands: number;
+    /**
+     * Cubes that are not built or streamed yet.
+     * @defaultValue 0
+     */
+    readonly waiting: number;
+    /**
+     * Places that the last update went through for routes.
+     * @defaultValue 0
+     */
+    readonly searched: number;
+    /** @defaultValue 0 */
+    readonly bytes: number;
+}
+export interface FlyerSettings {
+    /**
+     * The middle of its body.
+     * @defaultValue [0, 0, 0]
+     */
+    get at(): Vector3Tuple;
+    set at(value: Vec3);
+    /**
+     * 0 is that of the volume. It cannot be more.
+     * @defaultValue 0
+     */
+    radius: number;
+    /**
+     * Metres in a second.
+     * @defaultValue 6
+     */
+    speed: number;
+    /**
+     * Metres in a second, for each second. Also how it stops, and how narrow its curves are.
+     * @defaultValue 10
+     */
+    acceleration: number;
+    /**
+     * Radians in a second, for `facing`.
+     * @defaultValue 6
+     */
+    turning: number;
+    /**
+     * Lighter ones make way for heavier ones. 1000 makes way for nobody.
+     * @defaultValue 1
+     */
+    weight: number;
+    /**
+     * The game moves it: use `wanted` and call moved().
+     * @defaultValue false
+     */
+    driven: boolean;
+    /**
+     * Your number for it. The flock only hands it back.
+     * @defaultValue 0
+     */
+    tag: number;
+}
+export interface FlockSettings {
+    /**
+     * How many members it takes.
+     * @defaultValue 4096
+     */
+    most: number;
+    /**
+     * How much they like to pass each other on the right.
+     * @defaultValue 0.5
+     */
+    sideways: number;
+}
 /** Every struct by name, for the functions that read and write them. */
 export interface Structs {
     Body: Body;
@@ -5660,6 +5896,11 @@ export interface Structs {
     Go: Go;
     CrowdSettings: CrowdSettings;
     Picture: Picture;
+    Room: Room;
+    VolumeSettings: VolumeSettings;
+    VolumeStats: VolumeStats;
+    FlyerSettings: FlyerSettings;
+    FlockSettings: FlockSettings;
 }
 export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'u8';
 /** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
@@ -6514,6 +6755,11 @@ export interface Settings {
      */
     contacts: number;
     /**
+     * Windows runs a step before other programs: those threads, and the caller until it is done.
+     * @defaultValue false
+     */
+    urgent: boolean;
+    /**
      * Rounds for speeds and for places. More of them for taller stacks and longer chains.
      * @defaultValue 10
      */
@@ -6785,6 +7031,12 @@ export interface Stats {
      * @defaultValue 0
      */
     readonly threads: number;
+    /**
+     * Of them, how many go before other programs. 0 without `Settings.urgent`, and where the system
+     * does not allow it.
+     * @defaultValue 0
+     */
+    readonly urgent: number;
 }
 /** What draw() shows, near the eye. */
 export interface Picture {
