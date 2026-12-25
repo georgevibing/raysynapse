@@ -134,12 +134,12 @@ void corridor() {
         const float side = i % 2 ? 1.f : -1.f, far = float(i / 8) * .9f, z = float(i / 2 % 4) * .9f - 1.35f;
         s.actors.push_back({{side * (8 + far), 0, z}, {-side * (8 + float(4 - i / 8) * .9f), 0, z}});
     }
-    walk(s, "corridor", 60, .25f, 6, 2, 0x9ae8a779c0d9fcd4);
+    walk(s, "corridor", 60, .25f, 6, 2.5f, 0x051bef5864cf2a24);
 }
 void crossing() {
     Scene s;
     s.floor(-18, -18, 18, 18), s.grid(7, 7, {-10, 0, 0}, 1, {20, 0, 0}), s.grid(7, 7, {0, 0, -10}, 1, {0, 0, 20});
-    walk(s, "crossing", 40, .2f, 4, 2, 0xc16cc13ae707e77c);
+    walk(s, "crossing", 40, .2f, 4, 2, 0x914ba16ffe9094d6);
 }
 void circle() {
     Scene s;
@@ -734,6 +734,118 @@ void beside() { // A goal at a wall, nearer than a body goes, and somebody who s
             CHECK(crowd.state(one).doing == Doing::arrived && flat(crowd.state(one).at - glm::vec3(0, 0, .7f)) < .3f);
         }
 }
+void boxedIn() { // People who stand in the way: around them if that is possible, and through them if they are light enough.
+    const auto away = [](const Crowd& crowd, const std::vector<Member>& who, const std::vector<glm::vec3>& from) {
+        float most = 0;
+        for (std::size_t i = 0; i < who.size(); ++i)
+            most = std::max(most, flat(crowd.state(who[i]).at - from[i]));
+        return most;
+    };
+    { // Along a wall into a pocket of three, whose gaps are too narrow. The way out leads back.
+        Scene s;
+        s.floor(-10, -.3f, 10, 8);
+        Map map({.threads = 0});
+        s.load(map);
+        float late = 0, held = 0;
+        for (int k = 0; k < 24; ++k) {
+            const float shift = float(k % 6) * .06f, wide = .95f + float(k / 6) * .05f;
+            const std::vector<glm::vec3> posts{{shift, 0, .3f}, {-.55f, 0, .3f + wide}, {-1.45f, 0, .55f + wide}, {shift + .9f, 0, .9f}};
+            Crowd crowd(map);
+            std::vector<Member> stand;
+            for (const auto& at : posts)
+                stand.push_back(crowd.add({.at = at, .weight = 100}));
+            const auto one = crowd.add({.at = {-6, 0, 0}, .speed = 1 + float(k % 4)});
+            crowd.go(one, {6, 0, 0});
+            float moved = 0;
+            int steps = 0;
+            for (; steps < 25 * 30 && crowd.state(one).doing != Doing::arrived; ++steps)
+                map.update(), crowd.update(tick), moved = std::max(moved, away(crowd, stand, posts)), held = std::max(held, crowd.state(one).held);
+            late = std::max(late, float(steps) * tick - 12 / float(1 + k % 4));
+            CHECK(crowd.state(one).doing == Doing::arrived && moved < .06f);
+        }
+        std::printf("  past people at a wall: held for %.1f s, and there after %.1f s more than alone\n", double(held), double(late));
+        CHECK(held < 2.5f && late < 9);
+    }
+    for (const float weight : {1.f, 3.f, 6.f, 1000.f}) { // In a corridor for one. Whoever stands there goes along and comes back, or stands firm.
+        Scene s;
+        s.floor(-8, -.5f, 8, .5f), s.floor(4, -3, 8, 3);
+        Map map({.threads = 0});
+        s.load(map);
+        Crowd crowd(map);
+        const glm::vec3 post(1, 0, 0);
+        const auto guard = crowd.add({.at = post, .weight = weight}), one = crowd.add({.at = {.4f, 0, 0}, .speed = 1.5f});
+        crowd.go(one, {7, 0, 2});
+        float moved = 0, held = 0;
+        int steps = 0;
+        for (; steps < 30 * 30 && crowd.state(one).doing != Doing::arrived; ++steps)
+            map.update(), crowd.update(tick), moved = std::max(moved, away(crowd, {guard}, {post})), held = std::max(held, crowd.state(one).held);
+        std::printf("  behind a weight of %g in a corridor: %s after %.1f s, moved %.2f m\n", double(weight), name(crowd.state(one).doing), double(float(steps) * tick), double(moved));
+        CHECK(weight < 1000 ? crowd.state(one).doing == Doing::arrived && held < 3 : crowd.state(one).doing == Doing::going && moved < .03f);
+        for (int i = 0; i < 20 * 30; ++i)
+            map.update(), crowd.update(tick);
+        CHECK(away(crowd, {guard}, {post}) < .1f && crowd.state(guard).doing == Doing::standing);
+    }
+    struct Bend { // Half the width of the passage, somebody beside it, and where the other one starts.
+        float wide, x, z, start;
+    };
+    for (const auto& [wide, x, z, start] : {Bend{.5f, .4f, .6f, -2}, Bend{.5f, .45f, .5f, -2.5f}}) { // Around a bend. There is just enough room beside the one who stands.
+        Scene s;
+        s.floor(-6, -wide, wide, wide), s.floor(-wide, -wide, wide, 6), s.floor(wide - .01f, -wide - .3f, 2, wide + .3f);
+        Map map({.threads = 0});
+        s.load(map);
+        Crowd crowd(map);
+        const glm::vec3 post(x, 0, z);
+        const auto guard = crowd.add({.at = post, .radius = .25f, .weight = 20}), one = crowd.add({.at = {start, 0, 0}, .speed = 3.5f});
+        crowd.go(one, {0, 0, 5});
+        int steps = 0;
+        for (; steps < 40 * 30 && crowd.state(one).doing != Doing::arrived; ++steps)
+            map.update(), crowd.update(tick);
+        std::printf("  around a bend beside somebody: %s after %.1f s\n", name(crowd.state(one).doing), double(float(steps) * tick));
+        CHECK(steps < 12 * 30 && away(crowd, {guard}, {post}) < .5f);
+    }
+    { // Somebody who was carried away from its post goes back over a link, and the game carries it. So it has to know.
+        Scene s;
+        s.floor(0, 0, 10, 10), s.floor(14, 0, 24, 10);
+        Map map({.threads = 0});
+        s.load(map);
+        const auto rope = map.link({.from = {9, 0, 5}, .to = {15, 0, 5}, .seconds = 1});
+        map.update();
+        Crowd crowd(map);
+        const glm::vec3 post(5, 0, 5);
+        const auto one = crowd.add({.at = post, .crosses = false});
+        crowd.moved(one, {18, 0, 5}, {0, 0, 0});
+        int on = 0, told = 0;
+        for (int i = 0; i < 30 * 30; ++i) {
+            map.update(), crowd.update(tick);
+            for (const auto& crossing_ : crowd.crossings())
+                told += crossing_.link == rope;
+            if (crowd.state(one).doing == Doing::crossing && ++on % 30 == 0)
+                crowd.finish(one);
+        }
+        CHECK(told == 1 && on == 30 && flat(crowd.state(one).at - post) < .15f && crowd.state(one).doing == Doing::standing);
+    }
+    { // A follower who gets no nearer rests there, so that others can tell that the place is taken.
+        Scene s;
+        s.floor(0, 0, 10, 10), s.floor(14, 0, 24, 10);
+        Map map({.threads = 0});
+        s.load(map);
+        Crowd crowd(map);
+        const auto leader = crowd.add({.at = {16, 0, 5}}), one = crowd.add({.at = {5, 0, 5}, .weight = 20}), late = crowd.add({.at = {2, 0, 8}});
+        crowd.follow(one, leader);
+        int restless = 0;
+        for (int i = 0; i < 20 * 30; ++i) {
+            if (i == 8 * 30)
+                crowd.go(late, crowd.state(one).at);
+            map.update(), crowd.update(tick);
+            restless += i >= 5 * 30 && crowd.state(one).doing != Doing::arrived;
+        }
+        CHECK(restless < 40 && crowd.state(one).why == Why::unreachable && crowd.state(late).doing == Doing::arrived);
+        crowd.place(leader, {23, 0, 1}); // Farther away, and it looks again at once.
+        for (int i = 0; i < 5 * 30; ++i)
+            map.update(), crowd.update(tick);
+        CHECK(crowd.state(one).doing == Doing::arrived && crowd.state(one).at.z < 3);
+    }
+}
 void others() { // Bodies that the game moves, and those who follow.
     Scene s;
     s.floor(-10, -10, 10, 10);
@@ -1209,7 +1321,7 @@ void ducking() { // Twelve through a duct of 1.3 m. They bend down before it, cr
             CHECK(off > .3f || a.crouched); // The body reaches under it from here on.
             CHECK(off < 1.6f || !a.crouched);
             if (a.crouched && !was[i] && a.at.z < 10)
-                early = std::min(early, off), ++bent;
+                early = std::min(early, std::hypot(off, std::max(0.f, std::abs(a.at.x - 10) - 1))), ++bent; // Some come along the wall.
             was[i] = a.crouched;
             if (off < -.5f)
                 slow = std::min(slow, flat(a.velocity)), fast = std::max(fast, flat(a.velocity));
@@ -1234,7 +1346,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"jumping", jumping}, {"jumping-changes", jumpingChanges}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}, {"sizes", sizes}, {"ducking", ducking}};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"jumping", jumping}, {"jumping-changes", jumpingChanges}, {"orders", orders}, {"beside", beside}, {"boxed-in", boxedIn}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}, {"sizes", sizes}, {"ducking", ducking}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

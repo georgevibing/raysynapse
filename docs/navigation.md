@@ -150,7 +150,7 @@ map.stream(read("ground-7"));                      // A few tiles in every updat
 map.unload({.low = {64, 0}, .high = {128, 64}});   // Obstacles and doors there wait for its return.
 ```
 
-A way over ground that is not there says `notLoaded`. It leads to the last place before the gap, `path.missing` is what to load next, and `path.rest` tells how far it is from there. People walk that far, wait and go on when the ground has come. [The whole loop](recipes/world-in-parts.md).
+A way over ground that is not there says `notLoaded`. It leads to the last place before the gap, `path.missing` is what to load next, and `path.rest` tells about how far it is from there. People walk that far, wait and go on when the ground has come. [The whole loop](recipes/world-in-parts.md).
 
 ## Cost
 
@@ -187,7 +187,7 @@ Wrong settings throw where you give them. Nothing throws while you play. `map.pr
 - **`unreachable`**: there is ground, and no way to it. A door may be shut, a step may be higher than `body.step`, or its body does not fit through.
 - **`notLoaded`**: the way needs ground that is not there. Load what is around `path.missing`. The map knows of it only with an overview, or if it had it once.
 - **Nobody goes through a door frame**: it needs twice the radius and one `cell` more. Choose a smaller radius or `cell`.
-- **Somebody stands and does not arrive**: others may block a narrow place. `held` has the seconds. Send them elsewhere after a few.
+- **Somebody stands and does not arrive**: others may block a narrow place. After two seconds it looks for a way around those who stand. If there is none, whoever weighs less than ten times as much makes way and comes back. A weight of 1000 makes way for nobody. `held` has the seconds. Send it elsewhere if they keep growing.
 - **Nobody jumps somewhere**: a gap counts from edge to edge, and a block, a railing or a low ceiling may be in the way of the curve. Where walking is as fast there is no jump.
 - **Nobody uses a link**: an end is further than `reach` from the ground. It is drawn in red.
 - **Somebody waits in front of a ship or a lift**: the ends of the link are further apart than `gap`. It is drawn in grey until they are near.
