@@ -73,15 +73,27 @@ cameras.offer(View::scene, cam::look(rail.at(rail.nearest(player)), player), {.p
 
 `cam::sample(keys, seconds)` gives the camera at one moment without a film. It works without a director too: `cam::sample(keys, t).view(aspect)` is a [`Perspective`](cameras.md).
 
+### Record it as a video
+
+Save this as `film.json` beside the game. It presses Enter, which starts the film in [the recipe](recipes/cutscene.md), and keeps every frame.
+
+```json
+{ "fps": 24, "size": [1920, 1080], "steps": [{ "wait": 1 }, { "record": "intro", "steps": [{ "press": "enter" }, { "wait": 8 }] }] }
+```
+
+Then run `./dev shot --input film.json --out film`. The game moves by exactly 1/24 of a second a picture, however long a picture takes, so nothing stutters. The answer names the folder and the [ffmpeg](https://ffmpeg.org) command that makes an `.mp4` of it. For finer edges record at twice the size and add `-vf scale=iw/2:ih/2` to that command. Every other step is in the [script format](agents.md#input-script-format).
+
 ## Cost
 
-A film runs on the CPU in under a microsecond a frame and allocates only when you make it. Focus and motion blur cost time on the graphics card, as [their guide](game-optics.md#cost) says.
+A film runs on the CPU in under a microsecond a frame and allocates only when you make it. A recording at 1280 × 720 saves about 6 pictures a second in a browser on a MacBook Air. Focus and motion blur cost time on the graphics card, as [their guide](game-optics.md#cost) says.
 
 ## Limits
 
 - Shots follow each other with a cut. For a move between two of them write one shot with more keys.
 - The camera turns on the shortest way from target to target. Keep the target away from the eye.
 - The film moves the camera only. Start animations, lights and speech with `passed(seconds)`.
+- A recording has no sound and shows the HUD. Draw none while the film plays for a clean picture. Two runs of it look alike and may differ by 1 of 255 in single pixels.
+- After a cut a recording calls `update` with a step of 0 seconds up to 16 times, so the first picture is as clean as the others. Do not divide by the step.
 - Keys are written in code. A [level from Blender](levels.md) brings still cameras.
 - The film stays inside walls when its keys do. The director never moves an authored camera.
 

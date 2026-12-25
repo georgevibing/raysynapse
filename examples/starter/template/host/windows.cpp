@@ -499,6 +499,8 @@ void runScript(const Options& options, std::string& stage, std::string& phase, u
         game->update(step.input, dt);
         phase = "Game::draw";
         game->draw(size.first, size.second);
+        if (!step.picture.empty())
+            host::settle(*game, step.input, size.first, size.second);
         framesDone = unsigned(i + 1);
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
         if (trackFrames)
@@ -512,6 +514,12 @@ void runScript(const Options& options, std::string& stage, std::string& phase, u
                 writeFileText(outDir / (name + ".json"), json);
             }
             game->observeState(false);
+        }
+        if (!step.picture.empty()) {
+            phase = "capture";
+            const auto file = outDir / (step.picture + ".png");
+            fs::create_directories(file.parent_path());
+            game->renderer().capture(file);
         }
     }
     writeReport(options.report, true, "done", adapter, unsigned(schedule.frames.size()), times, size.first, size.second);

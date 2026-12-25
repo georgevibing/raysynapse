@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Parse, validate and compile deterministic JSON input scripts for ./dev shot.
 // Key names match host::Key in examples/starter/template/host/game.hpp in exact bit order.
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ProblemError } from './errors.mjs';
 
@@ -88,6 +88,21 @@ export function loadScript(inputSpec, baseDir = process.cwd()) {
   }
 }
 
+/** Make the folder of every film and take out the pictures of an earlier run, which may have been longer. */
+export function prepareFilms(films, outDir) {
+  for (const { name } of films) {
+    const folder = resolve(outDir, name);
+    mkdirSync(folder, { recursive: true });
+    for (const file of readdirSync(folder)) if (/^\d{5}\.png$/.test(file)) rmSync(resolve(folder, file));
+  }
+}
+/** What a report says about each film. The command is for ffmpeg, which is not part of this project. */
+export const filmReport = ({ films, fps }, outDir) => films.map(({ name, pictures }) => {
+  const folder = resolve(outDir, name);
+  return { name, folder, pictures, fps, seconds: Math.round(pictures / fps * 1000) / 1000,
+    video: `ffmpeg -framerate ${fps} -i "${folder}/%05d.png" -c:v libx264 -crf 16 -pix_fmt yuv420p "${folder}.mp4"` };
+});
+
 export function compileScript(rawData, overrides = {}) {
   let fps = DEFAULT_FPS, width = 1280, height = 720, quality = 'high', steps;
   if (Array.isArray(rawData)) {
@@ -128,22 +143,33 @@ export function compileScript(rawData, overrides = {}) {
 
   const frames = [];
   const shotNames = [];
+  const films = [];
+  let film = null; // The one that takes a picture of every frame now.
   const usedShots = new Set();
   const pushFrame = (held, edges, lx = 0, ly = 0) => {
     if (frames.length >= MAX_FRAMES) throw invalid(`Input script exceeds maximum of ${MAX_FRAMES} frames.`);
-    frames.push({ held, edges, look: [lx, ly], shots: [] });
+    const picture = film ? `${film.name}/${String(++film.pictures).padStart(5, '0')}` : null;
+    frames.push({ held, edges, look: [lx, ly], shots: [], picture });
+  };
+  const claim = (name, where, action) => {
+    if (typeof name !== 'string' || !SHOT_NAME.test(name) || name === '.' || name === '..')
+      throw invalid(`${where} "${action}" name ${JSON.stringify(name)} must match ${SHOT_NAME} (letters, digits, ., _, -).`);
+    if (usedShots.has(name))
+      throw invalid(`${where} duplicates ${action} name "${name}".`, `Give each ${action} a distinct name.`);
+    usedShots.add(name);
   };
 
-  for (let i = 0; i < steps.length; ++i) {
-    const step = steps[i], where = `Step ${i + 1}`;
+  const play = (steps, outer = '') => { for (let i = 0; i < steps.length; ++i) {
+    const step = steps[i], where = `${outer}Step ${i + 1}`;
     if (!step || typeof step !== 'object' || Array.isArray(step))
       throw invalid(`${where} must be a JSON object.`);
-    const actions = ['hold', 'press', 'wait', 'stick', 'look', 'pointer', 'shot'].filter((k) => step[k] !== undefined);
+    const actions = ['hold', 'press', 'wait', 'stick', 'look', 'pointer', 'shot', 'record'].filter((k) => step[k] !== undefined);
     if (actions.length !== 1)
-      throw invalid(`${where} must specify exactly one action of hold, press, wait, stick, look, pointer or shot.`);
+      throw invalid(`${where} must specify exactly one action of hold, press, wait, stick, look, pointer, shot or record.`);
     const action = actions[0];
     const allowedKeys = action === 'shot' ? ['shot']
       : action === 'wait' ? ['wait', 'frames']
+      : action === 'record' ? ['record', 'seconds', 'frames', 'steps']
       : [action, 'seconds', 'frames'];
     const extraKey = Object.keys(step).find((k) => !allowedKeys.includes(k));
     if (extraKey !== undefined)
@@ -182,21 +208,31 @@ export function compileScript(rawData, overrides = {}) {
       for (let f = 0; f < count; ++f) pushFrame(0, 0, dx, dy);
     } else if (action === 'shot') {
       const name = step.shot;
-      if (typeof name !== 'string' || !SHOT_NAME.test(name) || name === '.' || name === '..')
-        throw invalid(`${where} "shot" name ${JSON.stringify(name)} must match ${SHOT_NAME} (letters, digits, ., _, -).`);
-      if (usedShots.has(name))
-        throw invalid(`${where} duplicates shot name "${name}".`, 'Give each shot a distinct name.');
-      usedShots.add(name);
+      claim(name, where, 'shot');
       shotNames.push(name);
       // If shot is the very first step, draw one idle frame so there is a rendered image to capture.
       if (!frames.length) pushFrame(0, 0);
       frames.at(-1).shots.push(name);
+    } else if (action === 'record') {
+      if (film) throw invalid(`${where} records inside another recording.`, 'End the first one, then start the next.');
+      claim(step.record, where, 'record');
+      const inner = step.steps;
+      if (inner !== undefined && (!Array.isArray(inner) || !inner.length || step.seconds !== undefined || step.frames !== undefined))
+        throw invalid(`${where} "record" takes "seconds", "frames" or a list of "steps" to play meanwhile.`);
+      film = { name: step.record, pictures: 0 };
+      if (inner) play(inner, `${where}, `);
+      else for (let f = frameCount(step, fps, where); f > 0; --f) pushFrame(0, 0);
+      if (!film.pictures) throw invalid(`${where} "record" has no frames.`, 'Add a step that takes time, such as {"wait": 5}.');
+      films.push(film);
+      film = null;
     }
-  }
+  } };
+  play(steps);
 
-  const lines = [`script 1 ${fps} ${width} ${height}`];
+  // Version 2 has pictures of a film, with a + before their name. They come without a state file.
+  const lines = [`script ${films.length ? 2 : 1} ${fps} ${width} ${height}`];
   for (const frame of frames) {
-    const parts = [frame.held, frame.edges, Number(frame.look[0].toFixed(6)), Number(frame.look[1].toFixed(6)), ...frame.shots];
+    const parts = [frame.held, frame.edges, Number(frame.look[0].toFixed(6)), Number(frame.look[1].toFixed(6)), ...frame.shots, ...(frame.picture ? ['+' + frame.picture] : [])];
     lines.push(parts.join(' '));
   }
   return {
@@ -206,6 +242,7 @@ export function compileScript(rawData, overrides = {}) {
     quality,
     frames,
     shotNames,
+    films,
     scheduleText: lines.join('\n') + '\n',
   };
 }

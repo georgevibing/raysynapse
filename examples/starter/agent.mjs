@@ -33,7 +33,7 @@ import {
 import { readGame } from './import.mjs';
 import { builtProgram } from './package.mjs';
 import { modelsOf } from './publish.mjs';
-import { compileScript, loadScript } from './script.mjs';
+import { compileScript, filmReport, loadScript, prepareFilms } from './script.mjs';
 
 const windows = process.platform === 'win32';
 const MAX_JSON_BYTES = 15500; // Strict margin under 16 KB (16384 bytes) for failed checks.
@@ -1053,11 +1053,9 @@ export async function runShot(project, context, options = {}) {
   const outDir = options.out
     ? resolve(process.cwd(), options.out)
     : resolve(projectDir, 'out/shots', `${target}-${Date.now()}-${process.pid}`);
-  const totalTimeoutSec = options.timeout ?? 300;
-  const totalTimeoutMs = totalTimeoutSec * 1000;
-  const commandDeadline = Date.now() + totalTimeoutMs;
+  let totalTimeoutSec = options.timeout ?? 300, commandDeadline = Date.now() + totalTimeoutSec * 1000;
   const remainingMs = () => commandDeadline - Date.now();
-  const runCapMs = options.timeout !== undefined ? totalTimeoutMs : (options.runTimeout ?? 120) * 1000;
+  let runCapMs = options.timeout !== undefined ? totalTimeoutSec * 1000 : (options.runTimeout ?? 120) * 1000;
   const debug = options.debug !== false;
   const disableWebgpu = Boolean(options.disableWebgpu || process.env.RAYSYNAPSE_DISABLE_WEBGPU === '1');
   const log = options.log ?? (() => {});
@@ -1070,6 +1068,12 @@ export async function runShot(project, context, options = {}) {
       height: options.height,
       quality: options.quality,
     });
+    if (options.timeout === undefined) { // Every picture of a film adds a second to the usual limits.
+      const more = compiled.films.reduce((sum, film) => sum + film.pictures, 0);
+      totalTimeoutSec += more;
+      commandDeadline += more * 1000;
+      runCapMs += more * 1000;
+    }
   } catch (error) {
     const problem = problemFromError(error, 'shot', 'RS-SHOT-SCRIPT-INVALID');
     return {
@@ -1150,6 +1154,7 @@ export async function runShot(project, context, options = {}) {
         adapter: res.adapter,
         ...(res.softwareAdapter ? { softwareAdapter: true } : {}),
         shots: res.shots,
+        ...(res.ok && compiled.films.length ? { films: filmReport(compiled, outDir) } : {}),
         dropped: bounded.dropped,
         ...(savedLog ? { log: savedLog } : {}),
         problems: bounded.problems,
@@ -1161,6 +1166,7 @@ export async function runShot(project, context, options = {}) {
       rmSync(resolve(outDir, `${name}.png`), { force: true });
       rmSync(resolve(outDir, `${name}.json`), { force: true });
     }
+    prepareFilms(compiled.films, outDir);
     const schedulePath = join(outDir, '.schedule.txt');
     const reportPath = join(outDir, '.report.json');
     writeFileSync(schedulePath, compiled.scheduleText);
@@ -1212,6 +1218,9 @@ export async function runShot(project, context, options = {}) {
         shots.push({ name, frame: i + 1, screenshot, state: stateFile, game });
       }
     }
+    for (const { picture } of compiled.frames)
+      if (picture && !existsSync(resolve(outDir, `${picture}.png`)))
+        rawProblems.push(makeProblem('RS-SHOT-NO-OUTPUT', { stage: 'run', file: resolve(outDir, `${picture}.png`), message: `Picture ${picture} of the film was not created.` }));
     const bounded = boundProblems(rawProblems);
     const savedLog = res.log || (bounded.problems.length ? writeLogFile(logPath, res.rawLog) : null);
     return fitJsonBudget({
@@ -1227,6 +1236,7 @@ export async function runShot(project, context, options = {}) {
       worstMs: res.worstMs,
       adapter: res.adapter,
       shots,
+      ...(compiled.films.length ? { films: filmReport(compiled, outDir) } : {}),
       dropped: (res.dropped ?? 0) + bounded.dropped,
       ...(savedLog ? { log: savedLog } : {}),
       problems: bounded.problems,
@@ -1327,6 +1337,7 @@ export function formatShotText(report) {
   const sw = report.softwareAdapter ? ' [software WebGPU; timings not hardware-representative]' : '';
   const lines = [`shot (${report.target}): ok (${report.frames} frames, median ${report.medianMs} ms, worst ${report.worstMs} ms)${sw}`];
   for (const s of report.shots) lines.push(`  ${s.name} (frame ${s.frame}): ${s.screenshot}  ${s.state}`);
+  for (const f of report.films ?? []) lines.push(`  ${f.name}: ${f.pictures} pictures, ${f.seconds} s at ${f.fps} a second in ${f.folder}\n  Make a video with ffmpeg: ${f.video}`);
   return lines.join('\n');
 }
 

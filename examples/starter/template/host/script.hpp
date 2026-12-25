@@ -2,7 +2,8 @@
 // Deterministic input schedule reader for ./dev shot.
 // Compiled by examples/starter/script.mjs from a JSON input script:
 //   script 1 <fps> <width> <height>
-//   <heldMask> <edgesMask> <lookX> <lookY> [shotName ...]
+//   <heldMask> <edgesMask> <lookX> <lookY> [shotName ...] [+film/picture]
+// Version 2 has films. Their pictures come without a state file.
 
 #include "game.hpp"
 
@@ -20,6 +21,7 @@ namespace host {
 struct ScriptFrame {
     Input input{};
     std::vector<std::string> shots;
+    std::string picture; // Of a film, or empty.
 };
 
 struct ScriptSchedule {
@@ -38,7 +40,7 @@ inline ScriptSchedule readScriptSchedule(const std::filesystem::path& file) {
     if (!std::getline(in, header))
         throw std::runtime_error("Input schedule is empty");
     std::istringstream hs(header);
-    if (!(hs >> tag >> version >> out.fps >> out.width >> out.height) || tag != "script" || version != 1 ||
+    if (!(hs >> tag >> version >> out.fps >> out.width >> out.height) || tag != "script" || version < 1 || version > 2 ||
         !std::isfinite(out.fps) || out.fps <= 0.f || out.width < minimumSize || out.height < minimumSize ||
         out.width > maximumSize || out.height > maximumSize)
         throw std::runtime_error("Invalid input schedule header");
@@ -54,7 +56,10 @@ inline ScriptSchedule readScriptSchedule(const std::filesystem::path& file) {
             throw std::runtime_error("Invalid line in input schedule: " + line);
         std::string shot;
         while (ls >> shot)
-            frame.shots.push_back(std::move(shot));
+            if (shot.starts_with('+'))
+                frame.picture = shot.substr(1);
+            else
+                frame.shots.push_back(std::move(shot));
         out.frames.push_back(std::move(frame));
     }
     if (out.frames.empty())

@@ -18,6 +18,26 @@
 
 **Example.** The robot game was played with keys and the pointer: walking where the camera looks, a crate that holds the camera back, the glide to the face with a soft background and back, a copy behind the robot, free flight and the return from it.
 
+## Record a film as a video
+
+25 December 2026 · [Record it as a video](film-shots.md#record-it-as-a-video) · Chromium WebGPU on a MacBook Air with an Apple M5. The Windows player was only built, without a recording
+
+**Outcome.** A `record` step in the script of `./dev shot` saves every frame of a game as a picture, at an exact number a second. The answer has the command that makes a video of them.
+
+**As the guide says.** A new game with [the cutscene recipe](recipes/cutscene.md) recorded 193 pictures at 1920 × 1080, 8 seconds of film, in 67 seconds with the build. The film has one cut, and between cuts the picture changes evenly.
+
+| Test at 1280 × 720 | Result |
+|---|---|
+| The same script twice | Single pixels differ by 1 of 255 |
+| 24 against 60 pictures a second, at equal times | The cameras agree. What the game smooths itself, such as the turning head of the robot, is up to one step apart |
+| Speed in a browser | 169 pictures in 29 seconds |
+
+**After a cut.** The first picture of a shot has no earlier ones to build on, and showed grain and rough edges. A recording now holds that moment for up to 16 frames with a step of 0 seconds before it takes the picture. Things that move have no motion blur in that one picture.
+
+**Found on the way.** The recipe filmed the back of the robot. While nobody plays the starter turns it around, and nobody plays during a film. The keys now lie around the player, where they stand when it begins, and the player holds still.
+
+**Left out.** Pictures larger than the graphics card allows, put together from tiles, and sound.
+
 ## Keep a sharp outline smooth before a blurred background
 
 25 December 2026 · [Focus and motion blur](game-optics.md) · `Quality::focusBlur` · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 was only built, without a picture

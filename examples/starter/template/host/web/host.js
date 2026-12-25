@@ -407,18 +407,18 @@ async function boot() {
   }
   if (scripted) {
     document.getElementById('cover').hidden = true;
-    Object.defineProperty(status, 'step', { value: async (seconds, heldBits, edgeBits, lookX, lookY, wantState) => {
+    Object.defineProperty(status, 'step', { value: async (seconds, heldBits, edgeBits, lookX, lookY, wantState, film) => {
       if (status.state === 'failed') return -1;
       await prepared();
       const t0 = performance.now();
-      if (!runtime._stepScriptGame(seconds, canvas.width, canvas.height, heldBits, edgeBits, lookX, lookY, wantState ? 1 : 0)) {
+      if (!runtime._stepScriptGame(seconds, canvas.width, canvas.height, heldBits, edgeBits, lookX, lookY, wantState ? 1 : 0, film ? 1 : 0)) {
         fail(failure());
         return -1;
       }
       const ms = performance.now() - t0;
       ++status.frames;
       await new Promise(requestAnimationFrame);
-      if (wantState) await device.queue.onSubmittedWorkDone();
+      if (wantState || film) await device.queue.onSubmittedWorkDone();
       return ms;
     } });
     status.state = 'script';

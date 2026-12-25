@@ -848,7 +848,7 @@ class RecipeHarness final : public host::Game {
         }
         if (mode == "cutscene") {
             if (tick < 2) cutscene.film.play(2.95f); // The cut to the second shot falls into the test.
-            cutscene.update(lastInput, filmCameras, lastDt);
+            cutscene.update(lastInput, filmCameras, position, 0, lastDt);
             filmCameras.step(lastDt);
         }
         const bool directed = mode == "follow-camera" || mode == "cutscene" || mode == "keep-everyone-in-view";

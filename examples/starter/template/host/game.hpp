@@ -176,6 +176,16 @@ class Game {
     std::string problem; // Why the last save could not be used. Show it until ./dev clears it.
 };
 
+// For ./dev shot with "record", after the draw of a picture. The first one after a cut has no earlier
+// ones to build on and would look rough. Hold its moment in frames of no length until it is as clean
+// as the others.
+inline void settle(Game& game, const Input& input, unsigned width, unsigned height) {
+    for (unsigned held = 0; held < 16 && game.renderer().temporalState().historyFrames == held; ++held) {
+        game.update({.held = input.held}, 0);
+        game.draw(width, height);
+    }
+}
+
 // Defined in main.cpp. content holds fonts/ and the imported models/.
 std::unique_ptr<Game> createGame(const engine::gpu::Config& config, const std::filesystem::path& content);
 

@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { makeProblem, playwrightInstallFix } from './errors.mjs';
+import { prepareFilms } from './script.mjs';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -490,6 +491,7 @@ export async function runWebScript({
     rmSync(resolve(dir, `${name}.png`), { force: true });
     rmSync(resolve(dir, `${name}.json`), { force: true });
   }
+  prepareFilms(compiled.films ?? [], dir);
   let lastFrame = 0;
   let stage = 'start';
   let adapterName = '';
@@ -557,8 +559,8 @@ export async function runWebScript({
         let evalErr = null;
         try {
           ms = await page.evaluate(
-            ([s, held, edges, lx, ly, want]) => window.game.step(s, held, edges, lx, ly, want),
-            [dt, f.held, f.edges, f.look[0], f.look[1], wantState],
+            ([s, held, edges, lx, ly, want, film]) => window.game.step(s, held, edges, lx, ly, want, film),
+            [dt, f.held, f.edges, f.look[0], f.look[1], wantState, Boolean(f.picture)],
           );
         } catch (err) {
           if (ctx.timedOut || err?.isTimeout) throw err;
@@ -574,9 +576,10 @@ export async function runWebScript({
         }
         lastFrame = i + 1;
         times.push(ms);
+        const pngBytes = wantState || f.picture ? await page.locator('#view').screenshot({ timeout: ctx.remaining() }) : null;
+        if (f.picture) writeFileSync(resolve(dir, `${f.picture}.png`), pngBytes);
         if (wantState) {
           const snap = await page.evaluate(() => window.game.snapshot());
-          const pngBytes = await page.locator('#view').screenshot({ timeout: ctx.remaining() });
           for (const name of f.shots) {
             const screenshot = resolve(dir, `${name}.png`);
             const stateFile = resolve(dir, `${name}.json`);

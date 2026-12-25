@@ -346,8 +346,8 @@ export const CODES = Object.freeze({
   'RS-SHOT-SCRIPT-INVALID': {
     category: 'Shot',
     summary: 'Invalid input script structure, step or key name',
-    cause: 'A script step has an unknown action, invalid key name, negative/non-finite duration, out-of-range stick/size, or invalid/duplicate shot name.',
-    fix: 'Use valid steps (hold, press, wait, stick, look/pointer, shot) and key names from host/game.hpp (see docs/agents.md).',
+    cause: 'A script step has an unknown action, invalid key name, negative/non-finite duration, out-of-range stick/size, or an invalid/duplicate name of a shot or recording.',
+    fix: 'Use valid steps (hold, press, wait, stick, look/pointer, shot, record) and key names from host/game.hpp (see docs/agents.md).',
   },
   'RS-SHOT-NO-OUTPUT': {
     category: 'Shot',

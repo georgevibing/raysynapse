@@ -6,7 +6,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 
 | Module | Target | Lines | Summary |
 |---|---|---:|---|
-| [host](host.md) | `starter template` | 204 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
+| [host](host.md) | `starter template` | 205 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
 | [stage](stage.md) | `engine::stage` | 268 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
 | [pipeline](pipeline.md) | `engine::device` | 377 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
 | [volumes](volumes.md) | `engine::device` | 106 | Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState. |
