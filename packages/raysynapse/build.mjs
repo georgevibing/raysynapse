@@ -32,7 +32,7 @@ const run = (command, args, options = {}) => {
 
 export const compile = (dist) => run(process.execPath, [join(root, 'node_modules/typescript/lib/tsc.js'), '-p', here, '--outDir', dist]);
 
-/** The type files that index.d.ts, sound.d.ts, input.d.ts and save.d.ts lead to. */
+/** The type files that index.d.ts, sound.d.ts, input.d.ts, save.d.ts and navigation.d.ts lead to. */
 export function publicTypes(dist) {
   const reached = [], reach = (file) => {
     if (reached.includes(file)) return;
@@ -47,11 +47,12 @@ export function publicTypes(dist) {
   reach('sound.d.ts'); // raysynapse/sound
   reach('input.d.ts'); // raysynapse/input
   reach('save.d.ts'); // raysynapse/save
+  reach('navigation.d.ts'); // raysynapse/navigation
   return reached;
 }
 
 /** Every public type in one text, for api.d.ts. The options are in the generated files already. */
-export const api = (dist) => ['// Every public type of the package except the options, which are in src/options.gen.ts, src/sound.gen.ts and src/input.gen.ts.\n// Update it with: node packages/raysynapse/build.mjs --api\n',
+export const api = (dist) => ['// Every public type of the package except the options, which are in src/options.gen.ts, src/sound.gen.ts, src/input.gen.ts and src/navigation.gen.ts.\n// Update it with: node packages/raysynapse/build.mjs --api\n',
   ...publicTypes(dist).filter((file) => !file.endsWith('.gen.d.ts')).sort().map((file) => `// ${file}\n` + readFileSync(join(dist, file), 'utf8').replaceAll('\r\n', '\n'))].join('\n');
 
 /** The licence of everything in the package: the WebAssembly module, and the npm packages that the importer bundle holds. */
@@ -62,6 +63,7 @@ function writeLicences(folder, native, { outputs }) {
   const readers = join(root, 'packages/readers/licenses');
   for (const file of readdirSync(readers)) files.set(file, readFileSync(join(readers, file)));
   files.set('sound-readers-license.txt', readFileSync(join(root, 'engine/sound/third-party/LICENSE.txt')));
+  files.set('navigation-license.txt', readFileSync(join(root, 'engine/navigation/recast/License.txt')));
   files.set('contact-shadows-license.txt', readFileSync(join(root, 'engine/device/third-party/LICENSE.txt')));
   const used = Object.values(outputs).flatMap((output) => Object.entries(output.inputs)).filter(([, { bytesInOutput }]) => bytesInOutput).map(([file]) => file);
   for (const file of new Set(used)) {
@@ -86,6 +88,7 @@ export function apiPage(dist) {
     ['Sound, from raysynapse/sound', 'sound.d.ts'], ['Sound options and state', 'sound.gen.d.ts'],
     ['Input, from raysynapse/input', 'input.d.ts'], ['Input settings, controls and devices', 'input.gen.d.ts'],
     ['Saves and settings, from raysynapse/save', 'save.d.ts'],
+    ['Pathfinding, from raysynapse/navigation', 'navigation.d.ts'], ['Pathfinding options and state', 'navigation.gen.d.ts'],
   ];
   const missing = publicTypes(dist).filter((file) => file !== 'index.d.ts' && !parts.some(([, name]) => name === file));
   if (missing.length) throw Error(`Give ${missing} a title in apiPage, packages/raysynapse/build.mjs`);
@@ -94,7 +97,7 @@ export function apiPage(dist) {
     ...parts.map(([title, file]) => `## ${title}\n\n\`\`\`ts\n${text(file)}\n\`\`\``)].join('\n\n') + '\n';
 }
 
-const modules = ['raysynapse', 'raysynapse-sound', 'raysynapse-input', 'raysynapse-save'].flatMap((name) => [name + '.js', name + '.wasm']);
+const modules = ['raysynapse', 'raysynapse-sound', 'raysynapse-input', 'raysynapse-save', 'raysynapse-navigation'].flatMap((name) => [name + '.js', name + '.wasm']);
 
 export async function assemble({ native = join(root, 'out/npm/native'), out = join(root, 'out/npm'), pack = true } = {}) {
   const built = join(native, 'package'), folder = join(out, 'package'), dist = join(folder, 'dist');

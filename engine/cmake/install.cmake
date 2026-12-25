@@ -15,19 +15,22 @@ target_include_directories(engine-render INTERFACE "$<INSTALL_INTERFACE:${CMAKE_
 
 # Install only modules built in this configuration, including their header-only dependencies.
 set(_rs_dirs render world)
-foreach(module IN ITEMS assets animation stage materials editor text sound input save physics device)
+foreach(module IN ITEMS assets animation stage materials editor text sound input save navigation physics device)
     if(TARGET engine-${module})
         list(APPEND _rs_dirs "${module}")
     endif()
 endforeach()
 install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
-        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|(input|save)/web$" EXCLUDE
-        REGEX "input/(backend|table|hid|hid-windows).hpp$|physics/internal.hpp$|save/(pack|storage).hpp$|text/test-font.hpp$" EXCLUDE)
+        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|(input|save)/web$|navigation/recast$" EXCLUDE
+        REGEX "input/(backend|table|hid|hid-windows).hpp$|physics/internal.hpp$|save/(pack|storage).hpp$|navigation/(map|walkers|tile|notes|sort|test-scenes).hpp$|text/test-font.hpp$" EXCLUDE)
 if(TARGET engine-sound) # The library contains two readers of sound files.
     install(FILES sound/third-party/LICENSE.txt DESTINATION "${_rs_data}/licenses" RENAME sound.txt)
 endif()
 if(TARGET engine-physics) # The library contains Jolt Physics.
     install(FILES "${jolt_SOURCE_DIR}/LICENSE" DESTINATION "${_rs_data}/licenses" RENAME physics.txt)
+endif()
+if(TARGET engine-navigation) # The library contains a changed copy of Recast.
+    install(FILES navigation/recast/License.txt DESTINATION "${_rs_data}/licenses" RENAME navigation.txt)
 endif()
 if(TARGET engine-shaping) # The library contains these two.
     install(FILES "${harfbuzz_SOURCE_DIR}/COPYING" DESTINATION "${_rs_data}/licenses" RENAME harfbuzz.txt)
@@ -55,7 +58,7 @@ set(_rs_threads OFF)
 if(TARGET engine-sound AND NOT WIN32 AND NOT EMSCRIPTEN)
     set(_rs_threads ON)
 endif()
-if((TARGET engine-physics OR TARGET engine-save) AND NOT EMSCRIPTEN)
+if((TARGET engine-physics OR TARGET engine-save OR TARGET engine-navigation) AND NOT EMSCRIPTEN)
     set(_rs_threads ON)
 endif()
 if(TARGET engine-assets-stream)
@@ -68,7 +71,7 @@ if(TARGET engine-assets-stream)
 endif()
 set(_rs_modules)
 foreach(module IN ITEMS render assets assets-stream animation stage materials material-io
-                        material-editor editor text shaping sound input save physics device upscale)
+                        material-editor editor text shaping sound input save navigation physics device upscale)
     if(TARGET engine-${module})
         set_property(TARGET engine-${module} PROPERTY EXPORT_NAME "${module}")
         install(TARGETS engine-${module} EXPORT RaySynapseTargets

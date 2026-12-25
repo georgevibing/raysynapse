@@ -1808,6 +1808,24 @@ Through Steam every gamepad looks like one for Xbox. Steam writes a file that sa
 
 **Without a window.** With no window and no canvas there is no backend. Tests, replays and games with a window library post their own events. The scripted runs of the starter do that, so they cannot hear a real key.
 
+## Find the way
+
+Guide: [Find the way](../navigation.md).
+
+**From triangles to ground.** The level is cut into square tiles. For each one, [the builder](../../engine/navigation/build.cpp) turns the triangles into columns of small cells, takes out what is too low, too steep or too near to a wall for the body, and draws polygons around the rest. This part is [Recast with our corrections](../../engine/navigation/recast/README.md). The columns are kept, packed, so an obstacle that comes later is cut out of them and the triangles of the level are not read again.
+
+**The same steps everywhere.** A thread on Windows, or a slice of `update` in the browser, builds the tiles. When they count does not depend on how fast that was: each batch gets the number of a step from the size of its work, and `update` waits for the thread if it is late. So a run and its replay see the new ground in the same step. Sine, cosine, sorting and the order of tables are our own where platforms differ, and fused multiplications are off. Tests pin the sums of the ground and of whole crowds, and both builds have the same.
+
+**The shortest way.** Most games search from polygon to polygon and pull the way straight afterwards, which can leave it on the wrong side of a building. [The search](../../engine/navigation/search.cpp) follows [Polyanya](https://www.ijcai.org/proceedings/2017/0070.pdf): each step is what one can see of an edge from the last corner. So the first way that arrives is the shortest one. The ends of blind alleys are marked when ground is built, and the search does not enter them. Where the price of the ground changes, it tries a few places along the border, which is why such ways can be a little longer than the best one. A link is one more step, with its seconds and with the time of the queue in front of it.
+
+**A crowd in one step.** Each agent looks at the next corner of its way and at up to a few neighbours. [The step](../../engine/navigation/walkers.hpp) tries speeds in directions around the wish and takes the one with the least cost: away from the wish, towards a bump, towards a wall. Both sides of a meeting take half of the way around, and both choose the same side. Then bodies that still touch are pushed apart, and the ground has the last word, so nobody is pushed through a wall. All of them decide from the same picture of the last step.
+
+**Who gets stuck.** Somebody who comes no nearer for a while asks for a new way. People who arrive at a taken place stop beside it, one after the other, and a crowd at a goal comes to rest. After a door opens or an obstacle goes, a few agents in each step look whether there is a better way now, so that a thousand do not ask at once.
+
+**Links** have tickets. `room` of them are out at once, and the next one waits at the entrance without blocking those who pass. A link that shuts lets those on it finish.
+
+**Files and saved games.** `bake` writes the tiles as they lie in memory, with a sum of the settings and the version. `load` checks sizes, numbers and neighbours before it takes any. A saved game holds only what changed since: obstacles, doors, zones and links, and for a crowd every agent with its way.
+
 ## Save games and settings
 
 Guide: [Save games and settings](../saving.md).
