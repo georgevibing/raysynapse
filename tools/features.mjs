@@ -92,6 +92,7 @@ const rows = [
   ['Sounds that feel alive','sound-feel','All','','play("step") takes step1, step2 or step3 and never the same twice in a row. vary() changes pitch and volume a little. drive() lets loops follow a value such as the revs of an engine.'],
   ['See and fix sounds','sound-tools','All','','why("alarm") says in one line why a sound is silent. voices() lists all that plays with level and distance. A file saved in sounds/ is heard in the running game.'],
   ['Draw text','text','All','','Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory.'],
+  ['Write in any script','text#write-in-any-script','All','','Link engine::shaping and supply a font for each script. Arabic, Hebrew, the scripts of India, Thai, Khmer and more. 103 kB in the browser. No colour emoji and no vertical text.'],
   ['Draw a HUD that turns, sweeps and glows','display#turn-sweep-and-light-up-the-hud','All','','Give a rectangle, sprite or view a HudStyle. 96 bytes for each quad on screen. Supply the smaller levels of a picture that is drawn small.'],
   ['Show a live view in the HUD','display#show-a-live-view-in-the-hud','All','','A character in an inventory, a portrait or a mirror over a window that draws as before. One more view of its scene. Opaque background. Uses the bounce light of the window, or none.'],
   ['Stream a level','streaming','Opt-in','','Set a resident budget. Include in-flight and replacement uploads.'],

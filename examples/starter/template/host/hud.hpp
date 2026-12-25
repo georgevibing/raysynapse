@@ -54,6 +54,12 @@ struct OutputSwitch {
 // (y=84..114), status (y=142..166), animation errors (y=errorY=500) and ./dev reload problem (y=problemY=560).
 // Safe virtual-720p band for game HUD text up to 32 px: y=195..460. Call text()/rect()/sprite() before draw()/append().
 class Overlay {
+  public:
+    // Add fonts for more scripts and text::shaper() here. See docs/text.md in the RaySynapse repository.
+    engine::text::Fonts fonts;
+    engine::text::Fonts::Id font;
+
+  private:
     struct ExtraText {
         std::u8string words;
         glm::vec2 at{};
@@ -72,8 +78,6 @@ class Overlay {
         glm::vec4 colour{1};
         engine::gpu::HudStyle style{};
     };
-    engine::text::Fonts fonts;
-    engine::text::Fonts::Id font;
     engine::gpu::Hud hud;
     std::vector<ExtraText> extraText;
     std::vector<ExtraRect> extraRects;

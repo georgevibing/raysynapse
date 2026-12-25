@@ -152,6 +152,11 @@ const PARTS = [
   { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt',
     absent: (at) => /^ENGINE_BUILD_TEXT:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache), from: (at) => join(at.fetched('stb_truetype'), 'stb_truetype.h'),
     cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
+  // Only a build with the shaper fetches these two.
+  { name: 'HarfBuzz', terms: 'Old MIT', file: 'HarfBuzz.txt', absent: (at) => !existsSync(at.fetched('harfbuzz')), from: (at) => join(at.fetched('harfbuzz'), 'COPYING'),
+    see: 'https://github.com/harfbuzz/harfbuzz/blob/main/COPYING' },
+  { name: 'SheenBidi', terms: 'Apache-2.0', file: 'SheenBidi.txt', absent: (at) => !existsSync(at.fetched('sheenbidi')), from: (at) => join(at.fetched('sheenbidi'), 'LICENSE'),
+    see: 'https://github.com/Tehreer/SheenBidi/blob/master/LICENSE' },
   // The two sound readers end with their licences. A build without the sound module has neither.
   ...[['stb_vorbis', 'MIT or public domain', 'stb_vorbis.c', /This software is available under 2 licenses/, 'https://github.com/nothings/stb/blob/master/LICENSE'],
     ['dr_mp3', 'MIT-0 or public domain', 'dr_mp3.h', /This software is available as a choice of the following licenses/, 'https://github.com/mackron/dr_libs/blob/master/LICENSE']]
@@ -201,7 +206,7 @@ export function writeNotices(folder, { project, title, web, renderer = resolve(i
     || join(build, `_deps/${name}-src`);
   mkdirSync(out, { recursive: true });
   const lines = [], missing = [];
-  for (const part of PARTS.filter((part) => (!part.web || web) && !part.absent?.({ cache, build }))) {
+  for (const part of PARTS.filter((part) => (!part.web || web) && !part.absent?.({ cache, build, fetched }))) {
     let text = null;
     try {
       const source = part.from({ renderer, build, emscripten, fetched });

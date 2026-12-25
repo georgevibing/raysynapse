@@ -1635,6 +1635,12 @@ Guide: [Draw text with your own fonts](../text.md).
 
 **Damaged fonts.** Damaged files are rejected with `std::invalid_argument`. The parser was run against thousands of damaged fonts, but it is not a sandbox for files from players.
 
+**Scripts.** `Fonts` asks a [`Shaper`](../../engine/text/shaper.hpp) for everything that depends on a script. `engine::shaping` implements it with HarfBuzz for the letters and SheenBidi for the directions, and no header of ours names either. A paragraph is split where the font, the script or the direction changes. A letter and its accents always come from one font. HarfBuzz shapes each piece in the units of the font, so one result serves every size, and the last 500 to 1000 paragraphs are kept.
+
+**Wrapping shaped text.** Widths are added in the order of reading, then each line is put in the order of display. Where a line cuts a joined word, its pieces are shaped again with the text around them, so the letters at the cut keep their joining forms. Joined letters are placed on quarter pixels at every size and never spaced apart.
+
+**Words without spaces.** The starts of Thai, Lao, Khmer and Burmese words come from ICU in Windows and `Intl.Segmenter` in the browser, which use the same dictionaries. On other systems, which only run tests, such a line breaks between letters.
+
 **Line breaks.** Closing marks stay with the previous character. `missing` characters draw as a box or the font's own replacement mark.
 
 ## Sound

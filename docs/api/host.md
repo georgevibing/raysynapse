@@ -162,6 +162,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Shown for a moment after 5 or 6.
 
 ### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=errorY=500) and ./dev reload problem (y=problemY=560).
+- `engine::text::Fonts fonts` — Add fonts for more scripts and text::shaper() here.
+- `engine::text::Fonts::Id font`
 - `static constexpr float safeTop = 195.f` — Virtual 720p band for text up to 32 px.
 - `static constexpr float safeBottom = 460.f`
 - `static constexpr float safeMaxSize = 32.f`
