@@ -47,7 +47,7 @@ Move the lift with `world.drive`. The character stands still on it, walks at its
 
 ### Climb, swim and float
 
-`fly(true)` turns gravity off. The character then goes where `move` points, also up and down. Turn it on inside a trigger at a ladder.
+`fly(true)` turns gravity off. The character then goes where `move` points, also up and down. Turn it on inside a trigger at a ladder, or where the [water](floating.md#swim) is deep.
 
 ## Cost
 

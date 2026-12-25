@@ -188,7 +188,7 @@ void goesBack() {
         std::uint64_t sum = 14695981039346656037u;
         for (const auto byte : other.world.save().bytes())
             sum = (sum ^ std::uint64_t(byte)) * 1099511628211u;
-        constexpr std::uint64_t everywhere = 10564260036990588999u;
+        constexpr std::uint64_t everywhere = 4202052280313535109u;
         check(sum == everywhere, "The save has the sum " + std::to_string(sum) + ". Every platform has " + std::to_string(everywhere));
     }
 }

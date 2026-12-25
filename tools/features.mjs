@@ -84,6 +84,7 @@ const rows = [
   ['A character that falls','ragdolls','All','','Part of engine::physics. Flinches, falls and gets up. 15 limbs, limits from your clips. Fifty falling take about 1.2 ms a step.'],
   ['Cars, bikes and tanks','vehicles','All','','Part of engine::physics. Engine, gears, brakes, grip by material, trailers. About 0.01 ms a step each.'],
   ['Things that break','breaking','All','','Part of engine::physics. You cut the pieces. One body and one object while it is whole. Breaking 24 of 1,000 pieces off takes 0.1 ms, all of them 0.4 ms. No dents and no bending.'],
+  ['Things that float','floating','All','','Part of engine::physics. You draw the water and give its waves. Currents, splashes, boats and swimmers. 1,000 things that float take 0.1 ms a step, 0.2 ms with waves. A ship makes no waves.'],
   ['Save the physics and go back','physics-saves','All','','Part of engine::physics. The world goes on exactly as it did. 1,000 moving bodies take 0.3 ms to save and 0.2 ms to load, and 560 kB in a file that works on both.'],
   ['Play sounds','sound','All','','Link engine::sound and supply the files. Mixes beside the game. A second of stereo takes 192 kB. Browsers wait for the first click or key.','WASAPI','AudioWorklet'],
   ['Place sounds in the world','sound-space','All','','Pass a place and the camera. Distance, direction, air, cones and Doppler. 64 moving sounds take 0.15 ms of every 21 ms with headphones. Browsers do not tell headphones from speakers.','Headphones, stereo, 5.1 or 7.1','Headphones, stereo or 5.1'],

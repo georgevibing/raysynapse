@@ -1851,6 +1851,20 @@ Guides: [Bodies that fall and collide](../physics.md), [A character that walks](
 
 **Read first, change later.** `load` checks a sum over all bytes, reads the whole list and finds a shape for every body before it touches the world. A shape is compared by a short number made from its geometry.
 
+### Things that float
+
+**What is under water.** Each step finds the bodies in the box of the water, and works out how much of each shape is below the surface and where the middle of that part is. The water pushes there with the weight of what it lost, so a ship with a low weight rights itself.
+
+**Waves.** Five heights below a body, in the middle and at its four sides, give one plane that fits the water there. A body that is long against the wave rides on the average.
+
+**Drag.** The area that a body shows to the water that passes, times the square of the speed. What turns is slowed by the area that its ends sweep. Neither ever does more than to stop the body in the water, so light things do not shake. Bobbing also ends by itself, about twice as fast as each second passes.
+
+**Rest.** Things sleep on calm water. Each remembers how high the water was, and wakes up when it is 1 cm different, or gone.
+
+### Moving the world
+
+`World::shift` adds the same to the place of every body, to what a joint on the world hangs on, and to what characters, water, ragdolls and pieces remember. Speeds, sleep and contacts stay, because contacts are kept from the bodies' own point of view. Places are rounded to what the new distance can hold, at 1 km by less than a tenth of a millimetre. Waves are asked for the old places, so they do not jump.
+
 ### Things that break
 
 **One body until it is hit.** All pieces are one compound, so a wall costs as much as a box. The part that keeps its hold, or the largest one, keeps the body with its handle and its joints. Others become bodies of their own, with the speed that their place in the old one had.

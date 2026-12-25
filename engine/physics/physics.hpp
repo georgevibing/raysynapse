@@ -292,6 +292,11 @@ class World {
 
     void gravity(glm::vec3 value);
     [[nodiscard]] glm::vec3 gravity() const;
+    // Moves everything there is by so much, at once and without a trace: nothing wakes up, hits or lets go. Places get
+    // less exact with the distance from 0, so a very large world calls this now and then to have the player near it. Whole
+    // metres stay exact. Your camera, lamps and other places have to move by the same.
+    void shift(glm::vec3 by);
+    [[nodiscard]] glm::vec3 origin() const; // Where 0 of the beginning is now: the sum of all shifts.
 
     // ---- Time ----
     // Once a frame. Takes as many steps as fit in, and keeps the rest for the next time. `each` is called with the length

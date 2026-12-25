@@ -100,6 +100,33 @@ So row 4 stays open.
 
 **Limits.** The same fall of a ragdoll gives the same result only on one kind of computer, because clips use the sines of the compiler.
 
+## Float, and move the world
+
+25 December 2026 · [Things that float](floating.md) and [Travel far](physics.md#travel-far), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#things-that-float)
+
+**Outcome.** A game can say where its water is and how its waves go, and everything that moves floats, sinks, drifts and splashes. A very large world can bring the player back to 0 without anything noticing.
+
+| Check | Result |
+|---|---|
+| Wood of 600, foam of 20 and iron of 7,800 kg a cubic metre | Six tenths under water, hardly dipped in, on the ground |
+| The lake sinks by 2 m and rises by 3 m | What slept on it wakes up and goes along |
+| A river of 2 m/s, and one that stops | A log drifts with it, and stops with it |
+| A ship of 60 t in waves 2 m high | Goes up and down by 1.1 m, leans by at most 11 degrees |
+| A boat of 1.5 t with a push of 5 kN | 6 m/s, steers and stays upright |
+| Someone walks off the shore | Swims with the head above the water, one splash or more |
+| 60 things in waves for 7 seconds, saved, changed, loaded and compared bit by bit | The same on ARM and in WebAssembly, and on x86 in CI |
+| A stack, a motor door, a rider on a lift, a broken wall and a raft on waves, moved by 0.5 to 2 km | Nothing wakes up or lets go. Two seconds later the stack, the door and the rider are within 1 cm of a world that stayed, and five seconds later the raft is within 2 cm |
+| A ragdoll that falls, beside one in a world that stays | 0.02 mm apart one step later. In half a second of tumbling that grows to 2 cm at most |
+
+| Things that float | Calm | With waves |
+|---|---|---|
+| 100 | 0.02 ms (0.01) | 0.02 ms (0.03) |
+| 1,000 | 0.11 ms (0.16) | 0.18 ms (0.27) |
+
+Milliseconds a step more than the same things without water, the best of 240 steps on one thread. The numbers in brackets are for WebAssembly. The download grows by 6 kB.
+
+**Changed on the way.** Water now slows what turns by the area that its ends sweep. Before, a boat with its rudder over spun like a leaf. `World::shift` also reaches what a ragdoll remembers, or one that stands still would have been pulled back to the old place.
+
 ## Break things
 
 25 December 2026 · [Things that break](breaking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#things-that-break)

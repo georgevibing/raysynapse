@@ -325,6 +325,41 @@ void same() {
     quiet.limp();
     check(world.stats().bodies == 1 + parts().size(), "And there when it does");
 }
+void shifts() {
+    // Two worlds in which the same happens, and one of them moves. How a fall ends hangs on the last bit, so this compares
+    // the moment and the next step: in the air, on the way down and at rest.
+    const vec3 by{-512, 32, 256};
+    for (const int wait : {15, 60, 120, 300}) {
+        struct One {
+            World world = ground();
+            Ragdoll stands{world, figure().rig, parts(), stand({0, 0, 0})}, falls{world, figure().rig, parts(), stand({5, 0, 0})};
+            void play(int count) {
+                for (int i = 0; i < count; ++i)
+                    world.update(frame), stands.update(frame), falls.update(frame);
+            }
+        } still, moves;
+        for (auto* one : {&still, &moves}) {
+            one->falls.limp();
+            one->falls.push({30, 0, 20});
+            one->play(wait);
+        }
+        moves.world.shift(by);
+        moves.play(1), still.play(1);
+        float apart = 0, faster = 0, dragged = 0;
+        for (std::size_t i = 0; i < parts().size(); ++i) {
+            apart = std::max(apart, glm::distance(moves.falls.pose(i).at - by, still.falls.pose(i).at));
+            apart = std::max(apart, glm::distance(moves.stands.pose(i).at - by, still.stands.pose(i).at));
+            faster = std::max(faster, glm::distance(moves.world.velocity(moves.falls.body(i)), still.world.velocity(still.falls.body(i))));
+            dragged = std::max(dragged, glm::length(moves.world.velocity(moves.stands.body(i))));
+        }
+        const auto when = " after " + std::to_string(wait) + " steps: ";
+        check(apart < .001f, "Both figures moved with the world" + when + std::to_string(apart));
+        check(faster < .05f, "The one that falls goes on as it did" + when + std::to_string(faster));
+        check(dragged < .01f, "The one that stands is not dragged" + when + std::to_string(dragged));
+        check(glm::distance(vec3(moves.stands.where()[3]), by) < 1e-3f, "Its picture too" + when);
+        check(moves.world.stats().awake == still.world.stats().awake, "Nobody woke up" + when + std::to_string(moves.world.stats().awake));
+    }
+}
 void goesBack() {
     // In each of its states, and into a world and a ragdoll that have moved on.
     for (const bool touchable : {true, false})
@@ -405,7 +440,7 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
-    for (const auto test : {limits, follows, falls, thrown, flinches, rises, same, goesBack})
+    for (const auto test : {limits, follows, falls, thrown, flinches, rises, same, shifts, goesBack})
         try {
             test();
         } catch (const std::exception& error) {
