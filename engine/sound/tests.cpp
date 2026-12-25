@@ -1008,6 +1008,60 @@ void driven() {
     const auto half = s->sounds.drive({{.file = "missing"}, {.file = "idle"}}, 0);
     check(half && s->sounds.playing(half) && s->sounds.problems().back().sound == "missing", "a missing loop is named and the others play");
 }
+void reasons(const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const auto save = [&](const std::string& name, const std::vector<std::byte>& bytes) {
+        std::ofstream(folder / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    };
+    for (const char* name : {"a", "b", "c"})
+        save(name + std::string(".wav"), wav(48000, sine(500)));
+    save("bad.wav", {});
+    Stage s(folder, Config{.heard = 2, .headphones = Headphones::off});
+    const auto why = [&](std::string_view file, std::string_view says) {
+        const auto said = s.sounds.why(file);
+        check(said.find(says) != std::string::npos, "why(" + std::string(file) + ") says \"" + std::string(says) + "\": " + said);
+    };
+    s.sounds.listen(Listener{});
+    why("a", "never played"), why("aa", "Did you mean \"a\"");
+    s.sounds.play("bad"), why("bad", "The file is empty");
+    const auto a = s.sounds.play("a", {.loop = true});
+    why("a", "It has just started"), s.run(.1), why("a", "It is heard, at -");
+    s.sounds.pause(a), s.run(.1), why("a", "It is paused");
+    s.sounds.resume(a), s.sounds.pause(groups::effects), s.run(.1), why("a", "Its group \"effects\" is paused");
+    s.sounds.resume(groups::effects), s.sounds.volume(groups::effects, 0), s.run(.2), why("a", "The volume of its group \"effects\" is 0");
+    s.sounds.volume(groups::effects, 1), s.sounds.volume(a, 0), s.run(.2), why("a", "Its volume is 0");
+    s.sounds.volume(a, .0002f), s.run(.2), why("a", "too quiet to be heard");
+    s.sounds.move(a, {0, 0, -90}), s.sounds.volume(a, 1), s.run(.2), why("a", "It is 90 m away and reaches 50 m");
+    s.sounds.move(a, {0, 0, -4}), s.run(.2), why("a", "It is heard");
+    const auto b1 = s.sounds.play("b", {.loop = true}), b2 = s.sounds.play("b", {.loop = true});
+    s.run(.2), why("a", "Louder or more important sounds use all 2 places");
+    const auto all = s.sounds.voices();
+    check(all.size() == 3 && all[0].file == "b" && all[0].heard && all[2].file == "a" && !all[2].heard && all[2].voice == a && all[2].group == "effects", "voices() lists them, heard ones first");
+    if (all.size() == 3)
+        near(all[2].distance, 4, .001, "with their distance"), check(all[2].level < all[0].level && all[0].level < 0, "and their level");
+    s.sounds.stop(b1), s.sounds.stop(b2), s.run(.2), why("b", "It has ended, 0.2 s ago");
+    s.sounds.limit("c", {.copies = 0}), s.sounds.play("c"), s.run(.1), why("c", "As many copies as its limit allows play already, 0.1 s ago");
+    s.sounds.play("a", {.volume = 0, .delay = 5}), why("a", "It is heard");
+    const auto json = s.sounds.json();
+    check(json.find("\"voices\":[{\"sound\":\"a\",\"group\":\"effects\",\"db\":-") != std::string::npos && json.find("\"away\":[{\"sound\":\"c\",\"why\":\"As many copies") != std::string::npos, "tools read the same: " + json);
+    // Saved while the game runs.
+    s.sounds.stop(groups::all), s.run(.1);
+    check(s.sounds.reload() == 0, "nothing was saved");
+    const auto old = s.sounds.play("a", {.loop = true});
+    s.run(.1);
+    save("a.wav", wav(24000, sine(1000))), save("bad.wav", wav(4800, sine(500))), save("new.wav", wav(4800, sine(500)));
+    check(s.sounds.reload() == 2, "the changed files are read again");
+    s.run(.2);
+    check(tone(s, 500, s.frames() - 4800, 4800).first > .35, "a copy that plays goes on");
+    s.sounds.stop(old), s.sounds.play("a"), s.run(.25);
+    check(tone(s, 1000, s.frames() - 4800, 4800).first > .35, "the next one is the new version");
+    check(bool(s.sounds.play("bad")) && bool(s.sounds.play("new")) && s.sounds.problems().empty(), "a file that was repaired and a new one play: " + s.sounds.json());
+    save("a.wav", std::vector<std::byte>(200));
+    check(s.sounds.reload() == 1 && bool(s.sounds.play("a")) && complains(s, "The version before it plays on"), "a broken save changes nothing");
+    fs::remove_all(folder);
+}
 // Seconds until a sound that ended is 60 dB quieter, from how it falls between 5 and 35 dB.
 double decay(const std::vector<double>& x) {
     std::vector<double> rest(x.size() + 1);
@@ -1603,6 +1657,7 @@ int main(int, char** argv) {
     playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), treble(), ducking(), mixes(), levels(), many(), limits(), driven(), rooms(), walls(), longFiles(), slowReader(), music(), frames(), resting();
     mistakes(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-files");
     variations(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-steps");
+    reasons(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-reasons");
     replacing(), ownGroups(), files(), compressed(), damage(), platforms();
 #ifndef __EMSCRIPTEN__
     speakersOfThisComputer();

@@ -1663,6 +1663,16 @@ Guide: [Music that follows the game](../music.md).
 
 **Changing one's mind.** Each request has a new number. A piece that has not begun when the next request arrives ends without a sound. When the game returns to a piece that is still fading out, that piece comes back.
 
+## See and fix sounds
+
+Guide: [See and fix sounds](../sound-tools.md).
+
+**Who is heard** is decided in the mixer, so the mixer says it: each report has one bit for each voice that was mixed in the last block. Everything else about a silent voice is known on the side of the game, which goes through the reasons in a fixed order, from the speakers to the crowd, and gives the first one.
+
+**What did not start** leaves no voice behind. The last 16 of them are kept with a fixed text and a time, which costs no memory request in a busy moment.
+
+**Saved files.** `./dev` copies the file beside the running game, or the page fetches it, and one word in the command file calls `reload()`. The new samples are read like any other and take the place of the old ones once they are known to be good. The old ones go when the last copy that plays them has ended.
+
 ## Sounds that feel alive
 
 Guide: [Sounds that feel alive](../sound-feel.md).

@@ -1096,6 +1096,7 @@ const float* Core::mix() {
     out.fill(0);
     balance();
     seen.playing = seen.heard = seen.crowded = 0;
+    std::ranges::fill(seen.mixed, 0u);
     if (breath.value > 0 || breath.target > 0) {
         conduct();
         choose();
@@ -1112,7 +1113,7 @@ const float* Core::mix() {
             if (!v.here)
                 v.real = {0, 0};
             if (v.chosen || v.real.value > 0)
-                mixVoice(v, i), ++seen.heard;
+                mixVoice(v, i), ++seen.heard, seen.mixed[i / 32 % 128] |= 1u << (i % 32);
             else
                 v.fresh = true, skip(v, i);
         }

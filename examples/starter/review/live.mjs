@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Saves files in a project while ./dev runs and checks what the running game did with each.
 //   node examples/starter/review/live.mjs <new project folder> [--web] [--out <folder>] [--budget <seconds>]
-// It creates the project, starts ./dev, then saves game.json, models, the level, a shader and C++,
+// It creates the project, starts ./dev, then saves game.json, models, the level, a sound, a shader and C++,
 // good and broken. Every save must end as expected, and a save the game can take must reach the screen
 // within the budget, 2 seconds unless given. --web needs Playwright. Set STARTER_PLAYWRIGHT to
 // its folder if it is not installed here. With --out the browser run saves a picture per step.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -133,6 +133,7 @@ const steps = [
     await crate(join(project, 'models/glass.glb'), { glass: true });
     json((game) => { game.scene.objects = [{ model: 'glass.glb', at: [1.5, 0, -1.5], size: 1.2 }]; });
   }],
+  ['A sound', updated, () => copyFileSync(join(project, 'sounds/copy.wav'), join(project, 'sounds/look.wav'))],
   ['A surface shader', updated, () => edit('shaders/toon.slang', (text) => text.replace('return s.color * (stepped', 'return float3(0.2, 1.0, 0.3) * (stepped'))],
   ['A shader that does not compile', refused('toon\\.slang'), () => edit('shaders/toon.slang', (text) => text + '\nthis is not slang;\n')],
   ['The shader corrected', updated, () => edit('shaders/toon.slang', (text) => text.replace('\nthis is not slang;\n', ''))],
@@ -160,7 +161,7 @@ const picture = async (name) => {
 };
 const rows = [];
 try {
-  await until(/Save a model, a shader or game\.json/, 0, 1200000); // The first build compiles the renderer.
+  await until(/Save a model, a shader, a sound or game\.json/, 0, 1200000); // The first build compiles the renderer.
   if (options.web) {
     const playwright = (() => {
       for (const id of [process.env.STARTER_PLAYWRIGHT, '@playwright/test', 'playwright'].filter(Boolean)) {

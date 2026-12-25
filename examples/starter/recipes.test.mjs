@@ -608,7 +608,7 @@ class RecipeHarness final : public host::Game {
             zonePackPath = content / "models/slow_zone.pack";
             writeLargeZonePack(zonePackPath);
         }
-        if (mode == "play-a-sound" || mode == "place-a-sound" || mode == "duck-the-music" || mode == "many-shots" || mode == "echo-and-walls" || mode == "music-with-danger" || mode == "steps-and-engine") sounds = std::make_unique<sound::Mixer>(c / "sounds", sound::Config{.volume = 0});
+        if (mode == "play-a-sound" || mode == "place-a-sound" || mode == "duck-the-music" || mode == "many-shots" || mode == "echo-and-walls" || mode == "music-with-danger" || mode == "steps-and-engine" || mode == "show-the-sounds") sounds = std::make_unique<sound::Mixer>(c / "sounds", sound::Config{.volume = 0});
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
@@ -651,6 +651,9 @@ class RecipeHarness final : public host::Game {
                 battle->shoot(*sounds, {float(tick), 0, 0}), battle->shoot(*sounds, {float(tick), 0, 1});
             } else if (mode == "music-with-danger") {
                 gameMusic.update(*sounds, 15, false);
+            } else if (mode == "show-the-sounds") {
+                sounds->listen(camera(1.5f));
+                if (tick == 1) sounds->play("engine", {.loop = true, .at = position + vec3(0, .8f, 0)}), sounds->play("alarm", {.volume = 0, .loop = true});
             } else if (mode == "steps-and-engine") {
                 if (!lively) {
                     namespace g = engine::animation::graph;
@@ -880,6 +883,7 @@ class RecipeHarness final : public host::Game {
         }
         (void)world->stage.sync(*pipeline);
         if (mode == "text-and-counter") addScoreHud(hud, 42, position);
+        if (mode == "show-the-sounds") showSounds(hud, *sounds, camera(float(width) / float(height)));
         if (mode == "pickup") pickups.drawHud(hud);
         if (mode == "picture-on-screen") addPictureBadge(hud, badgeTex, width);
 
@@ -960,6 +964,10 @@ export function assertRecipeFrame(state, r, native) {
   } else if (r.id === 'music-with-danger') {
     const { playing, music, musicNext, problems } = state.game.sound;
     assert.deepEqual({ playing, music, musicNext, problems }, { playing: 2, music: 'strings', musicNext: '', problems: [] });
+  } else if (r.id === 'show-the-sounds') {
+    const alarm = state.game.sound.voices.find((v) => v.sound === 'alarm');
+    assert.equal(alarm.heard, false);
+    assert(state.hud.lines.some((l) => l.includes(`alarm  ${alarm.why}`)), JSON.stringify(state.hud.lines));
   } else if (r.id === 'steps-and-engine') {
     const { playing, files, problems } = state.game.sound;
     assert.deepEqual({ files, problems }, { files: 4, problems: [] });

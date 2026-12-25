@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Keep a running game in step with the files of its project. Started by ./dev.
 //   models/*, levels/*.glb, game.json, shaders/*.slang   imported or compiled again and shown in the running game
-//   *.cpp, *.hpp, host/, fonts/, sounds/, CMakeLists.txt built again, then the game restarts where it was
+//   sounds/*                                             copied, and heard from the next time they are played
+//   *.cpp, *.hpp, host/, fonts/, CMakeLists.txt          built again, then the game restarts where it was
 // A save that cannot be used leaves the game as it was and puts the reason on screen.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { basename, extname, join, relative } from 'node:path';
+import { basename, dirname, extname, join, relative } from 'node:path';
 import { isModel } from '../../engine/assets/convert.mjs';
 import { refreshModels } from './publish.mjs';
 import { builtProgram } from './package.mjs';
+
+const isSound = (path) => /^sounds\/.+\.(wav|ogg|mp3)$/i.test(path);
 
 // What a saved file asks for. path is relative to the project, with forward slashes.
 //   'content'  the running game can take it
@@ -18,7 +21,7 @@ import { builtProgram } from './package.mjs';
 //   null       nothing to do
 export function classify(path) {
   if (/^(out|dist|\.raysynapse|\.git|node_modules)(\/|$)/.test(path) || /(^|\/)[.~#][^/]*$|~$|\.(tmp|swp|bak|blend1?)$/i.test(path)) return null;
-  if (path === 'game.json' || (/^models\/[^/]+$/.test(path) && isModel(path)) || /^models\/.+\.(png|jpe?g|webp|avif|tga|bmp|ktx2|mtl|bin|usd[ac]?)$/i.test(path) || /^levels\/[^/]+\.glb$/i.test(path) || /^shaders\/[^/]+\.slang$/i.test(path)) return 'content';
+  if (isSound(path) || path === 'game.json' || (/^models\/[^/]+$/.test(path) && isModel(path)) || /^models\/.+\.(png|jpe?g|webp|avif|tga|bmp|ktx2|mtl|bin|usd[ac]?)$/i.test(path) || /^levels\/[^/]+\.glb$/i.test(path) || /^shaders\/[^/]+\.slang$/i.test(path)) return 'content';
   if (/\.(cpp|hpp|h|c|cc|cxx|ixx)$/i.test(path) || /^host\//.test(path) || /^(fonts|sounds)\//.test(path) || path === 'CMakeLists.txt' || path === 'raysynapse.json') return 'code';
   return null;
 }
@@ -240,14 +243,21 @@ export async function develop({ project, folder, player, web, port, extra, make,
   const built = join(folder, 'game-materials'), installed = join(player, 'content');
   let have = [snapshot(built), snapshot(installed)];
   const actions = join(folder, 'live-actions.txt');
+  const listener = join(project, 'host/live.hpp'), hears = existsSync(listener) && readFileSync(listener, 'utf8').includes('Saved::sounds');
   const imports = new Map();
 
   async function content(batch) {
     const saved = since(batch);
+    const heard = [...batch.keys()].filter(isSound), others = [...batch.keys()].filter((path) => !isSound(path));
+    for (const path of heard) {
+      const from = join(project, path), to = join(installed, path);
+      if (existsSync(from)) mkdirSync(dirname(to), { recursive: true }), copyFileSync(from, to);
+      else rmSync(to, { force: true });
+    }
     // Adding or removing a GLB changes CMake's glob. Reconfiguring the browser toolchain
     // alone can take over a second. Keep shader edits and older templates on the build path.
-    const modelsOnly = [...batch.keys()].every((path) => path === 'game.json' || path.startsWith('models/') || path.startsWith('levels/'));
-    const result = modelsOnly && existsSync(actions)
+    const modelsOnly = others.every((path) => path === 'game.json' || path.startsWith('models/') || path.startsWith('levels/'));
+    const result = !others.length ? { ok: true } : modelsOnly && existsSync(actions)
       ? await refreshModels(project, join(live, 'imports'), join(installed, 'models'), readFileSync(actions, 'utf8'), imports, log, batch)
       : await make(targets);
     if (!result.ok) {
@@ -264,12 +274,15 @@ export async function develop({ project, folder, player, web, port, extra, make,
     have = after;
     // The Windows player reads its shaders from a folder beside it.
     if (!web) for (const name of shaders) copyFileSync(join(built, name), join(player, 'shaders', basename(name)));
-    const look = !shaders.length && files.every((name) => name === 'models/scene.txt');
+    const seen = files.filter((name) => !isSound(name));
+    const look = !shaders.length && seen.every((name) => name === 'models/scene.txt');
     const fetched = [...shaders.map((name) => ({ from: 'game-materials/' + name, to: '/shaders/' + basename(name) })),
       ...files.map((name) => ({ from: 'player/content/' + name, to: '/content/' + name }))];
     for (const file of fetched) sinceLink.set(file.to, file.from);
     // A game made before "models" existed takes it as "all".
-    await report(send([`reload ${look ? 'look' : shaders.length ? 'all' : 'models'}`], fetched), batch, saved);
+    const commands = heard.length ? ['reload sounds'] : [];
+    if (others.length) commands.push(`reload ${look ? 'look' : shaders.length ? 'all' : 'models'}`);
+    await report(send(commands, fetched), batch, saved);
   }
 
   let moved = false; // The running program was renamed to make room for a new one.
@@ -339,7 +352,9 @@ export async function develop({ project, folder, player, web, port, extra, make,
       while (queued.size && !stopping) {
         const batch = queued;
         queued = new Map();
-        await ([...batch.values()].some((file) => file.kind === 'code') ? code(batch) : content(batch)).catch((error) => log(`Could not follow the change. ${error.message}`));
+        // A game made before sounds could be replaced is started again.
+        const again = !hears && [...batch.keys()].some(isSound);
+        await (again || [...batch.values()].some((file) => file.kind === 'code') ? code(batch) : content(batch)).catch((error) => log(`Could not follow the change. ${error.message}`));
       }
     } finally {
       busy = false;
@@ -355,7 +370,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
     ? { target: 'web', url: `http://127.0.0.1:${site.server.address().port}/`, port: site.server.address().port, player }
     : { target: 'windows', window: 'open', program: exe, childPid: child?.pid ?? null });
   log(web ? `\nOpen http://127.0.0.1:${site.server.address().port}/ in desktop Chrome or Edge.` : '');
-  log('Save a model, a shader or game.json and the running game shows it. Save C++ and it restarts where it was. Press Ctrl+C to stop.');
+  log('Save a model, a shader, a sound or game.json and the running game has it. Save C++ and it restarts where it was. Press Ctrl+C to stop.');
   const interrupt = () => end(0);
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
