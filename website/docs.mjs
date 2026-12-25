@@ -169,6 +169,7 @@ const sources = [
   ["Engineering record", "", "how-it-works", "How the features work", "docs/engineering/how-it-works.md", "The technique behind each feature guide."],
   ["Engineering record", "", "character-shading", "Character and car shading plan", "docs/engineering/character-shading.md", ""],
   ["Engineering record", "", "dense-scenes", "Dense scenes plan", "docs/engineering/dense-scenes.md", ""],
+  ["Engineering record", "", "virtual-characters", "Virtual geometry for moving bodies", "docs/engineering/virtual-characters.md", ""],
   ["Engineering record", "", "phase-review", "Phase 1 and 2 review", "docs/engineering/phase-review.md", ""],
   ["Engineering record", "", "temporal-quality", "Temporal detail and memory budgets", "docs/engineering/temporal-quality.md", ""],
   ["Engineering record", "", "temporal-plan", "Temporal reconstruction plan", "docs/engineering/temporal-plan.md", ""],
