@@ -142,6 +142,11 @@ struct Mixer::Impl {
         glm::vec3 at{0}, facing{0, 0, -1}, last{0}, velocity{0}; // Metres, and metres a second.
         Space space;
         core::Place heard; // As it was sent last.
+        double asked = -1; // When walls() answered last.
+        float direct = 0, echo = 0, further = 0;                      // Blocked now. Metres of the way around.
+        glm::vec3 aside{0};                                           // From its place to where it is heard.
+        float directTo = 0, echoTo = 0, furtherTo = 0;                // As the last answer said.
+        glm::vec3 asideTo{0};
     };
     struct Bus {
         std::string name;
@@ -194,6 +199,12 @@ struct Mixer::Impl {
     double clock = 0; // Seconds of the game.
     std::uint32_t skipped = 0, replaced = 0;
     std::vector<std::uint32_t> leaving; // Copies that make room for the next one.
+    std::vector<Zone> zones;
+    Room outside{.volume = 0};
+    core::Room echo; // Of the room, as it was sent last.
+    Walls walls;
+    Muffle muffle;
+    std::vector<std::uint32_t> waiting; // Copies to ask about.
     float unheard = 0; // Seconds that sounds had a place and nobody listened.
 
     explicit Impl(Config c) : config(std::move(c)) {
@@ -262,6 +273,8 @@ struct Mixer::Impl {
         }
         for (const auto& d : ducks)
             core::put(words, Op::duck, d);
+        echo = here(), echo.glide = 0;
+        core::put(words, Op::room, echo);
         for (std::uint32_t m = 0; m < mixes.size(); ++m) {
             for (const auto& p : mixes[m].parts)
                 core::put(words, Op::part, p);
@@ -283,18 +296,82 @@ struct Mixer::Impl {
         }
     }
 
+    // The echo at the ears.
+    core::Room here() const {
+        const auto as = [](const Room& r) { return core::Room{r.seconds, r.volume, r.treble, r.size, 0}; };
+        auto now = as(outside);
+        const auto at = ears.body.value_or(ears.position);
+        for (const auto& z : zones) {
+            const auto way = at - z.at;
+            const float c = std::cos(z.turn), s = std::sin(z.turn);
+            const glm::vec3 in(std::abs(way.x * c - way.z * s), std::abs(way.y), std::abs(way.x * s + way.z * c));
+            const float away = glm::length(glm::max(in - z.half, glm::vec3(0)));
+            const float near01 = away <= 0 ? 1 : away >= z.blend ? 0 : 1 - away / z.blend, part = near01 * near01 * (3 - 2 * near01);
+            if (part <= 0)
+                continue;
+            const float volume = now.volume + (z.room.volume - now.volume) * part;
+            // A room that is silent has no say in how the echo sounds.
+            const float share = volume > 0 ? std::clamp(part * z.room.volume / volume, 0.f, 1.f) : part;
+            const auto blend = [&](float a, float b) { return a * std::pow(b / a, share); };
+            now = {blend(now.seconds, z.room.seconds), volume, blend(now.treble, z.room.treble), blend(now.size, z.room.size), 0};
+        }
+        return now;
+    }
+    void ask(std::uint32_t index) {
+        auto& c = copies[index];
+        const auto listener = ears.body.value_or(ears.position);
+        const auto b = walls(c.at, listener);
+        const bool first = c.asked < 0;
+        c.asked = clock;
+        c.directTo = clean(b.direct, 0, 1, 0), c.echoTo = clean(b.echo, 0, 1, 0), c.furtherTo = 0, c.asideTo = glm::vec3(0);
+        if (b.through && finite(*b.through)) {
+            c.asideTo = *b.through - c.at;
+            c.furtherTo = glm::length(c.asideTo); // Then from the door to the ears, as for any place.
+        }
+        if (first)
+            c.direct = c.directTo, c.echo = c.echoTo, c.further = c.furtherTo, c.aside = c.asideTo;
+    }
+    void listenThroughWalls(float seconds) {
+        waiting.clear();
+        for (std::uint32_t i = 0; i < copies.size(); ++i) {
+            auto& c = copies[i];
+            if (!c.used || !c.placed || !c.space.walls)
+                continue;
+            if (!walls)
+                c.directTo = c.echoTo = c.furtherTo = 0, c.asideTo = glm::vec3(0);
+            else if (clock - c.asked >= double(muffle.every) && glm::distance(c.at, ears.body.value_or(ears.position)) < c.space.reach)
+                waiting.push_back(i);
+            const float part = muffle.glide > 0 ? 1 - std::exp(-seconds / muffle.glide) : 1;
+            const auto go = [&](auto& a, const auto& b) { a += (b - a) * part; };
+            go(c.direct, c.directTo), go(c.echo, c.echoTo), go(c.further, c.furtherTo), go(c.aside, c.asideTo);
+        }
+        // Those that waited longest come first.
+        const auto count = std::min<std::size_t>(waiting.size(), muffle.most);
+        std::partial_sort(waiting.begin(), waiting.begin() + std::ptrdiff_t(count), waiting.end(),
+                          [&](auto a, auto b) { return copies[a].asked != copies[b].asked ? copies[a].asked < copies[b].asked : a < b; });
+        for (std::size_t i = 0; i < count; ++i)
+            ask(waiting[i]);
+    }
+
     // What the listener hears of a voice with a place.
     core::Place hear(std::uint32_t index) const {
         const auto& c = copies[index];
         const auto& s = c.space;
         core::Place p{.voice = index, .version = c.version};
         const auto from = ears.body.value_or(ears.position);
-        const auto away = from - c.at;
-        const float metres = glm::length(away);
+        const auto at = c.at + c.aside;
+        const auto away = from - at;
+        const float metres = glm::length(away) + c.further;
         p.volume = clean(s.curve(metres, s.close, s.reach), 0, LOUDEST, 0);
         p.treble = TREBLE;
         if (const float air = s.air * metres; air > 1) // 3 dB less at 4 kHz after 100 m, at 8 kHz after 30 m.
             p.treble = std::min(p.treble, 63400 * std::pow(air, -.6f));
+        if (echo.volume > 0) // An echo fills the room, so it falls more slowly than the sound itself.
+            p.echo = std::sqrt(p.volume) * s.echo * (1 - c.echo);
+        if (c.direct > 0) {
+            p.volume *= 1 + (muffle.volume - 1) * c.direct;
+            p.treble = std::min(p.treble, TREBLE * std::pow(muffle.treble / TREBLE, c.direct));
+        }
         const auto toListener = unit(away, unit(c.facing, {0, 0, -1}));
         if (s.cone.inner < s.cone.outer || s.cone.outer < std::numbers::pi_v<float>) {
             const float angle = std::acos(std::clamp(glm::dot(toListener, unit(c.facing, toListener)), -1.f, 1.f));
@@ -307,7 +384,7 @@ struct Mixer::Impl {
             p.pitch = std::clamp((SOUND - listener) / std::max(SOUND - source, SOUND / 4), .5f, 2.f);
         }
         // The channels of a stereo file sit at the two sides of the source, as the listener sees it.
-        const auto offset = c.at - ears.position;
+        const auto offset = at - ears.position;
         const auto side = unit(glm::cross(offset, up), right) * s.size;
         for (int channel = 0; channel < 2; ++channel) {
             const bool stereo = files[c.file].channels == 2;
@@ -331,6 +408,12 @@ struct Mixer::Impl {
         else
             follow(ears.body.value_or(ears.position), earsLast, earsVelocity);
         const float glide = jump ? 0 : seconds > 0 ? std::clamp(seconds, .005f, .1f) : .016f;
+        if (auto r = here(); r.volume != echo.volume || r.seconds != echo.seconds || r.treble != echo.treble || r.size != echo.size) {
+            r.glide = glide;
+            core::put(words, Op::room, r);
+            echo = r;
+        }
+        listenThroughWalls(jump ? LONGEST : seconds);
         bool any = false;
         for (std::uint32_t i = 0; i < copies.size(); ++i) {
             auto& c = copies[i];
@@ -341,9 +424,9 @@ struct Mixer::Impl {
             auto now = hear(i);
             const auto same = [&] {
                 return std::equal(&now.way[0][0], &now.way[0][0] + 6, &c.heard.way[0][0]) && now.volume == c.heard.volume &&
-                       now.treble == c.heard.treble && now.pitch == c.heard.pitch;
+                       now.treble == c.heard.treble && now.pitch == c.heard.pitch && now.echo == c.heard.echo;
             };
-            if (same() || (now.volume == 0 && c.heard.volume == 0))
+            if (same() || (now.volume == 0 && c.heard.volume == 0 && now.echo == 0 && c.heard.echo == 0))
                 continue;
             now.seconds = glide;
             core::put(words, Op::place, now);
@@ -766,9 +849,14 @@ Voice Mixer::play(Sound sound, const Play& options) {
     s.size = clean(s.size, 0, 1e6f, .5f), s.doppler = clean(s.doppler, 0, 10, 0), s.air = clean(s.air, 0, 1000, 1);
     s.cone.inner = clean(s.cone.inner, 0, 4, 4), s.cone.outer = std::max(clean(s.cone.outer, 0, 4, 4), s.cone.inner);
     s.cone.volume = clean(s.cone.volume, 0, LOUDEST, 1), s.cone.treble = clean(s.cone.treble, 60, TREBLE, TREBLE);
+    s.echo = clean(s.echo, 0, LOUDEST, 1);
     c.at = c.last = options.at.value_or(glm::vec3(0)), c.facing = options.facing, c.velocity = glm::vec3(0);
-    if (c.placed)
+    c.asked = -1, c.direct = c.echo = c.further = c.directTo = c.echoTo = c.furtherTo = 0, c.aside = c.asideTo = glm::vec3(0);
+    if (c.placed) {
+        if (m.walls && s.walls && glm::distance(c.at, m.ears.body.value_or(m.ears.position)) < s.reach)
+            m.ask(index);
         c.heard = m.hear(index);
+    }
     if (!m.admit(c)) {
         c.used = false, m.spare.push_back(index), ++m.skipped;
         return {};
@@ -1002,6 +1090,26 @@ void Mixer::listen(const Listener& listener) {
 void Mixer::listen(const render::Perspective& camera, std::uint64_t shot, std::optional<glm::vec3> body) {
     listen({camera.eye, camera.forward, camera.up, body, shot});
 }
+void Mixer::rooms(std::span<const Zone> zones, const Room& outside) {
+    auto& m = *impl;
+    const auto fit = [](Room r) {
+        return Room{clean(r.seconds, .05f, 60, .8f), clean(r.volume, 0, LOUDEST, 0), clean(r.treble, 200, 20000, 5000), clean(r.size, 2, 37, 6)};
+    };
+    m.outside = fit(outside);
+    m.zones.clear();
+    for (auto z : zones) {
+        if (!finite(z.at) || !finite(z.half) || !std::isfinite(z.turn)) {
+            m.complain("rooms()", "A zone has a place or a size that is not a number. It was left out");
+            continue;
+        }
+        z.half = glm::abs(z.half), z.blend = clean(z.blend, 1e-3f, 1e6f, 2), z.room = fit(z.room);
+        m.zones.push_back(z);
+    }
+}
+void Mixer::walls(Walls query, const Muffle& how) {
+    impl->walls = std::move(query);
+    impl->muffle = {clean(how.volume, 0, 1, .3f), clean(how.treble, 60, TREBLE, 700), clean(how.every, 0, LONGEST, .15f), clean(how.glide, 0, 10, .1f), std::max(how.most, 1u)};
+}
 void Mixer::headphones(Headphones choice) {
     impl->config.headphones = choice;
     impl->chooseEars();
@@ -1072,6 +1180,8 @@ State Mixer::state() const {
             ++s.sounds, s.loading += f.stage == Info::Stage::loading, s.failed += f.stage == Info::Stage::failed;
     s.bytes = m.bytes;
     s.headphones = m.headphones, s.channels = output.channels;
+    s.echo = m.echo.volume > 0 ? m.echo.seconds : 0;
+    s.muffled = std::uint32_t(std::ranges::count_if(m.copies, [](const auto& c) { return c.used && c.placed && c.direct >= .1f; }));
     return s;
 }
 std::span<const Problem> Mixer::problems() const {
@@ -1088,7 +1198,7 @@ std::string Mixer::json() const {
     out += ",\"latency\":" + number(s.latency) + ",\"gaps\":" + std::to_string(s.gaps) + ",\"playing\":" + std::to_string(s.playing) +
            ",\"heard\":" + std::to_string(s.heard) + ",\"skipped\":" + std::to_string(s.skipped) + ",\"replaced\":" + std::to_string(s.replaced) + ",\"files\":" + std::to_string(s.sounds) + ",\"loading\":" + std::to_string(s.loading) +
            ",\"failed\":" + std::to_string(s.failed) + ",\"bytes\":" + std::to_string(s.bytes) + ",\"peak\":" + number(s.peak) +
-           ",\"headphones\":" + (s.headphones ? "true" : "false") + ",\"channels\":" + std::to_string(s.channels) +
+           ",\"headphones\":" + (s.headphones ? "true" : "false") + ",\"channels\":" + std::to_string(s.channels) + ",\"echo\":" + number(s.echo) + ",\"muffled\":" + std::to_string(s.muffled) +
            ",\"limitedDb\":" + number(s.limited) + ",\"duckedDb\":" + number(s.ducked) + ",\"loudness\":" + number(s.loudness) +
            ",\"loudnessNow\":" + number(s.loudnessNow) + ",\"time\":" + number(s.time) + ",\"problems\":[";
     for (std::size_t i = 0; i < impl->problems.size(); ++i) {

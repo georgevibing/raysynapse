@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <numbers>
@@ -78,6 +79,37 @@ struct Space {
     float doppler = 0; // Pitch of fast things: 1 is as in nature, 0 is off.
     float air = 1;     // Dulls what is far away: 1 is as outdoors, 0 is off.
     Cone cone{};       // Around Play::facing.
+    float echo = 1;    // How much of it the rooms() give back. 0 is none.
+    bool walls = true; // Ask walls() about it.
+};
+
+// The echo of a room.
+struct Room {
+    float seconds = .8f; // Until the echo is 60 dB quieter.
+    float volume = .3f;  // Of the echo of a near sound, next to the sound itself.
+    float treble = 5000; // Hertz at which it dies away twice as fast: 2000 for carpets, 8000 for stone.
+    float size = 6;      // Metres from wall to wall, 2 to 37. A large room answers later.
+};
+// A box in the world that has an echo of its own.
+struct Zone {
+    glm::vec3 at{0}, half{4}; // Its centre, and from there to its sides. Metres.
+    float turn = 0;           // Around the vertical axis, in radians.
+    float blend = 2;          // Metres around the box over which the echo fades in.
+    Room room{};
+};
+
+// What is between a sound and the listener.
+struct Barrier {
+    float direct = 0; // How much of the straight way is blocked: 0 is nothing, 1 is a wall.
+    float echo = 0;   // How much of the echo: 0 behind a pillar in the same room, 1 in a closed room next door.
+    std::optional<glm::vec3> through{}; // Heard from here, for example from an open door on the way.
+};
+using Walls = std::function<Barrier(const glm::vec3& sound, const glm::vec3& listener)>;
+struct Muffle {
+    float volume = .3f, treble = 700; // Of a sound that is fully blocked. Hertz: higher tones are cut.
+    float every = .15f;               // Seconds between two questions about the same sound.
+    float glide = .1f;                // Seconds to change by about two thirds.
+    std::uint32_t most = 8;           // Questions in one frame, besides one for each sound that starts.
 };
 
 // How a group is turned down while another one is heard.
@@ -181,6 +213,8 @@ struct State {
     float loudnessNow = -70; // LUFS of the last 3 seconds.
     double time = 0;         // Seconds mixed.
     bool headphones = false; // Sounds with a place are made for headphones now.
+    float echo = 0;          // Seconds of the echo where the listener is. 0: there is none.
+    std::uint32_t muffled = 0; // Copies that something blocks by a tenth or more.
     std::uint32_t channels = 2; // Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
 };
 
@@ -253,6 +287,14 @@ class Mixer {
     void listen(const Listener& listener);
     void listen(const render::Perspective& camera, std::uint64_t shot = 0, std::optional<glm::vec3> body = {});
     void headphones(Headphones choice); // For the settings of the game.
+
+    // The echo where the listener is. Zones blend, and where they overlap the last one counts. The list replaces
+    // the one before. Only sounds with a place echo.
+    void rooms(std::span<const Zone> zones, const Room& outside = {.volume = 0});
+    void rooms(std::initializer_list<Zone> zones, const Room& outside = {.volume = 0}) { rooms(std::span(zones.begin(), zones.size()), outside); }
+    // Muffle what is behind walls. The game knows its level, so it answers the question what stands between.
+    // It is asked during play() and update(). An empty function ends it.
+    void walls(Walls query, const Muffle& how = {});
 
     // Open the speakers again. For a button in the settings: some phones lose the sound of a page without
     // telling it. What plays goes on.

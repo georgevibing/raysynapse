@@ -15,6 +15,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float engine::sound::curves::natural(float metres, float close, float reach)` — Half as loud at twice the distance.
 - `float engine::sound::curves::linear(float metres, float close, float reach)`
 - `float engine::sound::curves::flat(float metres, float close, float reach)` — Full volume up to `reach`.
+- `using engine::sound::Walls = std::function<Barrier(const glm::vec3& sound, const glm::vec3& listener)>`
 - `enum class engine::sound::Priority : std::uint32_t { low, normal, high, vital, automatic }` — Who is heard when too much plays at once.
 - `enum class engine::sound::Headphones { automatic, on, off }` — How sounds with a place reach the ears.
 - `enum class engine::sound::Status { playing, starting, blocked, paused, silent, failed, offline }` — Why sound comes out of the speakers, or does not.
@@ -49,6 +50,33 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float doppler = 0` — Pitch of fast things: 1 is as in nature, 0 is off.
 - `float air = 1` — Dulls what is far away: 1 is as outdoors, 0 is off.
 - `Cone cone{}` — Around Play::facing.
+- `float echo = 1` — How much of it the rooms() give back. 0 is none.
+- `bool walls = true` — Ask walls() about it.
+
+### `engine::sound::Room` — The echo of a room.
+- `float seconds = .8f` — Until the echo is 60 dB quieter.
+- `float volume = .3f` — Of the echo of a near sound, next to the sound itself.
+- `float treble = 5000` — Hertz at which it dies away twice as fast: 2000 for carpets, 8000 for stone.
+- `float size = 6` — Metres from wall to wall, 2 to 37. A large room answers later.
+
+### `engine::sound::Zone` — A box in the world that has an echo of its own.
+- `glm::vec3 at{0}` — Its centre, and from there to its sides. Metres.
+- `glm::vec3 half{4}`
+- `float turn = 0` — Around the vertical axis, in radians.
+- `float blend = 2` — Metres around the box over which the echo fades in.
+- `Room room{}`
+
+### `engine::sound::Barrier` — What is between a sound and the listener.
+- `float direct = 0` — How much of the straight way is blocked: 0 is nothing, 1 is a wall.
+- `float echo = 0` — How much of the echo: 0 behind a pillar in the same room, 1 in a closed room next door.
+- `std::optional<glm::vec3> through{}` — Heard from here, for example from an open door on the way.
+
+### `engine::sound::Muffle`
+- `float volume = .3f` — Of a sound that is fully blocked. Hertz: higher tones are cut.
+- `float treble = 700`
+- `float every = .15f` — Seconds between two questions about the same sound.
+- `float glide = .1f` — Seconds to change by about two thirds.
+- `std::uint32_t most = 8` — Questions in one frame, besides one for each sound that starts.
 
 ### `engine::sound::Duck` — How a group is turned down while another one is heard.
 - `float volume = .35f` — While the other is heard. .35 is 9 dB quieter. 1 ends the rule.
@@ -133,6 +161,8 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float loudnessNow = -70` — LUFS of the last 3 seconds.
 - `double time = 0` — Seconds mixed.
 - `bool headphones = false` — Sounds with a place are made for headphones now.
+- `float echo = 0` — Seconds of the echo where the listener is. 0: there is none.
+- `std::uint32_t muffled = 0` — Copies that something blocks by a tenth or more.
 - `std::uint32_t channels = 2` — Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
 
 ### `engine::sound::Problem`
@@ -179,6 +209,9 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `void listen(const Listener& listener)` — Where the player hears from. Call it every frame, before update().
 - `void listen(const render::Perspective& camera, std::uint64_t shot = 0, std::optional<glm::vec3> body = {})`
 - `void headphones(Headphones choice)` — For the settings of the game.
+- `void rooms(std::span<const Zone> zones, const Room& outside = {.volume = 0})` — The echo where the listener is.
+- `void rooms(std::initializer_list<Zone> zones, const Room& outside = {.volume = 0})`
+- `void walls(Walls query, const Muffle& how = {})` — Muffle what is behind walls.
 - `void restart()` — Open the speakers again.
 - `void update(float seconds)` — Once a frame, with the seconds since the last.
 - `State state() const`

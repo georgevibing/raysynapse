@@ -89,6 +89,7 @@ const sources = [
   ["Features", "Game kit", "sound-space", "Place sounds in the world", "docs/sound-space.md", "Hear where a sound is, on speakers and headphones."],
   ["Features", "Game kit", "sound-mix", "Mix music, speech and effects", "docs/sound-mix.md", "Keep speech clear and the game at the right loudness."],
   ["Features", "Game kit", "sound-voices", "Play many sounds at once", "docs/sound-voices.md", "Priorities, limits and sounds that wait in silence."],
+  ["Features", "Game kit", "sound-rooms", "Echo and walls", "docs/sound-rooms.md", "Rooms that answer and walls that muffle."],
   ["Features", "Game kit", "reach", "Quality tiers and touch", "docs/reach.md", "Fit each device and play with fingers."],
   ["Features", "Game kit", "devices", "Devices and browsers", "docs/devices.md", "Where the players run and how to test a device."],
   ["Features", "Game kit", "loading", "Loading", "docs/loading.md", "Load without freezing the frame."],

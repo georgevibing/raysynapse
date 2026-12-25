@@ -872,6 +872,110 @@ void limits() {
     const auto far = s->sounds.play("step", {.loop = true, .at = glm::vec3(0, 0, -20)}), near2 = s->sounds.play("step", {.loop = true, .at = glm::vec3(0, 0, -2)});
     check(!s->sounds.playing(far) && s->sounds.playing(near2) && !s->sounds.play("step", {.at = glm::vec3(0, 0, -30)}), "the nearest copy plays");
 }
+// Seconds until a sound that ended is 60 dB quieter, from how it falls between 5 and 35 dB.
+double decay(const std::vector<double>& x) {
+    std::vector<double> rest(x.size() + 1);
+    for (auto i = x.size(); i-- > 0;)
+        rest[i] = rest[i + 1] + x[i] * x[i];
+    const auto when = [&](double down) { return double(std::ranges::find_if(rest, [&](double e) { return e < rest[0] * std::pow(10, down / 10); }) - rest.begin()); };
+    return (when(-35) - when(-5)) * 2 / core::RATE;
+}
+void rooms() {
+    for (const float seconds : {.4f, 1.5f, 5.f})
+        for (const unsigned speakers : {2u, 6u}) {
+            Stage s(OFF, speakers);
+            s.sounds.load("clap", wav(480, [r = std::minstd_rand(2)](auto i, auto) mutable { return (double(r() % 2001) / 1000 - 1) * (1 - i / 480.); }));
+            s.sounds.rooms({{.half = glm::vec3(5), .room = {.seconds = seconds, .volume = 1, .treble = 20000, .size = 4 + 5 * seconds}}});
+            s.sounds.listen(Listener{});
+            s.sounds.play("clap", {.at = glm::vec3(1, 0, 0), .space = {.air = 0}});
+            s.run(double(seconds) * 1.8 + .3);
+            std::vector<double> left, right;
+            double both = 0, l2 = 0, r2 = 0;
+            for (std::size_t i = 4800; i < s.frames(); ++i)
+                left.push_back(s.at(i, 0)), right.push_back(s.at(i, 1)), both += left.back() * right.back(), l2 += left.back() * left.back(), r2 += right.back() * right.back();
+            near(decay(left) / double(seconds), 1, .15, "an echo of " + std::to_string(seconds) + " s with " + std::to_string(speakers) + " speakers lasts that long");
+            check(std::abs(both) < .15 * std::sqrt(l2 * r2), "and is another one in each ear: " + std::to_string(both / std::sqrt(l2 * r2)));
+            near(decibel(std::sqrt(l2 / r2)), 0, 1.5, "and as loud");
+            check(s.at(s.frames() - 1) == 0 && s.sounds.state().echo == seconds, "it ends, and the state says how long it is");
+        }
+    // How loud: noise in a room with the volume 0.5, far from walls and next to them.
+    const auto level = [](float volume, glm::vec3 listener, glm::vec3 sound, float echo = 1) {
+        Stage s(OFF);
+        s.sounds.load("noise", wav(96000, [r = std::minstd_rand(2)](auto, auto) mutable { return (double(r() % 2001) / 1000 - 1) * .2; }));
+        s.sounds.rooms({{.at = {0, 0, 0}, .half = glm::vec3(10, 5, 4), .turn = 1.5707963f, .blend = 4, .room = {.seconds = .5f, .volume = volume, .treble = 20000, .size = 5}}});
+        s.sounds.listen({.position = listener, .forward = {0, 0, -1}});
+        s.sounds.play("noise", {.loop = true, .at = sound, .space = {.close = 1, .reach = 1000, .air = 0, .echo = echo}});
+        s.run(2);
+        const double all = both(s, 48000, 96000);
+        return all * all / (.2 * .2 / 3); // Power against the dry sound from near.
+    };
+    near(level(0, {}, {0, 0, -1}), 1, .03, "without a volume there is no echo"), near(level(.5f, {}, {0, 0, -1}), 1.2, .06, "an echo has the volume it was given"); // High tones die sooner, so noise is a little under 1.25.
+    near(level(.5f, {}, {0, 0, -1}, 0), 1, .03, "a sound can stay out of it");
+    near(level(.5f, {}, {0, 0, -4}), 1 / 16. + .2 / 4, .015, "far sounds echo more than they sound");
+    near(level(.5f, {0, 0, 9}, {0, 0, 8}), 1.2, .06, "a zone can be turned"), near(level(.5f, {9, 0, 0}, {8, 0, 0}), 1, .03, "outside of it nothing echoes");
+    near(level(.5f, {6, 0, 0}, {5, 0, 0}), 1 + .25 / 4, .04, "half of the way it is half as loud");
+    // Walk from a small room into a hall and out, with a steady tone.
+    Stage s(OFF);
+    s.sounds.load("tone", wav(48000, sine(220, .3)));
+    s.sounds.rooms({{.at = {0, 0, 0}, .half = glm::vec3(4), .room = {.seconds = .3f, .volume = .5f, .size = 3}}, {.at = {20, 0, 0}, .half = glm::vec3(10), .room = {.seconds = 3, .volume = .8f, .size = 25}}});
+    const auto voice = s.sounds.play("tone", {.loop = true, .at = glm::vec3(0), .space = {.curve = curves::flat, .air = 0}});
+    s.run(4, 60, [&](double t) {
+        const glm::vec3 at(float(t) * 10 - 2, 0, 0);
+        s.sounds.listen({.position = at}), s.sounds.move(voice, at + glm::vec3(0, 0, -2));
+    });
+    check(s.jump(200, s.frames()) < 2 * slope(220, .3), "rooms blend without a click: " + std::to_string(s.jump(200, s.frames()) / slope(220, .3)));
+    check(s.sounds.state().echo == 0, "and outside it is quiet again");
+}
+void walls() {
+    Stage s(OFF);
+    s.sounds.load("low", wav(48000, sine(150, .4))), s.sounds.load("high", wav(48000, sine(4000, .4)));
+    s.sounds.listen(Listener{});
+    int asked = 0;
+    float blocked = 1;
+    s.sounds.walls([&](const glm::vec3& from, const glm::vec3& to) {
+        ++asked;
+        check(from == glm::vec3(0, 0, -1) && to == glm::vec3(0), "the question is about the sound and the listener");
+        return Barrier{.direct = blocked};
+    }, {.volume = .5f, .treble = 700, .every = .1f});
+    s.sounds.play("low", {.loop = true, .at = glm::vec3(0, 0, -1), .space = {.air = 0}}), s.sounds.play("high", {.loop = true, .at = glm::vec3(0, 0, -1), .space = {.air = 0}});
+    check(asked == 2, "a sound that starts is asked about at once");
+    s.run(.3);
+    const auto part = [&](double hertz) { return tone(s, hertz, s.frames() - 4800, 4800).first / (.4 / std::sqrt(2.)); };
+    near(part(150), .5, .005, "a wall takes its share of low tones"), check(part(4000) < .02, "and nearly all of the high ones");
+    check(asked >= 5 && asked <= 10, "it is asked every 0.1 s and not in every frame: " + std::to_string(asked));
+    check(s.sounds.state().muffled == 2, "the state counts what is muffled");
+    blocked = 0;
+    const auto open = s.frames();
+    s.run(.8);
+    near(part(150), 1, .01, "without the wall both are back"), near(part(4000), 1, .02, "as they were");
+    check(s.jump(open, s.frames()) < 1.15 * (slope(150, .4) + slope(4000, .4)), "without a click");
+    s.sounds.walls({}), asked = 0, s.run(.3);
+    check(asked == 0, "an empty question ends it");
+    // Through a door on the right.
+    Stage t(OFF);
+    t.sounds.load("tone", wav(48000, sine(300, .4)));
+    t.sounds.listen(Listener{});
+    t.sounds.walls([](const glm::vec3&, const glm::vec3&) { return Barrier{.through = glm::vec3(4, 0, 0)}; });
+    t.sounds.play("tone", {.loop = true, .at = glm::vec3(4, 0, -4), .space = {.close = 1, .reach = 1000, .air = 0}});
+    t.run(.3);
+    check(t.rms(4800, 14400, 0) < .02 * t.rms(4800, 14400, 1), "a sound comes from the door it passes");
+    near(both(t, 4800, 14400) / (.4 / std::sqrt(2.)), curves::natural(8, 1, 1000), .003, "from as far as the way around is");
+    // Many sounds do not ask all at once.
+    Stage many(OFF);
+    many.sounds.load("tone", wav(48000, sine(300, .01)));
+    many.sounds.listen(Listener{});
+    for (int i = 0; i < 100; ++i)
+        many.sounds.play("tone", {.loop = true, .at = glm::vec3(1, 0, float(i))});
+    int most = 0, now = 0, total = 0;
+    many.sounds.walls([&](const glm::vec3&, const glm::vec3&) { return ++now, Barrier{}; });
+    many.run(1, 60, [&](double) { most = std::max(most, now), total += std::exchange(now, 0); });
+    check(most == 8 && total > 280 && total < 480, "questions are spread over frames: " + std::to_string(most) + ", " + std::to_string(total));
+    // An answer that makes no sense breaks nothing.
+    many.sounds.walls([](const glm::vec3&, const glm::vec3&) { return Barrier{NAN, -4, glm::vec3(INFINITY)}; });
+    many.sounds.rooms({{.at = glm::vec3(NAN)}, {.half = glm::vec3(-3), .blend = -1, .room = {-1, 99, NAN, 1e9f}}});
+    many.run(.5);
+    check(std::ranges::all_of(many.heard, [](float x) { return std::isfinite(x); }) && complains(many, "not a number"), "bad numbers are left out");
+}
 void frames() {
     // The same calls at the same times give the same samples at any frame rate.
     std::vector<std::vector<float>> all;
@@ -1133,6 +1237,7 @@ void platforms() {
         t.sounds.duck(groups::music, groups::speech), t.sounds.save("far", {{groups::all, .6f, 900}}), t.sounds.level(groups::speech, -20);
         t.sounds.play("noise", {.loop = true, .group = groups::music}), t.sounds.play("noise", {.volume = .7f, .pan = .5f, .treble = 3000, .delay = .1f, .group = groups::speech});
         t.sounds.blend("far", .7f, .4f);
+        t.sounds.listen(Listener{}), t.sounds.rooms({}, {.seconds = .6f, .volume = .5f}), t.sounds.play("noise", {.at = glm::vec3(2, 0, 0)});
         t.run(.7);
         const auto part = fingerprint(t.heard);
         now.insert(now.end(), part.begin(), part.end());
@@ -1179,7 +1284,7 @@ void speakersOfThisComputer() { // With or without a sound card. A build server 
 } // namespace
 
 int main(int, char** argv) {
-    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), treble(), ducking(), mixes(), levels(), many(), limits(), frames(), resting();
+    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), treble(), ducking(), mixes(), levels(), many(), limits(), rooms(), walls(), frames(), resting();
     mistakes(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-files");
     replacing(), ownGroups(), files(), compressed(), damage(), platforms();
 #ifndef __EMSCRIPTEN__

@@ -95,6 +95,29 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
 
+## Echo and walls
+
+25 December 2026 · [Echo and walls](sound-rooms.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#echo-and-walls)
+
+**Outcome.** Parts of a level echo and blend as the player walks through. Sounds behind walls are dull, and can come through a door.
+
+**The echo, measured from a click.**
+
+| Room | Time at 250 Hz to 1 kHz against the setting | At `treble` | Dense after |
+|---|---|---:|---:|
+| 0.4 s, 3 m | 0.85 to 0.91 | 0.53 | 60 ms |
+| 1 s, 6 m | 0.97 to 0.99 | 0.54 | 60 ms |
+| 2 s, 12 m | 0.92 to 0.99 | 0.54 | 60 ms |
+| 4 s, 30 m | 0.88 to 0.97 | 0.54 | 200 ms |
+
+At `treble` it should last half as long. Dense means that the echo is at least 90% as even as noise. Left and right are unrelated: 0.02 or less, where 1 is the same. In a room of 37 metres single walls can still be told apart after 200 ms.
+
+**Tested without a sound card.** The echo has the volume that was asked for, less 1.3 dB for white noise because high tones die sooner. It ends in exact silence. A walk from a small room through a hall and out does not click. Walls take the share they should at each tone, are asked about every 0.1 seconds, at most 8 in a frame, and glide without a click. macOS and WebAssembly mix the same within −144 dB.
+
+**Cost.** 150,000 cycles for 21.3 ms of sound, 0.04 ms, and nothing when no room echoes. 0.6 MB.
+
+**Not tested.** Nobody has compared the echo with real rooms by ear.
+
 ## Play many sounds at once
 
 25 December 2026 · [Play many sounds at once](sound-voices.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#many-sounds)
