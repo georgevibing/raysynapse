@@ -15,6 +15,7 @@
 | 487 files of the lobe and shade checks against `main` in Chromium, with everything off | 453 the same to the byte. The other 34 use probe light and differ between two runs of `main` in the same way |
 | Fog and reflection pictures | The same results as `main`, with its known failures |
 | Direct3D 12 on the processor of a CI machine, Physics Yard and Toy Town | The pictures of the Yard are complete at Low and High, and those of the town at High. The debug layer, on for Low, says nothing. Not yet seen on a Windows computer with a graphics card |
+| The same machine, with the shapes of the physics, the triangle layer and the memory list on | All three are there: 54,790 shapes over the coloured triangles, and the names of the buffers with the budget that Windows gives. The other layers have not been looked at on Direct3D 12 |
 | A graphics device that is taken away, on both backends | The report says why. On Windows it also names the steps that had finished, ran or waited |
 | The same game kept and measured again, in turns | Same for the graphics card, within 2% on a quiet computer. The processor, with 1 ms of work, needs a quiet computer |
 | A game with contact shadows against one without | Slower, and it names contact shadows with 0.72 ms as the only part that grew |
