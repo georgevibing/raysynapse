@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Models that follow joints, imported with virtualCharacters and read again, without a GPU. Runs in make portable
+// Models that follow joints, with their simpler versions and clusters, and read again, without a GPU. Runs in make portable
 // through CTest, which passes the C++ reader (engine-body-tests) as RAYSYNAPSE_BODY_TESTS. Outside CTest the test
 // looks for it in out/portable.
 //   node --test engine/animation/body-tests.mjs
@@ -113,25 +113,26 @@ function chunks(bytes) {
   return found;
 }
 
-test('a model that is imported without the option is the same file as before the option existed', async () => {
+test('without its detail a model is the same file as before models had any', async () => {
   // The sums are of files that the importer of ea0f3220 wrote.
   for (const [source, sum] of [[body, '0a5bec3f48c58cfffdf783b9deb106e4905baa90ff11d76ed76dadabc9823cea'], [hair, 'e07d3cca7def77183aab86e5a85ccfaafb3c0cb6c7020e6042ffcdeae92b202a']]) {
-    const bytes = await write(source, 'plain.rig');
+    const bytes = await write(source, 'plain.rig', { detail: false });
     assert.equal(createHash('sha256').update(bytes).digest('hex'), sum);
     assert.deepEqual(chunks(bytes), []);
   }
 });
 
-// What else the option changes is the order of the vertices. The C++ reader below compares every corner.
-test('the option adds optional chunks, and a part without versions stays as it is', async () => {
+// What else changes is the order of the vertices. The C++ reader below compares every corner.
+test('detail adds optional chunks, and a part without versions stays as it is', async () => {
   for (const [source, tags] of [[body, ['LODS', 'CLUS']], [hair, ['LODS', 'CLUS']], [small, []]]) {
-    const plain = await write(source, 'plain.rig'), full = await write(source, 'full.rig', { virtualCharacters: true }), added = chunks(full);
+    const plain = await write(source, 'plain.rig', { detail: false }), full = await write(source, 'full.rig'), added = chunks(full);
     assert.deepEqual(added.map((c) => c.tag), tags);
     for (const { tag, version, flags } of added) assert.deepEqual([version, flags], [tag === 'CLUS' ? 3 : 1, 0], 'An older reader must be free to skip it');
     // The number of chunks is the last word of a file without any.
     const end = plain.length - 4;
     assert.equal(full.length, plain.length + added.reduce((n, c) => n + 16 + c.size, 0));
     assert.equal(full.readUInt32LE(end), added.length);
+    assert.deepEqual(chunks(await write(source, 'none.rig', { virtualGeometry: false })).map((c) => c.tag), tags.slice(0, 1), 'Clusters without being asked');
     if (source === small) assert.equal(Buffer.compare(plain.subarray(0, end), full.subarray(0, end)), 0, 'Whole weights stay as they are');
   }
 });
@@ -206,18 +207,19 @@ function distance(p, index, at) {
   return best;
 }
 
-test('a rig of version 1 cannot hold them', async () => {
-  await assert.rejects(compileRig(small, join(dir, 'old.rig'), { virtualCharacters: true, version: 1 }), /version 2 of the rig format/);
+test('a rig of version 1 has the triangles alone', async () => {
+  assert.equal(Buffer.compare(await write(hair, 'old.rig', { version: 1 }), await write(hair, 'old.rig', { version: 1, detail: false })), 0);
+  await assert.rejects(write(small, 'old.rig', { virtualGeometry: 'some' }), /Expected virtualGeometry/);
 });
 
 test('the C++ reader gives a stage the simpler versions and refuses damage by name', async (t) => {
   if (!reader) return t.skip('Build engine-body-tests first: make portable, which runs this test through CTest');
   for (const [name, source] of Object.entries({ body, hair, small })) {
-    await write(source, `${name}-plain.rig`);
-    await write(source, `${name}.rig`, { virtualCharacters: true });
+    await write(source, `${name}-plain.rig`, { detail: false });
+    await write(source, `${name}.rig`);
   }
-  await write(large, 'large.rig', { virtualCharacters: true });
-  await write(body, 'apart.rig', { virtualCharacters: true, stream: true });
+  await write(large, 'large.rig');
+  await write(body, 'apart.rig', { stream: true });
   const said = execFileSync(reader, [dir], { encoding: 'utf8' });
   assert.match(said, /body tests passed/);
   t.diagnostic(said.trim());

@@ -18,8 +18,8 @@ struct RigPackInfo {
     assets::PackInfo mesh;
 };
 
-// What a rig that was imported with --virtual-characters has beside its triangles. Draws, vertices and indices count from
-// those of the actor. All of it is optional, and empty for any other rig.
+// What a rig has beside its triangles. Draws, vertices and indices count from
+// those of the actor. All of it is optional, and empty for the rig of an older importer.
 struct ActorDetail {
     std::vector<render::DrawLevel> levels;   // Simpler versions of its draws, from fine to coarse.
     std::vector<std::uint32_t> levelIndices; // Their triangles, over the same vertices.

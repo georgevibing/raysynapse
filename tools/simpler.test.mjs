@@ -97,13 +97,13 @@ async function imported(folder, name, { alpha = 'OPAQUE', moving = false } = {})
   return readFileSync(output).includes(Buffer.from([...Buffer.from('LODS'), 1, 0, 0, 0, 0, 0, 0, 0]));
 }
 
-test('an imported static model has simpler versions, a blended or animated one has none', async () => {
+test('an imported model has simpler versions, a blended one has none', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'simpler-'));
   try {
     assert(await imported(folder, 'solid'));
     assert(await imported(folder, 'leaf', { alpha: 'MASK' }));
     assert(!(await imported(folder, 'glass', { alpha: 'BLEND' })));
-    assert(!(await imported(folder, 'lift', { moving: true })));
+    assert(await imported(folder, 'lift', { moving: true }));
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

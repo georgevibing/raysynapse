@@ -408,11 +408,10 @@ export async function compileRig(input, output, options = {}) {
   // Only compiled clips count. Source channels may all point outside this scene.
   if (options.requireClip)
     assert(clips.length, 'No animation clip in the selected scene. Export animation on its nodes and retry.');
-  // Off until the devices draw them. A pack without them stays the same to the last byte.
-  if (options.virtualCharacters) {
-    assert((options.version ?? 2) >= 2, 'virtualCharacters needs version 2 of the rig format, which holds more than the triangles');
-    await skinnedDetail(draws, bones.map(({ parent }) => ({ parent })), bindings);
-  }
+  // Simpler versions, and the clusters that `virtualGeometry` asks for as it does in readGeometry(). Version 1 of the
+  // format has no room for them. `detail: false` leaves them out, for a check that needs the triangles alone.
+  if (options.detail !== false && (options.version ?? 2) >= 2)
+    await skinnedDetail(draws, bones.map(({ parent }) => ({ parent })), bindings, options.virtualGeometry);
   const originalMimes = images.map(({ image }) => image.getMimeType());
   for (const { image } of images) await decodeJPEG(image);
   const maps = images.map((entry) => (encodeImage ? encodeImage(entry) : entry.image));

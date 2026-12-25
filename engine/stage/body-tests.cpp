@@ -1,4 +1,4 @@
-// Models that were imported with virtualCharacters: what the reader gives, what
+// Models that follow joints and have simpler versions: what the reader gives, what
 // a stage draws, and damage. engine/animation/body-tests.mjs writes the files
 // and passes their folder.
 #include "../assets/pages.hpp"

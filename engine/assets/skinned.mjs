@@ -1,5 +1,6 @@
-// Clusters and simpler versions for the parts of a model that follow joints. The rig importer calls it for
-// compileRig's `virtualCharacters`. See docs/engineering/virtual-characters.md.
+// Clusters and simpler versions for the parts of a model that follow joints. The rig importer calls it for every model.
+// See docs/engineering/virtual-characters.md.
+import assert from 'node:assert/strict';
 import { clusterMesh, clustersReady, dense } from './clusters.mjs';
 import { packClusters } from './cluster-pack.mjs';
 import { Skin, WHOLE, nearest } from './cluster-skin.mjs';
@@ -107,18 +108,21 @@ export function simplestFirst({ vertex, index, start, weights, levels }) {
 }
 
 // Adds `clusters` and `levels` to every part, as writePack takes them, and rounds its `weights` to those that the
-// clusters store, so that all versions of a part follow its joints alike. A part has `vertex` and `index` as
-// interleave() makes them, with indices from `start`, sixteen words of `weights` a vertex and its `skin`, the first of
-// its bindings and how many. `blends` marks a surface that is seen through, which keeps its order and its triangles.
-// `shaped` lists the vertices that a blend shape moves. They stay as they are, and such a part gets no clusters.
-export async function skinnedDetail(parts, bones, bindings) {
+// clusters store, so that all versions of a part follow its joints alike. A model without any keeps its exact weights.
+// A part has `vertex` and `index` as interleave() makes them, with indices from `start`, sixteen words of `weights` a
+// vertex and its `skin`, the first of its bindings and how many. `blends` marks a surface that is seen through, which
+// keeps its order and its triangles. `shaped` lists the vertices that a blend shape moves. They stay as they are, and
+// such a part gets no clusters.
+// `virtualGeometry` makes clusters for all other parts, for none, or for detailed ones.
+export async function skinnedDetail(parts, bones, bindings, virtualGeometry = 'auto') {
+  assert(['auto', true, false].includes(virtualGeometry), "Expected virtualGeometry to be 'auto', true or false");
   await Promise.all([clustersReady, simplifierReady]);
-  const skeletons = new Map(), held = meets(parts);
+  const skeletons = new Map(), held = meets(parts), exact = parts.map((part) => part.weights);
   for (const [p, part] of parts.entries()) {
     const { vertex, index, start, skin, blends, shaped } = part, joints = new Skin(part.weights), list = joints.list.slice();
     part.weights = joints.words();
     if (blends) continue;
-    if (!shaped.length && dense(vertex, index, start)) {
+    if (!shaped.length && (virtualGeometry === 'auto' ? dense(vertex, index, start) : virtualGeometry)) {
       const made = clusterMesh(vertex, index, start, held[p], joints);
       if (made) part.clusters = packClusters(made);
     }
@@ -130,4 +134,5 @@ export async function skinnedDetail(parts, bones, bindings) {
     // The entries of a blend shape name their vertices, and a body with shapes is posed whole.
     if (part.levels.length && !shaped.length) simplestFirst(part);
   }
+  if (!parts.some((part) => part.clusters || part.levels?.length)) parts.forEach((part, p) => { part.weights = exact[p]; });
 }
