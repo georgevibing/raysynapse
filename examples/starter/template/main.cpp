@@ -1,4 +1,5 @@
 // Your game. Change this file first. Window, input and loading code is in host/.
+#include "actions.hpp"
 #include "host/game.hpp"
 #include "host/hud.hpp"
 #include "host/state.hpp"
@@ -26,15 +27,7 @@ class MyGame final : public host::Game {
     std::unique_ptr<host::World> world; // The ground or the level, and every model in models/, as game.json arranges them.
     std::vector<stage::Object> copies; // Left behind with Space.
     Moves moves; // How the player blends Idle, Walk and Turn and follows the camera. See moves.hpp.
-    // What the player can do, and with which key, button or finger. Keys are places, so WASD is right on every
-    // keyboard. See docs/input.md in the RaySynapse repository, also for players who choose their own controls.
-    enum class Do { move, copy, standard, toon, dissolve };
-    input::Actions player{*host::devices, {
-        {Do::move, "move", input::Type::stick, {input::wasd, input::arrows, input::Pad::leftStick, input::Touch::stick}},
-        {Do::copy, "copy", input::Type::button, {input::Key::space, input::Pad::south, input::Touch::tap, input::Touch::button1}},
-        {Do::standard, "standard", input::Type::button, {input::Key::digit1, input::Pad::left}},
-        {Do::toon, "toon", input::Type::button, {input::Key::digit2, input::Pad::up}},
-        {Do::dissolve, "dissolve", input::Type::button, {input::Key::digit3, input::Pad::right}}}};
+    input::Actions player{*host::devices, actions()}; // Keyboard, gamepad and touch. See actions.hpp.
     host::Overlay hud;
     sound::Mixer sounds; // Plays the files in sounds/ by name. See docs/sound.md in the RaySynapse repository.
     sound::Voice motor;
@@ -56,7 +49,7 @@ class MyGame final : public host::Game {
           hud(content), sounds(content / "sounds", {.volume = host::quiet ? 0.f : 1.f}),
           pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
         raster::select(*pipeline);
-        hud.prompts(player); // {copy} in game.json shows "Space", "A" or "Cross".
+        hud.prompts(player);     // {copy} in game.json shows "Space", "A" or "Cross".
         world->start(position, heading); // The level's node with spawn = "player", if it has one.
         views = std::make_unique<Views>(*world, copies);
         views->update({}, *world, position, 0); // The first picture may come before the first update.

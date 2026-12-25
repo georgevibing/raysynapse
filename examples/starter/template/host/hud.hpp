@@ -81,25 +81,30 @@ class Overlay {
     const engine::input::Actions* actions = nullptr;
 
     // "{copy} copy" becomes "Space copy", or "A copy" for a player with a gamepad. The names are those of the
-    // game's actions, then of host::Key.
+    // game's actions, then of host::Key. Two spaces part the hints, and one for an action that this game does not
+    // have is left out.
     std::u8string named(std::u8string_view words) const {
         std::u8string out;
         while (!words.empty()) {
-            const auto open = words.find(u8'{'), close = words.find(u8'}', open);
-            if (close == words.npos)
-                break;
-            out += words.substr(0, open);
-            const std::string name(words.begin() + std::ptrdiff_t(open) + 1, words.begin() + std::ptrdiff_t(close));
-            std::string text = "{" + name + "}"; // Shown as written when nothing has this name.
+            const auto end = std::min(words.find(u8"  "), words.size()), next = std::min(words.find_first_not_of(u8' ', end), words.size());
+            const auto hint = words.substr(0, end), gap = words.substr(end, next - end);
+            words.remove_prefix(next);
+            const auto open = hint.find(u8'{'), close = hint.find(u8'}', open);
+            if (close == hint.npos) {
+                (out += hint) += gap;
+                continue;
+            }
+            const std::string name(hint.begin() + std::ptrdiff_t(open) + 1, hint.begin() + std::ptrdiff_t(close));
             for (const auto* from : {actions, keys})
                 if (const auto id = from ? from->action(name) : std::nullopt) {
-                    text = from->prompt(*id).text;
+                    const auto text = from->prompt(*id).text;
+                    out += hint.substr(0, open);
+                    out.append(text.begin(), text.end());
+                    (out += hint.substr(close + 1)) += gap;
                     break;
                 }
-            out.append(text.begin(), text.end());
-            words.remove_prefix(close + 1);
         }
-        return out += words;
+        return out;
     }
 
   public:

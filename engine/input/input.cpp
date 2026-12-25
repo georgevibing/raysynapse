@@ -861,14 +861,14 @@ Prompt Actions::prompt(Id action, Source source) const {
             break;
         }
         std::string together, apart; // "WASD", but "Page Up Page Down".
-        bool letters = true;
+        bool single = true;
         for (unsigned p = 0; p < binding.size(); ++p) {
             const auto part = label(devices, binding.parts[p], out.family);
-            letters &= std::ranges::count_if(part, [](char c) { return (c & 0xC0) != 0x80; }) == 1;
+            single &= std::ranges::count_if(part, [](char c) { return (c & 0xC0) != 0x80; }) == 1;
             together += part;
             apart += (p ? " " : "") + part;
         }
-        out.text += letters ? together : apart;
+        out.text += single ? together : apart;
         break;
     }
     return out;

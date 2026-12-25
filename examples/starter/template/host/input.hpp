@@ -15,7 +15,7 @@ namespace host {
 class Listener {
     using Id = engine::input::Id;
     static constexpr unsigned keyCount = unsigned(Key::c) + 1;
-    enum : std::uint16_t { move = keyCount, look, escape, menu };
+    enum : std::uint16_t { move = keyCount, stick, look, escape, menu };
 
     // In the order of host::Key, with the button of a gamepad that does the same.
     static std::vector<engine::input::Action> actions() {
@@ -40,7 +40,8 @@ class Listener {
                 action.bindings.insert(action.bindings.end(), {Touch::tap, Touch::button1});
             out.push_back(std::move(action));
         }
-        out.push_back({Id(move), "stick", Type::stick, {Pad::leftStick, Touch::stick}});
+        out.push_back({Id(move), "move", Type::stick, {wasd, arrows, Pad::leftStick, Touch::stick}});
+        out.push_back({Id(stick), "stick", Type::stick, {Pad::leftStick, Touch::stick}});
         out.push_back({Id(look), "look", Type::look, {Mouse::drag, Mouse::move, Pad::rightStick, Touch::look}});
         out.push_back({Id(escape), "escape", Type::button, {K::escape}});
         out.push_back({Id(menu), "menu", Type::button, {Pad::start}});
@@ -64,7 +65,7 @@ class Listener {
     const Input& read() {
         devices.poll();
         keys.update();
-        input = {.look = keys.look(Id(look)), .stick = keys.stick(Id(move))};
+        input = {.look = keys.look(Id(look)), .stick = keys.stick(Id(stick))};
         for (unsigned i = 0; i < keyCount; ++i) {
             const Id key{std::uint16_t(i)};
             input.held |= unsigned(keys.down(key)) << i;
