@@ -22,7 +22,7 @@
 | Picture layers with a surface shader on 4x samples | Compile. Not yet seen |
 | A frame for RenderDoc 1.47 and for PIX 2612.15, on the same CI machine | A file of 35 MB and one of 16 MB. The steps have our names in the first. Nobody has opened either in the window of its tool |
 | Looking back in Physics Yard, with 60,000 shapes in a frame | The shapes of an earlier frame, its notes and its graphs show while the game rests. Shapes are thinned to stay within 64 MB |
-| Dear ImGui 1.93.1 in a new game, with the code of the guide | A slider and a panel move with the mouse in Chromium, and the camera stays still |
+| Dear ImGui 1.93.1 in a new game, with the code of the guide | A slider and a panel move with the mouse in Chromium, and the camera stays still. On the CI machine Direct3D 12 draws the panel at Low and High, and the debug layer, on for Low, says nothing. No HDR display was tried |
 | Memory of Physics Yard at High, 1280 by 720, in Chromium | 365 MB. Draw records 89 MB, the history of the picture 70 MB, the sun map 64 MB |
 
 | Cost | Native | WebAssembly |
