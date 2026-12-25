@@ -61,6 +61,23 @@ glm::vec2 World::clamp(std::uint32_t polygon, glm::vec2 at) const {
     return inside ? at : out;
 }
 
+// The tiles that a square touches, from low to high z and x.
+std::vector<std::uint32_t> World::slotsAround(glm::vec2 at, float side) const {
+    std::vector<std::uint32_t> out;
+    const double size = 2 * double(side) / tileSize();
+    if (!(size * size < double(slots.size()) + 16)) { // Shorter the other way.
+        for (std::uint32_t index = 0; index < slots.size(); ++index)
+            if (slots[index].tile)
+                out.push_back(index);
+        return out;
+    }
+    for (int z = tileAt(double(at.y) - double(side)); z <= tileAt(double(at.y) + double(side)); ++z)
+        for (int x = tileAt(double(at.x) - double(side)); x <= tileAt(double(at.x) + double(side)); ++x)
+            if (const auto index = slotAt(x, z); index != nobody)
+                out.push_back(index);
+    return out;
+}
+
 Found World::nearest(glm::vec3 point, const Reach& reach, const Who& who) const {
     Found out;
     out.cost = 1e30f;
@@ -68,30 +85,26 @@ Found World::nearest(glm::vec3 point, const Reach& reach, const Who& who) const 
         return out;
     const auto at = flat(point);
     const float side = std::max(reach.side, 0.f);
-    for (int z = tileAt(double(at.y) - double(side)); z <= tileAt(double(at.y) + double(side)); ++z)
-        for (int x = tileAt(double(at.x) - double(side)); x <= tileAt(double(at.x) + double(side)); ++x) {
-            const auto index = slotAt(x, z);
-            if (index == nobody)
+    for (const auto index : slotsAround(at, side)) {
+        const auto& slot = slots[index];
+        for (std::uint32_t i = 0; i < slot.polys.size(); ++i) {
+            const auto& p = slot.polys[i];
+            if (p.top < point.y - reach.down || p.bottom > point.y + reach.up || p.low.x > at.x + side || p.high.x < at.x - side || p.low.y > at.y + side || p.high.y < at.y - side || !allows(p, who))
                 continue;
-            const auto& slot = slots[index];
-            for (std::uint32_t i = 0; i < slot.polys.size(); ++i) {
-                const auto& p = slot.polys[i];
-                if (p.top < point.y - reach.down || p.bottom > point.y + reach.up || p.low.x > at.x + side || p.high.x < at.x - side || p.low.y > at.y + side || p.high.y < at.y - side || !allows(p, who))
-                    continue;
-                const auto polygon = index << 12 | i;
-                const auto place = clamp(polygon, at);
-                const float away = length(place - at);
-                if (away > side || away >= out.cost)
-                    continue;
-                const float y = height(polygon, place), above = y - point.y;
-                if (above > reach.up || -above > reach.down)
-                    continue;
-                // A floor below, or one step above, comes before a floor over the head.
-                const float cost = away + (above > settings.body.step ? above + reach.down : std::abs(above) * .5f);
-                if (cost < out.cost)
-                    out = {polygon, {place.x, y, place.y}, cost};
-            }
+            const auto polygon = index << 12 | i;
+            const auto place = clamp(polygon, at);
+            const float away = length(place - at);
+            if (away > side || away >= out.cost)
+                continue;
+            const float y = height(polygon, place), above = y - point.y;
+            if (above > reach.up || -above > reach.down)
+                continue;
+            // A floor below, or one step above, comes before a floor over the head.
+            const float cost = away + (above > settings.body.step ? above + reach.down : std::abs(above) * .5f);
+            if (cost < out.cost)
+                out = {polygon, {place.x, y, place.y}, cost};
         }
+    }
     return out;
 }
 
@@ -155,8 +168,32 @@ World::Way World::way(std::uint32_t from, std::uint32_t to, const Who& who, std:
     return found ? Way::yes : Way::no;
 }
 
+// A line that runs along a wall, or through a corner of the ground, seems to leave it by a rounding error. If the ground
+// goes on within a millimetre of `ahead`, then `polygon` is what is there, and `ahead` a place in it.
+bool World::grazes(std::uint32_t& polygon, glm::vec2 at, glm::vec2& ahead, const Who& who) const {
+    constexpr float same = 1e-3f;
+    std::array<std::uint32_t, 16> open{polygon};
+    std::size_t count = 1;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto place = clamp(open[i], ahead);
+        if (dot(place - ahead, place - ahead) < same * same) {
+            polygon = open[i], ahead = place;
+            return true;
+        }
+        const auto all = sides(open[i]);
+        for (std::size_t k = 0; k < all.size() && count < open.size(); ++k) {
+            const auto next = all[k].to;
+            const auto a = all[k].at, b = all[(k + 1) % all.size()].at, near = a + (b - a) * along(a, b, at);
+            if (next != nobody && dot(near - at, near - at) < same * same && allows(poly(next), who) && std::ranges::find(open, next) == open.end())
+                open[count++] = next;
+        }
+    }
+    return false;
+}
+
 Hit World::walk(std::uint32_t& polygon, glm::vec2 from, glm::vec2 to, const Who& who, std::vector<std::uint32_t>* through) const {
     Hit out;
+    const auto wanted = to;
     const auto way = to - from;
     std::uint32_t last = nobody;
     float gone = 0; // Of the way, from 0 to 1.
@@ -182,7 +219,24 @@ Hit World::walk(std::uint32_t& polygon, glm::vec2 from, glm::vec2 to, const Who&
         const auto next = all[side].to;
         if (next == nobody || next == last || !allows(poly(next), who)) {
             const auto edge = all[(side + 1) % all.size()].at - all[side].at;
-            const float size = length(edge);
+            const float size = length(edge), far = length(way), on = std::min(1.f, gone + .01f / std::max(far, 1e-6f));
+            auto ahead = from + way * on;
+            const auto line = ahead;
+            if (auto other = polygon; far > 1e-3f && grazes(other, from + way * gone, ahead, who)) {
+                const auto aside = (ahead - line) * 1.01f; // Onto the ground, and along it from there.
+                if (dot(to + aside - wanted, to + aside - wanted) < 2.25e-6f) {
+                    from += aside, to += aside, gone = on, last = nobody;
+                    if (other != polygon && through)
+                        through->push_back(other);
+                    polygon = other;
+                    if (gone >= 1) {
+                        const auto place = clamp(polygon, to);
+                        out.at = {place.x, height(polygon, place), place.y}, out.distance = far;
+                        return out;
+                    }
+                    continue;
+                }
+            }
             out.wall = true;
             out.normal = size > 0 ? glm::vec3(-edge.y / size, 0, edge.x / size) : glm::vec3(0);
             const auto place = clamp(polygon, from + way * gone);
@@ -223,6 +277,16 @@ float third(const std::vector<glm::vec2>& area, std::size_t k) { return cross(ar
 
 std::optional<Spot> World::random(const std::function<float()>& roll, const Who& who, const Around* around) const {
     std::vector<glm::vec2> area;
+    const auto near = around ? slotsAround(around->at, around->within) : slotsAround({}, never);
+    std::vector<bool> seen;
+    const auto goes = [&](std::uint32_t piece) {
+        const auto &here = pieces[poly(around->polygon).piece], &one = pieces[piece];
+        if (one.together == here.together || one.island != here.island)
+            return one.together == here.together;
+        if (seen.empty())
+            (void)way(around->polygon, around->polygon, who, &seen);
+        return bool(seen[piece]);
+    };
     const auto size = [&](std::uint32_t polygon) { // And its outline in `area`.
         area.clear();
         const auto& p = poly(polygon);
@@ -230,7 +294,7 @@ std::optional<Spot> World::random(const std::function<float()>& roll, const Who&
             return 0.f;
         if (around) {
             const auto far = glm::max(glm::max(p.low - around->at, around->at - p.high), glm::vec2(0));
-            if (!around->reached[p.piece] || !(dot(far, far) < around->within * around->within))
+            if (!(dot(far, far) < around->within * around->within) || !goes(p.piece))
                 return 0.f;
         }
         for (const auto& side : sides(polygon))
@@ -249,8 +313,8 @@ std::optional<Spot> World::random(const std::function<float()>& roll, const Who&
         if (pick && !(total > 0))
             return std::nullopt;
         total = 0;
-        for (std::uint32_t index = 0; index < slots.size() && !(pick && total > wanted); ++index)
-            for (std::uint32_t i = 0; i < slots[index].polys.size() && !(pick && total > wanted); ++i)
+        for (std::size_t k = 0; k < near.size() && !(pick && total > wanted); ++k)
+            for (std::uint32_t index = near[k], i = 0; i < slots[index].polys.size() && !(pick && total > wanted); ++i)
                 if (const float more = size(index << 12 | i); more > 0)
                     total += double(more), chosen = index << 12 | i;
     }
@@ -344,9 +408,7 @@ std::optional<Spot> Map::random(const std::function<float()>& roll, glm::vec3 fr
     const auto start = world->nearest(from, {}, who);
     if (start.polygon == nobody || !(within > 0))
         return std::nullopt;
-    std::vector<bool> reached;
-    (void)world->way(start.polygon, start.polygon, who, &reached);
-    const Around around{flat(start.at), within, reached};
+    const Around around{flat(start.at), within, start.polygon};
     const auto found = world->random(roll, who, &around);
     return found ? found : Spot{start.at, start.polygon, world->poly(start.polygon).kind};
 }

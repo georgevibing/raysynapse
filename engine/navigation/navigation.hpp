@@ -44,7 +44,7 @@ struct Settings {
     float rise = 0;          // The same for heights. 0 is half a cell.
     int tile = 64;           // Cells on a side of the squares that are built and changed as one. 16 to 96.
     float smallest = .64f;   // Square metres. Smaller islands are left out, such as the top of a cupboard.
-    unsigned searched = 2000; // Polygons that one update() goes through at most, for the paths of find() and of crowds.
+    unsigned searched = 2000; // Polygons that one update() goes through, for the paths of find() and of crowds.
     unsigned threads = 2;    // That build ground next to the game. A browser has none and builds a little in every update().
 };
 struct Pose {
@@ -205,7 +205,8 @@ class Map {
     // ---- Questions ----
     [[nodiscard]] std::optional<Spot> nearest(glm::vec3 point, const Reach& reach = {}, const Who& who = {}) const;
     [[nodiscard]] Path path(glm::vec3 from, glm::vec3 to, const Who& who = {}, const Reach& reach = {}) const;
-    // The same for later: it waits its turn in update(), where Settings::searched says how much is done in one step.
+    // The same for later: it waits its turn in update(), where Settings::searched says how much is done in one step. A
+    // long search goes on over several steps, and short ones do not wait for it.
     Ticket find(glm::vec3 from, glm::vec3 to, const Who& who = {}, const Reach& reach = {});
     [[nodiscard]] std::optional<Path> take(Ticket ticket); // Once, when it is there. Nothing before.
     void forget(Ticket ticket);

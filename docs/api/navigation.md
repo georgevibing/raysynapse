@@ -40,7 +40,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float rise = 0` — The same for heights. 0 is half a cell.
 - `int tile = 64` — Cells on a side of the squares that are built and changed as one. 16 to 96.
 - `float smallest = .64f` — Square metres. Smaller islands are left out, such as the top of a cupboard.
-- `unsigned searched = 2000` — Polygons that one update() goes through at most, for the paths of find() and of crowds.
+- `unsigned searched = 2000` — Polygons that one update() goes through, for the paths of find() and of crowds.
 - `unsigned threads = 2` — That build ground next to the game. A browser has none and builds a little in every update().
 
 ### `engine::navigation::Pose`
@@ -160,7 +160,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `bool restore(std::span<const std::byte> bytes)` — False if they are damaged, and then nothing changes.
 - `std::optional<Spot> nearest(glm::vec3 point, const Reach& reach = {}, const Who& who = {}) const`
 - `Path path(glm::vec3 from, glm::vec3 to, const Who& who = {}, const Reach& reach = {}) const`
-- `Ticket find(glm::vec3 from, glm::vec3 to, const Who& who = {}, const Reach& reach = {})` — The same for later: it waits its turn in update(), where Settings::searched says how much is done in one step.
+- `Ticket find(glm::vec3 from, glm::vec3 to, const Who& who = {}, const Reach& reach = {})` — The same for later: it waits its turn in update(), where Settings::searched says how much is done in one step. A long search goes on over several steps, and short ones do not wait for it.
 - `std::optional<Path> take(Ticket ticket)` — Once, when it is there. Nothing before.
 - `void forget(Ticket ticket)`
 - `bool fresh(const Path& path, const Who& who = {}) const` — False when something on its way has changed.
@@ -226,10 +226,10 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `Member add(const AgentSettings& settings)`
 - `void remove(Member member)`
 - `void change(Member member, const AgentSettings& settings)` — Everything but the place.
-- `void go(Member member, glm::vec3 goal, const Go& how = {})`
+- `void go(Member member, glm::vec3 goal, const Go& how = {})` — As often as you like, also in every step.
 - `void go(std::span<const Member> members, glm::vec3 goal, const Go& how = {})` — Together: each to its own place around the goal, at the pace of the slowest.
 - `void follow(Member member, Member whom, float distance = 1.5f)`
-- `void stop(Member member)`
+- `void stop(Member member)` — On a link it goes on to the other end.
 - `void place(Member member, glm::vec3 at)` — Without walking.
 - `void update(float seconds)` — After Map::update().
 - `void moved(Member member, glm::vec3 at, glm::vec3 velocity)` — Where a driven body really is.

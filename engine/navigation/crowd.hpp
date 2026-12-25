@@ -91,10 +91,10 @@ class Crowd {
     void remove(Member member);
     void change(Member member, const AgentSettings& settings); // Everything but the place.
 
-    void go(Member member, glm::vec3 goal, const Go& how = {});
+    void go(Member member, glm::vec3 goal, const Go& how = {}); // As often as you like, also in every step.
     void go(std::span<const Member> members, glm::vec3 goal, const Go& how = {}); // Together: each to its own place around the goal, at the pace of the slowest.
     void follow(Member member, Member whom, float distance = 1.5f);
-    void stop(Member member);
+    void stop(Member member); // On a link it goes on to the other end.
     void place(Member member, glm::vec3 at); // Without walking.
 
     void update(float seconds); // After Map::update().
