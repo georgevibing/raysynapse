@@ -65,7 +65,10 @@ int main() {
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
         DispatchMessageW(&message);
     host::detail::window = window;
-    const auto picture = host::picture(32, 18);
+    auto picture = host::picture(32, 18);
+    // Windows shows a new window a few frames later, and until then its picture is black.
+    for (int i = 0; i < 100 && picture.pixels.size() > 2 && !picture.pixels[0]; ++i)
+        Sleep(20), picture = host::picture(32, 18);
     check(picture.width == 32 && picture.height == 18 && picture.pixels.size() == 32 * 18 * 4, "a small picture");
     if (picture.pixels.size() == 32 * 18 * 4) {
         const auto* left = &picture.pixels[(9 * 32 + 4) * 4];

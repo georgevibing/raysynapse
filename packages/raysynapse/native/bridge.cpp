@@ -377,6 +377,12 @@ class Renderer : public package::Cameras {
     bool animated(double id) const { return stage.animated(model(id)); }
     bool shareClips(double id, double library, float scale) { return stage.shareClips(model(id), model(library), scale); }
     bool fitBodyShade(double id, unsigned most) { return stage.fitBodyShade(model(id), most); }
+    val triangles(double id) const {
+        std::vector<glm::vec3> corners;
+        if (!stage.faces(model(id), [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, std::uint32_t) { corners.insert(corners.end(), {a, b, c}); }))
+            return val::null();
+        return val::global("Float32Array").new_(typed_memory_view(corners.size() * 3, &corners.data()->x));
+    }
     bool reshape(double id, unsigned first, unsigned count, Address positions, Address normals) {
         const auto asked = model(id);
         std::vector<render::Vertex> vertices(count);
@@ -751,7 +757,7 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)
         METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
-        METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
+        METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(triangles) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
         METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity)
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
         METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)

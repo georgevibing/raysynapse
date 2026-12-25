@@ -397,6 +397,8 @@ export declare class Model {
     shareClips(library: Model, scale?: number): void;
     /** Prepare the soft shade that `renderer.bodyShadeDistance` draws around characters. False when the model has no limbs. */
     fitBodyShade(most?: number): boolean;
+    /** Every triangle of a model that is not animated, nine numbers each, in its own space. For pathfinding, or your physics engine. */
+    triangles(): Float32Array;
     /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. */
     reshape(positions: Float32Array, { normals, first }?: {
         normals?: Float32Array;
@@ -4048,4 +4050,514 @@ export declare function takePicture(canvas: HTMLCanvasElement | OffscreenCanvas,
 export declare function offerFile(name: string, file: Uint8Array): void;
 /** Let the player choose a file. Null when they choose none. Call it right after a click, or the browser refuses. */
 export declare const askForFile: () => Promise<Uint8Array | null>;
+```
+
+## Pathfinding, from raysynapse/navigation
+
+```ts
+/** What {@link createMap} takes. */
+export interface MapOptions extends Input<Settings> {
+    /** The address of the `dist` folder, when your bundler or server puts `raysynapse-navigation.wasm` somewhere else. */
+    readonly assetBase?: string | URL;
+}
+/** Triangles to walk on, such as `{ positions: model.triangles() }`. Seen from above, the corners of ground run anticlockwise. */
+export interface Mesh {
+    /** Three numbers a point, in metres. */
+    readonly positions: Float32Array | readonly number[];
+    /** Three corners a triangle. Without them every three points are one. */
+    readonly indices?: Uint32Array | Uint16Array | readonly number[] | null;
+    /** Your number below 32 for this ground, such as mud. {@link Walker.price} says what it costs. @defaultValue 0 */
+    readonly kind?: number;
+    /** False for what only stands in the way, such as a statue. @defaultValue true */
+    readonly walkable?: boolean;
+}
+/** Where something is. A copy from `renderer.spawn` is one. */
+export interface Place {
+    readonly position?: Vec3;
+    readonly rotation?: Quat;
+}
+/** The room that an obstacle, a door or a zone takes, around its place: the size of a box, an upright cylinder, or the points of a convex body, three numbers each. */
+export type Shape = {
+    readonly box: Vec3;
+} | {
+    readonly height: number;
+    readonly radius: number;
+} | {
+    readonly hull: Float32Array | readonly number[];
+};
+/** Something that the map gave out. The number stays the same when the same calls build the map again, so a save can keep it: `{ type, number, map: map.id }`. */
+export interface Handle<Type extends HandleType> {
+    readonly type: Type;
+    readonly number: number;
+    readonly map: number;
+}
+export type HandleType = 'ground' | 'obstacle' | 'zone' | 'door' | 'link';
+export type Ground = Handle<'ground'>;
+export type Obstacle = Handle<'obstacle'>;
+export type Zone = Handle<'zone'>;
+export type Door = Handle<'door'>;
+export type Link = Handle<'link'>;
+/** What this walker may do and likes. */
+export interface Walker extends Input<Who> {
+    /** Of a metre on each kind of ground, from kind 0 on. 2 is avoided, and `Infinity` is not entered. What the list leaves out costs 1. */
+    readonly price?: readonly number[];
+}
+/** A place on the ground. */
+export interface Spot {
+    readonly at: Vector3Tuple;
+    /** For the calls that take a spot. Only until the ground there changes. */
+    readonly polygon: number;
+    readonly kind: number;
+}
+export interface Corner {
+    readonly at: Vector3Tuple;
+    /** From here to the next corner it goes over this link. */
+    readonly link: Link | null;
+}
+export interface Path {
+    /**
+     * - `complete`: it reaches the goal
+     * - `ends`: there is no way, or no ground at the goal. The path goes to the nearest place that can be reached
+     * - `none`: there is no ground at the start
+     */
+    readonly is: Is;
+    /** From the start to the end. */
+    readonly corners: readonly Corner[];
+    /** Metres on the ground, without links. */
+    readonly length: number;
+    /** At `speed` of the walker, with links. */
+    readonly seconds: number;
+    /** Polygons that it took. */
+    readonly searched: number;
+    /** For {@link NavigationMap.fresh}. */
+    readonly version: number;
+    readonly polygons: Uint32Array;
+}
+export interface Hit {
+    readonly wall: boolean;
+    /** Where the wall is, or the end of the line. */
+    readonly at: Vector3Tuple;
+    /** Of the wall, away from it. */
+    readonly normal: Vector3Tuple;
+    readonly distance: number;
+}
+/** How reading baked ground went. */
+export interface Report {
+    readonly ok: boolean;
+    readonly tiles: number;
+    /** Tiles that were not taken, and why. */
+    readonly refused: readonly {
+        readonly x: number;
+        readonly z: number;
+        readonly why: string;
+    }[];
+    /** When nothing could be read. */
+    readonly why: string;
+}
+export interface AgentOptions extends Input<AgentSettings> {
+    /** Its `speed` is that of the agent. */
+    readonly who?: Omit<Walker, 'speed'>;
+}
+/** An agent has begun to cross a link in this update. */
+export interface Crossing {
+    readonly agent: Agent;
+    readonly link: Link;
+    readonly kind: number;
+    readonly from: Vector3Tuple;
+    readonly to: Vector3Tuple;
+    readonly seconds: number;
+}
+/**
+ * Make an empty map. Add ground to it, call `finish()` while your level loads and then `update()` in every step of the
+ * game. It also works in a worker.
+ */
+export declare function createMap(options?: MapOptions): Promise<NavigationMap>;
+/** Where somebody can walk, and the way there. Metres, seconds and radians, with y up. Make it with {@link createMap}. */
+export declare class NavigationMap {
+    /** For handles that a save kept: `{ type: 'door', number, map: map.id }`. */
+    readonly id: number;
+    /** Put triangles into the ground. They are copied. With a place that has a `scale`, such as a copy from `renderer.spawn`, they are scaled too. */
+    add(mesh: Mesh, place?: Place & {
+        readonly scale?: Vec3 | number;
+    }): Ground;
+    /** Take ground, an obstacle, a zone, a door or a link away again. */
+    remove(handle: Handle<HandleType>): void;
+    /** Once in every step of the game: new ground, obstacles and the answers of `find` appear here and nowhere else. */
+    update(): void;
+    /** Build everything that waits, now. For loading. */
+    finish(): void;
+    /** The finished ground as bytes for {@link load}, so that a page does not have to build it. */
+    bake(): Uint8Array;
+    load(baked: Uint8Array | ArrayBuffer): Report;
+    /** Nobody walks there, and in the room of a body around it. With `saved` false it is left out of `save`, for what the game puts there again by itself after a load. */
+    block(shape: Shape, place?: Place, saved?: boolean): Obstacle;
+    /** Make the ground there another kind, such as mud. */
+    mark(shape: Shape, kind: number, place?: Place): Zone;
+    /** A door is shut at first. `keys` are bits: whoever has one of them in {@link Who.keys} goes through anyway. */
+    door(shape: Shape, place?: Place, keys?: number): Door;
+    /** A way that is no ground: a jump, a ladder, a lift. */
+    link(settings: Input<LinkSettings>): Link;
+    /** Open or shut a door or a link. It counts at once. */
+    open(handle: Door | Link, open: boolean): void;
+    isOpen(door: Door): boolean;
+    /** Obstacles, zones, doors and links with their numbers, for a saved game. The ground itself comes from the level. */
+    save(): Uint8Array;
+    /** False if the bytes are damaged, and then nothing changes. */
+    restore(saved: Uint8Array): boolean;
+    /** The ground next to a point, or null. */
+    nearest(point: Vec3, reach?: Input<Reach>, who?: Walker): Spot | null;
+    /** The best way, now. */
+    path(from: Vec3, to: Vec3, who?: Walker, reach?: Input<Reach>): Path;
+    /** The same for later: it waits its turn in `update`, where `searched` of the map's settings says how much is done in one step. */
+    find(from: Vec3, to: Vec3, who?: Walker, reach?: Input<Reach>): Promise<Path>;
+    /** False when something on the way of a path has changed since. */
+    fresh(path: Path, who?: Walker): boolean;
+    /** Whether there is a way. Much cheaper than the path. */
+    reaches(from: Vec3, to: Vec3, who?: Walker, reach?: Input<Reach>): boolean;
+    /** Straight on over the ground, up to the first wall. */
+    line(from: Spot, to: Vec3, who?: Walker): Hit;
+    /** The nearest wall. */
+    wall(at: Spot, within: number, who?: Walker): Hit;
+    /** Move over the ground as far as walls allow, and along them. */
+    slide(from: Spot, to: Vec3, who?: Walker): Spot;
+    /** Some place, and everywhere is equally likely. Null when there is no ground. */
+    random(roll?: () => number, who?: Walker): Spot | null;
+    /** Some place that it can get to from here, no further away than so many metres. For who wanders about or patrols. Null without ground at `from`. */
+    randomNear(from: Vec3, within: number, roll?: () => number, who?: Walker): Spot | null;
+    /** Many who walk at once. */
+    crowd(settings?: Input<CrowdSettings>): Crowd;
+    get stats(): Stats;
+    /** What went wrong while the game played, each once, in words. The console has them too. */
+    get problems(): readonly string[];
+    /** Its crowds end with it. */
+    dispose(): void;
+}
+/** One who walks. Its places are those of the last `crowd.update`. */
+export declare class Agent {
+    /** Stays the same in a save. See {@link Crowd.agent}. */
+    readonly number: number;
+    /** For your own data. The library never reads it, and a save does not keep it. */
+    userData: unknown;
+    /** False when it was removed, or a save without it was restored. */
+    get alive(): boolean;
+    /** On the ground. */
+    get at(): Vector3Tuple;
+    /** As it really moved, for its animation. */
+    get velocity(): Vector3Tuple;
+    /** As it wants to move, for a body that the game moves. */
+    get wanted(): Vector3Tuple;
+    get facing(): Vector3Tuple;
+    /** The number that you gave it. */
+    get tag(): number;
+    /**
+     * - `standing`: it has no goal
+     * - `going`
+     * - `waiting`: for room on a link
+     * - `crossing`: on a link
+     * - `arrived`: when it is pushed away afterwards it walks back by itself, and has still arrived
+     * - `stopped`: it cannot get any nearer, and `why` says why
+     */
+    get doing(): Doing;
+    /**
+     * - `unreachable`: there is no way to the goal, or no ground there. It goes to the nearest place
+     * - `noGround`: under the agent
+     */
+    get why(): Why;
+    /** Metres to the goal. */
+    get left(): number;
+    /** Seconds without getting on, for example in a queue. */
+    get held(): number;
+    /** Give it everything anew but its place. */
+    change(options: AgentOptions): void;
+    /** Walk there. */
+    go(goal: Vec3, how?: Input<Go>): void;
+    follow(whom: Agent, distance?: number): void;
+    stop(): void;
+    /** Put it there without walking. */
+    place(at: Vec3): void;
+    /** Where an agent with `driven` really is. */
+    moved(at: Vec3, velocity: Vec3): void;
+    /** It is at the other end of its link. For agents without `crosses`. */
+    finish(): void;
+    /** It fell off its link, or turned back. */
+    abort(at: Vec3): void;
+    remove(): void;
+}
+/** Many who walk at once: each to its own goal, around each other, through doors and over links. Make it with {@link NavigationMap.crowd}. */
+export declare class Crowd {
+    /** Add somebody. The radius cannot be more than that of the map: make a second map for larger bodies. */
+    add(options: AgentOptions): Agent;
+    /** Send many together: each to its own place around the goal, at the pace of the slowest. */
+    go(agents: readonly Agent[], goal: Vec3, how?: Input<Go>): void;
+    /** Once in every step of the game, after `map.update()`. */
+    update(seconds: number): void;
+    /** Who is near to this place, such as the camera, is moved with most care. */
+    look(from: Vec3): void;
+    /** In the order of `add`. */
+    get agents(): readonly Agent[];
+    /** By the number that a save kept. */
+    agent(number: number): Agent | null;
+    /** Who has begun to cross a link in the last update. */
+    get crossings(): readonly Crossing[];
+    /** Agents, goals and places, but not the map. */
+    save(): Uint8Array;
+    /** False if the bytes are damaged, and then nothing changes. The agents that were there before and are in the save stay the same objects. */
+    restore(saved: Uint8Array): boolean;
+    dispose(): void;
+}
+```
+
+## Pathfinding options and state
+
+```ts
+export type Doing = 'standing' | 'going' | 'waiting' | 'crossing' | 'arrived' | 'stopped';
+export type Is = 'complete' | 'ends' | 'none';
+export type Why = 'nothing' | 'unreachable' | 'noGround';
+/** Who walks. */
+export interface Body {
+    /** @defaultValue 0.3 */
+    radius: number;
+    /** @defaultValue 1.8 */
+    height: number;
+    /**
+     * How high it climbs without a jump.
+     * @defaultValue 0.4
+     */
+    step: number;
+    /**
+     * Radians. Ground that is steeper is no ground.
+     * @defaultValue 0.87
+     */
+    slope: number;
+}
+export interface Settings {
+    get body(): Body;
+    set body(value: Input<Body>);
+    /**
+     * Metres. How finely the ground is measured. 0 is a third of the radius, or less when a low step
+     * and a steep slope need it.
+     * @defaultValue 0
+     */
+    cell: number;
+    /**
+     * The same for heights. 0 is half a cell.
+     * @defaultValue 0
+     */
+    rise: number;
+    /**
+     * Cells on a side of the squares that are built and changed as one. 16 to 96.
+     * @defaultValue 64
+     */
+    tile: number;
+    /**
+     * Square metres. Smaller islands are left out, such as the top of a cupboard.
+     * @defaultValue 0.64
+     */
+    smallest: number;
+    /**
+     * Polygons that one update() goes through, for the paths of find() and of crowds.
+     * @defaultValue 2000
+     */
+    searched: number;
+}
+/** What different walkers may do and like. */
+export interface Who {
+    /**
+     * One bit for each key. Doors that are closed open for these.
+     * @defaultValue 0
+     */
+    keys: number;
+    /** One bit for each kind of link that it can use. All of them, if you do not say. */
+    links: number;
+    /**
+     * Metres in a second, to weigh the seconds of a link against a walk around.
+     * @defaultValue 3.5
+     */
+    speed: number;
+}
+/** How far from a point its ground may be. */
+export interface Reach {
+    /**
+     * Metres to any side.
+     * @defaultValue 1
+     */
+    side: number;
+    /**
+     * Metres. A floor more than a step above the point is only taken when there is none below.
+     * @defaultValue 1
+     */
+    up: number;
+    /**
+     * Metres.
+     * @defaultValue 3
+     */
+    down: number;
+}
+/** A way that is no ground: a jump, a ladder, a lift. */
+export interface LinkSettings {
+    /** @defaultValue [0, 0, 0] */
+    get from(): Vector3Tuple;
+    set from(value: Vec3);
+    /** @defaultValue [0, 0, 0] */
+    get to(): Vector3Tuple;
+    set to(value: Vec3);
+    /**
+     * How long it takes. The search weighs it against walking.
+     * @defaultValue 1
+     */
+    seconds: number;
+    /**
+     * Your number below 32, for `Who.links`.
+     * @defaultValue 0
+     */
+    kind: number;
+    /**
+     * Also from `to` to `from`.
+     * @defaultValue true
+     */
+    both: boolean;
+    /**
+     * How many of a crowd can be on it at once, all in one direction.
+     * @defaultValue 1
+     */
+    room: number;
+    /**
+     * How far its ends may be from the ground, in metres.
+     * @defaultValue 0.5
+     */
+    reach: number;
+}
+export interface Stats {
+    /**
+     * Squares with ground.
+     * @defaultValue 0
+     */
+    readonly tiles: number;
+    /**
+     * Of all tiles.
+     * @defaultValue 0
+     */
+    readonly polygons: number;
+    /**
+     * Parts of the ground with no ground between them.
+     * @defaultValue 0
+     */
+    readonly islands: number;
+    /**
+     * Tiles that are not built yet.
+     * @defaultValue 0
+     */
+    readonly waiting: number;
+    /**
+     * Polygons that the last update() went through for paths.
+     * @defaultValue 0
+     */
+    readonly searched: number;
+    /**
+     * How often update() ran.
+     * @defaultValue 0
+     */
+    readonly step: number;
+    /**
+     * Memory for the ground.
+     * @defaultValue 0
+     */
+    readonly bytes: number;
+}
+export interface AgentSettings {
+    /** @defaultValue [0, 0, 0] */
+    get at(): Vector3Tuple;
+    set at(value: Vec3);
+    /**
+     * 0 is that of the map. It cannot be more: make a second map for larger bodies.
+     * @defaultValue 0
+     */
+    radius: number;
+    /**
+     * Metres in a second.
+     * @defaultValue 3.5
+     */
+    speed: number;
+    /**
+     * Metres in a second, for each second. Also how it stops.
+     * @defaultValue 8
+     */
+    acceleration: number;
+    /**
+     * Radians in a second, for `facing`.
+     * @defaultValue 12
+     */
+    turning: number;
+    /**
+     * Lighter ones make way for heavier ones. 1000 makes way for nobody, such as the player.
+     * @defaultValue 1
+     */
+    weight: number;
+    /**
+     * The game moves it, for example with a physics character: use `wanted` and call moved().
+     * @defaultValue false
+     */
+    driven: boolean;
+    /**
+     * The crowd carries it over links in a straight line. Without it call finish().
+     * @defaultValue true
+     */
+    crosses: boolean;
+    /**
+     * Your number for it. The crowd only hands it back.
+     * @defaultValue 0
+     */
+    tag: number;
+}
+export interface Go {
+    /**
+     * How near is there, in metres.
+     * @defaultValue 0.1
+     */
+    stop: number;
+    /**
+     * Of the speed: .4 to stroll.
+     * @defaultValue 1
+     */
+    pace: number;
+}
+export interface CrowdSettings {
+    /**
+     * How many members it takes.
+     * @defaultValue 4096
+     */
+    most: number;
+    /**
+     * So many next to look() avoid others with full care. Without look() all do.
+     * @defaultValue 50
+     */
+    near: number;
+    /**
+     * So many after them do it with less care. All others only keep out of each other.
+     * @defaultValue 200
+     */
+    middle: number;
+    /**
+     * How much they like to pass each other on the right.
+     * @defaultValue 0.75
+     */
+    sideways: number;
+}
+/** Every struct by name, for the functions that read and write them. */
+export interface Structs {
+    Body: Body;
+    Settings: Settings;
+    Who: Who;
+    Reach: Reach;
+    LinkSettings: LinkSettings;
+    Stats: Stats;
+    AgentSettings: AgentSettings;
+    Go: Go;
+    CrowdSettings: CrowdSettings;
+}
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'u8';
+/** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
+export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
+export declare const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;
+export declare const structs: readonly (readonly [name: keyof Structs, fields: readonly FieldRow[]])[];
 ```

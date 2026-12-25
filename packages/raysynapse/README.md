@@ -34,6 +34,7 @@ renderer.start((seconds) => {
 - **Sound is optional.** `createSounds` from `raysynapse/sound` plays effects, music and speech with places, echo and mixing. It adds 0.2 MB when you use it.
 - **Input is optional.** `createDevices` from `raysynapse/input` turns keyboard, mouse, gamepads and touch into the actions of your game. Players can choose their controls. It adds 0.1 MB when you use it.
 - **Saves are optional.** `openSaves` and `openSettings` from `raysynapse/save` keep how far a player came and what they chose. They add 0.1 MB when you use them.
+- **Pathfinding is optional.** `createMap` from `raysynapse/navigation` finds the way for hundreds of people at once, around walls, crates and each other. It adds 0.1 MB when you use it.
 - **You bring the rest.** Physics and rules are yours.
 - **An alpha.** Names can change between versions, and the changelog says what to do.
 

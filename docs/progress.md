@@ -61,6 +61,76 @@ Whole frames in Chromium grew by 0.06 to 0.63 ms with four lamps, and two runs w
 
 **Not tried.** A laptop, a phone and another make of card. The reviewer saw stills and strips, not the film at full speed.
 
+## Find the way
+
+25 December 2026 · `engine::navigation` · `raysynapse/navigation` · MacBook Air M5, native and WebAssembly, Chromium; Linux, Windows and WebAssembly in CI · [How it works](engineering/how-it-works.md#find-the-way)
+
+**Outcome.** A level becomes ground, any two places on it have a shortest way, and hundreds of people walk at once around each other, through doors and over links. What changes in the world changes the ground a few frames later. [Toy Town](../examples/toy-town/README.md) has two hundred people on errands, and TypeScript has the same map and crowd.
+
+| Check | Result |
+|---|---|
+| The ground of the test levels, native and WebAssembly | The same, to the last bit |
+| Five crowds, native and WebAssembly | Everybody at the same place in every step, to the last bit |
+| Ways on ground of one price against an exact search on the same ground | Never longer |
+| Ways on ground of several prices | 0.16% longer than the best one on average, 3.5% at most |
+| A map and a crowd that are saved in the middle and loaded | Go on exactly as the ones that were not |
+| Damaged files, cut at every place and with changed bytes | Refused, and the map stays as it was |
+| Memory, thread and undefined behaviour checks | Clean |
+
+**Crowds.** The step is 1/60 s and a body has a radius of 0.3 m. Overlap is the deepest of any two, as a part of the sum of their radii.
+
+| Crowd | There | The last one after | Overlap |
+|---|---|---:|---:|
+| 20 through a door | 20 | 16.1 s | 1% |
+| 50 around a corner | 50 | 19.2 s | 0% |
+| 80 in a corridor, half of them against the others | 80 | 52.2 s | 14% |
+| 200 at a crossing, from four sides | 200 | 43.4 s | 1% |
+| 250 across a circle, each to the other side | 250 | 35.0 s | 14% |
+| 100 to one place | 100 | 4.3 s | |
+| 40 with stepping stones near and a bridge further away | 40 | 54.4 s | |
+
+Nobody stood still for longer than 0.9 s on the way. In the last row 18 took the stones and the others the bridge, because the queue counts. Over the stones alone it would take 80 s.
+
+**Speed.** One processor thread. The town has 8 by 8 blocks, 180 m on a side, with 40,000 triangles and 9,090 polygons of ground.
+
+| | Native | WebAssembly |
+|---|---:|---:|
+| 200 people for one frame, median and 99% | 0.05, 0.09 ms | 0.09, 0.12 ms |
+| 1,000 people | 0.38, 0.46 ms | 0.58, 0.68 ms |
+| 2,000 people | 0.88, 1.01 ms | 1.31, 1.42 ms |
+| A way through the town, 94 m on average | 0.04, 0.34 ms | 0.04, 0.41 ms |
+| A tile of ground | 0.42, 2.6 ms | 0.86, 5.3 ms |
+| The whole town at once | 0.22 s | 0.64 s |
+| The baked town, 5.1 MB, from a file | 6.4 ms | 6.8 ms |
+
+The limit is 2 ms of an `update` natively and 4 ms in the browser. There a tile is built in pieces, the longest 2.7 ms. A box that is put into the town is part of the ground after 4 steps, 6 at most. Toy Town takes about 0.15 ms a frame in Chromium.
+
+**Large worlds.** The same town with more blocks, native. `find` spreads a way over several steps, and `path` gives it at once.
+
+| | 180 m | 500 m | 1 km | 2 km |
+|---|---:|---:|---:|---:|
+| Tiles, polygons in thousands | 784, 9 | 6,241, 75 | 24,964, 296 | 96,100, 1,139 |
+| Memory | 2 MB | 20 MB | 79 MB | 307 MB |
+| The longest step after an obstacle, before | 1 ms | 6.7 ms | 18 ms | 78 ms |
+| Now | 0.24 ms | 0.25 ms | 0.22 ms | 0.38 ms |
+| `path` across it, median and 99% | 0.04, 0.35 ms | 0.30, 2.4 ms | 1.2, 9.9 ms | |
+| `find`, the longest step | 0.39 ms | 0.40 ms | 0.48 ms | |
+| Steps for one, median and 99% | 1, 2 | 2, 16 | 7, 46 | |
+
+In WebAssembly the longest step in 500 m was 1.6 ms for `find` and 4.2 ms after an obstacle, whose tile is built on the same thread there. Other work was running on the computer.
+
+**Download.** The TypeScript module has 109 kB with Brotli. The limit was 105. The first version had 103, and the corrections and long searches in parts took the rest.
+
+**Found on the way**
+
+- People kept queueing at the stepping stones of Toy Town after the bridge came down. An agent now looks for a better way when something opens, and a queue has a price.
+- The floor inside of closed houses is ground too, and errands led there. `random` takes a place to start from now, and gives only what can be reached.
+- Detailed models made new obstacles wait for up to four seconds, because the plan expected 27 times the work that a triangle takes.
+- Loading a saved crowd could crash when somebody waited for a link. The new test for queues found it.
+- An independent review with random worlds and random orders found 15 mistakes, most of them on links: an agent that got a new goal, a stop, a load or a changed ground at the wrong moment could hang or crash. Each has a test now. After that, 400 more random worlds ran without a crash. In three of them somebody stood before a place that others had filled.
+- A runner at 8 m/s overshot a sharp corner, came back and overshot it again, for ever. Whoever is past a corner looks for the way from there now.
+
+**Not tried.** Safari, a phone, and levels of more than two kilometres. Moving ground, links that place themselves and ways through air and water come later.
 ## Sun shadows into the distance
 
 25 December 2026 · [Sun shadows](sun-shadows.md#shade-the-distance), `Quality::sunReach` · RTX 4090, Direct3D 12 and Chromium · [Plan and limits](engineering/shadows.md#shadows-into-the-distance)

@@ -1,4 +1,4 @@
-# The renderer as one WebAssembly module with typed bindings, for the npm package, and sound and input as two more.
+# The renderer as one WebAssembly module with typed bindings, for the npm package, and one more for each optional part.
 # Build it with `make npm`. See docs/typescript.md.
 cmake_minimum_required(VERSION 3.28)
 project(RaySynapsePackage LANGUAGES CXX)
@@ -18,6 +18,7 @@ set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_SOUND ON)
 set(ENGINE_BUILD_INPUT ON)
 set(ENGINE_BUILD_SAVE ON)
+set(ENGINE_BUILD_NAVIGATION ON)
 set(ENGINE_ASSETS_THIN_FEATURES OFF CACHE BOOL "" FORCE) # Nothing in the package asks for them.
 set(BUILD_TESTING OFF)
 add_subdirectory("${root}/engine" engine)
@@ -37,8 +38,8 @@ target_link_options(raysynapse PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEM
     --no-entry)
 
 # A page without sound downloads nothing of this one, and a page with sound alone nothing of the other.
-# The same holds for input and for saves.
-function(small_module name memory methods)
+# The same holds for the others. Pathfinding also runs in a worker.
+function(small_module name memory methods where)
     add_executable(raysynapse-${name} ${name}.cpp)
     set_source_files_properties(${name}.cpp PROPERTIES COMPILE_OPTIONS -Os)
     target_compile_features(raysynapse-${name} PRIVATE cxx_std_23)
@@ -46,13 +47,14 @@ function(small_module name memory methods)
     target_link_libraries(raysynapse-${name} PRIVATE engine::${name} embind)
     set_target_properties(raysynapse-${name} PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF RUNTIME_OUTPUT_DIRECTORY "${output}")
     target_link_options(raysynapse-${name} PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sINITIAL_MEMORY=${memory}
-        -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0 --closure 1
+        -sENVIRONMENT=${where} -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0 --closure 1
         -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=${methods}HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount,stackSave,stackRestore
         --no-entry)
 endfunction()
-small_module(sound 4MB "")
-small_module(input 1MB "specialHTMLTargets,")
-small_module(save 1MB "")
+small_module(sound 4MB "" web)
+small_module(input 1MB "specialHTMLTargets," web)
+small_module(save 1MB "" web)
+small_module(navigation 4MB "" web,worker)
 
 # Shader programs stay outside the module, in one file for each group of settings. The library
 # fetches the groups that the chosen quality draws with. src/shaders.ts names the same groups.

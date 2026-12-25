@@ -1,0 +1,529 @@
+// Crowds in places where they go wrong: doors, corners, corridors, crossings, and goals that all want.
+#include "crowd.hpp"
+#include "test-scenes.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+#include <string_view>
+
+using namespace engine::navigation;
+
+#define CHECK(...) \
+    do { \
+        if (!(__VA_ARGS__)) { \
+            std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); \
+            std::exit(1); \
+        } \
+    } while (false)
+
+namespace {
+constexpr float tick = 1.f / 30;
+float flat(glm::vec3 v) { return std::sqrt(v.x * v.x + v.z * v.z); }
+struct Dice { // The same on every platform.
+    std::uint32_t state = 1;
+    float operator()() {
+        state = state * 1664525 + 1013904223;
+        return float(state >> 8) / 16777216.f;
+    }
+};
+struct Actor {
+    glm::vec3 at, goal;
+};
+struct Scene {
+    test::Level level;
+    std::vector<Actor> actors;
+    void floor(float x0, float z0, float x1, float z1, float y = 0) { test::box(level, {}, {x0, y - .5f, z0}, {x1, y, z1}); }
+    void wall(float x0, float z0, float x1, float z1) { test::box(level, {}, {x0, 0, z0}, {x1, 3, z1}); }
+    void grid(int across, int down, glm::vec3 centre, float gap, glm::vec3 shift) {
+        for (int i = 0; i < across * down; ++i) {
+            const auto at = centre + glm::vec3(float(i % across) - float(across - 1) / 2, 0, float(i / across) - float(down - 1) / 2) * gap;
+            actors.push_back({at, at + shift});
+        }
+    }
+    void load(Map& map) const {
+        map.add({.points = level.points, .indices = level.indices});
+        map.finish();
+    }
+};
+struct Result {
+    float last = 0, overlap = 0, still = 0; // Seconds, parts of a radius, and seconds.
+    std::uint64_t sum = 14695981039346656037u;
+};
+// Walks until all are there. Nobody leaves the ground, walks through another one for long, or stands still in between.
+Result walk(const Scene& scene, const char* name, float most, float overlap, float stand, float beside, std::uint64_t sum) {
+    Map map({.threads = 0});
+    scene.load(map);
+    Crowd crowd(map);
+    std::vector<Member> all;
+    for (const auto& one : scene.actors)
+        all.push_back(crowd.add({.at = one.at}));
+    for (std::size_t i = 0; i < all.size(); ++i)
+        crowd.go(all[i], scene.actors[i].goal);
+    Result out;
+    std::vector<float> stood(all.size());
+    for (int step = 1; float(step) * tick < most + 1; ++step) {
+        map.update(), crowd.update(tick);
+        const auto agents = crowd.agents();
+        bool moving = false;
+        for (std::size_t i = 0; i < agents.size(); ++i) {
+            const auto& a = agents[i];
+            const auto ground = map.nearest(a.at, {.side = .05f, .up = .3f, .down = .3f});
+            CHECK(ground);
+            const bool under = a.doing != Doing::arrived;
+            moving = moving || under;
+            stood[i] = under && flat(a.velocity) < .1f ? stood[i] + tick : 0;
+            out.still = std::max(out.still, stood[i]);
+            CHECK(a.doing != Doing::stopped && a.why == Why::nothing);
+            for (std::size_t j = i + 1; j < agents.size(); ++j)
+                out.overlap = std::max(out.overlap, (.6f - flat(agents[j].at - a.at)) / .3f);
+            std::uint32_t bits[2];
+            std::memcpy(bits, &a.at.x, 4), std::memcpy(bits + 1, &a.at.z, 4);
+            for (const auto part : bits)
+                out.sum = (out.sum ^ part) * 1099511628211u;
+        }
+        if (!moving)
+            break;
+        out.last = float(step) * tick;
+    }
+    std::printf("  %-10s %3zu there after %4.1f s, overlap %2.0f%%, longest stand %.1f s, %016llx\n", name, all.size(), double(out.last), double(out.overlap) * 100, double(out.still), static_cast<unsigned long long>(out.sum));
+    CHECK(out.last < most && out.overlap < overlap && out.still < stand);
+    CHECK(out.sum == sum); // The same steps on every platform. A change to how crowds move changes it.
+    // Those who were pushed away walk back, and then all of them rest.
+    int still = 0, step = 0;
+    for (; still < 60 && step < 60 * 30; ++step) {
+        map.update(), crowd.update(tick);
+        still = std::ranges::all_of(crowd.agents(), [](const Agent& a) { return a.doing == Doing::arrived && flat(a.velocity) < .05f; }) ? still + 1 : 0;
+    }
+    float away = 0;
+    for (std::size_t i = 0; i < all.size(); ++i)
+        away = std::max(away, flat(crowd.state(all[i]).at - scene.actors[i].goal));
+    std::printf("             at rest %.1f s later, at most %.2f m beside the goal\n", double(float(step) * tick), double(away));
+    CHECK(still == 60 && away < beside);
+    return out;
+}
+
+void door() {
+    Scene s;
+    s.floor(-14, -8, 14, 8), s.wall(-.15f, -8, .15f, -.6f), s.wall(-.15f, .6f, .15f, 8);
+    s.grid(5, 2, {-6, 0, 0}, 1.1f, {12, 0, 0}), s.grid(5, 2, {6, 0, 0}, 1.1f, {-12, 0, 0});
+    const auto first = walk(s, "door", 40, .2f, 4, .8f, 0x3c298a93c0476965);
+    CHECK(walk(s, "again", 40, .2f, 4, .8f, 0x3c298a93c0476965).sum == first.sum);
+}
+void corner() {
+    Scene s;
+    s.floor(-16, -16, 4, 4), s.wall(-16, -16, 0, 0);
+    for (int i = 0; i < 28; ++i)
+        s.actors.push_back({{-15 + float(i / 4) * .9f, 0, .6f + float(i % 4) * .85f}, {.6f + float(i % 4) * .85f, 0, -15 + float(6 - i / 4) * .9f}});
+    walk(s, "corner", 30, .2f, 4, 2, 0xfd14224ab42833fe);
+}
+void corridor() {
+    Scene s;
+    s.floor(-20, -2, 20, 2);
+    for (int i = 0; i < 40; ++i) {
+        const float side = i % 2 ? 1.f : -1.f, far = float(i / 8) * .9f, z = float(i / 2 % 4) * .9f - 1.35f;
+        s.actors.push_back({{side * (8 + far), 0, z}, {-side * (8 + float(4 - i / 8) * .9f), 0, z}});
+    }
+    walk(s, "corridor", 60, .25f, 6, 2, 0x632708a483b72a5a);
+}
+void crossing() {
+    Scene s;
+    s.floor(-18, -18, 18, 18), s.grid(7, 7, {-10, 0, 0}, 1, {20, 0, 0}), s.grid(7, 7, {0, 0, -10}, 1, {0, 0, 20});
+    walk(s, "crossing", 40, .2f, 4, 2, 0x16ed7835aa4c1b87);
+}
+void circle() {
+    Scene s;
+    s.floor(-12, -12, 12, 12);
+    for (int i = 0; i < 50; ++i) {
+        const float a = 6.2831853f * float(i) / 50;
+        const glm::vec3 at(test::cosine(a) * 7.5f, 0, test::sine(a) * 7.5f);
+        s.actors.push_back({at, -at});
+    }
+    walk(s, "circle", 30, .2f, 4, .5f, 0xbd0f15acc7e1a613);
+}
+void oneGoal() { // As near as there is room, and then at rest.
+    Scene s;
+    s.floor(-14, -14, 14, 14), s.grid(6, 6, {0, 0, 0}, 3, {0, 0, 0});
+    Map map({.threads = 0});
+    s.load(map);
+    Crowd crowd(map);
+    for (const auto& one : s.actors)
+        crowd.go(crowd.add({.at = one.at}), {0, 0, 0});
+    for (int i = 0; i < 30 * 30; ++i)
+        map.update(), crowd.update(tick);
+    for (const auto& a : crowd.agents())
+        CHECK(a.doing == Doing::arrived && flat(a.at) < 4.5f && flat(a.velocity) < .05f);
+    // Together: each has its own place around the goal, and they arrive at the same time.
+    std::vector<Member> all;
+    for (const auto& a : crowd.agents())
+        all.push_back(a.member);
+    crowd.go(all, {8, 0, 8});
+    for (int i = 0; i < 30 * 30; ++i)
+        map.update(), crowd.update(tick);
+    for (const auto& a : crowd.agents())
+        CHECK(a.doing == Doing::arrived && flat(a.at - glm::vec3(8, 0, 8)) < 5);
+}
+void changingWorld() {
+    Scene s;
+    s.floor(-10, -6, 10, 6), s.wall(-.2f, -6, .2f, -4), s.wall(-.2f, -2, .2f, 2), s.wall(-.2f, 4, .2f, 6);
+    Map map({.threads = 0});
+    s.load(map);
+    const auto near = map.door(box({.4f, 2, 2.2f}), {.at = {0, 1, -3}}), far = map.door(box({.4f, 2, 2.2f}), {.at = {0, 1, 3}});
+    map.open(near, true), map.open(far, true), map.finish();
+    Crowd crowd(map);
+    const auto one = crowd.add({.at = {-6, 0, -3}});
+    const auto run = [&](float seconds) {
+        for (float t = 0; t < seconds; t += tick)
+            map.update(), crowd.update(tick);
+    };
+    crowd.go(one, {6, 0, -3}), run(1);
+    map.open(near, false); // In front of its nose. It takes the other one.
+    run(6);
+    CHECK(crowd.state(one).doing == Doing::arrived && flat(crowd.state(one).at - glm::vec3(6, 0, -3)) < .2f);
+    map.open(far, false), crowd.go(one, {-6, 0, 0}), run(6);
+    CHECK(crowd.state(one).doing == Doing::stopped && crowd.state(one).why == Why::unreachable && crowd.state(one).at.x > 0);
+    map.open(far, true), crowd.go(one, {-6, 0, 0}), run(1);
+    const auto crate = map.block(box({1.5f, 2, 12}), {.at = {-3, 1, 0}}); // The whole width, while it walks.
+    run(6);
+    CHECK(crowd.state(one).doing == Doing::stopped && crowd.state(one).at.x > -2.5f);
+    map.remove(crate), run(1), crowd.go(one, {-6, 0, 0}), run(6);
+    CHECK(crowd.state(one).doing == Doing::arrived);
+    crowd.go(one, {90, 0, 0}), run(8); // Beyond the edge of the world.
+    CHECK(crowd.state(one).doing == Doing::stopped && crowd.state(one).why == Why::unreachable && crowd.state(one).at.x > 9);
+    // Handles of somebody who left do nothing.
+    crowd.remove(one), crowd.go(one, {0, 0, 0}), crowd.stop(one), run(.1f);
+    CHECK(crowd.agents().empty() && crowd.state(one).tag == 0);
+}
+void ladders() {
+    Scene s;
+    s.floor(0, 0, 10, 6), s.floor(0, 10, 10, 16, 4);
+    Map map({.threads = 0});
+    s.load(map);
+    const auto ladder = map.link({.from = {5, 0, 5}, .to = {5, 4, 11}, .seconds = 1.5f, .kind = 4});
+    map.update();
+    Crowd crowd(map);
+    std::vector<Member> up, down;
+    for (int i = 0; i < 4; ++i)
+        up.push_back(crowd.add({.at = {2 + float(i) * 2, 0, 2}, .tag = std::uint64_t(i)})), down.push_back(crowd.add({.at = {2 + float(i) * 2, 4, 14}}));
+    for (int i = 0; i < 4; ++i)
+        crowd.go(up[std::size_t(i)], {2 + float(i) * 2, 4, 13}), crowd.go(down[std::size_t(i)], {2 + float(i) * 2, 0, 3});
+    int begun = 0;
+    for (int i = 0; i < 40 * 30; ++i) {
+        map.update(), crowd.update(tick);
+        for (const auto& one : crowd.crossings()) {
+            CHECK(one.link == ladder && one.kind == 4 && std::abs(one.seconds - 1.5f) < 1e-4f);
+            ++begun;
+        }
+        CHECK(std::ranges::count(crowd.agents(), Doing::crossing, &Agent::doing) <= 1); // It has room for one.
+    }
+    CHECK(begun == 8);
+    for (const auto& a : crowd.agents())
+        CHECK(a.doing == Doing::arrived);
+    // The game plays the climb itself.
+    const auto slow = crowd.add({.at = {5, 0, 3}, .crosses = false});
+    crowd.go(slow, {5, 4, 14});
+    for (int i = 0; i < 5 * 30; ++i)
+        map.update(), crowd.update(tick);
+    CHECK(crowd.state(slow).doing == Doing::crossing);
+    crowd.finish(slow);
+    for (int i = 0; i < 5 * 30; ++i)
+        map.update(), crowd.update(tick);
+    CHECK(crowd.state(slow).at.y > 3.9f && crowd.state(slow).doing != Doing::crossing);
+}
+void orders() { // What a game can ask for at a bad moment: on a link, beside one, or right after the ground has changed.
+    Scene s;
+    s.floor(0, 0, 10, 10), s.floor(13, 0, 40, 10);
+    struct World {
+        Map map{Settings{.threads = 0}};
+        Link link, far;
+        Crowd crowd{map};
+        void run(float seconds) {
+            for (int i = 0; float(i) * tick < seconds; ++i)
+                map.update(), crowd.update(tick);
+        }
+        void until(Member member, Doing doing) {
+            for (int i = 0; crowd.state(member).doing != doing; ++i) {
+                CHECK(i < 600);
+                run(tick);
+            }
+        }
+        std::ptrdiff_t on() const { return std::ranges::count(crowd.agents(), Doing::crossing, &Agent::doing); }
+        explicit World(const Scene& scene, float seconds = 2, unsigned room = 1) {
+            scene.load(map);
+            link = map.link({.from = {9, 0, 5}, .to = {14, 0, 5}, .seconds = seconds, .room = room});
+            far = map.link({.from = {5, 0, 9}, .to = {18, 0, 9}, .seconds = 1, .kind = 1});
+            map.open(far, false), map.update();
+        }
+    };
+    const glm::vec3 west(4, 0, 5), east(30, 0, 5);
+    { // Who is followed leaves the game while the other one is on a link. That is free again afterwards.
+        World w(s);
+        const auto leader = w.crowd.add({.at = east}), dog = w.crowd.add({.at = west});
+        w.crowd.follow(dog, leader), w.until(dog, Doing::crossing), w.run(.3f);
+        w.crowd.remove(leader), w.run(3);
+        CHECK(w.crowd.state(dog).at.x > 13.5f && w.crowd.state(dog).doing == Doing::arrived);
+        w.crowd.go(dog, east), w.run(8), w.crowd.go(dog, west), w.run(16);
+        CHECK(w.crowd.state(dog).doing == Doing::arrived && w.crowd.state(dog).at.x < 5);
+    }
+    { // A load, a changed ground and a stop on a link.
+        World w(s);
+        const auto one = w.crowd.add({.at = west});
+        w.crowd.go(one, {14.3f, 0, 5}), w.until(one, Doing::crossing), w.run(.3f);
+        CHECK(w.crowd.restore(w.crowd.save()));
+        w.run(3);
+        CHECK(w.crowd.state(one).doing == Doing::arrived);
+        w.crowd.go(one, west), w.until(one, Doing::crossing);
+        const auto crate = w.map.block(box({3, 2, 3}), {.at = {30, 1, 5}});
+        w.run(.3f), w.crowd.stop(one), w.run(4);
+        CHECK(std::abs(w.crowd.state(one).at.x - 9) < .3f && w.crowd.state(one).doing == Doing::arrived);
+        w.map.remove(crate), w.map.finish();
+        w.crowd.go(one, west), w.run(4); // Before the crowd has seen the new ground.
+        CHECK(w.crowd.state(one).doing == Doing::arrived);
+        (void)w.map.block(box({22, 2, 22}), {.at = {5, 1, 5}}), w.map.finish();
+        w.crowd.go(one, {5, 0, 6}), w.run(1);
+        CHECK(w.crowd.state(one).doing == Doing::stopped && w.crowd.state(one).why == Why::noGround);
+    }
+    { // Another goal just before a link. No place in its queue is kept.
+        World w(s);
+        const auto one = w.crowd.add({.at = west});
+        w.crowd.go(one, east);
+        while (w.crowd.state(one).at.x < 7.6f)
+            w.run(tick);
+        w.crowd.go(one, {2, 0, 8}), w.run(5);
+        w.map.open(w.far, true), w.map.open(w.link, false), w.crowd.go(one, east), w.run(16);
+        CHECK(w.crowd.state(one).at.x > 29);
+        w.map.open(w.far, false), w.map.open(w.link, true), w.crowd.go(one, west), w.run(16);
+        CHECK(w.crowd.state(one).doing == Doing::arrived && w.crowd.state(one).at.x < 5);
+    }
+    { // Somebody heavy stands right in front of the link.
+        World w(s);
+        const auto rock = w.crowd.add({.at = {9, 0, 5}, .weight = 1000}), one = w.crowd.add({.at = west});
+        w.crowd.go(one, east), w.run(20);
+        CHECK(w.crowd.state(one).at.x > 28 && w.crowd.state(rock).at.x < 9.5f);
+    }
+    for (const unsigned room : {1u, 3u}) // New goals all the time, and never more on a link than it has room for.
+        for (const int every : {1, 7}) {
+            World w(s, 3, room);
+            std::vector<Member> all;
+            for (int i = 0; i < 6; ++i)
+                all.push_back(w.crowd.add({.at = {2 + float(i % 3), 0, 4 + float(i / 3) * 2}}));
+            std::ptrdiff_t most = 0;
+            for (int i = 0; i < 30 * 30; ++i) {
+                w.map.update();
+                if (i % every == 0)
+                    for (const auto one : all)
+                        w.crowd.go(one, {20 + float(i) * .015f, 0, 5}, {.stop = 1});
+                w.crowd.update(tick), most = std::max(most, w.on());
+            }
+            CHECK(std::size_t(most) == room);
+            for (const auto one : all)
+                CHECK(w.crowd.state(one).at.x > 14);
+        }
+    { // A goal in every step, at the worst moment, still gets them around walls. And of a group one is left.
+        Scene rooms;
+        rooms.floor(0, 0, 30, 40);
+        for (int i = 1; i < 4; ++i)
+            rooms.wall(float(i % 2) * 2, float(i) * 10, 28 + float(i % 2) * 2, float(i) * 10 + .5f);
+        Map map({.searched = 256, .threads = 0});
+        rooms.load(map);
+        Crowd crowd(map);
+        std::vector<Member> all;
+        for (int i = 0; i < 40; ++i)
+            all.push_back(crowd.add({.at = {2 + float(i % 20), 0, 2 + float(i / 20)}}));
+        for (int i = 0; i < 50 * 30; ++i) {
+            map.update();
+            for (const auto one : all)
+                crowd.go(one, {15, 0, 35 + float(i % 2) * .01f}, {.stop = 3});
+            crowd.update(tick);
+        }
+        for (const auto& a : crowd.agents())
+            CHECK(a.at.z > 29);
+        const std::array pair{all[0], all[1]};
+        crowd.remove(all[0]), crowd.go(pair, {5, 0, 32});
+        for (int i = 0; i < 10 * 30; ++i)
+            map.update(), crowd.update(tick);
+        CHECK(flat(crowd.state(all[1]).at - glm::vec3(5, 0, 32)) < 1);
+        crowd.place(all[1], {1e12f, 0, 0}), crowd.update(tick);
+    }
+    { // Pushed away after a stop, it goes back to where it stood, also if a door opens meanwhile.
+        Scene hall;
+        hall.floor(0, 0, 40, 10), hall.wall(6, 0, 30, 4.4f), hall.wall(6, 5.6f, 30, 10);
+        Map map({.threads = 0});
+        hall.load(map);
+        const auto door = map.door(box({.5f, 2, 1}), {.at = {38, 1, 1}});
+        map.finish();
+        Crowd crowd(map);
+        const auto run = [&](int steps) { for (int i = 0; i < steps; ++i) map.update(), crowd.update(tick); };
+        const auto one = crowd.add({.at = {5, 0, 5}});
+        crowd.go(one, {35, 0, 5}), run(60), crowd.stop(one);
+        const auto post = crowd.state(one).at;
+        const auto player = crowd.add({.at = post - glm::vec3(3, 0, 0), .weight = 1000, .driven = true});
+        for (int i = 0; i < 140; ++i)
+            crowd.moved(player, post + glm::vec3(float(i) * .05f - 3, 0, 0), {1.5f, 0, 0}), run(1);
+        CHECK(crowd.state(one).at.x > post.x + 2);
+        crowd.remove(player);
+        for (int i = 0; i < 300 && !(flat(crowd.state(one).velocity) > 2); ++i)
+            run(1);
+        map.open(door, true);
+        for (int i = 0; i < 600; ++i) {
+            run(1);
+            CHECK(crowd.state(one).at.x < post.x + 5);
+        }
+        CHECK(flat(crowd.state(one).at - post) < .3f);
+    }
+    for (const float speed : {1.5f, 5.f, 8.f}) { // Alone, to where no way leads, with walls around. It gets as far as it can, and stops there.
+        std::uint32_t seed = 5;
+        const auto in = [&](float a, float b) { return seed = seed * 1664525 + 1013904223, a + (b - a) * float(seed >> 8) / 16777216.f; };
+        for (int level = 0; level < 6; ++level) {
+            Scene field;
+            field.floor(0, 0, 30, 30), field.floor(50, 0, 60, 60);
+            for (int i = 0; i < 8; ++i) {
+                const float x = in(1, 26), z = in(1, 26), wide = in(.5f, 4), deep = in(.5f, 4);
+                field.wall(x, z, x + wide, z + deep);
+            }
+            Map map({.threads = 0});
+            field.load(map);
+            for (int i = 0; i < 20; ++i) {
+                const float x = in(1, 29), z = in(1, 29), toX = in(31, 60), toZ = in(-5, 60);
+                Crowd crowd(map);
+                const auto one = crowd.add({.at = {x, 0, z}, .speed = speed});
+                crowd.go(one, {toX, 0, toZ});
+                for (int k = 0; k < 60 * 30 && crowd.state(one).doing == Doing::going; ++k)
+                    map.update(), crowd.update(tick);
+                CHECK(crowd.state(one).doing == Doing::stopped);
+            }
+        }
+    }
+}
+void queues() { // Two ways over a river: stones for one at a time, and a bridge 24 metres further on.
+    for (const bool open : {false, true}) {
+        Scene s;
+        s.floor(0, 0, 34, 10), s.floor(0, 14, 34, 24), s.floor(28, 9, 31, 15);
+        Map map({.threads = 0});
+        s.load(map);
+        const auto bridge = map.door(box({3, 2, 3}), {.at = {29.5f, 0, 12}});
+        map.link({.from = {4, 0, 9.6f}, .to = {4, 0, 14.4f}, .seconds = 2});
+        map.open(bridge, open), map.finish();
+        std::optional<Crowd> crowd(map);
+        std::vector<Member> all;
+        for (int i = 0; i < 40; ++i)
+            all.push_back(crowd->add({.at = {1.5f + float(i % 8) * .8f, 0, 2 + float(i / 8) * .8f}, .speed = 2}));
+        for (int i = 0; i < 40; ++i)
+            crowd->go(all[std::size_t(i)], {1.5f + float(i % 8) * .8f, 0, 18 + float(i / 8) * .8f});
+        unsigned hops = 0;
+        int last = 0;
+        const auto arrived = [&] { return std::ranges::count(crowd->agents(), Doing::arrived, &Agent::doing); };
+        for (int i = 0; i < 120 * 30 && arrived() < 40; ++i, last = i) {
+            if (i == 10 * 30)
+                map.open(bridge, true);
+            map.update(), crowd->update(tick);
+            hops += unsigned(crowd->crossings().size());
+        }
+        std::printf("  %s: %u over the stones, all there after %.1f s\n", open ? "both ways open" : "the bridge opens after 10 s", hops, double(last) * double(tick));
+        // Forty over the stones take 80 seconds, and forty over the bridge about 30.
+        CHECK(arrived() == 40 && hops >= 3 && hops <= 24 && last < 60 * 30);
+        // A crowd that is gone leaves no queue behind.
+        for (const auto one : all)
+            crowd->go(one, {4, 0, 5});
+        for (int i = 0; i < 12 * 30; ++i)
+            map.update(), crowd->update(tick);
+        const float busy = map.path({4, 0, 16}, {4, 0, 8}).seconds;
+        crowd.reset();
+        const float quiet = map.path({4, 0, 16}, {4, 0, 8}).seconds;
+        CHECK(busy > quiet + 1 && quiet < 5);
+    }
+}
+void others() { // Bodies that the game moves, and those who follow.
+    Scene s;
+    s.floor(-10, -10, 10, 10);
+    Map map({.threads = 0});
+    s.load(map);
+    Crowd crowd(map);
+    const auto player = crowd.add({.at = {0, 0, 0}, .weight = 1000, .driven = true}), dog = crowd.add({.at = {-3, 0, 0}, .speed = 5});
+    crowd.go(dog, {3, 0, 4}); // Whoever asks at once gets no old answer.
+    CHECK(crowd.state(dog).doing == Doing::going && std::abs(crowd.state(dog).left - std::hypot(6.f, 4.f)) < .1f);
+    crowd.stop(dog);
+    CHECK(crowd.state(dog).doing == Doing::standing && crowd.state(dog).left == 0);
+    crowd.follow(dog, player);
+    glm::vec3 at(0);
+    for (int i = 0; i < 10 * 30; ++i) {
+        const glm::vec3 velocity = i < 60 ? glm::vec3(3, 0, 0) : i < 120 ? glm::vec3(0, 0, -3) : glm::vec3(0);
+        at += velocity * tick;
+        crowd.moved(player, at, velocity);
+        map.update(), crowd.update(tick);
+        CHECK(flat(crowd.state(player).at - at) < .01f);
+    }
+    const float away = flat(crowd.state(dog).at - at);
+    CHECK(away > .5f && away < 2.2f && flat(crowd.state(dog).velocity) < .1f);
+    // The player walks through a standing one, who makes way.
+    crowd.stop(dog);
+    const auto there = crowd.state(dog).at;
+    const auto way = (there - at) * (1 / away);
+    for (int i = 0; i < 60; ++i) {
+        at += way * (2 * tick), crowd.moved(player, at, way * 2.f), map.update(), crowd.update(tick);
+        CHECK(flat(crowd.state(dog).at - at) > .45f);
+    }
+}
+void saves() {
+    Scene s;
+    s.floor(-12, -8, 12, 8), s.wall(-.15f, -8, .15f, -1), s.wall(-.15f, 1, .15f, 8), s.floor(-12, 12, 12, 18, 3);
+    s.grid(4, 3, {-6, 0, 0}, 1.1f, {12, 0, 0}), s.grid(4, 3, {6, 0, 0}, 1.1f, {-12, 0, 0});
+    const auto fill = [&](Map& map) {
+        s.load(map);
+        map.link({.from = {4, 0, 7}, .to = {4, 3, 13}, .seconds = 3}), map.update();
+    };
+    Map map({.threads = 0}), other({.threads = 0});
+    fill(map), fill(other);
+    Crowd crowd(map), copy(other);
+    for (const auto& one : s.actors)
+        crowd.go(crowd.add({.at = one.at, .tag = 7}), one.goal);
+    const auto climber = crowd.add({.at = {4, 0, 5}}), climbing = crowd.add({.at = {4, 0, 6.8f}});
+    crowd.go(climber, {4, 3, 16}), crowd.go(climbing, {6, 3, 16});
+    for (int i = 0; i < 75; ++i)
+        map.update(), crowd.update(tick);
+    CHECK(crowd.state(climbing).doing == Doing::crossing);
+    const auto bytes = crowd.save();
+    CHECK(copy.restore(bytes) && copy.agents().size() == crowd.agents().size() && copy.save().size() == bytes.size());
+    for (std::size_t i = 0; i < copy.agents().size(); ++i) {
+        const auto &a = crowd.agents()[i], &b = copy.agents()[i];
+        CHECK(a.at == b.at && a.velocity == b.velocity && a.doing == b.doing && a.tag == b.tag && a.member.number == b.member.number);
+    }
+    for (int i = 0; i < 30 * 30; ++i)
+        map.update(), other.update(), crowd.update(tick), copy.update(tick);
+    for (const auto* one : {&crowd, &copy})
+        for (const auto& a : one->agents())
+            CHECK(a.doing == Doing::arrived);
+    CHECK(copy.state({climber.number, copy.id()}).at.y > 2.9f);
+    // Two that load the same bytes go on alike.
+    Map third({.threads = 0});
+    fill(third);
+    Crowd twin(third);
+    CHECK(copy.restore(bytes) && twin.restore(bytes));
+    for (int i = 0; i < 300; ++i)
+        other.update(), third.update(), copy.update(tick), twin.update(tick);
+    CHECK(copy.save() == twin.save());
+    const auto before = copy.save();
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        auto damaged = bytes;
+        damaged[i] ^= std::byte(4);
+        CHECK(!copy.restore(damaged) && !copy.restore(std::span(bytes).first(i)));
+    }
+    CHECK(copy.save() == before);
+}
+struct Part {
+    std::string_view name;
+    void (*run)();
+};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"others", others}, {"saves", saves}};
+} // namespace
+
+int main(int count, char** names) { // All parts, or those that are named.
+    int done = 0;
+    for (const auto& part : parts)
+        if (count < 2 || std::any_of(names + 1, names + count, [&](const char* name) { return part.name == name; }))
+            part.run(), std::printf("%.*s\n", int(part.name.size()), part.name.data()), ++done;
+    CHECK(done > 0);
+    std::puts("crowd tests passed");
+}

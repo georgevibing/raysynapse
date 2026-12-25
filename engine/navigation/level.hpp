@@ -1,0 +1,150 @@
+#pragma once
+// A map from a level: its models are the ground, and the custom properties of its nodes say the rest.
+//
+//     engine::navigation::Map map;
+//     engine::navigation::LevelGround ground(level.file(), map, {.kinds = {"ground", "mud", "road"}});
+//     map.finish();
+//     map.open(ground.door("Gate"), true);
+//
+// In Blender they are Object Properties > Custom Properties. On a node with a model:
+//
+//     ground     A name of LevelRules::kinds, or `wall` for what only stands in the way, or `none` to leave it out.
+//                Left out as well is what moves or stops nobody for engine::physics: a node with a mass, driven, breaks,
+//                a trigger, or the collider none.
+//
+// On an empty, which takes a box of twice its scale, as a cube-shaped empty shows it:
+//
+//     ground     The kind of the ground in the box.
+//     door       true, or a number for Door keys: whoever has one of these bits in Who::keys goes through when it is shut.
+//     open       true for a door that is open at first.
+//     link       The name of the node where a jump, a ladder or a lift goes to from here. With `seconds`, `kind`, `room`
+//                and `oneway`, as in LinkSettings.
+//
+// CMake: engine::navigation and engine::stage.
+
+#include "../stage/level.hpp"
+#include "scene.hpp"
+
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+namespace engine::navigation {
+struct LevelRules {
+    std::vector<std::string> kinds;  // The names of the kinds of ground, from kind 0 on.
+    glm::mat4 at{1};                 // Where the level is. Without scale.
+    bool triangles = true;           // False when Map::load() has read them from a baked file.
+};
+class LevelGround {
+    std::unordered_map<std::string, Door> doors;
+    std::unordered_map<std::string, Link> links;
+    std::unordered_map<std::string, Zone> zones;
+    std::vector<Ground> grounds;
+
+    static bool on(const stage::LevelNode& node, std::string_view key) {
+        const auto* p = node.property(key);
+        return p && (p->flag || p->number != 0 || (!p->text.empty() && p->text != "false"));
+    }
+    static std::invalid_argument wrong(const stage::LevelNode& node, const std::string& what) { return std::invalid_argument("Navigation: The node " + node.name + " " + what); }
+    static float number(const stage::LevelNode& node, std::string_view key, float otherwise) {
+        const auto* p = node.property(key);
+        if (!p)
+            return otherwise;
+        if (p->type != stage::LevelProperty::Type::number)
+            throw wrong(node, "has " + std::string(key) + ", which has to be a number");
+        return float(p->number);
+    }
+    template <class T> static T named(const std::unordered_map<std::string, T>& all, std::string_view name) {
+        const auto found = all.find(std::string(name));
+        return found == all.end() ? T{} : found->second;
+    }
+
+  public:
+    // Reads the level and puts it into the map, which builds it in update() or finish(). Throws std::invalid_argument
+    // with the name of the node that says something wrong.
+    LevelGround(const stage::LevelFile& level, Map& map, const LevelRules& rules = {}) {
+        std::unordered_map<std::int32_t, render::Scene> models; // Each is read once.
+        std::vector<bool> loose(level.nodes.size());            // It moves, and so does everything below it.
+        for (std::size_t n = 0; n < level.nodes.size(); ++n) {
+            const auto& node = level.nodes[n];
+            const auto place = rules.at * node.world;
+            const auto* says = node.property("ground");
+            const auto* solid = node.property("collider");
+            loose[n] = (node.parent >= 0 && loose[std::size_t(node.parent)]) || node.property("mass") || on(node, "driven") || node.property("breaks");
+            std::uint8_t kind = 0;
+            const bool wall = says && says->text == "wall", none = says && says->text == "none";
+            if (says && !wall && !none) {
+                const auto found = std::ranges::find(rules.kinds, says->text);
+                if (found == rules.kinds.end() || found - rules.kinds.begin() >= std::ptrdiff_t(kinds))
+                    throw wrong(node, "has the ground \"" + says->text + "\". It can be wall, none or a name of LevelRules::kinds");
+                kind = std::uint8_t(found - rules.kinds.begin());
+            }
+            if (node.model >= 0) {
+                if (!rules.triangles || none || (!says && (loose[n] || on(node, "trigger") || (solid && solid->text == "none"))))
+                    continue;
+                auto known = models.find(node.model);
+                if (known == models.end())
+                    known = models.emplace(node.model, level.scene(std::size_t(node.model))).first;
+                if (std::ranges::none_of(known->second.draws, [](const auto& draw) { return draw.indexCount > 0; }))
+                    continue;
+                grounds.push_back(map.add(meshOf(known->second, place).as(kind, !wall)));
+                continue;
+            }
+            // The box of an empty, or the place where a link begins.
+            Pose pose{.at = glm::vec3(place[3])};
+            glm::vec3 size(0);
+            glm::mat3 turn(1);
+            for (int axis = 0; axis < 3; ++axis) {
+                size[axis] = glm::length(glm::vec3(place[axis]));
+                if (size[axis] > 0)
+                    turn[axis] = glm::vec3(place[axis]) / size[axis];
+            }
+            if (glm::determinant(turn) < 0)
+                turn[0] = -turn[0];
+            pose.turn = glm::quat_cast(turn);
+            const auto room = [&] {
+                if (!(std::min({size.x, size.y, size.z}) > 0))
+                    throw wrong(node, "has no size");
+                return box(size * 2.f);
+            };
+            if (says && !none && !wall && !node.property("door"))
+                zones[node.name] = map.mark(room(), pose, kind);
+            else if (wall)
+                map.block(room(), pose);
+            if (const auto* door = node.property("door"); door && (on(node, "door") || door->type == stage::LevelProperty::Type::number)) {
+                const auto made = map.door(room(), pose, door->type == stage::LevelProperty::Type::number ? std::uint32_t(door->number) : 0);
+                map.open(made, on(node, "open"));
+                doors[node.name] = made;
+            }
+            if (const auto* link = node.property("link")) {
+                const auto* to = level.node(link->text);
+                if (!to)
+                    throw wrong(node, "links to \"" + link->text + "\", and the level has no node with this name");
+                LinkSettings set{.from = pose.at, .to = glm::vec3(rules.at * to->world[3])};
+                set.seconds = number(node, "seconds", 1);
+                const float use = number(node, "kind", 0), most = number(node, "room", 1);
+                if (use < 0 || use > 31 || most < 1 || !(set.seconds >= 0))
+                    throw wrong(node, "has a link with a kind that is not 0 to 31, or with room or seconds below 0");
+                set.kind = std::uint8_t(use), set.room = unsigned(most), set.both = !on(node, "oneway");
+                links[node.name] = map.link(set);
+            }
+        }
+    }
+    // What the map made of a node with this name. Without one the handle is empty.
+    [[nodiscard]] Door door(std::string_view name) const { return named(doors, name); }
+    [[nodiscard]] Link link(std::string_view name) const { return named(links, name); }
+    [[nodiscard]] Zone zone(std::string_view name) const { return named(zones, name); }
+    // Takes the models of the level away again, for a level that is left behind.
+    void remove(Map& map) {
+        for (const auto one : grounds)
+            map.remove(one);
+        for (const auto& [name, one] : doors)
+            map.remove(one);
+        for (const auto& [name, one] : links)
+            map.remove(one);
+        for (const auto& [name, one] : zones)
+            map.remove(one);
+        grounds.clear(), doors.clear(), links.clear(), zones.clear();
+    }
+};
+} // namespace engine::navigation
