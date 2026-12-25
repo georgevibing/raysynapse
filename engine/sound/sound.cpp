@@ -134,7 +134,7 @@ struct Mixer::Impl {
         Info::Stage stage = Info::Stage::loading;
         std::uint32_t frames = 0, channels = 0, rate = 0;
         std::uint64_t bytes = 0;
-        float loudness = -70;
+        float loudness = -70, peak = 0;
         const char* format = "";
         bool streamed = false;
         std::string problem;
@@ -142,7 +142,7 @@ struct Mixer::Impl {
         std::uint32_t nextSlot = UINT32_MAX, nextSamples = 0; // Of a new version that is still being read.
         Rule rule{};
         std::vector<Sound> members; // A name for several files. It has no samples of its own.
-        std::array<std::uint32_t, 2> recent{UINT32_MAX, UINT32_MAX}; // Members that played last.
+        std::array<std::uint32_t, 2> recent{UINT32_MAX, UINT32_MAX}; // Those that were heard last.
         std::optional<Vary> vary;
         std::filesystem::file_time_type saved{}; // The version that was read.
         std::uintmax_t size = 0;
@@ -332,7 +332,8 @@ struct Mixer::Impl {
             core::put(words, Op::level, core::Level{g, buses[g].level});
         }
         for (const auto& d : ducks)
-            core::put(words, Op::duck, d);
+            if (d.volume != 1) // The others are free.
+                core::put(words, Op::duck, d);
         echo = here(), echo.glide = 0;
         core::put(words, Op::room, echo);
         for (std::uint32_t m = 0; m < mixes.size(); ++m) {
@@ -522,8 +523,11 @@ struct Mixer::Impl {
     float loud(const Copy& c) const {
         const auto& f = files[c.file];
         float volume = c.start.volume * std::pow(10.f, (f.stage == Info::Stage::ready ? f.loudness : -20) / 20) * (c.placed ? c.heard.volume : 1);
+        bool levelled = f.stage != Info::Stage::ready || f.loudness <= -70;
         for (auto g = c.start.group;; g = buses[g].parent) {
             volume *= buses[g].volume;
+            if (const float to = buses[g].level; to != 0 && !std::exchange(levelled, true)) // As in Core::attach.
+                volume *= std::min(std::pow(10.f, (to - f.loudness) / 20), std::max(1.f, core::Limiter::CEILING / std::max(f.peak, 1e-3f)));
             if (!g)
                 return volume;
         }
@@ -681,6 +685,8 @@ struct Mixer::Impl {
             c.used = false, spare.push_back(index), ++skipped;
             return {};
         }
+        if (name != sound.slot) // A copy that was turned away was not heard, so its file can come next.
+            files[name].recent = {sound.slot, files[name].recent[0]};
         begin(index);
         return {index, c.version, owner};
     }
@@ -958,14 +964,10 @@ struct Mixer::Impl {
                 (member->stage == Info::Stage::ready ? can : late).push_back(i);
         if (can.empty())
             can = std::move(late);
-        for (const auto old : f.recent)
-            if (can.size() > 1)
-                std::erase(can, old);
-        if (can.empty())
-            return {};
-        const auto pick = can[chance() % can.size()];
-        f.recent = {pick, f.recent[0]};
-        return f.members[pick];
+        // Of two or three files the last one waits, and of more the last two. Three would come in a fixed order.
+        for (std::size_t i = 0, most = can.size() > 3 ? 2 : 1; i < most && can.size() > 1; ++i)
+            std::erase_if(can, [&](auto k) { return f.members[k].slot == f.recent[i]; });
+        return can.empty() ? Sound{} : f.members[can[chance() % can.size()]];
     }
     // What the mixer gets, from what the game asked for, vary() and the value of drive().
     static void settle(Copy& c) {
@@ -1063,7 +1065,7 @@ struct Mixer::Impl {
             if (file != files.end()) {
                 file->stage = Info::Stage::ready;
                 file->frames = l.frames, file->channels = l.channels, file->rate = l.rate, file->bytes = l.bytes;
-                file->loudness = l.loudness, file->format = l.format, file->streamed = l.streamed;
+                file->loudness = l.loudness, file->peak = l.peak, file->format = l.format, file->streamed = l.streamed;
             }
         }
         if (snapshot.crowded)

@@ -9,7 +9,7 @@ Let a step, a shot or an engine never sound like a recording. One name plays ano
 Number the files and leave the number out. `step1.wav`, `step2.wav` and `step3.wav` need nothing more:
 
 ```cpp
-sounds.play("step"); // One of them, and never one of the last two.
+sounds.play("step"); // One of them, and never the same twice in a row.
 ```
 
 Change pitch and volume a little too. Say it once:
