@@ -378,6 +378,38 @@ One scene starts with nothing that has clusters and gets its models later. D3D12
 
 A board with images of 1,024 texels is drawn from its pack, from a file, from a server that only sends whole files and with every read failing. The first three must be the same within 2 codes in all but 0.1% of the pixels. The last must cover as much of the picture, be blurred in at least 1% of it and name the error.
 
+### Animated models
+
+`kit-check-bodies` is a player of its own. It draws models that follow joints from [virtual geometry](../../docs/virtual-geometry.md#animated-models) beside the same frame from every triangle and from [simpler versions](../../docs/lod.md#animated-models-on-a-stage). Build it beside `kit-check`.
+
+```sh
+cmake --build out/kit-check --target kit-check-bodies
+out/kit-check/bodies-player/kit-check-bodies.exe out/bodies-win --debug
+node examples/kit-check/bodies.mjs out/bodies-win
+node examples/kit-check/bodies.mjs --web out/kit-check-web/bodies-player out/bodies-web
+```
+
+The folder for the pictures must be new. `PLAYWRIGHT_PATH` names Playwright when it is not installed here. [body-models.mjs](body-models.mjs) makes the models during the build: a trunk of eight joints with cut-out leaves, a star with up to eight weights a corner and a stalk with shape keys.
+
+[bodies.mjs](bodies.mjs) says how far each picture is from every triangle and ends with `bodies: passed`. It fails when
+
+- at next to no error a block of 8 × 8 pixels differs by more than 3 of 255
+- at one pixel of error, near, far or with 12 bodies, more than 1% of the blocks differ by more than 2, or one by more than 16
+- close to a low sun, or on a walk from 1.2 to 8 m, more blocks differ than with simpler versions
+- a body with too little memory leaves something out
+- shape keys, a see-through body or missing matrices do not fall back to the same picture, or do not say why
+- joints that are one frame old go unseen. That is the control.
+
+`LIMIT NOT MET` is not a failure. It names shots in which single pixels differ by more than 3 of 255 at next to no error. [The plan](../../docs/engineering/virtual-characters.md#bodies-in-the-camera) has the numbers and the reason.
+
+To look at a model of your own, import it with `--virtual-characters` and give its `.rig` file. Its frames have no limits. The picture then has a row for each shot, with virtual geometry, simpler versions and every triangle from left to right.
+
+```sh
+out/kit-check/bodies-player/kit-check-bodies.exe out/hero-win --rig out/hero.rig
+node examples/kit-check/bodies.mjs --web out/kit-check-web/bodies-player out/hero-web out/hero.rig
+node examples/kit-check/bodies.mjs --beside out/hero-win out/hero.png near far edge
+```
+
 ## Hidden objects
 
 `kit-check <new folder> --culling [--debug]` draws 128 pictures of a walk with and without [hidden objects](../../docs/culling.md) from [culling.hpp](culling.hpp). `node examples/kit-check/check.mjs --culling <folder>` compares them in pairs. In the browser use `--culling --web <player folder> <new folder>`.

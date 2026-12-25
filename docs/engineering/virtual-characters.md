@@ -405,7 +405,6 @@ Files that later stages change.
 |---|---|---|
 | `engine/device/shaders/shadow-pages.slang:13` | 5 | `vsPage` unpacks the colour of a posed vertex. A posed cluster keeps its own colour, so skip that for one |
 | `engine/device/clusters.hpp` | 5 | `Lists::add` keeps bodies out of every view but the camera's, and `Lists::weight` out of the guess for the shadow pages |
-| `examples/kit-check/README.md` | 3 | A section for `kit-check-bodies`, with the commands [above](#bodies-in-the-camera) |
 | `packages/raysynapse` | 7 | The new shaders and the number of bodies that fell back, in `renderer.stats.geometry` |
 
 `constants.slang`, `raster-options.def`, `engine/CMakeLists.txt`, `engine/device/CMakeLists.txt`, `stage.cmake` and `NOTICES.md` need nothing up to stage 6: no new setting, no new program, no new content. The scene of stage 7 needs its credits in `NOTICES.md`.
