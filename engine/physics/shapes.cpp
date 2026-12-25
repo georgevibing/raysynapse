@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <map>
 
 namespace engine::physics {
 namespace detail {
@@ -154,11 +155,18 @@ Shape Shape::scaled(glm::vec3 scale) const {
                ". Use one number for all three, or a hull");
     return ShapeAccess::make(shape->ScaleShape(to(scale)), "The scaled shape");
 }
+constexpr float longest = 250; // Metres of one edge of a mesh. See split().
+
 Shape Shape::moved(const Pose& by) const {
     const auto turn = unit(by.turn);
     if (!held || !finite(by.at) || !turn)
         refuse(held ? "A shape needs a place and a rotation that are numbers" : "There is no shape to move");
     return ShapeAccess::make(JPH::RotatedTranslatedShapeSettings(to(by.at), to(*turn), ShapeAccess::get(*this)).Create(), "The moved shape");
+}
+Shape Shape::balanced(glm::vec3 centre) const {
+    if (!held || !finite(centre) || !solid())
+        refuse(held ? "The centre of a weight needs a place, and a shape with an inside" : "There is no shape to balance");
+    return ShapeAccess::make(JPH::OffsetCenterOfMassShapeSettings(to(centre) - ShapeAccess::get(*this)->GetCenterOfMass(), ShapeAccess::get(*this)).Create(), "The balanced shape");
 }
 
 Shape box(glm::vec3 size, Made material) {
@@ -166,6 +174,14 @@ Shape box(glm::vec3 size, Made material) {
     detail::size(size.x, "The width of a box");
     detail::size(size.y, "The height of a box");
     detail::size(size.z, "The depth of a box");
+    if (std::max({size.x, size.y, size.z}) > 2 * longest) { // As a mesh, which can be cut into exact pieces.
+        glm::vec3 points[8];
+        for (int i = 0; i < 8; ++i)
+            points[i] = .5f * size * glm::vec3(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1);
+        const std::uint32_t faces[]{0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6};
+        const std::vector<Id> materials(material ? 12 : 0, material.value_or(Id{}));
+        return mesh(points, faces, materials);
+    }
     const float round = std::min(JPH::cDefaultConvexRadius, .1f * std::min({size.x, size.y, size.z}));
     return ShapeAccess::make(JPH::BoxShapeSettings(to(.5f * size), round, stuff(material)).Create(), "The box");
 }
@@ -235,6 +251,37 @@ Shape hull(std::span<const glm::vec3> points, Made material) {
     settings.mHullTolerance = std::min(1e-3f, 1e-3f * largest);
     return ShapeAccess::make(settings.Create(), "The hull");
 }
+// Jolt tells less and less exactly where something touches a piece that is kilometres long, and wheels and feet start to
+// jump. So long triangles are cut in half until none is. Two that share an edge cut it at the same places.
+static void split(JPH::VertexList& corners, JPH::IndexedTriangleList& triangles) {
+    const auto length = [&](std::uint32_t a, std::uint32_t b) { return (JPH::Vec3(corners[a]) - JPH::Vec3(corners[b])).Length(); };
+    float widest = 0;
+    for (const auto& t : triangles)
+        widest = std::max({widest, length(t.mIdx[0], t.mIdx[1]), length(t.mIdx[1], t.mIdx[2]), length(t.mIdx[2], t.mIdx[0])});
+    if (widest <= longest)
+        return;
+    const float most = std::max(longest, widest / 64);
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> middles;
+    for (std::size_t i = 0; i < triangles.size();) {
+        const auto t = triangles[i];
+        int edge = 0;
+        for (int e = 1; e < 3; ++e)
+            if (length(t.mIdx[e], t.mIdx[(e + 1) % 3]) > length(t.mIdx[edge], t.mIdx[(edge + 1) % 3]))
+                edge = e;
+        const auto a = t.mIdx[edge], b = t.mIdx[(edge + 1) % 3], c = t.mIdx[(edge + 2) % 3];
+        if (length(a, b) <= most) {
+            ++i;
+            continue;
+        }
+        const auto [found, added] = middles.try_emplace(std::minmax(a, b), std::uint32_t(corners.size()));
+        if (added) {
+            const auto m = .5f * (JPH::Vec3(corners[a]) + JPH::Vec3(corners[b]));
+            corners.push_back({m.GetX(), m.GetY(), m.GetZ()});
+        }
+        triangles[i] = {a, found->second, c, t.mMaterialIndex};
+        triangles.push_back({found->second, b, c, t.mMaterialIndex});
+    }
+}
 Shape mesh(std::span<const glm::vec3> points, std::span<const std::uint32_t> indices, std::span<const Id> materials) {
     prepare();
     static std::once_flag once;
@@ -260,6 +307,7 @@ Shape mesh(std::span<const glm::vec3> points, std::span<const std::uint32_t> ind
             refuse("Triangle " + std::to_string(i / 3) + " of the mesh asks for point " + std::to_string(std::max({a, b, c})) + " of " + std::to_string(points.size()));
         triangles.push_back({a, b, c, made.empty() ? 0u : made[i / 3]});
     }
+    split(corners, triangles);
     JPH::MeshShapeSettings settings(std::move(corners), std::move(triangles), std::move(kinds));
     if (settings.mIndexedTriangles.empty())
         refuse("Every triangle of the mesh is flat to a line");

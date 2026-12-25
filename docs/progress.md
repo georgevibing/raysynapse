@@ -2,6 +2,37 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Add ragdolls and vehicles
+
+25 December 2026 · [Ragdolls](ragdolls.md), [vehicles](vehicles.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#ragdolls)
+
+**Outcome.** An animated character flinches, falls, lies still and gets up. Cars, bikes, tanks and trailers drive with defaults that fit their weight. **Nobody has played either on a real Windows computer yet.**
+
+| Ragdoll of 13 limbs, 75 kg | Result |
+|---|---|
+| Follows a walk | Limbs within 1 mm of the clip |
+| Falls, limp and with muscles | At rest after 2.1 s and 2.5 s. Joints apart by 1.7 cm at most, no knee bends forwards |
+| Twelve thrown against a wall at 35 m/s | None goes through. Joints apart by 12 cm for a moment, which the picture does not show |
+| Hit on the chest with 60 Ns while it walks | Bends by 0.13 rad, comes back, at most 0.14 rad in a frame. The feet go on |
+| Gets up | Its hips move by 1.6 cm in a frame at most |
+| 50 that play clips, 50 that fall | 0.11 ms and 1.1 ms a step on one core, 0.17 ms and 1.4 ms in WebAssembly |
+
+| Vehicle | Result |
+|---|---|
+| Car of 1,400 kg, rear-wheel drive, defaults | 0 to 100 km/h in 8.3 s, 191 km/h at most, stops from 100 km/h within 40 m |
+| Swerves at 113 km/h | Stays upright, slides by 0.21 rad |
+| A hill of 20 degrees | Stands for 5 s within 10 cm, and drives up |
+| 40 bumps of 8 cm, then rubble, at 50 km/h | Stays on its wheels |
+| Bike | 66 km/h after 5 s, leans by 0.55 rad, stops and stands |
+| Tank of 9 tonnes | Turns on the spot by 1.5 rad in 3 s |
+| Trailer | Follows on a pin through curves |
+| A car and a bike for 6.7 s, compared bit by bit | The same on ARM and WebAssembly, with and without threads. x86 in CI |
+| 1 car, 20 cars | 0.007 ms and 0.11 ms a step on one core, 0.02 ms and 0.15 ms in WebAssembly |
+
+**Found on the way.** Swing limits of a limb that bends one way were across and along the wrong way round. A new shape for a body with joints moved the joints. Both are fixed and tested.
+
+**Limits.** The same fall of a ragdoll gives the same result only on one kind of computer, because clips use the sines of the compiler.
+
 ## Add physics
 
 25 December 2026 · [Bodies](physics.md), [characters](walking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#physics)

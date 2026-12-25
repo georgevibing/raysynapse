@@ -81,6 +81,7 @@ struct Slot {
     std::uint32_t group = 0;
     std::uint32_t partners = 0; // Entries of WorldData::apart with it.
     std::uint64_t tag = 0;
+    float inertia = 1;
     Shape shape;
     Pose before{}, now{};
     Pose goal{};             // Where drive() wants it.
@@ -101,6 +102,7 @@ struct Actor {
     virtual void act(float) {}    // Before the step of the bodies.
     virtual void after(float) {}  // And after it.
     virtual void leave() = 0;     // The world ends first.
+    virtual void lose() {}        // Bodies are about to go, with Slot::leaving.
     virtual void save(JPH::StateRecorder&) const {}
     virtual void load(JPH::StateRecorder&) {}
     std::uint32_t order = 0;      // In which they were made.
@@ -187,6 +189,7 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
     [[nodiscard]] Surface surface(std::uint32_t id, const Slot& slot) const;
     void track(std::uint32_t slot);
     void wake(Slot& slot);
+    void reshape(Slot& slot, const Shape& shape);
     [[nodiscard]] Slot* change(Body body, bool good, const char* what);
     void open();  // An update begins.
     void close(); // It ends.

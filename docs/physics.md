@@ -149,6 +149,10 @@ world.update(seconds, [&](float tick) {
 });
 ```
 
+### Go on from here
+
+[Characters that walk](walking.md), [characters that fall](ragdolls.md) and [vehicles](vehicles.md) are part of the module.
+
 ## Cost
 
 - **Processor.** 1,000 bodies in one pile that never rests take about 1.8 ms a step on one core of a laptop, and 2.2 ms in a browser. Bodies at rest cost almost nothing. `world.stats()` has the time of the last step.

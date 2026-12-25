@@ -42,6 +42,8 @@ Ends ends(WorldData& world, Body a, Body b, const JointSettings& settings) {
         refuse("One of the two bodies of a joint has to be Motion::moving");
     check(settings.force, "JointSettings::force");
     check(settings.torque, "JointSettings::torque");
+    if (settings.rounds < 0 || settings.rounds > 255)
+        refuse("JointSettings::rounds can be up to 255");
     return {first->body, second ? second->body : &JPH::Body::sFixedToWorld};
 }
 } // namespace
@@ -133,6 +135,10 @@ bool WorldData::snapped(const Tie& tie) const {
 using namespace detail;
 
 static Joint tie(WorldData& world, Tie::Type type, Body a, Body b, const JointSettings& settings, JPH::TwoBodyConstraint* made) {
+    if (settings.rounds) {
+        made->SetNumVelocityStepsOverride(JPH::uint(settings.rounds));
+        made->SetNumPositionStepsOverride(JPH::uint(std::max(1, settings.rounds / 4)));
+    }
     Tie out;
     out.type = type, out.a = a, out.b = b, out.settings = settings, out.constraint = made;
     return world.addTie(std::move(out));
@@ -225,8 +231,8 @@ Joint World::join(Body a, Body b, const Limb& joint, const JointSettings& settin
     s.mPlaneAxis2 = side.LengthSq() > 1e-8f ? side.Normalized() : across(s.mTwistAxis2);
     s.mTwistAxis1 = to(*middle) * s.mTwistAxis2;
     s.mPlaneAxis1 = to(*middle) * s.mPlaneAxis2;
-    s.mNormalHalfConeAngle = joint.swing; // Around the normal, so towards the plane axis.
-    s.mPlaneHalfConeAngle = joint.aside >= 0 ? joint.aside : joint.swing;
+    s.mPlaneHalfConeAngle = joint.swing; // Towards the plane axis, so around the normal.
+    s.mNormalHalfConeAngle = joint.aside >= 0 ? joint.aside : joint.swing;
     s.mTwistMinAngle = -joint.twist;
     s.mTwistMaxAngle = joint.twist;
     s.mMaxFrictionTorque = joint.friction;

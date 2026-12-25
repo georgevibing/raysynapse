@@ -168,6 +168,7 @@ struct Spring {
 struct JointSettings {
     float force = 0, torque = 0; // Breaks above so many newtons or newton metres. 0 never breaks.
     bool touch = false;          // The two bodies also hit each other.
+    int rounds = 0;              // Settings::solver for all that hangs together with it, when that is more. For long chains.
     std::uint64_t tag = 0;
 };
 struct Weld {}; // Stiff.

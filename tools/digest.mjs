@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 400,
-  totalMaxLines: 3100, // An agent reads the index and one or two pages, never all.
+  totalMaxLines: 3400, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -152,12 +152,22 @@ export const MODULES = Object.freeze([
     note: 'The table of keys with their codes is in `engine/input/keys.hpp`.',
   },
   {
+    id: 'characters',
+    title: 'Characters and vehicles',
+    target: 'engine::physics',
+    include: '#include <engine/physics/character.hpp>',
+    summary: 'Characters that walk, ragdolls that flinch, fall and get up, and cars, bikes and tanks. Part of the physics module.',
+    headers: ['engine/physics/character.hpp', 'engine/physics/ragdoll.hpp', 'engine/physics/vehicle.hpp'],
+    skipSymbols: new Set(),
+    note: 'Ragdolls also need `engine::animation`.',
+  },
+  {
     id: 'physics',
     title: 'Physics',
     target: 'engine::physics',
     include: '#include <engine/physics/physics.hpp>',
-    summary: 'Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, characters that walk, and levels that are solid.',
-    headers: ['engine/physics/physics.hpp', 'engine/physics/shapes.hpp', 'engine/physics/character.hpp', 'engine/physics/scene.hpp', 'engine/physics/stage.hpp'],
+    summary: 'Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid.',
+    headers: ['engine/physics/physics.hpp', 'engine/physics/shapes.hpp', 'engine/physics/scene.hpp', 'engine/physics/stage.hpp'],
     skipSymbols: new Set(),
     note: 'Without a stage, `physics.hpp` alone needs only GLM.',
   },
@@ -192,7 +202,7 @@ export const MODULES = Object.freeze([
   },
 ]);
 
-const SKIP_NAMESPACES = new Set(['detail', 'ibl', 'mesh_detail', 'attachment_detail', 'map_detail', 'thickness_detail']);
+const SKIP_NAMESPACES = new Set(['detail', 'ibl', 'mesh_detail', 'attachment_detail', 'map_detail', 'thickness_detail', 'doll_detail']);
 
 function cleanSpaces(text) {
   return text

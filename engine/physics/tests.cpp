@@ -555,6 +555,22 @@ void joints() {
     world.aim(shoulder, around({0, 0, 1}, .4f), 200);
     run(world, 2);
     near(std::abs(world.exact(arm).turn.z), std::sin(.2), .03, "And holds a pose against its weight");
+    // A knee: it swings .5 around a middle that lies .4 to the side of where it hangs, and hardly across.
+    for (const auto& [way, most] : {std::pair{vec3(0, 0, 1), .9f}, {vec3(0, 0, -1), .1f}, {vec3(1, 0, 0), .1f}, {vec3(-1, 0, 0), .1f}}) {
+        const auto thigh = world.add(ball(.1f), {.at = {54, 5, 0}, .motion = Motion::still});
+        const auto shin = world.add(capsule(.6f, .08f), {.at = {54, 4.6f, 0}, .mass = 4});
+        world.join(thigh, shin, Limb{.at = {54, 4.9f, 0}, .swing = .5f, .twist = .05f, .side = {0, 0, 1}, .aside = .1f, .middle = around({1, 0, 0}, -.4f)});
+        run(world, .1f);
+        check(length(world.exact(shin).at - vec3(54, 4.6f, 0)) < .01f, "A knee hangs where it was made");
+        float bent = 0;
+        for (int i = 0; i < 60; ++i) {
+            world.push(shin, way * .8f);
+            world.update(frame);
+            bent = std::max(bent, std::asin(std::clamp(dot(world.exact(shin).turn * vec3(0, -1, 0), way), -1.f, 1.f)));
+        }
+        near(bent, most, .08, "A knee bends its own way only");
+        world.remove(thigh), world.remove(shin);
+    }
     // One that breaks, and one that holds.
     const auto lamp = world.add(ball(.2f), {.at = {60, 5, 0}, .mass = 10});
     const auto chain = world.join(lamp, {}, Pin{{60, 6, 0}}, {.force = 500, .tag = 8});

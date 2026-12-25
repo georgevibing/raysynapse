@@ -80,6 +80,8 @@ const rows = [
   ['Record and replay input','input-recordings','All','','The same presses in the same steps when the frames take the same time. Up to 2 MB a minute. Keys that no action uses are left out.'],
   ['Bodies that fall and collide','physics','All','','Link engine::physics. 1,000 bodies in one restless pile take about 2 ms a step on one core. 170 kB in the browser. The same run gives the same result on both.','Threads','One thread'],
   ['A character that walks','walking','All','','Part of engine::physics. Stairs, slopes, lifts, crouching, ladders and shoving. Under 0.01 ms a step.'],
+  ['A character that falls','ragdolls','All','','Part of engine::physics. Flinches, falls and gets up. 15 limbs, limits from your clips. Fifty falling take about 1.2 ms a step.'],
+  ['Cars, bikes and tanks','vehicles','All','','Part of engine::physics. Engine, gears, brakes, grip by material, trailers. About 0.01 ms a step each.'],
   ['Play sounds','sound','All','','Link engine::sound and supply the files. Mixes beside the game. A second of stereo takes 192 kB. Browsers wait for the first click or key.','WASAPI','AudioWorklet'],
   ['Place sounds in the world','sound-space','All','','Pass a place and the camera. Distance, direction, air, cones and Doppler. 64 moving sounds take 0.15 ms of every 21 ms with headphones. Browsers do not tell headphones from speakers.','Headphones, stereo, 5.1 or 7.1','Headphones, stereo or 5.1'],
   ['Mix music, speech and effects','sound-mix','All','','duck() turns music down under speech. Saved mixes blend. level() brings files to one loudness. A limiter and a loudness meter always run and take 0.01 ms of every 21 ms.'],

@@ -2,13 +2,13 @@
 # Physics
 
 Target: `engine::physics` · `#include <engine/physics/physics.hpp>`
-Headers: `engine/physics/physics.hpp`, `engine/physics/shapes.hpp`, `engine/physics/character.hpp`, `engine/physics/scene.hpp`, `engine/physics/stage.hpp`
+Headers: `engine/physics/physics.hpp`, `engine/physics/shapes.hpp`, `engine/physics/scene.hpp`, `engine/physics/stage.hpp`
 Note: Without a stage, `physics.hpp` alone needs only GLM.
 
 ## Free Functions, Enums and Constants
 - `enum class engine::physics::Motion : std::uint8_t { still, moving, driven }`
 - `using engine::physics::Made = std::optional<Id>` — `material` is what this shape is made of.
-- `Shape engine::physics::box(glm::vec3 size, Made material = {})` — Width, height and depth.
+- `Shape engine::physics::box(glm::vec3 size, Made material = {})` — Width, height and depth. One of more than 500 metres is ground: a mesh, which stands and never falls.
 - `Shape engine::physics::ball(float radius, Made material = {})`
 - `Shape engine::physics::capsule(float height, float radius, Made material = {})` — Upright, with its round ends in `height`.
 - `Shape engine::physics::cylinder(float height, float radius, Made material = {})`
@@ -149,6 +149,7 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `float force = 0` — Breaks above so many newtons or newton metres. 0 never breaks.
 - `float torque = 0`
 - `bool touch = false` — The two bodies also hit each other.
+- `int rounds = 0` — Settings::solver for all that hangs together with it, when that is more. For long chains.
 - `std::uint64_t tag = 0`
 
 ### `engine::physics::Weld` — Stiff.
@@ -306,66 +307,11 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `std::uint32_t triangles() const` — Of a mesh or of heights, or 0.
 - `Shape scaled(glm::vec3 scale) const` — Balls, capsules and cylinders keep their round sides, so they take only scales that do.
 - `Shape moved(const Pose& by) const`
+- `Shape balanced(glm::vec3 centre) const` — With the centre of its weight there.
 
 ### `engine::physics::Part`
 - `Shape shape{}`
 - `Pose pose{}`
-
-### `engine::physics::CharacterSettings`
-- `glm::vec3 at{0}` — Of the feet.
-- `float height = 1.8f` — Metres.
-- `float radius = .3f`
-- `float crouched = 1.1f`
-- `float stair = .4f` — The highest step it walks up, and down without a fall.
-- `float slope = .87f` — Radians. It slides down what is steeper. .87 is 50 degrees.
-- `float mass = 80` — Kilograms. Presses on what it stands on.
-- `float strength = 400` — Newtons it pushes with.
-- `float speedUp = 40` — Metres a second in each second.
-- `float slowDown = 50`
-- `float inAir = 10`
-- `float gravity = 1`
-- `float fall = 1` — Factors, on the way up and on the way down. A `fall` of 1.5 feels heavier.
-- `float late = .1f` — Seconds. A jump counts this long after an edge, and before the ground.
-- `float early = .1f`
-- `float smooth = .07f` — Seconds in which where() glides over a stair.
-- `Id layer{}`
-- `Id material{}`
-- `std::uint64_t tag = 0` — Yours.
-
-### `engine::physics::Ground`
-- `Body body` — Empty in the air.
-- `glm::vec3 at{0}`
-- `glm::vec3 normal{0, 1, 0}`
-- `Id material{}` — For the sound of steps.
-- `bool steep = false` — Too steep to stand on.
-- `explicit operator bool() const noexcept`
-
-### `engine::physics::Character`
-- `explicit Character(World& world, const CharacterSettings& settings = {})`
-- `Character(Character&&) noexcept`
-- `Character& operator=(Character&&) noexcept`
-- `void move(glm::vec3 velocity)` — What it wants.
-- `void jump(float height = 1.1f)` — Metres. Counts once, as soon as it can.
-- `void cut()` — Ends the way up. Call it when the button is let go, and a short press jumps less high.
-- `void crouch(bool on)` — It stands up again as soon as there is room.
-- `void fly(bool on)` — Without gravity: ladders, water, a free look around.
-- `void push(glm::vec3 impulse)` — Newton seconds: a blast, a blow. Upwards it leaves the ground.
-- `void place(glm::vec3 feet)` — At once.
-- `void settings(const CharacterSettings& settings)` — Speeds, strength and times. The size stays.
-- `glm::vec3 where() const` — How it is.
-- `glm::vec3 exact() const` — In the last step.
-- `glm::vec3 velocity() const` — How it really moved, with the lift it stands on.
-- `glm::vec3 walking() const` — The same without the lift. For the animation.
-- `bool grounded() const`
-- `const Ground& ground() const`
-- `float airborne() const` — Seconds since it left the ground.
-- `bool jumped() const` — In the last update.
-- `float landed() const` — How fast it hit the ground in the last update, or 0.
-- `float turned() const` — Radians that the ground turned it in the last update. Add them to its heading.
-- `bool crouched() const`
-- `float height() const`
-- `Body body() const` — Stands for it in the world: rays and triggers find it. Give it to Filter::ignore.
-- `const CharacterSettings& settings() const`
 
 ### `engine::physics::Triangles` — The corners and triangles of a model, with every part at its place.
 - `std::vector<glm::vec3> points`

@@ -50,6 +50,8 @@ class Shape {
     // Balls, capsules and cylinders keep their round sides, so they take only scales that do.
     [[nodiscard]] Shape scaled(glm::vec3 scale) const;
     [[nodiscard]] Shape moved(const Pose& by) const;
+    // With the centre of its weight there. Low for a ship, in the head for a hammer.
+    [[nodiscard]] Shape balanced(glm::vec3 centre) const;
     bool operator==(const Shape&) const = default;
 
   private:
@@ -59,7 +61,8 @@ class Shape {
 
 // `material` is what this shape is made of. Without one it is what BodySettings::material says.
 using Made = std::optional<Id>;
-[[nodiscard]] Shape box(glm::vec3 size, Made material = {});                // Width, height and depth.
+// Width, height and depth. One of more than 500 metres is ground: a mesh, which stands and never falls.
+[[nodiscard]] Shape box(glm::vec3 size, Made material = {});
 [[nodiscard]] Shape ball(float radius, Made material = {});
 [[nodiscard]] Shape capsule(float height, float radius, Made material = {}); // Upright, with its round ends in `height`.
 [[nodiscard]] Shape cylinder(float height, float radius, Made material = {});

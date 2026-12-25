@@ -57,7 +57,7 @@ Under 0.01 ms a step for one character on uneven ground, and nothing on the grap
 
 - **It stands upright.** Gravity points down, and a character does not walk on walls or ceilings.
 - **It is a capsule.** Arms and swords pass through walls. Ask `world.sweep` for those.
-- **It is no body that falls.** When it dies, replace it with a ragdoll or with a body of its shape.
+- **It is no body that falls.** Its [ragdoll](ragdolls.md) does that.
 - **Finding the way** around a corner is up to your game.
 
 ## When it fails

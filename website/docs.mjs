@@ -91,6 +91,8 @@ const sources = [
   ["Features", "Game kit", "input-recordings", "Record and replay input", "docs/input-recordings.md", "Repeat a mistake, test a level or run a demo."],
   ["Features", "Game kit", "physics", "Bodies that fall and collide", "docs/physics.md", "Crates, stacks, doors and levels that are solid."],
   ["Features", "Game kit", "walking", "A character that walks", "docs/walking.md", "Stairs, slopes, lifts, jumps and ladders."],
+  ["Features", "Game kit", "ragdolls", "A character that falls", "docs/ragdolls.md", "Flinches, falls, lies still and gets up again."],
+  ["Features", "Game kit", "vehicles", "Cars, bikes and tanks", "docs/vehicles.md", "Wheels, engine, gears, tracks and trailers."],
   ["Features", "Game kit", "sound", "Play sounds", "docs/sound.md", "Effects, loops and volume groups on Windows and the web."],
   ["Features", "Game kit", "sound-space", "Place sounds in the world", "docs/sound-space.md", "Hear where a sound is, on speakers and headphones."],
   ["Features", "Game kit", "sound-mix", "Mix music, speech and effects", "docs/sound-mix.md", "Keep speech clear and the game at the right loudness."],
@@ -111,7 +113,7 @@ const sources = [
   ["Reference", "", "recipes", "Recipes", "docs/recipes/index.md", "Short tasks with code that compiles."],
   ["Reference", "", "errors", "Error codes", "docs/errors.md", "Every error the tools report, with its fix."],
   ["Reference", "", "dev", "Commands", "docs/dev.md", "What ./dev can do."],
-  ...["animation","assets","cameras","device","gameplay","host","input","lights","physics","pipeline","render","sound","stage","text","volumes"].map(name =>
+  ...["animation","assets","cameras","characters","device","gameplay","host","input","lights","physics","pipeline","render","sound","stage","text","volumes"].map(name =>
     ["Reference", "API by module", "api-" + name, name[0].toUpperCase() + name.slice(1) + " API", "docs/api/" + name + ".md",
      (/^#\s+(.+)$/m.exec(readFileSync("docs/api/" + name + ".md", "utf8"))?.[1].trim() ?? name) + "."]),
   ["Reference", "How each module works", "render", "Frame and scene", "engine/render/README.md", "The render core: turn a scene and a camera into draws."],

@@ -242,6 +242,26 @@ void WorldData::wake(Slot& slot) {
     if (slot.motion != Motion::still)
         bodies().ActivateBody(slot.body->GetID());
 }
+void WorldData::reshape(Slot& slot, const Shape& shape) {
+    const bool weighs = slot.motion == Motion::moving;
+    const float mass = weighs ? 1 / slot.body->GetMotionProperties()->GetInverseMassUnchecked() : 0;
+    const auto centre = slot.body->GetShape()->GetCenterOfMass();
+    slot.shape = shape;
+    bodies().SetShape(slot.body->GetID(), ShapeAccess::get(shape), false, slot.motion == Motion::still ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+    if (weighs) { // It weighs what it did, spread over the new shape.
+        auto properties = ShapeAccess::get(shape)->GetMassProperties();
+        properties.ScaleToMass(mass);
+        properties.mInertia *= slot.inertia;
+        properties.mInertia(3, 3) = 1;
+        auto* motion = slot.body->GetMotionProperties();
+        motion->SetMassProperties(motion->GetAllowedDOFs(), properties);
+    }
+    const auto index = slot.body->GetID().GetIndex();
+    const auto by = slot.body->GetShape()->GetCenterOfMass() - centre;
+    for (auto& tie : ties) // Joints count from the centre of the weight.
+        if (tie.version && ((tie.a && tie.a.slot == index) || (tie.b && tie.b.slot == index)))
+            tie.constraint->NotifyShapeChanged(slot.body->GetID(), by);
+}
 void WorldData::enter(Actor* actor) {
     actor->order = actorsMade++;
     actors.push_back(actor);
@@ -328,6 +348,7 @@ std::uint32_t WorldData::create(const Shape& shape, const BodySettings& s) {
     slot.material = s.material;
     slot.group = s.group;
     slot.tag = s.tag;
+    slot.inertia = s.inertia;
     slot.shape = shape;
     slot.belt = s.belt;
     slot.body = made;
@@ -379,6 +400,8 @@ void WorldData::removeBodies(std::span<const std::uint32_t> list) {
         return;
     for (const auto index : list)
         slots[index].leaving = true;
+    for (auto* actor : actors)
+        actor->lose();
     const auto leaves = [&](const Body& body) { return body && slots[body.slot].leaving; };
     for (std::uint32_t i = 0; i < ties.size(); ++i)
         if (ties[i].version && (leaves(ties[i].a) || leaves(ties[i].b)))
@@ -988,16 +1011,7 @@ bool World::shape(Body body, const Shape& shape) {
             data->report("shape() needs a shape, and one with an inside for a body that falls. The body keeps its own");
         return false;
     }
-    const bool weighs = slot->motion == Motion::moving;
-    const float mass = weighs ? 1 / slot->body->GetMotionProperties()->GetInverseMassUnchecked() : 0;
-    slot->shape = shape;
-    data->bodies().SetShape(slot->body->GetID(), ShapeAccess::get(shape), false, slot->motion == Motion::still ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
-    if (weighs) { // It weighs what it did, spread over the new shape.
-        auto properties = ShapeAccess::get(shape)->GetMassProperties();
-        properties.ScaleToMass(mass);
-        auto* motion = slot->body->GetMotionProperties();
-        motion->SetMassProperties(motion->GetAllowedDOFs(), properties);
-    }
+    data->reshape(*slot, shape);
     data->track(body.slot);
     return true;
 }
