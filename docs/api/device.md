@@ -37,6 +37,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `bool debug = false` — Windows only: check every call with the debug layer of Windows Graphics Tools. An error throws.
 - `bool debugShaders = false` — With `debug`: also check what shaders read and write.
 - `bool markPasses = false` — Windows only: mark the passes of a frame on the graphics card, so that DeviceLost can name the one in which it stopped.
+- `bool trackMemory = false` — Keep a list of what lies in graphics memory, by name, for Pipeline::memory().
 - `bool softwareAdapter = false` — Windows only: draw with the processor (WARP), for a test on a computer without a graphics card.
 - `glm::vec4 offscreenClear = Lighting{}.clear` — Offscreen clear hint in scene units.
 - `bool materialMaps = false` — Forward Device only. Pipeline uses Quality::materialMaps.

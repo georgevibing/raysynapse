@@ -48,12 +48,16 @@ void lose() {
     check(context.gpu->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&never)), "Create fence");
     check(context.queue->Wait(never.Get(), 1), "Wait for the fence");
     frame(context, timer, *allocator.Get(), false);
+    gpu::LostDevice stuck;
+    context.marks.tell(stuck);
+    require(stuck.finished.empty() && stuck.running.empty() && stuck.waiting == std::vector<std::string>{"First", "Second"}, "it says what has not begun");
+    // This lets the queue go, so what the marks say afterwards depends on who is faster.
     context.gpu->RemoveDevice();
     const auto about = context.lost();
     require(about.has_value(), "it is lost");
     std::printf("%s\n%s\n", about->text().c_str(), about->json().c_str());
     require(about->reason == "DXGI_ERROR_DEVICE_REMOVED" && about->located, "the reason has a name");
-    require(about->finished.empty() && about->running.empty() && about->waiting == std::vector<std::string>{"First", "Second"}, "it says what had not begun");
+    require(about->finished.size() + about->running.size() + about->waiting.size() == 2, "each pass is in one list");
     try {
         (void)context.buffer(256, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Too late");
         require(false, "nothing works any more");
@@ -65,6 +69,22 @@ void lose() {
         require(false, "a wait does not hang");
     } catch (const gpu::DeviceLost&) {
     }
+}
+
+void memory() {
+    Context context({.software = true, .follow = true});
+    require(context.memory().tracked && !context.memory().bytes, "nothing is there");
+    auto one = context.buffer(100'000, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Numbers");
+    auto two = context.buffer(100'000, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Numbers");
+    const auto image = context.create(imageDesc(256, 256, HDR_FORMAT, D3D12_RESOURCE_FLAG_NONE), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_DEFAULT, L"Picture");
+    auto report = context.memory();
+    std::printf("%s\n%s\n", report.text().c_str(), report.json().c_str());
+    require(report.uses.size() == 2 && report.uses[0].name == "Picture" && report.uses[1].count == 2, "by name, the largest first");
+    require(report.uses[0].bytes >= 256 * 256 * 8 && report.uses[1].bytes >= 200'000 && report.bytes == report.uses[0].bytes + report.uses[1].bytes, "with their size");
+    require(report.program > 1'000'000, "and the program");
+    one.Reset(), two.Reset();
+    report = context.memory();
+    require(report.uses.size() == 1 && report.peak > report.bytes, "what is gone leaves the list");
 }
 
 void messages() {
@@ -103,6 +123,7 @@ void messages() {
 int main() {
     try {
         lose();
+        memory();
         messages();
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "Graphics failure: %s\n", problem.what());

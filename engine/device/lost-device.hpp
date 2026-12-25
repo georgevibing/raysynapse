@@ -48,7 +48,7 @@ struct LostDevice {
         if (located) {
             list(" It was working on: ", running, 6);
             if (running.empty())
-                out += finished.empty() ? " It had not begun the frame." : " It was between two passes.";
+                out += finished.empty() ? " It had not begun the frame." : waiting.empty() ? " It had finished the frame." : " It was between two passes.";
             list(" Just before: ", std::span(finished).last(std::min<std::size_t>(3, finished.size())), 3);
             list(" Still to come: ", waiting, 3);
         } else

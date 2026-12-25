@@ -23,7 +23,7 @@ class ContactPass {
         using namespace wgpu;
         gpu = device;
         if (!constants) {
-            const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS};
+            const BufferDescriptor frames{.label = "Contact shadows", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS};
             constants = gpu.CreateBuffer(&frames);
             groups.resize(SLOTS);
         }

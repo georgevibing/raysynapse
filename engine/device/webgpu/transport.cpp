@@ -114,7 +114,7 @@ struct Pipeline::Impl final : MapScene {
             return false;
         if (bytes <= localData.GetSize())
             return true;
-        const auto grown = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, bytes);
+        const auto grown = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, bytes, nullptr, "Scene draws");
         const auto encoder = gpu.CreateCommandEncoder();
         encoder.CopyBufferToBuffer(localData, 0, grown, 0, localData.GetSize()); // The probes stay.
         ScenePass::submit(encoder);
@@ -388,13 +388,13 @@ struct Pipeline::Impl final : MapScene {
             (program.states + 63) / 64 > limits.maxComputeWorkgroupsPerDimension)
             throw std::invalid_argument("WebGPU field exceeds compute or binding limits");
         field.program = program;
-        field.inputs = buffer(wgpu::BufferUsage::Storage, sizeof(glm::vec4) * program.inputs);
+        field.inputs = buffer(wgpu::BufferUsage::Storage, sizeof(glm::vec4) * program.inputs, nullptr, "Host field");
         for (unsigned i = 0; i < field.buffers(); ++i)
             field.states[i] = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
-                                     sizeof(glm::vec4) * program.states);
-        field.uniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
+                                     sizeof(glm::vec4) * program.states, nullptr, "Host field");
+        field.uniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
         field.steps.resize(FieldFrame::maxSteps);
-        field.parameters = buffer(wgpu::BufferUsage::Uniform, sizeof(FieldStage::Step) * field.steps.size());
+        field.parameters = buffer(wgpu::BufferUsage::Uniform, sizeof(FieldStage::Step) * field.steps.size(), nullptr, "Host field");
         auto step = uniform(0, stage);
         step.buffer.hasDynamicOffset = true;
         auto output = storage(program.graph ? 2 : 3, stage);
@@ -461,7 +461,7 @@ struct Pipeline::Impl final : MapScene {
         const wgpu::Extent3D extent{width, height, 1};
         const auto format = sizeof(T) == 1 ? wgpu::TextureFormat::RGBA8Unorm : HDR;
         auto texture =
-            image(extent, format, wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst);
+            image(extent, format, wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst, "Sky tables");
         if (!pixels.empty()) {
             const wgpu::TexelCopyTextureInfo out{.texture = texture.texture};
             const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = extent.width * 4 * unsigned(sizeof(T)),
@@ -501,7 +501,7 @@ struct Pipeline::Impl final : MapScene {
         if (3 + program.textures.size() > limits.maxSampledTexturesPerShaderStage ||
             1 + program.samplers.size() > limits.maxSamplersPerShaderStage)
             throw std::invalid_argument("Resolve textures or samplers exceed WebGPU device limits");
-        extension.uniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
+        extension.uniforms = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
         // Only the three frame textures change on resize. Keep the application
         // resources alive through their views, without retaining its spans.
         auto& resources = extension.resources;
@@ -566,8 +566,8 @@ struct Pipeline::Impl final : MapScene {
 
     Sun makeSun(unsigned resolution) const {
         const wgpu::Extent3D extent{resolution, resolution, 1};
-        return {resolution, image(extent, DEPTH, ATTACH), image(extent, HDR, ATTACH),
-                image(extent, HDR, ATTACH), {}};
+        return {resolution, image(extent, DEPTH, ATTACH, "Sun map depth"), image(extent, HDR, ATTACH, "Sun map"),
+                image(extent, HDR, ATTACH, "Sun map"), {}};
     }
 
     Impl(render::Scene& scene, const Config& cfg, Quality& quality)
@@ -627,10 +627,10 @@ struct Pipeline::Impl final : MapScene {
         if (thin.prepare(scene, quality)) {
             std::vector<render::ThinFeature> packed;
             const auto stream = thin.upload(scene, quality, packed);
-            widths = buffer(wgpu::BufferUsage::Vertex, stream.size_bytes(), stream.data());
+            widths = buffer(wgpu::BufferUsage::Vertex, stream.size_bytes(), stream.data(), "Thin edges");
             const auto split = thin.splitIndices(scene);
             if (!split.empty())
-                splitIndices = buffer(wgpu::BufferUsage::Index, split.size() * sizeof(std::uint32_t), split.data());
+                splitIndices = buffer(wgpu::BufferUsage::Index, split.size() * sizeof(std::uint32_t), split.data(), "Thin edges");
         }
         const auto maps = render::bindMaterials(scene);
         if (quality.lobes)
@@ -665,7 +665,7 @@ struct Pipeline::Impl final : MapScene {
                          quality.temporalScale != TemporalScale::off);
         }
         if (quality.lobes)
-            noColourImage = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding);
+            noColourImage = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding, "Empty image");
         sun = makeSun(quality.shadowResolution);
         camera.samples = quality.sceneSamples;
         if (const auto& other = quality.alternateRaster) {
@@ -679,11 +679,11 @@ struct Pipeline::Impl final : MapScene {
         lightLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2));
         lit = quality.photometric;
         if (quality.photometric && !atmosphere.view)
-            noReflection = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding);
+            noReflection = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding, "Empty image");
         if (quality.screenReflections) {
             if (!quality.reflectionPlanes.empty() && quality.reflectionTechnique == ReflectionTechnique::automatic)
-                mirrorFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
-            surfaceFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
+                mirrorFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
+            surfaceFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
             temporalMirror = mirrorFrame && quality.temporalScale != TemporalScale::off;
             const auto* four = temporalMirror ? "reflect-trace-4-history" : "reflect-trace-4";
             const auto* resolve = camera.samples == 4 ? "reflect-history-4" : "reflect-history";
@@ -702,7 +702,7 @@ struct Pipeline::Impl final : MapScene {
                 std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize))
                 diffuseDraws = std::min(diffuseDraws, Quality{}.diffuseDraws);
             localData = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
-                               quality.diffuseGrid ? diffuseEnd(diffuseDraws) : render::lights::MAX_BYTES);
+                               quality.diffuseGrid ? diffuseEnd(diffuseDraws) : render::lights::MAX_BYTES, nullptr, "Lights and bounce light");
             pointsBegin = localData.GetSize();
             if (quality.diffuseGrid)
                 prepareDiffusePrograms();
@@ -716,7 +716,7 @@ struct Pipeline::Impl final : MapScene {
                     if (!contacts.ready(samples))
                         contacts.add(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, samples);
             if (quality.ambientOcclusion || quality.lobes) { // The lobed programs always declare the field.
-                noOcclusion = buffer(wgpu::BufferUsage::Storage, 16);
+                noOcclusion = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No occlusion");
                 occlusionLayout = true;
             }
             if (quality.ambientOcclusion) {
@@ -1101,7 +1101,7 @@ fn gone(p: vec3<f32>) -> f32 {
         reconstruction = quality.temporalScale != TemporalScale::off;
         if (reconstruction)
             for (auto& field : noDetail)
-                field = buffer(wgpu::BufferUsage::Storage, 16);
+                field = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "Temporal history");
         prepare([&](Camera& view) {
             const auto colorInput = [&](unsigned binding) {
                 auto entry = sampled(binding);
@@ -1303,9 +1303,9 @@ fn gone(p: vec3<f32>) -> f32 {
     Image pageDepth, pageStill; // pageStill holds the depth of what stands still, with Quality::movingShadows.
     void allocatePages(unsigned count, unsigned side, bool keepStill) {
         const auto usage = keepStill ? ATTACH | wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst : ATTACH;
-        pageDepth = image({side, side, count}, DEPTH, usage);
+        pageDepth = image({side, side, count}, DEPTH, usage, "Shadow pages");
         if (keepStill)
-            pageStill = image({side, side, count}, DEPTH, usage);
+            pageStill = image({side, side, count}, DEPTH, usage, "Shadow pages that stand still");
         pageLayers.clear();
         for (unsigned i = 0; i < count; ++i) {
             const wgpu::TextureViewDescriptor layer{
@@ -1367,8 +1367,8 @@ fn gone(p: vec3<f32>) -> f32 {
         const auto count = quality.shadowPages;
         const auto side = quality.pageSize;
         allocatePages(count, side, quality.movingShadows);
-        pageTable = buffer(wgpu::BufferUsage::Storage, render::shadows::MAX_BYTES);
-        pageMatrices = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::PageFrame) * count);
+        pageTable = buffer(wgpu::BufferUsage::Storage, render::shadows::MAX_BYTES, nullptr, "Shadow page table");
+        pageMatrices = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::PageFrame) * count, nullptr, "Shadow page table");
         transforms.resize(count);
         bindPages();
         const auto vs = shader(cfg.shaderDirectory, "page-vs"), ps = shader(cfg.shaderDirectory, "page-ps");
@@ -1461,7 +1461,7 @@ fn gone(p: vec3<f32>) -> f32 {
         TemporalBuffers result;
         if (bytesPerBuffer) {
             for (auto& field : result.fields)
-                field = buffer(wgpu::BufferUsage::Storage, std::size_t(bytesPerBuffer));
+                field = buffer(wgpu::BufferUsage::Storage, std::size_t(bytesPerBuffer), nullptr, "Temporal history");
             result.bytes = 2 * bytesPerBuffer;
             result.supersampled = bytesPerBuffer > std::uint64_t(extent.width) * extent.height * 8;
         }
@@ -1563,7 +1563,7 @@ fn gone(p: vec3<f32>) -> f32 {
             // Only one profile records at a time. Switching profiles always cuts history.
             spareCamera->window = {};
             spareCamera->window = viewImages(*spareCamera, size,
-                                             image(size, DEPTH, ATTACH, 1, spareCamera->samples),
+                                             image(size, DEPTH, ATTACH, "Camera depth", 1, spareCamera->samples),
                                              camera.window.temporal);
         }
     }
@@ -1795,7 +1795,7 @@ fn gone(p: vec3<f32>) -> f32 {
         c->width = extent.width;
         c->height = extent.height;
         const unsigned levels = std::bit_width(std::max(extent.width, extent.height));
-        c->image = image(extent, HDR, ATTACH, levels);
+        c->image = image(extent, HDR, ATTACH, "Picture behind glass", levels);
         for (unsigned i = 0; i < levels; ++i) {
             const wgpu::TextureViewDescriptor one{.baseMipLevel = i, .mipLevelCount = 1};
             c->levels.push_back(c->image.texture.CreateView(&one));
@@ -1806,7 +1806,7 @@ fn gone(p: vec3<f32>) -> f32 {
             // Level i reads the last valid texel of level i - 1.
             const unsigned sw = std::max(1u, extent.width >> (i - 1)), sh = std::max(1u, extent.height >> (i - 1));
             const std::array<std::uint32_t, 4> data{(sw - 1) | ((sh - 1) << 16), 0, 0, 0};
-            c->limits.push_back(buffer(wgpu::BufferUsage::Uniform, sizeof(data), data.data()));
+            c->limits.push_back(buffer(wgpu::BufferUsage::Uniform, sizeof(data), data.data(), "Picture behind glass"));
             c->steps[i] = group(mipLayout, {bind(1, c->levels[i - 1]), bind(2, c->limits.back())});
         }
         return c;
@@ -1817,15 +1817,15 @@ fn gone(p: vec3<f32>) -> f32 {
                           std::uint64_t extra = UINT64_MAX) const {
         ViewImages v;
         v.temporal = history;
-        v.hdr = image(extent, HDR, ATTACH, 1, view.samples);
-        v.motion = image(extent, HDR, ATTACH, 1, view.samples);
+        v.hdr = image(extent, HDR, ATTACH, "Camera light", 1, view.samples);
+        v.motion = image(extent, HDR, ATTACH, "Camera motion", 1, view.samples);
         v.depth = sceneDepth;
         if (lobeProgram >= 0)
             v.colour = sceneColour(extent, v.hdr, v.motion);
         for (auto& buffer : v.history)
-            buffer = image(extent, HDR, ATTACH);
+            buffer = image(extent, HDR, ATTACH, "Picture history");
         for (auto& own : v.frames)
-            own = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
+            own = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
         completeView(view, extent, v, allowMirror, extra);
         return v;
     }
@@ -1873,8 +1873,8 @@ fn gone(p: vec3<f32>) -> f32 {
                     frontRow = size.y + (size.y & 1);
                     scaled = {extent.width, extent.height + frontRow, 1};
                 }
-                radiance = image(scaled, HDR, ATTACH, 1, view.samples);
-                motion = image(scaled, HDR, ATTACH, 1, view.samples);
+                radiance = image(scaled, HDR, ATTACH, "Mirror light", 1, view.samples);
+                motion = image(scaled, HDR, ATTACH, "Mirror motion", 1, view.samples);
             }
             v.reflect = reflect.images(v.hdr.view, v.motion.view, v.history, extent.width, extent.height,
                                        radiance.view, view.samples == 1, motion.view, frontRow != 0);
@@ -1883,7 +1883,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 v.reflect.extraBytes = extraBytes;
                 v.reflect.radiance = std::move(radiance);
                 v.reflect.motion = std::move(motion);
-                v.reflect.depth = image(scaled, DEPTH, ATTACH, 1, view.samples);
+                v.reflect.depth = image(scaled, DEPTH, ATTACH, "Mirror depth", 1, view.samples);
             }
             // Prepare both camera draws with the resident scene. A larger fog or
             // occlusion field or an instance-buffer replacement invalidates the cache.
@@ -2007,7 +2007,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 const wgpu::TextureViewDescriptor albedo{.format = decoded};
                 target.albedo = target.texture.CreateView(&albedo);
                 const auto& share = budgets[next.items.size()];
-                target.scene = viewImages(camera, extent, image(extent, DEPTH, ATTACH, 1, camera.samples),
+                target.scene = viewImages(camera, extent, image(extent, DEPTH, ATTACH, "Camera depth", 1, camera.samples),
                                           makeHistory(extent, share.history), share.mirror, share.extra);
                 // Opaque black until the first view, so monitors never read undefined alpha.
                 auto color = attachment(target.view);
@@ -2795,7 +2795,7 @@ fn gone(p: vec3<f32>) -> f32 {
              {0, 0, 0, 0}, split, points || contact || depthDrawn);
         if (blurs) {
             scatter.reserve(outputSlot, {viewWidth, viewHeight, 1}, [&](wgpu::Extent3D extent, wgpu::TextureFormat format, unsigned levels, unsigned samples) {
-                return image(extent, format, ATTACH, levels, samples);
+                return image(extent, format, ATTACH, "Skin light", levels, samples);
             });
             scatter.encode(queue, encoder, outputSlot, images.hdr, images.motion, images.depth.view, packet.scatter,
                            uniforms.vp, {packet.temporal.width, packet.temporal.height}, [&](auto& cmds) {
@@ -2955,7 +2955,7 @@ fn gone(p: vec3<f32>) -> f32 {
             outlines.encode(queue, encoder, packet.outline, uniforms.temporal.z, uniforms.eyeTime.w, {viewWidth, viewHeight},
                             largestView(), images.history[images.write].view, output, !target && hdrActive,
                             [&](wgpu::Extent3D extent, wgpu::TextureFormat format, unsigned samples) {
-                                return image(extent, format, ATTACH, 1, samples);
+                                return image(extent, format, ATTACH, "Outline", 1, samples);
                             }, draws);
         }
         if (packet.debug.active())
@@ -3007,7 +3007,12 @@ fn gone(p: vec3<f32>) -> f32 {
 };
 
 Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
-    : impl_(std::make_unique<Impl>(scene, config, detail::prepareQuality(quality))), renderer(scene), width(config.width),
+    : impl_([&] {
+          if (config.trackMemory)
+              webgpu::Watch::followMemory();
+          return std::make_unique<Impl>(scene, config, detail::prepareQuality(quality));
+      }()),
+      renderer(scene), width(config.width),
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric) {
     outputPass = quality.outputPass;
@@ -3047,6 +3052,9 @@ std::optional<LostDevice> Pipeline::lost() const {
 }
 void Pipeline::loseDevice() {
     engine_gpu_lose();
+}
+render::MemoryReport Pipeline::memory() const {
+    return impl_->watch.memory();
 }
 TextureStats Pipeline::textureStats() const {
     return impl_->textureStats();

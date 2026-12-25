@@ -93,7 +93,7 @@ struct Device::Impl {
     };
     std::unique_ptr<Views> views;
 
-    Impl(render::Scene& scene, const Config& config) : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter,
+    Impl(render::Scene& scene, const Config& config) : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter, .follow = config.trackMemory,
                    .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE}),
           skin(scene) {
         d3d12::checkExtent(config.width, config.height);

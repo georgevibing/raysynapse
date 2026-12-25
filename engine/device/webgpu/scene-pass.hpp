@@ -268,8 +268,8 @@ class ScenePass {
     // `what` starts the message when the device allows less: "Scene vertices need 296 MB."
     wgpu::Buffer buffer(wgpu::BufferUsage type, size_t bytes, const void* data = nullptr,
                         const char* what = "The buffers of a WebGPU scene") const;
-    Image image(wgpu::Extent3D extent, wgpu::TextureFormat fmt, wgpu::TextureUsage usage, unsigned mips = 1,
-                unsigned samples = 1) const;
+    Image image(wgpu::Extent3D extent, wgpu::TextureFormat fmt, wgpu::TextureUsage usage, const char* name,
+                unsigned mips = 1, unsigned samples = 1) const;
     wgpu::BindGroupLayout layout(std::initializer_list<wgpu::BindGroupLayoutEntry> entries) const;
     wgpu::BindGroupLayout layout(std::span<const wgpu::BindGroupLayoutEntry> entries) const;
     // Sampled texture bindings in a layout this pass created, for limit checks.

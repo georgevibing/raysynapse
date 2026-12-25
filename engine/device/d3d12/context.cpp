@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <system_error>
 #include <vector>
+#include <psapi.h>
 
 namespace engine::gpu::d3d12 {
 
@@ -241,6 +242,8 @@ Context::Context(const Choice& choice) {
             (void)info->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
         }
     }
+    if (choice.follow)
+        followed = std::make_shared<FollowedMemory>();
     if (choice.mark || validate)
         marks.create(*gpu.Get());
     BOOL canTear = FALSE;
@@ -359,8 +362,84 @@ Resource Context::create(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES 
     check(gpu->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, state, clear,
                                        IID_PPV_ARGS(&result)),
           "Create GPU resource");
-    check(result->SetName(std::wstring(label).c_str()), "Label GPU resource");
+    const std::wstring title(label);
+    check(result->SetName(title.c_str()), "Label GPU resource");
+    if (followed)
+        follow(*result.Get(), utf8(title.c_str()), heap != D3D12_HEAP_TYPE_DEFAULT ? render::MemoryKind::transfer
+                                                   : desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? render::MemoryKind::buffer
+                                                                                                       : render::MemoryKind::texture,
+               gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes);
     return result;
+}
+
+// ---- What lies in memory ----
+
+// Objects end on any thread, and some after the context.
+struct FollowedMemory {
+    std::mutex mutex;
+    render::detail::MemoryBook book;
+};
+namespace {
+// An object keeps this as private data and lets it go when it ends itself.
+class Leaving final : public IUnknown {
+  public:
+    Leaving(std::shared_ptr<FollowedMemory> owner, std::size_t place, UINT64 bytes) : owner(std::move(owner)), place(place), bytes(bytes) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+        if (!out)
+            return E_POINTER;
+        *out = id == __uuidof(IUnknown) ? this : nullptr;
+        if (!*out)
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ULONG(InterlockedIncrement(&references)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const auto left = InterlockedDecrement(&references);
+        if (!left)
+            delete this;
+        return ULONG(left);
+    }
+
+  private:
+    ~Leaving() {
+        const std::lock_guard guard(owner->mutex);
+        owner->book.remove(place, bytes);
+    }
+    std::shared_ptr<FollowedMemory> owner;
+    std::size_t place;
+    UINT64 bytes;
+    LONG references = 1;
+};
+constexpr GUID LEAVING{0x6f1c7a52, 0x3b0e, 0x4c55, {0x9a, 0x1d, 0x58, 0x27, 0x4e, 0xd3, 0x60, 0xb4}};
+} // namespace
+
+void Context::follow(ID3D12Object& object, std::string label, render::MemoryKind kind, UINT64 bytes) const {
+    if (!followed)
+        return;
+    std::size_t place = 0;
+    {
+        const std::lock_guard guard(followed->mutex);
+        place = followed->book.add(label.empty() ? "Without a name" : label, kind, bytes);
+    }
+    ComPtr<IUnknown> leaving;
+    leaving.Attach(new Leaving(followed, place, bytes));
+    (void)object.SetPrivateDataInterface(LEAVING, leaving.Get()); // When it fails, the entry leaves at once.
+}
+render::MemoryReport Context::memory() const {
+    render::MemoryReport report;
+    if (followed) {
+        const std::lock_guard guard(followed->mutex);
+        followed->book.write(report);
+    }
+    DXGI_QUERY_VIDEO_MEMORY_INFO usage{};
+    if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &usage)) && usage.Budget)
+        report.used = usage.CurrentUsage, report.budget = usage.Budget;
+    PROCESS_MEMORY_COUNTERS_EX process{};
+    process.cb = sizeof(process);
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&process), sizeof(process)))
+        report.program = process.PrivateUsage;
+    return report;
 }
 
 D3D12_RESOURCE_DESC bufferDesc(UINT64 bytes, D3D12_RESOURCE_FLAGS flags) {

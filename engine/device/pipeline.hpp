@@ -23,6 +23,7 @@
 #include <map>
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
+#include "../render/memory.hpp"
 #include "../render/profile.hpp"
 #include "../render/shadow-pages.hpp"
 #include "../render/body-shade.hpp"
@@ -676,6 +677,9 @@ class Pipeline final {
     // What is known about the graphics card if it has stopped. From then on every frame throws DeviceLost with
     // the same report. Make a new Pipeline to go on, in a browser with a new GPUDevice from the page.
     [[nodiscard]] std::optional<LostDevice> lost() const;
+    // What lies in memory now, by name with Config::trackMemory. Sorts a list, so ask once a second and not in
+    // every frame.
+    [[nodiscard]] render::MemoryReport memory() const;
     // Ends the graphics device as a failing driver would, without harm, to see what your game does then.
     void loseDevice();
     // Uploaded texture counts, memory bytes and selected compression formats.

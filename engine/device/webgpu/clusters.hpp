@@ -60,7 +60,7 @@ class ClusterPass {
         program(bins, "bins", plans, "clusterBins");
         program(write, "indices", writes, "clusterIndices");
         program(draws, "draws", plans, "clusterDraws");
-        const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = sizeof(gpu::clusters::Constants)};
+        const BufferDescriptor frames{.label = "Virtual geometry", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = sizeof(gpu::clusters::Constants)};
         for (auto& each : frame)
             each = gpu.CreateBuffer(&frames);
         results.create(device);
@@ -127,7 +127,7 @@ class ClusterPass {
             bytes = from.counters + from.counterBytes;
         }
         if (!waiting || waiting.GetSize() < bytes) {
-            const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst,
+            const wgpu::BufferDescriptor desc{.label = "Virtual geometry", .usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst,
                                               .size = std::max<std::uint64_t>(bytes + bytes / 2, 1u << 16) & ~std::uint64_t(3)};
             waiting = gpu.CreateBuffer(&desc);
         }
@@ -235,7 +235,7 @@ class ClusterPass {
         using wgpu::BufferUsage;
         bool moved = false;
         const auto own = [&](wgpu::Buffer& at, std::uint64_t bytes, BufferUsage more = BufferUsage::None) {
-            const wgpu::BufferDescriptor desc{.usage = BufferUsage::Storage | BufferUsage::CopyDst | more, .size = bytes};
+            const wgpu::BufferDescriptor desc{.label = "Virtual geometry", .usage = BufferUsage::Storage | BufferUsage::CopyDst | more, .size = bytes};
             at = gpu.CreateBuffer(&desc);
             moved = true;
         };

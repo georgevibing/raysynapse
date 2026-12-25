@@ -28,6 +28,8 @@ int main() {
         same(page.text(), "The graphics card stopped: the browser took it away (unknown). Gone. The last frame had: Depth, Output.");
         const LostDevice idle{.adapter = {}, .reason = "R", .meaning = "m", .message = {}, .located = true, .finished = {}, .running = {}, .waiting = {"Depth"}, .memory = {}};
         same(idle.text(), "The graphics card stopped: m (R). It had not begun the frame. Still to come: Depth.");
+        const LostDevice done{.adapter = {}, .reason = "R", .meaning = "m", .message = {}, .located = true, .finished = {"Depth"}, .running = {}, .waiting = {}, .memory = {}};
+        same(done.text(), "The graphics card stopped: m (R). It had finished the frame. Just before: Depth.");
         try {
             throw DeviceLost(hung);
         } catch (const std::runtime_error& error) {

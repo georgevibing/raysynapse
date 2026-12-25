@@ -77,7 +77,7 @@ class BloomPyramid {
             }
             v.width = width;
             v.height = height;
-            const wgpu::BufferDescriptor constants{.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
+            const wgpu::BufferDescriptor constants{.label = "Bloom constants", .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
                                                    .size = PASSES * 256};
             v.constants = gpu.CreateBuffer(&constants);
         }

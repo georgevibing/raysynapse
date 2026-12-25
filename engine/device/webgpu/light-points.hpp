@@ -23,7 +23,7 @@ class LightPointPass {
         using namespace wgpu;
         gpu = device;
         if (!constants) {
-            const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS};
+            const BufferDescriptor frames{.label = "Light points", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS};
             constants = gpu.CreateBuffer(&frames);
             const SamplerDescriptor point{}; // Nearest, clamped to the edge.
             nearest = gpu.CreateSampler(&point);

@@ -37,7 +37,7 @@ class DepthPyramid {
                      {.binding = 2, .visibility = compute, .texture = {.sampleType = TextureSampleType::UnfilterableFloat, .multisampled = several}}});
                 programs.add(first[several].program, label, load(several ? "depth-pyramid4" : "depth-pyramid"), first[several].kind, entry);
             }
-        const BufferDescriptor each{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * gpu::pyramid::MIPS};
+        const BufferDescriptor each{.label = "Depth bounds", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * gpu::pyramid::MIPS};
         levels = gpu.CreateBuffer(&each);
         std::vector<unsigned> numbers(64 * gpu::pyramid::MIPS);
         for (unsigned i = 0; i < gpu::pyramid::MIPS; ++i)
@@ -59,10 +59,10 @@ class DepthPyramid {
         auto& eye = eyes.at(slot);
         if (eye.pixels != pixels) {
             eye.shape = gpu::pyramid::Pyramid(pixels);
-            const wgpu::BufferDescriptor desc{.usage = BufferUsage::Storage, .size = 4ull * eye.shape.texels};
+            const wgpu::BufferDescriptor desc{.label = "Depth bounds", .usage = BufferUsage::Storage, .size = 4ull * eye.shape.texels};
             eye.texels = gpu.CreateBuffer(&desc); // The queue keeps the old one until its last frame has run.
             const gpu::pyramid::Constants constants{{glm::vec2(pixels), reversed ? 1.f : 0.f, 0}, eye.shape.mips};
-            const wgpu::BufferDescriptor sizes{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = sizeof(constants)};
+            const wgpu::BufferDescriptor sizes{.label = "Depth bounds", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = sizeof(constants)};
             eye.constants = gpu.CreateBuffer(&sizes);
             queue.WriteBuffer(eye.constants, 0, &constants, sizeof(constants));
             eye.cover = eye.look = nullptr;

@@ -28,7 +28,7 @@ class BendPass {
             maxVertices > size_t(limits.maxComputeWorkgroupsPerDimension) * 128)
             throw std::invalid_argument("Invalid bend allocation");
         const auto allocate = [&](BufferUsage usage, size_t bytes) {
-            BufferDescriptor desc{.usage = usage, .size = bytes};
+            BufferDescriptor desc{.label = "Bending", .usage = usage, .size = bytes};
             return device.CreateBuffer(&desc);
         };
         vertices = bindPose.size();

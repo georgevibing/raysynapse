@@ -41,7 +41,7 @@ class HiddenPass {
         programs.add(start, label, load("hidden-starts"), counts, "hiddenStarts");
         programs.add(draws, label, load("hidden-draws"), writes, "hiddenDraws");
         const auto small = [&](std::uint64_t bytes, BufferUsage type) {
-            const BufferDescriptor desc{.usage = type | BufferUsage::CopyDst, .size = bytes};
+            const BufferDescriptor desc{.label = "Occlusion culling", .usage = type | BufferUsage::CopyDst, .size = bytes};
             return gpu.CreateBuffer(&desc);
         };
         frame = small(sizeof(gpu::hidden::Constants), BufferUsage::Uniform);
@@ -80,7 +80,7 @@ class HiddenPass {
         const auto fit = [&](wgpu::Buffer& at, std::uint64_t bytes, BufferUsage more) {
             if (at && at.GetSize() >= bytes)
                 return;
-            const wgpu::BufferDescriptor desc{.usage = BufferUsage::Storage | more, .size = (bytes + bytes / 2 + 3) & ~std::uint64_t(3)};
+            const wgpu::BufferDescriptor desc{.label = "Occlusion culling", .usage = BufferUsage::Storage | more, .size = (bytes + bytes / 2 + 3) & ~std::uint64_t(3)};
             at = gpu.CreateBuffer(&desc);
             for (auto& each : eyes)
                 each.pyramid = nullptr;

@@ -19,6 +19,7 @@
 #include <engine/render/camera-director.hpp>
 #include <engine/text/hud.hpp>
 
+#include <engine/device/console-commands.hpp>
 #include <engine/input/console-keys.hpp>
 #include <engine/render/profile-panel.hpp>
 #include <deque>
@@ -433,19 +434,12 @@ class PhysicsYard final : public host::Game {
         console.add("gravity", pull, "Metres a second, each second", {0, 40}, [&] { world.gravity({0, -pull, 0}); });
         console.add("exposure", exposure, "A factor on the light of the picture", {.05, 20});
         console.add("shapes", shapes, "What the physics sees, as key 4", [&] { world.watch(shapes, shapes); });
-        std::vector<std::pair<std::string, gpu::PictureLayer>> layers;
-        for (const auto& layer : gpu::pictureLayers())
-            layers.emplace_back(layer.name, layer.layer);
-        console.add("layer", picture, std::move(layers), "One part of the picture, as key 6");
+        gpu::addCommands(console, {.pipeline = [&]() -> gpu::Pipeline& { return *pipeline; }, .layer = &picture, .profiler = &profiler});
         console.command("throw", "Throws balls: throw 5", [&](render::Console::Words words) {
             const int count = words.empty() ? 1 : std::clamp(std::atoi(words[0].c_str()), 1, 40);
             for (int i = 0; i < count; ++i)
                 throwBall();
             return "Threw " + std::to_string(count);
-        });
-        console.command("lose-device", "Ends the graphics card, to see what the game says then", [&](render::Console::Words) {
-            pipeline->loseDevice();
-            return std::string();
         });
         log.start(), console.start();
         render::writeLog(render::LogLevel::info, "yard", "Type help and press Enter. Tab completes a word.");
@@ -453,6 +447,7 @@ class PhysicsYard final : public host::Game {
 
   public:
     PhysicsYard(const gpu::Config& c, const std::filesystem::path& content) : config(c), font(fonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {
+        config.trackMemory = true; // For `memory` in the console.
         build(content);
         restart();
         cameras.farClip = 140;

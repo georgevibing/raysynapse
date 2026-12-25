@@ -2078,6 +2078,16 @@ Guide: [Know why the graphics card failed](../graphics-failures.md).
 
 **Browser.** `uncapturederror` and `device.lost` fill a list on the page's side, and the next frame takes it. The page can listen to the same device. WebGPU tells nothing about how far the card came, so the names of the newest submission are all there is.
 
+## The list of what fills the memory
+
+Guide: [See what fills the memory](../memory.md).
+
+**Sources.** [Report](../../engine/render/memory.hpp) · [Windows](../../engine/device/d3d12/context.cpp) · [Browser](../../engine/device/webgpu/watch.hpp)
+
+**Windows.** Almost every resource comes from one function, which knows its label and asks the device for the size with its padding. To hear when it ends, the resource gets a small COM object as private data. The device releases that object together with the resource, on whatever thread, also after the pipeline is gone. Images that stream count by the heap they lie in, because that heap is used again.
+
+**Browser.** The two functions of the device that make buffers and images are wrapped for this device only. The size of an image is worked out from its format, its levels and its samples. `destroy` takes an entry out at once. The renderer mostly just lets go of what it does not need, and then a `FinalizationRegistry` hears it when the page collects its garbage.
+
 ## The console and the log
 
 Guide: [Change the game while it runs](../console.md).

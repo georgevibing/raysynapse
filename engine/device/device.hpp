@@ -55,6 +55,8 @@ struct Config {
     // Windows only: mark the passes of a frame on the graphics card, so that DeviceLost can name the one in
     // which it stopped. Costs two small writes for each pass. On with `debug`. See docs/graphics-failures.md.
     bool markPasses = false;
+    // Keep a list of what lies in graphics memory, by name, for Pipeline::memory(). See docs/memory.md.
+    bool trackMemory = false;
     // Windows only: draw with the processor (WARP), for a test on a computer without a graphics card. Very slow.
     bool softwareAdapter = false;
     // Offscreen clear hint in scene units. Match Lighting::clear or the clear passed to present.

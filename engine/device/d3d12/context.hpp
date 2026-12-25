@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../render/memory.hpp"
 #include "../lost-device.hpp"
 #include <windows.h>
 #include <d3d12.h>
@@ -83,7 +84,7 @@ class Descriptors {
 class Context {
   public:
     struct Choice {
-        bool validate = false, validateShaders = false, mark = false, software = false;
+        bool validate = false, validateShaders = false, mark = false, software = false, follow = false;
         DXGI_GPU_PREFERENCE preference = DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
     };
     explicit Context(const Choice& choice);
@@ -114,6 +115,9 @@ class Context {
     // Of any context that has stopped.
     [[nodiscard]] static std::optional<gpu::LostDevice> anyLost();
     [[nodiscard]] UINT64 allocated() const;
+    // Keeps the object in the list of what lies in memory until it is gone. Does nothing unless Choice::follow.
+    void follow(ID3D12Object& object, std::string label, render::MemoryKind kind, UINT64 bytes) const;
+    [[nodiscard]] render::MemoryReport memory() const;
     [[nodiscard]] Resource create(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state,
                                   D3D12_HEAP_TYPE heap, std::wstring_view label,
                                   const D3D12_CLEAR_VALUE* clear = nullptr) const;
@@ -131,6 +135,7 @@ class Context {
     };
     std::unique_ptr<void, CloseEvent> event;
     UINT64 submitted = 0;
+    std::shared_ptr<struct FollowedMemory> followed;
     std::map<std::string, unsigned> heard; // Messages of the debug layer, and how often each came.
     // Passes the stored messages on and returns the first error.
     std::string messages();

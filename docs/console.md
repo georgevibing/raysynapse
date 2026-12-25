@@ -85,7 +85,7 @@ Nothing while it is closed, except a look at the log for new lines. Open, it dra
 - **It is a tool for you, not a menu.** It has one plain font for Latin letters, without accents. For players use the [settings](saving.md) and the [text](text.md) of your game.
 - **A setting is changed on the thread that calls `run`**, so use one thread for the console. The log takes lines from all threads.
 - **No keyboard on a touchscreen.** Use `game.console` from a computer that is connected to the phone.
-- **The renderer writes little.** You find its warnings under `gpu`.
+- **The renderer writes little.** You find its warnings under `gpu`. [One line](memory.md#show-it-in-the-game) adds its commands.
 - **It opens for everyone.** Leave the `drive` line out of the game that you ship, or ask for a password of your own. Nothing listens on the network.
 
 ## When it fails

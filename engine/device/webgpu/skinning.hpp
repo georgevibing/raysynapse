@@ -142,7 +142,7 @@ class SkinPass {
         const auto weights = setup->influences();
         const auto count = rest.size();
         const auto allocate = [&](BufferUsage usage, uint64_t bytes) {
-            BufferDescriptor desc{.usage = usage, .size = bytes};
+            BufferDescriptor desc{.label = "Skinning", .usage = usage, .size = bytes};
             return gpu.CreateBuffer(&desc);
         };
         bool rebind = groups.empty();

@@ -191,7 +191,7 @@ class FocusPass {
         v.behind = image(sizes.layer, "Focus behind");
         v.front = image(sizes.layer, "Focus in front");
         v.shares = image(sizes.layer, "Focus silhouettes", wgpu::TextureFormat::RGBA16Uint);
-        const wgpu::BufferDescriptor constants{.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
+        const wgpu::BufferDescriptor constants{.label = "Focus constants", .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
                                                .size = sizeof(gpu::detail::FocusFrame)};
         for (unsigned turn = 0; turn < TURNS; ++turn) {
             const auto& frame = v.constants[turn] = gpu.CreateBuffer(&constants);

@@ -57,10 +57,10 @@ class OcclusionPass {
         const ComputePipelineDescriptor filterDesc{.layout = pipelines,
                                                    .compute = {.module = filterModule, .entryPoint = "filterPass"}};
         filter = gpu.CreateComputePipeline(&filterDesc);
-        const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS};
+        const BufferDescriptor frames{.label = "Ambient occlusion", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS};
         constants = gpu.CreateBuffer(&frames);
         // Bound in place of a field while a view has none. Never read: the strength is zero.
-        const BufferDescriptor none{.usage = BufferUsage::Storage, .size = 16};
+        const BufferDescriptor none{.label = "Ambient occlusion", .usage = BufferUsage::Storage, .size = 16};
         empty = gpu.CreateBuffer(&none);
         const SamplerDescriptor point{}; // Nearest, clamped to the edge.
         nearest = gpu.CreateSampler(&point);
@@ -81,10 +81,10 @@ class OcclusionPass {
         }
         if (view.width != width || view.height != height) {
             release(slot);
-            const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Storage,
+            const wgpu::BufferDescriptor desc{.label = "Ambient occlusion", .usage = wgpu::BufferUsage::Storage,
                                               .size = gpu::detail::occlusionRaw(width, height) * 4};
             view.raw = gpu.CreateBuffer(&desc);
-            const wgpu::BufferDescriptor fieldDesc{.usage = wgpu::BufferUsage::Storage,
+            const wgpu::BufferDescriptor fieldDesc{.label = "Ambient occlusion", .usage = wgpu::BufferUsage::Storage,
                                                    .size = (uint64_t(width) * height + gpu::detail::occlusionHeader) * 4};
             for (auto& field : view.fields)
                 field = gpu.CreateBuffer(&fieldDesc);

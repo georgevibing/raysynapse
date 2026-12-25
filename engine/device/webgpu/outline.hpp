@@ -42,8 +42,8 @@ class OutlinePass {
         spreadLayout = make({uniform(0, FRAGMENT), image(4, real)});
         showLayout = make({uniform(0, FRAGMENT), image(4, real), image(5, real)});
         for (auto& turn : turns) {
-            const BufferDescriptor page{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = sizeof(gpu::detail::PageFrame)};
-            const BufferDescriptor passes{.usage = page.usage, .size = sizeof(gpu::detail::OutlineFrame)};
+            const BufferDescriptor page{.label = "Outline", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = sizeof(gpu::detail::PageFrame)};
+            const BufferDescriptor passes{.label = "Outline", .usage = page.usage, .size = sizeof(gpu::detail::OutlineFrame)};
             turn.page = gpu.CreateBuffer(&page);
             turn.passes = gpu.CreateBuffer(&passes);
         }

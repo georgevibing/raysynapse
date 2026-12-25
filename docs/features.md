@@ -123,6 +123,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Find what makes a frame slow](profiler.md) | Yes | Yes | Opt-in | See guide | Times of the game and of every pass, what holds the frame back, and why it stuttered. On the screen, in code and as a file for a timeline viewer. Browsers round to 0.1 ms. |
 | [Change the game while it runs](console.md) | Yes | Yes | Opt-in | See guide | A console with your settings and commands over the picture, and a log. The same lines work from a script. No keyboard on a touchscreen. |
 | [Know why the graphics card failed](graphics-failures.md) | Yes | Yes | Developer tools | See guide | The reason in words and the steps that were running. Browsers do not tell the step, so there the last frame is named. Mistakes go to the log. |
+| [See what fills the memory](memory.md) | Yes | Yes | Developer tools | See guide | Every buffer and image by name, with its size and peak. Windows also tells the budget. Browsers do not, so there the sizes are worked out. |
 | [Count what each camera draws](frame-stats.md) | Yes | Yes | Opt-in | See guide | Draws, triangles and target memory on the processor. A cap for the frame rate. |
 | [Run particles](fx.md) | Yes | Yes | Opt-in | See guide | Use an explicit particle budget. Simulation and draw costs scale with live count. |
 

@@ -1029,7 +1029,7 @@ struct Pipeline::Impl {
 #endif
 
     Impl(render::Scene& scene, const Config& config, Quality& quality)
-        : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter,
+        : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter, .follow = config.trackMemory,
                    .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE}),
           scene(scene), skin(scene) {
         using namespace d3d12;
@@ -3402,6 +3402,9 @@ std::optional<LostDevice> Pipeline::lost() const {
 }
 void Pipeline::loseDevice() {
     impl_->context.gpu->RemoveDevice();
+}
+render::MemoryReport Pipeline::memory() const {
+    return impl_->context.memory();
 }
 TextureStats Pipeline::textureStats() const {
     return impl_->geometry.textureStats();
