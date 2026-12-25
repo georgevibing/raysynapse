@@ -145,13 +145,13 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
             const float near_ = n.from == nobody ? 0 : length(n.right + edge * t - n.root);
             const auto off = glm::max(glm::max(all_->low - n.root, n.root - all_->high), glm::vec2(0));
             n.f = n.g + std::max(near_, all_->boxed ? length(off) : 0) * cheapest;
-            return;
+        } else {
+            const auto& from_ = view(one.spaces.empty() ? 0 : space(n.polygon));
+            float h = through(n, from_.goal) * cheapest;
+            for (const auto& q : from_.quick)
+                h = std::min(h, through(n, q.from) * cheapest + q.rest);
+            n.f = n.g + h;
         }
-        const auto& from_ = view(one.spaces.empty() ? 0 : space(n.polygon));
-        float h = through(n, from_.goal) * cheapest;
-        for (const auto& q : from_.quick)
-            h = std::min(h, through(n, q.from) * cheapest + q.rest);
-        n.f = n.g + h;
     };
     const auto push = [&](std::uint32_t node) {
         s.heap.emplace_back(-s.nodes[node].f, ~node); // The least first, and of equal ones the older.
@@ -394,14 +394,14 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
 
     if constexpr (many) {
         settle(1e30f);
-        return true;
+    } else {
+        if (last == nobody)
+            out.is = Is::none;
+        else
+            trace(one, last, to, true, out), out.is = one.whole ? Is::complete : one.far ? Is::notLoaded : Is::ends;
+        const std::scoped_lock hold(scratchLock);
+        scratches.push_back(std::move(one.scratch));
     }
-    if (last == nobody)
-        out.is = Is::none;
-    else
-        trace(one, last, to, true, out), out.is = one.whole ? Is::complete : one.far ? Is::notLoaded : Is::ends;
-    const std::scoped_lock hold(scratchLock);
-    scratches.push_back(std::move(one.scratch));
     return true;
 }
 
