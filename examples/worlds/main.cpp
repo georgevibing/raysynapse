@@ -116,6 +116,7 @@ public:
                glm::dot(glm::normalize(at.target - at.eye), glm::normalize(last.target - last.eye)) < .7f;
     view.still = shown >= 0 && step < 1e-9;
     view.camera = {at.eye, glm::normalize(at.target - at.eye), glm::radians(at.fov), aspect, .08f, 900.f};
+    view.film = at.film.has_value();
     if (at.film) {
       view.camera = at.film->view(aspect, .08f, 900.f);
       view.blur = at.film->blur(float(h), aspect, view.seconds);

@@ -13,7 +13,7 @@ const draws = [
   ['Game kit', 'Text, input, quality tiers, live reload and packaging.', 'starter'],
 ];
 const plays = [
-  ['?world=flats&amp;variant=film', 'media/flats-film.webp', 'A driver with a ponytail looks away over a salt flat. Low sun catches the hair, and the car and the horizon are out of focus', 'Salt Flats', 'Real lenses, soft focus and clean cuts. It plays live.', 'A film'],
+  ['?world=flats&amp;variant=film', 'media/flats-film.webp', 'A driver with a ponytail stands before a large, low sun. Its light catches the hair, and the clouds are out of focus', 'Salt Flats', 'Real lenses, soft focus and clean cuts. It plays live.', 'A film'],
   ['night-shift/?pipeline', 'media/night-shift-salute.png', 'A clockwork clerk salutes in a station hall as a night train leaves', 'Night Shift', 'Find the key. Clear the line. Catch the 23:07.', 'A game'],
   ['last-coal/?hearth&amp;scatter&amp;refraction&amp;water&amp;shore', 'media/last-coal.webp', 'A wood fire in an iron bowl, reflected in water between cobbles', 'The Last Coal', 'Fire, smoke and wet stone.', 'Experimental'],
   ['viewer/', 'media/viewer.webp', 'A rangefinder camera in the model viewer', 'Model viewer', 'Drop in your own model.', 'A tool'],

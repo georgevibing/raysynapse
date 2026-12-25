@@ -1,5 +1,5 @@
 {
-  "note": "The files named here are not kept in the repository, only what the scripts in author/ make from them. The driver is nobody real: the face, the hair and the pose come from numbers in person.py. The salt, the turntable and the hills come from set.py.",
+  "note": "The files named here are not kept in the repository, only what the scripts in author/ make from them. The driver is nobody real: the face, the hair and the pose come from numbers in person.py. The salt, the turntable, the mountains, the lamps and the lettering of the tyres come from set.py.",
   "files": [
     {
       "file": "CarConcept.glb",
@@ -13,7 +13,7 @@
     },
     {
       "file": "belfast_sunset_puresky_4k.hdr",
-      "use": "The sky and its light. Turned, scaled and warmed, with lit salt below the horizon",
+      "use": "The sky and its light. Turned, scaled and graded, with the disc of the sun and lit salt below the horizon",
       "source": "https://polyhaven.com/a/belfast_sunset_puresky",
       "address": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/belfast_sunset_puresky_4k.hdr",
       "date": "2026-12-24",

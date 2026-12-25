@@ -17,7 +17,9 @@ export const open = async (source) => (await io.read(source)).setLogger(new Logg
 
 // Largest side of each picture in pixels, by a part of its name. All others keep their size.
 const most = { 'cloth-normal': 1024, 'cloth-albedo': 1024, 'cloth-orm': 512, 'face-orm': 1024, 'hair-orm': 512, 'shoe-albedo': 256,
-  'salt-albedo': 1024, 'salt-normal': 1024, 'salt-orm': 512, 'deck-orm': 512, 'deck-normal': 512, 'steel-orm': 512 };
+  'salt-albedo': 1024, 'salt-orm': 1024, 'deck-orm': 1024, 'deck-normal': 1024, 'steel-orm': 512,
+  // Wide pictures keep their shape.
+  range: [2048, 128], tyre: [2048, 256] };
 // Parts that keep the same shape with fewer triangles: the least share of them, and how far a surface may move in shares of its size.
 const fewer = { face: [.5, .0002], limb: [.12, .0004], cloth: [.6, .0004] };
 
@@ -27,7 +29,7 @@ export async function save(document, target, sizes = most, parts = fewer) {
     const name = `${texture.getName()} ${texture.getURI()}`;
     const side = Object.entries(sizes).find(([part]) => name.includes(part))?.[1] ?? 2048;
     // A normal map shows the blocks of a lossy picture first.
-    await compressTexture(texture, { targetFormat: 'webp', quality: name.includes('normal') ? 92 : 88, resize: [side, side] });
+    await compressTexture(texture, { targetFormat: 'webp', quality: name.includes('normal') ? 92 : 88, resize: [side].flat().length > 1 ? side : [side, side] });
   }
   await document.transform(dedup({ keepUniqueNames: true }), weld());
   for (const mesh of document.getRoot().listMeshes())

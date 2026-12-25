@@ -10,7 +10,7 @@ On the [home page](https://raysynapse.com/), select a thumbnail. The small round
 | [The Drowned Choir](choir.md) | 9.7 s | A mechanical model of a planet rises from the water. Fly around the gears and look back at the stained glass. |
 | [Blue Meridian](meridian.md) | 8.35 s | A whale breaks the surface. Look along its flippers and down at the wake. |
 
-A fourth scene, [Salt Flats](flats.md), is a study of materials and stays off the home page. A face and a car turn in low sun, on stock surfaces alone. [Open it here](https://raysynapse.com/?world=flats) and pause at 5.4 s for the paint.
+A fourth scene, [Salt Flats](flats.md), is a study of materials and stays off the home page. A face and a car turn in low sun above flooded salt, on stock surfaces alone. [Open it here](https://raysynapse.com/?world=flats) and pause at 5.4 s for the paint.
 
 The gate and orrery include bursts of light. For a still view, enable reduced motion on your device before opening the scene.
 
@@ -28,7 +28,7 @@ The gate and orrery include bursts of light. For a still view, enable reduced mo
 | R | Return to the start of the route. |
 | Close | Release the GPU device and return to the site. |
 
-There is no collision detection. If you fly through a wall or out of the lit area, press **R**. A download is up to 25 MB for each world. The player draws at up to 1920 × 1080 and lowers the resolution by itself where a device needs it. When you pause, the picture gathers fine detail for a moment. Use the reel where WebGPU is missing.
+There is no collision detection. If you fly through a wall or out of the lit area, press **R**. A download is up to 25 MB for each flight and 40 MB for Salt Flats. The player draws at up to 1920 × 1080 and lowers the resolution by itself where a device needs it. When you pause, the picture gathers fine detail for a moment. Use the reel where WebGPU is missing.
 
 ## How a world is made
 

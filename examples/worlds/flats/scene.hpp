@@ -4,6 +4,7 @@
 // Everything draws with stock materials. The settings are in dress() and quality().
 #pragma once
 #include "../world.hpp"
+#include "light.hpp"
 
 #include <engine/materials/environment.hpp>
 #include <engine/materials/sky.hpp>
@@ -23,7 +24,7 @@ using worlds::Pose, worlds::Tier, worlds::View;
 constexpr float turn = 2 * std::numbers::pi_v<float>;
 
 // The sun stands at +X in the picture of the sky. author/sky.py lights the salt with the same numbers.
-constexpr vec3 sunlight{5.2f, 2.75f, 1.25f};
+constexpr vec3 sunlight{8.8f, 4.95f, 2.35f};
 constexpr float rise = glm::radians(9.f);
 constexpr float table = .14f; // Height of the turntable in metres.
 const vec3 driverAt{1.42f, table, .95f}, carAt{-.62f, table, -.2f};
@@ -83,61 +84,120 @@ inline Pose onTable(Pose pose, double t) {
   return pose;
 }
 
-// The film: five shots with real lenses, on the table like the route. The eyes, the headlight and the
-// front wheel are places in the models. A key without a focus is sharp at its target.
-constexpr vec3 eyes{1.455f, 1.695f, 1.06f}, headlight{.12f, .80f, 1.93f}, rim{.32f, .50f, 1.15f};
-constexpr std::array<camera::Key, 3> pull{{ // From the headlight to the driver behind it.
-    {.at = 0, .eye = {-.55f, .98f, 3.25f}, .target = {.55f, 1.05f, 1.35f}, .focal = 46, .stop = 1.8f, .focus = headlight},
-    {.at = 1.5f, .eye = {-.49f, 1.00f, 3.24f}, .target = {.62f, 1.10f, 1.35f}, .focal = 46, .stop = 1.8f, .focus = headlight},
-    {.at = 4, .eye = {-.40f, 1.05f, 3.22f}, .target = {.76f, 1.22f, 1.30f}, .focal = 46, .stop = 1.8f, .focus = eyes},
-}};
-constexpr std::array<camera::Key, 2> close{{
-    {.at = 0, .eye = {2.05f, 1.68f, 2.06f}, .target = {1.44f, 1.672f, 1.02f}, .focal = 85, .stop = 2, .focus = eyes},
-    {.at = 4, .eye = {1.92f, 1.68f, 1.90f}, .target = {1.44f, 1.676f, 1.02f}, .focal = 85, .stop = 2, .focus = eyes},
-}};
-constexpr std::array<camera::Key, 2> behind{{
-    {.at = 0, .eye = {2.55f, 1.78f, .02f}, .target = {1.36f, 1.60f, .90f}, .focal = 70, .stop = 2},
-    {.at = 3.5f, .eye = {2.42f, 1.76f, -.12f}, .target = {1.34f, 1.60f, .88f}, .focal = 70, .stop = 2},
-}};
-constexpr std::array<camera::Key, 2> wheel{{ // Past the legs of the driver, close to the lens.
-    {.at = 0, .eye = {2.75f, .52f, 1.45f}, .target = {.55f, .55f, 1.15f}, .focal = 50, .stop = 1.8f, .focus = rim},
-    {.at = 3, .eye = {2.45f, .50f, 2.75f}, .target = {.45f, .56f, 1.20f}, .focal = 50, .stop = 1.8f, .focus = rim},
-}};
-constexpr std::array<camera::Key, 2> leave{{
-    {.at = 0, .eye = {3.3f, .55f, 4.3f}, .target = {.35f, .95f, .35f}, .roll = .02f, .focal = 32, .stop = 4, .focus = eyes},
-    {.at = 3.5f, .eye = {5.0f, 1.75f, 5.6f}, .target = {.25f, .85f, .2f}, .focal = 32, .stop = 4, .focus = eyes, .rest = true},
-}};
-constexpr std::array<camera::Shot, 5> shots{{{pull}, {close}, {behind}, {wheel}, {leave}}}; // 18 seconds.
+// The film: six shots with real lenses, on the table like the route. The table turns below the evening, so the
+// shots against the light work out where the sun stands and keep it in the picture.
+constexpr vec3 eyes{1.462f, 1.651f, 1.06f}, head{1.42f, 1.66f, .96f}, headlight{.12f, .80f, 1.93f};
+constexpr float ignition = 10.7f; // The second when the lamps come on.
 
-// The Stage policy, except that the ground casts no shadow.
+// From the table towards the sun, or towards a place `aside` radians after it.
+inline vec3 sunFrom(float t, float aside = 0) {
+  const float angle = turn * t / float(worlds::loop) + aside;
+  return {std::cos(rise) * std::cos(angle), std::sin(rise), std::cos(rise) * std::sin(angle)};
+}
+
+struct Script {
+  std::vector<camera::Key> wake, race, swell, ignite, pull, leave;
+  std::vector<camera::Shot> shots;
+
+  // Keys between two seconds of the film, close enough together to follow the sun.
+  template <class Make> static std::vector<camera::Key> follow(float from, float to, Make &&make) {
+    constexpr int steps = 8;
+    std::vector<camera::Key> keys;
+    for (int i = 0; i <= steps; ++i) {
+      const float u = float(i) / steps;
+      camera::Key key = make(from + (to - from) * u, u);
+      key.at = (to - from) * u;
+      keys.push_back(key);
+    }
+    return keys;
+  }
+
+  Script() {
+    // 0 s. The eyes open while the sun comes round to the face.
+    wake = {{.at = 0, .eye = {1.735f, 1.660f, 1.52f}, .target = {1.462f, 1.655f, 1.05f}, .focal = 110, .stop = 4, .focus = eyes},
+            {.at = 2.8f, .eye = {1.675f, 1.657f, 1.48f}, .target = {1.462f, 1.654f, 1.05f}, .focal = 125, .stop = 4, .focus = eyes}};
+    // 2.8 s. Low and fast along the car, until the sun comes out from behind its nose.
+    race = {{.at = 0, .eye = {-2.35f, .30f, -4.6f}, .target = {-1.35f, .72f, 0}, .roll = -.05f, .focal = 24, .stop = 4},
+            {.at = 1.4f, .eye = {-2.12f, .36f, -1.7f}, .target = {-1.75f, .74f, 2.4f}, .focal = 24, .stop = 4},
+            {.at = 3, .eye = {-2.02f, .62f, 1.5f}, .target = {-2.75f, 1.18f, 5.4f}, .roll = .05f, .focal = 24, .stop = 4}};
+    // 5.8 s. Back and closer at once. The head keeps its size while the sun behind it grows.
+    swell = follow(5.8f, 9.4f, [](float t, float u) {
+      const float go = glm::smoothstep(0.f, 1.f, u), away = glm::mix(.85f, 4.8f, go), aside = glm::radians(glm::mix(10.f, 1.9f, go));
+      const vec3 look = sunFrom(t, aside), left = glm::normalize(vec3(look.z, 0, -look.x));
+      return camera::Key{.eye = head - look * away, .target = head + left * .09f, .focal = 27.f * away, .stop = 2.8f, .focus = head};
+    });
+    // 9.4 s. Dark against the evening. Then the lamps come on.
+    ignite = follow(9.4f, 12.3f, [](float t, float u) {
+      const vec3 front{-.45f, .72f, 1.75f};
+      vec3 eye = front - sunFrom(t, glm::radians(glm::mix(21.f, 14.f, u))) * glm::mix(3.8f, 3.1f, u);
+      eye.y = glm::mix(.30f, .44f, u);
+      return camera::Key{.eye = eye, .target = {-.78f, .80f, 1.55f}, .focal = 50, .stop = 2.8f, .focus = headlight};
+    });
+    // 12.3 s. From the headlight to the driver behind it.
+    pull = {{.at = 0, .eye = {-.44f, .84f, 3.36f}, .target = {.60f, 1.02f, 1.35f}, .focal = 46, .stop = 1.8f, .focus = headlight},
+            {.at = .7f, .eye = {-.42f, .86f, 3.34f}, .target = {.64f, 1.06f, 1.35f}, .focal = 46, .stop = 1.8f, .focus = headlight},
+            {.at = 2.2f, .eye = {-.34f, .94f, 3.28f}, .target = {.78f, 1.20f, 1.30f}, .focal = 46, .stop = 1.8f, .focus = eyes}};
+    // 14.5 s. Away over the brine and up, with the sun ahead.
+    leave = follow(14.5f, 18, [](float t, float u) {
+      const float go = 1 - (1 - u) * (1 - u) * (1 - .35f * u);
+      vec3 eye = vec3(.15f, 0, .5f) - sunFrom(t, glm::radians(glm::mix(-6.f, 9.f, u))) * glm::mix(4.6f, 16.f, go);
+      eye.y = glm::mix(.32f, 4.4f, go * go);
+      return camera::Key{.eye = eye, .target = {.15f, glm::mix(.95f, 2.6f, go), .4f}, .focal = 24, .stop = 5.6f};
+    });
+    leave.back().rest = true;
+    shots = {{.keys = wake, .handheld = .25f}, {.keys = race, .handheld = .5f}, {.keys = swell}, {.keys = ignite, .handheld = .15f}, {pull}, {leave}}; // 18 seconds.
+  }
+};
+
+// The Stage policy, with what never casts a shadow and what never mirrors left out.
 struct Sight : stage::Policy {
   explicit Sight(const stage::Policy &base) : stage::Policy(base) {}
   void configure(unsigned id, const render::Material &m, render::DrawStyle &style) const {
     stage::Policy::configure(id, m, style);
-    if (m.name == "salt" || m.name == "hills" || m.name == "range")
+    if (m.name == "brine" || m.name == "range")
       style.castsShadow = false;
+    if (m.name != "brine") // The paint, the glass and the table mirror the baked sky.
+      style.reflects = false;
   }
 };
+
+// The brine stands at a height of zero, all the way to the mountains.
+constexpr gpu::ReflectionPlane brine[]{{.center = {0, 0, 0}, .halfExtent = {860, 860}, .maxRoughness = .2f}};
 
 class Flats final : public worlds::World {
   stage::Stage stage;
   materials::Panorama evening;
   materials::SkyPicture picture;
   materials::Environment light;
-  stage::Model driver, car, set;
-  stage::Object person, vehicle, stand;
+  stage::Model driver, car, trim, set;
+  stage::Object person, vehicle, details, stand;
   std::vector<animation::Transform> rest, pose;
   std::array<int, 7> joints{}; // chest, neck, head, eyes and lids, by name.
   gpu::TemporalState active;
   std::string skinBy = "none";
   Tier tier = Tier::high, made = Tier::high;
-  mutable camera::Film film{shots};
+  Script script;
+  mutable camera::Film film{script.shots};
+  std::array<vec3, 3> glow{}; // Of the lamps, the strips and the tail lamps.
   gpu::FocusTechnique blurred{};
 
   render::Material &find(stage::Model model, std::string_view name) {
     if (auto *m = stage.material(model, name))
       return *m;
     throw std::runtime_error("Salt Flats has no material called " + std::string(name) + ". Build its content again");
+  }
+
+  static constexpr std::array<const char *, 3> lamps{"lamp", "strip", "tail"};
+  // How bright the lamps are. In the film they start dark, flicker and jump on: first the strips, then the cells.
+  static float lit(const View &view, bool strip) {
+    if (!view.film)
+      return 1;
+    const float t = float(view.time) - ignition - (strip ? 0.f : .28f);
+    if (t < 0)
+      return 0;
+    if (t < .20f)
+      return t < .05f || t > .13f ? .55f : .06f;
+    return 1 + 1.3f * std::exp(-(t - .20f) * 4.5f);
   }
 
   // What the models leave open. A game sets the same fields. See docs/skin.md, eyes.md, hair.md and surfaces.md.
@@ -161,9 +221,9 @@ class Flats final : public worlds::World {
     find(driver, "cloth").lobes = {.sheenColour = vec3(.10f, .10f, .11f), .sheenRoughness = .5f};
 
     auto &paint = find(car, "Paint 1");
-    paint.base = {.45f, .009f, .008f, 1};
-    paint.metallic = .7f, paint.roughness = .45f, paint.coat = 1;
-    paint.lobes.coatRoughness = .02f;
+    paint.base = {.36f, .005f, .006f, 1};
+    paint.metallic = .82f, paint.roughness = .30f, paint.normalScale = .28f, paint.coat = 1;
+    paint.lobes.coatRoughness = .015f;
     auto &trim = find(car, "Paint 2");
     trim.metallic = .5f, trim.roughness = .4f, trim.coat = 1;
     trim.lobes.coatRoughness = .06f;
@@ -172,22 +232,33 @@ class Flats final : public worlds::World {
     glass.roughness = .03f;
     find(car, "Rim2").roughness = .16f;
 
-    auto &steel = find(set, "steel");
-    steel.lobes.anisotropy = .82f;
+    for (const char *name : {"Headlight", "Brakelight"}) { // Dark glass. The lamps in trim.glb shine behind it.
+      auto &lens = find(car, name);
+      lens.base = {.010f, .011f, .013f, 1}, lens.emissive = vec3(0), lens.roughness = .05f;
+    }
+
+    find(set, "steel").lobes.anisotropy = .82f;
+    find(set, "brine").lobes.ior = 1.36f;
   }
 
 public:
   explicit Flats(const worlds::Content &content) {
     evening = materials::loadRadianceHdr(content.path("evening.hdr"));
     picture = materials::makeSkyPicture(evening);
-    light = content.has("light.env") ? materials::decodeEnvironment(content.read("light.env"), "light.env") : bake();
+    light = content.has("light.env") ? materials::decodeEnvironment(content.read("light.env"), "light.env") : bakeLight(evening);
     set = stage.load(content.read("set.pack"), "set");
     car = stage.load(content.read("car.pack"), "car");
+    trim = stage.load(content.read("trim.pack"), "trim");
     driver = stage.load(content.read("driver.pack"), "driver");
     dress();
+    for (std::size_t i = 0; i < glow.size(); ++i)
+      glow[i] = find(trim, lamps[i]).emissive;
     stand = stage.spawn(set);
     vehicle = stage.spawn(car);
+    details = stage.spawn(trim);
     person = stage.spawn(driver);
+    // Everything takes the sun, on layer 1. Layer 2 takes the headlights and 4 the board for the driver.
+    stage.layers(stand, 1 | 2), stage.layers(person, 1 | 2 | 4);
     const auto *rig = stage.rig(driver);
     if (!rig)
       throw std::runtime_error("The driver has no joints. Build the content of Salt Flats again");
@@ -202,30 +273,8 @@ public:
     }
   }
 
-  // The sun is a light of its own, so the baked light holds the sky without it. From the car one looks down
-  // on the turntable, not on salt. Its dark floor and bright rims are what the paint and the glass reflect.
-  [[nodiscard]] materials::Environment bake() const {
-    constexpr float eye = .55f, edge = 3.24f, rim = 2.73f, inner = 1.008f, outer = 1.132f; // Metres, as in author/set.py.
-    auto sky = evening.pixels;
-    const auto width = evening.width, height = evening.height;
-    const auto picture = sky;
-    for (std::uint32_t y = 0; y < height; ++y) {
-      const float up = std::cos((float(y) + .5f) / float(height) * std::numbers::pi_v<float>);
-      const float away = up < 0 ? eye * std::sqrt(1 - up * up) / -up : 1e9f; // Where this look meets the table.
-      for (std::uint32_t x = 0; x < width; ++x) {
-        auto &p = sky[y * width + x];
-        const bool bare = (away > rim && away < edge) || (away > inner && away < outer);
-        if (bare) // Bare metal shows the sky above.
-          p = .55f * picture[(height - 1 - y) * width + x];
-        else if (away < edge)
-          p *= std::lerp(.05f, .11f, glm::smoothstep(.8f, 3.f, away)); // Darker in the shade of the car.
-        p = glm::min(p, vec3(4, 3, 2.4f));
-      }
-    }
-    return materials::bakeEnvironment(width, height, sky, 128, 256);
-  }
   void author(const std::filesystem::path &output) override {
-    const auto bytes = materials::encodeEnvironment(bake());
+    const auto bytes = materials::encodeEnvironment(bakeLight(evening));
     std::ofstream(output / "light.env", std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
   }
 
@@ -241,7 +290,11 @@ public:
     q.temporalScale = t == Tier::high ? gpu::TemporalScale::native : gpu::TemporalScale::percent67;
     q.sunCascades = t == Tier::high ? 4 : 3;
     q.pageSize = 1024;
-    q.sunDistance = 13; // The table and the shadows on it. Nearer means finer.
+    q.sunDistance = 16; // The table and the shadows on it. Nearer means finer.
+    q.screenReflections = true;
+    if (t != Tier::low)
+      q.reflectionPlanes = brine;
+    q.fogTile = t == Tier::high ? 8 : 16;
     return q;
   }
   bool select(gpu::Pipeline &, Tier t) override {
@@ -250,7 +303,7 @@ public:
   }
 
   // Breath, a slow look towards the sun and back, small jumps of the eyes and four blinks.
-  void act(float t) {
+  void act(float t, bool filmed) {
     pose = rest;
     const auto bend = [&](int joint, vec3 axis, float degrees) {
       auto &r = pose[std::size_t(joints[std::size_t(joint)])].rotation;
@@ -272,6 +325,8 @@ public:
       const float d = t - at;
       shut = std::max(shut, d < 0 ? glm::smoothstep(-.09f, 0.f, d) : 1 - glm::smoothstep(.03f, .19f, d));
     }
+    if (filmed) // The film begins with the eyes closed.
+      shut = std::max(shut, 1 - glm::smoothstep(.75f, 1.15f, t));
     for (int side = 0; side < 2; ++side) {
       bend(3 + side, y, gaze.x + 9), bend(3 + side, x, gaze.y);
       bend(5 + side, x, 34 * shut + .5f * gaze.y);
@@ -283,12 +338,31 @@ public:
     const mat4 round = tableAt(view.time);
     const auto motion = view.cut ? stage::Motion::teleport : stage::Motion::continuous;
     stage.move(vehicle, glm::translate(round, carAt), motion);
+    stage.move(details, glm::translate(round, carAt), motion);
     stage.move(person, glm::rotate(glm::translate(round, driverAt), glm::radians(22.f), vec3(0, 1, 0)), motion);
-    act(t);
+    act(t, view.film);
+    const float cells = lit(view, false), strips = lit(view, true);
+    for (std::size_t i = 0; i < glow.size(); ++i)
+      find(trim, lamps[i]).emissive = glow[i] * (i == 0 ? cells : strips);
     if (auto *player = stage.player(person); !player || !player->drive(pose))
       throw std::runtime_error("The driver refused a pose");
     stage.update(view.seconds);
     (void)stage.sync(pipeline);
+
+    // The beams of the headlights, dipped a little.
+    std::array<render::lights::Light, 3> beams{};
+    for (int side = 0; side < 2; ++side) {
+      auto &beam = beams[std::size_t(side)];
+      beam.position = vec3(round * glm::vec4(carAt + vec3(side ? .66f : -.66f, .64f, 2.30f), 1));
+      beam.direction = glm::normalize(vec3(round * glm::vec4(side ? .10f : -.10f, -.13f, 1, 0)));
+      beam.range = 26, beam.intensity = vec3(26, 28, 32) * cells, beam.radius = .05f, beam.layers = 2; // Not the car's own paint.
+      beam.inner = glm::radians(9.f), beam.outer = glm::radians(27.f);
+    }
+    // A white board beside the camera, as on any set. It lights the driver alone.
+    auto &board = beams[2];
+    board.position = vec3(round * glm::vec4(3.4f, 1.5f, 2.3f, 1));
+    board.range = 6, board.intensity = vec3(2.9f, 2.5f, 2.25f), board.radius = .3f, board.layers = 4;
+    pipeline.setLights(beams);
 
     gpu::Lighting sun;
     sun.direction = {std::cos(rise), std::sin(rise), 0};
@@ -302,9 +376,18 @@ public:
     fx.filterNormals = true;
     fx.guardHistory = true;
     fx.finish.filmic = true;
-    fx.finish.contrast = 1.08f;
+    fx.finish.contrast = 1.16f;
+    fx.finish.saturation = 1.05f;
     fx.finish.bloomFilter = gpu::BloomFilter::pyramid;
-    fx.finish.bloom = .08f;
+    fx.finish.bloom = .06f + (view.film ? .05f * std::max(0.f, cells - 1) : 0.f);
+    fx.reflections = 1;
+    fx.screenReflections = {.maxRoughness = .21f, .maxDistance = 12, .thickness = .25f, // The brine. The table is too rough to show it.
+                            .quality = tier == Tier::high ? gpu::ReflectionQuality::high : gpu::ReflectionQuality::medium};
+    // Evening haze. It lies low, so the mountains stand in it and the sky stays clear.
+    fx.fog.albedo = {.97f, .95f, .95f};
+    fx.fog.anisotropy = .6f;
+    fx.fog.layerExtinction = .0016f, fx.fog.layerFalloff = 11;
+    fx.fog.distance = 900;
     fx.ambientOcclusion = {.enabled = true, .radius = .5f, .strength = .9f,
                            .quality = tier == Tier::high ? gpu::OcclusionQuality::high : gpu::OcclusionQuality::medium};
     fx.scatterBlur = tier != Tier::low;

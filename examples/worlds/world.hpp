@@ -53,6 +53,7 @@ struct View {
   unsigned width = 0, height = 0;
   bool cut = false;      // The last frame shows another place or time. Forget its history.
   bool still = false;    // The time stands still and frames may gather detail.
+  bool film = false;     // A film plays, not the route or a free flight.
   Tier tier = Tier::high;
   engine::render::Perspective camera;
   engine::render::LensBlur blur; // For Finish::blur. Only a film has one.

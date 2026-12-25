@@ -3,17 +3,17 @@
 #
 #   python sky.py belfast_sunset_puresky_4k.hdr examples/worlds/flats/evening.hdr
 #
-# Turns the sun to +X, scales the light so that an exposure of one suits it, and puts the lit salt
-# below the horizon, so that the ground throws its light back up at faces and paint.
+# Turns the sun to +X, scales the light so that an exposure of one suits it, grades it and puts the lit
+# salt below the horizon, so that the ground throws its light back up at faces and paint.
 import math
 import sys
 
 import numpy as np
 
 WIDTH, HEIGHT = 3072, 1536
-SUN = np.array([5.2, 2.75, 1.25])  # What Lighting::radiance holds in scene.hpp.
+SUN = np.array([8.8, 4.95, 2.35])  # What Lighting::radiance holds in scene.hpp.
 RISE = math.radians(9)
-SALT = np.array([.80, .775, .74])
+SALT = np.array([.62, .60, .575])  # On average, with the brine between the plates.
 
 
 def read(path):
@@ -71,29 +71,63 @@ def write(path, a):
     open(path, "wb").write(out)
 
 
-sky = read(sys.argv[1])
-h, w = sky.shape[:2]
-light = sky.sum(-1)
-y, x = np.unravel_index(light.argmax(), light.shape)
-print("brightest", light.max(), "at", x / w * 360, "degrees across and", 90 - (y + .5) / h * 180, "up")
-sky = np.roll(sky, w // 2 - x, 1)  # The middle of the picture is +X.
-rows = ((np.arange(HEIGHT) + .5) * h / HEIGHT - .5)
-cols = ((np.arange(WIDTH) + .5) * w / WIDTH - .5)
-r0, c0 = np.clip(rows.astype(int), 0, h - 2), cols.astype(int) % w
-fr, fc = (rows - r0)[:, None, None], (cols - c0)[None, :, None]
-sky = (sky[r0][:, c0] * (1 - fc) + sky[r0][:, (c0 + 1) % w] * fc) * (1 - fr) + (sky[r0 + 1][:, c0] * (1 - fc) + sky[r0 + 1][:, (c0 + 1) % w] * fc) * fr
 up = np.cos((np.arange(HEIGHT) + .5) / HEIGHT * math.pi)
 solid = np.sin((np.arange(HEIGHT) + .5) / HEIGHT * math.pi) * math.pi / HEIGHT * 2 * math.pi / WIDTH
 half = HEIGHT // 2
-falls = (sky[:half].sum(1) * (up * solid)[:half, None]).sum(0)
-sky *= 1.6 / falls.mean() * np.array([1.06, 1.0, .84])  # The camera set its white for the shade.
-falls = (sky[:half].sum(1) * (up * solid)[:half, None]).sum(0)
-print("light on the ground from the sky", falls.round(3), "from the sun", (SUN * math.sin(RISE)).round(3), "highest", sky.max())
-ground = SALT * (falls + SUN * math.sin(RISE)) / math.pi
-near = sky[half - 6:half - 2].mean(0)
-near = np.stack([np.convolve(np.concatenate([near[-60:, c], near[:, c], near[:60, c]]), np.ones(121) / 121, "valid") for c in range(3)], -1)
-fade = np.exp(-np.arange(HEIGHT - half) / 14)[:, None, None]  # Haze joins the edge of the ground to the sky.
-sky[half:] = ground * (1 - fade) + near[None] * fade
-sky[half - 3:half] = near[None] * .5 + sky[half - 3:half] * .5
-write(sys.argv[2], sky)
-print("ground", ground.round(3), "horizon", near.mean(0).round(3))
+
+
+def falling(sky):  # Light on the ground from the upper half.
+    return (sky[:half].sum(1) * (up * solid)[:half, None]).sum(0)
+
+
+def grade(sky):  # The photograph is grey away from the sun. This gives the clouds their depth and the evening its colours.
+    sky = sky.copy()
+    upper = sky[:half]
+    light = (upper * (.2126, .7152, .0722)).sum(-1)
+    around = np.arange(WIDTH) / WIDTH * 2 * math.pi - math.pi  # Zero towards the sun.
+    rise = np.degrees(np.arcsin(up[:half]))[:, None]
+    away = .5 - .5 * np.cos(around)[None]
+    dark = np.minimum(light / .40, 1) ** .42  # Shadows deepen, highlights stay.
+    colour = light[..., None] + (upper - light[..., None]) * (1 + .6 * (1 - np.minimum(light, 1)))[..., None]
+    out = np.maximum(colour, 0) * dark[..., None]
+    belt = np.exp(-((rise - 9) / 6.5) ** 2) * away       # The pink belt opposite the sun, and the blue shade of the earth below it.
+    shade = np.exp(-(rise / 3.2) ** 2) * away
+    out *= 1 + belt[..., None] * np.array([.30, .10, .10]) + shade[..., None] * np.array([-.08, .04, .24])
+    out *= 1 + (1 - np.minimum(light, 1))[..., None] * np.array([-.05, .03, .06])
+    sky[:half] = out
+    return sky * 1.02 / falling(sky).mean()
+
+
+def sun(sky):  # The disc of the sun, which the photograph hides in its glow. bakeLight() cuts it off again.
+    y, x = np.mgrid[0:half, WIDTH // 2 - 200:WIDTH // 2 + 200] + .5
+    lift, turn = math.pi / 2 - y / HEIGHT * math.pi, (x / WIDTH - .5) * 2 * math.pi
+    away = np.degrees(np.arccos(np.clip(np.sin(lift) * math.sin(RISE) + np.cos(lift) * math.cos(RISE) * np.cos(turn), -1, 1)))[..., None]
+    sky[:half, WIDTH // 2 - 200:WIDTH // 2 + 200] += np.exp(-(away / .30) ** 4) * (420, 265, 130) + np.exp(-away / 1.1) * (5.5, 3.2, 1.3)
+    return sky
+
+
+def grounded(sky):  # Lit salt below the horizon, and haze where it meets the sky.
+    ground = SALT * (falling(sky) + SUN * math.sin(RISE)) / math.pi
+    near = sky[half - 6:half - 2].mean(0)
+    near = np.stack([np.convolve(np.concatenate([near[-60:, c], near[:, c], near[:60, c]]), np.ones(121) / 121, "valid") for c in range(3)], -1)
+    fade = np.exp(-np.arange(HEIGHT - half) / 14)[:, None, None]
+    sky[half:] = ground * (1 - fade) + near[None] * fade
+    sky[half - 3:half] = near[None] * .5 + sky[half - 3:half] * .5
+    print("light on the ground from the sky", falling(sky).round(3), "from the sun", (SUN * math.sin(RISE)).round(3), "ground", ground.round(3), "highest", sky.max().round(1))
+    return sky
+
+
+if __name__ == "__main__":
+    sky = read(sys.argv[1])
+    h, w = sky.shape[:2]
+    light = sky.sum(-1)
+    y, x = np.unravel_index(light.argmax(), light.shape)
+    print("brightest", light.max(), "at", x / w * 360, "degrees across and", 90 - (y + .5) / h * 180, "up")
+    sky = np.roll(sky, w // 2 - x, 1)  # The middle of the picture is +X.
+    rows = ((np.arange(HEIGHT) + .5) * h / HEIGHT - .5)
+    cols = ((np.arange(WIDTH) + .5) * w / WIDTH - .5)
+    r0, c0 = np.clip(rows.astype(int), 0, h - 2), cols.astype(int) % w
+    fr, fc = (rows - r0)[:, None, None], (cols - c0)[None, :, None]
+    sky = (sky[r0][:, c0] * (1 - fc) + sky[r0][:, (c0 + 1) % w] * fc) * (1 - fr) + (sky[r0 + 1][:, c0] * (1 - fc) + sky[r0 + 1][:, (c0 + 1) % w] * fc) * fr
+    sky = sky * 1.6 / falling(sky).mean() * np.array([1.06, 1.0, .84])  # The camera set its white for the shade.
+    write(sys.argv[2], sun(grounded(grade(sky))))

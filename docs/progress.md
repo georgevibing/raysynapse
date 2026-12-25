@@ -2,6 +2,30 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Water, evening light and a new film in Salt Flats
+
+25 December 2026 · [Salt Flats](../examples/worlds/flats.md) · Chromium WebGPU · MacBook Air M5, 32 GB, mains power
+
+**Outcome.** The dry flat is now flooded. Ridges of salt stand in water that mirrors the car and the evening, haze lies before the mountains, and the car has lamps and lettered tyres. The film has six new shots. All of it is stock materials and stock options, and the engine is unchanged. It costs more: the player holds 60 frames a second on this laptop with fewer pixels than before.
+
+**Time on the graphics card**, in milliseconds at 1920 × 1080. The camera `wide` at the start of the loop, before and now, and four moments of the film now.
+
+| Level | Before | Now | Film at 4 s | 8 s | 16 s |
+|---|---:|---:|---:|---:|---:|
+| High | 19.9 | 43.8 | 43.4 | 20.7 | 39.1 |
+| Medium | 12.7 | 21.4 | 20.1 | 16.3 | 18.4 |
+| Low | 11.5 | 15.1 | 17.2 | 14.6 | 17.7 |
+
+One browser that picks its own level played the whole film at 59.9 frames a second, with 2 late frames. It chose Low at 1358 pixels across. The scene before it chose Low at 1663. An [earlier run](#a-face-and-a-car-on-a-macbook-air) held 60 at Medium, which this scene does not do at that size.
+
+**Where the time goes.** At High without the ground and the table the frame takes 17 ms. The mirror in the water takes about 7. Reflections on the table took another 10 and changed fewer than 2% of the pixels by more than 8 steps of 255, so only the water has them now. Shadows of the salt and the haze cost less than the noise of the measurement.
+
+**The download** grew from 24 to 40 MB, mostly for the shapes and pictures of the ground.
+
+**Small limits.** With 16 sampled textures and 8 storage buffers for each stage, the least that WebGPU promises, all three levels draw.
+
+**Not run.** Direct3D 12, and any other graphics card. Phones were not tried.
+
 ## Rest the test for hidden objects beside virtual geometry
 
 25 December 2026 · [Hidden objects](culling.md) and [virtual geometry](virtual-geometry.md) · Chromium WebGPU · 1920 × 1080 · RTX 4090

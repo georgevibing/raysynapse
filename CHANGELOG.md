@@ -22,7 +22,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - A follow camera [keeps several in the picture](docs/game-cameras.md#keep-several-in-the-picture), so a fight shows the player and the enemies. It can wait before it follows small steps, and turn behind a player who walks.
 - [The same cameras in TypeScript](docs/typescript.md#follow-blend-and-film), as `renderer.cameras`: follow, blend, cut, stay out of walls, shake, lenses and film shots.
 - A game camera has a [real lens](docs/game-optics.md). `Lens::stop` and `Lens::shutter` give focus and motion blur that look alike at every resolution and frame rate, through `Finish::blur`. `Finish::shutter` now goes up to 8 frames.
-- [A film in Salt Flats](https://raysynapse.com/?world=flats&variant=film), with five shots, a focus pull and cuts, drawn live. [How it is cut](examples/worlds/flats.md#watch-the-film).
+- [A film in Salt Flats](https://raysynapse.com/?world=flats&variant=film), with six shots, a dolly zoom, a focus pull and a crane, drawn live. [How it is cut](examples/worlds/flats.md#watch-the-film).
 - [Focus blur in layers](docs/game-optics.md#reserve-the-layers-in-your-own-pipeline). `Quality::focusBlur` gives a wide, clean blur with sharp edges on what is in focus, in less time than the filter before it. New games reserve it. `Finish::defocus` and `Finish::maxBlurPixels` go up to 128 pixels, and `Pipeline::focusBlur()` says which filter drew.
 - `Director::shake` [shakes the picture](docs/game-cameras.md#shake-the-picture-and-let-players-turn-it-off) without moving the aim, and `Director::comfort` lets players turn shaking and blur down.
 - `ViewInput::shot` numbers the shots of a game. A new number is a [cut](docs/cameras.md#history-and-jitter), and while it stays the same the renderer guesses none.
@@ -39,7 +39,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - [Hair and fur](docs/hair.md). `MaterialLobes::hair` gives hair cards and closed shapes a white and a coloured highlight across the strands, and lets light through to their edges.
 - `Quality::movingShadows` keeps the [shadows of a place](docs/sun-shadows.md#let-bodies-move-without-drawing-the-place-again) while bodies move in it. A page of the sun or of a lamp then takes only the triangles of what moves. Skinned characters count by themselves and `style.moves = true` marks the rest. Off by default. It needs as much memory again as the shadow pages. [Times](docs/progress.md#keep-the-shadows-of-a-place-while-bodies-move).
 - A ram stands beside the path in [Hills](examples/hills/README.md), with wool, skin, eyes and horn. Start it with `HILLS=ram` or `?hills=ram`.
-- [Salt Flats](https://raysynapse.com/?world=flats), a face and a car in changing light. Skin, hair, eyes, cloth, paint, glass and brushed metal draw together in it, all with stock materials. [How it is made](examples/worlds/flats.md).
+- [Salt Flats](https://raysynapse.com/?world=flats), a face and a car in changing light on flooded salt. Skin, hair, eyes, cloth, paint, glass, brushed metal, water and haze draw together in it, all with stock materials. [How it is made](examples/worlds/flats.md).
 
 ### Changed
 
