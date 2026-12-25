@@ -37,10 +37,19 @@ The limits were a quarter fewer light pixels in the first two, at most 0.1 point
 
 The limit was 0.15 ms. In Chromium the pass first took 0.151 to 0.154 ms. Half of that went to bounds checks, one for each sample. It reads four samples at a time now. The times of Direct3D 12 are from before that change.
 
+**An outside look.** A reviewer compared 180 frames of the town from before with 180 from now and 94 from Unreal, and 480 of the robot with 480, without knowing which was which. Now is better than before in the town and at both levels of the robot. The robot has no flaw that a player would notice. In the town Unreal is still ahead:
+
+1. Beyond 80 m our streets have no shadows, before and now. The scene asks for that distance, and Unreal has no such limit. Contact shadows draw thin lines there now. It is the [next step](engineering/shadows.md#steps).
+2. One wide joint on a near post is half filled, and its dark part changes shape as the camera moves. Before, it was worse.
+3. A faint streak of light, 12 of 255 above its surroundings, stays on a wall in shade. Before, it was more than twice as large.
+
+So row 4 stays open.
+
 **Found on the way**
 
 - Hills drew 669 dots at first. Pixels at the edge of an object now cast nothing, and the dots are gone.
 - A soft edge for every surface was tried and dropped. The shadow of a 5 cm cube on flat ground broke off.
+- Two scripted runs of the starter ended in different places, 16 of them in 30 runs. The first keys waited for as long as the level took to load. All 30 end in the same place now.
 
 **Not tried.** A laptop, a phone and another make of card.
 

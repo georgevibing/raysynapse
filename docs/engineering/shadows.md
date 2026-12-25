@@ -23,9 +23,9 @@ This page fixes what "done" means for shadows, which techniques were chosen and 
 | [Bend Studio, Days Gone](https://www.bendstudio.com/blog/inside-bend-screen-space-shadows/) (SIGGRAPH 2023, Apache 2.0) | Walks the depth image from every pixel toward the sun. All pixels on one line share their reads. 60 samples, no noise, no history. 0.19 ms at 1440p on a PlayStation 5 | The technique of step 1, with its published settings |
 | [Unreal Engine 5.9](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine) | Virtual maps of 16,384 texels, rays through the map, [contact shadows](https://dev.epicgames.com/documentation/en-us/unreal-engine/contact-shadows-in-unreal-engine) as an option | The reference picture |
 | [Call of Duty: Black Ops Cold War](https://research.activision.com/publications/2021/10/shadows-of-cold-war--a-scalable-approach-to-shadowing) | Map size follows size on screen, a memory budget, a limit on map updates per frame, a cache of still casters | Checklist for lamp cost |
-| [Call of Duty: Modern Warfare](https://www.activision.com/cdn/research/Raytraced_Shadows_in_Call_of_Duty_Modern_Warfare.pdf) | Rays for lamps at half size, cleaned up over time and space. Merged pieces cut 9.12 ms to 1.43. Cut-out textures cost three times as much | Rules for step 4 |
-| [Shadow of the Tomb Raider](https://developer.download.nvidia.com/video/gputechconf/gtc/2019/presentation/s9984-shadows-of-the-tomb-raider-ray-tracing-deep-dive.pdf) | One ray a pixel, up to two more where they disagree | Step 4 |
-| [AMD hybrid shadows](https://gpuopen.com/download/GPUOpen_Hybrid_Shadows.pdf) | The shadow map finds the pixels that are surely lit or shaded. Only the others trace | Step 4 |
+| [Call of Duty: Modern Warfare](https://www.activision.com/cdn/research/Raytraced_Shadows_in_Call_of_Duty_Modern_Warfare.pdf) | Rays for lamps at half size, cleaned up over time and space. Merged pieces cut 9.12 ms to 1.43. Cut-out textures cost three times as much | Rules for step 5 |
+| [Shadow of the Tomb Raider](https://developer.download.nvidia.com/video/gputechconf/gtc/2019/presentation/s9984-shadows-of-the-tomb-raider-ray-tracing-deep-dive.pdf) | One ray a pixel, up to two more where they disagree | Step 5 |
+| [AMD hybrid shadows](https://gpuopen.com/download/GPUOpen_Hybrid_Shadows.pdf) | The shadow map finds the pixels that are surely lit or shaded. Only the others trace | Step 5 |
 | [Cyberpunk 2077](https://history.siggraph.org/wp-content/uploads/2022/06/2021-Talks-Dybisz_Shadows-Optimizations-in-Cyberpunk-2077.pdf) | Cascades drawn in turns, still and moving casters apart | We already keep still pages |
 | [Neural Shadow Mapping](https://arxiv.org/pdf/2301.05262) | A small network cleans up a hard shadow, under 6 ms | Too slow for us |
 
@@ -35,9 +35,12 @@ A published answer to light on bumps that a surface has turned away from was als
 
 1. **Contact shadows from the sun**, for every device. The lighter technique of the pair is today's shadow map alone.
 2. **A clean edge on a character's own body.** Everything with a skeleton gets the soft edge that skin and cloth have.
-3. **Contact shadows from lamps**, for the few that matter most in a view.
-4. **Ray-traced shadows** for the sun and lamps on Windows cards that can trace. Steps 1 to 3 draw everywhere else.
-5. **Lamp cost** on a laptop, with a default that fits.
+3. **Shadows into the distance.** Sun shadows end at `sunDistance`, 80 metres at High. Beyond it a street is lit that Unreal draws in shade. A reviewer named it as the strongest difference that is left.
+4. **Contact shadows from lamps**, for the few that matter most in a view.
+5. **Ray-traced shadows** for the sun and lamps on Windows cards that can trace. Steps 1 to 4 draw everywhere else.
+6. **Lamp cost** on a laptop, with a default that fits.
+
+Steps 1 and 2 are done. Step 3 was added on 25 December 2026, after the first review. No limit below changed.
 
 The filter stays at 36 samples. The owner decided that on 23 December 2026.
 
