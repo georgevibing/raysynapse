@@ -1,11 +1,11 @@
 #include "sound.hpp"
+#include "../render/input-file.hpp"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
 #include <map>
 #include <random>
 #include <system_error>
@@ -85,13 +85,9 @@ std::string number(double value) {
 } // namespace
 
 std::string readFile(const std::filesystem::path& path, std::vector<std::byte>& out) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    const auto size = in ? std::streamoff(in.tellg()) : -1;
-    if (size >= 0) {
-        out.resize(std::size_t(size));
-        in.seekg(0).read(reinterpret_cast<char*>(out.data()), std::streamsize(size));
-    }
-    return in ? std::string() : "Cannot read " + path.generic_string();
+    render::detail::InputFile in(path);
+    out.resize(std::size_t(in.size()));
+    return in && in.read(out.data(), out.size()) ? std::string() : "Cannot read " + path.generic_string();
 }
 float Curve::at(float value, float otherwise) const {
     if (points.empty() || !std::isfinite(value))
