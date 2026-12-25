@@ -1,5 +1,6 @@
 // Runs web/module.cpp twice: on the browser's audio thread and in a worker that reads files.
 // output-web.cpp starts both. No SharedArrayBuffer, so any web host will do.
+const WANT = 7, PIECE = 1 << 17 // Words of a core::Want, and bytes that are sent at once.
 const start = (bytes) => {
   const imports = { env: { emscripten_notify_memory_growth() {} }, wasi_snapshot_preview1: { proc_exit() {}, fd_write: () => 0, fd_close: () => 0, fd_seek: () => 0 } }
   const { exports } = new WebAssembly.Instance(bytes instanceof WebAssembly.Module ? bytes : new WebAssembly.Module(bytes), imports)
@@ -14,6 +15,7 @@ if (typeof registerProcessor === 'function') {
       this.mixer = start(wasm)
       this.mixer.open(voices, sounds, groups, sampleRate, 1024, channels)
       this.port.onmessage = ({ data }) => (data.samples ? this.listen(data.samples) : this.exchange(data))
+      this.spare = [] // Buffers of pieces, to be sent back and used again.
       this.port.postMessage('ready')
     }
     // Commands come in one buffer a frame. It goes back with what happened, so nothing is left to collect.
@@ -29,10 +31,17 @@ if (typeof registerProcessor === 'function') {
     // Samples come from the worker in pieces, so that a long file does not hold up the sound.
     listen(port) {
       let into = 0
+      this.worker = port
       port.onmessage = ({ data }) => {
+        if (data.want) { // A piece of a long file.
+          new Uint32Array(this.mixer.memory.buffer, this.mixer.arrived(), WANT).set(data.want)
+          new Uint8Array(this.mixer.memory.buffer, this.mixer.place(0), data.samples.byteLength).set(new Uint8Array(data.samples))
+          this.mixer.have()
+          return this.spare.push(data.samples)
+        }
         if (data.frames) into = this.mixer.reserve(data.bytes)
         if (into && data.piece) new Uint8Array(this.mixer.memory.buffer, into + data.at, data.piece.byteLength).set(new Uint8Array(data.piece))
-        if (into && data.last) this.mixer.attach(data.sound, data.version, into, data.last.frames, data.last.channels, data.last.loopStart, data.last.loopEnd, data.last.loudness, data.last.peak)
+        if (into && data.last) this.mixer.attach(data.sound, data.version, into, data.last.frames, data.last.channels, data.last.loopStart, data.last.loopEnd, data.last.loudness, data.last.peak, data.last.head)
         port.postMessage(into !== 0)
       }
     }
@@ -43,6 +52,10 @@ if (typeof registerProcessor === 'function') {
         this.speakers = out.map((_, i) => new Float32Array(buffer, at + i * frames * 4, frames))
       }
       for (let i = 0; i < out.length; ++i) out[i].set(this.speakers[i])
+      for (let count; this.worker && (count = this.mixer.wants());) {
+        const spare = this.spare.splice(0)
+        this.worker.postMessage({ wants: this.mixer.memory.buffer.slice(this.mixer.wanted(), this.mixer.wanted() + count * WANT * 4), spare }, spare)
+      }
       return true
     }
   })
@@ -50,18 +63,25 @@ if (typeof registerProcessor === 'function') {
   let module, mixer, busy = false
   const files = new Map(), queue = [] // Files are kept, to read them again for a new audio thread.
   const formats = ['WAV', 'Ogg Vorbis', 'MP3']
-  const PIECE = 1 << 17
-  const read = (file) => { // A copy for each file, because the memory of a module never shrinks.
-    let x
+  // Lets messages in between two steps, so that music goes on while a level loads.
+  const { port1, port2 } = new MessageChannel()
+  const pause = () => new Promise((resolve) => { port1.onmessage = resolve, port2.postMessage(0) })
+  const read = async (entry) => { // A copy for each file, because the memory of a module never shrinks.
     try {
-      x = start(module)
-      const at = x.input(file.byteLength)
-      new Uint8Array(x.memory.buffer, at, file.byteLength).set(new Uint8Array(file))
-      const a = x.decode() >> 2, w = new Uint32Array(x.memory.buffer), f = new Float32Array(x.memory.buffer)
+      if (!entry.open) {
+        const x = start(module), at = x.input(entry.file.byteLength)
+        new Uint8Array(x.memory.buffer, at, entry.file.byteLength).set(new Uint8Array(entry.file))
+        x.read(entry.whole)
+        while (x.step()) await pause()
+        entry.open = x
+      }
+      const x = entry.open, a = x.about() >> 2, w = new Uint32Array(x.memory.buffer), f = new Float32Array(x.memory.buffer), head = w[a + 12]
       if (w[a]) return { problem: new TextDecoder().decode(new Uint8Array(x.memory.buffer, w[a + 1], w[a])) }
+      if (head) entry.file = null // It stays open and has a copy of its own.
+      else entry.open = null
       return {
-        samples: x.memory.buffer.slice(w[a + 2], w[a + 2] + w[a + 3]), bytes: w[a + 3], frames: w[a + 4], channels: w[a + 5],
-        loopStart: w[a + 6], loopEnd: w[a + 7], rate: w[a + 8], loudness: f[a + 9], peak: f[a + 10], format: formats[w[a + 11]]
+        samples: x.memory.buffer.slice(w[a + 2], w[a + 2] + w[a + 3]), size: w[a + 3], frames: w[a + 4], channels: w[a + 5],
+        loopStart: w[a + 6], loopEnd: w[a + 7], rate: w[a + 8], loudness: f[a + 9], peak: f[a + 10], format: formats[w[a + 11]], head, bytes: w[a + 13]
       }
     } catch (error) {
       return { problem: `The browser ran out of memory while it was read (${error.message})` }
@@ -70,7 +90,22 @@ if (typeof registerProcessor === 'function') {
   // The way to one audio thread. ask() gives true, false when it has no room, or null when it is gone.
   const connect = (port) => {
     let answer = () => {}, gone = false
-    port.onmessage = ({ data }) => answer(data)
+    const spare = [], last = [] // last: the file that each stream read from.
+    const serve = (want) => {
+      const [sound, version, frame, loop, stream] = want, entry = files.get(sound)
+      if (entry?.version !== version || !entry.open) return
+      if (last[stream] && last[stream] !== entry) last[stream].open?.leave(stream)
+      last[stream] = entry
+      const at = entry.open.piece(stream, frame, loop), samples = spare.pop() ?? new ArrayBuffer(8192 * 4)
+      new Uint8Array(samples).set(new Uint8Array(entry.open.memory.buffer, at, 8192 * 4))
+      port.postMessage({ want, samples }, [samples])
+    }
+    port.onmessage = ({ data }) => {
+      if (!data.wants) return answer(data)
+      spare.push(...data.spare)
+      const words = new Uint32Array(data.wants)
+      for (let i = 0; i < words.length; i += WANT) serve(words.slice(i, i + WANT))
+    }
     return {
       ask: (message, move) => gone ? null : new Promise((resolve) => { answer = resolve, port.postMessage(message, move) }),
       leave() { gone = true, answer(null), port.close() }
@@ -80,13 +115,13 @@ if (typeof registerProcessor === 'function') {
     if (busy) return
     busy = true
     while (queue.length) {
-      const job = queue.shift(), { sound, version } = job
-      if (files.get(sound)?.version !== version) continue // Unloaded since.
-      const about = job.about ?? read(files.get(sound).file)
+      const job = queue.shift(), { sound, version } = job, entry = files.get(sound)
+      if (entry?.version !== version) continue // Unloaded since.
+      const about = job.about ?? await read(entry)
       const { samples, ...rest } = about
       if (!job.told) postMessage({ sound, version, ...rest })
       if (about.problem) {
-        files.delete(sound)
+        if (files.get(sound) === entry) files.delete(sound)
         continue
       }
       if (!mixer) { // The audio thread is still starting.
@@ -94,9 +129,9 @@ if (typeof registerProcessor === 'function') {
         break
       }
       const { ask } = mixer
-      let room = await ask({ frames: about.frames, bytes: about.bytes })
-      for (let at = 0; room && at < about.bytes; at += PIECE) {
-        const piece = samples.slice(at, at + PIECE), last = at + PIECE >= about.bytes && rest
+      let room = await ask({ frames: about.frames, bytes: about.size })
+      for (let at = 0; room && at < about.size; at += PIECE) {
+        const piece = samples.slice(at, at + PIECE), last = at + PIECE >= about.size && rest
         room = await ask({ at, piece, last, sound, version }, [piece])
       }
       if (room === false) postMessage({ sound, version, problem: 'The browser has no memory left for it' })

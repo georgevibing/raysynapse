@@ -6,6 +6,7 @@
 //     sounds.play("jump");     // content/sounds/jump.wav, .ogg or .mp3
 //     sounds.play("bark", {.at = dog.position}); // From a place in the world.
 //     sounds.listen(camera);   // Where the player hears from.
+//     sounds.music("calm");    // Loops. Another name fades over to it.
 //     sounds.duck(groups::music, groups::speech); // Music goes down while somebody speaks.
 //     sounds.update(seconds);  // Once a frame.
 //
@@ -139,6 +140,9 @@ struct Limit {
     float apart = 0; // Seconds between two starts. What comes sooner is skipped. .03 keeps equal shots from adding up.
 };
 
+// What something waits for in the music.
+enum class When : std::uint32_t { now, beat, bar, end };
+
 struct Play {
     float volume = 1;
     float pitch = 1; // Speed, from 1/16 to 8. 2 is an octave higher and half as long.
@@ -149,11 +153,31 @@ struct Play {
     float delay = 0;    // Seconds to wait.
     float from = 0;     // Seconds into the file.
     bool paused = false; // Start with resume().
+    When when = When::now; // Start on a beat of the music. Without music it starts at once.
     Group group = groups::effects;
     Priority priority = Priority::automatic;
     std::optional<glm::vec3> at{}; // Place in the world, in metres. Empty: right at the player, as music and menus.
     glm::vec3 facing{0, 0, -1};    // Where the cone points to.
     Space space{};
+};
+
+// A piece of music. Its layers are files of the same length that play together, for example drums, bass and lead.
+struct Layer {
+    std::string file;
+    float volume = 1; // 0 is silent, and costs nothing until layer() turns it up.
+};
+struct Music {
+    std::vector<Layer> layers;
+    float tempo = 0;         // Beats a minute. 0: not known, and a change does not wait for a beat.
+    std::uint32_t beats = 4; // In a bar.
+    float first = 0;         // Seconds into the file at which the first beat comes.
+    bool loop = true;
+};
+// How the music that plays gives way to another piece.
+struct Change {
+    When when = When::bar;
+    float fade = 1;     // Seconds in which one goes and the other comes. 0 cuts on the beat.
+    bool along = false; // The new piece goes on at the same place, for two versions of one tune.
 };
 
 // Who hears the sounds that have a place.
@@ -177,6 +201,7 @@ struct Config {
     std::uint32_t voices = 512; // Copies that can play at once. The least important one makes room for one more.
     std::uint32_t heard = 64;   // The most that are mixed at once. The rest go on in silence and come back in time.
     std::uint64_t memory = 128ull << 20;   // Bytes of samples. A second in stereo takes 192 kB.
+    float stream = 20; // Seconds. A longer file stays compressed in memory and is read while it plays.
     // The mix fades out and waits when update() has not been called for a second: the page is hidden, the
     // window is minimized or a debugger stopped the game. True plays on, for example in a music player.
     bool keepPlaying = false;
@@ -193,6 +218,7 @@ struct Info {
     std::string_view format;
     float loudness = -70; // LUFS of the whole file.
     std::uint64_t bytes = 0;
+    bool streamed = false;    // It is read while it plays. 16 copies of such files can be heard at once.
     std::string_view problem; // Why it failed.
 };
 
@@ -212,6 +238,9 @@ struct State {
     float loudness = -70;    // LUFS of all that was heard since the start or measure(). Silence does not count.
     float loudnessNow = -70; // LUFS of the last 3 seconds.
     double time = 0;         // Seconds mixed.
+    std::string music, musicNext; // First layer of the piece that plays, and of the one that waits for its bar.
+    float musicTime = 0, beat = 0; // Seconds into its file, and beats since the first one. Both as heard now.
+    std::uint32_t stalls = 0; // Times a long file was not read in time and was silent for a moment.
     bool headphones = false; // Sounds with a place are made for headphones now.
     float echo = 0;          // Seconds of the echo where the listener is. 0: there is none.
     std::uint32_t muffled = 0; // Copies that something blocks by a tenth or more.
@@ -255,6 +284,15 @@ class Mixer {
     // Cut tones above so many hertz: 800 is behind a wall, 24000 is nothing.
     bool treble(Voice voice, float hertz, float seconds = .05f);
     void treble(Group group, float hertz, float seconds = .05f);
+    // Play this music, and fade over from what plays now. Call it as often as you like: the same piece goes on.
+    // It starts when all of its files are loaded. It plays in groups::music.
+    void music(std::string_view file, const Change& how = {});
+    void music(const Music& piece, const Change& how = {});
+    void stopMusic(const Change& how = {.when = When::now, .fade = 2});
+    // Turn a layer of the music up or down, for example with the danger the player is in. False: there is no such layer.
+    bool layer(std::size_t index, float volume, float seconds = .5f);
+    [[nodiscard]] float beat() const; // State::beat, for lights and steps that follow the music. 0 without a tempo.
+
     // Give a voice a place, or a new one. Call it every frame for something that moves.
     bool move(Voice voice, const glm::vec3& at);
     bool move(Voice voice, const glm::vec3& at, const glm::vec3& facing);

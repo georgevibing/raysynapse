@@ -120,6 +120,20 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
     await until('the beep', (s) => s.heard === 2);
     await until('its end', (s) => s.playing === 1);
   });
+  test('music is read while it plays, also while a level loads', async () => {
+    await page.evaluate(() => { Module._hush(1); Module._music(1); });
+    const first = await until('music', (s) => s.music === 'long' && s.musicTime > 1);
+    assert(first.bytes < 9e6, `long files are not kept as samples of their own: ${first.bytes}`);
+    await page.evaluate(() => Module._music(2));
+    await until('the next piece', (s) => s.music === 'longer');
+    await page.evaluate(() => Module._music(2));
+    smoothHum(await listen(), 'music while files load');
+    const now = await until('all files', (s) => !s.loading);
+    assert.equal(now.stalls, 0);
+    smoothHum(await listen(), 'music after that');
+    await page.evaluate(() => { Module._music(0); Module._hush(0); });
+    await until('the end of the music', (s) => !s.music && s.playing === 1);
+  });
   test('the sound rests when the game stops and comes back', async () => {
     await page.evaluate(() => Module._freeze());
     await new Promise((wake) => setTimeout(wake, 1500));

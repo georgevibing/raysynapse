@@ -41,6 +41,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [place-a-sound](place-a-sound.md) — Let a car be heard from where it is.
 - [duck-the-music](duck-the-music.md) — Turn music down under speech and muffle the game in a menu.
 - [many-shots](many-shots.md) — Limit equal sounds and never lose the alarm.
+- [music-with-danger](music-with-danger.md) — Raise the drums as enemies come near and change to a fight on the bar.
 - [echo-and-walls](echo-and-walls.md) — Give a cave an echo and muffle what is behind a wall.
 - [input-key-pad-touch](input-key-pad-touch.md) — Handle keyboard, gamepad and touch through `host::Input`.
 - [pick-under-pointer](pick-under-pointer.md) — Cast a normalized camera ray and test live `Stage` object bounds.

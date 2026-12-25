@@ -1647,6 +1647,22 @@ Guide: [Echo and walls](../sound-rooms.md).
 
 **Not chosen.** Recorded rooms sound more real, but each costs a long convolution, and the browser has one audio thread for everything. Finding ways around corners belongs to the game, which has the level and its navigation.
 
+## Music that follows the game
+
+Guide: [Music that follows the game](../music.md).
+
+**A long file in pieces.** The first 16384 frames of a long file stay in memory, so it starts at once. The rest comes in pieces of 8192 frames. The core asks for four of them ahead, about 0.6 seconds, and a thread or a worker reads them into memory that was set aside before. Pieces count on when a file loops, so the seam is no special case. What comes out is the same as from memory, to the last bit.
+
+**One reader, in slices.** Loading and reading ahead share one thread, or one worker in the browser. A file is loaded in parts of a third of a second of sound, and requests are answered in between. Loading a level therefore never holds up the music.
+
+**When a piece is late.** The core looks two blocks further than it mixes. If they are not there it fades the voice out, lets its position go on in silence and fades it in again when the piece arrives. The state counts it.
+
+**The beat is found in the core.** The game cannot know where the music is to the sample. So it only sends what should happen and at which kind of line. In each block the core compares the position of the piece that plays with the next beat, bar or end, and starts the new layers at that sample. Pauses and pitch need no special care, and the frame rate has no influence.
+
+**Layers.** All layers of a piece wait until each one has its samples and then start together. They share no clock, but take the same integer steps, so they cannot drift. Layers below −60 dB are not read.
+
+**Changing one's mind.** Each request has a new number. A piece that has not begun when the next request arrives ends without a sound. When the game returns to a piece that is still fading out, that piece comes back.
+
 ## Sounds in space
 
 Guide: [Place sounds in the world](../sound-space.md).

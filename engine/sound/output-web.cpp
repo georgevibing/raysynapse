@@ -104,10 +104,10 @@ EM_JS(void, engine_sound_close, (int id), {
   URL.revokeObjectURL(s.url);
   Module['engineSound'][id] = null;
 });
-EM_JS(void, engine_sound_load, (int id, int sound, int version, const void* file, int size), {
+EM_JS(void, engine_sound_load, (int id, int sound, int version, const void* file, int size, float whole), {
   const s = Module['engineSound'][id], bytes = HEAPU8.slice(file, file + size).buffer;
   if (s.failure) s.loaded.push({ sound, version, problem: s.failure });
-  else s.worker.postMessage({ sound, version, file: bytes }, [bytes]);
+  else s.worker.postMessage({ sound, version, file: bytes, whole }, [bytes]);
 });
 EM_JS(void, engine_sound_forget, (int id, int sound, int version), {
   Module['engineSound'][id].worker?.postMessage({ forget: sound, version });
@@ -121,7 +121,7 @@ EM_JS(int, engine_sound_loaded, (int id, void* numbers, char* text, int room), {
   stringToUTF8(l.problem || l.format, text, room);
   if (l.problem) return 2;
   HEAPU32[u + 2] = l.frames, HEAPU32[u + 3] = l.channels, HEAPU32[u + 4] = l.rate, HEAPU32[u + 5] = l.bytes;
-  HEAPF32[u + 6] = l.loudness, HEAPF32[u + 7] = l.peak;
+  HEAPF32[u + 6] = l.loudness, HEAPF32[u + 7] = l.peak, HEAPU32[u + 8] = l.head ? 1 : 0;
   return 1;
 });
 EM_JS(int, engine_sound_send, (int id, const void* words, int count), {
@@ -189,7 +189,7 @@ class Page final : public Backend {
         if (!file.path.empty())
             if (auto why = readFile(file.path, file.bytes); !why.empty())
                 file.bytes.clear(); // The worker says that it is empty.
-        engine_sound_load(id, int(sound), int(version), file.bytes.data(), int(file.bytes.size()));
+        engine_sound_load(id, int(sound), int(version), file.bytes.data(), int(file.bytes.size()), file.whole);
     }
     void send(std::vector<std::uint32_t>& words) override {
         if (engine_sound_send(id, words.data(), int(words.size())))
@@ -198,7 +198,7 @@ class Page final : public Backend {
     std::uint32_t live() const override { return std::uint32_t(engine_sound_live(id)); }
     void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Snapshot& snapshot) override {
         engine_sound_watch(id);
-        std::uint32_t n[8]{};
+        std::uint32_t n[9]{};
         char text[512];
         while (const int kind = engine_sound_loaded(id, n, text, sizeof text)) {
             Loaded l;
@@ -207,7 +207,7 @@ class Page final : public Backend {
                 l.problem = text;
             else {
                 l.frames = n[2], l.channels = n[3], l.rate = n[4], l.bytes = n[5];
-                l.loudness = std::bit_cast<float>(n[6]), l.peak = std::bit_cast<float>(n[7]);
+                l.loudness = std::bit_cast<float>(n[6]), l.peak = std::bit_cast<float>(n[7]), l.streamed = n[8] != 0;
                 l.format = !std::strcmp(text, "WAV") ? "WAV" : !std::strcmp(text, "MP3") ? "MP3" : "Ogg Vorbis";
             }
             loaded.push_back(std::move(l));

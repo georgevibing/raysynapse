@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace engine::sound {
 namespace {
@@ -114,98 +115,174 @@ double bessel(double x) {
     return sum;
 }
 
-// Convert to 48 kHz. The file is treated as a circle and its new length is a whole number of samples, so a
-// file that loops without a gap before still does.
-std::vector<float> convert(const std::vector<float>& in, std::uint32_t channels, std::uint64_t frames, std::uint32_t rate,
-                           std::uint64_t& made) {
-    made = std::max<std::uint64_t>(1, (frames * RATE + rate / 2) / rate);
-    const double step = double(frames) / double(made);
-    constexpr int phases = 1024;
-    const double cut = std::min(1., 1 / step) * .96;
-    const int half = int(std::ceil(24 / std::min(1., 1 / step)));
-    const int taps = 2 * half;
-    std::vector<float> kernel(std::size_t(phases + 1) * std::size_t(taps));
-    const double beta = 9, scale = bessel(beta);
-    for (int p = 0; p <= phases; ++p) {
-        double total = 0;
-        auto* k = kernel.data() + std::size_t(p) * std::size_t(taps);
-        for (int t = 0; t < taps; ++t) {
-            const double d = t - (half - 1) - double(p) / phases, edge = d / half, x = 3.141592653589793 * d * cut;
-            const double v = std::abs(edge) >= 1 ? 0 : (std::abs(x) < 1e-9 ? 1 : std::sin(x) / x) * bessel(beta * std::sqrt(1 - edge * edge)) / scale;
-            k[t] = float(v), total += v;
-        }
-        for (int t = 0; t < taps; ++t)
-            k[t] = float(k[t] / total);
-    }
-    const auto count = std::int64_t(frames);
-    std::vector<float> out(std::size_t(made) * channels);
-    for (std::uint64_t i = 0; i < made; ++i) {
-        const double at = double(i) * step;
-        const auto whole = std::int64_t(at);
-        const double phase = (at - double(whole)) * phases;
-        const int p = std::min(int(phase), phases - 1);
-        const auto blend = float(phase - p);
-        const auto* k = kernel.data() + std::size_t(p) * std::size_t(taps);
-        const auto first = whole - (half - 1);
-        for (std::uint32_t c = 0; c < channels; ++c) {
-            std::array<float, 4> total{};
-            const auto add = [&](int t, std::int64_t frame) {
-                total[std::size_t(t & 3)] += in[std::size_t(frame) * channels + c] * (k[t] + (k[t + taps] - k[t]) * blend);
-            };
-            if (first >= 0 && first + taps <= count)
-                for (int t = 0; t < taps; ++t)
-                    add(t, first + t);
-            else
-                for (int t = 0; t < taps; ++t)
-                    add(t, ((first + t) % count + count) % count);
-            out[std::size_t(i) * channels + c] = total[0] + total[1] + total[2] + total[3];
+// How a file gets to 48 kHz. It is treated as a circle and its new length is a whole number of samples, so a
+// file that looped without a gap before still does. All copies that play share this.
+struct Shape {
+    static constexpr int PHASES = 1024;
+    std::uint32_t channels = 1, rate = RATE;
+    std::uint64_t frames = 0, made = 0; // Of the file, and at 48 kHz.
+    double step = 1;
+    int half = 0, taps = 0;
+    std::vector<float> kernel;
+    std::vector<float> front, back; // The first and the last samples of the file, for the seam.
+
+    void fit(std::uint64_t count) {
+        frames = count;
+        made = rate == RATE ? count : std::max<std::uint64_t>(1, (count * RATE + rate / 2) / rate);
+        step = double(count) / double(made);
+        front.clear(), back.clear();
+        if (rate == RATE)
+            return;
+        const double cut = std::min(1., 1 / step) * .96;
+        half = int(std::ceil(24 / std::min(1., 1 / step))), taps = 2 * half;
+        kernel.assign(std::size_t(PHASES + 1) * std::size_t(taps), 0);
+        const double beta = 9, scale = bessel(beta);
+        for (int p = 0; p <= PHASES; ++p) {
+            double total = 0;
+            auto* k = kernel.data() + std::size_t(p) * std::size_t(taps);
+            for (int t = 0; t < taps; ++t) {
+                const double d = t - (half - 1) - double(p) / PHASES, edge = d / half, x = 3.141592653589793 * d * cut;
+                const double v = std::abs(edge) >= 1 ? 0 : (std::abs(x) < 1e-9 ? 1 : std::sin(x) / x) * bessel(beta * std::sqrt(1 - edge * edge)) / scale;
+                k[t] = float(v), total += v;
+            }
+            for (int t = 0; t < taps; ++t)
+                k[t] = float(k[t] / total);
         }
     }
-    return out;
-}
+    [[nodiscard]] std::size_t seam() const { return std::size_t(std::min<std::uint64_t>(frames, std::uint64_t(taps))); }
+};
+
+// One way through a file. Going on where it was costs nothing extra.
+class Tape {
+    std::unique_ptr<Reader> reader;
+    const Shape& shape;
+    std::uint64_t next = 0;    // Frame of the file that the reader is at.
+    std::vector<float> window; // Of the file, for the conversion.
+    std::int64_t first = 0;    // Frame of the file at its start. Less than zero is before the seam.
+
+    void fetch(std::uint64_t at, std::uint32_t count, float* out) {
+        if (next != at)
+            reader->seek(at), next = at;
+        const auto got = reader->read(out, count);
+        next += got;
+        if (got < count) {
+            std::fill(out + std::size_t(got) * shape.channels, out + std::size_t(count) * shape.channels, 0.f);
+            if (!broken)
+                broken = true, found = at + got;
+        }
+    }
+
+  public:
+    bool broken = false; // The file ended before it should.
+    std::uint64_t found = 0;
+
+    Tape(std::unique_ptr<Reader> r, const Shape& s) : reader(std::move(r)), shape(s) {}
+    void read(std::uint64_t at, std::uint32_t count, float* out) { // Within the file, at 48 kHz.
+        if (shape.rate == RATE)
+            return fetch(at, count, out);
+        const std::size_t channels = shape.channels;
+        const auto frames = std::int64_t(shape.frames);
+        const auto from = std::int64_t(double(at) * shape.step) - (shape.half - 1);
+        const auto to = std::int64_t(double(at + count - 1) * shape.step) - (shape.half - 1) + shape.taps;
+        if (const auto kept = std::int64_t(window.size() / channels); from >= first && from <= first + kept)
+            window.erase(window.begin(), window.begin() + (from - first) * std::ptrdiff_t(channels));
+        else
+            window.clear();
+        first = from;
+        const auto seam = std::int64_t(shape.seam());
+        for (auto f = first + std::int64_t(window.size() / channels); f < to;) {
+            const auto old = window.size();
+            if (f >= 0 && f < frames) {
+                const auto run = std::uint32_t(std::min(to, frames) - f);
+                window.resize(old + run * channels);
+                fetch(std::uint64_t(f), run, window.data() + old);
+                f += run;
+                continue;
+            }
+            const auto inside = (f % frames + frames) % frames;
+            const auto& edge = f < 0 ? shape.back : shape.front;
+            const auto place = f < 0 ? inside - (frames - seam) : inside;
+            for (std::size_t c = 0; c < channels; ++c)
+                window.push_back(edge.empty() ? 0.f : edge[std::size_t(place) * channels + c]);
+            ++f;
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const double place = double(at + i) * shape.step;
+            const auto whole = std::int64_t(place);
+            const double phase = (place - double(whole)) * Shape::PHASES;
+            const int p = std::min(int(phase), Shape::PHASES - 1), taps = shape.taps;
+            const auto blend = float(phase - p);
+            const auto* k = shape.kernel.data() + std::size_t(p) * std::size_t(taps);
+            const auto* in = window.data() + std::size_t(whole - (shape.half - 1) - first) * channels;
+            for (std::size_t c = 0; c < channels; ++c) {
+                std::array<float, 4> total{};
+                for (int t = 0; t < taps; ++t)
+                    total[std::size_t(t & 3)] += in[std::size_t(t) * channels + c] * (k[t] + (k[t + taps] - k[t]) * blend);
+                out[i * channels + c] = total[0] + total[1] + total[2] + total[3];
+            }
+        }
+    }
+};
 
 // Integrated loudness by ITU-R BS.1770-5, at 48 kHz: a filter that hears as a head does, blocks of 0.4 s every
 // 0.1 s, then a gate at -70 LUFS and one 10 LU below the average.
-float measure(const std::vector<float>& in, std::uint32_t channels, std::uint64_t frames) {
-    constexpr std::uint64_t hop = RATE / 10;
-    std::vector<double> steps(std::size_t((frames + hop - 1) / hop));
-    for (std::uint32_t c = 0; c < channels; ++c) {
-        double a1 = 0, a2 = 0, b1 = 0, b2 = 0;
-        for (std::uint64_t i = 0; i < frames; ++i) {
-            const double x = double(in[std::size_t(i) * channels + c]);
-            const double shelf = 1.53512485958697 * x + a1;
-            a1 = -2.69169618940638 * x + 1.69065929318241 * shelf + a2;
-            a2 = 1.19839281085285 * x - .73248077421585 * shelf;
-            const double y = shelf + b1;
-            b1 = -2 * shelf + 1.99004745483398 * y + b2;
-            b2 = shelf - .99007225036621 * y;
-            steps[std::size_t(i / hop)] += y * y;
+class Scale {
+    static constexpr std::uint64_t HOP = RATE / 10;
+    std::array<std::array<double, 4>, 2> memory{};
+    std::vector<double> steps;
+    std::uint64_t frames = 0;
+
+  public:
+    void add(const float* in, std::uint32_t channels, std::uint32_t count) {
+        steps.resize(std::size_t((frames + count + HOP - 1) / HOP));
+        for (std::uint32_t c = 0; c < channels; ++c) {
+            auto [a1, a2, b1, b2] = memory[c];
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const double x = double(in[std::size_t(i) * channels + c]);
+                const double shelf = 1.53512485958697 * x + a1;
+                a1 = -2.69169618940638 * x + 1.69065929318241 * shelf + a2;
+                a2 = 1.19839281085285 * x - .73248077421585 * shelf;
+                const double y = shelf + b1;
+                b1 = -2 * shelf + 1.99004745483398 * y + b2;
+                b2 = shelf - .99007225036621 * y;
+                steps[std::size_t((frames + i) / HOP)] += y * y;
+            }
+            memory[c] = {a1, a2, b1, b2};
         }
+        frames += count;
     }
     // A mono file plays from two speakers at 0.707 each, which is as loud as one channel at full level.
-    std::vector<double> blocks;
-    if (steps.size() < 4) {
-        double sum = 0;
-        for (const double s : steps)
-            sum += s;
-        blocks.push_back(sum / double(std::max<std::uint64_t>(frames, 1)));
-    } else
-        for (std::size_t i = 0; i + 4 <= steps.size(); ++i) {
-            const auto length = std::min<std::uint64_t>(4 * hop, frames - i * hop);
-            blocks.push_back((steps[i] + steps[i + 1] + steps[i + 2] + steps[i + 3]) / double(length));
-        }
-    const auto average = [&](double gate) {
-        double sum = 0;
-        std::size_t count = 0;
-        for (const double b : blocks)
-            if (b > gate)
-                sum += b, ++count;
-        return count ? sum / double(count) : 0.;
-    };
-    const auto power = [](double lufs) { return std::pow(10., (lufs + .691) / 10); };
-    const double gated = average(std::max(power(-70), average(power(-70)) * .1));
-    return gated > 0 ? float(std::max(-70., -.691 + 10 * std::log10(gated))) : -70.f;
+    [[nodiscard]] float loudness() const {
+        std::vector<double> blocks;
+        if (steps.size() < 4) {
+            double sum = 0;
+            for (const double s : steps)
+                sum += s;
+            blocks.push_back(sum / double(std::max<std::uint64_t>(frames, 1)));
+        } else
+            for (std::size_t i = 0; i + 4 <= steps.size(); ++i) {
+                const auto length = std::min<std::uint64_t>(4 * HOP, frames - i * HOP);
+                blocks.push_back((steps[i] + steps[i + 1] + steps[i + 2] + steps[i + 3]) / double(length));
+            }
+        const auto average = [&](double gate) {
+            double sum = 0;
+            std::size_t count = 0;
+            for (const double b : blocks)
+                if (b > gate)
+                    sum += b, ++count;
+            return count ? sum / double(count) : 0.;
+        };
+        const auto power = [](double lufs) { return std::pow(10., (lufs + .691) / 10); };
+        const double gated = average(std::max(power(-70), average(power(-70)) * .1));
+        return gated > 0 ? float(std::max(-70., -.691 + 10 * std::log10(gated))) : -70.f;
+    }
+};
+
+std::int16_t rounded(float x) {
+    return std::int16_t(std::lrintf(std::clamp((std::isfinite(x) ? x : 0) * 32768.f, -32768.f, 32767.f)));
 }
+constexpr std::uint32_t HEAD = 16384;  // Frames of a long file that stay in memory, so that it starts at once.
+constexpr std::uint32_t SLICE = 16384; // Frames of one step.
 } // namespace
 
 std::unique_ptr<Reader> Reader::open(std::span<const std::byte> file, std::string& why) {
@@ -239,44 +316,145 @@ std::unique_ptr<Reader> Reader::open(std::span<const std::byte> file, std::strin
     return out;
 }
 
+struct Track::Impl {
+    std::vector<std::byte> file;
+    std::string ignored; // Why a second way through the file does not open. The first one did.
+    float longest, limit;
+    Reader::Info info;
+    Shape shape;
+    std::unique_ptr<Tape> tape; // Of the first way through the file.
+    Scale scale;
+    std::uint64_t at = 0;
+    bool opened = false, done = false;
+    std::vector<float> floats;
+    std::vector<std::unique_ptr<Tape>> copies;
+
+    std::unique_ptr<Tape> open() {
+        auto reader = Reader::open(file, ignored);
+        return reader ? std::make_unique<Tape>(std::move(reader), shape) : nullptr;
+    }
+    // From the start, for a file that holds `frames` frames.
+    void begin(Pcm& to, std::uint64_t frames) {
+        shape.fit(frames);
+        tape = open(), scale = {}, at = 0;
+        if (const auto seam = shape.seam()) {
+            shape.front.assign(seam * shape.channels, 0);
+            if (auto ahead = Reader::open(file, ignored))
+                ahead->read(shape.front.data(), std::uint32_t(seam));
+        }
+        const auto moved = [&](std::uint64_t f) { return std::uint32_t(std::min(f, frames) * shape.made / frames); };
+        to = {};
+        to.rate = info.rate, to.channels = info.channels, to.format = info.format, to.frames = std::uint32_t(shape.made);
+        if (info.loopEnd)
+            to.loopStart = moved(info.loopStart), to.loopEnd = moved(info.loopEnd);
+        const auto turn = to.loopEnd ? to.loopEnd - to.loopStart : to.frames;
+        if (double(shape.made) > double(longest) * RATE && turn > HEAD)
+            to.head = HEAD;
+        to.samples.reserve(std::size_t(to.head ? to.head : to.frames) * to.channels);
+    }
+};
+Track::Track(std::vector<std::byte> file, float whole, float limit) : impl(std::make_unique<Impl>()) {
+    impl->file = std::move(file), impl->longest = whole, impl->limit = limit;
+}
+Track::~Track() = default;
+std::uint64_t Track::bytes() const {
+    return pcm.samples.size() * 2 + (pcm.head ? impl->file.size() : 0);
+}
+bool Track::step() {
+    auto& m = *impl;
+    if (m.done)
+        return false;
+    const auto end = [&](std::string why) {
+        problem = std::move(why), m.done = true, m.tape = nullptr;
+        if (!problem.empty() || !pcm.head)
+            m.file = {};
+        if (!problem.empty())
+            pcm = {};
+        return false;
+    };
+    if (!std::exchange(m.opened, true)) {
+        if (const auto reader = Reader::open(m.file, problem))
+            m.info = reader->info();
+        else
+            return end(problem);
+        m.shape.channels = m.info.channels, m.shape.rate = m.info.rate;
+        if (m.info.frames > std::uint64_t(UINT32_MAX) * m.info.rate / RATE / 4)
+            return end("The file is too long");
+        m.begin(pcm, m.info.frames);
+        if (!pcm.head && double(m.info.frames) > double(m.limit) * m.info.rate)
+            return end("The file is " + std::to_string(m.info.frames / m.info.rate) + " seconds long, over the limit of " + std::to_string(int(m.limit)));
+        return true;
+    }
+    const auto count = std::uint32_t(std::min<std::uint64_t>(SLICE, m.shape.made - m.at));
+    const std::size_t channels = m.shape.channels;
+    m.floats.resize(std::size_t(count) * channels);
+    if (!m.tape) // It opened a moment ago.
+        return end("The file is damaged, or there is no memory left to read it");
+    m.tape->read(m.at, count, m.floats.data());
+    if (m.tape->broken) { // It holds less than it says. Take what is there.
+        if (!m.tape->found)
+            return end("The file is damaged. Nothing in it can be read");
+        m.begin(pcm, m.tape->found);
+        return true;
+    }
+    for (auto& x : m.floats)
+        x = std::isfinite(x) ? x : 0, pcm.peak = std::max(pcm.peak, std::abs(x));
+    m.scale.add(m.floats.data(), m.shape.channels, count);
+    if (!pcm.head || m.at < pcm.head)
+        for (const float x : m.floats)
+            pcm.samples.push_back(rounded(x));
+    m.at += count;
+    if (m.at < m.shape.made)
+        return true;
+    pcm.loudness = m.scale.loudness();
+    if (const auto seam = m.shape.seam()) { // Now the end is known, so the first samples can be made from it.
+        m.shape.back.assign(seam * channels, 0);
+        if (auto last = Reader::open(m.file, m.ignored); last && last->seek(m.shape.frames - seam))
+            last->read(m.shape.back.data(), std::uint32_t(seam));
+        const auto few = std::uint32_t(std::min<std::uint64_t>(m.shape.made, std::uint64_t(double(m.shape.half) / m.shape.step) + 1));
+        m.floats.resize(std::size_t(few) * channels);
+        if (auto again = m.open())
+            again->read(0, few, m.floats.data());
+        for (std::size_t i = 0; i < m.floats.size(); ++i)
+            pcm.samples[i] = rounded(m.floats[i]);
+    }
+    return end({});
+}
+void Track::piece(unsigned copy, std::uint64_t at, bool loop, std::int16_t* out, std::uint32_t frames) {
+    auto& m = *impl;
+    const std::size_t channels = pcm.channels;
+    if (m.copies.size() <= copy)
+        m.copies.resize(copy + 1);
+    if (!m.copies[copy])
+        m.copies[copy] = m.open();
+    const std::uint64_t start = pcm.loopStart, end = loop && pcm.loopEnd ? pcm.loopEnd : pcm.frames;
+    std::uint32_t done = 0;
+    while (done < frames && m.copies[copy]) {
+        auto f = at + done;
+        if (f >= end) {
+            if (!loop)
+                break;
+            f = start + (f - start) % (end - start);
+        }
+        const auto run = std::uint32_t(std::min<std::uint64_t>(frames - done, end - f));
+        m.floats.resize(std::size_t(run) * channels);
+        m.copies[copy]->read(f, run, m.floats.data());
+        for (std::size_t i = 0; i < m.floats.size(); ++i)
+            out[done * channels + i] = rounded(m.floats[i]);
+        done += run;
+    }
+    std::fill(out + done * channels, out + frames * channels, std::int16_t(0));
+}
+void Track::leave(unsigned copy) {
+    if (copy < impl->copies.size())
+        impl->copies[copy] = nullptr;
+}
+
 std::string decode(std::span<const std::byte> file, Pcm& out, float limit) {
-    std::string why;
-    const auto reader = Reader::open(file, why);
-    if (!reader)
-        return why;
-    const auto& info = reader->info();
-    if (double(info.frames) > double(limit) * info.rate)
-        return "The file is " + std::to_string(info.frames / info.rate) + " seconds long, over the limit of " + std::to_string(int(limit));
-    std::vector<float> samples(std::size_t(info.frames) * info.channels);
-    std::uint64_t frames = 0;
-    while (frames < info.frames) {
-        const auto got = reader->read(samples.data() + std::size_t(frames) * info.channels, std::uint32_t(std::min<std::uint64_t>(info.frames - frames, 1u << 20)));
-        if (!got)
-            break;
-        frames += got;
+    Track track({file.begin(), file.end()}, 1e9f, limit);
+    while (track.step()) {
     }
-    if (!frames)
-        return "The file is damaged. Nothing in it can be read";
-    samples.resize(std::size_t(frames) * info.channels);
-    out = {};
-    out.rate = info.rate, out.channels = info.channels, out.format = info.format;
-    std::uint64_t made = frames;
-    if (info.rate != RATE)
-        samples = convert(samples, info.channels, frames, info.rate, made);
-    if (made > UINT32_MAX / 4)
-        return "The file is too long to keep in memory";
-    out.frames = std::uint32_t(made);
-    if (info.loopEnd) {
-        const auto moved = [&](std::uint64_t f) { return std::uint32_t(std::min(f, frames) * made / frames); };
-        out.loopStart = moved(info.loopStart), out.loopEnd = moved(info.loopEnd);
-    }
-    out.samples.resize(samples.size());
-    for (std::size_t i = 0; i < samples.size(); ++i) {
-        const float x = std::isfinite(samples[i]) ? samples[i] : 0;
-        out.peak = std::max(out.peak, std::abs(x));
-        out.samples[i] = std::int16_t(std::lrintf(std::clamp(x * 32768.f, -32768.f, 32767.f)));
-    }
-    out.loudness = measure(samples, info.channels, made);
-    return {};
+    out = std::move(track.pcm);
+    return track.problem;
 }
 } // namespace engine::sound
