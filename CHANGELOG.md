@@ -31,6 +31,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- `virtualGeometry().waiting` no longer says 0 while pieces are still on their way: not before the first answer of a view, not in a frame of a browser without an answer, and not when a second view has all it needs.
 - The shadow of a chin, an arm or a belt on a character's own body has a soft edge. It used to end in teeth that crawled as the body turned. Everything with a skeleton gets it, whatever its material.
 - A face that has turned away from the sun no longer lets some of it through beside a close caster.
 - The starter's `host/` hears all input through `engine::input`. `host::Input` has `stick`, and `move()` walks slowly when a stick is pushed a little. The start button of a gamepad asks `Game::escape()`. A page also asks it for Escape.

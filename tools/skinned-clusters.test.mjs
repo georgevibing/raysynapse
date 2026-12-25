@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test, { beforeEach } from 'node:test';
 import { clusterMesh, clustersReady } from '../engine/assets/clusters.mjs';
 import { CLUSTER_WORDS, CORNER_WORDS, GROUP, MESH_WORDS, MOST_JOINTS, NONE, PAGE_WORDS, RECORD_WORDS, SKIN_VERSION, clusterSection, packClusters } from '../engine/assets/cluster-pack.mjs';
-import { Skin, WHOLE, pickPosed, posed, posedBox } from '../engine/assets/cluster-skin.mjs';
+import { Skin, WHOLE, nearest, pickPosed, posed, posedBox } from '../engine/assets/cluster-skin.mjs';
 
 await clustersReady;
 let seed = 1;
@@ -111,6 +111,19 @@ function astray(points, index, where) {
 class Blind extends Skin { widen(_, extra, weights) { return { wide: 9, extra, weights }; } }
 const SHARP = .7; // 40 degrees at every joint.
 const shapes = { body: body(160, 120), cables: cables(200, 8) }, meshes = Object.fromEntries(Object.entries(shapes).map(([name, shape]) => [name, made(shape)]));
+
+test('the nearest point on a mesh is found, and of equally near triangles the first one', () => {
+  for (const [name, { vertex, index, start }] of Object.entries(meshes)) {
+    const at = new Float32Array(vertex.length / 16 * 3), own = Uint32Array.from(index, (i) => i - start), place = (i) => [...at.subarray(3 * i, 3 * i + 3)];
+    for (let i = 0; i < at.length / 3; ++i) at.set(vertex.subarray(16 * i, 16 * i + 3), 3 * i);
+    const find = nearest(own, at), points = Array.from({ length: 60 }, () => place(Math.floor(random() * at.length / 3)).map((v) => v + .1 * random() - .05));
+    const found = points.map((q) => { const p = [0, 0, 0]; for (const [c, share] of find(...q)) place(c).forEach((v, k) => { p[k] += share * v; }); return Math.hypot(...less(p, q)); }).sort((a, b) => a - b);
+    astray(points, own, place).forEach((far, i) => assert.ok(Math.abs(far - found[i]) < 1e-6, `${name}: ${far} and not ${found[i]}`));
+  }
+  const twice = nearest(Uint32Array.of(0, 1, 2, 3, 4, 5, 3, 4, 5), Float32Array.of(9, 0, 0, 10, 0, 0, 9, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0));
+  assert.deepEqual(twice(0, 0, 2), [[3, 1]]);
+  assert.deepEqual(nearest(Uint32Array.of(3, 4, 5, 0, 1, 2, 5, 4, 3), Float32Array.of(9, 0, 0, 10, 0, 0, 9, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0))(.25, .25, 1).map(([c]) => c), [3, 4, 5]);
+});
 
 test('a mesh without joints comes out as before they were known, to the last byte', () => {
   // Whole numbers in, so that every machine starts from the same bytes. The sums are from ea0f3220.

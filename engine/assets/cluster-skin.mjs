@@ -105,53 +105,73 @@ export class Skin {
   }
 }
 
-const BLOCK = 32;
-// Finds the nearest point on some triangles, as three corners and their shares.
+// Finds the nearest point on some triangles, as three corners and their shares. Of triangles that are equally near it
+// takes the first one. The triangles lie in a tree of boxes, sorted along a curve that keeps neighbours together.
+const LEAF = 4;
 export function nearest(index, positions) {
-  const balls = new Float64Array((index.length / 3) * 4); // One around every triangle, to pass over most of them.
-  for (let t = 0, at = 0; t < index.length; t += 3, at += 4) {
-    for (let k = 0; k < 3; ++k) balls[at + k] = (positions[3 * index[t] + k] + positions[3 * index[t + 1] + k] + positions[3 * index[t + 2] + k]) / 3;
-    for (let c = 0; c < 3; ++c) balls[at + 3] = Math.max(balls[at + 3], Math.hypot(...[0, 1, 2].map((k) => positions[3 * index[t + c] + k] - balls[at + k])));
+  const count = index.length / 3, low = [Infinity, Infinity, Infinity], high = low.map((v) => -v);
+  for (const c of index) for (let k = 0; k < 3; ++k) { const v = positions[3 * c + k]; if (v < low[k]) low[k] = v; if (v > high[k]) high[k] = v; }
+  const cell = 1023 / (Math.max(high[0] - low[0], high[1] - low[1], high[2] - low[2]) || 1), keys = new Float64Array(count);
+  const spread = (v) => { v = (v | (v << 16)) & 0x30000ff; v = (v | (v << 8)) & 0x300f00f; v = (v | (v << 4)) & 0x30c30c3; return (v | (v << 2)) & 0x9249249; };
+  for (let t = 0; t < count; ++t) {
+    let key = 0;
+    for (let k = 0; k < 3; ++k) key += spread(((positions[3 * index[3 * t] + k] + positions[3 * index[3 * t + 1] + k] + positions[3 * index[3 * t + 2] + k]) / 3 - low[k]) * cell) * 2 ** k;
+    keys[t] = key * 2 ** 22 + t; // 30 bits of the curve, and the triangle.
   }
-  const blocks = new Float64Array(Math.ceil(balls.length / 4 / BLOCK) * 4); // And one around so many in a row.
-  for (let b = 0; b < blocks.length; b += 4) {
-    const own = balls.subarray(b * BLOCK, (b + 4) * BLOCK);
-    for (let k = 0; k < 3; ++k) {
-      let low = Infinity, high = -Infinity;
-      for (let i = k; i < own.length; i += 4) low = Math.min(low, own[i]), high = Math.max(high, own[i]);
-      blocks[b + k] = (low + high) / 2;
-    }
-    for (let i = 0; i < own.length; i += 4) blocks[b + 3] = Math.max(blocks[b + 3], (Math.hypot(own[i] - blocks[b], own[i + 1] - blocks[b + 1], own[i + 2] - blocks[b + 2]) + own[i + 3]) * (1 + 1e-9));
+  keys.sort();
+  const order = Uint32Array.from(keys, (key) => key % 2 ** 22), leaves = 2 ** Math.ceil(Math.log2(Math.max(1, count / LEAF))), box = new Float64Array(12 * leaves).fill(Infinity);
+  // Node i has the nodes 2i and 2i + 1 below it. The high side is stored with its sign turned.
+  for (let i = 0; i < count; ++i) for (let c = 0, at = 6 * (leaves + Math.floor(i / LEAF)); c < 3; ++c) for (let k = 0; k < 3; ++k) {
+    const v = positions[3 * index[3 * order[i] + c] + k];
+    if (v < box[at + k]) box[at + k] = v;
+    if (-v < box[at + k + 3]) box[at + k + 3] = -v;
   }
-  const over = (list, at, x, y, z, best) => { const reach = Math.sqrt((list[at] - x) ** 2 + (list[at + 1] - y) ** 2 + (list[at + 2] - z) ** 2) - list[at + 3]; return reach > 0 && reach * reach >= best; };
+  for (let i = leaves - 1; i > 0; --i) for (let k = 0; k < 6; ++k) box[6 * i + k] = Math.min(box[12 * i + k], box[12 * i + 6 + k]);
+  const away = (node, x, y, z) => {
+    const at = 6 * node, dx = Math.max(box[at] - x, x + box[at + 3], 0), dy = Math.max(box[at + 1] - y, y + box[at + 4], 0), dz = Math.max(box[at + 2] - z, z + box[at + 5], 0);
+    return (dx * dx + dy * dy + dz * dz) * (1 - 1e-9);
+  };
+  const nodes = new Uint32Array(64), far = new Float64Array(64), found = [0, 0, 0, 0];
   return (x, y, z) => {
-    let best = Infinity, first = 0, shares = [1, 0, 0];
-    for (let t = 0, at = 0; t < index.length; t += 3, at += 4) {
-      if (at % (4 * BLOCK) === 0 && over(blocks, at / BLOCK, x, y, z, best)) { t += 3 * (BLOCK - 1); at += 4 * (BLOCK - 1); continue; }
-      if (over(balls, at, x, y, z, best)) continue;
-      const [far, ...found] = onTriangle(positions, 3 * index[t], 3 * index[t + 1], 3 * index[t + 2], x, y, z);
-      if (far < best) best = far, first = t, shares = found;
+    let best = Infinity, first = 0, one = 1, two = 0, three = 0, top = 1;
+    nodes[0] = 1, far[0] = 0;
+    while (top) {
+      const node = nodes[--top];
+      if (far[top] > best) continue;
+      if (node >= leaves) {
+        for (let i = (node - leaves) * LEAF, end = Math.min(count, i + LEAF); i < end; ++i) {
+          const t = 3 * order[i];
+          onTriangle(positions, 3 * index[t], 3 * index[t + 1], 3 * index[t + 2], x, y, z, found);
+          if (found[0] < best || (found[0] === best && t < first)) best = found[0], first = t, one = found[1], two = found[2], three = found[3];
+        }
+        continue;
+      }
+      let near = 2 * node, other = near + 1, a = away(near, x, y, z), b = away(other, x, y, z);
+      if (b < a) { [near, other] = [other, near]; [a, b] = [b, a]; }
+      if (b <= best) nodes[top] = other, far[top++] = b;
+      if (a <= best) nodes[top] = near, far[top++] = a;
     }
-    return shares.map((share, k) => [index[first + k], share]).filter(([, share]) => share > 0);
+    return [one, two, three].map((share, k) => [index[first + k], share]).filter(([, share]) => share > 0);
   };
 }
-// The square of the distance to the nearest point of a triangle, and the shares of its corners there.
-function onTriangle(p, a, b, c, x, y, z) {
-  const ab = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]], ac = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
-  const along = (u, q) => u[0] * (x - p[q]) + u[1] * (y - p[q + 1]) + u[2] * (z - p[q + 2]);
-  const end = (v, w) => {
-    const [dx, dy, dz] = [0, 1, 2].map((k) => p[a + k] + v * ab[k] + w * ac[k]);
-    return [(dx - x) ** 2 + (dy - y) ** 2 + (dz - z) ** 2, 1 - v - w, v, w];
-  };
-  const d1 = along(ab, a), d2 = along(ac, a), d3 = along(ab, b), d4 = along(ac, b), d5 = along(ab, c), d6 = along(ac, c);
-  if (d1 <= 0 && d2 <= 0) return end(0, 0);
-  if (d3 >= 0 && d4 <= d3) return end(1, 0);
-  if (d6 >= 0 && d5 <= d6) return end(0, 1);
+// Writes the square of the distance to the nearest point of a triangle, and the shares of its corners there.
+function onTriangle(p, a, b, c, x, y, z, out) {
+  const ax = p[a], ay = p[a + 1], az = p[a + 2], bx = p[b], by = p[b + 1], bz = p[b + 2], cx = p[c], cy = p[c + 1], cz = p[c + 2];
+  const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
+  const d1 = ux * (x - ax) + uy * (y - ay) + uz * (z - az), d2 = vx * (x - ax) + vy * (y - ay) + vz * (z - az);
+  const d3 = ux * (x - bx) + uy * (y - by) + uz * (z - bz), d4 = vx * (x - bx) + vy * (y - by) + vz * (z - bz);
+  const d5 = ux * (x - cx) + uy * (y - cy) + uz * (z - cz), d6 = vx * (x - cx) + vy * (y - cy) + vz * (z - cz);
   const va = d3 * d6 - d5 * d4, vb = d5 * d2 - d1 * d6, vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) return end(d1 / (d1 - d3 || 1), 0);
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) return end(0, d2 / (d2 - d6 || 1));
-  if (va <= 0 && d4 >= d3 && d5 >= d6) { const w = (d4 - d3) / (d4 - d3 + (d5 - d6) || 1); return end(1 - w, w); }
-  return end(vb / (va + vb + vc), vc / (va + vb + vc));
+  let v = 0, w = 0;
+  if (d1 <= 0 && d2 <= 0) ;
+  else if (d3 >= 0 && d4 <= d3) v = 1;
+  else if (d6 >= 0 && d5 <= d6) w = 1;
+  else if (vc <= 0 && d1 >= 0 && d3 <= 0) v = d1 / (d1 - d3 || 1);
+  else if (vb <= 0 && d2 >= 0 && d6 <= 0) w = d2 / (d2 - d6 || 1);
+  else if (va <= 0 && d4 >= d3 && d5 >= d6) w = (d4 - d3) / (d4 - d3 + (d5 - d6) || 1), v = 1 - w;
+  else v = vb / (va + vb + vc), w = vc / (va + vb + vc);
+  const dx = ax + v * ux + w * vx - x, dy = ay + v * uy + w * vy - y, dz = az + v * uz + w * vz - z;
+  out[0] = dx * dx + dy * dy + dz * dz, out[1] = 1 - v - w, out[2] = v, out[3] = w;
 }
 
 // Poses, for tests and tools. The shader will do the same. `palette` has a matrix of three rows of four numbers for
