@@ -32,7 +32,7 @@ using namespace engine;
 namespace fs = std::filesystem;
 constexpr unsigned width = 960, height = 540;
 
-enum class Draws { clusters, levels, triangles };
+enum class Draws { clusters, levels, triangles, rule }; // `rule`: as a game does, clusters or levels.
 enum class Trick { none, late, unposed, blended };
 struct Look {
     const char* model = "trunk";
@@ -44,6 +44,10 @@ struct Look {
     int bodies = 1;
     unsigned most = 256; // Quality::virtualGeometry.
     Trick trick = Trick::none;
+    // So few bodies come from simpler versions, unless `few` is false. After `few` ends or begins, the picture is of
+    // the frame so many later.
+    bool few = false;
+    int after = -1;
 };
 struct Shot {
     std::string name;
@@ -63,6 +67,7 @@ struct Check {
     std::vector<Shot> shots;
     std::vector<std::vector<glm::mat4>> before; // The matrices of every draw a frame ago, for Trick::late.
     int drawn = 0;
+    std::uint64_t usual = 0; // Triangles from which bodies come from clusters.
     static constexpr int FRAMES = 24;
 
     struct Tricks : stage::Policy {
@@ -112,6 +117,13 @@ struct Check {
         add("edge-star-moving", {.model = "star", .distance = .8f, .error = 1, .moves = true, .close = true, .low = true}, true);
         for (int i = 0; i < 12; ++i) // Away from the camera, so that both change their detail on the way.
             add("walk-" + std::to_string(i), {.model = i % 2 ? "star" : "trunk", .distance = 1.2f * std::pow(1.19f, float(i)), .error = 1, .temporal = false, .low = true}, true);
+        // The rule that chooses between clusters and simpler versions, and the frames in which it changes its mind.
+        add("few", {.error = 1, .moves = true, .few = true}, true);
+        add("beside", {.second = "stump", .distance = 3, .error = 1, .moves = true, .few = true}, true);
+        for (int i = 0; i < 3; ++i) {
+            add("begin-" + std::to_string(i), {.error = 1, .moves = true, .few = false, .after = i}, true);
+            add("end-" + std::to_string(i), {.error = 1, .moves = true, .few = true, .after = i}, true);
+        }
         // These draw triangles and say why.
         add("shapes", {.second = "stalk", .distance = 3});
         add("unposed", {.trick = Trick::unposed});
@@ -119,7 +131,7 @@ struct Check {
         // A control: the joints of the frame before. It has to fail.
         shots.push_back({"late", {.moves = true, .trick = Trick::late}, Draws::clusters});
         if (!rig.empty())
-            std::erase_if(shots, [](const Shot& s) { return !s.name.starts_with("near") && !s.name.starts_with("edge") && !s.name.starts_with("far") && !s.name.starts_with("moving"); });
+            std::erase_if(shots, [](const Shot& s) { return !s.name.starts_with("near") && !s.name.starts_with("edge") && !s.name.starts_with("far") && !s.name.starts_with("moving") && !s.name.starts_with("begin") && !s.name.starts_with("end"); });
     }
 
     stage::Model load(const std::string& name) {
@@ -143,8 +155,12 @@ struct Check {
             bodies.push_back(place->spawn(body, glm::rotate(glm::translate(glm::mat4(1), {side, 0, -1.5f * float(i / 4)}), .9f * float(i), {0, 1, 0})));
             (void)place->play(bodies.back(), 0, true, 0);
         }
-        if (look.second)
-            (void)place->play(place->spawn(load(std::string(look.second) + ".rig"), glm::translate(glm::mat4(1), {1, 0, 0})), 0, true, 0);
+        if (look.second) {
+            const bool still = std::string_view(look.second) == "stump";
+            const auto other = place->spawn(load(std::string(look.second) + (still ? ".pack" : ".rig")), glm::translate(glm::mat4(1), {1, 0, 0}));
+            if (!still)
+                (void)place->play(other, 0, true, 0);
+        }
         (void)place->update(.31f + (look.moves ? 0.f : float(FRAMES) / 60));
         gpu::Quality q{.shadowResolution = 128, .photometric = true, .environment = &light};
         if (look.temporal)
@@ -153,6 +169,7 @@ struct Check {
         q.virtualGeometry = shot.draws == Draws::clusters ? look.most : 0;
         q.skinning = place->skinning();
         place->detail(shot.draws == Draws::triangles && look.trick == Trick::none ? 0.f : look.error);
+        usual = usual ? usual : gpu::clusters::Worth::from;
         pipeline = std::make_unique<gpu::Pipeline>(
             place->scene(), gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = canvas.c_str(), .debug = debug, .repeatable = true}, q);
     }
@@ -170,6 +187,8 @@ struct Check {
         const auto& look = shot.look;
         if (!drawn)
             begin(shot);
+        gpu::clusters::Worth::from = look.few != (drawn + look.after < FRAMES - 1 && look.after >= 0) ? usual : 0;
+        gpu::clusters::Worth::hold = 0;
         if (look.trick == Trick::late)
             remember();
         (void)place->update(look.moves ? 1 / 60.f : 0.f);
@@ -218,8 +237,8 @@ struct Check {
     }
 };
 
-// --cost: what a group of bodies costs at 1920 x 1080 and High, from every triangle, from the simpler versions and from
-// clusters. They stand in rows of six, a step apart, and move. The first row is `distance` metres from the camera.
+// --cost: what a group of bodies costs at 1920 x 1080 and High, from every triangle, from the simpler versions, from
+// clusters and from what the renderer chooses. They stand in rows of six, a step apart, and move. The first row is `distance` metres from the camera.
 // With `world`, a folder of reference/dense-scene.mjs, they stand in a street whose still objects always come from
 // clusters. Each file of a body is then a way of its own: one without clusters draws as it did before.
 struct Cost {
@@ -273,6 +292,8 @@ struct Cost {
         }
     }
     void open(Draws draws, const fs::path& body) {
+        static const auto usual = gpu::clusters::Worth::from;
+        gpu::clusters::Worth::from = draws == Draws::clusters ? 0 : usual;
         pipeline = nullptr;
         spawn(body);
         drawn = 0;
@@ -280,7 +301,7 @@ struct Cost {
         gpu::Quality q{.shadowResolution = 128, .photometric = true, .environment = &light};
         q.temporalScale = gpu::TemporalScale::native;
         q.sunCascades = 4, q.pageSize = 1024, q.sunDistance = 80;
-        q.virtualGeometry = draws != Draws::clusters ? 0 : world.empty() ? 256 : 1024;
+        q.virtualGeometry = draws == Draws::levels || draws == Draws::triangles ? 0 : world.empty() ? 256 : 1024;
         q.occlusionCulling = true;
         q.skinning = place->skinning();
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -392,7 +413,7 @@ int main(int argc, char** argv) try {
         };
         std::vector<Way> ways;
         if (world.empty())
-            ways = {{Draws::triangles, "triangles", rigs[0]}, {Draws::levels, "levels", rigs[0]}, {Draws::clusters, "clusters", rigs[0]}};
+            ways = {{Draws::triangles, "triangles", rigs[0]}, {Draws::levels, "levels", rigs[0]}, {Draws::clusters, "clusters", rigs[0]}, {Draws::rule, "rule", rigs[0]}};
         else
             for (const auto& file : rigs)
                 ways.push_back({Draws::clusters, fs::path(file).stem().string(), file});

@@ -1230,6 +1230,7 @@ class Pipeline final {
     bool geometryAsked = false;              // Quality::virtualGeometry.
     std::string geometryReason;              // Why it does not draw.
     static constexpr const char* UNDRAWN = "No frame has drawn the models with clusters yet";
+    static constexpr const char* FEW = "So few triangles of animated models draw faster from simpler versions";
     const char* geometryWait = UNDRAWN;      // Why it did not draw the last frame.
     unsigned geometryAbsent = 0;             // Meshes with clusters that detail levels drew in the last frame.
     bool geometryStale = false;              // Fewer than before, so shadow pages still hold levels of some.
@@ -1254,6 +1255,7 @@ class Pipeline final {
         const char* why = nullptr;
     };
     std::vector<Kept> geometryKept; // The same for the draws that kept their triangles.
+    std::vector<clusters::Worth> geometryWorth; // Whether bodies come from clusters, for the window and then each target.
     // The counters of the last finished frame of a view.
     const clusters::Counts& geometryCounts(unsigned slot) const;
     // The same of all frames that finished before the last one began. A browser can tell of several at once.

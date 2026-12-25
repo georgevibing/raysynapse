@@ -411,7 +411,7 @@ node examples/kit-check/bodies.mjs --web out/kit-check-web/bodies-player out/her
 node examples/kit-check/bodies.mjs --beside out/hero-win out/hero.png near far edge
 ```
 
-`--cost` times groups of bodies at 1920 × 1080 with every triangle, from simpler versions and from virtual geometry: here 12 of them 3 m away and 24 at 20 m. The player for Windows needs `-DKIT_CHECK_COST=ON`. Add `--web` and the folder of the browser player to time a browser, and `--world <folder>` to put them in a town of [dense-scene.mjs](reference/dense-scene.mjs).
+`--cost` times groups of bodies at 1920 × 1080 with every triangle, from simpler versions, from virtual geometry and as the renderer chooses: here 12 of them 3 m away and 24 at 20 m. The player for Windows needs `-DKIT_CHECK_COST=ON`. Add `--web` and the folder of the browser player to time a browser, and `--world <folder>` to put them in a town of [dense-scene.mjs](reference/dense-scene.mjs).
 
 ```sh
 node examples/kit-check/bodies.mjs --cost out/kit-check-cost/bodies-player/kit-check-bodies.exe 12:3,24:20 out/hero.rig

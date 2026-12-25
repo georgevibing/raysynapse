@@ -185,7 +185,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
     if(MSVC)
         target_compile_options(kit-check-bodies PRIVATE /W4 /utf-8)
     endif()
-    add_custom_command(OUTPUT "${bodyModels}/trunk.rig" "${bodyModels}/star.rig" "${bodyModels}/stalk.rig" "${bodyModels}/plate.pack"
+    add_custom_command(OUTPUT "${bodyModels}/trunk.rig" "${bodyModels}/star.rig" "${bodyModels}/stalk.rig" "${bodyModels}/plate.pack" "${bodyModels}/stump.pack"
         COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/body-models.mjs" "${bodyModels}"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/body-models.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/reference/mesh.mjs"
                 "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/gltf.mjs"

@@ -107,7 +107,7 @@ Joints jointsAt(Entry e,Mesh m,uint at,uint count,bool paged) {
     j.paged=paged;
     [branch] if(m.joints!=0) {
         j.first=frame.asks.y+6*(e.place.z>>8);
-        j.count=count>0 ? count : treeWord(m.joints);
+        j.count=count>0 ? count : treeWord(m.joints)&0xffffu; // As many as a joint has numbers, whatever the word says.
         if(count>0) j.at=at;
     }
     return j;

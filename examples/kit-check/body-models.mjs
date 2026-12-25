@@ -108,7 +108,7 @@ async function write(name, joints, parts, clip) {
   }
   const source = join(folder, `${name}.glb`);
   writeFileSync(source, await new NodeIO().writeBinary(doc));
-  await importModel(source, join(folder, `${name}.${skin ? 'rig' : 'pack'}`), { virtualCharacters: true });
+  await importModel(source, join(folder, `${name}.${skin ? 'rig' : 'pack'}`));
   rmSync(source);
 }
 
@@ -129,3 +129,5 @@ await write('star', arms, [{ made: star, images: paint(512, 2, [.55, .2, .14]) }
 });
 await write('stalk', chain, [{ made: stalk, colour: [.3, .5, .2, 1], lift: (y) => (y > 1.2 ? .2 * (y - 1.2) : 0) }], sway);
 await write('plate', [], [{ made: plate, colour: [.32, .31, .3, 1] }], null);
+// Without joints, so its clusters always draw.
+await write('stump', [], [{ made: stalk, colour: [.45, .3, .2, 1] }], null);

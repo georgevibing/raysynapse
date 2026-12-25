@@ -3,7 +3,7 @@
 //   node bodies.mjs <folder from kit-check-bodies>
 //   node bodies.mjs --web <player folder> <new folder> [<other.rig>]
 //   node bodies.mjs --cost [--web [--passes]] [--world <folder>] <player> <bodies>:<metres>[,...] [<file.rig> ...]
-//     times bodies with every triangle, from simpler versions and from clusters, twice each. The player for Windows needs
+//     times bodies with every triangle, from simpler versions, from clusters and as the renderer chooses. Windows needs
 //     -DKIT_CHECK_COST=ON. --world takes a folder of reference/dense-scene.mjs and draws each file as it is
 //   node bodies.mjs --beside <folder> <new picture> [<shot> ...]   puts clusters, detail levels and triangles side by side
 // Limits chosen before the first run, in 8-bit codes:
@@ -64,12 +64,13 @@ async function capture(player, out, rig) {
   });
 }
 
-// What groups of bodies cost, drawn from every triangle, from simpler versions and from clusters, each twice and in turns.
+// What groups of bodies cost, drawn from every triangle, from simpler versions, from clusters and from what the renderer
+// chooses, each twice and in turns.
 // `player` is a program that was built with -DKIT_CHECK_COST=ON, or with --web the folder of a web player. With `world`, a
 // folder of reference/dense-scene.mjs, they stand between still objects from clusters, and each file is a way of its own.
 // `passes` also prints the time of each pass of a browser frame.
 async function cost(player, { web, world, passes }, scenes, rigs) {
-  const ways = world ? rigs.map((rig, file) => [0, basename(rig, '.rig'), file]) : [[2, 'triangles', 0], [1, 'levels', 0], [0, 'clusters', 0]];
+  const ways = world ? rigs.map((rig, file) => [0, basename(rig, '.rig'), file]) : [[2, 'triangles', 0], [1, 'levels', 0], [0, 'clusters', 0], [3, 'rule', 0]];
   const say = (label) => { // What else runs on the card. This player does not draw yet.
     const seen = spawnSync('nvidia-smi', ['--query-gpu=utilization.gpu,power.draw,clocks.gr,memory.used', '--format=csv,noheader'], { encoding: 'utf8' });
     console.log(`CARD ${label} ${seen.stdout?.trim() || 'unknown'}`);
@@ -153,8 +154,14 @@ export function check(dir) {
     return { share: (100 * over) / (wide * high), most };
   };
   const line = ({ share, most }) => `${share.toFixed(2)}% up to ${most.toFixed(1)}`;
+  const simpler = new Set(['few', 'begin-0', 'end-0', 'end-1', 'end-2']); // The frame before the first clusters gives them the last pose.
   const whole = (name) => {
-    const { technique, reason, draws, kept, missing, full } = states[name];
+    const { technique, reason, draws, kept, keeps, missing, full } = states[name];
+    if (simpler.has(name)) {
+      if (technique !== 'levels' || !reason.includes('simpler versions') || keeps !== reason || draws || !kept) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+      if (name[0] !== 'e' && pixels(name, `${name}-levels`).most) failures.push(`${name} is not the picture of the simpler versions`);
+      return;
+    }
     if (technique !== 'clusters' || reason || !draws || kept || missing || full) failures.push(`${name}: ${JSON.stringify(states[name])}`);
   };
   for (const name of ['rest', 'sharp', 'moving', 'cpu', 'star', 'star-cpu']) {

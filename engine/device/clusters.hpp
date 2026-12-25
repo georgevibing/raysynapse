@@ -238,6 +238,8 @@ class Store {
     // Rises whenever a page comes in after its mesh, and whether none has for a few pictures.
     [[nodiscard]] std::uint64_t arrivals() const { return arrived; }
     [[nodiscard]] bool quiet() const { return lastArrival + 4 < clock && reads.empty(); }
+    // Every mesh follows joints.
+    [[nodiscard]] bool bodiesAlone() const { return bodies; }
 
     // Follow the meshes of the scene.
     void follow(const render::clusters::Set& set) {
@@ -268,6 +270,7 @@ class Store {
                 wanted.pages += slots[i].data->head.pages;
                 wanted.names += nameCount(*slots[i].data);
             }
+        bodies = std::ranges::all_of(slots, [](const Slot& slot) { return !slot.data || slot.data->body; });
         scarce = away || all > most.words;
         if (!scarce)
             wanted.words = (std::max)(usedWords, unsigned(all));
@@ -679,6 +682,7 @@ class Store {
     std::vector<std::pair<std::uint64_t, std::uint32_t>> ranked;
     std::vector<unsigned> reads;         // Of the table: on their way, or waiting for room.
     std::size_t next = 0;                // In `leaving`.
+    bool bodies = true;                  // See bodiesAlone().
 };
 
 // An outline shows an error later than light on a surface does, so a shadow may have twice as much.
@@ -692,6 +696,40 @@ struct Choice {
     bool joints = false;          // DrawStyle::joints has matrices for it.
     const char* refused = nullptr; // Why its triangles draw although it has clusters. `mesh` is NONE then.
     bool operator==(const Choice&) const = default;
+};
+
+// Whether the bodies of a view come from clusters. The passes that pick them cost the same for one body as for many, so
+// detail levels draw a few triangles faster. A view whose still models come from clusters has paid for them already.
+class Worth {
+  public:
+    // Triangles that the detail levels of the bodies in view have, and the frames with less than seven tenths of that
+    // until clusters end. Only a check sets other numbers.
+#ifdef __EMSCRIPTEN__
+    static inline std::uint64_t from = 600'000;
+#else
+    static inline std::uint64_t from = 300'000;
+#endif
+    static inline unsigned hold = 60;
+    // The last frame of the view handed over the matrices of its bodies. The first one with clusters needs them for the
+    // motion, so detail levels draw once more before it.
+    bool posed = false;
+    // Once a frame. `must` is true where clusters draw anyway, and for a body that streams. Its pieces come when a view
+    // asks for them, so a later change would show coarse ones first.
+    [[nodiscard]] bool wants(bool must, std::uint64_t triangles, bool cut) {
+        if (must || triangles >= (on ? from / 10 * 7 : from)) {
+            on = true;
+            left = hold;
+        } else if (cut || !left) {
+            on = false;
+        } else {
+            --left;
+        }
+        return on;
+    }
+
+  private:
+    bool on = false;
+    unsigned left = 0;
 };
 
 // The matrices of the bodies that one view draws from clusters, those of this frame and those of the last frame that the
@@ -926,6 +964,8 @@ class Lists {
         jointOf[id] = *first;
         return nullptr;
     }
+    // Its triangles draw it after all. The matrices stay, as the last ones of the next frame.
+    void leave(unsigned id) { jointOf[id] = NONE; }
 
   private:
     [[nodiscard]] bool posed(unsigned id) const { return jointOf[id] != NONE; }
