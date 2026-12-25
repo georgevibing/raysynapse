@@ -320,6 +320,7 @@ class Actions : public State {
 
     [[nodiscard]] std::span<const Action> list() const;
     [[nodiscard]] const Settings& settings() const;
+    [[nodiscard]] std::optional<Id> action(std::string_view name) const; // From a file or a text.
     void settings(const Settings& settings);
     void toggle(Id action, bool on); // See Action::toggle.
     [[nodiscard]] std::vector<std::string> problems() const; // Questions about actions that are not there or of another type.

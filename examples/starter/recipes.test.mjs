@@ -101,7 +101,7 @@ function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlan
 add_library(all_recipes OBJECT ${cppFiles.join(' ')})
 target_compile_features(all_recipes PRIVATE cxx_std_23)
 target_include_directories(all_recipes PRIVATE "${templatePath}")
-target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::sound engine::assets-stream)
+target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::assets-stream)
 ` : '';
 
   const cmake = `cmake_minimum_required(VERSION 3.28)
@@ -112,6 +112,7 @@ set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_TEXT ON)
 set(ENGINE_BUILD_SOUND ON)
+set(ENGINE_BUILD_INPUT ON)
 set(ENGINE_BUILD_MATERIALS ON)
 add_subdirectory("${enginePath}" engine)
 ${objBlock}
@@ -460,14 +461,14 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
   const cmakePath = join(project, 'CMakeLists.txt');
   let cmakeText = readFileSync(cmakePath, 'utf8');
   assert(cmakeText.includes('engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)'));
-  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)'));
+  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input)'));
   cmakeText = cmakeText.replace(
     'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)',
     'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nengine_stage_material(game NAME pulse SOURCE shaders/pulse.slang)\nengine_stage_material(game NAME marks SOURCE shaders/marks.slang)',
   );
   cmakeText = cmakeText.replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::assets-stream)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::assets-stream)',
   );
   // day-and-night reads bounce light from the programs that the starter stages last, after every material.
   assert(cmakeText.includes('cmake_language(DEFER CALL engine_stage_diffuse_grid game)'));
@@ -1229,8 +1230,8 @@ export function buildLoadingStateProject(projectDir, rendererRoot = root, placem
 
   const cmakePath = join(projectDir, 'CMakeLists.txt');
   const cmakeText = readFileSync(cmakePath, 'utf8').replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::assets-stream)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::assets-stream)',
   );
   writeFileSync(cmakePath, cmakeText, 'utf8');
 

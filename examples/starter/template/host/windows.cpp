@@ -1,5 +1,6 @@
-// Window, keyboard, mouse and frame loop for Windows. Your game is in main.cpp.
+// Window and frame loop for Windows. Your game is in main.cpp.
 #include "game.hpp"
+#include "input.hpp"
 #include "live.hpp"
 #include "resolution.hpp"
 #include "script.hpp"
@@ -9,7 +10,6 @@
 #endif
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cstdio>
 #include <chrono>
@@ -21,7 +21,6 @@
 #include <vector>
 
 #include <windows.h>
-#include <windowsx.h>
 
 namespace {
 namespace fs = std::filesystem;
@@ -163,75 +162,27 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
     return game;
 }
 
-// Physical scan codes in the order of host::Key. Extended keys are offset by 0x100.
-constexpr std::array<unsigned, 21> scans{0x11, 0x1E, 0x1F, 0x20, 0x148, 0x14B, 0x150, 0x14D, 0x10, 0x12, 0x39,
-                                         0x1C, 0x2A, 0x29,  0x02,  0x03,  0x04,  0x05,  0x06,  0x07, 0x2E};
-static_assert(scans.size() == unsigned(host::Key::c) + 1);
-
 struct Window {
     std::optional<host::Preset> quality;
     HWND handle = nullptr;
-    host::Input input;
-    POINT last{};
-    bool dragging = false, closing = false;
-    bool escape = false; // Pressed since the last frame. The game is asked before the window closes.
-
-    host::Input take() {
-        const auto out = input;
-        input.edges = 0;
-        input.look = {0, 0};
-        return out;
-    }
-    void key(unsigned scan, bool down, bool repeat) {
-        const auto found = std::ranges::find(scans, scan);
-        if (found == scans.end())
-            return;
-        const auto bit = 1u << unsigned(found - scans.begin());
-        input.held = down ? input.held | bit : input.held & ~bit;
-        if (down && !repeat)
-            input.edges |= bit;
-    }
+    bool closing = false;
 };
+// host::Listener hears every message of the window first. Handle here what it has no action for.
 LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
     auto* w = reinterpret_cast<Window*>(GetWindowLongPtrW(handle, GWLP_USERDATA));
     if (!w)
         return DefWindowProcW(handle, message, key, data);
-    const POINT at{GET_X_LPARAM(data), GET_Y_LPARAM(data)};
     switch (message) {
     case WM_CLOSE: // Only raise a flag. The renderer must go before its window.
         w->closing = true;
         return 0;
     case WM_KEYDOWN:
-    case WM_KEYUP:
-        if (message == WM_KEYDOWN && key >= VK_F5 && key <= VK_F8) {
-            if (key == VK_F5)
-                w->quality.reset();
-            else
-                w->quality = static_cast<host::Preset>(key - VK_F6);
-            return 0;
-        }
-        if (key == VK_ESCAPE && message == WM_KEYDOWN && !(data >> 30 & 1)) // Not again while it is held.
-            w->escape = true;
-        w->key((unsigned(data >> 16) & 0xFF) | (data >> 24 & 1 ? 0x100u : 0u), message == WM_KEYDOWN, data >> 30 & 1);
-        return 0;
-    case WM_LBUTTONDOWN:
-        SetCapture(handle);
-        w->dragging = true;
-        w->last = at;
-        return 0;
-    case WM_LBUTTONUP:
-        ReleaseCapture();
-        return 0;
-    case WM_CAPTURECHANGED:
-        w->dragging = false;
-        return 0;
-    case WM_MOUSEMOVE:
-        if (w->dragging)
-            w->input.look += glm::vec2(float(at.x - w->last.x), float(w->last.y - at.y)) * .004f;
-        w->last = at;
-        return 0;
-    case WM_KILLFOCUS:
-        w->input.held = 0;
+        if (key < VK_F5 || key > VK_F8)
+            break;
+        if (key == VK_F5)
+            w->quality.reset();
+        else
+            w->quality = static_cast<host::Preset>(key - VK_F6);
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -280,6 +231,8 @@ void play(const Options& options) {
         }
     } guard{window.handle};
 
+    // A tour plays the game's own script in place of the player.
+    host::Listener listener(options.tour ? std::nullopt : std::optional(engine::input::Window{.window = window.handle}));
     const auto game = start(options, window.handle);
     window.quality = options.quality;
     const auto suggested = host::chooseResolution(game->renderer().localMemoryHeadroom());
@@ -309,8 +262,6 @@ void play(const Options& options) {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        if (std::exchange(window.escape, false) && !game->escape())
-            window.closing = true;
         GetClientRect(window.handle, &rect);
         const auto now = Clock::now();
         const float seconds = std::chrono::duration<float>(now - std::exchange(previous, now)).count();
@@ -321,13 +272,18 @@ void play(const Options& options) {
         }
         auto choice = window.quality.value_or(suggested);
         selectQuality(*game, choice);
-        // A tour plays the game's own script in place of the keyboard.
-        const auto input = window.take();
-        auto played = options.tour ? game->script(frame) : input;
-        const bool press = options.hdrProbe && (frame == options.tour / 3 || frame == 2 * options.tour / 3);
-        if (press)
-            played.edges |= 1u << unsigned(host::Key::digit5);
-        game->update(played, std::min(seconds, .1f));
+        const float step = std::min(seconds, .1f);
+        if (options.tour) {
+            auto played = game->script(frame);
+            if (options.hdrProbe && (frame == options.tour / 3 || frame == 2 * options.tour / 3))
+                played.edges |= 1u << unsigned(host::Key::digit5);
+            game->update(listener.play(played, step), step);
+        } else {
+            const auto& input = listener.read();
+            if ((listener.escaped() || listener.asked()) && !game->escape() && listener.escaped())
+                window.closing = true;
+            game->update(input, step);
+        }
         // The game may change the preset itself or refuse this one. Keep its choice, like F5-F8.
         if (host::preset != choice)
             window.quality = choice = host::preset;
@@ -408,6 +364,7 @@ void writeReport(const fs::path& file, bool ok, std::string_view stage, std::str
 void smoke(const Options& options, std::string& stage, std::string& phase, unsigned& framesDone) {
     stage = "start";
     phase = "createGame";
+    host::Listener listener(std::nullopt); // Before the game and after it.
     const auto game = start(options, nullptr);
     const std::string adapter = game->renderer().adapter();
     // Fixed captures preserve the requested dimensions unless a preset is explicitly tested.
@@ -432,7 +389,7 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
 #ifdef RS_TIER_REPLAY
         host::tierReplay(*game, i, size.first, size.second);
 #else
-        game->update(game->script(i), 1.f / 60);
+        game->update(listener.play(game->script(i), 1.f / 60), 1.f / 60);
         phase = "Game::draw";
         game->draw(size.first, size.second);
 #endif
@@ -475,6 +432,7 @@ void runScript(const Options& options, std::string& stage, std::string& phase, u
         runOpts.height = schedule.height;
     }
     phase = "createGame";
+    host::Listener listener(std::nullopt);
     const auto game = start(runOpts, nullptr);
     const std::string adapter = game->renderer().adapter();
     auto size = std::pair{runOpts.width, runOpts.height};
@@ -496,7 +454,7 @@ void runScript(const Options& options, std::string& stage, std::string& phase, u
         game->observeState(capture);
         const auto t0 = Clock::now();
         phase = "Game::update";
-        game->update(step.input, dt);
+        game->update(listener.play(step.input, dt), dt);
         phase = "Game::draw";
         game->draw(size.first, size.second);
         if (!step.picture.empty())

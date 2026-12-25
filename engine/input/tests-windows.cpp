@@ -82,7 +82,7 @@ int main() {
         check(SendMessageW(window, WM_SYSCOMMAND, SC_KEYMENU, 0) == 0, "Alt opens no menu");
 
         SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(100, 100));
-        frame();
+        devices.poll(), input.update(); // Without the messages: the real pointer is elsewhere, and Windows says so.
         check(devices.pointer() == glm::vec2(100, 100) && input.look(Do::look) == glm::vec2(0), "the mouse points");
         SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(100, 100));
         SendMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(150, 75));

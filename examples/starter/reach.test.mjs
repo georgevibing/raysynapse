@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { KEY, TIERS, createTouch, pickQuality, qualityLabel, renderSize, startTier, stickKeys } from './template/host/web/support.js';
+import { TIERS, pickQuality, qualityLabel, renderSize, startTier } from './template/host/web/support.js';
 
 const web = join(import.meta.dirname, 'template/host/web');
 const order = Object.keys(TIERS);
@@ -112,117 +112,13 @@ test('the player reads who chose the preset and the size that is drawn', () => {
   assert.equal(qualityLabel({ mode: 'fixed', tier: 'high', width: 1280, height: 720 }), 'Fixed: High, 1280 × 720');
 });
 
-test('the stick holds WASD in eight directions and nothing in the middle', () => {
-  const { w, a, s, d } = KEY;
-  // The bits of host::Key in game.hpp, which host.js lists in the same order.
-  const host = readFileSync(join(web, 'host.js'), 'utf8');
-  const keys = host.match(/const KEYS = \[([^\]]+)\]/)[1].split(',').map((name) => name.trim().replaceAll("'", ''));
-  assert.deepEqual([w, a, s, d, KEY.space], ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'].map((name) => 1 << keys.indexOf(name)));
-  assert.equal(stickKeys(0, -50, 60), w);
-  assert.equal(stickKeys(-50, 0, 60), a);
-  assert.equal(stickKeys(0, 50, 60), s);
-  assert.equal(stickKeys(50, 0, 60), d);
-  assert.equal(stickKeys(40, -40, 60), w | d);
-  assert.equal(stickKeys(-40, -40, 60), w | a);
-  assert.equal(stickKeys(-40, 40, 60), s | a);
-  assert.equal(stickKeys(40, 40, 60), s | d);
-  assert.equal(stickKeys(10, -50, 60), w, 'a thumb slightly off the axis still goes straight');
-  assert.equal(stickKeys(300, 0, 60), d, 'a thumb that slides off the stick keeps its direction');
-  // Nothing held.
-  assert.equal(stickKeys(0, 0, 60), 0);
-  assert.equal(stickKeys(10, -10, 60), 0, 'inside the dead middle');
-  assert.equal(stickKeys(50, 0, 0), 0);
-  assert.equal(stickKeys(NaN, 0, 60), 0);
-  assert.equal(stickKeys(50, 0, NaN), 0);
-  for (let turn = 0; turn < 360; turn += 5) {
-    const keys = stickKeys(Math.cos(turn) * 50, Math.sin(turn) * 50, 60);
-    assert(keys && !((keys & w) && (keys & s)) && !((keys & a) && (keys & d)), `turn ${turn}`);
-  }
-});
-
-test('two fingers move and press Space at once, and each lets go on its own', () => {
-  const touch = createTouch();
-  assert.equal(touch.held(), 0);
-  assert.equal(touch.take(), 0);
-  assert.equal(touch.thumb(), null);
-  // Finger 1 rests in the middle of a stick at (100, 500) and pushes up.
-  assert.equal(touch.grab(1, 100, 500, 100, 500, 60), true);
-  assert.equal(touch.held(), 0);
-  touch.move(1, 100, 450);
-  assert.equal(touch.held(), KEY.w);
-  // Finger 2 presses Space while finger 1 still pushes.
-  assert.equal(touch.press(2), true);
-  assert.equal(touch.held(), KEY.w | KEY.space);
-  assert.equal(touch.take(), KEY.space, 'pressed once');
-  assert.equal(touch.take(), 0, 'and not again while held');
-  touch.move(1, 150, 450);
-  assert.equal(touch.held(), KEY.w | KEY.d | KEY.space);
-  // Space lifts. The stick keeps its direction.
-  touch.release(2);
-  assert.equal(touch.held(), KEY.w | KEY.d);
-  assert.equal(touch.press(3), true);
-  assert.equal(touch.take(), KEY.space, 'a second press counts');
-  touch.release(1);
-  assert.equal(touch.held(), KEY.space);
-  touch.release(3);
-  assert.equal(touch.held(), 0);
-});
-
-test('a stray, cancelled or late finger changes nothing it does not hold', () => {
-  const touch = createTouch();
-  touch.grab(1, 160, 500, 100, 500, 60);
-  touch.press(2);
-  touch.take();
-  // More fingers on a held control are refused, and their moves and lifts are ignored.
-  assert.equal(touch.grab(5, 40, 500, 100, 500, 60), false);
-  assert.equal(touch.press(6), false);
-  assert.equal(touch.press(1), false, 'the stick finger cannot also press');
-  assert.equal(touch.take(), 0);
-  touch.move(5, 100, 440);
-  touch.move(2, 100, 560);
-  touch.release(5);
-  touch.release(6);
-  touch.release(99);
-  assert.equal(touch.held(), KEY.d | KEY.space);
-  // The browser cancels the stick finger, for example for a system gesture. Space stays held.
-  touch.release(1);
-  assert.equal(touch.held(), KEY.space);
-  touch.move(1, 100, 440);
-  assert.equal(touch.held(), KEY.space, 'a move after the cancel does not bring the stick back');
-  assert.equal(touch.thumb(), null);
-  // The same finger id can start again.
-  assert.equal(touch.grab(1, 100, 560, 100, 500, 60), true);
-  assert.equal(touch.held(), KEY.s | KEY.space);
-});
-
-test('losing the window lets go of everything, including a press that was not yet read', () => {
-  const touch = createTouch();
-  touch.grab(1, 40, 500, 100, 500, 60);
-  touch.press(2);
-  assert.equal(touch.held(), KEY.a | KEY.space);
-  touch.reset();
-  assert.equal(touch.held(), 0);
-  assert.equal(touch.take(), 0);
-  assert.equal(touch.thumb(), null);
-  // The lifts that arrive later, or never, do no harm, and play resumes with new touches.
-  touch.release(1);
-  touch.release(2);
-  touch.move(1, 100, 440);
-  assert.equal(touch.held(), 0);
-  assert.equal(touch.grab(7, 100, 440, 100, 500, 60), true);
-  assert.equal(touch.press(8), true);
-  assert.equal(touch.held(), KEY.w | KEY.space);
-  assert.equal(touch.take(), KEY.space);
-});
-
-test('the drawn thumb stays inside the stick', () => {
-  const touch = createTouch();
-  touch.grab(1, 130, 500, 100, 500, 60);
-  assert.deepEqual(touch.thumb(), { x: 0.5, y: 0 });
-  touch.move(1, 100, 800);
-  assert.deepEqual(touch.thumb(), { x: 0, y: 1 });
-  touch.move(1, 400, 800);
-  assert(Math.abs(Math.hypot(touch.thumb().x, touch.thumb().y) - 1) < 1e-9);
+test('every key of host::Input has its place in the table of input.hpp', () => {
+  const names = (text) => text.split(',').map((name) => name.trim()).filter(Boolean);
+  const game = readFileSync(join(web, '../game.hpp'), 'utf8'), input = readFileSync(join(web, '../input.hpp'), 'utf8');
+  const keys = names(game.match(/enum class Key : unsigned \{([^}]+)\}/)[1]);
+  const table = [...input.matchAll(/\{K::(\w+), /g)].map((found) => found[1] === 'leftShift' ? 'shift' : found[1]);
+  assert.deepEqual(table, keys);
+  assert.deepEqual(names(input.match(/names\{\s*("[^}]+)\}/)[1]).map((name) => name.replaceAll('"', '')), keys);
 });
 
 test('the page keeps its controls out of the way until play and loads nothing from elsewhere', () => {
@@ -233,11 +129,13 @@ test('the page keeps its controls out of the way until play and loads nothing fr
   assert.match(page, /<div id="touch" hidden>/);
   assert.match(page, /<div id="quality" hidden>/);
   assert.match(page, /#quality\[hidden\] \{ display: none; \}/);
-  const shown = host.indexOf('fingers();');
+  const shown = host.indexOf('box.hidden = false');
   assert(host.indexOf('return smoke(total)') < host.indexOf('\n  listen();') && shown > host.indexOf('function listen()'), 'controls appear after the smoke branch');
   assert(host.indexOf('await check(') < host.indexOf('suggest({') && host.indexOf('suggest({') < host.indexOf("import('./game.js')"), 'the preset is known before the download');
-  // Every way a hold can end without a lift.
-  for (const word of ["'blur'", "'pagehide'", "'visibilitychange'", "'pointercancel'", "'lostpointercapture'"]) assert(host.includes(word), word);
+  // The engine finds the controls by these names and follows the fingers. See engine/input/web/page.test.mjs.
+  assert.match(page, /id="stick" data-input="Touch\.stick"/);
+  assert.match(page, /id="space" data-input="Touch\.button1"/);
+  for (const word of ["'blur'", "'pagehide'", "'visibilitychange'"]) assert(host.includes(word), word);
   // Fingers do not scroll, zoom or select the controls.
   assert.match(page, /#stick, #space \{[^}]*touch-action: none/);
   assert.match(page, /viewport-fit=cover/);

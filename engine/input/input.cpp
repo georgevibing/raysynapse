@@ -24,7 +24,8 @@ Devices::Devices() : zero(seconds()) {
     incoming.clear(); // Not news.
 }
 Devices::Devices(const Window& window) : Devices() {
-    backend = detail::openBackend(*this, window);
+    if (window.window || !window.canvas.empty())
+        backend = detail::openBackend(*this, window);
 }
 Devices::~Devices() = default;
 double Devices::clock() const {
@@ -765,6 +766,10 @@ void Actions::disown(Device device) {
         steps.cancel(device);
 }
 
+std::optional<Id> Actions::action(std::string_view name) const {
+    const auto found = std::ranges::find(table->actions, name, &Action::name);
+    return found == table->actions.end() ? std::nullopt : std::optional(found->id);
+}
 void Actions::rumble(Rumble effect) {
     const float strength = table->settings.rumble;
     effect.low *= strength, effect.high *= strength, effect.leftTrigger *= strength, effect.rightTrigger *= strength;
@@ -785,7 +790,7 @@ constexpr std::string_view others[][10]{
     {"L1", "R1", "L2", "R2", "L3", "R3", "Options", "Create", "PS button", "Mute"},
     {"L", "R", "ZL", "ZR", "Left stick press", "Right stick press", "+", "-", "Home", "Capture"},
     {"L1", "R1", "L2", "R2", "L3", "R3", "Menu", "View", "Steam", "Quick access"}};
-constexpr std::string_view padWords[]{"", "", "", "", "", "Up", "Down", "Left", "Right", "", "", "", "", "", "", "", "", "", "", "Touchpad",
+constexpr std::string_view padWords[]{"", "", "", "", "", "D-pad up", "D-pad down", "D-pad left", "D-pad right", "", "", "", "", "", "", "", "", "", "", "Touchpad",
                                       "Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "Left stick up", "Left stick down",
                                       "Left stick left", "Left stick right", "Right stick up", "Right stick down",
                                       "Right stick left", "Right stick right", "Left stick", "Right stick"};
@@ -846,11 +851,24 @@ Prompt Actions::prompt(Id action, Source source) const {
         for (const auto modifier : binding.with)
             if (modifier)
                 out.text += label(devices, modifier, out.family) + " + ";
-        if (binding == dpad)
-            out.text += "D-pad";
-        else
-            for (unsigned p = 0; p < binding.size(); ++p)
-                out.text += (p ? " " : "") + label(devices, binding.parts[p], out.family);
+        if (binding == dpad || binding == arrows) {
+            out.text += binding == dpad ? "D-pad" : "Arrow keys";
+            break;
+        }
+        if (const auto* device = devices.find(usedDevice); binding == Binding(Pad::select) && out.family == Family::playstation &&
+                                                           device && (device->product == 0x05C4 || device->product == 0x09CC)) {
+            out.text += "Share"; // The button of a DualShock 4. On a DualSense it is Create.
+            break;
+        }
+        std::string together, apart; // "WASD", but "Page Up Page Down".
+        bool letters = true;
+        for (unsigned p = 0; p < binding.size(); ++p) {
+            const auto part = label(devices, binding.parts[p], out.family);
+            letters &= std::ranges::count_if(part, [](char c) { return (c & 0xC0) != 0x80; }) == 1;
+            together += part;
+            apart += (p ? " " : "") + part;
+        }
+        out.text += letters ? together : apart;
         break;
     }
     return out;

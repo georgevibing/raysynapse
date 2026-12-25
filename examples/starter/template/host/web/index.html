@@ -25,7 +25,8 @@
     #stick, #space { position: fixed; box-sizing: border-box; aspect-ratio: 1; border: 2px solid rgb(255 255 255 / .35); border-radius: 50%; background: rgb(0 0 0 / .18);
       touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
     #stick { left: max(20px, env(safe-area-inset-left)); bottom: max(20px, env(safe-area-inset-bottom)); width: clamp(104px, 30vmin, 152px); }
-    #knob { position: absolute; left: 30%; top: 30%; width: 40%; height: 40%; border-radius: 50%; background: rgb(255 255 255 / .45); pointer-events: none; }
+    #knob { position: absolute; left: 30%; top: 30%; width: 40%; height: 40%; border-radius: 50%; background: rgb(255 255 255 / .45); pointer-events: none;
+      transform: translate(calc(var(--x, 0) * 75%), calc(var(--y, 0) * 75%)); }
     #space { right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom)); width: clamp(72px, 20vmin, 104px);
       padding: 0; color: #fff; font: inherit; }
     #space.down, #stick.down { background: rgb(255 255 255 / .22); }
@@ -38,8 +39,8 @@
   <h1>@GAME_TITLE@</h1>
   <canvas id="view" tabindex="0" aria-label="@GAME_TITLE@. Move with WASD or arrow keys"></canvas>
   <div id="touch" hidden>
-    <div id="stick" aria-label="Move"><div id="knob"></div></div>
-    <button id="space" type="button" tabindex="-1">Space</button>
+    <div id="stick" data-input="Touch.stick" aria-label="Move"><div id="knob"></div></div>
+    <button id="space" data-input="Touch.button1" type="button" tabindex="-1">Space</button>
   </div>
   <div id="quality" hidden>
     <select id="tier" aria-label="Quality" aria-describedby="why"></select>

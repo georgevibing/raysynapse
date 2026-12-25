@@ -8,6 +8,7 @@
 #include "raster.hpp"
 #include "views.hpp"
 
+#include <engine/input/input.hpp>
 #include <engine/sound/sound.hpp>
 
 #include <algorithm>
@@ -25,6 +26,15 @@ class MyGame final : public host::Game {
     std::unique_ptr<host::World> world; // The ground or the level, and every model in models/, as game.json arranges them.
     std::vector<stage::Object> copies; // Left behind with Space.
     Moves moves; // How the player blends Idle, Walk and Turn and follows the camera. See moves.hpp.
+    // What the player can do, and with which key, button or finger. Keys are places, so WASD is right on every
+    // keyboard. See docs/input.md in the RaySynapse repository, also for players who choose their own controls.
+    enum class Do { move, copy, standard, toon, dissolve };
+    input::Actions player{*host::devices, {
+        {Do::move, "move", input::Type::stick, {input::wasd, input::arrows, input::Pad::leftStick, input::Touch::stick}},
+        {Do::copy, "copy", input::Type::button, {input::Key::space, input::Pad::south, input::Touch::tap, input::Touch::button1}},
+        {Do::standard, "standard", input::Type::button, {input::Key::digit1, input::Pad::left}},
+        {Do::toon, "toon", input::Type::button, {input::Key::digit2, input::Pad::up}},
+        {Do::dissolve, "dissolve", input::Type::button, {input::Key::digit3, input::Pad::right}}}};
     host::Overlay hud;
     sound::Mixer sounds; // Plays the files in sounds/ by name. See docs/sound.md in the RaySynapse repository.
     sound::Voice motor;
@@ -46,6 +56,7 @@ class MyGame final : public host::Game {
           hud(content), sounds(content / "sounds", {.volume = host::quiet ? 0.f : 1.f}),
           pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
         raster::select(*pipeline);
+        hud.prompts(player); // {copy} in game.json shows "Space", "A" or "Cross".
         world->start(position, heading); // The level's node with spawn = "player", if it has one.
         views = std::make_unique<Views>(*world, copies);
         views->update({}, *world, position, 0); // The first picture may come before the first update.
@@ -77,23 +88,24 @@ class MyGame final : public host::Game {
     }
 
     void update(const host::Input& input, float seconds) override {
+        player.update();
         controls.update(input, seconds, *pipeline);
         time += seconds;
         lookTime += seconds;
-        const auto choose = [&](host::Key key, Look next) {
-            if (input.pressed(key)) {
+        const auto choose = [&](Do action, Look next) {
+            if (player.pressed(action)) {
                 look = next;
                 lookTime = 0;
                 sounds.play("look", {.volume = .5f, .pitch = 1 + .2f * float(next)});
             }
         };
-        choose(host::Key::digit1, looks::standard);
-        choose(host::Key::digit2, looks::toon);
-        choose(host::Key::digit3, looks::third(look));
+        choose(Do::standard, looks::standard);
+        choose(Do::toon, looks::toon);
+        choose(Do::dissolve, looks::third(look));
         world->update(input, *pipeline); // The level: C picks its cameras in turn, and its lamps light.
 
         const bool flying = views->flies(input);
-        const vec2 move = flying ? vec2(0) : input.move();
+        const vec2 move = flying ? vec2(0) : player.stick(Do::move);
         const float speed = glm::length(move), was = heading;
         if (speed > 0) {
             const vec3 way = views->way(move);
@@ -105,12 +117,12 @@ class MyGame final : public host::Game {
         } else if ((resting += seconds) > 1) {
             heading += .6f * seconds; // Show every side while nobody plays.
         }
-        // Space puts a copy of the player behind it and removes the oldest of eight. The stage
+        // The copy action puts a copy of the player behind it and removes the oldest of eight. The stage
         // adds and removes models at any time. See docs/stage.md in the RaySynapse repository.
-        if (!flying && input.pressed(host::Key::space)) {
-            const auto& player = world->models.front();
+        if (!flying && player.pressed(Do::copy)) {
+            const auto& hero = world->models.front();
             const vec3 behind = position - vec3(std::sin(heading), 0, std::cos(heading)) * 1.2f;
-            copies.push_back(world->stage.spawn(player.model, world->placed(player, behind, heading)));
+            copies.push_back(world->stage.spawn(hero.model, world->placed(hero, behind, heading)));
             (void)world->stage.tint(copies.back(), vec3(.5f, .75f, 1));
             sounds.play("copy", {.at = behind}); // From where it stands.
             if (copies.size() > 8) {

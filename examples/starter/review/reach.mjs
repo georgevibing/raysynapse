@@ -24,7 +24,6 @@ const port = await new Promise((done) => {
 });
 const server = spawn(process.execPath, [resolve(import.meta.dirname, '../../../website/serve.mjs'), String(port), resolve(player)]);
 const address = `http://127.0.0.1:${port}/`;
-const KEYS = { w: 1 << 0, a: 1 << 1, s: 1 << 2, d: 1 << 3 };
 // A browser without a window may get no graphics card. REACH_HEADED=1 opens windows instead.
 const headless = !process.env.REACH_HEADED;
 
@@ -113,51 +112,53 @@ for (const name of asked.length ? asked : ['chromium', 'firefox', 'webkit']) {
     await none.context.close();
     console.log(`${name}: without WebGPU the page says "${refused.error}"`);
 
-    // Touch, emulated. A finger on the left half holds the move keys. A tap elsewhere presses Space.
+    // Touch, emulated. A finger on the left half steers. A tap leaves a copy.
     if (name !== 'chromium' && name !== 'chrome' && name !== 'msedge') continue;
     const touch = await open(browser, '?quality=high', { context: { viewport: { width: 844, height: 390 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true } });
     const finger = await touch.context.newCDPSession(touch.page);
     const send = (type, points) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y]) => ({ x, y, id: 1 })) });
-    const held = async () => {
+    const heard = () => touch.page.evaluate(() => window.game.input);
+    const move = async (x, y, why) => {
       await touch.page.waitForTimeout(150);
-      return (await touch.game()).held;
+      const [right, forward] = (await heard()).move;
+      assert(Math.sign(Math.round(right * 2)) === x && Math.sign(Math.round(forward * 2)) === y, `${why}: ${right} ${forward}`);
     };
-    // The floor in a corner of the picture stands still until the character walks.
-    const floor = async () => PNG.sync.read(await touch.page.screenshot({ clip: { x: 184, y: 300, width: 120, height: 90 } })).data;
+    // The boxes beside the character stand still until it walks.
+    const boxes = async () => PNG.sync.read(await touch.page.screenshot({ clip: { x: 230, y: 100, width: 120, height: 80 } })).data;
     const change = (a, b) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / a.length;
-    const still = await floor();
+    const still = await boxes();
     await touch.page.waitForTimeout(300);
-    const idle = change(still, await floor());
+    const idle = change(still, await boxes());
     await send('touchStart', [[150, 250]]);
     await send('touchMove', [[150, 190]]);
-    assert.equal(await held(), KEYS.w, 'Pushing up walks forwards');
+    await move(0, 1, 'Pushing up walks forwards');
     await touch.page.waitForTimeout(500);
-    const walking = change(still, await floor());
-    assert(idle < 1 && walking > 4, `The floor should stand still, then move past: ${idle.toFixed(2)} and ${walking.toFixed(2)} levels`);
+    const walking = change(still, await boxes());
+    assert(idle < 1 && walking > 4, `The boxes should stand still, then come closer: ${idle.toFixed(2)} and ${walking.toFixed(2)} levels`);
     assert(await touch.page.locator('#stick').isVisible(), 'The stick shows under the finger');
     await touch.page.screenshot({ path: join(out, `${name}-touch.png`) });
     await send('touchMove', [[210, 190]]);
-    assert.equal(await held(), KEYS.w | KEYS.d, 'Up and right hold both keys');
+    await move(1, 1, 'Up and right');
     await send('touchMove', [[90, 250]]);
-    assert.equal(await held(), KEYS.a, 'Left turns or walks left');
+    await move(-1, 0, 'Left turns or walks left');
     await send('touchMove', [[152, 252]]);
-    assert.equal(await held(), 0, 'Near the start nothing is held');
+    await move(0, 0, 'Near the start nothing moves');
     await send('touchMove', [[150, 310]]);
-    assert.equal(await held(), KEYS.s);
+    await move(0, -1, 'Down');
     await send('touchEnd', []);
-    assert.equal(await held(), 0, 'Lifting the finger stops');
+    await move(0, 0, 'Lifting the finger stops');
     assert(await touch.page.locator('#stick.down').isHidden(), 'Lifting releases the stick');
     assert(await touch.page.locator('#stick').isVisible(), 'The fixed stick returns to the corner');
-    // A short tap outside the stick presses Space, which leaves a copy of the robot behind in the starter.
-    const copies = () => touch.page.evaluate(() => window.game.taps);
+    // A short tap outside the stick leaves a copy of the robot behind in the starter.
+    const copies = async () => (await heard()).taps;
     const start = await copies();
     await send('touchStart', [[700, 200]]);
     await send('touchEnd', []);
     await touch.page.waitForTimeout(150);
-    assert.equal(await copies(), start + 1, 'A tap presses Space once');
+    assert.equal(await copies(), start + 1, 'A tap counts once');
     assert.equal((await touch.game()).state, 'playing');
     await touch.context.close();
-    console.log(`${name}: emulated touch moves, stops and taps. The floor changed by ${idle.toFixed(2)} levels at rest and ${walking.toFixed(2)} while walking. No real phone was tried.`);
+    console.log(`${name}: emulated touch moves, stops and taps. The boxes changed by ${idle.toFixed(2)} levels at rest and ${walking.toFixed(2)} while walking. No real phone was tried.`);
   } catch (error) {
     failed = true;
     console.log(`${name}: FAILED. ${error.message}`);

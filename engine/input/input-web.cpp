@@ -110,7 +110,6 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
   const letButtonsGo = (at) => { for (let i = 0; i < 8; ++i) setButton(i, false, at); };
   const fromPen = (event) => event.timeStamp - s.pen < 1000;
   listen(canvas, 'mousedown', (event) => {
-    canvas.focus({ preventScroll: true });
     if (event.button === 1) event.preventDefault(); // Windows would start to scroll.
     if (fromPen(event)) return;
     if (s.want && !locked()) return s.lock(); // This click only takes the mouse.
@@ -154,14 +153,15 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     put(CONTROL, 2, TOUCH | 10, x, y, 0, event.timeStamp);
   };
   const follow = (element, id) => { try { element.setPointerCapture(id); } catch { /* It has lifted already. */ } };
+  const held = (code) => [...fingers.values()].some((finger) => finger.code === code);
   const lower = (event, element) => {
     const code = element ? CODES[element.dataset['input']] : 0, box = element?.getBoundingClientRect();
     const finger = { element, code, x: event.clientX, y: event.clientY, at: event.timeStamp, far: 0 };
-    if (code && code !== 10) put(CONTROL, 2, TOUCH | code, 1, 0, 0, event.timeStamp);
-    else if (code === 10) {
-      if ([...fingers.values()].some((other) => other.code === 10)) return;
+    if (code === 10) {
+      if (held(10)) return; // The first finger keeps the stick.
       Object.assign(finger, { cx: box.left + box.width / 2, cy: box.top + box.height / 2, radius: box.width / 2 || 1 });
     }
+    else if (code && !held(code)) put(CONTROL, 2, TOUCH | code, 1, 0, 0, event.timeStamp);
     element?.classList.add('down');
     fingers.set(event.pointerId, finger);
     if (code === 10) moveStick(finger, event);
@@ -174,11 +174,12 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     put(CONTACT, event.pointerId, (up ? 2 : 1) | (event.pointerType === 'pen' ? 4 : 0), x, y, event.pressure === .5 ? 0 : event.pressure, event.timeStamp);
   };
   listen(canvas, 'pointerdown', (event) => {
+    canvas.focus({ preventScroll: true });
     if (!touches(event)) return;
     follow(canvas, event.pointerId);
     contact(event, false);
     const stick = document.querySelector('[data-input="Touch.stick"]');
-    if (stick && !stick.closest('[hidden]') && event.clientX < innerWidth / 2 && ![...fingers.values()].some((finger) => finger.code === 10)) {
+    if (stick && !stick.closest('[hidden]') && event.clientX < innerWidth / 2 && !held(10)) {
       // The stick comes to the finger.
       const box = stick.getBoundingClientRect(), radius = box.width / 2 || 1;
       fingers.set(event.pointerId, { element: stick, code: 10, floats: true, cx: event.clientX, cy: event.clientY, radius, x: event.clientX, y: event.clientY, at: event.timeStamp, far: 0 });
@@ -193,6 +194,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     follow(element, event.pointerId);
     lower(event, element);
   });
+  listen(document, 'contextmenu', (event) => { if (event.target.closest?.('[data-input]')) event.preventDefault(); });
   listen(document, 'pointermove', (event) => {
     if (touches(event) && event.target === canvas && (event.buttons || fingers.has(event.pointerId))) contact(event, false);
     const finger = fingers.get(event.pointerId);
@@ -207,6 +209,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     if (touches(event) && event.target === canvas) contact(event, true);
     if (!finger) return;
     fingers.delete(event.pointerId);
+    if (finger.code && held(finger.code)) return; // Another finger is still on this button.
     finger.element?.classList.remove('down');
     if (finger.code === 10) {
       finger.element.style.setProperty('--x', 0), finger.element.style.setProperty('--y', 0);

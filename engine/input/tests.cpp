@@ -451,7 +451,7 @@ void losingDevices() {
 void prompts() {
     Bench b;
     check(b.input.source() == Source::keyboard && b.input.prompt(Do::jump).text == "Space", "the space bar at first");
-    check(b.input.prompt(Do::move).text == "W A S D" && b.input.prompt(Do::fire).text == "Left mouse button", "keys in the order of the hand");
+    check(b.input.prompt(Do::move).text == "WASD" && b.input.prompt(Do::fire).text == "Left mouse button", "keys in the order of the hand");
     // A pad on the table drifts while the mouse plays.
     std::mt19937 random(3);
     std::uniform_real_distribution<float> drift(-.15f, .15f);
@@ -479,6 +479,7 @@ void prompts() {
     check(b.input.prompt(Do::jump).text == "B" && b.input.prompt(Do::jump).binding == Binding(Pad::south), "the bottom button is B on this pad");
     check(b.input.prompt(Do::accept, Source::keyboard).text == "Enter" && b.input.prompt(Do::look, Source::touch).text == "Drag", "asked for one source");
     check(b.input.prompt(Do::choose, Source::pad).text == "D-pad" && b.input.prompt(Do::zoom, Source::pad).text.empty(), "and for one that has none");
+    check(b.input.action("jump") == Id(Do::jump) && !b.input.action("jmp"), "actions by name");
     check(b.input.prompt(Do::zoom).source == Source::keyboard && !b.input.prompt(Do::zoom).text.empty(), "a player with a pad still learns how to zoom");
     // A steering wheel or a flight stick at rest is no pad.
     const auto throttle = b.devices.connect({.kind = DeviceKind::joystick, .name = "Throttle"});

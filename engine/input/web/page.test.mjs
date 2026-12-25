@@ -266,6 +266,26 @@ for (const name of skip ? ['no browser'] : ENGINE_INPUT_BROWSERS.split(',')) des
     assert.deepEqual((await state()).move, [0, 0]);
     assert.deepEqual(logs, []);
   });
+  test('each finger lets go of what it holds and of nothing else', async () => {
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', `<div id="s" data-input="Touch.stick" style="position:fixed;left:40px;top:400px;width:120px;height:120px"></div>
+      <div id="b" data-input="Touch.button1" style="position:fixed;left:700px;top:500px;width:60px;height:60px"></div>`));
+    const send = (type, id, x, y, target) => page.evaluate(([type, id, x, y, target]) => {
+      document.querySelector(target).dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true, buttons: 1 }));
+    }, [type, id, x, y, target]);
+    const now = async () => { const { move, jump } = await state(); return [move, jump[0], jump[3]]; };
+    await send('pointerdown', 1, 160, 460, '#s'), await send('pointerdown', 2, 730, 530, '#b');
+    assert.deepEqual(await now(), [[1, 0], 1, 1], 'at the edge of the stick, and the button');
+    await send('pointerdown', 5, 40, 460, '#s'), await send('pointermove', 5, 100, 400, '#s'), await send('pointerup', 5, 100, 400, '#s');
+    await send('pointerup', 99, 100, 400, '#s'), await send('pointermove', 2, 100, 520, '#b');
+    assert.deepEqual(await now(), [[1, 0], 1, 1], 'a second finger on the stick is no news');
+    await send('pointerdown', 6, 720, 520, '#b'), await send('pointerup', 2, 730, 530, '#b');
+    assert.deepEqual(await now(), [[1, 0], 1, 1], 'the button stays down under the other finger');
+    await send('pointercancel', 1, 160, 460, '#s'), await send('pointermove', 1, 100, 400, '#s');
+    assert.deepEqual(await now(), [[0, 0], 1, 1], 'a cancelled finger does not come back');
+    await send('pointerdown', 1, 300, 460, '#s'), await send('pointerup', 6, 720, 520, '#b');
+    assert.deepEqual(await now(), [[1, 0], 1, 0], 'a finger that slides off keeps its direction');
+    assert(Math.abs(await page.evaluate(() => +document.querySelector('#s').style.getPropertyValue('--x')) - 1) < .1, 'the thumb stays inside');
+  });
   test('labels of the player\'s keyboard', async () => {
     await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'z' })));
     assert.match((await state()).forward, /^[ZW]$/, 'learned from the key, or told by the browser');

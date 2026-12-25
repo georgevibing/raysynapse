@@ -12,8 +12,8 @@
   },
   "materials": {},
   "text": [
-    { "words": "WASD move   Space copy   1 standard   2 toon   3 dissolve or wobble   C camera   ` fly", "at": [34, 88], "size": 20, "when": "wide" },
-    { "words": "WASD move   Space copy   C camera   ` fly", "at": [34, 84], "size": 20, "when": "narrow" },
-    { "words": "1 standard   2 toon   3 dissolve or wobble", "at": [34, 114], "size": 20, "when": "narrow" }
+    { "words": "{move} move   {copy} copy   {standard} standard   {toon} toon   {dissolve} dissolve or wobble   {c} camera   {backtick} fly", "at": [34, 88], "size": 20, "when": "wide" },
+    { "words": "{move} move   {copy} copy   {c} camera   {backtick} fly", "at": [34, 84], "size": 20, "when": "narrow" },
+    { "words": "{standard} standard   {toon} toon   {dissolve} dissolve or wobble", "at": [34, 114], "size": 20, "when": "narrow" }
   ]
 }
