@@ -1,6 +1,6 @@
 # Error codes
 
-Generated from [`examples/starter/errors.mjs`](../examples/starter/errors.mjs). Every problem reported by `./dev check`, `./dev shot`, `./dev compare`, `./dev doctor`, `./dev build`, `./dev package`, `./dev serve`, `./dev upgrade`, `./dev new` and the model importer uses one of these stable codes.
+Generated from [`examples/starter/errors.mjs`](../examples/starter/errors.mjs). Every problem reported by `./dev check`, `./dev shot`, `./dev measure`, `./dev compare`, `./dev doctor`, `./dev build`, `./dev package`, `./dev serve`, `./dev upgrade`, `./dev new` and the model importer uses one of these stable codes.
 
 In `--json` mode each entry in `problems` has the shape:
 
@@ -88,6 +88,14 @@ In `--json` mode each entry in `problems` has the shape:
 | `RS-RUN-SOFTWARE-ADAPTER` | Chromium's software WebGPU adapter (SwiftShader) on a machine without a GPU lost the graphics device after a few frames (known limitation tracked in docs/roadmap.md#parked-issues). | Known limitation (docs/roadmap.md#parked-issues, Linux software WebGPU). Without a GPU you can still build both players (./dev build), compile shaders, run ./dev doctor, ./dev docs and Node tests; run ./dev check and ./dev shot on a machine with a hardware GPU. |
 | `RS-RUN-TIMEOUT` | A build or player run did not finish within the configured timeout (for example due to an infinite loop in update()). | Check for an infinite loop or stall in update()/draw(), or raise --timeout if a cold build needs longer. |
 | `RS-RUN-CRASH` | The player process exited with a nonzero code or signal without producing its expected report or frame. | Run the player directly or under a debugger to inspect the crash. |
+
+## Measure
+
+| Code | Cause | Fix |
+| --- | --- | --- |
+| `RS-MEASURE-SLOWER` | Played in turns, this build took longer than the one given to --against, by more than --tolerance. | Look at against.parts for what takes longer, or open trace.json of a run in Perfetto. If the change is wanted, keep this build with --keep. |
+| `RS-MEASURE-BUDGET` | In every run, one frame in twenty kept the processor or the graphics card busy for longer than --budget. | Look at trace.json of a run in Perfetto, lower the quality or raise the budget. |
+| `RS-MEASURE-KEPT` | The name given to --against was never kept with --keep for this player, or out/ was deleted. | Build the version to compare with and run ./dev measure --keep NAME there. |
 
 ## Shot
 

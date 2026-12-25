@@ -3,9 +3,9 @@
 #include "input.hpp"
 #include "keep.hpp"
 #include "live.hpp"
+#include "record.hpp"
 #include "state.hpp"
 #include <engine/render/console.hpp>
-#include <engine/render/profile.hpp>
 #ifdef RS_TIER_REPLAY
 #include <tier-replay.hpp>
 #endif
@@ -22,6 +22,7 @@
 namespace {
 std::optional<host::Listener> listener;
 std::unique_ptr<host::Game> game; // Goes before the listener.
+std::optional<host::Recording> recording; // Of ./dev measure.
 std::string message, failurePhase;
 std::string stateJson, textureJson, inputJson;
 unsigned taps = 0, frameCount = 0, lastWidth = 0, lastHeight = 0;
@@ -134,6 +135,8 @@ EMSCRIPTEN_KEEPALIVE void restoreGame() {
 // The same frames as --smoke on Windows.
 EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned height) {
     return guarded("Game::update", [&] {
+        if (recording)
+            recording->frame();
 #ifdef RS_TIER_REPLAY
         host::tierReplay(*game, frame, width, height);
 #else
@@ -151,6 +154,8 @@ EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned h
 EMSCRIPTEN_KEEPALIVE int stepScriptGame(float seconds, unsigned width, unsigned height, unsigned held, unsigned edges,
                                         float lookX, float lookY, int wantState, int film) {
     return guarded("Game::update", [&] {
+        if (recording)
+            recording->frame();
         game->observeState(wantState != 0);
         game->update(listener->play({held, edges, {lookX, lookY}}, seconds), seconds);
         failurePhase = "Game::draw";
@@ -202,18 +207,31 @@ EMSCRIPTEN_KEEPALIVE const char* consoleGame() {
     host::appendJsonString(answer, console->run(line));
     return answer.c_str();
 }
-// The lines of the game's log, and all that its profiler knows, as JSON.
+// The lines of the game's log as JSON.
 EMSCRIPTEN_KEEPALIVE const char* logGame() {
     static std::string lines;
     const auto* const log = engine::render::Log::active();
     lines = log ? log->json() : "null";
     return lines.c_str();
 }
-EMSCRIPTEN_KEEPALIVE const char* profileGame() {
+// All that the game's profiler knows. kind is 0 for JSON, 1 for a table with a row for each frame and 2 for a
+// trace that opens in Perfetto. Empty when none runs.
+EMSCRIPTEN_KEEPALIVE const char* profileGame(int kind) {
     static std::string text;
-    const auto* const profiler = engine::render::Profiler::active();
-    text = profiler ? profiler->json() : "null";
+    const auto write = [&](const auto& from) { text = kind == 0 ? from.json() : kind == 1 ? from.csv() : from.trace(); };
+    text.clear();
+    if (recording)
+        write(*recording);
+    else if (const auto* const profiler = engine::render::Profiler::active())
+        write(*profiler);
     return text.c_str();
+}
+// Records from the next scripted frame on. After the last one, recordGame(0, 0) ends that frame.
+EMSCRIPTEN_KEEPALIVE void recordGame(unsigned frames, unsigned warm) {
+    if (frames)
+        recording.emplace(frames, warm);
+    else if (recording)
+        recording->frame();
 }
 // What is known about the graphics card if it has stopped.
 EMSCRIPTEN_KEEPALIVE const char* lostGame() {

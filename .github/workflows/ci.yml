@@ -178,7 +178,7 @@ jobs:
     name: New game outside the checkout (${{ matrix.player }})
     if: github.event.repository.private == false
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -269,7 +269,7 @@ jobs:
           ls dist/windows/shaders/*.dxil > /dev/null
           dist/windows/ArchiveGame.exe --help
 
-      # The browser builds of these examples are made with the site. Drawing needs a graphics card.
+      # The browser builds of these examples are made with the site.
       - name: Build Physics Yard and Toy Town for Windows
         if: matrix.player == 'windows'
         shell: bash
@@ -283,12 +283,30 @@ jobs:
             for (const game of ["physics-yard", "toy-town"])
               for (const step of [["-S", `examples/${game}`, "-B", `out/${game}`, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", `out/${game}`]])
                 if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
+            for (const step of [["out/physics-yard", "-DBUILD_TESTING=ON"], ["--build", "out/physics-yard", "--target", "engine-graphics-failure-tests"]])
+              if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
           '
           test -s out/physics-yard/player/content/dummy.rig
           ls out/physics-yard/player/shaders/*.dxil > /dev/null
           out/physics-yard/player/physics-yard.exe --help
           ls out/toy-town/player/shaders/*.dxil > /dev/null
           out/toy-town/player/toy-town.exe --help
+
+      # The machine has no graphics card, so Windows draws with the processor. Slow, and the same Direct3D 12 code.
+      - name: Draw with Direct3D 12, and lose the graphics device
+        if: matrix.player == 'windows'
+        shell: bash
+        run: |
+          "$(find out/physics-yard -name engine-graphics-failure-tests.exe | head -n 1)"
+          node tools/draw-windows.mjs out/drawn out/physics-yard/player/physics-yard.exe:low:debug out/physics-yard/player/physics-yard.exe:high out/toy-town/player/toy-town.exe:high
+
+      - name: Keep the pictures of Windows
+        if: always() && matrix.player == 'windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-drawn
+          path: out/drawn
+          if-no-files-found: ignore
 
       - name: Check the browser package
         if: matrix.player == 'web'

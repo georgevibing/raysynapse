@@ -14,7 +14,7 @@ Always use `--json` so stdout is a single JSON object (human logs go to stderr, 
 5. Inspect the saved PNG (`players.<target>.screenshot`) and UTF-8 JSON state (`players.<target>.state`).
 6. Test gameplay input sequences without editing C++ (`--windows` or `--web`; defaults to Windows on Windows, web elsewhere; `shot --json` includes each capture's `shots[*].game` block):
    `./dev shot --input '[{"shot":"start"},{"hold":"w","seconds":2},{"shot":"moved"},{"press":"space"},{"shot":"copied"}]' --json`
-7. Compare frames quantitatively: `./dev compare a.png b.png --out diff.png --json`.
+7. Compare frames quantitatively: `./dev compare a.png b.png --out diff.png --json`. Compare speed: `./dev measure --keep before`, change the game, then `./dev measure --against before --json`.
 8. Package when ready to share: `./dev package --json`.
 
 Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"event":"ready"` line with `url`, `port`, `pid` and `stop`, then keep running until stopped via `SIGINT`/`SIGTERM` (or `taskkill /PID <pid> /T /F` on Windows). In a live browser page call `await window.game.snapshot()` to capture a complete state snapshot on the next frame.

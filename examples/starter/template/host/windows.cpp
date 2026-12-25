@@ -2,6 +2,7 @@
 #include "game.hpp"
 #include "input.hpp"
 #include "live.hpp"
+#include "record.hpp"
 #include "resolution.hpp"
 #include "script.hpp"
 #include "state.hpp"
@@ -40,6 +41,9 @@ constexpr const char* usage = R"(Options
   --script FILE   Play a compiled input schedule from FILE (overrides Game::script)
   --out DIR       Output directory for --script screenshots and state files
   --report FILE   Write a JSON summary (adapter, frame timings or failure) to FILE
+  --record DIR    With --smoke or --script, write the time of every frame to DIR as frames.csv,
+                  profile.json and trace.json, which opens in Perfetto
+  --warm N        Leave the first N frames out of the sums of --record. Default 60
   --locale TAG    Pin capture locale tag (default en-US)
   --quality NAME  auto, low, medium or high. F5 through F8 change it during play
   --no-vsync      Do not wait for the display
@@ -73,7 +77,8 @@ struct Options {
     unsigned width = 1280, height = 720, smoke = 0, tour = 0;
     bool sizeSet = false;
     bool hdrProbe = false; // The tour presses 5 twice and reports Pipeline::output().
-    fs::path capture, frames, state, script, outDir, report;
+    fs::path capture, frames, state, script, outDir, report, record;
+    unsigned warm = 60;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     std::string locale = "en-US";
     bool vsync = true, debug = false, debugShaders = false, software = false, help = false, uncompressedTextures = false;
@@ -130,6 +135,10 @@ Options parse(int argc, wchar_t** argv) {
             out.outDir = fs::path(next());
         else if (arg == L"--report")
             out.report = fs::path(next());
+        else if (arg == L"--record")
+            out.record = fs::path(next());
+        else if (arg == L"--warm")
+            out.warm = number(next());
         else if (arg == L"--locale")
             out.locale = narrow(next());
         else if (arg == L"--live")
@@ -377,6 +386,16 @@ void writeReport(const fs::path& file, bool ok, std::string_view stage, std::str
     writeFileText(file, out);
 }
 
+// After the last frame.
+void writeRecording(const fs::path& folder, std::optional<host::Recording>& recording) {
+    if (!recording)
+        return;
+    recording->frame();
+    writeFileText(folder / "profile.json", recording->json());
+    writeFileText(folder / "frames.csv", recording->csv());
+    writeFileText(folder / "trace.json", recording->trace());
+}
+
 void smoke(const Options& options, std::string& stage, std::string& phase, unsigned& framesDone) {
     stage = "start";
     phase = "createGame";
@@ -398,7 +417,12 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
     times.reserve(options.smoke);
     const bool wantState = !options.state.empty();
     const bool trackFrames = !options.report.empty();
+    std::optional<host::Recording> recording;
+    if (!options.record.empty())
+        recording.emplace(options.smoke, options.warm);
     for (unsigned i = 0; i < options.smoke; ++i) {
+        if (recording)
+            recording->frame();
         game->observeState(wantState && i + 1 == options.smoke);
         const auto t0 = Clock::now();
         phase = "Game::update";
@@ -417,6 +441,8 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
             std::cout << "RS_FRAME " << framesDone << '\n' << std::flush;
     }
     game->observeState(false);
+    phase = "record";
+    writeRecording(options.record, recording);
     phase = "capture";
     if (!options.capture.empty())
         game->renderer().capture(options.capture);
@@ -464,7 +490,12 @@ void runScript(const Options& options, std::string& stage, std::string& phase, u
     std::vector<double> times;
     times.reserve(schedule.frames.size());
     const bool trackFrames = !options.report.empty();
+    std::optional<host::Recording> recording;
+    if (!options.record.empty())
+        recording.emplace(schedule.frames.size(), options.warm);
     for (std::size_t i = 0; i < schedule.frames.size(); ++i) {
+        if (recording)
+            recording->frame();
         const auto& step = schedule.frames[i];
         const bool capture = !step.shots.empty();
         game->observeState(capture);
@@ -496,6 +527,8 @@ void runScript(const Options& options, std::string& stage, std::string& phase, u
             game->renderer().capture(file);
         }
     }
+    phase = "record";
+    writeRecording(options.record, recording);
     writeReport(options.report, true, "done", adapter, unsigned(schedule.frames.size()), times, size.first, size.second);
     std::cout << "Drew " << schedule.frames.size() << " frames" << std::endl;
 }

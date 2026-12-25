@@ -226,6 +226,29 @@ async function smoke(total) {
   if (status.state !== 'failed') status.state = 'done';
 }
 
+// ?record waits for ./dev measure, which plays frames as fast as they come. frames says how many of the game's own
+// script, or lists them as [held, edges, lookX, lookY]. The first few do not count.
+async function measure(frames, seconds, warm) {
+  const list = Array.isArray(frames) ? frames : null, total = list ? list.length : frames, sent = [];
+  runtime._recordGame(total, warm);
+  for (let i = 0; i < total; ++i) {
+    if (status.state === 'failed') return null;
+    await prepared();
+    const ok = list ? runtime._stepScriptGame(seconds, canvas.width, canvas.height, ...list[i], 0, 0) : runtime._scriptedGame(i, canvas.width, canvas.height);
+    if (!ok) return fail(failure()), null;
+    ++status.frames;
+    if (typeof window.__rsProgress === 'function' && status.frames % 30 === 0) window.__rsProgress(status.frames);
+    // At most two frames wait for the graphics card, as with a display.
+    sent.push(device.queue.onSubmittedWorkDone());
+    if (sent.length > 2) await sent.shift();
+    await new Promise(requestAnimationFrame);
+  }
+  await Promise.all(sent);
+  runtime._recordGame(0, 0);
+  if (status.state !== 'failed') status.state = 'done';
+  return { summary: status.profile(), table: status.profile('csv'), trace: status.profile('trace') };
+}
+
 async function boot() {
   // Nothing large is requested until the browser is known to work.
   const support = await check({ gpu: navigator.gpu, secure: window.isSecureContext, agent: navigator.userAgent });
@@ -234,7 +257,7 @@ async function boot() {
     document.getElementById('download').hidden = !document.getElementById('download').getAttribute('href');
     return fail(support.title, support.steps);
   }
-  const total = Number(params.get('smoke')), scripted = params.get('script') === '1';
+  const total = Number(params.get('smoke')), record = params.has('record'), scripted = record || params.get('script') === '1';
   auto = suggest({ adapter: support.adapter, agent: navigator.userAgent, memory: navigator.deviceMemory,
     cores: navigator.hardwareConcurrency, touch: matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches });
   quality = pickQuality({ query: params.get('quality'), stored: stored(SAVED), slow: stored(SLOW), auto: auto.preset, smoke: total > 0 || scripted });
@@ -273,12 +296,16 @@ async function boot() {
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.
   Object.defineProperty(status, 'runtime', { value: runtime });
   // For the developer console of the browser and for scripts: game.console('help'), game.log(), game.profile().
-  // Each is null until the game starts its engine::render::Console, Log or Profiler.
+  // Each is null until the game starts its engine::render::Console, Log or Profiler. game.profile('csv') gives a
+  // row for each frame, and game.profile('trace') what Perfetto opens.
   const told = (call) => JSON.parse(runtime.UTF8ToString(call()));
   Object.defineProperties(status, {
     console: { value: (line = 'help') => { runtime.FS.writeFile('/console.txt', String(line)); return told(runtime._consoleGame); } },
     log: { value: () => told(runtime._logGame) },
-    profile: { value: () => told(runtime._profileGame) },
+    profile: { value: (kind = 'json') => {
+      const text = runtime.UTF8ToString(runtime._profileGame(['json', 'csv', 'trace'].indexOf(kind)));
+      return !text ? null : kind === 'json' ? JSON.parse(text) : text;
+    } },
   });
   // Complete state snapshot on demand (zero cost during ordinary frames until called).
   // In live play, observes the next rendered frame so camera and frame stats are always complete.
@@ -294,6 +321,12 @@ async function boot() {
     document.getElementById('cover').hidden = true;
     status.state = 'smoke';
     return smoke(total);
+  }
+  if (record) {
+    document.getElementById('cover').hidden = true;
+    status.state = 'record';
+    Object.defineProperty(status, 'measure', { value: measure });
+    return;
   }
   if (scripted) {
     document.getElementById('cover').hidden = true;

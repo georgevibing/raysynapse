@@ -10,7 +10,7 @@
       "required": ["code", "message"],
       "properties": {
         "code": { "type": "string", "pattern": "^RS-[A-Z0-9]+(?:-[A-Z0-9]+)*$" },
-        "stage": { "type": "string", "enum": ["setup", "import", "build", "start", "run", "package", "upgrade", "compare", "shot", "usage"] },
+        "stage": { "type": "string", "enum": ["setup", "import", "build", "start", "run", "package", "upgrade", "compare", "shot", "measure", "usage"] },
         "message": { "type": "string", "minLength": 1, "maxLength": 400 },
         "file": { "type": "string" },
         "line": { "type": "integer", "minimum": 1 },
@@ -141,6 +141,79 @@
             }
           }
         },
+        "dropped": { "type": "integer", "minimum": 0 },
+        "log": { "type": ["string", "null"] },
+        "problems": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "measureTimes": { "type": ["object", "null"], "additionalProperties": false, "required": ["medianMs", "p95Ms", "p99Ms"], "properties": { "medianMs": { "type": "number", "minimum": 0 }, "p95Ms": { "type": "number", "minimum": 0 }, "p99Ms": { "type": "number", "minimum": 0 } } },
+    "measureOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "command", "project", "target", "stage", "outDir", "adapter", "problems"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "command": { "const": "measure" },
+        "project": { "type": "string" },
+        "target": { "type": "string", "enum": ["windows", "web"] },
+        "stage": { "type": ["string", "null"], "enum": ["setup", "import", "build", "start", "run", "measure", null] },
+        "outDir": { "type": "string" },
+        "timeoutSeconds": { "type": "number", "minimum": 1 },
+        "adapter": { "type": "string" },
+        "softwareAdapter": { "type": "boolean" },
+        "width": { "type": "integer", "minimum": 16 },
+        "height": { "type": "integer", "minimum": 16 },
+        "quality": { "type": "string", "enum": ["low", "medium", "high"] },
+        "frames": { "type": "integer", "minimum": 1 },
+        "runs": { "type": "integer", "minimum": 3 },
+        "frame": { "$ref": "#/$defs/measureTimes" },
+        "cpu": { "$ref": "#/$defs/measureTimes" },
+        "gpu": { "$ref": "#/$defs/measureTimes" },
+        "hitches": { "type": "number", "minimum": 0 },
+        "against": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "tolerancePercent", "verdict", "metrics", "parts"],
+          "properties": {
+            "name": { "type": "string" },
+            "tolerancePercent": { "type": "number", "minimum": 0 },
+            "verdict": { "type": "string", "enum": ["slower", "faster", "same", "cannot tell"] },
+            "metrics": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "beforeMs", "nowMs", "changePercent", "fromPercent", "toPercent", "verdict"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "beforeMs": { "type": "number" },
+                  "nowMs": { "type": "number" },
+                  "changePercent": { "type": "number" },
+                  "fromPercent": { "type": "number" },
+                  "toPercent": { "type": "number" },
+                  "verdict": { "type": "string", "enum": ["slower", "faster", "same", "cannot tell"] }
+                }
+              }
+            },
+            "parts": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "beforeMs", "nowMs", "differenceMs"],
+                "properties": { "name": { "type": "string" }, "beforeMs": { "type": "number" }, "nowMs": { "type": "number" }, "differenceMs": { "type": "number" } }
+              }
+            }
+          }
+        },
+        "budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ms", "verdict", "worstMs"],
+          "properties": { "ms": { "type": "number" }, "verdict": { "type": "string", "enum": ["inside", "over", "cannot tell"] }, "worstMs": { "type": "number" } }
+        },
+        "kept": { "type": "string" },
         "dropped": { "type": "integer", "minimum": 0 },
         "log": { "type": ["string", "null"] },
         "problems": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/problem" } }
@@ -648,6 +721,7 @@
   "oneOf": [
     { "$ref": "#/$defs/checkOutput" },
     { "$ref": "#/$defs/shotOutput" },
+    { "$ref": "#/$defs/measureOutput" },
     { "$ref": "#/$defs/compareOutput" },
     { "$ref": "#/$defs/doctorOutput" },
     { "$ref": "#/$defs/buildOutput" },

@@ -2078,6 +2078,18 @@ Guide: [Know why the graphics card failed](../graphics-failures.md).
 
 **Browser.** `uncapturederror` and `device.lost` fill a list on the page's side, and the next frame takes it. The page can listen to the same device. WebGPU tells nothing about how far the card came, so the names of the newest submission are all there is.
 
+## The check for a slower build
+
+Guide: [Check if a change made it slower](../measure.md).
+
+**Sources.** [Comparison](../../examples/starter/measure.mjs) · [Recorder in the game](../../examples/starter/template/host/record.hpp) · [Browser runner](../../examples/starter/browser.mjs)
+
+**Why it keeps a build and not its numbers.** The first version saved the times of five runs. The same build, measured again a minute later on a laptop without a fan, came out as slower. The slow frames of the graphics card took longer in every run, 12% in the middle and up to 35%, because the computer had become warm. So the earlier build itself is kept, and both play in turns. Each run is compared with its neighbour only. In every second pair the order changes, so that the second place helps neither.
+
+**The answer.** Each pair gives one ratio. The range between the smallest and the largest of six ratios holds the true middle in 97 of 100 cases, whatever the shape of the noise. With more pairs the outer ones are left out, as in a sign test, and the range becomes narrower. It is slower only when the whole range is above zero and the middle is above the tolerance.
+
+**The runs.** The browser plays without waiting for the display, with at most two frames under way. The page is served isolated, which gives it a clock of 5 microseconds instead of 100, and Chromium's developer features do the same for the times of the graphics card.
+
 ## The list of what fills the memory
 
 Guide: [See what fills the memory](../memory.md).

@@ -27,6 +27,7 @@ import { runAllCleanups } from './browser.mjs';
 import { comparePngFiles } from './compare.mjs';
 import { ProblemError, coded, emitJson, emitUnexpectedError, makeProblem, problemFromError } from './errors.mjs';
 import { develop } from './live.mjs';
+import { formatMeasureText, runMeasure } from './measure.mjs';
 import { describe, fileName, knownToWindows, packageWeb, packageWindows, builtProgram, serveFolder } from './package.mjs';
 
 export { SLANG };
@@ -38,6 +39,7 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
   build           Build without starting
   check           Build and run headless scripted verification (--windows|--web|--all)
   shot            Play a JSON input script (60 Hz default) and save PNGs + UTF-8 state JSONs (--input; defaults to Windows on Windows, web elsewhere)
+  measure         Play the same frames several times and report how long they take (--keep, --against, --budget)
   compare A B     Compare two PNG images (--out diff.png, --threshold N, --max-percent N)
   package         Build and write dist/windows and dist/web, ready to share
   serve           Serve dist/web under a subfolder, the way a plain web host does
@@ -51,13 +53,18 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
   --windows       Use the Windows player
   --all           With check, run both players and compare their final frames
   --json          Print one JSON object on stdout (human progress goes to stderr)
-  --input SCRIPT  With shot, path to a JSON script or inline JSON (relative to cwd)
-  --out PATH      Output directory (check, shot) or diff PNG path (compare), relative to cwd
-  --frames N      With check, number of scripted frames to draw (default 60)
+  --input SCRIPT  With shot or measure, path to a JSON script or inline JSON (relative to cwd)
+  --out PATH      Output directory (check, shot, measure) or diff PNG path (compare), relative to cwd
+  --frames N      With check or measure, number of scripted frames to draw (default 60, or 600)
   --threshold N   With compare or check, channel diff threshold 0..255 (default 0 for compare, 2 for check --all)
   --max-percent N With compare or check, allowed differing pixel percentage (default 0.5)
-  --quality NAME  With shot, low, medium or high
-  --size WxH      With shot, capture size (default 1280x720)
+  --quality NAME  With shot or measure, low, medium or high
+  --size WxH      With shot or measure, picture size (default 1280x720)
+  --runs N        With measure, how often the frames are played (default 6)
+  --keep NAME     With measure, keep this build to compare with later
+  --against NAME  With measure, play this build and the kept one in turns. Fails when slower
+  --tolerance N   With --against, percent of change that does not matter (default 5)
+  --budget MS     With measure, fail when slow frames take longer than this
   --timeout SEC   Whole-command timeout in seconds across build and run (default 300)
   --locale TAG    Pin capture locale tag for check/shot (default en-US)
   --no-debug      With check or shot on Windows, skip the D3D12 debug layer
@@ -68,7 +75,7 @@ export const usage = `./dev [command] [options] [-- player options]        (Powe
 
 Windows player options follow --, for example -- --smoke 180 --capture frame.png`;
 
-const COMMANDS = ['run', 'build', 'check', 'shot', 'compare', 'package', 'serve', 'doctor', 'docs', 'list', 'help'];
+const COMMANDS = ['run', 'build', 'check', 'shot', 'measure', 'compare', 'package', 'serve', 'doctor', 'docs', 'list', 'help'];
 
 const cliStop = (code, ...lines) => coded(new Stop(...lines), code, { stage: 'usage' });
 
@@ -99,6 +106,11 @@ export function parse(args, platform = process.platform) {
     threshold: undefined,
     maxPercent: undefined,
     quality: undefined,
+    runs: undefined,
+    keep: undefined,
+    against: undefined,
+    tolerance: undefined,
+    budget: undefined,
     width: undefined,
     height: undefined,
     locale: undefined,
@@ -132,6 +144,16 @@ export function parse(args, platform = process.platform) {
       if (!out.out) throw cliStop('RS-CLI-ARGUMENT', 'Missing value after --out.');
     } else if (arg === '--frames') {
       out.frames = parseNumberFlag('--frames', own[++i], 1, 36000, true);
+    } else if (arg === '--runs') {
+      out.runs = parseNumberFlag('--runs', own[++i], 3, 100, true);
+    } else if (arg === '--tolerance') {
+      out.tolerance = parseNumberFlag('--tolerance', own[++i], 0, 100, false);
+    } else if (arg === '--budget') {
+      out.budget = parseNumberFlag('--budget', own[++i], 0.1, 1000, false);
+    } else if (arg === '--keep' || arg === '--against') {
+      const value = own[++i] ?? '';
+      if (!/^\w[\w.-]{0,63}$/.test(value)) throw cliStop('RS-CLI-ARGUMENT', `Use ${arg} with a name of letters, digits, dots and dashes, such as before.`);
+      out[arg.slice(2)] = value;
     } else if (arg === '--timeout') {
       out.timeout = parseNumberFlag('--timeout', own[++i], 1, 3600, false);
     } else if (arg === '--locale') {
@@ -174,6 +196,7 @@ export function parse(args, platform = process.platform) {
   if (out.windows) out.web = false;
   if (out.web && out.extra.length) throw cliStop('RS-CLI-OPTION', 'Options after -- belong to the Windows player.', 'For the browser add ?smoke=180 to the address.');
   if (out.command === 'shot' && !out.input) throw cliStop('RS-CLI-ARGUMENT', 'shot needs --input <script.json or inline JSON>.', 'Example: ./dev shot --input \'[{"shot":"start"}]\'');
+  if (out.against && out.runs < 6) throw cliStop('RS-CLI-OPTION', 'Use --runs 6 or more with --against. Fewer pairs prove nothing.');
   if (out.command === 'compare' && out.positionals.length !== 2) throw cliStop('RS-CLI-ARGUMENT', 'compare needs two PNG paths: ./dev compare <a.png> <b.png>.');
   out.chosenWeb = chosenWeb;
 
@@ -436,6 +459,19 @@ async function run(project, options, context) {
       else console.log(formatShotText(report));
       return report.ok ? 0 : 1;
     }, { json: options.json, command: 'shot' });
+  }
+  if (options.command === 'measure') {
+    return withSignalCleanup(async (isInterrupted) => {
+      const { windows: native, chosenWeb: web, input, out, frames, clean, timeout, locale, width, height, quality, runs, keep, against, tolerance, budget } = options;
+      const report = await runMeasure(project, context, {
+        windows: native, web, input, out, frames, clean, timeout, locale, width, height, quality, runs, keep, against, tolerance, budget,
+        log: (chunk) => process.stderr.write(String(chunk)),
+      });
+      if (isInterrupted()) return 130;
+      if (options.json) emitJson(report);
+      else console.log(formatMeasureText(report));
+      return report.ok ? 0 : 1;
+    }, { json: options.json, command: 'measure' });
   }
   if (options.command === 'package') return withSignalCleanup(() => packageGame(project, options, context), { json: options.json, command: 'package' });
   if (options.command === 'serve') return serve(project, options);

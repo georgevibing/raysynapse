@@ -45,7 +45,7 @@ Destroy the old `Pipeline` and make a new one with the same scene. Your game, it
 
 ### Test without a graphics card
 
-`config.softwareAdapter = true`, or `--software`, lets the processor draw on Windows. It takes seconds for a frame, but the picture is complete, so a build server can check that your game starts.
+`config.softwareAdapter = true`, or `--software`, lets the processor draw on Windows. The first frame can take a minute and later ones about a second, but the picture is complete, so a build server can check that your game draws.
 
 ## Cost
 
