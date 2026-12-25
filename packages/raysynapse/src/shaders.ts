@@ -25,6 +25,7 @@ export const addresses = {
   reflections: () => new URL('./shaders/reflections.json', import.meta.url),
   fog: () => new URL('./shaders/fog.json', import.meta.url),
   outlines: () => new URL('./shaders/outlines.json', import.meta.url),
+  hidden: () => new URL('./shaders/hidden.json', import.meta.url),
   clusters: () => new URL('./shaders/clusters.json', import.meta.url),
   occlusion: () => new URL('./shaders/occlusion.json', import.meta.url),
   probes: () => new URL('./shaders/probes.json', import.meta.url),
@@ -64,7 +65,9 @@ export function groupsFor(quality: Partial<Quality>, sky: boolean): Group[] {
   if (quality.screenReflections) groups.push('reflections');
   if (quality.fogTile) groups.push('fog');
   if (quality.outlineSamples) groups.push('outlines');
-  if (quality.virtualGeometry !== 0 && quality.shadowPages) groups.push('clusters'); // On unless a game turns it off.
+  // Both are on unless a game turns them off, and read the same depth.
+  if (quality.shadowPages && (quality.occlusionCulling !== false || quality.virtualGeometry !== 0)) groups.push('hidden');
+  if (quality.shadowPages && quality.virtualGeometry !== 0) groups.push('clusters');
   if (quality.indirectSurfaces) groups.push('indirect');
   if (quality.diffuseGrid) {
     groups.push('probes', 'grid-base');

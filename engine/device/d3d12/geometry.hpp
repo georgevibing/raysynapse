@@ -1,6 +1,7 @@
 #pragma once
 
 #include "context.hpp"
+#include "hidden.hpp"
 #include "map-cost.hpp"
 #include "../frame-stats.hpp"
 
@@ -84,6 +85,9 @@ struct Geometry {
     Resource baked; // With Quality::bakedLight, Scene::baked for every vertex.
     UINT64 bakedCapacity = 0;
     D3D12_VERTEX_BUFFER_VIEW bakedView{};
+    Resource numbers; // 0, 1, 2 and so on: which object each copy of a draw is. Room for more than there are.
+    D3D12_VERTEX_BUFFER_VIEW numbersView{};
+    static constexpr UINT NUMBERS = 3; // The slot that camera programs read them from.
     D3D12_INDEX_BUFFER_VIEW ibv{};
     std::vector<render::Draw> draws;
     std::vector<Resource> textures;
@@ -143,11 +147,15 @@ struct Geometry {
         list.IASetVertexBuffers(0, 1, &vbv);
         if (baked) // Slot 1 holds the widths of thin draws. Only camera programs read this one.
             list.IASetVertexBuffers(2, 1, &bakedView);
+        list.IASetVertexBuffers(NUMBERS, 1, &numbersView);
         list.IASetIndexBuffer(&ibv);
     }
 
     // FramePacket::ranges of the frame being drawn. Empty for the scene's own triangles.
     std::span<const render::Draw> chosen;
+    // Quality::occlusionCulling: the draws of this view and the pass that counts their copies, or null.
+    hidden::Plan* counting = nullptr;
+    const HiddenPass* counted = nullptr;
 
     // One policy selection per consecutive material run. The root constant
     // remains the original scene ID, even when the pass was culled and sorted.
@@ -156,10 +164,23 @@ struct Geometry {
               UINT materialRoot, Select&& select, FrameStats::Pass* stats = nullptr,
               std::span<const render::Draw> ranges = {}) const {
         ID3D12PipelineState* previous = nullptr;
+        // Counted draws that follow each other go in one call.
+        unsigned first = 0, waiting = 0;
+        auto bound = numbersView.BufferLocation;
+        const auto objects = [&](const D3D12_VERTEX_BUFFER_VIEW& view) {
+            if (std::exchange(bound, view.BufferLocation) != view.BufferLocation)
+                list.IASetVertexBuffers(NUMBERS, 1, &view);
+        };
+        const auto flush = [&] {
+            if (waiting)
+                counted->draw(list, first, std::exchange(waiting, 0));
+        };
         FrameStats::encode(
             !ranges.empty() ? ranges : !chosen.empty() ? chosen : std::span<const render::Draw>(draws), ids, instanceRuns, stats,
             [&](unsigned id, unsigned material) {
                 const Binding binding = select(id, material, twoSided.at(material) ? 1u : 0u);
+                if (binding.maps || previous != binding.state)
+                    flush();
                 if (previous != binding.state) {
                     list.SetPipelineState(binding.state);
                     previous = binding.state;
@@ -167,10 +188,29 @@ struct Geometry {
                 if (binding.maps)
                     list.SetGraphicsRootDescriptorTable(materialRoot, heap.gpu(materialOffset[material]));
             },
-            [&](unsigned id, unsigned first, unsigned count, unsigned instances) {
+            [&](unsigned id, unsigned start, unsigned count, unsigned copies) {
+                using Way = hidden::Plan::Way;
+                const auto call = counting ? counting->ask(id, copies, start, count) : hidden::Plan::Call{Way::direct};
+                if (call.way == Way::nothing)
+                    return;
+                if (call.way == Way::counted) {
+                    objects(counted->counted());
+                    if (!waiting++)
+                        first = call.command;
+                    return;
+                }
+                flush();
                 list.SetGraphicsRoot32BitConstant(drawRoot, id, 0);
-                list.DrawIndexedInstanced(count, instances, first, 0, 0);
+                if (call.way == Way::listed) {
+                    objects(counted->listed());
+                    list.DrawIndexedInstanced(count, call.copies, start, 0, call.region);
+                } else {
+                    objects(numbersView);
+                    list.DrawIndexedInstanced(count, copies, start, 0, id);
+                }
             });
+        flush();
+        objects(numbersView);
     }
 };
 } // namespace engine::gpu::d3d12

@@ -32,6 +32,7 @@
 // Light layers and outlines, the same way: --marks instead of --baked. See marks.mjs.
 // Focus blur, the same way: --focus. See focus.mjs.
 // Models drawn from clusters, the same way: --clusters. See clusters.mjs.
+// A walk that leaves out hidden objects, the same way: --culling. See culling.mjs.
 // Probe light among detailed models, the same way: --dense-light. See dense-light.mjs.
 // HUD quads against a CPU drawing of the same quads, the same way: --hud instead of --baked. See hud.mjs.
 // A window beside the render targets its HUD shows, the same way: --views instead of --baked. See views.mjs.
@@ -629,6 +630,11 @@ if (args[0] === '--vectors') {
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'clusters');
   else if (args.length !== 2) throw Error('Usage: node check.mjs --clusters [--web <player folder>] <directory>');
   checkClusters(args.at(-1), args[1] === '--web');
+} else if (args[0] === '--culling') {
+  const [{ capture }, { checkCulling }] = await Promise.all([import('./baked.mjs'), import('./culling.mjs')]);
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'culling');
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --culling [--web <player folder>] <directory>');
+  checkCulling(args.at(-1));
 } else if (args[0] === '--dense-light') {
   const [{ capture }, { checkDenseLight }] = await Promise.all([import('./baked.mjs'), import('./dense-light.mjs')]);
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'denselight');

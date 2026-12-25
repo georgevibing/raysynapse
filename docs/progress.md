@@ -303,6 +303,52 @@ Other programs used the card on that day. A row counts only if none of them, apa
 
 **How it is checked.** [`kit-check --dense-light`](../examples/kit-check/README.md#bounce-light-among-detailed-models). The engine before this change fails it. A room without simpler versions does not fit: the lamp goes out and `diffuseLimited()` says so.
 
+## Skip objects behind others
+
+24 December 2026 · [Hidden objects](culling.md), `Quality::occlusionCulling`, on by default with shadow pages · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scenes](engineering/dense-scenes.md#the-scene)
+
+**Outcome.** An object that stands behind others costs no triangles in the picture of the camera, in every scene and without a setting. On Windows the dense town with detail levels takes about half the time on the graphics card in the street and along the wall, and a third less over the roofs. In a browser it takes 13 to 30% less. Every compared picture is the same byte for byte.
+
+Median of the path (95th percentile), whole frame on the graphics card with detail levels, ms:
+
+| | All objects, D3D12 | Hidden ones skipped, D3D12 | All objects, browser | Hidden ones skipped, browser |
+|---|---:|---:|---:|---:|
+| Town, street | 2.53 (3.02) | 1.32 (1.41) | 3.48 (4.14) | 2.58 (3.01) |
+| Town, roofs | 2.86 (3.43) | 1.96 (2.47) | 3.64 (4.21) | 3.17 (3.66) |
+| Town, close | 2.05 (2.49) | 1.00 (1.17) | 2.62 (3.07) | 1.84 (2.39) |
+| Scan, street | 4.95 (9.56) | 2.71 (3.39) | 5.74 (11.14) | 3.90 (4.59) |
+| Scan, roofs | 5.16 (10.97) | 3.78 (4.63) | 5.59 (10.25) | 4.95 (5.88) |
+| Scan, close | 4.03 (4.79) | 1.90 (2.50) | 4.90 (9.00) | 2.78 (3.43) |
+| Grove, street | 3.20 (3.89) | 3.25 (3.93) | 4.42 (5.15) | 4.43 (5.29) |
+| Grove, roofs | 3.40 (4.05) | 3.39 (4.09) | 4.30 (5.12) | 4.33 (5.20) |
+| Grove, close | 2.62 (3.13) | 2.64 (3.15) | 3.87 (8.14) | 3.88 (4.55) |
+| Open field, street | 1.03 (1.06) | 1.03 (1.16) | 1.53 (1.91) | 1.56 (1.97) |
+| Open field, roofs | 1.25 (1.27) | 1.25 (1.46) | 1.63 (2.05) | 1.65 (2.09) |
+| Open field, close | 0.89 (0.95) | 0.89 (1.04) | 1.16 (1.40) | 1.18 (1.58) |
+
+The open field has the ground of the town with 400 vases on it, so that nothing hides anything. The median clock was 2,550 MHz or more wherever it was sampled, and no game ran on the card meanwhile. Between trees and grass little is hidden as a whole, so the grove gains nothing.
+
+**What it leaves out.** In the street 4,049 of 4,377 tested objects with 15.8 million triangles, over the roofs 3,460 of 5,107 with 9.9 million, along the wall 2,696 of 2,771 with 11.5 million. The test takes 3.55 MiB. With virtual geometry on, the objects of these scenes test their own pieces and this test has nothing to do.
+
+**The limits.**
+
+| Limit | Result |
+|---|---|
+| The picture is the same byte for byte on a walk, a fast turn, a cut, a jump and when a wall vanishes | Met. 64 pairs on each player |
+| A device that cannot do it draws everything and says so | Met |
+| The town at Medium faster with it than without on a MacBook Air M5 | Open. It has not run there yet |
+| No more than 0.3 ms lost there where nothing is hidden | Open there. Here the median loses nothing and every eighth frame 0.1 to 0.2 ms |
+
+**Processor.** With 5,000 objects in view a frame takes 0.03 to 0.2 ms more in the town and 0.2 to 0.4 ms more in the grove on Windows, and 0.3 to 0.6 ms more in a browser. The runs differ by as much from one to the next.
+
+**Two versions did not stay.** The first asked the graphics card which objects to draw in both rounds. In a browser an indirect draw costs time even when it draws nothing, and the roofs of the town gained only 0.04 ms of 3.62. Now the processor draws what showed last time as ordinary draws. The roofs gain half a millisecond. That version also tested in every frame, which cost the open field 0.10, 0.21 and 0.10 ms. A view that gains nothing now rests for seven frames of eight. Its limit began at a triangle for every four pixels and is one for every two, because the street of the grove paid up to 0.15 ms for hiding 0.6 million. Its row above is from before that change and tests in every frame. Now it rests too, and that was not timed again.
+
+**A wrong picture on D3D12, found by the check.** After a cut some objects were drawn from the lists of the frame before, 723 to 3,115 pixels in a picture. The lists were right. A copy of the counts stood between the barriers of the lists and the draws. With the copy before the barriers, or without it, all pairs are the same, and putting it back brings the fault back. The rules of Direct3D 12 allow the first order, so this looks like the driver, 616.92 on a GeForce RTX 4090. The passes of virtual geometry now keep the safe order too, although the fault never showed there.
+
+**Controls.** Copies of both players with one wrong line each must fail. A test that never adds what the first round missed changes 41 of 64 pairs on D3D12 and 35 in the browser, by up to 104,276 pixels. One that reads the nearest depth of a square instead of the farthest changes 48 and 53 pairs. With fewer triangles in the walk the same mistakes changed only 5 to 23 of 56 pairs, because the views rested. The check now fails when one rests.
+
+**Try it.** `kit-check <new folder> --culling`, then `node examples/kit-check/check.mjs --culling <folder>`. [What the walk shows](../examples/kit-check/README.md#hidden-objects). For the times, `kit-check <scene> --dense-cost` in a build with `-DKIT_CHECK_COST=ON`.
+
 ## Draw scanned models and forests from clusters
 
 24 December 2026 · [Virtual geometry](virtual-geometry.md), `Quality::virtualGeometry`, on by default · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scene and the other engines](engineering/dense-scenes.md)

@@ -71,6 +71,7 @@ const rows = [
   ['Load a Blender level','levels','Starter yard','','Set level in game.json. One GLB, authored lights and cameras. Import and upload on first use.'],
   ['Draw distant models with fewer triangles','lod','All','','Static models from a file on a stage. Stage::detail sets the error, one pixel by default. Each shadow page picks its own version. Indices take about twice the memory.'],
   ['Draw scanned models and dense foliage','virtual-geometry','All','Q.virtualGeometry','Clusters picked on the graphics card, for static models from 10,000 triangles and plants in the wind. Memory follows the scene, 25 to 232 MB of lists. 0 turns it off.','Clusters, or detail levels','Clusters, or detail levels'],
+  ['Skip objects behind others','culling','All','Q.occlusionCulling','On by default with shadow pages. The picture stays the same. Uses the bounds of each draw. Objects below 128 triangles draw without a test.','Occlusion, or the view alone','Occlusion, or the view alone'],
   ['Import FBX, OBJ, USD, STL, PLY and VRM','import-support','All','','Converted once, when you build. The picture is the same as from a GLB. A level is a GLB.'],
   ['Compress maps','import-support','Packages','','UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps.'],
   ['Play sounds','sound','All','','Link engine::sound and supply the files. Mixes beside the game. A second of stereo takes 192 kB. Browsers wait for the first click or key.','WASAPI','AudioWorklet'],

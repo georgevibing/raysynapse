@@ -7,6 +7,8 @@ import type { Input, Vec2, Vec3, Vec4, Vector2Tuple, Vector3Tuple, Vector4Tuple 
  * source steady.
  */
 export type BloomFilter = 'local' | 'pyramid';
+/** How the camera leaves out objects. */
+export type CullingTechnique = 'view' | 'occlusion';
 /** Scene-derived diffuse lighting, independent of the legacy full ray camera. */
 export type DiffuseLight = 'off' | 'low' | 'shared' | 'automatic' | 'enhanced' | 'probes';
 export type ExposureMode = 'manual' | 'automatic';
@@ -80,6 +82,11 @@ export interface Quality {
    * @defaultValue 256
    */
   virtualGeometry: number;
+  /**
+   * Skip objects that something else hides. Needs photometric raster and shadow pages.
+   * @defaultValue true
+   */
+  occlusionCulling: boolean;
   /**
    * Four explicit alpha tests per pixel in the 4x photometric scene pass.
    * @defaultValue false
@@ -1617,6 +1624,34 @@ export interface GeometryState {
   readonly full: boolean;
 }
 
+/** What `Quality.occlusionCulling` does. */
+export interface CullingState {
+  /** @defaultValue 'view' */
+  readonly technique: CullingTechnique;
+  /** Why it is not occlusion, or empty. */
+  readonly reason: string;
+  /**
+   * From the last test of the view that the graphics card has finished.
+   * @defaultValue 0
+   */
+  readonly tested: number;
+  /**
+   * Of those, the ones it left out.
+   * @defaultValue 0
+   */
+  readonly hidden: number;
+  /**
+   * That they have.
+   * @defaultValue 0
+   */
+  readonly triangles: number;
+  /**
+   * Graphics memory.
+   * @defaultValue 0
+   */
+  readonly bytes: number;
+}
+
 /**
  * What the last view read at light points. False for a term that is off or was read at every
  * pixel.
@@ -1765,6 +1800,7 @@ export interface Structs {
   ReflectionState: ReflectionState;
   OutlineState: OutlineState;
   GeometryState: GeometryState;
+  CullingState: CullingState;
   LightPointState: LightPointState;
   OutputState: OutputState;
   ExposureReading: ExposureReading;
@@ -1778,6 +1814,7 @@ export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefin
 
 export const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>> = {
   BloomFilter: [['local', 0], ['pyramid', 1]],
+  CullingTechnique: [['view', 0], ['occlusion', 1]],
   DiffuseLight: [['off', 0], ['low', 1], ['shared', 2], ['automatic', 3], ['enhanced', 4], ['probes', 5]],
   ExposureMode: [['manual', 0], ['automatic', 1]],
   FogShape: [['box', 0], ['sphere', 1]],
@@ -1807,6 +1844,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['pageSize', 'u32'],
     ['movingShadows', 'bool'],
     ['virtualGeometry', 'u32'],
+    ['occlusionCulling', 'bool'],
     ['sampleCutouts', 'bool'],
     ['directionalRefinement', 'bool'],
     ['pageFilter', 'enum', 'PageFilter'],
@@ -2203,6 +2241,14 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['coarser', 'f32'],
     ['coarserShadows', 'f32'],
     ['full', 'bool'],
+  ]],
+  ['CullingState', [
+    ['technique', 'enum', 'CullingTechnique'],
+    ['reason', 'string'],
+    ['tested', 'u32'],
+    ['hidden', 'u32'],
+    ['triangles', 'u32'],
+    ['bytes', 'u64'],
   ]],
   ['LightPointState', [
     ['probes', 'bool'],

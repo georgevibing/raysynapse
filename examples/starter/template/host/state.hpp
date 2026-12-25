@@ -296,6 +296,11 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     appendJsonString(out, geometry.technique == Geometry::clusters ? "clusters" : geometry.technique == Geometry::levels ? "levels" : "off");
     out += ",\"geometryReason\":";
     appendJsonString(out, geometry.reason);
+    const auto culling = game.renderer().occlusionCulling();
+    out += ",\"culling\":"; // Whether objects behind others are left out, and what is in the way.
+    appendJsonString(out, culling.technique == engine::gpu::CullingTechnique::occlusion ? "occlusion" : "view");
+    out += ",\"cullingReason\":";
+    appendJsonString(out, culling.reason);
     out += ",\"fog\":";
     out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";

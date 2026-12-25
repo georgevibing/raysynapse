@@ -312,6 +312,14 @@ Resource uploadArray(Context& context, std::span<const Texture> layers) {
     return image;
 }
 
+// For at least this many draws, with room so that a growing scene seldom needs more.
+static std::vector<uint32_t> objectNumbers(size_t draws) {
+    std::vector<uint32_t> out(std::bit_ceil(std::max<size_t>(draws, 256)));
+    for (size_t i = 0; i < out.size(); ++i)
+        out[i] = uint32_t(i);
+    return out;
+}
+
 void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& scene,
                       std::span<const std::array<unsigned, 3>> materials, Layout layout) {
     if (vertices || indices || !textures.empty() || !materialOffset.empty())
@@ -345,6 +353,12 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
         bakedCapacity = bytes.size();
     }
     draws = scene.draws;
+    {
+        const auto all = objectNumbers(draws.size());
+        const auto bytes = std::as_bytes(std::span(all));
+        numbers = uploader.geometry(bytes, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"Object numbers");
+        numbersView = {numbers->GetGPUVirtualAddress(), static_cast<UINT>(bytes.size()), sizeof(uint32_t)};
+    }
     instanceRuns = scene.instanceRuns;
     if (layout.hitRecords) {
         // InstanceID is the stable draw index. Each triangle indexes the original global vertex buffer.
@@ -446,7 +460,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     auto& list = upload.commands();
     const UINT64 serial = context.latest() + 1; // This edit's own submission.
     std::vector<Retired> leaving;
-    Resource nextVertices, nextIndices, nextBaked;
+    Resource nextVertices, nextIndices, nextBaked, nextNumbers;
     const UINT64 bakedBytes = baked ? scene.vertices.size() * sizeof(render::BakedLight) : 0;
     if (vertexBytes > vertexCapacity)
         nextVertices = context.buffer(roomFor(vertexBytes), D3D12_RESOURCE_STATE_COMMON,
@@ -457,6 +471,12 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     if (bakedBytes > bakedCapacity)
         nextBaked = context.buffer(roomFor(bakedBytes), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                    L"Baked light");
+    std::vector<uint32_t> all;
+    if (scene.draws.size() * sizeof(uint32_t) > numbersView.SizeInBytes) {
+        all = objectNumbers(scene.draws.size());
+        nextNumbers = context.buffer(all.size() * sizeof(uint32_t), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+                                     L"Object numbers");
+    }
     std::vector<Resource> images(textures);
     std::vector<TextureSlot> nextInfo(textureInfo);
     images.resize(scene.textures.size());
@@ -534,6 +554,10 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
             return std::span<const render::BakedLight>(stream);
         }, sizeof(render::BakedLight));
     }
+    if (nextNumbers) {
+        upload.write(*nextNumbers.Get(), 0, std::as_bytes(std::span(all)));
+        transition(list, *nextNumbers.Get(), D3D12_RESOURCE_STATE_COPY_DEST, vertexState);
+    }
     leaving.reserve(leaving.size() + 8 + upload.pending());
     const auto adopt = [&](Resource& live, Resource& next) {
         if (!next)
@@ -545,6 +569,9 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     adopt(vertices, nextVertices);
     adopt(indices, nextIndices);
     adopt(baked, nextBaked);
+    adopt(numbers, nextNumbers);
+    if (!all.empty())
+        numbersView = {numbers->GetGPUVirtualAddress(), static_cast<UINT>(all.size() * sizeof(uint32_t)), sizeof(uint32_t)};
     vertexCapacity = vertices->GetDesc().Width;
     indexCapacity = indices->GetDesc().Width;
     vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(vertexBytes), sizeof(Vertex)};

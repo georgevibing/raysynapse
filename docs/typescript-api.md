@@ -70,6 +70,8 @@ export interface RendererStats {
     readonly outlines: Structs['OutlineState'] | null;
     /** What `virtualGeometry` does for packs imported with it. */
     readonly geometry: Structs['GeometryState'] | null;
+    /** What `occlusionCulling` leaves out. */
+    readonly culling: Structs['CullingState'] | null;
     readonly output: Structs['OutputState'] | null;
     /** The last measured brightness, with automatic exposure. */
     readonly exposure: Structs['ExposureReading'] | null;
@@ -741,6 +743,8 @@ export declare function reset(target: object): void;
  * source steady.
  */
 export type BloomFilter = 'local' | 'pyramid';
+/** How the camera leaves out objects. */
+export type CullingTechnique = 'view' | 'occlusion';
 /** Scene-derived diffuse lighting, independent of the legacy full ray camera. */
 export type DiffuseLight = 'off' | 'low' | 'shared' | 'automatic' | 'enhanced' | 'probes';
 export type ExposureMode = 'manual' | 'automatic';
@@ -813,6 +817,11 @@ export interface Quality {
      * @defaultValue 256
      */
     virtualGeometry: number;
+    /**
+     * Skip objects that something else hides. Needs photometric raster and shadow pages.
+     * @defaultValue true
+     */
+    occlusionCulling: boolean;
     /**
      * Four explicit alpha tests per pixel in the 4x photometric scene pass.
      * @defaultValue false
@@ -2313,6 +2322,33 @@ export interface GeometryState {
      */
     readonly full: boolean;
 }
+/** What `Quality.occlusionCulling` does. */
+export interface CullingState {
+    /** @defaultValue 'view' */
+    readonly technique: CullingTechnique;
+    /** Why it is not occlusion, or empty. */
+    readonly reason: string;
+    /**
+     * From the last test of the view that the graphics card has finished.
+     * @defaultValue 0
+     */
+    readonly tested: number;
+    /**
+     * Of those, the ones it left out.
+     * @defaultValue 0
+     */
+    readonly hidden: number;
+    /**
+     * That they have.
+     * @defaultValue 0
+     */
+    readonly triangles: number;
+    /**
+     * Graphics memory.
+     * @defaultValue 0
+     */
+    readonly bytes: number;
+}
 /**
  * What the last view read at light points. False for a term that is off or was read at every
  * pixel.
@@ -2456,6 +2492,7 @@ export interface Structs {
     ReflectionState: ReflectionState;
     OutlineState: OutlineState;
     GeometryState: GeometryState;
+    CullingState: CullingState;
     LightPointState: LightPointState;
     OutputState: OutputState;
     ExposureReading: ExposureReading;

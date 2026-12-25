@@ -87,6 +87,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Load a Blender level](levels.md) | Yes | Yes | Starter yard | See guide | Set level in game.json. One GLB, authored lights and cameras. Import and upload on first use. |
 | [Draw distant models with fewer triangles](lod.md) | Yes | Yes | All | See guide | Static models from a file on a stage. Stage::detail sets the error, one pixel by default. Each shadow page picks its own version. Indices take about twice the memory. |
 | [Draw scanned models and dense foliage](virtual-geometry.md) | Clusters, or detail levels | Clusters, or detail levels | All | `Quality::virtualGeometry` | Clusters picked on the graphics card, for static models from 10,000 triangles and plants in the wind. Memory follows the scene, 25 to 232 MB of lists. 0 turns it off. |
+| [Skip objects behind others](culling.md) | Occlusion, or the view alone | Occlusion, or the view alone | All | `Quality::occlusionCulling` | On by default with shadow pages. The picture stays the same. Uses the bounds of each draw. Objects below 128 triangles draw without a test. |
 | [Import FBX, OBJ, USD, STL, PLY and VRM](import-support.md) | Yes | Yes | All | See guide | Converted once, when you build. The picture is the same as from a GLB. A level is a GLB. |
 | [Compress maps](import-support.md) | Yes | Yes | Packages | See guide | UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps. |
 | [Play sounds](sound.md) | WASAPI | AudioWorklet | All | See guide | Link engine::sound and supply the files. Mixes beside the game. A second of stereo takes 192 kB. Browsers wait for the first click or key. |
@@ -117,6 +118,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::pageSize` | Pixels per page | — |
 | `Quality::movingShadows` | Keep still depth apart in shadow pages | — |
 | `Quality::virtualGeometry` | On by default for models with clusters. Where another setting is in the way, detail levels draw | — |
+| `Quality::occlusionCulling` | On by default with shadow pages. Where another setting is in the way, every object in view draws | — |
 | `Quality::environment` | Borrow a validated baked atlas | — |
 | `Quality::sky` | Requires `Quality::environment` and `Quality::photometric`. Bake the light from the same picture. Use a photometric raster camera | `Quality::atmosphere`, `Quality::tracing`, `Quality::alternateRaster` |
 | `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::volumes`, `Quality::sky`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |

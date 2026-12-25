@@ -1,11 +1,13 @@
 #include "../transport.hpp"
 #include "../lobe-packing.hpp"
 #include <map>
+#include "hidden.hpp"
 #include "map-scene.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
 #include "bend.hpp"
 #include "clusters.hpp"
+#include "depth-pyramid.hpp"
 #include "field-copies.hpp"
 #include "skinning.hpp"
 #include "overlay.hpp"
@@ -64,10 +66,23 @@ struct Pipeline::Impl final : MapScene {
     std::string clusterReason;
     webgpu::ClusterPass picks;
     std::unique_ptr<clusters::Constants> clusterFrame;
-    std::array<bool, 2> clusterSamples{}; // One sample and four.
+    // The depth that both of them test against, and Quality::occlusionCulling.
+    webgpu::DepthPyramid farthest;
+    webgpu::HiddenPass hiding;
+    std::string cullingReason;
+    std::array<bool, 2> depthSamples{}; // One sample and four.
     bool clustersAwake = false, clustersReady = false;
+    void createFarthest(bool later) {
+        if (!farthest.ready())
+            farthest.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, depthSamples[0], depthSamples[1], later);
+    }
     void createPicks(bool later) {
-        picks.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, clusterSamples[0], clusterSamples[1], later);
+        createFarthest(later);
+        picks.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, later);
+    }
+    // Why Quality::occlusionCulling cannot draw yet, or null.
+    const char* cullingWaits() {
+        return farthest.arrived() && hiding.arrived() ? nullptr : "The browser is still compiling its shaders";
     }
     // Start the programs when the first model with clusters arrives. The browser compiles them in the
     // background, and detail levels draw until it is done. Returns why they cannot draw yet, or null.
@@ -79,7 +94,7 @@ struct Pipeline::Impl final : MapScene {
             wakeCollected();
             clustersAwake = true;
         }
-        clustersReady = repeatable || (picks.arrived() && collectedReady());
+        clustersReady = repeatable || (farthest.arrived() && picks.arrived() && collectedReady());
         return clustersReady ? nullptr : "The browser is still compiling its shaders";
     }
     webgpu::LightPointPass lightPoints;
@@ -562,6 +577,10 @@ struct Pipeline::Impl final : MapScene {
         detail::resolveShadowFallback(quality, false);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
+        shaderDirectory = cfg.shaderDirectory;
+        for (const unsigned samples : {1u, 4u})
+            depthSamples[samples == 4] = quality.sceneSamples == samples ||
+                                         (quality.alternateRaster && quality.alternateRaster->sceneSamples == samples);
         if (quality.virtualGeometry) { // Before the first program.
             const auto* obstacle = detail::geometryObstacle(quality, scene, cfg.shaderDirectory);
             if (!obstacle)
@@ -571,16 +590,22 @@ struct Pipeline::Impl final : MapScene {
             } else {
                 clusterStore.emplace((std::min)(std::uint64_t(quality.virtualGeometry) << 20, picks.most()), clusters::ENTRIES);
                 clusterFrame = std::make_unique<clusters::Constants>();
-                for (const unsigned samples : {1u, 4u})
-                    clusterSamples[samples == 4] = quality.sceneSamples == samples ||
-                                                   (quality.alternateRaster && quality.alternateRaster->sceneSamples == samples);
                 // A scene that has none yet does not wait for the programs. See wakeClusters.
                 clustersAwake = !scene.clusters.empty();
-                shaderDirectory = cfg.shaderDirectory;
                 if (clustersAwake)
                     createPicks(false);
                 enableCollected(cfg.shaderDirectory, clustersAwake);
             }
+        }
+        // Every object in view draws until the browser has compiled these.
+        const auto* hides = detail::cullingObstacle(quality, scene, cfg.shaderDirectory);
+        if (!hides)
+            hides = quality.differentialMotion ? "Quality::differentialMotion" : webgpu::HiddenPass::fit(limits);
+        if (hides) {
+            cullingReason = hides;
+        } else {
+            createFarthest(!cfg.repeatable);
+            hiding.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, !cfg.repeatable);
         }
         if (thin.prepare(scene, quality)) {
             std::vector<render::ThinFeature> packed;
@@ -822,9 +847,10 @@ struct Pipeline::Impl final : MapScene {
         repeatable = cfg.repeatable;
         wgpu::ShaderModule depthPixel;
         // Light points need the depth first on every GPU. So does the reflection pass, which draws only
-        // the surfaces that can reflect behind it. So do clusters, which may come with a later model.
+        // the surfaces that can reflect behind it. So do clusters, which may come with a later model, and
+        // the test for hidden objects.
         if (quality.photometric && !quality.differentialMotion &&
-            (measured || quality.diffuseGrid || quality.ambientOcclusion || quality.screenReflections || clusterStore)) {
+            (measured || quality.diffuseGrid || quality.ambientOcclusion || quality.screenReflections || clusterStore || hiding.ready())) {
             wgpu::ShaderSourceWGSL source;
             source.code = "@fragment fn psDepth() {}";
             const wgpu::ShaderModuleDescriptor desc{.nextInChain = &source, .label = "depth-first"};
@@ -2224,24 +2250,41 @@ fn gone(p: vec3<f32>) -> f32 {
             }
             volumes.step(queue, encoder, smoke, gas);
         }
-        const bool picking = packet.store && packet.picked.active();
-        collected.now.leave();
+        const bool picking = packet.store && packet.picked.active(), culling = packet.hidden.active();
+        // Draw every object, for a view without lists of its own.
+        const auto leave = [&] {
+            collected.now.leave();
+            packet.hidden.enter(hidden::NONE);
+        };
+        leave();
+        const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
+        pyramid::Seen seen;
+        if (picking || culling)
+            seen = farthest.begin(queue, outputSlot, pixels, reverse, uniforms.vp, packet.view.reset);
+        showing = {};
+        if (hiding.ready())
+            hiding.collect();
+        if (culling) {
+            hiding.begin(queue, outputSlot, packet.hidden, uniforms.vp, pixels, reverse, seen, farthest.texels(outputSlot));
+            showing = {&packet.hidden, hiding.listed(), hiding.counted(), hiding.arguments()};
+        }
         collected.bins = picking ? unsigned(packet.picked.parts[clusters::PICTURE].bins.size()) : 0;
         if (picking) {
             auto& all = *clusterFrame;
-            const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
             all.views[clusters::Lists::CAMERA] = {uniforms.vp, glm::vec2(pixels)};
             for (std::size_t i = 0; i < packet.changes.size(); ++i)
                 for (const bool movers : {false, true})
                     if (const auto view = clusters::Lists::page(i, movers); view < clusters::VIEWS)
                         all.views[view] = {packet.changes[i].matrix, glm::vec2(float(packet.shadowWords.front()))};
-            if (picks.begin(queue, outputSlot, *packet.store, packet.picked, all, pixels, camera.samples, reverse, packet.view.reset, instances))
+            if (picks.begin(queue, outputSlot, *packet.store, packet.picked, all, pixels, camera.samples, reverse, seen, farthest.texels(outputSlot), instances))
                 bindCollected(picks.drawnClusters(), picks.words(), picks.triangles(), picks.arguments());
         }
         // What the next draws of the camera take from the clusters.
         const auto view = [&](clusters::Current::Rounds rounds) {
             if (picking)
                 collected.now.enter(packet.picked, clusters::Lists::CAMERA, scene.draws.size(), rounds);
+            using enum clusters::Current::Rounds;
+            packet.hidden.enter(rounds == first ? hidden::FIRST : rounds == second ? hidden::SECOND : hidden::BOTH);
         };
         unsigned fieldRead = field.read;
         if (field.program.enabled()) {
@@ -2354,7 +2397,7 @@ fn gone(p: vec3<f32>) -> f32 {
         const bool canDepth = camera.depth && !inspect && !effects.jointFiltering;
         // A tile-based GPU always gains. Elsewhere a view full of triangles draws once.
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
-        bool depthFirst = canDepth && (tiled || points || picking ||
+        bool depthFirst = canDepth && (tiled || points || picking || culling ||
                                        (measured && detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width,
                                                                       packet.temporal.height, 2)));
         // Only the surfaces in front have points. All others look for probes themselves.
@@ -2436,16 +2479,23 @@ fn gone(p: vec3<f32>) -> f32 {
             depthDraws(cmds, opaqueDraws, everyHost);
             cmds.End();
         };
-        bool depthDrawn = picking; // Its depth is there already, from the clusters or the reflection pass.
-        if (picking) {
+        const bool rounds = picking || culling;
+        bool depthDrawn = rounds; // Its depth is there already, from the clusters or the reflection pass.
+        if (rounds) {
             // What stood in front a frame ago goes first. Behind its depth the graphics card looks again
             // for what it held back, so nothing that shows is missing.
-            picks.pick(encoder, outputSlot, clusters::PICTURE);
+            if (picking)
+                picks.pick(encoder, outputSlot, clusters::PICTURE);
             view(clusters::Current::Rounds::first);
             depthPass(true, true);
-            picks.pickAgain(encoder, outputSlot, images.depth.view, camera.samples);
+            farthest.cover(encoder, outputSlot, images.depth.view, camera.samples);
+            if (picking)
+                picks.pickAgain(encoder, outputSlot);
+            if (culling)
+                hiding.look(encoder);
             view(clusters::Current::Rounds::second);
-            depthPass(false, true);
+            if (picking || packet.hidden.looks())
+                depthPass(false, true);
             view(clusters::Current::Rounds::both);
         }
         if (reflections) {
@@ -2501,7 +2551,7 @@ fn gone(p: vec3<f32>) -> f32 {
             };
             const auto mirror = [&](auto& cmds) {
                 cmds.SetViewport(0, 0, float(packet.mirror.size.x), float(packet.mirror.size.y), 0, 1);
-                collected.now.leave();
+                leave();
                 capture(cmds, packet.mirrorDraws);
                 view(clusters::Current::Rounds::both);
                 if (pictured)
@@ -2523,7 +2573,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 const bool same = canDepth && packet.captureFront() && packet.panes.empty() &&
                                   opaqueDraws.size() == packet.opaque.size();
                 pass("Reflection surfaces", sun.surface, images.hdr.view, images.motion.view, images.depth.view,
-                     [&](auto& cmds) { front(cmds, 0, picking); }, {0, 0, 0, 0}, same, picking);
+                     [&](auto& cmds) { front(cmds, 0, rounds); }, {0, 0, 0, 0}, same, rounds);
                 // Light points stand for surfaces that have a depth program alone.
                 depthDrawn = same && (!points || receivers.whole.empty());
                 depthFirst |= depthDrawn;
@@ -2661,7 +2711,7 @@ fn gone(p: vec3<f32>) -> f32 {
                  if (!thin.remainders.empty())
                      draw(cmds, thin.remainders, solid(thin.remainders), nullptr, opaqueStats, false, thin.background, &splitIndices);
                  if (!thin.features.empty() && packet.temporal.scale == TemporalScale::off) {
-                     cmds.SetVertexBuffer(bakedLight ? 2 : 1, widths);
+                     cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
                      draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,
                           &splitIndices);
                  }
@@ -2797,7 +2847,7 @@ fn gone(p: vec3<f32>) -> f32 {
             // Recycle the now unused camera attachments at full output size.
             pass("Thin foreground", shading, images.hdr.view, images.motion.view, images.depth.view,
                  [&](auto& cmds) {
-                     cmds.SetVertexBuffer(bakedLight ? 2 : 1, widths);
+                     cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
                      draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,
                           &splitIndices);
                  },
@@ -2819,6 +2869,7 @@ fn gone(p: vec3<f32>) -> f32 {
         if (linear)
             mapping.encode(queue, encoder, finalPass, output, !target && hdrActive, track.generation(outputSlot));
         if (packet.outline.active()) {
+            leave(); // A shape shows through what hides its object.
             const auto draws = [&](const wgpu::RenderPassEncoder& cmds, const wgpu::Buffer& page) {
                 cmds.SetBindGroup(0, group(pageBindings, {bind(0, page), bind(1, instances), bind(2, wrap)}));
                 for (const auto& run : packet.outline.runs) {
@@ -2840,6 +2891,9 @@ fn gone(p: vec3<f32>) -> f32 {
             overlay->pass.encode(queue, encoder, output, size, overlay->quads, modes, sceneViews, nullptr,
                                  overlay->sheet, hdrActive);
         }
+        if (culling)
+            hiding.close(queue, packet.hidden);
+        showing = {}; // The shadow pages of the next frame draw every object.
         ScenePass::submit(encoder);
         field.read = fieldRead;
         if (snapshot)
@@ -2848,6 +2902,8 @@ fn gone(p: vec3<f32>) -> f32 {
             mapping.submitted();
         if (picking)
             picks.submitted();
+        if (culling)
+            hiding.submitted();
         submission.submitted();
         if (reflect.ready() && profile.screenReflections) {
             // The next trace prefilters this history only if it can use it.
@@ -2890,6 +2946,9 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
         clusterStore = &*impl_->clusterStore;
         clusterRoom = impl_->picks.queue();
     }
+    cullingAsked = impl_->hiding.ready();
+    if (!cullingAsked)
+        cullingReason = impl_->cullingReason;
     if (quality.diffuseGrid && quality.environment)
         distantLight = detail::environmentLobes(*quality.environment);
     solidWidths = impl_->thin.solidFallback;
@@ -2929,7 +2988,10 @@ const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return i
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned) const { return impl_->picks.finished(); }
 const char* Pipeline::geometryWaits() { return impl_->wakeClusters(); }
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
-std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes(); }
+std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
+const char* Pipeline::cullingWaits() { return impl_->cullingWaits(); }
+std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
+std::uint64_t Pipeline::cullingBytes() const { return impl_->hiding.bytes() + impl_->farthest.bytes(); }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);
 }

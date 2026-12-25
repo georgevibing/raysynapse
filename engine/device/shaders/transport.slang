@@ -428,7 +428,7 @@ Varying vsScene(uint index:SV_VertexID) {
     o.leadingVertex=vertexIndex;
 #endif
 #elif defined(SURFACE_SAMPLES)
-Varying vsScene(Input v,uint id:SV_InstanceID,uint vertexIndex:SV_VertexID
+Varying vsScene(Input v,uint object:TEXCOORD6,uint vertexIndex:SV_VertexID
 #ifdef THIN_FOOTPRINT
                 ,float4 across:TEXCOORD1,float4 secondary:TEXCOORD2
 #endif
@@ -436,15 +436,16 @@ Varying vsScene(Input v,uint id:SV_InstanceID,uint vertexIndex:SV_VertexID
                 ,uint bounce:TEXCOORD3,float4 lamps:TEXCOORD4,float skyShare:TEXCOORD5
 #endif
 ) {
-    Varying o=vertex(v,id,frame.vp);
+    Varying o=vertexOf(v,object,frame.vp);
     o.leadingVertex=vertexIndex;
 #else
-Varying vsScene(Input v,uint id:SV_InstanceID
+// The host streams the number of each object, so that Quality::occlusionCulling can leave out some copies.
+Varying vsScene(Input v,uint object:TEXCOORD6
 #ifdef BAKED_LIGHT
                 ,uint bounce:TEXCOORD3,float4 lamps:TEXCOORD4,float skyShare:TEXCOORD5
 #endif
 ) {
-    Varying o=vertex(v,id,frame.vp);
+    Varying o=vertexOf(v,object,frame.vp);
 #endif
 #ifdef BAKED_LIGHT
     o.baked=float4(bakedBounce(bounce),skyShare);

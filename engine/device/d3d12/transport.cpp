@@ -20,6 +20,8 @@
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
 #include "clusters.hpp"
+#include "depth-pyramid.hpp"
+#include "hidden.hpp"
 #include "light-points.hpp"
 #include "lobes.hpp"
 #include "scatter.hpp"
@@ -340,7 +342,8 @@ struct TransportStates {
         motion.DestBlendAlpha = D3D12_BLEND_ONE;
         return desc;
     }
-    // Vertex streams of a camera program: the scene, thin widths in slot 1, baked light in slot 2.
+    // Vertex streams of a camera program: the scene, thin widths in slot 1, baked light in slot 2, the number of
+    // each object in slot 3.
     static std::vector<D3D12_INPUT_ELEMENT_DESC> streams(const D3D12_INPUT_LAYOUT_DESC& scene, bool widths,
                                                          bool bakedLight) {
         std::vector<D3D12_INPUT_ELEMENT_DESC> out(scene.pInputElementDescs,
@@ -348,6 +351,7 @@ struct TransportStates {
         const auto add = [&](UINT id, DXGI_FORMAT format, UINT slot, UINT offset) {
             out.push_back({"TEXCOORD", id, format, slot, offset, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0});
         };
+        out.push_back({"TEXCOORD", 6, DXGI_FORMAT_R32_UINT, d3d12::Geometry::NUMBERS, 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1});
         if (widths)
             for (UINT axis = 0; axis < 2; ++axis)
                 add(1 + axis, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, axis * 16);
@@ -858,6 +862,10 @@ struct Pipeline::Impl {
     d3d12::ClusterPass picks;
     clusters::Current standing;
     std::unique_ptr<clusters::Constants> clusterFrame;
+    // The depth that both of them test against, and Quality::occlusionCulling.
+    d3d12::DepthPyramid farthest;
+    d3d12::HiddenPass hiding;
+    std::string cullingReason;
     std::vector<unsigned> own, stand;
     ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastPointBytes = 0;
@@ -1052,10 +1060,17 @@ struct Pipeline::Impl {
             } else {
                 clusterStore.emplace(std::uint64_t(quality.virtualGeometry) << 20, clusters::ENTRIES);
                 clusterFrame = std::make_unique<clusters::Constants>();
-                picks.create(context, config.shaderDirectory,
-                             quality.sceneSamples == 4 || (quality.alternateRaster && quality.alternateRaster->sceneSamples == 4));
-                readableDepth = true;
+                picks.create(context, config.shaderDirectory);
             }
+        }
+        if (const auto* obstacle = detail::cullingObstacle(quality, scene, config.shaderDirectory))
+            cullingReason = obstacle;
+        else
+            hiding.create(context, config.shaderDirectory);
+        if (picks.ready() || hiding.ready()) {
+            farthest.create(context, config.shaderDirectory,
+                            quality.sceneSamples == 4 || (quality.alternateRaster && quality.alternateRaster->sceneSamples == 4));
+            readableDepth = true;
         }
         primary.states.create(context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value());
         if (quality.field.enabled())
@@ -2355,16 +2370,25 @@ struct Pipeline::Impl {
         const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
         const UINT flightIndex = UINT(offscreen ? offscreen->cursor : cursor);
         const auto instances = resolveBase + sizeof(frame);
-        const bool picking = packet.store && packet.picked.active();
+        const bool picking = packet.store && packet.picked.active(), culling = packet.hidden.active();
+        const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
+        pyramid::Seen seen;
+        if (picking || culling)
+            seen = farthest.begin(context, list, outputSlot, pixels, reverse, frame.vp, packet.view.reset);
+        if (hiding.ready())
+            hiding.collect(outputSlot, flightIndex);
+        if (culling)
+            hiding.begin(context, outputSlot, flightIndex, packet.hidden, frame.vp, pixels, reverse, seen, farthest.address(outputSlot));
+        geometry.counting = culling ? &packet.hidden : nullptr;
+        geometry.counted = &hiding;
         if (picking) {
             auto& all = *clusterFrame;
-            const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
             all.views[clusters::Lists::CAMERA] = {frame.vp, glm::vec2(pixels)};
             for (std::size_t i = 0; i < packet.changes.size(); ++i)
                 for (const bool movers : {false, true})
                     if (const auto view = clusters::Lists::page(i, movers); view < clusters::VIEWS)
                         all.views[view] = {packet.changes[i].matrix, glm::vec2(float(packet.shadowWords.front()))};
-            picks.begin(context, list, outputSlot, flightIndex, *packet.store, packet.picked, all, pixels, samples, reverse, packet.view.reset);
+            picks.begin(context, list, outputSlot, flightIndex, *packet.store, packet.picked, all, pixels, samples, reverse, seen, farthest.address(outputSlot));
         }
         if (packet.diffuseOffset)
             diffuse.encode(list, *localData.Get(), base, packet.diffuseCells, packet.diffuseWide, technique,
@@ -2386,8 +2410,15 @@ struct Pipeline::Impl {
         const auto view = [&](unsigned index, clusters::Current::Rounds rounds = clusters::Current::Rounds::both) {
             if (picking)
                 standing.enter(packet.picked, index, scene.draws.size(), rounds);
+            using enum clusters::Current::Rounds;
+            packet.hidden.enter(index != clusters::Lists::CAMERA ? hidden::NONE : rounds == first ? hidden::FIRST : rounds == second ? hidden::SECOND : hidden::BOTH);
         };
-        standing.leave();
+        // Draw every object, for a view without lists of its own.
+        const auto leave = [&] {
+            standing.leave();
+            packet.hidden.enter(hidden::NONE);
+        };
+        leave();
         if (localData) {
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
@@ -2424,7 +2455,7 @@ struct Pipeline::Impl {
             stand.clear();
             for (const auto id : ids)
                 (standing.bin(id) == clusters::NONE ? own : stand).push_back(id);
-            if (standing.rounds != clusters::Current::Rounds::second)
+            if (culling || standing.rounds != clusters::Current::Rounds::second)
                 ordinary(own);
             if (stand.empty())
                 return;
@@ -2569,7 +2600,7 @@ struct Pipeline::Impl {
                 list.SetGraphicsRootConstantBufferView(FRAME, base);
                 if (offscreen)
                     select(active);
-                standing.leave();
+                leave();
             }
             list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() +
                                                                    render::lights::MAX_BYTES);
@@ -2682,20 +2713,26 @@ struct Pipeline::Impl {
             if (shadowDepth)
                 list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
         };
-        if (picking) {
+        if (picking || culling) {
             // What stood in front a frame ago goes first. Behind its depth the graphics card looks again
             // for what it held back, so nothing that shows is missing.
             const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
-            picks.pick(list, outputSlot, flightIndex, clusters::PICTURE, instances);
+            if (picking)
+                picks.pick(list, outputSlot, flightIndex, clusters::PICTURE, instances);
             list.OMSetRenderTargets(0, nullptr, FALSE, &z);
             list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, reverse ? 0.f : 1.f, 0, 0, nullptr);
             view(clusters::Lists::CAMERA, clusters::Current::Rounds::first);
             depthFirst(opaqueDraws, true);
-            picks.pickAgain(context, list, outputSlot, flightIndex,
-                            offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get(), samples, instances);
+            farthest.cover(context, list, outputSlot, flightIndex,
+                           offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get(), samples);
+            if (picking)
+                picks.pickAgain(list, outputSlot, flightIndex, instances);
+            if (culling)
+                hiding.look(list);
             restore(false);
             view(clusters::Lists::CAMERA, clusters::Current::Rounds::second);
-            depthFirst(opaqueDraws, true);
+            if (picking || packet.hidden.looks())
+                depthFirst(opaqueDraws, true);
             view(clusters::Lists::CAMERA);
             depthDrawn = true;
         }
@@ -2749,7 +2786,7 @@ struct Pipeline::Impl {
                     FRAME, address + ReflectionPass::STRIDE);
                 viewport(list, packet.mirror.size.x, packet.mirror.size.y);
                 targetMirror.begin(list, reverse);
-                standing.leave();
+                leave();
                 capture(packet.mirrorDraws, true);
                 view(clusters::Lists::CAMERA);
                 if (pictured)
@@ -2808,7 +2845,7 @@ struct Pipeline::Impl {
         const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
         const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
         const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
-        const bool whole = depthDrawn || points || picking ||
+        const bool whole = depthDrawn || points || picking || culling ||
                            (early && !inspect && !effects.jointFiltering &&
                             detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
         const bool cutFirst = stock && cutsFirst && !inspect;
@@ -3096,6 +3133,7 @@ struct Pipeline::Impl {
             bindMesh();
             list.SetGraphicsRootConstantBufferView(
                 FRAME, outlines.begin(list, outputSlot, flightIndex, packet.outline, frame.temporal.z, frame.eyeTime.w));
+            leave(); // A shape shows through what hides its object.
             for (const auto& run : packet.outline.runs) {
                 list.OMSetStencilRef(run.outline);
                 // Lobes change nothing in a shape, so their draws keep the stock program.
@@ -3119,6 +3157,8 @@ struct Pipeline::Impl {
         timer.mark(list, StudioTimestamps::FRAME_END);
 #endif
         try {
+            if (culling)
+                hiding.close(packet.hidden);
             if (transfer) {
                 slot.serial = context.submit(*transfer);
             }
@@ -3187,6 +3227,9 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     initShadows(scene, quality);
     geometryAsked = quality.virtualGeometry != 0;
     geometryReason = impl_->clusterReason;
+    cullingAsked = impl_->hiding.ready();
+    if (!cullingAsked)
+        cullingReason = impl_->cullingReason;
     if (impl_->clusterStore) {
         clusterStore = &*impl_->clusterStore;
         clusterRoom = impl_->picks.queue();
@@ -3278,7 +3321,10 @@ const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return i
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return {&geometryCounts(slot), 1}; }
 const char* Pipeline::geometryWaits() { return nullptr; }
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
-std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes(); }
+std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
+const char* Pipeline::cullingWaits() { return nullptr; }
+std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
+std::uint64_t Pipeline::cullingBytes() const { return impl_->hiding.bytes() + impl_->farthest.bytes(); }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);
 }

@@ -98,6 +98,7 @@ bool outside(View v,float4 s) {
     float4 p=v.vp.apply(float4(s.xyz,1));
     return any(float4(p.w+p.x,p.w-p.x,p.w+p.y,p.w-p.y)<-s.w*v.sides) || any(float2(p.z,p.w-p.z)<-s.w*v.depths.xy);
 }
+#include "occluded.slang"
 // Whether the depth in the pyramid hides a sphere. The bounds are exact for every projection.
 bool hidden(Transform vp,float4 s) {
     float4 p=vp.apply(float4(s.xyz,1));
@@ -108,18 +109,8 @@ bool hidden(Transform vp,float4 s) {
                                                  length(float3(vp.x.y,vp.y.y,vp.z.y)-at.y*rw),
                                                  length(float3(vp.x.z,vp.y.z,vp.z.z)-at.z*rw));
     float2 lo=(float2(at.x-reach.x,-at.y-reach.y)*.5+.5)*frame.screen.xy,hi=(float2(at.x+reach.x,-at.y+reach.y)*.5+.5)*frame.screen.xy;
-    if(any(hi<=0) || any(lo>=frame.screen.xy)) return false;
-    uint2 last=frame.mips[0].yz-1;
-    uint2 from=min(uint2(max(lo,0))>>1,last),to=min(uint2(max(hi,0))>>1,last);
-    uint span=max(to.x-from.x,to.y-from.y),level=0;
-    [loop] while((span>>level)>2 && level<15 && frame.mips[level+1].y!=0) ++level;
-    from>>=level; to>>=level;
-    float farthest=3e38;
-    uint4 mip=frame.mips[level];
-    [loop] for(uint y=from.y;y<=to.y;++y)
-        [loop] for(uint x=from.x;x<=to.x;++x) farthest=min(farthest,pyramid[mip.x+y*mip.y+x]);
     float front=frame.screen.z>0 ? at.z+reach.z : reach.z-at.z;
-    return front<farthest;
+    return front<farthestIn(lo,hi);
 }
 // Leave out what the view does not see. In the first round, `later` says that last frame's depth hides it.
 bool gone(uint view,Entry e,float4 bounds,out bool later) {
@@ -432,44 +423,4 @@ void clusterIndices(uint3 at:SV_GroupID,uint thread:SV_GroupIndex) {
     indices[3*to+1]=name|((turned ? names>>16 : names>>8)&127);
     indices[3*to+2]=name|((turned ? names>>8 : names>>16)&127);
 }
-#endif
-
-// The farthest depth of ever larger squares of the picture. Farther is always smaller here.
-#ifdef PYRAMID
-[[vk::binding(4,0)]] RWStructuredBuffer<float> pyramid : register(u5);
-#ifdef FIRST
-#ifdef FOUR_SAMPLES
-[[vk::binding(10,0)]] Texture2DMS<float> depth : register(t6);
-#else
-[[vk::binding(10,0)]] Texture2D<float> depth : register(t6);
-#endif
-[numthreads(8,8,1)]
-void clusterDepth(uint2 p:SV_DispatchThreadID) {
-    uint4 mip=frame.mips[0];
-    if(any(p>=mip.yz)) return;
-    int2 last=int2(frame.screen.xy)-1;
-    float farthest=3e38;
-    [unroll] for(int i=0;i<4;++i) {
-        int2 q=min(int2(2*p)+int2(i&1,i>>1),last);
-#ifdef FOUR_SAMPLES
-        [unroll] for(int s=0;s<4;++s) { float d=depth.Load(q,s).x; farthest=min(farthest,frame.screen.z>0 ? d : -d); }
-#else
-        float d=depth.Load(int3(q,0)).x;
-        farthest=min(farthest,frame.screen.z>0 ? d : -d);
-#endif
-    }
-    pyramid[mip.x+p.y*mip.y+p.x]=farthest;
-}
-#else
-// Two levels in one step: a square of 4 by 4 for the second.
-[[vk::binding(11,0)]] ConstantBuffer<uint4> level : register(b1); // The level that is there.
-float finer(uint4 mip,uint2 p) { p=min(p,mip.yz-1); return pyramid[mip.x+p.y*mip.y+p.x]; }
-[numthreads(8,8,1)]
-void clusterDepth(uint2 p:SV_DispatchThreadID) {
-    uint4 from=frame.mips[level.x],to=frame.mips[level.x+1];
-    if(any(p>=to.yz)) return;
-    pyramid[to.x+p.y*to.y+p.x]=min(min(finer(from,2*p),finer(from,2*p+uint2(1,0))),
-                                   min(finer(from,2*p+uint2(0,1)),finer(from,2*p+1)));
-}
-#endif
 #endif

@@ -187,13 +187,9 @@ struct Varying {
 #endif
 };
 
-Varying vertex(Input v,uint instanceID,Transform vp) {
+Varying vertexOf(Input v,uint object,Transform vp) {
     Varying o;
-#if defined(WEB) || defined(CLUSTERS)
-    o.id=instanceID;
-#else
-    o.id=command.id+instanceID;
-#endif
+    o.id=object;
     Instance a=instances[o.id];
 #ifdef MATERIAL_VERTEX
     float3 before=moveVertex(v,a,o.id);
@@ -232,6 +228,13 @@ Varying vertex(Input v,uint instanceID,Transform vp) {
 #endif
 #endif
     return o;
+}
+Varying vertex(Input v,uint instanceID,Transform vp) {
+#if defined(WEB) || defined(CLUSTERS)
+    return vertexOf(v,instanceID,vp);
+#else
+    return vertexOf(v,command.id+instanceID,vp);
+#endif
 }
 
 struct Surface {

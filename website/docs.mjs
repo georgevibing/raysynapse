@@ -69,7 +69,7 @@ const sources = [
   ["Features", "Worlds", "terrain", "Terrain", "docs/terrain.md", "Ground from a height map."],
   ["Features", "Worlds", "lod", "Level of detail", "docs/lod.md", "Simpler models in the distance."],
   ["Features", "Worlds", "virtual-geometry", "Virtual geometry", "docs/virtual-geometry.md", "Scanned models and forests with millions of triangles."],
-  ["Features", "Worlds", "culling", "Culling", "docs/culling.md", "Skip what the camera cannot see."],
+  ["Features", "Worlds", "culling", "Culling", "docs/culling.md", "Skip what stands behind something else or outside the view."],
   ["Features", "Worlds", "weather", "Weather", "docs/weather.md", "Rain, snow, dust and fire as particles you can replay."],
   ["Features", "Effects", "gpu-particles", "GPU particles", "docs/gpu-particles.md", "Large numbers of particles simulated on the GPU."],
   ["Features", "Effects", "particle-batch", "Managed particles", "docs/particle-batch.md", "Particles the pipeline sorts and draws for you."],
