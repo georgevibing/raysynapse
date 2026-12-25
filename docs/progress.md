@@ -68,6 +68,25 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
 
+## See and fix sounds
+
+25 December 2026 · [See and fix sounds](sound-tools.md), `engine::sound` and the starter · Apple M5, WebAssembly, Chromium, a Windows build in CI · [How it works](engineering/how-it-works.md#see-and-fix-sounds)
+
+**Outcome.** One call says why a sound is silent, one lists all that plays, and both are in the JSON state. A saved sound file is heard in the running game.
+
+**Tested without a sound card.** Each reason in the guide is brought about and read back: a missing, broken, paused, turned down, distant and crowded out sound, a limit and an end. A file that is saved again plays from its next start, a new file is found, a repaired one works and a broken save leaves the old one.
+
+**Saved while the starter runs.** `examples/starter/review/live.mjs --web` in Chromium on an Apple M5: the game had a saved sound 0.1 seconds after the save. All other saves ended as before. Three shader saves took 2.3 to 6.3 seconds, over the 2 second budget, while other builds used the computer.
+
+| Apple M5, 100 sounds that play | C++ | WebAssembly |
+|---|---:|---:|
+| `voices()` | 0.014 ms | 0.022 ms |
+| `why()` | 0.011 ms | 0.018 ms |
+| `json()` | 0.021 ms | 0.033 ms |
+| `reload()` with 200 loaded files, none of them saved | 0.45 ms | 1.5 ms, in Node |
+
+**Not tested.** The time from a save to the sound on Windows. Saving from a sound editor that keeps the file open.
+
 ## Sounds that feel alive
 
 25 December 2026 · [Sounds that feel alive](sound-feel.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#sounds-that-feel-alive)

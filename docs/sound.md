@@ -79,7 +79,7 @@ if (sounds.state().status == sound::Status::blocked)
     hud.text("Click, tap or press a key for sound", {34, 195}, 18);
 ```
 
-`state()` also gives the reason in words, the speakers, the delay and the memory. `json()` gives the same to [tools and agents](agents.md).
+`sounds.why("jump")` says why [a sound is silent](sound-tools.md). `state()` also gives the reason in words, the speakers, the delay and the memory. `json()` gives the same to [tools and agents](agents.md).
 
 ## Cost
 
