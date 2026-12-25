@@ -101,7 +101,7 @@ function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlan
 add_library(all_recipes OBJECT ${cppFiles.join(' ')})
 target_compile_features(all_recipes PRIVATE cxx_std_23)
 target_include_directories(all_recipes PRIVATE "${templatePath}")
-target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::shaping engine::sound engine::input engine::physics engine::assets-stream)
+target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::shaping engine::sound engine::input engine::save engine::physics engine::assets-stream)
 ` : '';
 
   const cmake = `cmake_minimum_required(VERSION 3.28)
@@ -113,6 +113,7 @@ set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_SHAPING ON)
 set(ENGINE_BUILD_SOUND ON)
 set(ENGINE_BUILD_INPUT ON)
+set(ENGINE_BUILD_SAVE ON)
 set(ENGINE_BUILD_PHYSICS ON)
 set(ENGINE_BUILD_MATERIALS ON)
 add_subdirectory("${enginePath}" engine)
@@ -462,14 +463,14 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
   const cmakePath = join(project, 'CMakeLists.txt');
   let cmakeText = readFileSync(cmakePath, 'utf8');
   assert(cmakeText.includes('engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)'));
-  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input)'));
+  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)'));
   cmakeText = cmakeText.replace(
     'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)',
     'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nengine_stage_material(game NAME pulse SOURCE shaders/pulse.slang)\nengine_stage_material(game NAME marks SOURCE shaders/marks.slang)',
   );
   cmakeText = cmakeText.replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::assets-stream)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save engine::assets-stream)',
   );
   // day-and-night reads bounce light from the programs that the starter stages last, after every material.
   assert(cmakeText.includes('cmake_language(DEFER CALL engine_stage_diffuse_grid game)'));
@@ -542,6 +543,9 @@ class RecipeHarness final : public host::Game {
     PlayerControl playerCtrl;
     input::Actions chosenActions{*host::devices, actions()};
     ControlsMenu controlsMenu{chosenActions};
+    Progress progress;
+    std::optional<Saves> saves;
+    std::string steps; // What the recipes about saving said.
     raster::Controls tierControls;
     Pickups pickups;
     LevelZone zone;
@@ -637,6 +641,7 @@ class RecipeHarness final : public host::Game {
             out.flag("loadingShown", loadingFrames > 0);
         }
         if (mode == "load-a-level") out.flag("spawnFound", levelSpawn.found), out.integer("triggers", std::int64_t(levelTriggers));
+        if (mode == "settings-that-stay" || mode == "save-and-continue") out.text("steps", steps), out.integer("coins", progress.coins);
         if (mode == "save-screenshot") {
             writeShotMetadata(out, 7, "ok");
             out.flag("savedPng", savedPng);
@@ -695,6 +700,17 @@ class RecipeHarness final : public host::Game {
             if (tick == 2) controlsMenu.change(Do::copy);
             if (tick == 3) key(true);
             if (tick == 4) key(false);
+        } else if (mode == "save-and-continue") {
+            if (!saves) saves.emplace(progress);
+            if (saves->note != "" && !steps.ends_with(saves->note)) steps += (steps.empty() ? "" : ", ") + saves->note;
+            if (tick == 1) progress = {.position = {1, 0, 0}, .coins = 7, .opened = {"gate"}}, saves->save();
+            if (tick == 4) progress = {}, saves->resume();
+            saves->update(seconds);
+            position = progress.position;
+        } else if (mode == "settings-that-stay") {
+            if (tick == 1) host::settings().set("field of view", 200), host::settings().set("language", "el");
+            if (tick == 2) steps = std::to_string(int(loadChoices().fieldOfView)) + " " + loadChoices().language;
+            if (tick == 3) forgetChoices(), steps += ", " + std::to_string(int(loadChoices().fieldOfView)) + " " + loadChoices().language;
         } else if (mode == "input-key-pad-touch") {
             playerCtrl.step(input, seconds);
             position = playerCtrl.position;
@@ -924,6 +940,7 @@ class RecipeHarness final : public host::Game {
         }
         if (mode == "day-and-night" && effects.diffuseLight == gpu::DiffuseLight::shared)
             sharedDaylight = pipeline->diffuseLight() == gpu::DiffuseTechnique::surface;
+        if (saves) saves->drawn();
         if (mode == "save-screenshot" && tick == 2) {
             savedPng = saveScreenshot(*pipeline, content.parent_path() / "snap.png");
         }
@@ -951,6 +968,10 @@ export function assertRecipeFrame(state, r, native) {
   } else if (r.id === 'choose-controls') {
     assert(state.hud.lines.includes('copy: F'), `F was not chosen: ${JSON.stringify(state.hud.lines)}`);
     assert(state.hud.lines.includes('move: WASD'), JSON.stringify(state.hud.lines));
+  } else if (r.id === 'save-and-continue') {
+    assert.equal(state.game.steps, 'Saved, Welcome back'), assert.equal(state.game.coins, 7);
+  } else if (r.id === 'settings-that-stay') {
+    assert.equal(state.game.steps, '110 el, 60 en');
   } else if (r.id === 'add-and-move-light') {
     assert.equal(state.lights.localCount, 2, 'M9: lights.localCount must report 2 local lights');
   } else if (r.id === 'day-and-night') {
@@ -1244,8 +1265,8 @@ export function buildLoadingStateProject(projectDir, rendererRoot = root, placem
 
   const cmakePath = join(projectDir, 'CMakeLists.txt');
   const cmakeText = readFileSync(cmakePath, 'utf8').replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::assets-stream)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save engine::assets-stream)',
   );
   writeFileSync(cmakePath, cmakeText, 'utf8');
 

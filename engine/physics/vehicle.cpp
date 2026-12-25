@@ -84,17 +84,18 @@ const VehicleSettings& checked(const VehicleSettings& s) {
         refuse("The centre of the weight is no number");
     return s;
 }
-// A wheel rolls through triggers and through what its vehicle passes through.
+// A wheel rolls through triggers, through what its vehicle passes through and through what is no road.
 class Under final : public JPH::BodyFilter {
   public:
-    explicit Under(const JPH::Body& own) : own(own) {}
+    Under(const JPH::Body& own, Layers roads) : own(own), roads(roads.bits) {}
     bool ShouldCollide(const JPH::BodyID& id) const override { return id != own.GetID(); }
     bool ShouldCollideLocked(const JPH::Body& other) const override {
-        return !other.IsSensor() && own.GetCollisionGroup().CanCollide(other.GetCollisionGroup());
+        return !other.IsSensor() && (roads >> gameLayer(other.GetObjectLayer()) & 1) && own.GetCollisionGroup().CanCollide(other.GetCollisionGroup());
     }
 
   private:
     const JPH::Body& own;
+    std::uint32_t roads;
 };
 // A tyre with round shoulders. Jolt finds what it stands on, but takes any point along its width on flat ground, which
 // pulls to one side. This takes the one that belongs to the slope of the ground.
@@ -318,7 +319,7 @@ struct Vehicle::Rig final : Actor {
         }
         unmake();
         constraint = new JPH::VehicleConstraint(*slot.body, v);
-        under = std::make_unique<Under>(*slot.body);
+        under = std::make_unique<Under>(*slot.body, s.roads);
         const auto layer = slot.body->GetObjectLayer();
         JPH::Ref<JPH::VehicleCollisionTester> tester = new Tyre(layer);
         tester->SetBodyFilter(under.get());

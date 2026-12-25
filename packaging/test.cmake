@@ -13,7 +13,7 @@ endfunction()
 run("${CMAKE_COMMAND}" -S "${glm}" -B "${work}/glm"
     -DGLM_BUILD_LIBRARY=OFF -DGLM_BUILD_INSTALL=ON -DGLM_BUILD_TESTS=OFF)
 run("${CMAKE_COMMAND}" --install "${work}/glm" --config Release --prefix "${work}/deps")
-run("${CMAKE_COMMAND}" -S "${root}" -B "${work}/sdk" -DRAYSYNAPSE_INSTALL=ON
+run("${CMAKE_COMMAND}" -S "${root}" -B "${work}/sdk" -DRAYSYNAPSE_INSTALL=ON -DENGINE_BUILD_SAVE=ON -DCMAKE_BUILD_TYPE=Release
     -DBUILD_TESTING=OFF -DFETCHCONTENT_FULLY_DISCONNECTED=ON "-Dglm_DIR=${work}/deps/share/glm")
 run("${CMAKE_COMMAND}" --build "${work}/sdk" --config Release)
 run("${CMAKE_COMMAND}" --install "${work}/sdk" --config Release --prefix "${work}/original")
@@ -35,6 +35,16 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -S "${work}/projects/installed" -B "$
 if(status EQUAL 0 OR NOT error MATCHES "Missing component 'device'")
     message(FATAL_ERROR "Core-only install did not reject a missing device as expected: ${error}")
 endif()
+
+# Saved games, without a header that is not public.
+if(EXISTS "${prefix}/include/engine/save/storage.hpp")
+    message(FATAL_ERROR "The SDK has a header of engine::save that is not public")
+endif()
+file(COPY "${root}/packaging/save" DESTINATION "${work}/projects")
+run("${CMAKE_COMMAND}" -S "${work}/projects/save" -B "${work}/consumer-save" -DCMAKE_BUILD_TYPE=Release
+    "-DCMAKE_PREFIX_PATH=${prefix}" "-Dglm_DIR=${work}/deps/share/glm" -URaySynapse_DIR)
+run("${CMAKE_COMMAND}" --build "${work}/consumer-save" --config Release)
+run(ctest --test-dir "${work}/consumer-save" -C Release -V --no-tests=error)
 
 # Physics brings Jolt inside its own archive. A consumer sees neither its headers nor its name.
 set(jolt "${root}/out/core/_deps/jolt-src")

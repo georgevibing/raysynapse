@@ -631,6 +631,60 @@ void joints() {
     (void)ground;
 }
 
+void shifts() {
+    // The same moment in two worlds, and one of them moves by kilometres.
+    struct Place {
+        World world{rules()};
+        std::vector<Body> all;
+        Joint door;
+        std::optional<Character> hero;
+        Place() {
+            all.push_back(floor(world));
+            for (int i = 0; i < 4; ++i)
+                all.push_back(world.add(box({1, 1, 1}), {.at = {0, .5f + float(i), 0}}));
+            all.push_back(world.add(box({1, 2, .1f}), {.at = {5, 1.2f, 0}, .gravity = 0}));
+            door = world.join(all.back(), {}, Hinge{.at = {4.5f, 1, 0}});
+            world.motor(door, 1, 100);
+            all.push_back(world.add(box({3, .2f, 3}), {.at = {-6, 1, 0}, .motion = Motion::driven})); // A lift.
+            hero.emplace(world, CharacterSettings{.at = {-6, 1.1f, 0}});
+        }
+        void play(int from, int count, glm::vec3 origin) {
+            for (int i = from; i < from + count; ++i) {
+                world.drive(all.back(), {origin + glm::vec3(-6, 1 + float(i) * .01f, 0)});
+                world.update(frame);
+                news += world.contacts().size();
+            }
+        }
+        std::size_t news = 0;
+    };
+    Place still, moves;
+    still.play(0, 120, {});
+    moves.play(0, 120, {});
+    const auto save = moves.world.save();
+    const glm::vec3 by{-1024, 64, 512};
+    const auto awake = moves.world.stats().awake;
+    moves.news = still.news = 0;
+    moves.world.shift(by);
+    check(moves.world.origin() == by && moves.world.where(moves.all[4]).at == still.world.where(still.all[4]).at + by, "Everything is somewhere else");
+    check(moves.hero->where() == still.hero->where() + by && moves.hero->grounded(), "Who walks too");
+    check(moves.world.ray(by + glm::vec3(0, 20, 0), {0, -30, 0}).has_value() && !moves.world.ray({0, 20, 0}, {0, -30, 0}), "Questions find it there");
+    moves.world.update(0);
+    check(moves.world.stats().awake == awake, "Nothing woke up");
+    moves.play(120, 120, by);
+    still.play(120, 120, {});
+    float apart = 0;
+    for (std::size_t i = 0; i < still.all.size(); ++i)
+        apart = std::max(apart, glm::distance(moves.world.exact(moves.all[i]).at - by, still.world.exact(still.all[i]).at));
+    near(apart, 0, .01, "And goes on as the other one does");
+    near(std::cos(moves.world.value(moves.door) - still.world.value(still.door)), 1, 1e-3, "Also a door on the world");
+    near(glm::distance(moves.hero->exact() - by, still.hero->exact()), 0, .01, "And who stands on a lift");
+    check(moves.news == 0, "Without news");
+    check(moves.world.load(save) && moves.world.origin() == glm::vec3(0) && moves.world.exact(moves.all[0]).at.x == 0, "A save from before goes back there");
+    moves.play(120, 120, {});
+    check(moves.world.exact(moves.all[4]).at == still.world.exact(still.all[4]).at && moves.hero->exact() == still.hero->exact(), "To the last bit");
+    moves.world.shift({0, std::numeric_limits<float>::infinity(), 0});
+    check(moves.world.origin() == glm::vec3(0) && moves.world.problems().size() == 1, "Nowhere is no place");
+}
 void blasts() {
     World world(rules());
     floor(world);
@@ -1148,7 +1202,7 @@ int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
     const std::pair<const char*, void (*)()> all[]{{"shapes", shapes}, {"refusals", refusals}, {"falling", falling}, {"motions", motions}, {"walls", walls}, {"stacks", stacks},
-                                                   {"layers", layers}, {"questions", questions}, {"joints", joints}, {"blasts", blasts}, {"leaks", leaks}, {"pictures", pictures},
+                                                   {"layers", layers}, {"questions", questions}, {"joints", joints}, {"blasts", blasts}, {"shifts", shifts}, {"leaks", leaks}, {"pictures", pictures},
                                                    {"characters", characters}, {"sameness", sameness}};
     for (const auto& [name, test] : all) {
         if (count > 1 && std::string(arguments[1]) != name)

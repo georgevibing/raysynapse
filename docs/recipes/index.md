@@ -21,6 +21,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [fall-and-rise](fall-and-rise.md) — Flinch from a blow, fall as a ragdoll and get up again.
 - [drive-a-car](drive-a-car.md) — Drive a car with four wheels and let the camera follow.
 - [break-a-wall](break-a-wall.md) — Throw a ball through a wall and blow up the rest.
+- [float-and-swim](float-and-swim.md) — Drop crates into a lake with waves and swim through it.
 - [rewind-time](rewind-time.md) — Hold a key and everything that fell flies back.
 - [load-unload-level](load-unload-level.md) — Load a `.pack` zone and unload it to reclaim GPU memory.
 - [load-a-level](load-a-level.md) — Read the spawn point and triggers of the Blender level `game.json` names.
@@ -55,6 +56,8 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [echo-and-walls](echo-and-walls.md) — Give a cave an echo and muffle what is behind a wall.
 - [input-key-pad-touch](input-key-pad-touch.md) — Handle keyboard, gamepad and touch through `host::Input`.
 - [choose-controls](choose-controls.md) — Let the player press a new key or button for each action, and keep it.
+- [settings-that-stay](settings-that-stay.md) — Remember the volume, the field of view and the language.
+- [save-and-continue](save-and-continue.md) — Save by hand, by itself and when the player leaves, and continue there.
 - [pick-under-pointer](pick-under-pointer.md) — Cast a normalized camera ray and test live `Stage` object bounds.
 - [second-camera-monitor](second-camera-monitor.md) — Show another camera, a character or a mirror live in the HUD.
 - [follow-camera](follow-camera.md) — Trail the player, look around and glide to a second camera.

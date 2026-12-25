@@ -56,6 +56,7 @@ struct VehicleSettings {
     bool help = true;        // Turns less at speed, and keeps wheels from spinning and locking.
     float lean = .8f;        // Radians a bike leans at most.
     float tilt = 3.15f;      // Radians it can tip over at most. Above half a turn it can lie on its roof.
+    Layers roads{};          // What the wheels stand on. They roll through the rest, as through people who lie there.
     std::optional<glm::vec3> centre{}; // Of the weight, as the body sees it. Without it, low between the wheels.
 };
 

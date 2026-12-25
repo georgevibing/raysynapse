@@ -99,6 +99,42 @@ So row 4 stays open.
 
 **Not tried.** A laptop, a phone and another make of card.
 
+## Save games and settings
+
+25 December 2026 · `engine::save` · `raysynapse/save` · MacBook Air M5, native and WebAssembly, Chromium and Playwright WebKit, Firefox and Windows in CI · [How it works](engineering/how-it-works.md#save-games-and-settings)
+
+**Outcome.** One function for each type says what belongs to it, and the same function saves and loads. Saves have slots, a list with pictures, autosaves in turn, the copy before each one, and versions. Settings are a readable text beside them. The starter has both, and TypeScript has them under the same names.
+
+| Check | Result |
+|---|---|
+| A write that ends after each single step on the disk | The old save or the new one, never half of one |
+| 60,000 damaged packs and 120 damaged files, with memory checks | An error, or the copy before |
+| A browser page that is reloaded, closed or left while it saves | The last save is there |
+| Leaving while a save of 40 MB is still on its way | The save made on leaving is there at the next start |
+| Two tabs that save in one slot | The second one hears that it `changed` |
+| A storage that is full, closed or lost in between | The game goes on, and the answer says why |
+| All kinds of values of a script through C++ and back | Equal, to the last bit |
+
+**Speed.** Objects with eight fields: a number, two texts, a place, a turn, health, a switch and a count.
+
+| | Native | WebAssembly |
+|---|---:|---:|
+| Pack 10,000 objects, 0.7 MB | 1.1 ms | 1.4 ms |
+| Unpack them | 1.2 ms | 2.1 ms |
+| Pack 100,000 objects, 7.2 MB | 9.3 ms | 14.4 ms |
+| Unpack them | 9.4 ms | 21.2 ms |
+| Ask for one of 60 settings | 0.16 µs | 0.24 µs |
+
+A save of 40 MB in Chromium took 125 ms from the call to the answer, and no `update` took longer than 2.2 ms. In TypeScript 100,000 objects take 54 ms to copy, and then at most 6 ms at a time.
+
+**The picture for the list.** `host::picture()` in the starter game at 1280 × 720 in Chromium shows the frame with its HUD at 320 × 180. It takes 13 to 16 ms, because it waits until the graphics card has drawn the frame. Reading it on the processor took longer.
+
+**Compression.** The blocks are in the LZ4 format. The reference program reads ours and we read its. The 100,000 objects take 2.21 MB, 3% less than with the reference at its normal setting, in 5.4 ms against 4.3, and 2.6 ms against 1.1 to read.
+
+**Download.** With Brotli, 10 kB in a starter game that uses only the settings and 52 kB with saved games too. The TypeScript module has 73 kB. Half of it was there to print numbers, which the browser does now.
+
+**Not tried.** Safari itself, a phone, and the picture of a Direct3D 12 window on a real computer. CI takes the picture of an ordinary window.
+
 ## Text in every script
 
 25 December 2026 · `engine::shaping` · MacBook Air M5, native and WebAssembly, Chromium
@@ -145,6 +181,51 @@ So row 4 stays open.
 **Found on the way.** Swing limits of a limb that bends one way were across and along the wrong way round. A new shape for a body with joints moved the joints. Both are fixed and tested.
 
 **Limits.** The same fall of a ragdoll gives the same result only on one kind of computer, because clips use the sines of the compiler.
+
+## Play in Physics Yard
+
+25 December 2026 · [Physics Yard](../examples/physics-yard/README.md) · Apple M5, Chromium 1280 × 720 and 1600 × 900. CI builds the Windows player. Nobody has played it on a Windows computer yet
+
+**Outcome.** One example uses every part of the physics module: a character, ragdolls, a car, water, things that break, joints, a driven lift, saves and the debug shapes.
+
+| Check | Result |
+|---|---|
+| Up the stairs, over the platform, into the pond, through the glass, under the roof, at High | Seen in motion at 60 frames a second, 45 seconds of film |
+| 900 scripted frames with a throw, a bomb, a rewind and a fall, at Low, Medium and High | No error. 2.1 to 3.0 ms of processor time a frame in the middle. After the first frame the slowest is the bomb with 7.8 ms |
+| The crash with the car, wound back for 3.6 seconds | Everything is whole and stands where it stood |
+| A car at 36 km/h over three people of 70 kg who lie on the road | Climbs by 1.09 m. With `roads` that leave them out, by less than 1 cm |
+| The roof of 47 pieces | Stands by itself. A bomb at one pillar takes 12 pieces down, and a second one at the next pillar all of them |
+
+**Changed on the way.** `VehicleSettings::roads` is new, because the car took off on the first dummy it ran over. A packaged game with the physics module now carries the licence of Jolt Physics. It was missing in the list that `./dev package` writes.
+
+**Left as it is.** The feet of the player are placed on the steps by the example, with the [limbs](animation-graph.md#ik) of the animation graph and a ray below each foot. It is no part of the module.
+
+## Float, and move the world
+
+25 December 2026 · [Things that float](floating.md) and [Travel far](physics.md#travel-far), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#things-that-float)
+
+**Outcome.** A game can say where its water is and how its waves go, and everything that moves floats, sinks, drifts and splashes. A very large world can bring the player back to 0 without anything noticing.
+
+| Check | Result |
+|---|---|
+| Wood of 600, foam of 20 and iron of 7,800 kg a cubic metre | Six tenths under water, hardly dipped in, on the ground |
+| The lake sinks by 2 m and rises by 3 m | What slept on it wakes up and goes along |
+| A river of 2 m/s, and one that stops | A log drifts with it, and stops with it |
+| A ship of 60 t in waves 2 m high | Goes up and down by 1.1 m, leans by at most 11 degrees |
+| A boat of 1.5 t with a push of 5 kN | 6 m/s, steers and stays upright |
+| Someone walks off the shore | Swims with the head above the water, one splash or more |
+| 60 things in waves for 7 seconds, saved, changed, loaded and compared bit by bit | The same on ARM and in WebAssembly, and on x86 in CI |
+| A stack, a motor door, a rider on a lift, a broken wall and a raft on waves, moved by 0.5 to 2 km | Nothing wakes up or lets go. Two seconds later the stack, the door and the rider are within 1 cm of a world that stayed, and five seconds later the raft is within 2 cm |
+| A ragdoll that falls, beside one in a world that stays | 0.02 mm apart one step later. In half a second of tumbling that grows to 2 cm at most |
+
+| Things that float | Calm | With waves |
+|---|---|---|
+| 100 | 0.02 ms (0.01) | 0.02 ms (0.03) |
+| 1,000 | 0.11 ms (0.16) | 0.18 ms (0.27) |
+
+Milliseconds a step more than the same things without water, the best of 240 steps on one thread. The numbers in brackets are for WebAssembly. The download grows by 6 kB.
+
+**Changed on the way.** Water now slows what turns by the area that its ends sweep. Before, a boat with its rudder over spun like a leaf. `World::shift` also reaches what a ragdoll remembers, or one that stands still would have been pulled back to the old place.
 
 ## Break things
 

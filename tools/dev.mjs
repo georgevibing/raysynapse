@@ -127,6 +127,14 @@ export const TARGETS = Object.freeze({
     native: {make: "sound-walk", exe: "out/sound-walk/player/sound-walk.exe"},
     web: {make: "sound-walk-web", player: "out/sound-walk-web/player", server: "site"},
   },
+  "physics-yard": {
+    title: "Physics Yard",
+    summary: "A crash test dummy climbs, swims, drives through a wall, falls over and winds time back",
+    aliases: ["physics"],
+    guide: "examples/physics-yard/README.md",
+    native: {make: "physics-yard", exe: "out/physics-yard/player/physics-yard.exe"},
+    web: {make: "physics-yard-web", player: "out/physics-yard-web/player", server: "site"},
+  },
   hills: {
     title: "Hills",
     summary: "The robot walks over generated hills with a painted path, ground layers and tracks it leaves",
@@ -751,7 +759,7 @@ function modesOf(target) {
 export function usage(host) {
   const dev = launcher(host);
   const players = Object.entries(TARGETS)
-    .map(([name, t]) => `  ${name.padEnd(12)}${t.title}, ${modesOf(t).join(" and ")}`);
+    .map(([name, t]) => `  ${name.padEnd(14)}${t.title}, ${modesOf(t).join(" and ")}`);
   return [
     "RaySynapse dev launcher",
     "",
@@ -832,7 +840,7 @@ export function listTargets(host, ctx = createContext(host)) {
 function formatList(rows, host) {
   const lines = ["Players and the make targets behind them", ""];
   for (const row of rows) {
-    lines.push(`${paint(host, "bold", row.name.padEnd(12))}${row.title}${row.aliases.length ? ` (also ${row.aliases.join(", ")})` : ""}`);
+    lines.push(`${paint(host, "bold", row.name.padEnd(14))}${row.title}${row.aliases.length ? ` (also ${row.aliases.join(", ")})` : ""}`);
     for (const m of row.modes) {
       const state = !m.makeTarget ? paint(host, "yellow", "make target missing") : m.built ? paint(host, "green", "built") : "not built";
       lines.push(`  ${m.mode.padEnd(8)}make ${m.make.padEnd(18)}${state}${m.description ? `  ${paint(host, "dim", m.description)}` : ""}`);
@@ -881,7 +889,7 @@ export function formatDoctor(report, host) {
   lines.push("", "Players");
   for (const p of report.players) {
     const state = p.status === "can build" ? paint(host, "green", p.status) : p.status === "blocked" ? paint(host, "red", p.status) : paint(host, "yellow", p.status);
-    lines.push(`  ${p.name.padEnd(12)}${p.mode.padEnd(8)}${state}${p.detail ? `  ${p.detail}` : ""}`);
+    lines.push(`  ${p.name.padEnd(14)}${p.mode.padEnd(8)}${state}${p.detail ? `  ${p.detail}` : ""}`);
   }
   return lines.join("\n");
 }

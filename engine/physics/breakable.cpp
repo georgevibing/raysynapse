@@ -198,7 +198,7 @@ struct Breakables::Data {
         float age = 0;
         std::uint32_t number = 0; // In the order in which they broke off. 0 for what is left of the thing.
         float size = 1;           // Below 1 while it goes. Then it has no body and `last` is where it was.
-        Pose last{};
+        Pose last{};              // From the origin of the world.
     };
     struct Entry {
         std::uint32_t version = 0; // 0 while it is free.
@@ -411,7 +411,7 @@ struct Breakables::Data {
                 fresh[i].body = world->add(shapeOf(entry, fresh[i]), settings);
             } catch (const Full&) { // The pieces go at once.
                 inner.report("The world is full, so pieces of what broke are gone. Raise Settings::bodies, or give Breakables fewer pieces");
-                fresh[i].last = pose, fresh[i].size = .999f;
+                fresh[i].last = {pose.at - world->origin(), pose.turn}, fresh[i].size = .999f;
             }
             if (!held) {
                 fresh[i].number = ++numbers;
@@ -610,6 +610,7 @@ struct Breakables::Data {
     void go(Lump& lump) {
         if (world->alive(lump.body)) {
             lump.last = world->where(lump.body);
+            lump.last.at -= world->origin();
             world->remove(lump.body);
         }
         lump.body = {};
@@ -793,7 +794,9 @@ Pose Breakables::where(Thing thing, std::uint32_t piece) const {
     if (!entry || piece >= entry->lumpOf.size() || entry->lumpOf[piece] == none)
         return {};
     const auto& lump = entry->lumps[entry->lumpOf[piece]];
-    return (lump.size < 1 ? lump.last : data->world->where(lump.body)) * (lump.origin.inverse() * data->cracks(*entry).pieces[piece].pose);
+    auto last = lump.last;
+    last.at += data->world->origin();
+    return (lump.size < 1 ? last : data->world->where(lump.body)) * (lump.origin.inverse() * data->cracks(*entry).pieces[piece].pose);
 }
 float Breakables::size(Thing thing, std::uint32_t piece) const {
     const auto* entry = data->find(thing);

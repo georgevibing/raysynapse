@@ -253,6 +253,8 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `unsigned blast(glm::vec3 at, float radius, float impulse, const Filter& filter = {})` — Pushes everything within `radius` away. In the middle it gives `impulse` newton seconds to each square metre that faces it, so a pebble does not fly faster than a crate for being small.
 - `void gravity(glm::vec3 value)`
 - `glm::vec3 gravity() const`
+- `void shift(glm::vec3 by)` — Moves everything there is by so much, at once and without a trace: nothing wakes up, hits or lets go. Whole metres stay exact.
+- `glm::vec3 origin() const` — Where 0 of the beginning is now: the sum of all shifts.
 - `unsigned update(float seconds)` — Once a frame. `each` is called with the length of the step before every one, for what must act in all of them: forces, a character, input::Actions::step.
 - `template <std::invocable<float> Each> unsigned update(float seconds, Each&& each)`
 - `void step()` — One step, for a game that counts the time itself. Then where() and exact() are the same.

@@ -3827,3 +3827,215 @@ export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefin
 export declare const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;
 export declare const structs: readonly (readonly [name: keyof Structs, fields: readonly FieldRow[]])[];
 ```
+
+## Saves and settings, from raysynapse/save
+
+```ts
+/**
+ * How something went.
+ * - `good`
+ * - `recovered`: the newest copy of the save is damaged, and the one before it was loaded. Tell the player
+ * - `missing`: nothing is saved there
+ * - `damaged`: and no older copy is left
+ * - `newer`: a newer version of the game made it. It is not overwritten either
+ * - `changed`: another tab saved in the slot in the meantime. Ask the player, and save with `force`
+ * - `replaced`: not written, because a newer save for the same slot came before its turn
+ * - `noSpace`: what the browser gives to a site is full
+ * - `unavailable`: the browser refuses. In a private window that is normal
+ */
+export type Status = 'good' | 'recovered' | 'missing' | 'damaged' | 'newer' | 'changed' | 'replaced' | 'noSpace' | 'unavailable';
+export interface Result {
+    /** True for `good` and `recovered`. */
+    readonly ok: boolean;
+    readonly status: Status;
+    /** One sentence for a log, or for a player when nothing better is there. Empty when good. */
+    readonly message: string;
+}
+/** A small picture for the list. See {@link takePicture}. */
+export interface Picture {
+    readonly width: number;
+    readonly height: number;
+    /** Red, green, blue and alpha of each pixel, from the top left. */
+    readonly pixels: Uint8Array | Uint8ClampedArray;
+}
+/** What a list of saves shows. Reading it does not read the save. */
+export interface Facts {
+    readonly title?: string;
+    readonly place?: string;
+    /** Seconds. */
+    readonly played?: number;
+    /** @defaultValue 'manual' */
+    readonly kind?: 'manual' | 'quick';
+    readonly picture?: Picture | null;
+    /** Anything else. */
+    readonly more?: unknown;
+}
+/** One save in the list. */
+export interface Entry {
+    readonly slot: string;
+    readonly status: Status;
+    readonly title: string;
+    readonly place: string;
+    readonly played: number;
+    readonly kind: 'manual' | 'automatic' | 'quick';
+    readonly picture: Picture | null;
+    readonly more: unknown;
+    /** Milliseconds since 1970, as `Date.now()` gives them. */
+    readonly at: number;
+    /** `version` of the game that made it. */
+    readonly version: number;
+    /** In the browser's storage. */
+    readonly bytes: number;
+}
+export interface Loaded extends Result {
+    /** Null when nothing was loaded. */
+    readonly entry: Entry | null;
+    /** Empty when nothing was loaded. */
+    readonly parts: Parts;
+}
+export interface SavesOptions {
+    /** Saves are found by it, so never change it. */
+    readonly game: string;
+    /** Your name, so that two games with one name on the same site stay apart. Do not change it either. */
+    readonly studio?: string;
+    /** Keeps nothing after the page closes, for a test or a demo. @defaultValue false */
+    readonly memory?: boolean;
+    /** Raise it when older versions of the game can no longer read what this one saves. @defaultValue 1 */
+    readonly version?: number;
+    /** How many are kept in turn. @defaultValue 3 */
+    readonly autosaves?: number;
+    /** Keeps the save before each one, in case that is damaged. Takes twice the space. @defaultValue true */
+    readonly backup?: boolean;
+    /** Ask the browser to keep the saves, after the first one by hand. Firefox asks the player. @defaultValue true */
+    readonly persist?: boolean;
+    /** The page is hidden or closes, which may be the last moment. Save now, with one call that needs no `await`. */
+    readonly leaving?: () => void;
+    /** The address of the `dist` folder, when your bundler or server puts `raysynapse-save.wasm` somewhere else. */
+    readonly assetBase?: string | URL;
+}
+export interface SettingsOptions {
+    /** They are found by it, so never change it. */
+    readonly game: string;
+    /** Your name. Do not change it either. */
+    readonly studio?: string;
+    /** Another name has other settings. Small letters, digits, `-` and `_`. @defaultValue 'settings' */
+    readonly name?: string;
+    /** Reads and writes nothing, for a test. @defaultValue false */
+    readonly memory?: boolean;
+    /** The address of the `dist` folder, when your bundler or server puts `raysynapse-save.wasm` somewhere else. */
+    readonly assetBase?: string | URL;
+}
+/**
+ * What a save contains, each part under its name. Parts that did not change since the last save are not compressed
+ * again, so keep one object as long as the game runs, and give a large world a part for each region.
+ */
+export declare class Parts {
+    /**
+     * Copies the value now: numbers, texts, arrays, plain objects, Map, Set, Date, ArrayBuffer and typed arrays, in each
+     * other as you like. An object of a class comes back as a plain one with the same members. A function is an error.
+     */
+    put(name: string, value: unknown): this;
+    /** Undefined when there is no such part. */
+    get<T = unknown>(name: string): T | undefined;
+    has(name: string): boolean;
+    remove(name: string): boolean;
+    get names(): readonly string[];
+}
+/** The saves of one game. Make it once with {@link openSaves}. */
+export declare class Saves {
+    /** Empty ones to fill. */
+    parts(): Parts;
+    /**
+     * Save `parts`, or an object whose members become the parts. The values are copied before this returns, and the game
+     * never waits. A slot is a name of up to 64 small letters, digits, `-` and `_`. What the player calls the save is `title`.
+     * The promise tells how it went and is never rejected for a full or closed storage: look at `ok`.
+     */
+    save(slot: string, parts: Parts | Readonly<Record<string, unknown>>, facts?: Facts, { force }?: {
+        readonly force?: boolean;
+    }): Promise<Result>;
+    /** Into `auto-1`, `auto-2` and so on, over the oldest. Never over a save by hand. */
+    autosave(parts: Parts | Readonly<Record<string, unknown>>, facts?: Omit<Facts, 'kind'>): Promise<Result>;
+    load(slot: string): Promise<Loaded>;
+    /** Every save, the newest first. Empty when the storage is closed, which `status` says. */
+    list(): Promise<Result & {
+        readonly entries: readonly Entry[];
+    }>;
+    /** `restore` brings it back, until something else is saved there. */
+    remove(slot: string): Promise<Result>;
+    restore(slot: string): Promise<Result>;
+    /** Everything of this game, also what `restore` would bring back. */
+    removeAll(): Promise<Result>;
+    /** One save as one file, for a backup or another device. Give it to {@link offerFile}. */
+    take(slot: string): Promise<Result & {
+        readonly file: Uint8Array | null;
+    }>;
+    /** Put such a file into a slot. It is checked first. */
+    give(slot: string, file: Uint8Array | ArrayBuffer): Promise<Result>;
+    /** Something is being written. Show it. */
+    get busy(): boolean;
+    /** Seconds since the last good save, or since the start. */
+    get sinceSave(): number;
+    /** True when the browser promised to keep the saves also when it needs space. */
+    get persistent(): boolean;
+    /** What has begun is still written. */
+    dispose(): void;
+}
+/**
+ * Open the saves of your game. One call at the start is enough.
+ *
+ * ```ts
+ * const saves = await openSaves({ game: 'Night Harbour', studio: 'Pier Nine' });
+ * await saves.save('slot-1', { player, world }, { title: 'The old pier' });
+ * const { ok, message, parts } = await saves.load('slot-1');
+ * if (ok) player = parts.get('player');
+ * ```
+ */
+export declare function openSaves(options: SavesOptions): Promise<Saves>;
+/** What a setting can be: what JSON holds. */
+export type Setting = null | boolean | number | string | readonly Setting[] | {
+    readonly [name: string]: Setting;
+};
+/** A setting that starts with `0.8` can be any number later. */
+export type Kept<T extends Setting> = T extends boolean ? boolean : T extends number ? number : T extends string ? string : T;
+/** What a player chose, kept from one visit to the next. Open it with {@link openSettings}. */
+export declare class Settings {
+    /** `otherwise` when the player chose nothing, or when what is kept is of another type. */
+    get<T extends Setting>(name: string, otherwise: T): Kept<T>;
+    /** Written by itself, right after the function that calls this. */
+    set(name: string, value: Setting): void;
+    has(name: string): boolean;
+    /** Back to what the game starts with. */
+    remove(name: string): boolean;
+    clear(): void;
+    get names(): readonly string[];
+    /** Now. False when the browser refuses. */
+    write(): boolean;
+    /** All of them as text. */
+    get json(): string;
+    /** Take over all of them from such a text. False for anything else, and then nothing changes. */
+    replace(json: string): boolean;
+    /** What was wrong with the stored text, in sentences. */
+    get problems(): readonly string[];
+    dispose(): void;
+}
+/**
+ * Open the settings of your game. Everything is read here, so `get` never waits.
+ *
+ * ```ts
+ * const settings = await openSettings({ game: 'Night Harbour', studio: 'Pier Nine' });
+ * let volume = settings.get('volume', 0.8);
+ * settings.set('volume', 0.5);
+ * ```
+ */
+export declare function openSettings(options: SettingsOptions): Promise<Settings>;
+/**
+ * A small picture of the canvas for `Facts.picture`. Call it right after drawing, because a canvas forgets its
+ * picture then: `renderer.render(0); const picture = takePicture(renderer.canvas);`. It cuts the sides, or the top and
+ * the bottom, so that nothing is squeezed. Null when the canvas has no size yet.
+ */
+export declare function takePicture(canvas: HTMLCanvasElement | OffscreenCanvas, width?: number, height?: number): Picture | null;
+/** Download bytes as a file, such as one of {@link Saves.take}. */
+export declare function offerFile(name: string, file: Uint8Array): void;
+/** Let the player choose a file. Null when they choose none. Call it right after a click, or the browser refuses. */
+export declare const askForFile: () => Promise<Uint8Array | null>;
+```

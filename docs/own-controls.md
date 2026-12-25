@@ -12,7 +12,7 @@ player.listen(Do::jump, Source::keyboard); // Or Source::pad.
 // Once a frame, after player.update():
 if (const auto chosen = player.heard()) {
     player.bind(*chosen);
-    host::keep("controls", player.save());
+    host::settings().set("controls", player.save());
 }
 ```
 
@@ -21,10 +21,10 @@ While the player chooses, no action hears anything. Escape ends the wait, and so
 Load the choices when the game starts:
 
 ```cpp
-player.load(host::kept("controls"));
+player.load(host::settings().get("controls", ""));
 ```
 
-`host::keep` and `host::kept` are in every new game. They use the player's app data on Windows and the storage of the page in a browser. With your own host, write the text wherever your game keeps its files.
+`host::settings()` is in every new game. It keeps [what the player chose](saving.md#keep-what-the-player-chose) on Windows and in a browser. With your own host, make a `save::Settings` of your own.
 
 ### Handle a key that is taken
 
@@ -64,6 +64,6 @@ Nothing while nobody changes anything. A change takes a few microseconds. The sa
 - **"bind jump: Pad.leftStick" makes no sense here.** The action changed its type since, or the file was edited.
 - **An action of another version of your game** is not used and not lost. The next `save` writes its line again.
 - **`bind` returned false.** The action was changed after the player was asked. Ask again.
-- **Nothing is there after a restart.** `host::keep` returned false: the disk or the storage of the page is full or turned off.
+- **Nothing is there after a restart.** `host::settings().problems()` says why: the disk or the storage of the page is full or turned off.
 
 [Compiled example](recipes/choose-controls.md) · [How this was measured](progress.md#choose-controls-and-record-input) · [How it works](engineering/how-it-works.md#input)

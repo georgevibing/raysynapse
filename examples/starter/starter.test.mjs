@@ -464,6 +464,12 @@ test('every package carries the licences of what is built into it', (t) => {
   assert.deepEqual(writeNotices(join(project, 'plain'), { project, title: 'x', web: false, build: away }), []);
   assert.equal(existsSync(join(project, 'plain/licenses/BasisUniversal.txt')), false);
   assert.doesNotMatch(readFileSync(join(project, 'plain/licenses/NOTICES.txt'), 'utf8'), /Basis/);
+  // Jolt Physics is listed when the build has fetched it for the physics module.
+  mkdirSync(join(away, '_deps/jolt-src'), { recursive: true });
+  writeFileSync(join(away, '_deps/jolt-src/LICENSE'), 'Jolt terms');
+  assert.deepEqual(writeNotices(join(project, 'solid'), { project, title: 'x', web: false, build: away }), []);
+  assert.equal(readFileSync(join(project, 'solid/licenses/JoltPhysics.txt'), 'utf8'), 'Jolt terms');
+  assert.equal(existsSync(join(project, 'plain/licenses/JoltPhysics.txt')), false);
   // The same for a build without text.
   writeFileSync(join(away, 'CMakeCache.txt'), readFileSync(join(away, 'CMakeCache.txt'), 'utf8') + 'ENGINE_BUILD_TEXT:BOOL=OFF\n');
   assert.deepEqual(writeNotices(join(project, 'mute'), { project, title: 'x', web: false, build: away }), []);
@@ -1756,6 +1762,8 @@ test('starter CMake switches transcoder cleanly in both orders, rejects mismatch
     'add_library(engine::sound ALIAS engine_sound)',
     'add_library(engine_input INTERFACE)',
     'add_library(engine::input ALIAS engine_input)',
+    'add_library(engine_save INTERFACE)',
+    'add_library(engine::save ALIAS engine_save)',
     // Every staging function the template calls, so a new one cannot break this stub.
     ...[...new Set(readFileSync(join(template, 'CMakeLists.txt'), 'utf8').match(/\bengine_stage_\w+/g))]
       .map((name) => `function(${name} target)\nendfunction()`),

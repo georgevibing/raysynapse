@@ -35,6 +35,7 @@ template <class Body> int guarded(const char* phase, Body&& body) {
     } catch (...) {
         message = "Unknown failure";
     }
+    host::detail::running = nullptr;
     game.reset();
     return 0;
 }
@@ -59,11 +60,13 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned pre
         lastWidth = width;
         lastHeight = height;
         stateJson.clear();
+        host::detail::running = nullptr;
         game.reset();
         listener.reset();
         // An automated run plays its own script in place of the player.
         listener.emplace(host::quiet ? std::nullopt : std::optional(engine::input::Window{.canvas = "#view"}));
         game = host::createGame(config, "/content");
+        host::detail::running = game.get();
     });
 }
 EMSCRIPTEN_KEEPALIVE const char* gameTextureStats() {
@@ -114,6 +117,7 @@ EMSCRIPTEN_KEEPALIVE int stepGame(float seconds, unsigned width, unsigned height
         lastWidth = width;
         lastHeight = height;
         live.drawn();
+        host::keepSettings();
     });
 }
 // ./dev serves a page script that writes commands into /live and calls these. See live.hpp.

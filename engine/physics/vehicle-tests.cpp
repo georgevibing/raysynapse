@@ -208,6 +208,32 @@ void ground() {
     run(world, 5);
     check(slow.speed() < 8 && slow.wheel(2).material == Id(Mat::ice), "Ice does not hold: " + std::to_string(slow.speed()));
 }
+// Somebody lies on the road. Wheels that may not stand there do not climb.
+void people() {
+    enum class On : std::uint8_t { all, people, count };
+    float highest[2]{};
+    for (const bool over : {true, false}) {
+        World world({.layers = {{.id = On::people, .name = "people"}}});
+        world.add(box({400, 1, 400}), {.at = {0, -.5f, 0}, .motion = Motion::still});
+        for (int i = 0; i < 3; ++i)
+            world.add(capsule(1.7f, .15f), {.at = {0, .16f, 20 + 3.f * float(i)}, .turn = glm::angleAxis(1.5708f, vec3(0, 0, 1)), .layer = On::people, .mass = 70});
+        auto s = four();
+        if (!over)
+            s.roads = {On::all};
+        const auto body = chassis(world, {0, .05f, 0});
+        Vehicle car(world, body, s);
+        run(world, 1);
+        const float rest = world.exact(body).at.y;
+        for (int i = 0; i < 60 * 5; ++i) {
+            car.drive(car.speed() < 10 ? .7f : 0, 0);
+            world.update(frame);
+            highest[over] = std::max(highest[over], world.exact(body).at.y - rest);
+        }
+        check(world.exact(body).at.z > 25, "The car passes: " + std::to_string(world.exact(body).at.z));
+    }
+    std::printf("  Over people it climbs %.2f m, and %.2f m where they are no road\n", double(highest[1]), double(highest[0]));
+    check(highest[1] > .06f && highest[0] < .5f * highest[1], "Wheels climb only what is a road: " + std::to_string(highest[1]) + ", " + std::to_string(highest[0]));
+}
 void bike() {
     Road road;
     auto& world = road.world;
@@ -352,7 +378,7 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
-    for (const auto test : {stands, drives, turns, ground, bike, tracks, trailer, topples, same})
+    for (const auto test : {stands, drives, turns, ground, bike, tracks, trailer, topples, people, same})
         try {
             test();
         } catch (const std::exception& error) {

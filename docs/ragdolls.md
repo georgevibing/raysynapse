@@ -81,4 +81,4 @@ Fifty that fall at once take about 1.2 ms a step on one core, and 1.4 ms in a br
 - **A joint bends too far.** Its clips do so, or its name says nothing. Set `swing`, `aside` and `twist` of that part.
 - **The feet lag behind.** `doll.update` runs before `world.update`. Keep the order above.
 
-[Recipe](recipes/fall-and-rise.md) · [How this was measured](progress.md#add-ragdolls-and-vehicles) · [How it works](engineering/how-it-works.md#ragdolls)
+[Recipe](recipes/fall-and-rise.md) · [Example](../examples/physics-yard/README.md) · [How this was measured](progress.md#add-ragdolls-and-vehicles) · [How it works](engineering/how-it-works.md#ragdolls)

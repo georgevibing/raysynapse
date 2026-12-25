@@ -127,6 +127,14 @@ struct Character::Walker final : Actor, JPH::CharacterContactListener {
     };
     [[nodiscard]] JPH::ObjectLayer layer() const { return layerOf(s.layer, Kind::moving); }
 
+    void shift(glm::vec3 by) override {
+        if (!virtual_)
+            return;
+        virtual_->SetPosition(virtual_->GetPosition() + JPH::RVec3(to(by)));
+        before += by, now += by, ground.at += by;
+        const Others others(*world, body.slot); // What it stands on is where it was, seen from here.
+        virtual_->RefreshContacts(world->system.GetDefaultBroadPhaseLayerFilter(layer()), world->system.GetDefaultLayerFilter(layer()), others, {}, *world->scratch);
+    }
     void look() { // At the ground, without a move.
         const Others others(*world, body.slot);
         virtual_->RefreshContacts(world->system.GetDefaultBroadPhaseLayerFilter(layer()), world->system.GetDefaultLayerFilter(layer()), others, {}, *world->scratch);

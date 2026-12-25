@@ -267,7 +267,7 @@ class Ragdoll {
     // `at` is where the character stands, as Stage::where gives it. One scale for all axes. The rig and the world must
     // outlive the ragdoll.
     Ragdoll(World& world, const animation::Rig& rig, std::span<const RagdollPart> parts, const glm::mat4& at, const RagdollSettings& settings = {})
-        : world(&world), rig(&rig), list(parts.begin(), parts.end()), rules(settings), root(at) {
+        : world(&world), rig(&rig), list(parts.begin(), parts.end()), rules(settings), root(at), origin(world.origin()) {
         if (list.empty() || list[0].parent >= 0 || !mind.bind(rig))
             throw std::invalid_argument("Physics: The ragdoll needs the parts of its rig. See partsOf");
         for (std::size_t i = 1; i < list.size(); ++i)
@@ -297,7 +297,7 @@ class Ragdoll {
         leave();
         world = other.world, rig = other.rig, list = std::move(other.list), rules = other.rules, limbs = std::move(other.limbs), partOfBone = std::move(other.partOfBone);
         mind = std::move(other.mind);
-        shown = std::move(other.shown), weights_ = std::move(other.weights_), from = std::move(other.from), root = other.root, scale = other.scale;
+        shown = std::move(other.shown), weights_ = std::move(other.weights_), from = std::move(other.from), root = other.root, origin = other.origin, scale = other.scale;
         state_ = other.state_, muscle = other.muscle, tires = other.tires, time = other.time, length = other.length, quiet = other.quiet, here = std::exchange(other.here, false);
         flinch = other.flinch, flinchFor = other.flinchFor;
         other.limbs.clear();
@@ -310,6 +310,7 @@ class Ragdoll {
     [[nodiscard]] animation::Player& animation() { return mind; }
     // Where the character stands. Counts while it plays its clips.
     void place(const glm::mat4& at) {
+        settle();
         if (state_ != State::limp)
             root = at;
     }
@@ -379,6 +380,7 @@ class Ragdoll {
     // Back to its clips, which should already play the one that gets up from the floor. The character stands where this
     // says, so that the first pose of the clip lies as the ragdoll does. Place yours there.
     Pose rise(float seconds = .4f) {
+        settle();
         const auto stand = doll_detail::poseOf(root);
         if (state_ != State::limp)
             return stand;
@@ -413,6 +415,7 @@ class Ragdoll {
 
     // ---- Once a frame, after World::update ----
     void update(float seconds) {
+        settle();
         mind.advance(double(seconds));
         weights_.assign(mind.weights().begin(), mind.weights().end());
         for (auto& limb : limbs)
@@ -485,6 +488,7 @@ class Ragdoll {
     // once.
     [[nodiscard]] std::vector<std::byte> save() const {
         detail::Notes out;
+        const_cast<Ragdoll*>(this)->settle();
         const_cast<Ragdoll*>(this)->notes(out);
         return out.sealed();
     }
@@ -511,7 +515,7 @@ class Ragdoll {
         for (std::size_t i = 0; i < limbs.size(); ++i) // These never change.
             limbs[i].mass = next.limbs[i].mass, limbs[i].beyond = next.limbs[i].beyond, limbs[i].torque = next.limbs[i].torque;
         shown.swap(next.shown), from.swap(next.from), weights_.swap(next.weights_);
-        root = next.root, state_ = next.state_, here = clip.here;
+        root = next.root, origin = world->origin(), state_ = next.state_, here = clip.here;
         muscle = next.muscle, tires = next.tires, time = next.time, length = next.length, quiet = next.quiet, flinch = next.flinch, flinchFor = next.flinchFor;
         if (clip.held)
             mind.drive(next.pose_, weights_);
@@ -552,6 +556,7 @@ class Ragdoll {
     std::vector<float> weights_;
     std::vector<glm::mat4> all; // Bones as the model sees them.
     glm::mat4 root{1};
+    glm::vec3 origin{0}; // Of the world, when root was right.
     float scale = 1, height = 1;
     int headPart = 0, chestPart = 0;
     glm::vec3 chestFace{0, 0, 1};
@@ -675,6 +680,15 @@ class Ragdoll {
             bodies.push_back(std::exchange(limb.body, Body{}));
         world->remove(bodies);
         here = false;
+    }
+    void settle() { // World::shift moved the bodies. This moves what it remembers.
+        const auto by = world->origin() - origin;
+        if (by == glm::vec3(0))
+            return;
+        origin += by;
+        root[3] += glm::vec4(by, 0);
+        for (auto& limb : limbs)
+            limb.pose.at += by;
     }
     void wake() {
         quiet = 0;

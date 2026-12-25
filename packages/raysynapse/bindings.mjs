@@ -319,5 +319,36 @@ const inputs = {
   ],
 };
 
+// The save module. Its few options are written by hand in src/save.ts, because values cross as bytes there.
+const store = 'engine/save/store.hpp', choices = 'engine/save/settings.hpp', byHand = 'in src/save.ts';
+const saves = {
+  structs: [],
+  otherStructs: {
+    [store]: { Parts: byHand, Store: byHand, Result: byHand, Picture: byHand, Facts: byHand, Entry: byHand, Loaded: byHand },
+    [choices]: { Settings: byHand },
+  },
+  classes: [
+    {
+      cpp: 'engine::save::Parts', file: store,
+      methods: { put: 'Parts.put', get: 'Parts.get', packed: { ...skipped('bytes of your own are a Uint8Array in put'), overloads: 2 }, has: 'Parts.has', remove: 'Parts.remove', names: 'Parts.names', empty: skipped('names.length tells it'), clear: skipped('make new ones with Saves.parts') },
+    },
+    {
+      cpp: 'engine::save::Store', file: store,
+      methods: {
+        Store: { to: 'openSaves', overloads: 1 }, save: 'Saves.save', autosave: 'Saves.autosave', load: 'Saves.load', list: 'Saves.list', remove: 'Saves.remove', restore: 'Saves.restore', removeAll: 'Saves.removeAll',
+        take: 'Saves.take', give: 'Saves.give', update: skipped('Saves calls it while something is under way'), finish: skipped('a page cannot wait, and Saves goes on by itself'), leave: skipped('the page calls it when it is hidden'),
+        busy: 'Saves.busy', sinceSave: 'Saves.sinceSave', folder: skipped('a browser has none'), persistent: 'Saves.persistent',
+      },
+    },
+    {
+      cpp: 'engine::save::Settings', file: choices,
+      methods: {
+        Settings: 'openSettings', get: { to: 'Settings.get', overloads: 3 }, set: 'Settings.set', has: 'Settings.has', remove: 'Settings.remove', clear: 'Settings.clear', names: 'Settings.names',
+        update: skipped('Settings writes by itself after a change'), write: 'Settings.write', json: { to: 'Settings.json and Settings.replace', overloads: 2 }, problems: 'Settings.problems',
+      },
+    },
+  ],
+};
+
 // The WebAssembly modules of the package, each with its own table of options.
-export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp'] }, sound: sounds, input: inputs };
+export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp'] }, sound: sounds, input: inputs, save: saves };
