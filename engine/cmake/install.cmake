@@ -15,16 +15,19 @@ target_include_directories(engine-render INTERFACE "$<INSTALL_INTERFACE:${CMAKE_
 
 # Install only modules built in this configuration, including their header-only dependencies.
 set(_rs_dirs render world)
-foreach(module IN ITEMS assets animation stage materials editor text sound input device)
+foreach(module IN ITEMS assets animation stage materials editor text sound input physics device)
     if(TARGET engine-${module})
         list(APPEND _rs_dirs "${module}")
     endif()
 endforeach()
 install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|input/web$" EXCLUDE
-        REGEX "input/(backend|table|hid|hid-windows).hpp$" EXCLUDE)
+        REGEX "input/(backend|table|hid|hid-windows).hpp$" EXCLUDE REGEX "physics/internal.hpp$" EXCLUDE)
 if(TARGET engine-sound) # The library contains two readers of sound files.
     install(FILES sound/third-party/LICENSE.txt DESTINATION "${_rs_data}/licenses" RENAME sound.txt)
+endif()
+if(TARGET engine-physics) # The library contains Jolt Physics.
+    install(FILES "${jolt_SOURCE_DIR}/LICENSE" DESTINATION "${_rs_data}/licenses" RENAME physics.txt)
 endif()
 if(TARGET engine-text AND NOT TARGET engine-device)
     install(FILES device/hud.hpp DESTINATION "${_rs_headers}/device")
@@ -48,6 +51,9 @@ set(_rs_threads OFF)
 if(TARGET engine-sound AND NOT WIN32 AND NOT EMSCRIPTEN)
     set(_rs_threads ON)
 endif()
+if(TARGET engine-physics AND NOT EMSCRIPTEN)
+    set(_rs_threads ON)
+endif()
 if(TARGET engine-assets-stream)
     # The source tree normally builds this optional library only if a host links it.
     set_property(TARGET engine-assets-stream PROPERTY EXCLUDE_FROM_ALL OFF)
@@ -58,7 +64,7 @@ if(TARGET engine-assets-stream)
 endif()
 set(_rs_modules)
 foreach(module IN ITEMS render assets assets-stream animation stage materials material-io
-                        material-editor editor text sound input device upscale)
+                        material-editor editor text sound input physics device upscale)
     if(TARGET engine-${module})
         set_property(TARGET engine-${module} PROPERTY EXPORT_NAME "${module}")
         install(TARGETS engine-${module} EXPORT RaySynapseTargets

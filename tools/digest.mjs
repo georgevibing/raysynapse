@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 400,
-  totalMaxLines: 2700, // An agent reads the index and one or two pages, never all.
+  totalMaxLines: 3100, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -150,6 +150,16 @@ export const MODULES = Object.freeze([
     headers: ['engine/input/input.hpp', 'engine/input/controls.hpp', 'engine/input/keys.hpp', 'engine/input/shape.hpp'],
     skipSymbols: new Set(['keys', 'KeyInfo', 'info', 'keyFromScan', 'keyFromCode', 'shape', 'Shape', 'presses', 'shapeAxis', 'pressedAt']),
     note: 'The table of keys with their codes is in `engine/input/keys.hpp`.',
+  },
+  {
+    id: 'physics',
+    title: 'Physics',
+    target: 'engine::physics',
+    include: '#include <engine/physics/physics.hpp>',
+    summary: 'Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, characters that walk, and levels that are solid.',
+    headers: ['engine/physics/physics.hpp', 'engine/physics/shapes.hpp', 'engine/physics/character.hpp', 'engine/physics/scene.hpp', 'engine/physics/stage.hpp'],
+    skipSymbols: new Set(),
+    note: 'Without a stage, `physics.hpp` alone needs only GLM.',
   },
   {
     id: 'sound',

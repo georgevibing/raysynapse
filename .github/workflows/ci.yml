@@ -40,7 +40,7 @@ jobs:
       - name: Configure, build and test C++23 CPU core
         shell: bash
         run: |
-          cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_TEXT=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_TEXT=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_PHYSICS=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build out/core --config Release --parallel
           ctest --test-dir out/core -C Release --output-on-failure --no-tests=error
 
@@ -51,9 +51,9 @@ jobs:
       - name: Test loading, spawning, golden fixtures and fuzz stability on the CPU
         shell: bash
         run: |
-          cmake -S . -B out/stage -DBUILD_TESTING=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/stage --config Release --parallel --target engine-stage-tests golden-assets-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
-          ctest --test-dir out/stage -C Release -R "engine-stage-tests|golden-assets-tests|golden-v2-tests|tool-revision-tests|engine-pack-stability-tests|engine-stability-tests|engine-environment-tests|engine-material-tests|engine-material-io-tests" --output-on-failure --no-tests=error
+          cmake -S . -B out/stage -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/stage --config Release --parallel --target engine-stage-tests engine-physics-stage-tests golden-assets-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
+          ctest --test-dir out/stage -C Release -R "engine-stage-tests|engine-physics-stage-tests|golden-assets-tests|golden-v2-tests|tool-revision-tests|engine-pack-stability-tests|engine-stability-tests|engine-environment-tests|engine-material-tests|engine-material-io-tests" --output-on-failure --no-tests=error
 
       - name: Build and run first-frame example
         shell: bash
@@ -494,6 +494,40 @@ jobs:
         run: |
           page="$(dirname "$(find out/input-web -name engine-input-page.html)")"
           PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" ENGINE_INPUT_PAGE="$page" node --test engine/input/web/page.test.mjs
+
+  physics-web:
+    name: Physics in WebAssembly
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Install the pinned Emscripten
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          test "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+
+      - name: Get the same result as every other platform
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B out/physics-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/physics-web --target engine-physics-tests
+          ctest --test-dir out/physics-web -R engine-physics-tests -V --no-tests=error
 
   agent-linux-no-gpu:
     name: Agent check on Linux without GPU (software WebGPU, parked)

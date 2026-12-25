@@ -6,7 +6,7 @@
 
 **RaySynapse is a C++23 renderer for real-time 3D games.** Build a Windows game with **Direct3D 12** and a playable browser version with **WebGPU** from the same C++ code, meshes, animations and Slang shaders.
 
-You own the game loop, input, physics and art direction. Give RaySynapse a scene, move the camera and update your objects. It handles culling, drawing, lighting, shadows and post-processing.
+You own the game loop, the rules and the art direction. Give RaySynapse a scene, move the camera and update your objects. It handles culling, drawing, lighting, shadows and post-processing.
 
 [**Play Night Shift**](https://raysynapse.com/night-shift/?pipeline) · [Start a game](#start-a-game) · [Choose an API](../docs/game-api.md) · [Try your model](https://raysynapse.com/studio/) · [Watch the reel](https://raysynapse.com/media/raysynapse.mp4) · [Docs](https://raysynapse.com/docs/)
 

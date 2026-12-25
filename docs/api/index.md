@@ -7,7 +7,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | Module | Target | Lines | Summary |
 |---|---|---:|---|
 | [host](host.md) | `starter template` | 212 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
-| [stage](stage.md) | `engine::stage` | 284 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
+| [stage](stage.md) | `engine::stage` | 286 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
 | [pipeline](pipeline.md) | `engine::device` | 398 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
 | [volumes](volumes.md) | `engine::device` | 106 | Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState. |
 | [device](device.md) | `engine::device` | 137 | Direct forward Device, Lighting, Config, TextureStats, UASTC pre-transcoding, Hud composition, RenderTarget and FrameStats. |
@@ -17,6 +17,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | [animation](animation.md) | `engine::animation` | 199 | Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment(). |
 | [text](text.md) | `engine::text` | 38 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. |
 | [input](input.md) | `engine::input` | 242 | Actions of a player from keyboard, mouse, gamepads and touch: presses, holds, sticks, camera turns, sets, prompts, rumble and the devices behind them. |
+| [physics](physics.md) | `engine::physics` | 399 | Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, characters that walk, and levels that are solid. |
 | [sound](sound.md) | `engine::sound` | 321 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
 | [assets](assets.md) | `engine::assets + engine::assets-stream` | 87 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
 | [gameplay](gameplay.md) | `engine::render` | 74 | Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops. |

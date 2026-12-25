@@ -101,7 +101,7 @@ function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlan
 add_library(all_recipes OBJECT ${cppFiles.join(' ')})
 target_compile_features(all_recipes PRIVATE cxx_std_23)
 target_include_directories(all_recipes PRIVATE "${templatePath}")
-target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::assets-stream)
+target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::physics engine::assets-stream)
 ` : '';
 
   const cmake = `cmake_minimum_required(VERSION 3.28)
@@ -113,6 +113,7 @@ set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_TEXT ON)
 set(ENGINE_BUILD_SOUND ON)
 set(ENGINE_BUILD_INPUT ON)
+set(ENGINE_BUILD_PHYSICS ON)
 set(ENGINE_BUILD_MATERIALS ON)
 add_subdirectory("${enginePath}" engine)
 ${objBlock}

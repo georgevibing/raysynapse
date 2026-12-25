@@ -2,6 +2,39 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Add physics
+
+25 December 2026 · [Bodies](physics.md), [characters](walking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#physics)
+
+**Outcome.** A game can add bodies, joints, triggers, questions and a character that walks, with the same code on Windows and in the browser. **Nobody has played it on a real Windows computer yet.** CI compiles it there and runs all tests.
+
+| Check | Result |
+|---|---|
+| A ball, a box and a stick at up to 400 m/s against a floor of 1 cm, a mesh and a height field, 9,000 random throws | None went through |
+| Ten boxes on each other for a minute | At rest within a second, moved by 1.2 cm at most |
+| A character on stairs of 20 cm | 3.00 m/s all the way, and `where()` without a jump |
+| On a lift that starts, stops and turns | Its place on the lift is exact |
+| Slopes up to and above the limit, edges, ceilings, crates, a doorway while crouched | As the guide says |
+| 36,000 bodies added and removed | No memory lost |
+| Rays from other threads during steps | No wrong answer |
+| Wrong shapes, settings, joints and level properties | Refused with a message that names the fix |
+| 400 bodies, joints and a character for 5 seconds, compared bit by bit | The same on ARM, x86 and WebAssembly, with 1 and 4 threads |
+
+**Time of one step**, half of 300 steps are faster. All bodies lie in one pile and none may rest, which a game rarely has:
+
+| Bodies | Touching pairs | M5, one thread | M5, five threads | WebAssembly |
+|---|---|---|---|---|
+| 100 | 153 | 0.10 ms | 0.08 ms | 0.12 ms |
+| 1,000 | 2,058 | 1.8 ms | 1.0 ms | 2.2 ms |
+| 5,000 | 11,290 | 11.2 ms | 5.0 ms | 13.3 ms |
+
+One character on uneven ground of 20,000 triangles takes 0.004 ms, fifty take 0.14 ms, and 0.16 ms in WebAssembly.
+
+**Download.** A program with a world, a joint and a character grows by 813 kB, which are 171 kB with Brotli and 230 kB with gzip.
+
+**Memory.** 33 MB for a default world after its first steps, of which most is room for 16,384 touching pairs. 14 MB with 2,000 bodies and 4 MB with 500.
+
+**Limits.** A tower of ten boxes that may never rest sways by up to 14 cm at its top. It stands. Fast bodies can skip a trigger. A page has no threads, because the site sends no isolation headers.
 ## Input in the TypeScript package
 
 25 December 2026 · `raysynapse/input` · MacBook Air M5, Chromium and Playwright WebKit

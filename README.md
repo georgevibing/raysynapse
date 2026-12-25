@@ -32,7 +32,7 @@
 
 ## Why RaySynapse
 
-- **You keep your game.** The loop, input, physics and art direction stay yours. Hand RaySynapse a scene and a camera each frame. It culls, lights, shadows and finishes the image.
+- **You keep your game.** The loop, the rules and the art direction stay yours. Hand RaySynapse a scene and a camera each frame. It culls, lights, shadows and finishes the image.
 - **Ship to a link.** The same C++ and the same Slang shaders build a Windows executable and a WebGPU page. Players open it without installing anything.
 - **A playable game in three commands.** The starter comes with an animated character, sun shadows, text, keyboard, gamepad and touch input, live reload and packaging.
 - **Blender is the level editor.** Export a scene with its lights, cameras and instances. Save again and the running game updates.
@@ -72,7 +72,7 @@ Everything runs on both Direct3D 12 and WebGPU. A new game starts with the first
 | **Materials** | glTF materials, compressed textures, [surface and vertex shaders in Slang](docs/shaders.md) | [Glass, cloth sheen and brushed metal](docs/surfaces.md#glass-cloth-and-brushed-metal) |
 | **Characters** | Skeletal animation and an [animation graph](docs/animation-graph.md) with blending and IK | [Skinning on the GPU](docs/skinning.md) for crowds |
 | **World** | [Blender levels](docs/levels.md) with instances, lights and cameras | [Terrain](docs/terrain.md), [level streaming](docs/streaming.md), [particles](docs/gpu-particles.md) |
-| **Game kit** | [Text](docs/text.md), [input](docs/input.md), [quality tiers picked per device](docs/reach.md), live reload, packaging | A second camera view, frame and pass timings |
+| **Game kit** | [Text](docs/text.md), [input](docs/input.md), [physics](docs/physics.md), [quality tiers picked per device](docs/reach.md), live reload, packaging | A second camera view, frame and pass timings |
 
 The [feature matrix](docs/features.md) lists every option with its cost, its limit and what it cannot be combined with.
 
@@ -116,7 +116,7 @@ Stock-pipeline examples use only what a new game gets. The worlds add their own 
 | Desktop Chromium browsers | WebGPU | Supported |
 | Phones and other WebGPU browsers | WebGPU | Runs where the browser provides WebGPU. Test your device. |
 
-Browser rendering is WebGPU only. A browser without it gets clear guidance before any game data downloads. There is no native mobile or console backend, and no visual editor or physics engine. [Read the limits](docs/fit.md#limits) before you commit.
+Browser rendering is WebGPU only. A browser without it gets clear guidance before any game data downloads. There is no native mobile or console backend, and no visual editor. [Read the limits](docs/fit.md#limits) before you commit.
 
 ## Project status
 

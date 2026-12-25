@@ -1785,6 +1785,36 @@ Through Steam every gamepad looks like one for Xbox. Steam writes a file that sa
 
 **Without a window.** With no window and no canvas there is no backend. Tests, replays and games with a window library post their own events. The scripted runs of the starter do that, so they cannot hear a real key.
 
+## Physics
+
+Guides: [Bodies that fall and collide](../physics.md) and [A character that walks](../walking.md).
+
+**Jolt behind our own interface.** [jolt.cmake](../../engine/physics/jolt.cmake) fetches one release by its hash and compiles its files into `engine::physics`. No public header names a type of it, so a game sees neither its headers nor its flags, and a later version changes nothing for a game.
+
+**The same result everywhere.** Jolt is built for equal results: no fused multiply and add, its own sine and square root, and one order of work whatever the number of threads. Our own code follows the same rules. A test runs 400 bodies, joints and a character for five seconds and compares one number, made of the bits of every place and speed, on ARM, x86 and WebAssembly, with one thread and with several. The authors of Jolt put the cost at 8% of the time of a step.
+
+**Equal steps, smooth places.** `update` counts the time and takes whole steps. Each body keeps its place before and after the last step, and `where` blends the two. So what is drawn is up to one step old. A body that `place` moved does not blend.
+
+**Handles.** A body is a slot, a version and a number of its world. A call with a body that is gone, or that belongs to another world, finds a different version and returns false. The slot is the number of the body in Jolt too, so no table stands between them.
+
+**Fast bodies.** Jolt sweeps a fast body along its way, but only its shape as it is turned at the start, and not when it spins. So after each step a ray goes from the old to the new centre of each body that moved. If it crosses something that stands still, the body goes back to where the ray hit. 9,000 random bodies at up to 400 m/s all stayed above a floor 1 cm thick.
+
+**Edges inside a floor.** A box that slides over a mesh can catch on the edge between two triangles. Jolt can remove those contacts at the cost of memory and time, so this is only on for meshes, heights and compounds, and not for the pile of boxes on top of them.
+
+**Contacts as news.** Jolt calls back from several threads and for each pair of parts. The world collects this, merges it by pair of bodies and sorts it. A game hears `began` once, `hit` when the two come together again faster than 1 m/s, and `ended` once.
+
+**Characters.** The character is not a body that is pushed. It is a capsule that is swept along its wish and slides along what it meets. Some rules keep it calm:
+
+- It moves in the frame of the ground below it. After the step it is carried by the way that this ground really went, so it stands still on a lift to the last digit.
+- The slope of the ground before it sets the vertical speed, so 4 m/s are 4 m/s uphill, downhill and on stairs.
+- On its round lower end a steep contact can be the edge of a flat step. Then it counts as ground.
+- When the ground falls away by less than `stair`, it is put down on it. After a jump it is not.
+- `where` lags behind a stair and catches up within `smooth` seconds.
+
+**Memory.** Jolt needs scratch memory in each step. One block grows to the most that was ever needed and is used again, because asking the system in every step made eight threads slower than one.
+
+**Levels.** `LevelBodies` splits the work: reading the nodes, making the shapes and adding the bodies. Shapes take the time, belong to no world and can be made on any thread. Bodies are added in batches that are sorted into the search tree at once.
+
 ## Quality tiers and touch
 
 Guide: [Choose quality and use touch controls](../reach.md).
