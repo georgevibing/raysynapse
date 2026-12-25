@@ -30,8 +30,8 @@ export function checkCulling(dir) {
     console.log(`${on.padEnd(18)} ${count} pixels differ up to ${most}, ${state.hidden} of ${state.tested} hidden, ${state.triangles} triangles`);
     if (count) failures.push(`${on} is not the picture without it: ${count} pixels up to ${most}`);
     if (state.technique !== 'occlusion' || state.reason || !state.bytes) failures.push(`${on}: ${JSON.stringify(state)}`);
-    // A view that gains little rests between two tests, and then its picture proves nothing.
-    if (!on.endsWith('-turn') && !(state.triangles > .5 * images.get(on).width * images.get(on).height)) failures.push(`${on} rests: ${JSON.stringify(state)}`);
+    // A view that gains little rests between two tests, and then its picture proves nothing. The larger hidden::COST.
+    if (!on.endsWith('-turn') && !(state.triangles > 2 * images.get(on).width * images.get(on).height)) failures.push(`${on} rests: ${JSON.stringify(state)}`);
     if (on.endsWith('-further') && !(state.hidden >= .25 * state.tested && state.tested > 40)) failures.push(`${on} hides little: ${JSON.stringify(state)}`);
     if (states[off].technique !== 'view' || !states[off].reason.includes('is off') || states[off].hidden) failures.push(`${off}: ${JSON.stringify(states[off])}`);
     if (before?.split('-')[0] === on.split('-')[0] && apart(before, on).count < 5000) failures.push(`${on} shows what ${before} shows`);

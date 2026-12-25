@@ -1173,14 +1173,14 @@ roomcheck::Images& roomImages() {
     return images;
 }
 std::unique_ptr<densecheck::Browser> dense;
-extern "C" EMSCRIPTEN_KEEPALIVE int denseOpen(int clusters, int culling, int most, int images) try {
+extern "C" EMSCRIPTEN_KEEPALIVE int denseOpen(int clusters, int culling, int most, int images, int medium) try {
     static int room = 0;
     if (!dense || room != images) {
         dense.reset();
         dense = std::make_unique<densecheck::Browser>(std::uint64_t(images) << 20);
         room = images;
     }
-    dense->open(clusters != 0, culling != 0, unsigned(most));
+    dense->open(clusters != 0, culling != 0, unsigned(most), medium != 0);
     return 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
@@ -1801,8 +1801,11 @@ int terrainMain(const fs::path& root, const fs::path& out, bool debug) {
 }
 
 int main(int argc, char** argv) try {
-    if (argc == 3 && std::string_view(argv[2]) == "--dense-film") {
-        densecheck::draw(fs::absolute(argv[0]).parent_path(), fs::path(argv[1]), false, true);
+    // Both take the largest error on screen as a last argument. See Stage::detail().
+    const bool dense = (argc == 3 || argc == 4) && std::string_view(argv[2]).starts_with("--dense-");
+    const float denseDetail = dense && argc == 4 ? std::stof(argv[3]) : 1.f;
+    if (dense && std::string_view(argv[2]) == "--dense-film") {
+        densecheck::draw(fs::absolute(argv[0]).parent_path(), fs::path(argv[1]), false, true, denseDetail);
         return 0;
     }
     if (argc == 3 && std::string_view(argv[2]) == "--dense-travel") {
@@ -1835,8 +1838,8 @@ int main(int argc, char** argv) try {
         lobecheck::motionCost(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]));
         return 0;
     }
-    if (argc == 3 && std::string_view(argv[2]) == "--dense-cost") {
-        densecheck::cost(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]));
+    if (dense && std::string_view(argv[2]) == "--dense-cost") {
+        densecheck::cost(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]), denseDetail);
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--temporal-cost") {
@@ -1934,7 +1937,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if (denseScene) {
-        densecheck::draw(fs::absolute(argv[0]).parent_path(), out, debug, false);
+        densecheck::draw(fs::absolute(argv[0]).parent_path(), out, debug, false, 1);
         return 0;
     }
     if (eyeScene) {

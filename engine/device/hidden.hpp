@@ -46,14 +46,22 @@ static_assert(sizeof(Constants) == 352);
 enum Part : unsigned { DRAWN, ADDED, SHOWS, PARTS };
 enum Count : unsigned { OBJECTS, TRIANGLES, BOXES, COUNTS = 4 }; // BOXES is how many it tested.
 
-// Whether the next frame of a view tests its objects. The test costs about as much as it takes to draw a triangle
-// for every two pixels. Where the last one found fewer to leave out, the view rests, because the picture is the
-// same without it.
+// What a test costs: as much as drawing this many triangles for each pixel. The first is for a view without virtual
+// geometry, and the second for one that has the depth pyramid anyway. A browser also pays for every indirect draw
+// of the second round, even for an empty one.
+#ifdef __EMSCRIPTEN__
+constexpr float COST = 2, COST_BESIDE_CLUSTERS = 2;
+#else
+constexpr float COST = .5f, COST_BESIDE_CLUSTERS = 0;
+#endif
+
+// Whether the next frame of a view tests its objects. Where the last test found fewer triangles to leave out than it
+// costs, the view rests, because the picture is the same without it.
 struct Pace {
     unsigned rested = 0;
-    // `last` are the counts of the last test that has come back. `free` when the depth pyramid is there anyway.
-    [[nodiscard]] bool tests(std::span<const unsigned> last, std::uint64_t pixels, bool free) {
-        const bool gains = free || !last[BOXES] || last[TRIANGLES] >= pixels / 2;
+    // `last` are the counts of the last test that has come back, `cost` one of the above.
+    [[nodiscard]] bool tests(std::span<const unsigned> last, std::uint64_t pixels, float cost) {
+        const bool gains = !last[BOXES] || float(last[TRIANGLES]) >= cost * float(pixels);
         rested = gains || rested + 1 >= REST ? 0 : rested + 1;
         return !rested;
     }

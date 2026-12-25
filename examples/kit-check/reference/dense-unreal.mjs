@@ -1,20 +1,24 @@
 // Draw and time the dense comparison with an installed Unreal Engine 5.9:
-//   node dense-unreal.mjs <Unreal folder> <folder of dense-scene.mjs> [unreal | unreal-lods | unreal-full | unreal-lods-full | unreal-every]
+//   node dense-unreal.mjs <Unreal folder> <folder of dense-scene.mjs> [unreal | unreal-lods | unreal-full | unreal-lods-full | unreal-every][-film]
 // `unreal` has the settings of a new project: Nanite and virtual shadow maps. `unreal-lods` has neither, and
 // switches detail levels that Unreal makes, with sun cascades. Both leave out what ours leaves out: bounce
 // light, reflections and ambient occlusion. `unreal-full` asks Nanite for the finest detail it gives, which is not every
 // triangle of `scan`. `unreal-every` draws all of them without Nanite, with the same shadows.
-// Writes <name>-<shot>-<frame>.png, the same as linear light in .f32 for dense-compare.mjs, and the profile into <name>.log.
+// With -film, as in unreal-film, it only writes the first 60 frames of each path, <name>-<shot>-<frame>.exr.
+// Otherwise it writes <name>-<shot>-<frame>.png, the same as linear light in .f32 for dense-compare.mjs, and the profile into <name>.log.
 // A folder that holds <name>-done.f32 already is only read again.
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { exit } from 'node:process';
 import { draw } from './unreal.mjs';
 
-const [, , engine, folder, name = 'unreal'] = process.argv, nanite = !name.includes('lods'), full = name.endsWith('full'), every = name.endsWith('every');
+const [, , engine, folder, name = 'unreal'] = process.argv, film = name.endsWith('-film');
+const kind = film ? name.slice(0, -5) : name, nanite = !kind.includes('lods'), full = kind.endsWith('full'), every = kind.endsWith('every');
 if (!existsSync(join(resolve(folder), `${name}-done.f32`))) draw(engine, folder, {
-  script: 'dense-unreal.py', name, shots: ['done'], options: { nanite, full, every }, frames: 60,
+  script: 'dense-unreal.py', name, shots: ['done'], options: { nanite, full, every, film }, frames: 60,
   settings: ['r.AntiAliasingMethod=4', `r.Nanite.ProjectEnabled=${nanite}`, ...(full ? ['r.Nanite.MaxPixelsPerEdge=0.05'] : []), `r.Shadow.Virtual.Enable=${nanite ? 1 : 0}`, 'r.Substrate=True'],
 });
+if (film) exit();
 
 // Every sample profiles a few pictures. A row of the profile ends with the time of the pass with all it holds,
 // and its name, where three spaces are one level. The passes stand below "Scene" on the graphics queue.

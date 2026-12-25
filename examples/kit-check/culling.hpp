@@ -83,9 +83,9 @@ struct Check {
         waving.shader = 0, waving.displacement = .25f, waving.parameters = {.2f, 5, 0, .4f};
         holes.shader = 1, holes.cutoff = .5f, holes.doubleSided = true;
         glossy.roughness = .1f, glossy.metallic = 1;
-        // So many triangles that a view which hides only a few of them keeps testing. See hidden::Pace.
-        std::vector<stage::Model> kinds{solid(render::sphere(.4f, 128, 96), paint("Ball", {.2f, .55f, .25f})), solid(render::sphere(.4f, 128, 96), waving),
-                                        solid(render::sphere(.4f, 128, 96), holes), solid(render::sphere(.4f, 128, 96), glossy),
+        // So many triangles that a view which hides only a few of them keeps testing, in a browser too. See hidden::COST.
+        std::vector<stage::Model> kinds{solid(render::sphere(.4f, 240, 180), paint("Ball", {.2f, .55f, .25f})), solid(render::sphere(.4f, 240, 180), waving),
+                                        solid(render::sphere(.4f, 240, 180), holes), solid(render::sphere(.4f, 240, 180), glossy),
                                         solid(render::sphere(.4f, 8, 6), paint("Small", {.8f, .3f, .5f}))}; // Too few triangles for a test.
         if (look.clusters)
             for (const char* name : {"ring", "crown"}) {

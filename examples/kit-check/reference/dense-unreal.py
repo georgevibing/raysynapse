@@ -1,5 +1,5 @@
 # Draw and time the stone town of dense-scene.mjs with Unreal Engine 5.9, the shipped reference.
-#   node dense-unreal.mjs <Unreal folder> <folder of dense-scene.mjs> [unreal | unreal-full | unreal-lods | unreal-lods-full | unreal-every]
+#   node dense-unreal.mjs <Unreal folder> <folder of dense-scene.mjs> [unreal | unreal-full | unreal-lods | unreal-lods-full | unreal-every][-film]
 # starts the editor with this script. Every mesh keeps the detail that the option asks for: Nanite, or detail
 # levels that Unreal makes and switches itself. No Unreal code or content is copied.
 import array, json, math, os, time
@@ -133,18 +133,43 @@ def still(file):
     view.set_editor_property('texture_target', target)
 
 
-def run():
-    """Each shot plays from its start to six places on its way, several pictures a step to keep the card fast."""
-    first = data['shots']['street'][0]
+def warm():
+    """Shaders compile and Nanite streams its clusters in the background. Two runs must then differ by their detail only.
+    Jitter and noise follow the number of the frame, so every run ends this at a multiple of 1024."""
     if options['every']:
         unreal.SystemLibrary.execute_console_command(world, 'r.Nanite 0')
-    until = time.time() + 90
-    while time.time() < until:  # Shaders compile and Nanite streams its clusters in the background.
-        pose(first)
+    drawn, until = 0, time.time() + 90
+    while time.time() < until or drawn % 1024:
+        pose(data['shots']['street'][0])
+        drawn += 1
         yield
     unreal.AutomationLibrary.finish_loading_before_screenshot()
+
+
+def film():
+    """The first 60 frames of each shot as they play, one a step, in light after the temporal resolve."""
+    yield from warm()
+    whole = unreal.RenderingLibrary.create_render_target2d(world, width, height, unreal.TextureRenderTargetFormat.RTF_RGBA16F)
+    view.set_editor_property('capture_source', unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR)
+    view.set_editor_property('texture_target', whole)
     for shot, frames in data['shots'].items():
-        for _ in range(60):
+        for hold in range(256):
+            view.set_editor_property('camera_cut_this_frame', hold == 0)
+            pose(frames[0])
+            yield
+        for i, f in enumerate(frames[:60]):
+            if i:
+                pose(f)
+            unreal.RenderingLibrary.export_render_target(world, whole, folder, f'{name}-{shot}-{i}.exr')
+            yield
+
+
+def run():
+    """Each shot plays from its start to six places on its way, several pictures a step to keep the card fast."""
+    yield from warm()
+    for shot, frames in data['shots'].items():
+        for hold in range(60):
+            view.set_editor_property('camera_cut_this_frame', hold == 0)
             pose(frames[0])
             yield
         for i, f in enumerate(frames):
@@ -163,7 +188,7 @@ def run():
         yield
 
 
-steps = run()
+steps = film() if options['film'] else run()
 
 
 def tick(_):

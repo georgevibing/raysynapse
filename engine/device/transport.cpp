@@ -400,7 +400,7 @@ void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
         cullingViews.resize(slot + 1);
     auto& view = cullingViews[slot];
     view.tested = plan.active();
-    if (view.tested && !view.pace.tests(cullingCounts(slot), std::uint64_t(packet.temporal.width) * packet.temporal.height, packet.store && packet.picked.active()))
+    if (view.tested && !view.pace.tests(cullingCounts(slot), std::uint64_t(packet.temporal.width) * packet.temporal.height, packet.store && packet.picked.active() ? hidden::COST_BESIDE_CLUSTERS : hidden::COST))
         plan.begin(0);
 }
 

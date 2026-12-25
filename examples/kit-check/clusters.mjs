@@ -43,7 +43,7 @@ export function checkClusters(dir, web) {
     if (ours.share > 1 || ours.most > 16) failures.push(`${name} strays from every triangle: ${line(ours)}`);
     if (ours.share > theirs.share + .05) failures.push(`${name} strays more than detail levels: ${line(ours)}, not ${line(theirs)}`);
   };
-  for (const name of ['still', 'far', 'wind', 'moving', 'cutaway', 'smoke', 'cuts', 'reveal']) {
+  for (const name of ['still', 'far', 'wind', 'moving', 'cutaway', 'smoke', 'skin', 'air', 'cuts', 'reveal']) {
     const { technique, reason, draws, used, missing, full } = states[name];
     if (technique !== 'clusters' || reason || draws !== (name === 'reveal' ? 96 : 24) || !used || missing || full) failures.push(`${name}: ${JSON.stringify(states[name])}`);
     if (states[`${name}-full`].technique !== 'off') failures.push(`${name}-full: ${JSON.stringify(states[`${name}-full`])}`);
@@ -55,8 +55,8 @@ export function checkClusters(dir, web) {
   };
   const hole = compare('cutaway-full', 'still-full');
   if (hole.share < 1) failures.push(`The holes of Effects::cutaways open nothing: ${line(hole)}`);
-  // The holes and the smoke must be there, or the shots above show nothing.
-  for (const name of ['cuts', 'smoke']) {
+  // The holes, the smoke, the skin and the air must be there, or the shots above show nothing.
+  for (const name of ['cuts', 'smoke', 'skin', 'air']) {
     const apart = compare(`${name}-full`, 'still-full');
     if (apart.share < 1) failures.push(`${name} changes nothing: ${line(apart)}`);
   }
