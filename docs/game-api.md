@@ -91,13 +91,13 @@ Validate combinations early in a small scene. A working example for each feature
 
 ### Choose your features
 
-Build a photometric `Quality` before creating the pipeline. Request `sunCascades = 3` and `sunDistance = 40` for three depth pages out to 40 metres. A zero pool size then reserves exactly three pages. Set `shadowPages` yourself to share capacity with local shadows or more cascades. A bare pool still supports `setShadowPages` and `setSunCascades`. The first draw without either fit prints a warning and uses the sun map.
+Build a photometric `Quality` before creating the pipeline. Request `sunCascades = 3` and `sunDistance = 40` for three depth pages out to 40 metres. A zero pool size then reserves exactly three pages. Add `sunReach = 320` for [shadows into the distance](sun-shadows.md#shade-the-distance) and two more pages. Set `shadowPages` yourself to share capacity with local shadows or more cascades. A bare pool still supports `setShadowPages` and `setSunCascades`. The first draw without either fit prints a warning and uses the sun map.
 
 For example, reserving both `Quality::atmosphere` and `Quality::screenReflections` throws `std::invalid_argument` at setup naming both. Turn off one reservation before retrying. Check frame and view choices before submitting them. For Stage animation, let the renderer infer `Effects::packedMotion` from the producer of previous positions. Raw dynamic vertices alone cannot identify that convention. `Effects::jointFiltering` requests normal filtering when the pipeline has reserved `Quality::jointFiltering`. An explicit `false` overrides either inference.
 
 ### Prepared tier costs
 
-The [starter](../examples/starter/template/raster.hpp) draws the yard with one scene sample per pixel. Low uses a player-centred map. Medium and High fit three and four cascades, meter exposure, run pyramid bloom and [rebuild fine detail](lighting-motion.md). High also draws [reflections](reflections.md) on glossy surfaces. [District](../examples/district/main.cpp) draws a second camera into a monitor and fits three cascades per view. Its Low draws two thirds of each main dimension and enlarges it. Medium and High draw every pixel and rebuild fine detail. High adds pyramid bloom. Both games leave the experimental fog and contact shade passes off.
+The [starter](../examples/starter/template/raster.hpp) draws the yard with one scene sample per pixel. Low uses a player-centred map. Medium and High fit three and four cascades with far shadows out to 320 m, meter exposure, run pyramid bloom and [rebuild fine detail](lighting-motion.md). High also draws [reflections](reflections.md) on glossy surfaces. [District](../examples/district/main.cpp) draws a second camera into a monitor and fits three cascades per view. Its Low draws two thirds of each main dimension and enlarges it. Medium and High draw every pixel and rebuild fine detail. High adds pyramid bloom. Both games leave the experimental fog and contact shade passes off.
 
 The programs of every tier are ready at startup. Only the chosen tier's views, histories, reflection images and shadow pages are in memory. This table gives `Pipeline::rasterStorage().total()` in MB in a browser window of 1920 × 1080 at pixel ratio 1, where Low draws 1280 × 720.
 
@@ -180,6 +180,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Quality::indirectSurfaces` | Register opaque rectangles and stage indirect light | `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::alternateRaster`, `Quality::separateCoverage`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::atmosphere` |
 | `Quality::sunCascades` | One to four fitted cascades | — |
 | `Quality::sunDistance` | Positive metres with sunCascades | — |
+| `Quality::sunReach` | More metres than sunDistance | — |
 | `Quality::probeEnvironment` | Requires `Quality::environment`. Supply the distant environment or omit the local bake | — |
 | `Effects::center` | Focus of the directional map | — |
 | `Effects::extent` | Positive extent in metres | — |

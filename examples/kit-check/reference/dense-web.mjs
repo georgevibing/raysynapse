@@ -1,19 +1,19 @@
 // The dense comparison in a browser: the town of dense-scene.mjs, drawn by our WebGPU player.
-//   node dense-web.mjs <web player folder of kit-check> <folder of dense-scene.mjs> <new folder> [--time [--medium] [--reverse] | --contact [--clusters] | --travel]
+//   node dense-web.mjs <web player folder of kit-check> <folder of dense-scene.mjs> <new folder> [--time [--medium] [--reverse] | --contact [--clusters] | --wide [--clusters] | --travel]
 // Writes <kind>-<shot>-<frame>.png like kit-check --dense-scene, or prints times with --time: the median and the 95th
 // percentile of the processor and of the graphics card, in ms, at High or at the starter's Medium. `clusters` needs packs that have them. --contact prints what
-// contact shadows cost. --travel is the journey of
+// contact shadows cost and --wide what the wide sun maps do, with near-*.png and wide-*.png of the first view of each path. --travel is the journey of
 // kit-check --dense-travel: models that were imported with --stream, read from a server while they draw.
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 
-const args = process.argv.slice(2), time = args.includes('--time'), travel = args.includes('--travel'), medium = args.includes('--medium'), contact = args.includes('--contact');
+const args = process.argv.slice(2), time = args.includes('--time'), travel = args.includes('--travel'), medium = args.includes('--medium'), wide = args.includes('--wide'), contact = args.includes('--contact') || wide;
 // A machine without a fan gets slower while it works. Time it once in each order and take the mean.
 const reverse = args.includes('--reverse');
 const [player, scene, to] = args.filter((a) => !a.startsWith('--')).map((a) => resolve(a));
-if (!to) throw Error('Usage: node dense-web.mjs <player folder> <scene folder> <new folder> [--time [--medium] [--reverse] | --contact [--clusters] | --travel]');
+if (!to) throw Error('Usage: node dense-web.mjs <player folder> <scene folder> <new folder> [--time [--medium] [--reverse] | --contact [--clusters] | --wide [--clusters] | --travel]');
 mkdirSync(to);
 const words = readFileSync(join(scene, 'scene.txt'), 'utf8').split(/\s+/);
 let at = 16 + Number(words[15]);
@@ -84,13 +84,14 @@ try {
       }
     console.log(`${requests} requests so far, ${(fetched / 2 ** 20).toFixed(1)} MiB`);
   };
-  // Each path without, with, without and with contact shadows, in one renderer.
+  // Each path without, with, without and with one of them, in one renderer. The wide maps are timed with contact shadows on.
   if (contact) {
-    await page.evaluate((clusters) => { window.denseContact(true); window.denseOpen(clusters, true); }, args.includes('--clusters'));
+    const [without, both] = wide ? [1, 3] : [0, 1], what = wide ? 'the wide sun maps' : 'contact shadows';
+    await page.evaluate(([clusters, both]) => { window.denseContact(both); window.denseOpen(clusters, true); }, [args.includes('--clusters'), both]);
     for (const [shot, name] of names.entries()) {
       const times = [];
-      for (const on of [false, true, false, true])
-        times.push(middle(await page.evaluate(async ([shot, frames, on]) => {
+      for (const on of [without, both, without, both]) {
+        const all = await page.evaluate(async ([shot, frames, on]) => {
           const all = [];
           window.denseContact(on);
           for (let i = -20; i < frames; ++i) {
@@ -99,12 +100,26 @@ try {
             await window.denseBusy();
           }
           return all;
-        }, [shot, frames, on]), .5, 3));
-      console.log(`${name}  graphics card without, with, without and with contact shadows: ${times.join('  ')}`);
+        }, [shot, frames, on]);
+        times.push(`${middle(all, .5, 3)} (${Math.max(...all).toFixed(3)})`);
+      }
+      console.log(`${name}  graphics card without, with, without and with ${what}, median and longest: ${times.join('  ')}`);
+      if (wide) {
+        for (const [kind, on] of [['near', without], ['wide', both]]) {
+          const url = await page.evaluate(async ([shot, on]) => {
+            window.denseContact(on);
+            for (let i = 0; i < 40; ++i) await window.denseDraw(shot, 0, i === 0);
+            window.denseFrame(shot, 0, false);
+            return document.querySelector('#view').toDataURL('image/png');
+          }, [shot, on]);
+          writeFileSync(join(to, `${kind}-${name}-0.png`), Buffer.from(url.split(',')[1], 'base64'));
+        }
+        continue;
+      }
       // A whole frame also has the waits between its parts. The pass has its own clock.
       const alone = await page.evaluate(async ([shot, frames]) => {
         const all = [];
-        window.denseContact(true);
+        window.denseContact(1);
         for (let i = 0; i < frames; ++i) { all.push(await window.densePass('Contact shadows', shot, i, i === 0)); await window.denseBusy(); }
         return all;
       }, [shot, frames]);

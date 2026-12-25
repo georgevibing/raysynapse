@@ -25,7 +25,7 @@ test('Generate each lighting choice into an existing marked project without Blen
   for (const name of ['.raysynapse','shaders','levels','host']) mkdirSync(join(dir, name));
   for (const name of ['.raysynapse/meridian','levels/meridian.glb']) writeFileSync(join(dir, name), '');
   const starter = read(resolve(import.meta.dirname, 'template/raster.hpp'));
-  assert.match(starter, /Scale::native, History::automatic, true\}/);
+  assert.match(starter, /Scale::native, History::automatic, true, 320\}/);
   const generate = name => execFileSync(process.execPath, [join(example, 'create.mjs'), dir, name, '--reuse-level']);
   for (const name of ['off','mirror','mist','return','glass']) {
     generate(name);

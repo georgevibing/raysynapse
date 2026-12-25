@@ -800,8 +800,10 @@ export interface LoadOptions {
 }
 /** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
 export interface SunShadows {
-    /** Metres from the camera to the last shadow. */
+    /** Metres from the camera to the last detailed shadow, and the last of anything that moves. */
     readonly distance?: number;
+    /** Metres around the camera with coarse shadows of what stands still. 0 ends them at `distance`. */
+    readonly reach?: number;
     /** One to four steps of detail. */
     readonly cascades?: number;
 }

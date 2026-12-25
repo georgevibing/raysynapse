@@ -59,15 +59,19 @@ struct Level {
     // Fine shadows of the sun where things touch: feet, stones, folds. The shadow map is too coarse for them.
     // Read rendering.contactShadows after a scene draw. See docs/contact-shadows.md.
     bool contactShadows = false;
+    // Metres around the camera with sun shadows of what stands still, from two coarse maps beyond the
+    // cascades. They take two more pages. Zero ends them at `sunDistance`. See docs/sun-shadows.md.
+    float sunReach = 0;
 };
 using Scale = engine::gpu::TemporalScale;
 using History = engine::gpu::TemporalHistory;
 // Low, medium and high. Write Scale::off in a row to draw it with the plain resolve. Write false
-// after .01f in the last row to turn its reflections off. The last value turns contact shadows on.
+// after .01f in the last row to turn its reflections off. The last two values are contact shadows
+// and the metres that sun shadows reach.
 inline constexpr Level levels[]{
     {512, 0, false, 0, 128},
-    {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true},
-    {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true}};
+    {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320},
+    {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }
@@ -157,7 +161,7 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
     q.benchmark = true;
 #endif
     for (const auto& entry : levels) {
-        q.shadowPages = std::max(q.shadowPages, entry.cascades);
+        q.shadowPages = std::max(q.shadowPages, entry.cascades + (entry.sunReach > 0 ? engine::render::shadows::WIDE_MAPS : 0u));
         q.pageSize = std::max(q.pageSize, entry.pageSize);
         q.bloomPyramid |= entry.bloom > 0;
         q.ambientOcclusion |= entry.occlusion.enabled;
@@ -179,7 +183,8 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
 
 inline void select(engine::gpu::Pipeline& pipeline) {
     pipeline.selectViews({level().detail, level().history, level().reflections && pipeline.hasScreenReflections()});
-    pipeline.selectRaster(pipeline.rasterProfile(), level().cascades, level().sunDistance, level().pageSize);
+    pipeline.selectRaster(pipeline.rasterProfile(), level().cascades, level().sunDistance, level().pageSize,
+                          level().sunReach);
 }
 
 inline engine::gpu::Effects effects() {
@@ -240,7 +245,7 @@ inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::Out
 // Compatibility helper for games that still fit their own pages.
 inline void shadows(engine::gpu::Pipeline& pipeline) {
     if (cascades())
-        pipeline.setSunCascades(level().cascades, level().sunDistance);
+        pipeline.setSunCascades(level().cascades, level().sunDistance, level().sunReach);
 }
 
 inline void toggle(engine::gpu::Pipeline& pipeline) {

@@ -20,6 +20,11 @@ constexpr float FADE = .1f, TEXEL_BIAS = .5f;
 // A point is shaded by the first cascade that holds it. Past this share of the half width it
 // blends with the next one. Matches pageVisibility in shadow-pages.slang.
 constexpr float OWN = .85f;
+// Options::sunReach takes this many maps. The last fades out past WIDE_FADE of its half width, as in the shader. Each
+// follows the camera in steps of a sixteenth of its width and stays while the camera is within three quarters of a
+// step. So WIDE times the reach is enough half width for the shadow to be whole out to the reach.
+constexpr uint32_t WIDE_MAPS = 2;
+constexpr float WIDE_FADE = .9f, WIDE = 1.25f;
 
 // One array, one live table, a staging table per frame and one 256-byte
 // draw constant per layer per frame. Excludes SDK allocator alignment.
@@ -54,16 +59,22 @@ struct Options {
     float sunDistance = 0;
     // Where fitted cascades split: 0 uniform, 1 logarithmic, between them a blend.
     float sunSplit = .75f;
+    // Two more maps beyond the cascades, for shadows out to this many metres around the camera. The first reaches as
+    // many times farther than sunDistance as the second reaches farther than the first. Each takes one more page and
+    // holds only what stands still: no dynamic draw and none with State::moves. Turning the camera never draws them
+    // again, moving it by an eighth of their reach does. Zero is none.
+    float sunReach = 0;
     bool operator==(const Options&) const = default;
 
-    // Sun shadows out to `distance` metres in `count` cascades fitted to each view, and
-    // nothing else. Fitted cascades are whole pages: `divisions` applies only to local
+    // Sun shadows out to `distance` metres in `count` cascades fitted to each view, with wide maps
+    // out to `reach` metres unless it is zero, and nothing else. Fitted cascades are whole pages: `divisions` applies only to local
     // lights, and directionalDivisions refines a cascade if set.
-    static Options sun(uint32_t count, float distance) {
+    static Options sun(uint32_t count, float distance, float reach = 0) {
         Options options;
         options.directional = true;
         options.cascades = count;
         options.sunDistance = distance;
+        options.sunReach = reach;
         return options;
     }
 };
@@ -118,12 +129,13 @@ inline Slice sunSlice(const Perspective& camera, float from, float to) {
 inline bool needsCube(const lights::Light& light) {
     return !light.outer || light.outer > std::numbers::pi_v<float> / 3;
 }
-// Every selected source needs its whole root in the pool: one page per sun cascade, six for
-// the legacy point light, six for a cube light and one for a spot. A light that is not set
+// Every selected source needs its whole root in the pool: one page per sun cascade, two for
+// the wide sun maps, six for the legacy point light, six for a cube light and one for a spot. A light that is not set
 // yet counts as one page; the frame checks it again. Throws naming Quality::shadowPages.
 inline uint32_t requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources) {
     const auto pages = [&](uint32_t id) { return id < sources.size() && needsCube(sources[id]) ? 6u : 1u; };
-    uint32_t roots = (options.directional ? options.cascades : 0u) + (options.point ? 6u : 0u);
+    const bool wide = options.directional && options.sunReach > 0;
+    uint32_t roots = (options.directional ? options.cascades : 0u) + (wide ? WIDE_MAPS : 0u) + (options.point ? 6u : 0u);
     for (auto id : options.lights)
         roots += pages(id);
     if (roots <= slots)
@@ -132,6 +144,8 @@ inline uint32_t requirePages(uint32_t slots, const Options& options, std::span<c
     const auto add = [&](const std::string& part) { parts += (parts.empty() ? "" : ", ") + part; };
     if (options.directional)
         add(std::to_string(options.cascades) + (options.cascades == 1 ? " sun cascade" : " sun cascades"));
+    if (wide)
+        add(std::to_string(WIDE_MAPS) + " wide sun maps");
     if (options.point)
         add("6 for the point light");
     for (auto id : options.lights)
@@ -149,7 +163,8 @@ struct State {
     // DrawStyle::firstIndex and indexCount. A caster that draws other triangles redraws its shadow.
     // Ignored with `levels`.
     uint32_t firstIndex = 0, indexCount = 0;
-    // DrawStyle::moves. A dynamic draw counts as moving without it. Read by a Set that keeps still depth.
+    // DrawStyle::moves. A dynamic draw counts as moving without it. Read by a Set that keeps still depth and
+    // with Options::sunReach.
     bool moves = false;
     // DrawStyle::levels, levelShift and levelError. Each page picks its own version.
     std::span<const MeshLevel> levels{};
@@ -206,6 +221,13 @@ inline void validate(uint32_t slots, uint32_t size, const Options& options) {
             throw std::invalid_argument(
                 "shadows::Options::sunDistance does not support shadows::Options::refineDirectional");
     }
+    if (options.sunReach != 0) {
+        if (!(options.sunReach > 0) || !std::isfinite(options.sunReach))
+            throw std::invalid_argument("shadows::Options::sunReach must be positive and finite, or zero");
+        if (!(options.sunDistance > 0) || !(options.sunReach > options.sunDistance))
+            throw std::invalid_argument("shadows::Options::sunReach (" + std::to_string(options.sunReach) +
+                                        " m) needs a shorter shadows::Options::sunDistance above zero");
+    }
     if (!options.cascades || options.cascades > 5)
         throw std::invalid_argument("shadows::Options::cascades must be 1 to 5");
     if (!slots || slots > capacity(size) || !std::has_single_bit(options.divisions) ||
@@ -230,7 +252,7 @@ inline void validate(uint32_t slots, uint32_t size, const Options& options) {
 
 namespace detail {
 // A source header holds kind, face count, guard band and centroid selection. For the sun
-// words 4 to 11 hold a fitted flag, the fade start and end view depths, the bias in root
+// words 4 to 11 hold how many maps are fitted to the view beyond the cascades, plus one, the fade start and end view depths, the bias in root
 // texels and the view-depth plane. They stay zero for the nested cascades and local lights.
 constexpr uint32_t HEADER = 8, SOURCE = 12, FACE = 20, SUN = lights::MAX_LIGHTS, POINT = SUN + 1;
 constexpr uint32_t SPOT = 1, CUBE = 2, DIRECTIONAL = 3;
@@ -238,6 +260,7 @@ constexpr uint32_t SPOT = 1, CUBE = 2, DIRECTIONAL = 3;
 struct Projection {
     glm::mat4 matrix;
     float width; // Width at unit clip w.
+    glm::vec3 center{}; // Of a wide sun map, in metres.
 };
 
 struct Stamp {
@@ -261,6 +284,7 @@ struct Object {
     Stamp stamp;
     Bounds bounds;
     bool receiver, caster, dynamic, moves;
+    bool shown, rests; // Visible to some camera, and neither dynamic nor marked as moving.
     float stretch; // Of its world transform. Zero without levels.
 };
 // The simplest version whose error stays below the caster's limit in texels of this page. It depends on
@@ -358,7 +382,7 @@ struct Selection {
 struct Change {
     Bounds bounds;
     uint32_t id;
-    bool dynamic, receiver, caster, added, moves;
+    bool dynamic, receiver, caster, added, moves, rests;
     bool touches(const Frustum& page, bool padded = false) const { return reaches(page, bounds, dynamic, padded); }
 };
 struct Demand {
@@ -381,6 +405,8 @@ struct Slot {
     } still = Layer::nowhere;
     bool stale = false; // Something moved in it while no view asked for the page.
     bool again = false; // See Set::redraw.
+    bool wide = false;  // A map of Options::sunReach: no caster that moves is in it.
+    glm::vec3 center{}; // Of that map.
     std::vector<Draw> ranges{}; // See Update::ranges.
 
     [[nodiscard]] bool holds(uint32_t id) const {
@@ -395,6 +421,7 @@ struct Page {
     uint32_t address;
     glm::mat4 matrix;
     uint32_t priority, old;
+    glm::vec3 center{};
 };
 } // namespace detail
 
@@ -419,6 +446,7 @@ class Set {
     const Scene* owner{};
     bool apart = false;
     bool detailed = false; // Some caster has State::levels.
+    uint32_t wideFace = UINT32_MAX; // The first of the sun's faces that Options::sunReach asks for.
 
     void gather(const Scene& scene, std::span<const Instance> instances, std::span<const State> states,
                 const FrameView& view);
@@ -604,20 +632,21 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
                     throw std::invalid_argument("DrawStyle::levels lie outside the scene");
             }
         detailed |= levelled;
-        const bool moves = apart && (state.moves || dynamic);
+        const bool rests = !state.moves && !dynamic, moves = apart && !rests;
         const bool receiver = state.visible && (dynamic || camera.intersects(box));
         const bool caster = state.visible && state.castsShadow;
         if (!fresh) {
             const bool resized = box.center != object.bounds.center || box.half != object.bounds.half ||
                                  dynamic != object.dynamic;
             const bool updateReceiver = resized || object.receiver != receiver;
-            const bool updateCaster = resized || dynamic || object.caster != caster || !same || object.moves != moves;
+            const bool updateCaster = resized || dynamic || object.caster != caster || !same || object.moves != moves ||
+                                      (wideFace != UINT32_MAX && object.rests != rests);
             if ((updateReceiver && object.receiver) || (updateCaster && object.caster))
                 edits.push_back({object.bounds, uint32_t(i), object.dynamic, updateReceiver && object.receiver,
-                                 updateCaster && object.caster, false, object.moves});
+                                 updateCaster && object.caster, false, object.moves, object.rests});
             if ((updateReceiver && receiver) || (updateCaster && caster))
                 edits.push_back({box, uint32_t(i), dynamic, updateReceiver && receiver, updateCaster && caster, true,
-                                 moves});
+                                 moves, rests});
         }
         if (!same)
             object.stamp = stamp, object.stretch = levelled ? float(ErrorScale::stretch(inst.world)) : 0;
@@ -626,6 +655,8 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
         object.caster = caster;
         object.dynamic = dynamic;
         object.moves = moves;
+        object.shown = state.visible;
+        object.rests = rests;
     }
 }
 
@@ -644,7 +675,8 @@ inline void Set::source(uint32_t id, uint32_t kind, std::span<const detail::Proj
     for (uint32_t i = 0; i < faces.size(); ++i) {
         const auto face = base + SOURCE + i * stride;
         const auto& proj = faces[i];
-        const auto overrideN = kind == DIRECTIONAL ? options.directionalDivisions[i] : localDivisions;
+        const bool wide = fittedSun && i >= wideFace;
+        const auto overrideN = wide ? 1u : kind == DIRECTIONAL ? options.directionalDivisions[i] : localDivisions;
         const auto divisions = overrideN ? overrideN : fittedSun ? 1u : options.divisions;
         table[face + 19] = divisions;
         if (!finite(proj.matrix) || !(proj.width > 0 && std::isfinite(proj.width)))
@@ -652,8 +684,8 @@ inline void Set::source(uint32_t id, uint32_t kind, std::span<const detail::Proj
         std::memcpy(table.data() + face, &proj.matrix, 64);
         table[face + 17] = std::bit_cast<uint32_t>(proj.width);
         table[face + 18] = std::bit_cast<uint32_t>(radius);
-        const auto key = (offscreen ? OFFSCREEN : 0) | (view << 48) | (uint64_t(id + 1) << 32) | (i << 24);
-        pending.push_back({key, face + 16, crop(proj.matrix, size, 1, 0, 0), UINT32_MAX, UINT32_MAX});
+        const auto key = (offscreen ? OFFSCREEN : 0) | (view << 48) | (uint64_t(id + 1) << 32) | (uint64_t(i) << 24);
+        pending.push_back({key, face + 16, crop(proj.matrix, size, 1, 0, 0), UINT32_MAX, UINT32_MAX, proj.center});
         auto& current = demand[nextFace++];
         if (divisions == 1) {
             // Invalidate the previous fine overlap counts even if the
@@ -837,7 +869,8 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
                 const Frustum volume(slots[slot].matrix);
                 bool lost = false;
                 for (const auto& edit : edits)
-                    if (!lost && edit.caster && slots[slot].holds(edit.id) && edit.touches(volume, true))
+                    if (!lost && edit.caster && (edit.rests || !slots[slot].wide) && slots[slot].holds(edit.id) &&
+                        edit.touches(volume, true))
                         (edit.moves ? slots[slot].stale : lost) = true;
                 if (!lost)
                     continue;
@@ -873,15 +906,16 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         const bool fitted = (page.key & ~detail::OFFSCREEN) >> 48 != 0; // A sun cascade that follows the camera.
         const bool padded = fitted || apart;
         const auto cascade = uint32_t(page.key >> 24) & 0xff;
+        const bool wide = fitted && cascade >= wideFace;
         const auto inside = [&](const detail::Object& object) {
-            return object.caster && detail::reaches(volume, object.bounds, object.dynamic, padded);
+            return object.caster && (object.rests || !wide) && detail::reaches(volume, object.bounds, object.dynamic, padded);
         };
         const bool resident = slot.key == page.key, same = cache && resident && slot.matrix == page.matrix;
         // Whether what stands still in the page changed, and whether something that moves did.
         bool changed = !same || slot.again, moved = same && slot.stale;
         if (same)
             for (const auto& edit : edits) {
-                if (!(edit.moves ? moved : changed) && edit.caster && slot.holds(edit.id) && edit.touches(volume, padded))
+                if (!(edit.moves ? moved : changed) && edit.caster && (edit.rests || !wide) && slot.holds(edit.id) && edit.touches(volume, padded))
                     (edit.moves ? moved : changed) = true;
                 if (changed)
                     break;
@@ -902,10 +936,12 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         ++info.updates;
         // Leave casters out only of a page that keeps being redrawn. A page drawn now and then
         // gets all of them, so that a slow camera can go on using it.
-        const bool partial = fitted && !all && selection.active && resident && !current && (slot.history & 15);
+        const bool partial = fitted && !wide && !all && selection.active && resident && !current && (slot.history & 15);
         slot.history = current ? 0 : resident ? slot.history << 1 | 1 : 1;
         slot.key = page.key;
         slot.matrix = page.matrix;
+        slot.wide = wide;
+        slot.center = page.center;
         slot.stale = slot.again = false;
         auto& update = changes.emplace_back(Update{index, page.matrix, {}});
         // Only movers changed: draw them again over the depth of the rest, once that is apart.
@@ -987,6 +1023,8 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
         objects.swap(otherObjects);
         demand.swap(otherDemand);
     }
+    // An orthographic view has one cascade, and the wide maps come after it.
+    wideFace = !fittedSun || !(options.sunReach > 0) ? UINT32_MAX : camera && camera->orthographic() ? 1u : options.cascades;
     gather(scene, instances, states, view);
     slots.resize(count);
     if (!options.cache || divisions == 1)
@@ -1009,7 +1047,7 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
             !(extent >= .001f && std::isfinite(extent)))
             throw std::invalid_argument("Invalid directional shadow region");
         toSun = glm::normalize(toSun);
-        std::array<Projection, 5> projections{};
+        std::array<Projection, std::max(5u, MAX_FITTED + WIDE_MAPS)> projections{};
         uint32_t faces = options.cascades;
         if (options.sunDistance > 0) {
             if (!camera || !camera->valid())
@@ -1025,18 +1063,18 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
                                         options.sunSplit);
             const auto x = right(-toSun), y = glm::cross(x, -toSun);
             const auto ax = glm::abs(x), ay = glm::abs(y), az = glm::abs(toSun);
-            float from = camera->nearClip;
-            for (uint32_t i = 0; i < faces; ++i) {
-                const auto slice = sunSlice(*camera, from, ends[i]);
-                const float radius = slice.radius * 1.02f, step = 2 * radius / float(table[3]);
-                const glm::vec3 middle(glm::dot(x, slice.center), glm::dot(y, slice.center),
-                                       glm::dot(toSun, slice.center));
+            const auto fit = [&](glm::vec3 center, float radius, bool wide) {
+                const float step = 2 * radius / float(table[3]);
+                const glm::vec3 middle(glm::dot(x, center), glm::dot(y, center), glm::dot(toSun, center));
                 // Every caster in the column toward the sun, including those outside the view,
                 // and every receiver in the column away from it, so no receiver inside the
                 // square leaves the cascade by depth.
                 float top = radius, low = radius;
                 for (const auto& obj : objects) {
-                    if (!obj.caster && !obj.receiver)
+                    // A wide map asks for what rests, seen or not, so that turning or a body changes nothing.
+                    const bool caster = obj.caster && (obj.rests || !wide);
+                    const bool receiver = wide ? obj.shown && obj.rests : obj.receiver;
+                    if (!caster && !receiver)
                         continue;
                     const glm::vec3 at(glm::dot(x, obj.bounds.center), glm::dot(y, obj.bounds.center),
                                        glm::dot(toSun, obj.bounds.center));
@@ -1045,9 +1083,9 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
                     if (std::abs(at.x - middle.x) > half.x + radius + step ||
                         std::abs(at.y - middle.y) > half.y + radius + step)
                         continue;
-                    if (obj.caster)
+                    if (caster)
                         top = std::max(top, at.z + half.z - middle.z);
-                    if (obj.receiver)
+                    if (receiver)
                         low = std::max(low, middle.z - (at.z - half.z));
                 }
                 // A quarter of the span spare on each side keeps every bound clear of the
@@ -1059,10 +1097,31 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
                 const float above = quantize(top), below = quantize(low);
                 if (!std::isfinite(above) || !std::isfinite(below))
                     throw std::invalid_argument("Non-finite sun caster bounds");
-                projections[i] = fitted(slice.center, toSun, radius, above, below, table[3]);
+                return fitted(center, toSun, radius, above, below, table[3]);
+            };
+            float from = camera->nearClip;
+            for (uint32_t i = 0; i < faces; ++i) {
+                const auto slice = sunSlice(*camera, from, ends[i]);
+                projections[i] = fit(slice.center, slice.radius * 1.02f, false);
                 from = ends[i];
             }
             select(*camera, toSun, options.sunDistance, readers, {projections.data(), faces});
+            for (uint32_t map = 0; options.sunReach > 0 && map < WIDE_MAPS; ++map) {
+                const auto key = (offscreen ? OFFSCREEN : 0) | ((uint64_t(viewId & 0x3fff) + 1) << 48) |
+                                 (uint64_t(SUN + 1) << 32) | (uint64_t(faces) << 24);
+                const auto last = std::ranges::find_if(slots, [&](const Slot& slot) { return slot.key == key && slot.wide; });
+                const float reach = map ? options.sunReach : std::sqrt(options.sunDistance * options.sunReach), radius = reach * WIDE;
+                // Whole texels, so that a caster keeps its edge from one place of the map to the next.
+                const float step = 2 * radius / float(table[3]) * float(std::max(1u, table[3] / 16));
+                glm::vec3 center(0);
+                for (const auto& axis : {x, y, toSun}) {
+                    const float eye = glm::dot(axis, camera->eye) / step;
+                    const float old = last == slots.end() ? eye : std::round(glm::dot(axis, last->center) / step);
+                    center += axis * ((last != slots.end() && std::abs(eye - old) <= .75f ? old : std::round(eye)) * step);
+                }
+                projections[faces] = fit(center, radius, true);
+                projections[faces++].center = center;
+            }
         } else {
             float radius = extent;
             for (const auto& obj : objects)
@@ -1085,7 +1144,7 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
         table[sunWords + 3] = options.refineDirectional ? 1u : 0u;
         if (options.sunDistance > 0) {
             const glm::vec4 plane(camera->forward, -glm::dot(camera->forward, camera->eye));
-            table[sunWords + 4] = 1;
+            table[sunWords + 4] = options.sunReach > 0 ? 1 + WIDE_MAPS : 1;
             table[sunWords + 5] = std::bit_cast<uint32_t>(options.sunDistance * (1 - FADE));
             table[sunWords + 6] = std::bit_cast<uint32_t>(options.sunDistance);
             table[sunWords + 7] = std::bit_cast<uint32_t>(TEXEL_BIAS);

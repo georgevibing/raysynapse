@@ -1545,6 +1545,151 @@ void stillCost() {
     }
     require(cost[0] && cost[0] == cost[1], "The place around a body changes what it costs");
 }
+// Options::sunReach: two more maps around the camera, for what stands still beyond the cascades.
+void wideReach() {
+    const auto look = [](vec3 eye, float yaw) {
+        return Perspective{eye, glm::normalize(vec3(std::sin(yaw), -.15f, -std::cos(yaw))), .9f, 16.f / 9, .1f, 1000};
+    };
+    const auto frame = [](Fitted& f, const Perspective& camera, Readers readers = Readers::surfaces) {
+        f.camera = camera;
+        f.view.viewProjection = camera.projection() * camera.view();
+        f.set.build(f.count, f.size, f.options, f.scene, f.instances, f.states, {}, f.sun, {}, {}, 1, f.view, &f.camera, 0,
+                    readers);
+        return f.set.stats();
+    };
+    const auto page = [](Fitted& f, uint32_t cascade) {
+        const auto table = f.set.words();
+        return table[table[4] + detail::SOURCE + cascade * table[7] + 16] - 1;
+    };
+    // The update of a wide map in this frame, or null if it kept its depth.
+    const auto drawn = [&](Fitted& f, uint32_t map = 5) -> const Update* {
+        for (const auto& update : f.set.updates())
+            if (update.slot == page(f, map))
+                return &update;
+        return nullptr;
+    };
+    const auto either = [&](Fitted& f) { return drawn(f, 4) ? drawn(f, 4) : drawn(f); };
+    const auto wide = [] {
+        auto f = reachScene();
+        f.options.sunReach = 400;
+        f.count = 6;
+        return f;
+    };
+    const auto has = [](const Update* update, unsigned id) {
+        return update && std::ranges::find(update->draws, id) != update->draws.end();
+    };
+    // The second covers `sunReach` metres around the camera in every direction, whatever the camera looks at. The
+    // first lies as far between it and the cascades.
+    for (float yaw : {0.f, 1.1f, 2.9f}) {
+        auto f = wide();
+        frame(f, look({13, 1.7f, -31}, yaw));
+        const auto table = f.set.words();
+        require(table[table[4] + 1] == 6 && table[table[4] + 4] == 3, "The wide maps are not marked");
+        require(f.set.stats().pages == 6, "The wide maps need two pages");
+        for (int i = 0; i < 64; ++i) {
+            const float a = float(i) * .0981748f;
+            for (const auto& [map, metres] : {std::pair(4u, std::sqrt(160.f * 400.f)), std::pair(5u, 400.f)}) {
+                const auto clip = f.face(map) * glm::vec4(f.camera.eye + metres * vec3(std::sin(a), 0, std::cos(a)), 1);
+                require(std::abs(clip.x) <= WIDE_FADE && std::abs(clip.y) <= WIDE_FADE && clip.z >= 0 && clip.z <= 1,
+                        "A wide map does not reach as far as it says");
+            }
+        }
+    }
+    // Turning on the spot keeps it. It holds every caster, also those the camera does not see.
+    {
+        auto f = wide();
+        // A valley away from the sun, in view only for a part of the turn. The map has to reach down there all the time.
+        const auto valley = f.add({-530, -391, -634}, {-510, -390, -614});
+        f.states[valley].castsShadow = false;
+        frame(f, look({0, 1.7f, 0}, 0));
+        const auto* first = drawn(f);
+        require(first && first->draws.size() == f.instances.size() - 1, "The wide map left out a caster that stands still");
+        for (int i = 1; i < 120; ++i) {
+            const auto stats = frame(f, look({0, 1.7f, 0}, .1f * float(i)));
+            require(!either(f), "Turning drew a wide map again");
+            require(i < 2 || stats.updates > 0, "Turning did not move the cascades, so this shows nothing");
+        }
+    }
+    // Walking moves it in large steps, and a camera that sways on the edge of a step does not.
+    {
+        auto f = wide();
+        int updates = 0;
+        for (int i = 0; i < 2000; ++i) { // 1 km at 5 m/s and 10 frames a second.
+            frame(f, look({.5f * float(i), 1.7f, 0}, 0));
+            updates += drawn(f) != nullptr;
+            const auto ahead = f.face(5) * glm::vec4(f.camera.eye + vec3(400, 0, 0), 1);
+            require(std::max(std::abs(ahead.x), std::abs(ahead.y)) <= WIDE_FADE, "Walking left the wide map behind");
+        }
+        require(updates > 1 && updates <= 40, ("Walking drew the wide map again " + std::to_string(updates) + " times").c_str());
+        for (float at = 0; at < 60; at += .25f) {
+            auto g = wide();
+            frame(g, look({at, 1.7f, 0}, 0));
+            for (int i = 0; i < 8; ++i) {
+                frame(g, look({at + (i % 2 ? .4f : -.4f), 1.7f, 0}, 0));
+                require(!either(g), "A camera that sways drew a wide map again");
+            }
+        }
+    }
+    // Something that moves is left out, near or far, and never draws it again. One step of something
+    // that is not marked as moving does, once.
+    for (const float at : {-3.f, -300.f}) {
+        auto f = wide();
+        const auto body = f.add({-.2f, 0, at}, {.2f, 1.8f, at + .4f}), car = f.add({4, 0, at}, {6, 1.5f, at + 4});
+        const auto crate = f.add({8, 0, at}, {9, 1, at + 1});
+        f.states[body].dynamic = f.states[car].moves = true;
+        frame(f, look({0, 1.7f, 0}, 0));
+        for (uint32_t map : {4u, 5u})
+            require(!has(drawn(f, map), body) && !has(drawn(f, map), car) && has(drawn(f, map), crate),
+                    "A wide map holds the wrong casters");
+        for (int i = 0; i < 6; ++i) {
+            f.instances[car].world[3].x += .3f;
+            ++f.states[body].revision;
+            frame(f, look({0, 1.7f, 0}, 0));
+            require(!either(f), "Something that moves drew a wide map again");
+        }
+        f.instances[crate].world[3].x += .3f;
+        frame(f, look({0, 1.7f, 0}, 0));
+        require(has(drawn(f), crate), "A caster that was put elsewhere kept its old shadow");
+        frame(f, look({0, 1.7f, 0}, 0));
+        require(!drawn(f), "The wide map did not come to rest");
+        // It starts to move: the map lets go of it. It comes to rest: the map takes it back.
+        f.states[crate].moves = true;
+        frame(f, look({0, 1.7f, 0}, 0));
+        require(drawn(f) && !has(drawn(f), crate), "The wide map kept something that moves now");
+        f.states[crate].moves = false;
+        frame(f, look({0, 1.7f, 0}, 0));
+        require(has(drawn(f), crate), "The wide map did not take back what rests");
+    }
+    // The cascades are the same with it and without it.
+    {
+        auto f = wide(), g = reachScene();
+        g.count = 6;
+        for (int i = 0; i < 20; ++i) {
+            const auto camera = look({.7f * float(i), 1.7f, 0}, .05f * float(i));
+            frame(f, camera), frame(g, camera);
+            for (uint32_t c = 0; c < 4; ++c)
+                require(f.face(c) == g.face(c), "The wide map changed a cascade");
+            require(f.set.stats().skipped == g.set.stats().skipped, "The wide map changed which casters a cascade leaves out");
+        }
+        const auto table = g.set.words();
+        require(table[table[4] + 1] == 4 && table[table[4] + 4] == 1, "Without a reach there is a wide map");
+    }
+    // Errors name the setting.
+    const auto with = [&](auto change) {
+        return [=] {
+            auto f = wide();
+            change(f);
+            frame(f, look({0, 1.7f, 0}, 0));
+        };
+    };
+    requireNamed(with([](Fitted& f) { f.options.sunReach = 100; }), "sunReach");
+    requireNamed(with([](Fitted& f) { f.options.sunReach = -1; }), "sunReach");
+    requireNamed(with([](Fitted& f) { f.options.sunReach = NAN; }), "sunReach");
+    requireNamed(with([](Fitted& f) { f.options.sunReach = INFINITY; }), "sunReach");
+    requireNamed(with([](Fitted& f) { f.options.sunDistance = 0; }), "sunReach");
+    requireNamed(with([](Fitted& f) { f.count = 5; }), "2 wide sun maps");
+}
+
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -1577,6 +1722,7 @@ int main(int argc, char** argv) try {
     fittedCost();
     fittedReaders();
     fittedReaderCache();
+    wideReach();
     ownDetail();
     stillLayers();
     stillCost();

@@ -189,8 +189,8 @@ test('negative control: renaming a public function or adding a new declaration f
 
   const pipePath1 = join(scratch1, 'engine/device/pipeline.hpp');
   const orig = readFileSync(pipePath1, 'utf8');
-  assert(orig.includes('void setSunCascades(unsigned cascades, float distance);'));
-  writeFileSync(pipePath1, orig.replace('void setSunCascades(unsigned cascades, float distance);', 'void setSunCascadesRenamed(unsigned cascades, float distance);'));
+  assert(orig.includes('void setSunCascades(unsigned cascades, float distance, float reach = 0);'));
+  writeFileSync(pipePath1, orig.replace('void setSunCascades(unsigned cascades, float distance, float reach = 0);', 'void setSunCascadesRenamed(unsigned cascades, float distance, float reach = 0);'));
 
   const stale1 = checkDigest(scratch1);
   assert.equal(stale1.ok, false, 'renaming a public function must fail staleness check');
@@ -207,8 +207,8 @@ test('negative control: renaming a public function or adding a new declaration f
   writeFileSync(
     pipePath2,
     orig2.replace(
-      'void setSunCascades(unsigned cascades, float distance);',
-      'void setSunCascades(unsigned cascades, float distance);\n    // Future branch feature test.\n    void setAmbientOcclusion(float strength);',
+      'void setSunCascades(unsigned cascades, float distance, float reach = 0);',
+      'void setSunCascades(unsigned cascades, float distance, float reach = 0);\n    // Future branch feature test.\n    void setAmbientOcclusion(float strength);',
     ),
   );
   const stale2 = checkDigest(scratch2);

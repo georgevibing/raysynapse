@@ -156,6 +156,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
 - `unsigned sunCascades = 0` — Fitted cascades at construction. Zero for both leaves page selection to the caller.
 - `float sunDistance = 0` — Metres. A zero shadowPages count reserves one page per cascade.
+- `float sunReach = 0` — Metres around the camera with sun shadows beyond the cascades, from two coarser maps of what stands still. Zero ends the shadows at sunDistance.
 - `bool diffuseGrid = false` — Stage engine_stage_diffuse_grid after camera and material programs.
 - `unsigned diffuseDraws = 128` — The most draws that live light sees at once, 1 to 2048. Above 512 the light also takes room for more triangles, 12 MiB for each 512 draws.
 - `bool bakedLight = false` — Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, the share of the sky and the shadows of up to four overlapping lamps, worked out ahead of time by the caller. 12 bytes a vertex.
@@ -313,7 +314,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `ScatterMode scatterMode() const noexcept` — How the last submitted view drew its surfaces with MaterialLobes::scatter.
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.
-- `void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages. Zero uses the reserved size. A change of size allocates them, redraws every page and restarts history. D3D12 waits for the GPU once.
+- `void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0, float reach = 0)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages. Zero uses the reserved size. A change of size allocates them, redraws every page and restarts history. D3D12 waits for the GPU once.
 - `void selectViews(const ViewProfile& profile)` — Choose between frames what the window and every render target hold: the scale and history of the temporal resolve, and the images of screen reflections. Without them a request throws std::invalid_argument and changes nothing. Allocates at the current sizes and restarts every history. D3D12 waits for the GPU once. When a history does not fit, the view draws the smaller one or the stock resolve, and temporalState() reports it.
 - `const ViewProfile& viewProfile() const noexcept`
 - `void reset()` — Clear temporal accumulation history (call after camera cuts or look switches).
@@ -341,7 +342,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `void setBodyShade(std::span<const render::shade::Capsule> capsules, const render::shade::Options& options = {})` — Soft shade behind characters: capsules that follow their joints dim the sky, the bounce and every lamp without its own shadow. At most 64 bodies of 16 capsules, or std::invalid_argument. Needs Quality::photometric.
 - `render::shade::Stats bodyShadeStats() const` — What the last view uploaded. Zero bodies while it is off.
 - `void setShadowPages(const render::shadows::Options& options)` — Only the selected sources use the page pool. Change options between frames. A pool too small for the selection throws std::invalid_argument naming Quality::shadowPages.
-- `void setSunCascades(unsigned cascades, float distance)` — Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera, keeping the local lights already selected. Reserve Quality::shadowPages of at least `cascades` for each view that draws them. Zero cascades turns them off.
+- `void setSunCascades(unsigned cascades, float distance, float reach = 0)` — Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera, keeping the local lights already selected. Reserve Quality::shadowPages of at least `cascades` for each view that draws them. Zero cascades turns them off. A `reach` above `distance` adds shadows of what stands still out to that many metres around the camera, from two more pages.
 - `render::shadows::Stats shadowStats() const`
 - `void setTriangleOrder(std::optional<render::TriangleOrderLimits> limits)` — Optionally order split glass after culling and before the device sees the packet. Passing nullopt restores draw-centre ordering.
 - `render::TriangleOrderStats triangleOrderStats() const`

@@ -811,12 +811,12 @@ class RecipeHarness final : public host::Game {
         } else if (mode == "change-quality-slow-device" && tick == 2) {
             host::preset = host::Preset::low;
             applyQualityPreset(*pipeline, tierControls, problem);
-            if (!problem.empty() || pipeline->rasterStorage().pages != 4 * 128 * 128 * 4)
+            if (!problem.empty() || pipeline->rasterStorage().pages != 6 * 128 * 128 * 4)
                 throw std::runtime_error("Low tier was not selected: " + problem);
         } else if (mode == "change-quality-slow-device" && tick == 6) {
             host::preset = host::Preset::high;
             applyQualityPreset(*pipeline, tierControls, problem);
-            if (!problem.empty() || pipeline->rasterStorage().pages != 4 * 1024 * 1024 * 4)
+            if (!problem.empty() || pipeline->rasterStorage().pages != 6 * 1024 * 1024 * 4)
                 throw std::runtime_error("High tier was not selected: " + problem);
         } else if (mode == "compressed-textures" && !didOneShot) {
             didOneShot = true;

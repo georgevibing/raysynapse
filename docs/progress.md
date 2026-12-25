@@ -2,6 +2,52 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Sun shadows into the distance
+
+25 December 2026 · [Sun shadows](sun-shadows.md#shade-the-distance), `Quality::sunReach` · RTX 4090, Direct3D 12 and Chromium · [Plan and limits](engineering/shadows.md#shadows-into-the-distance)
+
+**Outcome.** Streets beyond 80 m lie in the shade of their houses, as in Unreal Engine 5.9. Two wide maps around the camera hold what stands still. New games have them at Medium and High, out to 320 m. Two of the limits were missed.
+
+**Beside Unreal**, the scanned town in low sun, 30 frames of each path. Pixels that differ from Unreal by more than 12 of 255:
+
+| Path | Lighter, without | With | Darker, without | With | Mean difference, without | With |
+|---|---|---|---|---|---|---|
+| Close | 0.174% | 0.174% | 0.076% | 0.076% | 0.624 | 0.624 |
+| Street | 0.339% | 0.304% | 0.304% | 0.305% | 1.669 | 1.659 |
+| Roofs | 1.005% | 0.650% | 1.324% | 1.327% | 3.160 | 3.029 |
+
+**The limits**
+
+| Limit | Result |
+|---|---|
+| Roofs, lighter: at most 0.50% | **Missed**, 0.650%. Where the wide maps act it fell from 0.398 to 0.054%. The skyline holds 0.217% and the relief of the bricks 0.384%, and no sun map reaches those |
+| Roofs, darker at most 0.1 points more, mean no larger | Met |
+| Close and street no worse in any number | Met but for 0.001 points of darker pixels in street |
+| One page, 4 MiB | **Missed**, two pages and 8 MiB. One map out to 320 m has texels of 0.8 m, and light came through the foot of the houses. One out to 160 m was clean and ended too early |
+| At most 0.1 ms a frame, at most 1 ms more in a frame that draws them again | Met on both players. On Direct3D 12 both maps in one frame take 0.04 to 0.08 ms. Not timed in the browser |
+| Never drawn for a turning camera or a moving body | Met, tested |
+| At most once every 5 s at 5 m/s | Met at High for each map: one every 25 m, the other every 50 m. At Medium the nearer one is drawn every 18 m, which is 3.5 s |
+| Off draws the same pictures | Met, 180 of 180 byte for byte |
+| No line and no jump | Met. The same view with maps in eight other places differs by at most 2 of 255, in three views |
+
+**On both players** the first view of each path is alike: at most 0.17% of the pixels differ by more than 12 of 255. Curved ground shows the same specks as before with cascades and contact shadows, 6 at 1× and 154 at 4×.
+
+**Time** at 1920 × 1080, each path without, with, without and with them. Another program used the card at times.
+
+| Path | Direct3D 12, whole frame | Chromium, whole frame |
+|---|---|---|
+| Close | 1.491, 1.490, 1.489, 1.490 ms | 2.590, 2.682, 2.617, 2.557 ms |
+| Street | 1.962, 1.914, 1.914, 1.930 ms | 3.386, 3.294, 3.254, 3.210 ms |
+| Roofs | 2.060, 2.103, 2.087, 2.111 ms | 3.220, 3.300, 3.419, 3.449 ms |
+
+**An outside look.** A reviewer compared 90 frames each of ours without, ours with and Unreal, without knowing which was which. On the street ours with far shadows came first and Unreal second. Over the roofs Unreal came first and ours with far shadows second. Ours without came last in both. No line, no band and no sudden change was found on the ground. What is left:
+
+1. The streak of light on a shaded wall and the half-filled joint near the camera, [as before](#contact-shadows-from-the-sun). They do not come from the wide maps.
+2. Narrow steps in the walls far down the street stay lit. A texel is 0.4 m there, as wide as the steps are deep. They were lit before.
+3. Small patches of sun far away are blurred.
+
+**Not tried.** A laptop, a phone and another make of card. The film has every second frame, so flicker between two frames could not be judged from it.
+
 ## Contact shadows from the sun
 
 25 December 2026 · [Contact shadows](contact-shadows.md), `Quality::contactShadows` · RTX 4090, Direct3D 12 and Chromium · [Plan, sources and limits](engineering/shadows.md)

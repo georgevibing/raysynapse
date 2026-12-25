@@ -10,18 +10,23 @@ export interface Preset {
   readonly cascades: number;
   readonly pageSize: number;
   readonly sunDistance: number;
+  readonly sunReach: number;
+  readonly contactShadows: boolean;
   readonly reflections: boolean;
   readonly scale: Quality['temporalScale'];
   readonly history: Quality['temporalHistory'];
 }
 export const levels: Readonly<Record<Level, Preset>> = {
-  low: { shadowMap: 512, bloom: 0, cascades: 0, pageSize: 128, sunDistance: 0, reflections: false, scale: 'off', history: 'automatic' },
-  medium: { shadowMap: 1024, bloom: 0.15, cascades: 3, pageSize: 1024, sunDistance: 40, reflections: false, scale: 'native', history: 'output' },
-  high: { shadowMap: 2048, bloom: 0.15, cascades: 4, pageSize: 1024, sunDistance: 80, reflections: true, scale: 'native', history: 'automatic' },
+  low: { shadowMap: 512, bloom: 0, cascades: 0, pageSize: 128, sunDistance: 0, sunReach: 0, contactShadows: false, reflections: false, scale: 'off', history: 'automatic' },
+  medium: { shadowMap: 1024, bloom: 0.15, cascades: 3, pageSize: 1024, sunDistance: 40, sunReach: 320, contactShadows: true, reflections: false, scale: 'native', history: 'output' },
+  high: { shadowMap: 2048, bloom: 0.15, cascades: 4, pageSize: 1024, sunDistance: 80, sunReach: 320, contactShadows: true, reflections: true, scale: 'native', history: 'automatic' },
 };
 /** Bloom of the pyramid filter at every level that has bloom. */
 export const pyramidBloom = 0.06;
 export const sunMap = levels.low.shadowMap;
+
+/** Pages that `sunReach` takes. WIDE_MAPS in engine/render/shadow-pages.hpp. */
+export const wideMaps = 2;
 
 /** What a pipeline reserves so that every level can be chosen without making another one. */
 export const reserved: Input<Quality> = {
@@ -29,8 +34,9 @@ export const reserved: Input<Quality> = {
   outputPass: true,
   bloomPyramid: true,
   focusBlur: true,
+  contactShadows: true,
   temporalScale: 'native',
-  shadowPages: Math.max(...Object.values(levels).map((l) => l.cascades)),
+  shadowPages: Math.max(...Object.values(levels).map((l) => l.cascades + (l.sunReach ? wideMaps : 0))),
   pageSize: Math.max(...Object.values(levels).map((l) => l.pageSize)),
 };
 
@@ -47,6 +53,7 @@ export const effectsOf = (level: Level, penumbra: number): readonly (readonly [p
   return [
     ['reflections', preset.reflections ? 1 : 0],
     ['disableLobes', level === 'low'],
+    ['contactShadows.enabled', preset.contactShadows],
     ['penumbra', preset.cascades ? Math.fround((penumbra * sunMap) / levels.high.shadowMap) : penumbra],
     ['finish.bloom', preset.bloom > 0 ? pyramidBloom : 0],
   ];

@@ -341,6 +341,9 @@ struct Quality {
     // Fitted cascades at construction. Zero for both leaves page selection to the caller.
     unsigned sunCascades = 0;
     float sunDistance = 0; // Metres. A zero shadowPages count reserves one page per cascade.
+    // Metres around the camera with sun shadows beyond the cascades, from two coarser maps of what stands
+    // still. They take two more pages. Zero ends the shadows at sunDistance. See docs/sun-shadows.md.
+    float sunReach = 0;
     // Stage engine_stage_diffuse_grid after camera and material programs.
     bool diffuseGrid = false;
     // The most draws that live light sees at once, 1 to 2048. Those that are large and near the camera come
@@ -733,7 +736,8 @@ class Pipeline final {
     // pageSide selects smaller power-of-two pages (128..1024). Zero uses the reserved size. Only
     // pages of the selected size stay in memory. A change of size allocates them, redraws every
     // page and restarts history. D3D12 waits for the GPU once.
-    void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0);
+    // `reach` is that of setSunCascades.
+    void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0, float reach = 0);
     // Choose between frames what the window and every render target hold: the scale and history of
     // the temporal resolve, and the images of screen reflections. Only this profile's images stay
     // in memory. Construct with Quality::temporalScale or Quality::screenReflections to prepare
@@ -863,8 +867,9 @@ class Pipeline final {
     // Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera,
     // keeping the local lights already selected. Reserve Quality::shadowPages of at least
     // `cascades` for each view that draws them. Zero cascades turns them off.
-    // See docs/sun-shadows.md.
-    void setSunCascades(unsigned cascades, float distance);
+    // A `reach` above `distance` adds shadows of what stands still out to that many metres around
+    // the camera, from two more pages. See Quality::sunReach and docs/sun-shadows.md.
+    void setSunCascades(unsigned cascades, float distance, float reach = 0);
     [[nodiscard]] render::shadows::Stats shadowStats() const {
         return shadowSet ? shadowSet->stats() : render::shadows::Stats{};
     }

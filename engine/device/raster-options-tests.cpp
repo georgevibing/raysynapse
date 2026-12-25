@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "raster-options.hpp"
 #include <iostream>
+#include <limits>
+#include <tuple>
 
 using namespace engine::gpu;
 using namespace engine::gpu::detail;
@@ -114,6 +116,24 @@ int main() try {
         resolveCascades(q);
         throw std::runtime_error("Accepted short page pool");
     } catch (const std::invalid_argument&) {}
+    // The wide maps take two more pages.
+    q.shadowPages = 0;
+    q.sunReach = 300;
+    resolveCascades(q);
+    if (q.shadowPages != 5)
+        throw std::runtime_error("Failed to add the pages of the wide sun maps");
+    for (const auto& [pages, distance, reach] : {std::tuple(4u, 35.f, 300.f), std::tuple(5u, 35.f, 35.f), std::tuple(5u, 35.f, -1.f),
+                                                 std::tuple(5u, 35.f, std::numeric_limits<float>::infinity()), std::tuple(5u, 0.f, 300.f)}) {
+        Quality bad = q;
+        bad.shadowPages = pages, bad.sunDistance = distance, bad.sunReach = reach;
+        try {
+            resolveCascades(bad);
+        } catch (const std::invalid_argument&) {
+            continue;
+        }
+        throw std::runtime_error("Accepted wide sun maps without their pages, their cascades or their metres");
+    }
+    q.sunReach = 0;
     q.shadowPages = 3;
     q.ambientOcclusion = q.screenReflections = true;
     q.fogTile = 8;

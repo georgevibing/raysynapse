@@ -72,7 +72,7 @@ window.ready = (async () => {
         // One frame without waiting for the graphics card, as a game draws it.
         window.denseFrame = (shot, pose, cut) => checked(mod._denseDraw(shot, pose, Number(cut)));
         window.denseReport = () => mod._denseReport();
-        window.denseContact = on => mod._denseContact(Number(on)); // On before denseOpen, then for each frame.
+        window.denseContact = on => mod._denseContact(Number(on)); // See main.cpp. On before denseOpen, then for each frame.
         const stamps = gpu.createQuerySet({type: 'timestamp', count: 2});
         const found = gpu.createBuffer({size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
         const read = gpu.createBuffer({size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});

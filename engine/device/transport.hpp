@@ -593,14 +593,15 @@ inline bool localPages(std::span<const uint32_t> words) {
                                                      [](uint32_t entry) { return entry != 0; }));
 }
 
-// Whether the sun's cascades are fitted to the view and one page each, as shadows::Options::fitted
-// makes them. fittedSun in shadow-pages.slang reads only those.
+// Whether the sun's cascades are fitted to the view and one page each, as shadows::Options::sun
+// makes them, with or without the wide maps. fittedSun in shadow-pages.slang reads only those.
 inline bool wholeSun(std::span<const uint32_t> words) {
     using namespace render::shadows::detail;
     if (words.size() <= HEADER || words[4] == 0 || words[4] + size_t(SOURCE) > words.size())
         return false;
     const size_t source = words[4], count = words[source + 1], stride = words[7];
-    if (words[source] != DIRECTIONAL || words[source + 4] == 0 || count > render::shadows::MAX_FITTED ||
+    if (words[source] != DIRECTIONAL || words[source + 4] == 0 || words[source + 4] > 1 + render::shadows::WIDE_MAPS ||
+        count > render::shadows::MAX_FITTED + words[source + 4] - 1 ||
         stride < FACE || source + SOURCE + count * stride > words.size())
         return false;
     for (size_t face = source + SOURCE; face < source + SOURCE + count * stride; face += stride)

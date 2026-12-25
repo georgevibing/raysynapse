@@ -319,7 +319,7 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     pageCount = quality.shadowPages;
     pageSize = reservedPageSize = quality.pageSize;
     if (quality.sunCascades)
-        setSunCascades(quality.sunCascades, quality.sunDistance);
+        setSunCascades(quality.sunCascades, quality.sunDistance, quality.sunReach);
     renderer.output().casters.resize(scene.draws.size());
 }
 
@@ -622,7 +622,7 @@ bool Pipeline::selectRaster(RasterProfile profile) {
     return true;
 }
 
-void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide) {
+void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide, float reach) {
     if (batch || preparing)
         throw std::logic_error("Change the raster profile between frames");
     if (activeRaster != profile && spareRaster != profile)
@@ -630,12 +630,14 @@ void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float dist
     if (cascades > pageCount || cascades > 4 || !std::isfinite(distance) ||
         (cascades ? distance <= 0 : distance != 0))
         throw std::invalid_argument("Pipeline::selectRaster needs enough Quality::shadowPages for 1..4 cascades and positive metres, or both zero");
+    if (reach != 0 && (!cascades || !std::isfinite(reach) || reach <= distance || cascades + render::shadows::WIDE_MAPS > pageCount))
+        throw std::invalid_argument("Pipeline::selectRaster needs a reach beyond the distance of its cascades and two more of Quality::shadowPages, or zero");
     // Without reserved pages there is nothing to size, so a level that casts no sun may name any size.
     const auto side = pageSide && pageCount ? pageSide : reservedPageSize;
     if (side > reservedPageSize || (pageSide && !render::shadows::capacity(pageSide)))
         throw std::invalid_argument("Pipeline::selectRaster needs a supported pageSide within Quality::pageSize. Use zero for the reserved size");
     if (shadowSet) {
-        setSunCascades(cascades, distance);
+        setSunCascades(cascades, distance, reach);
         if (pageSize != side) {
             resizePages(side);
             pageSize = side;
@@ -770,16 +772,17 @@ void Pipeline::present(const Hud& hud, glm::vec4 clear) {
     windowLight = DiffuseLight::off; // The targets have the store of bounce light to themselves.
 }
 
-void Pipeline::setSunCascades(unsigned cascades, float distance) {
+void Pipeline::setSunCascades(unsigned cascades, float distance, float reach) {
     preparedOptions.call(detail::Option::Pipeline_setSunCascades);
     auto options = shadowOptions;
     if (cascades == 0) {
         options.directional = false;
-        options.sunDistance = 0;
+        options.sunDistance = options.sunReach = 0;
     } else {
         options.directional = true;
         options.cascades = cascades;
         options.sunDistance = distance;
+        options.sunReach = reach;
         if (!(distance > 0))
             throw std::invalid_argument("Pipeline::setSunCascades needs a positive distance in metres");
     }
@@ -1217,7 +1220,7 @@ Quality& prepareQuality(Quality& quality) {
     resolveCascades(quality);
     validateQuality(quality);
     if (quality.sunCascades) {
-        const auto sun = render::shadows::Options::sun(quality.sunCascades, quality.sunDistance);
+        const auto sun = render::shadows::Options::sun(quality.sunCascades, quality.sunDistance, quality.sunReach);
         validatePages(quality.shadowPages, quality.pageSize, quality.directionalRefinement, sun);
         (void)render::shadows::requirePages(quality.shadowPages, sun, {});
     }

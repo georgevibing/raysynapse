@@ -35,13 +35,17 @@ inline RasterOptions frameOptions(RasterOptions selected, const Effects& fx, boo
 
 // Resolve before creating the device. An explicitly sized pool is never enlarged.
 inline void resolveCascades(Quality& q) {
-    if (!q.sunCascades && q.sunDistance == 0)
+    if (!q.sunCascades && q.sunDistance == 0 && q.sunReach == 0)
         return;
     if (q.sunCascades < 1 || q.sunCascades > 4 || !(std::isfinite(q.sunDistance) && q.sunDistance > 0))
         throw std::invalid_argument("Quality::sunCascades and Quality::sunDistance need 1..4 cascades and positive metres, or both zero");
-    if (q.shadowPages && q.shadowPages < q.sunCascades)
-        throw std::invalid_argument("Increase Quality::shadowPages to cover Quality::sunCascades or leave the pool size zero");
+    if (q.sunReach != 0 && !(std::isfinite(q.sunReach) && q.sunReach > q.sunDistance))
+        throw std::invalid_argument("Quality::sunReach needs more metres than Quality::sunDistance, or zero");
+    const unsigned pages = q.sunCascades + (q.sunReach > 0 ? render::shadows::WIDE_MAPS : 0u);
+    if (q.shadowPages && q.shadowPages < pages)
+        throw std::invalid_argument("Increase Quality::shadowPages to cover Quality::sunCascades, and two more with "
+                                    "Quality::sunReach, or leave the pool size zero");
     if (!q.shadowPages)
-        q.shadowPages = q.sunCascades;
+        q.shadowPages = pages;
 }
 } // namespace engine::gpu::detail
