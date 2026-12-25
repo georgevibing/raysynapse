@@ -6,6 +6,7 @@
 
 #include "cameras.hpp"
 #include "options.gen.hpp"
+#include "skeleton.hpp"
 
 #include <engine/assets/pages.hpp>
 #include <engine/device/pipeline.hpp>
@@ -459,6 +460,108 @@ class Renderer : public package::Cameras {
         const auto* player = stage.player(object(id));
         return player && player->finished();
     }
+    // Joints and clips for the other modules, and the poses that they send back.
+    val jointNames(double id) {
+        auto out = val::array();
+        if (const auto* rig = stage.rig(model(id)))
+            for (const auto& bone : rig->bones)
+                out.call<void>("push", bone.name);
+        return out;
+    }
+    val skeleton(double id) {
+        const auto* rig = stage.rig(model(id));
+        if (!rig)
+            return val::null();
+        const auto bytes = package::writeSkeleton(*rig, stage.limbs(model(id)));
+        return val::global("Uint8Array").new_(typed_memory_view(bytes.size(), reinterpret_cast<const unsigned char*>(bytes.data())));
+    }
+    bool pose(double id, Address joints, unsigned count, Address weights, unsigned morphs) {
+        auto* player = stage.player(object(id));
+        return player && player->drive(view<animation::Transform>(joints, count), view<float>(weights, morphs));
+    }
+    // A column for each axis and then the place, in the space of the model. 0 without such a joint.
+    Address joint(double id, unsigned index) {
+        const auto* player = stage.player(object(id));
+        if (!player || index >= player->joints().size())
+            return 0;
+        jointAt = player->joints()[index];
+        return address(jointAt);
+    }
+
+    // Shapes and words over the scene. The numbers of a call lie in one list: the style first and then the shape.
+    Address debugAt(unsigned count) {
+        debugNumbers.resize(std::max<std::size_t>(debugNumbers.size(), count));
+        return reinterpret_cast<Address>(debugNumbers.data());
+    }
+    void debugShape(unsigned kind, unsigned count, unsigned channel) { // In the order of `kinds` in ../src/debug.ts.
+        static_assert(sizeof(glm::vec3) == 12);
+        const auto* n = debugNumbers.data() + 9;
+        const auto style = debugStyle(channel);
+        const auto at = [&](unsigned i) { return glm::vec3(n[i], n[i + 1], n[i + 2]); };
+        const std::span points(reinterpret_cast<const glm::vec3*>(n + 1), (count - 1) / 3);
+        const auto place = [&](unsigned i) {
+            auto out = glm::mat4(glm::mat3_cast(glm::quat(n[i + 6], n[i + 3], n[i + 4], n[i + 5])));
+            for (int k = 0; k < 3; ++k)
+                out[k] *= n[i + 7 + unsigned(k)];
+            out[3] = glm::vec4(at(i), 1);
+            return out;
+        };
+        effects.debugDraw = &debug;
+        switch (kind) {
+        case 0: debug.line(at(0), at(3), style); break;
+        case 1: debug.lines(points, n[0] != 0, style); break;
+        case 2: debug.arrow(at(0), at(3), style, n[6]); break;
+        case 3: debug.ray(at(0), at(3), n[6] != 0 ? std::optional(at(7)) : std::nullopt, at(10), style); break;
+        case 4: debug.cross(at(0), n[3], style); break;
+        case 5: debug.axes(place(0), n[10], style); break;
+        case 6: debug.grid(at(0), at(3), n[6], unsigned(n[7]), style); break;
+        case 7: debug.polygon(points, style); break;
+        case 8: debug.box(at(0), at(3), place(6), style); break;
+        case 9: debug.frustum({at(0), at(3), n[6], n[7], n[8], n[9], at(10), n[13]}, n[14], style); break;
+        case 10: debug.arc(at(0), at(3), at(6), n[9], n[10], style); break;
+        case 11: debug.circle(at(0), at(3), n[6], style); break;
+        case 12: debug.plane(at(0), at(3), n[6], style); break;
+        case 13: debug.sphere(at(0), n[3], style); break;
+        case 14: debug.capsule(at(0), at(3), n[6], style); break;
+        case 15: debug.cylinder(at(0), at(3), n[6], style, n[7]); break;
+        case 16: debug.screenLine(at(0), at(3), style); break;
+        case 17: debug.screenBox(at(0), at(3), style); break;
+        default: throw std::invalid_argument("No debug shape has this number");
+        }
+    }
+    void debugMesh(Address points, unsigned count, Address indices, unsigned corners, unsigned channel) {
+        const auto* n = debugNumbers.data() + 9;
+        auto world = glm::mat4(glm::mat3_cast(glm::quat(n[6], n[3], n[4], n[5])));
+        for (int k = 0; k < 3; ++k)
+            world[k] *= n[7 + k];
+        world[3] = glm::vec4(n[0], n[1], n[2], 1);
+        debug.mesh(view<glm::vec3>(points, count), view<std::uint32_t>(indices, corners), world, debugStyle(channel));
+        effects.debugDraw = &debug;
+    }
+    void debugText(const std::string& words, bool screen, unsigned channel) {
+        const auto* n = debugNumbers.data() + 9;
+        const auto style = debugStyle(channel);
+        if (screen)
+            debug.screenText({n[0], n[1]}, words, style, n[3]);
+        else
+            debug.text({n[0], n[1], n[2]}, words, style, n[3]);
+        effects.debugDraw = &debug;
+    }
+    void debugPut(Address records, unsigned count, unsigned channel) {
+        debug.put(view<render::DebugRecord>(records, count), {}, {.channel = channel});
+        effects.debugDraw = &debug;
+    }
+    void debugFrame(float seconds) { debug.frame(seconds); }
+    void debugStep(bool begins) {
+        debugStepping.reset();
+        if (begins)
+            debugStepping.emplace(debug.step());
+    }
+    void debugSet(bool on, bool frozen) { debug.enable(on), debug.freeze(frozen); }
+    void debugClear() { debug.clear(); }
+    unsigned debugChannel(const std::string& name) { return debug.channel(name); }
+    bool debugShow(unsigned channel, bool shown) { return debug.show(channel, shown); }
+
     float detail() const { return stage.detail(); }
     void setDetail(float pixels) { stage.detail(pixels); }
 
@@ -579,6 +682,8 @@ class Renderer : public package::Cameras {
             return put(states.storage, active->rasterStorage());
         if (name == "textures")
             return put(states.textures, active->textureStats());
+        if (name == "debug")
+            return put(states.debug, active->debugDrawStats());
         if (name == "exposure") {
             const auto reading = active->exposure();
             return reading ? put(states.exposure, *reading) : 0;
@@ -609,6 +714,10 @@ class Renderer : public package::Cameras {
     static constexpr bool reserved(Option option) { return option < Option::Effects_center; }
     stage::Model model(double id) const { return {std::uint32_t(std::fmod(id, 4294967296.)), std::uint32_t(id / 4294967296.), owner}; }
     stage::Object object(double id) const { return {std::uint32_t(std::fmod(id, 4294967296.)), std::uint32_t(id / 4294967296.), owner}; }
+    render::DebugStyle debugStyle(unsigned channel) const {
+        const auto* n = debugNumbers.data();
+        return {.color = {n[0], n[1], n[2], n[3]}, .width = n[4], .fill = n[5], .depth = render::DebugDepth(n[6]), .seconds = n[7], .channel = channel};
+    }
     void useSky(materials::Panorama&& picture, float turn, bool visible) {
         if (turn != 0)
             materials::turnPanorama(picture, turn);
@@ -712,6 +821,10 @@ class Renderer : public package::Cameras {
     Found found{};
     glm::vec4 placed{};
     std::array<glm::vec3, 2> box{};
+    glm::mat4 jointAt{1};
+    std::vector<float> debugNumbers = std::vector<float>(64);
+    render::DebugDraw debug;
+    std::optional<render::DebugDraw::Step> debugStepping;
     bool lightsChanged = false, surfacesChanged = false, shaded = false;
     float shadeDistance = 0;
     struct {
@@ -730,6 +843,7 @@ class Renderer : public package::Cameras {
         gpu::ExposureReading exposure;
         gpu::RasterStorage storage;
         gpu::TextureStats textures;
+        render::DebugDrawStats debug;
     } states;
     gpu::detail::RasterOptions options, nextOptions;
     std::unique_ptr<gpu::Pipeline> active, next;
@@ -759,6 +873,8 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
         METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(triangles) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
         METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity)
+        METHOD(jointNames) METHOD(skeleton) METHOD(pose) METHOD(joint)
+        METHOD(debugAt) METHOD(debugShape) METHOD(debugMesh) METHOD(debugText) METHOD(debugPut) METHOD(debugFrame) METHOD(debugStep) METHOD(debugSet) METHOD(debugClear) METHOD(debugChannel) METHOD(debugShow)
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
         METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)
         METHOD(advance) METHOD(draw) METHOD(pick) METHOD(cast) METHOD(project)

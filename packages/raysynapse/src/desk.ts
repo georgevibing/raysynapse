@@ -22,6 +22,8 @@ export class Desk<Module extends DeskModule> implements Source {
   readonly layout: Layout;
   readonly lists: NonNullable<Source['lists']>;
   readonly module: Module;
+  /** For a table where C++ has numbers and the page has names. Set it before each call, because everything of a module shares the desk. */
+  names?: NonNullable<Source['names']>;
   readonly #views = new Map<string, object>();
   constructor(module: Module, structs: Parameters<typeof readLayout>[1], enums: Enums) {
     this.memory = this.module = module;
@@ -35,10 +37,11 @@ export class Desk<Module extends DeskModule> implements Source {
 
   /** Write the options of the next call. What is left out has the default of C++. */
   give(struct: string, input: unknown, path: string): void {
-    let view = this.#views.get(path);
+    const key = `${struct} ${path}`;
+    let view = this.#views.get(key);
     if (!view) {
       const at = this.module.givenAt(this.layout.get(struct)!.index);
-      this.#views.set(path, (view = viewOf(this, struct, () => at, path)));
+      this.#views.set(key, (view = viewOf(this, struct, () => at, path)));
     }
     replace(view, input ?? {});
   }

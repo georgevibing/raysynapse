@@ -504,6 +504,7 @@ inline void* resize(int index, void* list, unsigned count) {
     switch (index) {
     case -1: return sized<std::string>(list, count);
     case -2: return sized<glm::vec2>(list, count);
+    case -3: return sized<float>(list, count);
     case 5: return sized<engine::sound::Zone>(list, count);
     case 9: return sized<engine::sound::Part>(list, count);
     case 14: return sized<engine::sound::Loop>(list, count);

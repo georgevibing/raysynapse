@@ -2,6 +2,9 @@ export { createRenderer, Renderer, type Hit, type LoadOptions, type MeshInput, t
 export { checkSupport, type Support } from './support.js';
 export { Model, SceneObject, type Clip, type Light, type PlayOptions, type SpawnOptions, type TextureSlot } from './objects.js';
 export { Camera } from './camera.js';
+export { Debug, type DebugChannel, type DebugOptions, type DebugPlace } from './debug.js';
+export type { DebugTarget, DebugWords } from './sheet.js';
+export type { Pose } from './pose.js';
 export { Cameras, Film, OrbitCamera, Rail, type Shot, type Walls } from './cameras.js';
 export { Quaternion, Vector3 } from './math.js';
 export { RaySynapseError, type ErrorCode } from './errors.js';

@@ -7,7 +7,7 @@
 // has it, or why it does not. bindings.test.mjs fails for a field or method nobody decided on.
 
 const pipeline = 'engine/device/pipeline.hpp', stage = 'engine/stage/stage.hpp', lights = 'engine/render/lights.hpp';
-const rig = 'engine/render/camera-rig.hpp', director = 'engine/render/camera-director.hpp', shots = 'engine/render/camera-shots.hpp';
+const rig = 'engine/render/camera-rig.hpp', shapesOver = 'engine/render/debug-draw.hpp', director = 'engine/render/camera-director.hpp', shots = 'engine/render/camera-shots.hpp';
 
 // Structs in the order of the generated table. `state` structs are read-only results.
 export const structs = [
@@ -15,7 +15,6 @@ export const structs = [
     name: 'Quality', cpp: 'engine::gpu::Quality', file: pipeline,
     skip: {
       photometric: 'always on in the package',
-      debugDraw: 'the shapes are filled in C++ for now',
       tracing: 'browsers have no ray tracing',
       computeBend: 'needs a bend field, which only C++ supplies',
       environment: 'set with the sky option',
@@ -45,7 +44,7 @@ export const structs = [
       firstPackedDraw: 'set by the stage',
       packedMotion: 'set by the stage',
       lastPass: 'draws with the graphics interface of C++',
-      debugDraw: 'the shapes are filled in C++ for now',
+      debugDraw: 'Renderer.debug has the shapes',
     },
     lists: { outlines: true, cutaways: true }, // Always all of them.
   },
@@ -102,6 +101,8 @@ export const structs = [
   { name: 'Comfort', cpp: 'engine::camera::Comfort', file: director },
   { name: 'CameraKey', cpp: 'engine::camera::Key', file: shots },
   { name: 'FilmShot', cpp: 'engine::camera::Shot', file: shots, skip: { keys: 'a list beside the other fields of a shot' } },
+  { name: 'DebugStyle', cpp: 'engine::render::DebugStyle', file: shapesOver, skip: { channel: 'a name in DebugOptions in src/debug.ts' } },
+  { name: 'DebugDrawStats', cpp: 'engine::render::DebugDrawStats', file: shapesOver, state: true },
   { name: 'StageStats', cpp: 'engine::stage::Stats', file: stage, state: true },
   { name: 'LightStats', cpp: 'engine::render::lights::Stats', file: lights, state: true },
   { name: 'ShadowStats', cpp: 'engine::render::shadows::Stats', file: 'engine/render/shadow-pages.hpp', state: true },
@@ -129,6 +130,7 @@ export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat', Stop:
 export const otherStructs = {
   [rig]: { Smooth: 'inside a follow camera', Subject: 'the arguments of FollowCamera.update and teleport', Fly: 'a page flies with a camera of its own' },
   [director]: { Frame: 'inside cameras.step' },
+  [shapesOver]: { DebugRecord: 'one line or triangle of DebugTarget.put', DebugLabel: 'DebugWords in src/sheet.ts' },
   [pipeline]: {
     ResolveTexture: 'custom resolve', ResolveProgram: 'custom resolve', ResolveFrame: 'custom resolve',
     FieldProgram: 'field programs', FieldRange: 'field programs', FieldNode: 'field programs', FieldCopy: 'field programs', FieldFrame: 'field programs',
@@ -159,9 +161,9 @@ export const classes = [
       opacity: 'SceneObject.opacity', show: { to: 'SceneObject.visible, SceneObject.showPart', overloads: 2 }, reshape: 'Model.reshape',
       materials: 'Model.materials', material: 'Model.material', retexture: 'Model.setTexture', bakeThickness: 'Model.bakeThickness', fitCornea: 'Model.fitCornea', clip: 'SceneObject.play', clips: 'Model.clips',
       shareClips: 'Model.shareClips', fitBodyShade: 'Model.fitBodyShade', bodyShade: skipped('inside the frame loop'), duration: 'Model.duration',
-      play: { to: 'SceneObject.play', overloads: 2 }, player: skipped('its calls are on SceneObject'), rig: skipped('for the C++ animation graph'),
+      play: { to: 'SceneObject.play', overloads: 2 }, player: skipped('its calls are on SceneObject'), rig: 'Model.skeleton and Model.joints',
       animated: 'Model.animated', bounds: { to: 'Model.bounds', overloads: 2 }, pick: { to: 'Renderer.pick, Renderer.raycast', overloads: 2 }, update: skipped('inside the frame loop'),
-      faces: 'Model.triangles', limbs: skipped('for ragdolls in C++'), pendingEditBytes: skipped('the frame loop sends edits at once'), sync: skipped('inside the frame loop'), stats: 'Renderer.stats',
+      faces: 'Model.triangles', limbs: 'Model.skeleton', pendingEditBytes: skipped('the frame loop sends edits at once'), sync: skipped('inside the frame loop'), stats: 'Renderer.stats',
     },
   },
   {
@@ -170,7 +172,7 @@ export const classes = [
       Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
       localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
       diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', contactShadows: 'Renderer.stats', contactLamps: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
-      editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', debugDrawStats: skipped('the shapes are filled in C++ for now'), lost: skipped('onError hears it'), loseDevice: skipped('device.destroy() does it'), memory: skipped('C++ only for now'), layerShown: skipped('effects.finish.layer takes a name'), shows: skipped('effects.finish.layer takes a name'), layerAfter: skipped('effects.finish.layer takes a name'), virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
+      editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', debugDrawStats: 'Debug.stats', lost: skipped('onError hears it'), loseDevice: skipped('device.destroy() does it'), memory: skipped('C++ only for now'), layerShown: skipped('effects.finish.layer takes a name'), shows: skipped('effects.finish.layer takes a name'), layerAfter: skipped('effects.finish.layer takes a name'), virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
       hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats', focusBlur: 'Renderer.stats',
       rasterProfile: skipped('inside setQuality'), selectRaster: { skip: 'inside setQuality', overloads: 2 }, selectViews: skipped('inside setQuality'), viewProfile: skipped('inside setQuality'),
       reset: 'Renderer.resetHistory', setTargets: targets, targetStorage: targets, rasterStorage: 'Renderer.stats', present: targets, renderTo: targets,
@@ -199,17 +201,28 @@ export const classes = [
       play: 'Film.play', stop: 'Film.stop', update: 'Film.update', passed: 'Film.passed', state: 'Film.state',
     },
   },
+  {
+    cpp: 'engine::render::DebugDraw', file: shapesOver,
+    methods: {
+      frame: skipped('inside the frame loop'), step: 'Debug.step', freeze: 'Debug.frozen', frozen: 'Debug.frozen', enable: 'Debug.enabled', enabled: 'Debug.enabled', clear: 'Debug.clear',
+      channel: 'the channel of DebugOptions', show: 'Debug.show', shown: 'Debug.shown', channels: 'Debug.channels',
+      line: 'Debug.line', lines: 'Debug.lines', arrow: 'Debug.arrow', ray: 'Debug.ray', cross: 'Debug.cross', axes: 'Debug.axes', grid: 'Debug.grid', triangle: 'Debug.triangle', polygon: 'Debug.polygon', box: 'Debug.box', frustum: 'Debug.frustum',
+      arc: 'Debug.arc', circle: 'Debug.circle', plane: 'Debug.plane', sphere: 'Debug.sphere', capsule: 'Debug.capsule', cylinder: 'Debug.cylinder', cone: 'Debug.cone', mesh: 'Debug.mesh', text: 'Debug.text',
+      screenLine: 'Debug.screenLine', screenBox: 'Debug.screenBox', screenText: 'Debug.screenText', add: { skip: 'a page has one thread. put takes what another module drew', overloads: 2 },
+      take: skipped('inside native/sheet.hpp'), put: 'Debug.put', size: skipped('Debug.stats counts what was drawn'), labelCount: skipped('Debug.stats counts what was drawn'), empty: skipped('Debug.stats counts what was drawn'), build: skipped('inside the frame loop'),
+    },
+  },
   { cpp: 'engine::camera::Rail', file: shots, methods: { Rail: 'Cameras.rail', length: 'Rail.length', at: 'Rail.at of Cameras.rail', nearest: 'Rail.nearest' } },
   {
     cpp: 'engine::animation::Player', file: 'engine/animation/animation.hpp',
     methods: {
       bind: skipped('inside spawn'), bound: skipped('inside spawn'), boundTo: skipped('inside spawn'), play: 'SceneObject.play', resumeFrom: skipped('for reloading assets in C++'),
-      advance: skipped('inside the frame loop'), drive: skipped('for the C++ animation graph'), driven: skipped('for the C++ animation graph'), seek: 'SceneObject.seek',
+      advance: skipped('inside the frame loop'), drive: 'SceneObject.pose', driven: skipped('the page called pose'), seek: 'SceneObject.seek',
       time: 'SceneObject.time', clip: 'SceneObject.clip', finished: 'SceneObject.finished', looping: skipped('the page said so in play'),
       layer: skipped('lost at the next frame without the C++ animation graph'), rotate: skipped('lost at the next frame without the C++ animation graph'),
       morph: skipped('lost at the next frame without the C++ animation graph'), retimeMorph: skipped('lost at the next frame without the C++ animation graph'),
       aim: skipped('lost at the next frame without the C++ animation graph'), reach: skipped('lost at the next frame without the C++ animation graph'),
-      locals: skipped('for the C++ animation graph'), joints: skipped('for the C++ animation graph'), weights: skipped('for the C++ animation graph'),
+      locals: skipped('for the C++ animation graph'), joints: 'SceneObject.joint', weights: skipped('for the C++ animation graph'),
       writePalette: skipped('inside the frame loop'), skin: skipped('inside the frame loop'), minimum: skipped('use Model.bounds'), maximum: skipped('use Model.bounds'),
     },
   },
@@ -402,5 +415,108 @@ const ground = {
   ],
 };
 
+// The physics module. See src/physics.ts and native/physics.cpp.
+const bodies = 'engine/physics/physics.hpp', shapes = 'engine/physics/shapes.hpp', walker = 'engine/physics/character.hpp', wheeled = 'engine/physics/vehicle.hpp', breaking = 'engine/physics/breakable.hpp', wet = 'engine/physics/water.hpp', doll = 'engine/physics/ragdoll.hpp';
+const here = 'in src/physics.ts', moves = skipped('a script does not move objects');
+const physics = {
+  given: true,
+  alsoEnums: ['Motion', 'State'],
+  enumFiles: ['engine/render/debug-draw.hpp'],
+  rename: { Type: 'VehicleType', State: 'RagdollState' },
+  numbered: { Id: 'id', 'std::optional<Id>': 'maybe', Layers: 'layers' }, // Materials and layers have names in TypeScript.
+  structs: [
+    { name: 'Material', cpp: 'engine::physics::Material', file: bodies, listed: true, skip: { id: 'its place in the list, or MaterialOptions in src/physics.ts' } },
+    { name: 'Layer', cpp: 'engine::physics::Layer', file: bodies, listed: true, skip: { id: 'its place in the list, or LayerOptions in src/physics.ts', ignores: 'names in LayerOptions in src/physics.ts' } },
+    { name: 'Settings', cpp: 'engine::physics::Settings', file: bodies, skip: { materials: 'WorldOptions in src/physics.ts has them', layers: 'WorldOptions in src/physics.ts has them', threads: 'the package runs in one thread' } },
+    { name: 'BodySettings', cpp: 'engine::physics::BodySettings', file: bodies, skip: { at: 'position in BodyOptions in src/physics.ts', turn: 'rotation in BodyOptions in src/physics.ts' } },
+    { name: 'Filter', cpp: 'engine::physics::Filter', file: bodies, skip: { ignore: 'Question in src/physics.ts has it' } },
+    { name: 'Spring', cpp: 'engine::physics::Spring', file: bodies },
+    { name: 'JointSettings', cpp: 'engine::physics::JointSettings', file: bodies },
+    { name: 'Pin', cpp: 'engine::physics::Pin', file: bodies },
+    { name: 'Hinge', cpp: 'engine::physics::Hinge', file: bodies },
+    { name: 'Slider', cpp: 'engine::physics::Slider', file: bodies },
+    { name: 'Rope', cpp: 'engine::physics::Rope', file: bodies },
+    { name: 'Limb', cpp: 'engine::physics::Limb', file: bodies },
+    { name: 'Stats', cpp: 'engine::physics::Stats', file: bodies, state: true },
+    { name: 'Picture', cpp: 'engine::physics::Picture', file: bodies, skip: { chosen: 'PictureOptions in src/physics.ts has it', channel: 'a name in PictureOptions in src/physics.ts' } },
+    { name: 'CharacterSettings', cpp: 'engine::physics::CharacterSettings', file: walker, skip: { at: 'position in CharacterOptions in src/physics.ts' } },
+    { name: 'Wheel', cpp: 'engine::physics::Wheel', file: wheeled },
+    { name: 'VehicleSettings', cpp: 'engine::physics::VehicleSettings', file: wheeled },
+    { name: 'BreakSettings', cpp: 'engine::physics::BreakSettings', file: breaking },
+    { name: 'WaterSettings', cpp: 'engine::physics::WaterSettings', file: wet, skip: { waves: 'a function in WaterOptions in src/physics.ts' } },
+    { name: 'RagdollPart', cpp: 'engine::physics::RagdollPart', file: doll, listed: true },
+    { name: 'RagdollSettings', cpp: 'engine::physics::RagdollSettings', file: doll, skip: { owner: 'RagdollOptions in src/physics.ts has it' } },
+  ],
+  otherStructs: {
+    [bodies]: {
+      Full: 'an error with the code budget', Body: 'a class in src/physics.ts', New: 'the entries of World.addAll', Contact: here, Visit: here, Moved: here, Layers: 'a list of names', Hit: here, Joint: 'a class in src/physics.ts', Weld: 'has no settings',
+    },
+    [shapes]: { Id: 'a name in TypeScript', Pose: 'position and rotation in Place', Part: 'the parts of a Shape' },
+    [walker]: { Ground: here },
+    [wheeled]: {},
+    [breaking]: { Piece: here, Bond: here, Thing: 'a class in src/physics.ts', Broke: here },
+    [wet]: { Splash: here },
+    [doll]: {},
+  },
+  classes: [
+    {
+      cpp: 'engine::physics::Shape', file: shapes,
+      methods: { Shape: 'World.shape', solid: 'Shape.solid', volume: 'Shape.volume', minimum: 'Shape.minimum', maximum: 'Shape.maximum', triangles: 'Shape.triangles', scaled: 'Shape.scaled', moved: 'Shape.moved', balanced: 'Shape.balanced', 'operator bool': skipped('a Shape in TypeScript is never empty') },
+    },
+    {
+      cpp: 'engine::physics::Save', file: bodies,
+      methods: { Save: { to: 'World.save and World.load', overloads: 2 }, bytes: 'Save.bytes', 'operator bool': skipped('a Save in TypeScript is never empty') },
+    },
+    {
+      cpp: 'engine::physics::World', file: bodies,
+      methods: {
+        World: { to: 'createWorld', overloads: 2 }, add: { to: 'World.add and World.addAll', overloads: 2 }, remove: { to: 'Body.remove, World.removeAll and Joint.remove', overloads: 3 }, alive: { to: 'Body.alive and Joint.alive', overloads: 2 },
+        tag: { to: 'Body.tag and Joint.tag', overloads: 2 }, shape: { to: 'Body.shape', overloads: 2 }, motion: { to: 'Body.motion', overloads: 2 }, mass: 'Body.mass', where: 'Body.position and Body.rotation', exact: 'Body.exact',
+        velocity: { to: 'Body.velocity', overloads: 2 }, velocityAt: 'Body.velocityAt', spin: { to: 'Body.spin', overloads: 2 }, centre: 'Body.centre', awake: 'Body.awake', place: 'Body.place', drive: 'Body.drive',
+        push: { to: 'Body.push', overloads: 2 }, force: { to: 'Body.force', overloads: 2 }, torque: 'Body.torque', gravity: { to: 'Body.gravity and World.gravity', overloads: 3 }, layer: { to: 'Body.layer', overloads: 2 }, material: { to: 'Body.material', overloads: 2 },
+        belt: 'Body.belt', wake: { to: 'Body.wake and World.wake', overloads: 2 }, sleep: 'Body.sleep', blast: 'World.blast', shift: 'World.shift', origin: 'World.origin', update: { to: 'World.update', overloads: 2 }, step: 'World.step', tick: 'World.tick', steps: 'World.steps',
+        save: 'World.save', load: 'World.load', bodies: 'World.bodies', mine: { to: 'World.body and World.joint', overloads: 2 }, moved: 'World.moved', contacts: 'World.contacts', visits: 'World.visits', broken: 'World.broken', inside: 'Body.inside', touching: 'Body.touching',
+        ray: 'World.ray', through: 'World.through', sweep: 'World.sweep', overlap: 'World.overlap', join: { to: 'World.join', overloads: 6 }, ignore: 'Body.ignore', value: 'Joint.value', motor: 'Joint.motor', aim: { to: 'Joint.aim', overloads: 2 },
+        draw: { to: 'World.draw', overloads: 2 }, watch: 'World.watch', stats: 'World.stats', problems: 'World.problems', settings: skipped('the page gave them'),
+      },
+    },
+    {
+      cpp: 'engine::physics::Character', file: walker,
+      methods: {
+        Character: { to: 'World.character', overloads: 2 }, move: 'Character.move', jump: 'Character.jump', cut: 'Character.cut', crouch: 'Character.crouch', fly: 'Character.fly', push: 'Character.push', place: 'Character.place', settings: { to: 'Character.change', overloads: 2 },
+        where: 'Character.position', exact: 'Character.exact', velocity: 'Character.velocity', walking: 'Character.walking', grounded: 'Character.grounded', ground: 'Character.ground', airborne: 'Character.airborne', jumped: 'Character.jumped', landed: 'Character.landed',
+        turned: 'Character.turned', crouched: 'Character.crouched', height: 'Character.height', body: 'Character.body', draw: 'Character.draw',
+      },
+    },
+    {
+      cpp: 'engine::physics::Vehicle', file: wheeled,
+      methods: {
+        Vehicle: { to: 'World.vehicle', overloads: 2 }, drive: 'Vehicle.drive', gear: { to: 'Vehicle.shift and Vehicle.gear', overloads: 2 }, wheels: 'Vehicle.wheels', wheel: 'Vehicle.wheels', speed: 'Vehicle.speed', turns: 'Vehicle.turns', throttle: 'Vehicle.throttle', grounded: 'Vehicle.grounded',
+        toppled: 'Vehicle.toppled', right: 'Vehicle.right', body: 'Vehicle.body', settings: { to: 'Vehicle.change', overloads: 2 }, draw: 'Vehicle.draw',
+      },
+    },
+    { cpp: 'engine::physics::Cracks', file: breaking, methods: { Cracks: { to: 'World.cracks', overloads: 3 }, pieces: 'Cracks.pieces', bonds: 'Cracks.bonds', whole: 'Cracks.whole', 'operator bool': skipped('Cracks in TypeScript are never empty') } },
+    {
+      cpp: 'engine::physics::Breakables', file: breaking,
+      methods: {
+        Breakables: { to: 'World.breakables', overloads: 2 }, add: 'Breakables.add', remove: 'Thing.remove', update: 'Breakables.update', hit: 'Breakables.hit', blast: 'Breakables.blast', broke: 'Breakables.broke', alive: 'Thing.alive', whole: 'Thing.whole', body: 'Thing.body', where: 'Thing.place',
+        size: 'Thing.size', part: 'Breakables.part', loose: 'Breakables.loose', world: skipped('the page made it with that world'), draw: 'Breakables.draw', save: 'Breakables.save', load: 'Breakables.load', know: 'Breakables.know',
+      },
+    },
+    {
+      cpp: 'engine::physics::Water', file: wet,
+      methods: { Water: { to: 'World.water', overloads: 2 }, level: 'Water.level', flow: 'Water.flow', surface: 'Water.surface', depth: 'Water.depth', seconds: 'Water.seconds', splashes: 'Water.splashes', inside: 'Water.inside', settings: skipped('the page gave them'), draw: 'Water.draw' },
+    },
+    {
+      cpp: 'engine::physics::Ragdoll', file: doll,
+      methods: {
+        Ragdoll: { to: 'World.ragdoll', overloads: 2 }, 'operator=': moves, animation: 'Ragdoll.play and Ragdoll.pose', place: { to: 'Ragdoll.place', overloads: 2 }, limp: 'Ragdoll.limp', muscles: 'Ragdoll.muscles', hit: 'Ragdoll.hit', push: 'Ragdoll.push', rested: 'Ragdoll.rested', faceUp: 'Ragdoll.faceUp',
+        rise: 'Ragdoll.rise', update: 'Ragdoll.update', locals: 'Ragdoll.show', weights: 'Ragdoll.show', where: 'Ragdoll.position and Ragdoll.rotation', show: 'Ragdoll.show', save: 'Ragdoll.save', load: 'Ragdoll.load', state: 'Ragdoll.state', parts: 'Ragdoll.parts', body: 'Ragdoll.bodies',
+        pose: skipped('its body has a place'), part: 'Ragdoll.part',
+      },
+    },
+  ],
+};
+
 // The WebAssembly modules of the package, each with its own table of options.
-export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp', 'engine/device/picture-layers.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground };
+export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp', 'engine/device/picture-layers.hpp'] }, sound: sounds, input: inputs, save: saves, navigation: ground, physics };

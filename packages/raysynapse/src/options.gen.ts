@@ -9,6 +9,8 @@ import type { Input, Vec2, Vec3, Vec4, Vector2Tuple, Vector3Tuple, Vector4Tuple 
 export type BloomFilter = 'local' | 'pyramid';
 /** How the camera leaves out objects. */
 export type CullingTechnique = 'view' | 'occlusion';
+/** What happens to the part of a shape that something in the scene hides. */
+export type DebugDepth = 'faded' | 'tested' | 'always';
 /** Scene-derived diffuse lighting, independent of the legacy full ray camera. */
 export type DiffuseLight = 'off' | 'low' | 'shared' | 'automatic' | 'enhanced' | 'probes';
 export type ExposureMode = 'manual' | 'automatic';
@@ -193,6 +195,11 @@ export interface Quality {
    * @defaultValue 0
    */
   outlineSamples: number;
+  /**
+   * Reserve `Effects.debugDraw`. Requires photometric raster and engine_stage_debug_draw.
+   * @defaultValue false
+   */
+  debugDraw: boolean;
   /**
    * Reserve screen-space reflections of the previous frame for `Effects.screenReflections`. Requires
    * photometric raster and engine_stage_reflections.
@@ -1422,6 +1429,60 @@ export interface FilmShot {
   frame: number;
 }
 
+export interface DebugStyle {
+  /**
+   * Straight alpha in display units, 0 to 1.
+   * @defaultValue [1, 0.8, 0.2, 1]
+   */
+  get color(): Vector4Tuple;
+  set color(value: Vec4);
+  /**
+   * Of the lines, in pixels of the picture. 0 draws no lines.
+   * @defaultValue 2
+   */
+  width: number;
+  /**
+   * How solid the faces are, 0 to 1. 0 draws no faces.
+   * @defaultValue 0
+   */
+  fill: number;
+  /** @defaultValue 'faded' */
+  depth: DebugDepth;
+  /**
+   * How long it stays. 0 is one frame, or until the next fixed step.
+   * @defaultValue 0
+   */
+  seconds: number;
+}
+
+/** Of the last build(), and what was turned away since the last frame(). */
+export interface DebugDrawStats {
+  /**
+   * In the list.
+   * @defaultValue 0
+   */
+  readonly lines: number;
+  /** @defaultValue 0 */
+  readonly triangles: number;
+  /** @defaultValue 0 */
+  readonly labels: number;
+  /**
+   * Outside the picture.
+   * @defaultValue 0
+   */
+  readonly culled: number;
+  /**
+   * Whole shapes over a limit.
+   * @defaultValue 0
+   */
+  readonly dropped: number;
+  /**
+   * Whole shapes with a number that cannot be drawn.
+   * @defaultValue 0
+   */
+  readonly refused: number;
+}
+
 export interface StageStats {
   /** @defaultValue 0 */
   readonly models: number;
@@ -1888,6 +1949,8 @@ export interface Structs {
   Comfort: Comfort;
   CameraKey: CameraKey;
   FilmShot: FilmShot;
+  DebugStyle: DebugStyle;
+  DebugDrawStats: DebugDrawStats;
   StageStats: StageStats;
   LightStats: LightStats;
   ShadowStats: ShadowStats;
@@ -1905,13 +1968,14 @@ export interface Structs {
   TextureStats: TextureStats;
 }
 
-export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector';
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8';
 /** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
 export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
 
 export const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>> = {
   BloomFilter: [['local', 0], ['pyramid', 1]],
   CullingTechnique: [['view', 0], ['occlusion', 1]],
+  DebugDepth: [['faded', 0], ['tested', 1], ['always', 2]],
   DiffuseLight: [['off', 0], ['low', 1], ['shared', 2], ['automatic', 3], ['enhanced', 4], ['probes', 5]],
   ExposureMode: [['manual', 0], ['automatic', 1]],
   FogShape: [['box', 0], ['sphere', 1]],
@@ -1961,6 +2025,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['bloomPyramid', 'bool'],
     ['focusBlur', 'bool'],
     ['outlineSamples', 'u32'],
+    ['debugDraw', 'bool'],
     ['screenReflections', 'bool'],
     ['indirectSurfaces', 'bool'],
     ['sunCascades', 'u32'],
@@ -2267,6 +2332,21 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['shutter', 'f32'],
     ['handheld', 'f32'],
     ['frame', 'f32'],
+  ]],
+  ['DebugStyle', [
+    ['color', 'vec4'],
+    ['width', 'f32'],
+    ['fill', 'f32'],
+    ['depth', 'enum8', 'DebugDepth'],
+    ['seconds', 'f32'],
+  ]],
+  ['DebugDrawStats', [
+    ['lines', 'u32'],
+    ['triangles', 'u32'],
+    ['labels', 'u32'],
+    ['culled', 'u32'],
+    ['dropped', 'u32'],
+    ['refused', 'u32'],
   ]],
   ['StageStats', [
     ['models', 'u32'],

@@ -4,6 +4,7 @@ import { nearest, makeView, readBox, round } from './options.js';
 import type { LightSettings, Material } from './options.gen.js';
 import type { Renderer } from './renderer.js';
 import { readImage, type ImageSource } from './images.js';
+import { poseOf, rotationOf, times, within, type Pose } from './pose.js';
 import type { Box, Quat, Vec3, Vector3Tuple } from './types.js';
 
 /** One animation of a model. */
@@ -44,6 +45,8 @@ export class Model {
   readonly materials: readonly string[];
   /** True when copies of the model can move their joints. */
   readonly animated: boolean;
+  /** Names of the joints of an animated model, for {@link SceneObject.joint}. */
+  readonly joints: readonly string[];
   /** What the importer left out or changed, one line each. */
   readonly notes: readonly string[];
   readonly #owner: Renderer;
@@ -59,6 +62,7 @@ export class Model {
     this.materials = Object.freeze(native.run('materialNames', id));
     this.clips = Object.freeze(native.run('clipNames', id).map((clip, i) => Object.freeze({ name: clip, seconds: round(native.run('duration', id, i)) })));
     this.animated = native.run('animated', id);
+    this.joints = Object.freeze(native.run('jointNames', id));
   }
   /** False after {@link unload}. */
   get loaded(): boolean { return !this.#owner.disposed && this.#owner._inside.native.run('loaded', this.#id); }
@@ -116,8 +120,10 @@ export class Model {
   }
   /** Prepare the soft shade that `renderer.bodyShadeDistance` draws around characters. False when the model has no limbs. */
   fitBodyShade(most = 16): boolean { return this.#owner._inside.native.run('fitBodyShade', this._id, most); }
-  /** Every triangle of a model that is not animated, nine numbers each, in its own space. For pathfinding, or your physics engine. */
+  /** Every triangle of a model that is not animated, nine numbers each, in its own space. For `map.add` of `raysynapse/navigation` and for `raysynapse/physics`. */
   triangles(): Float32Array { return this.#owner._inside.native.run('triangles', this._id) ?? fail('option', `${this.name} is animated. Its triangles have no fixed place`); }
+  /** The joints, clips and limbs of an animated model as bytes, for a ragdoll of `raysynapse/physics` or an animator of `raysynapse/animation`. Those ask for it by themselves. */
+  skeleton(): Uint8Array { return this.#owner._inside.native.run('skeleton', this._id) ?? fail('option', `${this.name} has no joints`); }
   /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. */
   reshape(positions: Float32Array, { normals, first = 0 }: { normals?: Float32Array; first?: number } = {}): void {
     if (positions.length % 3 || (normals && normals.length !== positions.length)) fail('option', 'reshape takes three numbers for each vertex, and as many for the normals');
@@ -263,6 +269,25 @@ export class SceneObject {
   get time(): number { return this.#owner._inside.native.run('clipTime', this._id); }
   /** True when a clip without a loop has reached its end. */
   get finished(): boolean { return this.#owner._inside.native.run('clipFinished', this._id); }
+
+  /**
+   * Show joints that something else worked out, until the next `play` or `seek`: ten numbers a joint, for its place, its
+   * rotation as x, y, z and w, and its scale, each in the space of the joint above it. `weights` has one for each morph target.
+   */
+  pose(joints: Float32Array, weights?: Float32Array): this {
+    const { native } = this.#owner._inside, id = this._id;
+    if (!native.lend([joints, weights], (at, more) => native.run('pose', id, at!, joints.length / 10, more!, weights?.length ?? 0))) fail('option', this.model.animated ? `pose takes ten finite numbers for each of the ${this.model.joints.length} joints of ${this.model.name}, with rotations of length 1, not ${joints.length}` : `${this.model.name} has no joints`);
+    return this;
+  }
+  /** Where a joint is in the scene, as the last picture shows it. For a sword in a hand or a light on a helmet. `offset` is a place in the space of the joint. */
+  joint(name: string, offset?: { readonly position?: Vec3; readonly rotation?: Quat }): Pose {
+    const { native } = this.#owner._inside, index = this.model.joints.indexOf(name);
+    if (index < 0) return fail('option', this.model.joints.length ? `${this.model.name} has no joint ${name}.${nearest(name, this.model.joints)}` : `${this.model.name} has no joints`);
+    const at = native.run('joint', this._id, index) >> 2, m = native.memory.HEAPF32.subarray(at, at + 16), own = poseOf(offset, 'offset');
+    const [sx, sy, sz] = this.#scale.toArray(), [x, y, z] = own.position, point = [0, 1, 2].map((row) => m[row]! * x + m[row + 4]! * y + m[row + 8]! * z + m[row + 12]!) as [number, number, number];
+    const place = { position: this.#position.toArray(), rotation: this.#rotation.toArray() };
+    return within(place, { position: [point[0] * sx, point[1] * sy, point[2] * sz], rotation: times(rotationOf(m), own.rotation) });
+  }
 
   /** Take it out of the scene. Using it afterwards throws an error with the code `removed`. */
   remove(): void { this.#owner._inside.remove(this._id); }

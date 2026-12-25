@@ -15,6 +15,7 @@
 #include <engine/render/camera-director.hpp>
 #include <engine/render/camera-rig.hpp>
 #include <engine/render/camera-shots.hpp>
+#include <engine/render/debug-draw.hpp>
 #include <engine/render/frame.hpp>
 #include <engine/render/lights.hpp>
 #include <engine/render/lobes.hpp>
@@ -33,7 +34,7 @@
 #pragma clang diagnostic ignored "-Winvalid-offsetof"
 
 namespace package {
-enum class Kind : std::uint32_t { bool_, flag, i32, u32, u64, f32, f64, vec2, vec3, vec4, string, enum_, struct_, list, point, view, vector };
+enum class Kind : std::uint32_t { bool_, flag, i32, u32, u64, f32, f64, vec2, vec3, vec4, string, enum_, struct_, list, point, view, vector, u16, enum8 };
 template <class T> consteval Kind kindOf() {
     using enum Kind;
     if constexpr (std::is_same_v<T, bool>) return bool_;
@@ -45,6 +46,8 @@ template <class T> consteval Kind kindOf() {
     else if constexpr (std::is_same_v<T, glm::vec4>) return vec4;
     else if constexpr (std::is_same_v<T, std::string>) return string;
     else if constexpr (std::is_same_v<T, std::optional<glm::vec3>>) return point;
+    else if constexpr (std::is_enum_v<T> && sizeof(T) == 1) return enum8;
+    else if constexpr (std::is_same_v<T, std::uint16_t>) return u16;
     else if constexpr (std::is_enum_v<T>) return sizeof(T) == 4 ? enum_ : struct_;
     else if constexpr (std::is_integral_v<T>) return sizeof(T) == 8 ? u64 : std::is_signed_v<T> ? i32 : u32;
     else if constexpr (requires { std::tuple_size<T>::value; }) return list;
@@ -70,6 +73,9 @@ static_assert(unsigned(engine::gpu::BloomFilter::local) == 0);
 static_assert(unsigned(engine::gpu::BloomFilter::pyramid) == 1);
 static_assert(unsigned(engine::gpu::CullingTechnique::view) == 0);
 static_assert(unsigned(engine::gpu::CullingTechnique::occlusion) == 1);
+static_assert(unsigned(engine::render::DebugDepth::faded) == 0);
+static_assert(unsigned(engine::render::DebugDepth::tested) == 1);
+static_assert(unsigned(engine::render::DebugDepth::always) == 2);
 static_assert(unsigned(engine::gpu::DiffuseLight::off) == 0);
 static_assert(unsigned(engine::gpu::DiffuseLight::low) == 1);
 static_assert(unsigned(engine::gpu::DiffuseLight::shared) == 2);
@@ -186,6 +192,7 @@ static_assert(kindOf<decltype(engine::gpu::Quality::fogSlices)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::gpu::Quality::bloomPyramid)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::Quality::focusBlur)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::Quality::outlineSamples)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::gpu::Quality::debugDraw)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::Quality::screenReflections)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::Quality::indirectSurfaces)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::Quality::sunCascades)>() == Kind::u32);
@@ -531,6 +538,23 @@ static_assert(kindOf<decltype(engine::camera::Shot::shutter)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::camera::Shot::handheld)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::camera::Shot::frame)>() == Kind::f32);
 
+static_assert(complete<engine::render::DebugStyle>({PACKAGE_FIELD(engine::render::DebugStyle, color), PACKAGE_FIELD(engine::render::DebugStyle, width), PACKAGE_FIELD(engine::render::DebugStyle, fill), PACKAGE_FIELD(engine::render::DebugStyle, depth), PACKAGE_FIELD(engine::render::DebugStyle, seconds), PACKAGE_FIELD(engine::render::DebugStyle, channel)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::render::DebugStyle");
+static_assert(kindOf<decltype(engine::render::DebugStyle::color)>() == Kind::vec4);
+static_assert(kindOf<decltype(engine::render::DebugStyle::width)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::DebugStyle::fill)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::DebugStyle::depth)>() == Kind::enum8);
+static_assert(kindOf<decltype(engine::render::DebugStyle::seconds)>() == Kind::f32);
+
+static_assert(complete<engine::render::DebugDrawStats>({PACKAGE_FIELD(engine::render::DebugDrawStats, lines), PACKAGE_FIELD(engine::render::DebugDrawStats, triangles), PACKAGE_FIELD(engine::render::DebugDrawStats, labels), PACKAGE_FIELD(engine::render::DebugDrawStats, culled), PACKAGE_FIELD(engine::render::DebugDrawStats, dropped), PACKAGE_FIELD(engine::render::DebugDrawStats, refused)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::render::DebugDrawStats");
+static_assert(kindOf<decltype(engine::render::DebugDrawStats::lines)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::render::DebugDrawStats::triangles)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::render::DebugDrawStats::labels)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::render::DebugDrawStats::culled)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::render::DebugDrawStats::dropped)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::render::DebugDrawStats::refused)>() == Kind::u32);
+
 static_assert(complete<engine::stage::Stats>({PACKAGE_FIELD(engine::stage::Stats, models), PACKAGE_FIELD(engine::stage::Stats, objects), PACKAGE_FIELD(engine::stage::Stats, draws), PACKAGE_FIELD(engine::stage::Stats, drawSlots), PACKAGE_FIELD(engine::stage::Stats, vertexBytes), PACKAGE_FIELD(engine::stage::Stats, indexBytes), PACKAGE_FIELD(engine::stage::Stats, textureBytes), PACKAGE_FIELD(engine::stage::Stats, sceneBytes), PACKAGE_FIELD(engine::stage::Stats, moves), PACKAGE_FIELD(engine::stage::Stats, simplified)}),
               "packages/raysynapse/generate.mjs missed a field of engine::stage::Stats");
 static_assert(kindOf<decltype(engine::stage::Stats::models)>() == Kind::u32);
@@ -684,7 +708,7 @@ static_assert(kindOf<decltype(engine::gpu::TextureStats::fallbackReason)>() == K
 
 // For each struct its size, then where each field is. src/options.gen.ts lists them in the same order.
 inline constexpr std::uint32_t layout[]{
-    sizeof(engine::gpu::Quality), std::uint32_t(offsetof(engine::gpu::Quality, shadowResolution)), std::uint32_t(offsetof(engine::gpu::Quality, sceneSamples)), std::uint32_t(offsetof(engine::gpu::Quality, reversedDepth)), std::uint32_t(offsetof(engine::gpu::Quality, shadowPages)), std::uint32_t(offsetof(engine::gpu::Quality, pageSize)), std::uint32_t(offsetof(engine::gpu::Quality, movingShadows)), std::uint32_t(offsetof(engine::gpu::Quality, virtualGeometry)), std::uint32_t(offsetof(engine::gpu::Quality, occlusionCulling)), std::uint32_t(offsetof(engine::gpu::Quality, sampleCutouts)), std::uint32_t(offsetof(engine::gpu::Quality, directionalRefinement)), std::uint32_t(offsetof(engine::gpu::Quality, pageFilter)), std::uint32_t(offsetof(engine::gpu::Quality, jointFiltering)), std::uint32_t(offsetof(engine::gpu::Quality, differentialMotion)), std::uint32_t(offsetof(engine::gpu::Quality, separateCoverage)), std::uint32_t(offsetof(engine::gpu::Quality, layerInspection)), std::uint32_t(offsetof(engine::gpu::Quality, fixedMaterials)), std::uint32_t(offsetof(engine::gpu::Quality, outputPass)), std::uint32_t(offsetof(engine::gpu::Quality, lobes)), std::uint32_t(offsetof(engine::gpu::Quality, scatterBlur)), std::uint32_t(offsetof(engine::gpu::Quality, ambientOcclusion)), std::uint32_t(offsetof(engine::gpu::Quality, contactShadows)), std::uint32_t(offsetof(engine::gpu::Quality, fogTile)), std::uint32_t(offsetof(engine::gpu::Quality, fogSlices)), std::uint32_t(offsetof(engine::gpu::Quality, bloomPyramid)), std::uint32_t(offsetof(engine::gpu::Quality, focusBlur)), std::uint32_t(offsetof(engine::gpu::Quality, outlineSamples)), std::uint32_t(offsetof(engine::gpu::Quality, screenReflections)), std::uint32_t(offsetof(engine::gpu::Quality, indirectSurfaces)), std::uint32_t(offsetof(engine::gpu::Quality, sunCascades)), std::uint32_t(offsetof(engine::gpu::Quality, sunDistance)), std::uint32_t(offsetof(engine::gpu::Quality, sunReach)), std::uint32_t(offsetof(engine::gpu::Quality, diffuseGrid)), std::uint32_t(offsetof(engine::gpu::Quality, diffuseDraws)), std::uint32_t(offsetof(engine::gpu::Quality, temporalScale)), std::uint32_t(offsetof(engine::gpu::Quality, temporalHistory)), std::uint32_t(offsetof(engine::gpu::Quality, reflectionTechnique)),
+    sizeof(engine::gpu::Quality), std::uint32_t(offsetof(engine::gpu::Quality, shadowResolution)), std::uint32_t(offsetof(engine::gpu::Quality, sceneSamples)), std::uint32_t(offsetof(engine::gpu::Quality, reversedDepth)), std::uint32_t(offsetof(engine::gpu::Quality, shadowPages)), std::uint32_t(offsetof(engine::gpu::Quality, pageSize)), std::uint32_t(offsetof(engine::gpu::Quality, movingShadows)), std::uint32_t(offsetof(engine::gpu::Quality, virtualGeometry)), std::uint32_t(offsetof(engine::gpu::Quality, occlusionCulling)), std::uint32_t(offsetof(engine::gpu::Quality, sampleCutouts)), std::uint32_t(offsetof(engine::gpu::Quality, directionalRefinement)), std::uint32_t(offsetof(engine::gpu::Quality, pageFilter)), std::uint32_t(offsetof(engine::gpu::Quality, jointFiltering)), std::uint32_t(offsetof(engine::gpu::Quality, differentialMotion)), std::uint32_t(offsetof(engine::gpu::Quality, separateCoverage)), std::uint32_t(offsetof(engine::gpu::Quality, layerInspection)), std::uint32_t(offsetof(engine::gpu::Quality, fixedMaterials)), std::uint32_t(offsetof(engine::gpu::Quality, outputPass)), std::uint32_t(offsetof(engine::gpu::Quality, lobes)), std::uint32_t(offsetof(engine::gpu::Quality, scatterBlur)), std::uint32_t(offsetof(engine::gpu::Quality, ambientOcclusion)), std::uint32_t(offsetof(engine::gpu::Quality, contactShadows)), std::uint32_t(offsetof(engine::gpu::Quality, fogTile)), std::uint32_t(offsetof(engine::gpu::Quality, fogSlices)), std::uint32_t(offsetof(engine::gpu::Quality, bloomPyramid)), std::uint32_t(offsetof(engine::gpu::Quality, focusBlur)), std::uint32_t(offsetof(engine::gpu::Quality, outlineSamples)), std::uint32_t(offsetof(engine::gpu::Quality, debugDraw)), std::uint32_t(offsetof(engine::gpu::Quality, screenReflections)), std::uint32_t(offsetof(engine::gpu::Quality, indirectSurfaces)), std::uint32_t(offsetof(engine::gpu::Quality, sunCascades)), std::uint32_t(offsetof(engine::gpu::Quality, sunDistance)), std::uint32_t(offsetof(engine::gpu::Quality, sunReach)), std::uint32_t(offsetof(engine::gpu::Quality, diffuseGrid)), std::uint32_t(offsetof(engine::gpu::Quality, diffuseDraws)), std::uint32_t(offsetof(engine::gpu::Quality, temporalScale)), std::uint32_t(offsetof(engine::gpu::Quality, temporalHistory)), std::uint32_t(offsetof(engine::gpu::Quality, reflectionTechnique)),
     sizeof(engine::gpu::Effects), std::uint32_t(offsetof(engine::gpu::Effects, center)), std::uint32_t(offsetof(engine::gpu::Effects, extent)), std::uint32_t(offsetof(engine::gpu::Effects, bias)), std::uint32_t(offsetof(engine::gpu::Effects, penumbra)), std::uint32_t(offsetof(engine::gpu::Effects, indirect)), std::uint32_t(offsetof(engine::gpu::Effects, bounceRadius)), std::uint32_t(offsetof(engine::gpu::Effects, feedback)), std::uint32_t(offsetof(engine::gpu::Effects, reflections)), std::uint32_t(offsetof(engine::gpu::Effects, shadows)), std::uint32_t(offsetof(engine::gpu::Effects, samples)), std::uint32_t(offsetof(engine::gpu::Effects, environmentScale)), std::uint32_t(offsetof(engine::gpu::Effects, measurement)), std::uint32_t(offsetof(engine::gpu::Effects, channel)), std::uint32_t(offsetof(engine::gpu::Effects, traceLocalShadows)), std::uint32_t(offsetof(engine::gpu::Effects, filterNormals)), std::uint32_t(offsetof(engine::gpu::Effects, continuousLighting)), std::uint32_t(offsetof(engine::gpu::Effects, preciseShadowDepth)), std::uint32_t(offsetof(engine::gpu::Effects, extendSunReceivers)), std::uint32_t(offsetof(engine::gpu::Effects, jointFiltering)), std::uint32_t(offsetof(engine::gpu::Effects, exposedPeak)), std::uint32_t(offsetof(engine::gpu::Effects, finish)), std::uint32_t(offsetof(engine::gpu::Effects, recenter)), std::uint32_t(offsetof(engine::gpu::Effects, guardHistory)), std::uint32_t(offsetof(engine::gpu::Effects, exposure)), std::uint32_t(offsetof(engine::gpu::Effects, ambientOcclusion)), std::uint32_t(offsetof(engine::gpu::Effects, contactShadows)), std::uint32_t(offsetof(engine::gpu::Effects, fog)), std::uint32_t(offsetof(engine::gpu::Effects, screenReflections)), std::uint32_t(offsetof(engine::gpu::Effects, outlines)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::gpu::Effects::outlines){}.size()), std::uint32_t(offsetof(engine::gpu::Effects, outlineMargin)), std::uint32_t(offsetof(engine::gpu::Effects, cutaways)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::gpu::Effects::cutaways){}.size()), std::uint32_t(offsetof(engine::gpu::Effects, indirectGrid)), std::uint32_t(offsetof(engine::gpu::Effects, disableLobes)), std::uint32_t(offsetof(engine::gpu::Effects, scatterBlur)), std::uint32_t(offsetof(engine::gpu::Effects, diffuseLight)), std::uint32_t(offsetof(engine::gpu::Effects, lightPoints)), std::uint32_t(offsetof(engine::gpu::Effects, diffuseSamples)),
     sizeof(engine::gpu::Outline), std::uint32_t(offsetof(engine::gpu::Outline, line)), std::uint32_t(offsetof(engine::gpu::Outline, hiddenLine)), std::uint32_t(offsetof(engine::gpu::Outline, fill)), std::uint32_t(offsetof(engine::gpu::Outline, hiddenFill)), std::uint32_t(offsetof(engine::gpu::Outline, width)),
     sizeof(engine::gpu::Cutaway), std::uint32_t(offsetof(engine::gpu::Cutaway, position)), std::uint32_t(offsetof(engine::gpu::Cutaway, radius)), std::uint32_t(offsetof(engine::gpu::Cutaway, softness)), std::uint32_t(offsetof(engine::gpu::Cutaway, margin)), std::uint32_t(offsetof(engine::gpu::Cutaway, strength)),
@@ -714,6 +738,8 @@ inline constexpr std::uint32_t layout[]{
     sizeof(engine::camera::Comfort), std::uint32_t(offsetof(engine::camera::Comfort, shake)), std::uint32_t(offsetof(engine::camera::Comfort, motionBlur)), std::uint32_t(offsetof(engine::camera::Comfort, focusBlur)),
     sizeof(engine::camera::Key), std::uint32_t(offsetof(engine::camera::Key, at)), std::uint32_t(offsetof(engine::camera::Key, eye)), std::uint32_t(offsetof(engine::camera::Key, target)), std::uint32_t(offsetof(engine::camera::Key, roll)), std::uint32_t(offsetof(engine::camera::Key, focal)), std::uint32_t(offsetof(engine::camera::Key, stop)), std::uint32_t(offsetof(engine::camera::Key, focus)), std::uint32_t(offsetof(engine::camera::Key, rest)),
     sizeof(engine::camera::Shot), std::uint32_t(offsetof(engine::camera::Shot, seconds)), std::uint32_t(offsetof(engine::camera::Shot, shutter)), std::uint32_t(offsetof(engine::camera::Shot, handheld)), std::uint32_t(offsetof(engine::camera::Shot, frame)),
+    sizeof(engine::render::DebugStyle), std::uint32_t(offsetof(engine::render::DebugStyle, color)), std::uint32_t(offsetof(engine::render::DebugStyle, width)), std::uint32_t(offsetof(engine::render::DebugStyle, fill)), std::uint32_t(offsetof(engine::render::DebugStyle, depth)), std::uint32_t(offsetof(engine::render::DebugStyle, seconds)),
+    sizeof(engine::render::DebugDrawStats), std::uint32_t(offsetof(engine::render::DebugDrawStats, lines)), std::uint32_t(offsetof(engine::render::DebugDrawStats, triangles)), std::uint32_t(offsetof(engine::render::DebugDrawStats, labels)), std::uint32_t(offsetof(engine::render::DebugDrawStats, culled)), std::uint32_t(offsetof(engine::render::DebugDrawStats, dropped)), std::uint32_t(offsetof(engine::render::DebugDrawStats, refused)),
     sizeof(engine::stage::Stats), std::uint32_t(offsetof(engine::stage::Stats, models)), std::uint32_t(offsetof(engine::stage::Stats, objects)), std::uint32_t(offsetof(engine::stage::Stats, draws)), std::uint32_t(offsetof(engine::stage::Stats, drawSlots)), std::uint32_t(offsetof(engine::stage::Stats, vertexBytes)), std::uint32_t(offsetof(engine::stage::Stats, indexBytes)), std::uint32_t(offsetof(engine::stage::Stats, textureBytes)), std::uint32_t(offsetof(engine::stage::Stats, sceneBytes)), std::uint32_t(offsetof(engine::stage::Stats, moves)), std::uint32_t(offsetof(engine::stage::Stats, simplified)),
     sizeof(engine::render::lights::Stats), std::uint32_t(offsetof(engine::render::lights::Stats, lights)), std::uint32_t(offsetof(engine::render::lights::Stats, tiles)), std::uint32_t(offsetof(engine::render::lights::Stats, overflow)), std::uint32_t(offsetof(engine::render::lights::Stats, maxOverlap)), std::uint32_t(offsetof(engine::render::lights::Stats, references)), std::uint32_t(offsetof(engine::render::lights::Stats, bytes)), std::uint32_t(offsetof(engine::render::lights::Stats, gridFallback)),
     sizeof(engine::render::shadows::Stats), std::uint32_t(offsetof(engine::render::shadows::Stats, pages)), std::uint32_t(offsetof(engine::render::shadows::Stats, requests)), std::uint32_t(offsetof(engine::render::shadows::Stats, hits)), std::uint32_t(offsetof(engine::render::shadows::Stats, updates)), std::uint32_t(offsetof(engine::render::shadows::Stats, evictions)), std::uint32_t(offsetof(engine::render::shadows::Stats, invalidations)), std::uint32_t(offsetof(engine::render::shadows::Stats, fallbacks)), std::uint32_t(offsetof(engine::render::shadows::Stats, draws)), std::uint32_t(offsetof(engine::render::shadows::Stats, bytes)), std::uint32_t(offsetof(engine::render::shadows::Stats, skipped)), std::uint32_t(offsetof(engine::render::shadows::Stats, kept)),
@@ -855,62 +881,70 @@ inline const void* defaults(unsigned index) {
         return &value;
     }
     case 30: {
-        static const engine::stage::Stats value{};
+        static const engine::render::DebugStyle value{};
         return &value;
     }
     case 31: {
-        static const engine::render::lights::Stats value{};
+        static const engine::render::DebugDrawStats value{};
         return &value;
     }
     case 32: {
-        static const engine::render::shadows::Stats value{};
+        static const engine::stage::Stats value{};
         return &value;
     }
     case 33: {
-        static const engine::render::shade::Stats value{};
+        static const engine::render::lights::Stats value{};
         return &value;
     }
     case 34: {
-        static const engine::gpu::TemporalState value{};
+        static const engine::render::shadows::Stats value{};
         return &value;
     }
     case 35: {
-        static const engine::gpu::ReflectionState value{};
+        static const engine::render::shade::Stats value{};
         return &value;
     }
     case 36: {
-        static const engine::gpu::OutlineState value{};
+        static const engine::gpu::TemporalState value{};
         return &value;
     }
     case 37: {
-        static const engine::gpu::GeometryState value{};
+        static const engine::gpu::ReflectionState value{};
         return &value;
     }
     case 38: {
-        static const engine::gpu::CullingState value{};
+        static const engine::gpu::OutlineState value{};
         return &value;
     }
     case 39: {
-        static const engine::stage::ImageState value{};
+        static const engine::gpu::GeometryState value{};
         return &value;
     }
     case 40: {
-        static const engine::gpu::LightPointState value{};
+        static const engine::gpu::CullingState value{};
         return &value;
     }
     case 41: {
-        static const engine::gpu::OutputState value{};
+        static const engine::stage::ImageState value{};
         return &value;
     }
     case 42: {
-        static const engine::gpu::ExposureReading value{};
+        static const engine::gpu::LightPointState value{};
         return &value;
     }
     case 43: {
-        static const engine::gpu::RasterStorage value{};
+        static const engine::gpu::OutputState value{};
         return &value;
     }
     case 44: {
+        static const engine::gpu::ExposureReading value{};
+        return &value;
+    }
+    case 45: {
+        static const engine::gpu::RasterStorage value{};
+        return &value;
+    }
+    case 46: {
         static const engine::gpu::TextureStats value{};
         return &value;
     }

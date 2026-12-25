@@ -1,5 +1,6 @@
 import { Camera } from './camera.js';
 import { Cameras } from './cameras.js';
+import { Debug } from './debug.js';
 import { renderSize, tuner } from './device-support.js';
 import { fail, RaySynapseError } from './errors.js';
 import { components } from './math.js';
@@ -186,6 +187,8 @@ export class Renderer {
   readonly output: Output;
   /** How lamps are sorted for drawing. */
   readonly lightGrid: LightGrid;
+  /** Lines, boxes, words and other shapes for whoever makes the game. */
+  readonly debug: Debug;
   /** The soft shade around characters. It draws when `bodyShadeDistance` is above 0. */
   readonly bodyShade: BodyShade;
   /** What {@link checkSupport} found for this device. */
@@ -261,6 +264,7 @@ export class Renderer {
     this.bodyShade = root('BodyShade', 'bodyShade');
     this.#lights = new Lights(this);
     this.cameras = new Cameras({ native, camera: this.camera, size: () => [this.#width, this.#height], touch, flush: () => this.#flush() });
+    this.debug = new Debug({ native, camera: this.camera, aspect: () => this.#width / this.#height, touch });
     this.#penumbra = this.effects.penumbra;
     const asked = options.quality ?? 'auto';
     this.#level = asked === 'auto' ? started.support.quality : asked;
@@ -522,7 +526,8 @@ export class Renderer {
     }
   };
   /** Advance animations by `seconds` and draw one frame. Only for a loop of your own instead of {@link start}. */
-  render(seconds = 0): void {
+  render(seconds = 0): void { this.#draw(seconds, false); }
+  #draw(seconds: number, again: boolean): void {
     this.#alive();
     if (!(seconds >= 0 && Number.isFinite(seconds))) fail('option', `render takes seconds from 0, not ${String(seconds)}`);
     if (!this.#started) fail('option', 'The first frame is not ready. Await renderer.ready before render, or use renderer.start');
@@ -533,6 +538,7 @@ export class Renderer {
     if (pose) this.#report(new RaySynapseError('asset', pose));
     const cut = this.camera._write(native, this.#width / this.#height);
     this.#centreShadows();
+    this.debug._show(seconds, again);
     if (this.#touched) this.#provide();
     native.run('draw', this.#width, this.#height, cut, this.camera._shot);
   }
@@ -715,7 +721,7 @@ export class Renderer {
   }
   #redraw(): void {
     try {
-      this.render(0);
+      this.#draw(0, true);
     } catch (error) {
       if (error instanceof RaySynapseError) this.#report(error);
       else throw error;
