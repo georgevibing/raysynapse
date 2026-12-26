@@ -1020,6 +1020,11 @@ class Pipeline final {
             collect(receivers, opaque);
             collect(panes, transparent);
         }
+        // The host shaders whose surfaces keep their lobes in this view, by Quality::shaders index. See detail::lobedShaders.
+        std::span<const uint8_t> lobedHosts;
+        [[nodiscard]] bool keepsLobes(const render::Material& m) const {
+            return m.shader >= 0 && size_t(m.shader) < lobedHosts.size() && lobedHosts[size_t(m.shader)] && m.lobes.active();
+        }
         void retainBounds(render::DrawQueue& queue, bool ordered) {
             if (collectMirror)
                 queue.retain(mirrorBounds, mirrorDraws, ordered);
@@ -1041,6 +1046,7 @@ class Pipeline final {
         // comes and goes does not change the camera program each time.
         bool coated = false;
         unsigned shadeOffset = 0; // First word of the body shade behind the lights, 0 for none.
+        unsigned lobeOffset = 0;  // First word of the lobes of such surfaces behind both, 0 for none.
         unsigned patchOffset = 0;
         unsigned diffuseOffset = 0, diffuseCells = 0;
         std::uint64_t diffuseStorage = 0;
@@ -1057,7 +1063,7 @@ class Pipeline final {
         unsigned diffuseField = 0; // Passes over the probe field, 0 for the surface grid.
         bool lampMoved = false;    // A mesh light moved in the last frames. Traced occlusion forgets faster.
         bool diffuseMasks = false;
-        bool hasLocalLights() const { return (shadeOffset ? shadeOffset : diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
+        bool hasLocalLights() const { return (shadeOffset ? shadeOffset : lobeOffset ? lobeOffset : diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
         bool reconstructSpots = false;
         bool plainSpots = false;
         detail::VolumePlan* volumes = nullptr; // Null without Quality::volumes.
@@ -1183,7 +1189,9 @@ class Pipeline final {
     std::vector<render::shade::Capsule> shadeCapsules;
     render::shade::Options shadeOptions;
     render::shade::Set shadeSet;
-    std::vector<uint32_t> shadeWords;
+    std::vector<uint32_t> shadeWords; // The lights, the body shade and the lobes of host surfaces.
+    std::vector<uint8_t> lobedHosts;  // Packet::lobedHosts of every view that draws lobes.
+    void prepareLobes(Packet& packet, const render::Scene& scene);
     DiffuseTechnique activeDiffuse = DiffuseTechnique::off;
     std::uint64_t activeDiffuseBytes = 0, surfaceBytes = 0;
     using DiffuseKey = std::array<unsigned, 10>;
@@ -1544,6 +1552,7 @@ class Pipeline final {
             input.jitterScale *= .25f;
         // The policy is caller code. Replacing targets or shadow options from it
         // would destroy or desynchronize the view being prepared.
+        output.lobedHosts = std::span(std::as_const(lobedHosts)).first(effects.disableLobes ? 0 : lobedHosts.size());
         output.outlined.clear();
         output.outline.clear();
         output.bodies.clear();
@@ -1600,6 +1609,9 @@ class Pipeline final {
                     active.output().shadeOffset = shadeSet.append(shadeWords, shadeCapsules, shadeOptions);
                     active.output().lightWords = shadeWords;
                 }
+                active.output().lobeOffset = 0;
+                if (!output.lobedHosts.empty())
+                    prepareLobes(active.output(), active.source());
                 if (diffuse)
                     prepareDiffuse(active.output(), lighting, effects);
                 else if (patchesReserved)

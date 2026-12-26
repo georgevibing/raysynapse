@@ -374,7 +374,7 @@ A roof hides a floor, and a hole opens in it. Each pixel of the open picture mus
 
 ## Virtual geometry
 
-`kit-check <new folder> --clusters [--debug]` draws 42 shots of [virtual geometry](../../docs/virtual-geometry.md) from [clusters.hpp](clusters.hpp). `node examples/kit-check/check.mjs --clusters <folder>` compares them. In the browser use `--clusters --web <player folder> <new folder>`. [cluster-models.mjs](cluster-models.mjs) makes the models during the build.
+`kit-check <new folder> --clusters [--debug]` draws 44 shots of [virtual geometry](../../docs/virtual-geometry.md) from [clusters.hpp](clusters.hpp). `node examples/kit-check/check.mjs --clusters <folder>` compares them. In the browser use `--clusters --web <player folder> <new folder>`. [cluster-models.mjs](cluster-models.mjs) makes the models during the build.
 
 Bumpy rings and crowns of 1,500 leaves stand between two and forty metres away. Drawn from clusters they must look as they do with every triangle: near, far, in the wind, while the camera moves, through a [cutaway](../../docs/cutaways.md), as glass in front of smoke, with a `DrawStyle::cutoffScale` for each object, and in the frame in which a wall before 96 of them goes away. At most 1% of the blocks of 8 × 8 pixels may differ by more than 2 of 255 and none by more than 16, and never more blocks than with detail levels. Without shadow pages the state must name what is missing and detail levels must draw.
 
@@ -470,6 +470,12 @@ A surface shader reads two pictures that arrive a piece in each frame, or works 
 `kit-check <new folder> --behind [--debug]` draws surfaces whose shader [looks behind them](../../docs/shaders.md#look-behind-the-surface) from [behind.hpp](behind.hpp). `node examples/kit-check/check.mjs --behind <folder>` compares the pairs. In the browser use `--behind --web <player folder> <new folder>`.
 
 A sheet of water lies over a beach and a wall whose planes are known. Its shader asks for the distance, the depth, the place and the colour behind each pixel, beside it and along a bent ray, or works them out from the planes. A sheet that only shows the colour behind it must leave the picture as it is without the sheet. The pairs cover one and four samples, native and 67% reconstruction, reversed depth, an orthographic camera, both fogs, fire under the water, shadow pages, occlusion and reflections, a render target, prepared profiles, a camera close to the water and one that moves. A post in front of the water may not show in it, two sheets and glass must show each other in the right order, and a shader that nothing uses must change no pixel. Pictures named `water` are there to look at.
+
+## Lobes under a host shader
+
+`kit-check <new folder> --kept [--debug]` draws a row of glass, velvet, brushed metal, lacquer, wax, hair and an eye with the stock surface and with [host shaders that keep the lobes](../../docs/shaders.md#keep-glass-cloth-and-lacquer) from [kept.hpp](kept.hpp). `node examples/kit-check/check.mjs --kept <folder>` compares them. In the browser use `--kept --web <player folder> <new folder>`.
+
+The shaders change nothing, so the two pictures of a pair may differ by one step of 255, for rounding. One shader only passes the surface on. The other also moves its vertices and looks behind itself. The pairs cover one and four samples, native and 67% reconstruction, the sun map, shadow pages with a lamp, reversed depth, prepared materials, fog, screen reflections, a mirrored floor, ambient occlusion, contact shadows, light probes, reserved baked light, a render target, blended glass, maps that a browser cannot pack, and lobes switched off. Pictures named `look` have bands and bumps from the shader and are there to look at.
 
 ## Volumetric fog
 

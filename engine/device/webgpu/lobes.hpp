@@ -27,6 +27,7 @@ struct SceneColour {
     Image distance;
     wgpu::BindGroup measured;
     std::array<Binding, 3> seen;
+    std::array<std::array<Binding, 3>, 2> glassSeen; // For glass whose host shader looks behind it too.
     unsigned width = 0, height = 0;
 
     [[nodiscard]] std::uint64_t bytes() const {

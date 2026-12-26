@@ -280,7 +280,7 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
 #define VOLUME_FOG 1
 #include "fog.slang"
 #endif
-#ifdef BEHIND
+#if defined(BEHIND) || (defined(MATERIAL) && defined(LOBES))
 // The fog that psScene lays over a surface at the end, `path` metres from the eye: its light and what it lets through.
 float4 fogBefore(float2 pixel,float depth,float path) {
     float4 before=float4(0,0,0,1);
@@ -722,6 +722,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float depthSteep=fwidth(i.clip.z);
 #endif
     Instance a=instances[i.id];
+#if defined(MATERIAL) && defined(LOBES)
+    hostLobes(a);
+#endif
 #ifdef WEB
     if(!holds(PART_COATS)) a.detail.xyz=0.;
 #endif
@@ -1194,11 +1197,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 bodySky=occluded,screenOpen=1.;
 #ifdef OCCLUSION_APPLY
     // The screen and the capsules can find the same contact. It darkens once.
-#ifdef LOBES
+#ifdef BEHIND
+    #define OWN_SHADE false // It draws after the copy of the solid scene, and the shade is that of what is behind it.
+#elif defined(LOBES)
     // Glass writes no depth, so the shade at its pixels belongs to what is behind it.
     #define OWN_SHADE (s.lobe.transmission<=0)
-#elif defined(BEHIND)
-    #define OWN_SHADE false // The same for a surface that draws after the copy of the solid scene.
 #else
     #define OWN_SHADE true
 #endif
@@ -1415,6 +1418,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     lit=lit*frame.reserved[1].x+exposedBounce/max(s.base.rgb,1e-3);
 #endif
 #ifdef MATERIAL
+#ifdef LOBES
+    // What glass lets through belongs to `lit`. The fog in front of it comes later, for both.
+    [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter && frame.occlusion.y!=-2.) {
+        float4 before=fogBefore(cameraPixel,axialDepth,parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz));
+        float gain=frame.reserved[1].w;
+        light+=lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,cameraPixel,axialDepth,
+                                before.rgb*gain)/max(before.a*gain,1e-8);
+    }
+#endif
     float3 hosted=materialColor(hostInput(a,i.position,i.normal,i.uv,tint,front),hostView(s,a),v,light);
     [branch] if(holds(PART_LAYERS) && showingFaults()) faulty=faulty || faultyLight(hosted);
     light=max(hosted,0.);
@@ -1497,7 +1509,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef REFLECT
     if(holds(PART_REFLECT) && frame.occlusion.y==-2.) o.hdr.a=clamp(axialDepth,1e-4,65000.);
 #endif
-#ifdef LOBES
+#if defined(LOBES) && !defined(MATERIAL)
     // Add the copied opaque scene through the surface. It is exposed and fogged already, so
     // the fog in front of this surface, which `light` holds, is taken out of it.
     [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter && frame.occlusion.y!=-2.) {

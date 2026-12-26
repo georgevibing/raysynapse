@@ -98,7 +98,7 @@ export function check(dir, kind = 'baked') {
   }
   for (const r of log.refusals)
     if (!r.message.includes(r.expected)) failures.push(`${r.case}: expected "${r.expected}", got "${r.message}"`);
-  if (kind !== 'panes' && kind !== 'sky' && kind !== 'behind') assert(log.refusals.length >= 6, 'refusals missing');
+  if (kind !== 'panes' && kind !== 'sky' && kind !== 'behind' && kind !== 'kept') assert(log.refusals.length >= 6, 'refusals missing');
   assert.equal(failures.length, 0, `\n${failures.join('\n')}`);
   console.log(`${kind}: ${log.reads.length} readings, ${log.equal.length} equal pairs and ${log.refusals.length} refusals passed`);
 }

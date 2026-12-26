@@ -300,7 +300,8 @@ struct TransportStates {
         }
         return made;
     }
-    // One set per host shader, in Quality::shaders order.
+    // One set per host shader, in Quality::shaders order. With Quality::lobes the program of lobed stock materials
+    // comes next, and then one for the lobed materials of each host shader. See detail::LobeRoute.
     struct Host {
         Sides light, opaque, blended, caster;
         std::optional<Sides> layers;
@@ -661,8 +662,8 @@ struct TransportStates {
             }
         }
         if (quality.lobes) {
-            // Last host slot. Its sun map and shadow page programs thin out the shadow of a
-            // transmissive surface. Lobes refuse ray tracing, so the sun map exists.
+            // Its sun map and shadow page programs thin out the shadow of a transmissive surface. Lobes refuse
+            // ray tracing, so the sun map exists.
             auto& lobed = hosts.emplace_back();
             const Shader lightVs(dir / "light-vs.dxil"), lightPs(dir / "lobes-light-ps.dxil");
             for (size_t side = 0; side < 2; ++side) {
@@ -683,27 +684,42 @@ struct TransportStates {
             }
             // One program serves with and without ambient occlusion, so the name has no occlusion prefix.
             const std::string lobePass = pages ? std::string(detail::pageProgram(quality)) : std::string("scene");
-            const Shader surface(dir / (variant + "lobes-" + lobePass + "-ps.dxil"));
-            if (quality.layerInspection)
-                lobed.layers.emplace();
-            for (size_t side = 0; side < 2; ++side) {
-                auto desc = graphics(mesh.Get(), vs, surface.code(), side != 0);
-                desc.InputLayout = cameraLayout;
-                desc.NumRenderTargets = 2;
-                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
-                desc.SampleDesc.Count = samples;
-                if (quality.reversedDepth)
-                    desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-                desc.RasterizerState.MultisampleEnable = samples > 1;
-                lobed.opaque[side] = build(ctx, desc);
-                lobed.blended[side] = build(ctx, blend(desc));
-                // The stock depth programs serve lobed surfaces too: same vertices, same alpha test.
-                desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-                desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
-                lobed.shaded[side] = build(ctx, desc);
-                desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-                if (lobed.layers)
-                    (*lobed.layers)[side] = build(ctx, countLayers(desc));
+            const auto camera = [&](Host& own, const Shader& vertexShader, const std::string& prefix) {
+                const Shader surface(dir / (variant + prefix + lobePass + "-ps.dxil"));
+                if (quality.layerInspection)
+                    own.layers.emplace();
+                for (size_t side = 0; side < 2; ++side) {
+                    auto desc = graphics(mesh.Get(), vertexShader, surface.code(), side != 0);
+                    desc.InputLayout = cameraLayout;
+                    desc.NumRenderTargets = 2;
+                    desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+                    desc.SampleDesc.Count = samples;
+                    if (quality.reversedDepth)
+                        desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                    desc.RasterizerState.MultisampleEnable = samples > 1;
+                    own.opaque[side] = build(ctx, desc);
+                    own.blended[side] = build(ctx, blend(desc));
+                    // The stock depth programs serve lobed surfaces too: same vertices, same alpha test. Those of a
+                    // host shader have the depth program of that shader.
+                    desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                    desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+                    own.shaded[side] = build(ctx, desc);
+                    desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+                    if (own.layers)
+                        (*own.layers)[side] = build(ctx, countLayers(desc));
+                }
+            };
+            camera(lobed, vs, "lobes-");
+            const auto kept = detail::lobedShaders(dir, quality);
+            for (size_t i = 0; i < quality.shaders.size(); ++i) {
+                auto& own = hosts.emplace_back(); // The sun map and the shadow pages use the programs without lobes.
+                if (i >= kept.size() || !kept[i])
+                    continue;
+                const auto& name = quality.shaders[i];
+                std::optional<Shader> moved;
+                if (detail::movesVertices(dir, name))
+                    moved.emplace(dir / ((bakedLight ? "baked-" : "") + detail::materialVertexProgram(name, "scene") + ".dxil"));
+                camera(own, moved ? *moved : vs, "material-" + name + "-lobes-");
             }
             if (quality.scatterBlur) {
                 const Shader apart(dir / (variant + "lobes-scatter-" + lobePass + "-ps.dxil"));
@@ -916,14 +932,14 @@ struct Pipeline::Impl {
     // occlusion. A surface that cuts its own holes is not in them, and neither is a split thin one.
     // Once one was seen the answer stays no, so that the picture does not change as it comes and goes.
     bool partialDepths[2]{}, probeLight = false; // Of the window and of the render targets.
-    bool depthHolds(const d3d12::TransportStates& states, std::span<const unsigned> draws, bool offscreen) {
+    bool depthHolds(const d3d12::TransportStates& states, std::span<const unsigned> draws, const detail::LobeRoute& route, bool offscreen) {
         auto& partialDepth = partialDepths[offscreen];
         partialDepth |= !states.cutDepth || states.masked || std::ranges::find(thin.enabled, 1) != thin.enabled.end();
         if (!partialDepth && !states.hosts.empty())
             partialDepth = std::ranges::any_of(draws, [&](unsigned id) {
                 const auto& material = scene.materials[scene.draws[id].material];
                 // Lobed surfaces write theirs with the stock programs. Glass has none, nor what looks behind itself.
-                if (material.shader < 0 || detail::seesBehind(seeing, material.shader))
+                if (material.shader < 0 || detail::seesBehind(seeing, material.shader) || detail::transmissive(material, route))
                     return false;
                 return !states.hosts[size_t(material.shader)].cutDepth;
             });
@@ -935,6 +951,7 @@ struct Pipeline::Impl {
     // The solid scene behind transmissive surfaces (Quality::lobes) and those of `seeing`, and the lobe program.
     std::unique_ptr<d3d12::SceneColour> colour;
     std::vector<uint8_t> seeing; // Host shaders that call behind, by Quality::shaders index, or empty.
+    std::vector<uint8_t> lobedHosts; // Those staged with LOBES, or empty.
     int lobeProgram = -1;
     detail::ThinDraws thin;
     d3d12::Resource widths, splitIndices;
@@ -1049,6 +1066,7 @@ struct Pipeline::Impl {
         using namespace d3d12;
         moving = detail::movingShaders(config.shaderDirectory, quality);
         seeing = detail::seeingShaders(config.shaderDirectory, quality);
+        lobedHosts = detail::lobedShaders(config.shaderDirectory, quality);
         readableDepth = !seeing.empty();
         detail::checkPicturesRead(config.shaderDirectory, quality);
         checkExtent(config.width, config.height);
@@ -1268,7 +1286,7 @@ struct Pipeline::Impl {
             colour->views(context, heap);
             colour->targets(context, rtvs);
             if (quality.lobes)
-                lobeProgram = int(primary.states.hosts.size()) - 1;
+                lobeProgram = int(quality.shaders.size());
         }
         if (quality.scatterBlur)
             scatter.create(context, primary.states.mesh.Get(), config.shaderDirectory, quality.sceneSamples);
@@ -2220,6 +2238,8 @@ struct Pipeline::Impl {
             frame.reserved[2].z = float(viewWidth);
             frame.reserved[2].w = float(viewHeight);
         }
+        // Which program draws a surface, with and without its lobes.
+        const detail::LobeRoute route = effects.disableLobes ? detail::LobeRoute{} : detail::LobeRoute{lobeProgram, lobedHosts};
         frame.direction.w = float(packet.shadeOffset);
         if (packet.patchOffset)
             frame.bounce.w = -float(packet.patchOffset);
@@ -2227,7 +2247,7 @@ struct Pipeline::Impl {
             frame.bounce.w = -float(diffuseBegin / 4);
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.hasLocalLights(),
-                                        packet.reconstructSpots, lobeProgram >= 0 && detail::anyHair(scene));
+                                        packet.reconstructSpots, lobeProgram >= 0 && detail::anyHair(scene, detail::LobeRoute{lobeProgram, lobedHosts}));
         if (packet.plainSpots)
             frame.reserved[0].x = 2;
         frame.radiance.w = detail::layerWord(lights, packet.layeredLamps);
@@ -2290,7 +2310,7 @@ struct Pipeline::Impl {
             atPoints.occlusion = occlude.enabled && occlusion.ready() &&
                                  (occlude.quality != OcclusionQuality::traced ||
                                   detail::pointsCarryRays(packet.temporal.width, packet.temporal.height)) &&
-                                 depthHolds(states, packet.opaque, offscreen != nullptr);
+                                 depthHolds(states, packet.opaque, route, offscreen != nullptr);
         }
         const bool points = atPoints.probes || atPoints.occlusion;
         // The shade of the view lies behind its light points.
@@ -2378,7 +2398,8 @@ struct Pipeline::Impl {
         const bool blurs = scatters && scatter.ready() && detail::scatterShown(effects) &&
                            scatterFits(outputSlot, viewWidth, viewHeight);
         lastScatter = blurs ? ScatterMode::blur
-                      : scatters || (colour && !effects.disableLobes && detail::anyScattering(packet.transparent, scene))
+                      : colour && !effects.disableLobes &&
+                              (detail::anyScattering(packet.opaque, scene, route) || detail::anyScattering(packet.transparent, scene, route))
                           ? ScatterMode::edge : ScatterMode::none;
         if (blurs && !scatter.fits(outputSlot, viewWidth, viewHeight)) {
             context.drain();
@@ -2607,8 +2628,8 @@ struct Pipeline::Impl {
         // Glass shows a copy of the solid scene, and so do the surfaces of host shaders that look behind them.
         const bool blendedSee = detail::anySeeing(packet.transparent, scene, seeing);
         const bool sees = blendedSee || detail::anySeeing(packet.opaque, scene, seeing);
-        const bool needColour = sees || (!effects.disableLobes && colour && (detail::anyTransmissive(packet.opaque, scene) ||
-                                                                             detail::anyTransmissive(packet.transparent, scene)));
+        const bool needColour = sees || (!effects.disableLobes && colour && (detail::anyTransmissive(packet.opaque, scene, route) ||
+                                                                             detail::anyTransmissive(packet.transparent, scene, route)));
         if (states.reflectTable) {
             list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(RESERVED));
             list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, active.gpu(RESERVED));
@@ -2661,7 +2682,7 @@ struct Pipeline::Impl {
                 for (const auto id : ids)
                     (*marks)[id] = 1;
             };
-            detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+            detail::splitShaders(visible, scene, custom, route, [&](auto run, int shader) {
                 using Choice = const TransportStates::Sides*;
                 const auto emit = [&](std::span<const unsigned> part, Choice whole, Choice cut) {
                     detail::drawOpaque(part, detail::Holes(packet.instances, frame), whole, std::optional<Choice>(cut), [&](auto ids, Choice chosen) {
@@ -2676,23 +2697,24 @@ struct Pipeline::Impl {
                                          solids ? &*states.solidDepth : nullptr;
                     emit(ids, whole, cutsFirst ? &*states.cutDepth : nullptr);
                 };
-                if (shader >= 0 && shader == lobeProgram) {
-                    if (states.paged)
-                        detail::splitGlass(run, scene, [&](auto ids, bool glass) {
-                            if (!glass)
-                                stock(ids);
-                            else if (marks) // It writes no depth in the reflection pass either.
-                                mark(ids);
-                        });
-                } else if (shader >= 0) {
-                    const auto& host = states.hosts[size_t(shader)];
-                    if (host.cutDepth)
-                        layered(list, active, run, shader, [&](auto part) {
-                            emit(part, mirror ? &*host.cutDepth : solids ? &*host.solidDepth : nullptr, &*host.cutDepth);
-                        });
-                } else if (states.paged) {
-                    stock(run);
-                }
+                const auto* const host = route.host(shader) >= 0 ? &states.hosts[size_t(route.host(shader))] : nullptr;
+                if (host ? !host->cutDepth : !states.paged)
+                    return;
+                const auto write = [&](std::span<const unsigned> ids) {
+                    if (!host)
+                        return stock(ids);
+                    layered(list, active, ids, shader, [&](auto part) {
+                        emit(part, mirror ? &*host->cutDepth : solids ? &*host->solidDepth : nullptr, &*host->cutDepth);
+                    });
+                };
+                if (!route.lobed(shader))
+                    return write(run);
+                detail::splitGlass(run, scene, [&](auto ids, bool glass) {
+                    if (!glass)
+                        write(ids);
+                    else if (marks) // It writes no depth in the reflection pass either.
+                        mark(ids);
+                });
             });
         };
         bool pointsDrawn = false; // The probe light of this view is at its light points.
@@ -2709,12 +2731,12 @@ struct Pipeline::Impl {
                                        draw(some, *chosen, counts);
                                    });
             };
-            if (shader == lobeProgram)
-                detail::splitGlass(ids, scene, [&](auto part, bool glass) { emit(part, states.paged && !glass); });
+            const int own = route.host(shader);
+            const bool first = own < 0 ? states.paged.has_value() : states.hosts[size_t(own)].cutDepth.has_value();
+            if (route.lobed(shader))
+                detail::splitGlass(ids, scene, [&](auto part, bool glass) { emit(part, first && !glass); });
             else
-                layered(list, active, ids, shader, [&](auto part) {
-                    emit(part, states.hosts[size_t(shader)].cutDepth.has_value());
-                });
+                layered(list, active, ids, shader, [&](auto part) { emit(part, first); });
             list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1);
         };
         if (shadowDepth) {
@@ -2955,8 +2977,7 @@ struct Pipeline::Impl {
                     depthFirst(visible, false, mirror);
                 // Only a mirrored view needs the light. Both have the same surface, so either can record it.
                 const auto* const stock = !states.paged ? nullptr : !mirror && states.records ? &*states.records : &*states.paged;
-                detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram,
-                                     [&](auto run, int shader) {
+                detail::splitShaders(visible, scene, custom, route, [&](auto run, int shader) {
                     if (shader >= 0) {
                         const auto& host = states.hosts[size_t(shader)];
                         const bool own = !mirror && host.records;
@@ -3102,20 +3123,23 @@ struct Pipeline::Impl {
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
         TimedPass solids(list, "Opaque");
-        detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
-            if (detail::seesBehind(seeing, shader)) {
-                heldSeeing.insert(heldSeeing.end(), run.begin(), run.end());
+        detail::splitShaders(opaqueDraws, scene, custom, route, [&](auto run, int shader) {
+            if (detail::seesBehind(seeing, route.host(shader))) { // What is glass too goes with the glass.
+                detail::holdLobes(run, scene, route.lobed(shader) ? &held : nullptr, nullptr,
+                                  [&](auto ids) { heldSeeing.insert(heldSeeing.end(), ids.begin(), ids.end()); });
                 return;
             }
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
                 const auto& chosen = host.colour(reflecting, inspect, false);
-                if (shader == lobeProgram && !inspect)
-                    detail::holdLobes(run, scene, needColour ? &held : nullptr, blurs ? &heldSkin : nullptr, [&](auto ids) {
+                const bool lobed = route.lobed(shader);
+                auto* const skin = blurs && route.host(shader) < 0 ? &heldSkin : nullptr;
+                if (lobed && !inspect)
+                    detail::holdLobes(run, scene, needColour ? &held : nullptr, skin, [&](auto ids) {
                         hostDraws(ids, shader, chosen, host.behindDepth(reflecting), whole, opaqueStats);
                     });
-                else if (shader == lobeProgram && (needColour || blurs))
-                    detail::holdLobes(run, scene, needColour ? &held : nullptr, blurs ? &heldSkin : nullptr,
+                else if (lobed && (needColour || blurs))
+                    detail::holdLobes(run, scene, needColour ? &held : nullptr, skin,
                                       [&](auto ids) { draw(ids, chosen, opaqueStats); });
                 else if (inspect)
                     layered(list, active, run, shader, [&](auto part) { draw(part, chosen, opaqueStats); });
@@ -3223,40 +3247,44 @@ struct Pipeline::Impl {
                 viewport(list, packet.temporal.width, packet.temporal.height);
             };
             copyScene();
-            if (!heldSeeing.empty()) {
-                measured = true;
+            const auto measure = [&](bool on) {
+                measured = on;
                 list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, secondTable(reflecting));
-                detail::splitShaders(heldSeeing, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+            };
+            if (!heldSeeing.empty()) {
+                measure(true);
+                detail::splitShaders(heldSeeing, scene, custom, route, [&](auto run, int shader) {
                     layered(list, active, run, shader, [&](auto part) {
                         draw(part, states.hosts[size_t(shader)].colour(reflecting, inspect, false), opaqueStats);
                     });
                 });
-                measured = false;
-                list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, secondTable(reflecting));
+                measure(false);
                 heldSeeing.clear();
                 // Glass and blended surfaces that look behind them see these too, in a second copy.
-                if (!held.empty() || blendedSee || (!effects.disableLobes && detail::anyTransmissive(packet.transparent, scene)))
+                if (!held.empty() || blendedSee || (!effects.disableLobes && detail::anyTransmissive(packet.transparent, scene, route)))
                     copyScene();
             }
             if (!held.empty()) {
-                const auto& host = states.hosts[size_t(lobeProgram)];
                 // Held glass traces the opaque copy. The resolve writes this
                 // feedback image later, and reads only the opposite slot.
                 if (reflecting)
                     list.SetGraphicsRootDescriptorTable(
                         states.reflectTable, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2));
-                draw(held, inspect ? host.layers.value() : host.opaque, opaqueStats);
+                detail::splitShaders(held, scene, custom, route, [&](auto run, int shader) {
+                    const auto& host = states.hosts[size_t(shader)];
+                    if (const bool own = detail::seesBehind(seeing, route.host(shader)); own != measured)
+                        measure(own);
+                    draw(run, inspect ? host.layers.value() : host.opaque, opaqueStats);
+                });
                 if (reflecting)
                     list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
                 held.clear();
             }
-            if (blendedSee) {
-                measured = true;
-                list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, secondTable(reflecting));
-            }
+            if (blendedSee != measured)
+                measure(blendedSee);
         }
         const auto blendedDraws = [&](std::span<const unsigned> ids) {
-            detail::splitShaders(ids, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+            detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
                 if (shader >= 0) {
                     const auto& host = states.hosts[size_t(shader)];
                     layered(list, active, run, shader, [&](auto part) {
@@ -3552,6 +3580,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     radialWidths = impl_->thin.radialCoverage;
     stripWidths = std::ranges::find(impl_->thin.enabled, 1) != impl_->thin.enabled.end();
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
+    lobedHosts = impl_->lobedHosts;
     if (tracing())
         renderer.output().masks.resize(scene.draws.size());
 }

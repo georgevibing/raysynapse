@@ -333,12 +333,13 @@ endfunction()
 # Quality::shaders. FILTERS lists the PageFilter programs to build, soft by default.
 # SOURCE defines materialSurface and materialColor. VERTEX also compiles its
 # materialVertex into the camera, sun map and shadow page vertex programs. OCCLUSION also builds
-# the programs that Quality::ambientOcclusion draws with. See docs/shaders.md and
+# the programs that Quality::ambientOcclusion draws with. LOBES builds the programs that keep the glass, sheen,
+# coat and the other MaterialLobes of a material with this shader, for Quality::lobes. See docs/shaders.md and
 # docs/ambient-occlusion.md.
 function(engine_stage_material target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "VERTEX;OCCLUSION" "NAME;SOURCE" "FILTERS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "VERTEX;OCCLUSION;LOBES" "NAME;SOURCE" "FILTERS")
     if(NOT arg_NAME MATCHES "^[a-z0-9_]+$" OR NOT arg_SOURCE OR arg_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard] [OCCLUSION])")
+        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard] [OCCLUSION] [LOBES])")
     endif()
     if(arg_NAME STREQUAL "terrain_layers" AND NOT ENGINE_STAGING_TERRAIN_LAYERS)
         message(FATAL_ERROR "terrain_layers is the engine's terrain layer program. Stage it with "
@@ -401,6 +402,10 @@ function(engine_stage_material target)
     endif()
     # What the shader reads of Quality::hostPictures, so that the Pipeline can name a missing one.
     _engine_shader_pictures(pictures "${arg_SOURCE}")
+    if(pictures AND arg_LOBES)
+        message(FATAL_ERROR "${arg_NAME} reads hostPicture0 or hostPicture1, whose place the lobe maps take. Leave out "
+                            "LOBES, or give the material's own textures instead of host pictures")
+    endif()
     if(pictures)
         file(CONFIGURE OUTPUT "${dir}/${stem}-pictures.txt" CONTENT "@pictures@\n" @ONLY)
         list(APPEND cut "${dir}/${stem}-pictures.txt")
@@ -438,6 +443,34 @@ function(engine_stage_material target)
                       ${camera} -DOCCLUSION=1)
         _engine_material_camera(center "${dir}" ${stem}-occlusion-center-pages-ps "${shaders}/transport.slang" ${camera} ${pages} -DOCCLUSION=1)
         list(APPEND files "${scene}" "${center}")
+    endif()
+    if(arg_LOBES)
+        # Lobes draw with the soft page filter alone. They always carry the occlusion term, as the stock ones do. They
+        # may discard, so they do not test their depth early. The browser has a set for each way to bind the maps.
+        set(lobes ${camera} -DLOBES=1 -DOCCLUSION=1)
+        list(REMOVE_ITEM lobes -DEARLY_DEPTH=1)
+        set(sets "lobes-")
+        if(EMSCRIPTEN)
+            list(APPEND sets "lobes-packed-")
+        endif()
+        foreach(prefix IN LISTS sets)
+            set(maps "")
+            if(EMSCRIPTEN)
+                set(maps -DLOBE_NO_COAT=1)
+                if(prefix STREQUAL "lobes-packed-")
+                    set(maps -DLOBE_PACKED=1)
+                endif()
+            endif()
+            engine_shader(scene "${dir}" ${stem}-${prefix}scene-ps "${shaders}/transport.slang" psScene fragment ${lobes} ${maps})
+            engine_shader(center "${dir}" ${stem}-${prefix}center-pages-ps "${shaders}/transport.slang" psScene fragment
+                          ${lobes} ${pages} ${maps})
+            list(APPEND files "${scene}" "${center}")
+        endforeach()
+    elseif(NOT EMSCRIPTEN)
+        # The Pipeline draws the lobes where it finds these programs. Remove those from an earlier build.
+        add_custom_target(${target}-${stem}-no-lobes ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
+            "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-lobes-scene-ps.dxil"
+            "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-lobes-center-pages-ps.dxil" VERBATIM)
     endif()
     add_custom_target(${target}-${stem} DEPENDS ${files})
     set_property(TARGET ${target}-${stem} PROPERTY FILES "${files}")

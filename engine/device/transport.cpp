@@ -429,6 +429,16 @@ const char* detail::cullingObstacle(const Quality& quality, const render::Scene&
     return std::filesystem::exists(shaders / program) ? nullptr : "Its shaders are not staged. Call engine_stage_occlusion_culling";
 }
 
+void Pipeline::prepareLobes(Packet& packet, const render::Scene& scene) {
+    const auto keeps = [&](const render::Material& m) { return packet.keepsLobes(m); };
+    if (std::ranges::none_of(scene.materials, keeps))
+        return;
+    // Behind the lights, and behind the body shade where there is some, which stands in the same list.
+    if (packet.lightWords.data() != shadeWords.data())
+        shadeWords.assign(packet.lightWords.begin(), packet.lightWords.end());
+    packet.lobeOffset = detail::appendLobes(shadeWords, scene, packet.instances, keeps);
+    packet.lightWords = shadeWords;
+}
 void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
     const auto& scene = renderer.source();
     auto& plan = packet.hidden;

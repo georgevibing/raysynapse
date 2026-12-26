@@ -177,6 +177,22 @@ inline std::vector<uint8_t> seeingShaders(const std::filesystem::path& directory
         seeing.clear();
     return seeing;
 }
+// Host shaders staged with LOBES, whose surfaces keep their MaterialLobes. One entry per Quality::shaders entry, or
+// empty when none does or without Quality::lobes.
+inline std::vector<uint8_t> lobedShaders(const std::filesystem::path& directory, const Quality& quality) {
+#ifdef __EMSCRIPTEN__
+    const char* const program = "-lobes-scene-ps.wgsl";
+#else
+    const char* const program = "-lobes-scene-ps.dxil";
+#endif
+    std::vector<uint8_t> lobed;
+    if (quality.lobes)
+        for (const auto& name : quality.shaders)
+            lobed.push_back(std::filesystem::exists(directory / ("material-" + name + program)));
+    if (std::ranges::find(lobed, 1) == lobed.end())
+        lobed.clear();
+    return lobed;
+}
 inline bool movesVertices(const std::filesystem::path& directory, const std::string& name) {
 #ifdef __EMSCRIPTEN__
     return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".wgsl"));
@@ -222,21 +238,61 @@ void checkForwardLobes(const render::Scene& scene);
 // layout no device accepts. Byte counts are checked by the device that uploads them.
 void checkImages(const render::Scene& scene, std::span<const std::uint32_t> ids);
 
-// Split an ordered pass where the host shader changes. Instanced runs share a
-// material, so a split never divides one. Emit receives -1 for stock surfaces.
-// With Quality::lobes, `lobes` is the program index of lobed stock materials, else -1.
+// Which program draws a material. -1 is the stock one and a host shader has its index in Quality::shaders. With
+// Quality::lobes, `stock` is the program of lobed stock materials, behind all of those. The host shaders of
+// `hosts`, see lobedShaders, have one each for their lobed materials after it, in the same order.
+struct LobeRoute {
+    int stock = -1;
+    std::span<const uint8_t> hosts;
+    LobeRoute(int stockProgram = -1, std::span<const uint8_t> lobedHosts = {}) : stock(stockProgram), hosts(lobedHosts) {}
+    // Whether the lobes of a material with this shader can draw at all.
+    [[nodiscard]] bool keeps(int shader) const {
+        return shader < 0 || (stock >= 0 && size_t(shader) < hosts.size() && hosts[size_t(shader)]);
+    }
+    [[nodiscard]] int program(const render::Material& m) const {
+        return stock >= 0 && keeps(m.shader) && m.lobes.active() ? stock + 1 + m.shader : m.shader;
+    }
+    [[nodiscard]] bool lobed(int program) const { return stock >= 0 && program >= stock; }
+    // The host shader behind a program, or -1.
+    [[nodiscard]] int host(int program) const { return lobed(program) ? program - stock - 1 : program; }
+};
+// Appends the lobes of every such material to the words of the lights, seven for each as render::lobes::pack gives them,
+// and tells its draws where: in the first lane of the normal transform, which a host shader has free. See hostLobes in
+// material.slang. Returns where they begin, or 0 when no draw has any.
+template <class Keeps>
+unsigned appendLobes(std::vector<std::uint32_t>& words, const render::Scene& scene, std::span<render::Instance> instances, Keeps&& keeps) {
+    std::vector<unsigned> places(scene.materials.size());
+    const auto begin = unsigned(words.size());
+    for (unsigned id = 0; id < instances.size(); ++id) {
+        const auto material = scene.draws[id].material;
+        const auto& m = scene.materials[material];
+        if (!keeps(m))
+            continue;
+        if (!places[material]) {
+            places[material] = unsigned(words.size());
+            const auto packed = render::lobes::pack(m.lobes);
+            words.insert(words.end(), packed.words.begin(), packed.words.end());
+        }
+        auto& lanes = instances[id].inverseTranspose;
+        lanes[0][3] = float(places[material]); // A float holds every place within the 4 MiB of the lights.
+        lanes[1][3] = lanes[2][3] = 0;
+    }
+    if (words.size() > render::lights::MAX_BYTES / 4)
+        throw std::length_error("The lobes of materials with host shaders and the local light grid exceed 4 MiB. Increase "
+                                "lights::Options::tileSize");
+    return words.size() > begin ? begin : 0;
+}
+// Split an ordered pass where the program changes. Instanced runs share a material, so a split never divides one.
+// Emit receives the program of LobeRoute.
 template <class Emit>
-void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, int lobes, Emit&& emit) {
+void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, const LobeRoute& route, Emit&& emit) {
     if (ids.empty())
         return;
     if (!custom) {
         emit(ids, -1);
         return;
     }
-    const auto shader = [&](unsigned id) {
-        const auto& m = scene.materials[scene.draws.at(id).material];
-        return m.shader < 0 && lobes >= 0 && m.lobes.active() ? lobes : m.shader;
-    };
+    const auto shader = [&](unsigned id) { return route.program(scene.materials[scene.draws.at(id).material]); };
     size_t first = 0;
     int active = shader(ids.front());
     for (size_t i = 1; i < ids.size(); ++i) {
@@ -279,13 +335,11 @@ inline VolumePlan::Scene volumeScene(const Constants& frame, const render::Persp
             .samples = samples, .orthographic = camera.orthographic(), .fog = fogged, .shown = shown,
             .layerScale = reduced ? 2u : 1u, .stepScale = reduced ? 1.6f : 1.f};
 }
-inline bool anyTransmissive(std::span<const unsigned> ids, const render::Scene& scene) {
-    for (const auto id : ids) {
-        const auto& m = scene.materials[scene.draws.at(id).material];
-        if (m.shader < 0 && m.lobes.transmission > 0)
-            return true;
-    }
-    return false;
+inline bool transmissive(const render::Material& m, const LobeRoute& route = {}) {
+    return m.lobes.transmission > 0 && route.keeps(m.shader);
+}
+inline bool anyTransmissive(std::span<const unsigned> ids, const render::Scene& scene, const LobeRoute& route = {}) {
+    return std::ranges::any_of(ids, [&](unsigned id) { return transmissive(scene.materials[scene.draws.at(id).material], route); });
 }
 inline bool seesBehind(std::span<const uint8_t> seeing, int shader) {
     return shader >= 0 && size_t(shader) < seeing.size() && seeing[size_t(shader)];
@@ -296,14 +350,15 @@ inline bool anySeeing(std::span<const unsigned> ids, const render::Scene& scene,
         return seesBehind(seeing, scene.materials[scene.draws.at(id).material].shader);
     });
 }
-inline bool anyScattering(std::span<const unsigned> ids, const render::Scene& scene) {
+// Without a route only those whose light can be blurred. A host shader gets the softer edge alone.
+inline bool anyScattering(std::span<const unsigned> ids, const render::Scene& scene, const LobeRoute& route = {}) {
     return std::ranges::any_of(ids, [&](unsigned id) {
         const auto& m = scene.materials[scene.draws.at(id).material];
-        return m.shader < 0 && m.lobes.scatter > 0;
+        return route.keeps(m.shader) && m.lobes.scatter > 0;
     });
 }
-inline bool anyHair(const render::Scene& scene) {
-    return std::ranges::any_of(scene.materials, [](const auto& m) { return m.shader < 0 && m.lobes.hair > 0; });
+inline bool anyHair(const render::Scene& scene, const LobeRoute& route = {}) {
+    return std::ranges::any_of(scene.materials, [&](const auto& m) { return route.keeps(m.shader) && m.lobes.hair > 0; });
 }
 // Whether the view shows its scattering surfaces as they are, so that their light may be blurred.
 inline bool scatterShown(const Effects& effects) {

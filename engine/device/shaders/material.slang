@@ -30,6 +30,19 @@ struct MaterialSurface {
 #include "material-vertex.slang"
 #include <host-material.slang>
 
+#ifdef LOBES
+// The parameters of the shader lie where a stock material has its lobes. The lobes of such a material stand in the
+// light words, seven of them from the place that the first lane names. See detail::appendLobes.
+static float4 hostParameters;
+void hostLobes(inout Instance a) {
+    hostParameters=a.normal.w;
+    uint at=uint(a.normal.x.w);
+    a.normal.w=float4(asfloat(lightSet[at]),asfloat(lightSet[at+1u]),asfloat(lightSet[at+2u]),asfloat(lightSet[at+3u]));
+    a.normal.x.w=asfloat(lightSet[at+4u]);
+    a.normal.y.w=asfloat(lightSet[at+5u]);
+    a.normal.z.w=asfloat(lightSet[at+6u]);
+}
+#endif
 MaterialInput hostInput(Instance a,float3 position,float3 normal,float2 uv,float4 color,bool front) {
     MaterialInput i;
     i.position=position;
@@ -39,7 +52,11 @@ MaterialInput hostInput(Instance a,float3 position,float3 normal,float2 uv,float
     i.normal=unit(normal)*(front?1:-1);
     i.uv=uv;
     i.color=color;
+#ifdef LOBES
+    i.parameters=hostParameters;
+#else
     i.parameters=a.normal.w;
+#endif
     return i;
 }
 MaterialSurface hostView(Surface s,Instance a) {
@@ -66,6 +83,11 @@ void hostSurface(inout Surface s,inout Instance a,float3 position,float3 normal,
     s.rough=saturate(m.roughness);
     s.metal=saturate(m.metallic);
     s.ao=saturate(m.occlusion);
+#ifdef LOBES
+    // What readSurface does with the roughness of a stock surface.
+    lobeBrush(s.rough,s.brush,s.lobe,a.detail);
+    s.lobe.coatMirror=s.lobe.coatRough>=0 && a.detail.z>0 && s.lobe.coatRough<.75*s.rough;
+#endif
 #ifdef BAKED_LIGHT
     s.baked=max(m.baked,0.);
 #endif
