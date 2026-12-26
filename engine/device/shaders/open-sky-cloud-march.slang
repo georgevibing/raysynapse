@@ -44,9 +44,8 @@ void csCloudCover(uint3 id:SV_DispatchThreadID) {
 struct RainRay { float3 light; float left, place, first, flash; bool behind; };
 #endif
 
-// Kilometres along a ray where clouds can be, or an empty span.
-float2 cloudSpan(float h,float mu) {
-    float2 l=cloudLevels();
+// Kilometres along a ray between two heights, or an empty span.
+float2 cloudSpan(float h,float mu,float2 l) {
     float r=sky.ground.w, b=(r+h)*mu;
     float2 c=(l-h)*(2.*r+h+l), under=b*b+c; // under.x for the lower shell, under.y for the upper.
     if(under.y<=0.) return float2(0,-1);
@@ -60,6 +59,8 @@ float2 cloudSpan(float h,float mu) {
     }
     return float2(from,to);
 }
+// The same for all clouds.
+float2 cloudSpan(float h,float mu) { return cloudSpan(h,mu,cloudLevels()); }
 float3 skylightAt(uint row,float k) {
     float x=clamp(k*8.-.5,0.,7.); uint a=uint(x), b=min(a+1u,7u);
     return lerp(skylight[8u*row+a].rgb,skylight[8u*row+b].rgb,x-float(a));
@@ -111,96 +112,109 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
     float3 light=0, behind=0, source=0; float flare=0., since=0.;
     float coarse=foot*max(1.,lamp.rebuilt.x/lamp.trace.x); // As far as rays lie apart.
     int live=int(lamp.march.w), used=0;
-    // Rays of a group wait for each other, so the way to a cloud and the way through it have loops of their own.
-    [loop] for(int body=0;body<24;++body) {
-        if(t>=span.y || left<.01 || used>=steps) break;
-        // Come close to the surface and begin right on it, so that rays beside each other see the same depth.
-        float2 before=0; bool inside=false, near=body>0; // The last place outside and how far the surface was from it.
-        [loop] for(int i=used;i<steps;++i) {
-            if(t>=span.y) break;
-            ++used;
-            // Late steps grow, so that nobody runs out of them before the end of the way.
-            float ds=cloudStride(t), least=.7*(ds+(.003+.0037*t)*lamp.march.y*(exp2(max(0.,used-.6*steps)/(.1*steps))-1.)); float3 p=cloudOn(h,eye,d,t);
-            if(!near) {
-                float reach=cloudReach(p);
-                if(reach>.5*ds) { before=float2(t,reach); t+=max(reach,least); continue; }
-                near=true;
-            }
-            CloudHere here=cloudAt(p,max(coarse*t,.012)); // The finest billows cost most and hardly move the front.
-            if(here.loss>.02) {
-                inside=true;
-                // Close in on the front with all its detail. A straight line between the two places would paint rings.
-                float2 a=before, b=float2(t,min(here.gap,-.0005));
-                // A long step may have gone through the front and into something behind it.
-                int parts=a.y>0. ? min(16,int(ceil((t-a.x)/(1.2*ds)))) : 1; float part=(t-a.x)/parts;
-                [loop] for(int k=1;k<parts;++k) {
-                    float m=b.x-part*(parts-k); CloudHere there=cloudAt(cloudOn(h,eye,d,m),max(coarse*m,.012));
-                    if(there.loss>.02) { b=float2(m,min(there.gap,-.0005)); break; }
-                    a=float2(m,max(there.gap,.0005));
-                }
-                if(a.y>0.) [loop] for(int k=0;k<3;++k) {
-                    float m=lerp(a.x,b.x,clamp(a.y/(a.y-b.y),.15,.85));
-                    here=cloudAt(cloudOn(h,eye,d,m),max(foot*m,.001));
-                    if(here.loss>.02) b=float2(m,min(here.gap,-.0005)); else a=float2(m,max(here.gap,.0005));
-                }
-                t=b.x;
-                break;
-            }
-            before=float2(t,here.gap); t+=max(least,.8*here.gap);
-            near=here.gap<.3;
+    CloudWay way; way.low=span; way.ice=float2(0,-1); cloudStorms=0u;
+    [branch] if(cloud.reach.w>0.) {
+        way.low=cloudSpan(h,d.y,cloud.reach.xz); way.ice=cloudSpan(h,d.y,cloud.reach.w-float2(CLOUD_ANVIL,0));
+        [loop] for(int i=0;i<4;++i) {
+            if(cloud.storms[2*i].z<=0.) continue;
+            // Half the diagonal of its square, and a kilometre more, as a look toward the light may leave the ray a little.
+            float3 place=cloudStormPlace(i); float2 to=place.xy-eye-cloudAnchor().xz;
+            if(length(to-d.xz*clamp(dot(to,d.xz)/max(1e-6,dot(d.xz,d.xz)),0.,span.y))<.71*place.z+1.) cloudStorms|=1u<<uint(i);
         }
-        if(!inside) break;
-        [loop] for(int i=0;i<48;++i) {
-            if(t>=span.y || left<.01) break;
-            float ds=min(cloudStride(t)*(2.-left),span.y-t); // Longer where less of it is seen.
-            // What is seen of a thick step is its front, so its light is worked out there.
-            float s=t+min(.5*ds,.025); float3 q=cloudOn(h,eye,d,s);
-            CloudHere here=cloudAt(q,max(foot*s,.001)/max(left,.2)); // What is seen less needs less detail.
-            float loss=here.loss*CLOUD_TURNED*smoothstep(range,.8*range,s);
-            t+=ds;
-            if(loss<=.01) { if(here.gap>ds) break; continue; }
-            float opaque=1.-exp(-loss*ds);
-            if(weights<=0.) first=s;
-            float w=left*opaque; weights+=w; places+=w*s;
-            left*=1.-opaque;
-            // What adds little takes the light of the step before it.
-            since+=w;
-            if(since<.08 && weights>w) { light+=w*source; flash+=w*flare; continue; }
-            since=0.;
-            float deep=0., at=0., fine=0., middle=0.;
-            // The first is short enough for a billow, and all together reach past a texel of the light volume.
-            float size=max(max(.012,.35*foot*s),.08*cloudDepthsWidth(q)), long=size, grows=live<4 ? 3. : 2.;
-            [loop] for(int k=0;k<live;++k) { // Sections toward the light, each longer than the last.
-                float3 a=q+lamp.toLight.xyz*(at+.5*long);
-                CloudHere there=cloudAt(a,max(coarse*s,max(.012,.5*long)));
-                deep+=there.loss*CLOUD_TURNED*long; at+=long;
-                // The way out of the cloud gets longer or shorter toward the light: that is how its surface stands.
-                middle=clamp((there.gap-here.gap)/(at-.5*long),-1.,1.);
-                if(k<2) fine=middle;
-                long*=grows;
-            }
+    }
+    // Rays of a group wait for each other. So there is one loop and one look at the clouds in it, and every ray does
+    // with it what it needs next: a jump, a step toward a cloud, its front, a step inside, or a look toward the light.
+    const int JUMP=0, NEAR=1, FRONT=2, INSIDE=3, SUN=4;
+    int state=JUMP, k=0;
+    float2 before=0, inner=0; // The last place outside and how far the surface was from it, and the first inside.
+    float3 q=0; float s=0., w=0., gapAt=0., rawAt=0., deep=0., at=0., fine=0., middle=0., longer=0.;
+    const float grows=live<4 ? 3. : 2.;
+    float3 anchor=cloudAnchor(), sun=lamp.toLight.xyz;
+    [loop] for(int i=0;i<500;++i) {
+        // Late steps grow, as those of a wide lens do, so that nobody runs out of looks before the end of the way.
+        float ds=cloudStride(t), late=max(used-.6*steps,.3*(i-300)), width=max(coarse*t,.012);
+        float least=.7*(ds+(.003+.0037*t)*lamp.march.y*(exp2(max(0.,late)/(.1*steps))-1.));
+        float3 p;
+        if(state==SUN) {
+            p=q+sun*(k<live ? at+.5*longer : max(.3,2.*at)); width=max(coarse*s,max(.012,.5*longer));
+        } else {
+            if(t>=span.y || left<.01 || used>=steps) break;
+            s=t;
+            if(state==FRONT) { s=lerp(before.x,inner.x,clamp(before.y/(before.y-inner.y),.15,.85)); width=max(foot*s,.001); }
+            else if(state==INSIDE) { ds=min(cloudStride(t)*(2.-left),span.y-t); s=t+min(.5*ds,.025); width=max(foot*s,.001)/max(left,.2); }
+            else if(state==NEAR) ++used; // A jump is always safe, so only looks close to a cloud count.
+            p=cloudOn(h,eye,d,s);
+        }
+        float3 air=p+anchor;
+        CloudNearby about=cloudNearby(air,s,way,state==JUMP); float gap=about.gap;
+        if(state==JUMP) {
+            if(about.reach>max(.5*ds,.05)) { before=float2(t,about.reach); t+=max(about.reach,least); } else state=NEAR;
+            continue;
+        }
+        if(state==SUN && k==live) {
+            state=INSIDE;
             // Light wanders some 200 metres inside a cloud, so what is smaller shades softly and only a whole cloud has a
             // dark side. A ball turns the same at all three distances.
-            float3 inAir=q+cloudAnchor(); float wide=max(.3,2.*at);
-            float slope=.45*fine+.35*middle+.2*clamp((cloudGap(inAir+lamp.toLight.xyz*wide)-cloudGap(inAir))/wide,-1.,1.);
+            float slope=.45*fine+.35*middle+.2*clamp((gap-rawAt)/max(.3,2.*at),-1.,1.);
             // The wide texels of far clouds would mix the dark inside into a surface that light grazes. What is seen
             // faces the eye, so a place beside the light's way and nearer to the eye is out of the body.
-            float3 aside=1.6*max(0.,cloudDepthsWidth(q)-.375)*(c*lamp.toLight.xyz-d);
-            float4 beyond=cloudDepths(depths,q+lamp.toLight.xyz*at+aside), around=cloudDepths(depths,q);
+            float3 aside=1.6*max(0.,cloudDepthsWidth(q)-.375)*(c*sun-d);
+            float4 beyond=cloudDepths(depths,q+sun*at+aside), around=cloudDepths(depths,q);
             float own=deep+beyond.x, all=max(own,around.x+around.y);
-            float k=saturate((q.y-l.x)/(l.y-l.x));
-            float tilt=clamp(((sky.ground.w+h)*lamp.toLight.y+s*c)/(sky.ground.w+q.y),-1.,1.);
+            float up=saturate((q.y-l.x)/(l.y-l.x));
+            float tilt=clamp(((sky.ground.w+h)*sun.y+s*c)/(sky.ground.w+q.y),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w);
             source=CLOUD_AUREOLE*beam*cloudGlow(look,own,all,slope,abs(tilt),beyond.w);
             behind=beam*beyond.w;
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
-            source+=lerp(skylightAt(1,k),skylightAt(0,k),around.z);
+            source+=lerp(skylightAt(1,up),skylightAt(0,up),around.z);
             light+=w*source; flare=0.;
-            [branch] if(lamp.flash[0].w+lamp.flash[1].w>0.) [unroll] for(int k=0;k<2;++k) {
-                float3 to=lamp.flash[k].xyz-q; float square=dot(to,to);
-                if(lamp.flash[k].w>0.) flare+=exp(-sqrt(square)/lamp.flash[k].w)/(square+.04)*(.5/SKY_PI);
+            [branch] if(lamp.flash[0].w+lamp.flash[1].w>0.) [unroll] for(int j=0;j<2;++j) {
+                float3 to=lamp.flash[j].xyz-q; float square=dot(to,to);
+                if(lamp.flash[j].w>0.) flare+=exp(-sqrt(square)/lamp.flash[j].w)/(square+.04)*(.5/SKY_PI);
             }
             flash+=w*flare;
+            continue;
+        }
+        CloudSeen here=cloudDetailed(air,gap,about.push,width);
+        [branch] if(way.ice.y>way.ice.x) {
+            if(state!=SUN && s<way.ice.x) here.gap=min(here.gap,max(.01,way.ice.x-s)); // No step across a thin end.
+            else if(state==SUN || s<way.ice.y) cloudIce(air,width,here);
+        }
+        if(state==NEAR) {
+            if(here.loss>.02) {
+                inner=float2(t,min(here.gap,-.0005)); k=0;
+                state=before.y>0. ? FRONT : INSIDE;
+            } else {
+                before=float2(t,here.gap); t+=max(least,.8*here.gap);
+                if(here.gap>=min(.3,.96*cloud.near[0].w)) state=JUMP;
+            }
+        } else if(state==FRONT) {
+            // Close in on the front with all its detail. A straight line between the two places would paint rings.
+            if(here.loss>.02) inner=float2(s,min(here.gap,-.0005)); else before=float2(s,max(here.gap,.0005));
+            if(++k==3) { t=inner.x; state=INSIDE; }
+        } else if(state==INSIDE) {
+            float loss=here.loss*CLOUD_TURNED*smoothstep(range,.8*range,s);
+            t+=ds;
+            if(loss<=.01) { if(here.gap>ds) { state=NEAR; before=0; } continue; }
+            float opaque=1.-exp(-loss*ds);
+            if(weights<=0.) first=s;
+            w=left*opaque; weights+=w; places+=w*s;
+            left*=1.-opaque;
+            // What adds little takes the light of the step before it.
+            since+=w;
+            if(since<.08 && weights>w) { light+=w*source; flash+=w*flare; continue; }
+            since=0.; q=p;
+            gapAt=here.gap; rawAt=gap; deep=0.; at=0.; k=0;
+            // The first is short enough for a billow, and all together reach past a texel of the light volume.
+            longer=max(max(.012,.35*foot*s),.08*cloudDepthsWidth(q));
+            state=SUN;
+        } else { // Sections toward the light, each longer than the last.
+            deep+=here.loss*CLOUD_TURNED*longer; at+=longer;
+            // The way out of the cloud gets longer or shorter toward the light: that is how its surface stands.
+            middle=clamp((here.gap-gapAt)/(at-.5*longer),-1.,1.);
+            if(k<2) fine=middle;
+            longer*=grows; ++k;
         }
     }
     CloudRay o;
@@ -231,23 +245,8 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
 [[vk::binding(15,0)]] Texture2D<float> cover : register(t10);
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> traceOut : register(u0);
 [[vk::binding(31,0)]] [format("rgba16f")] WTexture2D<float4> tracePlacesOut : register(u1);
-// Sixteen rays that lie beside each other cross the empty air in front of them together, as one cone.
-groupshared float clear[4];
+// Sixteen rays that lie beside each other look for the rain together.
 groupshared float2 falling[4]; // Where rain is along them.
-float cloudClear(float h,float2 eye,float2 corner) {
-    float2 step=sky.screen.xy/lamp.trace.xy;
-    float3 d=normalize(skyRay((corner+2.)*step)), e=normalize(skyRay(corner*step)), g=normalize(skyRay((corner+4.)*step));
-    float wide=max(length(d-e),length(d-g));
-    float2 a=cloudSpan(h,d.y), b=cloudSpan(h,e.y), c=cloudSpan(h,g.y);
-    if(a.y<=a.x || b.y<=b.x || c.y<=c.x) return 0.;
-    float t=min(a.x,min(b.x,c.x)), end=min(a.y,lamp.march.z);
-    [loop] for(int i=0;i<48;++i) {
-        float r=cloudReach(cloudOn(h,eye,d,t))-t*wide;
-        if(r<=.02*t || t>=end) break; // Alone the rays get farther with one step.
-        t+=r/(1.+wide);
-    }
-    return t;
-}
 float2 rainClear(float h,float2 eye,float2 corner) {
     float2 step=sky.screen.xy/lamp.trace.xy, span=float2(1e4,-1);
     [loop] for(int k=0;k<4;++k) {
@@ -260,7 +259,6 @@ float2 rainClear(float h,float2 eye,float2 corner) {
 void csCloudMarch(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member:SV_GroupIndex) {
     if(member<4u) {
         float2 corner=float2(group.xy*8u+4u*uint2(member&1u,member>>1u)), at=float2(sky.eye.x,sky.eye.z)*.001;
-        clear[member]=cloudClear(max(.0005,sky.eye.w),at,corner);
         [branch] if(rainFalls()) falling[member]=rainClear(max(.0005,sky.eye.w),at,corner);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -291,7 +289,7 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
     RainRay falls=rainNone();
     [branch] if(wet.y>wet.x) falls=rainTrace(h,eye,d,wet,foot,rainStart(id.xy,uint(sky.clock.z)));
     // Nothing is seen of a cloud behind land or behind dense rain.
-    span=far*stretch<span.x || (falls.left<.01 && !falls.behind) ? float2(0,-1) : float2(max(span.x,clear[block]),span.y);
+    span=far*stretch<span.x || (falls.left<.01 && !falls.behind) ? float2(0,-1) : span;
     CloudRay o=cloudTrace(h,eye,d,span,foot,int(lamp.march.x),falls);
     traceOut.Store(id.xy,float4(o.light,o.left));
     tracePlacesOut.Store(id.xy,float4(o.place,o.first,min(o.flash,6e4),1));
