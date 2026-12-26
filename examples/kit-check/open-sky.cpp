@@ -196,6 +196,16 @@ struct Check {
             sky.time = now("time");
             sky.driftX = double(s("wind")) * sky.time + s("drift");
             sky.stars = s("stars", 1);
+            sky.starTurn = now("star-turn");
+            const auto color = [&](const std::string& name) { return glm::vec3(now((name + "-red").c_str(), 1), now((name + "-green").c_str(), 1), now((name + "-blue").c_str(), 1)); };
+            sky.moonColor = color("moon");
+            auto& look = sky.look;
+            look.saturation = now("saturation", 1), look.dusk = now("dusk", 1), look.horizonGlow = now("horizon", 1);
+            look.nightColor = color("night"), look.nightVision = now("vision"), look.nightLight = now("night-light", 1);
+            look.galaxy = now("galaxy", 1), look.twinkle = now("twinkle", 1);
+            look.airTint = color("air"), look.airReach = now("reach", 1);
+            look.cloudColor = color("lit"), look.cloudShade = color("shade"), look.cloudContrast = now("contrast", 1), look.silver = now("silver", 1);
+            look.halo = now("halo", 1), look.rainbow = now("rainbow", 1);
         }
 #endif
         if (s("fog"))

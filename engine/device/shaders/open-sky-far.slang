@@ -39,6 +39,7 @@ void csFar(uint3 id:SV_DispatchThreadID) {
         above=float3(asfloat(airOut[clouds+7u].y),asfloat(airOut[clouds+9u]));
     }
     float3 start=sky.eye.xyz+skyStart(pixel);
+    float band=skyBand(h,d); skyReach=sky.airTint.w;
     [loop] for(uint z=0u;z<slices*steps;++z) {
         float w=float(z+1u)/float(slices*steps), to=w*w*sky.shell.z*stretch;
         if(cloudy) {
@@ -48,6 +49,6 @@ void csFar(uint3 id:SV_DispatchThreadID) {
         }
         airOnward(h,d,phases,from,to,light,left);
         from=to;
-        if(z%steps==steps-1u) airOut[at+2u+id.x+n*(id.y+n*(z/steps))]=airPack(skyColour(light)*sky.clock.w,skyTint(left));
+        if(z%steps==steps-1u) airOut[at+2u+id.x+n*(id.y+n*(z/steps))]=airPack(skyColour(light*(band*skyVeil(left.g)))*sky.clock.w,skyTint(left));
     }
 }

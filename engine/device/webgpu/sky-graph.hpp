@@ -75,7 +75,7 @@ class SkyGraph {
                 make(images[i], items[i]);
         if (list.constants.empty())
             return;
-        if (!constants || constants.GetSize() < list.constants.size()) {
+        if (!constants || constants.GetSize() < list.constants.size() + gpu::detail::SkyList::BLOCK) { // The last block is bound as a whole one.
             const wgpu::BufferDescriptor desc{.label = "Sky pass constants", .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc,
                                               .size = std::max<std::uint64_t>(4096, 2 * list.constants.size())};
             gpu.replace(constants, gpu.CreateBuffer(&desc));
@@ -117,7 +117,7 @@ class SkyGraph {
                     entries.push_back({.binding = b.at, .sampler = b.kind == SkyBind::smooth ? smooth : wrap});
             skyUses(program, p, [&](const SkyBinding& b, const SkyUse& use) {
                 if (b.kind == SkyBind::constants)
-                    entries.push_back({.binding = b.at, .buffer = constants, .offset = use.id, .size = 512});
+                    entries.push_back({.binding = b.at, .buffer = constants, .offset = use.id, .size = gpu::detail::SkyList::BLOCK});
                 else if (b.shape == SkyShape::numbers)
                     entries.push_back({.binding = b.at, .buffer = images[use.id].buffer});
                 else

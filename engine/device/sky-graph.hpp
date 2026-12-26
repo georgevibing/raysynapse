@@ -81,6 +81,7 @@ struct SkyPass {
 // The passes of one view. `before` run ahead of everything that reads the light of the sky, `after` once the surfaces
 // have written their depth.
 struct SkyList {
+    static constexpr std::uint32_t BLOCK = 768; // Bytes that a program may read as one block of constants.
     std::vector<std::byte> constants;
     std::vector<SkyPass> before, after;
 
@@ -92,6 +93,7 @@ struct SkyList {
     [[nodiscard]] bool empty() const { return before.empty() && after.empty(); }
     template <class T>
     std::uint32_t add(const T& block) {
+        static_assert(sizeof(T) <= BLOCK);
         const auto at = constants.size();
         constants.resize(at + (sizeof(T) + 255) / 256 * 256);
         std::memcpy(constants.data() + at, &block, sizeof(T));

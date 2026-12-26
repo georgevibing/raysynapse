@@ -72,7 +72,7 @@ struct CloudRay {
 // The sum follows shade and sky light in proportion, so a part needs one step of the air and many looks at the shade.
 float3 airUnder(float h,float2 eye,float3 d,float end,float less,inout float3 open) {
     AirPhases p; p.sun=phaseHaze(dot(d,sky.sun.xyz)); p.moon=phaseHaze(dot(d,sky.moon.xyz));
-    float2 l=cloudLevels(); float3 air=0;
+    float2 l=cloudLevels(); float3 air=0; skyReach=less>0. ? 1. : sky.airTint.w;
     const int parts=8, looks=4;
     [loop] for(int i=0;i<parts;++i) {
         float a=float(i)/parts, b=float(i+1)/parts; a*=a*end; b*=b*end;
@@ -85,7 +85,8 @@ float3 airUnder(float h,float2 eye,float3 d,float end,float less,inout float3 op
         skyShade=shade-less; skyPass=lerp(1.,skylight[16].w,under)-less; skyGrey=lerp(skylight[17].rgb,skylight[16].rgb,under);
         airOnward(h,d,p,a,b,air,open);
     }
-    return air;
+    air*=skyBand(h,d); // As in the sky behind, and the taste for what lies in front.
+    return less>0. ? air : air*skyVeil(open.g);
 }
 // The sky is drawn without the shade of clouds. This is what they change in it along a ray, exposed: less than zero in
 // a shaft of shade. Gaps between clouds get it, and nothing in front of land, whose air knows the shade already.
