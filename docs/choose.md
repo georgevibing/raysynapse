@@ -118,6 +118,10 @@ For options that exclude `alternateRaster` or custom shaders, leave `switchQuali
 
 **The open sky is off** because it replaces the sun and the sky light of your level. Add `engine_stage_open_sky(game)` to CMakeLists.txt. In `raster.hpp` add `q.openSky = true;` after `q.shaders = looks::shaders;` in `prepared`. In `effects` add `fx.openSky.tier = engine::render::SkyTier::low;` before `return fx;`, or `medium` or `high` for a faster card. Set the tier to `off` to return to your own light.
 
+### [Weather](weather.md)
+
+**Weather is off** because rain needs a sky, a sun and a clock that fit it. Add `engine_stage_weather(game)` to CMakeLists.txt. In `raster.hpp` add `q.weather = true;` after `q.shaders = looks::shaders;` in `prepared`. In `effects` add `fx.weather.precipitation = 10;` and `fx.groundWater.wetness = 1;` before `return fx;`. Set `fx.weather.seconds` to your game time each frame, or the drops hang still. Take the two numbers away for a dry day.
+
 ### Atmospheric sky
 
 **A planetary sky is off** because an eye outside its shell or a wrong sea level places the horizon incorrectly. There is no tier entry in `raster.hpp`. Supply a baked Atlas and set `q.atmosphere = &atlas;` in `prepared` and `fx.seaLevel = 0; fx.atmosphereSteps = 24;` in `frame` for a world with sea level at zero metres. Use the same fields in a perspective loop. Stage `engine_stage_atmosphere(game)`. Use the [single profile instructions](choose.md#one-profile-without-material-hooks) and plain materials. Omit fog and reflections. Rain and snow need separate scene data.

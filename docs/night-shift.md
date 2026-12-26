@@ -214,7 +214,7 @@ game.onWeather([&](bool on) {
 });
 ```
 
-The hook replaces the dust. Call `game.onWeather({})` to restore it. Either call leaves weather off without calling the old hook, so stop your own effect first. [Weather](weather.md) explains how to draw rain, snow or fire.
+The hook replaces the dust. Call `game.onWeather({})` to restore it. Either call leaves weather off without calling the old hook, so stop your own effect first. [Rain, dust and fire as sprites](weather-particles.md) explains how to draw rain, snow or fire.
 
 ## Find the code for each part
 

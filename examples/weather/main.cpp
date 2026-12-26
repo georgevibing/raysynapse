@@ -386,7 +386,7 @@ int main(int argc, char** argv) {
         return 0;
 #else
         throw std::invalid_argument(
-            "--capture needs a Windows build configured with -DWEATHER_CAPTURE=ON, see docs/weather.md");
+            "--capture needs a Windows build configured with -DWEATHER_CAPTURE=ON, see docs/weather-particles.md");
 #endif
     } catch (const std::exception& e) {
         std::cerr << "weather: " << e.what() << '\n';

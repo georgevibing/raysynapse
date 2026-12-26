@@ -1281,7 +1281,27 @@ Guide: [Skip what the camera cannot see](../culling.md).
 
 ## Weather
 
-Guide: [Add rain, snow, dust, fog and fire](../weather.md).
+Guide: [Weather](../weather.md).
+
+**A function of time.** Nothing falls from frame to frame. The space around the camera is filled with boxes that repeat, and each drop has its place in its box from a hash. Its fall and the way that the wind has carried the air since the start are added to it, in double precision and wrapped at the size of the box before they go to the graphics card. So nothing has to be stored, a pause stops every drop where it is, and wind that changes never makes one jump. A schedule knows the integral of its wind exactly.
+
+**Two ways to see the same rain.** Up to about 12 metres a drop is a streak of its own. From there to 50 metres shells of cells around the camera draw one streak for many drops. Beyond them rain is an extinction in the air. Each way fades out as the next one comes in, and what the drops hide is taken out of the air near by, so the sum stays what the amount of rain asks for. Extinction follows from the rain by the measured law for the sizes of drops, and that of snow, haze, fog and dust is added to it. That is why visibility in metres means what it says.
+
+**How bright a streak is.** A drop is a small lens that shows the scene upside down, so by day it is nearly as bright as the sky. In front of the sky it hides about what it adds and is hardly seen, and in front of a dark wall it shows. The sun and the lamps come from the same lists as for surfaces, with a phase function that is strong toward the light. Thinner than a pixel, a streak keeps its light and loses its opacity in place of its width. Longer exposure makes it longer and fainter by the same factor.
+
+**No history for drops.** They are drawn over the picture after the temporal filter and before exposure and tone. A drop is never where it was a frame ago, so a history would only smear it.
+
+**Shelter.** A map of the heights of roofs and trees around the camera is drawn from above, tilted along the way that rain falls, 12.5 centimetres a texel. A drop below the height in its texel is not there. Only draws that cast shadows and have stood still for a while are in it, so it is drawn when the scene changes near the camera and not each frame. Squares of a metre hold the lowest and highest height for a quick answer over open ground, and a mask holds the soft edge on level ground, so that a pixel of the street reads it once. Walls search for their edge.
+
+**The ground.** Wetness, puddles and snow follow the weather by equations with a solution in closed form, so any length of time is one step. In the material water first darkens what is porous, since light inside it is swallowed on more turns. Then a film closes over the pits and shines. Its roughness follows how far stones stand out of it, which breaks what it mirrors. Hollows fill from a height that comes from noise in world space and the height of the material. Rings start where a hash of place and time says so.
+
+**Snow** lies by the direction of the face, by shelter and by how much has fallen there. At the edge of a top the map of shelter tells how far below that edge a pixel of the side is, which draws the thickness without any geometry. Light goes around in snow, so its shade is filled with a little blue. Single crystals flash in the sun, at a density that follows the size of a pixel so that they do not shimmer far away.
+
+**What the reflections of wet ground cost.** Most of a wet street is rough enough for one ray in a pixel, turned from frame to frame, and groups of four pixels share one where the film is smooth and the distance hides it. In dry weather nothing of this changes.
+
+## Rain, dust and fire as sprites
+
+Guide: [Rain, dust and fire as sprites](../weather-particles.md).
 
 **What `make weather` checks.** The CPU [Renderer](../../engine/render/README.md) builds every frame and the program checks that switches, fog, storage reuse and replay behave as expected.
 

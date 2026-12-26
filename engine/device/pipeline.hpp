@@ -523,7 +523,7 @@ struct Effects {
     // docs/open-sky.md.
     render::OpenSky openSky{};
     // Rain, snow, dust, fog and wind around the camera, and what they left on the ground. Clear and dry by default. Fill
-    // both in from a render::Schedule or from your own numbers. Both need Quality::weather. See docs/weather.md.
+    // both in from a render::weather::Schedule or from your own numbers. Both need Quality::weather. See docs/weather.md.
     render::Weather weather{};
     render::GroundWater groundWater{};
     WeatherLook weatherLook{};
