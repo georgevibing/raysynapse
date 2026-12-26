@@ -49,7 +49,7 @@ for (const name of without ? ['no graphics card'] : ['chromium']) describe(name,
   });
   test('a fire burns, shines and goes out', async () => {
     const got = await run(async () => {
-      const { renderer, errors } = await open({ lighting: { radiance: [0.02, 0.02, 0.03], clear: [0, 0, 0, 1] }, effects: { environmentScale: 0.02 } });
+      const { renderer, errors } = await open({ lighting: { radiance: [0.02, 0.02, 0.03], clear: [0, 0, 0, 1] }, effects: { environmentScale: 0.02, exposure: { mode: 'manual' } } }); // Else the exposure adapts to the dark.
       renderer.start(), await renderer.ready, await wait(500);
       const middle = () => light(270, 120, 100, 100), dark = await middle(), lamp = renderer.addLight({ position: [0, 0.6, 0], range: 8, intensity: [4, 1.6, 0.4] });
       const fire = renderer.addFire({ lower: [-0.7, 0, -0.7], upper: [0.7, 2, 0.7], sources: [{ a: [-0.3, 0.2, 0], b: [0.3, 0.2, 0], radius: 0.12 }], lamps: [lamp] });

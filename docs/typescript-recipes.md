@@ -24,7 +24,31 @@ for (const y of [0.4, 0.8]) fence.tube([[-3, y, 0], [0, y - 0.04, 0.02], [3, y, 
 renderer.spawn(await dress(fence.model(renderer, 'fence'), wood()), { position: [0, 0, 1] });
 ```
 
-`base` and vertex colours go from 0 to 1. `hex('#b9ab94')` turns a screen colour into linear light.
+Every call, so that you need not read the files:
+
+| `src/build.ts` | What it makes |
+| --- | --- |
+| `new Build(tile = 2)` | An empty collection. Its textures repeat after `tile` metres |
+| `.box([w, h, d], paint, bevel?)` | A box that stands on its place, with soft edges |
+| `.lathe([[radius, height], …], paint, sides = 24)` | A line turned around the vertical axis: pots, columns, domes, cones |
+| `.tube([[x, y, z], …], radius, paint, sides = 8)` | A bar along points. One radius, or one for each point |
+| `.blob(radius, paint, { rough = 0.2, seed = 0, detail = 14 })` | A stone, a bush, a cloud, a body. The radius is one number or three |
+| `.leaves(radius, count, size, paint, seed = 1)` | A crown of single leaves. Give the material `doubleSided` |
+| `.sheet(columns, rows, (u, v) => [x, y, z], paint)` | Any surface: ground, water, cloth, sails |
+| `.card([a, b, c, d], normal, paint)` | One flat piece with four corners |
+| `.at({ at, yaw, pitch, roll, scale }, () => …)` | Everything made inside stands there. Can be nested |
+| `.model(renderer, name, material?)` | The finished model, for `spawn` |
+| `hex('#b9ab94', times = 1)`, `mix(a, b, share)` | Linear colours |
+| `random(seed)`, `bumps(x, y, z)`, `scatter({ count, radius, gap, seed, keep })` | The same numbers in every run |
+
+`paint` is a colour, or a function of the place `(x, y, z)` that gives one. Colours go from 0 to 1.
+
+| `src/textures.ts` | What it makes |
+| --- | --- |
+| `ground()`, `stone()`, `wood()` | Colour, normal and surface maps of 512 pixels |
+| `bake(size, metres, (i, x, y) => ({ height, shade, roughness, metal }))` | Your own, from a height in metres and a shade for each pixel |
+| `noise(size, cells, seed)`, `step(from, to, value)` | What `bake` functions are made of. `noise(…)[i]` is 0 to 1 and repeats |
+| `await dress(model, maps, material?)` | Puts them on a model |
 
 ## Place many copies
 

@@ -13,4 +13,5 @@ A small WebGPU game in TypeScript. Metres, seconds, radians, linear colours, +Y 
 | `public/` | Files the page loads. `robot.glb` has the clips Idle, Walk and Turn |
 
 `npm run dev` plays it. `npm run check` checks the types, walks for two seconds and takes pictures into `out/shots/`.
+The calls of `build.ts` and `textures.ts` are in one table in `node_modules/raysynapse/docs/recipes.md`, so you need not read the files.
 Delete what your game does not need.
