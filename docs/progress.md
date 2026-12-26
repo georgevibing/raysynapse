@@ -51,7 +51,17 @@ So a frame takes 4 to 10% less time in the town, 6 to 33% less on the scan and 3
 
 **The other side.** Detail levels are closer to every triangle over the roofs of the scan. There they change 0.438% of the blocks and virtual geometry 0.591%. [On the other five paths](engineering/dense-scenes.md#where-we-stand) virtual geometry is closer.
 
-**Still from the old clock, not repeated yet.** The whole frames in Chromium of [sun shadows into the distance](#sun-shadows-into-the-distance), of [contact shadows from lamps](#contact-shadows-from-lamps) and of [a live view in the HUD](#show-a-live-view-in-the-hud), whose own script had the same fault. They compare a frame with nearly the same frame, so the wait is in both numbers. The rule that lets the test for hidden objects rest in a browser also came from the old clock. It was not tuned again.
+**A live view in the HUD, again.** The script of [that test](#show-a-live-view-in-the-hud) had the same fault. `check.mjs --views --cost` on a free card, ms on the graphics card, the fastest tenth and the median of 720 frames:
+
+| Chromium | No target | Declared, not drawn | Drawn |
+|---|---:|---:|---:|
+| A sun map | 0.16, 0.38 | 0.17, 0.32 | 0.40, 0.54 |
+| Exposure, fog, occlusion and reflections | 1.48, 1.72 | 1.45, 1.68 | 1.91, 2.21 |
+| The starter's High | 2.01, 2.53 | 2.03, 2.51 | 2.53, 3.06 |
+
+A target that is not drawn costs nothing here either. A drawn one goes to the card in a submission of its own, so its rows may still hold a wait between the two.
+
+**Still from the old clock, not repeated yet.** The whole frames in Chromium of [sun shadows into the distance](#sun-shadows-into-the-distance) and of [contact shadows from lamps](#contact-shadows-from-lamps). They compare a frame with nearly the same frame, so the wait is in both numbers. The rule that lets the test for hidden objects rest in a browser also came from the old clock. It was not tuned again.
 
 **Try it.** `dense-web.mjs --time`, with `--flow` for the time from frame to frame and once also with `--reverse`, as [described here](../examples/kit-check/reference/README.md#dense-scenes).
 
@@ -1932,6 +1942,8 @@ Detail levels make crowns thinner in the distance, and clusters keep them as ful
 | Chromium, a sun map | 0.18 to 0.47 | 0.18 | 0.18 | 0.24 to 0.45 |
 | Chromium, exposure, fog, occlusion and reflections | 2.23 to 2.99 | 2.16 to 2.64 | 2.15 to 2.57 | 2.43 to 2.78 |
 | Chromium, the starter's High | 3.43 to 4.43 | 3.55 to 3.74 | 3.57 to 3.66 | 3.64 to 3.95 |
+
+The Chromium rows also hold waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
 
 The card was shared, so the Chromium rows show no more than that a window without a target costs what it did. On a quiet card one round on Direct3D 12 gave medians of 0.18, 1.64 and 1.84 ms without a target, and 0.24, 1.71 and 1.98 ms with one.
 
