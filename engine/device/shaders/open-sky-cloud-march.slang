@@ -123,19 +123,24 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
             float in_=-log(1.-grain*opaque)/loss;
             float3 q=p+d*(in_-ds*grain);
             if(first<0.) { first=t+in_; }
-            float deep=0., at=0.;
-            float size=max(.012,.35*foot*s);
+            float deep=0., at=0., slope=1.; bool turned=false;
+            // Each is twice as long as the last, and all together reach past a texel of the light volume.
+            float size=max(max(.012,.35*foot*s),cloudDepthsWidth(q)*(live<4 ? .2 : .08));
             [loop] for(int k=0;k<live;++k) { // Sections toward the light, each longer than the last.
-                float long=size*(k==0 ? 1. : k==1 ? 2.5 : k==2 ? 5. : 9.);
+                float long=size*(k==0 ? 1. : k==1 ? 2. : k==2 ? 4. : 8.);
                 float3 a=q+lamp.toLight.xyz*(at+.5*long);
-                deep+=cloudAt(a,max(foot*s,.5*long)).loss*CLOUD_TURNED*long; at+=long;
+                CloudHere there=cloudAt(a,max(foot*s,.5*long));
+                deep+=there.loss*CLOUD_TURNED*long; at+=long;
+                // The way out of the cloud gets longer or shorter toward the light: that is how its surface stands.
+                float far=at-.5*long;
+                if(!turned && (far>.03 || k==live-1)) { slope=clamp((there.gap-here.gap)/far,-1.,1.); turned=true; }
             }
             float4 beyond=cloudDepths(depths,q+lamp.toLight.xyz*at), around=cloudDepths(depths,q);
             float own=deep+beyond.x, all=max(own,beyond.x+beyond.y);
             float k=saturate((there-l.x)/(l.y-l.x));
             float tilt=clamp(((sky.ground.w+h)*lamp.toLight.y+s*c)/(sky.ground.w+there),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,there,tilt,lamp.toLight.w)*beyond.w;
-            float3 source=beam*cloudGlow(look,own,all,here.kind,abs(tilt));
+            float3 source=beam*cloudGlow(look,own,all,slope,here.kind,abs(tilt));
             behind=beam;
             source+=lerp(lerp(skylightAt(2,k),skylightAt(1,k),beyond.w),skylightAt(0,k),around.z);
             light+=left*opaque*source;

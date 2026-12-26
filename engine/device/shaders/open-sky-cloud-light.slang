@@ -48,25 +48,28 @@ CloudLook cloudLook(float c) {
     o.along=.5+.5*c;
     return o;
 }
+float cloudSoft(float s,float w) { return .5*(s+sqrt(s*s+w*w)); }
 // Light that a place in a cloud sends toward the eye, for a unit of illuminance. `deep`: depth toward the light,
-// `all`: through the whole cloud on the same line, `heap`: 1 for a lone cloud, 0 for a wide sheet, `slope`: sine of
-// the height of the light. Fitted to photons traced through balls and sheets from very thin to very thick, seen from
-// every side. Light that has turned many times builds up over the first depths, which darkens edges, and falls to the
-// far side, which darkens bases.
-float cloudGlow(CloudLook look,float deep,float all,float heap,float slope) {
+// `all`: through the whole cloud on the same line, `slope`: how far the surface near by turns to the light, 1 for
+// straight on and below zero for the far side, `heap`: 1 for a lone cloud, 0 for a wide sheet, `rise`: sine of the
+// height of the light. Fitted to photons traced through balls and sheets from very thin to very thick, seen from
+// every side. Light that has turned many times leaves a thick cloud as from a matt surface with a soft edge to its
+// night side, and a thin one from everywhere.
+float cloudGlow(CloudLook look,float deep,float all,float slope,float heap,float rise) {
     all=max(all,deep);
-    float lone=0., wide=0., near=exp(-deep);
+    // Something else of the cloud stands in the light: it comes on long ways only.
+    float over=max(0.,deep-5./max(slope,.04));
+    slope=lerp(min(slope,-.3),slope,exp(-over/8.));
+    float near=exp(-deep), lone=0., wide=0.;
     if(heap>0.) {
-        float many=7.57*all/(all+.993)*pow(1.-exp(-deep/2.725),.37)*pow(max(0.,1.-deep/(all+42.8)),8.57);
-        float side=.6275*all/(all+10.5);
-        lone=near*(look.once+.106*deep*look.twice)+many*lerp(side,.914,pow(look.along,4.84))/(4.*SKY_PI);
+        float many=6.68*all/(all+6.77)*cloudSoft(slope,6.2*pow(all+.5,-.97)+.042)*(1.-exp(-deep/.586));
+        lone=near*(look.once+.2*deep*look.twice)+many*lerp(.9*all/(all+9.),1.78,pow(look.along,4.2))/(4.*SKY_PI);
     }
     if(heap<1.) {
-        // A sheet takes light over its area, so a low sun lights it less.
-        float s=max(.02,slope), v=deep*s, w=all*s;
-        float many=1.41*s*(1.+.85*s)*w/(w+2.08)*pow(1.-exp(-v/1.72),.445)*max(0.,1.-v/(w+1.51));
-        float side=2.93*w/(w+2.8);
-        wide=near*(look.once+1.4*deep*look.twice)+many*lerp(side,4.4,pow(look.along,1.7))/(4.*SKY_PI);
+        // A sheet lets nothing out at its sides, so more light comes through.
+        float s=max(.02,rise), w=all*s;
+        float many=4.13*w/(w+7.9)*cloudSoft(slope,4.8*s/sqrt(w+.3))*pow(1.-exp(-min(deep*s,20.)/.89),.41);
+        wide=near*(look.once+1.14*deep*look.twice)+many*lerp(.74,2.37,pow(look.along,1.5))/(4.*SKY_PI);
     }
     return lerp(wide,lone,heap);
 }
@@ -104,6 +107,13 @@ float cloudShade(Texture2D<float4> shadow,float3 p) {
     float4 s=shadow.SampleLevel(wrap,uv+.5,0);
     float inside=p.y<s.x ? exp(-min(s.z,s.y*(s.x-p.y)*length(way))) : 1.;
     return lerp(1.,max(s.w,inside),edge);
+}
+
+// Width of the texels of the light volume at a place. What is finer has to be looked up in the clouds.
+float cloudDepthsWidth(float3 p) {
+    float2 off=abs(p.xz+cloudAnchor().xz-lamp.part.zw); float far=max(off.x,off.y);
+    int k=far<.45*lamp.place[0].z ? 0 : far<.45*lamp.place[1].z ? 1 : 2;
+    return lamp.place[k].z/DEPTHS_WIDE;
 }
 
 #ifdef SKYLIGHT

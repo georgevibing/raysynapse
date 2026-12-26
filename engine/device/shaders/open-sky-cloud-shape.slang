@@ -73,6 +73,7 @@ struct CloudHere {
     float inside;  // 0 at the edge, 1 deep in.
     float kind;    // 0 a sheet, 1 a heap.
     float rain;    // Water that falls below this place, millimetres an hour.
+    float gap;     // Kilometres to the surface with its detail, below zero inside. Only near and in cloud.
 };
 // Lowest base and highest top of all clouds now, kilometres above the sea.
 float2 cloudLevels() { return cloud.reach.xy; }
@@ -163,10 +164,11 @@ float cloudDense(float up,float soft) {
 }
 // `width`: size of a pixel or a step there. Detail finer than that is left out without changing the size of the cloud.
 CloudHere cloudAt(float3 p,float width) {
-    CloudHere o; o.loss=0; o.inside=0; o.kind=1; o.rain=0;
+    CloudHere o; o.loss=0; o.inside=0; o.kind=1; o.rain=0; o.gap=1.;
     if(p.y<cloud.reach.x || p.y>cloud.reach.y) return o;
     float3 air=p+cloudAnchor();
     float gap=cloudGap(air,width);
+    o.gap=gap;
     if(gap>CLOUD_DETAIL) return o;
     float4 column=cloudFarAt(air.xz), high=cloudHighAt(air.xz);
     float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w;
@@ -181,7 +183,8 @@ CloudHere cloudAt(float3 p,float width) {
         lump+=k*(m.b-.5); curl+=k*(m.r-.5);
     }
     float torn=saturate(soft+.5*(1.-smoothstep(0.,.12,up)));
-    float dense=saturate((1.5*CLOUD_DETAIL*cloud.matter.w*lump-gap)/(cloud.matter.z+width));
+    o.gap-=1.5*CLOUD_DETAIL*cloud.matter.w*lump;
+    float dense=saturate(-o.gap/(cloud.matter.z+width));
     float body=saturate(.2-gap/.16), thin=saturate((body-curl*.9)/(1.001-curl*.9));
     o.inside=saturate(-gap/.25);
     o.loss=cloudDense(up,soft)*lerp(dense,thin,torn);
