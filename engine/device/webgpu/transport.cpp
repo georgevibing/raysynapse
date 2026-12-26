@@ -224,6 +224,9 @@ struct Pipeline::Impl final : MapScene {
         wgpu::TextureView rgb, alpha, map;
     };
     std::map<std::pair<int, int>, PackedPair> packedPairs, coatPairs;
+    using LobeMapIds = std::array<int, render::MaterialLobes::mapCount>;
+    std::vector<std::optional<LobeMapIds>> boundLobes; // The maps of each lobed material. See bindLobes.
+    wgpu::BindGroup plainLobes;
     bool packedLobes = true;
     bool coatMapsLimited = false; // Pipeline::coatMapsLimited.
     std::optional<Sides> otherLobeLayers;
@@ -1289,7 +1292,7 @@ fn gone(p: vec3<f32>) -> f32 {
             bindScene();
         if (overlay && !change.textures.empty())
             overlay->pass.forget();
-        bindLobes();
+        bindLobes(!change.textures.empty());
         if (!display.monitor.empty())
             display.monitor = monitorMaterials(display.items);
         return {result.uploaded, reserved(), result.retiring, skins.reserved(), result.grew};
@@ -1587,10 +1590,23 @@ fn gone(p: vec3<f32>) -> f32 {
     // Last host slot. Its sun map and shadow page programs thin out the shadow of a
     // transmissive surface.
     // Select once per scene edit. Never resample a colour or alpha channel to save a binding.
-    void bindLobes() {
+    void bindLobes(bool images = true) {
         if (!lobeLayout)
             return;
         const auto maps = render::boundLobeMaps(scene);
+        std::vector<std::optional<LobeMapIds>> wanted(maps.size());
+        for (size_t m = 0; m < maps.size(); ++m)
+            if (const auto& l = scene.materials[m].lobes; l.active())
+                wanted[m] = l.maps();
+        // Without another image or another binding the groups stay. New plain materials share one.
+        if (!images && boundLobes.size() <= wanted.size() &&
+            std::equal(boundLobes.begin(), boundLobes.end(), wanted.begin()) &&
+            std::none_of(wanted.begin() + std::ptrdiff_t(boundLobes.size()), wanted.end(), [](const auto& w) { return w.has_value(); })) {
+            for (auto m = boundLobes.size(); m < wanted.size(); ++m)
+                materials[m].lobes = plainLobes;
+            boundLobes = std::move(wanted);
+            return;
+        }
         const auto source = [&](int id) { return id < 0 ? nullptr : &scene.textures.at(size_t(id)); };
         // Only the packed programs have room for the coat maps. A scene that needs the independent
         // ones, or a material whose two coat maps cannot share a texture, draws the coat evenly.
@@ -1649,12 +1665,12 @@ fn gone(p: vec3<f32>) -> f32 {
         // frame, with neutral maps until the scene is edited.
         const auto none = render::plainLobeMaps(scene);
         const auto neutral = [&](size_t i) { return sceneViews.at(none[i]); };
-        const auto plain = pack ? group(lobeLayout, {bind(0, neutral(0)), bind(1, neutral(1)), bind(2, neutral(3)),
-                                                     bind(3, neutral(5)), bind(4, neutral(6)), bind(5, neutral(8))})
-                                : group(independentLayout, {bind(0, neutral(0)), bind(1, neutral(1)), bind(2, neutral(2)),
-                                                            bind(3, neutral(3)), bind(4, neutral(4)), bind(5, neutral(5))});
+        plainLobes = pack ? group(lobeLayout, {bind(0, neutral(0)), bind(1, neutral(1)), bind(2, neutral(3)),
+                                               bind(3, neutral(5)), bind(4, neutral(6)), bind(5, neutral(8))})
+                          : group(independentLayout, {bind(0, neutral(0)), bind(1, neutral(1)), bind(2, neutral(2)),
+                                                      bind(3, neutral(3)), bind(4, neutral(4)), bind(5, neutral(5))});
         for (size_t m = 0; m < materials.size(); ++m) {
-            materials[m].lobes = plain;
+            materials[m].lobes = plainLobes;
             const auto& l = scene.materials[m].lobes;
             if (!l.active())
                 continue;
@@ -1684,6 +1700,7 @@ fn gone(p: vec3<f32>) -> f32 {
         }
         packedPairs = std::move(next);
         coatPairs = std::move(nextCoats);
+        boundLobes = std::move(wanted);
     }
 
     void createLobes(const Quality& quality, const wgpu::ShaderModule& vs, std::span<const wgpu::TextureFormat> outputs) {

@@ -739,7 +739,7 @@ You can also write the arrays yourself. `appendStatic` is only a convenience for
 |---|---|
 | `vertices`, `indices` | Every range you appended or rewrote. An appended element you leave out stays unwritten on the device, so do not draw it before a later edit lists it |
 | `textures` | Each texture you appended or replaced, once. Every appended texture must be listed |
-| `draws` | Existing draws that now show another mesh. Their motion vectors and cached shadows start again. Appended draws need no entry |
+| `draws` | Existing draws that now show another mesh, or whose vertices you moved. Their motion vectors and cached shadows start again. Without the entry a cached shadow keeps the old outline. Appended draws need no entry |
 
 Materials, nodes and draws are read from the scene on every edit and need no entry of their own. The call returns `SceneStorage` with the bytes it sent, the vertex and index bytes now reserved, the bytes of replaced storage still waiting for frames in flight and whether anything grew.
 
@@ -747,7 +747,8 @@ Materials, nodes and draws are read from the scene on every edit and need no ent
 - **Between frames.** Call it after changing the arrays and before the next draw, and not between `renderTo` and the `draw` or `present` that ends the frame.
 - **Animation.** The [animated tail](#lifetime-and-inputs) may appear or start earlier with an edit. List the vertices it newly covers. Poses published before the edit are still sent.
 - **Settings.** Edits need `Tracing::raster`, `Quality::computeBend = false` and `Quality::materialMaps = false`. With ray tracing, a [bend](#bend-a-flexible-mesh) or live material maps the call throws `std::logic_error` and names them. With [GPU skinning](../../docs/skinning.md#add-and-remove-actors-while-the-game-runs) add or remove the actor in the same step. The [Stage](../../docs/stage.md) tracks the new range if a growing static mesh displaces the animated vertices.
-- **Errors.** An unusable edit throws `std::invalid_argument` before anything changes. On D3D12 a texture whose data does not match its size throws `std::runtime_error`, also before anything changes. A scene that outgrows the device throws `std::length_error` that names both sizes. `Pipeline::limits()` returns them beforehand: 4 GiB for one buffer on D3D12, the device's `maxBufferSize` and `maxStorageBufferBindingSize` on WebGPU.
+- **Errors.** An unusable edit throws `std::invalid_argument` before anything changes. That includes a texture whose data does not match its size. On D3D12 compressed data that cannot be decoded throws `std::runtime_error`, also before anything changes. A scene that outgrows the device throws `std::length_error` that names both sizes. `Pipeline::limits()` returns them beforehand: 4 GiB for one buffer on D3D12, the device's `maxBufferSize` and `maxStorageBufferBindingSize` on WebGPU.
+- **Cost.** A small change is cheap enough for every frame. The call checks each draw and material once and sends the listed ranges. On D3D12 the copies wait for the next frame and run right before it, so several edits in one frame share one submission. Many edits without a frame between them are sent from time to time by themselves. `SceneStorage::retiring` therefore falls only after a later frame has finished. A new image and a buffer that has to grow take longer.
 - **HUD.** On D3D12 a HUD sprite can show a scene texture only if the scene had it when the HUD was first used. WebGPU has no such limit.
 - **Your own renderer.** `render::Renderer::grow()` follows the same growth for a CPU renderer you keep yourself, and `restart(id)` marks a draw that shows another mesh.
 

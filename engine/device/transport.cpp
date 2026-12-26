@@ -1121,18 +1121,14 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     detail::checkShaders(scene, shaderCount);
     detail::checkImages(scene, change.textures);
     // Everything that can refuse the edit has to do it before the device changes.
-    renderer.checkGrowth();
+    renderer.checkGrowth(true);
     for (const auto& view : views)
-        view->renderer.checkGrowth();
+        view->renderer.checkGrowth(true);
     const auto storage = store(change);
     poseNeed.edited(change);
-    lastDiffuse.clear();
-    diffuseRoots.clear();
-    diffuseGeometry.clear();
-    diffuseMeshes.clear();
-    diffuseUploaded = 0;
+    editDiffuse(change);
     const auto refresh = [&](render::Renderer<1, Packet>& view) {
-        view.grow();
+        view.grow(true);
         view.output().diffuseCells = 0; // Even an unchanged draw ID can now name another mesh.
         for (const auto& r : change.draws)
             for (auto id = r.first; id < r.first + r.count; ++id)

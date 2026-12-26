@@ -2,6 +2,7 @@
 #include "pipeline.hpp"
 #include "diffuse-cache.hpp"
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -220,6 +221,29 @@ void Pipeline::Packet::considerDiffuse(unsigned id, const render::DrawStyle& sty
                       {style.levels, style.levelShift, style.clusters, glow > 0 || bright(material.emissive) > 0}});
 }
 
+// Most meshes are the same after an edit, and so are their trees. A tree goes with the triangles or vertices
+// that it was made from. The words that it leaves behind go when the store is packed again.
+void Pipeline::editDiffuse(const render::SceneEdit& change) {
+    lastDiffuse.clear();
+    diffuseRoots.clear();
+    const auto& scene = renderer.source();
+    const std::pair levels{std::as_const(scene).levelIndices.data(), scene.levelIndices.size()};
+    const bool others = std::exchange(diffuseLevels, levels) != levels || !change.vertices.empty() || !change.indices.empty() ||
+                        !change.draws.empty() || scene.draws.size() != renderer.output().instances.size();
+    // The keys hold addresses. The first edit starts again as well, because nothing was noted before it.
+    if (std::exchange(diffuseIndices, scene.indices.data()) != scene.indices.data()) {
+        diffuseGeometry.clear();
+        diffuseMeshes.clear();
+        diffuseUses.clear();
+        diffuseUploaded = 0;
+        return;
+    }
+    std::erase_if(diffuseUses, [&](const auto& item) {
+        return !diffuseMeshes.contains(item.first) || !detail::diffuseKept(item.second, change, others);
+    });
+    std::erase_if(diffuseMeshes, [&](const auto& item) { return !diffuseUses.contains(item.first); });
+}
+
 void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects) {
     const auto& scene = renderer.source();
     if (packet.nearby.empty())
@@ -314,6 +338,8 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
                         mesh.minimum = draw.minimum;
                         mesh.maximum = draw.maximum;
                         mesh.round = rounded(scene, draw, (draw.maximum + draw.minimum) * .5f, (draw.maximum - draw.minimum) * .5f);
+                        if (diffuseIndices && !skinned(id)) // A character has another pose by the next edit.
+                            diffuseUses.insert_or_assign(s.key, detail::diffuseUse(scene, s.mesh, draw));
                         if (s.mesh.clusters) // Its address names the tree.
                             mesh.clusters = *std::ranges::find(scene.clusters.meshes, s.mesh.clusters, [](const auto& m) { return m.get(); });
                     }
