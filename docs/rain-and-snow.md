@@ -58,7 +58,7 @@ One wind moves the drops, the fog, the ripples and the clouds. Ask `render::weat
 
 ### Change it over time
 
-Give a schedule a few keys and ask it for any second. It adds the wind up exactly, so a jump in time shows the same drops as playing up to it.
+Give a schedule a few keys and ask it for any second. It adds the wind up exactly, so a jump in time shows the same drops as playing up to it. Without a schedule that holds only while the wind stays the same. The veil of streaks behind the near drops also follows how the camera moved.
 
 ```cpp
 render::weather::Schedule day{{{0, clear}, {600, clear}, {720, storm}, {1500, clear}}}; // Your own weathers.

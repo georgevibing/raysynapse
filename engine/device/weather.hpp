@@ -53,11 +53,12 @@ struct WeatherTrack {
     glm::dvec2 drift{0}, aloft{0};
     double seconds = 0;
     bool started = false;
-    // Fills in what the game left out. Views of the same time get the same drift.
+    // Fills in what the game left out. Views of the same time get the same drift. It starts as if this wind had blown since
+    // second 0, so a steady wind has the air at the same place at the same time, however a game gets there.
     void advance(render::Weather& w) {
         if (w.carried)
             return;
-        const double step = started ? w.seconds - seconds : 0;
+        const double step = started ? w.seconds - seconds : w.seconds;
         drift += glm::dvec2(w.wind) * step;
         aloft += glm::dvec2(render::weather::windAloft(w)) * step;
         seconds = w.seconds;

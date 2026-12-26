@@ -43,7 +43,8 @@ struct Weather {
     double seconds = 0;      // Time of the weather. It stands still when this does. Within 1000000000 of zero.
     // How far the wind has carried the air since the start, in metres toward X and Z, near the ground and at the
     // clouds. A schedule fills both in, exact for any time, and sets `carried`. Without it the Pipeline adds up the wind
-    // from frame to frame. That never jumps, but a replay that seeks sees other drops.
+    // from frame to frame. That never jumps, and a steady wind shows the same drops at the same time. After a wind that has
+    // changed, a replay that seeks sees other drops.
     glm::dvec2 drift{0};
     glm::dvec2 driftAloft{0};
     bool carried = false;
