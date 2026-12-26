@@ -81,8 +81,9 @@ win(pre, pre + `
         }
         transition(list, *observations.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         list.SetGraphicsRootUnorderedAccessView(states.recordState, observations->GetGPUVirtualAddress());`);
-const end = '        list.DrawInstanced(3, 1, 0, 0);\n        if (states.historyState)';
+const end = '        list.DrawInstanced(3, 1, 0, 0);\n        resolving.end();\n        if (states.historyState)';
 win(end, `        list.DrawInstanced(3, 1, 0, 0);
+        resolving.end();
         transition(list, *observations.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
         if (probe.header.isChart())
             list.CopyBufferRegion(inputCopy.Get(), 0, observations.Get(), 0, probe.header.bytes());
@@ -98,14 +99,14 @@ ${dispatch}
             list.CopyBufferRegion(layerCopy.Get(), 0, observations.Get(), ${stride}u, probe.header.bytes());
             transition(list, *observations.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);`);
 }
-const submit = '            slot.serial = context.submit(list);\n            if (field)';
+const submit = '            slot.serial = context.submit(list);\n            timed.sent(slot.serial);';
 win(submit, `            slot.serial = context.submit(list);
+            timed.sent(slot.serial);
             if (probe.header.isChart()) {
                 context.wait(slot.serial);
                 kit_record::read(*inputCopy.Get(), probe);${foreground ? `
                 kit_record::read(*layerCopy.Get(), kit_record::layer(probe));` : ''}
-            }
-            if (field)`);
+            }`);
 
 const web = (a, b) => replace('webgpu/transport.cpp', a, b);
 web('    webgpu::AirVolume air;', '    wgpu::Buffer observations;\n    webgpu::AirVolume air;');
@@ -122,7 +123,7 @@ web('                                            sampler(4));\n            }',
     '                                            sampler(4), captureInput);\n            }');
 web('bind(3, v.history[1 - i].view), bind(4, clamp), extra...);',
     'bind(3, v.history[1 - i].view), bind(4, clamp), bind(8, observations), extra...);');
-web('        ScenePass::submit(encoder);\n        field.read = fieldRead;',
+web('        ScenePass::submit(encoder);\n        timed.sent();\n        field.read = fieldRead;',
     `        const auto probe = kit_record::prefix(packet, uniforms, finalPass, viewWidth, viewHeight,
                                               camera.samples, linear);
         wgpu::Buffer inputCopy${foreground ? ', layerCopy' : ''};
@@ -135,6 +136,7 @@ web('        ScenePass::submit(encoder);\n        field.read = fieldRead;',
             encoder.CopyBufferToBuffer(observations, 0, inputCopy, 0, probe.header.bytes());
         }
         ScenePass::submit(encoder);
+        timed.sent();
         if (inputCopy)
             kit_record::read(inputCopy, probe);${foreground ? `
         if (layerCopy)

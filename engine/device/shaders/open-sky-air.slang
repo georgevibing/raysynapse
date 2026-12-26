@@ -141,7 +141,7 @@ float3 againRay(float h,float3 d,float3 toSun,float phase,inout float3 share) {
     float along=dot(d,toSun);
     bool known=again.Load(int3(0,int(AGAIN_SIZE),0)).a>0.;
     float3 light=0, left=1.;
-    const int steps=20;
+    const int steps=12;
     [loop] for(int i=0;i<steps;++i) {
         float a=float(i)/steps, b=float(i+1)/steps;
         float from=a*a*end, to=b*b*end, t=.5*(from+to), there=max(0.,skyHeight(h,d.y,t));
@@ -167,58 +167,68 @@ float3 againRay(float h,float3 d,float3 toSun,float phase,inout float3 share) {
     }
     return light;
 }
+groupshared float3 againLight[64], againShare[64], againFalls[64];
+float3 againWay(float n) { // 64 directions of half a sphere.
+    float y=1.-(n+.5)/32., w=SKY_PI*frac(.61803399*n), s=sqrt(1.-y*y);
+    return float3(s*cos(w),y,s*sin(w));
+}
 // Begins with a guess, then every pass brings the table closer to where one more scattering changes nothing. Bind the
 // table of the last pass as `again`, or one filled with zero. Four passes after a jump of the air are plenty.
-[numthreads(8,8,1)]
-void csAgain(uint3 id:SV_DispatchThreadID) {
-    if(any(id.xy>=uint2(AGAIN_SIZE))) return;
-    float2 uv=float2(id.xy)/(AGAIN_SIZE-1.);
-    float k=2.*uv.x-1., mu=k*abs(k)*(k<0. ? .4 : 1.), h=max(.0005,uv.y*uv.y*sky.shell.x*.9999), g=sky.hazeLoss.w;
-    float3 toSun=float3(sqrt(saturate(1.-mu*mu)),mu,0);
-    const int rays=64;
-    // So few directions miss the narrow glow of the haze or hit it twice. Scaled to keep its light.
-    float all=0.;
-    [loop] for(int n=0;n<rays;++n) {
-        float y=1.-2.*(n+.5)/rays, w=2.39996323*n;
-        all+=phaseWide(dot(float3(sqrt(1.-y*y)*cos(w),y,0),toSun),g);
-    }
-    all*=4.*SKY_PI/rays;
-    float3 mean=0, up=0, side=0, upUp=0, sideSide=0, upSide=0, share=0;
-    [loop] for(int n=0;n<rays;++n) {
-        float y=1.-2.*(n+.5)/rays, w=2.39996323*n, s=sqrt(1.-y*y);
-        float3 d=float3(s*cos(w),y,s*sin(w));
-        float3 light=againRay(h,d,toSun,phaseWide(dot(d,toSun),g)/all,share);
-        mean+=light; up+=light*d.y; side+=light*d.x;
-        upUp+=light*d.y*d.y; sideSide+=light*d.x*d.x; upSide+=light*d.x*d.y;
-    }
-    float3 whole=1./max(1e-30,mean);
-    upUp=upUp*whole-1./3.; sideSide=sideSide*whole-1./3.; upSide*=whole;
-    mean/=rays; up/=rays; side/=rays; share/=rays;
-    up=clamp(up/max(1e-30,mean),-1.,1.);
-    side=clamp(side/max(1e-30,mean),-1.,1.);
-    bool known=again.Load(int3(0,int(AGAIN_SIZE),0)).a>0.;
-    if(known) {
-        // Steps a little beyond, which settles soonest where the ground is white or the haze thick.
-        float3 last=exp2(again.Load(int3(id.xy,0)).rgb);
-        mean=max(.25*last,last+(mean-last)/max(.3,1.-.5*share));
-    } else mean/=max(.05,1.-share);
-    float falls=0.;
-    if(id.y<3u) {
-        // Directions that favour the zenith as level ground does.
-        float3 sum=0, unused=0;
-        [loop] for(int n=0;n<rays;++n) {
-            float y=sqrt(1.-(n+.5)/rays), w=2.39996323*n, s=sqrt(1.-y*y);
-            float3 d=float3(s*cos(w),y,s*sin(w));
-            sum+=againRay(.0005,d,toSun,phaseWide(dot(d,toSun),g),unused);
+// 32x32 groups, one for each place. Each of its threads looks in one direction. Both sides of the plane through sun
+// and zenith look the same, so half of a sphere is enough.
+[numthreads(64,1,1)]
+void csAgain(uint3 place:SV_GroupID,uint n:SV_GroupIndex) {
+    if(any(place.xy>=uint2(AGAIN_SIZE))) return;
+    // While weather changes the air, a frame takes up a quarter of the heights and keeps the others.
+    uint part=place.y/8u, first=uint(sky.work.y);
+    bool keep=part<first || part>=first+uint(sky.work.z);
+    float2 uv=float2(place.xy)/(AGAIN_SIZE-1.);
+    float k=2.*uv.x-1., mu=k*abs(k)*(k<0. ? .4 : 1.), g=sky.hazeLoss.w;
+    float3 toSun=float3(sqrt(saturate(1.-mu*mu)),mu,0), light=0, share=0, falls=0;
+    [branch] if(!keep) {
+        // So few directions miss the narrow glow of the haze or hit it twice. Scaled to keep its light.
+        float all=0.;
+        [loop] for(uint i=0u;i<64u;++i) all+=phaseWide(dot(againWay(i),toSun),g)*(SKY_PI/16.);
+        float3 d=againWay(n);
+        light=againRay(max(.0005,uv.y*uv.y*sky.shell.x*.9999),d,toSun,phaseWide(dot(d,toSun),g)/all,share);
+        [branch] if(place.y<3u) { // Directions that favour the zenith as level ground does.
+            float y=sqrt(1.-(n+.5)/64.), w=SKY_PI*frac(.61803399*n), s=sqrt(1.-y*y);
+            float3 unused=0;
+            d=float3(s*cos(w),y,s*sin(w));
+            falls=againRay(.0005,d,toSun,phaseWide(dot(d,toSun),g),unused);
         }
-        falls=log2(max(1e-18,sum[id.y]*SKY_PI/rays));
     }
-    againOut.Store(id.xy,float4(log2(max(1e-18,mean)),falls));
-    againOut.Store(id.xy+uint2(0,uint(AGAIN_SIZE)),float4(up,1));
-    againOut.Store(id.xy+uint2(0,uint(2.*AGAIN_SIZE)),float4(side,1));
-    againOut.Store(id.xy+uint2(0,uint(3.*AGAIN_SIZE)),float4(upUp,1));
-    againOut.Store(id.xy+uint2(0,uint(4.*AGAIN_SIZE)),float4(sideSide,1));
-    againOut.Store(id.xy+uint2(0,uint(5.*AGAIN_SIZE)),float4(upSide,1));
+    againLight[n]=light;
+    againShare[n]=share;
+    againFalls[n]=falls;
+    GroupMemoryBarrierWithGroupSync();
+    // The first six threads write one block each.
+    if(n>=uint(AGAIN_BLOCKS)) return;
+    uint2 at=place.xy+uint2(0,n*uint(AGAIN_SIZE));
+    float4 last=again.Load(int3(int2(at),0));
+    if(keep) { againOut.Store(at,last); return; }
+    float3 mean=0, sum=0;
+    share=0;
+    falls=0;
+    [loop] for(uint i=0u;i<64u;++i) {
+        float3 d=againWay(i);
+        mean+=againLight[i];
+        share+=againShare[i]/64.;
+        falls+=againFalls[i]*(SKY_PI/64.);
+        sum+=againLight[i]*(n==1u ? d.y : n==2u ? d.x : n==3u ? d.y*d.y : n==4u ? d.x*d.x : d.x*d.y);
+    }
+    if(n>0u) { // Lean and shape.
+        sum/=max(1e-30,mean);
+        againOut.Store(at,float4(n<3u ? clamp(sum,-1.,1.) : n<5u ? sum-1./3. : sum,1));
+        return;
+    }
+    mean/=64.;
+    if(again.Load(int3(0,int(AGAIN_SIZE),0)).a>0.) {
+        // Steps a little beyond, which settles soonest where the ground is white or the haze thick.
+        float3 before=exp2(last.rgb);
+        mean=max(.25*before,before+(mean-before)/max(.3,1.-.5*share));
+    } else mean/=max(.05,1.-share);
+    againOut.Store(at,float4(log2(max(1e-18,mean)),place.y<3u ? log2(max(1e-18,falls[place.y])) : 0.));
 }
 #endif
 

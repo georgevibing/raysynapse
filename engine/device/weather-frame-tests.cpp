@@ -1,0 +1,183 @@
+// CPU contracts for the weather: settings and their messages, drift that a pipeline adds up, how much rain hides in
+// the air and as streaks, the map of shelter and the packed constants.
+#include "weather.hpp"
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using namespace engine::render;
+namespace gpu = engine::gpu;
+namespace detail = engine::gpu::detail;
+int failures = 0;
+void expect(bool ok, const std::string& what) {
+    if (!ok) {
+        std::fprintf(stderr, "weather: FAILED %s\n", what.c_str());
+        ++failures;
+    }
+}
+void near(double value, double wanted, double error, const std::string& what) {
+    expect(std::abs(value - wanted) <= error, what + ": " + std::to_string(value) + ", not " + std::to_string(wanted));
+}
+void refused(const gpu::WeatherLook& look, const std::string& name) {
+    try {
+        detail::validateLook(look);
+    } catch (const std::invalid_argument& e) {
+        expect(std::string(e.what()).contains(name), "the message names " + name);
+        return;
+    }
+    expect(false, name + " was taken");
+}
+
+void settings() {
+    detail::validateLook({});
+    refused({.brightness = -1}, "brightness");
+    refused({.brightness = std::numeric_limits<float>::quiet_NaN()}, "brightness");
+    refused({.shutter = 0}, "shutter");
+    refused({.detail = 1.1f}, "detail");
+    refused({.veil = -1}, "veil");
+}
+void drift() {
+    detail::WeatherTrack track;
+    Weather w{.wind = {3, -1}, .seconds = 100};
+    track.advance(w);
+    expect(w.drift == glm::dvec2(0), "the drift starts at zero");
+    for (int i = 1; i <= 100; ++i) {
+        w.seconds = 100 + i * .1;
+        track.advance(w);
+        track.advance(w); // A second view of the same time.
+    }
+    near(w.drift.x, 30, 1e-6, "drift after ten seconds");
+    near(w.drift.y, -10, 1e-6, "drift after ten seconds");
+    Weather own = w;
+    own.carried = true, own.drift = {5, 5};
+    track.advance(own);
+    expect(own.drift == glm::dvec2(5), "a drift of the game stays");
+}
+void air() {
+    const Weather w{.visibility = 1000, .fog = .02f, .fogTop = 10, .fogFalloff = 2, .dust = .001f, .precipitation = 10};
+    const auto n = weather::derive(w);
+    const auto f = detail::weatherAir(w, n, true, nullptr);
+    near(detail::weatherLoss(f, {0, 0, 0}, 100), .003 + .02 / (1 + std::exp(-5.)) + .001 + n.rain, 1e-6, "extinctions add up");
+    near(detail::weatherLoss(f, {0, 0, 0}, 4), .003 + .02 / (1 + std::exp(-5.)) + .001, 1e-6, "streaks take the near rain");
+    near(detail::weatherLoss(f, {0, 60, 0}, 100), .004 * std::exp(-.05 / std::sqrt(.0005 / .004)) + n.rain, 1e-6, "above the fog");
+    // The number of metres means what it says: 5 % contrast is left.
+    const Weather clear{.visibility = 1000};
+    near(std::exp(-1000 * detail::weatherLoss(detail::weatherAir(clear, weather::derive(clear), true, nullptr), {0, 0, 0}, 500)), .05, .001, "visibility");
+    // Under a sky the haze is part of its air up to its limit.
+    OpenSky sky;
+    detail::weatherSky(sky, clear);
+    const auto rest = detail::weatherAir(clear, weather::derive(clear), true, &sky.air);
+    near(3 / sky.air.visibility + rest.layer.w, .003, 1e-6, "haze is shared with the sky");
+    OpenSky far;
+    detail::weatherSky(far, {.visibility = 30000});
+    near(far.air.visibility, 30000, .1, "a clear day is up to the sky");
+    // The closed form is the sum of the places on the way, through every layer and in every direction.
+    auto mixed = detail::weatherAir({.visibility = 900, .fog = .05f, .fogTop = 4, .fogFalloff = 1.5f, .dust = .002f, .precipitation = 12, .snowFraction = .5f},
+                                    weather::derive({.visibility = 900, .fog = .05f, .fogTop = 4, .fogFalloff = 1.5f, .dust = .002f, .precipitation = 12, .snowFraction = .5f}), true, nullptr);
+    mixed.more.z = 90;
+    for (const double y : {-20., 1.7, 3.9, 60., 400.})
+        for (const double slope : {-.9, -.03, -1e-7, 0., 1e-5, .002, .4, 1.})
+            for (const auto [from, to] : {std::pair{0., 12.}, {3., 17.}, {0., 300.}, {64., 900.}}) {
+                double sum = 0;
+                constexpr int steps = 20000;
+                for (int i = 0; i < steps; ++i) {
+                    const double t = from + (to - from) * (i + .5) / steps;
+                    sum += detail::weatherLoss(mixed, {0, y + slope * t, 0}, t) * (to - from) / steps;
+                }
+                const auto closed = detail::weatherDepths(mixed, y, slope, from, to);
+                near(closed.x + closed.y + closed.z + closed.w, sum, 1e-4 + 2e-3 * sum, "depth from height " + std::to_string(y) + " along " + std::to_string(slope));
+            }
+    // Thick fog leaves little of the sun and spreads the rest. Thin air changes nothing.
+    const auto thick = detail::weatherLight(detail::weatherAir({.fog = .1f, .fogTop = 60}, weather::derive({.fog = .1f, .fogTop = 60}), false, nullptr), 2, {0, 1, 0}, glm::vec3(4));
+    expect(thick.beam < .4f && thick.spread.x > .2f && thick.spread.x < 4 / 3.14f, "fog spreads the sun");
+    expect(detail::weatherLight({}, 2, {0, 1, 0}, glm::vec3(4)).beam == 1, "clear air leaves it");
+    expect(!detail::weatherInAir(detail::weatherAir({.wind = {9, 0}}, weather::derive({.wind = {9, 0}}), true, &far.air)), "wind alone is in no air");
+}
+void drops() {
+    const Perspective camera{.eye = {10, 2, -4}, .forward = {0, 0, -1}, .fovY = 1, .aspect = 16.f / 9, .nearClip = .1f, .farClip = 500};
+    const Weather rain{.precipitation = 10, .seconds = 1e8 + 12.5};
+    const auto plan = detail::dropPlan(rain, weather::derive(rain), {}, camera, nullptr, 0, {1920, 1080});
+    expect(plan.count > 0 && plan.count <= detail::dropCapacity && plan.count % 64 == 0, "rain fits its buffer");
+    near(plan.frame.clock.x, std::fmod(1e8 + 12.5, 60), 1e-3, "time wraps in double precision");
+    near(plan.frame.forward.z, -1, 1e-5, "the view looks ahead");
+    near(plan.frame.pastEye.w, 0, 0, "after a cut no camera motion");
+    const Weather storm{.precipitation = 150};
+    expect(detail::dropPlan(storm, weather::derive(storm), {}, camera, nullptr, 0, {1920, 1080}).count <= detail::dropCapacity, "a storm fits its buffer");
+    const auto less = detail::dropPlan(rain, weather::derive(rain), {.detail = .25f}, camera, nullptr, 0, {1920, 1080});
+    expect(less.count < .3f * plan.count, "less detail draws fewer drops");
+    expect(detail::dropPlan({}, weather::derive({}), {}, camera, nullptr, 0, {1920, 1080}).count == 0, "dry weather draws nothing");
+    // Fades of neighbours meet, and boxes divide the tile of the wind.
+    for (unsigned i = 0; i < detail::dropLevels; ++i) {
+        const auto& level = detail::dropBoxes[i];
+        near(std::remainder(weather::windTile, level.box), 0, 1e-9, "a box divides the tile");
+        expect(level.fades.w <= .64f * level.box, "a box holds all that it shows");
+        if (i)
+            expect(level.fades.x == detail::dropBoxes[i - 1].fades.z && level.fades.y == detail::dropBoxes[i - 1].fades.w, "levels meet");
+    }
+}
+// Near drops, shells and the air hold all of the rain together, and none of it twice.
+void veil() {
+    // Drops that are followed end where the first shell begins.
+    near(.5 * (detail::dropBoxes.back().fades.z + detail::dropBoxes.back().fades.w), detail::veilEdges.front(), .01, "drops and shells meet");
+    const double sum = detail::veilEdges.back();
+    const Weather w{.precipitation = 10};
+    const auto n = weather::derive(w);
+    const auto f = detail::weatherAir(w, n, true, nullptr);
+    for (const double far : {60., 200., 1000.})
+        near(detail::weatherDepths(f, 2, 0, 0, far).y / n.rain + sum, far, .1, "rain as far as " + std::to_string(far));
+    // A moment looks alike whether it was played or sought, and a camera that runs tilts the streaks.
+    const Perspective camera{.eye = {0, 2, 0}, .forward = {0, 0, -1}, .fovY = 1, .aspect = 1.5f, .nearClip = .1f, .farClip = 500};
+    Weather at{.precipitation = 10, .wind = {3, 1}, .seconds = 100};
+    auto plan = detail::dropPlan(at, n, {}, camera, nullptr, 0, {1920, 1080});
+    for (int i = 0; i < 60; ++i) {
+        at.seconds += 1. / 60;
+        plan = detail::dropPlan(at, n, {}, camera, &camera, 1. / 60, {1920, 1080}, &plan.veil);
+    }
+    const auto sought = detail::dropPlan(at, n, {}, camera, nullptr, 0, {1920, 1080});
+    near(plan.veil.rows, sought.veil.rows, 1e-2, "rows after a second");
+    near(glm::length(plan.veil.side - sought.veil.side), 0, 1e-4, "side after a second");
+    auto ahead = camera;
+    ahead.eye.z -= 8.f / 60;
+    const auto runs = detail::dropPlan(at, n, {}, ahead, &camera, 1. / 60, {1920, 1080}, &plan.veil);
+    expect(runs.frame.axis.z > plan.frame.axis.z + .3f, "running makes the rain come toward the camera");
+    const auto held = detail::dropPlan(at, n, {}, ahead, &ahead, 0, {1920, 1080}, &runs.veil);
+    expect(held.frame.axis == runs.frame.axis, "a pause holds the picture");
+}
+void shelter() {
+    const Weather w{.precipitation = 10, .wind = {4, 0}};
+    const auto n = weather::derive(w);
+    const auto lean = detail::fallLean(w, n);
+    expect(lean.x > .3f && lean.x <= .5f && lean.y == 0, "rain leans with the wind");
+    expect(glm::length(detail::fallLean({.temperature = -5, .precipitation = 1, .wind = {20, 0}}, weather::derive({.temperature = -5, .precipitation = 1, .wind = {20, 0}}))) <= .301f, "snow leans less");
+    const auto view = detail::shelterView(nullptr, {101, 5, -33}, lean);
+    const auto m = detail::shelterMatrix(view);
+    // A drop that falls stays at its place in the map.
+    const glm::vec3 a{95, 12, -30}, b = a + 7.f * glm::vec3(view.lean.x, -1, view.lean.y);
+    const auto at = m * glm::vec4(a, 1), below = m * glm::vec4(b, 1);
+    near(at.x, below.x, 1e-5, "the map looks along the fall");
+    near(at.y, below.y, 1e-5, "the map looks along the fall");
+    expect(at.z > below.z && at.z < 1 && below.z > 0, "what is above is nearer");
+    near(view.level - detail::shelterBelow + at.z * (detail::shelterAbove + detail::shelterBelow), a.y, 1e-3, "height from depth");
+    // The same texel as shelterPlace in the shader: x to the right, z downward.
+    near(at.x * .5 + .5, (a.x + view.lean.x * (a.y - view.level) - view.middle.x) / detail::shelterWidth + .5, 1e-5, "texel across");
+    near(.5 - at.y * .5, (a.z + view.lean.y * (a.y - view.level) - view.middle.y) / detail::shelterWidth + .5, 1e-5, "texel down");
+    expect(detail::shelterView(&view, {104, 6, -31}, lean) == view, "small steps keep the map");
+    expect(!(detail::shelterView(&view, {120, 6, -31}, lean) == view), "a long way moves it");
+    expect(!(detail::shelterView(&view, {101, 5, -33}, -lean) == view), "a new wind moves it");
+}
+} // namespace
+
+int main() {
+    settings();
+    drift();
+    air();
+    drops();
+    veil();
+    shelter();
+    if (!failures)
+        std::puts("weather: ok");
+    return failures != 0;
+}

@@ -241,9 +241,8 @@ class OpenSkyPass {
         for (unsigned i = 0; i < now.turns; ++i) {
             const auto& last = again[newest];
             newest = 1 - newest;
-            // One dispatch writes all blocks of a column.
             run(runs.again, programs.group(kinds.again, {place(0, frames), smoothly, place(3, through), place(4, last), place(8, again[newest])}),
-                cells(glm::uvec2(gpu::detail::skyAgainSize.x)));
+                gpu::detail::skyAgainGroups);
         }
         if (now.strips && !night) { // It gets dark for the first time.
             galaxy = texture({gpu::detail::skyGalaxySize.x, gpu::detail::skyGalaxySize.y, 1}, 1, "Milky way").CreateView();

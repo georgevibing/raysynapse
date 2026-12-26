@@ -270,7 +270,7 @@ class Stage {
         glm::vec3 glow{0};
         bool visible = true;
         std::uint32_t layers = 1, outline = 0;
-        bool cutaway = false;
+        bool cutaway = false, weathers = true;
     };
     struct Pose {
         animation::Player player;
@@ -299,7 +299,7 @@ class Stage {
         glm::vec3 glow{0};
         std::uint32_t on = 0;
         std::uint32_t layers = 1, outline = 0;
-        bool cutaway = false;
+        bool cutaway = false, weathers = true;
     };
 
     // Like game::World, issue one identity at construction. Zero is reserved for empty handles.
@@ -686,7 +686,7 @@ class Stage {
         shownDraws += on;
         shownDraws -= shown[id].on;
         shown[id] = {thing.look.tint, thing.look.opacity, thing.look.glow, on, thing.look.layers, thing.look.outline,
-                     thing.look.cutaway};
+                     thing.look.cutaway, thing.look.weathers};
     }
     void restyle(const Thing& thing) {
         for (std::size_t i = 0; i < thing.slots.size(); ++i)
@@ -1524,6 +1524,16 @@ class Stage {
         restyle(*thing);
         return true;
     }
+    // Whether rain wets it and snow lies on it with gpu::Effects::weather. True by default. Roofs keep them off by
+    // themselves. Clear it for somebody indoors and for water. See docs/weather.md.
+    bool weathers(Object object, bool takes) {
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        thing->look.weathers = takes;
+        restyle(*thing);
+        return true;
+    }
     // 1 is solid and 0 is hidden. Anything between is drawn blended and casts no shadow.
     bool opacity(Object object, float value) {
         auto* thing = find(object);
@@ -2211,6 +2221,7 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
     style.layers = look.layers;
     style.outline = look.outline;
     style.cutaway = look.cutaway;
+    style.weathers = look.weathers;
     if (look.opacity < 1) {
         style.cutoffScale *= look.opacity; // Match base alpha so a cutout keeps its mask.
         style.blend = true;

@@ -35,13 +35,21 @@ static const uint PART_CUTAWAYS=8192u; // Soft holes in what hides a place. See 
 static const uint PART_CONTACT=16384u; // Contact shadows of the sun. See contact-shadows.slang.
 static const uint PART_CONTACT_LAMPS=32768u; // And those of lamps. See lampContact.
 static const uint PART_SURFACE=4096u; // The reflection pass alone: only the surface it records. No other frame has it.
+static const uint PART_WEATHER=65536u; // Wet, snowy and dusty surfaces. See weather-ground.slang. Never on without a frame that needs it.
 static const uint PART_LAYERS=32768u; // A layer of the picture. With PART_SURFACE nothing else. See layerParts.
 #ifdef WEB
 [[vk::constant_id(14)]] const uint cameraParts = 61407u;
-#elif defined(SURFACE_ONLY)
-static const uint cameraParts = 13571u; // detail::surfaceParts of all.
 #else
-static const uint cameraParts = 61407u;
+#ifdef WEATHER
+static const uint weatherParts = PART_WEATHER;
+#else
+static const uint weatherParts = 0u;
+#endif
+#ifdef SURFACE_ONLY
+static const uint cameraParts = 13571u|weatherParts; // detail::surfaceParts of all.
+#else
+static const uint cameraParts = 61407u|weatherParts;
+#endif
 #endif
 bool holds(uint part) { return (cameraParts&part)!=0u; }
 // Mirrors PictureLayer and Finish::inspectsSurface. The mode is uniform across a draw.
