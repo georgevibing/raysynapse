@@ -127,10 +127,8 @@ float trace(RayDesc ray,uint flags) {
 }
 // A flat triangle can be turned away from a light that the round surface it stands for still sees. Such a pixel sends
 // its rays from inside the body, and they may leave it again before they are a pixel deep: about as much as the outline
-// of the body may show its triangles. Far away a pixel is wider than a ledge, and the sun would come through one. So
-// they never get deeper than `DEEP`, in metres. The colour asks the smooth normal (transport.slang, turned).
-static const float DEEP=.02;
-float leaving(float3 place,float turn) { return min(rays.settle.w*across(place),DEEP)/max(-turn,.02); }
+// of the body may show its triangles. The colour asks the smooth normal (transport.slang, turned).
+float leaving(float3 place,float turn) { return rays.settle.w*across(place)/max(-turn,.02); }
 // Sine of how far below a face a light may stand. Further down the smooth surface is dark as well.
 static const float TURNED=.25;
 // How far a ray goes before something stops it, or -1. Up to `leave` it passes the back of a face. What lies beyond is

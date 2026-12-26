@@ -56,6 +56,11 @@ export interface Settings {
    */
   contacts: number;
   /**
+   * Windows runs a step before other programs: those threads, and the caller until it is done.
+   * @defaultValue false
+   */
+  urgent: boolean;
+  /**
    * Rounds for speeds and for places. More of them for taller stacks and longer chains.
    * @defaultValue 10
    */
@@ -337,6 +342,12 @@ export interface Stats {
    * @defaultValue 0
    */
   readonly threads: number;
+  /**
+   * Of them, how many go before other programs. 0 without `Settings.urgent`, and where the system
+   * does not allow it.
+   * @defaultValue 0
+   */
+  readonly urgent: number;
 }
 
 /** What draw() shows, near the eye. */
@@ -796,6 +807,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['mostSteps', 'u32'],
     ['bodies', 'u32'],
     ['contacts', 'u32'],
+    ['urgent', 'bool'],
     ['solver', 'i32'],
     ['correct', 'i32'],
   ]],
@@ -878,6 +890,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['steps', 'u32'],
     ['milliseconds', 'f32'],
     ['threads', 'u32'],
+    ['urgent', 'u32'],
   ]],
   ['Picture', [
     ['eye', 'vec3'],

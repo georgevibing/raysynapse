@@ -2,7 +2,9 @@
 #pragma once
 
 #include <engine/navigation/crowd.hpp>
+#include <engine/navigation/flock.hpp>
 #include <engine/navigation/navigation.hpp>
+#include <engine/navigation/volume.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -162,6 +164,43 @@ static_assert(kindOf<decltype(engine::navigation::Picture::links)>() == Kind::bo
 static_assert(kindOf<decltype(engine::navigation::Picture::obstacles)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::navigation::Picture::body)>() == Kind::u8);
 
+static_assert(complete<engine::navigation::Room>({PACKAGE_FIELD(engine::navigation::Room, low), PACKAGE_FIELD(engine::navigation::Room, high)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::navigation::Room");
+static_assert(kindOf<decltype(engine::navigation::Room::low)>() == Kind::vec3);
+static_assert(kindOf<decltype(engine::navigation::Room::high)>() == Kind::vec3);
+
+static_assert(complete<engine::navigation::VolumeSettings>({PACKAGE_FIELD(engine::navigation::VolumeSettings, radius), PACKAGE_FIELD(engine::navigation::VolumeSettings, rooms), PACKAGE_FIELD(engine::navigation::VolumeSettings, cell), PACKAGE_FIELD(engine::navigation::VolumeSettings, built), PACKAGE_FIELD(engine::navigation::VolumeSettings, searched)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::navigation::VolumeSettings");
+static_assert(kindOf<decltype(engine::navigation::VolumeSettings::radius)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::VolumeSettings::rooms)>() == Kind::vector);
+static_assert(kindOf<decltype(engine::navigation::VolumeSettings::cell)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::VolumeSettings::built)>() == Kind::bool_);
+static_assert(kindOf<decltype(engine::navigation::VolumeSettings::searched)>() == Kind::u32);
+
+static_assert(complete<engine::navigation::VolumeStats>({PACKAGE_FIELD(engine::navigation::VolumeStats, cubes), PACKAGE_FIELD(engine::navigation::VolumeStats, islands), PACKAGE_FIELD(engine::navigation::VolumeStats, waiting), PACKAGE_FIELD(engine::navigation::VolumeStats, searched), PACKAGE_FIELD(engine::navigation::VolumeStats, bytes)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::navigation::VolumeStats");
+static_assert(kindOf<decltype(engine::navigation::VolumeStats::cubes)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::navigation::VolumeStats::islands)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::navigation::VolumeStats::waiting)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::navigation::VolumeStats::searched)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::navigation::VolumeStats::bytes)>() == Kind::u32);
+
+static_assert(complete<engine::navigation::FlyerSettings>({PACKAGE_FIELD(engine::navigation::FlyerSettings, at), PACKAGE_FIELD(engine::navigation::FlyerSettings, radius), PACKAGE_FIELD(engine::navigation::FlyerSettings, speed), PACKAGE_FIELD(engine::navigation::FlyerSettings, acceleration), PACKAGE_FIELD(engine::navigation::FlyerSettings, turning), PACKAGE_FIELD(engine::navigation::FlyerSettings, weight), PACKAGE_FIELD(engine::navigation::FlyerSettings, driven), PACKAGE_FIELD(engine::navigation::FlyerSettings, tag)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::navigation::FlyerSettings");
+static_assert(kindOf<decltype(engine::navigation::FlyerSettings::at)>() == Kind::vec3);
+static_assert(kindOf<decltype(engine::navigation::FlyerSettings::radius)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::FlyerSettings::speed)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::FlyerSettings::acceleration)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::FlyerSettings::turning)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::FlyerSettings::weight)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::FlyerSettings::driven)>() == Kind::bool_);
+static_assert(kindOf<decltype(engine::navigation::FlyerSettings::tag)>() == Kind::u64);
+
+static_assert(complete<engine::navigation::FlockSettings>({PACKAGE_FIELD(engine::navigation::FlockSettings, most), PACKAGE_FIELD(engine::navigation::FlockSettings, sideways)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::navigation::FlockSettings");
+static_assert(kindOf<decltype(engine::navigation::FlockSettings::most)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::navigation::FlockSettings::sideways)>() == Kind::f32);
+
 // For each struct its size, then where each field is. src/options.gen.ts lists them in the same order.
 inline constexpr std::uint32_t layout[]{
     sizeof(engine::navigation::Body), std::uint32_t(offsetof(engine::navigation::Body, radius)), std::uint32_t(offsetof(engine::navigation::Body, height)), std::uint32_t(offsetof(engine::navigation::Body, step)), std::uint32_t(offsetof(engine::navigation::Body, slope)), std::uint32_t(offsetof(engine::navigation::Body, crouched)), std::uint32_t(offsetof(engine::navigation::Body, jumpAcross)), std::uint32_t(offsetof(engine::navigation::Body, jumpDown)), std::uint32_t(offsetof(engine::navigation::Body, jumpUp)),
@@ -174,6 +213,11 @@ inline constexpr std::uint32_t layout[]{
     sizeof(engine::navigation::Go), std::uint32_t(offsetof(engine::navigation::Go, stop)), std::uint32_t(offsetof(engine::navigation::Go, pace)),
     sizeof(engine::navigation::CrowdSettings), std::uint32_t(offsetof(engine::navigation::CrowdSettings, most)), std::uint32_t(offsetof(engine::navigation::CrowdSettings, near)), std::uint32_t(offsetof(engine::navigation::CrowdSettings, middle)), std::uint32_t(offsetof(engine::navigation::CrowdSettings, sideways)),
     sizeof(engine::navigation::Picture), std::uint32_t(offsetof(engine::navigation::Picture, eye)), std::uint32_t(offsetof(engine::navigation::Picture, distance)), std::uint32_t(offsetof(engine::navigation::Picture, ground)), std::uint32_t(offsetof(engine::navigation::Picture, links)), std::uint32_t(offsetof(engine::navigation::Picture, obstacles)), std::uint32_t(offsetof(engine::navigation::Picture, body)),
+    sizeof(engine::navigation::Room), std::uint32_t(offsetof(engine::navigation::Room, low)), std::uint32_t(offsetof(engine::navigation::Room, high)),
+    sizeof(engine::navigation::VolumeSettings), std::uint32_t(offsetof(engine::navigation::VolumeSettings, radius)), std::uint32_t(offsetof(engine::navigation::VolumeSettings, rooms)), std::uint32_t(offsetof(engine::navigation::VolumeSettings, cell)), std::uint32_t(offsetof(engine::navigation::VolumeSettings, built)), std::uint32_t(offsetof(engine::navigation::VolumeSettings, searched)),
+    sizeof(engine::navigation::VolumeStats), std::uint32_t(offsetof(engine::navigation::VolumeStats, cubes)), std::uint32_t(offsetof(engine::navigation::VolumeStats, islands)), std::uint32_t(offsetof(engine::navigation::VolumeStats, waiting)), std::uint32_t(offsetof(engine::navigation::VolumeStats, searched)), std::uint32_t(offsetof(engine::navigation::VolumeStats, bytes)),
+    sizeof(engine::navigation::FlyerSettings), std::uint32_t(offsetof(engine::navigation::FlyerSettings, at)), std::uint32_t(offsetof(engine::navigation::FlyerSettings, radius)), std::uint32_t(offsetof(engine::navigation::FlyerSettings, speed)), std::uint32_t(offsetof(engine::navigation::FlyerSettings, acceleration)), std::uint32_t(offsetof(engine::navigation::FlyerSettings, turning)), std::uint32_t(offsetof(engine::navigation::FlyerSettings, weight)), std::uint32_t(offsetof(engine::navigation::FlyerSettings, driven)), std::uint32_t(offsetof(engine::navigation::FlyerSettings, tag)),
+    sizeof(engine::navigation::FlockSettings), std::uint32_t(offsetof(engine::navigation::FlockSettings, most)), std::uint32_t(offsetof(engine::navigation::FlockSettings, sideways)),
 };
 
 // An instance with the defaults of the headers.
@@ -219,6 +263,26 @@ inline const void* defaults(unsigned index) {
         static const engine::navigation::Picture value{};
         return &value;
     }
+    case 10: {
+        static const engine::navigation::Room value{};
+        return &value;
+    }
+    case 11: {
+        static const engine::navigation::VolumeSettings value{};
+        return &value;
+    }
+    case 12: {
+        static const engine::navigation::VolumeStats value{};
+        return &value;
+    }
+    case 13: {
+        static const engine::navigation::FlyerSettings value{};
+        return &value;
+    }
+    case 14: {
+        static const engine::navigation::FlockSettings value{};
+        return &value;
+    }
     }
     return nullptr;
 }
@@ -241,6 +305,10 @@ inline void* given(unsigned index) {
     case 7: return &given<engine::navigation::Go>();
     case 8: return &given<engine::navigation::CrowdSettings>();
     case 9: return &given<engine::navigation::Picture>();
+    case 10: return &given<engine::navigation::Room>();
+    case 11: return &given<engine::navigation::VolumeSettings>();
+    case 13: return &given<engine::navigation::FlyerSettings>();
+    case 14: return &given<engine::navigation::FlockSettings>();
     }
     return nullptr;
 }
@@ -262,6 +330,10 @@ inline void clear(unsigned index, void* at) {
     case 7: *static_cast<engine::navigation::Go*>(at) = {}; break;
     case 8: *static_cast<engine::navigation::CrowdSettings*>(at) = {}; break;
     case 9: *static_cast<engine::navigation::Picture*>(at) = {}; break;
+    case 10: *static_cast<engine::navigation::Room*>(at) = {}; break;
+    case 11: *static_cast<engine::navigation::VolumeSettings*>(at) = {}; break;
+    case 13: *static_cast<engine::navigation::FlyerSettings*>(at) = {}; break;
+    case 14: *static_cast<engine::navigation::FlockSettings*>(at) = {}; break;
     }
 }
 
@@ -277,6 +349,7 @@ inline void* resize(int index, void* list, unsigned count) {
     case -2: return sized<glm::vec2>(list, count);
     case -3: return sized<float>(list, count);
     case 0: return sized<engine::navigation::Body>(list, count);
+    case 10: return sized<engine::navigation::Room>(list, count);
     }
     return nullptr;
 }

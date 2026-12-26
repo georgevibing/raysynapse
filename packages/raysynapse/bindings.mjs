@@ -404,6 +404,7 @@ const saves = {
 
 // The navigation module. See src/navigation.ts and native/navigation.cpp.
 const navigation = 'engine/navigation/navigation.hpp', crowd = 'engine/navigation/crowd.hpp', inScript = 'in src/navigation.ts';
+const space = 'engine/navigation/volume.hpp', flocks = 'engine/navigation/flock.hpp'; // See src/volume.ts.
 const ground = {
   given: true,
   alsoEnums: ['Is', 'Doing', 'Why'],
@@ -418,12 +419,19 @@ const ground = {
     { name: 'Go', cpp: 'engine::navigation::Go', file: crowd, skip: { on: 'GoOptions in src/navigation.ts has it' } },
     { name: 'CrowdSettings', cpp: 'engine::navigation::CrowdSettings', file: crowd },
     { name: 'Picture', cpp: 'engine::navigation::Picture', file: navigation },
+    { name: 'Room', cpp: 'engine::navigation::Room', file: space },
+    { name: 'VolumeSettings', cpp: 'engine::navigation::VolumeSettings', file: space },
+    { name: 'VolumeStats', cpp: 'engine::navigation::VolumeStats', file: space, state: true },
+    { name: 'FlyerSettings', cpp: 'engine::navigation::FlyerSettings', file: flocks },
+    { name: 'FlockSettings', cpp: 'engine::navigation::FlockSettings', file: flocks },
   ],
   otherStructs: {
     [navigation]: {
       Pose: 'position and rotation in Place', Triangles: 'Mesh in src/navigation.ts', Shape: inScript, Handle: inScript, Spot: inScript, Corner: inScript, Path: inScript, Hit: inScript, Refused: inScript, Report: inScript, Area: inScript,
     },
     [crowd]: { Agent: 'a class in src/navigation.ts', Crossing: inScript },
+    [space]: { Route: 'in src/volume.ts' },
+    [flocks]: { Flyer: 'a class in src/volume.ts' },
   },
   classes: [
     {
@@ -444,6 +452,20 @@ const ground = {
         Crowd: { to: 'NavigationMap.crowd', overloads: 2 }, add: 'Crowd.add', remove: 'Agent.remove', change: 'Agent.change', go: { to: 'Agent.go and Crowd.go', overloads: 2 }, follow: 'Agent.follow', stop: 'Agent.stop', place: 'Agent.place',
         update: 'Crowd.update', moved: 'Agent.moved', look: 'Crowd.look', agents: 'Crowd.agents', state: 'the fields of Agent', crossings: 'Crowd.crossings', waiting: 'Crowd.waiting', finish: 'Agent.finish', abort: 'Agent.abort',
         draw: 'Crowd.draw', save: 'Crowd.save', restore: 'Crowd.restore', id: skipped('Crowd.agent takes the number alone'),
+      },
+    },
+    {
+      cpp: 'engine::navigation::Volume', file: space,
+      methods: {
+        Volume: { to: 'NavigationMap.volume', overloads: 2 }, path: 'Volume.path', find: 'Volume.find', take: 'Volume.find', forget: skipped('an answer that nobody waits for costs one search'), fresh: 'Volume.fresh', reaches: 'Volume.reaches', nearest: 'Volume.nearest',
+        line: 'Volume.line', slide: 'Volume.slide', random: 'Volume.random', bake: 'Volume.bake', load: 'Volume.load', stream: 'Volume.stream', unload: 'Volume.unload', settings: skipped('the page gave them'), id: skipped('only tickets need it'), stats: 'Volume.stats', draw: 'Volume.draw',
+      },
+    },
+    {
+      cpp: 'engine::navigation::Flock', file: flocks,
+      methods: {
+        Flock: { to: 'Volume.flock', overloads: 2 }, add: 'Flock.add', remove: 'Flyer.remove', change: 'Flyer.change', go: { to: 'Flyer.go and Flock.go', overloads: 2 }, follow: 'Flyer.follow', stop: 'Flyer.stop', place: 'Flyer.place',
+        update: 'Flock.update', moved: 'Flyer.moved', flyers: 'Flock.flyers', state: 'the fields of Flyer', draw: 'Flock.draw', save: 'Flock.save', restore: 'Flock.restore', id: skipped('Flock.flyer takes the number alone'),
       },
     },
   ],

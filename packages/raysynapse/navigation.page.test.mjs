@@ -312,6 +312,55 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.ok(got.problems.length === 1 && got.problems[0].includes('platform'), String(got.problems));
   });
 
+  test('birds fly over the wall, and a door shuts the air too', async () => {
+    const got = await run(async () => {
+      const map = await yard(), rooms = [{ low: [-10, 0, -10], high: [10, 8, 10] }], air = map.volume({ radius: 0.4, rooms });
+      map.finish();
+      const over = air.path([-8, 1, -5], { x: -8, y: 1, z: 5 }), later = air.find([-8, 1, -5], [-8, 1, 5]);
+      map.update();
+      const same = JSON.stringify(await later) === JSON.stringify(over), straight = air.line([-8, 1, -5], [-8, 1, 5]), slid = air.slide([-8, 1, -5], [-6, 1, 5]);
+      const lid = map.door({ box: [20, 6, 0.4] }, { position: [0, 6, 0] }), gap = map.door({ box: [2, 3, 0.4] }, { position: [0, 1.5, 0] }), steps = (count) => { for (let i = 0; i < count; ++i) map.update(); };
+      steps(60);
+      const shut = [air.fresh(over), air.reaches([-8, 1, -5], [-8, 1, 5]), air.path([-8, 1, -5], [-8, 1, 5]).is];
+      map.open(lid, true), steps(60);
+      const open = [air.fresh(over), air.reaches([-8, 1, -5], [-8, 1, 5])], baked = air.bake();
+      const other = map.volume({ radius: 0.4, rooms, built: false }), read = other.load(baked), again = JSON.stringify(other.path([-8, 1, -5], [-8, 1, 5])) === JSON.stringify(air.path([-8, 1, -5], [-8, 1, 5]));
+      const bad = other.load(baked.slice(0, 40)), near = air.nearest([-5, 1, 0]), some = air.random([0, 4, 5], 3, () => 0.5), none = air.nearest([0, 50, 0]);
+
+      const flock = air.flock(), birds = Array.from({ length: 12 }, (_, i) => flock.add({ at: [-8 + i, 1, -6], speed: 6, tag: i }));
+      birds.forEach((bird, i) => bird.go([8 - i, 1, 6]));
+      let highest = 0, closest = 9;
+      for (let step = 0; step < 480; ++step) {
+        map.update(), flock.update(1 / 60);
+        const all = flock.flyers.map((bird) => bird.at);
+        highest = Math.max(highest, ...all.map((at) => at[1]));
+        all.forEach((a, i) => all.slice(i + 1).forEach((b) => { closest = Math.min(closest, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); }));
+      }
+      const there = birds.map((bird) => bird.doing), saved = flock.save();
+      flock.go(birds.slice(0, 5), [0, 5, -6]);
+      const left = birds[0].left;
+      for (let step = 0; step < 480; ++step) map.update(), flock.update(1 / 60);
+      const group = birds.slice(0, 5).map((bird) => [bird.doing, Math.hypot(bird.at[0], bird.at[1] - 5, bird.at[2] + 6) < 3]);
+      const back = flock.restore(saved), home = birds[3].at, stats = air.stats;
+      birds[2].remove();
+      const count = flock.flyers.length, gone = [birds[2].alive, await refusal(() => birds[2].at), flock.flyer(birds[4].number) === birds[4]];
+      const wrong = [await refusal(() => map.volume({ radius: 0.4 })), await refusal(() => map.volume({ radius: -1, rooms })), await refusal(() => flock.add({ at: [0, 1, 5], radius: 2 })), await refusal(() => air.path([0, NaN, 0], [0, 0, 0]))];
+      const waiting = refusal(() => air.find([-8, 1, -5], [-8, 1, 5]));
+      map.dispose();
+      wrong.push(await waiting, await refusal(() => air.stats), await refusal(() => flock.update(1)));
+      return { over, same, straight, slid, shut, open, read, again, bad, near, some, none, highest, closest, there, left, group, back, home, stats, count, gone, wrong };
+    });
+    const text = JSON.stringify(got);
+    assert.ok(got.over.is === 'complete' && got.over.corners.length > 2 && got.over.length > 10 && got.over.length < 13 && got.same, text);
+    assert.ok(got.straight.wall && Math.abs(got.straight.at[2] + 0.6) < 0.25 && got.straight.normal[2] === -1 && got.slid[0] > -6.1 && got.slid[2] < -0.5, text);
+    assert.deepEqual([got.shut, got.open, got.read.ok, got.again, got.bad.ok, got.none], [[false, false, 'ends'], [true, true], true, true, false, null], text);
+    assert.ok(Math.abs(got.near[2]) > 0.5 && got.near[1] > 0.3 && Math.hypot(got.some[0], got.some[1] - 4, got.some[2] - 5) <= 3, text);
+    assert.ok(got.highest > 3.3 && got.closest > 0.7 && got.there.every((one) => one === 'arrived'), text);
+    assert.ok(got.left > 10 && got.group.every(([doing, near]) => doing === 'arrived' && near) && got.back && Math.abs(got.home[2] - 6) < 0.3 && got.stats.cubes > 0 && got.stats.waiting === 0, text);
+    assert.deepEqual([got.count, got.gone[0], got.gone[2]], [11, false, true]), assert.match(got.gone[1], /^removed: /);
+    [/^option: .*rooms/, /^option: .*radius/, /^option: .*radius/, /^option: path: from takes 3 finite/, /^disposed: /, /^disposed: /, /^disposed: /].forEach((pattern, i) => assert.match(got.wrong[i], pattern));
+  });
+
   test('mistakes say what to do', async () => {
     const got = await run(async () => {
       const map = await yard(), crowd = map.crowd(), other = await createMap(), door = map.door({ box: [1, 1, 1] });
@@ -364,9 +413,12 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
       crowd.add({ at: [-8, 0, -5] }).go([-8, 0, 5]);
       for (let i = 0; i < 30; ++i) map.update(), crowd.update(1 / 60);
       map.draw(to), map.draw(to, { channel: 'near', eye: [-9, 0, -9], distance: 2 }), crowd.draw(to), map.crowd().draw(to, { channel: 'nobody' });
+      const air = map.volume({ radius: 0.4, rooms: [{ low: [-10, 0, -10], high: [10, 8, 10] }] }), flock = air.flock();
+      map.finish(), flock.add({ at: [-8, 1, -5] }).go([-8, 1, 5]), flock.update(1 / 60), air.draw(to), flock.draw(to, { channel: 'birds' });
       return { sheets, wrong: await refusal(() => map.draw(to, { distanse: 1 })) };
     });
-    const [all, near, people, nobody] = got.sheets;
+    const [all, near, people, nobody, air, birds] = got.sheets;
+    assert.ok(air[0] === 'volume' && air[1] > 48 * 20 && birds[0] === 'birds' && birds[1] >= 48, String([air, birds]));
     assert.ok(all[0] === 'navigation' && all[1] > 48 * 20 && all[1] % 48 === 0, String(all));
     assert.ok(near[0] === 'near' && near[1] < all[1], String(near));
     assert.ok(people[0] === 'crowd' && people[1] >= 48, String(people));

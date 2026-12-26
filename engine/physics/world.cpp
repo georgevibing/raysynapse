@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "threads.hpp"
 #include "../render/profile.hpp"
 
 #include <Jolt/Core/JobSystemSingleThreaded.h>
@@ -182,9 +183,14 @@ WorldData::WorldData(const Settings& wanted) : settings(checked(wanted)), owner(
     system.SetPhysicsSettings(rules);
     scratch = std::make_unique<Scratch>();
 #if ENGINE_PHYSICS_THREADS
-    if (const int count = threads(settings.threads))
+    if (const int count = threads(settings.threads)) {
+        auto pool = std::make_unique<JPH::JobSystemThreadPool>();
+        if (settings.urgent)
+            pool->SetThreadInitFunction([this](int) { urgent += goFirst(); });
         // Its queue keeps up to 1024 jobs that are done, until a thread that was late has seen them.
-        jobs = std::make_unique<JPH::JobSystemThreadPool>(2 * JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, count);
+        pool->Init(2 * JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, count);
+        jobs = std::move(pool);
+    }
 #endif
     if (!jobs)
         jobs = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
@@ -710,7 +716,10 @@ void WorldData::step() {
             interface.InvalidateContactCache(slots[index].body->GetID());
     reshaped.clear();
     static_cast<Scratch&>(*scratch).fit();
-    const auto error = system.Update(tick, 1, scratch.get(), jobs.get());
+    const auto error = [&] {
+        const First first(settings.urgent);
+        return system.Update(tick, 1, scratch.get(), jobs.get());
+    }();
     if (error != JPH::EPhysicsUpdateError::None)
         report("More bodies touch than Settings::contacts allows, which is " + std::to_string(settings.contacts) + ". Some fall through others. Raise it");
     for (auto* actor : actors)
@@ -1231,7 +1240,7 @@ Stats World::stats() const {
     out.touching = std::uint32_t(data->touches.size());
     out.steps = data->stepsLast;
     out.milliseconds = data->milliseconds;
-    out.threads = std::uint32_t(data->settings.threads);
+    out.threads = std::uint32_t(data->settings.threads), out.urgent = data->urgent;
     return out;
 }
 std::span<const std::string> World::problems() const {

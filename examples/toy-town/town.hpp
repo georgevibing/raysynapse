@@ -40,6 +40,7 @@ constexpr int raftHolds = 7;                                 // People.
 constexpr vec3 fountain{-7, 0, -12};
 constexpr vec3 terraceLow{8, 0, -21}, terraceHigh{21, 1.6f, -11};
 constexpr float rise = .2f, tread = .36f;
+constexpr vec2 ledge{9.2f, 12.6f};                           // From x to x there is no rail on the south side of the terrace, and people jump down.
 constexpr vec3 gardenLow{12, 0, 7}, gardenHigh{21, 1.1f, 20}, gateAt{12, 0, 13.5f}; // The wall, with a gate and a gap at the back.
 constexpr float gateWide = 2;
 struct Lawn {
@@ -269,10 +270,10 @@ inline render::Scene things() {
         wall({-half, s * (half - .15f)}, {half, s * (half - .15f)}, .7f, Look::plank);
         wall({s * (half - .15f), bank + .15f}, {s * (half - .15f), half}, .7f, Look::plank), wall({s * (half - .15f), -half}, {s * (half - .15f), -bank - .15f}, .7f, Look::plank);
     }
-    // Rails along the two open sides of the terrace.
+    // Rails along the two open sides of the terrace, with a gap where people jump down.
     const float t = terraceHigh.y;
     const auto rail = [&](vec2 a, vec2 b) { kit.put({std::min(a.x, b.x) - .05f, t, std::min(a.y, b.y) - .05f}, {std::max(a.x, b.x) + .05f, t + .7f, std::max(a.y, b.y) + .05f}, Look::white, .03f); };
-    rail({8.1f, -20.9f}, {8.1f, -17.6f}), rail({8.1f, -13.4f}, {8.1f, -11.1f}), rail({8.1f, -11.1f}, {15.3f, -11.1f}), rail({18.7f, -11.1f}, {20.9f, -11.1f});
+    rail({8.1f, -20.9f}, {8.1f, -17.6f}), rail({8.1f, -13.4f}, {8.1f, -11.1f}), rail({8.1f, -11.1f}, {ledge.x, -11.1f}), rail({ledge.y, -11.1f}, {15.3f, -11.1f}), rail({18.7f, -11.1f}, {20.9f, -11.1f});
     return kit.finish();
 }
 inline render::Scene water() {
@@ -338,6 +339,37 @@ inline render::Scene person(Look coat, bool hat = false) {
     if (hat)
         kit.round({0, 1.54f, 0}, .27f, .27f, .04f, Look::dark).round({0, 1.56f, 0}, .17f, .15f, .3f, Look::dark).round({0, 1.58f, 0}, .175f, .172f, .06f, Look::gold);
     return kit.finish();
+}
+// A bird, 30 centimetres long before the game makes it larger, that stands on y = 0 and looks along +z. Its wings are models of their own, and turn around z.
+inline render::Scene bird(Look feathers) {
+    Kit kit;
+    kit.add(render::sphere(.1f, 20, 14), feathers, glm::scale(glm::translate(mat4(1), vec3(0, .13f, 0)), vec3(.9f, .85f, 1.4f)));
+    kit.add(render::sphere(.07f, 18, 12), feathers, glm::translate(mat4(1), vec3(0, .23f, .1f)));
+    kit.add(render::cylinder(0, .022f, .07f, 10), Look::orange, glm::rotate(glm::translate(mat4(1), vec3(0, .225f, .195f)), glm::half_pi<float>(), vec3(1, 0, 0)));
+    kit.add(rounded({.09f, .02f, .16f}, .009f), feathers, glm::rotate(glm::translate(mat4(1), vec3(0, .16f, -.18f)), .35f, vec3(1, 0, 0)));
+    for (const float x : {-1.f, 1.f}) {
+        kit.add(render::sphere(.013f, 8, 6), Look::dark, glm::translate(mat4(1), vec3(x * .045f, .25f, .148f)));
+        kit.round({x * .035f, 0, 0}, .008f, .008f, .06f, Look::orange);
+    }
+    return kit.finish();
+}
+inline render::Scene wing(Look feathers) { // To the right, from its joint.
+    Kit kit;
+    return kit.add(rounded({.17f, .02f, .15f}, .009f), feathers, glm::translate(mat4(1), vec3(.085f, 0, 0))).add(rounded({.12f, .018f, .1f}, .008f), Look::white, glm::translate(mat4(1), vec3(.22f, 0, -.015f))).finish();
+}
+// Where birds like to sit: on ridges, treetops, lamps, posts, rails and walls.
+inline std::vector<vec3> perches() {
+    std::vector<vec3> all{fountain + vec3(0, 2.02f, 0), {14, 2.3f, -11.1f}, {19.8f, 2.3f, -11.1f}, {16, 1.1f, 7}, {12, 1.1f, 18.4f}, {21, 1.1f, 11}};
+    for (const auto& h : houses)
+        for (const float x : {-.32f, .1f})
+            all.emplace_back(h.place() * vec4(h.size.x * x, h.size.y - .02f + h.size.z * .42f, 0, 1));
+    for (const auto& l : lamps)
+        all.push_back(l + vec3(0, 2.9f, 0));
+    for (const float side : {-1.f, 1.f})
+        all.emplace_back(raftAt + raftSize.x / 2 + .35f, 1.05f, side * (bank + .3f));
+    for (std::size_t i = 0; i < trees.size(); ++i)
+        all.push_back(trees[i] + vec3(0, (i % 3 ? 3.82f : 3.05f) * (.85f + .1f * float(i * 7 % 5)), 0));
+    return all;
 }
 constexpr std::array coats{Look::red, Look::blue, Look::yellow, Look::green, Look::violet, Look::orange, Look::white};
 } // namespace town
