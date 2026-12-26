@@ -10,6 +10,7 @@
 #endif
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
+#include "land.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -51,11 +52,11 @@ struct Settings {
 
 // What the pipeline is built with. Everything else changes from frame to frame.
 constexpr std::array reserved{"width", "height", "samples", "reversed", "scale", "fog", "volumes", "ao", "contact", "probes", "mirrors", "planes",
-                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines", "yard", "cloth", "seeing"};
+                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines", "yard", "cloth", "seeing", "mountains"};
 
 struct Check {
     fs::path shaders;
-    bool debug = false, software = false, trace = false;
+    bool debug = false, software = false, trace = false, landed = false;
     render::Scene scene;
     materials::Environment light = materials::bakeEnvironment(64, 32, std::vector<glm::vec3>(64 * 32, {.42f, .48f, .58f}), 32, 64);
     gpu::ReflectionPlane floor{{0, .06f, 6}, {0, 1, 0}, {1, 0, 0}, {5, 5}, .5f};
@@ -93,6 +94,14 @@ struct Check {
         const auto cube = b.geometry(render::box(1, 1, 1));
         const auto peak = b.geometry(render::cone(1, 1, 7));
         const auto lying = glm::rotate(glm::mat4(1), -glm::half_pi<float>(), {1, 0, 0});
+        if (landed) { // `mountains=1`: mountains around a lake instead of the balls on a plain.
+            const auto soil = b.material({.name = "Land", .roughness = 1});
+            (void)b.mesh(land::ground(), soil);
+            (void)b.mesh(land::spruces(), soil);
+            (void)b.mesh(flat, wet, at({0, land::lake, 0}, {3e4f, 1, 3e4f}) * lying);
+            scene = b.finish();
+            return;
+        }
         if (yard) { // Land, a wall and a ceiling of one white, and a mirror on the land. A narrow tower keeps the sun off the middle.
             const auto even = b.material({.name = "Even", .base = {.8f, .8f, .8f, 1}, .roughness = 1});
             (void)b.mesh(flat, even, at({0, 0, 0}, {4e5f, 1, 4e5f}) * lying);
@@ -138,8 +147,8 @@ struct Check {
         if (pipeline && wanted == made)
             return;
         pipeline.reset(); // One pipeline per window.
-        if (yard != (s("yard") != 0) || cloth != (s("cloth") != 0) || seeing != (s("seeing") != 0)) {
-            yard = s("yard") != 0, cloth = s("cloth") != 0, seeing = s("seeing") != 0;
+        if (yard != (s("yard") != 0) || cloth != (s("cloth") != 0) || seeing != (s("seeing") != 0) || landed != (s("mountains") != 0)) {
+            yard = s("yard") != 0, cloth = s("cloth") != 0, seeing = s("seeing") != 0, landed = s("mountains") != 0;
             build();
         }
         width = unsigned(s("width", 960)), height = unsigned(s("height", 540));
@@ -162,7 +171,7 @@ struct Check {
             q.reflectionPlanes = {&floor, 1};
         q.outputPass = s("output");
         if (s("cascades", 3))
-            q.sunCascades = unsigned(s("cascades", 3)), q.sunDistance = 60, q.pageSize = 1024;
+            q.sunCascades = unsigned(s("cascades", 3)), q.sunDistance = landed ? 900.f : 60.f, q.pageSize = 1024;
         if (s("baked"))
             q.environment = &light;
         if (seeing)
@@ -225,10 +234,12 @@ struct Check {
             if (s.has("land"))
                 sky.air.ground = glm::vec3(s("land"));
             sky.air.ozone = s("ozone", 1);
+            sky.air.highDust = s("dust", 1);
             sky.time = now("time");
             sky.driftX = double(s("wind")) * sky.time + s("drift");
             sky.stars = s("stars", 1);
             sky.starTurn = now("star-turn");
+            sky.pole = toward(s("pole", 45), s("pole-azimuth"));
             const auto color = [&](const std::string& name) { return glm::vec3(now((name + "-red").c_str(), 1), now((name + "-green").c_str(), 1), now((name + "-blue").c_str(), 1)); };
             sky.moonColor = color("moon");
             auto& look = sky.look;
