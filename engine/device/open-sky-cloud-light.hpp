@@ -44,22 +44,32 @@ struct CloudDepths {
 // How a tier draws clouds.
 struct CloudTier {
     unsigned ratio;   // Pixels of the view that share a ray, along each axis.
-    unsigned rebuilt; // Pixels of the view that a rebuilt one is wide.
+    unsigned rebuilt; // Pixels of the view that a place, which keeps one ray, is wide.
     glm::vec4 march;  // CloudLamp::march.
     float kept;       // CloudLamp::rebuilt.w once history is there.
     unsigned blocks;  // Of the light volume in each frame.
+    unsigned tall = 1; // How many times a place is as high as it is wide. Half the memory for 2.
+
+    // Places of a view: CloudLamp::rebuilt.xy.
+    glm::uvec2 places(glm::uvec2 view) const { return (view + glm::uvec2(rebuilt, rebuilt * tall) - 1u) / glm::uvec2(rebuilt, rebuilt * tall); }
 };
 
-// Which of the rebuilt pixels under a ray it stands for in this frame, from 0 to 1 in both directions: CloudLamp::trace.zw.
+// Which of the places under a ray it stands for in this frame, from 0 to 1 in both directions: CloudLamp::trace.zw.
 // Rays that follow each other lie far apart.
 inline glm::vec2 cloudRay(const CloudTier& tier, unsigned frame) {
     static constexpr std::array<unsigned, 1> one{0};
+    static constexpr std::array<unsigned, 2> two{0, 1};
     static constexpr std::array<unsigned, 4> four{0, 3, 1, 2};
+    static constexpr std::array<unsigned, 8> eight{0, 6, 2, 4, 1, 7, 3, 5};
     static constexpr std::array<unsigned, 16> sixteen{0, 10, 2, 8, 5, 15, 7, 13, 1, 11, 3, 9, 4, 14, 6, 12};
-    const unsigned across = tier.ratio / tier.rebuilt;
-    const std::span<const unsigned> order = across == 4 ? std::span<const unsigned>(sixteen) : across == 2 ? std::span<const unsigned>(four) : std::span<const unsigned>(one);
+    const unsigned across = tier.ratio / tier.rebuilt, down = across / tier.tall;
+    std::span<const unsigned> order = one;
+    if (across == 4)
+        order = down == 4 ? std::span<const unsigned>(sixteen) : eight;
+    else if (across == 2)
+        order = down == 2 ? std::span<const unsigned>(four) : two;
     const unsigned spot = order[frame % order.size()];
-    return (glm::vec2(spot % across, spot / across) + .5f) / float(across);
+    return (glm::vec2(spot % across, spot / across) + .5f) / glm::vec2(across, down);
 }
 
 } // namespace engine::gpu::detail

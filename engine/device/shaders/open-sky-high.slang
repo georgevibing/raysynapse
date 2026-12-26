@@ -82,12 +82,16 @@ float degreesBetween(float c) { return acos(clamp(c,-1.,1.))*(180./SKY_PI); }
 // the sun. Most goes on forward. The bows stand opposite the sun, with the dark band between them.
 float3 phaseRain(Texture2D<float4> optics,SamplerState smooth,float c) {
     float3 p=float3(.93*lobe(c,.86)+.0053);
-    [branch] if(c<-.5) { float a=degreesBetween(-c); p+=opticsRow(optics,smooth,0,(a-30.)/30.)*smoothstep(60.,57.,a); }
+    [branch] if(c<-.5) {
+        float a=degreesBetween(-c); float3 bow=opticsRow(optics,smooth,0,(a-30.)/30.)*smoothstep(60.,57.,a);
+        if(sky.optics.y!=1.) bow*=sky.optics.y; // SkyLook::rainbow.
+        p+=bow;
+    }
     return p;
 }
 // Droplets of a radius in micrometres: corona near the sun, bow and glory opposite to it.
 float3 phaseDrops(Texture2D<float4> optics,SamplerState smooth,float c,float radius) {
-    float3 p=float3(phaseWater(c));
+    float3 p=float3(phaseWater(c)), plain=p;
     [branch] if(c>.93) { // Rings of small droplets are wide and faint.
         float k=max(1.,radius)*.1, a=degreesBetween(c)*k;
         if(a<20.) p+=k*k*max(-.8*p/(k*k),opticsRow(optics,smooth,2,sqrt(a/20.))-phaseWater(cos(a*SKY_PI/180.)))*smoothstep(20.,12.,a);
@@ -95,6 +99,7 @@ float3 phaseDrops(Texture2D<float4> optics,SamplerState smooth,float c,float rad
         float a=degreesBetween(-c);
         p=lerp(opticsRow(optics,smooth,1,sqrt(a/60.)),p,smoothstep(50.,60.,a));
     }
+    if(sky.optics.x!=1.) p=max(.2*plain,plain+sky.optics.x*(p-plain)); // SkyLook::halo.
     return p;
 }
 // How much brighter regular crystals make ice at an angle. `body`: toward the light. `dogs`: degrees of azimuth to its
@@ -107,6 +112,7 @@ float3 crystals(Texture2D<float4> optics,SamplerState smooth,float3 d,float3 bod
         float round=degreesBetween(dot(normalize(d.xz+1e-6),normalize(body.xz+1e-6)))-dogs;
         more+=5.*opticsRow(optics,smooth,4,(round+2.)/20.)*smoothstep(18.,12.,round)*exp(-.5*up*up/1.2)*smoothstep(48.,30.,dogs);
     }
+    if(sky.optics.x!=1.) more*=sky.optics.x; // SkyLook::halo.
     return 1.+share*more;
 }
 
@@ -208,6 +214,8 @@ HighLit highLit(HighRay r,float middle,int first) {
     HighLit l; float2 uv=highPlace(r.d,r.h,middle);
     l.sun=highAirRead(highAir,wrap,uv,first);
     l.all=highAirRead(highAir,wrap,uv,first+1).rgb;
+    [branch] if(any(sky.cloudColor.rgb!=1.)) l.sun.rgb*=sky.cloudColor.rgb; // SkyLook::cloudColor and cloudShade, as in low clouds.
+    [branch] if(any(sky.cloudShade.rgb!=1.)) l.all*=sky.cloudShade.rgb;
     l.front=highAirRead(highAir,wrap,uv,first+2).rgb+highAirRead(highAir,wrap,uv,first+3).rgb*phaseHaze(dot(r.d,sky.sun.xyz));
     return l;
 }
@@ -288,6 +296,8 @@ HighSeen highMiddle(HighRay r) {
     if(o.far<0. || o.deep<=1e-4) return s;
     HighLit l=highLit(r,high.middle.x-.5*high.middle.y,4);
     float c=dot(r.d,high.body.xyz), toSun=max(.05,abs(l.sun.a)), face=clamp((toSun+o.lean)/sqrt(1.+o.lean*o.lean),.02,1.);
+    // SkyLook::cloudContrast: how far the sides of a lump differ from an even sheet.
+    [branch] if(sky.cloudColor.w!=1.) face=clamp(toSun*pow(face/toSun,sky.cloudColor.w),.02,1.);
     bool same=l.sun.a*o.mu<0.;
     float k=.5*o.deep, gone=1.-exp(-k);
     s.left=1.-gone; s.sharp=exp(-o.deep); s.far=o.far;

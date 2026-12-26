@@ -1,6 +1,7 @@
 #pragma once
 // The open sky of a game: sun, moon, stars, air and clouds, where they stand on a day of the year, and the light that
 // reaches a height. Needs GLM alone and no graphics device. gpu::Effects::openSky draws it. See docs/open-sky.md.
+#include "lightning-look.hpp"
 #include "open-sky-air.hpp"
 #include "sky-high-clouds.hpp"
 #include "sky-look.hpp"
@@ -103,6 +104,7 @@ struct OpenSky {
     SkyClouds clouds{};
     SkyHighClouds highClouds{};
     SkyLook look{};                    // Taste. The defaults are nature.
+    LightningLook lightning{};         // Of the storms in `clouds`.
     bool operator==(const OpenSky&) const = default;
     [[nodiscard]] bool enabled() const { return tier != SkyTier::off; }
 };
@@ -248,6 +250,7 @@ inline void validateOpenSky(const OpenSky& s) {
     }
     validateSkyHighClouds(s.highClouds);
     validateSkyLook(s.look);
+    validateLightningLook(s.lightning);
 }
 
 namespace detail {

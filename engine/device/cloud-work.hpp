@@ -25,9 +25,9 @@ struct CloudLamp {
     glm::vec4 trace{0};                // Traced pixels across and down, place of the sample in its pixel.
     glm::vec4 rebuilt{0};              // Rebuilt pixels across and down, pixels of the view that one is wide, rays that history holds.
     glm::vec4 depth{0};                // Turns the depth buffer into metres along the axis.
-    std::array<glm::vec4, 2> flash{};  // Lightning now: kilometres of the scene, and how far cloud around it shines.
+    std::array<glm::vec4, 6> flash{}; // Lightning now, as FlashPlaces::places in open-sky-bolt.hpp.
 };
-static_assert(sizeof(CloudLamp) == 224);
+static_assert(sizeof(CloudLamp) == 288);
 
 // Mirrors HighWork in open-sky-high-picture.slang.
 struct HighWork {
@@ -44,8 +44,10 @@ struct CloudOver {
     glm::vec4 moved{0}; // Kilometres that the clouds have moved since the last frame, x and z.
     glm::vec4 flash{0}; // Light of lightning now, exposed.
     glm::vec4 used{0};  // Texels that belong to this view: of the high clouds, of the shafts of light.
+    glm::vec4 rays{0};  // Places that keep a ray, across and down, and how many pixels one spans.
+    glm::vec4 spot{0};  // From a point of the view to where the rays of this frame hold their distances.
 };
-static_assert(sizeof(CloudOver) == 80);
+static_assert(sizeof(CloudOver) == 112);
 
 // The head of the map of cloud shadow but for what the pass adds. See CLOUD_HEADER in fog.slang.
 struct CloudHead {
@@ -398,8 +400,11 @@ class CloudWork {
         RainFall r;
         r.windAloft = c.wind, r.wind = .6f * c.wind; // The ground holds it back.
         r.base = std::max(100.f, c.height - s.air.seaLevel);
-        r.snow = c.snow, r.speed = glm::mix(6.5f, 1.2f, c.snow);
-        r.any = (c.cover > 0 && c.rain > 0) || std::ranges::any_of(c.storms, [](const render::SkyStorm& storm) { return storm.radius > 0 && storm.rain > 0; });
+        float rate = c.cover > 0 ? c.rain : 0;
+        for (const auto& storm : c.storms)
+            rate = storm.radius > 0 ? std::max(rate, storm.rain) : rate;
+        r.snow = c.snow, r.speed = glm::mix(rainSpeed(rate), 1.2f, c.snow);
+        r.any = rate > 0;
         return rainFrame(r, s.time, {s.driftX, s.driftZ});
     }
     // Whether the pictures of the whole sky show something else than what is there behind a cut.
