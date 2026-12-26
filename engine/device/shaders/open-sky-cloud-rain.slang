@@ -1,0 +1,74 @@
+// Rain and snow below the clouds, for the programs that march through them. They ask rainWhere() for the part of a ray
+// where something falls, once for all rays that lie close together, and rainTrace() for the light from there. While
+// nothing falls anywhere rainFalls() is false, and nothing else in here runs.
+#ifndef OPEN_SKY_CLOUD_RAIN
+#define OPEN_SKY_CLOUD_RAIN
+#include "open-sky-cloud-light.slang"
+#include "open-sky-high.slang"
+#include "open-sky-rain.slang"
+[[vk::binding(17,0)]] Texture2D<float4> optics : register(t12);
+[[vk::binding(18,0)]] ConstantBuffer<RainFrame> rain : register(b3); // Mirrors gpu::detail::RainFrame.
+static const float RAIN_RANGE=45.; // Kilometres. The air has swallowed it by then.
+
+struct RainRay {
+    float3 light; // Before the air between it and the eye, at the three wavelengths.
+    float left;   // Share of what is behind.
+    float place, first; // Kilometres to the middle of it and to where it begins, 1e4 without any.
+    float flash;  // As CloudRay::flash.
+    bool behind;  // It hangs behind the clouds: the eye is above them.
+};
+RainRay rainNone() { RainRay o; o.light=0; o.left=1.; o.place=0.; o.first=1e4; o.flash=0.; o.behind=false; return o; }
+bool rainFalls() { return rain.streaks.w>0.; }
+
+// Kilometres along a ray through the air below the clouds, or an empty span. From above it begins where the ray comes
+// down to them.
+float rainTop() { return cloudLevels().x+.7; }
+float2 rainSpan(float h,float mu) {
+    float top=rainTop(), r=sky.ground.w, ground=skyGround(h,mu), b=(r+h)*mu, k=b*b+(top-h)*(2.*r+h+top);
+    if(h<=top) return float2(0.,min(RAIN_RANGE,ground>0. ? ground : sqrt(k)-b));
+    if(ground<=0. || k<=0.) return float2(0,-1);
+    float a=-b-sqrt(k);
+    return float2(a,min(ground,a+RAIN_RANGE));
+}
+// The part of `span` where something falls, for all rays close to d, or an empty span. The map of what falls has texels
+// of half a kilometre, so wide steps find everything that is large enough to be seen.
+float2 rainWhere(float h,float2 eye,float3 d,float2 span) {
+    const int looks=40; float size=(span.y-span.x)/looks, low=1e4, high=-1.;
+    [loop] for(int i=0;i<looks;++i) {
+        float s=span.x+(i+.5)*size; float2 at=eye+d.xz*s;
+        float down=max(0.,cloudBase(at)-max(0.,skyHeight(h,d.y,s)));
+        if(cloudRain(at-rain.lean.xy*(down*down))<=.05) continue;
+        low=min(low,s-size); high=s+size;
+    }
+    return float2(max(low,span.x),min(high,span.y));
+}
+// 0 to 1 for a pixel, unlike its neighbours, so that what few steps leave is fine grain and not a pattern: chance less the
+// mean of the four beside it, spread evenly again. The parts of the golden ratio fill the gaps from frame to frame.
+float rainStart(uint2 pixel,uint frame) {
+    int3 p=int3(pixel,5);
+    float a=rainDice(p)-.25*(rainDice(p+int3(1,0,0))+rainDice(p-int3(1,0,0))+rainDice(p+int3(0,1,0))+rainDice(p-int3(0,1,0)));
+    float b=min(abs(a),.8); b=b<.2 ? b : .5-(.8-b)*(.8-b)/1.2;
+    return frac(.5+(a<0. ? -b : b)+.61803399*(frame&1023u));
+}
+// What falls along the part `span` of a ray. dice: rainStart(). foot: as cloudTrace.
+RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice) {
+    RainRay o=rainNone(); o.behind=h>rainTop();
+    if(span.y<=span.x) return o;
+    const int steps=10; float size=(span.y-span.x)/steps, sum=0.;
+    // The beam reddens slowly along the ray, so one look at the middle does. Only the shade of clouds changes quickly.
+    float middle=.5*(span.x+span.y), up=skyHeight(h,d.y,middle), c=dot(d,lamp.toLight.xyz);
+    float3 beam=lamp.power.rgb*skyBeam(through,smooth,max(0.,up),lamp.toLight.y,lamp.toLight.w)*rainPhase(optics,smooth,rain,c);
+    float3 around=.5*(skylight[0].rgb*skylight[16].w+skylight[16].rgb+skylight[8].rgb);
+    [loop] for(int i=0;i<steps;++i) {
+        float a=span.x+i*size, s=a+dice*size; float3 p=float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s);
+        float loss=rainAt(rain,p,max(foot*s,.25*size));
+        if(loss<=0.) continue;
+        float gone=o.left*(1.-exp(-loss*size));
+        o.light+=gone*(beam*cloudShade(p,skylight[17].w)+around);
+        o.place+=gone*s; sum+=gone; o.first=min(o.first,s); o.left-=gone;
+        if(o.left<.01) break;
+    }
+    o.place/=max(1e-6,sum);
+    return o;
+}
+#endif
