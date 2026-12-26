@@ -71,7 +71,7 @@ export function locate(target = '.') {
   const at = path.startsWith('/') && !existsSync(path) ? resolve('.' + path) : resolve(path), page = extname(at) === '.html' ? basename(at) : '', folder = page ? dirname(at) : at;
   const there = existsSync(join(folder, page || 'index.html')), script = viteOf(folder), project = script && projectOf(folder);
   // A project of Vite can keep its pages in a folder that only its settings name.
-  if (!there && !(project === at && !page)) throw new Trouble(`${relative('.', join(folder, page || 'index.html')) || target} does not exist.`, 'Run this in the folder of your index.html, or give the path of a page or the address of a running server.');
+  if (!there && !(project === at && !page)) throw new Trouble(`${relative('.', join(folder, page || 'index.html')).replaceAll('\\', '/') || target} does not exist.`, 'Run this in the folder of your index.html, or give the path of a page or the address of a running server.');
   return { script, project, folder, page, query };
 }
 
