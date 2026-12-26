@@ -102,7 +102,7 @@ sky.lightning = {.color = {1, .5f, 2}, .bolts = .6f, .branches = 2}; // Violet, 
 | Several strikes at once | `forks` |
 | Bare or rich channels, short or far branches, straight or crooked | `branches`, `reach`, `crooked` |
 | Thicker or brighter channels, a softer light around them | `width`, `line`, `glow` |
-| What lights up around them | `clouds`, `rain`, `ground` |
+| What lights up around them | `clouds`, `rain` |
 | A quick or a slow flash | `duration` |
 
 Real lightning flickers. `flicker = true` shows the strokes one by one, up to ten a second. That is the kind of light that harms, so warn players before it and let them turn it off.
