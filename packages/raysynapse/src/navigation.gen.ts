@@ -26,6 +26,21 @@ export interface Body {
    * @defaultValue 0
    */
   crouched: number;
+  /**
+   * How far it jumps, in metres.
+   * @defaultValue 0
+   */
+  jumpAcross: number;
+  /**
+   * From a ledge.
+   * @defaultValue 0
+   */
+  jumpDown: number;
+  /**
+   * Onto something, or over it.
+   * @defaultValue 0
+   */
+  jumpUp: number;
 }
 
 export interface Settings {
@@ -77,6 +92,11 @@ export interface Who {
    * @defaultValue 2
    */
   crouching: number;
+  /**
+   * The price of a jump, times the seconds that it takes. `never` does not jump.
+   * @defaultValue 2
+   */
+  jumping: number;
   /**
    * One bit for each key. Doors that are closed open for these.
    * @defaultValue 0
@@ -167,10 +187,15 @@ export interface Stats {
    */
   readonly polygons: number;
   /**
-   * Parts of the ground with no ground between them.
+   * Parts of the ground with no way between them.
    * @defaultValue 0
    */
   readonly islands: number;
+  /**
+   * Stretches of an edge from which somebody can jump, of all bodies.
+   * @defaultValue 0
+   */
+  readonly jumps: number;
   /**
    * Tiles that are not built or streamed yet.
    * @defaultValue 0
@@ -233,7 +258,8 @@ export interface AgentSettings {
    */
   driven: boolean;
   /**
-   * The crowd carries it over links in a straight line. Without it call finish().
+   * The crowd carries it over links in a straight line, and through jumps on their curve. Without it
+   * call finish().
    * @defaultValue true
    */
   crosses: boolean;
@@ -303,6 +329,124 @@ export interface Picture {
   body: number;
 }
 
+/** A box of air or water. Rooms that touch are one. */
+export interface Room {
+  /** @defaultValue [0, 0, 0] */
+  get low(): Vector3Tuple;
+  set low(value: Vec3);
+  /** @defaultValue [0, 0, 0] */
+  get high(): Vector3Tuple;
+  set high(value: Vec3);
+}
+
+export interface VolumeSettings {
+  /**
+   * Of a ball around the whole body. It nowhere touches the level, nor leaves the rooms.
+   * @defaultValue 0.5
+   */
+  radius: number;
+  get rooms(): readonly Room[];
+  set rooms(value: readonly Input<Room>[]);
+  /**
+   * Metres. How finely the level is measured. 0 is half the radius. Gaps of two radii and four cells
+   * are always found, and of two cells if they lie along x, y and z.
+   * @defaultValue 0
+   */
+  cell: number;
+  /**
+   * From the triangles of the map. Without it, the volume has only what load() and stream() bring.
+   * @defaultValue true
+   */
+  built: boolean;
+  /**
+   * Places that one `Map.update`() goes through for find() and for flocks.
+   * @defaultValue 500
+   */
+  searched: number;
+}
+
+export interface VolumeStats {
+  /**
+   * Of 64 cells on a side, that are there.
+   * @defaultValue 0
+   */
+  readonly cubes: number;
+  /**
+   * Parts with no way between them. The inside of a closed house or rock is one too.
+   * @defaultValue 0
+   */
+  readonly islands: number;
+  /**
+   * Cubes that are not built or streamed yet.
+   * @defaultValue 0
+   */
+  readonly waiting: number;
+  /**
+   * Places that the last update went through for routes.
+   * @defaultValue 0
+   */
+  readonly searched: number;
+  /** @defaultValue 0 */
+  readonly bytes: number;
+}
+
+export interface FlyerSettings {
+  /**
+   * The middle of its body.
+   * @defaultValue [0, 0, 0]
+   */
+  get at(): Vector3Tuple;
+  set at(value: Vec3);
+  /**
+   * 0 is that of the volume. It cannot be more.
+   * @defaultValue 0
+   */
+  radius: number;
+  /**
+   * Metres in a second.
+   * @defaultValue 6
+   */
+  speed: number;
+  /**
+   * Metres in a second, for each second. Also how it stops, and how narrow its curves are.
+   * @defaultValue 10
+   */
+  acceleration: number;
+  /**
+   * Radians in a second, for `facing`.
+   * @defaultValue 6
+   */
+  turning: number;
+  /**
+   * Lighter ones make way for heavier ones. 1000 makes way for nobody.
+   * @defaultValue 1
+   */
+  weight: number;
+  /**
+   * The game moves it: use `wanted` and call moved().
+   * @defaultValue false
+   */
+  driven: boolean;
+  /**
+   * Your number for it. The flock only hands it back.
+   * @defaultValue 0
+   */
+  tag: number;
+}
+
+export interface FlockSettings {
+  /**
+   * How many members it takes.
+   * @defaultValue 4096
+   */
+  most: number;
+  /**
+   * How much they like to pass each other on the right.
+   * @defaultValue 0.5
+   */
+  sideways: number;
+}
+
 /** Every struct by name, for the functions that read and write them. */
 export interface Structs {
   Body: Body;
@@ -315,6 +459,11 @@ export interface Structs {
   Go: Go;
   CrowdSettings: CrowdSettings;
   Picture: Picture;
+  Room: Room;
+  VolumeSettings: VolumeSettings;
+  VolumeStats: VolumeStats;
+  FlyerSettings: FlyerSettings;
+  FlockSettings: FlockSettings;
 }
 
 export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'u8';
@@ -334,6 +483,9 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['step', 'f32'],
     ['slope', 'f32'],
     ['crouched', 'f32'],
+    ['jumpAcross', 'f32'],
+    ['jumpDown', 'f32'],
+    ['jumpUp', 'f32'],
   ]],
   ['Settings', [
     ['body', 'struct', 'Body'],
@@ -347,6 +499,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
   ['Who', [
     ['body', 'u8'],
     ['crouching', 'f32'],
+    ['jumping', 'f32'],
     ['keys', 'u32'],
     ['links', 'u32'],
     ['speed', 'f32'],
@@ -371,6 +524,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['tiles', 'u32'],
     ['polygons', 'u32'],
     ['islands', 'u32'],
+    ['jumps', 'u32'],
     ['waiting', 'u32'],
     ['searched', 'u32'],
     ['step', 'u64'],
@@ -405,5 +559,37 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['links', 'bool'],
     ['obstacles', 'bool'],
     ['body', 'u8'],
+  ]],
+  ['Room', [
+    ['low', 'vec3'],
+    ['high', 'vec3'],
+  ]],
+  ['VolumeSettings', [
+    ['radius', 'f32'],
+    ['rooms', 'vector', 'Room'],
+    ['cell', 'f32'],
+    ['built', 'bool'],
+    ['searched', 'u32'],
+  ]],
+  ['VolumeStats', [
+    ['cubes', 'u32'],
+    ['islands', 'u32'],
+    ['waiting', 'u32'],
+    ['searched', 'u32'],
+    ['bytes', 'u32'],
+  ]],
+  ['FlyerSettings', [
+    ['at', 'vec3'],
+    ['radius', 'f32'],
+    ['speed', 'f32'],
+    ['acceleration', 'f32'],
+    ['turning', 'f32'],
+    ['weight', 'f32'],
+    ['driven', 'bool'],
+    ['tag', 'u64'],
+  ]],
+  ['FlockSettings', [
+    ['most', 'u32'],
+    ['sideways', 'f32'],
   ]],
 ];

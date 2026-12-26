@@ -167,14 +167,14 @@ class Device final : public Backend {
             }
             events.push_back(e);
         }
-        float peak = 0, reduction = 1;
+        float peak = 0, reduction = 1, cap = 1;
         bool any = false;
         for (core::Snapshot s; feed.snapshots.pull({&s, 1}); any = true) {
             snapshot = s;
-            peak = std::max(peak, s.peak), reduction = std::min(reduction, s.reduction);
+            peak = std::max(peak, s.peak), reduction = std::min(reduction, s.reduction), cap = std::min(cap, s.cap);
         }
         if (any)
-            snapshot.peak = peak, snapshot.reduction = reduction;
+            snapshot.peak = peak, snapshot.reduction = reduction, snapshot.cap = cap;
     }
     OutputState state() const override { return feed.state(); }
     void restart() override { wake(feed); }

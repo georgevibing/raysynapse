@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/core --config Release --parallel
+          cmake --build out/core --config Release --parallel 4
           ctest --test-dir out/core -C Release --output-on-failure --no-tests=error
 
       # vcpkg builds every module twice on Windows. The compiler warns of more in a debug build, and a warning is an error here.
@@ -50,7 +50,7 @@ jobs:
         run: |
           cmake -S . -B out/debug -DBUILD_TESTING=OFF -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_PHYSICS=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build out/debug --config Debug --parallel
+          cmake --build out/debug --config Debug --parallel 4
 
       - name: Install, move and consume the C++ SDK without a renderer checkout
         run: cmake -P packaging/test.cmake
@@ -60,14 +60,14 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B out/stage -DBUILD_TESTING=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/stage --config Release --parallel --target engine-stage-tests golden-assets-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
+          cmake --build out/stage --config Release --parallel 4 --target engine-stage-tests golden-assets-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
           ctest --test-dir out/stage -C Release -R "engine-stage-tests|golden-assets-tests|golden-v2-tests|tool-revision-tests|engine-pack-stability-tests|engine-stability-tests|engine-environment-tests|engine-material-tests|engine-material-io-tests" --output-on-failure --no-tests=error
 
       - name: Build and run first-frame example
         shell: bash
         run: |
           cmake -S examples/first-frame -B out/first-frame -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/first-frame --config Release --parallel
+          cmake --build out/first-frame --config Release --parallel 4
           if [ -x out/first-frame/Release/first-frame.exe ]; then
             exe="out/first-frame/Release/first-frame.exe"
           elif [ -x out/first-frame/first-frame.exe ]; then
@@ -83,7 +83,7 @@ jobs:
       - name: Check clustered light selection and overflow
         run: |
           cmake -S examples/light-selection -B out/light-selection -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/light-selection --config Release --parallel
+          cmake --build out/light-selection --config Release --parallel 4
           ctest --test-dir out/light-selection -C Release -V --no-tests=error
 
   # Beside the core, because the physics engine takes as long to compile as all the rest.
@@ -108,7 +108,7 @@ jobs:
         shell: bash
         run: |
           cmake -S . -B out/physics -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/physics --config Release --parallel --target engine-physics-tests engine-physics-vehicle-tests engine-physics-save-tests engine-physics-break-tests engine-physics-water-tests engine-physics-draw-tests engine-physics-ragdoll-tests engine-physics-stage-tests engine-navigation-bridge-tests
+          cmake --build out/physics --config Release --parallel 4 --target engine-physics-tests engine-physics-vehicle-tests engine-physics-save-tests engine-physics-break-tests engine-physics-water-tests engine-physics-draw-tests engine-physics-ragdoll-tests engine-physics-stage-tests engine-navigation-bridge-tests
           ctest --test-dir out/physics -C Release -R "engine-physics|engine-navigation-bridge" --output-on-failure --no-tests=error
 
   node-tests:
@@ -652,7 +652,7 @@ jobs:
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -S . -B out/physics-web -G Ninja -DBUILD_TESTING=ON -DENGINE_BUILD_PHYSICS=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/physics-web --target engine-physics-tests engine-physics-vehicle-tests engine-physics-ragdoll-tests engine-physics-save-tests engine-physics-break-tests engine-physics-water-tests engine-physics-draw-tests engine-navigation-tests engine-navigation-crowd-tests
+          cmake --build out/physics-web --target engine-physics-tests engine-physics-vehicle-tests engine-physics-ragdoll-tests engine-physics-save-tests engine-physics-break-tests engine-physics-water-tests engine-physics-draw-tests engine-navigation-tests engine-navigation-crowd-tests engine-navigation-volume-tests
           ctest --test-dir out/physics-web -R "engine-physics|engine-navigation" -V --no-tests=error
 
   agent-linux-no-gpu:

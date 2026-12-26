@@ -528,7 +528,7 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "contactShadows", "contactLamps", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "scatterMode", "focusBlur", "bounceLight", "geometry", "geometryReason", "culling", "cullingReason", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "historyFrames", "fog", "textureFormats", "images", "temporal", "temporalCoverage", "internalSize", "imageBytes"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "contactShadows", "contactLamps", "rayShadows", "rayShadowsReason", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "scatterMode", "focusBlur", "bounceLight", "geometry", "geometryReason", "culling", "cullingReason", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "historyFrames", "fog", "textureFormats", "images", "temporal", "temporalCoverage", "internalSize", "imageBytes"],
           "oneOf": [
             { "properties": { "reflectionTechnique": { "const": "planar" }, "reflectionPlane": { "type": "integer" } } },
             { "properties": { "reflectionTechnique": { "enum": ["off", "screen"] }, "reflectionPlane": { "type": "null" } } }
@@ -539,6 +539,8 @@
             "ambientOcclusion": { "type": "boolean" },
             "contactShadows": { "type": "boolean", "description": "True when the last view drew the fine shadows of the sun or of lamps where things touch. On at Medium and High of an unchanged game" },
             "contactLamps": { "type": "integer", "minimum": 0, "maximum": 4, "description": "How many lamps with a shadow map had such shadows in the last view" },
+            "rayShadows": { "type": "boolean", "description": "True when rays drew the shadows of the last view. On at High of an unchanged game, on Windows with a card that can trace" },
+            "rayShadowsReason": { "type": "string", "description": "Why the shadow maps drew instead. Empty when rays drew, or when the game does not ask for them" },
             "screenReflections": { "type": "boolean" },
             "reflectionTechnique": { "enum": ["off", "screen", "planar"] },
             "reflectionPlane": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967294 },

@@ -14,7 +14,8 @@ struct Node {
     std::uint32_t key = 0;                // Of the root in Scratch::table.
     std::uint32_t rightKey = 0, leftKey = 0; // Of the ends if they are vertices, and `turns` if one can go around them.
     glm::vec2 bend{0};      // Between the root of the parent and this one.
-    std::uint32_t link = 0; // That led to the root.
+    std::uint32_t link = 0; // That led to the root, or `jumped` and the number of a jump.
+    glm::vec2 off{0};       // Where the jump begins if the root is where it ends, or the other way around.
     glm::vec2 in{0};        // The direction in which the way came to the root, and to which side it turned there.
     float turn = 0;
     bool bent = false;
@@ -47,9 +48,13 @@ struct Scratch {
 };
 
 namespace {
-constexpr std::uint32_t turns = 1u << 31;
+constexpr std::uint32_t turns = 1u << 31, split = 1u << 30; // `split`: what is known about it does not hold on all sides of it.
+constexpr std::uint32_t jumped = 1u << 31;
+constexpr std::uint32_t perLeap = 7; // Places on a jump that are tried: the best for a straight way, and others at fixed distances.
 constexpr float same = 1e-3f; // Metres. Ends this near to a corner are the corner.
 bool near(glm::vec2 a, glm::vec2 b) { return dot(a - b, a - b) < same * same; }
+// What is left of a view that is dropped. Much less than `same`, so that whoever sees the other part surely has the corner.
+bool thin(glm::vec2 a, glm::vec2 b) { return dot(a - b, a - b) < same * same / 16; }
 
 // The shortest way from a root through an edge to a point behind it. `bend` is the end of the edge that it goes around.
 float through(const Node& n, glm::vec2 goal, const glm::vec2** bend = nullptr) {
@@ -102,7 +107,7 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
             if (prices[kind] = std::max(priceOf(kind, who), 1e-3f); prices[kind] < never)
                 cheapest = std::min(cheapest, prices[kind]), dearest = std::max(dearest, prices[kind]);
     const std::uint32_t perSide = cheapest == dearest ? 0 : 7;
-    const auto firstSide = std::uint32_t(corners.size()), firstLink = firstSide + sideRanges.end * perSide;
+    const auto firstSide = std::uint32_t(corners.size()), firstLink = firstSide + sideRanges.end * perSide, firstLeap = firstLink + std::uint32_t(over.size());
     // Every corner of ground of another kind or of a closed door may be a corner of the way.
     bool plain = cheapest == dearest;
     for (std::size_t kind = 0; kind < prices.size(); ++kind)
@@ -161,7 +166,7 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
     const auto slack = [](float g) { return 1e-4f + g * 2e-6f; };
     std::uint32_t last = nobody; // The node that has arrived.
     if (!s.started) {
-        s.clear(firstLink + over.size());
+        s.clear(firstLeap + leaps.size() * perLeap);
         Node start;
         start.root = flat(from.at), start.polygon = from.polygon, start.key = 0;
         s.best(0) = 0;
@@ -192,10 +197,10 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
         std::ranges::pop_heap(s.heap), s.heap.pop_back();
         while (s.nodes.size() < most) { // Goes on without the heap while there is only one way.
             // More than one polygon can add, so that `n` stays where it is.
-            if (const auto room = 1024 + ends.size() + poly(s.nodes[index].polygon).count * std::size_t(3 * (perSide + 1)); s.nodes.capacity() - s.nodes.size() < room)
+            if (const auto room = 1024 + ends.size() + (slotOf(s.nodes[index].polygon).outs.size() + slotOf(s.nodes[index].polygon).ins.size()) * perLeap + poly(s.nodes[index].polygon).count * std::size_t(3 * (perSide + 1)); s.nodes.capacity() - s.nodes.size() < room)
                 s.nodes.reserve(s.nodes.capacity() * 2 + room);
             const auto& n = s.nodes[index];
-            if (n.g > s.best(n.key) + slack(n.g))
+            if (!(n.key & split) && n.g > s.best(n.key) + slack(n.g))
                 break;
             const auto& row = rows[n.polygon >> 12];
             const auto& p = row.polys[n.polygon & 0xfff];
@@ -220,11 +225,11 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                 s.nodes.push_back(m);
             }
             const std::span all(row.sides + p.first, p.count);
-            const auto keyOf = [&](const Side& side) { return side.vertex | (side.corner == 1 || (side.corner && !plain) ? turns : 0); };
+            const auto keyOf = [&](const Side& side) { return side.vertex | (side.split ? split : 0) | (side.corner == 1 || (side.corner && !plain) ? turns : 0); };
             // Into the polygon behind a side, seeing it from `right` to `left` from a root.
             const auto enter = [&](std::size_t side, glm::vec2 right, std::uint32_t rightKey, glm::vec2 left, std::uint32_t leftKey, glm::vec2 root, std::uint32_t key, float g, float turn) {
                 const auto target = all[side].to;
-                if (target == nobody || near(left, right))
+                if (target == nobody || thin(left, right))
                     return;
                 const auto& q = rows[target >> 12].polys[target & 0xfff];
                 if (!allows(q, who))
@@ -239,7 +244,7 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                     return;
                 // Another way that is known to be shorter, to the corner or along this side from one of its ends.
                 const auto margin = slack(g);
-                if (key != n.key) {
+                if (key != n.key && !(key & split)) {
                     auto& best = s.best(key);
                     if (g > best + margin)
                         return;
@@ -250,9 +255,9 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                 auto &bestRight = s.best(a.vertex), &bestLeft = s.best(b.vertex);
                 if (toLeft > bestRight + (leftKey ? a.length : length(left - a.at)) * price + margin || toRight > bestLeft + (rightKey ? a.length : length(right - b.at)) * price + margin)
                     return;
-                if (rightKey)
+                if (rightKey && !a.split)
                     bestRight = std::min(bestRight, toRight);
-                if (leftKey)
+                if (leftKey && !b.split)
                     bestLeft = std::min(bestLeft, toLeft);
                 if (near(left, root) || near(right, root)) // Around the root, but never in a circle.
                     for (auto i = index; i != nobody && s.nodes[i].key == key; i = s.nodes[i].parent)
@@ -324,7 +329,9 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                     const auto b = (a + 1) % count;
                     const float bRight = cross(right, all[b].at - n.root), bLeft = cross(left, all[b].at - n.root);
                     const auto pa = all[a].at, pb = all[b].at;
-                    const auto ka = keyOf(all[a]), kb = keyOf(all[b]);
+                    // Where one could turn at an end of the edge, one still can in here.
+                    const auto same_ = [&](std::uint32_t key, std::uint32_t end) { return key == (end & ~turns) ? end : key; };
+                    const auto ka = same_(keyOf(all[a]), n.rightKey), kb = same_(keyOf(all[b]), n.leftKey);
                     if (all[a].to != nobody && all[a].to != n.from) {
                         // What is seen: to the left of the right ray and to the right of the left one.
                         auto start = pa, end = pb;
@@ -334,15 +341,15 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                         if (partRight) {
                             start = pa + (pb - pa) * (aRight / (aRight - bRight)), startKey = 0;
                             if (near(start, pa))
-                                start = pa, startKey = ka | (n.rightKey & turns), partRight = false; // What is lost here is wide further on, so one can turn here instead.
-                            else if (near(start, pb))
+                                start = pa, startKey = ka | turns, partRight = false; // What is lost here can be wide further on, so one can turn here instead.
+                            else if (thin(start, pb))
                                 seen = false;
                         }
                         if (partLeft) {
                             end = pa + (pb - pa) * (aLeft / (aLeft - bLeft)), endKey = 0;
                             if (near(end, pb))
-                                end = pb, endKey = kb | (n.leftKey & turns), partLeft = false;
-                            else if (near(end, pa))
+                                end = pb, endKey = kb | turns, partLeft = false;
+                            else if (thin(end, pa))
                                 seen = false;
                         }
                         if (n.rightKey & turns && (hiddenRight || partRight))
@@ -381,6 +388,49 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                     best = m.g;
                     estimate(m), s.nodes.push_back(m);
                 }
+            if (p.leaps && who.jumping < never) {
+                const auto& slot = slotOf(n.polygon);
+                const auto& all_leaps = many ? slot.ins : slot.outs;
+                for (auto at = std::ranges::lower_bound(all_leaps, std::pair(n.polygon & 0xfff, 0u)); at != all_leaps.end() && at->first == (n.polygon & 0xfff); ++at) {
+                    const auto& leap_ = leaps[at->second];
+                    const auto target = many ? leap_.from : leap_.to;
+                    if (!allows(poly(target), who))
+                        continue;
+                    const auto &here = many ? leap_.end : leap_.start, &there_ = many ? leap_.start : leap_.end;
+                    const auto a = flat(here[0]), along_ = flat(here[1]) - a, c = flat(there_[0]), beyond = flat(there_[1]) - c;
+                    const float size = dot(along_, along_), wide = std::sqrt(size);
+                    const auto keys = firstLeap + at->second * perLeap;
+                    const auto parts = size > 0 ? std::min(std::uint32_t(wide / 1.5f) + 1, perLeap - 2) : 0;
+                    const auto go_ = [&](std::uint32_t place_, float t) {
+                        const auto x = a + along_ * t, y = c + beyond * t;
+                        const glm::vec2* bend = nullptr;
+                        Node m; // Never less than to walk as far, so that the guess of what is left holds.
+                        m.g = n.g + through(n, x, &bend) * price + std::max(leap_.seconds * who.jumping * who.speed, length(y - x) * cheapest * 1.0001f);
+                        for (std::uint32_t i = 0; i <= parts; ++i)
+                            if (m.g + 1e-5f >= s.best(keys + i) + std::abs(t - (parts ? float(i) / float(parts) : 0)) * wide * price)
+                                return;
+                        auto& best = s.best(keys + place_);
+                        if (m.g + 1e-5f >= best)
+                            return;
+                        best = m.g;
+                        m.root = y, m.off = x, m.polygon = target, m.parent = index, m.link = jumped | at->second, m.key = keys + place_;
+                        if (bend)
+                            m.bend = *bend, m.bent = true;
+                        estimate(m), s.nodes.push_back(m);
+                    };
+                    if (size > 0) { // Straight from the root to the goal, as if both sides of the jump were one line.
+                        float t = dot(n.root - a, along_) / size;
+                        if (!many) {
+                            const auto next = view(one.spaces.empty() ? 0 : space(target)).goal - c;
+                            const float side_ = std::abs(cross(along_, n.root - a)), other = std::abs(cross(along_, next)), sum = side_ + other;
+                            t += (dot(next, along_) / size - t) * (sum > 0 ? side_ / sum : 0);
+                        }
+                        go_(perLeap - 1, std::clamp(t, 0.f, 1.f));
+                    }
+                    for (std::uint32_t i = 0; i <= parts; ++i)
+                        go_(i, parts ? float(i) / float(parts) : 0);
+                }
+            }
             const auto added = std::uint32_t(s.nodes.size()) - begin;
             if (added == 1 && (many ? s.heap.empty() || s.nodes[begin].f <= -s.heap.front().first : s.nodes[begin].polygon != to.polygon)) { // One that arrives has to be the best of all.
                 index = begin;
@@ -411,12 +461,13 @@ void World::trace(const Search& one, std::uint32_t last, const Found& to, bool b
     const auto& who = one.request.who;
     const auto place = [&](glm::vec2 at, std::uint32_t polygon) { return glm::vec3(at.x, height(polygon, at), at.y); };
     auto target = to.at;
-    const auto push = [&](glm::vec3 at, Link link, std::uint32_t in) { out.corners.push_back({at, link, handle(in), at}); };
+    const auto push = [&](glm::vec3 at, Link link, std::uint32_t in) { out.corners.push_back({at, link, handle(in), at, false, 0}); };
+    std::vector<std::uint32_t> jumps;
     push(to.at, {}, space(to.polygon));
     const auto walked = [&](glm::vec3 at) { out.length += length(target - at), target = at; };
     const auto corner = [&](glm::vec3 at, std::uint32_t in) {
         walked(at);
-        if (near(flat(out.corners.back().at), flat(at)) && !out.corners.back().link)
+        if (near(flat(out.corners.back().at), flat(at)) && !out.corners.back().leaves())
             out.corners.back().at = out.corners.back().local = at;
         else
             push(at, {}, in);
@@ -437,7 +488,15 @@ void World::trace(const Search& one, std::uint32_t last, const Found& to, bool b
             push(one.from.at, {}, space(one.from.polygon));
             break;
         }
-        if (n.from == nobody) { // Over a link.
+        if (n.from == nobody && n.link & jumped) {
+            const auto number_ = n.link & ~jumped;
+            const auto& leap_ = leaps[number_];
+            corner(place(n.root, n.polygon), space(n.polygon));
+            target = place(n.off, parent->polygon);
+            push(target, {}, space(parent->polygon));
+            auto& from = out.corners[out.corners.size() - (back ? 1 : 2)];
+            from.jumps = true, from.top = leap_.top, jumps.push_back(number_);
+        } else if (n.from == nobody) { // Over a link.
             const auto& link = links.at(n.link >> 1);
             const auto& on = link.of(who.body);
             const bool atStart = bool(n.link & 1) == back; // The end of it that is in this polygon.
@@ -465,8 +524,67 @@ void World::trace(const Search& one, std::uint32_t last, const Found& to, bool b
             corner(place(n.bend, parent->polygon), space(parent->polygon));
     }
     if (back)
-        std::ranges::reverse(out.corners), std::ranges::reverse(out.polygons);
+        std::ranges::reverse(out.corners), std::ranges::reverse(out.polygons), std::ranges::reverse(jumps);
+    for (std::size_t i = 0, next = 0; next < jumps.size(); ++i)
+        if (out.corners[i].jumps)
+            tighten(out, i, leaps[jumps[next++]], who), out.seconds += secondsOf(out.corners[i].at, out.corners[i + 1].at, out.corners[i].top);
     out.seconds += out.length / std::max(who.speed, 1e-3f);
+}
+// The search has tried some places on the stretch of a jump. This is the best one for the straight ways before and after it.
+void World::tighten(Path& out, std::size_t i, const Leap& leap_, const Who& who) const {
+    auto& all = out.corners;
+    const auto a = flat(leap_.start[0]), along_ = flat(leap_.start[1]) - a, b = flat(leap_.end[0]), beyond = flat(leap_.end[1]) - b;
+    if (!i || all[i - 1].leaves() || all[i + 1].leaves() || !(dot(along_, along_) > 0))
+        return;
+    const auto before = flat(all[i - 1].at), after = i + 2 < all.size() ? flat(all[i + 2].at) : flat(all[i + 1].at);
+    const auto cost = [&](float t) { return length(a + along_ * t - before) + length(after - b - beyond * t); };
+    float low = 0, high = 1;
+    for (int k = 0; k < 24; ++k) {
+        const float u = low + (high - low) * .382f, v = low + (high - low) * .618f;
+        (cost(u) <= cost(v) ? high : low) = cost(u) <= cost(v) ? v : u;
+    }
+    const float now = std::clamp(dot(flat(all[i].at) - a, along_) / dot(along_, along_), 0.f, 1.f), old = length(flat(all[i].at) - before) + length(after - flat(all[i + 1].at));
+    std::vector<std::uint32_t> through_;
+    const auto free = [&](std::uint32_t polygon, glm::vec2 from, glm::vec2 to) {
+        const auto first = polygon;
+        return !walk(polygon, from, to, who, &through_).wall && std::ranges::all_of(through_, [&](std::uint32_t p) { return priceOf(poly(p).kind, who) == priceOf(poly(first).kind, who); });
+    };
+    for (const float part : {1.f, .5f, .25f}) {
+        const float t = now + ((low + high) * .5f - now) * part;
+        const auto x = a + along_ * t, y = b + beyond * t;
+        if (cost(t) > old - 1e-3f)
+            return;
+        through_.assign({leap_.from, leap_.to});
+        if (!free(leap_.from, x, before) || !free(leap_.to, y, after))
+            continue;
+        out.length += cost(t) - old, out.polygons.insert(out.polygons.end(), through_.begin(), through_.end());
+        all[i].at = all[i].local = {x.x, height(leap_.from, x), x.y};
+        if (i + 2 < all.size())
+            all[i + 1].at = all[i + 1].local = {y.x, height(leap_.to, y), y.y};
+        else // It ends beside the place where it lands.
+            all.insert(all.begin() + std::ptrdiff_t(i) + 1, {{y.x, height(leap_.to, y), y.y}, {}, all[i].on, {y.x, height(leap_.to, y), y.y}, false, 0});
+        return;
+    }
+}
+// The jump from one place to the other, or null when there is none any more.
+const Leap* World::leapAt(const Place& from, const Place& to, std::uint32_t body_) const {
+    if (from.space != to.space)
+        return nullptr;
+    const auto off = [&](const std::array<glm::vec3, 2>& line, std::uint32_t polygon, glm::vec3 at) { // The ground is not as straight as the line.
+        const auto a = flat(line[0]), way_ = flat(line[1]) - a, p = flat(at);
+        const float size = dot(way_, way_);
+        return std::max(length(a + way_ * (size > 0 ? std::clamp(dot(p - a, way_) / size, 0.f, 1.f) : 0) - p), std::abs(height(polygon, clamp(polygon, p)) - at.y));
+    };
+    const Leap* best = nullptr;
+    float least = body(body_).step;
+    for (const auto index : slotsAround(flat(from.at), .1f, from.space, body_))
+        for (const auto& [polygon, number_] : slots[index].outs)
+            if (const auto& leap_ = leaps[number_]; leap_.from != nobody && leap_.to != nobody) {
+                const float away = off(leap_.start, leap_.from, from.at) + off(leap_.end, leap_.to, to.at);
+                if (away < least)
+                    best = &leap_, least = away;
+            }
+    return best;
 }
 } // namespace engine::navigation::detail
 
@@ -663,7 +781,7 @@ std::optional<Path> World::answer(const Crowded& all, const Crowded::Start& star
     const auto in = space(start.to.polygon);
     std::size_t last = all_.size() - 1;
     float metres = 0;
-    while (last && !all_[last - 1].link) { // Straight from the last corners that see it.
+    while (last && !all_[last - 1].leaves()) { // Straight from the last corners that see it.
         const auto from = ground(last - 1);
         if (from.polygon == nobody || space(from.polygon) != in || !sees(from, start.to.at))
             break;
@@ -672,7 +790,7 @@ std::optional<Path> World::answer(const Crowded& all, const Crowded::Start& star
     }
     // The way still has to bend around the last of them, and to the same side as before.
     const auto bends = [&] {
-        if (!last || all_[last - 1].link || !(all_[last - 1].on == all_[last].on))
+        if (!last || all_[last - 1].leaves() || !(all_[last - 1].on == all_[last].on))
             return true;
         const auto at = flat(all_[last].at), in_ = at - flat(all_[last - 1].at);
         return cross(in_, flat(all_[last + 1].at) - at) * cross(in_, flat(start.to.at) - at) >= 0;
@@ -684,7 +802,7 @@ std::optional<Path> World::answer(const Crowded& all, const Crowded::Start& star
     }
     // From a point on the way that is a few times as far from the goal as its own place.
     const float off = length(start.request.to.at - all.one.request.to.at), before = std::max(4.f, 6 * off);
-    while (last && !all_[last - 1].link && metres < before)
+    while (last && !all_[last - 1].leaves() && metres < before)
         metres += leg(--last);
     Search end;
     end.request = {0, {}, {}, who, start.request.reach}, end.out.version = out.version, end.to = start.to, end.whole = true;
@@ -710,12 +828,12 @@ std::optional<Path> World::answer(const Crowded& all, const Crowded::Start& star
         const auto to = rest.corners[1].at;
         const float bent = length(end.from.at - corner.at);
         out.length += bent;
-        if (!rest.corners[0].link && rest.corners[1].on == on && sees(corner, to)) // Then without that point.
+        if (!rest.corners[0].leaves() && rest.corners[1].on == on && sees(corner, to)) // Then without that point.
             out.length += length(to - corner.at) - bent - length(to - end.from.at), out.polygons.insert(out.polygons.end(), through.begin(), through.end());
         else
             all_.push_back(rest.corners[0]);
     } else
-        all_.back().link = rest.corners[0].link;
+        all_.back().link = rest.corners[0].link, all_.back().jumps = rest.corners[0].jumps, all_.back().top = rest.corners[0].top;
     all_.insert(all_.end(), rest.corners.begin() + 1, rest.corners.end());
     if (out.length > walked + off * 1.1f + .1f) // Around something, so another way there may be better.
         return std::nullopt;
@@ -786,6 +904,11 @@ bool World::fresh(const Path& path, const Who& who) const {
             return false;
     return std::ranges::all_of(path.corners, [&](const Corner& corner) {
         const auto at = links.find(corner.link.number);
+        if (corner.jumps) {
+            const auto& next = *(&corner + 1);
+            const auto in = indexOf(corner.on.number);
+            return who.jumping < never && in != nobody && leapAt({corner.local, in}, {next.local, in}, who.body);
+        }
         return !corner.link || (at != links.end() && at->second.open && at->second.of(who.body).from != nobody);
     });
 }

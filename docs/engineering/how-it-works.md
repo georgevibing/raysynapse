@@ -75,6 +75,24 @@ So a page never takes more draws than without the setting. A cascade that follow
 
 `Stats::kept` counts the `save` and `load` steps. `engine-shadow-pages-tests` plays all steps with random movement and compares each page with one that was drawn new.
 
+## Ray-traced shadows
+
+Guide: [Ray-traced shadows](../ray-traced-shadows.md). Plan, sources and limits: [Shadows plan](shadows.md).
+
+The passes run between the depth of a view and its colour, where contact shadows would, and leave the shade in the same words. The colour pass then reads one number and skips the 36 samples of the soft filter.
+
+- **One ray first.** Every pixel sends one ray to a point on each light. Sixteen neighbours aim at sixteen different points that cover the light evenly.
+- **More where they disagree.** Where five by five pixels around a pixel do not agree, it lies at an edge. Only there eight more rays go out, from different places inside the pixel to different points on the light. Everywhere else the first ray is the answer.
+- **A small filter.** What is left of the pattern is smoothed over at most five by five pixels of the same surface. The hits say how soft the edge is there, and a hard edge is not smoothed at all.
+- **No history.** The pattern is the same in every frame. A still camera draws the same bytes, nothing trails, and a cut is right at once.
+- **Where a ray starts.** About a pixel above the surface, plus what the depth buffer rounds away. The camera may show a simpler version of a mesh than rays do, and that version strays by less than a pixel.
+- **Round bodies made of flat triangles.** Near the edge of light a triangle can be turned away from a lamp that the round shape still sees. A ray from its surface would hit the body at once, and the triangle would show as a hard dark patch. Such a pixel sends its ray from just inside the body, and the ray may pass the back of a face as long as it is less than a pixel deep. The colour pass then fades the light where the smooth normal turns away too. The limit in pixels fits small and large bodies alike and keeps light from coming through walls. This is the [shadow terminator problem](https://doi.org/10.1145/3306307.3328172).
+- **One tree for each mesh.** All copies of a wall share it. The card builds the trees from the vertices it already has, up to half a million triangles a frame, and packs each one as soon as its final size is known. A tree over all objects is built again only when something moved.
+- **Bodies** have a tree each, which follows the pose. A tree that only follows gets slower with time, so one of them is built afresh each frame.
+- **Holes.** Only objects with a cutoff stop a ray to read their texture. A scene without them uses programs that never ask.
+- **Memory before the frame.** Everything a frame needs is taken before its commands are recorded. When the card has none left, the maps draw and nothing else fails.
+- **The maps stay.** They shade what the depth does not hold: glass, thin lines, what a mirror shows, and the other surface of a pixel with four samples. Where a host shader moves a caster or can cut holes in it, or its finest pieces stream, the triangles in the scene are not those on screen. Such a caster is in the maps alone, and the darker of both wins.
+
 ## Contact shadows of the sun and of lamps
 
 Guide: [Contact shadows](../contact-shadows.md). Plan, sources and limits: [Shadows plan](shadows.md).
@@ -1684,11 +1702,15 @@ Guide: [Play sounds](../sound.md).
 
 Guide: [Mix music, speech and effects](../sound-mix.md).
 
-**No buses.** Usual mixers add the sounds of a group into a buffer and work on that. Here a group is a volume and a cutoff. The core works out both for the whole tree once in each block of 2.7 ms and each voice applies the result to itself. A group costs nothing, and a voice is filtered once, at the lowest cutoff of its place, its group and the mixes.
+**No buses, but for a few groups.** Usual mixers add the sounds of a group into a buffer and work on that. Here a group is a volume and a cutoff. The core works out both for the whole tree once in each block of 2.7 ms and each voice applies the result to itself. A group costs nothing, and a voice is filtered once, at the lowest cutoff of its place, its group and the mixes. Only `hold` and a duck with `from` need the sum. Such a group gets one of eight lanes, a buffer for each speaker, one for the echo and filters of its own for headphones. Lanes go into those of the groups above, the innermost first.
 
 **Saved mixes.** The core holds a table of each mix and group, and one amount for each mix. The volume of a group is multiplied by a line from 1 to the volume of the mix. Cutoffs move in octaves. Amounts glide in the core, so mixes that overlap in time do not disturb each other and the frame rate plays no part.
 
 **Ducking.** The core adds up the power of the voices in the group that is listened for, after all volumes and distances. So it reacts to what players hear and not to what the game started. Above the threshold it starts the timer of the pause. The gain moves evenly in decibels, eased at both ends. Of several rules for one group the strongest counts.
+
+**Holding a group.** It is the limiter of the sum with a ceiling that can move. The ceiling is the level times the volumes above the group, so the settings of a player do not change the mix. Peaks between two samples are read from the resampling filter at a quarter, half and three quarters. The lane comes out 99 samples later. When it begins under a sound that plays already, one block fills the look-ahead and the next fades over. It ends the same way, after the gain is back at 1.
+
+**Ducking high tones.** A shelf of fourth order: its poles are those of a Butterworth filter and stay where they are, and its zeros lie at the fourth root of the gain. The output is what came in, plus a share of the part above the edge and a share of the part at it. With a gain of 1 both shares are 0, so a rule that waits passes every bit. The edge lies 1.3 times above `from`, where the loss at `from` itself is under half a decibel for every volume.
 
 **The muffling filter.** It is a state-variable filter of second order. Its memory holds the sound and not a mix of sound and settings. The first version was a common biquad. It ticked when the cutoff moved near 20 kHz, 1.6 times as steep as the tone itself.
 
@@ -1826,7 +1848,7 @@ Guide: [Find the way](../navigation.md).
 
 **The same steps everywhere.** A thread on Windows, or a slice of `update` in the browser, builds the tiles. When they count does not depend on how fast that was: each batch gets the number of a step from the size of its work, and `update` waits for the thread if it is late. So a run and its replay see the new ground in the same step. Sine, cosine, sorting and the order of tables are our own where platforms differ, and fused multiplications are off. Tests pin the sums of the ground and of whole crowds, and both builds have the same.
 
-**The shortest way.** Most games search from polygon to polygon and pull the way straight afterwards, which can leave it on the wrong side of a building. [The search](../../engine/navigation/search.cpp) follows [Polyanya](https://www.ijcai.org/proceedings/2017/0070.pdf): each step is what one can see of an edge from the last corner. So the first way that arrives is the shortest one. Points nearer than a millimetre are one point to it, and a line that is moved to such a point may still turn there. The ends of blind alleys are marked when ground is built, and the search does not enter them. Where the price of the ground changes, it tries a few places along the border, which is why such ways can be a little longer than the best one. A link is one more step, with its seconds and with the time of the queue in front of it.
+**The shortest way.** Most games search from polygon to polygon and pull the way straight afterwards, which can leave it on the wrong side of a building. [The search](../../engine/navigation/search.cpp) follows [Polyanya](https://www.ijcai.org/proceedings/2017/0070.pdf): each step is what one can see of an edge from the last corner. So the first way that arrives is the shortest one. Points nearer than a millimetre are one point to it, and a line that is moved to such a point may still turn there. A corner in which two pieces of ground only touch, or could be shut off from each other by a door, is not one place, so nothing that is known about one side of it counts on the other. The ends of blind alleys are marked when ground is built, and the search does not enter them. Where the price of the ground changes, it tries a few places along the border, which is why such ways can be a little longer than the best one. A link is one more step, with its seconds and with the time of the queue in front of it.
 
 **What hangs together** is known before anybody searches, so a goal without a way costs next to nothing. Each tile falls into pieces, and pieces that touch or have a link between them carry the same label. After a change only the pieces around it are looked at. If they may have come apart, [a search from each side](../../engine/navigation/joined.cpp) goes on in turns until the sides meet or one of them has seen everything, and that one gets a new label. So a wall costs what the smaller part has, not the whole world. Blind alleys and corners are kept up to date the same way.
 
@@ -1836,6 +1858,8 @@ Guide: [Find the way](../navigation.md).
 
 **Bodies of several sizes.** Ground is what one body can stand on, so each body has tiles of its own, built from the same triangles with the same cells. They stand in the same table, far apart, like the platforms below. A wall, a door or a zone marks the tiles of all bodies, and a link has an end on the ground of each body that fits there. So a search for a giant is the same search on other tiles, and it costs what a map with the giant alone would cost. The tests compare the two, to the last bit. In a crowd bodies differ only in their radius and height, and the neighbours are sorted by the gap to them and not by the distance to their middle, or a dog would see a giant too late.
 
+**Jumps.** When the polygons of a tile are done, [the builder](../../engine/navigation/build.cpp) goes along every edge that is not a border of the tile and looks away from it, every half radius. Ground that is within reach is a goal. The body goes there on the curve of something thrown, tried from low to high, and all cells that it sweeps have to be free of the columns. Neighbouring places with the same curve become one stretch, so a ledge of ten metres is one jump and not sixty. A stretch is left out if a search over the cells finds that walking takes no longer. Each tile keeps its jumps in its file and has looked far enough around itself to find them without the others. When tiles appear, both ends are matched with the polygons that lie there and cut where those end. To the search a jump is one more step in one direction. It tries up to six places on the stretch, and the way is pulled straight along it afterwards. If an obstacle is so far away that only the curves of a tile can meet it, that tile is built after the others, a few at a time, so the ground changes first. Until then an agent also tests its curve against everything that is new. An agent runs up without slowing down before the edge and compares the places along the stretch by who else wants to jump there and who stands where it would land. As soon as it is off, the others see it where it will land.
+
 **Low ceilings.** For a body that can crouch, the ground is made with its low height. A second pass takes out what is too low to stand under and keeps the distance to that which it keeps to a wall. Whatever only the first pass has is low ground, and gets a kind of its own beside the one it has. Whoever stands upright therefore has the same ground as in a map where nobody crouches. The search sees low ground as ground with another price. An agent looks 0.3 seconds ahead, or at least one radius, so that it bends down before its head arrives.
 
 **Ground that moves.** Each platform is a space of its own beside the world. Its tiles stand in the same table, four million places further on, so tiles of two spaces are never neighbours and nothing else treats them in a special way. All numbers on deck are those of the ship at rest, which is why a crowd on a ship that turns does the same as on one that lies still, to the last bit. Only questions, answers and agents are turned into the world and back. A search takes the poses as they were when it began, and sees its goal and all short cuts from the space it is in. A link leads from one space to another. The search goes over it at any time, and an agent waits in its queue until the two ends are near each other in the world.
@@ -1844,11 +1868,33 @@ Guide: [Find the way](../navigation.md).
 
 **A crowd in one step.** Each agent looks at the next corner of its way and at up to a few neighbours. [The step](../../engine/navigation/walkers.hpp) tries speeds in directions around the wish and takes the one with the least cost: away from the wish, towards a bump, towards a wall. Both sides of a meeting take half of the way around, and both choose the same side. Then bodies that still touch are pushed apart, and the ground has the last word, so nobody is pushed through a wall. All of them decide from the same picture of the last step.
 
-**Who gets stuck.** Somebody who comes no nearer for a while asks for a new way. People who arrive at a taken place stop beside it, one after the other, and a crowd at a goal comes to rest. After a door opens or an obstacle goes, a few agents in each step look whether there is a better way now, so that a thousand do not ask at once.
+**Who gets stuck.** Somebody who comes no nearer for a while asks for a new way. The ground knows nothing of people, so whoever is held up for two seconds also looks for a way between those who stand within four metres, over places beside each of them and the corners of walls. It may lead back first, which avoidance alone never does. If there is none, it walks on slowly and those who are not much heavier make way and return to their place. People who arrive at a taken place stop beside it, one after the other, and a crowd at a goal comes to rest. After a door opens or an obstacle goes, a few agents in each step look whether there is a better way now, so that a thousand do not ask at once.
 
 **Links** have tickets. `room` of them are out at once, and the next one waits at the entrance without blocking those who pass. A link that shuts lets those on it finish.
 
 **Files and saved games.** `bake` writes the tiles as they lie in memory, with a sum of the settings and the version. `load` checks sizes, numbers and neighbours before it takes any. A saved game holds only what changed since: obstacles, doors, zones and links, and for a crowd every agent with its way.
+
+## Fly and swim
+
+Guide: [Fly and swim](../flying.md).
+
+**Cells in a tree.** The rooms are cut into cubes of 64 cells on a side. [A cube](../../engine/navigation/volume.cpp) has 64 blocks of 16 cells, each of those has 64 blocks of 4, and a block of 4 is one number with a bit for each cell. What is free or solid as a whole has no children, so open air costs a few bytes and only the skin of the level has cells. A cell is free if a ball with the radius of the body touches nothing from anywhere in it. So whoever stays in free cells never has to look at a triangle again. Where that would shut a gap of two radii and two cells along an axis, single cells are tested against the triangles once more. At any other angle a gap takes two radii and four cells. Hollow places smaller than 64 cells are filled.
+
+**What changes.** A cube keeps its cells without obstacles. A block or a shut door is cut out of those, and only new triangles make it read the level again. The work is done in slices of up to a millisecond or on the threads of the map, and it counts in a step that follows from its size, as with the ground. If something newer comes while a cube is made, the newer one wins.
+
+**What hangs together** is known for each cube and across its sides. Every connected part has a number, so a goal without a way costs nothing.
+
+**The way.** [The search](../../engine/navigation/fly.cpp) goes from free cube to free cube, the largest there are, and from both ends at the same time. Each step remembers the last corner from which one sees the place where it enters, in the manner of Lazy Theta*, so ways do not follow the grid. What is left of a way counts 1.1 times as much as what is behind. That looks at a fifth of the places and makes ways 0.15% longer. Then the way is pulled tight: each corner moves along the edges beside it as long as that makes it shorter, and goes if both of its neighbours see each other. Every leg is tested in the direction in which it is flown.
+
+**Long searches in short steps.** Up to eight are under way. Half of the work of a step goes to the oldest, and the rest to whoever had least. A search starts again when the air changes. If more than four flyers wait, each of them first gets a stretch: a search that ends after 32 places, and the way to where it would have gone on. The question then goes on from the end of the stretch. Whoever stands is served before those that fly already. A new goal keeps its turn in the queue, so a game can give one in every step.
+
+**A flock in one step.** [Each flyer](../../engine/navigation/flock.cpp) looks at the next corner, eight neighbours and the walls beside it. It tries 14 directions around its wish, then smaller steps around the best one, and takes the speed with the least cost, as people in a crowd do on the ground. Others count only until it turns anyway. Both sides of a meeting take half of the way around, on the same side. Bodies that touch are pushed apart, and the cells have the last word. If it loses sight of its corner it goes back to the line that it left, which is free.
+
+**A group at a goal** gets places like balls in a heap, three radii apart. Two that would both be nearer with each other's place swap them. Who is held up for three seconds pushes aside those that rest, and they come back.
+
+**Out of a wall.** Whoever something is put on flies to the nearest free place that it could see if nothing had been put there, so it stays on its side of a wall. Only if there is none it goes through. Where nothing is loaded it waits.
+
+**Files** hold the cells without obstacles, a sum for each cube and for the rooms around it, and the radius and the size of a cell. `load` checks every number before it takes any.
 
 ## Save games and settings
 
@@ -2156,7 +2202,9 @@ Guide: [See what fills the memory](../memory.md).
 
 **Windows.** Almost every resource comes from one function, which knows its label and asks the device for the size with its padding. To hear when it ends, the resource gets a small COM object as private data. The device releases that object together with the resource, on whatever thread, also after the pipeline is gone. Images that stream count by the heap they lie in, because that heap is used again.
 
-**Browser.** The two functions of the device that make buffers and images are wrapped for this device only. The size of an image is worked out from its format, its levels and its samples. `destroy` takes an entry out at once. The renderer mostly just lets go of what it does not need, and then a `FinalizationRegistry` hears it when the page collects its garbage.
+**Browser.** The two functions of the device that make buffers and images are wrapped for this device only. The size of an image is worked out from its format, its levels and its samples. `destroy` takes an entry out at once. What the page itself just lets go of is heard by a `FinalizationRegistry` when the browser collects its garbage.
+
+**A browser waits with that.** It counts its own small objects and not the memory behind them, so gigabytes of closed pipelines can stay on the card. So a pipeline keeps a [weak list](../../engine/device/webgpu/own.hpp) of all buffers and images that it made and destroys them when it closes. What it replaces while it lives, for a larger window or a scene that grew, goes when the running call has returned. The new one is made first, so a call that fails leaves the old one in use. A buffer that still brings results back waits until they have arrived. [Test](../../examples/kit-check/memory.mjs).
 
 ## The console and the log
 

@@ -4,6 +4,18 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.10...HEAD)
 
+### Added
+
+- [Ray-traced shadows](docs/ray-traced-shadows.md) for the sun and up to four lamps, on Windows with a card that can trace rays. They have the exact shape of what throws them, down to the holes in a leaf, and edges that grow softer with distance. `Quality::rayShadows` reserves them and `Effects::rayShadows` draws them. Everywhere else the same request draws the shadow maps, and `Pipeline::rayShadows()` says why.
+- [Fly and swim](docs/flying.md). Birds, drones and fish find a short way through the air or the water of your level, around roofs, through windows and past each other, by the hundred. The same calls as for people on the ground, in C++ and in [TypeScript](docs/typescript.md#find-the-way).
+- [Jump down, across and up](docs/navigation.md#jump-down-across-and-up). Say how far your characters can jump, and the map finds every ledge, gap and crate where that leads somewhere.
+- [Hold a loud group of sounds](docs/sound-mix.md#hold-a-loud-group-in-its-place). With `sounds.hold` a crowd of shots no longer presses music and speech down. A duck with `from` [takes only the high tones](docs/sound-mix.md#turn-down-only-the-high-tones).
+- [Physics that keeps its time on a busy computer](docs/physics.md#cost). With `physics::Settings::urgent` a step on Windows goes before other programs, so a compiler or an encoder in the background no longer holds a frame up.
+
+### Fixed
+
+- A renderer that closes in a browser gives its graphics memory back at once. A game that starts its renderer again for every level could fill the graphics card before the browser cleaned up. The same goes for what a larger window or a scene that grows replaces.
+
 ## [0.1.0-alpha.10](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.10) · 2026-12-26
 
 ### Added

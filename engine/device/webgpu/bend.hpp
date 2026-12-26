@@ -1,5 +1,6 @@
 #pragma once
 
+#include "own.hpp"
 #include "scene-pass.hpp"
 #include "../../render/bend.hpp"
 #include "timing.hpp"
@@ -17,7 +18,7 @@ class BendPass {
     size_t vertices{}, capacity{};
 
   public:
-    void create(const wgpu::Device& device, const wgpu::Queue& queue, const wgpu::ShaderModule& module,
+    void create(const Device& device, const wgpu::Queue& queue, const wgpu::ShaderModule& module,
                 std::span<const render::Vertex> bindPose, size_t maxVertices, unsigned count) {
         using namespace wgpu;
         Limits limits;

@@ -16,6 +16,7 @@ export const structs = [
     skip: {
       photometric: 'always on in the package',
       tracing: 'browsers have no ray tracing',
+      rayShadows: 'browsers have no ray tracing',
       computeBend: 'needs a bend field, which only C++ supplies',
       environment: 'set with the sky option',
       sky: 'set with the sky option',
@@ -40,6 +41,7 @@ export const structs = [
       resolve: 'a custom resolve needs the Slang compiler',
       firstPackedDraw: 'set by the stage',
       packedMotion: 'set by the stage',
+      rayShadows: 'browsers have no ray tracing',
       lastPass: 'draws with the graphics interface of C++',
       debugDraw: 'Renderer.debug has the shapes',
     },
@@ -187,7 +189,7 @@ export const classes = [
     cpp: 'engine::gpu::Pipeline', file: pipeline,
     methods: {
       Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
-      localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
+      localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'), rayShadows: skipped('browsers have no ray tracing'),
       diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', contactShadows: 'Renderer.stats', contactLamps: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
       editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', debugDrawStats: 'Debug.stats', lost: skipped('onError hears it'), loseDevice: skipped('device.destroy() does it'), memory: 'Renderer.memory', layerShown: skipped('effects.finish.layer takes a name'), shows: skipped('effects.finish.layer takes a name'), layerAfter: skipped('effects.finish.layer takes a name'), virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
       hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats', focusBlur: 'Renderer.stats',
@@ -305,7 +307,7 @@ const sounds = {
         stop: { to: 'Sounds.stop', overloads: 2 }, pause: { to: 'Sounds.pause', overloads: 2 }, resume: { to: 'Sounds.resume', overloads: 2 },
         volume: { to: 'Sounds.volume', overloads: 3 }, pitch: 'Sounds.pitch', treble: { to: 'Sounds.treble', overloads: 2 },
         music: { to: 'Sounds.music', overloads: 2 }, stopMusic: 'Sounds.stopMusic', layer: 'Sounds.layer', beat: 'Sounds.beat', move: { to: 'Sounds.move', overloads: 2 }, playing: 'Sounds.playing',
-        group: 'Sounds.group', duck: 'Sounds.duck', save: { to: 'Sounds.save', overloads: 2 }, blend: 'Sounds.blend', level: 'Sounds.level', measure: 'Sounds.measure',
+        group: 'Sounds.group', duck: 'Sounds.duck', hold: 'Sounds.hold', save: { to: 'Sounds.save', overloads: 2 }, blend: 'Sounds.blend', level: 'Sounds.level', measure: 'Sounds.measure',
         limit: { to: 'Sounds.limit', overloads: 3 }, priority: 'Sounds.priority', listen: { to: 'Sounds.listen', overloads: 2 }, headphones: 'Sounds.headphones',
         rooms: { to: 'Sounds.rooms', overloads: 2 }, walls: 'Sounds.walls', restart: 'Sounds.restart', update: 'Sounds.update',
         state: 'Sounds.state', problems: 'Sounds.problems', voices: 'Sounds.voices', why: 'Sounds.why', json: 'Sounds.json',
@@ -402,6 +404,7 @@ const saves = {
 
 // The navigation module. See src/navigation.ts and native/navigation.cpp.
 const navigation = 'engine/navigation/navigation.hpp', crowd = 'engine/navigation/crowd.hpp', inScript = 'in src/navigation.ts';
+const space = 'engine/navigation/volume.hpp', flocks = 'engine/navigation/flock.hpp'; // See src/volume.ts.
 const ground = {
   given: true,
   alsoEnums: ['Is', 'Doing', 'Why'],
@@ -416,12 +419,19 @@ const ground = {
     { name: 'Go', cpp: 'engine::navigation::Go', file: crowd, skip: { on: 'GoOptions in src/navigation.ts has it' } },
     { name: 'CrowdSettings', cpp: 'engine::navigation::CrowdSettings', file: crowd },
     { name: 'Picture', cpp: 'engine::navigation::Picture', file: navigation },
+    { name: 'Room', cpp: 'engine::navigation::Room', file: space },
+    { name: 'VolumeSettings', cpp: 'engine::navigation::VolumeSettings', file: space },
+    { name: 'VolumeStats', cpp: 'engine::navigation::VolumeStats', file: space, state: true },
+    { name: 'FlyerSettings', cpp: 'engine::navigation::FlyerSettings', file: flocks },
+    { name: 'FlockSettings', cpp: 'engine::navigation::FlockSettings', file: flocks },
   ],
   otherStructs: {
     [navigation]: {
       Pose: 'position and rotation in Place', Triangles: 'Mesh in src/navigation.ts', Shape: inScript, Handle: inScript, Spot: inScript, Corner: inScript, Path: inScript, Hit: inScript, Refused: inScript, Report: inScript, Area: inScript,
     },
     [crowd]: { Agent: 'a class in src/navigation.ts', Crossing: inScript },
+    [space]: { Route: 'in src/volume.ts' },
+    [flocks]: { Flyer: 'a class in src/volume.ts' },
   },
   classes: [
     {
@@ -442,6 +452,20 @@ const ground = {
         Crowd: { to: 'NavigationMap.crowd', overloads: 2 }, add: 'Crowd.add', remove: 'Agent.remove', change: 'Agent.change', go: { to: 'Agent.go and Crowd.go', overloads: 2 }, follow: 'Agent.follow', stop: 'Agent.stop', place: 'Agent.place',
         update: 'Crowd.update', moved: 'Agent.moved', look: 'Crowd.look', agents: 'Crowd.agents', state: 'the fields of Agent', crossings: 'Crowd.crossings', waiting: 'Crowd.waiting', finish: 'Agent.finish', abort: 'Agent.abort',
         draw: 'Crowd.draw', save: 'Crowd.save', restore: 'Crowd.restore', id: skipped('Crowd.agent takes the number alone'),
+      },
+    },
+    {
+      cpp: 'engine::navigation::Volume', file: space,
+      methods: {
+        Volume: { to: 'NavigationMap.volume', overloads: 2 }, path: 'Volume.path', find: 'Volume.find', take: 'Volume.find', forget: skipped('an answer that nobody waits for costs one search'), fresh: 'Volume.fresh', reaches: 'Volume.reaches', nearest: 'Volume.nearest',
+        line: 'Volume.line', slide: 'Volume.slide', random: 'Volume.random', bake: 'Volume.bake', load: 'Volume.load', stream: 'Volume.stream', unload: 'Volume.unload', settings: skipped('the page gave them'), id: skipped('only tickets need it'), stats: 'Volume.stats', draw: 'Volume.draw',
+      },
+    },
+    {
+      cpp: 'engine::navigation::Flock', file: flocks,
+      methods: {
+        Flock: { to: 'Volume.flock', overloads: 2 }, add: 'Flock.add', remove: 'Flyer.remove', change: 'Flyer.change', go: { to: 'Flyer.go and Flock.go', overloads: 2 }, follow: 'Flyer.follow', stop: 'Flyer.stop', place: 'Flyer.place',
+        update: 'Flock.update', moved: 'Flyer.moved', flyers: 'Flock.flyers', state: 'the fields of Flyer', draw: 'Flock.draw', save: 'Flock.save', restore: 'Flock.restore', id: skipped('Flock.flyer takes the number alone'),
       },
     },
   ],

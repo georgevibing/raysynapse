@@ -38,7 +38,8 @@ struct alignas(16) Constants {
     std::array<CutawayData, maxCutaways> cutaways{}; // The turn of the grain is in shape.w.
     glm::vec4 contact{}; // Contact shadows: first word, width of the view, strength of the sun's, height with those of lamps.
     glm::vec4 contactLamps{-1}, contactStrengths{0}; // The lamps that have them, by their place in the list.
-    glm::vec4 spare[5]{};
+    glm::vec4 rays{0}; // Whether rays shade the sun, whether they shade those lamps, whether the maps still count too.
+    glm::vec4 spare[4]{};
 };
 static_assert(sizeof(Constants) == 1024 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, screen) == 352 && offsetof(Constants, finishTone) == 512 &&
@@ -77,6 +78,7 @@ inline Constants mirrorConstants(Constants frame, const Mirror& m, const Reflect
     frame.clear = m.equation();
     frame.cutaways = {}; // A mirror shows the whole roof.
     frame.contact = {};  // The shade belongs to the pixels of the view itself.
+    frame.rays = {};
     return frame;
 }
 
@@ -366,6 +368,36 @@ inline ContactPlan contactView(Constants& frame, const Effects& effects, Contact
         frame.contactStrengths[int(i)] = settings.strength * lamps.lamps[i].strength;
     }
     return contactPlan(frame.vp, eye, width, height, reverse, first, glm::vec3(frame.direction), shown.sun, lamps, shown.lamps, settings);
+}
+// The same for ray-traced shadows, which lie in the same words.
+inline ContactLights raysShown(const Effects& effects, const Constants& frame, std::span<const uint32_t> pages) {
+    const auto& r = effects.rayShadows;
+    if (!r.enabled || effects.jointFiltering || effects.finish.debug == Finish::layers || frame.filter.w < 0)
+        return {};
+    return {glm::any(glm::greaterThan(glm::vec3(frame.radiance), glm::vec3(0))), r.lamps > 0 && contactPages(pages)};
+}
+inline RayFrame rayView(Constants& frame, const Effects& effects, ContactLights shown, std::span<const uint32_t> lights,
+                        std::span<const uint32_t> pages, unsigned width, unsigned height, bool reverse, unsigned first, bool mapped, unsigned& count) {
+    const auto& settings = effects.rayShadows;
+    const glm::vec3 eye(frame.eyeTime);
+    const auto lamps = shown.lamps ? contactLamps(lights, pages, frame.vp, eye, width, height, settings.lamps) : ContactLamps{};
+    auto f = rayFrame(frame.vp, eye, width, height, reverse, first);
+    f.settle = {.001f, float(settings.rays), settings.rays > 32 ? 0.f : 1.f, 1};
+    auto& n = f.layout.w;
+    if (shown.sun) // The width of the sun is that of the soft filter.
+        f.lights[n++] = {{glm::normalize(glm::vec3(frame.direction)), 0}, {frame.filter.w / frame.filter.x, 0, 0, 0}};
+    count = lamps.count;
+    if (!shown.sun && !count)
+        return f;
+    frame.contact = {float(first), float(width), shown.sun ? 1 : 0, lamps.count ? float(height) : 0};
+    frame.rays = {shown.sun ? 1 : 0, lamps.count ? 1 : 0, mapped ? 1 : 0, 0};
+    for (unsigned i = 0; i < lamps.count; ++i) {
+        const auto& lamp = lamps.lamps[i];
+        frame.contactLamps[int(i)] = float(lamp.id);
+        frame.contactStrengths[int(i)] = lamp.strength;
+        f.lights[n++] = {{lamp.position - eye, 1}, {0, lamp.radius, lamp.range, float(i + 1)}, lamp.cone};
+    }
+    return f;
 }
 void configureAtmosphere(Constants& frame, const Effects& effects);
 // With `hair` the sun map keeps precise depth. The usual depth steps by a thousandth of the map's range,

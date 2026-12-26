@@ -9,7 +9,7 @@ add_library(engine-recast OBJECT recast/Recast.cpp recast/RecastAlloc.cpp recast
 target_compile_features(engine-recast PRIVATE cxx_std_23)
 target_compile_definitions(engine-recast PRIVATE RC_DISABLE_ASSERTS)
 
-add_library(engine-navigation STATIC tile.cpp build.cpp map.cpp joined.cpp queries.cpp search.cpp overview.cpp crowd.cpp draw.cpp $<TARGET_OBJECTS:engine-recast>)
+add_library(engine-navigation STATIC tile.cpp build.cpp map.cpp joined.cpp queries.cpp search.cpp overview.cpp crowd.cpp draw.cpp volume.cpp fly.cpp flock.cpp $<TARGET_OBJECTS:engine-recast>)
 add_library(engine::navigation ALIAS engine-navigation)
 target_link_libraries(engine-navigation PUBLIC engine::render)
 target_compile_definitions(engine-navigation PRIVATE RC_DISABLE_ASSERTS)
@@ -24,7 +24,7 @@ if(NOT EMSCRIPTEN)
 endif()
 
 if(BUILD_TESTING)
-    foreach(test IN ITEMS tests crowd-tests)
+    foreach(test IN ITEMS tests crowd-tests volume-tests)
         add_executable(engine-navigation-${test} ${test}.cpp)
         target_link_libraries(engine-navigation-${test} PRIVATE engine::navigation)
         target_compile_options(engine-navigation-${test} PRIVATE ${warnings} $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>)

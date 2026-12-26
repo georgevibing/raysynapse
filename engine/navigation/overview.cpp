@@ -7,7 +7,7 @@
 namespace engine::navigation {
 using namespace detail;
 namespace {
-constexpr std::uint32_t overviewFile = 0x32564f52; // ROV2
+constexpr std::uint32_t overviewFile = 0x33564f52; // ROV3
 constexpr float heights = .25f; // Metres of a step in Floor.
 constexpr int cells = 8;        // Of a tile on a side, in Floor.
 constexpr float longest = 16;   // Metres of a gate. A longer one is cut in parts.
@@ -16,11 +16,11 @@ int down(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 Key regionOf(const Key& tile, int side) { return {down(tile.first, side), down(tile.second, side)}; }
 
 void note(Notes& n, Overview& o, Recipe& r) {
-    n(r.cell, r.rise, r.side, r.edge, r.radius, r.height, r.step, r.steep, r.outline, r.outlineHeight, r.longest, r.smallest, r.samples, r.sampleError, r.low, o.side);
+    n(r.cell, r.rise, r.side, r.edge, r.radius, r.height, r.step, r.steep, r.outline, r.outlineHeight, r.longest, r.smallest, r.samples, r.sampleError, r.low, r.across, r.down, r.up, r.farthest, o.side);
     o.gates.resize(n.count(o.gates.size(), 38));
     for (auto& g : o.gates)
         n(g.at, g.rooms, g.cost, g.both);
-    o.rooms.resize(n.count(o.rooms.size(), 12));
+    o.rooms.resize(n.count(o.rooms.size(), 13));
     for (auto& room : o.rooms) {
         n(room.region.first, room.region.second);
         room.gates.resize(n.count(room.gates.size(), 4));
@@ -28,11 +28,17 @@ void note(Notes& n, Overview& o, Recipe& r) {
             n(gate);
         const auto size = room.gates.size();
         room.costs.resize(size * size);
+        bool same = true; // Both ways cost as much, unless there are jumps.
+        for (std::size_t i = 0; i < size * size; ++i)
+            same &= room.costs[i] == room.costs[i % size * size + i / size];
+        n(same);
         for (std::size_t i = 0; i < size; ++i)
-            for (std::size_t k = i + 1; k < size; ++k) {
+            for (std::size_t k = same ? i + 1 : 0; k < size; ++k) {
                 float cost = room.costs[i * size + k] < never ? room.costs[i * size + k] : -1; // `never` is not a number for some platforms.
                 n(cost);
-                room.costs[i * size + k] = room.costs[k * size + i] = cost < 0 ? never : cost;
+                room.costs[i * size + k] = cost < 0 ? never : cost;
+                if (same)
+                    room.costs[k * size + i] = room.costs[i * size + k];
             }
         if (!n.good())
             return;
@@ -352,15 +358,35 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
         if (const auto& on = link.of(who.body); on.from != nobody && who.links >> link.set.kind & 1)
             if (const auto a = room(w.poly(on.from).piece), b = room(w.poly(on.to).piece); a != nobody && b != nobody && a != b)
                 gate(a, b, on.start, on.end, (link.set.wait + link.set.seconds) * who.speed, link.set.both);
+    // Of all jumps from one room to another one, that in the middle stands for the others.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<const Leap*>> jumps;
+    for (const auto& [key, slot] : tiles)
+        for (const auto leap : w.slots[slot].made)
+            if (const auto a = room(w.poly(w.leaps[leap].from).piece), b = room(w.poly(w.leaps[leap].to).piece); who.jumping < never && a != nobody && b != nobody && a != b)
+                jumps[{a, b}].push_back(&w.leaps[leap]);
+    for (const auto& [rooms, all] : jumps) {
+        const auto middle = [](const std::array<glm::vec3, 2>& line) { return (line[0] + line[1]) * .5f; };
+        glm::vec3 whole(0);
+        for (const auto* leap : all)
+            whole += middle(leap->start);
+        const auto off = [&](const Leap* leap) { return length(middle(leap->start) - whole / float(all.size())); };
+        const auto* best = *std::ranges::min_element(all, {}, off);
+        gate(rooms.first, rooms.second, middle(best->start), middle(best->end), best->seconds * who.jumping * who.speed, false);
+    }
     for (std::uint32_t number = 0; number < o.rooms.size(); ++number) {
         auto& one = o.rooms[number];
         const auto size = one.gates.size();
         one.costs.assign(size * size, never);
         const auto at = [&](std::size_t i) { return o.gates[one.gates[i]].at[o.gates[one.gates[i]].rooms[0] == number ? 0 : 1]; };
+        const bool same = jumps.empty(); // Both ways are as long.
         for (std::size_t i = 0; i < size; ++i)
-            for (std::size_t k = i + 1; k < size; ++k)
-                if (const auto path = w.path({at(i), 0}, {at(k), 0}, who, {.side = .5f, .up = 1, .down = 1}); path.is == Is::complete)
-                    one.costs[i * size + k] = one.costs[k * size + i] = path.seconds * who.speed;
+            for (std::size_t k = same ? i + 1 : 0; k < size; ++k)
+                if (i != k)
+                    if (const auto path = w.path({at(i), 0}, {at(k), 0}, who, {.side = .5f, .up = 1, .down = 1}); path.is == Is::complete) {
+                        one.costs[i * size + k] = path.seconds * who.speed;
+                        if (same)
+                            one.costs[k * size + i] = one.costs[i * size + k];
+                    }
     }
     Notes n;
     auto kind = overviewFile;

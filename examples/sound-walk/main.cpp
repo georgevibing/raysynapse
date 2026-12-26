@@ -125,6 +125,7 @@ struct Walk {
         sounds.level(sound::groups::music, -26);
         (void)sounds.duck(sound::groups::music, sound::groups::speech);
         (void)sounds.duck(sound::groups::effects, sound::groups::speech, {.volume = .6f});
+        (void)sounds.hold(sound::groups::effects, sound::decibels(-5)); // Claps and sparks do not press the music.
         sounds.rooms({{.at = {0, 2, -18}, .half = {7.6f, 2, 5.8f}, .blend = 2, .room = {.seconds = 2.6f, .volume = .5f, .treble = 4500, .size = 14}}});
         sounds.walls([](const vec3& from, const vec3& to) {
             if (freeWay(from, to) >= 1)
@@ -360,6 +361,7 @@ class SoundWalk final : public host::Game {
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
         raster::bloom(effects, false);
         effects.contactShadows.enabled = raster::level().contactShadows;
+        effects.rayShadows.enabled = raster::level().rayShadows;
         const float flicker = 1 + .16f * std::sin(time * 11) + .1f * std::sin(time * 23);
         const std::array lamps{render::lights::Light{.position = fireAt + vec3(0, .8f, 0), .range = 14, .intensity = vec3(46, 18, 5) * flicker, .radius = .2f},
                                render::lights::Light{.position = {0, 3.5f, -18}, .range = 16, .intensity = {34, 25, 16}, .radius = .2f},

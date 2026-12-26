@@ -42,6 +42,8 @@ struct Walker {
     Path path;
     std::size_t next = 0;     // The corner that it walks to.
     std::vector<float> after; // Metres from each corner to the end.
+    std::size_t aside = 0;    // Up to this corner it goes around people who stand.
+    bool leans = false;       // There is no way around them. It walks on, and they make way.
     std::uint32_t ticket = 0;
     std::uint64_t since = 0; // The step in which it got that.
     bool direct = false; // The path is the first idea, until the answer is there.
@@ -87,7 +89,8 @@ struct Walkers {
     std::map<std::uint32_t, std::uint32_t> held; // By link: those of LinkData::queue that are from here.
     std::optional<glm::vec3> eye;
     std::vector<std::pair<std::uint64_t, std::uint32_t>> grid;
-    std::vector<const MarkData*> fresh; // Obstacles that are not in the ground yet.
+    std::vector<const MarkData*> fresh; // Obstacles that are not in the ground yet, and
+    std::vector<const MarkData*> lately; // those that some jumps do not know of.
     float cell = 1;
     std::uint32_t round = 0;
 
@@ -118,7 +121,8 @@ struct Walkers {
         if (w.doing == Doing::crossing)
             return 1000;
         // Whoever is held up gets the right of way. It is clearly unequal, and dealt again every two seconds, so that no two face each other for long.
-        const float own = w.held > 1 ? w.set.weight * float(2u << ((w.number + round * 7919) * 2654435761u >> 16) % 5) : w.set.weight;
+        // On its way around people who stand nobody has to make way.
+        const float own = w.held > 1 && !detours(w) ? w.set.weight * float(2u << ((w.number + round * 7919) * 2654435761u >> 16) % 5) : w.set.weight;
         return w.doing == Doing::going || w.doing == Doing::waiting ? own : own * 2; // One walks around somebody who stands.
     }
 
@@ -241,7 +245,7 @@ struct Walkers {
     }
     void accept(Walker& w, Path&& path, const Place& aim) {
         leave(w);
-        w.path = std::move(path), w.next = 1, w.direct = false, w.aim = aim;
+        w.path = std::move(path), w.next = 1, w.aside = 0, w.direct = false, w.aim = aim;
         w.after.assign(w.path.corners.size(), 0);
         for (std::size_t i = w.path.corners.size(); i-- > 1;)
             w.after[i - 1] = w.after[i] + between(cornerOf(w.path, i), cornerOf(w.path, i - 1));
@@ -255,7 +259,7 @@ struct Walkers {
     }
     void rest(Walker& w, Doing doing) {
         leave(w);
-        w.doing = doing, w.post = w.at, w.next = 0, w.held = 0, w.progress = 1, w.left = 0, w.party = 0;
+        w.doing = doing, w.post = w.at, w.next = 0, w.aside = 0, w.held = 0, w.progress = 1, w.left = 0, w.party = 0, w.leans = false;
         w.path = {};
         forget(w);
     }
@@ -313,23 +317,26 @@ struct Walkers {
         cell = std::clamp(cell, .5f, 64.f);
         grid.clear();
         for (std::uint32_t i = 0; i < all.size(); ++i)
-            grid.emplace_back(place(cellX(all[i]), int(std::floor(all[i].at.z / cell))), i);
+            grid.emplace_back(place(cellX(all[i]), int(std::floor(spot(all[i]).z / cell))), i);
         detail::sort(grid);
     }
-    int cellX(const Walker& w) const { return int(std::floor(w.at.x / cell)) + int(w.space) * spaceApart; } // Every space has its own cells.
+    // Where others have to mind it: whoever has jumped off is already where it lands.
+    static const glm::vec3& spot(const Walker& w) { return w.doing == Doing::crossing && w.crossed > .25f && w.path.corners[w.next].jumps ? w.path.corners[w.next + 1].local : w.at; }
+    int cellX(const Walker& w) const { return int(std::floor(spot(w).x / cell)) + int(w.space) * spaceApart; } // Every space has its own cells.
     static std::uint64_t place(int x, int z) { return std::uint64_t(std::uint32_t(x) ^ 0x80000000u) << 32 | (std::uint32_t(z) ^ 0x80000000u); }
     void neighbours(Walker& w, std::uint32_t self) {
         w.nears = 0;
-        const int cx = cellX(w), cz = int(std::floor(w.at.z / cell));
+        const int cx = cellX(w), cz = int(std::floor(spot(w).z / cell));
         for (int x = cx - 1; x <= cx + 1; ++x) {
             auto at = std::ranges::lower_bound(grid, std::pair(place(x, cz - 1), 0u));
             for (const auto end = place(x, cz + 1); at != grid.end() && at->first <= end; ++at) {
                 if (at->second == self)
                     continue;
                 const auto& other = all[at->second];
-                const auto away = flat(other.at) - flat(w.at);
+                const auto &here = spot(w), &there = spot(other);
+                const auto away = flat(there) - flat(here);
                 float size = dot(away, away);
-                if (size > cell * cell || std::abs(other.at.y - w.at.y) > bodyOf(other.at.y > w.at.y ? w : other).height)
+                if (size > cell * cell || std::abs(there.y - here.y) > bodyOf(there.y > here.y ? w : other).height)
                     continue;
                 if (other.set.radius != w.set.radius) // A larger one is nearer than its middle.
                     size = std::sqrt(size) - (other.set.radius - w.set.radius), size = std::max(size, 0.f) * std::max(size, 0.f);
@@ -361,16 +368,16 @@ struct Walkers {
                 return (!hit.wall || length(flat(hit.at) - flat(way[i].at)) < .02f) && std::abs(hit.at.y - way[i].at.y) < step * 2;
             };
             if (w.polygon != nobody && (tick + w.number) % 3 == 0) {
-                while (w.next + 1 < way.size() && !way[w.next].link && sees(w.next + 1))
+                while (w.next + 1 < way.size() && !way[w.next].leaves() && (!detours(w) || passes(w, here, flat(way[w.next + 1].at))) && sees(w.next + 1))
                     ++w.next;
                 const auto through = [&](const Path& detour, std::size_t upTo) { // And from that corner on as before.
                     auto path = std::move(w.path);
                     path.corners.erase(path.corners.begin(), path.corners.begin() + std::ptrdiff_t(upTo));
                     path.corners.insert(path.corners.begin(), detour.corners.begin(), detour.corners.end() - 1);
                     path.polygons.insert(path.polygons.end(), detour.polygons.begin(), detour.polygons.end());
-                    const auto keep = std::tuple(w.why, w.last, w.direct);
+                    const auto keep = std::tuple(w.why, w.last, w.direct, w.aside >= upTo ? w.aside - upTo + detour.corners.size() - 1 : 0);
                     accept(w, std::move(path), w.aim);
-                    std::tie(w.why, w.last, w.direct) = keep;
+                    std::tie(w.why, w.last, w.direct, w.aside) = keep;
                 };
                 if (to(w.next) > .05f && !sees(w.next)) { // It was pushed aside.
                     const auto detour = m.path(placeOf(w), {way[w.next].at, w.space}, w.set.who, reach(w.set.who));
@@ -378,19 +385,19 @@ struct Walkers {
                         through(detour, w.next);
                     else if (!detour && !w.ticket)
                         ask(w);
-                } else if (w.next + 1 < way.size() && !way[w.next].link && dot(here - flat(way[w.next].at), flat(way[w.next].at - way[w.next - 1].at)) > 0) { // Too fast for the corner, and past it.
+                } else if (w.next + 1 < way.size() && !way[w.next].leaves() && dot(here - flat(way[w.next].at), flat(way[w.next].at - way[w.next - 1].at)) > 0) { // Too fast for the corner, and past it.
                     const auto detour = m.path(placeOf(w), {way[w.next + 1].at, w.space}, w.set.who, reach(w.set.who));
-                    if (detour && !std::ranges::any_of(detour.corners, [](const Corner& corner) { return bool(corner.link); }) && detour.length < to(w.next) + length(way[w.next + 1].at - way[w.next].at) - .05f)
+                    if (detour && !std::ranges::any_of(detour.corners, &Corner::leaves) && detour.length < to(w.next) + length(way[w.next + 1].at - way[w.next].at) - .05f)
                         through(detour, w.next + 1);
                 }
             }
-            while (w.next + 1 < w.path.corners.size() && !w.path.corners[w.next].link && to(w.next) < .05f)
+            while (w.next + 1 < w.path.corners.size() && !w.path.corners[w.next].leaves() && to(w.next) < .05f)
                 ++w.next;
             const auto& corner = w.path.corners[w.next];
             auto target = flat(corner.at);
             const bool last = w.next + 1 == w.path.corners.size();
             const float away = length(target - here);
-            if (!last && !corner.link && w.nears > 2) { // Many at one corner: each takes its own way around it.
+            if (!last && !corner.leaves() && w.nears > 2 && !detours(w)) { // Many at one corner: each takes its own way around it.
                 const auto in = unit(target - here), out = unit(flat(w.path.corners[w.next + 1].at) - target);
                 const auto outward = unit(in - out); // Away from what the way bends around.
                 const float lane = float(w.number * 2654435761u >> 24) / 255 * std::min(1.5f, .25f * float(w.nears));
@@ -401,6 +408,8 @@ struct Walkers {
             if (w.party)
                 if (const auto& party = marching[w.party]; party.count > 1) // Behind the others a little faster, ahead of them slower.
                     speed = std::min(w.set.speed * w.how.pace * 1.1f, party.speed * std::clamp(1 + (w.left - party.left / float(party.count)) * .15f, .5f, 1.15f));
+            if (w.leans || detours(w)) // Between people, and slower if they have to make way.
+                speed = std::min(speed, w.leans ? .7f : std::max(1.4f, speed * .6f));
             w.hurry = speed *= slower;
             if (last || corner.link) { // So that it can stop there.
                 const float room = std::max(0.f, away - (corner.link ? 0 : w.how.stop * .5f));
@@ -455,14 +464,20 @@ struct Walkers {
         for (std::size_t i = 0; i < std::min<std::size_t>(w.nears, most); ++i) {
             const auto& o = all[w.near[i].index];
             const float share = weight(o) / (mine + weight(o));
-            if (share < .02f || (stands && dot(o.velocity, o.velocity) < .01f))
+            const auto velocity = &spot(o) == &o.at ? o.velocity : glm::vec2(0);
+            if (share < .02f || (stands && &spot(o) == &o.at && dot(velocity, velocity) < .01f))
                 continue;
-            const auto at = flat(o.at) - here;
+            if ((w.leans && yields(o, w)) || (detours(w) && posted(o))) // Its way leads past them, or through.
+                continue;
+            const auto at = flat(spot(o)) - here;
             const float size = (body + o.set.radius) * 1.05f;
             const float mineToDo = std::max(share, .5f); // Whoever has the right of way cares later, and not less exactly.
-            others[count++] = {at, w.velocity * (1 / mineToDo - 1) + o.velocity, 1 / mineToDo, dot(at, at) - size * size, size, std::max(1.f, .5f / share)};
+            others[count++] = {at, w.velocity * (1 / mineToDo - 1) + velocity, 1 / mineToDo, dot(at, at) - size * size, size, std::max(1.f, .5f / share)};
         }
-        if (!count && w.walls.empty()) {
+        // Whoever runs up to a jump does not slow down before the edge.
+        const bool off = w.next && w.next < w.path.corners.size() && w.path.corners[w.next].jumps && length(flat(w.path.corners[w.next].at) - here) < std::max(1.f, w.set.speed * aheadWall);
+        const auto walls = std::span(w.walls).first(off ? 0 : w.walls.size());
+        if (!count && walls.empty()) {
             w.wanted = w.desired;
             return;
         }
@@ -494,7 +509,7 @@ struct Walkers {
             }
             if (count)
                 cost += set.sideways * side / float(count);
-            for (const auto& [a, b] : w.walls) {
+            for (const auto& [a, b] : walls) {
                 const auto edge = b - a;
                 const float into = -cross(edge, v);
                 if (into <= 0 || into * into < .2f * dot(edge, edge) * dot(v, v)) // One slides along a wall that is nearly beside.
@@ -537,6 +552,173 @@ struct Walkers {
         if (stands && dot(best, best) < .25f && score(glm::vec2(0), 1e30f) < least + .2f)
             best = glm::vec2(0); // Whoever stands does not shuffle.
         w.wanted = best;
+    }
+
+    // ---- Among people who stand ----
+    static bool detours(const Walker& w) { return w.next && w.next <= w.aside; }
+    static bool posted(const Walker& o) { return o.doing == Doing::standing || o.doing == Doing::arrived || o.doing == Doing::stopped; }
+    // Whether it lets somebody through who cannot get by. A weight of ten times as much stands firm, and 1000 always.
+    static bool yields(const Walker& o, const Walker& w) { return posted(o) && !o.set.driven && o.set.weight < std::min(w.set.weight * 10, 1000.f); }
+    static bool clear(glm::vec2 from, glm::vec2 to, glm::vec2 at, float room) { // Of a circle.
+        const auto way = to - from;
+        const auto off = from + way * std::clamp(dot(at - from, way) / std::max(dot(way, way), 1e-9f), 0.f, 1.f) - at;
+        return dot(off, off) >= room * room;
+    }
+    bool passes(const Walker& w, glm::vec2 from, glm::vec2 to) const {
+        return std::ranges::all_of(std::span(w.near).first(w.nears), [&](const Near& one) {
+            const auto& o = all[one.index];
+            return !posted(o) || clear(from, to, flat(o.at), o.set.radius + w.set.radius);
+        });
+    }
+    struct Post { // Somebody who stands, and how near one gets.
+        glm::vec2 at{0};
+        float room = 0, away = 0;
+    };
+    struct Spot { // Where a way around them can bend.
+        glm::vec2 at{0};
+        std::uint32_t polygon = nobody, from = nobody; // `from` is the one before.
+        float y = 0, gone = 1e30f;
+        bool done = false;
+    };
+    std::vector<Post> posts; // These are used in aroundThem().
+    std::vector<Spot> spots;
+    enum class Outcome { needless, found, shut };
+    // Looks for a way around those who stand within a few metres, to the furthest place on its way that it gets to.
+    Outcome aroundThem(Walker& w, bool all_) {
+        constexpr float reach_ = 4;
+        const auto& m = world();
+        const auto here = flat(w.at);
+        posts.clear();
+        const int cx = cellX(w), cz = int(std::floor(w.at.z / cell));
+        for (int x = cx - 1; x <= cx + 1; ++x) {
+            auto at = std::ranges::lower_bound(grid, std::pair(place(x, cz - 1), 0u));
+            for (const auto end = place(x, cz + 1); at != grid.end() && at->first <= end; ++at) {
+                const auto& o = all[at->second];
+                if (&o == &w || !posted(o) || (!all_ && yields(o, w)) || std::abs(o.at.y - w.at.y) > bodyOf(w).height)
+                    continue;
+                const float away = length(flat(o.at) - here), room = o.set.radius + w.set.radius;
+                if (away < reach_)
+                    posts.push_back({flat(o.at), std::min(room, away * .999f), away}); // They may touch already.
+            }
+        }
+        if (posts.empty())
+            return Outcome::needless;
+        std::ranges::stable_sort(posts, {}, &Post::away);
+        if (posts.size() > 10)
+            posts.resize(10);
+        const auto free = [&](glm::vec2 a, glm::vec2 b, float part = .999f) { return std::ranges::all_of(posts, [&](const Post& one) { return clear(a, b, one.at, one.room * part); }); };
+        // Its way, in pieces. The places to get to are behind the first one where somebody stands on it.
+        spots.assign(1, {here, w.polygon, nobody, w.at.y, 0, false});
+        const auto& way = w.path.corners;
+        std::vector<std::size_t> corner; // For each of these places, the corner of the way that follows.
+        std::size_t first = 0; // The first of them behind somebody.
+        bool met = false, tight = false;
+        float gone = 0;
+        auto last = here;
+        for (std::size_t i = w.next; i < way.size() && gone < reach_; ++i) {
+            const auto to = flat(way[i].at), from = last;
+            const float size = length(to - from);
+            const int pieces = std::max(1, int(std::ceil(size / .25f)));
+            for (int k = 1; k <= pieces && gone < reach_; ++k) {
+                const auto next = k == pieces ? to : from + (to - from) * (float(k) / float(pieces));
+                const bool open = free(last, next);
+                met |= !open, tight |= !free(last, next, 1.35f), gone += length(next - last);
+                if (!open && !first)
+                    first = spots.size();
+                if (free(next, next) && (!open || k == pieces || gone >= reach_))
+                    spots.push_back({next, nobody, nobody, 0, 1e30f, false}), corner.push_back(i);
+                last = next;
+            }
+            if (way[i].leaves())
+                break;
+        }
+        const auto goals = spots.size() - 1;
+        if (!tight || (!met && !goals))
+            return Outcome::needless;
+        first = std::max<std::size_t>(first, 1);
+        if (goals < first)
+            return Outcome::shut;
+        // Beside each of them, and at the corners of walls.
+        static constexpr float ring[3][2]{{1, 0}, {.8660254f, .5f}, {.5f, .8660254f}};
+        for (const auto& one : posts)
+            for (int k = 0; k < 12; ++k) {
+                glm::vec2 d(ring[k % 3][0], ring[k % 3][1]);
+                for (int quarter = k / 3; quarter; --quarter)
+                    d = turned(d);
+                const auto at = one.at + d * (one.room * 1.0355f); // So that the lines between them stay outside.
+                if (free(at, at))
+                    spots.push_back({at, nobody, nobody, 0, 1e30f, false});
+            }
+        std::array<std::uint32_t, 32> open{w.polygon};
+        std::size_t count = 1;
+        for (std::size_t i = 0; i < count; ++i)
+            for (const auto& side : m.sides(open[i])) {
+                if (side.corner == 1 && length(side.at - here) < reach_ && free(side.at, side.at) && std::ranges::none_of(std::span(spots).subspan(1), [&](const Spot& one) { return one.at == side.at; }))
+                    spots.push_back({side.at, nobody, nobody, 0, 1e30f, false});
+                if (side.to != nobody && count < open.size() && m.allows(m.poly(side.to), w.set.who) && std::find(open.begin(), open.begin() + std::ptrdiff_t(count), side.to) == open.begin() + std::ptrdiff_t(count))
+                    open[count++] = side.to;
+            }
+        const auto goal = spots[goals].at;
+        while (!spots[goals].done) {
+            std::size_t best = 0;
+            float least = 1e30f;
+            for (std::size_t i = 0; i < spots.size(); ++i)
+                if (const auto& one = spots[i]; !one.done && one.gone < 1e30f)
+                    if (const float cost = one.gone + length(goal - one.at); cost < least)
+                        least = cost, best = i;
+            if (least == 1e30f)
+                break;
+            spots[best].done = true;
+            const auto a = spots[best];
+            for (auto& b : spots) {
+                const float sum = a.gone + length(b.at - a.at);
+                if (b.done || sum >= b.gone || !free(a.at, b.at))
+                    continue;
+                auto polygon = a.polygon;
+                const auto hit = m.walk(polygon, a.at, b.at, w.set.who);
+                if (!hit.wall && std::abs(hit.at.y - a.y) < bodyOf(w).height * .5f)
+                    b.gone = sum, b.from = std::uint32_t(best), b.polygon = polygon, b.y = hit.at.y;
+            }
+        }
+        std::size_t end = goals;
+        while (end >= first && !spots[end].done)
+            --end;
+        if (end < first)
+            return Outcome::shut;
+        const auto on = world().handle(w.space);
+        std::vector<Corner> bent;
+        for (auto i = std::uint32_t(end); i != nobody; i = spots[i].from) {
+            const glm::vec3 at(spots[i].at.x, spots[i].y, spots[i].at.y);
+            bent.push_back({at, {}, on, at});
+        }
+        std::ranges::reverse(bent);
+        auto path = std::move(w.path);
+        for (std::size_t i = 1; i < bent.size(); ++i) {
+            auto polygon = spots[0].polygon;
+            for (const auto& one : spots)
+                if (one.done && one.at == flat(bent[i - 1].at))
+                    polygon = one.polygon;
+            (void)m.walk(polygon, flat(bent[i - 1].at), flat(bent[i].at), w.set.who, &path.polygons);
+        }
+        const auto then = corner[end - 1];
+        const auto bends = bent.size() - 1;
+        if (flat(bent.back().at) == flat(path.corners[then].at)) // That corner itself, maybe with a link.
+            bent.pop_back();
+        bent.insert(bent.end(), path.corners.begin() + std::ptrdiff_t(then), path.corners.end());
+        path.corners = std::move(bent);
+        const auto keep = std::tuple(w.why, w.direct);
+        accept(w, std::move(path), w.aim);
+        std::tie(w.why, w.direct) = keep, w.aside = bends;
+        return Outcome::found;
+    }
+    // Held up for a while by people who stand. It goes around them, and if there is no way around it goes on through
+    // those who let it.
+    void squeeze(Walker& w) {
+        if (w.polygon == nobody || !w.next || w.next >= w.path.corners.size())
+            return;
+        if (w.held < 10 && w.left < w.how.stop + w.set.radius * 8) // So near to its goal it may be there already. See finish().
+            return;
+        w.leans = aroundThem(w, true) == Outcome::shut && aroundThem(w, false) != Outcome::shut;
     }
 
     void edges(Walker& w) { // The walls near to it.
@@ -583,20 +765,7 @@ struct Walkers {
         for (const auto* mark : fresh) {
             if (mark->space != w.space)
                 continue;
-            const auto inside = [&](glm::vec2 p) {
-                const auto& shape = mark->mark;
-                if (w.at.y > shape.high || w.at.y + bodyOf(w).height < shape.low)
-                    return false;
-                if (shape.outline.empty())
-                    return length(p - shape.centre) < shape.radius + w.set.radius;
-                for (std::size_t i = 0; i < shape.outline.size(); ++i) {
-                    const auto a = shape.outline[i], edge = shape.outline[(i + 1) % shape.outline.size()] - a;
-                    if (cross(edge, p - a) < -w.set.radius * length(edge))
-                        return false;
-                }
-                return true;
-            };
-            if (inside(to) && !inside(flat(w.at)))
+            if (covers(mark->mark, w, to, w.at.y) && !covers(mark->mark, w, flat(w.at), w.at.y))
                 return;
         }
         if (parked(w))
@@ -657,8 +826,179 @@ struct Walkers {
         const auto first = std::ranges::find_if(path.corners, [](const Corner& corner) { return bool(corner.link); });
         return first != path.corners.end() && first->link == w.path.corners[w.next].link && length(first->at - w.path.corners[w.next].at) < .01f;
     }
+    // Others jump from the same place, or somebody stands there. Along the edge there may be room beside them.
+    void spread(Walker& w) {
+        const auto& m = world();
+        auto &from = w.path.corners[w.next], &to = w.path.corners[w.next + 1];
+        const auto* leap = m.leapAt({from.local, w.space}, {to.local, w.space}, w.set.who.body);
+        if (!leap)
+            return;
+        const auto edge = leap->start[1] - leap->start[0];
+        const float size = length(flat(edge)), own = length(flat(from.at) - flat(w.at));
+        if (size < w.set.radius * .5f)
+            return;
+        const auto wait = [&](glm::vec2 x, glm::vec3 lands) { // Seconds, about: for those who go first there, and to get there.
+            float sum = length(x - flat(w.at)) / std::max(w.set.speed, .1f) + (busy(w, lands) ? 1.f : 0.f);
+            for (const auto& one : std::span(w.near).first(w.nears)) {
+                const auto& o = all[one.index];
+                const float room = (o.set.radius + w.set.radius) * 1.05f;
+                if (o.doing == Doing::standing || o.doing == Doing::arrived || o.doing == Doing::stopped)
+                    sum += length(flat(o.at) - x) < room ? 100.f : 0.f;
+                else if (o.next && o.next < o.path.corners.size() && o.path.corners[o.next].jumps && length(flat(o.path.corners[o.next].at) - x) < room) {
+                    const float away = o.doing == Doing::crossing ? -1 : length(flat(o.path.corners[o.next].at) - flat(o.at));
+                    if (o.doing == Doing::crossing)
+                        sum += std::max(0.f, .5f - o.crossed);
+                    else if (away != own ? away < own : o.number < w.number)
+                        sum += .6f;
+                }
+            }
+            return sum;
+        };
+        const float now = dot(flat(from.at - leap->start[0]), flat(edge)) / (size * size), part = w.set.radius / size;
+        float best = now, least = wait(flat(from.at), to.at) - .3f; // It does not change its mind for little.
+        for (int k = 1; float(k) * part <= 1; ++k)
+            for (const float t : {now + float(k) * part, now - float(k) * part})
+                if (t >= 0 && t <= 1)
+                    if (const float cost = wait(flat(leap->start[0] + edge * t), leap->end[0] + (leap->end[1] - leap->end[0]) * t); cost < least)
+                        best = t, least = cost;
+        if (best == now)
+            return;
+        const auto on = [&](std::uint32_t polygon, glm::vec3 at) { return glm::vec3(at.x, m.height(polygon, flat(at)), at.z); };
+        from.at = from.local = on(leap->from, leap->start[0] + edge * best), to.at = to.local = on(leap->to, leap->end[0] + (leap->end[1] - leap->end[0]) * best);
+    }
+    // Whether somebody is where it would land, or is about to be, or something was put there.
+    bool busy(const Walker& w, glm::vec3 at) const {
+        const int cx = int(std::floor(at.x / cell)) + int(w.space) * spaceApart, cz = int(std::floor(at.z / cell));
+        for (int x = cx - 1; x <= cx + 1; ++x) {
+            auto one = std::ranges::lower_bound(grid, std::pair(place(x, cz - 1), 0u));
+            for (const auto end = place(x, cz + 1); one != grid.end() && one->first <= end; ++one) {
+                const auto& o = all[one->second];
+                const float room = o.set.radius + w.set.radius;
+                if (&o == &w)
+                    continue;
+                if (o.doing == Doing::crossing) {
+                    if (const auto& way = o.path.corners; way[o.next].jumps && o.crossed < .55f && o.space == w.space && length(way[o.next + 1].local - at) < room)
+                        return true;
+                } else if (std::abs(o.at.y - at.y) < bodyOf(w).height && length(flat(o.at) + o.velocity * .4f - flat(at)) < room * .9f)
+                    return true; // It will be there still, or just then.
+            }
+        }
+        return false;
+    }
+    static bool covers(const Mark& shape, const Walker& w, glm::vec2 p, float y, float height) {
+        if (y > shape.high || y + height < shape.low)
+            return false;
+        if (shape.outline.empty())
+            return length(p - shape.centre) < shape.radius + w.set.radius;
+        for (std::size_t i = 0; i < shape.outline.size(); ++i) {
+            const auto a = shape.outline[i], edge = shape.outline[(i + 1) % shape.outline.size()] - a;
+            if (cross(edge, p - a) < -w.set.radius * length(edge))
+                return false;
+        }
+        return true;
+    }
+    bool covers(const Mark& shape, const Walker& w, glm::vec2 p, float y) const { return covers(shape, w, p, y, bodyOf(w).height); }
+    // Whether a body that stands there, as wide as that, touches the part of a triangle between two heights.
+    static bool meets(const Triangle& t, glm::vec2 p, float radius, float low, float high) {
+        const auto &a = t.points[0], &b = t.points[1], &c = t.points[2];
+        const auto least = glm::min(a, glm::min(b, c)), most = glm::max(a, glm::max(b, c));
+        if (most.y < low || least.y > high || least.x > p.x + radius || most.x < p.x - radius || least.z > p.y + radius || most.z < p.y - radius)
+            return false;
+        std::array<glm::vec3, 5> all{a, b, c}, kept{};
+        std::size_t count = 3;
+        for (const float side : {1.f, -1.f}) { // What is above the one height and below the other.
+            const float limit = side > 0 ? low : high;
+            std::size_t left = 0;
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto from = all[i], to = all[(i + 1) % count];
+                const float in = (from.y - limit) * side, next = (to.y - limit) * side;
+                if (in >= 0)
+                    kept[left++] = from;
+                if ((in >= 0) != (next >= 0))
+                    kept[left++] = from + (to - from) * (in / (in - next));
+            }
+            all = kept, count = left;
+        }
+        bool toLeft = false, toRight = false;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto from = flat(all[i]), edge = flat(all[(i + 1) % count]) - from;
+            const float size = dot(edge, edge), turned = cross(edge, p - from);
+            if (length(from + edge * (size > 0 ? std::clamp(dot(p - from, edge) / size, 0.f, 1.f) : 0) - p) < radius)
+                return true;
+            toLeft |= turned > 0, toRight |= turned < 0;
+        }
+        return count > 2 && toLeft != toRight;
+    }
+    // Something was put in its way just now, and the jumps do not know it yet.
+    bool shut(const Walker& w, const Corner& from, const Corner& to) const {
+        auto& m = world();
+        if (lately.empty() && m.recent.empty())
+            return false;
+        const auto &a = from.local, &b = to.local;
+        const float radius = w.set.radius, tall = bodyOf(w).height, step = bodyOf(w).step;
+        const int count = std::max(8, int(length(flat(b - a)) / radius) + 1);
+        const auto low = glm::min(a, b) - radius, high = glm::max(a, b) + glm::vec3(radius, from.top + tall, radius);
+        const auto along = [&](const auto& hits) {
+            for (int i = 1; i <= count; ++i)
+                if (hits(thrown(a, b, from.top, float(i) / float(count))))
+                    return true;
+            return false;
+        };
+        for (const auto* mark : lately)
+            if (mark->space == w.space && along([&](glm::vec3 feet) { return covers(mark->mark, w, flat(feet), feet.y + .05f); }))
+                return true;
+        for (const auto number : m.recent)
+            if (const auto at = m.grounds.find(number); at != m.grounds.end())
+                if (const auto& ground = at->second; ground.space == w.space && !(ground.low.x > high.x || ground.low.y > high.y || ground.low.z > high.z || ground.high.x < low.x || ground.high.y < low.y || ground.high.z < low.z))
+                    for (const auto& t : ground.triangles) {
+                        const auto least = glm::min(t.points[0], glm::min(t.points[1], t.points[2])), most = glm::max(t.points[0], glm::max(t.points[1], t.points[2]));
+                        if (least.x > high.x || least.y > high.y || least.z > high.z || most.x < low.x || most.y < low.y || most.z < low.z)
+                            continue;
+                        if (along([&](glm::vec3 feet) { return meets(t, flat(feet), radius, feet.y + step, feet.y + tall); }))
+                            return true;
+                    }
+        return false;
+    }
+    void jumping(Walker& w, float dt) {
+        auto& m = world();
+        auto &from = w.path.corners[w.next], &to = w.path.corners[w.next + 1];
+        if (w.doing == Doing::crossing) {
+            if (!w.set.crosses)
+                return;
+            const float seconds = secondsOf(from.local, to.local, from.top);
+            const auto curve = [&] { return thrown(from.local, to.local, from.top, seconds > 0 ? std::min(1.f, w.crossed / seconds) : 1); };
+            const auto old = w.at, beside = old - curve(); // It took off a little beside the place, and is on the curve soon.
+            w.crossed += dt;
+            const float t = seconds > 0 ? std::min(1.f, w.crossed / seconds) : 1;
+            w.at = curve() + (t < 1 ? beside * std::max(0.f, 1 - dt / .1f) : glm::vec3(0));
+            w.velocity = dt > 0 ? (flat(w.at) - flat(old)) / dt : glm::vec2(0);
+            if (t >= 1)
+                land(w, {to.local, w.space});
+            return;
+        }
+        if (length(flat(from.at) - flat(w.at)) > 3)
+            return;
+        if ((tick + w.number) % 4 == 0)
+            spread(w);
+        // From the place whose curve was tested, or it could touch the edge. In a crowd nearly there has to do.
+        if (length(flat(from.at) - flat(w.at)) > (w.held < .5f ? .05f : std::max(.15f, w.set.radius * .75f)) || std::abs(from.at.y - w.at.y) > bodyOf(w).step)
+            return;
+        if (!m.leapAt({from.local, w.space}, {to.local, w.space}, w.set.who.body)) {
+            if (!w.ticket)
+                ask(w);
+            return;
+        }
+        if (shut(w, from, to) || (w.held < 3 && busy(w, to.local))) {
+            w.doing = Doing::waiting;
+            return;
+        }
+        w.doing = Doing::crossing, w.crossed = 0, w.held = 0, w.wanted = glm::vec2(0);
+        crossings.push_back({{w.number, id}, w.set.tag, {}, 0, m.seenFrom(0, {from.local, w.space}), m.seenFrom(0, {to.local, w.space}), secondsOf(from.local, to.local, from.top), true, from.top});
+    }
     void crossing(Walker& w, float dt) {
         auto& m = world();
+        if (w.next < w.path.corners.size() && w.path.corners[w.next].jumps)
+            return jumping(w, dt);
         if (w.next >= w.path.corners.size() || !w.path.corners[w.next].link)
             return;
         const auto link = w.path.corners[w.next].link;
@@ -713,7 +1053,7 @@ struct Walkers {
         std::erase_if(use.queue, [&](const auto& one) { return one.first == w.number; });
         ++use.count, use.back = back;
         w.doing = Doing::crossing, w.crossed = 0, w.back = back, w.held = 0, w.velocity = w.wanted = glm::vec2(0);
-        crossings.push_back({{w.number, id}, w.set.tag, link, data.set.kind, m.seenFrom(0, cornerOf(w.path, w.next)), m.seenFrom(0, cornerOf(w.path, w.next + 1)), data.set.seconds});
+        crossings.push_back({{w.number, id}, w.set.tag, link, data.set.kind, m.seenFrom(0, cornerOf(w.path, w.next)), m.seenFrom(0, cornerOf(w.path, w.next + 1)), data.set.seconds, false, 0});
     }
     bool present(const Use& use, bool back, std::uint32_t link) { // Whether somebody of that side is really there.
         return std::ranges::any_of(use.queue, [&](const auto& one) {
@@ -741,7 +1081,7 @@ struct Walkers {
         }
     }
     void land(Walker& w, const Place& at) {
-        release(w);
+        release(w), forget(w); // What it asked before it left the ground begins at the other end.
         enter(w, at.space);
         w.at = at.at, w.doing = Doing::going, w.walled = glm::vec2(1e9f);
         settle(w);
@@ -791,10 +1131,13 @@ struct Walkers {
         dt = std::min(dt, .1f);
         keepUp();
         round = std::uint32_t(tick / std::uint64_t(2 / dt + .5f));
-        fresh.clear();
+        fresh.clear(), lately.clear();
         for (const auto& [number_, mark] : m.marks)
-            if (mark.what == 'o' && mark.batch > m.reached)
-                fresh.push_back(&mark);
+            if (mark.what != 'z' && (mark.batch > m.reached || mark.turn > m.turnsDone)) {
+                lately.push_back(&mark);
+                if (mark.what == 'o' && mark.batch > m.reached)
+                    fresh.push_back(&mark);
+            }
         if (std::exchange(seen, m.changes) != m.changes)
             for (auto& w : all) {
                 if (w.doing == Doing::crossing)
@@ -818,7 +1161,8 @@ struct Walkers {
                 else if (const auto& whom = all[at->second]; w.doing != Doing::crossing) {
                     const float apart = length(flat(seenBy(w, placeOf(whom))) - flat(w.at)) - w.distance;
                     w.asked += dt;
-                    if (w.doing != Doing::going && w.doing != Doing::waiting ? apart > .5f : between(placeOf(whom), w.goal) > std::max(.3f, apart * .1f) && w.asked > .25f)
+                    const bool left_ = between(placeOf(whom), w.goal) > std::max(.3f, apart * .1f), rests = w.doing != Doing::going && w.doing != Doing::waiting;
+                    if (rests ? apart > .5f && (w.why == Why::nothing || left_ || w.asked > 2) : left_ && w.asked > .25f) // As near as it gets it stays, and tries again now and then.
                         depart(w, placeOf(whom), {.stop = w.distance, .pace = 1}), w.asked = 0;
                 }
             }
@@ -905,13 +1249,18 @@ struct Walkers {
             return true;
         auto polygon = w.polygon;
         under.clear();
-        (void)m.walk(polygon, flat(w.at), flat(w.at) + unit(w.wanted) * std::max(length(w.wanted) * .3f, w.set.radius), w.set.who, &under);
+        const float sight = std::max(length(w.wanted) * .3f, w.set.radius) + (detours(w) ? w.set.radius : 0); // Around people it may get there from the side.
+        (void)m.walk(polygon, flat(w.at), flat(w.at) + unit(w.wanted) * sight, w.set.who, &under);
         return std::ranges::any_of(under, low);
     }
     void finish(Walker& w, float dt) {
         w.crouched = ducks(w);
-        if (w.doing != Doing::crossing && !w.set.driven)
-            w.velocity = (flat(w.at) - w.before) / dt; // What it really did.
+        if (w.doing != Doing::crossing && !w.set.driven) { // What it really did. But far out, what is added in a small step is lost in the numbers of its place.
+            const auto did = (flat(w.at) - w.before) / dt;
+            const float finest = 2.5e-7f * std::max(std::abs(w.at.x), std::abs(w.at.z)) / dt;
+            if (w.set.acceleration * dt > finest * 4 || !(length(did - w.velocity) < finest))
+                w.velocity = did;
+        }
         const float speed = length(w.velocity);
         if (speed > .1f) { // Turns to where it goes, by no more than it can.
             const auto to = w.velocity / speed;
@@ -935,8 +1284,12 @@ struct Walkers {
         const float was = w.held;
         w.held = w.progress < .2f ? w.held + dt : std::max(0.f, w.held - 3 * dt);
         // Every four seconds it asks whether to go around. Without a link ahead there is nothing new to hear.
-        if (!w.ticket && w.doing == Doing::going && std::floor(w.held / 4) > std::floor(was / 4) && (was < 4 || std::ranges::any_of(w.path.corners, [](const Corner& corner) { return bool(corner.link); })))
+        if (!w.ticket && w.doing == Doing::going && std::floor(w.held / 4) > std::floor(was / 4) && (was < 4 || std::ranges::any_of(w.path.corners, &Corner::leaves)))
             ask(w);
+        if (w.held >= 2 && w.doing == Doing::going && std::floor(w.held) > std::floor(was))
+            squeeze(w);
+        else if (w.held == 0)
+            w.leans = false;
         if (w.next + 1 != w.path.corners.size() || w.direct || between(w.aim, target(w)) > .01f)
             return;
         const float away = length(flat(w.path.corners.back().at) - flat(w.at));
@@ -1001,7 +1354,7 @@ struct Walkers {
     void show(std::uint32_t i) {
         const auto& w = all[i];
         auto& out = agents[i];
-        out = {{w.number, id}, w.set.tag, w.at, lift(w.velocity), lift(w.wanted), lift(w.facing), w.returning ? w.was : w.doing, w.why, w.returning ? 0 : w.left, w.held, {}, w.crouched};
+        out = {{w.number, id}, w.set.tag, w.at, lift(w.velocity), lift(w.wanted), lift(w.facing), w.returning && w.doing != Doing::crossing ? w.was : w.doing, w.why, w.returning ? 0 : w.left, w.held, {}, w.crouched};
         if (w.space) {
             const auto& s = world().spaces[w.space];
             out.at = World::outOf(s, w.at), out.velocity = s.turn * out.velocity, out.wanted = s.turn * out.wanted, out.facing = s.turn * out.facing, out.on = world().handle(w.space);

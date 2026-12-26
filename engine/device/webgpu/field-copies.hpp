@@ -1,5 +1,6 @@
 #pragma once
 
+#include "own.hpp"
 #include "../pipeline.hpp"
 #include <webgpu/webgpu_cpp.h>
 #include <algorithm>
@@ -18,7 +19,7 @@ class FieldCopies {
         std::shared_ptr<std::atomic<Result>> status;
         gpu::FieldCopy ticket{};
 
-        void encode(const wgpu::Device& device, const wgpu::CommandEncoder& encoder,
+        void encode(const Device& device, const wgpu::CommandEncoder& encoder,
                     const wgpu::Buffer& source, gpu::FieldCopy request) {
             if (!staging) {
                 constexpr auto maxBytes = uint64_t(gpu::FieldCopy::maxRecords) * sizeof(glm::vec4);

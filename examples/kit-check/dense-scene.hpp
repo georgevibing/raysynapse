@@ -190,8 +190,9 @@ inline void report(const gpu::Pipeline& pipeline) {
 // With packs that have clusters it also writes clusters-<shot>-<frame>.png. With `film` it writes the first 60
 // frames of each shot as they play, to compare what changes from one to the next. With `pair` it writes only two
 // kinds, every triangle: plain-*.png and contact-*.png without and with contact shadows, or near-*.png and wide-*.png
-// without and with the wide sun maps, both with contact shadows.
-enum class Pair { none, contact, wide };
+// without and with the wide sun maps, both with contact shadows. `rays` writes both-*.png with maps and contact shadows,
+// rays-*.png with ray-traced shadows and truth-*.png with 256 rays for every pixel and no filter.
+enum class Pair { none, contact, wide, rays };
 inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool film, float detail, Pair pair = Pair::none) {
     Town town(folder, folder);
     town.stage.detail(detail);
@@ -200,13 +201,18 @@ inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool 
     const float usual = town.stage.detail();
     const auto kinds = pair == Pair::contact ? std::vector<std::string>{"plain", "contact"}
                        : pair == Pair::wide  ? std::vector<std::string>{"near", "wide"}
+                       : pair == Pair::rays  ? std::vector<std::string>{"both", "rays", "truth"}
                                              : std::vector<std::string>{"ours", "full", "clusters"};
     for (const auto& kind : kinds) {
-        const bool full = kind == "full" || pair != Pair::none, clusters = kind == "clusters", fine = kind == "contact" || pair == Pair::wide;
+        const bool full = kind == "full" || pair != Pair::none, clusters = kind == "clusters", fine = kind == "contact" || kind == "both" || pair == Pair::wide;
         if (clusters && town.stage.scene().clusters.empty())
             break;
         town.stage.detail(full ? 0 : usual);
-        gpu::Pipeline pipeline(town.stage.scene(), config, town.quality(clusters, true, 1024, false, fine, kind == "wide"));
+        auto quality = town.quality(clusters, true, 1024, false, fine, kind == "wide" || pair == Pair::rays);
+        quality.rayShadows = kind == "rays" || kind == "truth";
+        gpu::Pipeline pipeline(town.stage.scene(), config, quality);
+        auto effects = Town::effects(fine);
+        effects.rayShadows = {.enabled = quality.rayShadows, .rays = kind == "truth" ? 256u : 8u};
         town.lightUp(pipeline);
         if (kind == kinds.front())
             std::cout << pipeline.adapter() << ", millions of triangles before the camera\n" << std::fixed << std::setprecision(2);
@@ -223,7 +229,7 @@ inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool 
                     (void)town.stage.sync(pipeline);
                     auto view = town.view(list[i], time);
                     view.cut = hold == 0 && !(film && i);
-                    pipeline.draw(view, town.lighting(), Town::effects(fine), town.stage.policy(), nullptr, &camera);
+                    pipeline.draw(view, town.lighting(), effects, town.stage.policy(), nullptr, &camera);
                     time += 1.f / float(town.rate);
                 }
                 pipeline.capture(folder / (kind + "-" + name + "-" + std::to_string(i) + ".png"));
@@ -309,17 +315,19 @@ inline void travel(const fs::path& shaders, const fs::path& folder) {
 namespace densecheck {
 // What the town costs: kit-check <folder> --dense-cost in a build with -DKIT_CHECK_COST=ON. Each shot plays
 // twice, forwards and backwards, after it has settled on its first pose. With and without the test for hidden objects.
-// What contact shadows or the wide sun maps cost: each path without, with, without and with them again, in one renderer.
+// What contact shadows, the wide sun maps or rays cost: each path without, with, without and with them again, in one renderer.
+// Without rays the maps draw with contact shadows.
 // Switching from one frame to the next would also time what the search for hidden objects does after a switch.
 inline void pairCost(const fs::path& shaders, const fs::path& folder, Pair pair) {
     Town town(folder, folder);
     costcheck::Busy busy;
-    const bool wide = pair == Pair::wide;
-    auto quality = town.quality(!town.stage.scene().clusters.empty(), true, 1024, false, true, wide);
+    const bool wide = pair == Pair::wide, rays = pair == Pair::rays;
+    auto quality = town.quality(!town.stage.scene().clusters.empty(), true, 1024, false, true, wide || rays);
+    quality.rayShadows = rays;
     quality.benchmark = true;
     gpu::Pipeline pipeline(town.stage.scene(), {.width = town.wide, .height = town.high, .shaderDirectory = shaders, .repeatable = true}, quality);
     std::cout << pipeline.adapter() << ' ' << town.wide << " x " << town.high
-              << ", median and longest ms of the graphics card without, with, without and with " << (wide ? "the wide sun maps, with the median for shadow maps and how many were drawn" : "contact shadows") << '\n' << std::fixed << std::setprecision(3);
+              << ", median and longest ms of the graphics card without, with, without and with " << (wide ? "the wide sun maps, with the median for shadow maps and how many were drawn" : rays ? "ray-traced shadows, with the median for contact shadows or rays" : "contact shadows") << '\n' << std::fixed << std::setprecision(3);
     town.lightUp(pipeline);
     float time = 0;
     auto shots = town.shots;
@@ -339,31 +347,44 @@ inline void pairCost(const fs::path& shaders, const fs::path& folder, Pair pair)
         std::cout << "  " << std::setw(10) << std::left << name;
         for (const bool on : {false, true, false, true}) {
             std::vector<double> times;
-            std::vector<double> shadows;
+            std::vector<double> shadows, shade;
             uint32_t drawn = 0;
             if (wide)
                 pipeline.setSunCascades(quality.sunCascades, quality.sunDistance, on ? quality.sunReach : 0);
             for (int i = -20; i < int(list.size()); ++i) {
                 town.stage.update(1.f / float(town.rate));
                 (void)town.stage.sync(pipeline);
-                pipeline.draw(town.view(list[std::size_t(std::max(i, 0))], time), town.lighting(), Town::effects(wide || on, name.ends_with("-one") ? 1 : 4), town.stage.policy());
+                const unsigned lamps = name.ends_with("-one") ? 1 : 4;
+                auto effects = Town::effects(wide || rays || on, lamps);
+                effects.rayShadows = {.enabled = rays && on, .lamps = lamps};
+                pipeline.draw(town.view(list[std::size_t(std::max(i, 0))], time), town.lighting(), effects, town.stage.policy());
                 time += 1.f / float(town.rate);
                 pipeline.benchmarkWait();
                 if (i >= 0) {
                     const auto sample = pipeline.benchmarkSample();
                     times.push_back(sample.gpuMs);
                     shadows.push_back(sample.lightMs);
+                    shade.push_back(sample.shadeMs);
+                    if (rays && pipeline.rayShadows().drawn != on)
+                        throw std::runtime_error("The wrong shadows drew: " + std::string(pipeline.rayShadows().reason));
                     drawn += pipeline.shadowStats().updates;
                 }
                 busy();
             }
             std::ranges::sort(times);
             std::ranges::sort(shadows);
+            std::ranges::sort(shade);
             std::cout << "  " << times[times.size() / 2] << ' ' << times.back();
             if (wide)
                 std::cout << " (" << shadows[shadows.size() / 2] << " for " << drawn << " maps)";
+            else if (rays)
+                std::cout << " (" << shade[shade.size() / 2] << ')';
         }
         std::cout << std::endl;
+    }
+    if (rays) {
+        const auto& s = pipeline.rayShadows();
+        std::cout << "  trees: " << s.triangles << " triangles, " << s.bytes << " bytes, " << double(s.bytes) / double(std::max<std::uint64_t>(s.triangles, 1)) << " for each\n";
     }
 }
 inline void cost(const fs::path& shaders, const fs::path& folder, float detail) {

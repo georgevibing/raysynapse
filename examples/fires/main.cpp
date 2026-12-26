@@ -276,6 +276,7 @@ class Fires final : public host::Game {
         effects.finish = {.filmic = true, .contrast = 1.08f, .saturation = 1.15f, .bloom = raster::level().bloom};
         raster::bloom(effects, false);
         effects.contactShadows.enabled = raster::level().contactShadows;
+        effects.rayShadows.enabled = raster::level().rayShadows;
         if (has("fog"))
             effects.fog.extinction = .06f;
 

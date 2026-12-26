@@ -24,6 +24,7 @@ float clean(float value, float low, float high, float otherwise) {
     return std::isfinite(value) ? std::clamp(value, low, high) : otherwise;
 }
 constexpr float LOUDEST = 16, LONGEST = 3600;
+const std::string TOO_MANY = "There can be " + std::to_string(core::LANES) + " groups that are held or have a duck with `from`";
 constexpr std::uint32_t FADING = 32; // Copies that were stopped to make room and still fade out.
 constexpr float SOUND = 343;      // Metres a second in air.
 constexpr float TREBLE = 24000;   // Nothing is cut.
@@ -183,6 +184,7 @@ struct Mixer::Impl {
         float volume = 1;
         bool held = false;
         float treble = core::WIDE, level = 0;
+        float cap = 1; // Its peaks stay below. 1: no matter how high.
         Priority priority = Priority::automatic;
         Rule rule{};
     };
@@ -335,6 +337,15 @@ struct Mixer::Impl {
             (void)gather(stem, family->second);
     }
 
+    // Whether one more group can be mixed by itself first, for hold() or for a duck of high tones.
+    [[nodiscard]] bool lane(std::uint32_t group) const {
+        const auto has = [&](std::uint32_t g) { return buses[g].cap < 1 || std::ranges::any_of(ducks, [&](const auto& d) { return d.volume != 1 && d.group == g && d.from > 0; }); };
+        std::uint32_t used = 0;
+        for (std::uint32_t g = 0; g < buses.size(); ++g)
+            used += has(g);
+        return has(group) || used < core::LANES;
+    }
+
     // What the mixer has to know before anything else: groups, then samples it was given earlier play on.
     void introduce() {
         core::put(words, Op::ears, core::Ears{headphones, std::max(config.heard, 1u)});
@@ -344,6 +355,8 @@ struct Mixer::Impl {
                 core::put(words, Op::holdGroup, core::HoldGroup{g, 1});
             core::put(words, Op::tone, core::Tone{g, buses[g].treble, 0});
             core::put(words, Op::level, core::Level{g, buses[g].level});
+            if (buses[g].cap < 1)
+                core::put(words, Op::cap, core::Cap{g, buses[g].cap});
         }
         for (const auto& d : ducks)
             if (d.volume != 1) // The others are free.
@@ -1483,6 +1496,8 @@ bool Mixer::duck(Group group, Group under, const Duck& how) {
         it = std::ranges::find_if(m.ducks, [](const auto& d) { return d.volume == 1; });
     if (it == m.ducks.end())
         return m.complain(about(), "There can be " + std::to_string(m.ducks.size()) + " rules"), false;
+    if (how.from > 0 && how.volume != 1 && !m.lane(group.index))
+        return m.complain(about(), TOO_MANY), false;
     *it = {.duck = std::uint32_t(it - m.ducks.begin()),
            .group = group.index,
            .under = under.index,
@@ -1490,9 +1505,25 @@ bool Mixer::duck(Group group, Group under, const Duck& how) {
            .above = clean(how.above, 0, 1, .003f),
            .attack = clean(how.attack, 0, LONGEST, .15f),
            .hold = clean(how.hold, 0, LONGEST, .4f),
-           .release = clean(how.release, 0, LONGEST, .8f)};
+           .release = clean(how.release, 0, LONGEST, .8f),
+           .from = clean(how.from, 0, 16000, 0)};
     core::put(m.words, Op::duck, *it);
     m.flush();
+    return true;
+}
+bool Mixer::hold(Group group, float level) {
+    auto& m = *impl;
+    if (group.index >= m.buses.size())
+        return false;
+    auto& bus = m.buses[group.index];
+    if (!(level > 0 && level <= 1))
+        return m.complain("hold(" + bus.name + ")", "A level lies between 0 and 1, for example decibels(-6). 1 ends it"), false;
+    if (level < 1 && !m.lane(group.index))
+        return m.complain("hold(" + bus.name + ")", TOO_MANY), false;
+    if (level != std::exchange(bus.cap, level)) {
+        core::put(m.words, Op::cap, core::Cap{group.index, level});
+        m.flush();
+    }
     return true;
 }
 bool Mixer::save(std::string_view name, std::span<const Part> parts) {
@@ -1662,6 +1693,7 @@ State Mixer::state() const {
         s.heard = m.snapshot.heard, s.peak = m.snapshot.peak;
         s.limited = m.snapshot.reduction < 1 ? 20 * std::log10(std::max(m.snapshot.reduction, 1e-6f)) : 0.f;
         s.ducked = m.snapshot.duck < 1 ? 20 * std::log10(std::max(m.snapshot.duck, 1e-6f)) : 0.f;
+        s.held = m.snapshot.cap < 1 ? 20 * std::log10(std::max(m.snapshot.cap, 1e-6f)) : 0.f;
         s.loudness = m.snapshot.loudness, s.loudnessNow = m.snapshot.recent;
         s.stalls = m.snapshot.stalls;
         if (m.tune && m.snapshot.tune == m.tune->tune)
@@ -1757,7 +1789,7 @@ std::string Mixer::json() const {
            ",\"heard\":" + std::to_string(s.heard) + ",\"skipped\":" + std::to_string(s.skipped) + ",\"replaced\":" + std::to_string(s.replaced) + ",\"files\":" + std::to_string(s.sounds) + ",\"loading\":" + std::to_string(s.loading) +
            ",\"failed\":" + std::to_string(s.failed) + ",\"bytes\":" + std::to_string(s.bytes) + ",\"peak\":" + number(s.peak) +
            ",\"headphones\":" + (s.headphones ? "true" : "false") + ",\"channels\":" + std::to_string(s.channels) + ",\"echo\":" + number(s.echo) + ",\"muffled\":" + std::to_string(s.muffled) +
-           ",\"limitedDb\":" + number(s.limited) + ",\"duckedDb\":" + number(s.ducked) + ",\"loudness\":" + number(s.loudness) +
+           ",\"limitedDb\":" + number(s.limited) + ",\"duckedDb\":" + number(s.ducked) + ",\"heldDb\":" + number(s.held) + ",\"loudness\":" + number(s.loudness) +
            ",\"loudnessNow\":" + number(s.loudnessNow) + ",\"time\":" + number(s.time) + ",\"stalls\":" + std::to_string(s.stalls) + ",\"music\":";
     quote(out, s.music);
     out += ",\"musicNext\":";

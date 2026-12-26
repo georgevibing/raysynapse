@@ -21,6 +21,7 @@ const rows = [
   ['Blur what a lens leaves out of focus','game-optics','All, with a lens stop','Q.focusBlur','About 7 bytes a pixel and no time until a camera has a stop. A simpler filter draws without it.'],
   ['Sharpen a soft picture','finish#sharpen-the-picture','Opt-in','','Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there.'],
   ['Outline objects, also behind walls','outlines','Opt-in','Q.outlineSamples E.outlines E.outlineMargin','Draws the outlined objects once more, then three short passes over the part of the picture that holds them. Seven looks a frame. See-through surfaces hide nothing. Read outlineState.'],
+  ['Trace shadows with rays','ray-traced-shadows','High','Q.rayShadows E.rayShadows','The sun and up to four lamps with a shadow map. About 30 bytes a triangle of the different meshes and 12 a pixel. Read rayShadows().','Rays, or shadow maps with contact shadows','Shadow maps with contact shadows'],
   ['See under roofs','cutaways','Opt-in','E.cutaways','A soft hole in marked objects around up to four places. No memory. Shadows and mirrors keep the whole roof. DrawStyle::cutaway marks what may open.'],
   ['Smooth motion while walking','lighting-motion','All','E.feedback','Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet.'],
   ['Fill air with light','fog','Opt-in','Q.fogTile Q.fogSlices E.fog','Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans.'],
@@ -79,7 +80,8 @@ const rows = [
   ['Hear keys, mouse, gamepads and touch','input','All','','Link engine::input and name the actions. Under 0.01 ms a frame and 35 kB in the browser. Browsers show a gamepad after its first button. Joy-Cons need Steam on Windows.','Window messages, raw input, XInput and PlayStation and Switch gamepads by HID','Page events and the Gamepad API'],
   ['Let players choose their controls','own-controls','All','','listen() waits for the next press, bind() swaps with an action that has it already, and save() writes only the changes. One control at a time, no chords.'],
   ['Record and replay input','input-recordings','All','','The same presses in the same steps when the frames take the same time. Up to 2 MB a minute. Keys that no action uses are left out.'],
-  ['Find the way','navigation','All','','Link engine::navigation and give it the triangles of the level. Shortest ways, obstacles, doors, ladders, lifts, ships and crowds of dogs, people and giants, who also crouch. 1,000 people take about 0.4 ms a frame, or 0.6 ms in a browser. Nobody flies yet.','Ground built on threads','Ground built in small steps'],
+  ['Find the way','navigation','All','','Link engine::navigation and give it the triangles of the level. Shortest ways, obstacles, doors, ladders, lifts, ships and crowds of dogs, people and giants, who also crouch and jump. 1,000 people take about 0.4 ms a frame, or 0.6 ms in a browser.','Ground built on threads','Ground built in small steps'],
+  ['Fly and swim','flying','All','','Part of engine::navigation. Name the rooms of air or water. Short ways over roofs and through windows, and flocks that fly around each other. 500 birds take about 0.3 ms a frame, or 0.4 ms in a browser. Everybody can hover.','Air built on threads','Air built in small steps'],
   ['Save games and settings','saving','All','','Link engine::save and name what belongs to a type. Slots, autosaves, pictures and older versions. Under 2 ms a frame while it saves. A browser may delete what a site stores.','Files, on a thread','Browser storage, in small steps'],
   ['Bodies that fall and collide','physics','All','','Link engine::physics. 1,000 bodies in one restless pile take about 2 ms a step on one core. 200 kB in the browser. The same run gives the same result on both.','Threads','One thread'],
   ['A character that walks','walking','All','','Part of engine::physics. Stairs, slopes, lifts, crouching, ladders and shoving. Under 0.01 ms a step.'],
@@ -90,7 +92,7 @@ const rows = [
   ['Save the physics and go back','physics-saves','All','','Part of engine::physics. The world goes on exactly as it did. 1,000 moving bodies take 0.3 ms to save and 0.2 ms to load, and 560 kB in a file that works on both.'],
   ['Play sounds','sound','All','','Link engine::sound and supply the files. Mixes beside the game. A second of stereo takes 192 kB. Browsers wait for the first click or key.','WASAPI','AudioWorklet'],
   ['Place sounds in the world','sound-space','All','','Pass a place and the camera. Distance, direction, air, cones and Doppler. 64 moving sounds take 0.15 ms of every 21 ms with headphones. Browsers do not tell headphones from speakers.','Headphones, stereo, 5.1 or 7.1','Headphones, stereo or 5.1'],
-  ['Mix music, speech and effects','sound-mix','All','','duck() turns music down under speech. Saved mixes blend. level() brings files to one loudness. A limiter and a loudness meter always run and take 0.01 ms of every 21 ms.'],
+  ['Mix music, speech and effects','sound-mix','All','','duck() turns music down under speech. Saved mixes blend. hold() keeps a crowd of sounds from pressing the rest down. level() brings files to one loudness. A limiter and a loudness meter always run and take 0.01 ms of every 21 ms.'],
   ['Play many sounds at once','sound-voices','All','','512 at once, of which the 64 most important are mixed. The rest go on in silence and come back in time. Priorities, and limits for a sound or a group.'],
   ['Echo and walls','sound-rooms','All','','Name boxes that echo. Zones blend as the listener moves. The game answers what stands between a sound and the player. 0.04 ms of every 21 ms and 0.6 MB.'],
   ['Music that follows the game','music','All','','music() changes to another piece on the beat, the bar or the end. Layers stay in step. Files over 20 seconds are read while they play. 16 of them at once.'],
@@ -127,7 +129,7 @@ export function featureMatrix(source = rules, header = pipeline, starter = tiers
     throw Error('Unknown or repeated feature control ' + key);
   const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
   if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,1024,40,0,.01f,false,{},Scale::native,History::output,true,320},' +
-    '{2048,.15f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic,true,320}' ||
+    '{2048,.15f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic,true,320,true}' ||
       !starter.includes('switchQuality = false') || !starter.includes('pyramidBloom = .06f'))
     throw Error('Starter tiers changed. Check the matrix and activation examples.');
   const result = ['| Task | D3D12 | WebGPU | Starter / status | Fields or calls | Cost and limit |','|---|---|---|---|---|---|'];

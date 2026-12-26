@@ -22,6 +22,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [drive-a-car](drive-a-car.md) — Drive a car with four wheels and let the camera follow.
 - [break-a-wall](break-a-wall.md) — Throw a ball through a wall and blow up the rest.
 - [guards-and-chase](guards-and-chase.md) — Let guards patrol, run after the player and give up again.
+- [birds-over-a-town](birds-over-a-town.md) — Let birds circle over the level, around roofs and each other.
 - [people-with-errands](people-with-errands.md) — Fill a street with people who walk around each other and around crates.
 - [lift-between-floors](lift-between-floors.md) — Let people wait for a lift, ride it and step off.
 - [world-in-parts](world-in-parts.md) — Load the ground around the player and find ways through the whole world.

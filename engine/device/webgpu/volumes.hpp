@@ -19,7 +19,7 @@ class VolumePass {
   public:
     using Load = std::function<wgpu::ShaderModule(const char*)>;
 
-    void create(const wgpu::Device& device, const Load& load, bool pages, unsigned sceneSamples, unsigned count) {
+    void create(const Device& device, const Load& load, bool pages, unsigned sceneSamples, unsigned count) {
         using namespace wgpu;
         gpu = device;
         paged = pages;
@@ -510,7 +510,7 @@ class VolumePass {
         copySize = scene;
     }
 
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::BindGroupLayout voxelLayout, advectLayout, divergeLayout, pressureLayout, projectLayout, flyLayout, measureLayout, settleLayout, followLayout, lightLayout,
         layerLayout, sceneLayout, marchLayout, joinLayout, sparkLayout;
     wgpu::ComputePipeline voxels, advect, diverge, press, project, fly, measure, settle, followLamps, light;

@@ -52,7 +52,7 @@ test('every skipped name has a reason', () => {
 });
 
 test('TypeScript calls the methods that the bridges have', () => {
-  for (const [cpp, ts, type, part = 0, least = 40] of [['bridge.cpp', 'native.ts', 'NativeRenderer'], ['sound.cpp', 'sound.ts', 'NativeSounds'], ['input.cpp', 'input.ts', 'NativeDevices', 0, 20], ['input.cpp', 'input.ts', 'NativeActions', 1], ['save.cpp', 'save.ts', 'NativeSaves', 0, 13], ['save.cpp', 'save.ts', 'NativeSettings', 1, 9], ['navigation.cpp', 'navigation.ts', 'NativeWays', 0, 20], ['navigation.cpp', 'navigation.ts', 'NativeCrowd', 1, 15],
+  for (const [cpp, ts, type, part = 0, least = 40] of [['bridge.cpp', 'native.ts', 'NativeRenderer'], ['sound.cpp', 'sound.ts', 'NativeSounds'], ['input.cpp', 'input.ts', 'NativeDevices', 0, 20], ['input.cpp', 'input.ts', 'NativeActions', 1], ['save.cpp', 'save.ts', 'NativeSaves', 0, 13], ['save.cpp', 'save.ts', 'NativeSettings', 1, 9], ['navigation.cpp', 'navigation.ts', 'NativeWays', 0, 20], ['navigation.cpp', 'navigation.ts', 'NativeCrowd', 1, 15], ['navigation.cpp', 'volume.ts', 'NativeVolume', 2, 10], ['navigation.cpp', 'volume.ts', 'NativeFlock', 3, 10],
     ...['Form', 'Space', 'Walker', 'Car', 'Crack', 'Fragile', 'Pool', 'Bones', 'Doll'].map((type, part) => ['physics.cpp', 'physics.ts', `Native${type}`, part, 2]), ['animation.cpp', 'animation.ts', 'NativeMoves', 0, 3], ['animation.cpp', 'animation.ts', 'NativeActor', 1, 8],
     ...['Field', 'Plume', 'Effect', 'Trail'].map((type, part) => ['particles.cpp', 'particles.ts', `Native${type}`, part, 2])]) {
     const bridge = source(`packages/raysynapse/native/${cpp}`), script = source(`packages/raysynapse/src/${ts}`);

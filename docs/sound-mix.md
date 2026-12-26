@@ -1,6 +1,6 @@
 # Mix music, speech and effects
 
-Keep speech clear and the whole game at the right loudness. Music goes down by itself while somebody talks. Saved mixes change many volumes at once, for a menu, a cave or under water. Files from different sources play equally loud. A limiter keeps the sum from clipping, and a meter shows the loudness that players hear.
+Keep speech clear and the whole game at the right loudness. Music goes down while somebody talks, and a crowd of shots stays in its place. Saved mixes change many volumes together, for a menu or underwater. Files from different sources play equally loud. A limiter keeps the sum from clipping, and a meter shows how loud it is.
 
 ## Use it
 
@@ -18,6 +18,29 @@ sounds.play("hello", {.group = sound::groups::speech});
 ```
 
 `Duck` sets how far and how fast. By default music falls by 9 dB in 0.15 seconds, waits 0.4 seconds in a pause and comes back in 0.8 seconds. Speech from far away that nobody can hear changes nothing.
+
+### Turn down only the high tones
+
+A radio over twenty engines needs room where voices are clear, and the engines need their growl. `from` leaves everything below it alone:
+
+```cpp
+sounds.duck(engines, radio, {.volume = .4f, .attack = .02f, .from = 2500}); // Hertz.
+```
+
+Tones up to 2,500 Hz stay within half a decibel. Those an octave above fall by nearly all that `volume` says.
+
+### Hold a loud group in its place
+
+When many sounds start at once, the limiter turns the whole mix down for a moment, music and speech too. Hold the group that causes it:
+
+```cpp
+const auto fight = sounds.group("fight");
+sounds.hold(fight, sound::decibels(-7));
+```
+
+The peaks of the group and of everything below it now stay under that level. One blow is as loud as before, and thirty at once no longer press the music. Choose a level a little above what a single loud sound reaches. `state().held` says by how many decibels a group is turned down now. `hold(fight, 1)` ends it.
+
+The level counts before the volumes of the groups above. So a player who turns the effects down hears the same mix, only quieter.
 
 ### Save a mix and blend it in
 
@@ -57,24 +80,27 @@ sounds.level(sound::groups::music, -26);
 | Television and computer | -24 LUFS, 2 more or less |
 | Phone, tablet and web page | -16 to -18 LUFS |
 
-If you are off, change `Config::volume`. `state().limited` should stay near 0. When it often passes -3, sounds are too loud together.
+If you are off, change `Config::volume`. `state().limited` should stay near 0. When it often passes -3, sounds are too loud together. [Hold the loudest group](#hold-a-loud-group-in-its-place).
 
 ## Cost
 
 - **Processor.** The meter takes 0.007 ms of every 21 ms and always runs. A duck or a mix takes less. Muffling 64 sounds takes 0.05 ms.
-- **Memory.** 12 kB for the meter.
+- **A held group, or one with `from`.** 0.01 to 0.02 ms of every 21 ms, and 0.1 ms with headphones. Other groups cost nothing.
+- **Memory.** 12 kB for the meter and 150 kB for the groups.
 
 ## Limits
 
-- **Numbers.** 16 ducking rules, 16 saved mixes and 32 groups.
+- **Numbers.** 16 ducking rules, 16 saved mixes and 32 groups. 8 groups can be held or have a duck with `from`.
 - **Ducking.** It is on or off. Very quiet speech counts as silence, and `Duck::above` sets from where.
 - **Level.** A quiet file with loud peaks is only turned up until its peaks are at full level. A new level counts for sounds that start after it.
 - **The limiter.** It works on everything and cannot be turned off. It holds peaks at -1 dBFS.
+- **A held group.** It is heard 2 ms later than the rest. Its echo goes down with it.
 - **Other effects.** There is no equalizer or compressor for a group.
 
 ## When it fails
 
 - **`It would turn down "speech" too`.** The group to duck contains the one that is listened for. Duck `music`, not `all`.
+- **`There can be 8 groups that are held`.** Hold one group above several others. It counts for everything below it.
 - **`No mix of that name was saved`.** The message lists the names. Call `save` first.
 - **Music does not go down.** Speech has to play in `groups::speech`, or in a group below it, and be louder than `Duck::above`.
 - **Music pumps up and down.** Raise `hold`, so that it stays down in longer pauses.

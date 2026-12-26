@@ -129,6 +129,11 @@ float lobeSun(Surface s,float coat,float3 position,float3 surface,float3 plane,b
     return surfaceSun(s,coat,position,surface,front);
 }
 #endif
+// Rays also reach a flat triangle that is just turned away from a light, where the round surface it stands for is not.
+// How much of the light that surface sees. 1 where the triangle itself faces the light.
+float turned(float3 face,float3 between,float3 toLight) {
+    return dot(face,toLight)*dot(face,between)>0.?1.:saturate(8.*dot(between,toLight));
+}
 #include "lights.slang"
 // The sun that contact-shadows.slang leaves to a pixel. `steep` is the change of its depth to the next one.
 // Glass and thin lines wrote no depth, so the shade there is that of a surface behind them.
@@ -141,13 +146,32 @@ float sunContact(float3 clip,float steep) {
     uint word=lightSet[contactPixel(clip)];
     return contactOwn(word,clip,steep)?1.-frame.contact.z*(1.-float(word&255u)/255.):1.;
 }
+// The sun that rays found, or -1 where the shadow map has to say: without them, and behind what wrote the depth.
+float sunRays(float3 clip,float steep,float3 face,float3 between) {
+#ifndef WEB
+    if(frame.rays.x>0.) {
+        uint word=lightSet[contactPixel(clip)];
+        if(contactOwn(word,clip,steep)) return float(word&255u)/255.*turned(face,between,frame.direction.xyz);
+    }
+#endif
+    return -1.;
+}
 #if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
 // The same for lamps, once before localLights. lampContact in lights.slang reads what this finds.
-void lampContacts(float3 clip,float steep) {
+void lampContacts(float3 clip,float steep,float3 between) {
     if(!holds(PART_CONTACT_LAMPS) || frame.contact.w<=0.) return;
     uint pixel=contactPixel(clip);
     if(!contactOwn(lightSet[pixel],clip,steep)) return;
     uint shades=lightSet[pixel+uint(frame.contact.y)*uint(frame.contact.w)];
+#ifndef WEB
+    if(frame.rays.y>0.) {
+        lampRays=true;
+        lampSmooth=between;
+        lampDark=frame.contactStrengths*(1.-float4(uint4(shades,shades>>8u,shades>>16u,shades>>24u)&255u)/255.);
+        lampKeep=frame.rays.z>0.?float4(1.):1.-frame.contactStrengths;
+        return;
+    }
+#endif
     // One to eight ones for each lamp. None where no line came by.
     float4 steps=float4(uint4(countbits(shades&255u),countbits(shades>>8u&255u),countbits(shades>>16u&255u),countbits(shades>>24u)));
     lampDark=frame.contactStrengths*select(steps>0.,(8.-steps)/7.,0.);
@@ -974,7 +998,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         }
 #ifdef SHADOW_PAGES
 #if defined(PHOTOMETRIC) && !defined(BARE_CAMERA)
-        lampContacts(i.clip.xyz,depthSteep);
+        lampContacts(i.clip.xyz,depthSteep,unit(i.normal)*(front?1:-1));
 #endif
 #ifndef SAMPLE_CUTOUTS
         // Uniform for the whole draw. Keep the unshadowed spot loop free
@@ -1026,7 +1050,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             }
         } else {
         // What the map and the picture both see darkens once.
-        float open=min(lobeSun(s,a.detail.z,i.position,i.normal,plane,front,false),sunContact(i.clip.xyz,depthSteep));
+        float open=sunRays(i.clip.xyz,depthSteep,facePlane,unit(i.normal)*(front?1:-1));
+        [branch] if(open<0. || frame.rays.z>0.)
+            open=min(lobeSun(s,a.detail.z,i.position,i.normal,plane,front,false),open<0.?sunContact(i.clip.xyz,depthSteep):open);
         direct*=open;
         irisEntry=directEntry;
         [branch] if(any(directBack>0)) directBack*=lobeSun(s,a.detail.z,i.position,i.normal,plane,front,true);
@@ -1053,6 +1079,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         }
 #else
         float open=1.;
+#ifdef PHOTOMETRIC
+        float traced=sunRays(i.clip.xyz,depthSteep,facePlane,unit(i.normal)*(front?1:-1));
+        open=traced;
+        [branch] if(traced<0. || frame.rays.z>0.) {
+#endif
 #ifdef SHADOW_PAGES
 #ifdef CENTER_PAGES
         if(!holds(PART_RARE) || shadowTable[4]!=0u)
@@ -1070,14 +1101,16 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         } else
 #endif
             open=surfaceSun(s,a.detail.z,i.position,i.normal,front);
-#ifndef BARE_CAMERA
-        if(any(local>0)) local*=pageVisibility(PAGE_POINT,i.position,plane,unit(d));
-#endif
 #else
         open=surfaceSun(s,a.detail.z,i.position,i.normal,front);
 #endif
 #ifdef PHOTOMETRIC
-        open=min(open,sunContact(i.clip.xyz,depthSteep)); // What the map and the picture both see darkens once.
+        // What the map and the picture, or rays, both see darkens once.
+        open=min(open,traced<0.?sunContact(i.clip.xyz,depthSteep):traced);
+        }
+#endif
+#if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
+        if(any(local>0)) local*=pageVisibility(PAGE_POINT,i.position,plane,unit(d));
 #endif
         direct*=open;
 #endif

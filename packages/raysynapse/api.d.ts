@@ -709,12 +709,14 @@ export declare class Quaternion {
 }
 
 // navigation.d.ts
-import { type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Picture, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
+import { type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Picture, type Reach, type Settings, type Stats, type VolumeSettings, type Who, type Why } from './navigation.gen.js';
 import { type DebugTarget } from './sheet.js';
 import type { Input, Quat, Vec2, Vec3, Vector3Tuple } from './types.js';
+import { Volume } from './volume.js';
 export { RaySynapseError, type ErrorCode } from './errors.js';
-export type { AgentSettings, Body, CrowdSettings, Doing, Go, Is, LinkSettings, Picture, Reach, Settings, Stats, Who, Why } from './navigation.gen.js';
+export type { AgentSettings, Body, CrowdSettings, Doing, FlockSettings, FlyerSettings, Go, Is, LinkSettings, Picture, Reach, Room, Settings, Stats, VolumeSettings, VolumeStats, Who, Why } from './navigation.gen.js';
 export type { DebugTarget, DebugWords } from './sheet.js';
+export { Flock, Flyer, Volume, type Route } from './volume.js';
 export type { Input, Quat, Vec3, Vector3Tuple } from './types.js';
 /** What {@link createMap} takes. */
 export interface MapOptions extends Input<Settings> {
@@ -785,6 +787,9 @@ export interface Corner {
     readonly at: Vector3Tuple;
     /** From here to the next corner it goes over this link. */
     readonly link: Link | null;
+    /** From here to the next corner it jumps. The curve is `top` metres above the higher end. */
+    readonly jumps: boolean;
+    readonly top: number;
     /** The platform that it is on, and its place there, which stays the same while that moves. {@link NavigationMap.now} says where it is now. */
     readonly on: Platform | null;
     readonly local: Vector3Tuple;
@@ -799,9 +804,9 @@ export interface Path {
     readonly is: Is;
     /** From the start to the end. */
     readonly corners: readonly Corner[];
-    /** Metres on the ground, without links. */
+    /** Metres on the ground, without links and jumps. */
     readonly length: number;
-    /** At `speed` of the walker, with links. */
+    /** At `speed` of the walker, with links and jumps. */
     readonly seconds: number;
     /** For `notLoaded`: what has to be loaded for it to go on, and the metres from its end to the goal, roughly. */
     readonly missing: Vector3Tuple | null;
@@ -859,14 +864,19 @@ export interface LinkOptions extends Input<LinkSettings> {
     readonly fromOn?: Platform | null;
     readonly toOn?: Platform | null;
 }
-/** An agent has begun to cross a link in this update. */
+/** An agent has begun to cross a link or to jump in this update. */
 export interface Crossing {
     readonly agent: Agent;
-    readonly link: Link;
+    /** Null for a jump that the map has found. */
+    readonly link: Link | null;
     readonly kind: number;
     readonly from: Vector3Tuple;
     readonly to: Vector3Tuple;
     readonly seconds: number;
+    /** The highest point of a jump, in metres above its higher end. */
+    readonly top: number;
+    /** Its place from 0 at the start to 1: on the curve of a jump, or on the line of a link. */
+    along(t: number): Vector3Tuple;
 }
 /**
  * Make an empty map. Add ground to it, call `finish()` while your level loads and then `update()` in every step of the
@@ -953,12 +963,14 @@ export declare class NavigationMap {
     randomNear(from: Vec3, within: number, roll?: () => number, who?: Walker): Spot | null;
     /** Many who walk at once. */
     crowd(settings?: Input<CrowdSettings>): Crowd;
+    /** Its air or water, for those who fly or swim. `finish` and `update` build it from what `add` brings, and keep it as the map is. */
+    volume(settings: Input<VolumeSettings>): Volume;
     /** The ground and its edges, doors, links and obstacles as lines, for `renderer.debug`. What waits to be built is red. Call it once a frame. */
     draw(to: DebugTarget, options?: PictureOptions): void;
     get stats(): Stats;
     /** What went wrong while the game played, each once, in words. The console has them too. */
     get problems(): readonly string[];
-    /** Its crowds end with it. */
+    /** Its crowds and volumes end with it. */
     dispose(): void;
 }
 /** One who walks. Its places are those of the last `crowd.update`. */
@@ -983,7 +995,7 @@ export declare class Agent {
      * - `standing`: it has no goal
      * - `going`
      * - `waiting`: for room on a link
-     * - `crossing`: on a link
+     * - `crossing`: on a link, or in the air
      * - `arrived`: when it is pushed away afterwards it walks back by itself, and has still arrived
      * - `stopped`: it cannot get any nearer, and `why` says why
      */
@@ -1038,7 +1050,7 @@ export declare class Crowd {
         readonly distance?: number;
         readonly channel?: string;
     }): void;
-    /** Who has begun to cross a link in the last update. */
+    /** Who has begun to cross a link or to jump in the last update. */
     get crossings(): readonly Crossing[];
     /** How many stand in front of a link, on both sides. Then a lift can come. */
     waiting(link: Link): number;
@@ -3247,6 +3259,8 @@ export declare class Sounds {
     group(name: string, parent?: Group): Group;
     /** Turn `group` down while `under` is heard: `duck(groups.music, groups.speech)`. Call it once. */
     duck(group: Group, under: Group, how?: Input<Duck>): boolean;
+    /** Keep the peaks of a group below a level, however much plays in it: `hold(guns, decibels(-6))`. A crowd of its sounds then no longer presses music and speech down. 1 ends it. */
+    hold(group: Group, level: number): boolean;
     /** Save a mix, then `blend` it in and out. Several can be in use at once. The volumes the player chose stay. */
     save(mix: string, parts: readonly Input<Part>[]): boolean;
     /** 0 takes a saved mix out again. */
@@ -3346,3 +3360,128 @@ export type Device = typeof globalThis extends {
         prototype: infer Known;
     };
 } ? Known : unknown;
+
+// volume.d.ts
+import { type Doing, type FlockSettings, type FlyerSettings, type Is, type VolumeStats, type Why } from './navigation.gen.js';
+import type { Area, GoOptions, Hit, Report } from './navigation.js';
+import { type DebugTarget } from './sheet.js';
+import type { Input, Vec3, Vector3Tuple } from './types.js';
+/** A way through a {@link Volume}. */
+export interface Route {
+    /**
+     * - `complete`: it reaches the goal
+     * - `ends`: there is no way, or no free place at the goal. The route goes to the nearest place that can be reached
+     * - `notLoaded`: cubes that are not loaded are in the way
+     * - `none`: there is no free place at the start
+     */
+    readonly is: Is;
+    /** From the start to the end, with a straight and free line from each to the next. */
+    readonly corners: readonly Vector3Tuple[];
+    readonly length: number;
+    /** Places that it took. */
+    readonly searched: number;
+}
+/**
+ * The air or the water of a map, for one size of body. It reads the ground, obstacles and doors of its map and changes
+ * with them. Water is a room whose top is its surface. Make it with {@link NavigationMap.volume}.
+ */
+export declare class Volume {
+    #private;
+    /** The best way, now. `within` is how far from a point its free place may be, in metres. */
+    path(from: Vec3, to: Vec3, within?: number): Route;
+    /** The same for later: it waits its turn in `map.update`, where `searched` of the volume's settings says how much is done in one step. */
+    find(from: Vec3, to: Vec3, within?: number): Promise<Route>;
+    /** False when something is in its way now. */
+    fresh(route: Route): boolean;
+    /** Whether there is a way. Much cheaper than the route. */
+    reaches(from: Vec3, to: Vec3, within?: number): boolean;
+    /** The nearest free place, or null. */
+    nearest(point: Vec3, within?: number): Vector3Tuple | null;
+    /** Straight on, for the whole body. */
+    line(from: Vec3, to: Vec3): Hit;
+    /** As far as walls allow, and along them. */
+    slide(from: Vec3, to: Vec3): Vector3Tuple;
+    /** Some place that can be reached from here, no further away than so many metres. Null without free air or water at `from`. */
+    random(from: Vec3, within: number, roll?: () => number): Vector3Tuple | null;
+    /** What is built, as bytes for {@link load}, so that a page does not have to build it. With an area, only that part. */
+    bake(area?: Area): Uint8Array;
+    /** At once, and beside what is there. */
+    load(baked: Uint8Array | ArrayBuffer): Report;
+    /** The same, but a few cubes in every `map.update`. */
+    stream(baked: Uint8Array | ArrayBuffer): Report;
+    /** Take out what was loaded there. Without an area it is everything. */
+    unload(area?: Area): void;
+    /** Many who fly or swim at once. */
+    flock(settings?: Input<FlockSettings>): Flock;
+    /** The edges of what is in the way for the middle of a body, as lines for `renderer.debug`. Call it once a frame. */
+    draw(to: DebugTarget, { distance, channel }?: {
+        readonly distance?: number;
+        readonly channel?: string;
+    }): void;
+    get stats(): VolumeStats;
+    /** Its flocks end with it. */
+    dispose(): void;
+}
+/** One who flies or swims. Its places are those of the last `flock.update`. */
+export declare class Flyer {
+    #private;
+    /** Stays the same in a save. See {@link Flock.flyer}. */
+    readonly number: number;
+    /** For your own data. The library never reads it, and a save does not keep it. */
+    userData: unknown;
+    /** False when it was removed, or a save without it was restored. */
+    get alive(): boolean;
+    /** The middle of its body. */
+    get at(): Vector3Tuple;
+    /** As it really moved, for its animation. */
+    get velocity(): Vector3Tuple;
+    /** As it wants to move, for a body that the game moves. */
+    get wanted(): Vector3Tuple;
+    /** Also up and down. */
+    get facing(): Vector3Tuple;
+    /** The number that you gave it. */
+    get tag(): number;
+    /** `standing` without a goal, `going`, `arrived`, or `stopped` when it cannot get any nearer. `why` says why. */
+    get doing(): Doing;
+    /** `unreachable`, `notLoaded`, or `noGround` in a place without free air or water. */
+    get why(): Why;
+    /** Metres to the goal. */
+    get left(): number;
+    /** Seconds without getting on. */
+    get held(): number;
+    /** Give it everything anew but its place. */
+    change(options: Input<FlyerSettings>): void;
+    /** Fly there. As often as you like, also in every step. */
+    go(goal: Vec3, how?: GoOptions): void;
+    follow(whom: Flyer, distance?: number): void;
+    stop(): void;
+    /** Put it there without flying. */
+    place(at: Vec3): void;
+    /** Where a flyer with `driven` really is. */
+    moved(at: Vec3, velocity: Vec3): void;
+    remove(): void;
+}
+/** Many who fly or swim at once: each to its own goal, in smooth curves and around each other. All of them can hover. Make it with {@link Volume.flock}. */
+export declare class Flock {
+    #private;
+    /** Add somebody. Its radius cannot be more than that of the volume. */
+    add(options: Input<FlyerSettings>): Flyer;
+    /** Send many together: each to its own place around the goal, at the pace of the slowest. */
+    go(flyers: readonly Flyer[], goal: Vec3, how?: GoOptions): void;
+    /** Once in every step of the game, after `map.update()`. */
+    update(seconds: number): void;
+    /** In the order of `add`. */
+    get flyers(): readonly Flyer[];
+    /** By the number that a save kept. */
+    flyer(number: number): Flyer | null;
+    /** Bodies, ways and velocities as lines, for `renderer.debug`. Call it once a frame. */
+    draw(to: DebugTarget, { distance, channel }?: {
+        readonly distance?: number;
+        readonly channel?: string;
+    }): void;
+    /** Flyers, goals and places, but not the volume. */
+    save(): Uint8Array;
+    /** False if the bytes are damaged, and then nothing changes. The flyers that were there before and are in the save stay the same objects. */
+    restore(saved: Uint8Array): boolean;
+    dispose(): void;
+}

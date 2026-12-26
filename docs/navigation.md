@@ -1,6 +1,6 @@
 # Find the way
 
-Give the module your level and it finds the shortest way between any two places. Hundreds of people walk at once, go around each other, open doors, take ladders and notice when you block a street. The same run gives the same result on Windows and in the browser. The module is optional.
+Give the module your level and it finds the shortest way between any two places. Hundreds of people walk at once, go around each other, open doors, jump off ledges, take ladders and notice when you block a street. The same run gives the same result on Windows and in the browser. The module is optional.
 
 ## Use it
 
@@ -52,11 +52,21 @@ Without a way, `path.is` is `ends` and the corners lead to the nearest place tha
 | Something in the way | `map.block(box({1, 1, 1}), pose)`, and `map.remove` to take it away |
 | A door | `map.door(box({1, 2, .3f}), pose)`, then `map.open(door, true)`. With `keys` it opens for whoever has one |
 | Mud, a road, a lawn | `map.mark(box(size), pose, 1)` gives that ground the kind 1, and `who.price[1] = 3` makes three metres of one |
-| A jump, a ladder | `map.link({.from = a, .to = b, .seconds = 2})`. `room` says how many are on it at once |
+| A ladder, a zip line | `map.link({.from = a, .to = b, .seconds = 2})`. `room` says how many are on it at once |
 | A new piece of level | `map.add` and `map.remove`, at any time |
 | Crates that fall | `Bodies` in `bodies.hpp` blocks the ground under [bodies](physics.md) that lie still |
 
 People look for a new way when theirs is shut, and also when a better one opens. A queue in front of a ladder counts, so some take the stairs.
+
+### Jump down, across and up
+
+```cpp
+Map map({.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1}}); // Metres. What your character can do.
+for (const Crossing& one : crowd.crossings())
+    if (one.jumps) play(one.tag, jump, one.seconds);              // And one.along(t) is its curve.
+```
+
+The map finds every ledge, gap and crate where a jump leads somewhere, and tests its whole curve against the level. Nobody has to place anything. People jump where that is faster than walking, spread out along the edge, and wait until the place where they land is free. A second in the air counts as two, and `who.jumping` changes that. `never` is for a guard with a trolley. To forbid one jump, put a block in its way.
 
 ### Dogs, giants and low ceilings
 
@@ -105,9 +115,9 @@ Custom properties of the nodes say the rest: `ground` is a kind, `wall` or `none
 
 The player, and people with a [physics character](walking.md), belong in the crowd too, so that others make way. Add them with `.driven = true`, move them as `agent.wanted` asks, or as the player does, and say where they are with `crowd.moved(member, at, velocity)`.
 
-### Climb, jump and swim over a link
+### Climb over a link
 
-`crowd.crossings()` names who has just begun a link, with its `kind` and time. The crowd carries them in a straight line. To play the climb yourself, add them with `.crosses = false` and call `crowd.finish(member)` at the top.
+`crowd.crossings()` names who has just begun a link or a jump, with its `kind` and time. The crowd carries them, over a link in a straight line. To move them yourself, add them with `.crosses = false` and call `crowd.finish(member)` at the other end.
 
 ### See what they see
 
@@ -117,7 +127,7 @@ map.draw(lines, {.eye = eye}), crowd.draw(lines, eye);
 engine::gpu::drawDebug(hud, lines, camera, {0, 0, width, height});
 ```
 
-The edge of the ground is bright, obstacles are grey, ways are green and what is shut is red.
+The edge of the ground is bright, obstacles are grey, ways are green, jumps are light blue and what is shut is red.
 
 ### Save it, or build it before the game ships
 
@@ -140,7 +150,7 @@ map.stream(read("ground-7"));                      // A few tiles in every updat
 map.unload({.low = {64, 0}, .high = {128, 64}});   // Obstacles and doors there wait for its return.
 ```
 
-A way over ground that is not there says `notLoaded`. It leads to the last place before the gap, `path.missing` is what to load next, and `path.rest` tells how far it is from there. People walk that far, wait and go on when the ground has come. [The whole loop](recipes/world-in-parts.md).
+A way over ground that is not there says `notLoaded`. It leads to the last place before the gap, `path.missing` is what to load next, and `path.rest` tells about how far it is from there. People walk that far, wait and go on when the ground has come. [The whole loop](recipes/world-in-parts.md).
 
 ## Cost
 
@@ -152,6 +162,7 @@ A way over ground that is not there says `notLoaded`. It leads to the last place
 | An obstacle | It is part of the ground after a few frames, in one street as in a square kilometre. People avoid it until then |
 | Memory | 2.5 MB for a town of 180 metres, and 5 MB as a file |
 | Another body | Its own ground. A giant beside people doubles the time to build it, and a dog also makes the cells finer. Each person costs the same as before |
+| Jumps | Building takes 2 to 3.5 times as long, and up to 7 times for a body that jumps 5 m across. Files are 2 to 6 times as large |
 | A world in parts | 0.1 ms a frame with 200 people, and 0.8 ms at most. An overview has 1.6 MB for a square kilometre, and a third of that when the server compresses it |
 | A platform | Nothing to drive it, however large it is |
 
@@ -160,7 +171,7 @@ A way over ground that is not there says `notLoaded`. It leads to the last place
 ## Limits
 
 - **16 bodies** in one map. The smallest sets how finely the ground is measured for all, so give a mouse and a dragon a map each.
-- **People walk.** Nobody flies or dives freely. Links are placed by you.
+- **People walk and jump.** The map finds jumps straight away from an edge, and you place ladders as links. Birds and fish have [a part of their own](flying.md).
 - **Two platforms are two places.** Whoever is on one does not make way for somebody beside it. Put a link between two carriages.
 - **An overview leaves platforms out.** Load all of a ship, with `map.load(bytes, ship)`.
 - **A closed house is hollow.** The floor inside is ground that nobody reaches. Put a `block` in it, add it with `walkable` set to false, or ask with `reaches`.
@@ -176,7 +187,8 @@ Wrong settings throw where you give them. Nothing throws while you play. `map.pr
 - **`unreachable`**: there is ground, and no way to it. A door may be shut, a step may be higher than `body.step`, or its body does not fit through.
 - **`notLoaded`**: the way needs ground that is not there. Load what is around `path.missing`. The map knows of it only with an overview, or if it had it once.
 - **Nobody goes through a door frame**: it needs twice the radius and one `cell` more. Choose a smaller radius or `cell`.
-- **Somebody stands and does not arrive**: others may block a narrow place. `held` has the seconds. Send them elsewhere after a few.
+- **Somebody stands and does not arrive**: others may block a narrow place. After two seconds it looks for a way around those who stand. If there is none, whoever weighs less than ten times as much makes way and comes back. A weight of 1000 makes way for nobody. `held` has the seconds. Send it elsewhere if they keep growing.
+- **Nobody jumps somewhere**: a gap counts from edge to edge, and a block, a railing or a low ceiling may be in the way of the curve. Where walking is as fast there is no jump.
 - **Nobody uses a link**: an end is further than `reach` from the ground. It is drawn in red.
 - **Somebody waits in front of a ship or a lift**: the ends of the link are further apart than `gap`. It is drawn in grey until they are near.
 - **The ground is upside down**: the corners of a triangle must turn to the left, seen from above.

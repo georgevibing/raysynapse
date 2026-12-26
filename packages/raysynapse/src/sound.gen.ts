@@ -222,6 +222,12 @@ export interface Duck {
    * @defaultValue 0.003
    */
   above: number;
+  /**
+   * Hertz. Only tones above it go down, so engines keep their growl under a radio: 2500. 0 is all
+   * tones.
+   * @defaultValue 0
+   */
+  from: number;
 }
 
 /** What a saved mix does to a group and everything below it. */
@@ -564,6 +570,11 @@ export interface State {
    */
   readonly ducked: number;
   /**
+   * Decibels that hold() took off a group in the last frame, 0 or less.
+   * @defaultValue 0
+   */
+  readonly held: number;
+  /**
    * LUFS of all that was heard since the start or measure(). Silence does not count.
    * @defaultValue -70
    */
@@ -756,6 +767,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['hold', 'f32'],
     ['release', 'f32'],
     ['above', 'f32'],
+    ['from', 'f32'],
   ]],
   ['Part', [
     ['group', 'struct', 'Group'],
@@ -860,6 +872,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['peak', 'f32'],
     ['limited', 'f32'],
     ['ducked', 'f32'],
+    ['held', 'f32'],
     ['loudness', 'f32'],
     ['loudnessNow', 'f32'],
     ['time', 'f64'],

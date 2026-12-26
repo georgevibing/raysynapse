@@ -86,6 +86,20 @@ void Map::draw(render::DebugLines& lines, const Picture& picture) const {
                 pen.line(a + glm::vec3(size, 0, size), a + glm::vec3(size, 0, 0), {1, .2f, .1f, .5f}), pen.line(a + glm::vec3(size, 0, size), a + glm::vec3(0, 0, size), {1, .2f, .1f, .5f});
             }
     }
+    if (picture.links && picture.body < w.recipes.size() && w.recipes[picture.body].farthest) // Jumps: the stretch, and the curve from its middle.
+        for (const auto& slot : w.slots) {
+            if (!slot.tile || slot.body != picture.body)
+                continue;
+            pen.in(w, slot.space);
+            for (const auto number : slot.made) {
+                const auto& leap = w.leaps[number];
+                const glm::vec4 colour(.2f, 1, 1, 1);
+                const auto a = (leap.start[0] + leap.start[1]) * .5f, b = (leap.end[0] + leap.end[1]) * .5f;
+                pen.line(leap.start[0] + above, leap.start[1] + above, colour, 3), pen.line(leap.end[0] + above, leap.end[1] + above, {.2f, 1, 1, .4f});
+                for (int i = 0; i < 8; ++i)
+                    pen.line(thrown(a, b, leap.top, float(i) / 8) + above, thrown(a, b, leap.top, float(i + 1) / 8) + above, colour);
+            }
+        }
     if (picture.links)
         for (const auto& [number, link] : w.links) {
             const auto& on = link.of(picture.body);

@@ -17,7 +17,7 @@ class ScatterPass {
     static constexpr std::array TARGETS{HDR, HDR, HDR, PIGMENT};
     using Load = std::function<wgpu::ShaderModule(const char*)>;
 
-    void create(const wgpu::Device& device, const Load& load, unsigned samples) {
+    void create(const Device& device, const Load& load, unsigned samples) {
         using namespace wgpu;
         gpu = device;
         count = samples;
@@ -167,7 +167,7 @@ class ScatterPass {
         wgpu::TextureView motion; // The image that the groups read.
         std::array<wgpu::BindGroup, 3> groups;
     };
-    wgpu::Device gpu;
+    Device gpu;
     unsigned count = 1;
     wgpu::Sampler smooth;
     std::array<wgpu::BindGroupLayout, 4> layouts;

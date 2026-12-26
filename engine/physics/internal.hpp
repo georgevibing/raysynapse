@@ -147,6 +147,7 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
     std::vector<Surface> surfaces; // By id.
     JPH::PhysicsSystem system;
     std::unique_ptr<JPH::TempAllocator> scratch;
+    std::atomic<std::uint32_t> urgent{0}; // Threads that go first. They write it, so it has to outlive them.
     std::unique_ptr<JPH::JobSystem> jobs;
     JPH::Ref<JPH::GroupFilter> groups;
     std::vector<Slot> slots;

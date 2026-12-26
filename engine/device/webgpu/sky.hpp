@@ -10,7 +10,7 @@ namespace engine::webgpu {
 
 class SkyPass {
   public:
-    void create(const wgpu::Device& gpu, const wgpu::ShaderModule& vs, const wgpu::ShaderModule& ps,
+    void create(const Device& gpu, const wgpu::ShaderModule& vs, const wgpu::ShaderModule& ps,
                 const wgpu::BindGroupLayout& scene, unsigned samples, const materials::SkyPicture& picture) {
         using namespace wgpu;
         const TextureDescriptor image{.label = "Sky picture",

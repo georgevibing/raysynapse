@@ -38,6 +38,11 @@ struct Body {
     float step = .4f;   // How high it climbs without a jump.
     float slope = .87f; // Radians. Ground that is steeper is no ground.
     float crouched = 0; // Its height when it crouches, for ways under low ceilings. 0 never crouches.
+    // How far it jumps, in metres. The map finds every place where that leads somewhere, and tests the whole curve
+    // against the level. All of them 0 never jumps.
+    float jumpAcross = 0; // Over a gap, from edge to edge.
+    float jumpDown = 0;   // From a ledge.
+    float jumpUp = 0;     // Onto something, or over it.
 };
 // A part of the world from above, in x and z. A tile belongs to the part that its middle is in, so parts that touch share none.
 // Let the outer parts reach a few metres beyond the world, or the tiles on its edge are in no part.
@@ -94,6 +99,8 @@ struct Who {
     std::array<float, kinds> price = [] { std::array<float, kinds> all; all.fill(1); return all; }();
     // The price of a metre where it has to crouch, times that of the ground. `never` stays out of there.
     float crouching = 2;
+    // The price of a jump, times the seconds that it takes. `never` does not jump. See Body::jumpDown.
+    float jumping = 2;
     std::uint32_t keys = 0;    // One bit for each key. Doors that are closed open for these.
     std::uint32_t links = ~0u; // One bit for each kind of link that it can use. All of them, if you do not say.
     float speed = 3.5f;        // Metres in a second, to weigh the seconds of a link against a walk around.
@@ -125,6 +132,9 @@ struct Corner {
     Link link{};     // Goes from here to the next corner over this link.
     Platform on{};   // The platform that it is on.
     glm::vec3 local{0}; // Its place on that, which stays the same while it moves. See Map::now().
+    bool jumps = false; // Goes from here to the next corner with a jump, whose curve is `top` metres above the higher end.
+    float top = 0;
+    [[nodiscard]] bool leaves() const { return jumps || link; } // The ground, until the next corner.
 };
 struct Path {
     Is is = Is::none;
@@ -158,7 +168,8 @@ struct Report {
 struct Stats {
     unsigned tiles = 0;     // Squares with ground, of all bodies.
     unsigned polygons = 0;  // Of all tiles.
-    unsigned islands = 0;   // Parts of the ground with no ground between them.
+    unsigned islands = 0;   // Parts of the ground with no way between them.
+    unsigned jumps = 0;     // Stretches of an edge from which somebody can jump, of all bodies.
     unsigned waiting = 0;   // Tiles that are not built or streamed yet.
     unsigned searched = 0;  // Polygons that the last update() went through for paths.
     std::uint64_t step = 0; // How often update() ran.

@@ -6,9 +6,9 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 
 | Module | Target | Lines | Summary |
 |---|---|---:|---|
-| [host](host.md) | `starter template` | 218 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
+| [host](host.md) | `starter template` | 219 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
 | [stage](stage.md) | `engine::stage` | 300 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
-| [pipeline](pipeline.md) | `engine::device` | 406 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
+| [pipeline](pipeline.md) | `engine::device` | 409 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
 | [volumes](volumes.md) | `engine::device` | 106 | Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState. |
 | [device](device.md) | `engine::device` | 141 | Direct forward Device, Lighting, Config, TextureStats, UASTC pre-transcoding, Hud composition, RenderTarget and FrameStats. |
 | [render](render.md) | `engine::render` | 242 | Perspective/orthographic camera, ray picking, Scene, Material, ViewInput, Texture Format/CompressionSupport, MeshBuilder and raycast. |
@@ -18,10 +18,10 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | [text](text.md) | `engine::text` | 49 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. engine::shaping adds joined letters and both directions. |
 | [input](input.md) | `engine::input` | 246 | Actions of a player from keyboard, mouse, gamepads and touch: presses, holds, sticks, camera turns, sets, prompts, rumble and the devices behind them. |
 | [save](save.md) | `engine::save` | 185 | Saved games with slots, facts, parts and autosaves, settings that stay, and the functions that say what belongs to a type. |
-| [navigation](navigation.md) | `engine::navigation` | 299 | The ground of a level, paths over it, obstacles, doors, links and many people who walk at once. |
+| [navigation](navigation.md) | `engine::navigation` | 405 | The ground of a level, paths over it, obstacles, doors, links and many people who walk at once. Air and water, and many who fly or swim. |
 | [characters](characters.md) | `engine::physics` | 284 | Characters that walk, ragdolls that flinch, fall and get up, cars, bikes and tanks, walls that fall to pieces and water that carries. Part of the physics module. |
-| [physics](physics.md) | `engine::physics` | 383 | Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid. |
-| [sound](sound.md) | `engine::sound` | 321 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
+| [physics](physics.md) | `engine::physics` | 385 | Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid. |
+| [sound](sound.md) | `engine::sound` | 324 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
 | [assets](assets.md) | `engine::assets + engine::assets-stream` | 87 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
 | [gameplay](gameplay.md) | `engine::render` | 74 | Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops. |
 | [debug](debug.md) | `engine::render` | 393 | A profiler for the game and the graphics card, a console and a log, what fills the memory, pause and single steps, what a picked object is, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card. |

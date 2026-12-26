@@ -54,6 +54,7 @@ struct Settings {
     std::uint32_t bodies = 16384;     // The most at once. Smaller games save memory with less.
     std::uint32_t contacts = 0;       // The most pairs that touch at once, or 0 for four for each body, up to 16384.
     int threads = -1;                 // Beside the caller. -1 is what suits the computer. A page has none by default.
+    bool urgent = false;              // Windows runs a step before other programs: those threads, and the caller until it is done.
     int solver = 10, correct = 2;     // Rounds for speeds and for places. More of them for taller stacks and longer chains.
 };
 class Full : public std::length_error {
@@ -211,6 +212,7 @@ struct Stats {
     std::uint32_t steps = 0;     // In the last update.
     float milliseconds = 0;      // Of the last step.
     std::uint32_t threads = 0;   // Beside the caller.
+    std::uint32_t urgent = 0;    // Of them, how many go before other programs. 0 without Settings::urgent, and where the system does not allow it.
 };
 // What draw() shows, near the eye.
 struct Picture {

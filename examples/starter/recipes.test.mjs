@@ -473,6 +473,10 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
     'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)',
     'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save engine::assets-stream)',
   );
+  // world-in-parts writes the ground of a whole level.
+  assert(cmakeText.includes('set(ENGINE_BUILD_SAVE ON)'));
+  cmakeText = cmakeText.replace('set(ENGINE_BUILD_SAVE ON)', 'set(ENGINE_BUILD_SAVE ON)\n    set(ENGINE_BUILD_NAVIGATION ON)')
+    .replace('engine::save engine::assets-stream)', 'engine::save engine::assets-stream engine::navigation)');
   // day-and-night reads bounce light from the programs that the starter stages last, after every material.
   assert(cmakeText.includes('cmake_language(DEFER CALL engine_stage_diffuse_grid game)'));
   writeFileSync(cmakePath, cmakeText, 'utf8');
@@ -1005,9 +1009,9 @@ export function assertRecipeFrame(state, r, native) {
     assert.deepEqual({ files, failed, problems }, { files: 2, failed: 0, problems: [] });
     assert(duckedDb <= 0 && loudness <= 0, JSON.stringify(state.game.sound));
   } else if (r.id === 'many-shots') {
-    const { files, problems, playing, skipped } = state.game.sound;
+    const { files, problems, playing, skipped, heldDb } = state.game.sound;
     assert.deepEqual({ files, problems }, { files: 2, problems: [] });
-    assert(playing >= 2 && playing <= 8 && skipped >= 5, JSON.stringify(state.game.sound));
+    assert(playing >= 2 && playing <= 8 && skipped >= 5 && heldDb <= 0, JSON.stringify(state.game.sound));
   } else if (r.id === 'music-with-danger') {
     const { playing, music, musicNext, problems } = state.game.sound;
     assert.deepEqual({ playing, music, musicNext, problems }, { playing: 2, music: 'strings', musicNext: '', problems: [] });
