@@ -234,7 +234,7 @@ class CloudWork {
                 each.rays = 0;
         }
         items[CLOUD_NOTHING] = {"No picture", SkyShape::flat, SkyFormat::half4, {1, 1, 1}};
-        items[CLOUD_SKYLIGHT] = {"Light around clouds", SkyShape::numbers, SkyFormat::half4, {18 * 16, 1, 1}};
+        items[CLOUD_SKYLIGHT] = {"Light around clouds", SkyShape::numbers, SkyFormat::half4, {26 * 16, 1, 1}};
         items[CLOUD_SHADOW] = {"Cloud shadow", SkyShape::numbers, SkyFormat::half4, {unsigned(cloudShadowBytes), 1, 1}};
 
         // The maps rest in the moving air around the window. All of them are made at once where nobody sees the picture

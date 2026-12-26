@@ -38,6 +38,7 @@ void csFar(uint3 id:SV_DispatchThreadID) {
         grey=float3(asfloat(airOut[clouds+6u]),asfloat(airOut[clouds+7u].x));
         above=float3(asfloat(airOut[clouds+7u].y),asfloat(airOut[clouds+9u]));
     }
+    grey*=skyUnder(d.y);
     float3 start=sky.eye.xyz+skyStart(pixel);
     float band=skyBand(h,d); skyReach=sky.airTint.w;
     [loop] for(uint z=0u;z<slices*steps;++z) {

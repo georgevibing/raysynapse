@@ -84,6 +84,9 @@ struct AirLight {
 static float skyShade=1.; // What is left of the beams of sun and moon.
 static float skyPass=1.;  // What is left of the light of the sky.
 static float3 skyGrey=0;  // Mean radiance from everywhere that comes through the clouds instead.
+// What the air under clouds sends along a ray for one unit of the light that falls there, by the sine of the ray's height.
+// Closed clouds are darker toward the horizon than overhead, and haze sends light on almost the way it came.
+float3 skyUnder(float y) { return .41+(y>0. ? .6 : .3)*y+.5*sky.ground.rgb; }
 static float skyReach=1.; // How much of the air counts, for airOnward(). Before surfaces it is sky.airTint.w.
 void airFrom(float h,float3 d,float t,float there,float tilt,Air air,float4 body,float3 light,inout float3 thin,out float3 haze) {
     float along=dot(d,body.xyz), high=clamp(((sky.ground.w+h)*body.y+t*along)/(sky.ground.w+there),-1.,1.);

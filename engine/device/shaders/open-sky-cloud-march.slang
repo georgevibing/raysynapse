@@ -78,9 +78,9 @@ float2 cloudSpan(float h,float mu,float2 l) {
 }
 // The same for all clouds.
 float2 cloudSpan(float h,float mu) { return cloudSpan(h,mu,cloudLevels()); }
-float3 skylightAt(uint row,float k) {
+float3 skylightAt(uint first,float k) {
     float x=clamp(k*8.-.5,0.,7.); uint a=uint(x), b=min(a+1u,7u);
-    return lerp(skylight[8u*row+a].rgb,skylight[8u*row+b].rgb,x-float(a));
+    return lerp(skylight[first+a].rgb,skylight[first+b].rgb,x-float(a));
 }
 // The place t kilometres along a ray, and how long a step is there.
 float3 cloudOn(float h,float2 eye,float3 d,float t) { return float3(eye.x+d.x*t,skyHeight(h,d.y,t),eye.y+d.z*t); }
@@ -97,6 +97,7 @@ struct CloudRay {
 float3 airUnder(float h,float2 eye,float3 d,float end,float less,inout float3 open) {
     AirPhases p; p.sun=phaseHaze(dot(d,sky.sun.xyz)); p.moon=phaseHaze(dot(d,sky.moon.xyz));
     float2 l=cloudLevels(); float3 air=0; skyReach=less>0. ? 1. : sky.airTint.w;
+    float3 grey=skylight[16].rgb*skyUnder(d.y);
     const int parts=8, looks=4;
     [loop] for(int i=0;i<parts;++i) {
         float a=float(i)/parts, b=float(i+1)/parts; a*=a*end; b*=b*end;
@@ -106,7 +107,7 @@ float3 airUnder(float h,float2 eye,float3 d,float end,float less,inout float3 op
             shade+=cloudShade(float3(eye.x+d.x*s,up,eye.y+d.z*s),lerp(1.,skylight[17].w,1.-smoothstep(l.x,l.y,up)))/looks;
         }
         float under=1.-smoothstep(l.x,l.y,skyHeight(h,d.y,.5*(a+b)));
-        skyShade=shade-less; skyPass=lerp(1.,skylight[16].w,under)-less; skyGrey=lerp(skylight[17].rgb,skylight[16].rgb,under);
+        skyShade=shade-less; skyPass=lerp(1.,skylight[16].w,under)-less; skyGrey=lerp(skylight[17].rgb,grey,under);
         airOnward(h,d,p,a,b,air,open);
     }
     air*=skyBand(h,d); // As in the sky behind, and the taste for what lies in front.
@@ -186,9 +187,10 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             source=CLOUD_AUREOLE*beam*glow;
             behind=beam*beyond.w;
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
-            // The land under a thick cloud lies in its shadow, and sends less light up to it than the land
-            // around. Under a closed sky all land lies in shadow, and the light from below has it already.
-            float3 even=lerp(skylightAt(1,up)*(1.-.35*skylight[17].w*smoothstep(20.,60.,all)),skylightAt(0,up),around.z);
+            float3 even=lerp(skylightAt(8,up),skylightAt(0,up),around.z);
+            // Under a low sun the horizon is far brighter on its side. That light comes in by what lies in its way on both
+            // sides, and goes on forward.
+            even+=around.z*skylightAt(18,up)*((around.y-own)/(own+around.y+11.8)+.5*c);
             [branch] if(any(sky.cloudShade.rgb!=1.)) even*=sky.cloudShade.rgb;
             source+=even;
             light+=w*source;
@@ -278,7 +280,7 @@ void cloudsBeyond(inout CloudRay o,float h,float2 eye,float3 d,float reach) {
     gaps*=gaps; share*=o.left*(1.-gaps*gaps);
     if(share<=0. || h>=cloudLevels().x) return;
     float3 open=1., air=airUnder(h,eye,d,range,0.,open);
-    o.light=min(o.light+share*skyColour(skylight[16].rgb*open+air)*sky.clock.w,6e4);
+    o.light=min(o.light+share*skyColour(.55*skylight[16].rgb*open+air)*sky.clock.w,6e4);
     if(o.first>=1e4) { o.first=.95*range; o.place=range; }
     o.left-=share;
 }
