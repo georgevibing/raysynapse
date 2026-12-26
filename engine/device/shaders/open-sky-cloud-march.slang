@@ -127,7 +127,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
     CloudLook look=cloudLook(c);
     float2 l=cloudLevels();
     float left=1., t=span.x, first=1e4, weights=0., places=0., flash=0.;
-    float3 light=0, behind=0, source=0; float flare=0., since=0., aged=1.;
+    float3 light=0, behind=0, source=0; float since=0.; float3 front=0, rest=0; // Place, weight and fold of the first half kilometre of cloud, and of what is seen behind it.
     int live=int(lamp.march.w), used=0;
     CloudWay way; way.low=span; way.ice=float2(0,-1); cloudStorms=0u;
     [branch] if(cloud.reach.w>0.) {
@@ -144,7 +144,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
     const int JUMP=0, NEAR=1, FRONT=2, INSIDE=3, SUN=4;
     int state=JUMP, k=0;
     float2 before=0, inner=0; // The last place outside and how far the surface was from it, and the first inside.
-    float3 q=0; float s=0., w=0., gapAt=0., rawAt=0., deep=0., at=0., fine=0., middle=0., longer=0., fold=0.;
+    float3 q=0; float s=0., w=0., gapAt=0., rawAt=0., deep=0., at=0., fine=0., middle=0., longer=0.;
     const float grows=live<4 ? 3. : 2.;
     float3 anchor=cloudAnchor(), sun=lamp.toLight.xyz;
     [loop] for(int i=0;i<500;++i) {
@@ -186,8 +186,6 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
             source+=lerp(skylightAt(1,up),skylightAt(0,up),around.z);
             light+=w*source;
-            [branch] if(aged>.25 && flashes()) { flare=cloudFlash(q,fold); aged=0.; }
-            flash+=w*flare;
             continue;
         }
         CloudSeen here=cloudDetailed(air,gap,about.push,width);
@@ -216,10 +214,15 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             w=left*opaque; weights+=w; places+=w*s;
             left*=1.-opaque;
             // What adds little takes the light of the step before it.
-            since+=w; aged+=w;
-            if(since<.08 && weights>w) { light+=w*source; flash+=w*flare; continue; }
+            if(s-first<.5) front+=w*float3(s,1,here.fold);
+            else { // Behind a gap begins another cloud. The mean of both would lie in the air between them.
+                if(s*rest.y-rest.x>.5*rest.y) rest.xz=rest.y*float2(s,here.fold);
+                rest+=w*float3(s,1,here.fold);
+            }
+            since+=w;
+            if(since<.08 && weights>w) { light+=w*source; continue; }
             since=0.; q=p;
-            gapAt=here.gap; rawAt=gap; fold=here.fold; deep=0.; at=0.; k=0;
+            gapAt=here.gap; rawAt=gap; deep=0.; at=0.; k=0;
             // The first is short enough for a billow, and all together reach past a texel of the light volume.
             longer=max(max(.012,.35*foot*s),.08*cloudDepthsWidth(q));
             state=SUN;
@@ -230,6 +233,11 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             if(k<2) fine=middle;
             longer*=grows; ++k;
         }
+    }
+    // The answer to a flash, for what is seen first and for what lies behind it. Once each, after all rays are done.
+    [branch] if(flashes() && weights>0.) {
+        flash=front.y*cloudFlash(cloudOn(h,eye,d,front.x/front.y),front.z/front.y);
+        if(rest.y>.02) flash+=rest.y*cloudFlash(cloudOn(h,eye,d,rest.x/rest.y),rest.z/rest.y);
     }
     CloudRay o;
     // A ray that ran out of light early lets nothing through.

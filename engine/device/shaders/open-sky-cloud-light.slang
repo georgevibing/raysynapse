@@ -176,7 +176,7 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
     float h=max(.0005,lerp(l.x,l.y,(id.x+.5)/8.));
     // On land under them: the beam in gaps, what the air above sends through them and light that has turned inside them and
     // comes down evenly. Land and clouds throw it back and forth, over snow most of it several times.
-    float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y), white=.21*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
+    float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y), white=.21*CLOUD_AUREOLE*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
     lit*=skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)/SKY_PI;
     float3 straight=landBeam()*open+landSky()*pass;
     float3 falls=(straight+SKY_PI*CLOUDS_EVEN*lit*max(0.,pass-open))/(1.-min(.95,sky.ground.rgb*(1.-pass)));
