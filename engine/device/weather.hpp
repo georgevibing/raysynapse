@@ -17,8 +17,8 @@ namespace engine::gpu {
 // How Effects::weather is drawn. It changes nothing of the weather itself.
 struct WeatherLook {
     float brightness = 1;  // Light of drops and flakes near the camera. 1 is real. [0, 16].
-    float veil = 3;        // How much more rain shows, near and far, than it does to the eye. 1 is real rain, which is faint up to 20 mm/h. Films use large drops, as 3 does. Snow needs none. [0, 16].
-    float shutter = .025f; // Seconds that a drop leaves its streak. Longer draws longer and fainter ones. Flakes take .4 of it. [0.0005, 0.1].
+    float veil = 2;        // How much more the drops within 50 metres show than real ones. 1 is real rain, which is faint up to 20 mm/h. Films use larger drops, as 2 does. The air farther away stays as clear as the weather says. Snow needs none. [0, 16].
+    float shutter = .02f;  // Seconds that a drop leaves its streak. Longer draws longer and fainter ones. Flakes take .4 of it. [0.0005, 0.1].
     float detail = 1;      // Share of the near drops that are drawn. Fewer stand for more each. 0 leaves rain to the air alone. [0, 1].
     bool splashes = true;  // Where drops land.
     bool operator==(const WeatherLook&) const = default;
@@ -277,7 +277,7 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
     for (unsigned i = 0; i < veilShells; ++i) {
         const float depth = veilEdges[i + 1] - veilEdges[i], radius = std::sqrt(veilEdges[i] * veilEdges[i + 1]);
         const bool large = snow > .5 && i < 2;
-        const float count = float(columns) * (large ? .25f * float(i + 1) : 1.f), width = 6.2831853f * radius / count;
+        const float count = float(columns) * (large ? .75f : 1.f), width = 6.2831853f * radius / count;
         f.cells[2 * i] = {count, std::floor(.137f * float(i) * count), width, radius};
         f.cells[2 * i + 1] = {(n.rain + n.snow) * depth, 1 - std::exp(-float(real) * depth * width * row), large ? 1.f : 0.f, veilContrast[i]};
     }

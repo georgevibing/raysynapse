@@ -1051,7 +1051,7 @@ void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned t
     const auto& weather = effects.weather;
     const auto slot = target == UINT32_MAX ? 0u : 1 + target;
     const auto numbers = render::weather::derive(weather);
-    auto looks = numbers;
+    auto looks = numbers; // Of the drops alone, so that visibility means what it says.
     looks.rain *= effects.weatherLook.veil;
     const bool shown = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
     weatherEyes.resize(std::max<std::size_t>(weatherEyes.size(), slot + 1));
@@ -1074,7 +1074,7 @@ void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned t
         work.shelter = &shelterPlan.update(slot, *shadowScene, packet.instances, packet.casters, drawRevision, packet.camera.eye, lean);
     }
     work.header = detail::groundHeader(effects.groundWater, weather, numbers, lean);
-    work.medium = detail::weatherMedium(detail::weatherAir(weather, looks, work.drops.count > 0, effects.openSky.enabled() ? &effects.openSky.air : nullptr), packet.camera, {});
+    work.medium = detail::weatherMedium(detail::weatherAir(weather, numbers, work.drops.count > 0, effects.openSky.enabled() ? &effects.openSky.air : nullptr), packet.camera, {});
     work.misty = shown && detail::weatherInAir(work.medium.air);
     activeWeather.numbers = numbers;
     activeWeather.drops = work.drops.drops;
@@ -1302,8 +1302,7 @@ Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, fl
     lighting.direction = activeSky.light.direction;
     lighting.radiance = activeSky.light.radiance;
     if (weatherReserved && effects.weather.any()) { // Thick weather spreads the sun over the whole sky.
-        auto numbers = render::weather::derive(effects.weather);
-        numbers.rain *= effects.weatherLook.veil;
+        const auto numbers = render::weather::derive(effects.weather);
         const auto light = detail::weatherLight(detail::weatherAir(effects.weather, numbers, false, &effects.openSky.air), skyEye, lighting.direction, lighting.radiance);
         lighting.radiance *= light.beam;
         lighting.ambient += light.spread;
