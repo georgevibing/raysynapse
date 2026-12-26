@@ -81,6 +81,9 @@ float2 groundRings(float2 p,float seconds,float rate) {
     return slope;
 }
 
+// The roughness of a surface whose slopes a pixel averages. `spread` is twice the variance of a slope.
+float groundRougher(float rough,float spread) { return sqrt(sqrt(rough*rough*rough*rough+spread)); }
+
 // What the weather makes of a surface.
 struct GroundCover {
     float3 base; float rough, metal; float3 normal;
@@ -115,16 +118,21 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
             takes=lerp(saturate(faces+.9*runs*step(1e-4,g.rain+g.wetness)),1.,smoothstep(.3,.7,face.y));
         }
         float wet=saturate(g.wetness*1.35-.35*(.5*fine+.5*middle)*(1.-g.wetness))*open*takes;
-        // Water drips from leaves and sinks in between blades of grass: what is rough and green carries none.
-        float plants=smoothstep(1.08,1.3,c.base.g/max(.004,max(c.base.r,c.base.b)))*saturate(4.*c.rough-2.);
+        // Water drips from leaves and sinks in between blades of grass: what is rough and green carries none. Straw is as
+        // red as it is green, but has little blue. Earth and sand are redder.
+        float plants=max(smoothstep(1.08,1.3,c.base.g/max(.004,max(c.base.r,c.base.b))),
+                         smoothstep(.86,.95,c.base.g/max(.004,c.base.r))*smoothstep(.65,.5,c.base.b/max(.004,c.base.g)))*saturate(4.*c.rough-2.);
         // Pores fill with water, which swallows light. Metal and smooth paint have none.
         float porous=saturate((c.rough-.5)*2.5)*(1.-c.metal);
         c.base*=lerp(1.,.42+.2*(1.-porous)+.46*plants,wet*porous);
         // Then a film closes over them and shines, first in the pits. It dries before the dark goes. It is deep and smooth
         // where the ground lies low, and stones that stand out of it break what it mirrors.
-        float film=saturate(4.*(1.6*wet-.45-.5*middle-.25*fine-.45*height))*(1.-.85*plants);
+        float film=saturate(4.*(1.6*wet-.45-.5*middle-.25*fine-.45*height))*(1.-plants);
         float stands=smoothstep(.32,.68,.4*grain.z+.3*middle+.18*grain.w+.12*fine+.15*(height-.5));
-        c.rough=lerp(c.rough,min(c.rough,.1+.26*stands),film);
+        // Far away one pixel holds slopes that look every way, and all of them together mirror like rougher ground.
+        float slopes=.0128*smoothstep(.05,1.5,pixel);
+        c.rough=lerp(c.rough,min(c.rough,groundRougher(.1+.26*stands,slopes)),film);
+        c.rough=lerp(c.rough,min(c.rough,.75),wet*plants);
         c.normal=normalize(lerp(c.normal,face,(.8-.55*stands)*film));
         float level=smoothstep(.9975,.9997,face.y)*(1.-plants); // It runs off a slope of 2 to 7 in 100.
         [branch] if(g.puddles>0. && level>0.) {
@@ -140,6 +148,8 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
                 slope+=(float2(groundNoise(q),groundNoise(q.yx+9.2))-.5)*.012*min(speed,12.)*(1.-smoothstep(.015,.06,pixel));
             }
             float ruffled=g.rain>0.?.05+.12*smoothstep(.008,.05,pixel)*saturate(.3*sqrt(g.rain)):.02;
+            // Waves that a pixel no longer shows, by the spread of their slopes.
+            ruffled=groundRougher(ruffled,1.2e-5*min(speed*speed,144.)*smoothstep(.015,.06,pixel));
             c.base*=lerp(1.,.8,water);
             c.rough=lerp(c.rough,ruffled,water);
             c.normal=normalize(lerp(c.normal,float3(-slope.x,1.,-slope.y),water));
