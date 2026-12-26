@@ -34,9 +34,9 @@ float wave(float2 p,int period,uint seed,float t) {
     }
     return 1.41*lerp(lerp(v[0],v[1],u.x),lerp(v[2],v[3],u.x),u.y);
 }
-float waves(float2 p,int period,uint seed,float t,int octaves) {
+float waves(float2 p,int period,uint seed,float t,int octaves,float gain=.5) {
     float a=1., sum=0.;
-    [loop] for(int i=0;i<octaves;++i) { sum+=a*wave(p,period,seed+uint(i)*17u,t); p*=2.; period*=2; a*=.5; t*=1.5; }
+    [loop] for(int i=0;i<octaves;++i) { sum+=a*wave(p,period,seed+uint(i)*17u,t); p*=2.; period*=2; a*=gain; t*=1.5; }
     return sum;
 }
 // Places that turn round, for a flow without sources.
@@ -57,7 +57,9 @@ float bumps(float2 p,int period,uint seed,float t,float few) {
         if(r.z>few) continue;
         float2 d=f-float2(x,y)-r.xy;
         float size=lerp(.35,1.,life.z*life.z), v=saturate(1.-dot(d,d)/(size*size));
-        most=max(most,v*v*size*smoothstep(0.,.3,age)*(1.-smoothstep(.6,1.,age)));
+        // Few are dense and many hardly show.
+        float dense=.12+.88*pow(frac(life.y*7.31+r.z*3.7),2.5);
+        most=max(most,v*v*dense*smoothstep(0.,.3,age)*(1.-smoothstep(.6,1.,age)));
     }
     return most;
 }
@@ -80,12 +82,12 @@ void csHighSeed(uint3 id:SV_DispatchThreadID) {
     float region=smoothstep(-.1,.55,waves(u*3.+bend*.25,3,1u,t*.5,3));
     float2 rough=float2(waves(u*40.,40,21u,t,4),waves(u*40.,40,22u,t,4));
     // Heads: few large ones made of turrets, more small ones around them.
-    float large=bumps(u*9.+bend*.3+rough*.16,9,2u,t,.6), small=bumps(u*31.+rough*.5,31,3u,t*1.3,.45);
-    float tufts=high.iceLook.y, turrets=saturate(.55+.9*waves(u*60.+rough*.5,60,4u,t*2.,4));
-    float r=large*lerp(.4+.35*turrets,1.15*turrets*turrets,tufts)*lerp(.35,1.,region);
-    float g=small*(.08+.92*region)*(.35+.65*turrets)*lerp(.5,1.,tufts);
-    float turn=.55*wave(u*3.,3,31u,t*.4)+.3*wave(u*8.,8,32u,t*.6)+.08*wave(u*22.,22,33u,t);
-    seedOut.Store(at,float4(sqrt(r),sqrt(g),saturate(.5+.5*turn/FAN),saturate(.5+.55*waves(u*120.,120,5u,t*2.,4))));
+    float large=bumps(u*9.+bend*.3+rough*.2,9,2u,t,.7), small=bumps(u*27.+rough*.6,27,3u,t*1.3,.5);
+    float tufts=high.iceLook.y, turrets=saturate(.5+.9*waves(u*44.+rough*.7,44,4u,t*2.,5));
+    float r=large*lerp(.45+.35*turrets,1.4*turrets*turrets,tufts)*lerp(.25,1.,region);
+    float g=small*(.05+.95*region)*(.3+.7*turrets);
+    float turn=.6*wave(u*3.,3,31u,t*.4)+.2*wave(u*7.,7,32u,t*.6)+.03*wave(u*19.,19,33u,t);
+    seedOut.Store(at,float4(sqrt(r),sqrt(g),saturate(.5+.5*turn/FAN),saturate(.5+.36*waves(u*70.+rough*.4,70,5u,t*2.,5,.8))));
 }
 #endif
 
@@ -103,7 +105,7 @@ void csHighStrands(uint3 id:SV_DispatchThreadID) {
     strandsOut.GetDimensions(size.x,size.y);
     uint2 at=uint2(high.bake.xy)+id.xy;
     if(any(at>=size)) return;
-    float2 u=(at+.5)/size, sum=0; float all=0;
+    float2 u=(at+.5)/size; float3 sum=0; float all=0;
 #if STRANDS==2
     const int steps=48; const float way=7.;
 #else
@@ -116,20 +118,21 @@ void csHighStrands(uint3 id:SV_DispatchThreadID) {
             float2 along=turned(high.iceWind.zw,(seed.SampleLevel(wrap,p,2.).b*2.-1.)*FAN);
             p+=side*along*(way/HIGH_TILE/steps);
 #if STRANDS==2
-            sum+=hair.SampleLevel(wrap,p,0.).rg*w;
+            sum+=hair.SampleLevel(wrap,p,0.).rgb*w;
 #else
-            sum+=float2(seed.SampleLevel(wrap,p,0.).a,seed.SampleLevel(wrap,p*3.+.37,1.).a)*w;
+            sum.rg+=float2(seed.SampleLevel(wrap,p,0.).a,seed.SampleLevel(wrap,p*3.+.37,1.).a)*w;
 #endif
             all+=w;
         }
     }
     // The mean of many grains lies close to one half. Spread it again.
 #if STRANDS==2
-    float2 v=saturate(.5+(sum/all-.5)*2.6);
+    float3 v=saturate(.5+(sum/all-.5)*float3(2.6,2.6,1.9));
 #else
-    float2 v=saturate(.5+(sum/all-.5)*float2(1.5,1.6));
+    float3 v=saturate(.5+(sum/all-.5)*float3(1.5,1.6,0.));
+    v.b=saturate(.5+.7*waves(u*26.,26,6u,high.bake.w/900.,3)); // Bundles, in which strands lie closer.
 #endif
-    strandsOut.Store(at,float4(v,0,1));
+    strandsOut.Store(at,float4(v,1));
 }
 #endif
 
@@ -154,24 +157,21 @@ void csHighFibres(uint3 id:SV_DispatchThreadID) {
         float q=(i+.5)/steps, gone=pow(q,1.7);              // How far the ice has fallen, and drifted, 0 to 1.
         float2 along=turned(high.iceWind.zw,(seed.SampleLevel(wrap,p,2.).b*2.-1.)*FAN+.7*(q-.5));
         p-=along*(gone-last)*length; last=gone;
-        float4 v=seed.SampleLevel(wrap,p,.5+2.5*q); v.rg*=v.rg;
-        float2 hair=strands.SampleLevel(wrap,p,0.).rg;
-        // What was much at the start lasts longest, so a trail ends in points.
-        float2 left=max(0.,v.rg*(.45+1.1*hair.x)-float2(.42,.36)*q*q);
-        float faint=seed.SampleLevel(wrap,p,3.).r; faint*=faint;
-        int s=min(int(q*HIGH_SHEETS),HIGH_SHEETS-1);
-        sheets[s]+=(left.x*2.4+left.y*1.3+.12*faint*(1.-q))*HIGH_SHEETS/steps;
+        float4 v=seed.SampleLevel(wrap,p,3.*sqrt(q)); v.rg*=v.rg;
+        float hair=strands.SampleLevel(wrap,p,0.).r;
+        // What was much at the start lasts longest, so a trail thins out in points and has no edge.
+        float2 left=max(0.,v.rg*(.3+1.4*hair)-float2(.3,.28)*q*q);
+        left*=left/(left+.05);
+        sheets[min(int(q*HIGH_SHEETS),HIGH_SHEETS-1)]+=(left.x*2.8+left.y*1.2)*(1.-.5*q)*HIGH_SHEETS/steps;
     }
-    float2 h=strands.SampleLevel(wrap,u,0.).rg;
-    float2 off=.004*float2(wave(u*90.,90,42u,t),wave(u*90.,90,43u,t));
-    float knots=.5+.9*waves((u+off)*180.,180,41u,t*3.,4);
-    float fine=smoothstep(.3,.95,h.y), wide=smoothstep(.2,.95,h.x);
-    float strand=wide*(.25+2.6*fine*fine)*2.2+.25*fine;
+    // Each strand has its own strength: most are faint, some are bright, and no two lie equally far apart. The less
+    // ice there is and the farther it fell, the more of it hangs in single strands.
+    float3 h=strands.SampleLevel(wrap,u,0.).rgb*2.-1.;
+    float region=smoothstep(-.3,.9,waves(u*4.,4,36u,t*.5,4)), haze=.09*region*region*exp(1.6*h.z);
     [unroll] for(int s=0;s<HIGH_SHEETS;++s) {
-        float core=smoothstep(.15,1.2,sheets[s]);
-        // Where ice forms it is lumpy. Below, only strands are left.
-        float lumps=s==0 ? .35+1.2*saturate(knots) : 1.;
-        sheets[s]*=lerp(strand,.75+.5*fine,.1+.55*core)*lumps;
+        float thick=smoothstep(.1,1.3,sheets[s]), pull=lerp(1.,.5,thick)*(.8+.15*s);
+        float strand=dot(h,float3(1.8,2.1,1.6));
+        sheets[s]=sheets[s]*exp(pull*strand-pull*pull*.9)+(s==1 || s==2 ? haze*exp(.55*(h.x*1.5+h.y*2.4)-.2) : 0.);
     }
     fibresOut.Store(at,sqrt(saturate(sheets*2.2/HIGH_MOST)));
 }
