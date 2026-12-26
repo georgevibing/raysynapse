@@ -14,7 +14,7 @@
 
 **Size.** Four more programs for each shader in a browser, 218 KB compressed, and 258 KB more with light probes. A game that does not ask gets none.
 
-**Direct3D 12.** The Windows job of CI builds the programs and draws four of the pairs with the processor, with and without the debug layer: the row under both shaders, blended glass, and lobes that arrive with an edit. No graphics card has drawn them with Direct3D 12.
+**Direct3D 12.** The Windows job of CI builds the programs and draws five of the pairs with the processor, with and without the debug layer: the row under both shaders, blended glass, lobes that arrive with an edit in a scene without shadow pages, and a scene with shadow pages and lobes off. Lobes together with shadow pages are left out there. That processor (WARP of Windows, 26 December 2026) needs over five minutes for them, with one material as with twelve and in a small picture as in a large one, so the time goes into translating the program and not into drawing. Then it loses the device or draws the lobes black or in wrong colours, beside plain balls that are right. Without shadow pages it takes 10 to 15 seconds and is right. The program has 321 kB against 190, and a smaller shadow filter did not help. In the browser that program never reads past the end of the page table, the lights or the shadow maps. An RTX 4090 drew stock glass and cloth with shadow pages right, with a lobes program nearly the same as this one. No graphics card has drawn the pairs themselves with Direct3D 12.
 
 **Open.** What `LOBES` costs on the graphics card was not measured. A body that the graphics card skins was not drawn under a host shader that keeps its lobes.
 

@@ -184,6 +184,7 @@ if(WIN32 AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND 
     set_target_properties(kit-check-host-shaders PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/host-shaders-player")
     target_link_libraries(kit-check-host-shaders PRIVATE engine::device engine::stage)
     engine_stage_pipeline(kit-check-host-shaders)
+    engine_stage_hud(kit-check-host-shaders) # Shows a render target.
     engine_stage_photometric(kit-check-host-shaders)
     engine_stage_lobes(kit-check-host-shaders)
     engine_stage_material(kit-check-host-shaders NAME plain SOURCE plain.slang)

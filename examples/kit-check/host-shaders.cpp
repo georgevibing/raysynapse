@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Some pairs of kit-check --behind and --kept in a small player of its own, for a Windows computer without a graphics
-// card. host-shaders.mjs chooses the pairs and compares them by the rules of the whole check.
-//   kit-check-host-shaders <new folder> [--debug] [--software] behind:<pair> kept:<pair> ...
+// Some pictures of kit-check --behind and --kept in a small player of its own, for a Windows computer without a graphics
+// card. host-shaders.mjs chooses them and compares them by the rules of the whole check.
+//   kit-check-host-shaders <new folder> [--debug] [--software] behind:<picture> kept:<picture> ...
 #include "behind.hpp"
 #include "kept.hpp"
 
@@ -17,24 +17,22 @@
 namespace {
 namespace fs = std::filesystem;
 
-// Draws both pictures of the named pairs and leaves what baked.mjs reads. Returns how many failed.
+// Draws the named pictures and leaves the pairs that they belong to for baked.mjs. Returns how many failed.
 template <class Check>
 int draw(const char* kind, const fs::path& shaders, const fs::path& out, const std::vector<std::string>& args, bool debug, bool software) {
-    std::set<std::string> pairs, pictures;
+    std::set<std::string> pictures;
     const std::string prefix = std::string(kind) + ':';
     for (const auto& arg : args)
         if (arg.starts_with(prefix))
-            pairs.insert(arg.substr(prefix.size()));
-    if (pairs.empty())
+            pictures.insert(arg.substr(prefix.size()));
+    if (pictures.empty())
         return 0;
     Check check(shaders, debug);
     check.software = software, check.width = 640, check.height = 360;
-    std::erase_if(check.equal, [&](const auto& pair) { return !pairs.contains(pair[0]); });
-    if (check.equal.size() != pairs.size())
-        throw std::runtime_error(std::string("Name pairs of kit-check --") + kind);
-    for (const auto& pair : check.equal)
-        pictures.insert(pair[0]), pictures.insert(pair[1]);
+    std::erase_if(check.equal, [&](const auto& pair) { return !pictures.contains(pair[0]) && !pictures.contains(pair[1]); });
     std::erase_if(check.shots, [&](const auto& shot) { return !pictures.contains(shot.name); });
+    if (check.shots.size() != pictures.size())
+        throw std::runtime_error(std::string("Name pictures of kit-check --") + kind);
     fs::create_directories(out / kind);
     int failed = 0;
     for (std::size_t i = 0; i < check.shots.size(); ++i) {
@@ -62,7 +60,7 @@ int main(int argc, char** argv) try {
     std::vector<std::string> args(argv + 1, argv + argc);
     const bool debug = std::erase(args, "--debug") > 0, software = std::erase(args, "--software") > 0;
     if (args.size() < 2)
-        throw std::runtime_error("Usage: kit-check-host-shaders <new folder> [--debug] [--software] behind:<pair> kept:<pair> ...");
+        throw std::runtime_error("Usage: kit-check-host-shaders <new folder> [--debug] [--software] behind:<picture> kept:<picture> ...");
     const fs::path out(args[0]), shaders = fs::absolute(argv[0]).parent_path() / "shaders";
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh folder");
