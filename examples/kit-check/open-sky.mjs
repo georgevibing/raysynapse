@@ -166,7 +166,8 @@ async function onWindows(players, out, ...names) {
 }
 
 // The light of the sky must be that of the sky in the picture. The camera looks all around, and the sum of what it sees is
-// what white land gives back, a wall gets half of it and half of the light of the land, a ceiling the land alone.
+// what white land gives back, a wall gets half of it and half of the light of the land, a ceiling the land alone. The sky knows
+// the land by its mean over the 48 km that its map of shade spans, so under a storm that mean counts and not the shade close by.
 const yard = 'yard=1 land=.8 width=288 height=288 azimuth=40 ev=0 temporal=0 cascades=3';
 const skies = {
   clear: 'sun=35 tier=2', low: 'sun=8 tier=2', broken: 'sun=35 clouds=.5 tier=2', closed: 'sun=35 clouds=1 heaps=0 cloud-depth=1500 tier=2',
@@ -228,9 +229,19 @@ async function lightOf(page, name) {
   const land = mean(await see('x=0 z=0 y=2 pitch=-90 fov=10')), open = mean(await see('x=300 z=300 y=1200 pitch=-90 fov=120'), 1); // With the shade of many clouds.
   const above = mean(await see('x=0 z=40 y=1.7 pitch=90 fov=40')), mirror = mean(await see('x=0 z=40 y=1.7 pitch=-90 fov=40'));
   const wall = mean(await see('x=40 z=5 y=2 fov=20')), ceiling = mean(await see('x=-40 z=0 y=1 pitch=90 fov=20'));
-  const rows = [['land', land, level.map((v) => .8 * v)], ['mirror', mirror, above], ['wall', wall, upright.map((v, c) => .8 * (v + .5 * open[c]))], ['ceiling', ceiling, open.map((v) => .8 * v)]];
+  let wide = open;
+  if (name === 'storm') { // Each picture shows 8 km by 8 km, so 36 show all of it.
+    wide = [0, 0, 0];
+    for (let i = 0; i < 36; ++i) mean(await see(`x=${8000 * (i % 6) - 20000} z=${8000 * Math.floor(i / 6) - 20000} y=1200 pitch=-90 fov=${2 * Math.atan(4000 / 1200) * 180 / Math.PI}`), 1).forEach((v, c) => wide[c] += v / 36);
+  }
+  const onWall = (from) => upright.map((v, c) => .8 * (v + .5 * from[c])), onCeiling = (from) => from.map((v) => .8 * v);
+  const rows = [['land', land, level.map((v) => .8 * v)], ['mirror', mirror, above], ['wall', wall, onWall(wide)], ['ceiling', ceiling, onCeiling(wide)]];
   const show = (c) => c.map((v) => v.toFixed(4)).join(' ');
   console.log(`${name}: sky above ${show(above)}, open land ${show(open)}, sun ${show(state.light)}`);
+  if (wide !== open) {
+    console.log(`  land of the 48 km around ${show(wide)}, ${(luma(wide) / luma(open)).toFixed(3)} of the land close by`);
+    console.log(`  to the land close by, without a limit: wall ${(luma(wall) / luma(onWall(open))).toFixed(3)}, ceiling ${(luma(ceiling) / luma(onCeiling(open))).toFixed(3)}`);
+  }
   return rows.map(([what, is, wants]) => {
     // The land that a wall and a ceiling see is measured from high above, through more air than they have before them.
     const share = luma(is) / luma(wants), hue = is.map((v, c) => v / wants[c] / share), limit = (gaps.includes(name) ? .1 : .05) * (what === 'land' || what === 'mirror' ? 1 : name === 'low' ? 3 : 2);
