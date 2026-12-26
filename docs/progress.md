@@ -51,12 +51,13 @@ Most of the cost is the light on a large see-through surface, and not the look b
 |---|---|---:|---:|---:|---:|
 | Night market, Claude Opus 5.6 | alpha 10 | 48 | 67,742 | $3.59 | 1 |
 | | first new version | 59 | 71,819 | $4.05 | 2 |
+| | fourth new version | 70 | 87,561 | $5.03 | 0 |
 | Fox in a winter forest, Claude Sonnet 5.6 | alpha 10 | 17 | 24,687 | $0.62 | 0 |
 | | second new version | 27 | 30,883 | $0.89 | 2 |
 | Lighthouse island, Claude Opus 5.6 | alpha 10 | 85 | 106,274 | $5.36 | 5 |
 | | third new version | 35 | 48,308 | $2.49 | 0 |
 
-The first version was no cheaper. A third of its steps went to three faults of ours, listed below. The second cost more too, but the forest got smooth shapes, light with depth and an ending with its own shot, where alpha 10 gave a plain one. With the third version the same request took less than half of the steps and the money, for a picture that is as good. One run is not a proof.
+**Not proven: that it costs less.** The lighthouse took less than half of the steps and the money, for a picture that is as good. The forest and the night market took more of both, the market also with the last version. Its street is longer and has more stalls, people and signs, but about fourteen of its 70 steps went to two faults of ours: the edges beside a mirror and the `tube` helper, both in the table below. One run for each request cannot tell chance from progress. What did hold: the last two runs met no error, and the faults in the table below are fixed.
 
 **What the logs changed.** Reading what an agent does is worth more than its result. Each of these was seen in a run, then fixed:
 
