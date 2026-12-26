@@ -2,6 +2,7 @@
 //   SKYLIGHT  csCloudSky     light from above and from below at eight heights, without clouds
 //   DEPTHS    csCloudDepths  a block of the light volume: how deep a place lies in cloud toward the light and the sky
 //   SHADOW    csCloudShadow  what the clouds leave of the light, for the ground and the haze
+//   CLOUD_SHADE              cloudShade(), for passes that read it
 // Lengths are kilometres. Optical depths have no unit. See docs/open-sky.md.
 #ifndef OPEN_SKY_CLOUD_LIGHT
 #define OPEN_SKY_CLOUD_LIGHT
@@ -20,9 +21,9 @@ struct CloudLamp {
     float4 toLight;   // Unit, toward the sun, or toward the moon while it gives more light. w: radius of its disc.
     float4 power;     // Its illuminance above the air. w: 1 without what the light volume held before.
     float4 place[3];  // Light volume, one level each. xy: add to the air frame for the texels of the level. z: its width.
-    float4 block;     // First texel x, y, z of the block that this frame renews. w: its level.
-    float4 shadow;    // Map of cloud shadow: middle x and z of the scene, width, height of its plane.
-    float4 part;      // First row of the map that this frame renews, texels across, x and z of the camera in the air frame.
+    float4 block;     // First texel x and y of the block of columns in work, its place in the pile of this frame, its level.
+    float4 shadow;    // Map of cloud shadow. xy: add to the air frame for its texels. z: its width. w: height of its plane.
+    float4 part;      // First row of the map in work, texels across, x and z of the camera in the air frame.
     float4 march;     // Longest step count, factor on the length of a step, range in kilometres, live steps to the light.
     float4 trace;     // Traced pixels across and down, place of the sample in its pixel.
     float4 rebuilt;   // Rebuilt pixels across and down, pixels of the view that one is wide, rays that history holds or 0 for none.
@@ -105,16 +106,33 @@ float4 cloudDepths(Texture3D<float4> depths,float3 p) {
     return sum;
 }
 
-// What the clouds leave of the light at a place, from the map of csCloudShadow.
-float cloudShade(Texture2D<float4> shadow,float3 p) {
+// What the clouds leave of the light at a place, from the map of csCloudShadow. It looks along the light onto the level
+// lamp.shadow.w. Its width is a whole number of CLOUD_UNITs, the texels along a side a power of two. A texel: height in kilometres where the shadow begins, mean extinction from there on, optical depth of
+// all, share of the light that is left below.
+static const uint SHADOW_HEADER=4u; // Elements that the map begins with, for readers without a CloudLamp.
+#if defined(SHADOW) || defined(MARCH) || defined(WHOLE) || defined(CLOUD_SHADE)
+#ifndef FOG_PASS
+#define FOG_PASS 1
+#endif
+#include "fog.slang"
+#endif
+#if defined(MARCH) || defined(WHOLE) || defined(CLOUD_SHADE)
+[[vk::binding(16,0)]] StructuredBuffer<uint2> cloudShadow : register(t11);
+float cloudShade(float3 p) {
     float3 way=lamp.toLight.xyz/max(.03,lamp.toLight.y);
-    float2 uv=(p.xz+way.xz*(lamp.shadow.w-p.y)-lamp.shadow.xy)/lamp.shadow.z;
-    float edge=saturate(12.*(.5-max(abs(uv.x),abs(uv.y))));
+    float2 q=p.xz+way.xz*(lamp.shadow.w-p.y), off=abs(q-float2(sky.eye.x,sky.eye.z)*.001)/lamp.shadow.z;
+    float edge=saturate(12.*(.485-max(off.x,off.y)));
     if(edge<=0.) return 1.;
-    float4 s=shadow.SampleLevel(wrap,uv+.5,0);
+    // The texels stay in the air, and what leaves the map on one side comes in on the other.
+    int n=int(lamp.part.y);
+    float2 at=(q+cloudAnchor().xz+lamp.shadow.xy)/lamp.shadow.z*n-.5, low=floor(at), f=at-low;
+    int2 a=int2(low)&(n-1), b=(a+1)&(n-1);
+    float4 s=lerp(lerp(fogUnpack(cloudShadow[SHADOW_HEADER+a.x+n*a.y]),fogUnpack(cloudShadow[SHADOW_HEADER+b.x+n*a.y]),f.x),
+        lerp(fogUnpack(cloudShadow[SHADOW_HEADER+a.x+n*b.y]),fogUnpack(cloudShadow[SHADOW_HEADER+b.x+n*b.y]),f.x),f.y);
     float inside=p.y<s.x ? exp(-min(s.z,s.y*(s.x-p.y)*length(way))) : 1.;
     return lerp(1.,max(s.w,inside),edge);
 }
+#endif
 
 // Width of the texels of the light volume at a place. What is finer has to be looked up in the clouds.
 float cloudDepthsWidth(float3 p) {
@@ -207,21 +225,21 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID) {
             float2 off=abs(q.xz+cloudAnchor().xz-lamp.part.zw);
             if(q.y<l.y+.05 && max(off.x,off.y)<.48*lamp.place[2].z) { float4 there=cloudDepths(depths,q); share*=there.w*exp(-there.x); }
         }
-        depthsOut.Store(int3(id.xy,k),float4(min(own,6e4),min(away,6e4),cloudOpen(sum-down[k],down[k]),share));
+        depthsOut.Store(int3(id.xy,k+int(lamp.block.z)*DEPTHS_HIGH),float4(min(own,6e4),min(away,6e4),cloudOpen(sum-down[k],down[k]),share));
     }
 }
 #endif
 
 #ifdef SHADOW
-[[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> shadowOut : register(u0);
-// x: height in kilometres where the shadow begins, y: mean extinction from there, z: optical depth of all, w: share of
-// the light that is left below.
+[[vk::binding(30,0)]] RWStructuredBuffer<uint2> shadowOut : register(u0);
 [numthreads(8,8,1)]
 void csCloudShadow(uint3 id:SV_DispatchThreadID) {
     float n=lamp.part.y; uint2 at=uint2(id.x,id.y+uint(lamp.part.x));
     if(any(float2(at)>=n)) return;
     float2 l=cloudLevels(); float3 way=lamp.toLight.xyz; way/=max(.03,way.y);
-    float2 q=lamp.shadow.xy+((at+.5)/n-.5)*lamp.shadow.z;
+    // The texel holds the place nearest to the camera that falls on it.
+    float2 q=(at+.5)/n*lamp.shadow.z-lamp.shadow.xy-cloudAnchor().xz, eye=float2(sky.eye.x,sky.eye.z)*.001;
+    q+=lamp.shadow.z*round((eye-q)/lamp.shadow.z);
     const int steps=32;
     float dy=(l.y-l.x)/steps, longer=length(way)*dy, sum=0., first=0., second=0.;
     [loop] for(int i=0;i<steps;++i) {
@@ -234,7 +252,7 @@ void csCloudShadow(uint3 id:SV_DispatchThreadID) {
     float middle=sum>0. ? first/sum : l.x;
     // Light fades over the way from twice the distance to the mean place where it is lost.
     float top=min(l.y,mean+max(.03,mean-middle+.03));
-    shadowOut.Store(at,float4(top,sum/max(.03,2.*(top-middle)),sum,left));
+    shadowOut[SHADOW_HEADER+at.x+uint(n)*at.y]=fogPack(float4(top,sum/max(.03,2.*(top-middle)),sum,left));
 }
 #endif
 #endif

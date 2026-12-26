@@ -80,9 +80,11 @@ struct AirLight {
     float3 moonHaze; // From the moon by the haze.
     float3 loss;     // Extinction per kilometre.
 };
+// What clouds leave of the beams at the place in work. A pass that knows sets it before airLight() or airOnward().
+static float skyShade=1.;
 void airFrom(float h,float3 d,float t,float there,float tilt,Air air,float4 body,float3 light,inout float3 thin,out float3 haze) {
     float along=dot(d,body.xyz), high=clamp(((sky.ground.w+h)*body.y+t*along)/(sky.ground.w+there),-1.,1.);
-    float3 beam=skyBeam(through,smooth,there,high,body.w);
+    float3 beam=skyBeam(through,smooth,there,high,body.w)*skyShade;
     Again a=againAt(there,high);
     float side=(along-tilt*high)/sqrt(max(1e-4,1.-high*high));
     thin+=light*(air.molecules*phaseMolecules(along)*beam+againScattered(a,air,tilt,side));

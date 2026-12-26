@@ -1,18 +1,22 @@
 // Draws the clouds of the open sky.
 //   COVER    csCloudCover    farthest surface that each traced pixel may show
 //   MARCH    csCloudMarch    light and what is left of the light behind, one ray for many pixels
+//   WHOLE    csCloudWhole    the same for every direction, for mirrors, light and small devices
 //   REBUILD  csCloudRebuild  puts these rays into a picture that lasts
 //   CLOUDS_SHOWN             cloudsOver(), for the passes that lay them over the sky and over surfaces
 // Light is exposed in all results. See docs/open-sky.md.
 #include "open-sky-cloud-light.slang"
 
-// One value for each pixel and frame that spreads well over both.
-float cloudGrain(uint2 pixel,float turn) {
-    return frac(52.9829189*frac(dot(float2(pixel),float2(.06711056,.00583715)))+turn*.618034);
-}
-
 #ifdef COVER
+#ifndef DEPTH_SAMPLES
+#define DEPTH_SAMPLES 1
+#endif
+#if DEPTH_SAMPLES>1
+[[vk::binding(12,0)]] Texture2DMS<float,DEPTH_SAMPLES> sceneDepth : register(t7);
+#else
 [[vk::binding(12,0)]] Texture2D<float> sceneDepth : register(t7);
+#endif
+float metres(float z) { float d=(lamp.depth.y-z*lamp.depth.w)/(z*lamp.depth.z-lamp.depth.x); return d>0. && d<1e6 ? d : 1e9; }
 [[vk::binding(30,0)]] [format("r32f")] WTexture2D<float> coverOut : register(u0);
 [numthreads(8,8,1)]
 void csCloudCover(uint3 id:SV_DispatchThreadID) {
@@ -21,19 +25,19 @@ void csCloudCover(uint3 id:SV_DispatchThreadID) {
     float far=0.;
     [loop] for(int i=0;i<16;++i) {
         int2 p=clamp(int2((float2(id.xy)+(float2(i&3,i>>2)+.5)/4.)*wide),0,last);
-        float z=sceneDepth.Load(int3(p,0)), d=(lamp.depth.y-z*lamp.depth.w)/(z*lamp.depth.z-lamp.depth.x);
-        far=max(far,d>0. && d<1e6 ? d*.001 : 1e6);
+#if DEPTH_SAMPLES>1
+        [unroll] for(int k=0;k<DEPTH_SAMPLES;++k) far=max(far,.001*metres(sceneDepth.Load(p,k)));
+#else
+        far=max(far,.001*metres(sceneDepth.Load(int3(p,0))));
+#endif
     }
     coverOut.Store(id.xy,far);
 }
 #endif
 
-#ifdef MARCH
+#if defined(MARCH) || defined(WHOLE)
 [[vk::binding(11,0)]] Texture3D<float4> depths : register(t6);
 [[vk::binding(14,0)]] StructuredBuffer<float4> skylight : register(t9);
-[[vk::binding(15,0)]] Texture2D<float> cover : register(t10);
-[[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> traceOut : register(u0);
-[[vk::binding(31,0)]] [format("rgba16f")] WTexture2D<float4> tracePlacesOut : register(u1);
 
 static const float CREASE=.4; // What a crease in thick cloud gets of the light from everywhere.
 // Kilometres along a ray where clouds can be, or an empty span.
@@ -56,39 +60,26 @@ float3 skylightAt(uint row,float k) {
     float x=clamp(k*8.-.5,0.,7.); uint a=uint(x), b=min(a+1u,7u);
     return lerp(skylight[8u*row+a].rgb,skylight[8u*row+b].rgb,x-float(a));
 }
-[numthreads(8,8,1)]
-void csCloudMarch(uint3 id:SV_DispatchThreadID) {
-    if(any(float2(id.xy)>=lamp.trace.xy)) return;
-    float2 pixel=(float2(id.xy)+lamp.trace.zw)*sky.screen.xy/lamp.trace.xy;
-    float3 ray=skyRay(pixel); float stretch=length(ray); float3 d=ray/stretch;
-    float h=max(.0005,sky.eye.w);
-    float2 span=cloudSpan(h,d.y);
-    float range=lamp.march.z;
-    span.y=min(span.y,range);
-    // Surfaces in front of every cloud hide them. Nothing else shortens a ray, or the outline of a hill would stay
-    // behind in the picture that lasts.
-    float far=0.;
-    [loop] for(int i=0;i<9;++i) far=max(far,cover.Load(int3(clamp(int2(id.xy)+int2(i%3,i/3)-1,0,int2(lamp.trace.xy)-1),0)));
-    if(span.y<=span.x || far*stretch<span.x) {
-        traceOut.Store(id.xy,float4(0,0,0,1));
-        // The last lane says that nothing is known here, or that there is no cloud to know.
-        tracePlacesOut.Store(id.xy,float4(range,1e4,0,span.y>span.x ? 0. : 1.));
-        return;
-    }
-    float c=dot(d,lamp.toLight.xyz);
+struct CloudRay {
+    float3 light; // Exposed, in the colours of the scene, with the air that lies before the cloud.
+    float left;   // Share of what is behind.
+    float place, first; // Kilometres to the middle of what is seen, and to the first of it, 1e4 without a cloud.
+    float flash;  // Light of a lightning that gives one thousand lux at one kilometre.
+};
+// What the ray along d meets between span.x and span.y, for an eye at height h above the sea and at `eye` in kilometres.
+// `foot`: width of what the ray stands for at one kilometre.
+CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps) {
+    float range=lamp.march.z, c=dot(d,lamp.toLight.xyz);
     CloudLook look=cloudLook(c);
-    float foot=length(sky.up.xyz)*2.*sky.screen.w*lamp.rebuilt.z; // Width of a rebuilt pixel at one kilometre.
     float2 l=cloudLevels();
-    uint2 grainAt=uint2(pixel/lamp.rebuilt.z);
-    float grain=cloudGrain(grainAt,0.);
-    float left=1., t=span.x, first=-1., weights=0., places=0., glow=0.;
+    float left=1., t=span.x, first=1e4, weights=0., places=0., flash=0.;
     float3 light=0, behind=0; bool inside=false;
     float2 before=0; // The last place outside and how far the surface was from it.
-    int steps=int(lamp.march.x), live=int(lamp.march.w);
+    int live=int(lamp.march.w);
     [loop] for(int i=0;i<steps;++i) {
         if(t>=span.y || left<.01) break;
         float there=skyHeight(h,d.y,t);
-        float3 p=float3(sky.eye.x*.001+d.x*t,there,sky.eye.z*.001+d.z*t);
+        float3 p=float3(eye.x+d.x*t,there,eye.y+d.z*t);
         float ds=(.003+.0037*t)*lamp.march.y;
         if(!inside) {
             float reach=cloudReach(p);
@@ -98,7 +89,7 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
         // What is seen of a thick step is its front, so its light is worked out there.
         float s=inside ? t+min(.5*ds,.025) : t;
         there=skyHeight(h,d.y,s);
-        p=float3(sky.eye.x*.001+d.x*s,there,sky.eye.z*.001+d.z*s);
+        p=float3(eye.x+d.x*s,there,eye.y+d.z*s);
         CloudHere here=cloudAt(p,max(foot*s,.001));
         float loss=here.loss*CLOUD_TURNED*smoothstep(range,.8*range,s);
         if(!inside) {
@@ -112,7 +103,7 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
         else {
             float opaque=1.-exp(-loss*ds);
             float3 q=p;
-            if(first<0.) first=s;
+            if(weights<=0.) first=s;
             float deep=0., at=0., slope=1.; bool turned=false;
             // Each is twice as long as the last, and all together reach past a texel of the light volume.
             float size=max(max(live<4 ? .016 : .012,.35*foot*s),cloudDepthsWidth(q)*(live<4 ? .17 : .08));
@@ -136,24 +127,80 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
             float seen=lerp(1.,lerp(CREASE,1.15,here.fold),saturate(all/12.));
             source+=seen*lerp(lerp(skylightAt(2,k),skylightAt(1,k),beyond.w),skylightAt(0,k),around.z);
             light+=left*opaque*source;
+            [branch] if(lamp.flash[0].w+lamp.flash[1].w>0.) [unroll] for(int k=0;k<2;++k) {
+                float3 to=lamp.flash[k].xyz-q; float square=dot(to,to);
+                if(lamp.flash[k].w>0.) flash+=left*opaque*seen*exp(-sqrt(square)/lamp.flash[k].w)/(square+.04)*(.5/SKY_PI);
+            }
             float w=left*opaque; weights+=w; places+=w*s;
             left*=1.-opaque;
         }
         t+=ds;
     }
+    CloudRay o;
     // A ray that ran out of light early lets nothing through.
-    left=left<.01 ? 0. : (left-.01)/.99;
-    light+=behind*cloudPeak(c)*left*(1.-left);
-    float place=weights>0. ? places/weights : min(span.x,range);
+    o.left=left<.01 ? 0. : (left-.01)/.99;
+    light+=behind*cloudPeak(c)*o.left*(1.-o.left);
+    o.first=first; o.flash=flash;
+    o.place=weights>0. ? places/weights : min(span.x,range);
     if(weights>0.) {
-        // The air before the cloud, from the same sum as that of the sky and of surfaces.
+        // The air before the cloud, from the same sum as that of the sky and of surfaces. Clouds shade it.
         AirPhases p; p.sun=phaseHaze(dot(d,sky.sun.xyz)); p.moon=phaseHaze(dot(d,sky.moon.xyz));
         float3 air=0, open=1.; const int parts=8;
-        [loop] for(int i=0;i<parts;++i) { float a=float(i)/parts, b=float(i+1)/parts; airOnward(h,d,p,a*a*place,b*b*place,air,open); }
-        light=light*open+air*(1.-left);
+        [loop] for(int i=0;i<parts;++i) {
+            float a=float(i)/parts, b=float(i+1)/parts; a*=a*o.place, b*=b*o.place;
+            float s=.5*(a+b);
+            skyShade=cloudShade(float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s));
+            airOnward(h,d,p,a,b,air,open);
+        }
+        light=light*open+air*(1.-o.left);
+        o.flash*=open.g;
     }
-    traceOut.Store(id.xy,float4(min(skyColour(light)*sky.clock.w,6e4),left));
-    tracePlacesOut.Store(id.xy,float4(place,first<0. ? 1e4 : first,glow,1));
+    o.light=min(skyColour(light)*sky.clock.w,6e4);
+    return o;
+}
+#endif
+
+#ifdef MARCH
+[[vk::binding(15,0)]] Texture2D<float> cover : register(t10);
+[[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> traceOut : register(u0);
+[[vk::binding(31,0)]] [format("rgba16f")] WTexture2D<float4> tracePlacesOut : register(u1);
+[numthreads(8,8,1)]
+void csCloudMarch(uint3 id:SV_DispatchThreadID) {
+    if(any(float2(id.xy)>=lamp.trace.xy)) return;
+    float2 pixel=(float2(id.xy)+lamp.trace.zw)*sky.screen.xy/lamp.trace.xy;
+    float3 ray=skyRay(pixel); float stretch=length(ray); float3 d=ray/stretch;
+    float h=max(.0005,sky.eye.w);
+    float2 span=cloudSpan(h,d.y); span.y=min(span.y,lamp.march.z);
+    // Surfaces in front of every cloud hide them. Nothing else shortens a ray, or the outline of a hill would stay
+    // behind in the picture that lasts.
+    float far=0.;
+    [loop] for(int i=0;i<9;++i) far=max(far,cover.Load(int3(clamp(int2(id.xy)+int2(i%3,i/3)-1,0,int2(lamp.trace.xy)-1),0)));
+    if(span.y<=span.x || far*stretch<span.x) {
+        traceOut.Store(id.xy,float4(0,0,0,1));
+        // The last lane says that nothing is known here, or that there is no cloud to know.
+        tracePlacesOut.Store(id.xy,float4(lamp.march.z,1e4,0,span.y>span.x ? 0. : 1.));
+        return;
+    }
+    // Width of a rebuilt pixel at one kilometre.
+    float foot=length(sky.up.xyz)*2.*sky.screen.w*lamp.rebuilt.z;
+    CloudRay o=cloudTrace(h,float2(sky.eye.x,sky.eye.z)*.001,d,span,foot,int(lamp.march.x));
+    traceOut.Store(id.xy,float4(o.light,o.left));
+    tracePlacesOut.Store(id.xy,float4(o.place,o.first,min(o.flash,6e4),1));
+}
+#endif
+
+#ifdef WHOLE
+[[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> wholeOut : register(u0);
+// lamp.trace.xy: size of the map, see skyUnfold. lamp.part.x: first row in work.
+[numthreads(8,8,1)]
+void csCloudWhole(uint3 id:SV_DispatchThreadID) {
+    uint2 at=uint2(id.x,id.y+uint(lamp.part.x));
+    if(any(float2(at)>=lamp.trace.xy)) return;
+    float3 d=skyUnfold((at+.5)/lamp.trace.xy); float h=max(.0005,sky.eye.w);
+    float2 span=cloudSpan(h,d.y); span.y=min(span.y,lamp.march.z);
+    if(span.y<=span.x) { wholeOut.Store(at,float4(0,0,0,1)); return; }
+    CloudRay o=cloudTrace(h,float2(sky.eye.x,sky.eye.z)*.001,d,span,3.545/lamp.trace.x,min(48,int(lamp.march.x)));
+    wholeOut.Store(at,float4(o.light,o.left));
 }
 #endif
 

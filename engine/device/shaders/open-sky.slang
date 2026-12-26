@@ -181,6 +181,17 @@ float3 skyStart(float2 pixel) {
     float2 ndc=float2(2.,-2.)*(pixel*sky.screen.zw)+float2(-1.,1.);
     return sky.forward.w>0. ? sky.right.xyz*ndc.x+sky.up.xyz*ndc.y : float3(0);
 }
+// The map of the whole sky with its clouds: an octahedron with its top in the middle, folded out into a square.
+float2 skyFold(float3 d) {
+    float2 p=d.xz/(abs(d.x)+abs(d.y)+abs(d.z));
+    if(d.y<0.) p=(1.-abs(p.yx))*float2(p.x<0. ? -1. : 1.,p.y<0. ? -1. : 1.);
+    return p*.5+.5;
+}
+float3 skyUnfold(float2 uv) {
+    float2 p=uv*2.-1.; float y=1.-abs(p.x)-abs(p.y);
+    if(y<0.) p=(1.-abs(p.yx))*float2(p.x<0. ? -1. : 1.,p.y<0. ? -1. : 1.);
+    return normalize(float3(p.x,y,p.y));
+}
 // Light at the three wavelengths in the colours of the scene. Called once, where light leaves the passes of the sky.
 // The reddest light of a sunset lies outside of what red, green and blue can mix. It keeps its brightness and hue.
 float3 skyColour(float3 light) {
