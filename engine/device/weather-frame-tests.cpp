@@ -1,6 +1,6 @@
 // CPU contracts for the weather: settings and their messages, drift that a pipeline adds up, how much rain hides in
 // the air and as streaks, the map of shelter and the packed constants.
-#include "weather.hpp"
+#include "shelter.hpp"
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -168,9 +168,47 @@ void shelter() {
     expect(!(detail::shelterView(&view, {120, 6, -31}, lean) == view), "a long way moves it");
     expect(!(detail::shelterView(&view, {101, 5, -33}, -lean) == view), "a new wind moves it");
 }
+// The map is drawn again when something near the camera changes, and only then.
+void plan() {
+    Scene scene;
+    scene.draws.resize(3);
+    for (auto& draw : scene.draws)
+        draw.indexCount = 3, draw.minimum = glm::vec3(-1), draw.maximum = glm::vec3(1);
+    std::vector<Instance> instances(3);
+    std::vector<shadows::State> states(3);
+    const auto put = [&](unsigned id, glm::vec3 at) { instances[id].world = glm::translate(glm::mat4(1), at); };
+    put(0, {2, 3, 0}), put(1, {-4, 1, 6}), put(2, {5000, 0, 0});
+    for (auto& state : states)
+        state.visible = state.castsShadow = true, state.indexCount = 3;
+    states[1].moves = true;
+    detail::ShelterPlan made;
+    const auto step = [&](unsigned times = 1) {
+        const detail::ShelterPlan::View* view = nullptr;
+        for (unsigned i = 0; i < times; ++i)
+            view = &made.update(0, scene, instances, states, {}, {}, {});
+        return *view;
+    };
+    constexpr unsigned longEnough = detail::ShelterPlan::every * (detail::ShelterPlan::settle + 2);
+    const auto first = step();
+    expect(first.draws == std::vector<unsigned>{0}, "the map holds what stands near, and neither what moves nor what is far away");
+    expect(step(longEnough).generation == first.generation, "a scene that stands still draws its map once");
+    put(2, {5000, 9, 0});
+    expect(step(longEnough).generation == first.generation, "a change far away draws nothing");
+    put(0, {2, 4, 0});
+    const auto left = step(detail::ShelterPlan::every);
+    expect(left.draws.empty() && left.generation == first.generation + 1, "what sets off leaves the map");
+    for (unsigned i = 0; i < 20; ++i)
+        put(0, {2, 4 + .1f * i, 0}), step(detail::ShelterPlan::every);
+    expect(step().generation == left.generation, "what keeps moving never draws the map");
+    const auto back = step(longEnough);
+    expect(back.draws == first.draws && back.generation == left.generation + 1, "what stands still for a while comes back");
+    states[0].castsShadow = false;
+    expect(step(longEnough).draws.empty(), "what casts no shadow keeps nothing dry");
+}
 } // namespace
 
 int main() {
+    plan();
     settings();
     drift();
     air();
