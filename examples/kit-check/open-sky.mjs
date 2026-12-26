@@ -124,6 +124,7 @@ async function without(player, before, out) {
 // Each picture has a process of its own, so that one that fails says nothing about the next.
 // A name can say how as well, to find out why a device is lost. `low:2` is low once more in a process of its own, `low:one` has
 // one processor, and with `low:traced` Windows checks every read and write of the shaders. They have the debug layer, `low:bare` does not.
+// `low:cirrus=0+frames=1` changes settings, and all of that goes together: `low:traced+nosky=1`.
 const watch = (id, one) => `$p = Get-Process -Id ${id}; ${one ? '$p.ProcessorAffinity = 1; ' : ''}$most = 0; $free = 1e9
   while (!$p.HasExited) { $p.Refresh(); $most = [Math]::Max($most, $p.PagedMemorySize64); $free = [Math]::Min($free, (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory); Start-Sleep -Milliseconds 500 }
   "it took up to $([int]($most / 1MB)) MB, and the computer had $([int]($free / 1KB)) MB left"`;
@@ -131,11 +132,12 @@ async function onWindows(players, out, ...names) {
   mkdirSync(out, { recursive: true });
   const waiting = names.length ? names : Object.keys(windows), failed = [], began = Date.now(), end = began + 1500000;
   const draw = async (order) => {
-    const [shot, way = ''] = order.split(':'), name = order.replace(':', '-'), one = way.startsWith('one'), traced = way.startsWith('traced');
-    const [settings, how, player = 'open-sky'] = windows[shot] ?? cards[shot], folder = join(out, name), list = join(out, `${name}.txt`), parts = [], began = Date.now();
+    const [shot, way = ''] = order.split(':'), ways = way.split('+'), name = order.replace(/[^\w.-]/g, '-'), one = ways.includes('one'), traced = ways.includes('traced');
+    const [usual, how, player = 'open-sky'] = windows[shot] ?? cards[shot], changes = ways.filter((each) => each.includes('=')), settings = [...usual.split(' ').filter((each) => !changes.some((change) => change.split('=')[0] === each.split('=')[0])), ...changes].join(' ');
+    const folder = join(out, name), list = join(out, `${name}.txt`), parts = [], began = Date.now();
     writeFileSync(list, `${name} | ${settings}\n`);
     const code = await new Promise((done, fail) => {
-      const child = spawn(resolve(players, `${player}-player`, `kit-check-${player}.exe`), [folder, list, ...(windows[shot] ? ['--software'] : []), ...((how || way) && way !== 'bare' ? ['--debug'] : []), ...(traced ? ['--trace'] : [])],
+      const child = spawn(resolve(players, `${player}-player`, `kit-check-${player}.exe`), [folder, list, ...(windows[shot] ? ['--software'] : []), ...((how || way) && !ways.includes('bare') ? ['--debug'] : []), ...(traced ? ['--trace'] : [])],
                           { windowsHide: true, timeout: Math.max(1000, Math.min(300000, end - Date.now())) });
       for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => parts.push(chunk));
       if (way) spawn('powershell', ['-NoProfile', '-Command', watch(child.pid, one)], { windowsHide: true }).stdout.on('data', (chunk) => process.stdout.write(`  ${name}: ${chunk}`));
@@ -145,6 +147,7 @@ async function onWindows(players, out, ...names) {
     writeFileSync(join(out, `${name}.log`), output);
     if (code !== 0) found.push(`it ended with ${code}`, ...output.trim().split('\n').slice(-12));
     for (const line of new Set(output.split('\n').filter((text) => /D3D12 \[\d+\]/.test(text)))) found.push(line.trim());
+    if (/^fault /m.test(output)) found.push(...output.split('\n').filter((text) => /^fault |^ {2}(ax|r8|code) /.test(text)).slice(0, 12));
     try {
       const picture = lookAt(PNG.sync.read(readFileSync(join(folder, `${name}.png`))));
       if (picture.colours < 1000 || picture.brightness < 3 || picture.brightness > 95) found.push(`it has ${picture.colours} colours and a brightness of ${picture.brightness}%`);

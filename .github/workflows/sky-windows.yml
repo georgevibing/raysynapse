@@ -45,7 +45,7 @@ jobs:
           '
       - name: Draw
         shell: bash
-        run: node examples/kit-check/open-sky.mjs --windows out/kit-check out/drawn/sky low:1 low:2 low:3 low:4 low:one low:traced medium:1 storm:1 dusk:1 night:1 low:bare
+        run: node examples/kit-check/open-sky.mjs --windows out/kit-check out/drawn/sky low:cirrus=0 low:frames=1 low:tier=2 dusk:cirrus=0 night:sun=35+moon=-30+ev=-.7 storm:storm=0 medium:ripples=0 medium:frames=4 low:bare solid:traced low:traced+nosky=1+baked=1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
