@@ -271,6 +271,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
     engine_stage_reflections(kit-check-weather)
     engine_stage_ambient_occlusion(kit-check-weather)
     engine_stage_lobes(kit-check-weather)
+    engine_stage_material(kit-check-weather NAME plain SOURCE plain.slang OCCLUSION)
     if(MSVC)
         target_compile_options(kit-check-weather PRIVATE /W4 /utf-8)
     endif()

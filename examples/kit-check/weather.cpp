@@ -47,7 +47,7 @@ struct Settings {
 };
 
 // What the pipeline is built with. Everything else changes from frame to frame.
-constexpr std::array reserved{"width", "height", "samples", "scale", "fog", "mirrors", "cascades", "noweather", "nosky", "lobes", "ao"};
+constexpr std::array reserved{"width", "height", "samples", "scale", "fog", "mirrors", "cascades", "noweather", "nosky", "lobes", "ao", "own"};
 
 // ---------------------------------------------------------------------------
 // Pictures of materials, worked out here so that nothing has to be loaded.
@@ -330,6 +330,11 @@ struct Check {
         q.outputPass = q.bloomPyramid = true;
         if (s("cascades", 3))
             q.sunCascades = unsigned(s("cascades", 3)), q.sunDistance = 90, q.pageSize = 1024;
+        // The whole street with a surface shader of the game that changes nothing. It must look the same.
+        for (auto& material : scene.materials)
+            material.shader = s("own") ? 0 : -1;
+        if (s("own"))
+            q.shaders = {"plain"};
         pipeline = std::make_unique<gpu::Pipeline>(scene, gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#view", .debug = debug, .softwareAdapter = software, .repeatable = true}, q);
         made = wanted;
     }

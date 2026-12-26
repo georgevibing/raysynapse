@@ -70,8 +70,12 @@ static const uint CLOUD_HEADER=10u;
 [[vk::binding(12,0)]] StructuredBuffer<uint2> fogVolume : register(t8,space1);
 
 #define AIR_DATA fogVolume
+#if defined(TRANSPORT) && !defined(OPEN_AIR)
+bool fogOn() { return fogVolume[0].x!=0u; }
+#else
 // Whether something in the air lies in front of surfaces.
 bool fogOn() { return (fogVolume[0].x&35u)!=0u; }
+#endif
 #endif
 
 // A pass that has the volume, or the map of cloud shadow alone, under another name says so in AIR_DATA.
@@ -241,6 +245,14 @@ AirPath airPath(float2 pixel,float depth) {
     AirPath path;
     path.light=0;
     path.left=1.;
+#ifdef TRANSPORT
+    [branch] if(!holds(PART_AIR)) {
+        float4 fog=fogIntegrated(pixel,depth);
+        path.light=fog.rgb;
+        path.left=fog.a;
+        return path;
+    }
+#endif
     [branch] if((parts&2u)!=0u) path=airClear(pixel,depth);
     [branch] if((parts&33u)!=0u) {
         float4 near=airNear(pixel,depth);
