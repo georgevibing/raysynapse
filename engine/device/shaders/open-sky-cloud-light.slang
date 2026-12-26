@@ -18,7 +18,7 @@ struct CloudLamp {
     float4 part;      // First row of the map that this frame renews, texels across, x and z of the camera in the air frame.
     float4 march;     // Longest step count, factor on the length of a step, range in kilometres, live steps to the light.
     float4 trace;     // Traced pixels across and down, place of the sample in its pixel.
-    float4 rebuilt;   // Rebuilt pixels across and down, share of the picture that a rebuilt pixel is wide, 0.
+    float4 rebuilt;   // Rebuilt pixels across and down, pixels of the view that one is wide, rays that history holds or 0 for none.
     float4 depth;     // Turns the depth buffer into metres along the axis, as volume-draw.slang.
     float4 flash[2];  // Places of lightning, kilometres. w: reach of its light, or 0.
 };
@@ -57,9 +57,9 @@ float cloudGlow(CloudLook look,float deep,float all,float heap,float slope) {
     all=max(all,deep);
     float lone=0., wide=0., near=exp(-deep);
     if(heap>0.) {
-        float many=8.5*all/(all+1.87)*sqrt(1.-exp(-deep/2.6))*pow(max(0.,1.-deep/(all+13.7)),4.);
-        float side=.55*all/(all+6.5);
-        lone=near*(look.once+.38*deep*look.twice)+many*lerp(side,.98,pow(look.along,4.6))/(4.*SKY_PI);
+        float many=7.57*all/(all+.993)*pow(1.-exp(-deep/2.725),.37)*pow(max(0.,1.-deep/(all+42.8)),8.57);
+        float side=.6275*all/(all+10.5);
+        lone=near*(look.once+.106*deep*look.twice)+many*lerp(side,.914,pow(look.along,4.84))/(4.*SKY_PI);
     }
     if(heap<1.) {
         // A sheet takes light over its area, so a low sun lights it less.

@@ -91,14 +91,15 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
     [loop] for(int i=0;i<9;++i) far=max(far,cover.Load(int3(clamp(int2(id.xy)+int2(i%3,i/3)-1,0,int2(lamp.trace.xy)-1),0)));
     if(span.y<=span.x || far*stretch<span.x) {
         traceOut.Store(id.xy,float4(0,0,0,1));
-        tracePlacesOut.Store(id.xy,float4(span.y>span.x ? span.x : range,1e4,0,0));
+        // The last lane says that nothing is known here, or that there is no cloud to know.
+        tracePlacesOut.Store(id.xy,float4(range,1e4,0,span.y>span.x ? 0. : 1.));
         return;
     }
     float c=dot(d,lamp.toLight.xyz);
     CloudLook look=cloudLook(c);
-    float foot=length(sky.up.xyz)*2.*sky.screen.w*lamp.rebuilt.z*sky.screen.x*sky.screen.z; // Width of a rebuilt pixel at one kilometre.
+    float foot=length(sky.up.xyz)*2.*sky.screen.w*lamp.rebuilt.z; // Width of a rebuilt pixel at one kilometre.
     float2 l=cloudLevels();
-    uint2 grainAt=uint2(pixel);
+    uint2 grainAt=uint2(pixel/lamp.rebuilt.z);
     float grain=cloudGrain(grainAt,0.);
     float left=1., t=span.x, first=-1., weights=0., places=0., glow=0.;
     float3 light=0, behind=0;
@@ -146,13 +147,13 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
     // A ray that ran out of light early lets nothing through.
     left=left<.01 ? 0. : (left-.01)/.99;
     light+=behind*cloudPeak(c)*left*(1.-left);
-    float place=weights>0. ? places/weights : span.x;
+    float place=weights>0. ? places/weights : min(span.x,range);
     if(weights>0.) {
         float3 air, open; airBefore(h,d,place,air,open);
         light=light*open+air*(1.-left);
     }
     traceOut.Store(id.xy,float4(min(light*sky.clock.w,6e4),left));
-    tracePlacesOut.Store(id.xy,float4(place,first<0. ? 1e4 : first,glow,0));
+    tracePlacesOut.Store(id.xy,float4(place,first<0. ? 1e4 : first,glow,1));
 }
 #endif
 
@@ -163,11 +164,72 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(14,0)]] Texture2D<float4> lastPlaces : register(t9);
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> cloudsOut : register(u0);
 [[vk::binding(31,0)]] [format("rgba16f")] WTexture2D<float4> cloudPlacesOut : register(u1);
+// Keeps thin parts sharp where the picture moves by parts of a pixel.
+float4 cloudSharp(Texture2D<float4> image,float2 uv,float2 size) {
+    float2 at=uv*size-.5, base=floor(at), f=at-base;
+    float2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), w=w1+w2;
+    float2 m=(base+.5+w2/w)/size, a=(base-.5)/size, b=(base+2.5)/size;
+    float4 sum=image.SampleLevel(smooth,m,0)*w.x*w.y
+        +image.SampleLevel(smooth,float2(a.x,m.y),0)*w0.x*w.y+image.SampleLevel(smooth,float2(b.x,m.y),0)*w3.x*w.y
+        +image.SampleLevel(smooth,float2(m.x,a.y),0)*w.x*w0.y+image.SampleLevel(smooth,float2(m.x,b.y),0)*w.x*w3.y;
+    return sum/(w.x*w.y+(w0.x+w3.x)*w.y+w.x*(w0.y+w3.y));
+}
 [numthreads(8,8,1)]
 void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
     if(any(float2(id.xy)>=lamp.rebuilt.xy)) return;
-    cloudsOut.Store(id.xy,trace.Load(int3(int2(id.xy),0)));
-    cloudPlacesOut.Store(id.xy,tracePlaces.Load(int3(int2(id.xy),0)));
+    float2 uv=(id.xy+.5)/lamp.rebuilt.xy, at=uv*lamp.trace.xy-lamp.trace.zw, across=lamp.rebuilt.xy/lamp.trace.xy;
+    int2 middle=int2(floor(at+.5)), end=int2(lamp.trace.xy)-1;
+    float2 off=at-float2(middle);
+    float4 soft=0, mean=0, second=0, low=1e9, high=-1e9;
+    float known=0., weight=0., place=0., opaque=0., first=1e4, flash=0., open=1e4;
+    [loop] for(int k=0;k<9;++k) {
+        int2 d=int2(k%3,k/3)-1; int3 p=int3(clamp(middle+d,0,end),0);
+        float4 c=trace.Load(p), q=tracePlaces.Load(p);
+        if(q.w<=0.) continue;
+        float2 far=max(0.,1.-abs(off-float2(d))); float w=far.x*far.y+1e-4;
+        soft+=c*w; flash+=q.z*w; weight+=w;
+        mean+=c; second+=c*c; low=min(low,c); high=max(high,c); known+=1.;
+        float o=1.-c.a; place+=o*q.x; opaque+=o; first=min(first,q.y); open=min(open,q.x);
+    }
+    if(known<=0.) { // Behind land. Nothing here is ever shown.
+        cloudsOut.Store(id.xy,float4(0,0,0,1)); cloudPlacesOut.Store(id.xy,float4(1e3,1e4,0,0));
+        return;
+    }
+    soft/=weight; flash/=weight; mean/=known; second=sqrt(max(0.,second/known-mean*mean));
+    place=opaque>.001 ? place/opaque : open;
+    // Where the ray of this frame went through this very pixel, and how much it counts.
+    float2 beside=max(0.,1.-abs(off*across)); float hit=beside.x*beside.y;
+    if(tracePlaces.Load(int3(clamp(middle,0,end),0)).w<=0.) hit=0.;
+    float4 now=trace.Load(int3(clamp(middle,0,end),0));
+    // The same piece of air in the last picture.
+    float3 ray=skyRay(uv*sky.screen.xy); ray/=length(ray);
+    float3 v=(sky.eye.xyz-sky.previousEye.xyz)*.001-cloudDrift(0.)+ray*place;
+    float z=dot(v,sky.previousForward.xyz);
+    float2 ndc=float2(dot(v,sky.previousRight.xyz)/dot(sky.previousRight.xyz,sky.previousRight.xyz),dot(v,sky.previousUp.xyz)/dot(sky.previousUp.xyz,sky.previousUp.xyz))/max(z,1e-6);
+    float2 was=ndc*float2(.5,-.5)+.5;
+    float held=0.; float4 kept=soft;
+    if(lamp.rebuilt.w>0. && sky.previousEye.w>0. && z>0. && all(was>0.) && all(was<1.)) {
+        float4 n=lastPlaces.GatherAlpha(smooth,was);
+        held=min(min(n.x,n.y),min(n.z,n.w));
+        if(held>0.) {
+            held=lastPlaces.SampleLevel(smooth,was,0).w;
+            kept=cloudSharp(last,was,lamp.rebuilt.xy);
+            // How far places that lie behind each other move apart, in rebuilt pixels.
+            float3 moved=(sky.eye.xyz-sky.previousEye.xyz)*.001-cloudDrift(0.);
+            float apart=length(moved-ray*dot(moved,ray))/max(place,.05)/(length(sky.up.xyz)*2./lamp.rebuilt.y);
+            float room=lerp(3.,1.,saturate(apart));
+            float4 a=max(low,mean-room*second), b=min(high,mean+room*second);
+            if(apart<.5) { a=min(a,low); b=max(b,high); }
+            float4 inside=clamp(kept,min(a,b),max(a,b));
+            float wrong=saturate(4.*abs(inside.a-kept.a));
+            held*=1.-.75*wrong; kept=inside;
+        }
+    }
+    float share=held>0. ? hit/(held+hit) : 0.;
+    float4 result=lerp(kept,now,share);
+    held=min(held>0. ? held+hit : max(.3*hit,.05),max(1.,lamp.rebuilt.w));
+    cloudsOut.Store(id.xy,float4(max(result.rgb,0.),saturate(result.a)));
+    cloudPlacesOut.Store(id.xy,float4(place,first,flash,held));
 }
 #endif
 
