@@ -33,41 +33,23 @@ float3 faceRay(uint face,float2 uv) {
 }
 
 #ifdef WHOLE
+#include "open-sky-night.slang"
 [[vk::binding(2,0)]] SamplerState around : register(s0);
 [[vk::binding(3,0)]] Texture2D<float4> view : register(t0);
 [[vk::binding(4,0)]] Texture2D<float4> haze : register(t1);
 [[vk::binding(5,0)]] Texture2D<float4> through : register(t2);
 [[vk::binding(1,0)]] SamplerState smooth : register(s1);
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2DArray<float4> wholeOut : register(u0);
-float3 skyLight(float3 d,float h) {
-    float2 uv=viewPlace(d,h);
-    return view.SampleLevel(around,uv,0).rgb+haze.SampleLevel(around,uv,0).rgb*phaseHaze(dot(d,sky.sun.xyz),sky.hazeLoss.w);
-}
-groupshared float3 above[64];
-// Without the discs of sun and moon, whose light has its own path to every surface. Below the horizon lies the ground of
-// OpenSky::air in the light of sun and sky, so what faces down gets light from there.
+// Without the discs of sun and moon, whose light has its own path to every surface. Below the horizon the tables show
+// the ground of OpenSky::air in the light of sun, moon and sky, so what faces down gets light from there.
 [numthreads(8,8,1)]
-void csWhole(uint3 id:SV_DispatchThreadID,uint own:SV_GroupIndex) {
+void csWhole(uint3 id:SV_DispatchThreadID) {
     uint width, height, faces;
     wholeOut.GetDimensions(width,height,faces);
-    float h=clamp(sky.eye.w,.0005,sky.shell.x-.01);
-    // 64 directions of the upper half, as many as fall on a flat ground.
-    float up=sqrt(1.-(float(own)+.5)/64.), turn=2.39996322973*float(own), flat=sqrt(1.-up*up);
-    above[own]=skyLight(float3(flat*cos(turn),up,flat*sin(turn)),h);
-    GroupMemoryBarrierWithGroupSync();
     if(id.x>=width || id.y>=height || id.z>=6u) return;
+    float h=max(sky.eye.w,.0005);
     float3 d=normalize(faceRay(id.z,(float2(id.xy)+.5)/float2(width,height)));
-    float3 light=skyLight(d,h);
-    if(d.y<skyHorizon(h)) {
-        float3 open=0;
-        [loop] for(uint k=0u;k<64u;++k) open+=above[k]/64.;
-        float3 sun=sky.sunLight.rgb*skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y)
-            +sky.moonLight.rgb*skyBeam(through,smooth,0.,sky.moon.y,sky.moon.w)*max(0.,sky.moon.y);
-        float low=max(1e-3,-d.y);
-        float3 left=exp(-(sky.molecules.rgb*sky.molecules.w*(1.-exp(-h/sky.molecules.w))
-            +sky.hazeLoss.rgb*sky.haze.w*(1.-exp(-h/sky.haze.w)))/low);
-        light+=sky.ground.rgb*left*(open+sun*sky.clock.w/SKY_PI);
-    }
+    float3 light=skyLight(view,haze,around,d,h)+nightAir(through,smooth,d,h)*sky.clock.w;
     wholeOut.Store(id,float4(clamp(skyColour(light),0.,60000.),1));
 }
 #endif

@@ -46,8 +46,9 @@ class OpenSkyPass {
         };
         constexpr auto cube = TextureViewDimension::Cube, faces = TextureViewDimension::e2DArray;
         kinds.through = programs.kind({constant(0), writes(8)});
-        kinds.again = programs.kind({constant(0), filter(1), picture(3), writes(8)});
+        kinds.again = programs.kind({constant(0), filter(1), picture(3), picture(4), writes(8)});
         kinds.view = programs.kind({constant(0), filter(1), picture(3), picture(4), writes(8), writes(9)});
+        kinds.galaxy = programs.kind({constant(0), writes(8)});
         kinds.far = programs.kind({constant(0), filter(1), picture(3), picture(4), constant(7), data(8, true)});
         kinds.whole = programs.kind({constant(0), filter(1), filter(2), picture(3), picture(4), picture(5), writes(8, faces)});
         kinds.smaller = programs.kind({picture(3, faces), writes(8, faces)});
@@ -62,6 +63,7 @@ class OpenSkyPass {
         add(runs.through, "open-sky-through", kinds.through, "csThrough");
         add(runs.again, "open-sky-again", kinds.again, "csAgain");
         add(runs.view, "open-sky-view", kinds.view, "csView");
+        add(runs.galaxy, "open-sky-galaxy", kinds.galaxy, "csGalaxy");
         add(runs.far, "open-sky-far", kinds.far, "csFar");
         add(runs.whole, "open-sky-whole", kinds.whole, "csWhole");
         add(runs.smaller, "open-sky-smaller", kinds.smaller, "csSmaller");
@@ -78,7 +80,9 @@ class OpenSkyPass {
         around = gpu.CreateSampler(&turning);
         const auto table = [&](glm::uvec2 size, const char* name) { return texture({size.x, size.y, 1}, 1, name).CreateView(); };
         through = table(gpu::detail::skyThroughSize, "Sky, light through the air");
-        again = table(gpu::detail::skyAgainSize, "Sky, repeated scattering");
+        for (auto& each : again)
+            each = table(gpu::detail::skyAgainSize, "Sky, repeated scattering");
+        galaxy = table(gpu::detail::skyGalaxySize, "Milky way");
         view = table(gpu::detail::skyViewSize, "Sky from the camera");
         haze = table(gpu::detail::skyViewSize, "Sky, haze from the camera");
         const auto sphere = texture({gpu::detail::skyCube, gpu::detail::skyCube, 6}, gpu::detail::skyCubeLevels, "Whole sky");
@@ -111,14 +115,14 @@ class OpenSkyPass {
         lobes = buffer(BufferUsage::Storage, 12 * 16, "Sky light for probes, in work");
         distant = buffer(BufferUsage::Storage | BufferUsage::CopySrc, 6 * 16, "Sky light for probes");
 
-        // The picture on the far plane, where nothing wrote depth.
-        constexpr auto FS = ShaderStage::Fragment;
-        const std::array sees{constant(0, false, FS), filter(1, FS), filter(2, FS), picture(3, TextureViewDimension::e2D, FS),
-                              picture(4, TextureViewDimension::e2D, FS), picture(5, TextureViewDimension::e2D, FS)};
+        // The picture on the far plane, where nothing wrote depth. The stars are added to it.
+        constexpr ShaderStage FS = ShaderStage::Fragment, BOTH = ShaderStage::Fragment | ShaderStage::Vertex;
+        const std::array sees{constant(0, false, BOTH), filter(1, BOTH), filter(2, FS), picture(3, TextureViewDimension::e2D, BOTH),
+                              picture(4, TextureViewDimension::e2D, FS), picture(5, TextureViewDimension::e2D, FS), picture(6, TextureViewDimension::e2D, FS)};
         const BindGroupLayoutDescriptor schema{.entryCount = sees.size(), .entries = sees.data()};
         const auto maps = gpu.CreateBindGroupLayout(&schema);
         const std::array bound{place(0, frames), BindGroupEntry{.binding = 1, .sampler = smooth}, BindGroupEntry{.binding = 2, .sampler = around},
-                               place(3, through), place(4, view), place(5, haze)};
+                               place(3, through), place(4, view), place(5, haze), place(6, galaxy)};
         const BindGroupDescriptor desc{.label = "Open sky", .layout = maps, .entryCount = bound.size(), .entries = bound.data()};
         group = gpu.CreateBindGroup(&desc);
         const std::array groups{scene, maps};
@@ -136,6 +140,18 @@ class OpenSkyPass {
         for (const unsigned count : samples) {
             draws.multisample.count = count;
             paints[count == 4] = gpu.CreateRenderPipeline(&draws);
+        }
+        const BlendState adds{.color = {.srcFactor = BlendFactor::One, .dstFactor = BlendFactor::One},
+                              .alpha = {.srcFactor = BlendFactor::Zero, .dstFactor = BlendFactor::One}};
+        colors[0].blend = &adds;
+        colors[1].writeMask = ColorWriteMask::None;
+        const FragmentState spots{.module = load("open-sky-stars-ps"), .entryPoint = "psOpenStars", .targetCount = colors.size(), .targets = colors.data()};
+        draws.label = "Stars";
+        draws.vertex = {.module = load("open-sky-stars-vs"), .entryPoint = "vsOpenStars"};
+        draws.fragment = &spots;
+        for (const unsigned count : samples) {
+            draws.multisample.count = count;
+            stars[count == 4] = gpu.CreateRenderPipeline(&draws);
         }
         track = gpu::detail::SkyTrack(1 + unsigned(gpu::maxTargets));
         blank = true;
@@ -164,6 +180,7 @@ class OpenSkyPass {
     // What this frame of a view has to do. After it scale() is known, and encode() must follow.
     void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, const Inputs& in) {
         now = track.step(slot, sky, camera, in.size, in.jitter, in.gain, in.cut);
+        count = gpu::detail::skyStarCount(now.frame, sky.tier);
         if (fixed)
             stored = 1; // The other half of the atlas came from the game.
         else if (now.shine.blend)
@@ -182,11 +199,19 @@ class OpenSkyPass {
         };
         const auto cells = [](glm::uvec2 size) { return glm::uvec3((size.x + 7) / 8, (size.y + 7) / 8, 1); };
         const wgpu::BindGroupEntry smoothly{.binding = 1, .sampler = smooth}, turning{.binding = 2, .sampler = around};
-        if (now.air) {
+        if (now.air)
             run(runs.through, programs.group(kinds.through, {place(0, frames), place(8, through)}), cells(gpu::detail::skyThroughSize));
-            run(runs.again, programs.group(kinds.again, {place(0, frames), smoothly, place(3, through), place(8, again)}), cells(gpu::detail::skyAgainSize));
+        for (unsigned i = 0; i < now.turns; ++i) {
+            const auto& last = again[newest];
+            newest = 1 - newest;
+            // One dispatch writes all blocks of a column.
+            run(runs.again, programs.group(kinds.again, {place(0, frames), smoothly, place(3, through), place(4, last), place(8, again[newest])}),
+                cells(glm::uvec2(gpu::detail::skyAgainSize.x)));
         }
-        run(runs.view, programs.group(kinds.view, {place(0, frames), smoothly, place(3, through), place(4, again), place(8, view), place(9, haze)}),
+        if (now.strips)
+            run(runs.galaxy, programs.group(kinds.galaxy, {place(0, frames), place(8, galaxy)}),
+                cells({gpu::detail::skyGalaxySize.x, now.strips * gpu::detail::skyGalaxyStrip}));
+        run(runs.view, programs.group(kinds.view, {place(0, frames), smoothly, place(3, through), place(4, again[newest]), place(8, view), place(9, haze)}),
             cells(gpu::detail::skyViewSize));
         std::array<std::byte, STRIDE * STEPS> blocks{};
         for (unsigned i = 0; i < STEPS; ++i)
@@ -232,7 +257,7 @@ class OpenSkyPass {
         queue.WriteBuffer(parts, 0, &frame, sizeof(frame));
         auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Far air"});
         pass.SetPipeline(runs.far);
-        pass.SetBindGroup(0, programs.group(kinds.far, {place(0, frames), {.binding = 1, .sampler = smooth}, place(3, through), place(4, again),
+        pass.SetBindGroup(0, programs.group(kinds.far, {place(0, frames), {.binding = 1, .sampler = smooth}, place(3, through), place(4, again[newest]),
                                                         place(7, parts), place(8, air)}));
         pass.DispatchWorkgroups(gpu::detail::airAcross / 8, gpu::detail::airAcross / 8, 1);
         pass.End();
@@ -242,6 +267,10 @@ class OpenSkyPass {
         pass.SetPipeline(paints[samples == 4]);
         pass.SetBindGroup(1, group);
         pass.Draw(3, 1, reversed ? 3 : 0);
+        if (count) {
+            pass.SetPipeline(stars[samples == 4]);
+            pass.Draw(6, count, reversed ? 6 : 0);
+        }
     }
 
   private:
@@ -261,15 +290,16 @@ class OpenSkyPass {
     Device gpu;
     ComputePrograms programs;
     struct {
-        ComputeKind through, again, view, far, whole, smaller, tile, table, lobes, blend, shine;
+        ComputeKind through, again, view, galaxy, far, whole, smaller, tile, table, lobes, blend, shine;
     } kinds;
     struct {
-        wgpu::ComputePipeline through, again, view, far, whole, smaller, tile, table, lobes, blend, shine;
+        wgpu::ComputePipeline through, again, view, galaxy, far, whole, smaller, tile, table, lobes, blend, shine;
     } runs;
-    std::array<wgpu::RenderPipeline, 2> paints; // For 1 and 4 samples.
+    std::array<wgpu::RenderPipeline, 2> paints, stars; // For 1 and 4 samples.
     wgpu::BindGroup group;                      // What the picture reads.
     wgpu::Sampler smooth, around;
-    wgpu::TextureView through, again, view, haze, whole, shown;
+    wgpu::TextureView through, view, haze, whole, shown, galaxy;
+    std::array<wgpu::TextureView, 2> again; // Each comes from the other.
     std::array<wgpu::TextureView, gpu::detail::skyCubeLevels> levels;
     std::array<wgpu::TextureView, 3> atlases;
     wgpu::Buffer frames, parts, steps, lobes, distant;
@@ -277,7 +307,7 @@ class OpenSkyPass {
     gpu::detail::SkyTrack::Step now; // Of the view being recorded.
     std::array<gpu::detail::SkyLightStep, STEPS> light{};
     std::uint64_t bytes = 0;
-    unsigned tile = 0;
+    unsigned tile = 0, newest = 0, count = 0;
     float stored = 1;
     bool fixed = false, blank = false;
 };
