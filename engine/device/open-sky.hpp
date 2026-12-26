@@ -21,6 +21,7 @@ struct OpenSkyState {
 
 namespace detail {
 namespace sky = render::detail;
+inline constexpr double skyHour = 3600; // The clock of the shaders starts again after so many seconds.
 inline constexpr float skyFarKm = 200; // How far the air between camera and surfaces is worked out, at least.
 // Constants of the open-sky shaders for one view and frame, as open-sky.slang lays them out.
 struct alignas(16) SkyFrame {
@@ -79,7 +80,7 @@ inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view,
     f.previousUp = {p.up, 0};
     f.screen = {float(screen.x), float(screen.y), 1.f / float(screen.x), 1.f / float(screen.y)};
     f.jitter = {jitter, lastJitter};
-    f.clock = {s.time, step, float(frame % 65536), exposure};
+    f.clock = {float(s.time - std::floor(s.time / skyHour) * skyHour), step, float(frame % 65536), exposure};
 }
 // Whether the tables that belong to the air alone have to be worked out again.
 inline bool sameAir(const SkyFrame& a, const SkyFrame& b) {
@@ -290,7 +291,8 @@ class SkyTrack {
         out.air = !tables || !sameAir(out.frame, air);
         if (out.air)
             air = out.frame, tables = true;
-        const float seconds = view.valid && s.time > view.time && s.time - view.time < 1 ? s.time - view.time : 0.f;
+        const double passed = s.time - view.time;
+        const float seconds = view.valid && passed > 0 && passed < 1 ? float(passed) : 0.f;
         skyView(out.frame, s, basis, view.valid && !cut ? &view.basis : nullptr, screen, jitter, view.valid ? view.jitter : jitter, seconds,
                 view.frames, gain);
         out.drives = drives(slot);
@@ -317,7 +319,7 @@ class SkyTrack {
     struct View {
         FogBasis basis{};
         glm::vec2 jitter{0};
-        float time = 0;
+        double time = 0;
         std::uint64_t frames = 0;
         bool valid = false;
     };
