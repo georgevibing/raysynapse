@@ -406,7 +406,7 @@ struct Check {
         const auto& state = pipeline->weatherState();
         std::ostringstream text;
         text << R"({"drops":)" << state.drops << R"(,"sheltered":)" << (state.sheltered ? "true" : "false") << R"(,"rain":)" << state.numbers.rain << R"(,"snow":)"
-             << state.numbers.snow << R"(,"visibility":)" << state.numbers.visibility << R"(,"bytes":)" << state.bytes << R"(,"reason":")" << state.reason << "\"}";
+             << state.numbers.snow << R"(,"visibility":)" << state.numbers.visibility << R"(,"bytes":)" << state.bytes << R"(,"reason":")" << state.reason << R"(","sky":")" << pipeline->openSkyState().reason << (pipeline->openSkyState().cloudsComing ? " coming" : "") << "\"}";
         said = text.str();
     }
 };

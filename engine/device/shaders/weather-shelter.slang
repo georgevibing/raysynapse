@@ -84,7 +84,10 @@ float shelterEdge(Shelter s,float3 p,float3 face) {
     if(any(q<0.) || any(q>=float(s.across))) return 1e3;
     float top=shelterHeight(s,int2(q)), below=top-p.y;
     if(below<-.05 || below>.2) return 1e3;
-    // A wall that the map sees aslant rises with every step. A top does not.
-    return abs(shelterHeight(s,int2(shelterPlace(s,p-face*.22)))-top)<.03?max(0.,below):1e3;
+    // A wall that the map sees aslant rises with every step inward, or to both sides next to a corner. A top does not.
+    float3 inward=p-face*.22, along=float3(-face.z,0.,face.x)*.14;
+    float3 rises=abs(float3(shelterHeight(s,int2(shelterPlace(s,inward))),shelterHeight(s,int2(shelterPlace(s,inward+along))),
+                            shelterHeight(s,int2(shelterPlace(s,inward-along))))-top);
+    return rises.x<.03 && min(rises.y,rises.z)<.03?max(0.,below):1e3;
 }
 #endif
