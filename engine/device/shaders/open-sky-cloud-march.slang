@@ -30,8 +30,6 @@ void csCloudCover(uint3 id:SV_DispatchThreadID) {
 
 #ifdef MARCH
 [[vk::binding(11,0)]] Texture3D<float4> depths : register(t6);
-[[vk::binding(12,0)]] Texture2D<float4> through : register(t7);
-[[vk::binding(13,0)]] Texture2D<float4> again : register(t8);
 [[vk::binding(14,0)]] StructuredBuffer<float4> skylight : register(t9);
 [[vk::binding(15,0)]] Texture2D<float> cover : register(t10);
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> traceOut : register(u0);
@@ -57,25 +55,6 @@ float3 skylightAt(uint row,float k) {
     float x=clamp(k*8.-.5,0.,7.); uint a=uint(x), b=min(a+1u,7u);
     return lerp(skylight[8u*row+a].rgb,skylight[8u*row+b].rgb,x-float(a));
 }
-// Light that joins between the eye and `end` kilometres, and what is left.
-void airBefore(float h,float3 d,float end,out float3 light,out float3 left) {
-    light=0, left=1.;
-    const int steps=8; float c=dot(d,sky.sun.xyz), m=dot(d,sky.moon.xyz);
-    [loop] for(int i=0;i<steps;++i) {
-        float a=float(i)/steps, b=float(i+1)/steps, from=a*a*end, to=b*b*end, t=.5*(from+to), there=skyHeight(h,d.y,t);
-        Air air=airAt(there);
-        float3 step=exp(-air.loss*(to-from)), weight=left*(1.-step)/max(1e-9,air.loss);
-        [unroll] for(int k=0;k<2;++k) {
-            float4 toward=k==0 ? sky.sun : sky.moon; float3 power=k==0 ? sky.sunLight.rgb : sky.moonLight.rgb;
-            float tilt=clamp(((sky.ground.w+h)*toward.y+t*(k==0 ? c : m))/(sky.ground.w+there),-1.,1.), w=k==0 ? c : m;
-            float2 uv=insideTexels(float2(.5+.5*sign(tilt)*sqrt(abs(tilt)),sqrt(saturate(there/sky.shell.x))),float2(32,32));
-            light+=weight*power*((air.molecules*phaseMolecules(w)+air.haze*phaseHaze(w,sky.hazeLoss.w))*skyBeam(through,smooth,there,tilt,toward.w)
-                +(air.molecules+air.haze)*again.SampleLevel(smooth,uv,0).rgb);
-        }
-        left*=step;
-    }
-}
-
 [numthreads(8,8,1)]
 void csCloudMarch(uint3 id:SV_DispatchThreadID) {
     if(any(float2(id.xy)>=lamp.trace.xy)) return;
@@ -154,10 +133,13 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
     light+=behind*cloudPeak(c)*left*(1.-left);
     float place=weights>0. ? places/weights : min(span.x,range);
     if(weights>0.) {
-        float3 air, open; airBefore(h,d,place,air,open);
+        // The air before the cloud, from the same sum as that of the sky and of surfaces.
+        AirPhases p; p.sun=phaseHaze(dot(d,sky.sun.xyz)); p.moon=phaseHaze(dot(d,sky.moon.xyz));
+        float3 air=0, open=1.; const int parts=8;
+        [loop] for(int i=0;i<parts;++i) { float a=float(i)/parts, b=float(i+1)/parts; airOnward(h,d,p,a*a*place,b*b*place,air,open); }
         light=light*open+air*(1.-left);
     }
-    traceOut.Store(id.xy,float4(min(light*sky.clock.w,6e4),left));
+    traceOut.Store(id.xy,float4(min(skyColour(light)*sky.clock.w,6e4),left));
     tracePlacesOut.Store(id.xy,float4(place,first<0. ? 1e4 : first,glow,1));
 }
 #endif

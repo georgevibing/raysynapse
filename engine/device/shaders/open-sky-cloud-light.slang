@@ -7,6 +7,13 @@
 #define OPEN_SKY_CLOUD_LIGHT
 #include "open-sky.slang"
 #include "open-sky-cloud-shape.slang"
+#if defined(SKYLIGHT) || defined(MARCH) || defined(WHOLE)
+// The passes that light clouds read the tables of the clear air.
+[[vk::binding(12,0)]] Texture2D<float4> through : register(t7);
+[[vk::binding(13,0)]] Texture2D<float4> again : register(t8);
+#define SKY_AIR_BOUND
+#include "open-sky-air.slang"
+#endif
 
 // Mirrors gpu::detail::CloudLamp in engine/device/open-sky.hpp.
 struct CloudLamp {
@@ -117,51 +124,40 @@ float cloudDepthsWidth(float3 p) {
 }
 
 #ifdef SKYLIGHT
-[[vk::binding(11,0)]] Texture2D<float4> through : register(t6);
-[[vk::binding(12,0)]] Texture2D<float4> again : register(t7);
 [[vk::binding(30,0)]] RWStructuredBuffer<float4> skylightOut : register(u0);
-// For each of eight heights: light from above, light from below with the sun on the ground, the same without it, and
-// the light itself. All are radiance, but the last is illuminance.
+// For each of eight heights the light from above, that from below over ground in the sun, and that over ground in the
+// shade of clouds. All are radiance at the three wavelengths.
 [numthreads(8,1,1)]
 void csCloudSky(uint3 id:SV_DispatchThreadID) {
     float2 l=cloudLevels();
-    float h=lerp(l.x,l.y,(id.x+.5)/8.);
+    float h=max(.0005,lerp(l.x,l.y,(id.x+.5)/8.));
     float3 above=0, lit=0, dim=0; float sumUp=0, sumDown=0;
     const int rays=48, steps=10;
     [loop] for(int n=0;n<rays;++n) {
         float y=1.-2.*(n+.5)/rays, a=2.39996323*n, s=sqrt(1.-y*y);
         float3 d=float3(s*cos(a),y,s*sin(a));
         float ground=skyGround(h,y), end=ground>0. ? ground : skyTop(h,y);
-        float3 left=1., sunny=0, shaded=0;
+        AirPhases p; // So few directions want the smooth lobe. It holds as much light.
+        p.sun=phaseWide(dot(d,sky.sun.xyz),sky.hazeLoss.w); p.moon=phaseWide(dot(d,sky.moon.xyz),sky.hazeLoss.w);
+        float3 left=1., light=0;
         [loop] for(int i=0;i<steps;++i) {
-            float u=float(i)/steps, v=float(i+1)/steps, from=u*u*end, to=v*v*end, there=skyHeight(h,y,.5*(from+to));
-            Air air=airAt(there);
-            float3 step=exp(-air.loss*(to-from)), weight=left*(1.-step)/max(1e-9,air.loss);
-            float3 rest=0;
-            [unroll] for(int k=0;k<2;++k) {
-                float4 to_=k==0 ? sky.sun : sky.moon; float3 light=k==0 ? sky.sunLight.rgb : sky.moonLight.rgb;
-                float tilt=to_.y, c=dot(d,to_.xyz);
-                float2 uv=insideTexels(float2(.5+.5*sign(tilt)*sqrt(abs(tilt)),sqrt(saturate(there/sky.shell.x))),float2(32,32));
-                rest+=(air.molecules+air.haze)*light*again.SampleLevel(smooth,uv,0).rgb;
-                sunny+=weight*(air.molecules*phaseMolecules(c)+air.haze*phaseHaze(c,sky.hazeLoss.w))*light*skyBeam(through,smooth,there,tilt,to_.w);
+            float u=float(i)/steps, v=float(i+1)/steps;
+            airOnward(h,d,p,u*u*end,v*v*end,light,left);
+        }
+        if(y>0.) { above+=y*(light+nightAir(through,smooth,d,h)); sumUp+=y; } // Cosine weights: what crosses a level plane.
+        else {
+            float3 even=0, beam=0;
+            if(ground>0.) {
+                even=left*sky.ground.rgb/SKY_PI*(sky.sunLight.rgb*againGround(sky.sun.y)+sky.moonLight.rgb*againGround(sky.moon.y));
+                beam=left*sky.ground.rgb/SKY_PI*(sky.sunLight.rgb*skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y)
+                    +sky.moonLight.rgb*skyBeam(through,smooth,0.,sky.moon.y,sky.moon.w)*max(0.,sky.moon.y));
             }
-            shaded+=weight*rest;
-            left*=step;
+            lit-=y*(light+even+beam); dim-=y*(.5*light+.6*even); sumDown-=y;
         }
-        if(ground>0.) {
-            float3 up=left*sky.ground.rgb/SKY_PI;
-            sunny+=up*(sky.sunLight.rgb*skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y)
-                +sky.moonLight.rgb*skyBeam(through,smooth,0.,sky.moon.y,sky.moon.w)*max(0.,sky.moon.y));
-        }
-        // Cosine weights: what crosses a level plane.
-        if(y>0.) { above+=y*(sunny+shaded); sumUp+=y; }
-        else { lit-=y*(sunny+shaded); dim-=y*shaded; sumDown-=y; }
     }
     skylightOut[id.x]=float4(above/sumUp,0);
-    // The sky lights the ground too.
-    float3 bounce=sky.ground.rgb*above/sumUp*.8;
-    skylightOut[8u+id.x]=float4(lit/sumDown+bounce,0);
-    skylightOut[16u+id.x]=float4(dim/sumDown+bounce*.6,0);
+    skylightOut[8u+id.x]=float4(lit/sumDown,0);
+    skylightOut[16u+id.x]=float4(dim/sumDown,0);
 }
 #endif
 

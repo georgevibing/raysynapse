@@ -8,12 +8,14 @@
 // standard atmosphere, three wavelengths, and scattering that is followed to the end and remembers where it came from.
 #include "open-sky.slang"
 #include "open-sky-night.slang"
+#ifndef SKY_AIR_BOUND // Who defines this has smooth, around, through and again at places of its own.
 #include "types.slang"
 
 [[vk::binding(1,0)]] SamplerState smooth : register(s0);
 [[vk::binding(2,0)]] SamplerState around : register(s1);
 [[vk::binding(3,0)]] Texture2D<float4> through : register(t0);
 [[vk::binding(4,0)]] Texture2D<float4> again : register(t1);
+#endif
 
 #ifdef THROUGH
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2D<float4> throughOut : register(u0);
