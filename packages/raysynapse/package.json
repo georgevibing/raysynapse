@@ -23,5 +23,8 @@
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",
-  "files": ["dist", "licenses", "NOTICES.md"]
+  "bin": {
+    "raysynapse": "./cli/raysynapse.mjs"
+  },
+  "files": ["AGENTS.md", "cli", "dist", "docs", "licenses", "NOTICES.md", "template"]
 }

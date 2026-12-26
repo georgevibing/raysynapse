@@ -16,9 +16,11 @@
 
 namespace engine::gpu::detail {
 
-enum class SkyFormat : std::uint8_t { half4, byte4, byte2, single }; // rgba16f, rgba8, rg8 and r32f. No program writes rg8 in place.
+// rgba16f, rgba8, rg8 and r32f, then rg32uint and rgba32uint for packed bits. No program writes rg8 in place.
+enum class SkyFormat : std::uint8_t { half4, byte4, byte2, single, bits2, bits4 };
+inline constexpr bool skyBits(SkyFormat f) { return f == SkyFormat::bits2 || f == SkyFormat::bits4; }
 enum class SkyShape : std::uint8_t { flat, layers, volume, numbers }; // The last one is a buffer.
-inline constexpr unsigned skyTexelBytes(SkyFormat f) { return f == SkyFormat::half4 ? 8 : f == SkyFormat::byte2 ? 2 : 4; }
+inline constexpr unsigned skyTexelBytes(SkyFormat f) { return f == SkyFormat::bits4 ? 16 : f == SkyFormat::half4 || f == SkyFormat::bits2 ? 8 : f == SkyFormat::byte2 ? 2 : 4; }
 
 // An image or a buffer that lasts from frame to frame. It starts as zeros. Without a size there is none.
 struct SkyItem {
@@ -49,6 +51,7 @@ enum class SkyBind : std::uint8_t {
     reads,
     exact,  // Read without a filter: r32f, or the depth of the scene.
     many,   // The depth of the scene with four samples.
+    bits,   // Packed bits, which nothing can filter.
     writes
 };
 struct SkyBinding {
@@ -191,6 +194,7 @@ inline std::string skyListFault(const SkyList& list, std::span<const SkyProgram>
                     const auto& item = items[use.id];
                     if (!item.wanted() || item.shape != bind.shape || (use.level != SkyUse::ALL && use.level >= item.levels) ||
                         (bind.kind == SkyBind::writes && item.shape != SkyShape::numbers && (item.format != bind.format || item.format == SkyFormat::byte2)) ||
+                        (bind.kind != SkyBind::writes && item.shape != SkyShape::numbers && skyBits(item.format) != (bind.kind == SkyBind::bits)) ||
                         (bind.kind == SkyBind::writes && item.levels > 1 && use.level == SkyUse::ALL))
                         fault = item.name;
                 } else if (bind.kind == SkyBind::writes)

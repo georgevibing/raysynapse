@@ -1,5 +1,6 @@
 // Test and publish the TypeScript package. See docs/releases.md.
 //   node packaging/npm.mjs check <file.tgz | raysynapse@version>   Install it in a new project, compile strictly and bundle.
+//                                                        --play   Also take a picture of a new game, where a browser is.
 //   node packaging/npm.mjs publish <file.tgz>                      Publish that file. .github/workflows/npm.yml runs this.
 import {execFileSync, spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -21,7 +22,7 @@ const manifest = file => JSON.parse(untar(gunzipSync(readFileSync(file))).find(e
 
 // The versions a new project gets, and the last TypeScript whose own types do not know WebGPU.
 const tools = {vite: "8.4.5", typescript: "5.9.3"};
-export function check(what) {
+export function check(what, play = false) {
   const from = existsSync(what) ? "file:" + resolve(what).split("\\").join("/") : /^raysynapse@([\w.-]+)$/.exec(what)?.[1];
   if (!from) throw new Error("Name the package file, or a version such as raysynapse@0.2.0");
   const folder = mkdtempSync(join(tmpdir(), "raysynapse-npm-"));
@@ -65,6 +66,23 @@ export function check(what) {
     const built = readdirSync(join(folder, "dist/assets"));
     for (const part of [/^raysynapse-(?!sound|input|save|navigation|physics|animation|particles).*\.wasm$/, /^raysynapse-sound-.*\.wasm$/, /^raysynapse-input-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/, /^draco_decoder-.*\.js$/, /^usd-.*\.js$/, /^tangents-.*\.wasm$/])
       if (!built.some(file => part.test(file))) throw new Error("Vite left out " + part);
+
+    // The commands for people and their agents, as a new project gets them. shot needs a graphics card: recipes.page.test.mjs plays it.
+    if (!npm("exec -- raysynapse docs glowing sign", folder).includes("emissive")) throw new Error("raysynapse docs has no answer");
+    const game = join(folder, "game");
+    npm("exec -- raysynapse new game", folder);
+    const own = JSON.parse(readFileSync(join(game, "package.json"), "utf8"));
+    own.dependencies.raysynapse = from;
+    writeFileSync(join(game, "package.json"), JSON.stringify(own));
+    npm("install --prefer-online --no-audit --no-fund", game);
+    npm("run build", game);
+    if (!readFileSync(join(game, "AGENTS.md"), "utf8").includes("raysynapse:start") || !existsSync(join(game, "node_modules/raysynapse/AGENTS.md"))) throw new Error("A new game does not lead agents to the notes");
+    if (play) {
+      const {stdout, stderr} = spawnSync("npm exec -- raysynapse shot start --timeout 120", {cwd: game, shell: true, encoding: "utf8"}), said = stdout + stderr;
+      console.log(said);
+      // A machine without a graphics card has to say so.
+      if (!/^ok$/m.test(said) && !/WebGPU|graphics/.test(said)) throw new Error("raysynapse shot neither played the new game nor said why");
+    }
     return version;
   } finally {
     rmSync(folder, {recursive: true, force: true});
@@ -95,14 +113,14 @@ async function publish(file) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  const [command, what] = process.argv.slice(2);
+  const [command, what, more] = process.argv.slice(2);
   try {
-    if (command === "check" && what) console.log(`ok raysynapse ${check(what)} installs, compiles strictly, bundles and explains a missing WebGPU`);
+    if (command === "check" && what) console.log(`ok raysynapse ${check(what, more === "--play")} installs, compiles strictly, bundles, starts a new game and explains a missing WebGPU`);
     else if (command === "publish" && what) {
       const done = await publish(what);
       if (process.env.GITHUB_OUTPUT) writeFileSync(process.env.GITHUB_OUTPUT, `done=${done}\n`, {flag: "a"});
     } else {
-      console.error("Usage: node packaging/npm.mjs check <file.tgz | raysynapse@version> | publish <file.tgz>");
+      console.error("Usage: node packaging/npm.mjs check <file.tgz | raysynapse@version> [--play] | publish <file.tgz>");
       process.exit(2);
     }
   } catch (error) {

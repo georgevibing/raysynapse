@@ -15,7 +15,7 @@ struct SkyLook {
     // and stars keep their colour.
     glm::vec3 nightColor{1};     // Scales the light of the night: that of the moon on the scene, of the sky, clouds and milky way. [0, 8] each.
     float nightVision = 0;       // 0 is how a camera sees that light. 1 is how eyes do: colours are lost and turn deep blue. [0, 1].
-    float nightLight = 1;        // Of the air itself, which glows faintly without a moon. For the moon see OpenSky::moonlight. [0, 10000].
+    float nightLight = 1;        // Of the air itself, which glows faintly without a moon. For the moon see OpenSky::moonlight. [0, 1e6].
     float galaxy = 1;            // Of the milky way beside the stars. OpenSky::stars scales both. [0, 10000].
     float twinkle = 1;           // How much stars flicker. 0 holds them still, as in space. [0, 2].
 
@@ -42,7 +42,7 @@ inline void validateSkyLook(const SkyLook& l) {
     check(l.horizonGlow, 0, 10, "SkyLook::horizonGlow must be in [0, 10]");
     color(l.nightColor, "SkyLook::nightColor must be in [0, 8] in each channel");
     check(l.nightVision, 0, 1, "SkyLook::nightVision must be in [0, 1]");
-    check(l.nightLight, 0, 10000, "SkyLook::nightLight must be in [0, 10000]");
+    check(l.nightLight, 0, 1e6f, "SkyLook::nightLight must be in [0, 1e6]");
     check(l.galaxy, 0, 10000, "SkyLook::galaxy must be in [0, 10000]");
     check(l.twinkle, 0, 2, "SkyLook::twinkle must be in [0, 2]");
     color(l.airTint, "SkyLook::airTint must be in [0, 8] in each channel");

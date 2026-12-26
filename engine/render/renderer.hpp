@@ -489,6 +489,11 @@ class Renderer {
             style.parameters = m.parameters;
             style.padding = displacementPadding(m, world);
             policy.configure(id, m, style);
+            if constexpr (requires { packet.keepsLobes(m); }) {
+                // The shadow program of a host shader knows no lobes, so clear glass is left out here.
+                if (packet.keepsLobes(m) && lobes::shadowStrength(m.lobes.transmission, m.metallic) == 0)
+                    style.castsShadow = false;
+            }
             if (m.wireframe || packet.gpuDriven)
                 style.indexCount = 0;
             if (style.indexCount) {

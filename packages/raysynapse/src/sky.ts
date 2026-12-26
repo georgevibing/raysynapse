@@ -6,7 +6,7 @@ import { download } from './wasm.js';
 
 /** Colours of a clear sky, in linear light. */
 export interface SkyGradient { readonly top?: Vec3; readonly horizon?: Vec3; readonly ground?: Vec3 }
-/** Linear RGB radiance, three numbers a pixel, twice as wide as high. The first row is straight up. */
+/** Linear RGB radiance, three numbers a pixel, twice as wide as high. The first row is straight up. The middle column is the view along -Z, and +X lies to the right of it. */
 export interface SkyPixels { readonly width: number; readonly height: number; readonly data: Float32Array }
 /** A place on the earth for {@link Renderer.placeSky}. */
 export interface SkyPlace {

@@ -24,6 +24,17 @@ renderer.start((seconds) => {
 });
 ```
 
+## With an AI agent, or to start quickly
+
+```sh
+npx raysynapse new my-game        # A small game to change: light, sky, trees, a hero, a camera and controls
+npx raysynapse docs glowing sign  # Guides, recipes and every setting of this version, offline
+npx raysynapse shot               # Plays the page without a window, takes pictures and names what is wrong
+npx raysynapse init               # Tells the agents of a project about all this, in its AGENTS.md
+```
+
+Agents: read [AGENTS.md](AGENTS.md) first. It is short and has the units, the rules and the way to work.
+
 [Guide](https://raysynapse.com/docs/typescript/) · [Every type](https://raysynapse.com/docs/typescript-api/) · [Example](https://github.com/georgevibing/raysynapse/tree/main/examples/typescript) · [Changelog](https://github.com/georgevibing/raysynapse/blob/main/CHANGELOG.md)
 
 ## Good to know

@@ -26,7 +26,7 @@ renderer.start((seconds) => {
 });
 ```
 
-Lengths are in metres, angles in radians and colours in linear light. +Y is up. The picture follows the size of the canvas in CSS. [The example](../examples/typescript/README.md) is a small game. [Every type](typescript-api.md) is also in your editor, with its comment and default.
+Lengths are in metres, angles in radians and colours in linear light. +Y is up. The picture follows the size of the canvas in CSS. `npx raysynapse new my-game` makes a small game to change, with light, sky, trees, a hero and controls. The [recipes](typescript-recipes.md) answer what games need next, and [Make it look good](look.md) helps with the picture. [The example](../examples/typescript/README.md) shows sound and physics too. [Every type](typescript-api.md) is also in your editor, with its comment and default.
 
 ### Load models and place copies
 
@@ -60,6 +60,17 @@ renderer.setQuality('medium');
 ```
 
 The options are those of C++, so [the feature guides](features.md) hold here too: `Effects::fog` there is `renderer.effects.fog` here. `low`, `medium` and `high` are the levels of the [C++ starter](../examples/starter/README.md). `'auto'`, the default, picks one for the device and goes lower when frames take too long.
+
+| | `low` | `medium` | `high` |
+| --- | --- | --- | --- |
+| Sun shadows | One map around the camera | Up to 40 m, and coarse ones far beyond | Up to 80 m, and coarse ones far beyond |
+| Contact shadows, bounce light, bloom | No | Yes | Yes |
+| Coat, cloth sheen, hair and skin | Simple | Yes | Yes |
+| Wet floors that [mirror the scene](reflections.md) | Sky and lamps only | Sky and lamps only | Yes |
+
+What you set yourself stays when the level changes, except for the shadows of the sun and mirrors.
+
+The picture [adapts](exposure.md) to dark and bright places, and from `medium` up light [bounces](indirect-light.md) off walls and floors. `effects.exposure.compensation` makes it brighter or darker, in steps of a camera. For a fixed exposure set `effects.exposure.mode` to `'manual'` and `lighting.exposure`. `pipeline: { diffuseGrid: false }` in `createRenderer` leaves the bounce light out.
 
 ### Set the sky and the weather
 
@@ -333,6 +344,16 @@ renderer.effects.finish.layer = 'roughness'; // One part of the picture alone. '
 
 `checkSupport` downloads nothing large. Show `support.title` and `support.steps`, which say what the player can do.
 
+### Look at it without a window
+
+```sh
+npx raysynapse shot start hold:w:2 walked top   # Plays the page, takes three pictures and says what is wrong
+npx raysynapse docs wet street                  # Searches the guides and settings of your version, offline
+npx raysynapse model robot.glb                  # Size, clips, joints and materials, with a picture
+```
+
+`shot` starts the page of the folder you are in, or an address. Time moves only with its steps, so each run is the same. It finds errors, things that float or sink and pictures without contrast. [Agents](agents.md) work with it, and so can your tests: the exit code is not 0 when something failed.
+
 ### Set up your bundler
 
 Vite 8, webpack 5 and Next.js need no settings. In Vite 5 to 7 add one line for the development server:
@@ -359,9 +380,9 @@ and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.10
 
 ## Cost
 
-A first visit downloads about 0.7 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Physics is 0.4 MB, sound 0.2 MB, pathfinding 0.2 MB, and input, saves, the animation graph and particles are 0.1 MB each. A page that does not import them downloads nothing of them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
+A first visit downloads about 0.8 MB, compressed: the module, its script and the shaders of the chosen level. Bounce light is 0.05 to 0.1 MB of it and takes about 85 MB of graphics memory. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Physics is 0.4 MB, sound 0.2 MB, pathfinding 0.2 MB, and input, saves, the animation graph and particles are 0.1 MB each. A page that does not import them downloads nothing of them. A browser without WebGPU downloads 32 kB.
 
-A frame takes the same processor time as in the C++ player. Moving 1,000 separate objects takes about 4 ms of it on a MacBook Air, drawing included, much like three.js. Models import in a worker, so the picture goes on moving. A large one with many pictures takes one to three seconds. The picture stops for that time when a page imports the package's script from another site, or when its policy forbids workers. [Measurements](progress.md#use-the-renderer-from-typescript).
+A frame takes the same processor time as in the C++ player. Moving 1,000 separate objects takes about 4 ms of it on a MacBook Air, drawing included. Models import in a worker, so the picture goes on moving. A large one with many pictures takes one to three seconds. The picture stops for that time when a page imports the package's script from another site, or when its policy forbids workers. [Measurements](progress.md#use-the-renderer-from-typescript).
 
 Every renderer has its own memory. Call `dispose()` when its page closes. Two on one page share their downloads.
 

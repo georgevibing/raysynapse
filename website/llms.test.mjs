@@ -51,7 +51,10 @@ test('site docs build writes valid llms.txt, llms-full.txt and plain Markdown co
   // I8 + m-c: verify single-line and multi-line links (e.g. docs/upscale/index.md "[forward\npass](...)") are rewritten.
   const agentsCopy = readFileSync(join(out, 'docs/agents/index.md'), 'utf8');
   assert(agentsCopy.includes('../../docs/errors/index.md'), 'guide-to-guide link should resolve to sibling index.md');
-  assert(agentsCopy.includes('https://github.com/'), 'source-file link should rewrite to GitHub blob URL at built rev');
+  assert(readFileSync(join(out, 'docs/agent-json/index.md'), 'utf8').includes('https://github.com/'), 'source-file link should rewrite to GitHub blob URL at built rev');
+  const one = readFileSync(join(out, 'llms-typescript.txt'), 'utf8');
+  assert(one.length < 60000 && one.includes('createRenderer') && one.includes('# TypeScript recipes') && one.includes('# Make it look good'));
+  for (const link of collectMarkdownLinks(one)) assert.match(link, /^(https:|#)/, 'llms-typescript.txt is read without its neighbours');
   const upscaleCopy = readFileSync(join(out, 'docs/upscale/index.md'), 'utf8');
   assert(!upscaleCopy.includes('](../README.md)'), 'm-c: multi-line link in docs/upscale/index.md must be rewritten');
   assert(upscaleCopy.includes('../../docs/d3d12/index.md'), 'm-c: docs/upscale/index.md multi-line link should point to d3d12/index.md');

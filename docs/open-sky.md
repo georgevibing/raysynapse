@@ -65,6 +65,36 @@ Sun, moon, its phase and the stars then stand where they do on earth. Dusk needs
 
 Heights are metres above `air.seaLevel`. Clouds grow, thin out or close up when you change a number, so turn it slowly for a change of weather. Another `clouds.seed` gives another sky of the same kind. The [header](../engine/render/open-sky.hpp) lists every field with its unit and its range.
 
+### Give it your own look
+
+Up to here the sky is as it is in nature. `sky.look` bends it to your taste. Every number at 1, every colour at white and `nightVision` at 0 is the real sky. The light on your level, reflections, fog and distance change with the picture.
+
+| For | Set |
+|---|---|
+| Stronger or paler colours | `look.saturation`, or `look.dusk` around sunset alone |
+| A bright band along the horizon | `look.horizonGlow = 2` |
+| A deep blue night | `look.nightVision = .7f`, `look.nightColor = {.5f, 1, 1.4f}` |
+| A night without a moon that players can see in | `look.nightLight = 2.5f`, `look.galaxy = 2.5f` |
+| Stars that stand still | `look.twinkle = 0` |
+| Distance in another colour, or farther away | `look.airTint`, `look.airReach = 2` |
+| Clouds in another colour | `look.cloudColor` where the sun meets them, `look.cloudShade` for the dark side |
+| Flat clouds or dramatic ones | `look.cloudContrast` below or above 1, `look.silver` for bright rims |
+| Faint or strong halos and rainbows | `look.halo`, `look.rainbow` |
+
+`sky.sunColor` and `sky.moonColor` tint the two lights. A real night without a moon is grey in a long exposure, and the sky under a full moon is as blue as by day.
+
+### Go from one sky to another
+
+Keep each mood as an `OpenSky` of your own and blend two of them.
+
+```cpp
+#include <engine/render/sky-blend.hpp>
+
+fx.openSky = render::blend(calm, wild, t); // t goes from 0 to 1 over your change.
+```
+
+Sun and moon take the shorter way, haze thickens evenly and storms grow or fade. Clouds with another `seed` clear up first, then the new ones grow. `tier`, `time` and the drift stay those of the first sky, so keep them running there. Turn `t` slowly when the clouds differ.
+
 ### Bring a storm
 
 A storm is a tower with an anvil, rain below it and lightning. Place up to four.
@@ -87,6 +117,26 @@ for (const auto& clap : render::thunder(storm, camera.eye, sky.time - step, sky.
 
 **Flashes can harm people who are sensitive to light.** Each flash rises and falls once, and all storms together flash at most 30 times a minute with a second between two of them. Still give players a switch that sets `flashes` to 0.
 
+### Shape the lightning
+
+`sky.lightning` says how flashes look. Its defaults are those of nature, and none of it costs more.
+
+```cpp
+sky.lightning = {.color = {1, .5f, 2}, .bolts = .6f, .branches = 2}; // Violet, many bolts, richly forked.
+```
+
+| For | Set |
+|---|---|
+| Colour and strength of all the light | `color`, `strength` |
+| More bolts, more channels along the cloud, or flashes only inside it | `bolts`, `crawlers`, both 0 for the last |
+| Several strikes at once | `forks` |
+| Bare or rich channels, short or far branches, straight or crooked | `branches`, `reach`, `crooked` |
+| Thicker or brighter channels, a softer light around them | `width`, `line`, `glow` |
+| What lights up around them | `clouds`, `rain` |
+| A quick or a slow flash | `duration` |
+
+Real lightning flickers. `flicker = true` shows the strokes one by one, up to ten a second. That is the kind of light that harms, so warn players before it and let them turn it off.
+
 ### Let it rain on the player
 
 The sky draws rain in the distance. [Rain, snow and wet ground](rain-and-snow.md) adds rain, snow, fog and dust around the camera, wet ground and snow that stays. Leave `driftX` and `driftZ` at 0 and the clouds go with its wind.
@@ -105,7 +155,7 @@ On the processor the sky takes TBD ms a frame. Reading `openSkyState().bytes` te
 
 ## Limits
 
-- **Every tier draws the same sky.** On `low`, clouds are softer, follow a change more slowly and cannot be flown through. The game reads what ran in `openSkyState().tier`, and why in `reason`.
+- **Every tier draws the same sky.** On `low`, clouds are softer, follow a change more slowly, do not light up in a flash and cannot be flown through. The game reads what ran in `openSkyState().tier`, and why in `reason`.
 - **If a device cannot make the clouds,** the sky with sun, moon, stars and air still draws.
 - **Up to four storms.** Fair weather fills the rest of the sky by itself.
 - **Glass, fire and particles** show in front of a cloud that hangs before them.
@@ -124,6 +174,7 @@ On the processor the sky takes TBD ms a frame. Reading `openSkyState().bytes` te
 - **Effects::openSky is refused.** Set `q.openSky = true` before the pipeline is created.
 - **`Missing shader open-sky-...`.** Call `engine_stage_open_sky(game)`, then rebuild and relink the player.
 - **`SkyClouds::cover must be in [0, 1]`** and messages like it name the field and its range. The last good frame stays until you correct it.
+- **`SkyLook::dusk must be in [0, 3]`** and the like work the same way. `render::blend needs a share in [0, 1]` asks you to clamp `t`.
 - **The picture is white or black.** Turn on [automatic exposure](exposure.md), or set `sky.sunlight` to the strength that your sun had.
 - **Clouds jump when the wind changes.** Add small steps to `driftX` and `driftZ` as above. Never multiply the wind by the whole time.
 - **Clouds do not change.** `sky.time` stands still.

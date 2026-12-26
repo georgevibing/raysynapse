@@ -209,6 +209,10 @@ void invalidation() {
     changed();
     f.scene.materials[0].doubleSided = true;
     changed();
+    f.scene.materials[0].lobes.transmission = 1; // The shadow of clear glass goes, and comes back when it turns to metal.
+    changed();
+    inst.surface.y = 1;
+    changed();
     f.scene.draws[1].firstIndex += 3;
     changed();
     f.states[1].indexCount = 3; // A simpler version that starts at the scene's first index.

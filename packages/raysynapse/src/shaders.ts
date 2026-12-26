@@ -65,10 +65,11 @@ export function groupsFor(quality: Partial<Quality>, sky: boolean, ground = fals
   if (quality.sceneSamples === 4) groups.push('samples');
   else if (quality.temporalScale === undefined || quality.temporalScale === 'off') groups.push('direct');
   const cameras: [boolean | undefined, Group][] = [
-    [quality.lobes, 'lobes'], [quality.scatterBlur, 'scatter'], [quality.ambientOcclusion, 'occlusion'], [quality.contactShadows, 'contact'], [(quality.pageFilter ?? 'soft') !== 'soft', 'filters'],
+    [quality.lobes, 'lobes'], [quality.scatterBlur, 'scatter'], [quality.ambientOcclusion, 'occlusion'], [(quality.pageFilter ?? 'soft') !== 'soft', 'filters'],
     [quality.directionalRefinement, 'refinement'], [quality.sampleCutouts, 'cutouts'], [quality.differentialMotion, 'motion'], [quality.jointFiltering, 'joint'], [ground, 'ground'],
   ];
   for (const [on, group] of cameras) if (on) groups.push(group);
+  if (quality.contactShadows) groups.push('contact');
   if (quality.screenReflections) groups.push('reflections');
   if (quality.fogTile) groups.push('fog');
   if (quality.openSky) groups.push('open-sky');

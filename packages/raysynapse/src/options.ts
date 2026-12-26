@@ -231,6 +231,12 @@ export const nearest = (name: string, names: Iterable<string>): string => {
   return best && best[0] <= Math.max(2, name.length / 3) ? ` Did you mean ${best[1]}?` : '';
 };
 
+/** @internal The names there are, for somebody who asked for another. */
+export const among = (names: Iterable<string>, verb = 'has'): string => {
+  const all = [...names];
+  return all.length ? ` It ${verb} ${all.slice(0, 24).join(', ')}${all.length > 24 ? ` and ${all.length - 24} more` : ''}` : '';
+};
+
 /** @internal Write the given fields and leave the others. Throws for a field that does not exist. */
 export function assign<T extends object>(target: T, input: Input<T> | undefined): T {
   if (input === undefined) return target;
@@ -238,7 +244,7 @@ export function assign<T extends object>(target: T, input: Input<T> | undefined)
   if (input === null || typeof input !== 'object') return fail('option', `${view.path} takes an object, not ${show(input)}`);
   for (const [key, value] of Object.entries(input)) {
     const field = view.struct.fields.get(key);
-    if (!field) fail('option', `${view.path} has no setting ${key}.${nearest(key, view.struct.fields.keys())}`);
+    if (!field) fail('option', `${view.path} has no setting ${key}.${nearest(key, view.struct.fields.keys()) || among(view.struct.fields.keys(), 'takes')}`);
     else if (value !== undefined) write(view, field, value);
   }
   return target;

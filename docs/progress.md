@@ -2,6 +2,85 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep glass and cloth under your own shader
+
+26 December 2026 · [Surface shaders](shaders.md#keep-glass-cloth-and-lacquer) · Chromium WebGPU · MacBook Air M5
+
+**Outcome.** A material can have its own shader and stay glass, velvet, brushed metal, lacquer, wax or hair. Before this a shader of its own took all of that away. The shader is staged with `LOBES`. It changes the surface that the glass or cloth starts from and gets the finished light, with what shows through, to change again.
+
+**Checks.** `kit-check --kept` draws twelve balls of such materials with the stock surface and with two shaders that change nothing. One of them also moves vertices and looks behind itself. 53 pairs of pictures agree within one step of 255, with no pixel left out. They cover one and four samples, both reconstructions, the sun map, shadow pages and a lamp, reversed depth, prepared materials, fog, screen reflections, a mirrored floor, occlusion, contact shadows, light probes, a render target, blended glass, maps that a browser cannot pack, lobes that come or go while the game runs, and bodies that shade. Another 18 pairs change the row with `Pipeline::edit` between two frames: lobes arrive or leave, a shader takes over, maps no longer pack, an image changes, or the row itself is new. Each is the same byte for byte as a picture from a new pipeline, shadows too. `--clusters` draws the same picture from pieces with such a shader and without it. All 346 programs that the same build had before are the same byte for byte.
+
+**What the pictures found.** Brushed metal came out too rough: the renderer stretched its highlight before the shader ran and again after it. It now does so once, for the roughness that the shader leaves. A stock ball that turned to glass while the game ran kept its old shadow in shadow pages. The page now draws again.
+
+**Size.** Four more programs for each shader in a browser, 218 KB compressed, and 258 KB more with light probes. A game that does not ask gets none.
+
+**Not drawn.** Direct3D 12. CI builds its C++ on Windows, and nothing was drawn there. The programs of such a shader compile to HLSL here and were not built in CI.
+
+## Look behind a surface
+
+26 December 2026 · [Surface shaders](shaders.md#look-behind-the-surface), [lake recipe](recipes/clear-water.md) · Chromium WebGPU · MacBook Air M5
+
+**Outcome.** A surface shader can ask for the colour, distance, depth and place of the solid scene behind it. A game can now have water that shows its ground and foams at the shore, heat haze and soft edges with a shader of its own. Before this only glass saw what lies behind it.
+
+**Checks.** `kit-check --behind` compares 91 pairs of pictures. In most of them one picture asks and the other works out the same answer from known planes, or has no surface there at all. They agree within the limits set beforehand: 1 to 4 steps of 255, and up to 1500 colour values at edges where four samples or frames are averaged. All 346 programs that the same build had before are the same byte for byte, so a game without such a shader draws and loads as it did. `--options` allows such a surface beside every option it tried, and `--clusters` draws the same picture through one.
+
+**Time on the graphics card** at 1920 × 1080 at High, with the lake of the recipe over about half of the picture. Other programs were running, so take these as a rough size.
+
+| Part | ms |
+|---|---:|
+| Copy of the scene | 0.17 to 0.36 |
+| Distances | 0.07 |
+| The lake, without looking behind it | 8.5 to 8.6 |
+| The lake as in the recipe | 9.4 to 11.3 |
+
+Most of the cost is the light on a large see-through surface, and not the look behind it.
+
+**What a look showed.** A first version shifted the picture by the depth at the pixel itself. Things under water then showed twice. The ray now follows the picture. Two later versions guessed what lies behind an object from its own side and left dark or pale columns above it. The third takes the surface beside the edge. Columns are left above things that stand in the water, clearly visible where a second thing stands close behind the first, and the picture smears along its lower edge. A fourth version took the length from the depth of the place beside the edge, a fifth took colour and depth from straight behind the pixel. Both were worse and are not in: the ground behind a tall thing lies metres further out, and deeper.
+
+**Not drawn.** Direct3D 12. CI builds its C++ on Windows, and nothing was drawn there. The programs of such a shader compile to HLSL here and were not built in CI.
+
+## Let an AI agent make a game
+
+26 December 2026 · [Commands of the npm package](agents.md), its starter, notes and guides, and the notes of a new C++ game · MacBook Air M5, Brave without a window at 1280 × 720 · [How it works](engineering/how-it-works.md#play-a-page-without-a-window)
+
+**Outcome.** An agent that installs the package finds short notes, a starter that already has light and a world, one command that plays the page and looks at it, and guides that it can search offline. Before, the package had a README and types.
+
+**Blind runs.** Each run is a new agent in an empty folder with one request, no other help and no settings of this computer. The baseline is alpha 10 from npm. Runs with the new package found it installed, which saves them one step. One run each. Other programs used the computer, so times are left out:
+
+| Request and model | Package | Steps | Tokens written | Cost | Errors met |
+|---|---|---:|---:|---:|---:|
+| Night market, Claude Opus 5.6 | alpha 10 | 48 | 67,742 | $3.59 | 1 |
+| | first new version | 59 | 71,819 | $4.05 | 2 |
+| Fox in a winter forest, Claude Sonnet 5.6 | alpha 10 | 17 | 24,687 | $0.62 | 0 |
+| | second new version | 27 | 30,883 | $0.89 | 2 |
+| Lighthouse island, Claude Opus 5.6 | alpha 10 | 85 | 106,274 | $5.36 | 5 |
+| | third new version | 35 | 48,308 | $2.49 | 0 |
+
+The first version was no cheaper. A third of its steps went to three faults of ours, listed below. The second cost more too, but the forest got smooth shapes, light with depth and an ending with its own shot, where alpha 10 gave a plain one. With the third version the same request took less than half of the steps and the money, for a picture that is as good. One run is not a proof.
+
+**What the logs changed.** Reading what an agent does is worth more than its result. Each of these was seen in a run, then fixed:
+
+| Seen | Now |
+|---|---|
+| Bounce light stopped with `own is not a function` | It draws, and `medium` and `high` have it by default as in C++ |
+| Automatic exposure never moved | It gets the time of each frame |
+| A street of stalls filled 512 MB with copies of one wood texture | [Equal images](stage.md#cost) are in memory once |
+| The level was `low` in one picture and `high` in the next | Brave reports random memory and cores, so they no longer count there. `shot` keeps one level |
+| Long walks ran into the time limit | One frame in six is drawn between pictures: 60 instead of 240 for four seconds |
+| A time limit lost every picture | Those taken before it stay, with the time of a frame |
+| The tip of a cone had no direction, twice | The helper takes one from beside the tip, and the error says what to do |
+| Four pictures of nothing after an error at the start | It stops at the error |
+| Pictures of a page that was still loading, on a busy computer | It waits for as long as its time limit allows, then says so |
+| Half of the leaves and blades were black | The helper draws both sides with the same light. A two-sided material turns the light around on the back, as glTF asks |
+| Trees that touch were reported as sunk, a buried chest was not | Neighbours are left out, and what is nearly buried is found |
+| Beams of the lighthouse looked like plastic | A [recipe](typescript-recipes.md#show-the-beam-of-a-lamp) for a soft beam |
+| 40 kB of helper sources were read to learn their calls | One table in the [recipes](typescript-recipes.md) |
+| The renderer's source was searched for what `high` draws | A table of the levels in the [guide](typescript.md#change-light-and-effects) |
+
+**Notes.** The notes in a new C++ game went from 2,197 to 1,050 words, with the formats in [a page of their own](agent-json.md). The notes of the package have about 700.
+
+**Not tested.** Windows runs the commands only in CI, on a machine without a graphics card. No other agent than Claude Code was tried. Nobody but the author has judged the pictures.
+
 ## Make small changes to a scene cheap
 
 26 December 2026 · [`Pipeline::edit`](../engine/device/README.md#edit-a-scene-under-its-pipeline), used by every [stage](stage.md) · D3D12 and Chromium WebGPU · RTX 4090 at 960 × 540 · [How it works](engineering/how-it-works.md#load-and-spawn-models)

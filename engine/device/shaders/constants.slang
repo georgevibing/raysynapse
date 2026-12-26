@@ -17,6 +17,10 @@ struct Constants {
     float4 spare[4];
 };
 [[vk::binding(0,0)]] ConstantBuffer<Constants> frame : register(b0);
+// The camera programs that know the air of the open sky, clouds and weather. See fog.slang.
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY)
+#define OPEN_AIR 1
+#endif
 // What a camera program holds, one bit each. detail::cameraParts in transport.hpp picks them for a
 // frame, and a WebGPU pipeline leaves out the rest. A branch that is never taken is not enough: the
 // code behind it still takes registers from every pixel.

@@ -290,7 +290,8 @@ class Renderer : public package::Scenery {
             const double length = glm::length(glm::dvec3(normals[i]));
             const bool given = length > 0 && std::isfinite(length);
             if (!given && sum.used)
-                throw std::invalid_argument("Normal " + std::to_string(i) + " of " + name + " has no direction");
+                throw std::invalid_argument("Normal " + std::to_string(i) + " of " + name +
+                                            " has no direction. It is zero or not a number, as at the tip of a cone or in a flat triangle. Give it one, such as 0, 1, 0");
             const auto n = given ? glm::dvec3(normals[i]) / length : glm::dvec3(0, 1, 0);
             auto u = sum.u - n * glm::dot(sum.u, n);
             if (!(glm::dot(u, u) > 1e-12 * glm::dot(sum.u, sum.u)))
@@ -573,7 +574,7 @@ class Renderer : public package::Scenery {
     // Advance every animation. Empty, or what is wrong with the first copy that could not be posed.
     std::string advance(float seconds) {
         input.time += seconds;
-        passed = seconds;
+        passed += seconds; // Until a frame is drawn. The commands of the package leave some out.
         return std::string(stage.update(seconds).message());
     }
     void draw(unsigned width, unsigned height, bool cut, double shot) {
@@ -618,8 +619,12 @@ class Renderer : public package::Scenery {
         updateScenery(input.camera, height);
         (void)stage.sync(both);
         drawScenery(p, passed, lights.size());
+        auto fx = possible();
+        // Automatic exposure adapts with the time of the game, unless the game gives another.
+        if (fx.exposure.seconds == 0)
+            fx.exposure.seconds = passed;
         passed = 0;
-        p.draw(input, lighting, possible(), stage.policy());
+        p.draw(input, lighting, fx, stage.policy());
     }
 
     Address pick(float u, float v) {

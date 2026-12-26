@@ -35,7 +35,7 @@ inline double cloudEase(double a, double b, double x) {
     return t * t * (3 - 2 * t);
 }
 // The level of the field of a layer that leaves `share` of the ground above it, for cells and for rolls: quantiles that
-// were measured over 24 skies. A layer shows where it is thicker than about 130 m, so a thin one starts lower. The more it
+// were measured over 24 skies. A layer shows where it is thicker than about 60 m, so a thin one starts lower. The more it
 // covers, the lower: its last gaps close where the field has no lumps.
 inline double cloudLevel(double share, double rolls, double thick) {
     constexpr std::size_t n = 14;
@@ -43,7 +43,7 @@ inline double cloudLevel(double share, double rolls, double thick) {
     constexpr std::array<double, n> cells{-.3, .142, .227, .269, .329, .380, .432, .491, .553, .609, .662, .724, .765, .848};
     constexpr std::array<double, n> waves{-.3, .209, .290, .331, .387, .432, .472, .513, .553, .594, .639, .693, .733, .813};
     const auto at = [&](std::size_t i) { return cells[i] * (1 - rolls) + waves[i] * rolls; };
-    const double thin = std::pow((.12 + (.115 - .035 * rolls) * cloudEase(.3, .8, share)) / thick, 2) / 3.5;
+    const double thin = std::pow((.05 + (.085 - .02 * rolls) * cloudEase(.3, .8, share)) / thick, 2) / 3.5;
     for (std::size_t i = 1; i < n; ++i)
         if (share >= shares[i])
             return at(i - 1) + (at(i) - at(i - 1)) * (shares[i - 1] - share) / (shares[i - 1] - shares[i]) - thin;
@@ -476,7 +476,7 @@ struct CloudReader {
             const float s = std::min((end - x) * .7f, std::min(x + mix(1, 1.9f, spread) * r, (wide - std::abs(y)) * .95f));
             if (s <= 0)
                 continue;
-            const float deep = 1.9f * std::exp(-std::pow(std::max(0.f, glm::length(d) - .5f * r) / (1.1f * r), 1.5f)) + .25f + .55f * (1 - share(x / std::max(1.f, end)));
+            const float deep = 3.3f * std::exp(-std::pow(std::max(0.f, glm::length(d) / r - .5f), 1.1f)) + .25f + .45f * (1 - share(x / std::max(1.f, end)));
             most = std::max(most, deep * ease(0, .6f * r + .08f * std::max(0.f, x), s) * (1 - ease(.85f, 1, a.w)));
         }
         return most;
@@ -503,7 +503,7 @@ struct CloudReader {
         if (s.y > 0) {
             const float low = cloud.sheet.y + s.x;
             clear = {o.top, low};
-            o.base = std::min(o.base, low), o.top = std::max(o.top, low + s.y), o.solid = std::max(o.solid, share(s.y / .26f));
+            o.base = std::min(o.base, low), o.top = std::max(o.top, low + s.y), o.solid = std::max(o.solid, share(s.y / .12f));
         }
         if (const float ice = anvil(air); ice > .05f) {
             if (cloud.reach.w - ice - o.top > clear.y - clear.x)

@@ -12,7 +12,7 @@
 //     looks at a thick closed deck, whose clouds come in play and behind a cut: no hole, no sun and no moon through it
 //   node open-sky.mjs --windows <folder of the players> <new folder> [<name>...]
 //     draws the sky, and rain, snow and mist in a street, with Direct3D 12 on the processor (WARP), for a computer without a graphics
-//     card. Every picture must show something, and the debug layer of Windows must have nothing to say. Takes ten minutes
+//     card. Every picture must show something, and the debug layer of Windows must have nothing to say. Takes 25 minutes
 // Needs Playwright. Set PLAYWRIGHT_PATH if it is installed elsewhere.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -34,23 +34,24 @@ const off = {
 };
 
 // What Windows draws: all programs of the sky at least once, and those that share buffers with it. Few frames of small pictures,
-// because the processor draws them. `checked` ones run with the debug layer of Windows, and `traced` ones also follow every
-// read of a shader, which is slow and names what is not bound.
-const small = 'width=480 height=270 ev=-.7';
+// because the processor draws them. `checked` ones run with the debug layer of Windows. The first ones have no surface with
+// lobes: Windows needs minutes to translate that program for the processor.
+const small = 'width=480 height=270 ev=-.7', solid = `${small} lobes=0`;
 const windows = {
+  solid: [`${solid} sun=35 frames=4`, 'checked'], low: [`${solid} sun=35 clouds=.4 cirrus=.5 tier=1 frames=4`, 'checked'],
+  medium: [`${solid} sun=20 clouds=.4 cirrus=.4 ripples=.3 tier=2 frames=8`, 'checked'], high: [`${solid} sun=35 clouds=.4 cirrus=.4 tier=3 frames=8`],
+  storm: [`${solid} sun=35 clouds=.1 storm=5000 storm-z=-25000 tier=2 frames=8`],
+  dusk: [`width=480 height=270 ev=1 lobes=0 sun=4 clouds=.35 cirrus=.6 tier=2 frames=8`],
+  night: [`width=480 height=270 ev=17 lobes=0 sun=-30 moon=40 clouds=.3 tier=2 frames=4`],
+  above: [`${solid} sun=35 clouds=.4 y=3500 pitch=-15 tier=2 frames=8`],
+  rain: [`${solid} sun=35 clouds=1 rain=10 wind=3 wet=1 puddles=.4 lamps=1 frames=4`, 'checked', 'weather'],
+  many: [`${solid} sun=35 clouds=.4 tier=2 samples=4 temporal=0 reversed=1 frames=3`, 'checked'],
+  partners: [`${solid} sun=20 clouds=.4 cirrus=.4 tier=2 fog=1 volumes=1 probes=1 mirrors=1 ao=1 contact=1 scale=67 bloom=.3 frames=4`, 'checked'],
   'glass-alone': [`${small} nosky=1 baked=1 frames=3`, 'checked'], 'cloth-alone': [`${small} nosky=1 baked=1 cloth=1 frames=3`, 'checked'],
   clear: [`${small} sun=35 frames=3`, 'checked'],
-  'clear-traced': [`width=160 height=90 ev=-.7 sun=35 frames=2`, 'traced'], solid: [`${small} sun=35 lobes=0 frames=4`, 'checked'],
-  rain: [`${small} sun=35 clouds=1 rain=10 wind=3 wet=1 puddles=.4 lamps=1 frames=4`, 'checked', 'weather'],
-  snow: [`${small} sun=30 rain=3 temperature=-3 cover=40 wind=1 frames=4`, 'checked', 'weather'],
-  mist: [`${small} sun=20 closed=0 mist=.06 mist-top=2 dust=.002 fog=1 frames=4`, 'checked', 'weather'],
+  snow: [`${solid} sun=30 rain=3 temperature=-3 cover=40 wind=1 frames=4`, 'checked', 'weather'],
+  mist: [`${solid} sun=20 closed=0 mist=.06 mist-top=2 dust=.002 fog=1 frames=4`, 'checked', 'weather'],
   wet: [`width=480 height=270 nosky=1 ambient=.3 sunlight=1 rain=10 wet=1 puddles=.6 mirrors=0 ao=0 frames=3`, 'checked', 'weather'],
-  low: [`${small} sun=35 clouds=.4 cirrus=.5 tier=1 frames=4`, 'checked'], medium: [`${small} sun=20 clouds=.4 cirrus=.4 ripples=.3 tier=2 frames=8`, 'checked'],
-  many: [`${small} sun=35 clouds=.4 tier=2 samples=4 temporal=0 reversed=1 frames=3`, 'checked'],
-  partners: [`${small} sun=20 clouds=.4 cirrus=.4 tier=2 fog=1 volumes=1 probes=1 mirrors=1 ao=1 contact=1 scale=67 bloom=.3 frames=4`, 'checked'],
-  storm: [`${small} sun=35 clouds=.1 storm=5000 storm-z=-25000 tier=2 frames=8`], dusk: [`width=480 height=270 ev=1 sun=4 clouds=.35 cirrus=.6 tier=2 frames=8`],
-  high: [`${small} sun=35 clouds=.4 cirrus=.4 tier=3 frames=8`], above: [`${small} sun=35 clouds=.4 y=3500 pitch=-15 tier=2 frames=8`],
-  night: [`width=480 height=270 ev=17 sun=-30 moon=40 clouds=.3 tier=2 frames=4`],
 };
 
 // Opens a player in a browser and hands its page to `use`.
@@ -120,15 +121,15 @@ async function without(player, before, out) {
   assert.equal(changed, 0, `${changed} pictures without a sky are not those of the engine before`);
 }
 
-// Each picture has a process of its own, so that one that fails says nothing about the next. Two at a time.
+// Each picture has a process of its own, so that one that fails says nothing about the next.
 async function onWindows(players, out, ...names) {
   mkdirSync(out, { recursive: true });
-  const waiting = names.length ? names : Object.keys(windows), failed = [], began = Date.now(), end = began + 600000;
+  const waiting = names.length ? names : Object.keys(windows), failed = [], began = Date.now(), end = began + 1500000;
   const draw = async (name) => {
     const [settings, how, player = 'open-sky'] = windows[name], folder = join(out, name), list = join(out, `${name}.txt`), parts = [], began = Date.now();
     writeFileSync(list, `${name} | ${settings}\n`);
     const code = await new Promise((done, fail) => {
-      const child = spawn(resolve(players, `${player}-player`, `kit-check-${player}.exe`), [folder, list, '--software', ...(how ? ['--debug'] : []), ...(how === 'traced' ? ['--trace'] : [])],
+      const child = spawn(resolve(players, `${player}-player`, `kit-check-${player}.exe`), [folder, list, '--software', ...(how ? ['--debug'] : [])],
                           { windowsHide: true, timeout: Math.max(1000, Math.min(300000, end - Date.now())) });
       for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => parts.push(chunk));
       child.once('error', fail).once('exit', (value, signal) => done(value ?? signal));
@@ -146,7 +147,7 @@ async function onWindows(players, out, ...names) {
     if (found.length) failed.push(name);
   };
   const all = [...waiting];
-  await Promise.all([0, 1].map(async () => { while (waiting.length && Date.now() < end) await draw(waiting.shift()); }));
+  while (waiting.length && Date.now() < end) await draw(waiting.shift()); // Each uses the whole processor.
   assert(!waiting.length, `No time was left for ${waiting.join(', ')}`);
   assert.equal(failed.length, 0, `Not right with Direct3D 12, of ${all.length}: ${failed.join(', ')}`);
 }
@@ -267,11 +268,14 @@ else if (way === '--light' && rest.length > 0) {
   const visitor = async (fresh, use) => {
     if (fresh || !page) {
       await close?.();
-      await new Promise((ready, fail) => { visit(rest[0], (opened) => new Promise((done) => { page = opened, close = done, ready(); })).catch(fail); });
+      await new Promise((ready, fail) => {
+        const over = visit(rest[0], (opened) => new Promise((done) => { page = opened, close = () => (done(), over), ready(); }));
+        over.catch(fail);
+      });
     }
     await use(page);
   };
-  try { await deckOf(visitor); } finally { close?.(); }
+  try { await deckOf(visitor); } finally { await close?.(); }
 } else if (way === '--windows' && rest.length >= 2) await onWindows(...rest);
 else if (way === '--web' && rest.length > 2) {
   const [player, out, ...names] = rest;

@@ -36,7 +36,7 @@
 - **Ship to a link.** The same C++ and the same Slang shaders build a Windows executable and a WebGPU page. Players open it without installing anything.
 - **A playable game in three commands.** The starter comes with an animated character, sun shadows, text, keyboard, gamepad and touch input, live reload and packaging.
 - **Blender is the level editor.** Export a scene with its lights, cameras and instances. Save again and the running game updates.
-- **Ready for AI agents.** Every command speaks JSON, every error has a code and a fix, and 26 compiled recipes cover common tasks. An agent can build, run, capture and check a game on its own.
+- **Made for AI agents.** Say what you want to play. Your agent builds it, plays it, looks at the picture and fixes what is wrong. Every error names its fix, and guides, recipes and settings are there to search offline. [See how](docs/agents.md).
 - **Take only what you need.** Use the whole game pipeline, or link a single module into an engine you already have. The render core needs only GLM.
 
 | Direct3D 12 | WebGPU |

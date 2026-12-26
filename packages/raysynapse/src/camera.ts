@@ -1,9 +1,16 @@
 import { fail } from './errors.js';
 import { components, Vector3 } from './math.js';
 import type { Native } from './native.js';
-import type { Vec3 } from './types.js';
+import type { Vec3, Vector3Tuple } from './types.js';
 
 const positive = (name: string, value: number): number => (typeof value === 'number' && value > 0 && Number.isFinite(value) ? value : fail('option', `camera.${name} takes a number above zero, not ${String(value)}`));
+const unit = (way: readonly number[]): Vector3Tuple => {
+  const length = Math.hypot(...way);
+  return (length > 0 ? way.map((n) => n / length) : [0, 0, -1]) as unknown as Vector3Tuple;
+};
+
+/** @internal A place to look from for `npx raysynapse shot`. The camera of the game stays as it is. */
+export interface Look { readonly position: Vector3Tuple; readonly target: Vector3Tuple; readonly up?: Vector3Tuple; readonly fov: number }
 
 /** Where the picture is taken from. Lengths are in metres, +Y is up and the view is right-handed. */
 export class Camera {
@@ -18,6 +25,8 @@ export class Camera {
   #height = 0;
   #cut = false;
   #shot = 0;
+  /** @internal */
+  _look: Look | null = null;
 
   get position(): Vector3 { return this.#position; }
   set position(value: Vec3) { this.#position.set(value); }
@@ -27,8 +36,7 @@ export class Camera {
   /** The direction the camera looks in. Set it instead of `target` for a first-person view. */
   get direction(): readonly [number, number, number] {
     const p = this.#position.toArray(), t = this.#target.toArray();
-    const way = this.#direction ?? t.map((n, i) => n - p[i]!), length = Math.hypot(...way);
-    return Object.freeze(length > 0 ? way.map((n) => n / length) : [0, 0, -1]) as unknown as readonly [number, number, number];
+    return Object.freeze(unit(this.#direction ?? t.map((n, i) => n - p[i]!)));
   }
   set direction(value: Vec3) {
     const way = components(value, 3, 'camera.direction');
@@ -59,12 +67,12 @@ export class Camera {
 
   /** @internal Write render::Perspective and return whether the view jumped. */
   _write(native: Native, aspect: number): boolean {
-    const way = this.direction, up = this.#up.toArray();
+    const from = this._look, way = from ? unit(from.target.map((n, i) => n - from.position[i]!)) : this.direction, up = from ? from.up ?? [0, 1, 0] : this.#up.toArray();
     if (!(this.#far > this.#near)) fail('option', `camera.far (${this.#far}) must be larger than camera.near (${this.#near})`);
     const side = Math.hypot(way[1] * up[2] - way[2] * up[1], way[2] * up[0] - way[0] * up[2], way[0] * up[1] - way[1] * up[0]);
     // Straight up or down has no side. Any other axis gives a steady one.
     const steady = side > 1e-4 * Math.hypot(...up) ? up : Math.abs(way[2]) < 0.9 ? [0, 0, -1] : [0, 1, 0];
-    native.memory.HEAPF32.set([...this.#position.toArray(), ...way, this.#fov, aspect, this.#near, this.#far, ...steady, this.#height], native.run('root', 'camera') >> 2);
+    native.memory.HEAPF32.set([...(from?.position ?? this.#position.toArray()), ...way, from?.fov ?? this.#fov, aspect, this.#near, this.#far, ...steady, from ? 0 : this.#height], native.run('root', 'camera') >> 2);
     const cut = this.#cut;
     this.#cut = false;
     return cut;
@@ -80,7 +88,7 @@ export class Camera {
     this.#shot = shot;
   }
   /** @internal */
-  get _shot(): number { return this.#shot; }
+  get _shot(): number { return this._look ? 0 : this.#shot; }
   /** @internal */
   _focus(reach: number): [number, number, number] {
     const p = this.#position.toArray(), way = this.direction;
