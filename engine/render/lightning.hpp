@@ -370,7 +370,7 @@ struct FlashLights {
 // Candela of a common flash at its brightest. Over the quarter of a second that flashGlow takes it gives 120 million lumen
 // seconds, as much light as four or five first strokes.
 inline constexpr float flashCandela = 4e7f;
-inline constexpr glm::vec3 flashColor{.93f, .99f, 1.22f}; // White with a trace of blue, as 7500 kelvin.
+inline constexpr glm::vec3 flashColor{.872f, .995f, 1.429f}; // As 10000 kelvin. A few kilometres of air leave a trace of blue.
 [[nodiscard]] inline FlashLights flashLights(const Storm& s, double seconds) {
     FlashLights lights;
     for (const auto& f : flashes(s, seconds - detail::flashLong, seconds)) {
