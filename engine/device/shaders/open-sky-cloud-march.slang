@@ -66,7 +66,8 @@ float3 skylightAt(uint row,float k) {
 }
 // The place t kilometres along a ray, and how long a step is there.
 float3 cloudOn(float h,float2 eye,float3 d,float t) { return float3(eye.x+d.x*t,skyHeight(h,d.y,t),eye.y+d.z*t); }
-float cloudStride(float t) { return (.003+.0037*t)*lamp.march.y; }
+// It is made for a view 60 degrees high. A longer lens shows smaller things.
+float cloudStride(float t) { return (.003+.0037*clamp(length(sky.up.xyz)/.577,.25,1.)*t)*lamp.march.y; }
 struct CloudRay {
     float3 light; // Exposed, in the colours of the scene, with the air that lies before the cloud.
     float left;   // Share of what is behind.
@@ -119,7 +120,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             if(t>=span.y) break;
             ++used;
             // Late steps grow, so that nobody runs out of them before the end of the way.
-            float ds=cloudStride(t), least=.7*ds*exp2(max(0.,used-.6*steps)/(.12*steps)); float3 p=cloudOn(h,eye,d,t);
+            float ds=cloudStride(t), least=.7*(ds+(.003+.0037*t)*lamp.march.y*(exp2(max(0.,used-.6*steps)/(.1*steps))-1.)); float3 p=cloudOn(h,eye,d,t);
             if(!near) {
                 float reach=cloudReach(p);
                 if(reach>.5*ds) { before=float2(t,reach); t+=max(reach,least); continue; }
@@ -131,7 +132,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
                 // Close in on the front with all its detail. A straight line between the two places would paint rings.
                 float2 a=before, b=float2(t,min(here.gap,-.0005));
                 // A long step may have gone through the front and into something behind it.
-                int parts=a.y>0. ? min(8,int(ceil((t-a.x)/(1.2*ds)))) : 1; float part=(t-a.x)/parts;
+                int parts=a.y>0. ? min(16,int(ceil((t-a.x)/(1.2*ds)))) : 1; float part=(t-a.x)/parts;
                 [loop] for(int k=1;k<parts;++k) {
                     float m=b.x-part*(parts-k); CloudHere there=cloudAt(cloudOn(h,eye,d,m),max(coarse*m,.012));
                     if(there.loss>.02) { b=float2(m,min(there.gap,-.0005)); break; }
@@ -190,7 +191,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             float k=saturate((q.y-l.x)/(l.y-l.x));
             float tilt=clamp(((sky.ground.w+h)*lamp.toLight.y+s*c)/(sky.ground.w+q.y),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w);
-            source=beam*cloudGlow(look,own,all,slope,abs(tilt),beyond.w);
+            source=CLOUD_AUREOLE*beam*cloudGlow(look,own,all,slope,abs(tilt),beyond.w);
             behind=beam*beyond.w;
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
             source+=lerp(skylightAt(1,k),skylightAt(0,k),around.z);

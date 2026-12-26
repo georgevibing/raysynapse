@@ -56,6 +56,7 @@ CloudLook cloudLook(float c) {
     o.along=.5+.5*c;
     return o;
 }
+static const float CLOUD_AUREOLE=1.05; // The bright sky close around the sun enters a cloud as its beam does.
 // Light that a place in a cloud sends toward the eye, for a unit of illuminance. `deep`: depth toward the light,
 // `all`: through the whole cloud on the same line, `slope`: how far the surface near by turns to the light, 1 for
 // straight on and below zero for the far side, `rise`: sine of the height of the light. The first part has turned once or
@@ -157,16 +158,18 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
             float u=float(i)/steps, v=float(i+1)/steps;
             airOnward(h,d,p,u*u*end,v*v*end,light,left);
         }
-        if(y>0.) { above+=y*(light+nightAir(through,smooth,d,h)); sumUp+=y; } // Cosine weights: what crosses a level plane.
+        // A level sheet gets the sky by the cosine. The sides of heaps see the bright horizon too.
+        float w=pow(abs(y),lerp(1.,.5,cloud.rain.w));
+        if(y>0.) { above+=w*(light+nightAir(through,smooth,d,h)); sumUp+=w; }
         else {
             if(ground>0.) light+=left*sky.ground.rgb/SKY_PI*(sky.sunLight.rgb*(againGround(sky.sun.y)+skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y))
                 +sky.moonLight.rgb*(againGround(sky.moon.y)+skyBeam(through,smooth,0.,sky.moon.y,sky.moon.w)*max(0.,sky.moon.y)));
-            below-=y*light; sumDown-=y;
+            below+=w*light; sumDown+=w;
         }
     }
     // What finds its way behind and between other clouds. None are there in a clear sky, and a closed one lets none in.
     float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y);
-    float3 white=.21*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
+    float3 white=.21*CLOUD_AUREOLE*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
     skylightOut[id.x]=float4(above/sumUp+white,0);
     skylightOut[8u+id.x]=float4(below/sumDown*pass+white,0);
     if(id.x!=7u) return;
