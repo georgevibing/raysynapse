@@ -82,30 +82,40 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
     uint2 grainAt=uint2(pixel/lamp.rebuilt.z);
     float grain=cloudGrain(grainAt,0.);
     float left=1., t=span.x, first=-1., weights=0., places=0., glow=0.;
-    float3 light=0, behind=0;
+    float3 light=0, behind=0; bool inside=false;
+    float2 before=0; // The last place outside and how far the surface was from it.
     int steps=int(lamp.march.x), live=int(lamp.march.w);
     [loop] for(int i=0;i<steps;++i) {
         if(t>=span.y || left<.01) break;
         float there=skyHeight(h,d.y,t);
         float3 p=float3(sky.eye.x*.001+d.x*t,there,sky.eye.z*.001+d.z*t);
         float ds=(.003+.0037*t)*lamp.march.y;
-        float reach=cloudReach(p);
-        if(reach>.5*ds) { t+=max(reach,.5*ds); continue; }
-        ds=min(ds,span.y-t);
-        float s=t+ds*grain;
+        if(!inside) {
+            float reach=cloudReach(p);
+            if(reach>.5*ds) { t+=reach; continue; }
+        }
+        ds=min(ds*(2.-left),span.y-t); // Longer where less of it is seen.
+        // What is seen of a thick step is its front, so its light is worked out there.
+        float s=inside ? t+min(.5*ds,.025) : t;
         there=skyHeight(h,d.y,s);
         p=float3(sky.eye.x*.001+d.x*s,there,sky.eye.z*.001+d.z*s);
         CloudHere here=cloudAt(p,max(foot*s,.001));
         float loss=here.loss*CLOUD_TURNED*smoothstep(range,.8*range,s);
-        if(loss>.01) {
+        if(!inside) {
+            // Come close to the surface and begin right on it, so that rays beside each other see the same depth.
+            if(loss<=.01) { before=float2(t,here.gap); t+=max(.25*ds,.8*here.gap); continue; }
+            if(before.y>0. && here.gap<0.) t=lerp(before.x,t,before.y/(before.y-here.gap));
+            inside=true;
+            continue;
+        }
+        if(loss<=.01) { inside=false; before=0; }
+        else {
             float opaque=1.-exp(-loss*ds);
-            // Light comes from the front of a thick step. Stand where it does.
-            float in_=-log(1.-grain*opaque)/loss;
-            float3 q=p+d*(in_-ds*grain);
-            if(first<0.) { first=t+in_; }
+            float3 q=p;
+            if(first<0.) first=s;
             float deep=0., at=0., slope=1.; bool turned=false;
             // Each is twice as long as the last, and all together reach past a texel of the light volume.
-            float size=max(max(.012,.35*foot*s),cloudDepthsWidth(q)*(live<4 ? .2 : .08));
+            float size=max(max(live<4 ? .016 : .012,.35*foot*s),cloudDepthsWidth(q)*(live<4 ? .17 : .08));
             [loop] for(int k=0;k<live;++k) { // Sections toward the light, each longer than the last.
                 float long=size*(k==0 ? 1. : k==1 ? 2. : k==2 ? 4. : 8.);
                 float3 a=q+lamp.toLight.xyz*(at+.5*long);
@@ -113,7 +123,7 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
                 deep+=there.loss*CLOUD_TURNED*long; at+=long;
                 // The way out of the cloud gets longer or shorter toward the light: that is how its surface stands.
                 float far=at-.5*long;
-                if(!turned && (far>.03 || k==live-1)) { slope=clamp((there.gap-here.gap)/far,-1.,1.); turned=true; }
+                if(!turned && (far>.02 || k==live-1)) { slope=clamp((there.gap-here.gap)/far,-1.,1.); turned=true; }
             }
             float4 beyond=cloudDepths(depths,q+lamp.toLight.xyz*at), around=cloudDepths(depths,q);
             float own=deep+beyond.x, all=max(own,beyond.x+beyond.y);
@@ -209,7 +219,9 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
             float apart=length(moved-ray*dot(moved,ray))/max(place,.05)/(length(sky.up.xyz)*2./lamp.rebuilt.y);
             float room=lerp(3.,1.,saturate(apart));
             float4 a=max(low,mean-room*second), b=min(high,mean+room*second);
-            if(apart<.5) { a=min(a,low); b=max(b,high); }
+            // Few rays miss what is thin. Where nothing moves in front of something else, history knows better.
+            float4 wide=(high-low)*.75*saturate(1.-2.*apart);
+            if(apart<.5) { a=min(a,low-wide); b=max(b,high+wide); }
             float4 inside=clamp(kept,min(a,b),max(a,b));
             float wrong=saturate(4.*abs(inside.a-kept.a));
             held*=1.-.75*wrong; kept=inside;
