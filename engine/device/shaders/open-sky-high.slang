@@ -214,6 +214,8 @@ HighLit highLit(HighRay r,float middle,int first) {
     HighLit l; float2 uv=highPlace(r.d,r.h,middle);
     l.sun=highAirRead(highAir,wrap,uv,first);
     l.all=highAirRead(highAir,wrap,uv,first+1).rgb;
+    [branch] if(any(sky.cloudColor.rgb!=1.)) l.sun.rgb*=sky.cloudColor.rgb; // SkyLook::cloudColor and cloudShade, as in low clouds.
+    [branch] if(any(sky.cloudShade.rgb!=1.)) l.all*=sky.cloudShade.rgb;
     l.front=highAirRead(highAir,wrap,uv,first+2).rgb+highAirRead(highAir,wrap,uv,first+3).rgb*phaseHaze(dot(r.d,sky.sun.xyz));
     return l;
 }
@@ -294,6 +296,8 @@ HighSeen highMiddle(HighRay r) {
     if(o.far<0. || o.deep<=1e-4) return s;
     HighLit l=highLit(r,high.middle.x-.5*high.middle.y,4);
     float c=dot(r.d,high.body.xyz), toSun=max(.05,abs(l.sun.a)), face=clamp((toSun+o.lean)/sqrt(1.+o.lean*o.lean),.02,1.);
+    // SkyLook::cloudContrast: how far the sides of a lump differ from an even sheet.
+    [branch] if(sky.cloudColor.w!=1.) face=clamp(toSun*pow(face/toSun,sky.cloudColor.w),.02,1.);
     bool same=l.sun.a*o.mu<0.;
     float k=.5*o.deep, gone=1.-exp(-k);
     s.left=1.-gone; s.sharp=exp(-o.deep); s.far=o.far;

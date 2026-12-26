@@ -66,7 +66,9 @@ float rainFlash(float3 eye,float3 d,float a,float b) {
 RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice) {
     RainRay o=rainNone(); o.behind=h>rainTop();
     if(span.y<=span.x) return o;
-    const int steps=10; float size=(span.y-span.x)/steps, sum=0.;
+    // Steps grow with the distance. Who stands in the rain sees the light of the nearest kilometres, and few long steps
+    // would find another part of it in every pixel. Through a far curtain they are nearly even.
+    const int steps=16; const float near=1.; float grows=pow((span.y+near)/(span.x+near),1./steps), a=span.x, size=0., sum=0.;
     // The beam reddens slowly along the ray, so one look at the middle does. Only the shade of clouds changes quickly.
     float middle=.5*(span.x+span.y), up=skyHeight(h,d.y,middle), c=dot(d,lamp.toLight.xyz);
     float3 beam=lamp.power.rgb*skyBeam(through,smooth,max(0.,up),lamp.toLight.y,lamp.toLight.w)*rainPhase(optics,smooth,rain,c);
@@ -74,11 +76,18 @@ RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice)
     // shade are soft: a random place in a disc across the beam, for each step.
     float3 east=normalize(cross(lamp.toLight.xyz,float3(.1,0,1))), north=cross(east,lamp.toLight.xyz);
     [loop] for(int i=0;i<steps;++i) {
-        float a=span.x+i*size, s=a+dice*size; float3 p=float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s);
+        a+=size; size=(a+near)*(grows-1.);
+        float s=a+dice*size; float3 p=float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s);
         float roof, loss=rainAt(rain,p,d.xz*size,foot*s,roof);
         if(loss<=0.) continue;
-        float gone=o.left*(1.-exp(-loss*size)), turn=6.2831853*frac(5.*dice+.618*i), wide=.45*sqrt(frac(11.*dice+.7549*i));
-        float shade=cloudShade(p+wide*(cos(turn)*east+sin(turn)*north),skylight[17].w)/(1.+.5*loss); // Little gets deep into dense rain.
+        float gone=o.left*(1.-exp(-loss*size)), shade=0.;
+        // Three looks for each step, or a thin beam through a gap would hit some pixels and miss others.
+        [unroll] for(int j=0;j<3;++j) {
+            float n=3.*i+j, turn=6.2831853*frac(5.*dice+.618*n), wide=.45*sqrt(frac(11.*dice+.7549*n)), t=a+(j+dice)/3.*size;
+            float3 q=float3(eye.x+d.x*t,skyHeight(h,d.y,t),eye.y+d.z*t);
+            shade+=cloudShade(q+wide*(cos(turn)*east+sin(turn)*north),skylight[17].w)/3.;
+        }
+        shade/=1.+.5*loss; // Little gets deep into dense rain.
         float3 around=.5*(skylight[0].rgb*(skylight[16].w*(1.-roof))+skylight[16].rgb+skylight[8].rgb*(1.-.5*roof));
         o.light+=gone*(beam*shade+around);
         o.place+=gone*s; sum+=gone; o.first=min(o.first,s); o.left-=gone;
