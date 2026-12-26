@@ -92,9 +92,9 @@ inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view,
 }
 inline constexpr glm::uvec2 skyGalaxySize{2048, 512};
 inline constexpr unsigned skyGalaxyStrip = 16, skyGalaxyStrips = 32; // Rows that one dispatch of 2 groups down works out.
-// How many stars to draw, the brightest first. Seven thousand is what an eye sees, twenty thousand a good camera.
+// How many stars to draw, the brightest first. Nine thousand is what an eye sees around the whole earth.
 inline unsigned skyStarCount(const SkyFrame& f, render::SkyTier tier) {
-    return f.stars[0].w <= 0 || f.forward.w > 0 ? 0u : tier == render::SkyTier::low ? 8000u : tier == render::SkyTier::medium ? 20000u : 45000u;
+    return f.stars[0].w <= 0 || f.forward.w > 0 ? 0u : tier == render::SkyTier::low ? 6000u : tier == render::SkyTier::medium ? 12000u : 30000u;
 }
 // Whether the tables that belong to the air alone have to be worked out again.
 inline bool sameAir(const SkyFrame& a, const SkyFrame& b) {
