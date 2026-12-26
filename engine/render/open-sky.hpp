@@ -258,7 +258,7 @@ inline glm::dvec3 moonIlluminance(const OpenSky& s) {
         218.32 + 481267.881 * t + 6.29 * s(135.0 + 477198.87 * t) - 1.27 * s(259.3 - 413335.36 * t) + .66 * s(235.7 + 890534.22 * t) +
             .21 * s(269.9 + 954397.74 * t) - .19 * s(357.5 + 35999.05 * t) - .11 * s(186.5 + 966404.03 * t),
         5.13 * s(93.3 + 483202.02 * t) + .28 * s(228.2 + 960400.89 * t) - .28 * s(318.3 + 6003.15 * t) - .17 * s(217.6 - 407332.21 * t));
-    const double near = .9508 + .0518 * c(135.0 + 477198.87 * t) + .0095 * c(259.3 - 413335.36 * t) + .0078 * c(235.7 + 890534.22 * t) +
+    const double moonShift = .9508 + .0518 * c(135.0 + 477198.87 * t) + .0095 * c(259.3 - 413335.36 * t) + .0078 * c(235.7 + 890534.22 * t) +
                         .0028 * c(269.9 + 954397.74 * t); // Its parallax: how much lower it stands than from the middle of the earth.
     // Sidereal time, then the axes of the place in that system.
     const double turn = 15 * std::fmod(18.697374558 + 24.06570982441908 * days, 24.) + place.longitude;
@@ -276,7 +276,7 @@ inline glm::dvec3 moonIlluminance(const OpenSky& s) {
     };
     SkyBodies b;
     b.sun = seen(sun, 0);
-    b.moon = seen(moon, near);
+    b.moon = seen(moon, moonShift);
     b.pole = glm::vec3(sceneNorth * std::cos(place.latitude * rad) + glm::dvec3(0, std::sin(place.latitude * rad), 0));
     b.starTurn = float(std::fmod(std::fmod(turn, 360.) + 360, 360.) * rad);
     b.moonLit = float(.5 * (1 - glm::dot(sun, moon)));

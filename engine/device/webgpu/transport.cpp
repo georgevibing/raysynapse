@@ -2495,7 +2495,7 @@ fn gone(p: vec3<f32>) -> f32 {
             fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera, viewSize, in);
         }
         if (clear)
-            openSky.far(queue, encoder, air.buffer(), airs);
+            openSky.farAir(queue, encoder, air.buffer(), airs);
         volumes.shine(encoder, smoke, gas);
         const bool pictured = (opened || (sky.ready() && !packet.camera.orthographic())) &&
                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
