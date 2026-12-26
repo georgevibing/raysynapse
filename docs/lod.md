@@ -144,6 +144,7 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 
 - **`stats().simplified` stays 0 on a stage.** The model has too few triangles, stands too close or came from an older file. Import it again. A full index budget also leaves the versions out.
 - **A distant shape looks wrong on a stage.** Lower `stage.detail()`, for example to 0.5.
+- **Small dark dashes on cloth in a close-up.** The shadow comes from a simpler version. Set `DrawStyle::levelError` to 0.5 for that model, or lower `stage.detail()`.
 - **All levels draw on top of each other.** The scene stores every level as a draw. Pass `LodPolicy` to every `prepare` and `draw`.
 - **The chain is shorter than you asked.** Level 0 is always your input. If simplification is unsafe, the chain ends early and `chain.stop` gives the reason.
 
