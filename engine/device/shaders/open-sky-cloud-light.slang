@@ -45,10 +45,10 @@ float cloudPeak(float c) {
     return (1.-g*g)/(4.*SKY_PI*k*sqrt(k));
 }
 // What a view direction fixes: the other half for droplets 20 micrometres wide, after Jendersie and d'Eon, "An
-// approximate Mie scattering function for fog and cloud rendering", 2023, then the same after a second turn.
+// approximate Mie scattering function for fog and cloud rendering", 2023, then the wider one after a second and a third turn.
 struct CloudLook { float once, twice, along; };
 CloudLook cloudLook(float c) {
-    const float g=.5938, a=27.1, q=.584;
+    const float g=.5938, a=27.1, q=.476;
     float k=1.+g*g-2.*g*c, m=1.+q*q-2.*q*c;
     CloudLook o;
     o.once=(1.-g*g)/(4.*SKY_PI*k*sqrt(k))*(1.+a*c*c)/(1.+a*(1.+2.*g*g)/3.);
@@ -59,17 +59,17 @@ CloudLook cloudLook(float c) {
 static const float CLOUD_AUREOLE=1.05; // The bright sky close around the sun enters a cloud as its beam does.
 // Light that a place in a cloud sends toward the eye, for a unit of illuminance. `deep`: depth toward the light,
 // `all`: through the whole cloud on the same line, `slope`: how far the surface near by turns to the light, 1 for
-// straight on and below zero for the far side, `rise`: sine of the height of the light. The first part has turned once or
-// twice. The second one has turned many times and has nearly lost where it came from: it fades slowly inside and is
-// brighter around the light. Fitted to paths of light traced at 29000 places in heaps and sheets of every kind.
+// straight on and below zero for the far side, `rise`: sine of the height of the light. The first part has turned once to
+// three times. The second one has turned many times and has nearly lost where it came from: it fades slowly inside and is
+// brighter around the light. Fitted to paths of light traced at 19000 places in heaps and sheets of every kind.
 // `share`: what other clouds leave of the beam. Light that has turned many times finds a way around them.
 float cloudGlow(CloudLook look,float deep,float all,float slope,float rise,float share) {
     all=max(all,deep);
-    float near=exp(-deep)*(look.once+1.52*deep*look.twice);
-    // A low light grazes what lies flat, but not a wall that faces it.
-    float faces=saturate(1.5*slope);
-    float many=.945/(4.*SKY_PI)*all/(all+3.76)*exp(.375*slope+.2*faces-.0859*deep)*(1.+1.08*look.along*look.along)*pow(max(rise,.04),.204*(1.-faces));
-    return near*share+many*pow(max(share,1e-6),.2);
+    float near=exp(-deep)*look.once+1.06*deep*exp(-.733*deep)*look.twice;
+    float many=.945/(4.*SKY_PI)*all/(all+3.76)*exp(.375*slope-.0859*deep)*(1.+1.08*look.along*look.along)*pow(max(rise,.04),.204);
+    // A thick cloud sends back nearly all of what falls on its lit side, as a white wall does.
+    float body=all/(all+104.), wall=.214*body*body*(max(0.,slope)+.66)*exp(-.014*deep);
+    return near*share+many*pow(max(share,1e-6),.2)+wall*sqrt(share);
 }
 // Share of the light from above in what reaches a place from above and from below.
 float cloudOpen(float up,float down) { return (down+5.9)/(up+down+11.8); }

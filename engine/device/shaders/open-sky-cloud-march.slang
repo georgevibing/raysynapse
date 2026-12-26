@@ -147,7 +147,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
     const int OUTSIDE=0, FRONT=1, INSIDE=2, SUN=3;
     int state=OUTSIDE, k=0;
     float2 before=0, inner=0; // The last place outside and how far the surface was from it, and the first inside.
-    float3 q=0; float s=0., w=0., gapAt=0., rawAt=0., deep=0., at=0., fine=0., middle=0., longer=0.;
+    float3 q=0; float s=0., w=0., gapAt=0., rawAt=0., deep=0., at=0., last=0., fine=0., middle=0., longer=0.;
     const float grows=live<4 ? 3. : 2.;
     float3 anchor=cloudAnchor(), sun=lamp.toLight.xyz;
     [loop] for(int i=0;i<500;++i) {
@@ -175,8 +175,11 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             // The wide texels of far clouds would mix the dark inside into a surface that light grazes. What is seen
             // faces the eye, so a place beside the light's way and nearer to the eye is out of the body.
             float3 aside=1.6*max(0.,cloudDepthsWidth(q)-.375)*(c*sun-d);
-            float4 beyond=cloudDepths(depths,q+sun*at+aside), around=cloudDepths(depths,q);
-            float own=deep+beyond.x, all=max(own,around.x+around.y);
+            // Its mean over a texel would also put the dark inside on a lit front, so the last section reaches half a texel
+            // farther before the volume takes over.
+            float reach=.5*cloudDepthsWidth(q);
+            float4 beyond=cloudDepths(depths,q+sun*(at+reach)+aside), around=cloudDepths(depths,q);
+            float own=deep+last*reach+beyond.x, all=max(own,around.x+around.y);
             float up=saturate((q.y-l.x)/(l.y-l.x));
             float tilt=clamp(((sky.ground.w+h)*sun.y+s*c)/(sky.ground.w+q.y),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w);
@@ -235,7 +238,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             longer=max(max(.012,.35*foot*s),.08*cloudDepthsWidth(q));
             state=SUN;
         } else { // Sections toward the light, each longer than the last.
-            deep+=here.loss*CLOUD_TURNED*longer; at+=longer;
+            last=here.loss*CLOUD_TURNED; deep+=last*longer; at+=longer;
             // The way out of the cloud gets longer or shorter toward the light: that is how its surface stands.
             middle=clamp((here.gap-gapAt)/(at-.5*longer),-1.,1.);
             if(k<2) fine=middle;
