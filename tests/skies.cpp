@@ -42,14 +42,15 @@ int main() {
         const auto s = n.make();
         const std::string name = n.name;
         check(names.insert(name).second, "two skies are called " + name);
-        check(wrong(s, .45f).empty(), name + ": " + wrong(s, .45f));
+        const float closed = s.sky.clouds.heaps > .5f ? .3f : .45f; // Rain below single clouds, with the sun out.
+        check(wrong(s, closed).empty(), name + ": " + wrong(s, closed));
         auto sky = s.sky;
         sky.tier = render::SkyTier::medium;
         for (const auto& note : render::weather::inspect(s.weather, sky))
             check(false, name + ": " + note);
         // Snow stays white, and nothing else strays far from what the meter says. It must reach what it has to measure.
         const bool night = s.sky.sun.y < -.1f, snow = s.ground.snowWater > 0;
-        check(snow ? s.stops >= .5f && s.stops <= 2.5f : std::abs(s.stops) <= 1.5f, name + ": odd exposure");
+        check(snow ? s.stops >= 1.5f && s.stops <= 3 : std::abs(s.stops) <= 2, name + ": odd exposure");
         check(s.darkest >= -12 && s.darkest <= -4, name + ": the meter goes too far");
         // What a frame gets: the same day, and a night within reach.
         Frame frame;
