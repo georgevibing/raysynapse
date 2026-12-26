@@ -42,7 +42,7 @@ namespace engine::render {
         c.storms[0] = {.x = at.x, .z = at.y, .radius = 6000, .age = .5f, .rain = std::max(30.f, w.precipitation), .flashes = std::min(30.f, w.flashRate)};
     }
     if (ground.snowWater > 0 && sky.air.ground == SkyAir{}.ground)
-        sky.air.ground = glm::mix(sky.air.ground, glm::vec3(.8f, .82f, .84f), float(1 - std::exp(-ground.snowWater / 4)));
+        sky.air.ground = glm::mix(sky.air.ground, glm::vec3(.82f, .825f, .83f), float(1 - std::exp(-ground.snowWater / 4)));
     if (sky.time == 0)
         sky.time = w.seconds;
     if (sky.driftX == 0 && sky.driftZ == 0 && w.carried)
