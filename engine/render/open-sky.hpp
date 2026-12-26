@@ -4,7 +4,9 @@
 #include "open-sky-air.hpp"
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <stdexcept>
 
@@ -36,12 +38,42 @@ struct SkyAir {
     bool operator==(const SkyAir&) const = default;
 };
 
-// A layer of clouds. The default has none.
+// A storm that the game places: a tower up to SkyClouds::ceiling with an anvil that spreads where the wind goes, and
+// younger towers behind it. Move it with the drift of the clouds, or it slides through them.
+struct SkyStorm {
+    double x = 0, z = 0;    // World metres of its middle.
+    float radius = 0;       // Metres. 0: there is none. Most are 3000 to 8000. [0, 20000].
+    float age = .5f;        // 0 it begins, .3 to .7 it stands, 1 it is gone. Real ones take one to three hours. [0, 1].
+    float anvil = 40000;    // Metres that the anvil reaches at last. [0, 200000].
+    float rain = 40;        // Millimetres an hour below it. [0, 300].
+    float flashes = 0;      // Of lightning, in a minute. [0, 30].
+    bool operator==(const SkyStorm&) const = default;
+};
+// The clouds of the lower sky. The default has none. Raise `cover` for fair weather. All fields may change at any
+// time: clouds then grow, thin out or close up where they are.
 struct SkyClouds {
-    float cover = 0;        // Share of the sky with clouds. 0 draws none, 1 is overcast. [0, 1].
-    float height = 1500;    // Metres above the sea where they begin. [100, 15000].
-    float thickness = 1200; // Metres from their base to the highest tops. [50, 15000].
-    float density = 1;      // How much light they hold back. 1 is ordinary fair-weather cloud. [0, 10].
+    float cover = 0;        // Share of the ground with cloud above it. 0 draws none, .3 is a fine day, 1 is overcast. [0, 1].
+    float heaps = 1;        // 1: single clouds that rise and dissolve. 0: a layer. Between them both. [0, 1].
+    float height = 1500;    // Metres above the sea of their flat base. [100, 15000].
+    float thickness = 1200; // Metres to the highest tops. 300 are small fair-weather clouds, 4000 great towers. [50, 15000].
+    float density = 1;      // How much light they hold back. 1 is ordinary cloud. [0, 10].
+    float size = .5f;       // 0: many small clouds, 1: few wide ones. [0, 1].
+    float groups = .7f;     // How much they gather and leave wide gaps. [0, 1].
+    float streets = .35f;   // How much they line up along the wind. [0, 1].
+    float rolls = 0;        // A layer of cells at 0, of long rolls along the wind at 1. [0, 1].
+    float ragged = .5f;     // How torn their old side is. [0, 1].
+    float shear = .25f;     // Metres that a tower leans with the wind for each metre up. [0, 2].
+    float rain = 0;         // Millimetres an hour below the thick parts of a layer. [0, 300].
+    float snow = 0;         // Share of it that falls as snow, below storms too. [0, 1].
+    // The wind at their height, metres a second. It turns streets, leaning towers and anvils. It moves nothing: that is
+    // OpenSky::driftX and driftZ.
+    glm::vec2 wind{6, 2};
+    float ceiling = 11500;  // Metres above the sea where storms stop and their anvils spread. [3000, 18000].
+    std::uint32_t seed = 7; // Another number gives another sky of the same kind.
+    std::array<SkyStorm, 4> storms{};
+    [[nodiscard]] bool any() const {
+        return cover > 0 || std::ranges::any_of(storms, [](const SkyStorm& s) { return s.radius > 0; });
+    }
     bool operator==(const SkyClouds&) const = default;
 };
 
@@ -169,6 +201,42 @@ inline void validateOpenSky(const OpenSky& s) {
         fail("SkyClouds::thickness must be in [50, 15000] metres");
     if (!in(c.density, 0, 10))
         fail("SkyClouds::density must be in [0, 10]");
+    if (!in(c.heaps, 0, 1))
+        fail("SkyClouds::heaps must be in [0, 1]");
+    if (!in(c.size, 0, 1))
+        fail("SkyClouds::size must be in [0, 1]");
+    if (!in(c.groups, 0, 1))
+        fail("SkyClouds::groups must be in [0, 1]");
+    if (!in(c.streets, 0, 1))
+        fail("SkyClouds::streets must be in [0, 1]");
+    if (!in(c.rolls, 0, 1))
+        fail("SkyClouds::rolls must be in [0, 1]");
+    if (!in(c.ragged, 0, 1))
+        fail("SkyClouds::ragged must be in [0, 1]");
+    if (!in(c.shear, 0, 2))
+        fail("SkyClouds::shear must be in [0, 2]");
+    if (!in(c.rain, 0, 300))
+        fail("SkyClouds::rain must be in [0, 300] millimetres an hour");
+    if (!in(c.snow, 0, 1))
+        fail("SkyClouds::snow must be in [0, 1]");
+    if (!in(c.wind.x, -200, 200) || !in(c.wind.y, -200, 200))
+        fail("SkyClouds::wind must be within 200 metres a second");
+    if (!in(c.ceiling, 3000, 18000))
+        fail("SkyClouds::ceiling must be in [3000, 18000] metres");
+    for (const auto& storm : c.storms) {
+        if (!(std::abs(storm.x) <= 1e9) || !(std::abs(storm.z) <= 1e9))
+            fail("SkyStorm::x and z must be metres within 1000000000 of zero");
+        if (!in(storm.radius, 0, 20000))
+            fail("SkyStorm::radius must be in [0, 20000] metres");
+        if (!in(storm.age, 0, 1))
+            fail("SkyStorm::age must be in [0, 1]");
+        if (!in(storm.anvil, 0, 200000))
+            fail("SkyStorm::anvil must be in [0, 200000] metres");
+        if (!in(storm.rain, 0, 300))
+            fail("SkyStorm::rain must be in [0, 300] millimetres an hour");
+        if (!in(storm.flashes, 0, 30))
+            fail("SkyStorm::flashes must be in [0, 30] a minute");
+    }
 }
 
 namespace detail {

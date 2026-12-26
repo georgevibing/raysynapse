@@ -30,7 +30,7 @@ struct CloudFrame {
     float4 farWide;   // The same for the wider one.
     float4 highPlace; // The same for cloudHigh.
     float4 reach;     // xy: no cloud below or above. z: unused. w: top of the anvils, 0 for none.
-    float4 heaps;     // x: share of the sky. y: base. z: thickness of the tallest. w: height of a cloud over its width.
+    float4 heaps;     // x: how many there are, not a share. y: base. z: thickness of the tallest. w: height of a cloud over its width.
     float4 habit;     // x: gathering in groups. y: in streets. z: power of the sizes, more small ones above 1. w: sideways lean of a tower.
     float4 sizes;     // Share of the clouds of the four sizes of cell: 0.6, 1.2, 2.4 and 4.8 km.
     float4 sheet;     // x: share of the sky. y: base. z: thickness. w: 0 cells, 1 rolls.
@@ -39,8 +39,9 @@ struct CloudFrame {
     float4 wind;      // xy: unit direction of the wind at the clouds. zw: how much of the two directions of streets.
     float4 streets;   // Two unit directions of streets.
     float4 matter;    // x: extinction of dense cloud. y: height over which it gets dense. z: width of an edge. w: billows.
-    float4 rain;      // x: millimetres an hour below the thick clouds. y: extinction of an anvil. zw: unused.
-    float4 map;       // Coverage map of the caller. xy: add to the air frame. z: its width. w: how much it counts.
+    float4 rain;      // x: millimetres an hour below the thick clouds. y: extinction of an anvil. z: heaps.x that covers as much as heaps
+                      // can. w: how much of the clouds are heaps, for the map.
+    float4 map;       // Share of the ground with clouds, from the caller. xy: add to the air frame. z: width. w: how much it counts.
     float4 storms[8]; // Two for each of four: x and z in the air frame, radius, age 0 to 1; top, length of the anvil, rain, seed.
 };
 [[vk::binding(1,0)]] ConstantBuffer<CloudFrame> cloud : register(b1);
@@ -87,7 +88,8 @@ float3 cloudDrift(float height) { return float3(cloud.drift.x,0,cloud.drift.y); 
 float3 cloudAnchor() { return float3(cloud.place.x,0,cloud.place.y); }
 
 // Distance to the surface in one of the near boxes, kilometres, at most the largest that it knows.
-// The first set of layers holds the storms, one in each quarter. The boxes around the camera follow.
+// The boxes around the camera have a set of layers each. One more set, only there while there are storms, holds a storm in
+// each quarter.
 float cloudHeld(float2 at,float y,int set,float most) {
     float up=pow(saturate((y-cloud.nearRise.x)/cloud.nearRise.y),1./cloud.nearRise.z)*(cloud.nearRise.w-1.);
     float layers=(cloud.nearRise.w-1.)/3., layer=min(floor(up/3.),layers-1.), f=up-3.*layer;
@@ -97,7 +99,7 @@ float cloudHeld(float2 at,float y,int set,float most) {
 }
 float cloudNearAt(float3 air,int box) {
     float4 m=cloud.near[box];
-    return cloudHeld((air.xz+m.xy)/m.z,air.y,box+1,m.w);
+    return cloudHeld((air.xz+m.xy)/m.z,air.y,box,m.w);
 }
 // The square that holds a storm: its middle in the air frame and its width.
 float3 cloudStormPlace(int i) {
@@ -115,7 +117,7 @@ float cloudStormGap(float3 air) {
         float2 at=(air.xz-place.xy)/place.z, out_=max(0.,abs(at)-.49)*place.z;
         float away=length(out_);
         if(away>0.) { gap=min(gap,away+.05); continue; }
-        gap=min(gap,cloudHeld(.5*(at+.5+float2(i&1,i>>1)),air.y,0,1.));
+        gap=min(gap,cloudHeld(.5*(at+.5+float2(i&1,i>>1)),air.y,int(cloud.eye.w),1.));
     }
     return gap;
 }

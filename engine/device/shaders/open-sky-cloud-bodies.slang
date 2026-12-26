@@ -5,7 +5,7 @@
 
 struct CloudTiles {
     int4 size;        // x: texels along the side of a tile. y: number of tiles. z: first layer or level. w: texels of the map.
-    float4 tiles[64]; // xy: first texel. zw: its corner in the air frame.
+    float4 tiles[15]; // xy: first texel. zw: its corner in the air frame.
 };
 [[vk::binding(9,0)]] ConstantBuffer<CloudTiles> tiles : register(b2);
 
@@ -114,13 +114,20 @@ float cloudBands(float2 air,float2 along,float apart,uint salt) {
 float cloudStreet(float2 air,float apart,uint salt) {
     return cloud.wind.z*cloudBands(air,cloud.streets.xy,apart,salt)+cloud.wind.w*cloudBands(air,cloud.streets.zw,apart,salt+1u);
 }
-// How crowded the heaps are here. Its mean over the sky is the share that the state asks for.
+// What a caller's map asks for here. x: share of the ground under heaps, over the most that heaps can cover. y: share of
+// the rest that a sheet covers. The CPU splits the cover of the whole sky by the same rule.
+static const float CLOUD_HEAPED=.34;
+float2 cloudAsked(float2 air) {
+    float s=cloudMap.SampleLevel(smooth,(air+cloud.map.xy)/cloud.map.z,0).x, h=min(s*cloud.rain.w,CLOUD_HEAPED);
+    return float2(h/CLOUD_HEAPED,saturate(1.-(1.-s)/(1.-h)));
+}
+// How crowded the heaps are here. The CPU chooses heaps.x so that they cover the asked share of the ground.
 float cloudCrowd(float2 air) {
     float c=cloud.heaps.x;
     float g=.6*cloudField(air,12.,40)+.4*cloudField(air,4.8,41);
     c*=lerp(1.,2.*smoothstep(.3,.7,g),cloud.habit.x);
     if(cloud.habit.y>0.) c*=lerp(1.,2.*smoothstep(.3,.7,cloudStreet(air,3.2,42)),cloud.habit.y);
-    if(cloud.map.w>0.) c=lerp(c,cloudMap.SampleLevel(smooth,(air+cloud.map.xy)/cloud.map.z,0).x,cloud.map.w);
+    if(cloud.map.w>0.) c=lerp(c,cloud.rain.z*log(1.-.75*cloudAsked(air).x)/log(.25),cloud.map.w);
     return c;
 }
 // One height for the bases of a whole field, up to 40 m apart over kilometres.
@@ -282,7 +289,7 @@ float cloudStormRain(float2 air) {
         float4 a=cloud.storms[2*i], b=cloud.storms[2*i+1];
         if(a.z<=0. || b.z<=0.) continue;
         float d=length(air-a.xy-cloud.wind.xy*.35*a.z)/a.z;
-        wet=max(wet,b.z*smoothstep(.2,.4,a.w)*(1.-smoothstep(.85,1.,a.w))*smoothstep(1.,.3,d));
+        wet=max(wet,b.z*smoothstep(.2,.4,a.w)*(1.-smoothstep(.85,1.,a.w))*(1.-smoothstep(.3,1.,d)));
     }
     return wet;
 }
@@ -440,20 +447,28 @@ float3 cloudSheet(float2 air) {
         lump=lerp(lump,.15+.75*roll,cloud.sheet.w);
     }
     // The CPU chooses the level so that the asked share of the sky lies above it.
-    float over=.42*lump+.33*broad+.15*middle+.1*fine-cloud.weave.w;
+    float level=cloud.weave.w;
+    if(cloud.map.w>0.) {
+        float share=cloudAsked(air).y, most=clamp(share,.001,.999);
+        float thin=.113/cloud.sheet.z; // cloudLevel of the CPU, by a formula.
+        level=lerp(level,.5-.32*tanh(.42*log(most/(1.-most)))-.55*smoothstep(.97,1.,share)
+            +.3*(1.-smoothstep(0.,.02,share))-thin*thin/3.5,cloud.map.w);
+    }
+    float over=.42*lump+.33*broad+.15*middle+.1*fine-level;
     float thick=over>0. ? cloud.sheet.z*sqrt(saturate(over*3.5))*lerp(.5,1.25,lump) : over*.8;
     float relief=cloud.weave.x*(cloudField(bent,1.2,68)+.5*cloudField(bent,.6,69)-.75);
-    return float3(relief-.2*min(thick,.4)*(1.-saturate(over*3.5)),thick,.5*smoothstep(.2,0.,over));
+    return float3(relief-.2*min(thick,.4)*(1.-saturate(over*3.5)),thick,.5*(1.-smoothstep(0.,.2,over)));
 }
 
 #if defined(NEAR)
 [[vk::binding(30,0)]] [format("rgba8")] WTexture2DArray<float4> cloudNearOut : register(u0);
 [numthreads(8,8,1)]
 void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member:SV_GroupIndex) { // One layer of the dispatch is one tile.
-    int set=tiles.size.z; // 0 for the storms, then the boxes around the camera.
+    int set=tiles.size.z; // The boxes around the camera, then the storms.
+    bool boxed=set<int(cloud.eye.w);
     float4 tile=tiles.tiles[id.z];
     float2 storm=(float2(tile.xy)+.5)/cloud.eye.z*2.;
-    float wide=set>0 ? cloud.near[set-1].z : 2.*cloudStormPlace(int(storm.x)+2*int(storm.y)).z, most=set>0 ? cloud.near[set-1].w : 1.;
+    float wide=boxed ? cloud.near[set].z : 2.*cloudStormPlace(int(storm.x)+2*int(storm.y)).z, most=boxed ? cloud.near[set].w : 1.;
     float step=wide/cloud.eye.z, near=min(.35,most+.03); // Puffs farther away than the map can tell do not matter.
     float2 air=tile.zw+(float2(id.xy)+.5)*step;
     uint2 at=(uint2(tile.xy)+id.xy)%uint(cloud.eye.z);
