@@ -63,7 +63,7 @@ float boltSeen(Texture2D<float4> clouds,Texture2D<float4> places,SamplerState sm
     // Rain hangs in front of a bolt and behind it, and its places are known for groups of pixels, so take the mean of some.
     uint2 size; places.GetDimensions(size.x,size.y); float left=0., share=0.;
     [unroll] for(int i=0;i<8;++i) {
-        float2 off=(i&4 ? 2.5 : 6.)*float2(i&1 ? 1. : -1.,i&2 ? 1. : -1.); if(i&4) off=float2(off.x+off.y,off.x-off.y);
+        float2 off=float2((i&1)!=0 ? 1. : -1.,(i&2)!=0 ? 1. : -1.); off=i<4 ? 6.*off : 2.5*float2(off.x+off.y,off.x-off.y);
         float2 at=uv+off/float2(size); float4 p=places.SampleLevel(smooth,at,0);
         share+=.125*saturate(1.02-1.02*exp(-max(0.,far-p.y)/max(.01,p.x-p.y))); left+=.125*clouds.SampleLevel(smooth,at,0).a;
     }
