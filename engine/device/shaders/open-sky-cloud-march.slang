@@ -110,10 +110,10 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
         if(t>=span.y || left<.01 || used>=steps) break;
         // Come close to the surface and begin right on it, so that rays beside each other see the same depth.
         float2 before=0; bool inside=false, near=body>0; // The last place outside and how far the surface was from it.
-        [loop] for(int i=0;i<160;++i) {
-            if(t>=span.y || used>=steps) break;
+        [loop] for(int i=used;i<steps;++i) {
+            if(t>=span.y) break;
             ++used;
-            float ds=cloudStride(t)*(1.+max(0.,used-60.)/40.); float3 p=cloudOn(h,eye,d,t); // Nobody runs out of steps.
+            float ds=cloudStride(t)*exp2(max(0.,used-60.)/20.); float3 p=cloudOn(h,eye,d,t); // Nobody runs out of steps.
             if(!near) {
                 float reach=cloudReach(p);
                 if(reach>.5*ds) { t+=reach; continue; }
