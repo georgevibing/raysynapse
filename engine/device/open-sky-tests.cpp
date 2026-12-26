@@ -57,10 +57,13 @@ void settings() {
     rejects("OpenSky::driftX", [](auto& s) { s.driftZ = 1e30; });
     rejects("SkyAir::density", [](auto& s) { s.air.density = -1; });
     rejects("SkyAir::color", [](auto& s) { s.air.color.z = 9; });
-    rejects("SkyAir::haze ", [](auto& s) { s.air.haze = 1000; });
+    rejects("SkyAir::visibility", [](auto& s) { s.air.visibility = 0; });
+    rejects("SkyAir::hazeTop", [](auto& s) { s.air.hazeTop = -1; });
+    rejects("SkyAir::hazeSize", [](auto& s) { s.air.hazeSize = 0; });
+    rejects("SkyAir::hazeSlope", [](auto& s) { s.air.hazeSlope = 5; });
+    rejects("SkyAir::highDust", [](auto& s) { s.air.highDust = -1; });
     rejects("SkyAir::hazeHeight", [](auto& s) { s.air.hazeHeight = 0; });
     rejects("SkyAir::hazeColor", [](auto& s) { s.air.hazeColor.x = 2; });
-    rejects("SkyAir::hazeForward", [](auto& s) { s.air.hazeForward = 1; });
     rejects("SkyAir::ozone", [](auto& s) { s.air.ozone = -1; });
     rejects("SkyAir::ground", [](auto& s) { s.air.ground.x = 1.5f; });
     rejects("SkyAir::seaLevel", [=](auto& s) { s.air.seaLevel = inf; });
@@ -127,8 +130,10 @@ void light() {
     sky.sun = {0, 1, 0};
     const auto noon = openSkyLight(sky, 0);
     expect(!noon.moon && noon.direction == glm::vec3(0, 1, 0), "the sun lights the day");
-    // Optical depth straight up at 550 nm: molecules .1085, haze .0053, ozone .0282.
-    near(noon.radiance.y / sky.sunlight, std::exp(-(13.558e-3 * 8 + 4.44e-3 * 1.2 + 1.881e-3 * 15)), .002, "light of the zenith sun");
+    // Optical depth straight up at 540 nm: molecules .1046, haze (3/60-.0116)*1.2*1.024, its share above .032*1.024,
+    // dust .0048, ozone .0249. Green sees hardly anything else.
+    near(noon.radiance.y / sky.sunlight, std::exp(-(12.287e-3 * 8.515 + (.0384 * 1.2 + .004 * 8) * 1.024 + .0006 * 8 + 1.661e-3 * 15)), .025,
+         "light of the zenith sun");
     expect(noon.radiance.x > noon.radiance.y && noon.radiance.y > noon.radiance.z, "the air takes blue first");
     expect(openSkyLight(sky, 9000).radiance.z > noon.radiance.z, "there is more light above");
     // The day ends without a step, the moon follows out of darkness, and the light never comes from both.
@@ -154,8 +159,8 @@ void light() {
     near(openSkyLight(sky, 2).radiance.x / latest, 1000, 1, "moonlight raises it");
     sky.sun = {0, -1, 0}, sky.moon = {0, -1, .1f};
     expect(openSkyLight(sky, 0).radiance == glm::vec3(0), "nothing shines through the ground");
-    near(detail::moonPhase({0, 1, 0}, {0, -1, 0}), 1, 1e-6, "a full moon");
-    near(detail::moonPhase({0, 1, 0}, {1, 0, 0}), .091, .003, "a half moon gives a tenth");
+    near(detail::moonPhase(0), 1, 1e-6, "a full moon");
+    near(detail::moonPhase(detail::skyPi / 2), .091, .003, "a half moon gives a tenth");
     for (const float y : {-500.f, 0.f, 15000.f, 99999.f, 5e5f})
         for (const float up : {-1.f, -.01f, 0.f, .01f, 1.f}) {
             sky.sun = {.3f, up, .2f};
@@ -165,11 +170,68 @@ void light() {
         }
 }
 
+// The air against measured and published numbers. The haze of the table has an optical depth of .1 at 550 nm.
+void air() {
+    using namespace detail;
+    // The standard atmosphere of 1976, as shares of the density at the sea.
+    for (const auto [height, share] : {std::pair{0., 1.}, {5., .601}, {10., .338}, {20., .0726}, {30., .0150}, {40., .00326}, {60., 2.53e-4}, {80., 1.51e-5}})
+        near(airDensity(height) / share, 1, .055, "air at " + std::to_string(height) + " km");
+    double column = 0;
+    for (int i = 0; i < 10000; ++i)
+        column += airDensity(.01 * i + .005) * .01;
+    near(column, 8.515, .002, "the column of air");
+    AirNumbers a;
+    a.hazeLoss = .1 / 1.2 * hazeWaves(1.3);
+    a.haze = .92 * a.hazeLoss;
+    // Sunlight at the sea by the height of the sun: thousands of lux facing it and its colour, from 41 wavelengths.
+    struct { double height, lux, x, y; } const table[]{{60, 102.6, .338, .347}, {30, 85.3, .349, .358}, {15, 57.3, .373, .379}, {8, 29.6, .414, .405}, {4, 9.0, .479, .426}, {2, 1.66, .545, .420}};
+    for (const auto& row : table) {
+        const auto light = airBeam(a, .002, std::sin(row.height / degrees), sunRadius);
+        const glm::dvec3 c{glm::dot(skyRows[0], light), glm::dot(skyRows[1], light), glm::dot(skyRows[2], light)};
+        const glm::dvec3 xyz{glm::dot(glm::dvec3(.4124, .3576, .1805), c), glm::dot(skyLuma, c), glm::dot(glm::dvec3(.0193, .1192, .9505), c)};
+        const double all = xyz.x + xyz.y + xyz.z;
+        const auto at = " with the sun at " + std::to_string(int(row.height)) + " degrees";
+        near(xyz.y * sunLux / 1000 / row.lux, 1, .05, "sunlight" + at);
+        near(xyz.x / all, row.x, .006, "red of sunlight" + at);
+        near(xyz.y / all, row.y, .006, "green of sunlight" + at);
+    }
+    const auto white = skyColour(glm::dvec3(1));
+    near(glm::dot(white, skyLuma), 1, 1e-3, "sunlight has the luminance 1");
+    expect(glm::all(glm::greaterThanEqual(skyColour({1, .01, 0}), glm::dvec3(0))), "the reddest light has no negative colour");
+    near(glm::length(skyColour(skyWaves({.4, .7, .9})) - glm::dvec3(.4, .7, .9)), 0, 1e-9, "colours go there and back");
+    // Three parts in a hundred are left after the distance of sight. The air takes .0116 of the depth of 3.
+    near(hazeLoss(20) + .0116, .15, 1e-9, "haze by visibility");
+    expect(hazeLoss(1e4) == 0, "no haze in the clearest air");
+    for (const double size : {.05, .1, .4, 1., 3., 10., 50.}) {
+        const auto s = hazeShape(size);
+        double sum = 0, forward = 0;
+        for (int i = 0; i < 200000; ++i) { // Finer straight on, where fog has its peak.
+            const double t = (i + .5) / 200000, angle = skyPi * t * t * t;
+            const double share = phaseHaze(std::cos(angle), s) * 2 * skyPi * std::sin(angle) * skyPi * 3 * t * t / 200000;
+            sum += share, forward += share * std::cos(angle);
+        }
+        near(sum, 1, 2e-3, "haze keeps the light, droplets of " + std::to_string(size));
+        near(forward, hazeForward(s), 2e-3, "how far it goes on, droplets of " + std::to_string(size));
+    }
+    near(skyLift(0) * 60, 29, .5, "the horizon is lifted by half a degree");
+    near(skyLift(10) * 60, 5.4, .2, "and ten degrees by five minutes");
+    near(skyLift(-.99999) / skyLift(-1.00001), 1, 5e-3, "without a step");
+    near(moonShare * sunLux, .314, 1e-9, "lux of the full moon");
+    expect(airThrough(a, 400, .5) == glm::dvec3(1), "nothing dims the sun in space");
+    expect(airThrough(a, 400, SkyBall{6360, 100}.horizon(400) + .004).x < .9, "but the ring of air does");
+}
+
 void packing() {
     OpenSky sky;
     const auto f = gpu::detail::skyFrame(sky);
-    near(f.molecules.z, 33.1e-3, 1e-7, "molecules per kilometre");
-    near(f.haze.x, 3.996e-3, 1e-7, "haze per kilometre");
+    near(f.molecules.z, 25.967e-3, 1e-5, "molecules per kilometre");
+    near(f.hazeLoss.y, .0384 * std::pow(540 / 550., -1.3), 1e-6, "haze per kilometre");
+    near(f.haze.y / f.hazeLoss.y, .94, 1e-6, "what it does not swallow");
+    expect(f.stars[0].w == 0 && gpu::detail::skyStarCount(f, SkyTier::high) == 0, "no stars by day");
+    sky.sun = {1, -.2f, 0};
+    const auto night = gpu::detail::skyFrame(sky);
+    near(night.stars[0].w * detail::sunLux / sky.sunlight, 2.54e-6, 1e-12, "lux of a star of magnitude 0");
+    expect(gpu::detail::skyStarCount(night, SkyTier::high) > gpu::detail::skyStarCount(night, SkyTier::low), "more stars for a fast card");
     near(f.haze.w, 1.2, 1e-6, "haze height in kilometres");
     near(f.ground.w, 6360, 1e-3, "radius in kilometres");
     near(f.ozone.w, 25, 1e-6, "ozone height in kilometres");
@@ -200,13 +262,134 @@ void packing() {
     expect(v.previousEye.w == 0 && glm::vec3(v.previousForward) == view.forward, "a first frame has no history");
     near(v.clock.z, 70000 % 65536, 0, "the frame number wraps");
 }
+
+// The light of the sky in slices: every tile once, no step in what surfaces see, and rest when nothing changes.
+void slices() {
+    using gpu::detail::SkyPace, gpu::detail::skyKey, gpu::detail::skySlices, gpu::detail::skyTiles;
+    OpenSky sky;
+    const auto turn = [&](double height) { sky.sun = {float(std::cos(height / degrees)), float(std::sin(height / degrees)), 0}; };
+    turn(40);
+    SkyPace pace;
+    // Follow the numbers through the three atlases: what a surface would see of light times exposure.
+    std::array<double, 3> atlas{};
+    std::array<unsigned, 3> tiles{};
+    unsigned work = 0;
+    double seen = 0;
+    const auto frame = [&](float gain, bool cut = false) {
+        const auto key = skyKey(sky, 2);
+        const auto s = pace.step(key, gain, cut);
+        if (s.whole)
+            atlas[s.next] = key.glow * gain, tiles[s.next] = 0;
+        expect(s.first == tiles[s.next] || !s.count, "tiles follow each other");
+        tiles[s.next] += s.count;
+        work += s.count + s.whole;
+        if (s.blend) {
+            expect((s.olderShare == 0 || tiles[s.older] == skyTiles) && tiles[s.newer] == skyTiles, "only complete atlases show");
+            seen = (atlas[s.older] * s.olderShare + atlas[s.newer] * s.newerShare) / s.scale;
+        }
+        return s;
+    };
+    const auto first = frame(2);
+    expect(first.whole && first.count == skyTiles && first.newerShare == 1 && first.scale == 2, "a first frame works out all");
+    work = 0;
+    for (int i = 0; i < 30; ++i)
+        expect(!frame(2).blend, "an unchanged sky rests");
+    expect(work == 0, "and costs nothing");
+    // A sun that sinks by a degree a second, seen with an exposure that follows it.
+    double before = seen;
+    for (int i = 0; i < 1500; ++i) {
+        turn(40 - i / 60.);
+        const auto s = frame(2 + .01f * float(i));
+        expect(s.count <= 2 && !(s.whole && s.count), "a frame has a small share of the work");
+        if (i > 0)
+            expect(std::abs(seen / before - 1) < .01, "no step in the light, frame " + std::to_string(i));
+        before = seen;
+    }
+    near(seen / skyKey(sky, 2).glow, 1, .02, "and it follows the sun");
+    for (unsigned i = 0; i < 3 * skySlices; ++i)
+        frame(17);
+    near(seen / skyKey(sky, 2).glow, 1, 1e-4, "it ends exact");
+    work = 0;
+    frame(17);
+    expect(work == 0, "and rests again");
+    turn(-10);
+    const auto jump = frame(17);
+    expect(jump.whole && jump.count == skyTiles, "a jump of the sun is there at once");
+    near(seen / skyKey(sky, 2).glow, 1, 1e-4, "with its light");
+    turn(-10.5);
+    expect(frame(17, true).count == skyTiles, "a cut to another light is there at once");
+    expect(frame(17, true).count == 0, "a cut in the same light needs no work");
+    // Fast days and wild exposures stay finite.
+    for (int i = 0; i < 4000; ++i) {
+        turn(i * 1.7);
+        const auto s = frame(std::pow(10.f, float(i % 17) - 8));
+        expect(std::isfinite(s.olderShare) && std::isfinite(s.newerShare) && s.scale > 0, "finite shares");
+    }
+}
+
+void track() {
+    gpu::detail::SkyTrack track(4);
+    OpenSky sky;
+    engine::render::Perspective camera;
+    const auto step = [&](unsigned slot) { return track.step(slot, sky, camera, {640, 360}, {0, 0}, 1, false); };
+    const auto one = step(0);
+    expect(one.air && one.drives && one.shine.count, "a first view works out everything");
+    expect(one.frame.previousEye.w == 0, "without a history");
+    const auto two = step(2);
+    expect(!two.air && !two.drives && !two.shine.blend, "a target reads the light of the window");
+    sky.time = .02f;
+    const auto three = step(0);
+    expect(three.frame.previousEye.w == 1 && three.frame.clock.z == 1, "the window has its own history");
+    near(three.frame.clock.y, .02, 1e-6, "and its own time step");
+    sky.time = 86400 * 60 + 7.25; // Two months later.
+    (void)step(0);
+    sky.time += 1. / 60;
+    const auto late = step(0);
+    near(late.frame.clock.x, 7.25 + 1. / 60, 1e-5, "the clock starts again each hour");
+    near(late.frame.clock.y, 1. / 60, 1e-6, "and no step is lost after months");
+    sky.air.visibility = 9000;
+    expect(step(2).air, "other air needs other tables");
+    expect(!step(0).air, "once");
+    // Repeated scattering starts afresh with a jump of the air, follows a small change and then settles.
+    const auto turns = [&] { return step(0).turns; };
+    gpu::detail::SkyTrack fresh(1);
+    expect(fresh.step(0, sky, camera, {64, 64}, {0, 0}, 1, false).turns == 4, "the first table takes four turns");
+    for (int i = 0; i < 8; ++i)
+        (void)step(0);
+    expect(turns() == 0, "a settled table rests");
+    sky.air.visibility *= 1.02f;
+    expect(turns() == 1, "weather takes a turn in each frame");
+    unsigned more = 0;
+    for (int i = 0; i < 12; ++i)
+        more += turns();
+    expect(more == 4, "and a few after it");
+    // The milky way is drawn once, when it first gets dark.
+    unsigned strips = 0;
+    sky.sun = {1, -.3f, 0};
+    for (int i = 0; i < 80; ++i) {
+        const auto s = step(0);
+        expect(s.strips <= 1 && s.strip + s.strips <= gpu::detail::skyGalaxyStrips, "one strip in a frame");
+        strips += s.strips;
+    }
+    expect(strips == gpu::detail::skyGalaxyStrips, "all of the milky way");
+    expect(gpu::detail::SkyTrack(1).step(0, sky, camera, {64, 64}, {0, 0}, 1, false).strips == gpu::detail::skyGalaxyStrips, "at once in a first frame");
+    sky.sun = {.45f, .8f, .4f};
+    gpu::detail::SkyTrack alone(4);
+    unsigned drove = 0;
+    for (int i = 0; i < 40; ++i)
+        drove += alone.step(3, sky, camera, {64, 64}, {0, 0}, 1, false).drives;
+    expect(drove > 20, "without a window a target lights the scene");
+}
 } // namespace
 
 int main() {
     settings();
     positions();
     light();
+    air();
     packing();
+    slices();
+    track();
     if (!failures)
         std::puts("open-sky: ok");
     return failures != 0;

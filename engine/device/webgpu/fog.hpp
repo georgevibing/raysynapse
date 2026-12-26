@@ -1,7 +1,7 @@
 #pragma once
 // Volumetric fog of the WebGPU Pipeline. Mirrors d3d12/fog.hpp. Each view slot keeps two froxel
 // buffers, this frame's lit medium and the last one. The integrated volume the scene reads is
-// shared, rebuilt for every view, and bound once in the scene's bind group 0. Each view is one
+// an AirVolume, shared, rebuilt for every view, and bound once in the scene's bind group 0. Each view is one
 // submission, so queue writes stay ordered with the passes that read them. Everything here
 // exists only with Quality::fogTile. See docs/fog.md.
 
@@ -18,14 +18,6 @@ class FogPass {
   public:
     static constexpr unsigned SLOTS = 1 + unsigned(gpu::maxTargets);
     static constexpr auto COMPUTE = wgpu::ShaderStage::Compute;
-
-    // The scene of a pipeline without volumetric fog reads this header, which says off.
-    static wgpu::Buffer offHeader(const Device& gpu) {
-        const wgpu::BufferDescriptor desc{.label = "Fog off",
-                                          .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst,
-                                          .size = gpu::detail::fogHeaderWords * 4};
-        return gpu.CreateBuffer(&desc); // WebGPU zeroes new buffers.
-    }
 
     struct Modules {
         wgpu::ShaderModule inject, temporal, integrate, skyVs, skyPs;
@@ -107,13 +99,9 @@ class FogPass {
         const BufferDescriptor frames{.label = "Fog constants", .usage = BufferUsage::Uniform | BufferUsage::CopyDst,
                                       .size = sizeof(gpu::detail::FogFrame)};
         constants = gpu.CreateBuffer(&frames);
-        volume = offHeader(gpu);
         views.resize(SLOTS);
     }
     [[nodiscard]] bool ready() const { return bool(inject); }
-    // The buffer the scene's bind group reads. Made again when a larger view needs more room.
-    [[nodiscard]] const wgpu::Buffer& volumeBuffer() const { return volume; }
-
     void validateExtent(unsigned width, unsigned height) const {
         if (tile)
             gpu::detail::validateFogStorage(gpu::detail::fogGrid(width, height, tile, slices), storageLimit);
@@ -126,22 +114,24 @@ class FogPass {
         glm::vec3 ambient{0};
         float gain = 1;
         bool cut = false;
+        wgpu::Buffer volume;    // Large enough for froxelBytes and the parts behind them.
+        std::uint32_t parts = 0; // Bits of those, AirTable::bits.
+        wgpu::Buffer around;     // Takes the ambient light from 12 bytes of this buffer, unless empty.
+        std::uint64_t aroundAt = 0;
     };
 
-    // Before the scene pass. Returns true when the volume buffer was replaced, and the scene's
-    // bind groups must be made again before they are used.
-    bool encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot, const gpu::Fog& fog,
+    // Of the froxels in the volume of a view, without the header.
+    [[nodiscard]] std::uint64_t froxelBytes(glm::uvec2 size) const {
+        return gpu::detail::fogVolumeBytes(gpu::detail::fogGrid(size.x, size.y, tile, slices));
+    }
+    // Before the scene pass.
+    void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot, const gpu::Fog& fog,
                 const render::Perspective& camera, glm::uvec2 size, const Inputs& in) {
         using namespace wgpu;
         auto& view = views.at(slot);
         if (!fog.enabled()) {
             view.memory.valid = false;
-            if (lit) { // The header the last fogged view wrote still says on.
-                const std::array<std::uint32_t, 2> off{};
-                queue.WriteBuffer(volume, 0, off.data(), sizeof(off));
-                lit = false;
-            }
-            return false;
+            return;
         }
         const auto grid = gpu::detail::fogGrid(size.x, size.y, tile, slices);
         const auto bytes = gpu::detail::fogVolumeBytes(grid);
@@ -166,29 +156,22 @@ class FogPass {
             view.stored = false;
         }
         const bool keeping = bool(view.scatter[0]);
-        bool replaced = false;
         if (!raw || raw.GetSize() < bytes) {
             if (raw)
                 raw.Destroy();
             const BufferDescriptor desc{.label = "Fog samples", .usage = BufferUsage::Storage, .size = bytes};
             raw = gpu.CreateBuffer(&desc);
         }
-        const auto total = bytes + gpu::detail::fogHeaderWords * 4;
-        if (volume.GetSize() < total) {
-            volume.Destroy();
-            const BufferDescriptor desc{.label = "Fog volume", .usage = BufferUsage::Storage | BufferUsage::CopyDst,
-                                        .size = total};
-            volume = gpu.CreateBuffer(&desc);
-            replaced = true;
-        }
         const bool history = !view.cut && view.stored;
         const auto frame = gpu::detail::fogFrame(fog, grid, tile, size, camera, history ? &view.memory.basis : nullptr,
-                                                 in.ambient, history ? in.gain / view.memory.gain : 1.f, view.frames);
+                                                 in.ambient, history ? in.gain / view.memory.gain : 1.f, view.frames, in.parts);
         // Every view writes the same constants and volume buffers. That is safe because the
         // Pipeline submits each view before it encodes the next, so a view's passes have read
         // them before the next write lands. Encoding several views into one submission would
         // need a buffer per view.
         queue.WriteBuffer(constants, 0, &frame, sizeof(frame));
+        if (in.around)
+            encoder.CopyBufferToBuffer(in.around, in.aroundAt, constants, offsetof(gpu::detail::FogFrame, ambient), 12);
         const auto entry = [](unsigned id, const Buffer& b) { return BindGroupEntry{.binding = id, .buffer = b}; };
         std::vector<BindGroupEntry> entries{entry(0, in.frame), {.binding = 3, .textureView = in.normals},
                                             entry(5, in.lights), entry(13, constants), entry(15, raw)};
@@ -217,7 +200,7 @@ class FogPass {
             litBuffer = current;
             view.parity = 1 - view.parity;
         }
-        const std::array integrateEntries{entry(13, constants), entry(18, litBuffer), entry(19, volume)};
+        const std::array integrateEntries{entry(13, constants), entry(18, litBuffer), entry(19, in.volume)};
         const BindGroupDescriptor integrateGroup{.layout = integrateLayout, .entryCount = integrateEntries.size(),
                                                  .entries = integrateEntries.data()};
         pass.SetPipeline(integrate);
@@ -227,8 +210,6 @@ class FogPass {
         view.stored = keeping;
         view.memory = {true, size, basis, fog, in.gain};
         ++view.frames;
-        lit = true;
-        return replaced;
     }
 
     // After the opaque draws, with the scene's bind group 0 set.
@@ -250,8 +231,8 @@ class FogPass {
         const auto& view = views.at(slot);
         return view.scatter[0] ? 2 * view.scatter[0].GetSize() : 0;
     }
-    // Bytes shared by every view: this frame's samples and the integrated volume.
-    [[nodiscard]] std::uint64_t volumeBytes() const { return (raw ? raw.GetSize() : 0) + (volume ? volume.GetSize() : 0); }
+    // Bytes shared by every view: the samples of this frame.
+    [[nodiscard]] std::uint64_t volumeBytes() const { return raw ? raw.GetSize() : 0; }
 
   private:
     struct View {
@@ -266,11 +247,11 @@ class FogPass {
     wgpu::BindGroupLayout injectLayout, temporalLayout, integrateLayout;
     wgpu::ComputePipeline inject, temporal, integrate;
     wgpu::RenderPipeline sky;
-    wgpu::Buffer constants, raw, volume;
+    wgpu::Buffer constants, raw;
     std::vector<View> views;
     std::uint64_t storageLimit = 0;
     unsigned tile = 0, slices = 0;
-    bool paged = false, lit = false;
+    bool paged = false;
 };
 
 } // namespace engine::webgpu

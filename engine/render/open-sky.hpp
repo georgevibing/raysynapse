@@ -1,6 +1,7 @@
 #pragma once
 // The open sky of a game: sun, moon, stars, air and clouds, where they stand on a day of the year, and the light that
 // reaches a height. Needs GLM alone and no graphics device. gpu::Effects::openSky draws it. See docs/open-sky.md.
+#include "open-sky-air.hpp"
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
@@ -18,12 +19,17 @@ enum class SkyTier { off, low, medium, high };
 struct SkyAir {
     float density = 1;            // Of the air itself, which makes the sky blue. 1 is the earth. [0, 20].
     glm::vec3 color{1};           // Scales what the air scatters, for the sky of another world. [0, 8] each.
-    float haze = 1;               // Dust and water in the air. 0 none, 1 a clear day, 5 hazy, 30 mist. [0, 200].
+    // Metres at which a dark hill fades into the haze, as weather reports give it. 20 km is hazy, 50 km an ordinary clear
+    // day, 150 km mountain air after rain. [20, 1e7].
+    float visibility = 60000;
     float hazeHeight = 1200;      // Metres over which the haze thins to about a third. [10, 20000].
-    glm::vec3 hazeColor{.9f};     // Share of the light that haze scatters and does not swallow. [0, 1] each.
-    float hazeForward = .8f;      // How strongly haze glows around the sun. [0, 0.95].
+    float hazeTop = 0;            // Metres above the sea where the haze ends, as under a warm layer. 0: it never does. [0, 30000].
+    float hazeSize = .4f;         // Micrometres across its droplets. .3 gives a wide glow around the sun, 1 a strong one, 10 is fog. [.05, 50].
+    float hazeSlope = 1.3f;       // How much more it takes of blue than of red. 1.3 over land, near 0 for sea spray and dust. [0, 4].
+    glm::vec3 hazeColor{.94f};    // Share of the light that haze scatters and does not swallow. [0, 1] each.
+    float highDust = 1;           // Thin dust 20 km up, which lights up after sunset. 1 is usual, 20 follows a great eruption. [0, 200].
     float ozone = 1;              // Keeps the sky blue after sunset. 1 is the earth. [0, 20].
-    glm::vec3 ground{.12f, .12f, .1f}; // Share of light that the land below the horizon returns. [0, 1] each.
+    glm::vec3 ground{.15f, .15f, .13f}; // Share of light that the land below the horizon returns. [0, 1] each.
     float seaLevel = 0;           // World Y of the sea, where the air is densest.
     float planetRadius = 6.36e6f; // From the middle of the planet to the sea. [1e5, 1e8].
     float thickness = 1e5f;       // From the sea to where the air ends. [1e4, 1e6].
@@ -52,7 +58,7 @@ struct OpenSky {
     float stars = 1;                   // Brightness of the stars. 0 draws none. [0, 1e6].
     glm::vec3 pole{0, .7f, -.7f};      // Direction around which the stars turn, of any length.
     float starTurn = 0;                // How far they have turned around it, in radians.
-    float time = 0;                    // Seconds of the game. The clouds change their shape with it.
+    double time = 0;                   // Seconds of the game, for months. The clouds change their shape with it.
     // Metres that the clouds have moved toward world X and Z. In a steady wind that is its speed times the time. Add
     // up small steps when the wind changes, or they jump. Take a shift of the scene's origin away from it.
     double driftX = 0, driftZ = 0;
@@ -88,15 +94,7 @@ struct SkyBodies {
 };
 
 namespace detail {
-inline constexpr double skyPi = std::numbers::pi;
-// Of the earth's air at the sea, per metre, for the wavelengths 680, 550 and 440 nm.
-inline constexpr glm::dvec3 airScatter{5.802e-6, 13.558e-6, 33.1e-6};
-inline constexpr double airHeight = 8000;      // Metres over which it thins to a third.
-inline constexpr double hazeLoss = 4.44e-6;    // Of SkyAir::haze 1.
-inline constexpr glm::dvec3 ozoneLoss{.65e-6, 1.881e-6, .085e-6};
-inline constexpr double ozoneHeight = 25000, ozoneWidth = 15000;
 inline constexpr float sunRadius = .004675f, moonRadius = .00452f; // Radians.
-inline constexpr float moonShare = 1.f / 400000;                   // Of a full moon beside the sun.
 } // namespace detail
 
 inline void validateOpenSky(const OpenSky& s) {
@@ -129,8 +127,8 @@ inline void validateOpenSky(const OpenSky& s) {
         fail("OpenSky::pole must be a finite direction that is not zero");
     if (!std::isfinite(s.starTurn))
         fail("OpenSky::starTurn must be a finite angle in radians");
-    if (!in(s.time, -1e7f, 1e7f))
-        fail("OpenSky::time must be seconds within 10000000 of zero");
+    if (!(std::abs(s.time) <= 1e9))
+        fail("OpenSky::time must be seconds within 1000000000 of zero");
     if (!(std::abs(s.driftX) <= 1e12) || !(std::abs(s.driftZ) <= 1e12))
         fail("OpenSky::driftX and driftZ must be finite metres");
     const auto& a = s.air;
@@ -138,14 +136,20 @@ inline void validateOpenSky(const OpenSky& s) {
         fail("SkyAir::density must be in [0, 20]");
     if (!all(a.color, 0, 8))
         fail("SkyAir::color must be in [0, 8] in each channel");
-    if (!in(a.haze, 0, 200))
-        fail("SkyAir::haze must be in [0, 200]");
+    if (!in(a.visibility, 20, 1e7f))
+        fail("SkyAir::visibility must be in [20, 10000000] metres");
     if (!in(a.hazeHeight, 10, 20000))
         fail("SkyAir::hazeHeight must be in [10, 20000] metres");
+    if (!in(a.hazeTop, 0, 30000))
+        fail("SkyAir::hazeTop must be in [0, 30000] metres");
+    if (!in(a.hazeSize, .05f, 50))
+        fail("SkyAir::hazeSize must be in [0.05, 50] micrometres");
+    if (!in(a.hazeSlope, 0, 4))
+        fail("SkyAir::hazeSlope must be in [0, 4]");
     if (!all(a.hazeColor, 0, 1))
         fail("SkyAir::hazeColor must be in [0, 1] in each channel");
-    if (!in(a.hazeForward, 0, .95f))
-        fail("SkyAir::hazeForward must be in [0, 0.95]");
+    if (!in(a.highDust, 0, 200))
+        fail("SkyAir::highDust must be in [0, 200]");
     if (!in(a.ozone, 0, 20))
         fail("SkyAir::ozone must be in [0, 20]");
     if (!all(a.ground, 0, 1))
@@ -168,54 +172,36 @@ inline void validateOpenSky(const OpenSky& s) {
 }
 
 namespace detail {
-// The planet in kilometres, as open-sky.slang has it. Never squares the radius, so a height of centimetres stays.
-struct SkyBall {
-    double radius, top;
-    [[nodiscard]] double height(double h, double mu, double along) const {
-        const double delta = h * (2 * radius + h) + along * (along + 2 * (radius + h) * mu);
-        return delta / (radius + std::sqrt(std::max(0., radius * radius + delta)));
-    }
-    [[nodiscard]] double toTop(double h, double mu) const {
-        const double b = (radius + h) * mu;
-        return std::max(0., std::sqrt(std::max(0., b * b + (top - h) * (2 * radius + h + top))) - b);
-    }
-    // Cosine to the zenith of the horizon.
-    [[nodiscard]] double horizon(double h) const { return -std::sqrt(std::max(0., h * (2 * radius + h))) / (radius + h); }
-};
 inline SkyBall skyBall(const SkyAir& a) { return {a.planetRadius / 1000., a.thickness / 1000.}; }
 // Kilometres above the sea, as the shaders clamp it.
 inline double skyHeight(const SkyAir& a, double y) {
-    return std::clamp((y - a.seaLevel) / 1000, .0005, a.thickness / 1000. - .01);
+    return std::max((double(y) - a.seaLevel) / 1000, .0005);
 }
-// Extinction per kilometre.
-inline glm::dvec3 airLoss(const SkyAir& a, double h) {
-    h = std::max(0., h);
-    const double layer = std::max(0., 1 - std::abs(h - ozoneHeight / 1000) / (ozoneWidth / 1000));
-    return 1000. * (airScatter * glm::dvec3(a.color) * double(a.density) * std::exp(-h / (airHeight / 1000)) +
-                    glm::dvec3(hazeLoss * a.haze) * std::exp(-h * 1000 / a.hazeHeight) + ozoneLoss * double(a.ozone) * layer);
+// What the shaders and the light of the sun take from the settings.
+inline AirNumbers airNumbers(const SkyAir& a) {
+    AirNumbers n;
+    n.molecules *= glm::dvec3(a.color) * double(a.density);
+    const double loss = render::detail::hazeLoss(a.visibility / 1000.);
+    n.hazeLoss = loss * hazeWaves(a.hazeSlope);
+    n.haze = n.hazeLoss * glm::dvec3(a.hazeColor);
+    n.hazeHeight = a.hazeHeight / 1000.;
+    if (a.hazeTop > 0)
+        n.hazeTop = a.hazeTop / 1000., n.hazeEdge = 1 / std::max(.05, .3 * n.hazeTop);
+    n.hazeAbove = loss > 0 ? std::min(1., .004 / loss) : 0;
+    n.dust = .0006 * a.highDust;
+    n.ozone *= double(a.ozone);
+    n.shape = hazeShape(a.hazeSize);
+    n.ground = a.ground;
+    n.radius = a.planetRadius / 1000., n.top = a.thickness / 1000.;
+    return n;
 }
-// Share of a beam from outside the air that reaches height h (km), like csThrough. Zero below the horizon.
-inline glm::dvec3 airThrough(const SkyAir& a, double h, double mu) {
-    const auto ball = skyBall(a);
-    const double end = ball.toTop(h, mu);
-    glm::dvec3 depth(0);
-    constexpr int steps = 40;
-    for (int i = 0; i < steps; ++i)
-        depth += airLoss(a, ball.height(h, mu, end * (i + .5) / steps)) * (end / steps);
-    return glm::exp(-depth);
+// Above the air, at the three wavelengths and in the unit of OpenSky::sunlight.
+inline glm::dvec3 sunWaves(const OpenSky& s) {
+    return skyWaves(glm::dvec3(s.sunColor) * skyColour(glm::dvec3(1))) * double(s.sunlight);
 }
-// The same for a disc, which the planet hides bit by bit. Mirrors skyBeam.
-inline glm::dvec3 airBeam(const SkyAir& a, double h, double mu, double radius) {
-    const double low = skyBall(a).horizon(h), t = std::clamp((mu - low + radius) / (2 * radius), 0., 1.), seen = t * t * (3 - 2 * t);
-    return seen > 0 ? seen * airThrough(a, h, std::max(mu, low + 1e-4)) : glm::dvec3(0);
-}
-// Of the light of a full moon, from the angle at the moon between sun and earth. After Allen's magnitudes.
-inline float moonPhase(glm::vec3 sun, glm::vec3 moon) {
-    const double angle = std::acos(std::clamp(-double(glm::dot(sun, moon)), -1., 1.)) * 180 / skyPi;
-    return float(std::pow(10., -.4 * (.026 * angle + 4e-9 * angle * angle * angle * angle)));
-}
-inline glm::vec3 moonIlluminance(const OpenSky& s) {
-    return s.sunColor * (s.sunlight * s.moonlight * moonShare * moonPhase(glm::normalize(s.sun), glm::normalize(s.moon)));
+inline glm::dvec3 moonIlluminance(const OpenSky& s) {
+    const double angle = std::acos(std::clamp(-double(glm::dot(glm::normalize(s.sun), glm::normalize(s.moon))), -1., 1.));
+    return sunWaves(s) * moonWaves * (double(s.moonlight) * moonShare * moonPhase(angle));
 }
 } // namespace detail
 
@@ -224,13 +210,14 @@ inline glm::vec3 moonIlluminance(const OpenSky& s) {
 [[nodiscard]] inline SkyLight openSkyLight(const OpenSky& sky, float y) {
     const double h = detail::skyHeight(sky.air, y);
     const glm::vec3 sun = glm::normalize(sky.sun), moon = glm::normalize(sky.moon);
+    const auto air = detail::airNumbers(sky.air);
     const double radius = detail::sunRadius * sky.sunSize, low = detail::skyBall(sky.air).horizon(h);
     if (double(sun.y) - low > -radius)
-        return {sun, glm::vec3(glm::dvec3(sky.sunColor * sky.sunlight) * detail::airBeam(sky.air, h, sun.y, radius)), false};
+        return {sun, glm::vec3(detail::skyColour(detail::sunWaves(sky) * detail::airBeam(air, h, sun.y, radius))), false};
     // Five degrees later the sky no longer outshines it.
     const double t = std::clamp((low - radius - sun.y) / .087, 0., 1.);
-    const auto light = glm::dvec3(detail::moonIlluminance(sky)) * (t * t * (3 - 2 * t)) *
-                       detail::airBeam(sky.air, h, moon.y, detail::moonRadius * sky.moonSize);
+    const auto light = detail::skyColour(detail::moonIlluminance(sky) * (t * t * (3 - 2 * t)) *
+                                         detail::airBeam(air, h, moon.y, detail::moonRadius * sky.moonSize));
     return {moon, glm::vec3(light), true};
 }
 
@@ -282,11 +269,7 @@ inline glm::vec3 moonIlluminance(const OpenSky& s) {
     const auto seen = [&](glm::dvec3 d, double parallax) {
         const double height = std::asin(std::clamp(glm::dot(d, up), -1., 1.)) / rad;
         double shown = height - parallax * std::cos(height * rad);
-        // The air bends light and lifts what is near the horizon, by half a degree there. After Saemundsson.
-        if (shown > -1)
-            shown += 1.02 / std::tan((shown + 10.3 / (shown + 5.11)) * rad) / 60;
-        else
-            shown += .646 * std::max(0., 1 - (-1 - shown) / 4); // Fades away below, without a step.
+        shown += detail::skyLift(shown); // Half a degree at the horizon.
         const glm::dvec2 flatly(glm::dot(d, east), glm::dot(d, north));
         const double length = glm::length(flatly), across = std::cos(shown * rad) / std::max(1e-12, length);
         return glm::vec3(glm::normalize(sceneEast * (flatly.x * across) + sceneNorth * (flatly.y * across) + glm::dvec3(0, std::sin(shown * rad), 0)));
