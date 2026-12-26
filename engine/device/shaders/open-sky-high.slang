@@ -38,11 +38,11 @@ float highReach(float h,float mu,float top) {
     return b<0. ? c/(b-s) : -1.; // From above it.
 }
 
-// What the air does to a layer, by direction: small pictures of 96 x 48, four for each layer.
+// What the air does to a layer, by direction: small pictures of 64 x 40, four for each layer.
 //   0 light of high.body on the layer that reaches the camera  1 light from the sky and the ground around the layer, the same
 //   2 light of the air in front of it without 3                3 light of the haze in front of it from the sun, without its phase
 // Alpha of 0: how high the body stands over the layer there, as a cosine.
-static const float2 HIGH_AIR=float2(96,48);
+static const float2 HIGH_AIR=float2(64,40);
 // Rows run from the horizon of the layer to the zenith, or to the nadir from above.
 float2 highPlace(float3 d,float h,float top) {
     float r=sky.ground.w, low=skyHorizon(h), v;
@@ -227,52 +227,58 @@ float highLump(float4 cells,float share) {
     v=max(0.,v-.42*(1.-share));
     return v*2.3/(1.+1.3*v); // Never flat on top, or a lump would have no shade.
 }
-// The middle layer: lumps of droplets in cells and rows, or an even grey veil.
-HighSeen highMiddle(HighRay r) {
-    HighSeen s=highNothing();
+// The middle layer: lumps of droplets in cells and rows, or an even grey veil. deep: optical depth along the ray, whole:
+// straight down, lean: how steeply the lump rises toward the sun.
+struct HighDrops { float far, slope, mu, deep, whole, lean; };
+HighDrops highMiddleAt(HighRay r) {
+    HighDrops o; o.slope=1.; o.mu=1.; o.deep=0.; o.whole=0.; o.lean=0.;
     float deepness=high.middle.y, middle=high.middle.x-.5*deepness;
-    float far=high.middle.z*high.middle.w<=0. && high.middleLook.w<=0. ? -1. : highReach(r.h,r.d.y,middle);
-    if(far<0.) return s;
-    float mu=skyTilt(r.h,r.d.y,far,middle), slope=max(.03,abs(mu)), foot=far*r.pixel/sqrt(slope);
-    float2 place=r.from-high.middleWind.xy;
-    float4 there=wide.SampleLevel(wrap,(place-high.change.zw+r.d.xz*far)/HIGH_WIDE+.37,log2(max(1.,foot*(512./HIGH_WIDE))));
-    float share=highShare(there.g,high.middle.w), veil=high.middleLook.w*(.6+.8*there.g);
-    if(share<=0. && veil<=0.) return s;
-    float deep=veil/slope, whole=veil, lean=0.;
+    o.far=high.middle.z*high.middle.w<=0. && high.middleLook.w<=0. ? -1. : highReach(r.h,r.d.y,middle);
+    if(o.far<0.) return o;
+    o.mu=skyTilt(r.h,r.d.y,o.far,middle); o.slope=max(.03,abs(o.mu));
+    float foot=o.far*r.pixel/sqrt(o.slope); float2 place=r.from-high.middleWind.xy;
+    float4 there=wide.SampleLevel(wrap,(place-high.change.zw+r.d.xz*o.far)/HIGH_WIDE+.37,log2(max(1.,foot*(512./HIGH_WIDE))));
+    float share=highShare(there.g,high.middle.w);
+    o.whole=high.middleLook.w*(.6+.8*there.g); o.deep=o.whole/o.slope;
     [branch] if(share>0.) {
         const int steps=5;
         float2 size; cells.GetDimensions(size.x,size.y);
         // A low ray passes many lumps. The nearest hide the rest, so it looks no farther than two of them.
-        float cell=high.middleLook.x, scale=HIGH_CELLS*cell/.5, through=min(deepness/slope,2.2*cell);
-        float2 at=highTurned(place+r.d.xz*far+(there.ba-.5)*3.*cell,high.middleWind.zw)/scale;
+        float cell=high.middleLook.x, scale=HIGH_CELLS*cell/.5, through=min(deepness/o.slope,2.2*cell);
+        float2 at=highTurned(place+r.d.xz*o.far+(there.ba-.5)*3.*cell,high.middleWind.zw)/scale;
         float2 along=highTurned(r.d.xz,high.middleWind.zw)/scale*(.5*through);
         float level=log2(max(1.,(foot+.55*through/steps)*(size.x/scale)));
         // The finest detail is the same for all of the ray. Repeated at each step it would draw stripes.
         float fine=.8*cells.SampleLevel(wrap,at,log2(max(1.,foot*(size.x/scale)))).b-.14;
         float most=0., sum=0.;
         [unroll] for(int i=0;i<steps;++i) {
-            float k=(i+.5)/steps*2.-1., y=mu>0. ? k : -k;  // -1 at the bottom of the layer, 1 at its top.
+            float k=(i+.5)/steps*2.-1., y=o.mu>0. ? k : -k; // -1 at the bottom of the layer, 1 at its top.
             float own=highLump(cells.SampleLevel(wrap,at+along*k,level),share);
-            own=saturate(own-(1.-own)*fine);               // Eats the rims and leaves the middle whole.
+            own=saturate(own-(1.-own)*fine);                // Eats the rims and leaves the middle whole.
             // Flatter below and rounder above, with soft edges wider than a step.
             float here=own*own*smoothstep(-.42,.42,(y>0. ? own : .8*own)-abs(y));
             sum+=here; most=max(most,own);
         }
-        deep+=2.6*high.middle.z/slope*sum/steps; whole+=high.middle.z*most*most;
+        o.deep+=2.6*high.middle.z/o.slope*sum/steps; o.whole+=high.middle.z*most*most;
         // The side of the lump that is turned to the sun, by how much thicker the layer is a little closer to it.
         [branch] if(sum>0.) {
             float reach=min(.6*deepness/max(.05,abs(high.body.y)),.4*cell);
             float other=highLump(cells.SampleLevel(wrap,at+highTurned(normalize(high.body.xz+1e-5),high.middleWind.zw)*(reach/scale),level+.5),share);
-            lean=(most-saturate(other-(1.-other)*fine))*.9*deepness/reach;
+            o.lean=(most-saturate(other-(1.-other)*fine))*.9*deepness/reach;
         }
     }
-    if(deep<=1e-4) return s;
-    HighLit l=highLit(r,middle,4);
-    float c=dot(r.d,high.body.xyz), toSun=max(.05,abs(l.sun.a)), face=clamp((toSun+lean)/sqrt(1.+lean*lean),.02,1.);
-    bool same=l.sun.a*mu<0.;
-    float k=.5*deep, gone=1.-exp(-k);
-    s.left=1.-gone; s.sharp=exp(-deep); s.far=far;
-    s.light=l.sun.rgb*(phaseDrops(optics,smooth,c,high.middleLook.z)*highOnce(k,.5*whole/max(.12,face),same)+gone*highSpread(whole,toSun,face,same))
+    return o;
+}
+HighSeen highMiddle(HighRay r) {
+    HighSeen s=highNothing();
+    HighDrops o=highMiddleAt(r);
+    if(o.far<0. || o.deep<=1e-4) return s;
+    HighLit l=highLit(r,high.middle.x-.5*high.middle.y,4);
+    float c=dot(r.d,high.body.xyz), toSun=max(.05,abs(l.sun.a)), face=clamp((toSun+o.lean)/sqrt(1.+o.lean*o.lean),.02,1.);
+    bool same=l.sun.a*o.mu<0.;
+    float k=.5*o.deep, gone=1.-exp(-k);
+    s.left=1.-gone; s.sharp=exp(-o.deep); s.far=o.far;
+    s.light=l.sun.rgb*(phaseDrops(optics,smooth,c,high.middleLook.z)*highOnce(k,.5*o.whole/max(.12,face),same)+gone*highSpread(o.whole,toSun,face,same))
         +gone*(l.all+l.front);
     return s;
 }
@@ -282,6 +288,15 @@ HighSeen highSeen(HighRay r) {
     if(b.far<a.far) { HighSeen c=a; a=b; b=c; }
     a.light+=a.left*b.light; a.left*=b.left; a.sharp*=b.sharp;
     return a;
+}
+// What the layers leave of the light of the sun or moon at a place on the ground: xz and height in kilometres, and the
+// width of what is asked for. Light that ice and droplets only bend a little still arrives.
+float highShade(float2 place,float height,float width) {
+    HighRay r; r.d=high.body.xyz; r.from=place; r.h=max(height,.0005); r.pixel=0.;
+    if(r.d.y<=.01) return 1.; // Its light no longer comes from above.
+    float far=(max(high.ice.x,high.middle.x)-r.h)/r.d.y; r.pixel=width/max(1.,far);
+    HighIce a=highIceAt(r); HighDrops b=highMiddleAt(r);
+    return exp(-(a.far<0. ? 0. : a.thick/a.slope*(1.-ICE_STAYS))-(b.far<0. ? 0. : .5*b.deep));
 }
 #endif
 
