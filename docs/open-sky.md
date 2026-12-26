@@ -77,7 +77,7 @@ Up to here the sky is as it is in nature. `sky.look` bends it to your taste. Eve
 | A night without a moon that players can see in | `look.nightLight = 3`, `look.galaxy = 3` |
 | Stars that stand still | `look.twinkle = 0` |
 | Distance in another colour, or farther away | `look.airTint`, `look.airReach = 2` |
-| Clouds in another colour | `look.cloudColor` where the sun meets them, `look.cloudShade` for the dark side |
+| Clouds in another colour | `look.cloudColor` for the light of the sun in them, `look.cloudShade` for the dark side |
 | Flat clouds or dramatic ones | `look.cloudContrast` below or above 1, `look.silver` for bright rims |
 | Faint or strong halos and rainbows | `look.halo`, `look.rainbow` |
 
@@ -85,7 +85,7 @@ Up to here the sky is as it is in nature. `sky.look` bends it to your taste. Eve
 
 ### Start from a finished sky
 
-The starter brings fifteen skies with their weather in [skies.hpp](../examples/starter/template/skies.hpp): clear day, fair weather, towers, broken evening, overcast, drizzle, downpour, thunderstorm, snowfall, blizzard, mist at dawn, dust, deep blue night, moonlit clouds and high clouds at sunset. Copy the file into any game and change what you like.
+The starter brings fifteen skies with their weather in [skies.hpp](../examples/starter/template/skies.hpp): clear day, fair weather, towers, broken evening, overcast, sun shower, downpour, thunderstorm, snowfall, blizzard, mist at dawn, dust, deep blue night, moonlit clouds and high clouds at sunset. Copy the file into any game and change what you like.
 
 ```cpp
 const auto now = skies::blend(skies::fairWeather(), skies::downpour(), t); // t goes from 0 to 1 over some minutes.
