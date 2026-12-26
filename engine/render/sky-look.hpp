@@ -22,11 +22,11 @@ struct SkyLook {
     glm::vec3 airTint{1};        // Scales the light of the air in front of surfaces and clouds. Fades where they meet the sky. [0, 8] each.
     float airReach = 1;          // How much farther one sees surfaces through the same air. 2 is twice as far. [.05, 20].
 
-    glm::vec3 cloudColor{1};     // Scales the light of clouds where sun or moon reach them. [0, 8] each.
-    glm::vec3 cloudShade{1};     // Scales the light of the sky in them, which colours their dark side. [0, 8] each.
-    float cloudContrast = 1;     // How much darker the shaded side is than the lit one. 0 is flat. [0, 4].
-    float silver = 1;            // Brightness of the rim of a cloud in front of the sun or the moon. [0, 10].
-    float halo = 1;              // Brightness of rings, dogs and pillars in ice, and of coloured rings in droplets. [0, 10].
+    glm::vec3 cloudColor{1};     // Scales the light of sun and moon in all clouds, and with it rings and dogs in ice. [0, 8] each.
+    glm::vec3 cloudShade{1};     // Scales the light of sky and land in them, which colours their dark side. [0, 8] each.
+    float cloudContrast = 1;     // How much darker the shaded side is than the lit one. 0 is flat. Ice has no sides. [0, 4].
+    float silver = 1;            // Brightness of the rims of low clouds near the sun or the moon. For high ones see halo. [0, 10].
+    float halo = 1;              // Brightness of rings and dogs in ice, and of coloured rings in droplets. [0, 10].
     float rainbow = 1;           // Of rainbows. [0, 10].
     bool operator==(const SkyLook&) const = default;
 };

@@ -72,6 +72,27 @@ What you set yourself stays when the level changes, except for the shadows of th
 
 The picture [adapts](exposure.md) to dark and bright places, and from `medium` up light [bounces](indirect-light.md) off walls and floors. `effects.exposure.compensation` makes it brighter or darker, in steps of a camera. For a fixed exposure set `effects.exposure.mode` to `'manual'` and `lighting.exposure`. `pipeline: { diffuseGrid: false }` in `createRenderer` leaves the bounce light out.
 
+### Set the sky and the weather
+
+```ts
+const { openSky, weather } = renderer.effects;
+openSky.tier = 'medium';
+renderer.placeSky({ latitude: 47, longitude: 8 }, { year: 2026, month: 6, day: 21, hour: 17.5 }); // Universal time.
+renderer.skyFollowsWeather = true; // Rain closes the clouds and takes the hard sun away.
+weather.precipitation = 8; // Millimetres an hour. Snow below about one degree.
+weather.temperature = 9;
+weather.wind = [4, 1];
+
+let clock = 0;
+renderer.start((seconds) => {
+  weather.seconds = clock += seconds; // Drops and clouds stand still without it.
+  renderer.settleGround(seconds); // Streets get wet, dry again and gather snow.
+});
+console.log(renderer.inspectWeather()); // What does not go together, in plain words.
+```
+
+[A sky with weather](open-sky.md) and [Rain, snow and wet ground](rain-and-snow.md) explain the fields. `object.weathers = false` keeps somebody indoors dry. Keys over time and moving fronts are C++ only. Change the numbers yourself instead.
+
 ### Follow, blend and film
 
 Set `renderer.camera` yourself. Or offer cameras, and the one with the highest priority has the picture.

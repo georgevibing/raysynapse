@@ -27,6 +27,7 @@ export interface SpawnOptions {
   readonly layers?: number;
   readonly outline?: number;
   readonly cutaway?: boolean;
+  readonly weathers?: boolean;
   readonly opacity?: number;
   /** Four numbers for the surface shader of this copy alone. See {@link SceneObject.parameters}. */
   readonly parameters?: Vec4 | null;
@@ -165,6 +166,7 @@ export class SceneObject {
   #layers = 1;
   #outline = 0;
   #cutaway = false;
+  #weathers = true;
   #opacity = 1;
   #parameters: Vector4Tuple | null = null;
   #visible = true;
@@ -248,6 +250,13 @@ export class SceneObject {
     if (typeof value !== 'boolean') fail('option', `cutaway takes true or false, not ${String(value)}`);
     this.#owner._inside.native.run('cutaway', this._id, value);
     this.#cutaway = value;
+  }
+  /** Whether rain wets it and snow lies on it with `renderer.effects.weather`. Roofs keep them off by themselves. Set false for somebody indoors and for water. */
+  get weathers(): boolean { return this.#weathers; }
+  set weathers(value: boolean) {
+    if (typeof value !== 'boolean') fail('option', `weathers takes true or false, not ${String(value)}`);
+    this.#owner._inside.native.run('weathers', this._id, value);
+    this.#weathers = value;
   }
   /** From 0 to 1. */
   get opacity(): number { return this.#opacity; }

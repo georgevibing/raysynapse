@@ -40,6 +40,8 @@ export const addresses = {
   filters: () => new URL('./shaders/filters.json', import.meta.url),
   refinement: () => new URL('./shaders/refinement.json', import.meta.url),
   cutouts: () => new URL('./shaders/cutouts.json', import.meta.url),
+  'open-sky': () => new URL('./shaders/open-sky.json', import.meta.url),
+  weather: () => new URL('./shaders/weather.json', import.meta.url),
   motion: () => new URL('./shaders/motion.json', import.meta.url),
   joint: () => new URL('./shaders/joint.json', import.meta.url),
   'grid-base': () => new URL('./shaders/grid-base.json', import.meta.url),
@@ -73,6 +75,8 @@ export function groupsFor(quality: Partial<Quality>, sky: boolean, ground = fals
   if (quality.contactShadows) groups.push('contact');
   if (quality.screenReflections) groups.push('reflections');
   if (quality.fogTile) groups.push('fog');
+  if (quality.openSky) groups.push('open-sky');
+  if (quality.weather) groups.push('weather');
   if (quality.outlineSamples) groups.push('outlines');
   if (quality.debugDraw) groups.push('debug');
   if (quality.volumes) groups.push('fire');

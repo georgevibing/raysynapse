@@ -156,6 +156,17 @@ inline SkyLook blendLook(const SkyLook& a, const SkyLook& b, double t) {
     c.halo = mixed(a.halo, b.halo, t), c.rainbow = mixed(a.rainbow, b.rainbow, t);
     return c;
 }
+
+inline LightningLook blendLightning(const LightningLook& a, const LightningLook& b, double t) {
+    LightningLook c;
+    c.color = mixed(a.color, b.color, t), c.strength = mixed(a.strength, b.strength, t);
+    c.bolts = mixed(a.bolts, b.bolts, t), c.crawlers = mixed(a.crawlers, b.crawlers, t), c.forks = mixed(a.forks, b.forks, t);
+    c.line = mixed(a.line, b.line, t), c.width = mixedRatio(a.width, b.width, t), c.glow = mixed(a.glow, b.glow, t);
+    c.branches = mixed(a.branches, b.branches, t), c.reach = mixed(a.reach, b.reach, t), c.crooked = mixed(a.crooked, b.crooked, t);
+    c.clouds = mixed(a.clouds, b.clouds, t), c.rain = mixed(a.rain, b.rain, t), c.ground = mixed(a.ground, b.ground, t);
+    c.duration = mixed(a.duration, b.duration, t), c.flicker = a.flicker && b.flicker;
+    return c;
+}
 } // namespace detail
 
 // From one sky to another, for a share t from 0 to 1, without a jump. Tier, time and drift are always those of `a`.
@@ -167,6 +178,7 @@ inline SkyLook blendLook(const SkyLook& a, const SkyLook& b, double t) {
 //   clouds the same holds for seed, trailLength, tufts and direction.
 // - Storms are taken by their place in the list. Two that stand closer than their radius become one another. Any other
 //   grows from nothing, and an old one ends its life by age. When both are there, the old one is gone by the middle.
+// - Lightning flickers on the way only when both skies ask for it, because some players must not see it.
 [[nodiscard]] inline OpenSky blend(const OpenSky& a, const OpenSky& b, float t) {
     if (!(t >= 0 && t <= 1))
         throw std::invalid_argument("render::blend needs a share in [0, 1]");
@@ -188,6 +200,7 @@ inline SkyLook blendLook(const SkyLook& a, const SkyLook& b, double t) {
     s.clouds = detail::blendClouds(a.clouds, b.clouds, t);
     s.highClouds = detail::blendHighClouds(a.highClouds, b.highClouds, t);
     s.look = detail::blendLook(a.look, b.look, t);
+    s.lightning = detail::blendLightning(a.lightning, b.lightning, t);
     return s;
 }
 } // namespace engine::render

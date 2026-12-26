@@ -76,6 +76,7 @@ const sources = [
   ["Features", "Worlds", "virtual-geometry", "Virtual geometry", "docs/virtual-geometry.md", "Scanned models and forests with millions of triangles."],
   ["Features", "Worlds", "culling", "Culling", "docs/culling.md", "Skip what stands behind something else or outside the view."],
   ["Features", "Worlds", "weather", "Weather", "docs/weather.md", "Rain, snow, dust and fire as particles you can replay."],
+  ["Features", "Worlds", "rain-and-snow", "Rain, snow and wet ground", "docs/rain-and-snow.md", "Weather around the player, wet streets and snow that stays."],
   ["Features", "Effects", "gpu-particles", "GPU particles", "docs/gpu-particles.md", "Large numbers of particles simulated on the GPU."],
   ["Features", "Effects", "particle-batch", "Managed particles", "docs/particle-batch.md", "Particles the pipeline sorts and draws for you."],
   ["Features", "Effects", "fx-runtime", "Emitters", "docs/fx-runtime.md", "Start, stop and place particle effects in a game."],

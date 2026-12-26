@@ -291,6 +291,7 @@ inline glm::dvec3 moonIlluminance(const OpenSky& s) {
 struct SkyColours {
     SkyRows sky{}, own{};
     double night = 0; // 0 by day and in dusk, 1 when its last colours are gone.
+    double soft = 0;  // Where stronger colours bend before a channel runs out. See skyColour.
 };
 inline SkyColours skyColours(const OpenSky& s, double h) {
     SkyColours c;
@@ -299,6 +300,7 @@ inline SkyColours skyColours(const OpenSky& s, double h) {
     const auto ease = [](double from, double to, double v) { v = std::clamp((v - from) / (to - from), 0., 1.); return v * v * (3 - 2 * v); };
     c.night = ease(-.10, -.23, up);
     const double strong = double(look.saturation) * (1 + (double(look.dusk) - 1) * ease(.1, 0, up) * (1 - c.night));
+    c.soft = strong > 1 ? .6 * (1 - 1 / strong) : 0;
     const glm::dvec3 grey = skyLuma.x * skyRows[0] + skyLuma.y * skyRows[1] + skyLuma.z * skyRows[2];
     const double eye = double(look.nightVision) * c.night;
     for (std::size_t i = 0; i < 3; ++i) {
@@ -317,13 +319,13 @@ inline SkyColours skyColours(const OpenSky& s, double h) {
     const glm::vec3 sun = glm::normalize(sky.sun), moon = glm::normalize(sky.moon);
     const auto air = detail::airNumbers(sky.air);
     const double radius = detail::sunRadius * sky.sunSize, low = detail::skyBall(sky.air).horizon(h);
-    const auto rows = detail::skyColours(sky, h).sky;
+    const auto [rows, own, night, soft] = detail::skyColours(sky, h);
     if (double(sun.y) - low > -radius)
-        return {sun, glm::vec3(detail::skyColour(detail::sunWaves(sky) * detail::airBeam(air, h, sun.y, radius), rows)), false};
+        return {sun, glm::vec3(detail::skyColour(detail::sunWaves(sky) * detail::airBeam(air, h, sun.y, radius), rows, soft)), false};
     // Five degrees later the sky no longer outshines it.
     const double t = std::clamp((low - radius - sun.y) / .087, 0., 1.);
     const auto light = detail::skyColour(detail::moonIlluminance(sky) * (t * t * (3 - 2 * t)) *
-                                         detail::airBeam(air, h, moon.y, detail::moonRadius * sky.moonSize), rows);
+                                         detail::airBeam(air, h, moon.y, detail::moonRadius * sky.moonSize), rows, soft);
     return {moon, glm::vec3(light), true};
 }
 

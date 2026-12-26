@@ -244,6 +244,10 @@ inline ReflectionConstants reflectionConstants(const ReflectionSource& source, b
     return c;
 }
 
+// While weather wets the ground, whole streets reflect. They take fewer rays (see reflectTrace), and what a ray passes
+// behind counts as deep as it looks (see reflectionDepth).
+inline void reflectWet(ReflectionConstants& c) { c.march.y = -c.march.y; }
+
 // Mirrors reflectionMarch in shaders/reflections.slang. depth(x, y) returns the previous frame's
 // axial depth in metres at a pixel inside the image, zero for sky. Returns the hit in pixels and
 // the share of maxDistance travelled, or a negative distance for a miss.
@@ -260,6 +264,44 @@ inline float reflectionDither(glm::vec2 pixel, float frame) {
     const glm::vec2 p = pixel + 5.588238f * frame;
     const float f = 52.9829189f * glm::fract(.06711056f * p.x + .00583715f * p.y);
     return f - std::floor(f);
+}
+
+// How far something reaches behind the pixel p that shows it at depth d, for a ray from wet ground that passes behind it.
+// The picture knows only its front. With too little, a bright strip of what lies beyond shines below every car. With too
+// much, each post casts a wide dark band. So walk to the edges of the thing, left and right, up and down, as long as its
+// depth goes on. A post is narrow, and as deep as it is wide. What measures .7 metres both ways, such as a car, takes `most`.
+// Mirrors reflectDeep in shaders/reflections.slang.
+inline float reflectionDepth(glm::vec2 p, float d, glm::uvec2 size, const ReflectionConstants& c, float most,
+                             const std::function<float(int, int)>& depth) {
+    const glm::vec3 row(c.source[0][1], c.source[1][1], c.source[2][1]);
+    // Metres across a cell of two by two pixels.
+    const float pitch = 4 * (c.source[3][3] == 1 ? 1.f : d) / std::max(1e-4f, float(size.y) * glm::length(row));
+    const glm::ivec2 cell(p * .5f), end((size + 1u) / 2u);
+    float narrow = .7f;
+    for (int axis = 0; axis < 2; ++axis) {
+        float cells = 1;
+        for (int side = -1; side <= 1; side += 2) {
+            float last = d, reach = 0;
+            for (int step = 1; step <= 64; step *= 2) {
+                const glm::ivec2 at = cell + (axis == 0 ? glm::ivec2(side * step, 0) : glm::ivec2(0, side * step));
+                if (at.x < 0 || at.y < 0 || at.x >= end.x || at.y >= end.y)
+                    break;
+                float nearest = 1e9f, farthest = 0;
+                for (int k = 0; k < 4; ++k)
+                    if (const float v = depth(std::min(at.x * 2 + k % 2, int(size.x) - 1), std::min(at.y * 2 + k / 2, int(size.y) - 1)); v > 0)
+                        nearest = std::min(nearest, v), farthest = std::max(farthest, v);
+                const float slack = .1f + 2 * float(step) * pitch; // A face that turns away gets deeper on the way.
+                if (farthest == 0 || nearest > last + slack || farthest < last - slack)
+                    break;
+                last = std::clamp(last, nearest, farthest);
+                reach = 1.5f * float(step) - .5f; // The edge lies between here and twice as far.
+            }
+            cells += reach;
+        }
+        narrow = std::min(narrow, cells * pitch);
+    }
+    const float t = std::clamp((narrow - .2f) / .5f, 0.f, 1.f);
+    return std::min(most, narrow + (most - narrow) * t * t * (3 - 2 * t));
 }
 
 inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, const ReflectionConstants& c,
@@ -317,6 +359,7 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
     // ray's own depth changes over a pixel and a half, so the ray must pass the surface by that
     // much, at most half the thickness so a steep ray still lands inside the window.
     const float perPixel = (sEnd - s0) / pixels;
+    const float thickness = c.march.y < 0 ? std::max(c.limits.z, 3.f) : c.limits.z;
     const auto margin = [&](float s) {
         return std::min(.5f * c.limits.z, std::abs(rayDepth(std::min(sEnd, s + 1.5f * perPixel)) - rayDepth(s)));
     };
@@ -325,7 +368,7 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
     const auto crossing = [&](float sa, float sb) {
         const float d = scene(sb), ra = rayDepth(sa), rb = rayDepth(sb);
         const float bias = d * (1.f / 512);
-        return d > 0 && std::min(ra, rb) <= d + c.limits.z + bias && std::max(ra, rb) >= d - bias + margin(sb);
+        return d > 0 && std::min(ra, rb) <= d + thickness + bias && std::max(ra, rb) >= d - bias + margin(sb);
     };
     float previous = s0;
     for (unsigned i = 0; i < steps; ++i) {
@@ -345,13 +388,14 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
             // (FidelityFX SSSR), from the grazing margin on: within it the sample is as close as
             // the stored depth can tell.
             const float d = scene(hi), behind = rayDepth(hi) - d, bias = d * (1.f / 512);
-            if (!(d > 0) || behind < -bias || behind > c.limits.z + bias) {
+            const float from = margin(hi);
+            const float bound = c.march.y < 0 && d > 0 && behind > from ? reflectionDepth(at(hi), d, size, c, thickness, depth) : thickness;
+            if (!(d > 0) || behind < -bias || behind > bound + bias) {
                 previous = s;
                 continue;
             }
             ReflectionHit result;
-            const float from = margin(hi);
-            const float t = std::clamp((behind - from) / std::max(1e-6f, c.limits.z - from), 0.f, 1.f);
+            const float t = std::clamp((behind - from) / std::max(1e-6f, bound - from), 0.f, 1.f);
             result.confidence = 1 - t * t * (3 - 2 * t);
             result.pixel = at(hi);
             const float k = k0 + (k1 - k0) * hi;

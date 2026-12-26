@@ -13,6 +13,6 @@ export { RaySynapseError, type ErrorCode } from './errors.js';
 export { reset } from './options.js';
 export type { ImageSource } from './images.js';
 export type { PaintedPart, PaintedPicture } from './surfaces.js';
-export type { SkyGradient, SkyOptions, SkyPixels, SkySource } from './sky.js';
+export type { SkyGradient, SkyOptions, SkyPixels, SkyPlace, SkySource, SkyTime } from './sky.js';
 export type * from './types.js';
 export type * from './options.gen.js';

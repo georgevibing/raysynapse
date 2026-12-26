@@ -1061,7 +1061,7 @@ void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned t
     const auto& weather = effects.weather;
     const auto slot = target == UINT32_MAX ? 0u : 1 + target;
     const auto numbers = render::weather::derive(weather);
-    auto looks = numbers;
+    auto looks = numbers; // Of the drops alone, so that visibility means what it says.
     looks.rain *= effects.weatherLook.veil;
     const bool shown = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
     weatherEyes.resize(std::max<std::size_t>(weatherEyes.size(), slot + 1));
@@ -1084,7 +1084,7 @@ void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned t
         work.shelter = &shelterPlan.update(slot, *shadowScene, packet.instances, packet.casters, drawRevision, packet.camera.eye, lean);
     }
     work.header = detail::groundHeader(effects.groundWater, weather, numbers, lean);
-    work.medium = detail::weatherMedium(detail::weatherAir(weather, looks, work.drops.count > 0, effects.openSky.enabled() ? &effects.openSky.air : nullptr), packet.camera, {});
+    work.medium = detail::weatherMedium(detail::weatherAir(weather, numbers, work.drops.count > 0, effects.openSky.enabled() ? &effects.openSky.air : nullptr), packet.camera, {});
     work.misty = shown && detail::weatherInAir(work.medium.air);
     activeWeather.numbers = numbers;
     activeWeather.drops = work.drops.drops;
@@ -1295,7 +1295,7 @@ void Pipeline::checkShaders(const render::Scene& scene) const {
     detail::checkShaders(scene, shaderCount);
 }
 
-Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, float eye, unsigned target) {
+Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, glm::vec3 eye, unsigned target) {
     activeSky.asked = activeSky.tier = effects.openSky.tier;
     activeSky.reason.clear();
     if (!effects.openSky.enabled()) {
@@ -1305,18 +1305,17 @@ Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, fl
     // Every view of a frame has the sun of the window, or shadow pages that they share would differ.
     const bool window = target == UINT32_MAX;
     if (window || !skyWindow)
-        skyEye = eye;
+        skyEye = eye.y;
     skyWindow |= window;
     activeSky.light = render::openSkyLight(effects.openSky, skyEye);
     auto lighting = given;
     lighting.direction = activeSky.light.direction;
     lighting.radiance = activeSky.light.radiance;
-    if (weatherReserved && effects.weather.any()) { // Thick weather spreads the sun over the whole sky.
-        auto numbers = render::weather::derive(effects.weather);
-        numbers.rain *= effects.weatherLook.veil;
+    if (weatherReserved && effects.weather.any()) { // Thick weather spreads the sun over the whole sky, where clouds let it through.
+        const auto numbers = render::weather::derive(effects.weather);
         const auto light = detail::weatherLight(detail::weatherAir(effects.weather, numbers, false, &effects.openSky.air), skyEye, lighting.direction, lighting.radiance);
         lighting.radiance *= light.beam;
-        lighting.ambient += light.spread;
+        lighting.ambient += light.spread * detail::sunPastClouds(effects.openSky, {eye.x, eye.z});
     }
     return lighting;
 }

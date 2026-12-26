@@ -8,6 +8,17 @@ import { download } from './wasm.js';
 export interface SkyGradient { readonly top?: Vec3; readonly horizon?: Vec3; readonly ground?: Vec3 }
 /** Linear RGB radiance, three numbers a pixel, twice as wide as high. The first row is straight up. The middle column is the view along -Z, and +X lies to the right of it. */
 export interface SkyPixels { readonly width: number; readonly height: number; readonly data: Float32Array }
+/** A place on the earth for {@link Renderer.placeSky}. */
+export interface SkyPlace {
+  /** Degrees, north is positive. */
+  readonly latitude: number;
+  /** Degrees, east is positive. */
+  readonly longitude: number;
+  /** Horizontal direction of north in the scene, -Z by default. */
+  readonly north?: Vec3;
+}
+/** Universal time, not that of a time zone. An `hour` of 25.5 is half past one on the next day. */
+export interface SkyTime { readonly year: number; readonly month: number; readonly day: number; readonly hour: number }
 /** How a sky is used. */
 export interface SkyOptions {
   /** Draw it behind the scene. False keeps only its light and shows `lighting.clear`. True by default. */

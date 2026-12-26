@@ -192,7 +192,7 @@ function(_engine_air_cameras target kind caller)
 endfunction()
 
 # Rain, snow, wet and snowy ground. Pair with Quality::weather, Quality::outputPass and the photometric programs. See
-# docs/weather.md. On Windows it builds one more variant of each camera program that the target stages, before or after it.
+# docs/rain-and-snow.md. On Windows it builds one more variant of each camera program that the target stages, before or after it.
 function(engine_stage_weather target)
     get_target_property(staged ${target} ENGINE_STAGED_WEATHER)
     if(staged)

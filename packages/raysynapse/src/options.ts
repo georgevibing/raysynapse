@@ -69,6 +69,7 @@ function read(view: View, field: Field): unknown {
     case 'f32': return round(memory.HEAPF32[at >> 2]!);
     case 'f64': return memory.HEAPF64[at >> 3];
     case 'vec2': case 'vec3': case 'vec4': case 'quat': return Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + sizes[field.kind]!), round));
+    case 'dvec2': return Object.freeze(Array.from(memory.HEAPF64.subarray(at >> 3, (at >> 3) + 2)));
     case 'point': return memory.HEAPU8[at + 12] ? Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + 3), round)) : null;
     case 'bvec3': return Object.freeze([0, 1, 2].map((i) => memory.HEAPU8[at + i] !== 0));
     case 'id': return native.names!.nameOf(field.of, memory.HEAPU8[at]! + memory.HEAPU8[at + 1]! * 256);
@@ -128,6 +129,7 @@ function write(view: View, field: Field, value: unknown): void {
     case 'f32': memory.HEAPF32[at >> 2] = number(); break;
     case 'f64': memory.HEAPF64[at >> 3] = number(); break;
     case 'vec2': case 'vec3': case 'vec4': memory.HEAPF32.set(components(value, sizes[field.kind]!, name), at >> 2); break;
+    case 'dvec2': memory.HEAPF64.set(components(value, 2, name), at >> 3); break;
     case 'quat': memory.HEAPF32.set(unit(value, name), at >> 2); break;
     case 'bvec3':
       if (!Array.isArray(value) || value.length !== 3 || !value.every((one) => typeof one === 'boolean')) fail('option', `${name} takes three times true or false, for x, y and z`);

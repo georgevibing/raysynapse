@@ -218,9 +218,13 @@ void air() {
         near(xyz.x / all, row.x, .006, "red of sunlight" + at);
         near(xyz.y / all, row.y, .006, "green of sunlight" + at);
     }
-    // A white wall in the sun of noon looks white, and in its shade blue.
-    const auto noon = skyColour(airBeam(a, .002, std::sin(50 / degrees), sunRadius));
-    expect(std::abs(noon.x / noon.y - 1) < .15 && std::abs(noon.z / noon.y - 1) < .05, "sunlight at noon is white");
+    // Sun and sky together on a white card that lies on the ground, with the sun at 45 degrees: measured in the player at
+    // the three wavelengths. It is as cool as in a photograph, and neither green nor magenta.
+    const auto card = skyColour({1.00931, 0.99897, 0.96296});
+    near(2 * card.y / (card.x + card.z), 1, .01, "a white card at noon is neither green nor magenta");
+    near(card.x / card.z, .92, .01, "a white card at noon is a little cool");
+    const auto noon = skyColour(airBeam(a, .002, std::sin(45 / degrees), sunRadius));
+    expect(noon.x > noon.y && noon.y > noon.z && noon.x / noon.z < 1.2, "sunlight at noon is a little warm");
     const auto white = skyColour(glm::dvec3(1));
     near(glm::dot(white, skyLuma), 1, 1e-3, "sunlight has the luminance 1");
     expect(glm::all(glm::greaterThanEqual(skyColour({1, .01, 0}), glm::dvec3(0))), "the reddest light has no negative colour");
@@ -890,6 +894,22 @@ void look() {
     dusk.look.dusk = 2;
     const auto colour = [](const OpenSky& s) { const auto c = detail::skyColour({.8, .5, .3}, detail::skyColours(s, 0).sky); return c.x / c.z; };
     expect(colour(dusk) > 1.3 * colour(at(-1)), "dusk is stronger");
+    // However strong, no channel runs out: it bends before, without a kink, and the brightness stays.
+    auto strongest = at(-1);
+    strongest.look.saturation = 3;
+    {
+        const auto deep = detail::skyColours(strongest, 0);
+        double last = 0;
+        for (int i = 0; i <= 1000; ++i) {
+            const glm::dvec3 light(1, .6, .001 * i);
+            const auto c = detail::skyColour(light, deep.sky, deep.soft);
+            const double y = glm::dot(c, detail::skyLuma), low = std::min(c.x, std::min(c.y, c.z)) / y;
+            near(y, std::max(0., glm::dot(glm::dvec3(glm::dot(deep.sky[0], light), glm::dot(deep.sky[1], light), glm::dot(deep.sky[2], light)), detail::skyLuma)), 1e-9, "as bright as before");
+            expect(low >= .4 * deep.soft - 1e-9 && (i == 0 || std::abs(low - last) < .01), "blue bends before it runs out");
+            last = low;
+        }
+        expect(deep.soft > 0 && skyFrame(strongest).colour[0].w > 0 && skyFrame(at(-1)).colour[0].w == 0, "and nothing bends in nature");
+    }
     dusk.sun = at(40).sun;
     near(colour(dusk), colour(at(40)), 0, "and the day the same");
     dusk.sun = at(-30).sun;
@@ -940,6 +960,14 @@ void blending() {
     near(half.moonlight, 10, 1e-4, "faint light by ratio");
     near(half.look.nightLight, 4, 1e-4, "the glow too");
     near(half.look.airReach, 1.6, 1e-5, "reach by the air that counts");
+    // A new field needs a line in sky-blend.hpp, or it jumps. Then write its new size here.
+    expect(sizeof(OpenSky) == 760 && sizeof(SkyAir) == 80 && sizeof(SkyClouds) == 232 && sizeof(SkyStorm) == 40 && sizeof(SkyHighClouds) == 168 &&
+           sizeof(SkyLook) == 96 && sizeof(LightningLook) == 72, "blend knows every field of a sky");
+    auto wild = a, still = a;
+    wild.lightning = {.color = {3, 1, 1}, .strength = 3, .bolts = .75f, .width = 4, .duration = 2, .flicker = true}, still.lightning.flicker = false;
+    const auto flash = blend(still, wild, .5f).lightning;
+    expect(flash.color.x == 2 && flash.strength == 2 && flash.bolts == .5f && flash.width == 2 && flash.duration == 1.5f, "lightning goes along");
+    expect(!flash.flicker && blend(wild, wild, .5f).lightning.flicker, "and flickers on the way only when both skies do");
     near(half.clouds.rain, 4, 1e-4, "the root of rain");
     near(std::sin(half.starTurn), 0, 1e-6, "the stars turn the shorter way");
     near(altitude(half.sun), 5, 1e-3, "the sun goes along the arc");

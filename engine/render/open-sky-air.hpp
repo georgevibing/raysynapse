@@ -17,9 +17,11 @@ inline constexpr double skyPi = std::numbers::pi;
 // Rows from the three wavelengths to linear sRGB, fitted to 41 wavelengths over clean and hazy air and all heights of
 // the sun. Sunlight has the luminance 1.
 inline constexpr glm::dvec3 skyMeter[3]{{1.764135, -.728057, .075607}, {-.025007, 1.036933, -.040778}, {-.034611, -.042455, 1.034393}};
-// The same as a camera set to daylight takes it, which is what the sky is drawn with. A white wall in the sun of noon
-// is white then, not yellow, and the sky is as blue as in a photograph. Bradford's adaptation from D55 to D65.
-inline constexpr glm::dvec3 skyRows[3]{{1.698578, -.757644, .064585}, {-.020529, 1.047863, -.044897}, {-.033281, -.036385, 1.227386}};
+// The same as a camera set to daylight takes it, which is what the sky is drawn with. A white wall in the sun of noon is
+// white then, not yellow, and the sky is as blue as in a photograph. Two changes of white after Bradford in one: from D55
+// to D65, and from the light that three wavelengths give to real daylight of the same warmth. Without the second, sunlit
+// clouds and snow lack some green, by the same share at every height of the sun.
+inline constexpr glm::dvec3 skyRows[3]{{1.673054, -0.783565, 0.065737}, {-0.017857, 1.065041, -0.043767}, {-0.033052, -0.039250, 1.170304}};
 inline constexpr glm::dvec3 skyLuma{.2126, .7152, .0722};
 using SkyRows = std::array<glm::dvec3, 3>;
 inline constexpr SkyRows skyPlain{skyRows[0], skyRows[1], skyRows[2]};
@@ -31,10 +33,14 @@ inline constexpr glm::dvec3 nightEye{0, .59, .41}, nightBlue{.7062, .9899, 1.965
 inline constexpr double sunLux = 132600;
 
 // The colour of light in the scene. The reddest light of a sunset lies outside of what red, green and blue can mix. It
-// keeps its brightness and its hue. Mirrors skyColour in open-sky.slang.
-inline glm::dvec3 skyColour(glm::dvec3 light, const SkyRows& rows = skyPlain) {
+// keeps its brightness and its hue. `soft` is for colours that a game made stronger: from that share of its brightness on
+// the weakest channel falls more and more slowly and stops before zero, or a sunset ends in a flat yellow patch. Mirrors
+// skyColour in open-sky.slang.
+inline glm::dvec3 skyColour(glm::dvec3 light, const SkyRows& rows = skyPlain, double soft = 0) {
     const glm::dvec3 c{glm::dot(rows[0], light), glm::dot(rows[1], light), glm::dot(rows[2], light)};
-    const double y = std::max(0., glm::dot(c, skyLuma)), low = std::min(c.x, std::min(c.y, c.z));
+    const double y = std::max(0., glm::dot(c, skyLuma)), low = std::min(c.x, std::min(c.y, c.z)), knee = y * soft;
+    if (soft > 0)
+        return low < knee ? y + (c - y) * ((y - knee * (.4 + .6 * std::exp((low - knee) / std::max(1e-30, .6 * knee)))) / std::max(1e-30, y - low)) : c;
     return low < 0 ? glm::max(glm::dvec3(0), y + (c - y) * (y / std::max(1e-30, y - low))) : c;
 }
 // Light at the three wavelengths that has a colour of the scene, for a sun or a moon that a game tints.

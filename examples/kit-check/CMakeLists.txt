@@ -258,6 +258,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
     engine_stage_bloom(kit-check-open-sky)
     if(COMMAND engine_stage_open_sky)
         engine_stage_open_sky(kit-check-open-sky)
+        engine_stage_weather(kit-check-open-sky)
     endif()
     engine_stage_fog(kit-check-open-sky)
     engine_stage_volumes(kit-check-open-sky)

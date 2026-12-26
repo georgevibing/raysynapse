@@ -1,6 +1,6 @@
 #pragma once
 // The device side of render::Weather: how it looks, what Pipeline reports and the constants that both devices upload.
-// GPU-free, so the portable tests check them. See docs/weather.md.
+// GPU-free, so the portable tests check them. See docs/rain-and-snow.md.
 #include "fog.hpp"
 #include "../render/open-sky.hpp"
 #include "../render/weather-state.hpp"
@@ -17,8 +17,8 @@ namespace engine::gpu {
 // How Effects::weather is drawn. It changes nothing of the weather itself.
 struct WeatherLook {
     float brightness = 1;  // Light of drops and flakes near the camera. 1 is real. [0, 16].
-    float veil = 3;        // How much more rain shows, near and far, than it does to the eye. 1 is real rain, which is faint up to 20 mm/h. Films use large drops, as 3 does. Snow needs none. [0, 16].
-    float shutter = .025f; // Seconds that a drop leaves its streak. Longer draws longer and fainter ones. Flakes take .4 of it. [0.0005, 0.1].
+    float veil = 2;        // How much more the drops within 50 metres show than real ones. 1 is real rain, which is faint up to 20 mm/h. Films use larger drops, as 2 does. The air farther away stays as clear as the weather says. Snow needs none. [0, 16].
+    float shutter = .02f;  // Seconds that a drop leaves its streak. Longer draws longer and fainter ones. Flakes take .4 of it. [0.0005, 0.1].
     float detail = 1;      // Share of the near drops that are drawn. Fewer stand for more each. 0 leaves rain to the air alone. [0, 1].
     bool splashes = true;  // Where drops land.
     bool operator==(const WeatherLook&) const = default;
@@ -53,11 +53,12 @@ struct WeatherTrack {
     glm::dvec2 drift{0}, aloft{0};
     double seconds = 0;
     bool started = false;
-    // Fills in what the game left out. Views of the same time get the same drift.
+    // Fills in what the game left out. Views of the same time get the same drift. It starts as if this wind had blown since
+    // second 0, so a steady wind has the air at the same place at the same time, however a game gets there.
     void advance(render::Weather& w) {
         if (w.carried)
             return;
-        const double step = started ? w.seconds - seconds : 0;
+        const double step = started ? w.seconds - seconds : w.seconds;
         drift += glm::dvec2(w.wind) * step;
         aloft += glm::dvec2(render::weather::windAloft(w)) * step;
         seconds = w.seconds;
@@ -143,6 +144,14 @@ inline WeatherLight weatherLight(WeatherAirFrame air, double y, glm::vec3 toward
     const double depth = glm::dot(weatherDepths(air, y, std::max(.02f, toward.y), 0, 2e5), 1. - weatherForward);
     const double beam = std::exp(-depth);
     return {float(beam), light * float((1 - beam) * toward.y / (1 + .75 * depth) * .75 / 3.14159265)};
+}
+// The share of the sun's light that the clouds of an open sky leave on the land around a place.
+inline float sunPastClouds(const render::OpenSky& sky, glm::dvec2 place) {
+    double share = 1 - sky.clouds.cover;
+    for (const auto& storm : sky.clouds.storms)
+        if (storm.radius > 0)
+            share *= glm::smoothstep(.8, 1.2, glm::length(place - glm::dvec2(storm.x, storm.z)) / storm.radius);
+    return float(share);
 }
 // What an open sky takes from the weather: the haze of its visibility, and the wind that carries its clouds unless the
 // game moves them itself.
@@ -277,7 +286,7 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
     for (unsigned i = 0; i < veilShells; ++i) {
         const float depth = veilEdges[i + 1] - veilEdges[i], radius = std::sqrt(veilEdges[i] * veilEdges[i + 1]);
         const bool large = snow > .5 && i < 2;
-        const float count = float(columns) * (large ? .25f * float(i + 1) : 1.f), width = 6.2831853f * radius / count;
+        const float count = float(columns) * (large ? .75f : 1.f), width = 6.2831853f * radius / count;
         f.cells[2 * i] = {count, std::floor(.137f * float(i) * count), width, radius};
         f.cells[2 * i + 1] = {(n.rain + n.snow) * depth, 1 - std::exp(-float(real) * depth * width * row), large ? 1.f : 0.f, veilContrast[i]};
     }
@@ -294,7 +303,7 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
 inline constexpr unsigned shelterAcross = 768;
 inline constexpr float shelterWidth = 96, shelterStep = 8, shelterAbove = 400, shelterBelow = 112;
 inline constexpr unsigned shelterSquare = 8; // Texels along a square of the coarse map behind it.
-inline constexpr std::uint64_t shelterBytes = 64 + 2ull * shelterAcross * shelterAcross + 4ull * (shelterAcross / shelterSquare) * (shelterAcross / shelterSquare);
+inline constexpr std::uint64_t shelterBytes = 64 + 3ull * shelterAcross * shelterAcross + 4ull * (shelterAcross / shelterSquare) * (shelterAcross / shelterSquare);
 
 // How far what falls moves sideways for each metre of fall. Streets and walls slow the wind, and drops of all speeds
 // fall, so a map leans less than the streaks of a storm do.

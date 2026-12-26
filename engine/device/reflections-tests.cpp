@@ -274,6 +274,36 @@ int main() {
                    "control: a thickness of 0.3 m stops the ray on the box (dither " + std::to_string(dither) + ")");
         }
     }
+    // Wet ground. A ray may end up to 3 m behind the front of something, if that is as deep as it looks: a car, but no post,
+    // no leg of a bench and no wire, whether they stand alone or in front of a wall.
+    {
+        const auto wet = [&](const Scene& scene, glm::vec3 origin, glm::vec3 direction, bool water, float dither) {
+            const auto image = render(camera, scene, size);
+            auto c = constantsFor(camera, size);
+            if (water)
+                detail::reflectWet(c);
+            return detail::reflectionMarch(origin, glm::normalize(direction), c, size, dither, [&](int x, int y) { return image(x, y); });
+        };
+        const Box car{{-.9f, .3f, -4.6f}, {.9f, 1.3f, -.5f}}, leg{{-.03f, 0, -2.1f}, {.03f, .44f, -1.7f}}, close{{-20, 0, -4.5f}, {20, 20, -4}};
+        for (const float dither : {0.f, .5f, .9f}) {
+            const std::string at = " (dither " + std::to_string(dither) + ")";
+            // From the road below the car, 1.4 m behind its front, up to its underside.
+            const glm::vec3 road{.2f, .05f, -1.9f};
+            const auto below = [&](bool water) { return wet({true, {wall, car}}, road, {0, .5f, -1}, water, dither); };
+            const auto front = below(true);
+            expect(front.hit() && glm::length(front.pixel - pixelOf(camera, road, size)) < 6, "a wet road reflects the car above it" + at);
+            expect(!(glm::length(below(false).pixel - front.pixel) < 6), "control: a dry one looks through the front of the car" + at);
+            for (const auto& [thing, behind, name, direction] : {std::tuple{post, wall, "a post", glm::vec3(.5f, .12f, -.6f)},
+                                                                 {post, close, "a post close to a wall", glm::vec3(.5f, .12f, -.6f)},
+                                                                 {leg, wall, "the leg of a bench", glm::vec3(.4f, .03f, -.3f)}}) {
+                const glm::vec3 origin{-.35f, .2f, -2.8f};
+                const float beyond = (behind.hi.z - origin.z) / direction.z;
+                const auto hit = wet({true, {behind, thing}}, origin, direction, true, dither);
+                expect(hit.hit() && glm::length(hit.pixel - pixelOf(camera, origin + direction * beyond, size)) <= 3,
+                       std::string("a ray from wet ground passes behind ") + name + at);
+            }
+        }
+    }
     // A ray that leaves the image misses.
     {
         const auto image = render(camera, Scene{true, {wall}}, size);

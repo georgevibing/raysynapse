@@ -59,10 +59,11 @@ class AirVolume {
         if (shows)
             transition(list, *volume.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
-    // Before the first pixel shader that reads it.
+    // Before the first pass that reads it.
     void close(List& list) const {
         if (shows)
-            transition(list, *volume.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            transition(list, *volume.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
 
   private:

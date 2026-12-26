@@ -24,6 +24,7 @@ This is a **RaySynapse** C++23 real-time 3D game that builds for Windows Direct3
 - [main.cpp](main.cpp): rules, camera, light, and `Game::state(host::StateWriter&)` for your own state. [actions.hpp](actions.hpp): what the player can do (`enum class Do`). Ask `player.pressed(Do::jump)` or `player.stick(Do::move)`. `host::settings()` keeps what the player chose, and `host::saveOptions()` starts a `save::Store`.
 - [game.json](game.json): player model, actions, sky, sun, scenery, materials and HUD text. Unknown keys stop the build, so read [game.schema.json](game.schema.json) first.
 - [moves.hpp](moves.hpp): the animation graph. [raster.hpp](raster.hpp): quality profiles, light, effects, sun shadows (`cascades`, `sunDistance`), `autoExposure`, `bounceLight`, `fogTile`, `reflections` and bloom.
+- [skies.hpp](skies.hpp): fifteen skies with their weather, and a blend between any two. Nothing uses it until `main.cpp` includes it. See `docs/open-sky.md`.
 - `models/`: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz`, named without the folder in `game.json`. `levels/`: `.glb` levels from Blender, picked by `"level"`. `shaders/`, `fonts/`, `sounds/`: `sounds.play("jump")` plays `sounds/jump.wav`.
 - [CMakeLists.txt](CMakeLists.txt): `GAME_ACTIONS`, more C++ sources and `engine_stage_material(...)`.
 

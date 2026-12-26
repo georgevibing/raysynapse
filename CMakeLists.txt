@@ -73,6 +73,22 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND WIN32 AND ENGINE_BUILD_DEVICE)
     add_subdirectory(tools/light-shape)
 endif()
 
+# The skies and weathers that a new game can start with.
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
+    add_executable(starter-skies-tests tests/skies.cpp)
+    target_link_libraries(starter-skies-tests PRIVATE engine::render)
+    if(MSVC)
+        target_compile_options(starter-skies-tests PRIVATE /W4 /WX /utf-8 /permissive-)
+    else()
+        target_compile_options(starter-skies-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    if(EMSCRIPTEN)
+        target_link_options(starter-skies-tests PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
+        set_target_properties(starter-skies-tests PROPERTIES SUFFIX ".cjs")
+    endif()
+    add_test(NAME starter-skies-tests COMMAND starter-skies-tests)
+endif()
+
 # What a new game writes on the player's computer.
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND WIN32 AND TARGET engine-save AND TARGET engine-input)
     add_executable(starter-keep-tests tests/keep.cpp)
