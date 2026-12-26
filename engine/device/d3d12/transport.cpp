@@ -2928,12 +2928,12 @@ struct Pipeline::Impl {
             const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
             const auto airs = detail::airTable(fogged ? fog.froxelBytes(size) : 0,
                                                {clear ? detail::airFarBytes : 0, shade ? detail::cloudShadowBytes : 0,
-                                                wetted && packet.weather.shelter ? detail::shelterBytes : 0, wetted ? detail::groundBytes : 0,
+                                                falling.ready() && packet.weather.shelter ? detail::shelterBytes : 0, wetted ? detail::groundBytes : 0,
                                                 misty ? sizeof(detail::WeatherMediumFrame) : 0});
             air.begin(context, list, airs, fogged, &slot);
             if (shade)
                 list.CopyBufferRegion(&air.buffer(), 8ull * airs.at[std::size_t(detail::AirPart::clouds)], shade, 0, detail::cloudShadowBytes);
-            if (wetted || misty) {
+            if (wetted || misty || (falling.ready() && packet.weather.shelter)) {
                 auto work = packet.weather;
                 work.medium.air.more.w = fogged ? effects.fog.distance : 0.f;
                 work.medium.ambient += glm::vec4(exposed.ambient + (hasEnvironment ? fogSky * effects.environmentScale : glm::vec3(0)), 0);
@@ -3479,7 +3479,7 @@ struct Pipeline::Impl {
             rain.frame.ambient = {exposed.ambient * gain, gain * (opened ? frame.reserved[0].w : effects.environmentScale)};
             for (unsigned i = 0; hasEnvironment && i < 4; ++i)
                 rain.frame.around[i] = {skyAround[i], 0};
-            WeatherPass::Lights in{.frame = base, .pageTable = localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES,
+            WeatherPass::Lights in{.frame = base, .pageTable = localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES, .air = air.address(),
                                    .lights = localData.Get(), .normals = surface(*raster, NORMALS, offscreen).Get()};
             if (shadowDepth) {
                 in.pageAtlas = shadowDepth.Get();
@@ -3487,7 +3487,7 @@ struct Pipeline::Impl {
             }
             if (opened)
                 in.around = &openSky.shares();
-            falling.drops(context, list, rain, in, feedback, linearTarget, outputSlot, &slot);
+            falling.drops(context, list, rain, in, feedback, linearTarget, &slot);
         }
         if (defocused) {
             const TimedPass pass(list, "Focus blur");

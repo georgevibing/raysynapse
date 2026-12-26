@@ -40,8 +40,12 @@ void csSquares(uint3 id:SV_DispatchThreadID) {
 #include "medium.slang"
 #include "air-light.slang"
 #include "air-lamps.slang"
-[[vk::binding(12,0)]] StructuredBuffer<uint2> shelterMap : register(t8);
-#define SHELTER_MAP shelterMap
+// The air of the view, for the map of shelter and what the clouds leave of the sun. See fog.slang.
+[[vk::binding(12,0)]] StructuredBuffer<uint2> airOfView : register(t8);
+#define FOG_PASS 1
+#define AIR_DATA airOfView
+#define SHELTER_MAP airOfView
+#include "fog.slang"
 #include "weather-wind.slang"
 #include "weather-shelter.slang"
 float dropOpen(float3 p);
@@ -51,10 +55,11 @@ float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g);
 #endif
 #include "weather-drops.slang"
 #ifdef DROPS_COMPUTE
-float dropOpen(float3 p) { return drops.splash.w>0.?shelterDrop(shelterRead(0u),p):1.; }
+float dropOpen(float3 p) { return airHas(AIR_SHELTER)?shelterDrop(shelterRead(airPart(AIR_SHELTER)),p):1.; }
 // Where what falls through a place on the level of the map ends.
 float3 dropGround(float2 xz) {
-    Shelter s=shelterRead(0u);
+    if(!airHas(AIR_SHELTER)) return float3(xz.x,-1e6,xz.y);
+    Shelter s=shelterRead(airPart(AIR_SHELTER));
     float2 q=shelterPlace(s,float3(xz.x,s.level,xz.y));
     if(any(q<0.) || any(q>=float(s.across))) return float3(xz.x,-1e6,xz.y);
     float y=shelterHeight(s,int2(q));
@@ -67,6 +72,7 @@ float3 dropAround(float3 n) {
 // Sun and lamps on their way through a drop toward the eye.
 float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g) {
     float3 sun=airSun(), sum=0.;
+    [branch] if(any(sun>0.) && airHas(AIR_CLOUDS)) sun*=cloudSun(p,airPart(AIR_CLOUDS));
     [branch] if(any(sun>0.)) sum=singleScatter(sun*fogSun(p),0.,1.,1.,dot(way,frame.direction.xyz),g);
     float3 d=frame.pointPosition.xyz-p;
     [branch] if(any(frame.pointIntensity.rgb>0.) && dot(d,d)>0.) {
