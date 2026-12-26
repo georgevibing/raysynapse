@@ -26,7 +26,7 @@ struct CloudFrame {
     float4 drift;     // xy: how far the air has moved since the last frame, along x and z. z: how far billows have risen, wrapped at 24 km. w: unused.
     float4 eye;       // xy: the camera in the air frame. z: columns along the side of a near box. w: number of near boxes.
     float4 nearRise;  // x: lowest height of the near boxes. y: their height. z: power of the spacing. w: heights, 1 + 3 n.
-    float4 near[3];   // xy: add to the air frame for this box. z: its width. w: the largest distance that it knows.
+    Rows<3> near;     // xy: add to the air frame for this box. z: its width. w: the largest distance that it knows.
     float4 farPlace;  // xy: add for the finer far map. z: its width. w: texels along a side.
     float4 farWide;   // The same for the wider one.
     float4 highPlace; // The same for cloudHigh.
@@ -43,7 +43,7 @@ struct CloudFrame {
     float4 rain;      // x: millimetres an hour below the thick clouds. y: extinction of an anvil. z: heaps.x that covers as much as heaps
                       // can. w: how much of the clouds are heaps, for the map.
     float4 map;       // Share of the ground with clouds, from the caller. xy: add to the air frame. z: width. w: how much it counts.
-    float4 storms[8]; // Two for each of four: x and z in the air frame, radius, age 0 to 1; top, length of the anvil, rain, seed.
+    Rows<8> storms;   // Two for each of four: x and z in the air frame, radius, age 0 to 1; top, length of the anvil, rain, seed.
 };
 [[vk::binding(1,0)]] ConstantBuffer<CloudFrame> cloud : register(b1);
 [[vk::binding(2,0)]] SamplerState smooth : register(s0);

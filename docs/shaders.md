@@ -4,9 +4,15 @@ Change how a mesh looks, or move its vertices, with one Slang file. The stock li
 
 ## Use it
 
+[C++](#use-it-in-c) and [TypeScript](#use-it-in-typescript) games take the same `.slang` file.
+
+<!-- C++ -->
+
 The [starter project](../examples/starter/README.md) has a [toon](../examples/starter/template/shaders/toon.slang), a [dissolve](../examples/starter/template/shaders/dissolve.slang) and a [wobble](../examples/starter/template/shaders/wobble.slang) shader running on your own model. The wobble [moves the vertices](#move-the-surface).
 
 **Vertex motion is a material choice.** The starter already sets `q.shaders = looks::shaders;` in `raster.hpp`. No tier or Effects switch controls it. Stage `engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)` and select wobble with 3. Use 1 to restore the ordinary material. In your loop supply the same shader list and a matching material shader index and displacement bound. Motion cannot be inferred safely because an understated bound clips the moving silhouette.
+
+<!-- /C++ -->
 
 ### Draw stripes
 
@@ -24,6 +30,10 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
     return lit;
 }
 ```
+
+<!-- C++ -->
+
+### Use it in C++
 
 Compile it with your player.
 
@@ -45,9 +55,28 @@ material.shader = 0;                        // Index into quality.shaders. -1 is
 material.parameters = {6, time * .2f, 0, 0}; // Your four numbers. Change them on any frame.
 ```
 
-Pass time through `parameters`. Set `DrawStyle::parameters` in the draw policy instead to give two objects with one material different values.
+Pass time through `parameters`. To give one copy its own numbers use [`Stage::parameters`](stage.md), or `DrawStyle::parameters` in a draw policy.
 
-With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set `Quality::pageFilter` to another one, name it, for example `FILTERS compact` or `FILTERS soft compact hard`, and also call `engine_stage_page_filters(my_player)` for the stock surfaces.
+For another `Quality::pageFilter` than soft add `FILTERS compact` or `FILTERS soft compact hard`, and call `engine_stage_page_filters(my_player)`.
+
+<!-- /C++ -->
+
+### Use it in TypeScript
+
+Keep your shaders in `src/`. The file `stripes.slang` makes the shader `stripes`. This compiles all of them into `public/shaders.json`. The first time it fetches the compiler, about 60 MB.
+
+```sh
+npx raysynapse shaders            # Add --watch while you work on one.
+```
+
+```ts
+const renderer = await createRenderer({ canvas, shaders: './shaders.json' });
+const banner = renderer.createShape('box', { size: [2, 1, 0.05], material: { shader: 'stripes', parameters: [6, 0, 0, 0] } });
+const [left, right] = [-1.5, 1.5].map((x) => renderer.spawn(banner, { position: [x, 1, 0] }));
+renderer.start((seconds, time) => { right.parameters = [6, time * 0.2, 0, 0]; }); // One copy alone. The other keeps the numbers of its material.
+```
+
+On a loaded model set `model.material('Cloth').shader = 'stripes'`. Null gives the stock surface back. Run the command again after an update of the package.
 
 ### What the functions receive
 
@@ -69,11 +98,11 @@ With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set
 | `emissive` | Linear radiance |
 | `baked` | Scales the bounce of [baked light](baked-light.md#switch-the-lights-off). It starts at 1. Other light ignores it |
 
-`view` points from the surface to the camera. `lit` is linear light already multiplied by the exposure, before fog and tone mapping. A white unlit surface at an exposure of 2 arrives as 2. Compare it with values you scale the same way.
+`view` points from the surface to the camera. `lit` is linear light already multiplied by the exposure, before fog and tone mapping. A white unlit surface at an exposure of 2 arrives as 2.
 
 ### Look behind the surface
 
-Ask what stands behind a pixel, for water that gets darker with depth, foam, heat haze, a force field or a soft edge.
+Ask what stands behind a pixel, for water, foam, heat haze, a force field or a soft edge.
 
 ```hlsl
 float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit) {
@@ -94,22 +123,28 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
 | `depth` | Metres that it lies below the surface, straight down. `saturate(1 - behind().depth / .1)` is a line of foam ten centimetres deep |
 | `position` | Its place in the world |
 
-Both work in `materialSurface` too, so foam takes light and shadow like any colour. What stands in front of the surface never shows in it. In a shadow pass everything is far away and black. Set `blend` on the material of water, or its ground lies in shadow. See the [lake recipe](recipes/clear-water.md).
+Both work in `materialSurface` too. In a shadow pass everything is far away and black. Set `blend` on the material of water, or its ground lies in shadow. See the [lake recipe](recipes/clear-water.md).
 
 ### Keep glass, cloth and lacquer
 
-Add `LOBES` for a material that also has [lobes](surfaces.md#glass-cloth-and-brushed-metal), such as frosted glass.
+A material can also have [lobes](surfaces.md#glass-cloth-and-brushed-metal), such as frosted glass. For TypeScript write `// raysynapse: lobes` on a line of its own in the shader.
+
+<!-- C++ -->
+
+In C++ add `LOBES` and set `Quality::lobes`.
 
 ```cmake
 engine_stage_lobes(my_player)
 engine_stage_material(my_player NAME frost SOURCE shaders/frost.slang LOBES)
 ```
 
-Set `Quality::lobes`. `materialSurface` then changes what the glass or cloth starts from, and `lit` holds the result with what shows through it.
+<!-- /C++ -->
+
+`materialSurface` then changes what the glass or cloth starts from, and `lit` holds the result with what shows through it.
 
 ### Move the surface
 
-Add a third function to move vertices on the GPU, for water, cloth in the wind, a pulse or a squash.
+Add a third function to move vertices on the GPU, for waves, cloth in the wind or a pulse.
 
 ```hlsl
 // parameters: x = height, y = radians per unit, z = radians per second, w = phase.
@@ -119,7 +154,11 @@ void materialVertex(MaterialVertexInput i, inout MaterialVertex v) {
 }
 ```
 
-Stage it with `VERTEX`, and declare how far it can move a vertex on the material.
+Declare on the material how far it can move a vertex. In TypeScript that is `displacement: 0.25` beside `shader`.
+
+<!-- C++ -->
+
+In C++ also stage it with `VERTEX`.
 
 ```cmake
 engine_stage_material(my_player NAME waves SOURCE shaders/waves.slang VERTEX)
@@ -131,10 +170,12 @@ material.parameters = {.25f, 3.1416f, 3, 0};
 material.displacement = .25f; // In mesh units, like the function. Culling and shadows grow by it.
 ```
 
-- **Units.** The function works in the units of the mesh, before the draw's world transform. Declare `Material::displacement` in the same units, from 0 to 10000. A model drawn at a scale of 0.01 needs its reach and lengths divided by 0.01 to move by metres, as in the [starter's looks.hpp](../examples/starter/template/looks.hpp).
+<!-- /C++ -->
+
+- **Units.** The function and `Material::displacement` use the units of the mesh, before the draw's world transform. For a model drawn at a scale of 0.01 divide lengths in metres by 0.01, as the [starter's looks.hpp](../examples/starter/template/looks.hpp) does.
 - **Keep the surface closed.** Derive the offset from `position`, `time` and `parameters` only. An offset along `normal` or from `uv` opens a crack at every hard edge and seam.
-- **Keep the normal yourself.** `MaterialVertex` starts with the posed `position`, `normal` and `tangent`. Change them in mesh space. The engine does not recompute the normal. [wobble.slang](../examples/starter/template/shaders/wobble.slang) shows how to turn it with the shape.
-- **Every pass sees the same shape.** The function runs after skinning and morphs. Shadows and motion vectors follow the moved surface.
+- **Keep the normal yourself.** The engine does not recompute it. [wobble.slang](../examples/starter/template/shaders/wobble.slang) turns it with the shape.
+- **Every pass sees the same shape.** The function runs after skinning and morphs, and shadows follow it.
 
 | `MaterialVertexInput` | Meaning |
 | --- | --- |
@@ -146,34 +187,37 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 
 ## Cost
 
-- **Programs.** Every shader adds GPU programs. A save can exceed two seconds. A browser game waits only for the shaders that its scene shows at the start. If a new model needs another too soon, the page can stand still for two seconds, so keep one model with it in the scene.
+- **Programs.** Every shader adds GPU programs. A save can exceed two seconds. A browser game waits only for the shaders that its scene shows at the start. A new one can hold the page for two seconds, so keep one model with it in the scene.
 - **Later visits.** If no material changes its `shader`, `blend` or `doubleSided` in play, set `Quality::fixedMaterials`. The browser then compiles and stores only what the scene draws. [Measurements](progress.md#start-a-later-visit-sooner).
-- **Looking behind.** A view that shows such a surface copies its solid scene once. [Glass](surfaces.md#glass-cloth-and-brushed-metal) shares the copy. It takes 30 MB at 1920 × 1080. `behindAlong` reads some 20 pixels, `behind` far fewer. [Measurements](progress.md#look-behind-a-surface).
+- **Looking behind.** A view that shows such a surface copies its solid scene once. [Glass](surfaces.md#glass-cloth-and-brushed-metal) shares the copy. It takes 30 MB at 1920 × 1080. `behind` reads a few pixels, `behindAlong` some 20, up to 230 behind objects. In a lake over half the picture that adds 1.6 to 2.5 ms. [Measurements](progress.md#look-behind-a-surface).
 - **Lobes.** With `LOBES` a browser loads about 0.2 MB more for each shader, and as much again with light probes.
+- **TypeScript.** The first shader adds about 40 kB to the download, compressed, and each more about 10.
 - **Holes.** The GPU skips the hidden parts of a surface before your shader runs, unless its file or one it includes says `discard`. To keep this, cut holes with `s.alpha` and set `cutoff` on the material. In the browser this covers materials without a `cutoff`, on Apple and NVIDIA GPUs, and on Apple GPUs only shaders without a vertex function. [Measurements](progress.md#skip-hidden-surfaces-with-your-own-shaders).
 - **Shadow pages.** Cached shadow pages redraw when the parameters, material factors or map indices change. Maps replaced with `setMaterialMaps` redraw them too.
 - **Moving surfaces.** A moving draw runs the function twice in the camera pass and once in each shadow pass. While its time or parameters change, the shadow pages around it redraw every frame.
 
 ## Limits
 
-- **Photometric raster Pipeline only.** The forward `Device` draws the stock surface, ignores `shader` and draws the rest shape.
+- **Photometric raster Pipeline only.** The forward `Device` draws the stock surface in its rest shape.
 - **Unsupported combinations.** The Pipeline rejects `Quality::shaders` together with ray tracing, the sky atmosphere, sample-rate cutouts, joint filtering or the experimental lighting options. `Quality::computeBend` cannot be combined with a moving shader. The message names the conflict.
 - **16 shaders.** Names take lowercase letters, digits and underscores, up to 32 characters. `Quality::lobes` takes one of the 16.
-- **Reserved name.** `terrain_layers` is the engine's [terrain layer program](terrain.md#layers). `engine_stage_material` refuses it. Stage it with `engine_stage_terrain_layers`.
-- **Lobes.** Without `LOBES` your shader draws alone, without the glass or sheen of its material. With it, [skin](skin.md) gets the softer edge and never the blur, an [iris](eyes.md) keeps its own colour, and a [coat with its own roughness](surfaces.md#car-paint-and-lacquer) keeps its own smooth surface, whatever normal your shader sets. Such a shader cannot read `Quality::hostPictures`.
+- **Reserved name.** `terrain_layers` is the engine's [terrain layer program](terrain.md#layers). Stage it with `engine_stage_terrain_layers`.
+- **Lobes.** Without `LOBES`, or its line in TypeScript, your shader draws alone, without the glass or sheen of its material. With it, [skin](skin.md) gets the softer edge and never the blur, an [iris](eyes.md) keeps its own colour, and a [coat with its own roughness](surfaces.md#car-paint-and-lacquer) keeps its own smooth surface, whatever normal your shader sets. Such a shader cannot read `Quality::hostPictures`.
 - **Only the solid scene lies behind.** `behind` finds solid surfaces and the fire behind them, not glass, smoke in front or other blended surfaces. A blended surface and glass find a solid one that looks behind itself. Two solid ones do not find each other.
-- **What the picture does not show is a guess.** Behind an object and past the edge of the picture the colour comes from beside it. Water can show a darker or paler column above a stone or a post that stands in it, and smears along the lower edge of the picture. Fewer `metres` keep the smear short.
+- **What the picture does not show is a guess.** Behind an object and past the edge of the picture the ground goes on from what shows beside. Thin lines or dark patches can stay.
 - **Mirrored views.** In a [flat mirror](reflections.md) a solid surface draws as if nothing lay behind it, and a blended one is left out.
-- **Shadow passes have no view direction.** A `discard` that depends on the camera is not supported. For a hole that follows the player use [cutaways](cutaways.md).
-- **Fine normal maps.** `Effects::filterNormals` softens them, but the pass that averages sun highlights inside a pixel runs only on the stock surface. Very fine maps can sparkle more.
-- **Picking uses the rest shape.** So do [`game::Picker`](gameplay.md) and the CPU bounds. For a hit that follows the surface, evaluate the same offset on the CPU at the hit point.
+- **Shadow passes have no view direction.** For a hole that follows the player use [cutaways](cutaways.md).
+- **Fine normal maps.** Very fine maps can sparkle more than on the stock surface. `Effects::filterNormals` softens them.
+- **Picking uses the rest shape.** So do [`game::Picker`](gameplay.md) and the CPU bounds. For a hit that follows the surface, compute the same offset on the CPU.
 - **Animated texture coordinates** have no separate geometric velocity.
 
 ## When it fails
 
 | Message | What to do |
 | --- | --- |
-| A compiler error in your `.slang` file | Fix the named line. The build stops before the player links |
+| A compiler error in your `.slang` file | Fix the named line. The build stops before the player links, and `npx raysynapse shaders` keeps the file of before |
+| "The surface shaders were compiled for another version" | Run `npx raysynapse shaders` again after an update of the package |
+| "... asks for the surface shader ..., which this game does not have" | Correct the name in `material.shader`, or compile the new file |
 | A shader file is missing at startup | Add `engine_stage_material` with the same name and rebuild. For compact or hard shadow pages also list the filter and call `engine_stage_page_filters` |
 | "Use at most 16 host shaders" | Merge related looks and choose between them with a parameter |
 | "Material shader index is outside Quality::shaders" | Use -1 or an index into `Quality::shaders` |
@@ -187,7 +231,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 - **The water is black.** Nothing solid lies behind it, or the shader multiplies by a distance of `BEHIND_FAR`. Give the lake a bed.
 - **The ground under the water is dark.** The water throws a shadow. Set `blend` on its material.
 - **A moving surface pops out of view or loses its shadow.** It moves further than `Material::displacement` declares, which is a host error. Declare more.
-- **After a teleport or a time jump.** Set `ViewInput::cut` when you teleport the camera or jump the time. Use a changed history stamp to invalidate a surface when its material jumps.
+- **After a teleport or a time jump.** Set `ViewInput::cut`. When a material jumps, change the history stamp of its surface.
 - **Turn it off.** Leave `Quality::shaders` empty. The output is then identical to a build without it.
 
 [Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md) · [How it works](engineering/how-it-works.md#your-own-shaders)

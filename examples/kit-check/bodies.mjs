@@ -13,6 +13,7 @@
 //  - along the edge between a body and its shadow no more blocks differ than with detail levels;
 //  - with room for 1 MiB of clusters nothing is left out: the body covers at least 90% of the pixels that it covers whole;
 //  - what clusters cannot draw looks as ever, and the state says why;
+//  - a model that streams counts once its pieces and its images are there. The images always come last;
 //  - a browser compiles nothing for bodies alone, and gives them no graphics memory beside a still model;
 //  - with the joints of the frame before, the first limit fails.
 // The first limit is not met: up to 40 single pixels along edges and cut-out holes differ by more. The clusters round their
@@ -207,6 +208,7 @@ export function check(dir) {
   const grew = [0, 1, 2].map((i) => states[`begin-${i}`].working);
   if (!browser && !(grew[0] < grew[1] && grew[1] < grew[2])) failures.push(`The memory of the first clusters comes in one frame: ${grew.join(', ')} bytes`);
   if (states.stream?.waiting) failures.push(`stream: ${states.stream.waiting} pieces never came`);
+  if (states.stream && states.stream.blurred !== 0) failures.push(`stream: ${states.stream.blurred} images still draw without their finest levels`);
   if (browser) { // What it does not draw costs nothing.
     console.log(`programs         ${made.near} with clusters, ${made.default} by default, ${made['default-levels']} without. ${states.near.used} bytes of a body, ${states.beside.used} and ${states['default-beside'].used} beside a still model`);
     if (made.default !== made['default-levels'] || !(made.near > made['near-levels'])) failures.push('Bodies alone compile the programs of clusters');

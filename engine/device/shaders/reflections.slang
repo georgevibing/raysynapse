@@ -1,5 +1,11 @@
 // Trace the last resolved frame in its original unjittered camera. Its alpha stores
 // axial depth in metres. A moving source is one frame late. See docs/reflections.md.
+// Whether water lies on surfaces, for the programs that know the weather.
+#if defined(TRANSPORT) && !defined(OPEN_AIR)
+#define REFLECT_WET false
+#else
+#define REFLECT_WET (reflection.march.y<0.)
+#endif
 struct ReflectionConstants {
     Transform source;     // World to the previous unjittered clip space.
     float4 eye;           // xyz previous eye, w 1 / previous pre-exposure.
@@ -97,8 +103,8 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
     float span=max(abs(delta.x),abs(delta.y));
     float pixels=span*sEnd;
     if(!(pixels>=1) || !(sEnd>0)) return none;
-    uint refinements=uint(abs(reflection.march.y));
-    steps=min(steps,uint(ceil(pixels))); // Never two in one pixel.
+    uint refinements=REFLECT_WET ? uint(-reflection.march.y) : uint(reflection.march.y);
+    if(REFLECT_WET) steps=min(steps,uint(ceil(pixels))); // Never two in one pixel.
     float s0=min(sEnd,1.5/pixels*sEnd);
     float stride=(sEnd-s0)/float(steps);
     float thickness=reflection.limits.z;
@@ -239,7 +245,7 @@ ReflectionHit hierarchicalMarch(float3 origin,float3 direction,float2 extent,flo
 }
 
 // A film of water from the weather. It covers whole streets, so it takes half the steps. See groundCover.
-bool reflectFilm(float rough) { return reflection.march.y<0. && rough>=.12 && rough<.2; }
+bool reflectFilm(float rough) { return REFLECT_WET && rough>=.12 && rough<.2; }
 // Mirrors detail::reflectionFade and detail::reflectionLevel.
 float reflectFade(float2 pixel,float2 extent,float travelled,float rough) {
     float2 uv=pixel/extent;
@@ -299,14 +305,14 @@ float4 reflectTrace(float3 origin,float3 n,float3 v,float rough,float2 fragment)
         // over the cone's disc, a stratified radius and golden-angle turns, rotated each frame.
         float turn=frac(dither*7.3123);
         // Where water dries, whole streets are half rough. One ray that turns with each frame has the same mean.
-        uint rays=reflection.march.y<0.?1u:4u;
+        uint rays=REFLECT_WET?1u:4u;
         [loop] for(uint k=0;k<rays;k++) {
             float u=frac((float(k)+.5)*.25+dither);
             float angle=6.2831853*frac(float(k)*.618034+turn);
             float3 d=unit(direction+alpha*sqrt(u)*(cos(angle)*side+sin(angle)*up));
             // A ray below the surface sees nothing: it keeps the environment's share.
             [branch] if(dot(d,n)>.01)
-                sum+=reflectRay(origin,d,extent,frac(dither+.37*float(k)),max(1u,steps/2),rough,.5*alpha)/float(rays);
+                sum+=(REFLECT_WET?1.:.25)*reflectRay(origin,d,extent,frac(dither+.37*float(k)),max(1u,steps/2),rough,.5*alpha);
         }
     }
     [branch] if(!(sum.a>0)) return 0;

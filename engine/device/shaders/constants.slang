@@ -17,8 +17,9 @@ struct Constants {
     float4 spare[4];
 };
 [[vk::binding(0,0)]] ConstantBuffer<Constants> frame : register(b0);
-// The camera programs that know the air of the open sky, clouds and weather. See fog.slang.
-#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY)
+// The camera programs that know the air of the open sky, clouds and weather. See fog.slang. On Windows they are programs
+// of their own, SKY and WEATHER, and all others stay as they are. The browser leaves the same code out without PART_AIR.
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY) && (defined(WEB) || defined(SKY) || defined(WEATHER))
 #define OPEN_AIR 1
 #endif
 // What a camera program holds, one bit each. detail::cameraParts in transport.hpp picks them for a
@@ -40,19 +41,22 @@ static const uint PART_CONTACT=16384u; // Contact shadows of the sun. See contac
 static const uint PART_CONTACT_LAMPS=32768u; // And those of lamps. See lampContact.
 static const uint PART_SURFACE=4096u; // The reflection pass alone: only the surface it records. No other frame has it.
 static const uint PART_WEATHER=65536u; // Wet, snowy and dusty surfaces. See weather-ground.slang. Never on without a frame that needs it.
+static const uint PART_AIR=131072u; // The clear air, clouds and weather in front of surfaces. Never on without Quality::openSky or Quality::weather.
 static const uint PART_LAYERS=32768u; // A layer of the picture. With PART_SURFACE nothing else. See layerParts.
 #ifdef WEB
 [[vk::constant_id(14)]] const uint cameraParts = 61407u;
 #else
 #ifdef WEATHER
-static const uint weatherParts = PART_WEATHER;
+static const uint airParts = PART_AIR|PART_WEATHER;
+#elif defined(SKY)
+static const uint airParts = PART_AIR;
 #else
-static const uint weatherParts = 0u;
+static const uint airParts = 0u;
 #endif
 #ifdef SURFACE_ONLY
-static const uint cameraParts = 13571u|weatherParts; // detail::surfaceParts of all.
+static const uint cameraParts = 13571u|airParts; // detail::surfaceParts of all.
 #else
-static const uint cameraParts = 61407u|weatherParts;
+static const uint cameraParts = 61407u|airParts;
 #endif
 #endif
 bool holds(uint part) { return (cameraParts&part)!=0u; }

@@ -524,9 +524,41 @@ What counts as visible was written down before the first picture. Take the diffe
 | Frame 52, to clusters | 6.14 | 5.14, 7.20, 4.58 | 5.14, 7.20, 4.58 |
 | Frame 503, back | 1.39 | 1.12, 1.19, 1.56 | 2.62, 2.47, 2.77 |
 
-**A review without names.** A reviewer got the three films as A, B and C and did not know which was which. Nothing pops, jumps, is missing or doubled in any of them, and no shadow jumps. The film by the rule and the one from simpler versions could not be told apart. Every triangle won "by a hair", because of small dark dashes on the trousers in the other two: 3 to 8 pixels long, 8 to 14 of 255 darker than the cloth and fixed to it. They are at the lower leg in frames 170 to 296 and at the thigh in 276 and 336. Both films have them, so clusters are not the cause. It is open. The reviewer looked at single frames and strips and not at a film at real speed, and the bodies hardly move. So neither of these is judged.
+**A review without names.** A reviewer got the three films as A, B and C and did not know which was which. Nothing pops, jumps, is missing or doubled in any of them, and no shadow jumps. The film by the rule and the one from simpler versions could not be told apart. Every triangle won "by a hair", because of small dark dashes on the trousers in the other two: 3 to 8 pixels long, 8 to 14 of 255 darker than the cloth and fixed to it. They are at the lower leg in frames 170 to 296 and at the thigh in 276 and 336. Both films have them, so clusters are not the cause. [The shadow is](#dark-dashes-on-cloth). The reviewer looked at single frames and strips and not at a film at real speed, and the bodies hardly move. So neither of these is judged.
 
 **Neither change is visible by the measure either.** The 5 to 7 codes at frame 52 lie at the left edge and are there without clusters too. The film does not show a change with bodies far away, because it does not happen with this crowd: at 56 m the simpler versions of 24 drivers still have 798,000 triangles.
+
+### Dark dashes on cloth
+
+26 December 2026 · RTX 4090, Direct3D 12 · 1920 × 1080 · The film and the group in the town
+
+**Cause.** The shadow in the sun's pages comes from a simpler version of the body. A page takes the simplest version that is at most one texel wrong. The receiver steps half a texel towards the sun before it looks the shadow up. So where a version bulges by more than half a texel, the body shades its own cloth. The picture of the camera plays no part: with every triangle in the picture the dashes stay, and with every triangle in the shadow they go.
+
+Pixels more than 6 of 255 darker than with every triangle, in a square of 40 pixels around the place:
+
+| Shadow from | Frame 212 | 258 | 276 | 336 | Triangles of the bodies in the pages |
+|---|---|---|---|---|---|
+| Versions up to 1 texel wrong, as today | 15 | 12 | 16 | 38 | 2.46 M |
+| Up to half a texel | 0 | 0 | 0 | 0 | 3.94 M |
+| Up to a quarter | 0 | 0 | 0 | 0 | 5.39 M |
+| Every triangle | 0 | 0 | 0 | 0 | |
+
+**Half a texel is not the default, because it costs too much.** The limit was 1% of the frame. Medians in ms, two to four runs in turns, today against half:
+
+| Row | Shadows, today | Half | Whole frame, today | Half |
+|---|---|---|---|---|
+| 24 bodies near, from clusters | 0.22 | 0.34 | 2.12 | 2.64 |
+| 24 bodies near, from versions | 0.21 | 0.33 | 2.96 to 3.28 | 3.08 to 3.09 |
+| The town, versions: street | 0.46 | 0.64 | 1.36 | 1.53 |
+| Roofs | 0.44 | 0.60 | 2.05 | 2.22 |
+| Close | 0.24 | 0.31 | 1.05 | 1.21 |
+| The town, clusters, 2 texels against 1: street | 0.38 | 0.54 | 1.30 | 1.45 |
+| Roofs | 0.36 | 0.51 | 1.66 | 1.82 |
+| Close | 0.24 | 0.32 | 1.08 | 1.23 |
+
+With bodies from clusters most of the added time lies outside the shadow pass. Only the shadow still needs posed vertices there, and a finer version has more of them. That is the likely reason. It was not measured alone.
+
+A larger step of the receiver was not tried. It lifts shadows off their contact, which people see more easily. The entry is [parked](../roadmap.md#parked-issues) until bodies cast from clusters.
 
 ### Traced shadows of a crowd
 

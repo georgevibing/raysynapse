@@ -66,6 +66,21 @@ struct Shot {
     std::string state = "null";
 };
 
+// Hands over the finer levels of the images some frames after all the pieces of the meshes, whatever the disk does.
+// A picture that waits for the pieces alone then has blurred images every time.
+struct Late : render::clusters::Source {
+    std::shared_ptr<Source> from;
+    std::vector<std::uint64_t> levels; // Where they start in the file.
+    int frames = 3; // Until they come.
+    explicit Late(std::shared_ptr<Source> file) : from(std::move(file)) {}
+    void ask(std::uint64_t at, std::uint32_t words) override { from->ask(at, words); }
+    State take(std::uint64_t at, std::vector<std::uint32_t>& out) override {
+        return frames > 0 && std::ranges::find(levels, at) != levels.end() ? State::reading : from->take(at, out);
+    }
+    void drop(std::uint64_t at) override { from->drop(at); }
+    [[nodiscard]] std::string error() const override { return from->error(); }
+};
+
 struct Check {
     fs::path shaders, models;
     std::string canvas = "#view", rig;
@@ -74,6 +89,7 @@ struct Check {
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::unique_ptr<stage::Stage> place;
     std::vector<stage::Object> bodies;
+    std::vector<std::shared_ptr<Late>> files; // Of the models that stream.
     std::vector<Shot> shots;
     std::vector<std::vector<glm::mat4>> before; // The matrices of every draw a frame ago, for Trick::late.
     int drawn = 0, waited = 0;
@@ -170,16 +186,23 @@ struct Check {
         const std::vector<char> bytes(std::istreambuf_iterator<char>(file), {});
         if (bytes.empty())
             throw std::runtime_error("No file " + path.string());
-        std::shared_ptr<render::clusters::Source> from;
-        if (name.contains("-s."))
-            from = assets::openPages(fs::path(path).replace_extension(".pages"));
-        return place->load(std::as_bytes(std::span(bytes)), name, std::move(from));
+        if (!name.contains("-s."))
+            return place->load(std::as_bytes(std::span(bytes)), name);
+        const auto late = files.emplace_back(std::make_shared<Late>(assets::openPages(fs::path(path).replace_extension(".pages"))));
+        const auto model = place->load(std::as_bytes(std::span(bytes)), name, late);
+        for (const auto& image : place->scene().textures)
+            if (image.finer && image.finer->source == late)
+                for (const auto* some : {&image.finer->away, &image.finer->bc7})
+                    for (const auto& level : *some)
+                        late->levels.push_back(level.at);
+        return model;
     }
     void begin(const Shot& shot) {
         const auto& look = shot.look;
         pipeline = nullptr;
         bodies.clear();
         before.clear();
+        files.clear();
         place = std::make_unique<stage::Stage>(stage::Budget{}, look.gpu ? stage::Skin::gpu : stage::Skin::cpu);
         const auto plate = load("plate.pack");
         (void)place->spawn(plate);
@@ -270,13 +293,18 @@ struct Check {
         text << R"({"technique":")" << (s.technique == gpu::GeometryTechnique::clusters ? "clusters" : s.technique == gpu::GeometryTechnique::levels ? "levels" : "off")
              << R"(","reason":")" << s.reason << R"(","draws":)" << s.draws << R"(,"triangles":)" << s.triangles
              << R"(,"used":)" << s.used << R"(,"working":)" << s.working << R"(,"missing":)" << s.missing << R"(,"waiting":)" << s.waiting << R"(,"coarser":)" << s.coarser << R"(,"full":)" << (s.full ? "true" : "false");
+        if (look.streams)
+            text << R"(,"blurred":)" << place->images().waiting;
         if (look.rays)
             text << R"(,"rays":")" << (pipeline->rayShadows().drawn ? "" : pipeline->rayShadows().reason) << '"';
         text << '}';
         shot.state = text.str();
-        if (look.streams && s.waiting && drawn + 1 == FRAMES) {
+        if (!s.waiting && drawn + 1 == FRAMES)
+            for (const auto& file : files)
+                --file->frames;
+        if (const auto blurred = place->images().waiting; look.streams && (s.waiting || blurred) && drawn + 1 == FRAMES) {
             if (++waited > 12000)
-                throw std::runtime_error(shot.name + ": " + std::to_string(s.waiting) + " pieces are still on their way");
+                throw std::runtime_error(shot.name + ": " + std::to_string(s.waiting) + " pieces and the levels of " + std::to_string(blurred) + " images are still on their way");
             return true;
         }
         waited = 0;

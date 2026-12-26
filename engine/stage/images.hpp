@@ -20,7 +20,9 @@ namespace engine::stage {
 // The images that stream. See Stage::images().
 struct ImageState {
     std::uint32_t images = 0;  // How many there are.
-    std::uint32_t waiting = 0; // Those that draw with fewer levels than the last frames asked for.
+    // Those that draw with fewer levels than the last frames asked for. A new one counts as well until a view has looked
+    // at the whole stage once, which takes eight frames. While no view draws the stage, nobody asks for anything.
+    std::uint32_t waiting = 0;
     std::uint32_t failed = 0;  // Levels that a .pages file did not give. They are tried again.
     std::uint64_t used = 0;    // Bytes that all of them take on the graphics card.
     std::uint64_t wanted = 0;  // Bytes that the last frames asked for.
@@ -121,6 +123,21 @@ class ImageLevels {
         const auto id = find(slot);
         return id == NONE ? nullptr : &images[id].tail;
     }
+    // A view looks at the draws of this frame. The first call of a frame counts.
+    void looked() {
+        if (std::exchange(looking, true))
+            return;
+        if (!watched) // The last turn() did not know that anybody looks.
+            state.waiting = (std::min)(live, state.waiting + unknown());
+        for (auto& image : images)
+            image.looks += image.looks < ROUND;
+    }
+    // Something new wears the image.
+    void worn(std::uint32_t id) {
+        auto& image = images[id];
+        if (!((std::max)(image.want, image.round) > 0)) // Nobody did.
+            image.looks = 0;
+    }
     // A view shows the image with this many texels for a unit of UV.
     void ask(std::uint32_t id, float texels, bool inView) {
         auto& image = images[id];
@@ -186,6 +203,7 @@ class ImageLevels {
             return;
         }
         ++frame;
+        watched = std::exchange(looking, false);
         const auto room = limits.room;
         choose(limits, support);
         state = {.images = live, .room = room, .error = std::move(state.error)};
@@ -318,6 +336,8 @@ class ImageLevels {
                     state.failed += image.levels[i].fails > 0 && !image.levels[i].done;
                 state.failed += frame < image.until;
             }
+        if (watched)
+            state.waiting += unknown();
         state.used = now;
         if (!state.failed && !trouble)
             state.error.clear();
@@ -325,6 +345,7 @@ class ImageLevels {
     // The same for a device that cannot take other levels.
     void refuse(const char* why) {
         ++frame;
+        watched = std::exchange(looking, false);
         state = {.images = live, .waiting = live, .error = why};
     }
     [[nodiscard]] const ImageState& report() const { return state; }
@@ -351,6 +372,7 @@ class ImageLevels {
         std::uint32_t finest = 0;        // The device refused what is finer than this level,
         std::uint32_t refusals = 0;      // so many times,
         std::uint64_t until = 0;         // and is asked again at this frame.
+        std::uint32_t looks = 0;         // Frames in which a view looked, up to a whole round. Before that nobody knows the goal.
         float round = 0, want = 0;       // Texels for a unit of UV, in this round and in the last whole one.
         bool viewed = false, inView = false;
         bool direct = false; // Reads blocks that need no conversion.
@@ -361,7 +383,13 @@ class ImageLevels {
     std::vector<std::pair<std::uint64_t, std::uint32_t>> ranked; // What goes first has the smallest number.
     std::uint32_t live = 0;
     std::uint64_t frame = 0;
+    bool looking = false, watched = false; // A view has looked since the last turn(), and before it.
     ImageState state;
+
+    // Those that would not count as waiting although a view may still ask for more.
+    [[nodiscard]] std::uint32_t unknown() const {
+        return std::uint32_t(std::ranges::count_if(images, [](const Image& i) { return i.slot != NONE && i.looks < ROUND && i.aim >= i.first; }));
+    }
 
     static const std::vector<render::clusters::Away>& source(const Image& image) {
         return image.direct ? image.tail.finer->bc7 : image.tail.finer->away;

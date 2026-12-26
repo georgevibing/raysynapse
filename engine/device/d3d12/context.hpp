@@ -27,6 +27,10 @@ using List = ID3D12GraphicsCommandList4;
 using GpuAddress = D3D12_GPU_VIRTUAL_ADDRESS;
 constexpr UINT FRAME_COUNT = 3;
 constexpr DXGI_FORMAT OUTPUT_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
+// Bytes to leave behind the last block of constants in a buffer. A root view tells where a block begins, not where it
+// ends. Where a program reads an array of constants at an index that it works out, WARP has been seen to read register
+// 4095 too, whatever the index. Without memory there the device is lost.
+constexpr UINT64 CONSTANT_REACH = 4096 * 16;
 constexpr DXGI_FORMAT HDR_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr DXGI_FORMAT VELOCITY_FORMAT = DXGI_FORMAT_R16G16_FLOAT;
 constexpr DXGI_FORMAT DEPTH_FORMAT = DXGI_FORMAT_D32_FLOAT;

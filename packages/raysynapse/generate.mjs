@@ -25,7 +25,7 @@ const tuple = { vec2: 'Vector2Tuple', vec3: 'Vector3Tuple', vec4: 'Vector4Tuple'
 const parts2ts = { string: 'string', vec2: 'Vec2', f32: 'number' };
 const accepts = { point: 'Vec3 | null', vec2: 'Vec2', vec3: 'Vec3', vec4: 'Vec4', quat: 'Quat' };
 // Numbers in C++ and names in TypeScript: one, one or none, and a set of them, where null is all. See `names` in bindings.mjs.
-const named = { id: 'string', maybe: 'string | null', layers: 'readonly string[] | null' };
+const named = { shader: 'string | null', id: 'string', maybe: 'string | null', layers: 'readonly string[] | null' };
 
 // "glm::vec4 clear{.025f, 1}" -> { type: "glm::vec4", name: "clear", value: ".025f, 1" }
 export function splitField(signature) {
@@ -38,7 +38,7 @@ export function splitField(signature) {
 function defaultText(kind, value, enumName) {
   if (enumName) return value ? `'${value.split('::').at(-1)}'` : '';
   if (kind === 'string' || kind === 'view') return '';
-  if (kind === 'point' || kind === 'maybe' || kind === 'layers') return 'null';
+  if (['point', 'maybe', 'layers', 'shader'].includes(kind)) return 'null';
   if (kind === 'id') return "'default'";
   const number = (text) => {
     const clean = text.trim().replace(/(?<=[\d.])f$/, '').replace(/^\./, '0.').replace(/^-\./, '-0.').replace(/\.$/, '');
@@ -102,7 +102,8 @@ export function readModel(read = (file) => readFileSync(join(root, file), 'utf8'
       const short = cpp.split('::').at(-1);
       const list = cpp.match(/^std::array<(\w+),\s*(\w+)>$/), vector = cpp.match(/^std::vector<([\w:]+)>$/)?.[1];
       const field = { name, comment: member.comment, value: '' };
-      if (cpp in numbered) [field.kind, field.of] = [numbered[cpp], /material/i.test(name) ? 'material' : 'layer'];
+      if (entry.named?.[name]) Object.assign(field, { kind: 'shader', of: 'shader', comment: entry.named[name] }); // A number in C++, a name here.
+      else if (cpp in numbered) [field.kind, field.of] = [numbered[cpp], /material/i.test(name) ? 'material' : 'layer'];
       else if (cpp in numbers) field.kind = numbers[cpp];
       else if (cpp in vectors) field.kind = vectors[cpp];
       else if (cpp in plain) field.kind = plain[cpp];
@@ -230,7 +231,7 @@ export function writeCpp({ structs: list, enums, choices, given, numbered }) {
     lines.push('', `static_assert(complete<${s.cpp}>({${s.all.map((name) => `PACKAGE_FIELD(${s.cpp}, ${name})`).join(', ')}}),`,
       `              "packages/raysynapse/generate.mjs missed a field of ${s.cpp}");`);
     for (const f of s.fields) {
-      const kind = { bool: 'bool_', enum: 'enum_', struct: 'struct_' }[f.kind] ?? f.kind;
+      const kind = { bool: 'bool_', enum: 'enum_', struct: 'struct_', shader: 'i32' }[f.kind] ?? f.kind;
       lines.push(`static_assert(kindOf<decltype(${s.cpp}::${f.name})>() == Kind::${kind});`);
       if (f.kind === 'struct') lines.push(`static_assert(std::is_same_v<decltype(${s.cpp}::${f.name}), ${list.find((o) => o.name === f.of).cpp}>);`);
     }

@@ -756,6 +756,9 @@ enum CameraPart : unsigned {
     PART_CONTACT_LAMPS = 32768, // And those of lamps.
     // Wet, snowy and dusty surfaces with Effects::weather. Outside PART_ALL: a program has it only for a frame that needs it.
     PART_WEATHER = 65536,
+    // The clear air, clouds and weather in front of surfaces and in the sun. Outside PART_ALL, for games with an open sky
+    // or with weather only.
+    PART_AIR = 131072,
     PART_ALL = 4095 | PART_CUTAWAYS | PART_CONTACT | PART_CONTACT_LAMPS,
     // The reflection pass alone: the program ends with the surface that it records. No camera has it.
     PART_SURFACE = 4096,
@@ -769,21 +772,21 @@ inline unsigned layerParts(unsigned camera, int debug) {
     if (debug <= Finish::layers)
         return 0;
     if (debug < int(PictureLayer::light))
-        return (camera & (PART_COATS | PART_DETAIL | PART_CUTAWAYS | PART_WEATHER)) | PART_RARE | PART_SURFACE | PART_LAYERS;
+        return (camera & (PART_COATS | PART_DETAIL | PART_CUTAWAYS | PART_WEATHER | PART_AIR)) | PART_RARE | PART_SURFACE | PART_LAYERS;
     return camera | PART_RARE | PART_LAYERS;
 }
 // The parts that lead to the surface of a pixel, of those a frame needs.
 inline unsigned surfaceParts(unsigned camera) {
-    return (camera & (PART_RARE | PART_COATS | PART_DETAIL | PART_CUTAWAYS | PART_WEATHER)) | PART_REFLECT | PART_SURFACE;
+    return (camera & (PART_RARE | PART_COATS | PART_DETAIL | PART_CUTAWAYS | PART_WEATHER | PART_AIR)) | PART_REFLECT | PART_SURFACE;
 }
 // The parts a frame needs. A program without the others draws the same picture.
 // `pages` is the shadow page table the frame reads, or null for a program without pages.
 // `lamps` is lights::detail::general of the list it reads. `coats` says that a surface of the scene
 // has a clear coat or grain, `fog` that the frame may have volumetric fog. `probes` says that the
 // frame has probe light. Drop PART_PROBES for surfaces that the light points stand for. `weather` says that the air
-// buffer holds the state of the ground.
+// buffer holds the state of the ground, `air` that the pipeline has an open sky or weather.
 inline unsigned cameraParts(const Constants& frame, const std::span<const uint32_t>* pages, bool bodies, bool lamps,
-                            bool coats, bool fog, bool probes, bool weather = false) {
+                            bool coats, bool fog, bool probes, bool weather = false, bool air = false) {
     const bool parallel = frame.vp[0].w == 0 && frame.vp[1].w == 0 && frame.vp[2].w == 0;
     const bool point = glm::any(glm::greaterThan(glm::vec3(frame.pointIntensity), glm::vec3(0)));
     const bool sun = pages && pages->size() > 4 && (*pages)[4] != 0;
@@ -800,7 +803,7 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
            (lists ? PART_LAMP_LISTS : 0u) | (coats ? PART_COATS : 0u) | (effects ? PART_EFFECTS : 0u) |
            (frame.finishBloom.w >= 4 || frame.reserved[3].w != 0 ? PART_DETAIL : 0u) | (probes ? PART_PROBES : 0u) |
            (frame.cutaways[0].place.w > 0 ? PART_CUTAWAYS : 0u) | (frame.contact.z > 0 ? PART_CONTACT : 0u) |
-           (frame.contact.w > 0 ? PART_CONTACT_LAMPS : 0u) | (weather ? PART_WEATHER : 0u);
+           (frame.contact.w > 0 ? PART_CONTACT_LAMPS : 0u) | (weather ? PART_WEATHER : 0u) | (weather || air ? PART_AIR : 0u);
 }
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their

@@ -9,7 +9,6 @@
 
 namespace keptcheck {
 using namespace engine;
-using bakedcheck::width, bakedcheck::height;
 
 enum Setup { stock, four, native, scale67, paged, pagedFour, reversed, fixed, probes, baked, foggy, reflect, mirrored, rich, richFour };
 enum Shader : int { none = -1, kept = 0, behind = 1, unkept = 2 }; // unkept is staged without LOBES.
@@ -45,6 +44,8 @@ struct Check {
     std::filesystem::path shaders;
     bool debug;
     std::string canvas;
+    unsigned width = bakedcheck::width, height = bakedcheck::height; // Any size of the same shape.
+    bool software = false;                                           // Draws with the processor, on Windows.
     render::Scene scene;
     std::vector<render::Material> worn; // The row as the stock surface draws it.
     std::vector<unsigned> materials, balls, large;
@@ -229,7 +230,7 @@ struct Check {
         const std::array wanted{int(f.setup), int(f.apart), int(f.bare), int(f.late)};
         if (!pipeline || current != wanted || f.before != always || f.fresh) {
             pipeline.reset(); // One pipeline per window.
-            gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
+            gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .softwareAdapter = software, .repeatable = true};
             c.canvas = canvas;
             pipeline = std::make_unique<gpu::Pipeline>(scene, c, quality(f.setup));
             current = wanted;

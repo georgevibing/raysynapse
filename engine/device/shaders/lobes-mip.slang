@@ -3,7 +3,8 @@
 // and the view depth from the motion target in alpha (0 where nothing was drawn, the nearest
 // sample at 4x). Further levels average it and are read for colour only.
 // Compile with MULTISAMPLED to average the samples of a 4x target. psMip box-filters each
-// further level. One fullscreen triangle per level. Reads stay inside the valid rectangle.
+// further level, so that a share of the picture is the same place in all of them. One fullscreen
+// triangle per level. Reads stay inside the valid rectangle.
 #include "types.slang"
 #include "constants.slang"
 #ifdef WEB
@@ -94,7 +95,22 @@ OpaqueCopy psCopyMotion(float4 position : SV_Position) {
 #ifndef MULTISAMPLED
 float4 psMip(float4 position : SV_Position) : SV_Target0 {
     uint2 p=uint2(position.xy), limit=sourceLimit();
+    uint width,height;
+    source.GetDimensions(width,height); // Of the whole level, also where the view fills only a part of it.
+    uint2 size=uint2(width,height);
+    bool2 odd=(size&1)!=0;
     float4 sum=0;
+    // Half of an odd size is rounded down, so a texel covers two of the source and its part of the one left over.
+    // With two alone, everything would move towards the end of the picture, further with each such level.
+    [branch] if(any(odd)) {
+        float2 whole=float2(size), rest=float2(size>>1), at=float2(p);
+        float2 weight[3]={select(odd,(rest-at)/whole,.5),select(odd,rest/whole,.5),(at+1)/whole};
+        uint2 taps=select(odd,uint2(3),uint2(2));
+        [loop] for(uint y=0;y<taps.y;++y)
+            [loop] for(uint x=0;x<taps.x;++x)
+                sum+=weight[x].x*weight[y].y*source.Load(int3(min(p*2+uint2(x,y),limit),0));
+        return sum;
+    }
     [unroll] for(uint k=0;k<4;++k)
         sum+=source.Load(int3(min(p*2+uint2(k&1,k>>1),limit),0));
     return sum*.25;

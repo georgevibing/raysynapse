@@ -797,7 +797,7 @@ struct Pipeline::Impl final : MapScene {
                                quality.sceneSamples, quality.volumes);
             if (quality.openSky) {
                 const auto* local = quality.probeEnvironment;
-                openSky.create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, sceneLayout,
+                openSky.create(gpu, [this, directory = cfg.shaderDirectory](const char* name) { return shader(directory, name); }, sceneLayout,
                                spareCamera ? std::initializer_list<unsigned>{camera.samples, spareCamera->samples} : std::initializer_list<unsigned>{camera.samples},
                                local ? materials::ibl::tileSize(local->width, local->height) : detail::skyTile,
                                local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{}, quality.reversedDepth);
@@ -1198,7 +1198,8 @@ fn gone(p: vec3<f32>) -> f32 {
                 std::string name = reconstruction ? "temporal-" : "";
                 if (linear)
                     name += "linear-";
-                return load(name + (view.samples == 4 ? "resolve4-ps" : "resolve-ps"));
+                name += view.samples == 4 ? "resolve4-ps" : "resolve-ps";
+                return reconstruction && quality.openSky ? shader(shaderDirectory, ("open-sky-" + name).c_str()) : load(name);
             };
             view.post = pipeline({pipelineLayout({view.postLayout}), resolve, post(false), targets,
                                   "vsResolve", "psResolve", true});
@@ -2638,7 +2639,7 @@ fn gone(p: vec3<f32>) -> f32 {
         // Most frames use few of the camera program's parts. Their pipelines leave the others out.
         const auto parts = detail::cameraParts(uniforms, pageTable ? &packet.shadowWords : nullptr,
                                                packet.shadeOffset > 0, packet.generalLamps, packet.coated,
-                                               air.lit(), packet.diffuseField != 0, wetted || misty);
+                                               air.lit(), packet.diffuseField != 0, wetted || misty, openSky.ready() || falling.ready());
         layer = {.parts = detail::layerParts(parts, wanted), .wait = repeatable, .hold = effects.finish.debug != wanted};
         const auto sidesOf = [&](std::span<const unsigned> ids) {
             Versions::Drawn drawn{};

@@ -407,8 +407,9 @@ struct TransportStates {
         const auto pixel = [&](const std::string& name, const std::string& prefix = {}) {
             return dir / (prefix + (sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
-        // Every camera program has a variant with wet, snowy and dusty ground. A dry frame skips it by a branch.
-        const std::string weather = quality.weather ? "weather-" : "", seen = weather + variant;
+        // Every camera program has a variant that knows the air of the open sky, and one that knows wet, snowy and dusty
+        // ground too. A dry frame skips that by a branch.
+        const std::string airName = quality.weather ? "weather-" : quality.openSky ? "sky-" : "", seen = airName + variant;
         // Ambient occlusion has its own camera programs. The stock ones stay as they are.
         const std::string scene = std::string(quality.indirectSurfaces ? "indirect-" : "") +
                                   (quality.ambientOcclusion ? "occlusion-" : "") +
@@ -451,9 +452,9 @@ struct TransportStates {
             cut.emplace(dir / "cut-depth-ps.dxil"), cutDepth.emplace();
             solidDepth.emplace();
             paged.emplace();
-            if (const auto file = dir / (weather + "bare-" + pixel(passName, variant).filename().string()); std::filesystem::exists(file))
+            if (const auto file = dir / (airName + "bare-" + pixel(passName, variant).filename().string()); std::filesystem::exists(file))
                 few.emplace(file), bare.emplace();
-            if (const auto file = dir / (weather + "surface-ps.dxil"); quality.screenReflections && std::filesystem::exists(file))
+            if (const auto file = dir / (airName + "surface-ps.dxil"); quality.screenReflections && std::filesystem::exists(file))
                 recording.emplace(file), records.emplace();
         }
         const auto sceneLayout = graphics(mesh.Get(), vs, ps.code(), false).InputLayout;
@@ -585,12 +586,12 @@ struct TransportStates {
             // The shared reflection and dual-atlas branches change the generated DXIL
             // even when idle. Prepare the plain program too if strength can drop to zero.
             const bool plain = !quality.probeEnvironment && !quality.indirectSurfaces && variant.empty();
-            const auto prefix = weather + (plain && !quality.screenReflections ? "plain-" : variant);
+            const auto prefix = airName + (plain && !quality.screenReflections ? "plain-" : variant);
             const Shader surface(program(camera.c_str(), prefix)), sunVs(vertexProgram("light", "light-vs.dxil")),
                 sun(program("light"));
             std::optional<Shader> unreflected;
             if (plain && quality.screenReflections) {
-                unreflected.emplace(program(camera.c_str(), weather + "plain-"));
+                unreflected.emplace(program(camera.c_str(), airName + "plain-"));
                 host.plain.emplace();
             }
             if (quality.layerInspection)
@@ -600,7 +601,7 @@ struct TransportStates {
             if (const auto file = dir / (detail::materialProgram(name, "cut-depth") + ".dxil"); std::filesystem::exists(file))
                 holes.emplace(file), host.cutDepth.emplace(), host.solidDepth.emplace();
             std::optional<Shader> brief; // Needs a build that staged it. Else the whole program records the surface.
-            if (const auto file = dir / (weather + detail::materialProgram(name, "surface") + ".dxil");
+            if (const auto file = dir / (airName + detail::materialProgram(name, "surface") + ".dxil");
                 quality.screenReflections && pages && std::filesystem::exists(file))
                 brief.emplace(file), host.records.emplace();
             for (size_t side = 0; side < 2; ++side) {
@@ -771,7 +772,11 @@ struct TransportStates {
             prefix = "temporal-";
         }
         screen = signature(*ctx.gpu.Get(), chosen, std::span(samplers).first(samplerCount));
-        auto post = pixel(prefix + (samples == 4 ? "resolve4" : "resolve"));
+        // With an open sky another program spares the history of an even sky.
+        const auto resolved = [&](const std::string& name) {
+            return !prefix.empty() && quality.openSky ? dir / ("open-sky-" + prefix + name + "-ps.dxil") : pixel(prefix + name);
+        };
+        auto post = resolved(samples == 4 ? "resolve4" : "resolve");
         if (program)
             post = dir / (samples == 4 ? "custom-resolve4-ps.dxil" : "custom-resolve-ps.dxil");
         if (field)
@@ -797,7 +802,7 @@ struct TransportStates {
             chosen.push_back(descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4));
             linearState = UINT(chosen.size() - 1);
             screenLinear = signature(*ctx.gpu.Get(), chosen, std::span(samplers).first(samplerCount));
-            const Shader linearPs(pixel(prefix + (samples == 4 ? "linear-resolve4" : "linear-resolve")));
+            const Shader linearPs(resolved(samples == 4 ? "linear-resolve4" : "linear-resolve"));
             desc.pRootSignature = screenLinear.Get();
             desc.PS = linearPs.code();
             desc.RTVFormats[0] = HDR_FORMAT;

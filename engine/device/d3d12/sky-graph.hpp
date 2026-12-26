@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -49,13 +50,15 @@ class SkyGraph {
         if (stop)
             *stop = true; // The program that is being made ends, the rest is left.
     }
-    // Makes the programs in the background, the first time that something needs them. Whether they are there.
-    [[nodiscard]] bool want(Context& context) {
+    using More = std::function<void(ID3D12Device&, const std::filesystem::path&)>;
+    // Makes the programs in the background, the first time that something needs them. Whether they are there. `more` runs
+    // on that thread too, for what else must be there with them. It throws what goes wrong.
+    [[nodiscard]] bool want(Context& context, const More& more) {
         if (!runs.empty())
             return true;
         if (!stop) {
             stop = std::make_shared<std::atomic<bool>>(false);
-            coming = std::async(std::launch::async, compile, context.gpu, root, folder, programs, stop);
+            coming = std::async(std::launch::async, compile, context.gpu, root, folder, programs, stop, more);
         }
         if (!coming.valid() || coming.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return false;
@@ -99,8 +102,8 @@ class SkyGraph {
         }
         if (list.constants.empty())
             return;
-        if (!now->constants || now->constants->GetDesc().Width < list.constants.size())
-            now->constants = context.buffer(std::max<UINT64>(4096, 2 * list.constants.size()), D3D12_RESOURCE_STATE_GENERIC_READ,
+        if (!now->constants || now->constants->GetDesc().Width < list.constants.size() + CONSTANT_REACH)
+            now->constants = context.buffer(std::max<UINT64>(4096, 2 * list.constants.size()) + CONSTANT_REACH, D3D12_RESOURCE_STATE_GENERIC_READ,
                                             D3D12_HEAP_TYPE_UPLOAD, L"Sky pass constants");
         const Mapping mapped(*now->constants.Get());
         std::memcpy(mapped.data(), list.constants.data(), list.constants.size());
@@ -110,6 +113,7 @@ class SkyGraph {
         if (passes.empty())
             return;
         const TimedPass timed(list, label);
+        MarkedPart part(list);
         auto& gpu = *context.gpu.Get();
         ID3D12DescriptorHeap* heaps[] = {now->heap.get()};
         list.SetDescriptorHeaps(1, heaps);
@@ -161,6 +165,8 @@ class SkyGraph {
             // Tiles that one program writes in turns never touch each other. Another program waits for them.
             const bool same = pass.program == before;
             before = pass.program;
+            if (!same)
+                part.next(program.name);
             detail::skyUses(program, pass, [&](const detail::SkyBinding& bind, const detail::SkyUse& use) {
                 if (bind.kind == detail::SkyBind::constants) {
                     list.SetComputeRootConstantBufferView(bind.slot, constants + use.id);
@@ -349,7 +355,7 @@ class SkyGraph {
     };
     // On a thread of its own. The device may be used from every thread, and Windows keeps what the driver compiles.
     static Made compile(decltype(Context::gpu) device, ComPtr<ID3D12RootSignature> layout, std::filesystem::path directory,
-                        std::span<const detail::SkyProgram> list, std::shared_ptr<std::atomic<bool>> halt) {
+                        std::span<const detail::SkyProgram> list, std::shared_ptr<std::atomic<bool>> halt, More more) {
         Made made;
         try {
             for (const auto& program : list) {
@@ -366,6 +372,8 @@ class SkyGraph {
                 }
                 made.runs.push_back(std::move(run));
             }
+            if (made.why.empty() && !*halt)
+                more(*device.Get(), directory);
         } catch (const std::exception& e) {
             made.why = e.what();
         }

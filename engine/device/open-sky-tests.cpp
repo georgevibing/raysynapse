@@ -502,6 +502,15 @@ void cloudMaps() {
         expect(!work.clouds.coming && share() == 1, called + "at once behind a cut to a place 20 km away: " + std::to_string(share()));
         camera.eye.z -= 20000;
         wait("after 20 km without a cut");
+        // Other clouds a frame before the cut.
+        sky.clouds.height += 300;
+        step(false);
+        tiles.clear();
+        step(true);
+        expect(!work.clouds.coming && share() == 1, called + "a cut a frame after other clouds makes every tile: " + std::to_string(share()));
+        tiles.clear();
+        step(true);
+        expect(share() < .5, called + "and the next one keeps them: " + std::to_string(share()));
     }
 }
 
@@ -665,6 +674,80 @@ void clouds() {
     expect(strips() == 16, "a cut to another height does not");
     camera.eye.y = 2;
     step(0, {1920, 1080}, true);
+    // The light inside the clouds: 48 blocks, each with the sun that it was made for. The low noon shows behind a cut at once.
+    {
+        render::OpenSky day;
+        day.tier = render::SkyTier::medium;
+        day.clouds.cover = .4f;
+        SkyWork views;
+        views.track = SkyTrack(2);
+        views.clouds = CloudWork(2);
+        std::map<std::array<int, 3>, glm::vec3> light;
+        const int each = int(cloudTier(day.tier).blocks); // In a frame.
+        int passes = 0;
+        bool ordered = true;
+        const auto draw = [&](unsigned slot, bool cut, bool ready = true) {
+            day.time += 1 / 60.;
+            SkyWork::Inputs in{.size = {640, 360}, .cut = cut};
+            in.ready = ready;
+            views.plan(slot, day, camera, in);
+            passes = 0, ordered = true;
+            bool sky = false;
+            for (const auto& p : views.clouds.list.before) {
+                sky |= p.program == CLOUD_MAKE_WHOLE;
+                if (p.program != CLOUD_MAKE_DEPTHS)
+                    continue;
+                CloudLamp lamp;
+                std::memcpy(&lamp, views.clouds.list.constants.data() + p.uses[6].id, sizeof(lamp));
+                light[{int(lamp.block.x), int(lamp.block.y), int(lamp.block.w)}] = glm::vec3(lamp.toLight);
+                ++passes, ordered &= !sky;
+            }
+        };
+        const auto share = [&] { return std::ranges::count_if(light, [&](const auto& b) { return glm::distance(b.second, glm::normalize(day.sun)) < 1e-3f; }); };
+        const auto turn = [&](float height) { day.sun = {std::sqrt(1 - height * height), height, 0}; };
+        // The programs come while the game runs on. Half of the light is there when the camera cuts to another time.
+        turn(.8f);
+        for (int i = 0; i < 5; ++i)
+            draw(0, false, false);
+        while (light.size() < 24)
+            draw(0, false);
+        expect(views.clouds.coming, "the clouds are still coming");
+        turn(.3f);
+        draw(0, true);
+        expect(light.size() == 48 && share() == 48 && ordered && !views.clouds.coming, "a cut while clouds are coming makes all light in them for the new sun: " + std::to_string(share()));
+        draw(0, true);
+        expect(passes == each, "a cut in the same light renews as much as any frame");
+        turn(.6f);
+        draw(0, true);
+        expect(passes == 48 && share() == 48 && ordered, "a cut to another sun makes the light in clouds first, then the whole sky: " + std::to_string(passes) + " passes, " + std::to_string(share()) + " right" + (ordered ? "" : ", too late"));
+        // The hour changes a frame before the cut, and so does the air alone.
+        turn(.5f);
+        draw(0, false);
+        draw(0, true);
+        expect(passes == 48 && share() == 48, "a cut after another hour makes the light that is still behind: " + std::to_string(passes));
+        draw(0, true);
+        expect(passes == each, "once");
+        day.air.visibility = 5000;
+        draw(0, true);
+        expect(std::ranges::count_if(views.clouds.list.before, [](const auto& p) { return p.program == CLOUD_MAKE_WHOLE; }) == 16, "a cut to other air draws the whole sky again");
+        // The low tier makes this light without its finest maps.
+        day.tier = render::SkyTier::low;
+        for (int i = 0; i < 60; ++i)
+            draw(0, false);
+        day.tier = render::SkyTier::medium;
+        draw(0, true);
+        expect(passes == 48 && ordered, "a cut to another tier makes the light in clouds again: " + std::to_string(passes));
+        // Another view cuts, the window does not: the light belongs to the window and goes on in its turns.
+        draw(1, false);
+        turn(.7f);
+        draw(0, false);
+        expect(passes == each && share() == each, "without a cut the light follows in turns");
+        draw(1, true);
+        expect(passes == 0 && share() == each, "a cut of another view leaves it to the window");
+        for (int i = each; i < 48; i += each)
+            draw(0, false);
+        expect(share() == 48, "and it is whole after a turn: " + std::to_string(share()));
+    }
     // Another tier in play keeps the clouds. On the low one a camera above them has a picture of its own.
     for (const auto tier : {render::SkyTier::low, render::SkyTier::high, render::SkyTier::low}) {
         sky.tier = tier, sky.highClouds = {};
@@ -702,8 +785,15 @@ void clouds() {
     auto turned = vp;
     for (int i = 0; i < 4; ++i)
         turned[i].z = vp[i].w - vp[i].z;
-    for (const auto& m : {vp, turned}) {
+    const auto flat = glm::orthoRH_ZO(-9.f, 9.f, -6.f, 6.f, .1f, 5000.f) * glm::lookAt(glm::vec3(3, 4, 5), glm::vec3(2, 4, -5), glm::vec3(0, 1, 0));
+    auto flatTurned = flat;
+    for (int i = 0; i < 4; ++i)
+        flatTurned[i].z = flat[i].w - flat[i].z;
+    bool ahead = false;
+    for (const auto& m : {vp, turned, flat, flatTurned}) {
         const auto k = cloudDepth(m, {3, 4, 5}, forward);
+        ahead = !ahead;
+        expect((k.x > .5f * k.z) == ahead, "the shaders can tell whether an empty pixel is 1 or 0");
         for (const float d : {.5f, 20.f, 900.f}) {
             const auto c = m * glm::vec4(glm::vec3(3, 4, 5) + d * forward, 1);
             const float z = c.z / c.w;

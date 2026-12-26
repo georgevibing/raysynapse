@@ -7,6 +7,7 @@
 // Mirrors gpu::detail::SkyFrame in engine/device/open-sky.hpp.
 #ifndef OPEN_SKY
 #define OPEN_SKY
+#include "rows.slang"
 struct SkyFrame {
     float4 eye;       // Place of the camera in metres. w: its height above the sea in kilometres.
     float4 forward;   // Unit. w: 1 for a parallel view.

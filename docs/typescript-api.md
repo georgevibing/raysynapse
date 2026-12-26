@@ -21,6 +21,10 @@ export interface RendererOptions {
     readonly budget?: Input<Budget>;
     /** Settings that are fixed when the pipeline is made. You rarely need them: effects reserve what they use by themselves. */
     readonly pipeline?: Input<Quality>;
+    /** Address of the file with your own surface shaders, which `npx raysynapse shaders` writes, such as `'./shaders.json'`. A material names one in `shader`. */
+    readonly shaders?: string | URL;
+    /** At most two pictures that your surface shaders read as `hostPicture0` and `hostPicture1`. {@link Renderer.paint} changes them while the game runs. */
+    readonly pictures?: readonly PaintedPicture[];
     /** Where animated copies are posed. `'gpu'` suits crowds. @defaultValue 'gpu' */
     readonly animation?: 'gpu' | 'cpu';
     /** `'auto'` follows the size of the canvas on the page. With `'manual'` you call `resize`. @defaultValue 'auto' */
@@ -240,6 +244,13 @@ export declare class Renderer {
         readonly name?: string;
         readonly material?: Input<Material>;
     }): Model;
+    /** Names of your surface shaders, for `shader` of a material. */
+    get shaders(): readonly string[];
+    /**
+     * Change a picture of `createRenderer({ pictures })`: 0 is `hostPicture0` of your surface shaders. Give the bytes of `part`,
+     * or of the whole picture without it. The next frame shows it, and a small part costs little.
+     */
+    paint(picture: number, pixels: Uint8Array | Uint8ClampedArray, part?: PaintedPart): void;
     /** Put a copy of a model in the scene. */
     spawn(model: Model, options?: SpawnOptions): SceneObject;
     /** Every copy in the scene now. */
@@ -375,6 +386,8 @@ export interface SpawnOptions {
     readonly outline?: number;
     readonly cutaway?: boolean;
     readonly opacity?: number;
+    /** Four numbers for the surface shader of this copy alone. See {@link SceneObject.parameters}. */
+    readonly parameters?: Vec4 | null;
     readonly visible?: boolean;
     readonly pickable?: boolean;
     /** Clip to start with. */
@@ -474,6 +487,9 @@ export declare class SceneObject {
     /** From 0 to 1. */
     get opacity(): number;
     set opacity(value: number);
+    /** The four numbers that your surface shader reads, for this copy alone, such as how far it has dissolved. Null, as at the start, takes `parameters` of the material. */
+    get parameters(): Vector4Tuple | null;
+    set parameters(value: Vec4 | null);
     get visible(): boolean;
     set visible(value: boolean);
     /** Show or hide one part, by the number that a {@link Hit} gives. */
@@ -1159,6 +1175,27 @@ export declare const fail: (code: ErrorCode, message: string, cause?: unknown) =
 export interface Pose {
     readonly position: Vector3Tuple;
     readonly rotation: Vector4Tuple;
+}
+```
+
+## Pictures for your own surface shaders
+
+```ts
+/** One picture that surface shaders read and {@link Renderer.paint} changes. */
+export interface PaintedPicture {
+    readonly width: number;
+    readonly height: number;
+    /** Four channels or one, a byte each. @defaultValue 'rgba8' */
+    readonly format?: 'rgba8' | 'r8';
+}
+/** Which pixels of a picture {@link Renderer.paint} changes. (0, 0) lies at texture coordinate (0, 0). */
+export interface PaintedPart {
+    readonly x?: number;
+    readonly y?: number;
+    readonly width: number;
+    readonly height: number;
+    /** Pixels from the start of one row to the next in your array, when it is wider than the part. */
+    readonly stride?: number;
 }
 ```
 
@@ -2243,6 +2280,25 @@ export interface Material {
      * @defaultValue false
      */
     unlit: boolean;
+    /**
+     * Which of your surface shaders draws it, by the name of its file, or null for the usual surface.
+     * See the option `shaders` of createRenderer.
+     * @defaultValue null
+     */
+    shader: string | null;
+    /**
+     * Four host-defined floats passed to custom surface shaders.
+     * @defaultValue [0, 0, 0, 0]
+     */
+    get parameters(): Vector4Tuple;
+    set parameters(value: Vec4);
+    /**
+     * Farthest a host shader's materialVertex moves any vertex of this material, in mesh units: the
+     * space the function works in, before the draw's world transform. 0 means it does not move. At
+     * most maxDisplacement.
+     * @defaultValue 0
+     */
+    displacement: number;
     /** Transmission, volume, sheen, specular, ior and glTF anisotropy. */
     get lobes(): MaterialLobes;
     set lobes(value: Input<MaterialLobes>);
@@ -3519,7 +3575,7 @@ export interface Structs {
     RasterStorage: RasterStorage;
     TextureStats: TextureStats;
 }
-export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'quat';
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'quat' | 'shader';
 /** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
 export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
 export declare const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;

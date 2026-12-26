@@ -139,6 +139,8 @@ await renderer.setReflectionPlanes([{ center: [0, 0.002, 0], halfExtent: [12, 12
 
 `renderer.stats.reflections?.technique` says what draws. It is `screen` at the level `low` and with `effects.screenReflections.quality = 'low'`. Then only what the picture already shows is mirrored.
 
+With a mirror in view `renderer.stats.temporal?.technique` is `stock`. Edges are still smoothed over time, a little coarser than without one, so that moving reflections stay sharp. For finer edges start with `pipeline: { sceneSamples: 4 }`. It costs a lot, and it stays for as long as the renderer lives.
+
 ## Glass, car paint, cloth and skin
 
 ```ts
@@ -156,6 +158,81 @@ Object.entries(materials).forEach(([name, material], i) => {
 ```
 
 Metal is only as good as what it reflects, so give it a sky with light and dark in it. [Glass, cloth and car paint](surfaces.md) and [skin](skin.md) say what each number does.
+
+## Water that shows its ground
+
+A lake that moves, gets darker with depth and foams at its shore. Save this as `src/shaders/water.slang`:
+
+```hlsl
+// parameters: x = seconds, y = metres that light gets through the water
+float waves(float2 at, float t) { return .06 * sin(at.x * .9 + t * 1.4) + .04 * sin(at.y * 1.4 - t * 1.9); }
+void materialVertex(MaterialVertexInput i, inout MaterialVertex v) { v.position.z += waves(i.origin.xz + i.position.xy * float2(1, -1), i.parameters.x); }
+
+void materialSurface(MaterialInput i, inout MaterialSurface s) {
+    float t = i.parameters.x;
+    float2 at = i.position.xz, way = float2(.8, .6), slope = float2(.054 * cos(at.x * .9 + t * 1.4), .056 * cos(at.y * 1.4 - t * 1.9));
+    for (float k = 2.6; k < 28; k *= 1.6) { // Ripples that only bend the light, each finer than the last.
+        slope += .03 * way * cos(dot(at, way) * k - t * sqrt(9.8 * k));
+        way = float2(-.74 * way.x - .67 * way.y, .67 * way.x - .74 * way.y);
+    }
+    Behind below = behind();
+    float3 look = normalize(below.position - i.position), up = normalize(float3(-slope.x, 1, -slope.y));
+    s.normal = normalize(up - look * max(0, dot(up, look) - .6 * look.y)); // Far off, no ripple mirrors the ground.
+    float foam = saturate(1.3 - below.depth / .05);
+    s.color = lerp(float3(.01, .05, .055) * (1 - exp(-below.distance / i.parameters.y)), .7, foam);
+    s.roughness = lerp(.06, .7, foam);
+}
+float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit) {
+    Behind seen = behindAlong(refract(-view, s.normal, 1 / 1.33), 2 * i.parameters.y);
+    float3 through = exp(-seen.distance / i.parameters.y * float3(2.6, .8, .6)); // Red goes first.
+    float mirrored = pow(1 - saturate(dot(s.normal, view)), 5), foam = saturate(s.roughness / .7 - .1);
+    return lit + seen.color * through * (1 - mirrored) * (1 - foam);
+}
+```
+
+Compile it with `npx raysynapse shaders`, give `createRenderer` the option `shaders: './shaders.json'`, and lay it over your ground:
+
+```ts
+const water = renderer.createShape('plane', { name: 'water', width: 16, height: 10, segments: 120, material: { base: [0, 0, 0, 1], blend: true, shader: 'water', displacement: 0.12 } });
+renderer.spawn(water, { position: [0, 0.6, -4], rotation: [-Math.SQRT1_2, 0, 0, Math.SQRT1_2] });
+for (let i = 0; i < 9; ++i) renderer.spawn(renderer.createShape('sphere', { name: `stone ${i}`, radius: 0.35 + (i % 3) * 0.2, segments: 32, material: { base: [0.35, 0.32, 0.28, 1], roughness: 0.8 } }), { position: [i * 1.7 - 7, 0.15 + (i % 2) * 0.2, -2 - (i % 4)] });
+renderer.start((seconds, time) => { water.material().parameters = [time, 2.5, 0, 0]; });
+```
+
+Without `blend` the lake throws a shadow on its own ground. Black water has nothing solid below it. [The scene behind a surface](shaders.md#look-behind-the-surface) lists what a shader can ask.
+
+## Dissolve, scan and shimmer
+
+One shader for a thing that burns away, with a glowing edge. Each copy has its own numbers, so one enemy goes and the others stay. Save it as `src/shaders/dissolve.slang`:
+
+```hlsl
+// parameters: x = 0 whole to 1 gone, y = grains a metre, z = glow of the edge
+float grain(float3 p) { p = frac(p * .1031); p += dot(p, p.zyx + 31.32); return frac((p.x + p.y) * p.z); }
+float cloud(float3 p) {
+    float3 c = floor(p), f = frac(p), w = f * f * (3 - 2 * f);
+    float4 a = lerp(float4(grain(c), grain(c + float3(1, 0, 0)), grain(c + float3(0, 1, 0)), grain(c + float3(1, 1, 0))),
+                    float4(grain(c + float3(0, 0, 1)), grain(c + float3(1, 0, 1)), grain(c + float3(0, 1, 1)), grain(c + 1)), w.z);
+    float2 b = lerp(a.xz, a.yw, w.x);
+    return lerp(b.x, b.y, w.y);
+}
+void materialSurface(MaterialInput i, inout MaterialSurface s) {
+    if (i.parameters.x <= 0) return;
+    float left = cloud(i.local * i.parameters.y) * .7 + cloud(i.local * i.parameters.y * 2.7) * .3 - i.parameters.x * 1.05;
+    if (left < 0) discard; // Its shadow gets the same holes.
+    s.emissive += float3(1, .32, .06) * (i.parameters.z * (1 - smoothstep(0, .06, left)));
+}
+float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit) { return lit; }
+```
+
+```ts
+const crate = renderer.createShape('box', { name: 'crate', size: [1, 1, 1], material: { base: [0.5, 0.36, 0.2, 1], roughness: 0.7, shader: 'dissolve', parameters: [0, 7, 30, 0] } });
+const crates = [-1.6, 0, 1.6].map((x) => renderer.spawn(crate, { position: [x, 0.5, 0] }));
+renderer.start((seconds, time) => {
+  crates[1]!.parameters = [0.45 - 0.45 * Math.cos(time), 7, 30, 0]; // This copy alone comes and goes. At 1 nothing is left of it.
+});
+```
+
+For a scanner or a shield start from the same file: `frac(i.position.y * 4 - i.parameters.x)` makes lines that climb, and `pow(1 - saturate(dot(s.normal, view)), 3)` in `materialColor` makes the rim shine. The [shader guide](shaders.md#what-the-functions-receive) lists what you can read and change.
 
 ## See through the player's eyes
 

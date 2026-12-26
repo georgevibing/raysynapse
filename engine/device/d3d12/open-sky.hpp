@@ -12,6 +12,9 @@
 #include "timing.hpp"
 #include <array>
 #include <cstring>
+#include <filesystem>
+#include <format>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -102,75 +105,28 @@ class OpenSkyPass {
         pictureRoot = signature(gpu, sees, samplers(true));
         const Shader vs(directory / "open-sky-vs.dxil"), ps(directory / "open-sky-ps.dxil"), starVs(directory / "open-sky-stars-vs.dxil"),
             starPs(directory / "open-sky-stars-ps.dxil");
-        const auto screen = [&](const Shader& vertex, const Shader& pixel) {
-            auto desc = graphics(pictureRoot.Get(), vertex, pixel.code(), true, true);
-            desc.NumRenderTargets = 2;
-            desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
-            desc.DepthStencilState.DepthEnable = TRUE;
-            desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-            desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
-            desc.DSVFormat = DEPTH_FORMAT;
-            return desc;
-        };
-        auto picture = screen(vs, ps), spots = screen(starVs, starPs);
-        spots.BlendState.IndependentBlendEnable = TRUE;
-        auto& adds = spots.BlendState.RenderTarget[0];
-        adds.BlendEnable = TRUE;
-        adds.SrcBlend = adds.DestBlend = adds.DestBlendAlpha = D3D12_BLEND_ONE;
-        adds.SrcBlendAlpha = D3D12_BLEND_ZERO;
-        adds.BlendOp = adds.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-        spots.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
+        auto picture = screen(*pictureRoot.Get(), vs, ps), spots = screen(*pictureRoot.Get(), starVs, starPs);
+        adding(spots);
         for (const unsigned count : samples)
             for (auto [desc, to] : {std::pair{&picture, &paints}, std::pair{&spots, &stars}}) {
                 desc->SampleDesc.Count = count;
                 desc->RasterizerState.MultisampleEnable = count > 1;
                 (*to)[count == 4] = build(context, *desc);
             }
-        // The clouds over all that. What is there already counts by their alpha.
+        // The clouds over all that, and lightning over them.
         auto air = descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 8);
         air.Descriptor.RegisterSpace = 1;
-        const D3D12_DESCRIPTOR_RANGE layers{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0};
+        const D3D12_DESCRIPTOR_RANGE layers{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0}, held{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 1, 0, 0};
         const std::array lays{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2),
-                              descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 3), table(layers), air};
+                              descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 3), table(layers), air},
+            casts{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2),
+                  descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 3), table(held), descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3)};
         overRoot = signature(gpu, lays, samplers(true));
-        const auto lay = [&](std::array<Pipeline, 2>& to, unsigned count, const char* name, D3D12_COMPARISON_FUNC where, bool moves) {
-            const Shader paint(directory / (std::string("open-sky-over-") + name + ".dxil"));
-            auto desc = screen(vs, paint);
-            desc.pRootSignature = overRoot.Get();
-            desc.DepthStencilState.DepthFunc = where;
-            desc.BlendState.IndependentBlendEnable = TRUE;
-            auto& over = desc.BlendState.RenderTarget[0];
-            over.BlendEnable = TRUE;
-            over.SrcBlend = over.DestBlendAlpha = D3D12_BLEND_ONE;
-            over.DestBlend = D3D12_BLEND_SRC_ALPHA;
-            over.SrcBlendAlpha = D3D12_BLEND_ZERO;
-            over.BlendOp = over.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-            if (!moves)
-                desc.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
-            desc.SampleDesc.Count = count;
-            desc.RasterizerState.MultisampleEnable = count > 1;
-            to[count == 4] = build(context, desc);
-        };
-        for (const unsigned count : samples) {
-            lay(wholes, count, "whole", D3D12_COMPARISON_FUNC_EQUAL, false);
-            lay(planes, count, "plane", D3D12_COMPARISON_FUNC_EQUAL, true);
-            lay(nears, count, count == 4 ? "near-many" : "near", D3D12_COMPARISON_FUNC_NOT_EQUAL, false);
-        }
-        // Lightning over the clouds: lines of light, tested against the scene.
-        const D3D12_DESCRIPTOR_RANGE held{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 1, 0, 0};
-        const std::array casts{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2),
-                               descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 3), table(held), descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3)};
         boltRoot = signature(gpu, casts, samplers(true));
-        const Shader boltVs(directory / "open-sky-bolts-vs.dxil"), boltPs(directory / "open-sky-bolts-ps.dxil");
-        auto lines = screen(boltVs, boltPs);
-        lines.pRootSignature = boltRoot.Get();
-        lines.BlendState = spots.BlendState;
-        lines.DepthStencilState.DepthFunc = backwards ? D3D12_COMPARISON_FUNC_GREATER_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
-        for (const unsigned count : samples) {
-            lines.SampleDesc.Count = count;
-            lines.RasterizerState.MultisampleEnable = count > 1;
-            flashes[count == 4] = build(context, lines);
-        }
+        covers = std::make_shared<Covers>();
+        cover = [to = covers, over = overRoot, bolt = boltRoot, counts = std::vector<unsigned>(samples), backwards](ID3D12Device& device, const std::filesystem::path& folder) {
+            makeCovers(device, folder, *over.Get(), *bolt.Get(), counts, backwards, *to);
+        };
         graph.create(context, directory, detail::clouds::programs, detail::CLOUD_GIVEN);
         graph.give(detail::CLOUD_THROUGH, through.Get());
         graph.give(detail::CLOUD_VIEW, view.Get());
@@ -208,7 +164,7 @@ class OpenSkyPass {
 
     // What this frame of a view has to do. After it scale() is known, and encode() must follow.
     void plan(Context& context, unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
-        in.ready = (sky.clouds.any() || sky.highClouds.any()) && graph.want(context);
+        in.ready = (sky.clouds.any() || sky.highClouds.any()) && graph.want(context, cover);
         work.plan(slot, sky, camera, in);
     }
 
@@ -219,7 +175,7 @@ class OpenSkyPass {
         const auto& shine = now.shine;
         auto& upload = uploads[owner];
         if (!upload)
-            upload = context.buffer(OVER + STEP, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Sky constants");
+            upload = context.buffer(OVER + STEP + CONSTANT_REACH, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Sky constants");
         {
             const Mapping mapped(*upload.Get());
             std::memcpy(mapped.data(), &now.frame, sizeof(now.frame));
@@ -273,7 +229,7 @@ class OpenSkyPass {
         }
         if (now.strips) {
             if (!galaxy) { // It gets dark for the first time. No list has used these two tables yet.
-                galaxy = texture(context, detail::skyGalaxySize, 1, 1, L"Milky way");
+                galaxy = texture(context, detail::skyGalaxySize, 1, 1, L"Milky way", DXGI_FORMAT_R8G8B8A8_UNORM);
                 auto& gpu = *context.gpu.Get();
                 gpu.CreateUnorderedAccessView(galaxy.Get(), nullptr, nullptr, heap.cpu(GALAXY * PER_TABLE + SRVS));
                 gpu.CreateShaderResourceView(galaxy.Get(), nullptr, heap.cpu(NIGHT * PER_TABLE + 3));
@@ -346,7 +302,7 @@ class OpenSkyPass {
     void farAir(Context& context, List& list, ID3D12Resource& air, const detail::AirTable& table, const void* owner) {
         auto& upload = farUploads[owner];
         if (!upload)
-            upload = context.buffer(sizeof(detail::AirFarFrame), D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Far air constants");
+            upload = context.buffer(sizeof(detail::AirFarFrame) + CONSTANT_REACH, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Far air constants");
         {
             const auto frame = detail::airFarFrame(table);
             const Mapping mapped(*upload.Get());
@@ -392,7 +348,7 @@ class OpenSkyPass {
         }
         if (clouds.on && !own) {
             layer(list, frame, 0, reversed, graph.seen(context, {clouds.whole[0], clouds.whole[1]}));
-            list.SetPipelineState(wholes[samples == 4].Get());
+            list.SetPipelineState(covers->wholes[samples == 4].Get());
             list.DrawInstanced(3, 1, 0, 0);
         }
     }
@@ -430,7 +386,7 @@ class OpenSkyPass {
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         const auto seenBy = graph.seen(context, {clouds.picture, clouds.distances, detail::CLOUD_DEPTH});
         layer(list, scene.frame, scene.air, scene.reversed, seenBy);
-        for (const auto* program : {&planes, &nears}) {
+        for (const auto* program : {&covers->planes, &covers->nears}) {
             list.SetPipelineState((*program)[many].Get());
             list.DrawInstanced(3, 1, 0, 0);
         }
@@ -446,7 +402,7 @@ class OpenSkyPass {
                 std::memcpy(mapped.data(), clouds.bolts.data(), clouds.bolts.size() * sizeof(detail::BoltPiece));
             }
             list.SetGraphicsRootSignature(boltRoot.Get());
-            list.SetPipelineState(flashes[many].Get());
+            list.SetPipelineState(covers->flashes[many].Get());
             list.SetGraphicsRootConstantBufferView(0, scene.frame);
             list.SetGraphicsRoot32BitConstant(1, scene.reversed, 0);
             list.SetGraphicsRootConstantBufferView(2, frames);
@@ -459,6 +415,67 @@ class OpenSkyPass {
     }
 
   private:
+    // Adds to what is there and leaves the motion alone.
+    static void adding(D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
+        desc.BlendState.IndependentBlendEnable = TRUE;
+        auto& adds = desc.BlendState.RenderTarget[0];
+        adds.BlendEnable = TRUE;
+        adds.SrcBlend = adds.DestBlend = adds.DestBlendAlpha = D3D12_BLEND_ONE;
+        adds.SrcBlendAlpha = D3D12_BLEND_ZERO;
+        adds.BlendOp = adds.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        desc.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
+    }
+    // Colour and motion, tested against a depth that stays.
+    static D3D12_GRAPHICS_PIPELINE_STATE_DESC screen(ID3D12RootSignature& root, const Shader& vertex, const Shader& pixel) {
+        auto desc = graphics(&root, vertex, pixel.code(), true, true);
+        desc.NumRenderTargets = 2;
+        desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+        desc.DepthStencilState.DepthEnable = TRUE;
+        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+        desc.DSVFormat = DEPTH_FORMAT;
+        return desc;
+    }
+    // What draws the clouds and lightning over a picture, for 1 and 4 samples. Only a sky with clouds needs it, so it
+    // comes with their programs, from their thread.
+    struct Covers {
+        std::array<Pipeline, 2> wholes, planes, nears, flashes;
+    };
+    static void makeCovers(ID3D12Device& device, const std::filesystem::path& folder, ID3D12RootSignature& over, ID3D12RootSignature& bolt,
+                           std::span<const unsigned> counts, bool backwards, Covers& to) {
+        const Shader vs(folder / "open-sky-vs.dxil"), boltVs(folder / "open-sky-bolts-vs.dxil"), boltPs(folder / "open-sky-bolts-ps.dxil");
+        const auto make = [&](std::array<Pipeline, 2>& made, unsigned count, D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, const char* name) {
+            desc.SampleDesc.Count = count;
+            desc.RasterizerState.MultisampleEnable = count > 1;
+            if (const HRESULT hr = device.CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&made[count == 4])); FAILED(hr))
+                throw std::runtime_error(std::format("open-sky-{}: 0x{:08X}", name, static_cast<unsigned>(hr)));
+        };
+        const auto lay = [&](std::array<Pipeline, 2>& made, unsigned count, const char* name, D3D12_COMPARISON_FUNC where, bool moves) {
+            const Shader paint(folder / (std::string("open-sky-") + name + ".dxil"));
+            auto desc = screen(over, vs, paint);
+            desc.DepthStencilState.DepthFunc = where;
+            desc.BlendState.IndependentBlendEnable = TRUE;
+            auto& blend = desc.BlendState.RenderTarget[0]; // What is there already counts by their alpha.
+            blend.BlendEnable = TRUE;
+            blend.SrcBlend = blend.DestBlendAlpha = D3D12_BLEND_ONE;
+            blend.DestBlend = D3D12_BLEND_SRC_ALPHA;
+            blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+            blend.BlendOp = blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+            if (!moves)
+                desc.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
+            make(made, count, desc, name);
+        };
+        for (const unsigned count : counts) {
+            lay(to.wholes, count, "over-whole", D3D12_COMPARISON_FUNC_EQUAL, false);
+            lay(to.planes, count, "over-plane", D3D12_COMPARISON_FUNC_EQUAL, true);
+            lay(to.nears, count, count == 4 ? "over-near-many" : "over-near", D3D12_COMPARISON_FUNC_NOT_EQUAL, false);
+            // Lines of light, tested against the scene.
+            auto lines = screen(bolt, boltVs, boltPs);
+            adding(lines);
+            lines.DepthStencilState.DepthFunc = backwards ? D3D12_COMPARISON_FUNC_GREATER_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+            make(to.flashes, count, lines, "bolts");
+        }
+    }
     // Descriptor tables, one for each use of a program. Two where a program reads one of the two textures in `again`.
     static constexpr UINT THROUGH = 0, AGAIN = 1, AGAIN_FIRST = AGAIN + 2, VIEW = AGAIN_FIRST + 1, FAR_AIR = VIEW + 2, GALAXY = FAR_AIR + 2,
                           WHOLE = GALAXY + 1, WHOLE_CLOUDS = WHOLE + 1, SMALLER = WHOLE_CLOUDS + 3, TILE = SMALLER + detail::skyCubeLevels - 1, LOBES = TILE + 3,
@@ -564,10 +581,10 @@ class OpenSkyPass {
         desc.Buffer = {0, count, stride, 0, D3D12_BUFFER_UAV_FLAG_NONE};
         gpu.CreateUnorderedAccessView(&r, nullptr, &desc, heap.cpu(at * PER_TABLE + SRVS));
     }
-    Resource texture(Context& context, glm::uvec2 size, UINT levels, UINT layers, const wchar_t* name) {
+    Resource texture(Context& context, glm::uvec2 size, UINT levels, UINT layers, const wchar_t* name, DXGI_FORMAT format = HDR_FORMAT) {
         for (UINT level = 0; level < levels; ++level)
-            bytes += 8ull * std::max(1u, size.x >> level) * std::max(1u, size.y >> level) * layers;
-        return context.create(imageDesc(size.x, size.y, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UINT16(levels), UINT16(layers)),
+            bytes += (format == HDR_FORMAT ? 8ull : 4ull) * std::max(1u, size.x >> level) * std::max(1u, size.y >> level) * layers;
+        return context.create(imageDesc(size.x, size.y, format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UINT16(levels), UINT16(layers)),
                               READS, D3D12_HEAP_TYPE_DEFAULT, name);
     }
     void barrier(ID3D12Resource& r, UINT part, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
@@ -585,7 +602,9 @@ class OpenSkyPass {
     struct {
         Pipeline through, again, view, galaxy, air, whole, smaller, tile, table, lobes, blend, shine;
     } runs;
-    std::array<Pipeline, 2> paints, stars, wholes, planes, nears, flashes; // For 1 and 4 samples.
+    std::array<Pipeline, 2> paints, stars; // For 1 and 4 samples.
+    std::shared_ptr<Covers> covers;
+    SkyGraph::More cover; // Makes them.
     SkyGraph graph; // The clouds.
     std::array<Resource, 3> seen; // Pictures of the clouds in the tables of the whole sky.
     std::unordered_map<const void*, Descriptors> depths;

@@ -9,6 +9,7 @@ const help = `npx raysynapse <command>
   docs [words]           Guides, recipes and every setting, offline. Without words it lists them
   shot [page] [steps]    Play the page without a window, take pictures, check the scene
   model <file>           Size, clips, joints and materials of a model, and what it looks like
+  shaders [files]        Compile your own surface shaders (.slang) into public/shaders.json. --watch does it at each change
   new <folder>           A small game to change, with sky, light, a character and controls
   init                   Tell AI agents in this project where the guides are (AGENTS.md)
 
@@ -44,6 +45,10 @@ const commands = {
     const { inspectModel } = await import('./model.mjs');
     return inspectModel(positionals[0], values);
   },
+  async shaders({ positionals, values }) {
+    const { shaders } = await import('./shaders.mjs');
+    return shaders(positionals, values);
+  },
   async new({ positionals, values }) {
     const { create } = await import('./project.mjs');
     return create(positionals[0], values);
@@ -64,7 +69,7 @@ if (!name || ['help', '--help', '-h'].includes(name)) {
     if (rest.includes('--help') || rest.includes('-h')) { console.log(help); process.exit(); }
     let given;
     try {
-      given = parseArgs({ args: rest, allowPositionals: true, options: { out: { type: 'string' }, size: { type: 'string' }, timeout: { type: 'string' }, quality: { type: 'string' }, labels: { type: 'boolean' }, profile: { type: 'boolean' }, all: { type: 'boolean' }, json: { type: 'boolean' } } });
+      given = parseArgs({ args: rest, allowPositionals: true, options: { out: { type: 'string' }, size: { type: 'string' }, timeout: { type: 'string' }, quality: { type: 'string' }, labels: { type: 'boolean' }, profile: { type: 'boolean' }, all: { type: 'boolean' }, watch: { type: 'boolean' }, json: { type: 'boolean' } } });
     } catch (error) {
       throw new Trouble(error.message.split('. ')[0] + '.', 'npx raysynapse help lists the options.');
     }

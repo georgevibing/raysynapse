@@ -188,6 +188,7 @@ float3 fromStarMap(float3 m) { return sky.stars[0].xyz*m.x+sky.stars[1].xyz*m.y+
 // near its middle line. csGalaxy draws it once. The way around counts quarters of a turn along a square instead of a
 // circle, which needs no arc tangent.
 static const float GALAXY_HIGH=.644; // Sine of those 40 degrees.
+static const float GALAXY_PEAK=1.6; // Root of the most that the picture can hold. Its brightest place has 1.56 in red.
 float2 galaxyPlace(float3 g) {
     float t=g.y/max(1e-6,abs(g.x)+abs(g.y)), turn=g.x>=0. ? t : (g.y<0. ? -2. : 2.)-t, b=g.z/GALAXY_HIGH;
     return float2(.5-.25*turn,.5-.5*sign(b)*sqrt(min(1.,abs(b))));
@@ -205,6 +206,7 @@ float3 milkyWay(Texture2D<float4> galaxy,SamplerState smooth,float3 clear,float3
     float2 size; galaxy.GetDimensions(size.x,size.y);
     at.x=clamp(at.x,.5/size.x,1.-.5/size.x);
     float3 c=galaxy.SampleLevel(smooth,at,0).rgb;
+    c*=GALAXY_PEAK;
     return sky.stars[2].w*c*c*clear;
 }
 
@@ -268,7 +270,7 @@ float starSpot(float2 away) { return exp(-dot(away,away)/(2.*.6*.6))/(2.*SKY_PI*
 #ifdef GALAXY_PASS
 #include "types.slang"
 static const uint GALAXY_STRIP=16u;
-[[vk::binding(8,0)]] [format("rgba16f")] WTexture2D<float4> galaxyOut : register(u0);
+[[vk::binding(8,0)]] [format("rgba8")] WTexture2D<float4> galaxyOut : register(u0);
 // Looks through a disc of stars from the place of the sun, 8 kiloparsec from its middle. Dust lies in a thinner sheet,
 // in arms and clouds, and most of the dark lanes are near. That is what gives the band its shape.
 [numthreads(8,8,1)]
@@ -296,7 +298,9 @@ void csGalaxy(uint3 id:SV_DispatchThreadID) {
         from=to;
     }
     light*=.62*(1.-smoothstep(.7,1.,abs(1.-2.*uv.y))); // Fades before the picture ends.
-    galaxyOut.Store(id.xy,float4(sqrt(light),1));
+    // A root spends the 256 steps where eyes see them. Grain as wide as a step hides it.
+    float grain=frac(52.9829189*frac(dot(float2(id.xy),float2(.06711056,.00583715))))-.5;
+    galaxyOut.Store(id.xy,float4(sqrt(light)/GALAXY_PEAK+grain/255.,1));
 }
 #endif
 #endif

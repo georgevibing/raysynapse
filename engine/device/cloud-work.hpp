@@ -245,8 +245,12 @@ class CloudWork {
         const bool began = low.begun;
         if (in.drives) {
             const glm::dvec2 eye(frame.eye.x, frame.eye.z);
-            if (drawn && (glm::distance(eye - drift, centre - moved) > 1000 || (in.cut && !(s.clouds == before))))
-                low.restart();
+            // A game may set other clouds a frame before its cut, when most of a map still holds the old ones.
+            const bool others = !(s.clouds == before);
+            if (glm::distance(eye - drift, centre - moved) > 1000 || (in.cut && (others || held > 0)))
+                low.restart(), held = 0;
+            else
+                held = others ? HELD : held - (held > 0);
             centre = eye, moved = drift, before = s.clouds;
             if (const auto sizes = cloudSizes(s.tier), old = low.schedule.sizes(); !(sizes == old)) { // The frame below needs them.
                 const bool wide = sizes.across != old.across || sizes.high != old.high;
@@ -268,6 +272,13 @@ class CloudWork {
                 const auto texels = skyOpticsTexels();
                 list.before.push_back(list.fill(HIGH_OPTICS, items[HIGH_OPTICS], std::as_bytes(std::span(texels))));
             }
+            // Light that a turn has not reached yet counts too: a game may set another hour a frame before its cut.
+            const Seen there = now(s, frame);
+            const bool other = differs(there);
+            if (other) // Otherwise small steps would never add up.
+                seen = there;
+            renew = in.cut && (other || behind > 0);
+            behind = renew ? 0 : other ? std::max(CloudDepths::blocks / cloudTier(s.tier).blocks, 2 * SHARES) : behind - (behind > 0);
             if (wantsLow)
                 makeLow(s, frame, once);
             if (wantsHigh)
@@ -301,10 +312,10 @@ class CloudWork {
             begun = false;
         }
         if (in.drives) {
-            const bool other = changed(s, frame), fresh = !begun || (in.cut && other);
+            const bool fresh = !begun || renew;
             shade(s, with, fresh || began != low.begun);
             wholeSky(s, frame, with, side, fresh, in.gain);
-            begun = drawn = true;
+            begun = true;
             ++turn;
         }
         on = begun;
@@ -347,7 +358,7 @@ class CloudWork {
             view = {};
         low = {};
         bake = {};
-        begun = drawn = false;
+        begun = false;
     }
 
   private:
@@ -380,6 +391,7 @@ class CloudWork {
     static constexpr unsigned SHARES = 16;  // Frames that a turn of the maps takes.
     static constexpr double WRAP = 48;      // Kilometres after which the map of cloud shadow repeats.
     static constexpr float FADE = 1 / 30.f; // Of the boxes in each frame.
+    static constexpr unsigned HELD = 2304;  // Frames that CloudSchedule::lasts allows a tile at most.
 
     // Views share what lives for one frame. It grows to the largest one.
     void grow(std::uint32_t id, const char* name, SkyFormat format, glm::uvec2 size) {
@@ -423,14 +435,22 @@ class CloudWork {
         r.any = rate > 0;
         return rainFrame(r, s.time, {s.driftX, s.driftZ});
     }
-    // Whether the pictures of the whole sky show something else than what is there behind a cut.
-    bool changed(const render::OpenSky& s, const SkyFrame& frame) {
-        const Seen now{glm::vec3(frame.sun), glm::dvec3(frame.eye) - glm::dvec3(s.driftX, 0, s.driftZ), s.time, s.clouds, s.highClouds};
-        const bool other = glm::dot(now.sun, seen.sun) < .99999f || std::abs(now.time - seen.time) > 60 || glm::distance(now.eye, seen.eye) > 100 ||
-                           !(now.low == seen.low) || !(now.high == seen.high);
-        if (other) // Otherwise small steps would never add up.
-            seen = now;
-        return other;
+    // What the light in clouds and the pictures of the whole sky are made for.
+    struct Seen {
+        glm::vec3 sun{0}, moon{0};
+        glm::dvec3 eye{0};
+        double time = 0;
+        render::OpenSky rest; // Without what moves by itself.
+    };
+    static Seen now(const render::OpenSky& s, const SkyFrame& frame) {
+        Seen all{glm::vec3(frame.sun), glm::vec3(frame.moon), glm::dvec3(frame.eye) - glm::dvec3(s.driftX, 0, s.driftZ), s.time, s};
+        auto& r = all.rest;
+        r.sun = r.moon = r.pole = {}, r.starTurn = 0, r.time = r.driftX = r.driftZ = 0;
+        return all;
+    }
+    bool differs(const Seen& there) const {
+        return glm::dot(there.sun, seen.sun) < .99999f || glm::dot(there.moon, seen.moon) < .99999f || std::abs(there.time - seen.time) > 60 ||
+               glm::distance(there.eye, seen.eye) > 100 || !(there.rest == seen.rest);
     }
     void run(std::uint32_t shape, const CloudTask& task) {
         const auto block = list.add(task.tiles);
@@ -488,6 +508,10 @@ class CloudWork {
         cloud.place.w = sizes.boxes > 0 ? low.ready : 0;
         const auto shape = list.add(cloud);
         std::vector<glm::vec4> blocks; // Of the light volume.
+        // Behind a cut to another light all of it is new, before the picture of the whole sky is made with it. So is one that
+        // was half made.
+        if (once && (low.step < Low::STEPS || renew))
+            low.step = std::min(low.step, Low::STEPS - Low::LIGHT);
         while (low.step < Low::STEPS) {
             const int step = low.step++, wide = step - Low::SLABS - 1, lights = wide - Low::WIDE;
             if (step <= Low::SLABS) {
@@ -527,7 +551,8 @@ class CloudWork {
             const auto way = glm::vec2(frame.forward.x, frame.forward.z);
             low.schedule.frame(cloud, tasks, frame.forward.w > 0 ? glm::vec2(0) : way);
             run(shape);
-            blocks = CloudDepths::due(turn, cloudTier(s.tier).blocks);
+            if (blocks.empty())
+                blocks = CloudDepths::due(turn, cloudTier(s.tier).blocks);
         }
         if (blocks.empty())
             return;
@@ -687,18 +712,14 @@ class CloudWork {
     FlashPlaces flash; // Lightning at this moment.
     render::SkyClouds before{};
     glm::dvec2 centre{0}, moved{0}; // Metres: the camera of the window, and how far the air had moved then.
-    struct Seen {
-        glm::vec3 sun{0};
-        glm::dvec3 eye{0};
-        double time = 0;
-        render::SkyClouds low;
-        render::SkyHighClouds high;
-    } seen;
+    Seen seen;
     render::SkyTier shown = render::SkyTier::off;
     std::array<float, 3> gains{1, 1, 1}; // Exposure of the three pictures of the whole sky.
     unsigned older = 0, newer = 0, next = 1, row = 0, turn = 0, idle = 0;
+    unsigned behind = 0; // Frames until all of the light has followed the last change.
+    bool renew = false;  // This frame makes it new at once.
+    unsigned held = 0;   // Frames until no map holds what was there before the clouds last changed.
     bool begun = false; // Shadow and whole sky are there.
-    bool drawn = false; // Clouds have been in a picture.
     bool first = true;  // Nobody has seen a picture yet.
 };
 

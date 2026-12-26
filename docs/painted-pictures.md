@@ -10,6 +10,8 @@ Let the ground remember what happened on it. Your game paints a picture while it
 
 Reserve up to two pictures beside your shader. They start as zeros.
 
+In TypeScript use `createRenderer({ canvas, shaders: './shaders.json', pictures: [{ width: 1024, height: 1024 }] })` and paint with `renderer.paint(0, pixels, { x, y, width, height })`.
+
 ```cpp
 quality.shaders = {"snow"};
 quality.hostPictures = {{.width = 1024, .height = 1024}}; // Four bytes a texel, or .format = gpu::Picture::r8 for one.

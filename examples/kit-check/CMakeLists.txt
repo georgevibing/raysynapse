@@ -23,6 +23,10 @@ if(KIT_CHECK_RECORD_INPUTS)
     include(record/fixture.cmake)
 endif()
 add_subdirectory("${kitEngine}" renderer)
+# MSVC refuses members that are named out of order, `{.b = 1, .a = 2}`. So does this folder with Clang, which only warns.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_compile_options(-Werror=reorder-init-list)
+endif()
 option(KIT_CHECK_COST "Add kit-check --cost, which times materialVertex with D3D12 timestamps" OFF)
 option(KIT_CHECK_OUTPUT_HISTORY "Force output-sized history in kit-check --temporal" OFF)
 option(KIT_CHECK_TEMPORAL_EFFECTS "Exercise 67% temporal views in --exposure and --options" OFF)
@@ -173,6 +177,25 @@ endif()
 add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
     "${cluster_pages}" "${folder}/cluster-pages" VERBATIM)
 
+# Some pairs of --behind and --kept for a Windows computer without a graphics card: kit-check-host-shaders
+# (host-shaders.cpp), with no more programs than they need. CI builds it alone.
+if(WIN32 AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
+    add_executable(kit-check-host-shaders EXCLUDE_FROM_ALL host-shaders.cpp)
+    set_target_properties(kit-check-host-shaders PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/host-shaders-player")
+    target_link_libraries(kit-check-host-shaders PRIVATE engine::device engine::stage)
+    engine_stage_pipeline(kit-check-host-shaders)
+    engine_stage_hud(kit-check-host-shaders) # Shows a render target.
+    engine_stage_photometric(kit-check-host-shaders)
+    engine_stage_lobes(kit-check-host-shaders)
+    engine_stage_material(kit-check-host-shaders NAME plain SOURCE plain.slang)
+    engine_stage_material(kit-check-host-shaders NAME behind SOURCE behind.slang VERTEX)
+    engine_stage_material(kit-check-host-shaders NAME kept SOURCE kept.slang LOBES)
+    engine_stage_material(kit-check-host-shaders NAME kept_behind SOURCE kept-behind.slang VERTEX LOBES)
+    if(MSVC)
+        target_compile_options(kit-check-host-shaders PRIVATE /W4 /utf-8)
+    endif()
+endif()
+
 # Posed bodies from clusters: kit-check-bodies (bodies.cpp), a small player of its own.
 if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
     set(bodyFolder "${CMAKE_CURRENT_BINARY_DIR}/bodies-player")
@@ -219,6 +242,9 @@ endif()
 if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
     set(skyFolder "${CMAKE_CURRENT_BINARY_DIR}/open-sky-player")
     add_executable(kit-check-open-sky open-sky.cpp)
+    if(WIN32)
+        target_sources(kit-check-open-sky PRIVATE faults.cpp)
+    endif()
     set_target_properties(kit-check-open-sky PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${skyFolder}")
     target_link_libraries(kit-check-open-sky PRIVATE engine::device engine::stage)
     engine_stage_forward(kit-check-open-sky)
@@ -252,7 +278,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
 endif()
 
 # Rain, snow and wet ground in a street: kit-check-weather (weather.cpp), a small player of its own.
-if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
+if(COMMAND engine_stage_weather AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
     set(weatherFolder "${CMAKE_CURRENT_BINARY_DIR}/weather-player")
     add_executable(kit-check-weather weather.cpp)
     set_target_properties(kit-check-weather PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${weatherFolder}")
@@ -268,6 +294,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
     engine_stage_reflections(kit-check-weather)
     engine_stage_ambient_occlusion(kit-check-weather)
     engine_stage_lobes(kit-check-weather)
+    engine_stage_material(kit-check-weather NAME plain SOURCE plain.slang OCCLUSION)
     if(MSVC)
         target_compile_options(kit-check-weather PRIVATE /W4 /utf-8)
     endif()

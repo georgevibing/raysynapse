@@ -21,7 +21,9 @@
 #else
 [[vk::binding(12,0)]] Texture2D<float> sceneDepth : register(t7);
 #endif
-float metres(float z) { float d=(lamp.depth.y-z*lamp.depth.w)/(z*lamp.depth.z-lamp.depth.x); return d>0. && d<1e6 ? d : 1e9; }
+// Nothing was drawn where the depth is that of an empty pixel, however near the far plane of the camera is. That is 1, or 0
+// where the depth is reversed: there the values come close to 0 with the distance, and in a parallel view they fall.
+float metres(float z) { if(z==(lamp.depth.x>.5*lamp.depth.z ? 1. : 0.)) return 1e9; float d=(lamp.depth.y-z*lamp.depth.w)/(z*lamp.depth.z-lamp.depth.x); return d>0. && d<1e6 ? d : 1e9; }
 [[vk::binding(30,0)]] [format("r32f")] WTexture2D<float> coverOut : register(u0);
 [numthreads(8,8,1)]
 void csCloudCover(uint3 id:SV_DispatchThreadID) {

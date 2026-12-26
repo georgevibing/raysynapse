@@ -213,7 +213,7 @@ void tiles() {
     for (const auto& [key, places] : seen)
         different += places.size();
     expect(different == std::size_t(written), "no tile twice at the start");
-    expect(written == 64 + 2 * 256 + 3 * 144 + 36, "all tiles at the start: " + std::to_string(written));
+    expect(written == 36 + 2 * 144 + 3 * 144 + 36, "all tiles at the start: " + std::to_string(written));
     // Later every tile comes round in its time, the near ones first, and the same state gives the same tiles.
     seen.clear();
     std::map<std::pair<int, int>, float> close; // Tiles of the first box within 2.4 km, by their first texel.
@@ -239,7 +239,7 @@ void tiles() {
     for (int i = 0; i < 3; ++i)
         expect(seen[{int(CloudStep::boxes), i}].size() == 144, "every tile of every box comes round: " + std::to_string(seen[{int(CloudStep::boxes), i}].size()));
     expect(seen[{int(CloudStep::boxes), 3}].size() == 36, "and those of a storm");
-    expect(seen[{int(CloudStep::columns), 0}].size() == 256 && seen[{int(CloudStep::columns), 1}].size() == 256 && seen[{int(CloudStep::high), 0}].size() == 64, "so do the far maps");
+    expect(seen[{int(CloudStep::columns), 0}].size() == 144 && seen[{int(CloudStep::columns), 1}].size() == 144 && seen[{int(CloudStep::high), 0}].size() == 36, "so do the far maps");
     // The way of the camera only makes tiles later that lie behind it.
     const auto count = [&](glm::vec2 ahead) {
         CloudSchedule some(medium);

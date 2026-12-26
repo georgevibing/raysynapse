@@ -2,6 +2,8 @@
 #include "stage.hpp"
 #include "../render/renderer.hpp"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <cstdio>
 #include <map>
 #include <numeric>
@@ -223,6 +225,47 @@ void follows() {
     check(stage.images().wanted == render::textureByteSize(render::Format::srgb8, 128, 128, 8) && stage.scene().textures[slot].finer, "Nobody asks for an image that is painted over");
     check(stage.remove(object) && stage.unload(model) && stage.stats().textureBytes == 0 && stage.images().images == 0, "All of it goes with the last model");
     view.frames(2);
+}
+
+// Nobody knows what a view needs before it has looked. A loading screen that waits for 0 must not open that early.
+void begins() {
+    const auto file = std::make_shared<Memory>();
+    stage::Stage stage;
+    View view(stage);
+    view.distance = .3f;
+    const auto until = [&](auto&& sharp) { // The first frame that says that nothing waits.
+        int frames = 0;
+        do {
+            view.frames(1);
+            check(++frames < 100, "It does not wait for ever");
+        } while (stage.images().waiting);
+        check(sharp(), "The state says that nothing waits, and the image is blurred");
+    };
+    const auto wall = stage.load(square(streamed(file, 1024, 3, render::Format::srgb8, 1), 1, 1), "wall");
+    // Seven more copies far away. All of them wear the image, and a view looks at one of eight draws in a frame.
+    for (int i = 0; i < 7; ++i)
+        (void)stage.spawn(wall, glm::translate(glm::mat4(1), {0, 0, -400}));
+    (void)stage.spawn(wall);
+    for (int i = 0; i < 20; ++i)
+        if (stage.sync(view.device))
+            view.renderer.grow();
+    check(!stage.images().waiting && !file->asked, "Without a view nothing is asked for, and nothing waits for ever");
+    view.frames(1);
+    check(stage.images().waiting == 1, "It counts from the first frame on");
+    until([&] { return shown(stage, wall).width == 1024; });
+    // One that is on the stage later than in memory, and one that nobody ever sees.
+    const auto door = stage.load(square(streamed(file, 1024, 3, render::Format::srgb8, 2), 1, 1), "door");
+    const auto spare = stage.load(square(streamed(file, 1024, 3, render::Format::srgb8, 3), 1, 1), "spare");
+    view.frames(1);
+    check(stage.images().waiting == 2, "New ones count beside those that are known");
+    until([&] { return shown(stage, door).width == 128; });
+    (void)stage.spawn(door);
+    view.frames(1);
+    check(stage.images().waiting == 1, "What wears it for the first time makes it count again");
+    until([&] { return shown(stage, door).width == 1024 && shown(stage, spare).width == 128; });
+    (void)stage.spawn(door);
+    view.frames(1);
+    check(!stage.images().waiting, "One more copy changes nothing");
 }
 
 void budgets() {
@@ -464,6 +507,7 @@ int main() {
     try {
         density();
         follows();
+        begins();
         budgets();
         failures();
         limits();

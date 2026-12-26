@@ -274,11 +274,24 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
 #include "joint.slang"
 #endif
 
-// Volumetric fog (docs/fog.md) and the air of the open sky (docs/open-sky.md) in the photometric programs.
-#ifdef OPEN_AIR
+// Volumetric fog (docs/fog.md) in the photometric programs that Quality::fogTile accepts, and the air of the open sky
+// (docs/open-sky.md) in all that know it.
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY) && !defined(SAMPLE_CUTOUTS) && \
+    !defined(JOINT_FILTER) && !defined(DIFFERENTIAL_MOTION)
 #define VOLUME_FOG 1
+#endif
+#if defined(VOLUME_FOG) || defined(OPEN_AIR)
 #include "fog.slang"
+#endif
+#ifdef OPEN_AIR
 #include "weather-surface.slang"
+// Whether something in the air lies in front of surfaces.
+bool airOn() {
+#ifndef VOLUME_FOG
+    if(!holds(PART_AIR)) return false;
+#endif
+    return fogOn();
+}
 #endif
 #if defined(BEHIND) || (defined(MATERIAL) && defined(LOBES))
 // The fog that psScene lays over a surface at the end, `path` metres from the eye: its light and what it lets through.
@@ -292,7 +305,7 @@ AirPath airBefore(float2 pixel,float depth,float path) {
         before.left=exp(-frame.fog.w*path);
         before.light=frame.fog.rgb*frame.reserved[1].x*(1.-before.left);
     }
-    [branch] if(frame.occlusion.y!=-2. && fogOn()) {
+    [branch] if(frame.occlusion.y!=-2. && airOn()) {
         AirPath air=airPath(pixel,depth);
         before.light=before.light*air.left+air.light;
         before.left*=air.left;
@@ -307,6 +320,12 @@ float4 fogBefore(float2 pixel,float depth,float path) {
         before.a=exp(-frame.fog.w*path);
         before.rgb=frame.fog.rgb*frame.reserved[1].x*(1.-before.a);
     }
+#ifdef VOLUME_FOG
+    [branch] if(frame.occlusion.y!=-2. && fogOn()) {
+        float4 volume=fogIntegrated(pixel,depth);
+        before=float4(before.rgb*volume.a+volume.rgb,before.a*volume.a);
+    }
+#endif
     return before;
 }
 #endif
@@ -743,7 +762,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     // Estimate the triangle plane while derivatives are still uniform.
     float3 facePlane=cross(ddx(i.position),ddy(i.position));
-#ifdef VOLUME_FOG
+#ifdef OPEN_AIR
     float footprint=length(fwidth(i.position)); // Metres in a pixel, for the weather.
 #endif
     bool parallel=holds(PART_RARE) && parallelProjection();
@@ -815,7 +834,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     else if(cutawayHole(a,i.position,i.clip.xy,1./512.)) discard;
 #endif
 // A host shader that defines OWN_WEATHER calls groundCover itself, or leaves the weather out.
-#if defined(VOLUME_FOG) && !defined(OWN_WEATHER)
+#if defined(OPEN_AIR) && !defined(OWN_WEATHER)
 #ifdef LOBES
     [branch] if(holds(PART_WEATHER) && a.detail.w==0. && s.lobe.hair<=0. && s.lobe.iris<=0. && weathers(a) && airHas(AIR_GROUND))
 #else
@@ -888,8 +907,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
     float3 d=frame.pointPosition.xyz-i.position;
     float3 key=keyLight(a);
-#ifdef VOLUME_FOG
-    [branch] if(holds(PART_EFFECTS)) key*=airSunShare(i.position);
+#ifdef OPEN_AIR
+    [branch] if(holds(PART_AIR)) key*=airSunShare(i.position);
 #endif
     float3 direct=key*litSurface(s,a,v,frame.direction.xyz);
 #ifdef LOBES
@@ -1455,13 +1474,14 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef LOBES
     // What glass lets through belongs to `lit`. The fog in front of it comes later, for both.
     [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter && frame.occlusion.y!=-2.) {
-        float gain=frame.reserved[1].w;
 #ifdef OPEN_AIR
         AirPath before=airBefore(cameraPixel,axialDepth,parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz));
+        float gain=frame.reserved[1].w;
         light+=lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,cameraPixel,axialDepth,
                                 before.light*gain)/max(before.left*gain,1e-8);
 #else
         float4 before=fogBefore(cameraPixel,axialDepth,parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz));
+        float gain=frame.reserved[1].w;
         light+=lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,cameraPixel,axialDepth,
                                 before.rgb*gain)/max(before.a*gain,1e-8);
 #endif
@@ -1479,20 +1499,34 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     }
 #endif
-#ifdef VOLUME_FOG
-    // The fog in front of this surface, transparent or not: blending keeps the order right.
+#ifdef OPEN_AIR
+    // The air in front of this surface, transparent or not: blending keeps the order right.
     AirPath air;
     air.light=0;
     air.left=1.;
 #ifdef REFLECT
-    [branch] if(holds(PART_EFFECTS) && !meter && frame.occlusion.y!=-2. && fogOn()) {
+    [branch] if(holds(PART_EFFECTS) && !meter && frame.occlusion.y!=-2. && airOn()) {
 #else
-    [branch] if(holds(PART_EFFECTS) && !meter && fogOn()) {
+    [branch] if(holds(PART_EFFECTS) && !meter && airOn()) {
 #endif
         air=airPath(cameraPixel,axialDepth);
         light=light*air.left+air.light;
 #ifdef SCATTER
         lit*=air.left;
+#endif
+    }
+#elif defined(VOLUME_FOG)
+    // The fog in front of this surface, transparent or not: blending keeps the order right.
+    float4 volume=float4(0,0,0,1);
+#ifdef REFLECT
+    [branch] if(holds(PART_EFFECTS) && !meter && frame.occlusion.y!=-2. && fogOn()) {
+#else
+    [branch] if(holds(PART_EFFECTS) && !meter && fogOn()) {
+#endif
+        volume=fogIntegrated(cameraPixel,axialDepth);
+        light=light*volume.a+volume.rgb;
+#ifdef SCATTER
+        lit*=volume.a;
 #endif
     }
 #endif
@@ -1527,8 +1561,10 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         if(alpha<=0.) discard;
         Result source;
         float3 exposed=a.emissive.rgb*frame.reserved[1].x*frame.reserved[1].w;
-#ifdef VOLUME_FOG
+#ifdef OPEN_AIR
         exposed=exposed*air.left+air.light*frame.reserved[1].w;
+#elif defined(VOLUME_FOG)
+        exposed=exposed*volume.a+volume.rgb*frame.reserved[1].w;
 #endif
         source.hdr=float4(frame.reserved[0].y==1?float3(0):min(exposed,65000.),alpha);
         source.motion=float4(0);
@@ -1562,8 +1598,10 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             front=frame.fog.rgb*frame.reserved[1].x*frame.reserved[1].w*(1-exp(-frame.fog.w*path));
         }
 #endif
-#ifdef VOLUME_FOG
+#ifdef OPEN_AIR
         front+=air.light*frame.reserved[1].w;
+#elif defined(VOLUME_FOG)
+        front+=volume.rgb*frame.reserved[1].w;
 #endif
         o.hdr.rgb=min(o.hdr.rgb+lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,cameraPixel,
                                                        axialDepth,front),65000);

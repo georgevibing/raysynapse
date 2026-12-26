@@ -229,6 +229,16 @@ box.push([0, 0, -200]);
 
 It is the whole module of C++ under the same names: [shapes, joints, triggers and questions](physics.md), [characters](walking.md), [ragdolls](ragdolls.md), [vehicles](vehicles.md), [things that break](breaking.md), [water](floating.md) and [saves](physics-saves.md). `Motion::still` there is `'still'` here, and `BodySettings::at` and `turn` are `position` and `rotation`. It also runs in a worker.
 
+### Write your own surface
+
+`npx raysynapse shaders` compiles the `.slang` files in `src/` into `public/shaders.json`. Load them with `createRenderer({ canvas, shaders: './shaders.json' })` and name one on a material:
+
+```ts
+const banner = renderer.createShape('box', { material: { shader: 'stripes', parameters: [6, 0, 0, 0] } });
+```
+
+The [shader guide](shaders.md#use-it-in-typescript) has the functions to write, water that sees its ground, moving surfaces and [pictures that you paint](painted-pictures.md).
+
 ### Load a level and make ground
 
 A `.glb` from Blender comes with its places, lamps, cameras and custom properties. `LevelBodies` makes it solid by [the same properties](physics.md#make-a-level-solid) as in C++.
@@ -368,8 +378,7 @@ Every renderer has its own memory. Call `dispose()` when its page closes. Two on
 ## Limits
 
 - **Browser only.** For a Windows game with Direct3D 12 use C++. A game in TypeScript does not become one.
-- **No shaders of your own.** They need the Slang compiler, so write them in the [C++ starter](shaders.md).
-- **Not everything of C++ is here.** Missing are [baked light](baked-light.md), [local reflections](local-probes.md), [streamed worlds](streaming.md), [painted pictures](painted-pictures.md), the sky seen from altitude and a second view in one renderer. Put words and menus over the canvas with HTML.
+- **Not everything of C++ is here.** Missing are [baked light](baked-light.md), [local reflections](local-probes.md), [streamed worlds](streaming.md), passes of your own, the sky seen from altitude and a second view in one renderer. Put words and menus over the canvas with HTML.
 - **Lights and cameras in a model are left out.** `model.notes` says what a file lost.
 - **WebGPU only.** Without it `checkSupport` explains what to do and nothing draws.
 - **An alpha.** Names can change between versions. The [changelog](../CHANGELOG.md) says what to do.

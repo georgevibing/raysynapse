@@ -1047,6 +1047,25 @@ export interface Material {
    * @defaultValue false
    */
   unlit: boolean;
+  /**
+   * Which of your surface shaders draws it, by the name of its file, or null for the usual surface.
+   * See the option `shaders` of createRenderer.
+   * @defaultValue null
+   */
+  shader: string | null;
+  /**
+   * Four host-defined floats passed to custom surface shaders.
+   * @defaultValue [0, 0, 0, 0]
+   */
+  get parameters(): Vector4Tuple;
+  set parameters(value: Vec4);
+  /**
+   * Farthest a host shader's materialVertex moves any vertex of this material, in mesh units: the
+   * space the function works in, before the draw's world transform. 0 means it does not move. At
+   * most maxDisplacement.
+   * @defaultValue 0
+   */
+  displacement: number;
   /** Transmission, volume, sheen, specular, ior and glTF anisotropy. */
   get lobes(): MaterialLobes;
   set lobes(value: Input<MaterialLobes>);
@@ -2363,7 +2382,7 @@ export interface Structs {
   TextureStats: TextureStats;
 }
 
-export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'quat';
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'quat' | 'shader';
 /** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
 export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
 
@@ -2627,6 +2646,9 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['coat', 'f32'],
     ['reflection', 'f32'],
     ['unlit', 'bool'],
+    ['shader', 'shader', 'shader'],
+    ['parameters', 'vec4'],
+    ['displacement', 'f32'],
     ['lobes', 'struct', 'MaterialLobes'],
   ]],
   ['MaterialLobes', [

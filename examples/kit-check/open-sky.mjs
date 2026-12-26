@@ -5,7 +5,9 @@
 //     the first player draws it twice. Probes gather in the order that the card finishes, so a few pixels differ by one code
 //     from run to run. Such a picture may differ as much from the engine before. For the second player build this kit check
 //     with -DRAYSYNAPSE_ROOT=<folder of the other engine>
-//   node open-sky.mjs --web <player> <new folder> <name>...   draws some shots of the lists below
+//   node open-sky.mjs --web <player> <new folder> <name>...
+//     draws some shots of the lists below, each in a page of its own. Only such a picture compares with one from Windows: the
+//     rays through clouds take turns, which are counted from the first frame of the player that has clouds
 //   node open-sky.mjs --light <player> [<name>...]
 //     measures the light of the sky on white land, a wall, a ceiling and in a mirror against the sky that a camera sees there
 //   node open-sky.mjs --deck <player>
@@ -34,8 +36,7 @@ const off = {
 };
 
 // What Windows draws: all programs of the sky at least once, and those that share buffers with it. Few frames of small pictures,
-// because the processor draws them. `checked` ones run with the debug layer of Windows. The first ones have no surface with
-// lobes: Windows needs minutes to translate that program for the processor.
+// because the processor draws them. `checked` ones run with the debug layer of Windows. None has a surface with lobes, see `cards`.
 const small = 'width=480 height=270 ev=-.7', solid = `${small} lobes=0`;
 const windows = {
   solid: [`${solid} sun=35 frames=4`, 'checked'], low: [`${solid} sun=35 clouds=.4 cirrus=.5 tier=1 frames=4`, 'checked'],
@@ -47,8 +48,12 @@ const windows = {
   rain: [`${solid} sun=35 clouds=1 rain=10 wind=3 wet=1 puddles=.4 lamps=1 frames=4`, 'checked', 'weather'],
   many: [`${solid} sun=35 clouds=.4 tier=2 samples=4 temporal=0 reversed=1 frames=3`, 'checked'],
   partners: [`${solid} sun=20 clouds=.4 cirrus=.4 tier=2 fog=1 volumes=1 probes=1 mirrors=1 ao=1 contact=1 scale=67 bloom=.3 frames=4`, 'checked'],
-  'glass-alone': [`${small} nosky=1 baked=1 frames=3`, 'checked'], 'cloth-alone': [`${small} nosky=1 baked=1 cloth=1 frames=3`, 'checked'],
-  clear: [`${small} sun=35 frames=3`, 'checked'],
+};
+// For a real card, by name only. WARP of the runner takes minutes for the program that has lobes and shadow pages and
+// draws glass black or white and cloth grey (26 December 2026). An RTX 4090 draws the same files right in a second.
+const cards = {
+  clear: [`${small} sun=35 frames=3`, 'checked'], 'glass-alone': [`${small} nosky=1 baked=1 frames=3`, 'checked'],
+  'cloth-alone': [`${small} nosky=1 baked=1 cloth=1 frames=3`, 'checked'],
 };
 
 // Opens a player in a browser and hands its page to `use`.
@@ -119,22 +124,33 @@ async function without(player, before, out) {
 }
 
 // Each picture has a process of its own, so that one that fails says nothing about the next.
+// A name can say how as well, to find out why a device is lost. `low:2` is low once more in a process of its own, `low:one` has
+// one processor, and with `low:traced` Windows checks every read and write of the shaders. They have the debug layer, `low:bare` does not.
+// `low:cirrus=0+frames=1` changes settings, and all of that goes together: `low:traced+nosky=1`. `clear:software` draws a
+// shot of the cards with the processor.
+const watch = (id, one) => `$p = Get-Process -Id ${id}; ${one ? '$p.ProcessorAffinity = 1; ' : ''}$most = 0; $free = 1e9
+  while (!$p.HasExited) { $p.Refresh(); $most = [Math]::Max($most, $p.PagedMemorySize64); $free = [Math]::Min($free, (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory); Start-Sleep -Milliseconds 500 }
+  "it took up to $([int]($most / 1MB)) MB, and the computer had $([int]($free / 1KB)) MB left"`;
 async function onWindows(players, out, ...names) {
   mkdirSync(out, { recursive: true });
   const waiting = names.length ? names : Object.keys(windows), failed = [], began = Date.now(), end = began + 1500000;
-  const draw = async (name) => {
-    const [settings, how, player = 'open-sky'] = windows[name], folder = join(out, name), list = join(out, `${name}.txt`), parts = [], began = Date.now();
+  const draw = async (order) => {
+    const [shot, way = ''] = order.split(':'), ways = way.split('+'), name = order.replace(/[^\w.-]/g, '-'), one = ways.includes('one'), traced = ways.includes('traced');
+    const [usual, how, player = 'open-sky'] = windows[shot] ?? cards[shot], changes = ways.filter((each) => each.includes('=')), settings = [...usual.split(' ').filter((each) => !changes.some((change) => change.split('=')[0] === each.split('=')[0])), ...changes].join(' ');
+    const folder = join(out, name), list = join(out, `${name}.txt`), parts = [], began = Date.now();
     writeFileSync(list, `${name} | ${settings}\n`);
     const code = await new Promise((done, fail) => {
-      const child = spawn(resolve(players, `${player}-player`, `kit-check-${player}.exe`), [folder, list, '--software', ...(how ? ['--debug'] : [])],
+      const child = spawn(resolve(players, `${player}-player`, `kit-check-${player}.exe`), [folder, list, ...(windows[shot] || ways.includes('software') ? ['--software'] : []), ...((how || way) && !ways.includes('bare') ? ['--debug'] : []), ...(traced ? ['--trace'] : [])],
                           { windowsHide: true, timeout: Math.max(1000, Math.min(300000, end - Date.now())) });
       for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => parts.push(chunk));
+      if (way) spawn('powershell', ['-NoProfile', '-Command', watch(child.pid, one)], { windowsHide: true }).stdout.on('data', (chunk) => process.stdout.write(`  ${name}: ${chunk}`));
       child.once('error', fail).once('exit', (value, signal) => done(value ?? signal));
     });
     const output = Buffer.concat(parts).toString(), found = [];
     writeFileSync(join(out, `${name}.log`), output);
     if (code !== 0) found.push(`it ended with ${code}`, ...output.trim().split('\n').slice(-12));
     for (const line of new Set(output.split('\n').filter((text) => /D3D12 \[\d+\]/.test(text)))) found.push(line.trim());
+    if (/^fault /m.test(output)) found.push(...output.split('\n').filter((text) => /^fault |^ {2}(ax|r8|code) /.test(text)).slice(0, 12));
     try {
       const picture = lookAt(PNG.sync.read(readFileSync(join(folder, `${name}.png`))));
       if (picture.colours < 1000 || picture.brightness < 3 || picture.brightness > 95) found.push(`it has ${picture.colours} colours and a brightness of ${picture.brightness}%`);
@@ -277,10 +293,9 @@ else if (way === '--light' && rest.length > 0) {
 else if (way === '--web' && rest.length > 2) {
   const [player, out, ...names] = rest;
   mkdirSync(out);
-  const all = { ...off, ...Object.fromEntries(Object.entries(windows).map(([name, [settings]]) => [name, settings])) };
-  await visit(player, async (page) => {
-    for (const name of names) console.log(name, JSON.stringify((await shoot(page, all[name], join(out, `${name}.png`))).state));
-  });
+  const all = { ...off, ...Object.fromEntries(Object.entries({ ...windows, ...cards }).map(([name, [settings]]) => [name, settings])) };
+  for (const name of names)
+    await visit(player, async (page) => console.log(name, JSON.stringify((await shoot(page, all[name], join(out, `${name}.png`))).state)));
 } else {
   console.error('Usage: node open-sky.mjs --off <player> <player of the engine before> <new folder> | --web <player> <new folder> <name>... | --light <player> [<name>...] | --deck <player> | --windows <folder of the players> <new folder> [<name>...]');
   process.exitCode = 2;

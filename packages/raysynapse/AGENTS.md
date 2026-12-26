@@ -24,14 +24,16 @@ It draws with WebGPU only. Every option is typed, and an error says what to chan
 - **The exposure adapts** and evens out brightness, at every level. To make the whole picture brighter use `effects.exposure.compensation`, in steps of the camera dial. More lamps only change the balance.
 - **`setSky`, `load`, `setTexture` and the `create…` functions return promises.** Load at the start, not in the frame.
 - **Physics, sound, input, animation graphs, particles, pathfinding and saves** are separate imports, such as `raysynapse/physics`. Use them before you write your own.
-- **Not in this package:** shaders of your own, WebGL, water with waves and a second view. Words and menus are HTML over the canvas.
+- **Looks that no setting gives** are surface shaders: water, a dissolve, a shield, a flag in the wind. Write `src/shaders/name.slang` in Slang, which reads like HLSL. Run `npx raysynapse shaders`, load the file with `createRenderer({ shaders: './shaders.json' })` and set `shader: 'name'` on a material. `shot` compiles changed ones again by itself. Start from `docs water` or `docs dissolve`.
+- **Not in this package:** WebGL, passes over the whole picture and a second view. Words and menus are HTML over the canvas.
 
 ## Files
 
 | Path | What it holds |
 | --- | --- |
 | `docs/guide.md` | How to use every part, with code, and what each level draws |
-| `docs/recipes.md` | A table of every call that makes shapes and textures, then glowing signs, soft beams, wet streets, first person, picking, sounds from code and more |
+| `docs/recipes.md` | A table of every call that makes shapes and textures, then glowing signs, soft beams, wet streets, water, a dissolve, first person, picking, sounds from code and more |
+| `docs/shaders.md` | Your own surfaces: what the functions of a shader get and may change, looking behind a surface, moving vertices |
 | `docs/look.md` | How to make it look good, and which look to start from |
 | `docs/settings/*.md` | Every setting and method in one line each, with defaults. They say what `dist/*.d.ts` says in a third of the length |
 | `template/src/*.ts` | The starter. `scene.ts` and `main.ts` show how it goes together. You need not read `build.ts`, `textures.ts` and `sky.ts`: the recipes list their calls |

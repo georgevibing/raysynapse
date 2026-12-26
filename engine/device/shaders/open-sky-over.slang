@@ -95,6 +95,7 @@ DEPTH_AT Texture2DMS<float,4> sceneDepth : register(t3);
 DEPTH_AT Texture2D<float> sceneDepth : register(t3);
 #endif
 float axial(float z) {
+    if(z==(over.depth.x>.5*over.depth.z ? 1. : 0.)) return 1e6; // Empty. See metres() in open-sky-cloud-march.slang.
     float d=(over.depth.y-z*over.depth.w)/(z*over.depth.z-over.depth.x);
     return d>0. && d<1e6 ? d : 1e6;
 }
