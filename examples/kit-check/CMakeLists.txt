@@ -117,6 +117,7 @@ endif()
 engine_stage_sky(kit-check) # kit-check --sky.
 engine_stage_material(kit-check NAME plain SOURCE plain.slang OCCLUSION)
 engine_stage_material(kit-check NAME painted SOURCE painted.slang OCCLUSION) # kit-check --painted.
+engine_stage_material(kit-check NAME behind SOURCE behind.slang VERTEX OCCLUSION) # kit-check --behind.
 engine_stage_diffuse_grid(kit-check)
 engine_stage_baked_light(kit-check) # kit-check --baked.
 if(MSVC)

@@ -167,6 +167,16 @@ inline void checkPicturesRead(const std::filesystem::path& directory, const Qual
                                         " in Quality::hostPictures, not " + std::to_string(quality.hostPictures.size()));
     }
 }
+// engine_stage_material leaves this file beside a shader that calls behind or behindAlong. Its surfaces draw after
+// a copy of the solid scene. One entry per Quality::shaders entry, or empty when none does.
+inline std::vector<uint8_t> seeingShaders(const std::filesystem::path& directory, const Quality& quality) {
+    std::vector<uint8_t> seeing;
+    for (const auto& name : quality.shaders)
+        seeing.push_back(std::filesystem::exists(directory / ("material-" + name + "-behind.txt")));
+    if (std::ranges::find(seeing, 1) == seeing.end())
+        seeing.clear();
+    return seeing;
+}
 inline bool movesVertices(const std::filesystem::path& directory, const std::string& name) {
 #ifdef __EMSCRIPTEN__
     return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".wgsl"));
@@ -276,6 +286,15 @@ inline bool anyTransmissive(std::span<const unsigned> ids, const render::Scene& 
             return true;
     }
     return false;
+}
+inline bool seesBehind(std::span<const uint8_t> seeing, int shader) {
+    return shader >= 0 && size_t(shader) < seeing.size() && seeing[size_t(shader)];
+}
+// `seeing` is that of seeingShaders.
+inline bool anySeeing(std::span<const unsigned> ids, const render::Scene& scene, std::span<const uint8_t> seeing) {
+    return !seeing.empty() && std::ranges::any_of(ids, [&](unsigned id) {
+        return seesBehind(seeing, scene.materials[scene.draws.at(id).material].shader);
+    });
 }
 inline bool anyScattering(std::span<const unsigned> ids, const render::Scene& scene) {
     return std::ranges::any_of(ids, [&](unsigned id) {
