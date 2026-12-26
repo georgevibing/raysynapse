@@ -476,7 +476,7 @@ struct CloudReader {
             const float s = std::min((end - x) * .7f, std::min(x + mix(1, 1.9f, spread) * r, (wide - std::abs(y)) * .95f));
             if (s <= 0)
                 continue;
-            const float deep = 1.9f * std::exp(-std::pow(std::max(0.f, glm::length(d) - .5f * r) / (1.1f * r), 1.5f)) + .25f + .55f * (1 - share(x / std::max(1.f, end)));
+            const float deep = 3.3f * std::exp(-std::pow(std::max(0.f, glm::length(d) / r - .5f), 1.1f)) + .25f + .45f * (1 - share(x / std::max(1.f, end)));
             most = std::max(most, deep * ease(0, .6f * r + .08f * std::max(0.f, x), s) * (1 - ease(.85f, 1, a.w)));
         }
         return most;
