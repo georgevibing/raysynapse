@@ -255,9 +255,8 @@ class Stage {
         std::unique_ptr<animation::Rig> rig;
         std::vector<std::uint32_t> triangles, simplerTriangles;
         struct Repaint {
-            std::uint32_t material, texture; // Scene indices.
+            std::uint32_t material, texture; // Scene indices. Counted in given_.
             Map map;
-            std::uint64_t bytes;
         };
         std::vector<Repaint> repaints;            // Textures given later with retexture().
         std::vector<render::SkinWeights> weights; // With GPU skinning.
@@ -453,6 +452,22 @@ class Stage {
         std::uint32_t texture, uses; // Scene index, and how many model textures point there.
     };
     std::vector<SharedImage> shared_;
+    // Images given later with retexture(), shared the same way. Hash 0 is one that was painted over in place: it may
+    // change every frame, so nothing looks for it.
+    std::vector<SharedImage> given_;
+
+    [[nodiscard]] SharedImage& given(std::uint32_t texture) noexcept { return *std::ranges::find(given_, texture, &SharedImage::texture); }
+    // One use less. The last one frees the texture.
+    void takeBack(std::uint32_t texture) noexcept {
+        const auto image = std::ranges::find(given_, texture, &SharedImage::texture);
+        if (--image->uses)
+            return;
+        usedTextures -= image->bytes;
+        given_.erase(image);
+        scene_.textures[texture] = blank(); // Devices drop the image when they see the small one.
+        editTextures.push_back(texture);
+        textureSlots.give({texture, 1});
+    }
 
     static bool sameImage(const render::Texture& a, const render::Texture& b) noexcept {
         const auto finer = [&] {
@@ -499,10 +514,8 @@ class Stage {
         usedTextures = 0;
         for (auto& image : shared_)
             usedTextures += image.bytes = gpuTextureBytes(scene_.textures[image.texture]);
-        for (auto& asset : assets)
-            if (asset.alive)
-                for (auto& paint : asset.repaints)
-                    usedTextures += paint.bytes = gpuTextureBytes(scene_.textures[paint.texture]);
+        for (auto& image : given_)
+            usedTextures += image.bytes = gpuTextureBytes(scene_.textures[image.texture]);
     }
 
     friend class Policy;
@@ -1210,12 +1223,8 @@ class Stage {
             editTextures.push_back(slot);
             textureSlots.give({slot, 1});
         }
-        for (const auto& paint : asset->repaints) {
-            usedTextures -= paint.bytes;
-            scene_.textures[paint.texture] = blank();
-            editTextures.push_back(paint.texture);
-            textureSlots.give({paint.texture, 1});
-        }
+        for (const auto& paint : asset->repaints)
+            takeBack(paint.texture);
         for (auto i = asset->materials.first; i < asset->materials.first + asset->materials.count; ++i)
             scene_.materials[i] = {.name = "free"};
         for (const auto mesh : asset->clusters)
@@ -1627,7 +1636,8 @@ class Stage {
 
     // Give one material of a model another texture while the game runs, for example a change
     // of clothes. Every copy of the model shows it after the next sync, and the model keeps
-    // it until it is unloaded or the map is replaced again. Use an sRGB image for Map::colour
+    // it until it is unloaded or the map is replaced again. Models that get the same image share one, so one
+    // cloth for many models costs its memory once. Use an sRGB image for Map::colour
     // and a linear one for the others. Map::scatter needs lobes.scatter above 0 first. An image that cannot be used throws
     // std::invalid_argument and a full texture budget throws Full. Neither changes anything.
     // False for a model that is gone or a material it does not have.
@@ -1649,33 +1659,56 @@ class Stage {
             throw std::invalid_argument("Material '" + std::string(material) + "': set lobes.scatter before its scatter map");
         const auto known = std::ranges::find_if(
             asset->repaints, [&](const auto& paint) { return paint.material == index && paint.map == map; });
-        const std::uint64_t before = known == asset->repaints.end() ? 0 : known->bytes, bytes = gpuTextureBytes(image);
-        fits("textureBytes", "texture", budget_.textureBytes, usedTextures - before - spareImageBytes(), bytes, "MiB");
-        std::uint32_t texture = 0;
-        if (known == asset->repaints.end()) {
-            // Its own texture, so another material that shared the old one keeps it.
-            asset->repaints.reserve(asset->repaints.size() + 1);
-            texture = takeEnd(textureSlots, scene_.textures, 1, blank());
-            asset->repaints.push_back({index, texture, map, bytes});
+        const bool again = known != asset->repaints.end();
+        // Only this material shows its texture: paint over it. Else take one that has the same image, or a new one.
+        if (auto* own = again ? &given(known->texture) : nullptr; own && own->uses == 1) {
+            const auto bytes = gpuTextureBytes(image);
+            fits("textureBytes", "texture", budget_.textureBytes, usedTextures - own->bytes - spareImageBytes(), bytes, "MiB");
+            scene_.textures[own->texture] = std::move(image);
+            editTextures.push_back(own->texture);
+            usedTextures += bytes - own->bytes;
+            own->bytes = bytes;
+            own->hash = 0;
+        } else {
+            const auto hash = imageHash(image);
+            const auto same = std::ranges::find_if(given_, [&](const auto& other) {
+                return hash && other.hash == hash && sameImage(scene_.textures[other.texture], image);
+            });
+            if (!again)
+                asset->repaints.reserve(asset->repaints.size() + 1);
+            std::uint32_t texture = 0;
+            if (same != given_.end()) {
+                texture = same->texture;
+                ++same->uses;
+            } else {
+                const auto bytes = gpuTextureBytes(image);
+                fits("textureBytes", "texture", budget_.textureBytes, usedTextures - spareImageBytes(), bytes, "MiB");
+                given_.reserve(given_.size() + 1);
+                texture = takeEnd(textureSlots, scene_.textures, 1, blank());
+                given_.push_back({hash, bytes, texture, 1});
+                scene_.textures[texture] = std::move(image);
+                editTextures.push_back(texture);
+                usedTextures += bytes;
+            }
             auto& target = scene_.materials[index];
             const int old = std::exchange(map == Map::colour    ? target.albedo
                                           : map == Map::normal  ? target.normal
                                           : map == Map::surface ? target.orm
                                                                 : target.lobes.scatterMap,
                                           int(texture));
-            // No view needs the detail of the old one here any more.
-            if (const auto id = old < 0 ? detail::ImageLevels::NONE : images_.find(std::uint32_t(old));
-                id != detail::ImageLevels::NONE && target.albedo != old && target.normal != old && target.orm != old)
-                for (auto& part : asset->parts)
-                    if (part.material == index)
-                        std::erase(part.images, id);
-        } else {
-            texture = known->texture;
-            known->bytes = bytes;
+            if (again) {
+                takeBack(known->texture);
+                known->texture = texture;
+            } else {
+                asset->repaints.push_back({index, texture, map});
+                // No view needs the detail of the old one here any more.
+                if (const auto id = old < 0 ? detail::ImageLevels::NONE : images_.find(std::uint32_t(old));
+                    id != detail::ImageLevels::NONE && target.albedo != old && target.normal != old && target.orm != old)
+                    for (auto& part : asset->parts)
+                        if (part.material == index)
+                            std::erase(part.images, id);
+            }
         }
-        scene_.textures[texture] = std::move(image);
-        editTextures.push_back(texture);
-        usedTextures += bytes - before;
         // Devices look at the draws again, for shadows cut out by the new image.
         for (std::size_t part = 0; part < asset->parts.size(); ++part) {
             if (asset->parts[part].material != index)

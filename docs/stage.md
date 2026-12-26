@@ -200,7 +200,7 @@ if (loads.poll() == assets::LoadStatus::ready)
 - **One sync per batch.** Many blocks in one frame make it many times longer.
 - **GPU posing.** Each joint needs 48 bytes, or 96 with packed motion. For a crowd it takes a fraction of the CPU's frame time but reserves GPU memory. Edits can grow its buffers. Check the storage report's `skinning` count apart from scene bytes.
 - **Mirrored copies.** The first mirrored copy of a static model adds one reversed set of indices to `indexBytes`, shared by all mirrored copies.
-- **Textures.** Models that bring the same image share one, until the last of them is unloaded. A retextured material keeps its own until then.
+- **Textures.** Models that bring the same image share one, until the last of them is unloaded. The same goes for images given with `retexture`: a stone wall in forty models is in memory once. A material that changes its picture again and again, such as a screen, paints over its own.
 - **`objects()`** allocates only when called.
 
 [Measured frame times](progress.md#spawn-and-remove-models-without-a-pause).

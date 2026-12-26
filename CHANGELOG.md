@@ -21,6 +21,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- Models that get the same image with [`Stage::retexture`](docs/stage.md#change-a-texture-while-the-game-runs), or `setTexture` in TypeScript, share it in memory. Forty walls of one stone used to fill the 512 MB that a stage has for textures.
 - **TypeScript games look different.** The exposure adapts to bright and dark places, and from `medium` up light bounces off walls and floors, as in the C++ starter. To keep the old picture give `createRenderer` `pipeline: { diffuseGrid: false }` and `effects: { exposure: { mode: 'manual' } }`. A game that sets `lighting.exposure` keeps its fixed exposure.
 - The notes for agents in a new C++ game are half as long. The formats of answers and state files have [a page of their own](docs/agent-json.md).
 - Errors of the TypeScript package name what there is: the material names of a model, the options of a setting, and the vertex and the number that a mesh cannot have.
