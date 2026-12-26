@@ -1,12 +1,14 @@
 // CPU contracts for the open sky: settings and their messages, where sun and moon stand against published
 // positions, the light that crosses the air, the handover from sun to moon, and the packed constants.
 #include "sky-work.hpp"
+#include "../render/sky-blend.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -410,6 +412,99 @@ void track() {
     expect(drove > 20, "without a window a target lights the scene");
 }
 
+// The maps of the low clouds lie around the camera in tiles. No cloud counts as made before every tile that a picture can
+// read holds the air of its place, at the height of the clouds.
+void cloudMaps() {
+    using namespace gpu::detail;
+    namespace render = engine::render;
+    struct Held {
+        glm::dvec2 place{1e30};
+        glm::vec2 rise{0};
+    };
+    for (const auto tier : {render::SkyTier::low, render::SkyTier::medium, render::SkyTier::high}) {
+        const auto called = std::string("tier ") + std::to_string(int(tier)) + ": ";
+        render::OpenSky sky;
+        sky.tier = tier;
+        sky.clouds.cover = 1;
+        render::Perspective camera;
+        camera.eye = {0, 1.7f, -60};
+        SkyWork work;
+        const auto sizes = cloudSizes(tier);
+        std::map<std::array<int, 4>, Held> tiles; // By item, layer and first texel.
+        std::array<glm::uvec3, 3> made{};
+        const auto step = [&](bool cut, bool ready = true) {
+            sky.time += 1 / 60., sky.driftX += .2, sky.driftZ -= .1;
+            SkyWork::Inputs in{.size = {640, 360}, .cut = cut};
+            in.ready = ready;
+            work.plan(0, sky, camera, in);
+            const auto& list = work.clouds.list;
+            for (const auto item : {CLOUD_NEAR, CLOUD_FAR, CLOUD_HIGH})
+                if (auto& size = made[item == CLOUD_NEAR ? 0 : item == CLOUD_FAR ? 1 : 2]; size != work.clouds.items[item].size) {
+                    size = work.clouds.items[item].size;
+                    std::erase_if(tiles, [&](const auto& held) { return held.first[0] == int(item); });
+                }
+            for (const auto& p : list.before)
+                if (p.program == CLOUD_MAKE_NEAR || p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_HIGH) {
+                    CloudFrame shape;
+                    CloudTiles block;
+                    std::memcpy(&shape, list.constants.data() + p.uses[0].id, sizeof(shape));
+                    std::memcpy(&block, list.constants.data() + p.uses[3].id, sizeof(block));
+                    for (int i = 0; i < block.size.y; ++i) {
+                        const auto& t = block.tiles[std::size_t(i)];
+                        tiles[{int(p.uses[4].id), block.size.z, int(t.x), int(t.y)}] = {glm::dvec2(t.z, t.w) + glm::dvec2(glm::ivec2(shape.unit)) * render::detail::cloudUnit,
+                                                                                         {shape.nearRise.y, shape.nearRise.z}};
+                    }
+                }
+        };
+        // The share of the tiles that hold what belongs there.
+        const auto share = [&] {
+            const auto f = cloudFrame(sky, glm::dvec3(camera.eye), sizes, {sky.driftX, sky.driftZ});
+            const glm::dvec2 eye = glm::dvec2(f.eye) + glm::dvec2(glm::ivec2(f.unit)) * render::detail::cloudUnit;
+            int good = 0, all = 0;
+            const auto map = [&](std::uint32_t item, int layer, double wide, int texels, int side) {
+                const int n = texels / side;
+                const double across = wide / n;
+                for (int k = 0; k < n * n; ++k, ++all) {
+                    const glm::dvec2 t = glm::floor(eye / across + .5) - double(n / 2) + glm::dvec2(k % n, k / n), at = t - glm::floor(t / double(n)) * double(n);
+                    const auto held = tiles.find({int(item), layer, int(at.x) * side, int(at.y) * side});
+                    good += held != tiles.end() && glm::distance(held->second.place, t * across) < 1e-3 &&
+                            (item != CLOUD_NEAR || held->second.rise == glm::vec2(f.nearRise.y, f.nearRise.z));
+                }
+            };
+            for (int i = 0; i < sizes.boxes; ++i)
+                map(CLOUD_NEAR, i, sizes.box * double(1 << i), sizes.columns, 32);
+            map(CLOUD_FAR, 0, sizes.farWide, sizes.across, 64);
+            map(CLOUD_FAR, 1, sizes.farWider, sizes.across, 64);
+            map(CLOUD_HIGH, 0, sizes.highWide, sizes.high, 64);
+            return double(good) / all;
+        };
+        const auto wait = [&](const std::string& when) {
+            int frames = 0;
+            do
+                step(false);
+            while (work.clouds.coming && ++frames < 200);
+            expect(!work.clouds.coming && share() == 1, called + when + " every tile is there: " + std::to_string(share()) + " after " + std::to_string(frames) + " frames");
+        };
+        step(true, false); // The programs come later.
+        for (int i = 0; i < 20; ++i)
+            step(false, false);
+        wait("in play");
+        for (int i = 0; i < 300; ++i)
+            step(false);
+        expect(share() == 1, called + "and they stay");
+        sky.clouds.thickness = 3200;
+        for (int i = 0; i < 20; ++i)
+            step(false);
+        wait("when the clouds grow tall");
+        sky.clouds.cover = .5f;
+        camera.eye.x += 20000;
+        step(true);
+        expect(!work.clouds.coming && share() == 1, called + "at once behind a cut to a place 20 km away: " + std::to_string(share()));
+        camera.eye.z -= 20000;
+        wait("after 20 km without a cut");
+    }
+}
+
 // The passes of the clouds: every list must be one that both devices can run.
 void clouds() {
     using namespace gpu::detail;
@@ -546,8 +641,9 @@ void clouds() {
         sky.tier = tier, sky.highClouds = {};
         for (int i = 0; i < 20; ++i) {
             step(0, {1920, 1080});
-            expect(work.clouds.on && !work.clouds.coming, "a change of tier keeps the low clouds");
+            expect(work.clouds.on, "a change of tier keeps the low clouds");
         }
+        expect(!work.clouds.coming, "and its boxes follow soon");
     }
     expect(!work.clouds.own, "from below the low tier shows the whole sky");
     camera.eye.y = 3000;
@@ -706,15 +802,104 @@ void look() {
     }
 }
 
+// From one sky to another: both ends, no jump on the way, and the rules for what cannot be mixed.
+void blending() {
+    OpenSky a = at(30), b = at(-20);
+    a.tier = SkyTier::high, a.time = 77, a.driftX = 5000, a.sunlight = 10, a.starTurn = .1f;
+    a.air.visibility = 100000, a.clouds.cover = .3f, a.clouds.rain = 0;
+    b.tier = SkyTier::low, b.starTurn = float(2 * detail::skyPi - .1), b.moonlight = 100, b.air.visibility = 1000, b.air.hazeTop = 300;
+    b.clouds.cover = 1, b.clouds.heaps = 0, b.clouds.rain = 16, b.clouds.height = 500, b.highClouds.cirrus = .5f;
+    b.look.nightVision = 1, b.look.airReach = 4, b.look.nightLight = 16;
+    expect(blend(a, b, 0) == a, "a share of 0 is the first one");
+    OpenSky end = b;
+    end.tier = a.tier, end.time = a.time, end.driftX = a.driftX, end.driftZ = a.driftZ;
+    expect(blend(a, b, 1) == end, "a share of 1 is the other with tier, time and drift of the first");
+    const auto half = blend(a, b, .5f);
+    expect(half.tier == SkyTier::high && half.time == 77 && half.driftX == 5000, "tier, time and drift on the way");
+    near(half.air.visibility, 1000 * 2 / 1.01, .01, "haze by the light it takes");
+    near(half.air.hazeTop, 600, .1, "the end of the haze comes down from above");
+    near(half.moonlight, 10, 1e-4, "faint light by ratio");
+    near(half.look.nightLight, 4, 1e-4, "the glow too");
+    near(half.look.airReach, 1.6, 1e-5, "reach by the air that counts");
+    near(half.clouds.rain, 4, 1e-4, "the root of rain");
+    near(std::sin(half.starTurn), 0, 1e-6, "the stars turn the shorter way");
+    near(altitude(half.sun), 5, 1e-3, "the sun goes along the arc");
+    near(glm::length(half.sun), 1, 1e-6, "and stays a direction");
+    auto up = a, down = a;
+    up.sun = {0, 0, 1}, down.sun = {0, 0, -1};
+    near(blend(up, down, .5f).sun.y, 1, 1e-6, "opposite ways go over the top");
+    expect(blend(a, a, .3f).clouds == a.clouds && blend(a, a, .3f).air == a.air && blend(a, a, .3f).look == a.look, "nothing changes between two of the same");
+    // Nothing takes the shape of what is not there.
+    auto clear = a, lid = a;
+    clear.clouds = {}, clear.clouds.height = 9000, lid.clouds = b.clouds;
+    near(blend(clear, lid, .01f).clouds.height, 500, 1e-3, "a new layer thickens where it will lie");
+    // What shows, as numbers, so that a step stands out.
+    const auto shown = [](const OpenSky& s) {
+        const auto& c = s.clouds;
+        const auto& h = s.highClouds;
+        const auto f = gpu::detail::skyFrame(s);
+        std::vector<double> v{f.sun.x, f.sun.y, f.sun.z, f.moon.x, f.moon.y, std::log(f.moonLight.y), f.hazeLoss.y, f.stars[0].x, f.stars[1].z, f.colour[0].x, f.colour[2].z,
+                              f.airTint.w, s.look.nightVision, c.cover, c.cover * c.heaps, c.cover * c.height / 5000, c.cover * c.thickness / 5000, c.cover * std::sqrt(c.rain) / 5,
+                              c.cover * float(c.seed) / 10, h.cirrus, h.cirrus * h.cirrusHeight / 10000, h.cirrus * float(h.seed) / 10, h.cirrus * h.tufts, h.veil, h.ripples, h.ripples * h.ripplesHeight / 5000, h.sheet / 10};
+        for (const auto& t : h.trails)
+            v.push_back(t.from == t.to ? 0 : t.density), v.push_back(t.from == t.to ? 0 : t.density * t.from.x / 1000);
+        for (const auto& storm : c.storms) {
+            const double much = double(storm.radius) / 5000 * (1 - glm::smoothstep(.7f, 1.f, storm.age));
+            v.push_back(much), v.push_back(much * storm.x / 20000), v.push_back(much * storm.age), v.push_back(much * storm.rain / 50), v.push_back(storm.flashes / 10);
+        }
+        return v;
+    };
+    auto other = b, gone = b;
+    a.clouds.storms[0] = {.x = 1000, .z = 0, .radius = 5000, .age = .5f, .flashes = 6}, a.clouds.storms[1] = {.x = -20000, .radius = 4000, .age = .4f};
+    b.clouds.storms[0] = {.x = 3000, .z = 0, .radius = 6000, .age = .6f}, b.clouds.storms[2] = {.x = 20000, .radius = 4000, .age = .6f, .flashes = 4};
+    gone.clouds.storms[0] = {.x = 40000, .z = 0, .radius = 6000, .age = .6f};
+    other.clouds.seed = 9, other.clouds.storms[0] = b.clouds.storms[0];
+    a.highClouds.cirrus = .3f, a.highClouds.trails[0] = {{0, 0}, {9000, 0}}, a.highClouds.trails[1] = {{1000, 0}, {9000, 0}};
+    b.highClouds.trails[0] = {{5000, 0}, {9000, 9000}}, other.highClouds.seed = 4, other.highClouds.tufts = 1;
+    const OpenSky empty = at(10);
+    for (const auto& first : std::array{a, empty})
+        for (const auto& second : std::array{b, other, gone, empty}) {
+            constexpr int steps = 4000;
+            auto before = shown(blend(first, second, 0));
+            double worst = 0;
+            std::size_t which = 0;
+            for (int i = 1; i <= steps; ++i) {
+                const auto here = blend(first, second, float(i) / steps);
+                validateOpenSky(here);
+                const auto now = shown(here);
+                for (std::size_t k = 0; k < now.size(); ++k)
+                    if (std::abs(now[k] - before[k]) > worst)
+                        worst = std::abs(now[k] - before[k]), which = k;
+                before = now;
+            }
+            expect(worst < .01, "no jump from one sky to another: " + std::to_string(worst) + " in number " + std::to_string(which));
+            // The same way back, but for storms, which begin and end in different ways.
+            const auto there = shown(blend(first, second, .3f)), back = shown(blend(second, first, .7f));
+            for (std::size_t k = 0; k < there.size() - 5 * first.clouds.storms.size(); ++k)
+                near(there[k], back[k], 2e-3, "the way back, number " + std::to_string(k));
+        }
+    for (const float bad : {-.1f, 1.1f, std::numeric_limits<float>::quiet_NaN()}) {
+        bool thrown = false;
+        try {
+            (void)blend(a, b, bad);
+        } catch (const std::invalid_argument&) {
+            thrown = true;
+        }
+        expect(thrown, "a share outside of 0 to 1 is refused");
+    }
+}
+
 int main() {
     settings();
     look();
+    blending();
     positions();
     light();
     air();
     packing();
     slices();
     track();
+    cloudMaps();
     clouds();
     if (!failures)
         std::puts("open-sky: ok");

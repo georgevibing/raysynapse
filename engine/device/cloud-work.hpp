@@ -205,7 +205,7 @@ class CloudWork {
         picture = distances = high = shafts = CLOUD_NOTHING;
         auto& view = views.at(slot);
         const bool wantsLow = s.clouds.any(), wantsHigh = s.highClouds.any();
-        coming = (wantsLow && !low.begun) || (wantsHigh && !bake.ready());
+        coming = (wantsLow && !low.whole()) || (wantsHigh && !bake.ready());
         if ((!wantsLow && !wantsHigh) || !in.ready) {
             first = false;
             view.rays = 0;
@@ -265,7 +265,7 @@ class CloudWork {
             if (once)
                 low.grown = highGrown = 1;
         }
-        coming = (wantsLow && !low.begun) || (wantsHigh && !bake.ready());
+        coming = (wantsLow && !low.whole()) || (wantsHigh && !bake.ready());
         const bool lows = wantsLow && low.begun, highs = wantsHigh && bake.ready();
         if (!lows && !highs)
             return;
@@ -350,7 +350,9 @@ class CloudWork {
         int box = 0;     // Of CloudSchedule::startSteps.
         float ready = 0; // How much the boxes count.
         float grown = 0; // How far the clouds have appeared.
+        glm::vec2 rise{0}; // The heights that the boxes hold: see CloudFrame::nearRise.
         bool begun = false;
+        [[nodiscard]] bool whole() const { return begun && box >= CloudSchedule::startSteps; }
         void restart() { step = std::min(step, SLABS + 1), box = WIDE, ready = 0; }
     };
     // Blocks of constants of a view, and what there is to draw.
@@ -369,6 +371,8 @@ class CloudWork {
     // Where the clouds stand now. The maps lie around the window for every view.
     void place(const render::OpenSky& s, const SkyFrame& frame, const Inputs& in, glm::dvec2 lastDrift) {
         cloud = cloudFrame(s, {centre.x, 0, centre.y}, low.schedule.sizes(), lastDrift, low.ready);
+        if (low.ready > 0) // Clouds of another height wait until the boxes have faded out.
+            cloud.nearRise.y = low.rise.x, cloud.nearRise.z = low.rise.y;
         const bool sunny = frame.sun.y > -.06f;
         const glm::dvec2 origin = glm::dvec2(glm::ivec2(cloud.unit)) * render::detail::cloudUnit;
         lamp = {};
@@ -445,19 +449,24 @@ class CloudWork {
         items[CLOUD_HIGH] = {"Kinds of clouds", SkyShape::flat, SkyFormat::half4, {kinds, kinds, 1}};
         items[CLOUD_MAP] = {"No map of clouds", SkyShape::flat, SkyFormat::byte4, {1, 1, 1}};
         items[CLOUD_DEPTHS] = {"Light in clouds", SkyShape::volume, SkyFormat::half4, {CloudDepths::wide, CloudDepths::wide, CloudDepths::high * CloudDepths::levels}};
-        // Storms want layers of their own, which stay until all clouds are gone. New layers mean new boxes, so the old ones
-        // fade out first.
+        // Storms want layers of their own, which stay until all clouds are gone. New layers mean new boxes, and so do much
+        // higher or lower clouds, because a box divides its height evenly. The old ones fade out first.
         const bool stormy = std::ranges::any_of(s.clouds.storms, [](const render::SkyStorm& storm) { return storm.radius > 0; });
         const unsigned depth = unsigned(std::max(1, sizes.layers(stormy))), columns = depth > 1 ? unsigned(sizes.columns) : 1;
         auto& boxes = items[CLOUD_NEAR];
-        if (boxes.size.z < depth) {
+        const auto higher = cloudFrame(s, {centre.x, 0, centre.y}, sizes, {s.driftX, s.driftZ}).nearRise;
+        const glm::vec2 rise(higher.y, higher.z);
+        bool waits = boxes.size.z < depth || low.rise != rise;
+        if (waits) {
             low.ready = once || !boxes.wanted() ? 0.f : std::max(0.f, low.ready - 2 * FADE);
             if (low.ready <= 0) {
-                boxes = {"Clouds near the camera", SkyShape::layers, SkyFormat::byte4, {columns, columns, depth}};
-                low.box = CloudSchedule::farSteps;
+                boxes = {"Clouds near the camera", SkyShape::layers, SkyFormat::byte4, {columns, columns, std::max(depth, boxes.size.z)}};
+                low.box = CloudSchedule::farSteps, low.rise = rise;
+                cloud.nearRise = higher;
+                waits = false;
             }
         }
-        const bool waits = boxes.size.z < depth, made = low.step >= Low::STEPS;
+        const bool made = low.step >= Low::STEPS;
         cloud.place.w = sizes.boxes > 0 ? low.ready : 0;
         const auto shape = list.add(cloud);
         std::vector<glm::vec4> blocks; // Of the light volume.
@@ -490,7 +499,7 @@ class CloudWork {
             while (low.box < CloudSchedule::startSteps) {
                 low.schedule.start(cloud, low.box++, tasks);
                 run(shape);
-                if (!once)
+                if (!once && !tasks.empty()) // The low tier has no boxes.
                     break;
             }
             if (once)
@@ -504,11 +513,12 @@ class CloudWork {
         }
         if (blocks.empty())
             return;
-        const auto sky = list.add(frame);
+        cloud.place.w = sizes.boxes > 0 ? low.ready : 0; // Behind a cut the light comes from the boxes at once.
+        const auto sky = list.add(frame), full = list.add(cloud);
         for (const auto& block : blocks) {
             auto l = lamp;
             l.block = block;
-            list.before.push_back(SkyList::pass(CLOUD_MAKE_DEPTHS, {{sky}, {shape}, {CLOUD_NOISE}, {CLOUD_NEAR}, {CLOUD_FAR}, {CLOUD_HIGH}, {list.add(l)}, {CLOUD_DEPTHS}},
+            list.before.push_back(SkyList::pass(CLOUD_MAKE_DEPTHS, {{sky}, {full}, {CLOUD_NOISE}, {CLOUD_NEAR}, {CLOUD_FAR}, {CLOUD_HIGH}, {list.add(l)}, {CLOUD_DEPTHS}},
                                                 {CloudDepths::side / 8, CloudDepths::side / 8, 1}));
         }
     }
@@ -597,7 +607,7 @@ class CloudWork {
                 auto l = lamp;
                 l.trace = {side, side, 0, 0};
                 l.part.x = float(i * rows);
-                l.march = {48, s.tier == render::SkyTier::low ? 1.3f : 2.f, 90, 2};
+                l.march = s.tier == render::SkyTier::low ? glm::vec4(48, 1.3f, 90, 2) : glm::vec4(96, 1.3f, 90, 3);
                 list.before.push_back(SkyList::pass(CLOUD_MAKE_WHOLE, {{sky}, {with.shape}, {CLOUD_NOISE}, {CLOUD_NEAR}, {CLOUD_FAR}, {CLOUD_HIGH}, {list.add(l)}, {CLOUD_DEPTHS},
                                                                        {CLOUD_THROUGH}, {CLOUD_AGAIN}, {CLOUD_SKYLIGHT}, {CLOUD_SHADOW}, {HIGH_OPTICS}, {with.rain}, {strip}, {result}}, groups));
             }

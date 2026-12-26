@@ -51,20 +51,23 @@ struct Settings {
 
 // What the pipeline is built with. Everything else changes from frame to frame.
 constexpr std::array reserved{"width", "height", "samples", "reversed", "scale", "fog", "volumes", "ao", "contact", "probes", "mirrors", "planes",
-                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines"};
+                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines", "yard", "cloth"};
 
 struct Check {
     fs::path shaders;
-    bool debug = false, software = false;
+    bool debug = false, software = false, trace = false;
     render::Scene scene;
     materials::Environment light = materials::bakeEnvironment(64, 32, std::vector<glm::vec3>(64 * 32, {.42f, .48f, .58f}), 32, 64);
-    gpu::ReflectionPlane floor{{0, .02f, 6}, {0, 1, 0}, {1, 0, 0}, {5, 5}, .5f};
+    gpu::ReflectionPlane floor{{0, .06f, 6}, {0, 1, 0}, {1, 0, 0}, {5, 5}, .5f};
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::string made;
     unsigned width = 960, height = 540;
     std::string said;
 
-    explicit Check(fs::path programs, bool debugLayer = false, bool processor = false) : shaders(std::move(programs)), debug(debugLayer), software(processor) { build(); }
+    bool yard = false, cloth = false;
+
+    explicit Check(fs::path programs, bool debugLayer = false, bool processor = false, bool traced = false)
+        : shaders(std::move(programs)), debug(debugLayer), software(processor), trace(traced) { build(); }
     void forget() { pipeline.reset(), made.clear(); }
 
     void build() {
@@ -79,7 +82,10 @@ struct Check {
         const auto wet = b.material({.name = "Water", .base = {.02f, .03f, .035f, 1}, .roughness = .03f});
         const auto pane = b.material({.name = "Pane", .base = {.2f, .6f, .3f, .4f}, .roughness = .6f});
         render::Material clear{.name = "Glass", .base = {1, 1, 1, 1}, .roughness = .05f};
-        clear.lobes.transmission = 1;
+        if (cloth) // The same program without what lies behind it.
+            clear.base = {.5f, .2f, .2f, 1}, clear.roughness = .8f, clear.lobes.sheenColour = glm::vec3(.5f), clear.lobes.sheenRoughness = .5f;
+        else
+            clear.lobes.transmission = 1;
         const auto glass = b.material(clear);
         // Round enough that no edge shows, with an even number of rings, so that one runs around the middle.
         const auto ball = b.geometry(render::sphere(1, 96, 48));
@@ -87,12 +93,22 @@ struct Check {
         const auto cube = b.geometry(render::box(1, 1, 1));
         const auto peak = b.geometry(render::cone(1, 1, 7));
         const auto lying = glm::rotate(glm::mat4(1), -glm::half_pi<float>(), {1, 0, 0});
+        if (yard) { // Land, a wall and a ceiling of one white, and a mirror on the land. A narrow tower keeps the sun off the middle.
+            const auto even = b.material({.name = "Even", .base = {.8f, .8f, .8f, 1}, .roughness = 1});
+            (void)b.mesh(flat, even, at({0, 0, 0}, {4e5f, 1, 4e5f}) * lying);
+            (void)b.mesh(cube, dark, at(12.f * toward(0, 40) + glm::vec3(0, 20, 0), {1, 40, 1}));
+            (void)b.mesh(cube, even, at({40, 2, 0}, {8, 4, .2f}));
+            (void)b.mesh(cube, even, at({-40, 3, 0}, {6, .2f, 6}));
+            (void)b.mesh(flat, mirror, at({0, .02f, 40}, {12, 1, 12}) * lying);
+            scene = b.finish();
+            return;
+        }
         (void)b.mesh(flat, ground, at({0, 0, 0}, {4e5f, 1, 4e5f}) * lying);
         (void)b.mesh(ball, white, at({-3.3f, 1, 0}));
         (void)b.mesh(ball, mirror, at({-1.1f, 1, 0}));
         (void)b.mesh(ball, metal, at({1.1f, 1, 0}));
         (void)b.mesh(ball, glass, at({3.3f, 1, 0}));
-        (void)b.mesh(flat, wet, at({0, .02f, 6}, {10, 1, 10}) * lying);
+        (void)b.mesh(flat, wet, at({0, .06f, 6}, {10, 1, 10}) * lying);
         (void)b.mesh(flat, pane, at({5.6f, 1, 0}, {1.6f, 2, 1}));
         // Dark and bright hills side by side, each pair farther away and further to the right.
         float away = 120;
@@ -114,6 +130,10 @@ struct Check {
         if (pipeline && wanted == made)
             return;
         pipeline.reset(); // One pipeline per window.
+        if (yard != (s("yard") != 0) || cloth != (s("cloth") != 0)) {
+            yard = s("yard") != 0, cloth = s("cloth") != 0;
+            build();
+        }
         width = unsigned(s("width", 960)), height = unsigned(s("height", 540));
         gpu::Quality q{.photometric = true};
 #ifdef KIT_CHECK_OPEN_SKY
@@ -143,7 +163,7 @@ struct Check {
         q.indirectSurfaces = s("patches");
         if (s("alternate"))
             q.alternateRaster = gpu::RasterProfile{q.sceneSamples == 4 ? 1u : 4u, q.shadowResolution};
-        pipeline = std::make_unique<gpu::Pipeline>(scene, gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#view", .debug = debug, .softwareAdapter = software, .repeatable = true}, q);
+        pipeline = std::make_unique<gpu::Pipeline>(scene, gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#view", .debug = debug, .debugShaders = trace, .softwareAdapter = software, .repeatable = true}, q);
         if (s("alternate"))
             (void)pipeline->selectRaster(*q.alternateRaster);
         if (s("patches")) {
@@ -192,7 +212,10 @@ struct Check {
             high.cirrus = now("cirrus"), high.ripples = now("ripples"), high.veil = now("veil"), high.crystals = now("crystals", high.crystals);
             sky.air.visibility = now("visibility", sky.air.visibility / 1000) * 1000;
             sky.air.density = s("density", 1);
+            if (s.has("land"))
+                sky.air.ground = glm::vec3(s("land"));
             sky.air.ozone = s("ozone", 1);
+            sky.air.highDust = s("dust", 1);
             sky.time = now("time");
             sky.driftX = double(s("wind")) * sky.time + s("drift");
             sky.stars = s("stars", 1);
@@ -284,13 +307,13 @@ int main() {}
 #else
 int main(int argc, char** argv) try {
     std::vector<std::string> args(argv + 1, argv + argc);
-    const bool debug = std::erase(args, "--debug") > 0, software = std::erase(args, "--software") > 0;
+    const bool debug = std::erase(args, "--debug") > 0, software = std::erase(args, "--software") > 0, trace = std::erase(args, "--trace") > 0;
     if (args.size() != 2)
-        throw std::runtime_error("Usage: kit-check-open-sky <new folder> <file of shots> [--debug] [--software]");
+        throw std::runtime_error("Usage: kit-check-open-sky <new folder> <file of shots> [--debug] [--trace] [--software]");
     const fs::path out(args[0]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh folder");
-    Check check(fs::absolute(argv[0]).parent_path() / "shaders", debug, software);
+    Check check(fs::absolute(argv[0]).parent_path() / "shaders", debug, software, trace);
     std::ifstream file(args[1]);
     std::ofstream states(out / "states.txt");
     int failed = 0;
