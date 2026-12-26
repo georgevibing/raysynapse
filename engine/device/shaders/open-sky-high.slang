@@ -271,12 +271,13 @@ HighDrops highMiddleAt(HighRay r) {
             float w=own*own*own*own; most+=w*own; weights+=w;
         }
         most/=weights;
-        o.deep+=3.*full/o.slope*sum/steps; o.whole+=full*most*most;
+        float lumps=full*most*most; o.deep+=3.*full/o.slope*sum/steps; o.whole+=lumps;
         // The side of the lump that is turned to the sun, by how much thicker the layer is a little closer to it.
         [branch] if(sum>0.) {
             float reach=min(.6*deepness/max(.05,abs(high.body.y)),.4*cell);
             float other=highLump(cells.SampleLevel(wrap,at+highTurned(normalize(high.body.xz+1e-5),high.middleWind.zw)*(reach/scale),level+.5),share);
-            o.lean=(most-saturate(other-(1.-other)*fine))*.9*deepness/reach;
+            // An even sheet between the lumps has no sides, so they count only as far as they make up the cloud here.
+            o.lean=(most-saturate(other-(1.-other)*fine))*.9*deepness/reach*lumps/max(1e-4,o.whole);
         }
     }
     return o;
