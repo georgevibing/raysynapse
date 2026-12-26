@@ -20,7 +20,7 @@ shot plays the folder you are in, or an address. Time moves only with the steps,
           view:0,5,9:0,1,0       a picture from a place to a point
           hold:w:2  press:space  drag:200,0  click:640,360  wait:1    keys, mouse and seconds
           until:code  eval:code  pick:640,360    play until it is true, print a value, name a thing
-  Options --out folder  --size 1280x720  --labels  --profile  --timeout 60  --json`;
+  Options --out folder  --size 1280x720  --quality low  --labels  --profile  --timeout 60  --json`;
 
 const commands = {
   async shot({ positionals, values }) {
@@ -32,7 +32,8 @@ const commands = {
     const [width, height] = (values.size ?? '1280x720').split('x').map(Number), timeout = Number(values.timeout ?? 60);
     if (!(width >= 64 && height >= 64 && width <= 4096 && height <= 4096)) throw new Trouble('--size takes pixels, such as 1280x720.');
     if (!(timeout > 0)) throw new Trouble('--timeout takes seconds.');
-    const report = await shoot({ target: page, steps, out: values.out, width, height, labels: values.labels, profile: values.profile, timeout });
+    if (!['low', 'medium', 'high', undefined].includes(values.quality)) throw new Trouble('--quality takes low, medium or high.');
+    const report = await shoot({ target: page, steps, out: values.out, width, height, labels: values.labels, profile: values.profile, quality: values.quality, timeout });
     return { ok: report.ok && !!report.scene, text: describe(report), data: report };
   },
   async docs({ positionals, values }) {
@@ -63,7 +64,7 @@ if (!name || ['help', '--help', '-h'].includes(name)) {
     if (rest.includes('--help') || rest.includes('-h')) { console.log(help); process.exit(); }
     let given;
     try {
-      given = parseArgs({ args: rest, allowPositionals: true, options: { out: { type: 'string' }, size: { type: 'string' }, timeout: { type: 'string' }, labels: { type: 'boolean' }, profile: { type: 'boolean' }, all: { type: 'boolean' }, json: { type: 'boolean' } } });
+      given = parseArgs({ args: rest, allowPositionals: true, options: { out: { type: 'string' }, size: { type: 'string' }, timeout: { type: 'string' }, quality: { type: 'string' }, labels: { type: 'boolean' }, profile: { type: 'boolean' }, all: { type: 'boolean' }, json: { type: 'boolean' } } });
     } catch (error) {
       throw new Trouble(error.message.split('. ')[0] + '.', 'npx raysynapse help lists the options.');
     }

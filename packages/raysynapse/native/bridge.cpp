@@ -556,7 +556,7 @@ class Renderer : public package::Scenery {
     // Advance every animation. Empty, or what is wrong with the first copy that could not be posed.
     std::string advance(float seconds) {
         input.time += seconds;
-        passed = seconds;
+        passed += seconds; // Until a frame is drawn. The commands of the package leave some out.
         return std::string(stage.update(seconds).message());
     }
     void draw(unsigned width, unsigned height, bool cut, double shot) {

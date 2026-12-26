@@ -1,7 +1,7 @@
 import { checkSupport, createRenderer, RaySynapseError } from 'raysynapse';
 import { createDevices } from 'raysynapse/input';
 import { createWorld, Props } from 'raysynapse/physics';
-import { controls } from './controls';
+import { controls, Fly } from './controls';
 import { looks, settings, use } from './look';
 import { buildScene, height } from './scene';
 
@@ -20,11 +20,14 @@ async function play(): Promise<void> {
   const { cameras } = renderer, follow = cameras.orbit({ distance: 4.6, pitch: -0.16, recentre: 1.5 });
   cameras.walls = 'scene';
   cameras.ignore.add(hero);
-  let heading = Math.PI, night = false;
+  const fly = new Fly();
+  let heading = Math.PI, night = false, flying = false;
 
   renderer.start((seconds) => {
     devices.poll();
     player.update();
+    if (player.pressed('fly')) (flying = !flying) ? fly.start(renderer.camera) : cameras.cut();
+    if (flying) return fly.move(renderer.camera, player.look('look'), player.stick('walk'), player.axis('rise'), (player.down('run') ? 24 : 8) * seconds);
     const [right, forward] = player.stick('walk'), pace = player.down('run') ? 6 : 3.2, moving = Math.hypot(right, forward);
     // Forward is where the camera looks.
     const { yaw } = follow.settings, x = right * Math.cos(yaw) + forward * Math.sin(yaw), z = right * Math.sin(yaw) - forward * Math.cos(yaw);

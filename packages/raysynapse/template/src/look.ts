@@ -17,7 +17,7 @@ export interface Look {
 }
 
 export const looks = {
-  afternoon: { sun: [0.62, 0.52, 0.42], light: [4.6, 3.7, 2.6], sky: { top: hex('#2f6ac0'), horizon: hex('#bcd2e6'), ground: hex('#6d6a58') }, clouds: 0.45, air: 0.002, mist: 0.002, exposure: 1.6, contrast: 1.16 },
+  afternoon: { sun: [0.62, 0.52, 0.42], light: [4.6, 3.7, 2.6], sky: { top: hex('#2f6ac0'), horizon: hex('#bcd2e6'), ground: hex('#6d6a58') }, clouds: 0.45, air: 0.002, mist: 0.002, exposure: 1.45, contrast: 1.22 },
   golden: { sun: [0.85, 0.2, 0.3], light: [6.4, 3.4, 1.4], sky: { top: hex('#3f6bb0'), horizon: hex('#e8b48c'), ground: hex('#5c4a3c') }, clouds: 0.5, air: 0.003, mist: 0.006, exposure: 1.5, bloom: 0.12, contrast: 1.12 },
   overcast: { sun: [0.2, 1, 0.3], light: [0.5, 0.52, 0.55], sky: { top: hex('#c6ccd2'), horizon: hex('#a4aeb6'), ground: hex('#55574f') }, clouds: 1, air: 0.006, exposure: 1.3, contrast: 1.2, saturation: 1 },
   dusk: { sun: [-0.9, 0.12, -0.4], light: [1, 0.42, 0.2], sky: { top: hex('#12225a'), horizon: hex('#5a5c8c'), ground: hex('#1c1d28') }, clouds: 0.45, air: 0.002, mist: 0.004, exposure: 0.7, bloom: 0.16, contrast: 1.15 },

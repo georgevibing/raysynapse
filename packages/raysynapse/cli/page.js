@@ -4,7 +4,7 @@
 (() => {
   const registry = (globalThis[Symbol.for('raysynapse')] ??= { renderers: new Set() });
   const request = globalThis.requestAnimationFrame.bind(globalThis), clock = performance.now.bind(performance);
-  let task = null, held = false, ahead = 0, at = 0, last = 0, armed = false;
+  let steady = false, task = null, held = false, ahead = 0, at = 0, last = 0, armed = false;
   const now = () => (held ? at : clock() + ahead), waiting = new Map();
   Object.defineProperty(performance, 'now', { value: now, configurable: true });
   const turn = () => {
@@ -68,7 +68,10 @@
     for (const { name } of things) total.set(name, (total.get(name) ?? 0) + 1);
     const share = (name, found) => (total.get(name) === 1 ? '' : found.length === total.get(name) ? `, all ${found.length}` : `, ${found.length} of ${total.get(name)}`);
     const worst = (map) => [...map].map(([name, found]) => [name, found.sort((a, b) => b.gap - a.gap)]).sort(([, a], [, b]) => b[0].gap - a[0].gap);
-    for (const [name, found] of worst(gaps).slice(0, 8)) notes.push(`${name} hangs ${found[0].gap} m above ${found[0].above} at [${found[0].at}]${share(name, found)}. Fine for a lamp or a bird`);
+    // A small gap is a mistake. A large one is a sign, a lamp, a bird, or a mistake: one line has room for all of them.
+    const [high, low] = [worst(gaps).filter(([, found]) => found[0].gap >= 1), worst(gaps).filter(([, found]) => found[0].gap < 1)];
+    for (const [name, found] of low.slice(0, 5)) notes.push(`${name} floats ${found[0].gap} m above ${found[0].above} at [${found[0].at}]${share(name, found)}`);
+    if (high.length) notes.push(`High in the air, fine for what hangs or flies: ${high.slice(0, 6).map(([name, found]) => `${name} (${number(found[0].gap, 1)} m)`).join(', ')}${high.length > 6 ? ` and ${high.length - 6} more` : ''}`);
     for (const [name, found] of worst(sunk).slice(0, 5)) notes.push(`${name} is ${found[0].gap} m deep in ${found[0].above} at [${found[0].at}]${share(name, found)}`);
 
     // Two flat tops at the same height flicker.
@@ -127,22 +130,33 @@
     begin(run) { task = null; void (async () => { try { task = { value: await run(main()) }; } catch (error) { task = { error: String(error?.message ?? error) }; } })(); },
     settled: () => task && { ...task, value: JSON.parse(JSON.stringify(task.value ?? null)) },
     views: ['top', 'front', 'back', 'left', 'right', 'corner'],
-    state: () => {
+    /** `level` is what --quality asks for, else null. */
+    state: (level) => {
       const renderer = main();
+      if (renderer && !steady) steady = true, renderer._inside.steady(level);
       return { canvas: !!document.querySelector('canvas'), renderer: !!renderer, busy: renderer ? renderer._inside.busy() : true, text: document.body?.innerText.trim().slice(0, 400) ?? '' };
     },
     /** From now on time moves only with `step`. */
     hold() { if (!held) { at = now(); held = true; } },
-    /** Draw this many pictures, `seconds` apart, as fast as the graphics card can. Answers with milliseconds a picture. */
-    async step(count, seconds) {
-      const start = clock(), device = main()?.device;
-      for (let i = 0; i < count; ++i) {
-        at += seconds * 1000;
-        turn();
-        await device?.queue.onSubmittedWorkDone();
-        if (!waiting.size) break; // Nothing draws by itself.
-      }
-      return { ms: (clock() - start) / count, draws: waiting.size > 0 };
+    /**
+     * Play this many frames, `seconds` apart, as fast as the graphics card can. The game runs in each one. Every sixth is drawn, and the
+     * last `full`, which a picture is made of. Answers with the milliseconds and the number of the drawn ones.
+     */
+    async step(count, seconds, full = 24) {
+      const renderer = main(), device = renderer?.device, start = clock();
+      let drawn = 0;
+      try {
+        for (let i = 0; i < count; ++i) {
+          const draw = i % 6 === 0 || i >= count - full;
+          renderer?._inside.rest(!draw);
+          drawn += draw;
+          at += seconds * 1000;
+          turn();
+          await device?.queue.onSubmittedWorkDone();
+          if (!waiting.size) break; // Nothing draws by itself.
+        }
+      } finally { renderer?._inside.rest(false); }
+      return { ms: clock() - start, drawn, draws: waiting.size > 0 };
     },
     look(view) { main()._inside.look(view ? stand(view) : null); },
     inspect,

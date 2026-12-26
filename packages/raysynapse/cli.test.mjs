@@ -7,6 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { compile } from './build.mjs';
 import { guides, writeGuides } from './docs.mjs';
 
@@ -18,7 +19,8 @@ for (const name of ['cli', 'template', 'AGENTS.md']) cpSync(join(import.meta.dir
 writeFileSync(join(own, 'package.json'), '{ "name": "raysynapse", "version": "1.2.3", "type": "module" }');
 compile(dist);
 writeGuides(dist, join(own, 'docs'));
-const { parseSteps, keyOf, describe } = await import(join(own, 'cli/shot.mjs')), { judge, lightOf } = await import(join(own, 'cli/judge.mjs')), { read, find, also } = await import(join(own, 'cli/docs.mjs'));
+const part = (name) => import(pathToFileURL(join(own, 'cli', name)).href); // Windows takes no plain path here.
+const { parseSteps, keyOf, describe } = await part('shot.mjs'), { judge, lightOf } = await part('judge.mjs'), { read, find, also } = await part('docs.mjs');
 const run = (args, cwd = root) => { const { status, stdout, stderr } = spawnSync(process.execPath, [join(own, 'cli/raysynapse.mjs'), ...args], { cwd, encoding: 'utf8' }); return { status, text: stdout + stderr }; };
 
 test('steps are read, and a wrong one is named', () => {

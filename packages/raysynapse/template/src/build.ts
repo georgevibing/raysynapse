@@ -147,9 +147,9 @@ export class Build {
     const next = random(seed), r = typeof radius === 'number' ? [radius, radius, radius] as const : radius;
     for (let i = 0; i < count; ++i) {
       const y = 1 - 2 * next(), a = next() * Math.PI * 2, flat = Math.sqrt(1 - y * y), out: Three = [flat * Math.cos(a), y, flat * Math.sin(a)], deep = 1 - 0.35 * next() ** 2 + 0.12 * bumps(out[0] * 3 + seed, out[1] * 3, out[2] * 3);
-      const at: Three = [out[0] * r[0] * deep, out[1] * r[1] * deep, out[2] * r[2] * deep], turn: Three = unit([next() - 0.5, next() - 0.5, next() - 0.5]), side = unit(cross(out, turn)), up = unit([out[0] * 0.6 + turn[0], out[1] * 0.6 + turn[1] - 0.3, out[2] * 0.6 + turn[2]]), long = size * (0.7 + next() * 0.6), wide = long * 0.42;
+      const at: Three = [out[0] * r[0] * deep, out[1] * r[1] * deep, out[2] * r[2] * deep], turn: Three = unit([next() - 0.5, next() - 0.5, next() - 0.5]), side = unit(cross(out, turn)), up = unit([out[0] * 0.6 + turn[0], out[1] * 0.6 + turn[1] - 0.3, out[2] * 0.6 + turn[2]]), long = size * (0.7 + next() * 0.6), wide = long * 0.27;
       const corner = (s: number, t: number): Three => [at[0] + side[0] * wide * s + up[0] * long * t, at[1] + side[1] * wide * s + up[1] * long * t, at[2] + side[2] * wide * s + up[2] * long * t];
-      this.card([corner(0, 0), corner(1, 0.5), corner(0, 1), corner(-1, 0.5)], out, paint);
+      this.card([corner(0, 0), corner(1, 0.4), corner(0, 1), corner(-1, 0.4)], out, paint);
     }
     return this;
   }

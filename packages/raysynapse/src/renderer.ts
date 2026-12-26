@@ -228,8 +228,9 @@ export class Renderer {
   readonly _inside: {
     readonly native: Native; readonly moved: SceneObject[]; readonly touch: () => void;
     remove(id: number): void; unload(model: Model, id: number): void; forget(models: readonly Model[]): void;
-    /** For cli/page.js: whether something is still on its way to the picture, and a place to look from that the game does not know of. */
-    busy(): boolean; look(from: Look | null): void;
+    /** For cli/page.js: whether something is still on its way to the picture, a place to look from that the game does not know of, frames that
+     *  only play, and one level instead of 'auto', so that a busy computer changes no picture. */
+    busy(): boolean; look(from: Look | null): void; rest(on: boolean): void; steady(level: Level | null): void;
   };
 
   readonly #native: Native;
@@ -249,6 +250,8 @@ export class Renderer {
   #bounce = true;
   /** Whether the level chose how the picture is exposed, not the game. */
   #meters = true;
+  #rests = false; // Frames play without a picture, and a cut among them waits for the next picture.
+  #cutWaits = false;
   #level: Level;
   #auto: ReturnType<typeof tuner> | null;
   #sun: SunShadows = {};
@@ -292,6 +295,8 @@ export class Renderer {
       forget: (models) => { for (const [key, object] of this.#objects) if (models.includes(object.model)) this.#objects.delete(key); },
       busy: () => !this.#started || this.#preparing || this.#loading > 0 || !!this.#missing().length || (this.stats.images?.waiting ?? 0) > 0,
       look: (from) => { this.camera._look = from; this.camera.cut(); },
+      rest: (on) => { this.#rests = on; },
+      steady: (level) => { if (level || this.#auto) this.setQuality(level ?? this.support.quality); },
     };
     const root = <K extends keyof Structs>(struct: K, name: string): Structs[K] => {
       const at = native.run('root', name);
@@ -691,7 +696,8 @@ export class Renderer {
     this.#flush();
     const pose = native.run('advance', seconds);
     if (pose) this.#report(new RaySynapseError('asset', pose));
-    const cut = this.camera._write(native, this.#width / this.#height);
+    const cut = this.camera._write(native, this.#width / this.#height) || this.#cutWaits;
+    this.#cutWaits = cut && this.#rests;
     this.#centreShadows();
     this.debug._show(seconds, again);
     const wrong = this.#fires.flush();
@@ -699,7 +705,7 @@ export class Renderer {
     if (this.#touched) this.#provide();
     // An exposure of the game wins over the meter of the level.
     if (this.#meters && this.lighting.exposure !== 1) [this.#meters, this.effects.exposure.mode] = [false, 'manual'];
-    native.run('draw', this.#width, this.#height, cut, this.camera._shot);
+    if (!this.#rests) native.run('draw', this.#width, this.#height, cut, this.camera._shot);
   }
   /** Set the size of the picture in pixels. Only with `resize: 'manual'`. */
   resize(width: number, height: number): void {

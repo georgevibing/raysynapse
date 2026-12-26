@@ -44,7 +44,7 @@ export async function buildScene(renderer: Renderer): Promise<Scene> {
     const bend: Three[] = [[0, -0.3, 0], [0.05, 0.9, 0.04], [kind ? 0.3 : -0.12, 2.3, 0.1], [kind ? 0.42 : -0.1, 3.9, -0.1], [kind ? 0.3 : 0.1, 5.2, 0]], crown = new Build(), trunk = new Build(1).tube(bend, [0.24, 0.16, 0.13, 0.09, 0.03], hex('#7a6552'), 10);
     for (const [i, [x, y, z, r]] of ([[0.2, 4.9, 0.1, 1.35], [1.25, 4.1, 0.5, 1], [-1.05, 4.2, -0.5, 1.05], [0.2, 3.9, -1.2, 0.95], [-0.3, 4, 1.15, 0.9], [0.1, 6, 0, 0.85]] as const).entries()) {
       trunk.tube([bend[2]!, [x * 0.55, y - 0.5, z * 0.55], [x, y, z]], [0.07, 0.045, 0.015], hex('#7a6552'), 6);
-      crown.at({ at: [x, y, z] }, () => crown.leaves([r, r * 0.8, r], 620, 0.2, (_, high) => mix(hex('#2f4a1c'), kind ? hex('#a9a83c') : hex('#7f9c3a'), (high - 3) / 3.4), i + kind * 10));
+      crown.at({ at: [x, y, z] }, () => crown.leaves([r, r * 0.8, r], 950, 0.21, (_, high) => mix(hex('#2f4a1c'), kind ? hex('#a9a83c') : hex('#7f9c3a'), (high - 3) / 3.4), i + kind * 10));
     }
     const wooden = await dress(trunk.model(renderer, `trunk ${kind}`), bark), leafy = crown.model(renderer, `crown ${kind}`, { roughness: 0.65, doubleSided: true });
     for (const { x, z, yaw, size } of scatter({ count: 34, radius: 48, gap: 3.6, seed: 3 + kind, keep: (x, z) => Math.hypot(x, z) > 9 && path(x, z) > 2.6 })) {

@@ -77,12 +77,12 @@ const drawLabels = `async (data, labels) => {
 }`;
 
 /** Play the page and report. Prints nothing. */
-export async function shoot({ target = '.', steps, out = 'out/shots', width = 1280, height = 720, small = 768, labels = false, profile = false, timeout = 60, fps = 60, warm = 45 }) {
+export async function shoot({ target = '.', steps, out = 'out/shots', width = 1280, height = 720, small = 768, labels = false, profile = false, quality = null, timeout = 60, fps = 60, warm = 45 }) {
   const started = Date.now(), spentOn = [], mark = (what) => { if (process.env.RAYSYNAPSE_TIMES) spentOn.push(`${what} ${Date.now() - started}`); }, end = started + timeout * 1000, left = () => Math.max(1, end - Date.now());
   const place = locate(target), folder = resolve(out);
   mkdirSync(folder, { recursive: true });
   const script = readFileSync(join(import.meta.dirname, 'page.js'), 'utf8');
-  let served = null, browser = null, timer = null, late = false;
+  let served = null, browser = null, timer = null, late = false, doing = 'the start of the page', frames = 0, spent = 0;
   const close = async () => { clearTimeout(timer); await Promise.all([browser?.close(), served?.close()]); };
   const interrupted = () => void close().finally(() => process.exit(130));
   process.once('SIGINT', interrupted).once('SIGTERM', interrupted);
@@ -103,7 +103,7 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
     // Until the renderer draws and nothing more is on its way.
     let state = null;
     for (let calm = 0, since = Date.now(), failed = 0; calm < 3; await new Promise((done) => setTimeout(done, 80))) {
-      state = await inside('state').catch(() => null); // Null while the page loads.
+      state = await inside('state', quality).catch(() => null); // Null while the page loads.
       calm = state && !state.busy ? calm + 1 : 0;
       if (Date.now() - since > (state?.renderer ? left() - 5000 : Math.min(20000, left() - 5000))) break;
       // A page that failed does not get further by waiting.
@@ -119,18 +119,24 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
     }
     if (state.busy) report.notes.push('Something was still loading when the pictures were taken');
     await page.run('__raysynapse.hold()');
-    let frames = 0, spent = 0;
-    const play = async (time) => {
-      const count = Math.max(1, Math.round(time * fps)), { ms, draws } = await inside('step', count, 1 / fps);
-      frames += count;
-      spent += ms * count;
+    // In pieces, so that a run without enough time can say how far it came.
+    const play = async (time, full = 24) => {
+      let count = Math.max(1, Math.round(time * fps)), draws = true;
+      while (count > 0) {
+        const piece = count > 90 ? 60 : count, done = await inside('step', piece, 1 / fps, piece === count ? full : 0);
+        frames += done.drawn;
+        spent += done.ms;
+        count -= piece;
+        ({ draws } = done);
+      }
       if (!draws && !report.notes.some((note) => note.startsWith('The page draws'))) report.notes.push('The page draws no frames by itself. Call renderer.start, or renderer.render in your own requestAnimationFrame loop');
     };
-    await play(warm / fps);
+    await play(warm / fps, warm);
     // Only pictures of an earlier run go. Files of somebody else in this folder stay.
     for (const file of readdirSync(folder)) if (/\.png$/.test(file)) { if (readFileSync(join(folder, file)).includes('raysynapse shot')) rmSync(join(folder, file)); }
     mark('warm');
     for (const step of steps) {
+      doing = `step ${steps.indexOf(step) + 1} of ${steps.length}`;
       mark(step.name ?? step.do);
       switch (step.do) {
         case 'wait': await play(step.seconds); break;
@@ -174,8 +180,9 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
           let met = false, waited = 0;
           for (; waited < 60 && Date.now() < end - 3000; waited += 0.25) {
             if ((met = !!(await page.run(`(async (renderer) => !!(${step.code}))(__raysynapse.renderer())`).catch(() => false)))) break;
-            await play(0.25);
+            await play(0.25, 0);
           }
+          await inside('step', 16, 0); // The moment stands still while the picture settles.
           report.answers.push({ code: `until ${step.code}`, value: met ? `after ${waited} s` : 'never' });
           if (!met) report.errors.push(`${step.code} did not come true in ${waited} s of play`);
           break;
@@ -212,7 +219,13 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
     report.ok = !report.errors.length;
     return report;
   } catch (error) {
-    if (late) throw new Trouble(`This took longer than ${timeout} s.`, `Give it more time with --timeout ${timeout * 2}, or play fewer seconds.${report.errors.length ? ` The page said: ${report.errors[0]}` : ''}`);
+    if (late) {
+      const slow = frames ? ` ${frames} frames took ${Math.round(spent / frames)} ms each.${spent / frames > 60 ? ' That is slow: the scene is heavy, or other programs use the graphics card. --profile names the longest passes.' : ''}` : '';
+      const said = `This took longer than ${timeout} s, at ${doing}.${slow}`, help = `Give it more time with --timeout ${timeout * 2}, or play fewer seconds.`;
+      if (!report.pictures.length) throw new Trouble(said, `${help}${report.errors.length ? ` The page said: ${report.errors[0]}` : ''}`);
+      report.errors.push(`${said} ${help} The pictures before it are good`);
+      return report;
+    }
     if (error instanceof Trouble && report.errors.length) error.message += ` The page said: ${report.errors[0]}`;
     throw error;
   } finally {
