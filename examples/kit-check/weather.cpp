@@ -274,6 +274,8 @@ struct Check {
         // An awning over a shop, with a bench and crates under it and beside it.
         (void)sheet(cloth, {-7.48f, 3.05f, 1}, {2.4f, -.55f, 0}, {0, 0, -5.5f}, 1);
         (void)sheet(cloth, {-5.08f, 2.5f, 1}, {0, -.25f, 0}, {0, 0, -5.5f}, 1);
+        for (const float z : {1.f, -4.5f})
+            (void)sheet(cloth, {-7.48f, 3.05f, z}, {2.4f, -.55f, 0}, {0, -.25f, 0}, 1);
         for (const float z : {.9f, -4.4f})
             (void)block(steel, {-5.1f, 1.3f, z}, {.05f, 2.4f, .05f});
         for (const float z : {-.6f, -7.6f}) {
@@ -305,6 +307,8 @@ struct Check {
         (void)b.mesh(ball, steel, at({5.6f, .5f, 1.2f}, vec3(.38f)));
         (void)b.mesh(ball, plaster, at({5.9f, .42f, -.2f}, vec3(.3f)));
         (void)block(steel, {4.9f, .62f, -2.6f}, {.5f, 1, .5f});
+        // Land below and around it all, a hand lower.
+        land(grass, {-400, -500}, {400, 300}, 40, 2, [](float, float) { return -.35f; });
         // A park with slopes and a hollow behind the last houses, and trees.
         land(grass, {-60, -150}, {60, -80}, 48, 2, [](float x, float z) { return .1f + 2.5f * glm::smoothstep(-85.f, -120.f, z) * (1 + std::sin(x * .13f)) * .8f; });
         for (int i = 0; i < 14; ++i) {
