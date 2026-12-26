@@ -26,19 +26,20 @@ struct DropFrame {
     float4 levels[2*DROP_LEVELS]; // Metres of the box, drops in it, the first one, 0. Then the metres at which they come and go.
     float4 axis;            // Unit way of what falls as the camera sees it, both moving. w: rows of the shells that went by.
     float4 side;            // Unit axis across it. w: columns around.
-    float4 shells;          // Metres of a row, half the way while the shutter is open, 0, drops in a cubic metre.
+    float4 shells;          // Metres of a row, half the way while the shutter is open, one over DropFrame::eye.w, 0.
+    float4 cells[6];        // For each shell: columns, the first one, their width in metres, radius in metres. Then extinction
+                            // times its depth, share of cells with a drop, 1 for few large flakes, contrast.
     float4 around[4];       // Light from all around as a mean and one slope for each axis.
     float4 ambient;         // Light that comes from everywhere alike, exposed. w: scale that exposes `around`.
 };
 [[vk::binding(20,0)]] ConstantBuffer<DropFrame> drops : register(b2);
 
-// Behind the drops that are followed lie five shells around the line along which things fall. Each stands for all that
-// falls between two distances: streaks in cells that slide along the shell, which run together with the distance. See
-// detail::weatherShells.
-static const uint VEIL_SHELLS=5u, VEIL_ACROSS=96u, VEIL_DOWN=54u;
-static const float VEIL_EDGE[6]={4.4,7.,11.,18.,30.,50.};
-static const float VEIL_CONTRAST[5]={1.,.95,.8,.6,.4};
-float veilRadius(uint i) { return sqrt(VEIL_EDGE[i]*VEIL_EDGE[i+1u]); }
+// Behind the drops that are followed lie shells around the line along which things fall. Each stands for all that falls
+// between two distances: streaks in cells that slide along the shell, which run together with the distance. The
+// numbers of a shell come in pairs in DropFrame::cells. See detail::veilEdges.
+static const uint VEIL_SHELLS=3u, VEIL_ACROSS=64u, VEIL_DOWN=36u;
+static const float VEIL_EDGE[4]={4.4,9.5,21.,50.};
+float veilRadius(uint i) { return drops.cells[2u*i].w; }
 // The way through a place in the picture. Its length for each metre along the view, then the unit way.
 float veilRay(float2 uv,out float3 ray) {
     float2 ndc=float2(2.*uv.x-1.,1.-2.*uv.y);
@@ -59,7 +60,9 @@ struct Drop {
 };
 
 #if defined(DROPS_COMPUTE)
+#ifndef VEIL_LIGHT
 [[vk::binding(21,0)]] RWStructuredBuffer<Drop> dropsOut : register(u0);
+#endif
 [[vk::binding(22,0)]] StructuredBuffer<float4> behind : register(t9);
 
 float3 dropRandom(uint a,uint b) {
@@ -113,7 +116,7 @@ void csVeil(uint3 id:SV_DispatchThreadID) {
     open*=clamp(1.+1.6*drops.clock.y*gust.x,.3,1.9);
     veilOut.Store(id,float4(min(light*drops.clock.z,60000.),open));
 }
-#endif
+#else
 
 static const float SPLASH_LIFE=.2; // Seconds. A site rests for as long, so that splashes do not beat in time.
 
@@ -234,6 +237,7 @@ void csDrops(uint3 id:SV_DispatchThreadID) {
     dropsOut[id.x]=drop;
 }
 
+#endif
 #elif defined(DROPS_BEHIND)
 [[vk::binding(23,0)]] Texture2D<float4> scenePicture : register(t10);
 [[vk::binding(21,0)]] RWStructuredBuffer<float4> behindOut : register(u0);
@@ -248,7 +252,7 @@ void csBehind(uint3 id:SV_DispatchThreadID) {
         float2 o=(float2(i%8u,i/8u)-3.5)*.42;
         float2 uv=(float2(id.xy)+.5+o)/float2(DROP_ACROSS,DROP_DOWN);
         if(any(uv<=0.) || any(uv>=1.)) continue;
-        float3 c=scenePicture.Load(int3(uv*drops.screen.xy,0)).rgb;
+        float3 c=scenePicture.Load(int3(int2(uv*drops.screen.xy),0)).rgb;
         float w=exp(-.35*dot(o,o))/(1.+.5*max(c.r,max(c.g,c.b)));
         sum+=c*w;
         weight+=w;
@@ -293,7 +297,7 @@ float dropShape(float2 place,float wide,float run) {
     return r*r*saturate(1.-along*along);
 }
 float4 psDrop(DropVertex i):SV_Target0 {
-    float behind=scenePicture.Load(int3(i.position.xy,0)).w;
+    float behind=scenePicture.Load(int3(int2(i.position.xy),0)).w;
     float clear=behind>0.?saturate(8.*(behind-i.shape.w)):1.;
     if(clear<=0.) discard;
     float hides=0.;
@@ -335,47 +339,45 @@ float4 vsVeil(uint id:SV_VertexID):SV_Position {
     return float4(uv*float2(2,-2)+float2(-1,1),0,1);
 }
 float4 psVeil(float4 position:SV_Position):SV_Target0 {
-    float behind=scenePicture.Load(int3(position.xy,0)).w;
+    float behind=scenePicture.Load(int3(int2(position.xy),0)).w;
     float2 uv=position.xy*drops.screen.zw;
     float3 ray;
     float stretch=veilRay(uv,ray), reach=behind>0.?behind*stretch:1e9;
     float up=dot(ray,drops.axis.xyz), out1=sqrt(max(1e-4,1.-up*up));
     float around=atan2(dot(ray,cross(drops.axis.xyz,drops.side.xyz)),dot(ray,drops.side.xyz))*(.5/3.14159265)+.5;
     bool flake=drops.snow.y>.5;
-    float loss=drops.rain.x+drops.snow.x, size=flake?.5*drops.snow.z:.0008, row=drops.shells.x, run=drops.shells.y;
+    float size=flake?.5*drops.snow.z:.0008, row=drops.shells.x, run=drops.shells.y, far=1./out1;
+    float sees=drops.shells.z*out1*stretch, slope=up*far/row; // Pixels in a metre on a shell of one metre.
     float3 light=0;
     float left=1.;
-    [loop] for(uint i=0u;i<VEIL_SHELLS;++i) {
-        if(VEIL_EDGE[i]/out1>reach+1.) break;
-        // Flakes nearby are few and large.
-        float columns=drops.side.w*(flake && i<2u?.25*float(i+1u):1.), radius=veilRadius(i), column=6.2831853*radius/columns, pixel=drops.eye.w*radius/(out1*stretch);
-        float a=(around+float(i)*.137)*columns, first=floor(a);
-        uint own=windMix((uint(int(first))%uint(columns))*0x9e3779b9u+i*0x85ebca6bu+0x51u);
+    // Unrolled, because browsers count the turns of a loop on Metal.
+    [unroll] for(uint i=0u;i<VEIL_SHELLS;++i) {
+        if(VEIL_EDGE[i]*far>reach+1.) break;
+        float4 c=drops.cells[2u*i], e=drops.cells[2u*i+1u];
+        float columns=c.x, column=c.z, a=around*columns+c.y, first=floor(a);
+        uint own=(uint(int(first>=columns?first-columns:first))+i*0x3c6ef372u)*0x9e3779b9u;
+        own=(own^(own>>15u))*0x2c1b3c6du;
         // Each column falls at its own speed, in steps that come round when the rows are counted from zero again.
-        float speed=float(52u+(own&31u))*(1./64.), v=radius*up/(out1*row)-drops.axis.w*speed+float((own>>8u)&255u)*(1./256.);
-        float cell=floor(v);
-        uint h=windMix(own+(uint(int(cell))&63u)*0xc2b2ae35u);
-        float3 r=float3(h&1023u,(h>>10u)&1023u,(h>>20u)&1023u)*(1./1023.);
-        uint more=windMix(h);
-        float there=lerp(VEIL_EDGE[i],VEIL_EDGE[i+1u],float(more&255u)*(1./255.))/out1, clear=saturate(2.*(reach-there)+.5);
-        if(clear<=0.) continue;
+        float speed=float(52u+(own>>27u))*(1./64.), v=c.w*slope-drops.axis.w*speed+float((own>>16u)&255u)*(1./256.), cell=floor(v);
+        uint h=(own^(uint(int(cell))&63u))*0x7feb352du;
+        h=(h^(h>>15u))*0x846ca68bu;
+        uint more=h*0x9e3779b9u;
+        float3 r=float3(h>>22u,(h>>12u)&1023u,more>>22u)*(1./1023.);
+        float there=lerp(VEIL_EDGE[i],VEIL_EDGE[i+1u],float((more>>14u)&255u)*(1./255.))*far, clear=saturate(2.*(reach-there)+.5);
         // Where columns run together there is nothing to tell apart.
-        float sharp=VEIL_CONTRAST[i]*saturate(.5*(column/pixel-1.5)), thick=loss*(VEIL_EDGE[i+1u]-VEIL_EDGE[i])/out1;
-        float busy=1.-exp(-drops.shells.w*(VEIL_EDGE[i+1u]-VEIL_EDGE[i])*column*row);
-        float wide=min(max(size*(flake?.5+1.3*r.y*r.y:.6+.8*r.y),.7*pixel),.22*column), half=min(run*(flake?1.:.6+.8*float((more>>8u)&255u)*(1./255.)),.5*row-wide);
-        if(flake && i<2u) wide=clamp((.6+.6*r.y)*sqrt(1.36*thick*column*row),wide,.3*column);
-        float2 place=float2((a-first-.5)*column-(r.x-.5)*(column-2.*wide),(v-cell-.5)*row-(r.y-.5)*(row-2.*(half+wide)));
-        float strength=flake?.6+.8*r.z:.25+3.*r.z*r.z*r.z;
-        // One can hide no more than all. What it cannot stand for is spread evenly.
-        float covers=busy*wide*(1.4222*half+.916*wide)/(column*row), most=thick*strength/max(1e-4,covers);
-        sharp*=min(1.,.8/max(1e-4,most));
-        float shape=float((more>>16u)&1023u)*(1./1023.)<busy?dropShape(place,wide,half)*strength/max(1e-4,covers):0.;
+        float sharp=e.w*saturate(.5*(6.2831853*sees/columns-1.5)), thick=e.x*far;
+        float wide=min(max(size*(flake?.5+1.3*r.y*r.y:.6+.8*r.y),.7*c.w/sees),.22*column);
+        float half=min(run*(flake?1.:.6+.4*(r.x+r.y)),.5*row-wide), strength=flake?.6+.8*r.z:.25+3.*r.z*r.z*r.z;
+        if(e.z>0.) wide=clamp((.6+.6*r.y)*sqrt(1.36*thick*column*row),wide,.3*column); // Flakes nearby are few and large.
+        float2 place=float2((a-first-.5)*column-(r.x-.5)*(column-2.*wide),(v-cell-.5)*row-(float((h>>2u)&1023u)*(1./1023.)-.5)*(row-2.*(half+wide)));
+        float shown=strength*column*row/(e.y*wide*(1.4222*half+.916*wide)); // Beside the mean of the shell, in the middle of a streak.
+        if(flake) sharp*=min(1.,.8/(thick*shown)); // One can hide no more than all. The rest is spread evenly.
+        float shape=float((more>>4u)&1023u)*(1./1023.)<e.y?dropShape(place,wide,half)*shown:0.;
         float4 lit=veilLight.SampleLevel(linearClamp,float3(uv,float(i)),0.);
-        float hides=min(.8,thick*lerp(1.,shape,sharp)*lit.a)*clear;
+        float hides=min(.8,thick*(1.-sharp+sharp*shape)*lit.a)*clear;
         light+=left*hides*lit.rgb;
         left*=1.-hides;
     }
-    if(left>=.9999) discard;
     return float4(light,1.-left);
 }
 #endif

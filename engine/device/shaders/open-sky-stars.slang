@@ -5,12 +5,18 @@
 #include "constants.slang"
 #include "open-sky.slang"
 #include "open-sky-night.slang"
+#include "open-sky-high.slang"
+#include "open-sky-cloud-over.slang"
 #ifdef WEB
 [[vk::binding(1,1)]] SamplerState smooth;
 [[vk::binding(3,1)]] Texture2D<float4> through;
+[[vk::binding(7,1)]] Texture2D<float4> highSky;
+[[vk::binding(9,1)]] ConstantBuffer<CloudOver> over;
 #else
 SamplerState smooth : register(s1);
 Texture2D<float4> through : register(t1);
+Texture2D<float4> highSky : register(t5);
+ConstantBuffer<CloudOver> over : register(b3);
 struct Background { uint reversed; };
 ConstantBuffer<Background> background : register(b1);
 #endif
@@ -42,12 +48,13 @@ StarVarying vsOpenStars(uint id:SV_VertexID,uint number:SV_InstanceID) {
     // Illuminance over the solid angle of a pixel at this place, which is smaller away from the middle.
     float3 straight=s.direction/at.w;
     float area=4.*length(sky.right.xyz)*length(sky.up.xyz)*frame.screen.z*frame.screen.w/pow(dot(straight,straight),1.5);
-    o.light=skyColour(s.light/area)*sky.clock.w*frame.reserved[1].w;
+    o.light=skyOwn(s.light/area)*sky.clock.w*frame.reserved[1].w;
     return o;
 }
 struct StarResult { float4 hdr:SV_Target0; };
 StarResult psOpenStars(StarVarying i) {
     StarResult o;
-    o.hdr=float4(min(i.light*starSpot(i.position.xy-i.middle),60000.),0);
+    float left=highSharp(1.-highRead(highSky,smooth,(i.position.xy-sky.jitter.xy)*sky.screen.zw,over.used.xy).a);
+    o.hdr=float4(min(i.light*(left*starSpot(i.position.xy-i.middle)),60000.),0);
     return o;
 }

@@ -47,7 +47,7 @@ inline std::vector<MaterialMaps> boundMaterials(const Scene& scene) {
         for (unsigned i = 0; i < images.size(); ++i) {
             const auto& t = images[i];
             if (t.format == Format::rgba8 && t.width == 1 && t.height == 1 && t.levels == 1 &&
-                t.bytes == std::vector<std::uint8_t>{r, g, b, 255})
+                std::ranges::equal(t.bytes, std::array<std::uint8_t, 4>{r, g, b, 255}))
                 return i;
         }
         throw std::invalid_argument("Keep the white and flat fallback maps the device appended");

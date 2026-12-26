@@ -68,11 +68,11 @@ void air() {
     near(std::exp(-1000 * detail::weatherLoss(detail::weatherAir(clear, weather::derive(clear), true, nullptr), {0, 0, 0}, 500)), .05, .001, "visibility");
     // Under a sky the haze is part of its air up to its limit.
     OpenSky sky;
-    detail::weatherSky(sky, clear);
+    detail::weatherHaze(sky, clear);
     const auto rest = detail::weatherAir(clear, weather::derive(clear), true, &sky.air);
     near(3 / sky.air.visibility + rest.layer.w, .003, 1e-6, "haze is shared with the sky");
     OpenSky far;
-    detail::weatherSky(far, {.visibility = 30000});
+    detail::weatherHaze(far, {.visibility = 30000});
     near(far.air.visibility, 30000, .1, "a clear day is up to the sky");
     // The closed form is the sum of the places on the way, through every layer and in every direction.
     auto mixed = detail::weatherAir({.visibility = 900, .fog = .05f, .fogTop = 4, .fogFalloff = 1.5f, .dust = .002f, .precipitation = 12, .snowFraction = .5f},

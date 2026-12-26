@@ -4,6 +4,7 @@
 #include "lightning-look.hpp"
 #include "open-sky-air.hpp"
 #include "sky-high-clouds.hpp"
+#include "sky-look.hpp"
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <array>
@@ -88,6 +89,7 @@ struct OpenSky {
     glm::vec3 sunColor{1};             // Scales it, for another star. [0, 8] each.
     glm::vec3 moon{-.45f, -.8f, -.4f}; // Direction toward the moon. Sun and moon together give its phase.
     float moonlight = 1;               // 1 is as faint beside the sun as on earth, 400000 times. Raise it to see at night. [0, 1e6].
+    glm::vec3 moonColor{1};            // Scales it, for another moon or one in eclipse. [0, 8] each.
     float sunSize = 1, moonSize = 1;   // Of their discs, beside those seen from the earth. [0.1, 40].
     float stars = 1;                   // Brightness of the stars. 0 draws none. [0, 1e6].
     glm::vec3 pole{0, .7f, -.7f};      // Direction around which the stars turn, of any length.
@@ -99,6 +101,7 @@ struct OpenSky {
     SkyAir air{};
     SkyClouds clouds{};
     SkyHighClouds highClouds{};
+    SkyLook look{};                    // Taste. The defaults are nature.
     LightningLook lightning{};         // Of the storms in `clouds`.
     bool operator==(const OpenSky&) const = default;
     [[nodiscard]] bool enabled() const { return tier != SkyTier::off; }
@@ -153,6 +156,8 @@ inline void validateOpenSky(const OpenSky& s) {
         fail("OpenSky::moon must be a finite direction that is not zero");
     if (!in(s.moonlight, 0, 1e6f))
         fail("OpenSky::moonlight must be in [0, 1000000]");
+    if (!all(s.moonColor, 0, 8))
+        fail("OpenSky::moonColor must be in [0, 8] in each channel");
     if (!in(s.sunSize, .1f, 40))
         fail("OpenSky::sunSize must be in [0.1, 40]");
     if (!in(s.moonSize, .1f, 40))
@@ -242,6 +247,7 @@ inline void validateOpenSky(const OpenSky& s) {
             fail("SkyStorm::flashes must be in [0, 30] a minute");
     }
     validateSkyHighClouds(s.highClouds);
+    validateSkyLook(s.look);
     validateLightningLook(s.lightning);
 }
 
@@ -275,7 +281,30 @@ inline glm::dvec3 sunWaves(const OpenSky& s) {
 }
 inline glm::dvec3 moonIlluminance(const OpenSky& s) {
     const double angle = std::acos(std::clamp(-double(glm::dot(glm::normalize(s.sun), glm::normalize(s.moon))), -1., 1.));
-    return sunWaves(s) * moonWaves * (double(s.moonlight) * moonShare * moonPhase(angle));
+    return sunWaves(s) * moonWaves * tintWaves(s.moonColor) * (double(s.moonlight) * moonShare * moonPhase(angle));
+}
+// Where the taste of a game goes in: the rows that make the colours of the scene from the light at the three
+// wavelengths. Every pass and the light of sun and moon use the same ones, so all of them agree. `own` is for what
+// keeps its colour at night: discs, stars and lightning.
+struct SkyColours {
+    SkyRows sky{}, own{};
+    double night = 0; // 0 by day and in dusk, 1 when its last colours are gone.
+};
+inline SkyColours skyColours(const OpenSky& s, double h) {
+    SkyColours c;
+    const auto& look = s.look;
+    const double up = double(glm::normalize(s.sun).y) - skyBall(s.air).horizon(h); // Beside the horizon that is seen from there.
+    const auto ease = [](double from, double to, double v) { v = std::clamp((v - from) / (to - from), 0., 1.); return v * v * (3 - 2 * v); };
+    c.night = ease(-.10, -.23, up);
+    const double strong = double(look.saturation) * (1 + (double(look.dusk) - 1) * ease(.1, 0, up) * (1 - c.night));
+    const glm::dvec3 grey = skyLuma.x * skyRows[0] + skyLuma.y * skyRows[1] + skyLuma.z * skyRows[2];
+    const double eye = double(look.nightVision) * c.night;
+    for (std::size_t i = 0; i < 3; ++i) {
+        c.own[i] = grey * (1 - strong) + skyRows[i] * strong;
+        const double tint = 1 + (double(look.nightColor[int(i)]) - 1) * c.night;
+        c.sky[i] = (c.own[i] * (1 - eye) + nightEye * (nightBlue[int(i)] * eye)) * tint;
+    }
+    return c;
 }
 } // namespace detail
 
@@ -286,12 +315,13 @@ inline glm::dvec3 moonIlluminance(const OpenSky& s) {
     const glm::vec3 sun = glm::normalize(sky.sun), moon = glm::normalize(sky.moon);
     const auto air = detail::airNumbers(sky.air);
     const double radius = detail::sunRadius * sky.sunSize, low = detail::skyBall(sky.air).horizon(h);
+    const auto rows = detail::skyColours(sky, h).sky;
     if (double(sun.y) - low > -radius)
-        return {sun, glm::vec3(detail::skyColour(detail::sunWaves(sky) * detail::airBeam(air, h, sun.y, radius))), false};
+        return {sun, glm::vec3(detail::skyColour(detail::sunWaves(sky) * detail::airBeam(air, h, sun.y, radius), rows)), false};
     // Five degrees later the sky no longer outshines it.
     const double t = std::clamp((low - radius - sun.y) / .087, 0., 1.);
     const auto light = detail::skyColour(detail::moonIlluminance(sky) * (t * t * (3 - 2 * t)) *
-                                         detail::airBeam(air, h, moon.y, detail::moonRadius * sky.moonSize));
+                                         detail::airBeam(air, h, moon.y, detail::moonRadius * sky.moonSize), rows);
     return {moon, glm::vec3(light), true};
 }
 

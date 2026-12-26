@@ -9,7 +9,7 @@
 #include "open-sky-high.slang"
 
 [[vk::binding(1,0)]] ConstantBuffer<HighFrame> high : register(b1);
-[[vk::binding(2,0)]] SamplerState wrap : register(s0);
+[[vk::binding(2,0)]] SamplerState wrap : register(s1);
 
 uint3 mixBits(uint3 v) { // After Jarzynski and Olano, Hash Functions for GPU Rendering, 2020.
     v=v*1664525u+1013904223u;

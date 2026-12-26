@@ -129,7 +129,7 @@ inline double fogExtinction(const Fog& fog, glm::dvec3 p) {
 
 // What the weather puts into the air, per metre. Constants of weather-air.slang, filled in by weather.hpp. All zero is
 // dry and clear.
-struct alignas(16) WeatherAirFrame {
+struct WeatherAirFrame {
     glm::vec4 layer{0}; // Extinction of the fog, y of its top, 1 / the metres over which it thins, extinction of haze.
     glm::vec4 fall{0};  // Extinction of rain and of snow, then the metres from the eye between which it takes over from the streaks.
     glm::vec4 dust{0};  // Share that dust scatters, extinction.
@@ -283,6 +283,7 @@ struct AirTable {
     std::array<std::uint32_t, airParts> at{}; // 0 for a part that is missing.
     std::uint32_t bits = 0;                   // Of the first word of the header, without that of the froxels.
     std::uint64_t bytes = 0;                  // Of the whole volume with its header.
+    bool operator==(const AirTable&) const = default;
 };
 // `froxels` and `parts` in bytes, 0 for none.
 inline AirTable airTable(std::uint64_t froxels, const std::array<std::uint64_t, airParts>& parts) {

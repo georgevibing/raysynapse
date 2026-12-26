@@ -5,7 +5,7 @@
 // with Quality::openSky. See docs/open-sky.md.
 
 #include "../hud.hpp"
-#include "../open-sky.hpp"
+#include "../sky-work.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
 #include "sky-graph.hpp"
@@ -93,11 +93,12 @@ class OpenSkyPass {
         tables(gpu);
 
         // The picture on the far plane, where nothing wrote depth. The stars are added to it.
-        const D3D12_DESCRIPTOR_RANGE pictures{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 1, 0, 0};
+        const D3D12_DESCRIPTOR_RANGE pictures{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, SRVS, 1, 0, 0};
         D3D12_ROOT_PARAMETER reversed{};
         reversed.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         reversed.Constants = {1, 0, 1};
-        const std::array sees{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2), table(pictures)};
+        const std::array sees{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2), table(pictures),
+                              descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 3)};
         pictureRoot = signature(gpu, sees, samplers(true));
         const Shader vs(directory / "open-sky-vs.dxil"), ps(directory / "open-sky-ps.dxil"), starVs(directory / "open-sky-stars-vs.dxil"),
             starPs(directory / "open-sky-stars-ps.dxil");
@@ -181,6 +182,9 @@ class OpenSkyPass {
     [[nodiscard]] ID3D12Resource* shadow() const { return work.clouds.on ? &graph.resource(detail::CLOUD_SHADOW) : nullptr; }
     // This view has clouds of its own, which over() draws after its surfaces.
     [[nodiscard]] bool marched() const { return work.clouds.marched; }
+    // Clouds are wanted, and what draws them is still on its way.
+    [[nodiscard]] bool waits() const { return work.clouds.coming; }
+    [[nodiscard]] std::string fault() const { return waits() ? graph.fault() : std::string(); }
     [[nodiscard]] unsigned age() const { return work.track.age(); }
     void release(unsigned slot) {
         work.track.release(slot);
@@ -188,8 +192,8 @@ class OpenSkyPass {
     }
 
     // What this frame of a view has to do. After it scale() is known, and encode() must follow.
-    void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
-        in.ready = true; // Every program was made with the pipeline.
+    void plan(Context& context, unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
+        in.ready = (sky.clouds.any() || sky.highClouds.any()) && graph.want(context);
         work.plan(slot, sky, camera, in);
     }
 
@@ -258,6 +262,7 @@ class OpenSkyPass {
                 auto& gpu = *context.gpu.Get();
                 gpu.CreateUnorderedAccessView(galaxy.Get(), nullptr, nullptr, heap.cpu(GALAXY * PER_TABLE + SRVS));
                 gpu.CreateShaderResourceView(galaxy.Get(), nullptr, heap.cpu(NIGHT * PER_TABLE + 3));
+                graph.give(detail::CLOUD_GALAXY, galaxy.Get());
             }
             turn({galaxy.Get()}, READS, WRITES);
             run(runs.galaxy, GALAXY, cells({detail::skyGalaxySize.x, now.strips * detail::skyGalaxyStrip}));
@@ -268,7 +273,7 @@ class OpenSkyPass {
         turn({view.Get(), haze.Get()}, WRITES, READS);
         const auto& clouds = work.clouds;
         graph.give(detail::CLOUD_AGAIN, again[newest].Get());
-        graph.begin(context, clouds.items, clouds.list, clouds.on ? 3 : 0, owner); // Tables for the view, its mirrors and what lies over it.
+        graph.begin(context, clouds.items, clouds.list, clouds.on ? 4 : 0, owner); // Tables for the view, its mirrors and what lies over it.
         if (clouds.on) {
             graph.run(context, list, clouds.list.before, "Clouds and their light");
             with(false);
@@ -352,21 +357,25 @@ class OpenSkyPass {
     // its own heap and root signature again. `plain`: a view that has no clouds of its own, such as the one in a mirror,
     // shows those of the whole sky.
     void draw(Context& context, List& list, GpuAddress frame, unsigned samples, bool reversed, bool plain) {
-        ID3D12DescriptorHeap* heaps[] = {heap.get()};
+        const auto& clouds = work.clouds;
+        const bool own = clouds.on && clouds.own && !plain;
+        ID3D12DescriptorHeap* heaps[] = {own ? graph.heap() : heap.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(pictureRoot.Get());
         list.SetGraphicsRootConstantBufferView(0, frame);
         list.SetGraphicsRoot32BitConstant(1, reversed, 0);
         list.SetGraphicsRootConstantBufferView(2, frames);
-        list.SetGraphicsRootDescriptorTable(3, heap.gpu((galaxy ? NIGHT : DAY) * PER_TABLE));
+        list.SetGraphicsRootDescriptorTable(3, own ? graph.seen(context, {detail::CLOUD_THROUGH, detail::CLOUD_VIEW, detail::CLOUD_HAZE, detail::CLOUD_GALAXY,
+                                                                          clouds.high, clouds.shafts})
+                                                   : heap.gpu((galaxy ? NIGHT : DAY) * PER_TABLE));
+        list.SetGraphicsRootConstantBufferView(4, frames + OVER);
         list.SetPipelineState(paints[samples == 4].Get());
         list.DrawInstanced(3, 1, 0, 0);
         if (work.stars) {
             list.SetPipelineState(stars[samples == 4].Get());
             list.DrawInstanced(6, work.stars, 0, 0);
         }
-        const auto& clouds = work.clouds;
-        if (clouds.on && (plain || !clouds.marched)) {
+        if (clouds.on && !own) {
             layer(list, frame, 0, reversed, graph.seen(context, {clouds.whole[0], clouds.whole[1]}));
             list.SetPipelineState(wholes[samples == 4].Get());
             list.DrawInstanced(3, 1, 0, 0);
@@ -417,7 +426,7 @@ class OpenSkyPass {
     static constexpr UINT THROUGH = 0, AGAIN = 1, AGAIN_FIRST = AGAIN + 2, VIEW = AGAIN_FIRST + 1, FAR_AIR = VIEW + 2, GALAXY = FAR_AIR + 2,
                           WHOLE = GALAXY + 1, WHOLE_CLOUDS = WHOLE + 1, SMALLER = WHOLE_CLOUDS + 3, TILE = SMALLER + detail::skyCubeLevels - 1, LOBES = TILE + 3,
                           BLEND = LOBES + 1, SHINE = BLEND + 9, DAY = SHINE + 1, NIGHT = DAY + 1, TABLES = NIGHT + 1;
-    static constexpr UINT SRVS = 4, UAVS = 2, PER_TABLE = SRVS + UAVS;
+    static constexpr UINT SRVS = 6, UAVS = 2, PER_TABLE = SRVS + UAVS;
     static constexpr UINT64 STEP = 256, STEPS = (sizeof(detail::SkyFrame) + 255) / 256 * 256, // Where the steps begin.
         OVER = STEPS + STEP * detail::SkyWork::STEPS;
 

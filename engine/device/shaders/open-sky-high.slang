@@ -82,12 +82,16 @@ float degreesBetween(float c) { return acos(clamp(c,-1.,1.))*(180./SKY_PI); }
 // the sun. Most goes on forward. The bows stand opposite the sun, with the dark band between them.
 float3 phaseRain(Texture2D<float4> optics,SamplerState smooth,float c) {
     float3 p=float3(.93*lobe(c,.86)+.0053);
-    [branch] if(c<-.5) { float a=degreesBetween(-c); p+=opticsRow(optics,smooth,0,(a-30.)/30.)*smoothstep(60.,57.,a); }
+    [branch] if(c<-.5) {
+        float a=degreesBetween(-c); float3 bow=opticsRow(optics,smooth,0,(a-30.)/30.)*smoothstep(60.,57.,a);
+        if(sky.optics.y!=1.) bow*=sky.optics.y; // SkyLook::rainbow.
+        p+=bow;
+    }
     return p;
 }
 // Droplets of a radius in micrometres: corona near the sun, bow and glory opposite to it.
 float3 phaseDrops(Texture2D<float4> optics,SamplerState smooth,float c,float radius) {
-    float3 p=float3(phaseWater(c));
+    float3 p=float3(phaseWater(c)), plain=p;
     [branch] if(c>.93) { // Rings of small droplets are wide and faint.
         float k=max(1.,radius)*.1, a=degreesBetween(c)*k;
         if(a<20.) p+=k*k*max(-.8*p/(k*k),opticsRow(optics,smooth,2,sqrt(a/20.))-phaseWater(cos(a*SKY_PI/180.)))*smoothstep(20.,12.,a);
@@ -95,6 +99,7 @@ float3 phaseDrops(Texture2D<float4> optics,SamplerState smooth,float c,float rad
         float a=degreesBetween(-c);
         p=lerp(opticsRow(optics,smooth,1,sqrt(a/60.)),p,smoothstep(50.,60.,a));
     }
+    if(sky.optics.x!=1.) p=max(.2*plain,plain+sky.optics.x*(p-plain)); // SkyLook::halo.
     return p;
 }
 // How much brighter regular crystals make ice at an angle. `body`: toward the light. `dogs`: degrees of azimuth to its
@@ -107,6 +112,7 @@ float3 crystals(Texture2D<float4> optics,SamplerState smooth,float3 d,float3 bod
         float round=degreesBetween(dot(normalize(d.xz+1e-6),normalize(body.xz+1e-6)))-dogs;
         more+=5.*opticsRow(optics,smooth,4,(round+2.)/20.)*smoothstep(18.,12.,round)*exp(-.5*up*up/1.2)*smoothstep(48.,30.,dogs);
     }
+    if(sky.optics.x!=1.) more*=sky.optics.x; // SkyLook::halo.
     return 1.+share*more;
 }
 
@@ -315,11 +321,13 @@ float highShade(float2 place,float height,float width) {
 
 // The picture of the layers, light and what is left of the light behind, is half as large as the view. Read it in the
 // sky with uv=(pixel-sky.jitter.xy)/size of the view. Sharper than a plain read, and never beyond what is around.
-float4 highRead(Texture2D<float4> picture,SamplerState smooth,float2 uv) {
+// `used`: texels of the picture that belong to the view. The rest is from a larger one.
+float4 highRead(Texture2D<float4> picture,SamplerState smooth,float2 uv,float2 used) {
     float2 size; picture.GetDimensions(size.x,size.y);
-    float2 p=uv*size, i=floor(p-.5)+.5, f=p-i;
+    if(size.x<=1.) return 0.; // There are no high clouds.
+    float2 p=clamp(uv*used,.5,used-.5), i=floor(p-.5)+.5, f=p-i;
     float2 a=f*(-.5+f*(1.-.5*f)), b=1.+f*f*(-2.5+1.5*f), c=f*(.5+f*(2.-1.5*f)), e=f*f*(-.5+.5*f), m=b+c;
-    float2 at=(i+c/m)/size, low=(i-1.)/size, top=(i+2.)/size;
+    float2 at=clamp(i+c/m,.5,used-.5)/size, low=max(i-1.,.5)/size, top=min(i+2.,used-.5)/size;
     float4 v=picture.SampleLevel(smooth,at,0), sum=v*(m.x*m.y); float all=m.x*m.y;
     sum+=picture.SampleLevel(smooth,float2(low.x,at.y),0)*(a.x*m.y); all+=a.x*m.y;
     sum+=picture.SampleLevel(smooth,float2(top.x,at.y),0)*(e.x*m.y); all+=e.x*m.y;

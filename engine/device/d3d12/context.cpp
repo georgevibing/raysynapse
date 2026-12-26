@@ -1,6 +1,7 @@
 #include "context.hpp"
 #include "../../render/profile.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <format>
@@ -284,12 +285,134 @@ Context::~Context() {
     }
 }
 
+// Command lists and mapped memory of Context::ahead. An item serves again once `serial` has finished.
+struct Context::Ahead {
+    static constexpr UINT64 PAGE = 256ull << 10, MOST = 1ull << 20, KEPT = 4ull << 20;
+    static constexpr unsigned CHANGES = 64;
+    struct Batch {
+        ComPtr<ID3D12CommandAllocator> allocator;
+        ComPtr<List> list;
+        UINT64 serial = 0;
+    };
+    struct Page {
+        Resource buffer;
+        std::byte* data = nullptr;
+        UINT64 size = 0, used = 0, serial = 0;
+    };
+    std::optional<Batch> open;
+    std::vector<Batch> batches;
+    std::vector<Page> pages;
+    UINT64 bytes = 0;     // Of the changes that wait.
+    unsigned changes = 0;
+
+    // Keep a few pages. A large change gives its memory back as soon as it can.
+    void trim(UINT64 finished) {
+        UINT64 held = 0;
+        std::erase_if(pages, [&](const Page& page) {
+            const bool go = page.serial <= finished && (page.size > MOST || held + page.size > KEPT);
+            held += go ? 0 : page.size;
+            return go;
+        });
+        while (batches.size() > FRAME_COUNT + 1 && batches.front().serial <= finished)
+            batches.erase(batches.begin());
+    }
+};
+
 UINT64 Context::submit(List& list) {
     check(list.Close(), "Close command list");
-    ID3D12CommandList* batch[] = {&list};
-    queue->ExecuteCommandLists(1, batch);
+    return send(&list);
+}
+
+UINT64 Context::send(List* list) {
+    std::array<ID3D12CommandList*, 2> lists{};
+    UINT count = 0;
+    const bool waiting = copies && copies->open;
+    if (waiting) {
+        check(copies->open->list->Close(), "Close the copies of scene edits");
+        lists[count++] = copies->open->list.Get();
+    }
+    if (list)
+        lists[count++] = list;
+    if (count)
+        queue->ExecuteCommandLists(count, lists.data());
     check(queue->Signal(fence.Get(), submitted + 1), "Signal graphics queue");
-    return ++submitted;
+    ++submitted;
+    if (waiting) {
+        copies->open->serial = submitted;
+        copies->batches.push_back(std::move(*copies->open)); // ahead() has made room.
+        copies->open.reset();
+    }
+    if (copies) {
+        copies->bytes = copies->changes = 0;
+        copies->trim(fence->GetCompletedValue());
+    }
+    return submitted;
+}
+
+List& Context::ahead() {
+    if (!copies)
+        copies = std::make_unique<Ahead>();
+    auto& held = *copies;
+    if (held.open)
+        return *held.open->list.Get();
+    wait(0); // Only asks whether the graphics card still works.
+    held.batches.reserve(held.batches.size() + 1);
+    Ahead::Batch next;
+    const auto done = std::ranges::find_if(held.batches, [&](const auto& batch) { return finished(batch.serial); });
+    if (done != held.batches.end()) {
+        next = std::move(*done);
+        held.batches.erase(done);
+        check(next.allocator->Reset(), "Reset the allocator of scene edits");
+        check(next.list->Reset(next.allocator.Get(), nullptr), "Reset the copies of scene edits");
+    } else {
+        next.allocator = allocator();
+        next.list = commandList(*next.allocator.Get());
+    }
+    return *held.open.emplace(std::move(next)).list.Get();
+}
+
+Context::Staged Context::stage(UINT64 bytes) {
+    if (!copies)
+        copies = std::make_unique<Ahead>();
+    const auto done = fence->GetCompletedValue();
+    const auto take = [&](Ahead::Page& page) {
+        const auto offset = page.used;
+        page.used += (bytes + 15) & ~15ull;
+        page.serial = submitted + 1;
+        return Staged{page.buffer.Get(), offset, page.data + offset};
+    };
+    for (auto& page : copies->pages) {
+        if (page.serial <= done)
+            page.used = 0;
+        if (page.used <= page.size && page.size - page.used >= bytes)
+            return take(page);
+    }
+    Ahead::Page page;
+    page.size = bytes > Ahead::MOST ? bytes : std::max(Ahead::PAGE, std::bit_ceil(bytes));
+    page.buffer = buffer(page.size, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Scene edits");
+    const D3D12_RANGE nothing{};
+    void* data = nullptr;
+    check(page.buffer->Map(0, &nothing, &data), "Map the memory of scene edits");
+    page.data = static_cast<std::byte*>(data);
+    return take(copies->pages.emplace_back(std::move(page)));
+}
+
+void Context::changed(UINT64 bytes) {
+    if (!copies)
+        copies = std::make_unique<Ahead>();
+    copies->bytes += bytes;
+    if (++copies->changes >= Ahead::CHANGES || copies->bytes > Ahead::MOST)
+        (void)send(nullptr);
+}
+
+UINT64 Context::flush() {
+    return copies && copies->open ? send(nullptr) : submitted;
+}
+
+void Context::forget() noexcept {
+    // The refused change has destroyed some of what its commands name, so the list cannot be closed any more.
+    if (copies)
+        copies->open.reset();
 }
 
 void Context::wait(UINT64 serial) {
@@ -309,8 +432,7 @@ void Context::wait(UINT64 serial) {
 }
 
 void Context::drain() {
-    check(queue->Signal(fence.Get(), submitted + 1), "Flush graphics queue");
-    wait(++submitted);
+    wait(send(nullptr));
     diagnostics();
 }
 

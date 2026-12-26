@@ -21,6 +21,8 @@ struct RainFall {
     float snow = 0;         // Share of it that is snow.
     bool any = true;        // Something falls somewhere. The shaders skip all of it otherwise.
 };
+// Metres a second that rain falls: strong rain has larger drops. rate: millimetres an hour.
+[[nodiscard]] inline float rainSpeed(float rate) { return std::clamp(4 * std::pow(std::max(rate, .1f), .18f), 2.f, 9.5f); }
 // seconds: time of the sky. drift: metres that the clouds have moved.
 [[nodiscard]] inline RainFrame rainFrame(const RainFall& r, double seconds, glm::dvec2 drift) {
     RainFrame f;

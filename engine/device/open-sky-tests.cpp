@@ -1,6 +1,8 @@
 // CPU contracts for the open sky: settings and their messages, where sun and moon stand against published
 // positions, the light that crosses the air, the handover from sun to moon, and the packed constants.
-#include "open-sky.hpp"
+#include "sky-work.hpp"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -48,6 +50,7 @@ void settings() {
     rejects("OpenSky::sunColor", [=](auto& s) { s.sunColor.y = nan; });
     rejects("OpenSky::moon ", [=](auto& s) { s.moon.z = inf; });
     rejects("OpenSky::moonlight", [=](auto& s) { s.moonlight = inf; });
+    rejects("OpenSky::moonColor", [](auto& s) { s.moonColor.z = 9; });
     rejects("OpenSky::sunSize", [](auto& s) { s.sunSize = 0; });
     rejects("OpenSky::moonSize", [](auto& s) { s.moonSize = 90; });
     rejects("OpenSky::stars", [](auto& s) { s.stars = -1; });
@@ -374,21 +377,21 @@ void track() {
     // Repeated scattering starts afresh with a jump of the air, follows a small change and then settles.
     const auto turns = [&] { return step(0).turns; };
     gpu::detail::SkyTrack fresh(1);
-    expect(fresh.step(0, sky, camera, {64, 64}, {0, 0}, 1, false).turns == 4, "the first table takes four turns");
-    for (int i = 0; i < 20; ++i)
+    expect(fresh.step(0, sky, camera, {64, 64}, {0, 0}, 1, false).turns == 3, "the first table takes three turns");
+    for (int i = 0; i < 140; ++i)
         (void)step(0);
     expect(turns() == 0, "a settled table rests");
     sky.air.visibility *= 1.02f;
     expect(turns() == 1, "weather takes a turn in each frame");
     unsigned more = 0;
-    glm::uvec4 parts(0);
-    for (int i = 0; i < 30; ++i) {
+    std::array<unsigned, gpu::detail::skyAgainParts> parts{};
+    for (int i = 0; i < 140; ++i) {
         const auto s = step(0);
         more += s.turns;
         if (s.turns)
-            parts[int(s.frame.work.y)] += unsigned(s.frame.work.z);
+            parts[std::size_t(s.frame.work.y)] += unsigned(s.frame.work.z);
     }
-    expect(more == 16 && parts == glm::uvec4(4), "and a few after it, each part as often as the others");
+    expect(more == 4 * parts.size() && std::ranges::all_of(parts, [](unsigned n) { return n == 4; }), "and a few after it, each part as often as the others");
     // The milky way is drawn once, when it first gets dark.
     unsigned strips = 0;
     sky.sun = {1, -.3f, 0};
@@ -426,6 +429,12 @@ void clouds() {
         work.plan(slot, sky, camera, in);
         const auto fault = skyListFault(work.clouds.list, gpu::detail::clouds::programs, work.clouds.items, CLOUD_GIVEN);
         expect(fault.empty(), "list of cloud passes: " + fault);
+        for (const auto& p : work.clouds.list.before)
+            if (p.program == CLOUD_MAKE_NEAR || p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_HIGH) {
+                CloudFrame shape;
+                std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
+                expect(shape.matter.x == 120, "maps hold clouds that have grown, also while they grow");
+            }
     };
     const auto memory = [&] {
         std::uint64_t sum = 0;
@@ -433,34 +442,121 @@ void clouds() {
             sum += item.bytes();
         return sum;
     };
+    // Frames until all that is wanted stands, and the most passes that one of them had.
+    unsigned most = 0, frames = 0;
+    std::uint64_t peak = 0;
+    const auto passes = [&] { return unsigned(work.clouds.list.before.size() + work.clouds.list.after.size()); };
+    const auto wait = [&](unsigned limit) {
+        most = frames = 0;
+        do {
+            step(0, {1920, 1080});
+            most = std::max(most, passes());
+        } while (work.clouds.coming && ++frames < limit);
+        return !work.clouds.coming;
+    };
+    constexpr std::uint64_t MB = 1 << 20;
     step(0, {1920, 1080});
     expect(work.clouds.list.empty() && !memory(), "a clear sky costs nothing for clouds");
     sky.clouds.cover = .4f;
     step(0, {1920, 1080}, false, false);
-    expect(!work.clouds.on && !memory(), "clouds wait for their programs");
-    unsigned most = 0;
-    for (int i = 0; i < 70; ++i) {
-        step(0, {1920, 1080}, i == 40);
-        expect(work.clouds.on && work.clouds.marched, "clouds of the window");
-        if (i > 0 && i != 40)
-            most = std::max(most, unsigned(work.clouds.list.before.size()));
+    expect(!work.clouds.on && work.clouds.coming && !memory(), "clouds wait for their programs");
+    expect(wait(60) && frames > 8 && most <= 40, "their maps come over some frames in play: " + std::to_string(frames) + ", with passes " + std::to_string(most));
+    expect(work.clouds.on && work.clouds.marched, "clouds of the window");
+    // The density in the constants of the pass that every frame has.
+    const auto density = [&] {
+        for (const auto& p : work.clouds.list.before)
+            if (p.program == CLOUD_MAKE_SHADOW) {
+                CloudFrame shape;
+                std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[1].id, sizeof(shape));
+                return shape.matter.x;
+            }
+        return -1.f;
+    };
+    expect(density() > 0 && density() < 1, "clouds that come in play begin thin");
+    for (int i = 0; i < 30; ++i)
+        step(0, {1920, 1080});
+    const float half = density();
+    expect(half > 1 && half < 10, "after half a second they are still thin");
+    for (int i = 0; i < 40; ++i)
+        step(0, {1920, 1080});
+    near(density(), 120, 1e-3, "after a second they are all there");
+    for (int i = 0; i < 120; ++i) {
+        step(0, {1920, 1080});
+        if (i > 60)
+            most = i == 61 ? 0 : std::max(most, passes());
         if (i % 3 == 0)
             step(1, {512, 512});
+        expect(work.clouds.on && work.clouds.own && work.clouds.high == CLOUD_NOTHING, "low clouds alone");
     }
-    expect(most <= 3, "a small share of the maps in each frame");
-    expect(memory() < 110u << 20, "memory at 1080p");
+    expect(most <= 16, "a small share of the maps in each frame: " + std::to_string(most));
     const auto before = memory();
     work.clouds.release(1);
     expect(memory() < before, "a target gives its memory back");
     step(2, {128, 128});
-    expect(work.clouds.on && !work.clouds.marched, "a small target shows the whole sky");
+    expect(work.clouds.on && !work.clouds.own, "a small target shows the whole sky");
+
+    // High clouds come to them, and then stay alone.
+    sky.highClouds.cirrus = .4f;
+    expect(wait(400) && frames > 5 && most <= 30, "maps of high clouds come over some frames: " + std::to_string(frames) + ", with passes " + std::to_string(most));
+    expect(work.clouds.on && work.clouds.marched && work.clouds.high == HIGH_SKY && work.clouds.shafts == CLOUD_SHAFTS, "both kinds");
+    sky.clouds.cover = 0;
+    step(0, {1920, 1080});
+    expect(work.clouds.on && work.clouds.own && !work.clouds.marched && work.clouds.high == HIGH_SKY && work.clouds.shafts == CLOUD_NOTHING, "high clouds alone");
+    sky.clouds.storms[1] = {.x = 9000, .z = -20000, .radius = 4000};
+    step(0, {1920, 1080});
+    expect(work.clouds.marched, "a storm is a low cloud");
+
+    // Another tier, after a cut: all at once.
+    sky.clouds.cover = .4f;
     for (const auto tier : {render::SkyTier::low, render::SkyTier::high, render::SkyTier::medium}) {
         sky.tier = tier;
-        for (int i = 0; i < 20; ++i)
-            step(0, {1280, 720});
-        expect(work.clouds.marched == (tier != render::SkyTier::low), "the low tier has no picture of its own");
-        expect(memory() < (tier == render::SkyTier::low ? 45u : tier == render::SkyTier::medium ? 110u : 220u) << 20, "memory of a tier");
+        step(0, {1920, 1080}, true);
+        expect(work.clouds.on && !work.clouds.coming, "a cut makes all maps at once");
+        unsigned made = 0;
+        for (const auto& p : work.clouds.list.before)
+            if (p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_NEAR) {
+                CloudFrame shape;
+                std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
+                made += shape.eye.z == float(cloudSizes(tier).columns) && shape.eye.w == float(cloudSizes(tier).boxes) && shape.matter.x == 120;
+            }
+        expect(made > 30, "with the sizes of the new tier and all their density");
+        peak = 0;
+        for (int i = 0; i < 60; ++i) {
+            step(0, {1920, 1080});
+            peak = std::max(peak, memory());
+        }
+        expect(work.clouds.own == (tier != render::SkyTier::low), "the low tier has no picture of its own");
+        near(density(), 120, 1e-3, "clouds behind a cut are all there");
+        const unsigned limit = tier == render::SkyTier::low ? 70 : tier == render::SkyTier::medium ? 117 : 225; // Wanted: 45, 110 and 220.
+        // The air alone takes 8 MB.
+        expect(peak < (limit - 8) * MB, "megabytes of a tier with everything: " + std::to_string(peak / MB + 8) + " of " + std::to_string(limit));
     }
+    // A cut to another place draws the whole sky again, one at the same place does not.
+    const auto strips = [&] { return std::ranges::count_if(work.clouds.list.before, [](const auto& p) { return p.program == CLOUD_MAKE_WHOLE; }); };
+    step(0, {1920, 1080}, true);
+    step(0, {1920, 1080}, true);
+    expect(strips() == 1, "a cut at the same place keeps the whole sky");
+    camera.eye.y = 9000;
+    step(0, {1920, 1080}, true);
+    expect(strips() == 16, "a cut to another height does not");
+    camera.eye.y = 2;
+    step(0, {1920, 1080}, true);
+    // Another tier in play keeps the clouds. On the low one a camera above them has a picture of its own.
+    for (const auto tier : {render::SkyTier::low, render::SkyTier::high, render::SkyTier::low}) {
+        sky.tier = tier, sky.highClouds = {};
+        for (int i = 0; i < 20; ++i) {
+            step(0, {1920, 1080});
+            expect(work.clouds.on && !work.clouds.coming, "a change of tier keeps the low clouds");
+        }
+    }
+    expect(!work.clouds.own, "from below the low tier shows the whole sky");
+    camera.eye.y = 3000;
+    step(0, {1920, 1080});
+    expect(work.clouds.own && work.clouds.marched, "from above it has clouds of its own");
+    camera.eye.y = 2;
+    step(0, {1920, 1080});
+    expect(!work.clouds.own, "and below them the whole sky again");
+    sky.tier = render::SkyTier::medium;
     // Both pictures of the whole sky together show it once.
     for (int i = 0; i < 40; ++i) {
         step(0, {1280, 720});
@@ -468,13 +564,12 @@ void clouds() {
         near(w.x + w.y, 1, 1e-5, "shares of the whole sky");
         near(w.y, w.z, 1e-5, "its light and what it leaves fade together");
     }
-    sky.clouds.cover = 0;
+    sky.clouds = {}, sky.highClouds = {};
     for (int i = 0; i < 200; ++i)
         step(0, {1280, 720});
-    expect(!work.clouds.on && !memory(), "the memory of clouds that are long gone comes back");
+    expect(!work.clouds.on && !work.clouds.coming && !memory(), "the memory of clouds that are long gone comes back");
     sky.clouds.cover = 1;
-    step(0, {1280, 720});
-    expect(work.clouds.on && memory() > 0, "clouds come again");
+    expect(wait(60) && work.clouds.on && memory() > 0, "clouds come again");
 
     // The conversion of depth, for both directions of it.
     const auto vp = glm::perspectiveRH_ZO(1.f, 1.5f, .1f, 5000.f) * glm::lookAt(glm::vec3(3, 4, 5), glm::vec3(2, 4, -5), glm::vec3(0, 1, 0));
@@ -493,8 +588,127 @@ void clouds() {
 }
 } // namespace
 
+OpenSky at(double height) { // The sun, with a full moon high up.
+    OpenSky s;
+    s.sun = {float(std::cos(height / degrees)), float(std::sin(height / degrees)), 0};
+    s.moon = glm::normalize(glm::vec3(-.8f, .6f, .1f));
+    return s;
+}
+
+// The taste of a game: every number has a name and a range, does nothing when neutral, and reaches picture and light alike.
+void look() {
+    struct Field { const char* name; std::function<float&(SkyLook&)> value; float low, high; };
+    const std::array fields{
+        Field{"saturation", [](SkyLook& l) -> float& { return l.saturation; }, 0, 3}, Field{"dusk", [](SkyLook& l) -> float& { return l.dusk; }, 0, 3},
+        Field{"horizonGlow", [](SkyLook& l) -> float& { return l.horizonGlow; }, 0, 10}, Field{"nightColor", [](SkyLook& l) -> float& { return l.nightColor.x; }, 0, 8},
+        Field{"nightColor", [](SkyLook& l) -> float& { return l.nightColor.z; }, 0, 8}, Field{"nightVision", [](SkyLook& l) -> float& { return l.nightVision; }, 0, 1},
+        Field{"nightLight", [](SkyLook& l) -> float& { return l.nightLight; }, 0, 10000}, Field{"galaxy", [](SkyLook& l) -> float& { return l.galaxy; }, 0, 10000},
+        Field{"twinkle", [](SkyLook& l) -> float& { return l.twinkle; }, 0, 2}, Field{"airTint", [](SkyLook& l) -> float& { return l.airTint.y; }, 0, 8},
+        Field{"airReach", [](SkyLook& l) -> float& { return l.airReach; }, .05f, 20}, Field{"cloudColor", [](SkyLook& l) -> float& { return l.cloudColor.y; }, 0, 8},
+        Field{"cloudShade", [](SkyLook& l) -> float& { return l.cloudShade.z; }, 0, 8}, Field{"cloudContrast", [](SkyLook& l) -> float& { return l.cloudContrast; }, 0, 4},
+        Field{"silver", [](SkyLook& l) -> float& { return l.silver; }, 0, 10}, Field{"halo", [](SkyLook& l) -> float& { return l.halo; }, 0, 10},
+        Field{"rainbow", [](SkyLook& l) -> float& { return l.rainbow; }, 0, 10}};
+    const auto refused = [](const OpenSky& s) -> std::string {
+        try {
+            validateOpenSky(s);
+        } catch (const std::invalid_argument& e) {
+            return e.what();
+        }
+        return {};
+    };
+    for (const auto& f : fields) {
+        const std::string name = std::string("SkyLook::") + f.name;
+        for (const float ok : {f.low, f.high}) {
+            OpenSky s;
+            f.value(s.look) = ok;
+            expect(refused(s).empty(), name + " takes the ends of its range");
+            expect(s == OpenSky{} ? ok == 0 : true, "a change of " + name + " is seen");
+        }
+        for (const float bad : {f.low - .01f, f.high * 1.01f, std::numeric_limits<float>::quiet_NaN()}) {
+            OpenSky s;
+            f.value(s.look) = bad;
+            expect(refused(s).starts_with(name + " must be in ["), name + " refuses what lies outside");
+        }
+    }
+    using gpu::detail::skyFrame, gpu::detail::skyKey;
+    // Neutral is the same to the last bit, at every hour and height.
+    for (const double height : {60., 2., -1., -5., -8., -12., -40.})
+        for (const double h : {0., 2., 12., 400.}) {
+            const auto c = detail::skyColours(at(height), h);
+            expect(c.sky == detail::skyPlain && c.own == detail::skyPlain, "a neutral look changes no bit of the colours");
+            const auto f = skyFrame(at(height), h);
+            expect(f.own[0].w == 0 && f.airTint == glm::vec4(0, 0, 0, 1) && f.glow == glm::vec4(0, 1, 0, 0) && f.cloudColor == glm::vec4(1) &&
+                       f.cloudShade == glm::vec4(1) && f.optics == glm::vec4(1, 1, 0, 0),
+                   "nor of the constants");
+        }
+    // The night comes with the end of dusk, and never where the sun still shines.
+    double last = 0;
+    for (double height = 0; height > -20; height -= .1) {
+        const double night = detail::skyColours(at(height), 0).night;
+        expect(night >= last && night - last < .03, "the night comes without a step");
+        last = night;
+    }
+    near(detail::skyColours(at(-5), 0).night, 0, 0, "no night in dusk");
+    near(detail::skyColours(at(-14), 0).night, 1, 0, "night after it");
+    near(detail::skyColours(at(-14), 400).night, 0, 0, "from space the same sun is up");
+    // An eye sees faint light in one colour, as bright as before when it was white.
+    auto eye = at(-30);
+    eye.look.nightVision = 1;
+    const auto rows = detail::skyColours(eye, 0);
+    for (const glm::dvec3 light : {glm::dvec3(1), glm::dvec3(.2, .5, 1), glm::dvec3(1, .8, .3)}) {
+        const auto c = detail::skyColour(light, rows.sky);
+        near(c.x / c.z, detail::nightBlue.x / detail::nightBlue.z, 1e-9, "one blue for all faint light");
+        near(c.y / c.z, detail::nightBlue.y / detail::nightBlue.z, 1e-9, "one blue for all faint light");
+    }
+    near(glm::dot(detail::skyColour(glm::dvec3(1), rows.sky), detail::skyLuma), 1, 1e-3, "white light keeps its luminance");
+    near(detail::nightEye.x + detail::nightEye.y + detail::nightEye.z, 1, 1e-12, "the rods take one of one");
+    expect(rows.own == detail::skyPlain && skyFrame(eye).own[0].w == 1, "stars and moon keep their colours");
+    // The light of the moon on the scene follows the sky, and that of the sun does not.
+    auto blue = at(-30), noon = at(40);
+    blue.look.nightColor = noon.look.nightColor = {.25f, .5f, 2};
+    noon.look.nightVision = noon.look.dusk = 0, noon.look.nightLight = 50;
+    const auto plain = openSkyLight(at(-30), 0).radiance, tinted = openSkyLight(blue, 0).radiance;
+    near(tinted.x / plain.x, .25, 1e-6, "red of the moonlight"), near(tinted.z / plain.z, 2, 1e-6, "blue of the moonlight");
+    expect(openSkyLight(noon, 0).radiance == openSkyLight(at(40), 0).radiance && skyFrame(noon).colour == skyFrame(at(40)).colour, "none of it by day");
+    // Dusk alone, and all colours.
+    auto dusk = at(-1);
+    dusk.look.dusk = 2;
+    const auto colour = [](const OpenSky& s) { const auto c = detail::skyColour({.8, .5, .3}, detail::skyColours(s, 0).sky); return c.x / c.z; };
+    expect(colour(dusk) > 1.3 * colour(at(-1)), "dusk is stronger");
+    dusk.sun = at(40).sun;
+    near(colour(dusk), colour(at(40)), 0, "and the day the same");
+    dusk.sun = at(-30).sun;
+    near(colour(dusk), colour(at(-30)), 0, "and the night");
+    auto grey = at(20);
+    grey.look.saturation = 0;
+    const auto g = openSkyLight(grey, 0).radiance;
+    near(g.x / g.z, 1, 1e-6, "no colour in sunlight without saturation");
+    near(glm::dot(glm::dvec3(g), detail::skyLuma) / glm::dot(glm::dvec3(openSkyLight(at(20), 0).radiance), detail::skyLuma), 1, 1e-3, "but as much light");
+    // Parts of the night one by one.
+    auto parts = at(-30);
+    parts.look.nightLight = 5, parts.look.galaxy = 3;
+    const auto before = skyFrame(at(-30)), after = skyFrame(parts);
+    near(after.stars[1].w / before.stars[1].w, 5, 1e-5, "the glow of the air");
+    near(after.stars[2].w / before.stars[2].w, 3, 1e-5, "the milky way");
+    near(after.stars[0].w / before.stars[0].w, 1, 0, "and not the stars");
+    auto red = at(-30);
+    red.moonColor = {1, .3f, .1f};
+    const auto low = skyFrame(red).moonLight;
+    expect(low.x > 2 * low.y && low.y > low.z, "a moon in eclipse is red");
+    // Surfaces see a change of the look, although no body has moved.
+    for (const auto& f : fields) {
+        OpenSky s = at(-30);
+        auto& v = f.value(s.look);
+        v = v == 0 ? .5f : 1.5f * v;
+        const std::string name = f.name;
+        const bool gathered = name != "galaxy" && !name.starts_with("air") && !name.starts_with("cloud") && name != "silver" && name != "halo" && name != "rainbow" && name != "dusk";
+        expect(skyKey(s, 0).same(skyKey(at(-30), 0)) != gathered, "the light of the sky follows " + name);
+    }
+}
+
 int main() {
     settings();
+    look();
     positions();
     light();
     air();

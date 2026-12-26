@@ -120,6 +120,21 @@ void storms() {
     expect(far.cover > 0 && far.base > 9000, "the anvil reaches downwind");
     expect(far.rain == 0 && field.at(-20000, 0).cover == 0, "and nothing else is there");
     expect(core.holds(6000) && !far.holds(6000), "a plane at 6 km is in the core, not in the anvil");
+    // Its base is ragged, higher at the rim, with a shelf where it goes to, and the maps reach down to all of it.
+    double lowest = 1e9, highest = 0, ahead = 0, behind = 0;
+    for (int i = -30; i <= 30; ++i) {
+        const double low = field.at(20000 + i * 200., -3000).base;
+        lowest = std::min(lowest, low), highest = std::max(highest, low < 3000 ? low : 0);
+        (i > 21 && i < 28 ? ahead : behind) += i > 21 && i < 28 ? low / 6 : i > -28 && i < -21 ? low / 6 : 0;
+    }
+    expect(highest - lowest > 200, "the base of a storm is ragged: " + std::to_string(lowest) + " to " + std::to_string(highest));
+    expect(behind - ahead > 200, "the shelf hangs lower ahead: " + std::to_string(ahead) + ", behind " + std::to_string(behind));
+    const auto levels = render::detail::cloudState(s, {20000, -3000}, nullptr);
+    float lowestFloor = 1;
+    const render::detail::CloudReader reader{levels};
+    for (int i = 0; i < 14400; ++i)
+        lowestFloor = std::min(lowestFloor, reader.stormFloor(glm::vec2(levels.storms[4]) + glm::vec2(i % 120 - 60, i / 120 - 60) * .2f));
+    expect(levels.heaps.y + lowestFloor - .04f > levels.reach.x, "the maps hold the shelf: " + std::to_string(lowestFloor));
     s.clouds.storms[2].age = 1;
     expect(SkyCloudField(s).at(20000, -3000).cover == 0, "a storm of age 1 is gone");
     auto wet = day(1, 0, 2500);
@@ -185,7 +200,7 @@ void tiles() {
     std::map<std::pair<int, int>, std::set<std::pair<int, int>>> seen;
     int written = 0;
     for (int step = 0; step < CloudSchedule::startSteps; ++step) {
-        plan.start(f, step, out);
+        plan.start(f, step, out), twin.start(f, step, again);
         std::map<int, int> blocks;
         for (const auto& w : out) {
             expect(++blocks[int(w.pass)] <= 32, "blocks of constants in a frame");
@@ -199,20 +214,76 @@ void tiles() {
         different += places.size();
     expect(different == std::size_t(written), "no tile twice at the start");
     expect(written == 64 + 2 * 256 + 3 * 144 + 36, "all tiles at the start: " + std::to_string(written));
-    // Later each box comes round in its time, and the same state gives the same tiles.
+    // Later every tile comes round in its time, the near ones first, and the same state gives the same tiles.
     seen.clear();
-    for (int i = 0; i < 640; ++i) {
+    std::map<std::pair<int, int>, float> close; // Tiles of the first box within 2.4 km, by their first texel.
+    for (int i = 0; i < 1160; ++i) {
         plan.frame(f, out), twin.frame(f, again);
         expect(out.size() == again.size() && (out.empty() || std::memcmp(&out[0].tiles, &again[0].tiles, sizeof(CloudTiles)) == 0), "the same tiles for the same state");
         expect(out.size() <= 5, "a few tiles in a frame");
+        int renewed = 0;
         for (const auto& w : out)
-            seen[{int(w.pass), w.tiles.size.z}].insert({int(w.tiles.tiles[0].x), int(w.tiles.tiles[0].y)});
-        if (i == 143)
-            expect(seen[{int(CloudStep::boxes), 0}].size() == 144, "the first box is new after 144 frames");
+            for (int k = 0; k < w.tiles.size.y; ++k) {
+                const auto t = w.tiles.tiles[std::size_t(k)];
+                seen[{int(w.pass), w.tiles.size.z}].insert({int(t.x), int(t.y)});
+                if (w.pass != CloudStep::boxes || w.tiles.size.z >= medium.boxes)
+                    continue;
+                ++renewed;
+                const glm::vec2 d = glm::max(glm::vec2(0), glm::max(glm::vec2(t.z, t.w) - glm::vec2(f.eye), glm::vec2(f.eye) - glm::vec2(t.z, t.w) - 1.28f));
+                if (w.tiles.size.z == 0 && glm::length(d) < 2.4f && i < 150)
+                    close[{int(t.x), int(t.y)}] = glm::length(d);
+            }
+        expect(renewed <= 2, "two tiles of the boxes in a frame at most");
     }
-    for (int box = 0; box < 3; ++box)
-        expect(seen[{int(CloudStep::boxes), box}].size() == 144, "every tile of every box comes round");
+    expect(close.size() >= 16, "the near tiles are new after 144 frames: " + std::to_string(close.size()));
+    for (int i = 0; i < 3; ++i)
+        expect(seen[{int(CloudStep::boxes), i}].size() == 144, "every tile of every box comes round: " + std::to_string(seen[{int(CloudStep::boxes), i}].size()));
+    expect(seen[{int(CloudStep::boxes), 3}].size() == 36, "and those of a storm");
     expect(seen[{int(CloudStep::columns), 0}].size() == 256 && seen[{int(CloudStep::columns), 1}].size() == 256 && seen[{int(CloudStep::high), 0}].size() == 64, "so do the far maps");
+    // The way of the camera only makes tiles later that lie behind it.
+    const auto count = [&](glm::vec2 ahead) {
+        CloudSchedule some(medium);
+        for (int step = 0; step < CloudSchedule::startSteps; ++step)
+            some.start(f, step, out);
+        int behind = 0, before = 0;
+        for (int i = 0; i < 1152; ++i) {
+            some.frame(f, out, ahead);
+            for (const auto& w : out)
+                for (int k = 0; k < w.tiles.size.y && w.pass == CloudStep::boxes && w.tiles.size.z == 0; ++k)
+                    ++(w.tiles.tiles[std::size_t(k)].w + .64f > f.eye.y ? behind : before);
+        }
+        return glm::ivec2(before, behind);
+    };
+    const auto all = count({0, 0}), north = count({0, -1});
+    expect(std::abs(all.x - north.x) <= all.x / 20 && north.y < all.y * 4 / 5, "tiles behind the camera wait: " + std::to_string(all.y) + " to " + std::to_string(north.y));
+    // A tile that stays as it is has no cloud, now and at its next turn.
+    auto few = day(.012f);
+    for (const float cover : {0.f, .012f}) {
+        few.clouds.cover = cover;
+        few.clouds.storms = {};
+        const auto g = cloudFrame(few, {5000, 60, -9000}, medium, {});
+        CloudSchedule sparse(medium);
+        for (int step = 0; step < CloudSchedule::startSteps; ++step)
+            sparse.start(g, step, again);
+        std::map<std::pair<int, int>, glm::vec2> empty;
+        for (const auto& w : again)
+            for (int k = 0; k < w.tiles.size.y && w.pass == CloudStep::boxes && w.tiles.size.z == 0; ++k)
+                empty[{int(w.tiles.tiles[std::size_t(k)].x), int(w.tiles.tiles[std::size_t(k)].y)}] = glm::vec2(w.tiles.tiles[std::size_t(k)].z, w.tiles.tiles[std::size_t(k)].w);
+        const auto tilesHere = empty.size();
+        for (int i = 0; i < 1500; ++i) {
+            sparse.frame(g, again);
+            for (const auto& w : again)
+                for (int k = 0; k < w.tiles.size.y && w.pass == CloudStep::boxes && w.tiles.size.z == 0 && i > 600; ++k)
+                    empty.erase({int(w.tiles.tiles[std::size_t(k)].x), int(w.tiles.tiles[std::size_t(k)].y)});
+        }
+        expect(cover > 0 ? !empty.empty() && empty.size() < tilesHere : empty.size() == tilesHere, "empty tiles are left alone: " + std::to_string(empty.size()));
+        const SkyCloudField field(few);
+        for (const auto& [texel, at] : empty)
+            for (int k = 0; k < 169; ++k) {
+                const glm::dvec2 place = (glm::dvec2(at) + glm::dvec2(k % 13, k / 13) * (1.28 / 12) - glm::dvec2(g.place)) * 1000.;
+                expect(field.at(place.x, place.y).cover == 0, "a tile that was left alone has no cloud");
+            }
+    }
     // A tile keeps its corner in the endless air when the camera flies on: that is what lets its texels stay.
     const auto corner = [&](glm::dvec3 eye) {
         const auto g = cloudFrame(s, eye, medium, {});

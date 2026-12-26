@@ -1,7 +1,6 @@
 #pragma once
 // The device side of render::OpenSky: what Pipeline reports and the constants both devices upload. GPU-free, so the
 // portable tests check them. See docs/open-sky.md.
-#include "cloud-work.hpp"
 #include "fog.hpp"
 #include "../render/open-sky.hpp"
 #include <algorithm>
@@ -25,9 +24,9 @@ namespace detail {
 namespace sky = render::detail;
 inline constexpr double skyHour = 3600; // The clock of the shaders starts again after so many seconds.
 inline constexpr float skyFarKm = 200; // How far the air between camera and surfaces is worked out, at least.
-inline constexpr unsigned skyAgainParts = 4; // Of the heights in the table of repeated scattering.
+inline constexpr unsigned skyAgainParts = 32; // One for each height in the table of repeated scattering.
 // Constants of the open-sky shaders for one view and frame, as open-sky.slang lays them out.
-struct alignas(16) SkyFrame {
+struct SkyFrame {
     glm::vec4 eye;                                                       // Metres. w: kilometres above the sea.
     glm::vec4 forward;                                                   // w: 1 for a parallel view.
     glm::vec4 right, up;                                                 // Times the half extent.
@@ -41,11 +40,18 @@ struct alignas(16) SkyFrame {
     glm::vec4 droplets, layers;      // See open-sky.slang.
     std::array<glm::vec4, 3> colour; // Rows from the three wavelengths to the colours of the scene.
     glm::vec4 work;                  // Strip of the milky way, first part of repeated scattering, how many of them.
+    // render::SkyLook. All colours in here are scales for light at the three wavelengths.
+    std::array<glm::vec4, 3> own;    // As colour, for what keeps its colour at night. w of the first: 1 if they differ.
+    glm::vec4 airTint;               // Less 1. w: 1 / airReach.
+    glm::vec4 glow;                  // horizonGlow less 1, twinkle.
+    glm::vec4 cloudColor;            // w: cloudContrast.
+    glm::vec4 cloudShade;            // w: silver.
+    glm::vec4 optics;                // halo, rainbow.
 };
-static_assert(sizeof(SkyFrame) == 480);
+static_assert(sizeof(SkyFrame) == 608);
 
-// The part that follows from the sky alone.
-inline SkyFrame skyFrame(const render::OpenSky& s) {
+// The part that follows from the sky alone, for an eye at a height in kilometres above the sea.
+inline SkyFrame skyFrame(const render::OpenSky& s, double h = 0) {
     SkyFrame f{};
     const auto& a = s.air;
     const glm::vec3 sun = glm::normalize(s.sun), moon = glm::normalize(s.moon);
@@ -62,9 +68,17 @@ inline SkyFrame skyFrame(const render::OpenSky& s) {
     f.shell = {float(air.top), float(air.ozoneWidth), skyFarKm, 0};
     f.droplets = glm::vec4(air.shape);
     f.layers = glm::vec4(air.hazeTop, air.hazeEdge, air.hazeAbove, air.dust);
+    const auto rows = sky::skyColours(s, h);
     for (std::size_t i = 0; i < 3; ++i)
-        f.colour[i] = {glm::vec3(sky::skyRows[i]), 0};
+        f.colour[i] = {glm::vec3(rows.sky[i]), 0}, f.own[i] = {glm::vec3(rows.own[i]), 0};
+    f.own[0].w = rows.sky != rows.own;
     f.work = {0, 0, skyAgainParts, 0};
+    const auto& look = s.look;
+    f.airTint = {glm::vec3(sky::tintWaves(look.airTint) - 1.), 1 / look.airReach};
+    f.glow = {look.horizonGlow - 1, look.twinkle, 0, 0};
+    f.cloudColor = {glm::vec3(sky::tintWaves(look.cloudColor)), look.cloudContrast};
+    f.cloudShade = {glm::vec3(sky::tintWaves(look.cloudShade)), look.silver};
+    f.optics = {look.halo, look.rainbow, 0, 0};
     // Rows of the turn from the scene to the stars, whose z is the pole.
     const glm::vec3 pole = glm::normalize(s.pole);
     const glm::vec3 west = glm::normalize(glm::cross(std::abs(pole.y) < .999f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, -1), pole));
@@ -73,8 +87,8 @@ inline SkyFrame skyFrame(const render::OpenSky& s) {
     // Nobody sees them while the sun is up, except from high above. Nothing of the night is drawn then.
     const float dark = sun.y < -.035f ? s.sunlight : 0.f, faint = dark * s.stars;
     f.stars[0] = {south * c + west * n, float(sky::starShare) * faint};
-    f.stars[1] = {south * n - west * c, float(sky::glowShare) * dark};
-    f.stars[2] = {pole, float(sky::galaxyShare) * faint};
+    f.stars[1] = {south * n - west * c, float(sky::glowShare) * dark * (1 + (look.nightLight - 1) * float(rows.night))};
+    f.stars[2] = {pole, float(sky::galaxyShare) * faint * look.galaxy};
     return f;
 }
 inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view, const FogBasis* previous, glm::uvec2 screen,
@@ -108,7 +122,7 @@ inline bool sameAir(const SkyFrame& a, const SkyFrame& b) {
 }
 
 // Constants of open-sky-far.slang.
-struct alignas(16) AirFarFrame {
+struct AirFarFrame {
     std::uint32_t at = 0, across = 0, slices = 0, pad = 0;
 };
 inline constexpr unsigned airAcross = 32, airSlices = 32;
@@ -121,7 +135,7 @@ inline constexpr glm::uvec3 skyAgainGroups{32, 32, 1}; // One for each place in 
 inline constexpr unsigned skyCube = 128, skyCubeLevels = 6; // Edge of the whole sky and its levels, down to 4.
 inline constexpr unsigned skyTile = 128;                    // Texels along the side of a tile of the environment atlas.
 // Constants of open-sky-light.slang.
-struct alignas(16) SkyLightStep {
+struct SkyLightStep {
     glm::vec4 tile, blend, turns, around;
 };
 static_assert(sizeof(SkyLightStep) == 64);
@@ -148,6 +162,11 @@ inline double skyGlow(const render::OpenSky& s, double h) {
     return std::max(1e-30, glm::dot(sum, glm::dvec3(.3548, .5837, .0616)));
 }
 
+// Whether both make the same colours and the same glow of light that has not changed.
+inline bool sameLook(const SkyFrame& a, const SkyFrame& b) {
+    return a.colour == b.colour && a.own == b.own && a.glow == b.glow && a.stars[1].w == b.stars[1].w;
+}
+
 // What the light of the sky depends on.
 struct SkyKey {
     SkyFrame light{}; // Without the camera.
@@ -156,7 +175,7 @@ struct SkyKey {
     bool clouds = false; // They change all the time.
     // A few metres up or down change nothing that shows.
     [[nodiscard]] bool same(const SkyKey& o) const {
-        return !clouds && !o.clouds && sameAir(light, o.light) && light.sun == o.light.sun && light.sunLight == o.light.sunLight && light.moon == o.light.moon &&
+        return !clouds && !o.clouds && sameAir(light, o.light) && sameLook(light, o.light) && light.sun == o.light.sun && light.sunLight == o.light.sunLight && light.moon == o.light.moon &&
                light.moonLight == o.light.moonLight && std::abs(height - o.height) <= .02f * o.height + .005f;
     }
     // Too much for one frame to be the day going on.
@@ -168,7 +187,7 @@ struct SkyKey {
 };
 inline SkyKey skyKey(const render::OpenSky& s, float y) {
     const double h = sky::skyHeight(s.air, y);
-    return {skyFrame(s), float(h), skyGlow(s, h), s.clouds.cover > 0};
+    return {skyFrame(s, h), float(h), skyGlow(s, h), s.clouds.any() || s.highClouds.any()};
 }
 
 // One frame of work on the light of the sky. Three atlases take turns: surfaces see a blend of the older and the
@@ -315,12 +334,13 @@ class SkyTrack {
         out.frame = key.light;
         out.air = !tables || !sameAir(out.frame, air);
         if (out.air) {
-            // Weather moves a little in each frame, and the table follows it a part at a time. Other air starts afresh.
+            // Weather moves a little in each frame, and the table follows it a part at a time. Other air starts afresh:
+            // three turns at once come within a few percent, and the parts of the next frames do the rest.
             const auto alike = [](float a, float b) { return std::max(a, b) < 1.3f * std::min(a, b) + 1e-4f; };
             const bool jump = !tables || cut || !alike(out.frame.hazeLoss.y, air.hazeLoss.y) || !alike(out.frame.molecules.y, air.molecules.y) ||
                               !alike(out.frame.haze.w, air.haze.w);
-            out.turns = jump ? 4 : 1;
-            owed = jump ? 0 : 4 * skyAgainParts;
+            out.turns = jump ? 3 : 1;
+            owed = (jump ? 2 : 4) * skyAgainParts;
             air = out.frame, tables = true;
         } else if (owed) {
             out.turns = 1, --owed;
@@ -375,42 +395,6 @@ class SkyTrack {
     unsigned owner = 0;
     unsigned owed = 0, part = 0, drawn = 0; // Turns that are still to come, the part in turn, strips of the milky way that are done.
     bool tables = false;
-};
-
-// What the pass of a backend knows about the view that it records.
-struct SkyWork {
-    struct Inputs {
-        glm::uvec2 size{0};
-        glm::vec2 jitter{0};     // Pixels.
-        float gain = 1, dim = 1; // Pre-exposure, Effects::environmentScale.
-        glm::vec3 ambient{0};    // Lighting::ambient, which fog and smoke scatter too.
-        float fog = 1;           // Fog::ambientScale.
-        bool cut = false;
-        glm::vec4 depth{0}; // See cloudDepth.
-        bool many = false;  // The depth of the scene has four samples.
-        bool ready = false; // The programs of the clouds are there.
-    };
-    static constexpr unsigned STEPS = skyTiles + 1;
-    SkyTrack track;
-    SkyTrack::Step now;
-    CloudWork clouds;
-    std::array<SkyLightStep, STEPS> light{};
-    unsigned tile = skyTile; // Texels along a tile of the atlas.
-    unsigned stars = 0;
-    float stored = 1;   // The atlas that surfaces read holds light times this.
-    bool fixed = false; // The other half of that atlas came from the game, so it stays 1.
-
-    void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, const Inputs& in) {
-        now = track.step(slot, sky, camera, in.size, in.jitter, in.gain, in.cut);
-        stars = skyStarCount(now.frame, sky.tier);
-        if (fixed)
-            stored = 1;
-        else if (now.shine.blend)
-            stored = now.shine.scale;
-        light = skyLightSteps(now.shine, tile, stored, in.dim, in.ambient, in.fog);
-        clouds.plan(slot, sky, now.frame, {in.size, in.gain, in.depth, in.many, in.cut, now.drives, in.ready});
-        light.back().tile.w = clouds.inWhole;
-    }
 };
 } // namespace detail
 } // namespace engine::gpu

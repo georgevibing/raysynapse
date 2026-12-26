@@ -33,6 +33,7 @@
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
 #include "timing.hpp"
+#include "weather.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -405,6 +406,8 @@ struct TransportStates {
         const auto pixel = [&](const std::string& name, const std::string& prefix = {}) {
             return dir / (prefix + (sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
+        // Every camera program has a variant with wet, snowy and dusty ground. A dry frame skips it by a branch.
+        const std::string weather = quality.weather ? "weather-" : "", seen = weather + variant;
         // Ambient occlusion has its own camera programs. The stock ones stay as they are.
         const std::string scene = std::string(quality.indirectSurfaces ? "indirect-" : "") +
                                   (quality.ambientOcclusion ? "occlusion-" : "") +
@@ -415,7 +418,7 @@ struct TransportStates {
                             : physical                      ? "physical-scene-vs.dxil"
                                                             : "scene-vs.dxil";
         const auto passName = quality.differentialMotion ? "motion-" + scene : scene;
-        const Shader vs(dir / vertex), ps(pixel(passName, variant));
+        const Shader vs(dir / vertex), ps(pixel(passName, seen));
         std::optional<Shader> coverage, filter, featureVertex;
         if (hasThin) {
             featureVertex.emplace(dir / (bakedLight ? "baked-physical-thin-vs.dxil"
@@ -425,7 +428,7 @@ struct TransportStates {
             thin.emplace();
         }
         if (quality.jointFiltering) {
-            filter.emplace(pixel("joint", variant));
+            filter.emplace(pixel("joint", seen));
             integrated.emplace();
         }
         if (quality.separateCoverage)
@@ -433,7 +436,7 @@ struct TransportStates {
         else if (quality.photometric)
             emitters.emplace();
         if (quality.sampleCutouts) {
-            coverage.emplace(pixel("coverage-" + scene, variant));
+            coverage.emplace(pixel("coverage-" + scene, seen));
             masked.emplace();
         }
         if (quality.layerInspection) {
@@ -447,9 +450,9 @@ struct TransportStates {
             cut.emplace(dir / "cut-depth-ps.dxil"), cutDepth.emplace();
             solidDepth.emplace();
             paged.emplace();
-            if (const auto file = dir / ("bare-" + pixel(passName, variant).filename().string()); std::filesystem::exists(file))
+            if (const auto file = dir / (weather + "bare-" + pixel(passName, variant).filename().string()); std::filesystem::exists(file))
                 few.emplace(file), bare.emplace();
-            if (const auto file = dir / "surface-ps.dxil"; quality.screenReflections && std::filesystem::exists(file))
+            if (const auto file = dir / (weather + "surface-ps.dxil"); quality.screenReflections && std::filesystem::exists(file))
                 recording.emplace(file), records.emplace();
         }
         const auto sceneLayout = graphics(mesh.Get(), vs, ps.code(), false).InputLayout;
@@ -539,7 +542,7 @@ struct TransportStates {
             if (emitters)
                 (*emitters)[side] = build(ctx, fresh);
         }
-        if (pages) {
+        if (pages || quality.weather) { // The map of what keeps rain away is drawn like a shadow page.
             const Shader pageVs(dir / "page-vs.dxil"), pagePs(dir / "page-ps.dxil");
             for (size_t side = 0; side < 2; ++side) {
                 auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
@@ -581,12 +584,12 @@ struct TransportStates {
             // The shared reflection and dual-atlas branches change the generated DXIL
             // even when idle. Prepare the plain program too if strength can drop to zero.
             const bool plain = !quality.probeEnvironment && !quality.indirectSurfaces && variant.empty();
-            const auto prefix = plain && !quality.screenReflections ? "plain-" : variant;
+            const auto prefix = weather + (plain && !quality.screenReflections ? "plain-" : variant);
             const Shader surface(program(camera.c_str(), prefix)), sunVs(vertexProgram("light", "light-vs.dxil")),
                 sun(program("light"));
             std::optional<Shader> unreflected;
             if (plain && quality.screenReflections) {
-                unreflected.emplace(program(camera.c_str(), "plain-"));
+                unreflected.emplace(program(camera.c_str(), weather + "plain-"));
                 host.plain.emplace();
             }
             if (quality.layerInspection)
@@ -596,7 +599,7 @@ struct TransportStates {
             if (const auto file = dir / (detail::materialProgram(name, "cut-depth") + ".dxil"); std::filesystem::exists(file))
                 holes.emplace(file), host.cutDepth.emplace(), host.solidDepth.emplace();
             std::optional<Shader> brief; // Needs a build that staged it. Else the whole program records the surface.
-            if (const auto file = dir / (detail::materialProgram(name, "surface") + ".dxil");
+            if (const auto file = dir / (weather + detail::materialProgram(name, "surface") + ".dxil");
                 quality.screenReflections && pages && std::filesystem::exists(file))
                 brief.emplace(file), host.records.emplace();
             for (size_t side = 0; side < 2; ++side) {
@@ -651,7 +654,7 @@ struct TransportStates {
                 reflected.RTVFormats[0] = reflected.RTVFormats[1] = HDR_FORMAT;
                 host.light[side] = build(ctx, reflected);
             }
-            if (pages) {
+            if (pages || quality.weather) {
                 const Shader pageVs(vertexProgram("page", "page-vs.dxil")), pagePs(program("page"));
                 for (size_t side = 0; side < 2; ++side) {
                     auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
@@ -673,7 +676,7 @@ struct TransportStates {
                 desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
                 lobed.light[side] = build(ctx, desc);
             }
-            if (pages) {
+            if (pages || quality.weather) {
                 const Shader pageVs(dir / "page-vs.dxil"), pagePs(dir / "lobes-page-ps.dxil");
                 for (size_t side = 0; side < 2; ++side) {
                     auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
@@ -685,7 +688,7 @@ struct TransportStates {
             }
             // One program serves with and without ambient occlusion, so the name has no occlusion prefix.
             const std::string lobePass = pages ? std::string(detail::pageProgram(quality)) : std::string("scene");
-            const Shader surface(dir / (variant + "lobes-" + lobePass + "-ps.dxil"));
+            const Shader surface(dir / (seen + "lobes-" + lobePass + "-ps.dxil"));
             if (quality.layerInspection)
                 lobed.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {
@@ -708,7 +711,7 @@ struct TransportStates {
                     (*lobed.layers)[side] = build(ctx, countLayers(desc));
             }
             if (quality.scatterBlur) {
-                const Shader apart(dir / (variant + "lobes-scatter-" + lobePass + "-ps.dxil"));
+                const Shader apart(dir / (seen + "lobes-scatter-" + lobePass + "-ps.dxil"));
                 scattering.emplace();
                 for (size_t side = 0; side < 2; ++side) {
                     auto desc = graphics(mesh.Get(), vs, apart.code(), side != 0);
@@ -1000,6 +1003,8 @@ struct Pipeline::Impl {
     detail::VolumeFrame smoke; // What it does for the view being recorded.
     d3d12::SkyPass sky; // Quality::sky.
     d3d12::OpenSkyPass openSky; // Quality::openSky.
+    d3d12::WeatherPass falling; // Quality::weather.
+    std::array<glm::vec3, 4> skyAround{}; // Light from all around in Quality::environment, for drops.
     // A view owns its result across frames. Each camera program samples the same descriptor.
     d3d12::ReflectionPass reflect;
     struct WindowReflection {
@@ -1322,6 +1327,11 @@ struct Pipeline::Impl {
         if (quality.fogTile)
             fog.create(context, config.shaderDirectory, quality.shadowPages != 0, *primary.states.mesh.Get(),
                        quality.sceneSamples, quality.fogTile, quality.fogSlices);
+        if (quality.weather) {
+            if (quality.environment)
+                skyAround = detail::environmentLobes(*quality.environment);
+            falling.create(context, config.shaderDirectory, quality.shadowPages != 0, *primary.states.mesh.Get(), quality.sceneSamples);
+        }
         state.format = "R8G8B8A8_UNORM sRGB";
     }
 
@@ -1957,6 +1967,8 @@ struct Pipeline::Impl {
                         fog.release(i);
                     if (openSky.ready())
                         openSky.release(i);
+                    if (falling.ready())
+                        falling.release(i);
                     scatter.release(i);
                 }
                 for (UINT i = 0; i < maxTargets; ++i)
@@ -2027,6 +2039,8 @@ struct Pipeline::Impl {
                 fog.release(i);
             if (openSky.ready())
                 openSky.release(i);
+            if (falling.ready())
+                falling.release(i);
             scatter.release(i);
         }
         v.targets = std::move(next);
@@ -2160,6 +2174,10 @@ struct Pipeline::Impl {
             in.around = &openSky.shares();
             in.aroundAt = OpenSkyPass::FOG;
         }
+        if (falling.ready() && packet.weather.misty) {
+            in.weather = packet.weather.medium.air;
+            in.weather.more.w = effects.fog.distance;
+        }
         fog.record(context, list, slot, effects.fog, packet.camera, size, in);
     }
 
@@ -2189,7 +2207,8 @@ struct Pipeline::Impl {
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
         const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
         const bool defocused = focus.ready() && detail::defocuses(effects); // It requires the output pass.
-        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive) || pyramid || defocused || detail::sharpens(effects.finish));
+        const bool raining = falling.ready() && packet.weather.drops.count > 0;
+        const bool linear = mapping.ready() && (raining || automatic || (!offscreen && hdrActive) || pyramid || defocused || detail::sharpens(effects.finish));
         const UINT outputSlot = offscreen ? 1 + packet.target : 0;
         Lighting exposed = lights;
         D3D12_CPU_DESCRIPTOR_HANDLE linearTarget{};
@@ -2246,7 +2265,7 @@ struct Pipeline::Impl {
             auto drawn = frame; // With the direction of depth that draws.
             if (reverse)
                 detail::reverseDepth(drawn, packet.clipPlanes);
-            openSky.plan(outputSlot, effects.openSky, packet.camera,
+            openSky.plan(context, outputSlot, effects.openSky, packet.camera,
                          {.size = size, .jitter = glm::vec2(frame.jitter) * glm::vec2(size), .gain = frame.reserved[1].x,
                           .dim = effects.environmentScale, .ambient = exposed.ambient, .fog = effects.fog.ambientScale, .cut = packet.effectCut,
                           .depth = detail::cloudDepth(drawn.vp, packet.camera.eye, packet.camera.forward), .many = raster->profile.sceneSamples == 4});
@@ -2505,7 +2524,8 @@ struct Pipeline::Impl {
             }
             transition(list, *localData.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
         }
-        const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
+        const bool misty = falling.ready() && packet.weather.misty, wetted = falling.ready() && packet.weather.ground;
+        const bool fogged = fog.ready() && (effects.fog.enabled() || misty) && effects.measurement != Measurement::illuminance &&
                             effects.finish.debug != Finish::layers;
         VolumePass::Inputs gas;
         smoke.jobs.clear();
@@ -2862,22 +2882,6 @@ struct Pipeline::Impl {
             fog.disable(outputSlot);
         const bool clear = opened && effects.measurement != Measurement::illuminance && effects.finish.debug != Finish::layers;
         auto* const shade = opened ? openSky.shadow() : nullptr; // Of clouds on everything.
-        if (states.fogVolume) {
-            const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
-            const auto airs = detail::airTable(fogged ? fog.froxelBytes(size) : 0, {clear ? detail::airFarBytes : 0, shade ? detail::cloudShadowBytes : 0});
-            air.begin(context, list, airs, fogged, &slot);
-            if (shade)
-                list.CopyBufferRegion(&air.buffer(), 8ull * airs.at[std::size_t(detail::AirPart::clouds)], shade, 0, detail::cloudShadowBytes);
-            air.open(list);
-            if (fogged) {
-                const TimedPass pass(list, "Fog");
-                fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot, size, offscreen, airs.bits);
-            }
-            if (clear)
-                openSky.farAir(context, list, air.buffer(), airs, &slot);
-            air.close(list);
-            list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
-        }
         bool reflectReady = false; // The reflections of this view are there to read.
         // Everything the scene programs read, after a pass with its own descriptors and signature.
         const auto rebind = [&] {
@@ -2908,6 +2912,43 @@ struct Pipeline::Impl {
             bindClusters();
             geometry.bind(list);
         };
+        if (const auto* const above = falling.ready() ? packet.weather.shelter : nullptr) {
+            // The map of what keeps rain away. Its draws are those of a shadow page.
+            const bool drawn = falling.shelter(context, list, outputSlot, *above, frame.temporal.z, frame.eyeTime.w, &slot, [&](List&, GpuAddress constants) {
+                list.SetGraphicsRootConstantBufferView(FRAME, constants);
+                leave();
+                detail::splitShaders(above->draws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
+                    drawWith(active, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr, above->ranges);
+                });
+            });
+            if (drawn)
+                rebind();
+        }
+        if (states.fogVolume) {
+            const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
+            const auto airs = detail::airTable(fogged ? fog.froxelBytes(size) : 0,
+                                               {clear ? detail::airFarBytes : 0, shade ? detail::cloudShadowBytes : 0,
+                                                wetted && packet.weather.shelter ? detail::shelterBytes : 0, wetted ? detail::groundBytes : 0,
+                                                misty ? sizeof(detail::WeatherMediumFrame) : 0});
+            air.begin(context, list, airs, fogged, &slot);
+            if (shade)
+                list.CopyBufferRegion(&air.buffer(), 8ull * airs.at[std::size_t(detail::AirPart::clouds)], shade, 0, detail::cloudShadowBytes);
+            if (wetted || misty) {
+                auto work = packet.weather;
+                work.medium.air.more.w = fogged ? effects.fog.distance : 0.f;
+                work.medium.ambient += glm::vec4(exposed.ambient + (hasEnvironment ? fogSky * effects.environmentScale : glm::vec3(0)), 0);
+                falling.share(context, list, outputSlot, air, airs, work, opened ? &openSky.shares() : nullptr, OpenSkyPass::EVERYWHERE, &slot);
+            }
+            air.open(list);
+            if (fogged) {
+                const TimedPass pass(list, "Fog");
+                fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot, size, offscreen, airs.bits);
+            }
+            if (clear)
+                openSky.farAir(context, list, air.buffer(), airs, &slot);
+            air.close(list);
+            list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
+        }
         if (smoke.any()) {
             const TimedPass pass(list, "Light on smoke");
             volumes.shine(context, list, smoke, gas);
@@ -2996,6 +3037,8 @@ struct Pipeline::Impl {
                                                    {packet.temporal.width, packet.temporal.height,
                                                     viewWidth, viewHeight});
             cfg.march.w = float(ReflectionPass::levels(viewWidth, viewHeight));
+            if (wetted)
+                cfg.march.y = -cfg.march.y;
             cfg.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
             cfg.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
             // `after` says that the depth of all of them is there.
@@ -3200,6 +3243,8 @@ struct Pipeline::Impl {
             drawSky(base, false);
         if (fogged) // The background has no surface to carry the fog in front of it.
             fog.background(list, DRAW, reverse);
+        else if (misty)
+            falling.background(list, DRAW, reverse);
         solids.end();
         if (blurs) {
             const TimedPass pass(list, "Scattered light");
@@ -3427,6 +3472,22 @@ struct Pipeline::Impl {
             list.SetGraphicsRootConstantBufferView(0, resolveBase);
             list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite)));
             list.DrawInstanced(3, 1, 0, 0);
+        }
+        if (raining) {
+            auto rain = packet.weather.drops;
+            const float gain = frame.reserved[1].x;
+            rain.frame.ambient = {exposed.ambient * gain, gain * (opened ? frame.reserved[0].w : effects.environmentScale)};
+            for (unsigned i = 0; hasEnvironment && i < 4; ++i)
+                rain.frame.around[i] = {skyAround[i], 0};
+            WeatherPass::Lights in{.frame = base, .pageTable = localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES,
+                                   .lights = localData.Get(), .normals = surface(*raster, NORMALS, offscreen).Get()};
+            if (shadowDepth) {
+                in.pageAtlas = shadowDepth.Get();
+                in.pages = shadowDepth->GetDesc().DepthOrArraySize;
+            }
+            if (opened)
+                in.around = &openSky.shares();
+            falling.drops(context, list, rain, in, feedback, linearTarget, outputSlot, &slot);
         }
         if (defocused) {
             const TimedPass pass(list, "Focus blur");
@@ -3767,7 +3828,11 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
         volumeLayer = impl_->smoke.layerScale;
     volumeStorage = impl_->volumes.ready() ? impl_->volumes.bytes() : 0;
     activeSky.bytes = impl_->openSky.memory();
+    activeWeather.bytes = impl_->falling.memory();
     activeSky.lightAge = float(impl_->openSky.age());
+    activeSky.cloudsComing = activeSky.asked != render::SkyTier::off && impl_->openSky.waits();
+    if (const auto why = impl_->openSky.fault(); activeSky.cloudsComing && !why.empty())
+        activeSky.cloudsComing = false, activeSky.reason = "Clouds cannot run here. " + why;
     activeDiffuseBytes = impl_->diffuse.bytes() + impl_->lastPointBytes;
     return true;
 }

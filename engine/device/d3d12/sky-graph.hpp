@@ -6,9 +6,15 @@
 #include "../sky-graph.hpp"
 #include "pipeline.hpp"
 #include "timing.hpp"
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <format>
+#include <future>
+#include <memory>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -34,14 +40,34 @@ class SkyGraph {
                                   sampler(1, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP)};
         root = signature(gpu, params, samplers);
         runs.clear();
-        for (const auto& program : list) {
-            const Shader code(directory / (std::string(program.name) + ".dxil"));
-            D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
-            desc.pRootSignature = root.Get();
-            desc.CS = code.code();
-            runs.push_back(build(context, desc, "Create the clouds"));
-        }
+        folder = directory;
+        for (const auto& program : list) // A game that forgot to stage them hears it now, not with its first cloud.
+            if (std::string name = std::string(program.name) + ".dxil"; !std::filesystem::exists(folder / name))
+                throw std::runtime_error("Missing or invalid DXIL file: " + name);
     }
+    ~SkyGraph() {
+        if (stop)
+            *stop = true; // The program that is being made ends, the rest is left.
+    }
+    // Makes the programs in the background, the first time that something needs them. Whether they are there.
+    [[nodiscard]] bool want(Context& context) {
+        if (!runs.empty())
+            return true;
+        if (!stop) {
+            stop = std::make_shared<std::atomic<bool>>(false);
+            coming = std::async(std::launch::async, compile, context.gpu, root, folder, programs, stop);
+        }
+        if (!coming.valid() || coming.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return false;
+        auto made = coming.get();
+        context.diagnostics();
+        why = std::move(made.why);
+        if (why.empty())
+            runs = std::move(made.runs);
+        return !runs.empty();
+    }
+    // Why they will never be ready. Empty while there is hope.
+    [[nodiscard]] const std::string& fault() const { return why; }
     [[nodiscard]] std::uint64_t memory() const { return bytes; }
     [[nodiscard]] ID3D12Resource& resource(std::uint32_t id) const { return *images.at(id).resource.Get(); }
     // `view`: how to read it, for depth.
@@ -105,6 +131,30 @@ class SkyGraph {
                 before = pass.program;
                 continue;
             }
+            if (pass.program == detail::SkyPass::FILL) {
+                auto& to = images[pass.uses[1].id];
+                enter(to, 0, D3D12_RESOURCE_STATE_COPY_DEST, false);
+                flush(list);
+                D3D12_TEXTURE_COPY_LOCATION source{now->constants.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+                source.PlacedFootprint = {pass.uses[0].id, {format(to.made.format), to.made.size.x, to.made.size.y, 1, detail::SkyList::row(to.made.size.x, to.made.format)}};
+                const D3D12_TEXTURE_COPY_LOCATION target{to.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+                list.CopyTextureRegion(&target, 0, 0, 0, &source, nullptr);
+                before = pass.program;
+                continue;
+            }
+            if (pass.program == detail::SkyPass::PLACE) {
+                auto &from = images[pass.uses[0].id], &to = images[pass.uses[1].id];
+                enter(from, 0, SHARED, false);
+                enter(to, pass.uses[1].level, D3D12_RESOURCE_STATE_COPY_DEST, false);
+                flush(list);
+                D3D12_TEXTURE_COPY_LOCATION source{from.resource.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+                source.PlacedFootprint = {0, {format(to.made.format), pass.groups.x, pass.groups.y, pass.groups.z, detail::SkyList::row(pass.groups.x, to.made.format)}};
+                D3D12_TEXTURE_COPY_LOCATION target{to.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+                target.SubresourceIndex = pass.uses[1].level;
+                list.CopyTextureRegion(&target, pass.origin.x, pass.origin.y, pass.origin.z, &source, nullptr);
+                before = pass.program;
+                continue;
+            }
             const auto& program = programs[pass.program];
             const UINT at = claim();
             empty(gpu, at);
@@ -142,8 +192,11 @@ class SkyGraph {
         const UINT at = claim();
         empty(*context.gpu.Get(), at);
         UINT k = at;
-        for (const auto id : ids)
-            readView(*context.gpu.Get(), images[id], {}, detail::SkyUse::ALL, now->heap.cpu(k++));
+        for (const auto id : ids) {
+            if (images[id].lent || images[id].resource) // Otherwise it stays an empty one.
+                readView(*context.gpu.Get(), images[id], {}, detail::SkyUse::ALL, now->heap.cpu(k));
+            ++k;
+        }
         return now->heap.gpu(at);
     }
     [[nodiscard]] ID3D12DescriptorHeap* heap() const { return now->heap.get(); }
@@ -165,6 +218,7 @@ class SkyGraph {
     static DXGI_FORMAT format(detail::SkyFormat f) {
         return f == detail::SkyFormat::half4   ? DXGI_FORMAT_R16G16B16A16_FLOAT
                : f == detail::SkyFormat::byte4 ? DXGI_FORMAT_R8G8B8A8_UNORM
+               : f == detail::SkyFormat::byte2 ? DXGI_FORMAT_R8G8_UNORM
                                                : DXGI_FORMAT_R32_FLOAT;
     }
     UINT claim() {
@@ -248,7 +302,8 @@ class SkyGraph {
             image.resource = context.buffer(item.size.x, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, name, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             return;
         }
-        auto desc = imageDesc(item.size.x, item.size.y, format(item.format), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UINT16(item.levels), UINT16(item.size.z));
+        auto desc = imageDesc(item.size.x, item.size.y, format(item.format),
+                              item.format == detail::SkyFormat::byte2 ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UINT16(item.levels), UINT16(item.size.z));
         if (item.shape == detail::SkyShape::volume)
             desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
         image.states.assign(item.levels, READS);
@@ -286,7 +341,40 @@ class SkyGraph {
         waiting.clear();
     }
 
+    struct Made {
+        std::vector<Pipeline> runs;
+        std::string why;
+    };
+    // On a thread of its own. The device may be used from every thread, and Windows keeps what the driver compiles.
+    static Made compile(decltype(Context::gpu) device, ComPtr<ID3D12RootSignature> layout, std::filesystem::path directory,
+                        std::span<const detail::SkyProgram> list, std::shared_ptr<std::atomic<bool>> halt) {
+        Made made;
+        try {
+            for (const auto& program : list) {
+                if (*halt)
+                    break;
+                const Shader code(directory / (std::string(program.name) + ".dxil"));
+                D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
+                desc.pRootSignature = layout.Get();
+                desc.CS = code.code();
+                Pipeline run;
+                if (const HRESULT hr = device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&run)); FAILED(hr)) {
+                    made.why = std::format("{}: 0x{:08X}", program.name, static_cast<unsigned>(hr));
+                    break;
+                }
+                made.runs.push_back(std::move(run));
+            }
+        } catch (const std::exception& e) {
+            made.why = e.what();
+        }
+        return made;
+    }
+
     std::span<const detail::SkyProgram> programs;
+    std::filesystem::path folder;
+    std::shared_ptr<std::atomic<bool>> stop;
+    std::future<Made> coming;
+    std::string why;
     ComPtr<ID3D12RootSignature> root;
     std::vector<Pipeline> runs;
     std::vector<Image> images;

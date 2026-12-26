@@ -54,9 +54,11 @@ window.ready = (async () => {
                 return begin.call(this, {...desc, timestampWrites: {querySet: stamps, beginningOfPassWriteIndex: at, endOfPassWriteIndex: at + 1}});
             };
         }
-        // Milliseconds of each pass of one frame.
+        // Milliseconds of each pass of one frame, right after some others, so that the graphics card runs at its full speed.
         window.time = async (settings, frame) => {
+            for (let k = 0; k < 4; ++k) mod.ccall('drawWeather', 'number', ['string', 'number'], [settings, 5 * frame + k]);
             passes = [];
+            frame = 5 * frame + 4;
             await window.draw(settings, frame);
             const commands = gpu.createCommandEncoder(), count = passes.length;
             commands.resolveQuerySet(stamps, 0, 2 * count, found, 0);

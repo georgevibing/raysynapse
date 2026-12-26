@@ -6,6 +6,8 @@
 #include "constants.slang"
 #include "open-sky.slang"
 #include "open-sky-night.slang"
+#include "open-sky-high.slang"
+#include "open-sky-cloud-over.slang"
 #ifdef WEB
 [[vk::binding(1,1)]] SamplerState smooth;
 [[vk::binding(2,1)]] SamplerState around;
@@ -13,6 +15,9 @@
 [[vk::binding(4,1)]] Texture2D<float4> view;
 [[vk::binding(5,1)]] Texture2D<float4> haze;
 [[vk::binding(6,1)]] Texture2D<float4> galaxy;
+[[vk::binding(7,1)]] Texture2D<float4> highSky; // The high clouds of this view, see csHigh.
+[[vk::binding(8,1)]] Texture2D<float4> shafts;  // What low clouds change in the light of the air, see csCloudShafts.
+[[vk::binding(9,1)]] ConstantBuffer<CloudOver> over;
 #else
 SamplerState around : register(s0); // The wrap sampler of the scene repeats both ways. No row of the tables needs it.
 SamplerState smooth : register(s1);
@@ -20,6 +25,9 @@ Texture2D<float4> through : register(t1);
 Texture2D<float4> view : register(t2);
 Texture2D<float4> haze : register(t3);
 Texture2D<float4> galaxy : register(t4);
+Texture2D<float4> highSky : register(t5); // The high clouds of this view, see csHigh.
+Texture2D<float4> shafts : register(t6);  // What low clouds change in the light of the air, see csCloudShafts.
+ConstantBuffer<CloudOver> over : register(b3);
 // SV_VertexID starts at 0 on Direct3D 12 whatever the first vertex is.
 struct Background { uint reversed; };
 ConstantBuffer<Background> background : register(b1);
@@ -60,15 +68,22 @@ SkyResult psOpenSky(SkyVarying i) {
     float3 d=normalize(i.direction);
     float pixel=max(1e-6,max(length(ddx(d)),length(ddy(d))));
     float h=max(sky.eye.w,.0005);
+    float2 uv=(i.position.xy-sky.jitter.xy)*sky.screen.zw;
+    float4 veil=highRead(highSky,smooth,uv,over.used.xy);
     // The tables hold light that is exposed already.
     float3 light=skyLight(view,haze,around,d,h);
-    float3 behind=sunDisc(through,smooth,d,h,pixel)+moonDisc(through,smooth,d,h,pixel);
+    float3 discs=sunDisc(through,smooth,d,h,pixel)+moonDisc(through,smooth,d,h,pixel), behind=0;
     [branch] if(sky.stars[1].w>0.) {
         float3 clear=nightClear(through,smooth,d,h);
-        behind+=nightAir(clear,d,h);
-        if(dot(d,sky.moon.xyz)<cos(sky.moon.w)) behind+=milkyWay(galaxy,smooth,clear,d,h); // The moon hides it.
+        light+=nightAir(clear,d,h)*sky.clock.w;
+        if(dot(d,sky.moon.xyz)<cos(sky.moon.w)) behind=milkyWay(galaxy,smooth,clear,d,h); // The moon hides it.
     }
-    light=skyColour(light+behind*sky.clock.w)*frame.reserved[1].w;
+    float3 own=0;
+    [branch] if(sky.own[0].w>0.) { own=skyOwn(discs*(sky.clock.w*highSharp(1.-veil.a))); discs=0; } // They keep their colour at night.
+    light=skyColour(light*(1.-veil.a)+(discs+behind)*(sky.clock.w*highSharp(1.-veil.a))+veil.rgb)+own;
+    float2 size; shafts.GetDimensions(size.x,size.y);
+    if(size.x>1.) light=max(0.,light+shafts.SampleLevel(smooth,clamp(uv*over.used.zw,.5,over.used.zw-.5)/size,0).rgb);
+    light*=frame.reserved[1].w;
     SkyResult o;
     // The capture for a mirrored view keeps the distance in alpha. See transport.slang.
     o.hdr=float4(min(light,60000.),frame.occlusion.y==-2.?SKY_DEPTH:1.);
