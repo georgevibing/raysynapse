@@ -90,6 +90,7 @@ groupshared uint listedAll;
 groupshared float listedAway;
 static uint puffs[PUFFS];
 static int puffCount;
+static float puffTop;  // The highest point of the puffs in the list.
 static float puffFree; // No puff that is missing from the list is nearer than this.
 
 float2 cloudCell(int2 cell,float size) { return float2(cell)*size; }
@@ -217,6 +218,95 @@ void cloudPuffs(Heap h,int level,float floorHere,float2 air,float margin,bool pl
         cloudPuff(h.centre+way*h.radius*lerp(.85,1.35,c.y),floorHere+.35*c.z*c.y*h.high,r*.5,r,1.,false,air,margin);
     }
 }
+// A storm of the state: a core that reaches the anvil, towers around it, and a line of younger ones where the wind
+// comes from. Its age runs from 0 to 1: it grows, stands from .3 to .7 and dissolves.
+void cloudStorm(int index,float2 air,float margin) {
+    float4 a=cloud.storms[2*index], b=cloud.storms[2*index+1];
+    if(a.z<=0. || a.w<=0. || a.w>=1.) return;
+    float grow=smoothstep(0.,.3,a.w), fall=smoothstep(.7,1.,a.w), r=a.z*lerp(.45,1.,grow)*(1.-.5*fall), low=cloud.heaps.y;
+    float high=(b.x-low)*lerp(.2,1.,grow)*(1.-.35*fall);
+    int2 whole=int2(int(b.w),index);
+    float2 lean=cloud.wind.xy*cloud.habit.w*high, d=air-a.xy;
+    float away=length(d-lean*saturate(dot(d,lean)/max(1e-6,dot(lean,lean))))-2.2*r;
+    if(away>margin) { puffFree=min(puffFree,away); return; }
+    [loop] for(int i=0;i<8;++i) { // The wide base.
+        float3 c=cloudRand(cloudDice(whole,900u+uint(i)));
+        float w=2.39996323*float(i)+c.y, out_=sqrt((float(i)+.5)/8.);
+        cloudPuff(a.xy+float2(cos(w),sin(w))*out_*r,low,high*lerp(.16,.32,c.x)*(1.-.5*out_),r*lerp(.42,.6,c.z),fall,true,air,margin);
+    }
+    // Towers. The first is the core. Five stand around it, six in the line.
+    [loop] for(int k=0;k<12;++k) {
+        float3 c=cloudRand(cloudDice(whole,920u+uint(k)));
+        bool line=k>5;
+        float turn=line ? atan2(-cloud.wind.y,-cloud.wind.x)+(c.x-.5)*1.1+.5 : 1.2566*float(k)+c.x;
+        float out_=k==0 ? 0. : line ? lerp(.8,1.8,(float(k)-6.+c.y)/6.) : lerp(.45,.75,c.y);
+        float tall=k==0 ? 1.03 : line ? lerp(.62,.12,(out_-.8)) : lerp(.5,.9,c.z), wide=k==0 ? .6 : line ? lerp(.36,.2,out_-.8) : .36;
+        float2 foot=a.xy+float2(cos(turn),sin(turn))*out_*r;
+        int stages=k==0?9:4;
+        [loop] for(int j=0;j<9;++j) {
+            if(j>=stages) break;
+            uint span=k==0?2400u:1500u;
+            float f=frac((float((uint(cloud.unit.z)+uint(k)*311u)%span)+cloud.place.z)/float(span)+(float(j)+.5*c.z)/float(stages));
+            float3 e=cloudRand(cloudDice(whole,1000u+uint(k*16+j)));
+            float ball=wide*r*lerp(.85,1.15,e.x)*lerp(1.1,.85,f)*smoothstep(0.,.15,f)*(1.-smoothstep(.88,1.,f))*(k==0?1.+.3*smoothstep(.55,.85,f):1.);
+            float z=tall*high*(1.-pow(1.-f,1.5));
+            cloudPuff(foot+(e.yz-.5)*.7*wide*r,low,z,ball,max(fall,.7*smoothstep(.85,1.,f)*(k==0?0.:1.)),z<1.6*ball,air,margin);
+        }
+    }
+}
+// Thickness of the anvils over a place, below zero the distance to them.
+float cloudAnvils(float2 air) {
+    float most=-3.;
+    if(cloud.reach.w<=0.) return most;
+    [loop] for(int i=0;i<4;++i) {
+        float4 a=cloud.storms[2*i], b=cloud.storms[2*i+1];
+        if(a.z<=0. || a.w<=.25 || a.w>=1.) continue;
+        float spread=smoothstep(.25,.75,a.w), r=a.z, far=b.y*lerp(.15,1.,spread);
+        float2 d=air-a.xy-cloud.wind.xy*cloud.habit.w*(b.x-cloud.heaps.y);
+        float x=dot(d,cloud.wind.xy), y=dot(d,float2(-cloud.wind.y,cloud.wind.x));
+        float wide=lerp(.8,1.5,spread)*r+.32*max(0.,x);
+        // Streaks run out from the core, longer and finer where the wind goes.
+        float streak=cloudNoise.SampleLevel(wrap,float3(x/40.,y/(6.+.2*max(0.,x)),b.w*.137),0).r-.5;
+        float s=min((far-x)*.7,min(x+lerp(1.,1.9,spread)*r,(wide-abs(y))*.95))+streak*(1.4+.12*max(0.,x));
+        // Deep where the core feeds it, then a thin sheet that ends in a veil.
+        float deep=1.9*exp(-pow(max(0.,length(d)-.5*r)/(1.1*r),1.5))+.25+.55*(1.-saturate(x/max(1.,far)));
+        float thick=s>0. ? deep*smoothstep(0.,.6*r+.08*max(0.,x),s)*(1.-smoothstep(.85,1.,a.w)) : s;
+        most=max(most,thick);
+    }
+    return most;
+}
+// Water that falls from the storms, millimetres an hour.
+float cloudStormRain(float2 air) {
+    float wet=0.;
+    [loop] for(int i=0;i<4;++i) {
+        float4 a=cloud.storms[2*i], b=cloud.storms[2*i+1];
+        if(a.z<=0. || b.z<=0.) continue;
+        float d=length(air-a.xy-cloud.wind.xy*.35*a.z)/a.z;
+        wet=max(wet,b.z*smoothstep(.2,.4,a.w)*(1.-smoothstep(.85,1.,a.w))*smoothstep(1.,.3,d));
+    }
+    return wet;
+}
+// Torn scraps that drift below a raining cloud.
+void cloudScraps(uint index,float2 air,float margin) {
+    if(cloud.weave.z<=0.) return;
+    int k=int(index); float size=1.2;
+    if(k>=49) return;
+    int2 cell=int2(floor(air/size))+int2(k%7,k/7)-3;
+    int2 whole=cloudWhole(cell,size);
+    uint3 v=cloudDice(whole,880u);
+    uint life=600u+(v.y>>8u)%600u, t=uint(cloud.unit.z)+(v.x>>4u)%life;
+    float f=(float(t%life)+cloud.place.z)/float(life);
+    float3 c=cloudRand(cloudDice(whole,881u+4u*(t/life)));
+    float2 at=(float2(cell)+c.xy)*size;
+    float wet=max(cloudStormRain(at),cloud.rain.x);
+    if(c.z>cloud.weave.z*saturate(wet*.5)) return;
+    float low=(cloud.sheet.x>0.?min(cloud.sheet.y,cloud.heaps.x>0.?cloud.heaps.y:1e3):cloud.heaps.y);
+    [loop] for(int i=0;i<4;++i) {
+        float3 e=cloudRand(cloudDice(whole,890u+uint(i)+4u*(t/life)));
+        float r=lerp(.07,.19,e.z)*smoothstep(0.,.25,f)*(1.-smoothstep(.7,1.,f));
+        cloudPuff(at+(e.xy-.5)*.9,low-.12-.3*e.x*c.x,r,r,1.,false,air,margin);
+    }
+}
 static const float CLOUD_CELLS[4]={.6,1.2,2.4,4.8};
 // Rows of cells around a place that may hold a cloud nearer than `far`. A cloud ends one cell from its centre.
 int cloudRows(float far,float size) { return clamp(int(ceil(far/size+.85)),1,9); }
@@ -239,7 +329,7 @@ float cloudFrom(Heap h,float2 air) {
 }
 // All 64 members of a group call this once. Lists the puffs within `margin` of the square of `half` kilometres to each
 // side of `middle`, and finds how far the others are, up to `far`.
-void cloudCollect(uint member,float2 middle,float half,float margin,float far) {
+void cloudCollect(uint member,float2 middle,float half,float margin,float far,bool storms) {
     bool plain=half>.4;
     float corner=half*1.4143;
     puffFree=far+corner;
@@ -253,6 +343,8 @@ void cloudCollect(uint member,float2 middle,float half,float margin,float far) {
         if(away>margin+corner) puffFree=min(puffFree,away);
         else cloudPuffs(h,level,cloud.heaps.y+cloudFloor(h.centre),middle,margin+corner,plain);
     }
+    if(storms && member<4u) cloudStorm(int(member),middle,margin+corner);
+    cloudScraps(member,middle,margin+corner);
     listedFree.min(uint(max(0.,puffFree-corner)*10000.));
     GroupMemoryBarrierWithGroupSync();
     if(member==0u) { listedAll=min(listedCount.load(),LISTED); listedAway=float(listedFree.load())/10000.; }
@@ -260,12 +352,12 @@ void cloudCollect(uint member,float2 middle,float half,float margin,float far) {
 }
 // The puffs of the list that matter to one column.
 void cloudKeep(float2 air,float margin) {
-    puffCount=0; puffFree=listedAway;
+    puffCount=0; puffTop=-1e3; puffFree=listedAway;
     uint all=listedAll;
     [loop] for(uint i=0u;i<LISTED;++i) {
         if(i>=all) break;
         float away=cloudAway(listed[i],air);
-        if(away<=margin && puffCount<PUFFS) puffs[puffCount++]=i; else puffFree=min(puffFree,max(0.,away));
+        if(away<=margin && puffCount<PUFFS) { puffs[puffCount++]=i; puffTop=max(puffTop,max(listed[i].head.y+listed[i].head.w,listed[i].foot.y+listed[i].foot.w)); } else puffFree=min(puffFree,max(0.,away));
     }
 }
 float cloudJoin(float a,float b,float k) { float h=max(0.,k-abs(a-b))/k; return min(a,b)-h*h*k*.25; }
@@ -292,24 +384,32 @@ float2 cloudHeaps(float3 air) {
 // The heaps in a column: height of their top, or outside of the widest part of the nearest, distance to their outline,
 // how level the top is, and how far they have dissolved.
 float4 cloudHeapsColumn(float2 air) {
-    float edge=0., beside=0., soft=0., size=0., top=0., level=0., tops=1e-30, sum=1e-30;
+    float edge=0., beside=0., soft=0., size=0., highest=-1e3, tops=1e-30, level=0., sum=1e-30;
     bool inside=false;
+    [loop] for(int j=0;j<puffCount;++j) { // The highest first, so that the sums below stay in range at any height.
+        Puff p=listed[puffs[j]];
+        float2 lean=p.head.xz-p.foot.xz;
+        float t=dot(lean,lean)>1e-6 ? saturate(dot(air-p.foot.xz,lean)/dot(lean,lean)) : 1.;
+        float r=lerp(p.foot.w,p.head.w,t), d=length(air-p.foot.xz-lean*t);
+        if(d<r) { highest=max(highest,lerp(p.foot.y,p.head.y,t)+sqrt(r*r-d*d)); inside=true; }
+    }
     [loop] for(int i=0;i<puffCount;++i) {
         Puff p=listed[puffs[i]];
         float2 lean=p.head.xz-p.foot.xz;
         float t=dot(lean,lean)>1e-6 ? saturate(dot(air-p.foot.xz,lean)/dot(lean,lean)) : 1.;
         float r=lerp(p.foot.w,p.head.w,t), d=length(air-p.foot.xz-lean*t), middle=lerp(p.foot.y,p.head.y,t);
         if(d<r) {
-            float up=sqrt(r*r-d*d), v=exp(clamp((middle+up-cloud.heaps.y)/.06-20.,-60.,60.));
-            tops+=v; level+=v*up/r; inside=true;
+            float up=sqrt(r*r-d*d), v=exp(max(-60.,(middle+up-highest)/.06));
+            tops+=v; level+=v*up/r;
         }
         float w=cloudWeight(d-r); soft+=w*p.soft; beside+=w*middle; size+=w*r; sum+=w;
     }
     if(puffCount==0) return float4(0,puffFree,0,0);
     size/=sum; level/=tops;
     float high=beside/sum;
-    if(inside) { high=cloud.heaps.y+.06*(log(tops)+20.); high+=cloudLobes(float3(air.x,high,air.y),size)/max(.4,level); }
-    edge=-CLOUD_BLEND*log(sum)-cloudLobes(float3(air.x,.5*(high+cloud.heaps.y),air.y),size);
+    if(inside) { high=highest+.06*log(tops); high+=cloudLobes(float3(air.x,high,air.y),size)/max(.4,level); }
+    edge=-CLOUD_BLEND*log(sum);
+    edge-=lerp(cloudLobes(float3(air.x,.5*(high+cloud.heaps.y),air.y),size),.35*min(size,.8),smoothstep(.1,.5,edge/max(.05,size)));
     return float4(high,min(edge,puffFree),level,soft/sum);
 }
 
@@ -350,13 +450,15 @@ float3 cloudSheet(float2 air) {
 [[vk::binding(30,0)]] [format("rgba8")] WTexture2DArray<float4> cloudNearOut : register(u0);
 [numthreads(8,8,1)]
 void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member:SV_GroupIndex) { // One layer of the dispatch is one tile.
-    int box=tiles.size.z;
-    float4 place=cloud.near[box], tile=tiles.tiles[id.z];
-    float step=place.z/cloud.eye.z;
+    int set=tiles.size.z; // 0 for the storms, then the boxes around the camera.
+    float4 tile=tiles.tiles[id.z];
+    float2 storm=(float2(tile.xy)+.5)/cloud.eye.z*2.;
+    float wide=set>0 ? cloud.near[set-1].z : 2.*cloudStormPlace(int(storm.x)+2*int(storm.y)).z, most=set>0 ? cloud.near[set-1].w : 1.;
+    float step=wide/cloud.eye.z, near=min(.35,most+.03); // Puffs farther away than the map can tell do not matter.
     float2 air=tile.zw+(float2(id.xy)+.5)*step;
     uint2 at=(uint2(tile.xy)+id.xy)%uint(cloud.eye.z);
-    cloudCollect(member,tile.zw+(float2(group.xy)*8.+4.)*step,4.*step,.35,1.3);
-    cloudKeep(air,.35);
+    cloudCollect(member,tile.zw+(float2(group.xy)*8.+4.)*step,4.*step,near,1.3,true);
+    cloudKeep(air,near);
     float3 sheet=cloudSheet(air);
     float floorHere=cloud.heaps.y+cloudFloor(air), low=cloud.sheet.y+sheet.x;
     int last=int(cloud.nearRise.w)-1;
@@ -366,23 +468,24 @@ void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
         float y=cloud.nearRise.x+cloud.nearRise.y*pow(float(i)/float(last),cloud.nearRise.z), up=y-floorHere;
         float3 at3=float3(air.x,y,air.y);
         float gap=puffFree;
-        if(puffCount>0) {
+        if(puffCount>0 && y-puffTop<most+.28) { // Higher up the map is empty: a lobe is never higher than .28 km.
             float2 h=cloudHeaps(at3);
             // Away from the surface the distance allows for the highest lobe, so a march never steps over one.
             float away=smoothstep(.2,.7,h.x/max(.05,h.y)), lobe=.35*min(h.y,.8);
-            if(away<1. && h.x>-2.*place.w-lobe) lobe=lerp(cloudLobes(at3,h.y)*smoothstep(0.,.25,up),lobe,away);
+            if(away<1. && h.x>-2.*most-lobe) lobe=lerp(cloudLobes(at3,h.y)*smoothstep(0.,.25,up),lobe,away);
             gap=min(gap,-cloudJoin(lobe-h.x,up,.04));
         }
         if(sheet.y>-1.) {
             float g=cloudColumn(y,float4(low,low+max(0.,sheet.y),sheet.y>0.?-min(1.,4.*sheet.y)/6.:-sheet.y,0));
-            if(g<.3) g-=cloudLobes(at3,.35*saturate(2.*sheet.y/cloud.sheet.z))*smoothstep(.3,.8,(y-low)/max(.05,sheet.y));
+            float crest=.35*saturate(2.*sheet.y/cloud.sheet.z), beyond=smoothstep(.05,.2,g);
+            g-=lerp(beyond<1.?cloudLobes(at3,crest)*smoothstep(.3,.8,(y-low)/max(.05,sheet.y)):0.,.35*crest,beyond);
             gap=cloudJoin(gap,g,.06);
         }
         int c=i%3;
-        float d=saturate(.5-gap/(2.*place.w));
+        float d=saturate(.5-gap/(2.*most));
         if(c==0) {
             four.w=d;
-            if(i>0) cloudNearOut.Store(uint3(at,uint(i/3-1+box*last/3)),four);
+            if(i>0) cloudNearOut.Store(uint3(at,uint(i/3-1+set*last/3)),four);
             four.x=d;
         } else if(c==1) four.y=d; else four.z=d;
     }
@@ -411,7 +514,7 @@ void csCloudFar(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member:
     float step=place.z/place.w;
     float2 air=tile.zw+(float2(id.xy)+.5)*step;
     uint2 at=(uint2(tile.xy)+id.xy)%uint(place.w);
-    cloudCollect(member,tile.zw+(float2(group.xy)*8.+4.)*step,4.*step,.35,1.);
+    cloudCollect(member,tile.zw+(float2(group.xy)*8.+4.)*step,4.*step,.35,1.,false); // The storms have volumes of their own.
     cloudKeep(air,.35);
     float4 here=cloudFarColumn(air);
     here.z=clamp(here.z,-1.,1.);
@@ -437,6 +540,11 @@ float cloudAlone(uint member,float2 middle,float half,float2 air,float far) {
     if(member==0u) listedAll=listedCount.load();
     GroupMemoryBarrierWithGroupSync();
     uint all=listedAll;
+    [loop] for(int s=0;s<4;++s) {
+        float4 a=cloud.storms[2*s];
+        Heap h=(Heap)0; h.centre=a.xy; h.radius=a.z; h.high=cloud.storms[2*s+1].x;
+        if(a.z>0.) far=min(far,cloudFrom(h,air));
+    }
     if(all>LISTED) return 0.; // Too crowded to know. The march then takes short steps.
     [loop] for(uint k=0u;k<LISTED;++k) {
         if(k>=all) break;
@@ -454,7 +562,11 @@ void csCloudHigh(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
     float wet=0., alone=cloudAlone(member,tile.zw+(float2(group.xy)*8.+4.)*step,4.*step,air,2.);
     float3 sheet=cloudSheet(air);
     if(cloud.sheet.x>0.) alone=min(alone,sheet.y>0.?0.:min(.8,-sheet.y));
-    cloudHighOut.Store(at,float4(-2.,sheet.y>0.?0.:1.,max(0.,alone-CLOUD_FRINGE-.75*step),wet));
+    // The thick parts rain: of a sheet, and of the largest heaps.
+    if(cloud.rain.x>0. && sheet.y>0.) wet=cloud.rain.x*smoothstep(.45,.8,sheet.y/cloud.sheet.z);
+    wet=max(wet,cloudStormRain(air));
+    if(cloud.weave.z>0. && wet>.1) alone=0.;
+    cloudHighOut.Store(at,float4(cloudAnvils(air),sheet.y>0.?0.:1.,max(0.,alone-CLOUD_FRINGE-.75*step),wet));
 }
 #endif
 #endif
