@@ -240,6 +240,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
     engine_stage_contact_shadows(kit-check-open-sky)
     engine_stage_lobes(kit-check-open-sky)
     engine_stage_diffuse_grid(kit-check-open-sky)
+    engine_stage_material(kit-check-open-sky NAME behind SOURCE behind.slang VERTEX OCCLUSION)
     if(MSVC)
         target_compile_options(kit-check-open-sky PRIVATE /W4 /utf-8)
     endif()
