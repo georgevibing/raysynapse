@@ -4,6 +4,7 @@
 // in time: multiply them by FlashPlaces::color.
 #ifndef OPEN_SKY_FLASH
 #define OPEN_SKY_FLASH
+#include "rows.slang"
 // Mean of 1/distance^2 along a stretch from a to b, seen from p. near: the place of it that lies closest.
 // `wide`: squared kilometres within which the light no longer grows.
 float flashStretch(float3 p,float3 a,float3 b,float wide,out float3 near) {
@@ -25,7 +26,7 @@ float flashAlong(float3 p,float3 d,float s0,float s1,float3 a,float3 b,float wid
 }
 // Light that the four stretches bring to p, and the mean direction and distance from where it comes.
 struct FlashFall { float light; float3 to; float away; };
-FlashFall flashFall(float3 p,float4 places[6],float wide) {
+FlashFall flashFall(float3 p,Rows<6> places,float wide) {
     FlashFall o; o.light=0.; o.to=0; o.away=1e3; float3 near; float most=0.;
     [unroll] for(int k=0;k<4;++k) {
         int i=k<3 ? k : 4; float share=k<3 ? places[0].w : places[4].w;

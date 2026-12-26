@@ -78,7 +78,7 @@ bool flashes() { return lamp.flash[0].w+lamp.flash[4].w>0.; }
 // What a place on a cloud sends toward the eye of the light of a flash of one unit. fold: as CloudHere. What lies between
 // the place and the channel holds it back, so folds and layers in front stay dark, and thin places glow.
 float cloudFlash(float3 q,float fold) {
-    FlashFall f=flashFall(q,lamp.flash.row,.02);
+    FlashFall f=flashFall(q,lamp.flash,.02);
     const int steps=6; float far=min(f.away,4.), deep=0.;
     [loop] for(int i=0;i<steps;++i) {
         float a=float(i)/steps, b=float(i+1)/steps; a*=a*far; b*=b*far;
