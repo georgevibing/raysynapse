@@ -109,6 +109,37 @@ void detection() {
     std::filesystem::remove_all(dir);
 }
 
+// A build that finds behind() in a shader leaves a mark beside its programs, and those surfaces draw late.
+void looking() {
+    const auto dir = std::filesystem::temp_directory_path() / "engine-looking-behind-tests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "material-water-behind.txt") << "";
+    gpu::Quality quality;
+    require(gpu::detail::seeingShaders(dir, quality).empty(), "no shaders look behind nothing");
+    quality.shaders = {"toon"};
+    require(gpu::detail::seeingShaders(dir, quality).empty(), "a shader without the mark costs nothing");
+    quality.shaders = {"toon", "water"};
+    const auto seeing = gpu::detail::seeingShaders(dir, quality);
+    require(seeing == std::vector<uint8_t>{0, 1}, "water looks behind, toon does not");
+    require(!gpu::detail::seesBehind(seeing, -1) && !gpu::detail::seesBehind(seeing, 0) &&
+                gpu::detail::seesBehind(seeing, 1) && !gpu::detail::seesBehind(seeing, 2),
+            "a stock surface and an unknown shader look behind nothing");
+    render::Scene scene;
+    scene.materials.resize(3);
+    scene.materials[1].shader = 0;
+    scene.materials[2].shader = 1;
+    scene.draws.resize(3);
+    for (unsigned i = 0; i < 3; ++i)
+        scene.draws[i].material = i;
+    const std::vector<unsigned> all{0, 1, 2}, others{0, 1};
+    require(gpu::detail::anySeeing(all, scene, seeing), "a view with water needs the copy");
+    require(!gpu::detail::anySeeing(others, scene, seeing), "a view without water needs none");
+    require(!gpu::detail::anySeeing({}, scene, seeing), "an empty view needs none");
+    require(!gpu::detail::anySeeing(all, scene, {}), "a game without such a shader needs none");
+    std::filesystem::remove_all(dir);
+}
+
 // Records the classify inputs the way gpu::Pipeline does.
 struct Recorded : render::FramePacket<1> {
     gpu::detail::VertexMotion motion;
@@ -234,6 +265,7 @@ int main() {
     try {
         motion();
         detection();
+        looking();
         padding();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "vertex motion tests failed: %s\n", error.what());

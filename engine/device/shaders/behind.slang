@@ -65,43 +65,73 @@ bool behindClear(float2 at) {
     return clear;
 }
 float2 behindDistance(int2 texel) { return sceneDistance.Load(int3(texel,0)).rg; }
-// How far the end of a way from this surface lies behind what shows in its pixel, below zero in front of it.
-// What stands in front of this surface does not count. BEHIND_FAR outside the picture.
-float behindGap(float3 way,out float2 pixel) {
-    float4 clip=frame.vp.apply(float4(behindPlace+way,1.));
-    pixel=clip.w>1e-4 ? (clip.xy/clip.w*float2(.5,-.5)+.5)*frame.screen.xy : float2(-1.,-1.);
-    if(any(pixel<0.) || any(pixel>=frame.screen.xy)) return BEHIND_FAR;
-    float2 pair=behindDistance(int2(pixel));
-    float away=pair.x+pair.y, gap=(parallelProjection() ? behindAway+dot(way,behindForward()) : clip.w)-away;
-    return gap>0. && dot(behindThere(floor(pixel)+.5,away),behindFacing)>.002*behindAway ? -1e-4 : gap;
+// From this surface to what a texel shows, and from that texel to one beside it on the same surface.
+float3 behindSpot(int2 texel) {
+    texel=clamp(texel,int2(0,0),int2(frame.screen.xy)-1);
+    float2 pair=behindDistance(texel);
+    return behindThere(float2(texel)+.5,pair.x+pair.y);
 }
-// Pixels from this one to the first place where a way into the scene meets it, or to the end of the way. A way
-// that passes behind an edge stops before it: nothing in the picture tells what it meets there.
-float2 behindTrace(float3 way) {
+float3 behindNext(int2 texel,int2 step,float3 there) {
+    float3 on=behindSpot(texel+step)-there, back=there-behindSpot(texel-step);
+    return dot(on,on)<dot(back,back) ? on : back;
+}
+// One point of a way that leaves this surface: its share of the way, the pixel it shows in and how far it lies behind
+// what stands there, below zero in front of that.
+struct BehindStep {
+    float share, gap;
     float2 pixel;
-    float near=0., far=1., before=min(behindGap(0.,pixel),-1e-5), after=0.;
-    [loop] for(int k=1;k<=8;++k) {
-        far=float(k)/8.;
-        after=behindGap(way*far,pixel);
-        if(after>0.) break;
-        near=far;
-        before=min(after,-1e-5);
+    bool hidden; // The picture ends before it, or something in front of this surface covers it. Nothing tells then.
+};
+BehindStep behindStep(float3 way,float share) {
+    BehindStep at;
+    at.share=share;
+    at.gap=0.;
+    float4 clip=frame.vp.apply(float4(behindPlace+way*share,1.));
+    at.pixel=clip.w>1e-4 ? (clip.xy/clip.w*float2(.5,-.5)+.5)*frame.screen.xy : float2(-1.,-1.);
+    at.hidden=any(at.pixel<0.) || any(at.pixel>=frame.screen.xy);
+    if(at.hidden) return at;
+    float2 pair=behindDistance(int2(at.pixel));
+    float away=pair.x+pair.y;
+    at.gap=(parallelProjection() ? behindAway+dot(way,behindForward())*share : clip.w)-away;
+    at.hidden=at.gap>0. && dot(behindThere(floor(at.pixel)+.5,away),behindFacing)>.002*behindAway;
+    return at;
+}
+// Follows a way to the first place where it meets the scene. `reach` is the length of the way to there in metres. One
+// that ends before goes on straight to what shows at its end. Returns pixels from this one to where the colour stands.
+float2 behindTrace(float3 way,out float reach) {
+    float metres=length(way);
+    BehindStep near=behindStep(way,0.), far=near;
+    bool met=false;
+    [loop] for(int k=1;k<=8 && !met;++k) {
+        far=behindStep(way,float(k)/8.);
+        met=!far.hidden && far.gap>0.;
+        if(!met && !far.hidden) near=far; // Behind what covers it, it may come out again on the other side.
     }
-    if(after<=0.) return pixel-behindPixel;
+    if(!met && !far.hidden) {
+        reach=metres+length(behindSpot(int2(near.pixel))-way);
+        return near.pixel-behindPixel;
+    }
     [loop] for(int j=0;j<6;++j) {
-        float middle=.5*(near+far), gap=behindGap(way*middle,pixel);
-        if(gap>0.) {
-            far=middle;
-            after=gap;
-        } else {
-            near=middle;
-            before=min(gap,-1e-5);
-        }
+        BehindStep middle=behindStep(way,.5*(near.share+far.share));
+        if(middle.hidden || middle.gap>0.) far=middle;
+        else near=middle;
     }
-    bool edge=after-before>8.*(far-near)*length(way)+.01*behindAway;
-    float4 clip=frame.vp.apply(float4(behindPlace+way*(edge ? near : lerp(near,far,saturate(before/(before-after)))),1.));
-    float2 shift=clip.w>1e-4 ? (clip.xy/clip.w*float2(.5,-.5)+.5)*frame.screen.xy-behindPixel : float2(0.,0.);
-    return edge ? shift*max(0.,1.-2./max(length(shift),1.)) : shift; // Clear of the edge's own pixels.
+    float2 shift=near.pixel-behindPixel;
+    float before=min(near.gap,-1e-5);
+    if(!far.hidden && far.gap-before<=8.*(far.share-near.share)*metres+.01*behindAway) {
+        float part=before/(before-far.gap);
+        reach=lerp(near.share,far.share,part)*metres;
+        return shift+(far.pixel-near.pixel)*part;
+    }
+    // It passes behind an edge, and nothing tells what it meets there. The colour is that beside the edge, clear of
+    // the edge's own pixels. For the length the surface that shows there goes on as a plane.
+    shift*=max(0.,1.-2./max(length(shift),1.));
+    int2 texel=int2(behindPixel+shift);
+    float3 there=behindSpot(texel), plane=cross(behindNext(texel,int2(2,0),there),behindNext(texel,int2(0,2),there));
+    float across=dot(plane,way);
+    reach=across!=0. ? metres*dot(plane,there)/across : 0.;
+    if(!(reach>=near.share*metres && reach<=length(there))) reach=length(there);
+    return shift;
 }
 Behind behindAt(float2 shift,float blur) {
     bool parallel=parallelProjection();
@@ -158,7 +188,18 @@ Behind behind(float2 offset=float2(0.,0.),float blur=0.) {
 // and then what shows at its end counts. For water: behindAlong(refract(-view,s.normal,1/1.33),4).
 Behind behindAlong(float3 direction,float metres,float blur=0.) {
 #ifdef BEHIND
-    return behindAt(behindAway>0. && metres>0. ? behindTrace(normalize(direction)*metres) : float2(0.,0.),blur);
+    if(behindAway<=0. || !(metres>0.)) return behindAt(float2(0.,0.),blur);
+    float3 way=normalize(direction);
+    float reach;
+    Behind found=behindAt(behindTrace(way*metres,reach),blur);
+    if(found.distance<BEHIND_FAR) {
+        found.distance=reach;
+        if(reach<=metres) {
+            found.position=behindPlace+way*reach;
+            found.depth=max(0.,-way.y*reach);
+        }
+    }
+    return found;
 #else
     return behindNothing(float3(0.,0.,0.),float3(0.,-1.,0.));
 #endif

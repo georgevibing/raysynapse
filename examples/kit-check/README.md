@@ -465,6 +465,12 @@ Slanted bars stand behind a pane that passes half of the light. At twice the exp
 
 A surface shader reads two pictures that arrive a piece in each frame, or works out the same texels by itself. The two frames may differ by one step of 255, for rounding. The pairs cover four samples, native and 67% reconstruction, shadow pages with a hole that a picture cuts, reflections, glass, an outline and ambient occlusion, a render target, a scene that grows, and the filter against an ordinary texture. A build with `-DKIT_CHECK_COST=ON` times parts of a large picture with `--painted-cost`.
 
+## Behind a surface
+
+`kit-check <new folder> --behind [--debug]` draws surfaces whose shader [looks behind them](../../docs/shaders.md#look-behind-the-surface) from [behind.hpp](behind.hpp). `node examples/kit-check/check.mjs --behind <folder>` compares the pairs. In the browser use `--behind --web <player folder> <new folder>`.
+
+A sheet of water lies over a beach and a wall whose planes are known. Its shader asks for the distance, the depth, the place and the colour behind each pixel, beside it and along a bent ray, or works them out from the planes. A sheet that only shows the colour behind it must leave the picture as it is without the sheet. The pairs cover one and four samples, native and 67% reconstruction, reversed depth, an orthographic camera, both fogs, fire under the water, shadow pages, occlusion and reflections, a render target, prepared profiles, a camera close to the water and one that moves. A post in front of the water may not show in it, two sheets and glass must show each other in the right order, and a shader that nothing uses must change no pixel. Pictures named `water` are there to look at.
+
 ## Volumetric fog
 
 `kit-check <new folder> --fog [--games] [--debug]` draws 293 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder> [--games]`. `--games` moves `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does; each shot ends at the same centre so compared shots match. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.

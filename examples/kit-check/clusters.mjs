@@ -77,6 +77,11 @@ export function checkClusters(dir, web) {
     const same = compare(name, 'still');
     if (same.share > .1) failures.push(`${name} is not the picture of the same scene in one piece: ${line(same)}`);
   }
+  // A solid surface whose shader shows the scene behind it neither hides a piece nor changes the picture.
+  expect('sheet', 'clusters', '');
+  const seen = compare('sheet', 'still');
+  console.log(`sheet    ${line(seen)}`);
+  if (states.sheet.missing || seen.share > .1) failures.push(`sheet is not the picture without it: ${line(seen)}`);
   // With less memory than the models take. After a jump to another place it holds what shows there, shadows too, and
   // where even that is too much it draws all of the scene with less detail.
   for (const name of ['stream', 'tight']) {

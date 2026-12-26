@@ -13,7 +13,7 @@ namespace behindcheck {
 using namespace engine;
 using bakedcheck::width, bakedcheck::height;
 
-enum Setup { stock, four, native, scale67, scale67four, paged, foggy, foggyFour, reversed, rich, richFour, fixed, alternate, bare };
+enum Setup { stock, four, native, scale67, scale67four, paged, foggy, foggyFour, reversed, rich, richFour, fixed, alternate, bare, burning };
 enum Look : int { clear = 0, metres = 1, place = 2, aside = 3, along = 4, nothing = 5, colour = 6, surface = 7, trap = 8, water = 9, flat = 10 };
 enum Content : unsigned { planes = 1, things = 2, post = 4, pane = 8, second = 16, stand = 32, mirrored = 64 };
 
@@ -95,6 +95,8 @@ struct Check {
             q.shadowPages = 4, q.sunCascades = 2, q.sunDistance = 20;
         if (setup == foggy || setup == foggyFour || setup == rich)
             q.fogTile = 8;
+        if (setup == burning)
+            q.volumes = 1, q.volumeCells = 1u << 15;
         q.reversedDepth = setup == reversed;
         q.fixedMaterials = setup == fixed;
         if (setup == alternate)
@@ -122,6 +124,8 @@ struct Check {
         float mist = 0;            // Effects::fog.
         bool target = false;
         bool other = false; // Quality::alternateRaster.
+        bool low = false;   // The camera a hand above the water.
+        bool moves = false; // It moves to the side.
         bool shade = true; // Ambient occlusion, contact shadows and reflections where they are reserved.
     };
     static render::Perspective lens(float tall) {
@@ -131,7 +135,7 @@ struct Check {
     }
     std::optional<Setup> current;
     void render(const Frame& f) {
-        if (!pipeline || current != f.setup) {
+        if (!pipeline || current != f.setup || f.setup == burning) { // Every flame starts anew.
             pipeline.reset(); // One pipeline per window.
             for (const auto id : {sheet, lower})
                 scene.materials[scene.draws[id].material].shader = f.setup == bare ? 0 : 1;
@@ -171,13 +175,23 @@ struct Check {
         const gpu::RenderTarget shape{.width = width, .height = height, .clearHint = {0, 0, 0, 1}};
         if (f.target)
             pipeline->setTargets(std::span(&shape, 1));
-        const bool temporal = f.setup == native || f.setup == scale67 || f.setup == scale67four || full || f.mist > 0;
+        const bool temporal = f.setup == native || f.setup == scale67 || f.setup == scale67four || full || f.mist > 0 || f.setup == burning;
         const int frames = temporal ? 32 : 2;
         for (int i = 0; i < frames; ++i) {
-            const bool jittered = temporal && f.setup != foggy && f.setup != foggyFour;
+            const bool jittered = temporal && f.setup != foggy && f.setup != foggyFour && f.setup != burning;
             if (f.look == water)
                 scene.materials[scene.draws[sheet].material].parameters.y = 1 + float(i) / 60;
-            const render::ViewInput view{.camera = lens(f.tall), .width = width, .height = height, .time = 1 + float(i) / 60,
+            auto camera = lens(f.tall);
+            if (f.low)
+                camera.eye = {.3f, .13f, 2.6f}, camera.forward = glm::normalize(glm::vec3(0, -.12f, -1));
+            if (f.moves)
+                camera.eye.x += .012f * float(i);
+            if (f.setup == burning) {
+                const gpu::VolumeSource burner{.a = {-.6f, -.9f, -1.6f}, .b = {-.2f, -.9f, -1.6f}, .radius = .14f};
+                const gpu::Volume fire{.lower = {-.9f, -1.1f, -2.1f}, .upper = {.1f, -.06f, -1.1f}, .sources = std::span(&burner, 1)};
+                pipeline->setVolumes(std::span(&fire, 1), 1. / 30);
+            }
+            const render::ViewInput view{.camera = camera, .width = width, .height = height, .time = 1 + float(i) / 60,
                                          .sampling = jittered ? render::Sampling::temporal : render::Sampling::single, .cut = i == 0};
             if (f.target) {
                 gpu::Hud hud;
@@ -228,6 +242,17 @@ struct Check {
             shown.look = clear, shown.solid = true;
             compare(base, shown, base + "-open", open, 2, setup == four || setup == foggyFour ? 1500 : 0);
         }
+        // Fire below the sheet, a camera a hand above it and one that moves.
+        for (const bool solid : {false, true}) {
+            const std::string base = solid ? "-solid" : "-blended";
+            const Frame fire{.setup = burning, .content = things}, low{.content = things, .low = true};
+            auto lit = fire, near = low;
+            lit.look = near.look = clear, lit.solid = near.solid = solid;
+            compare("fire" + base, lit, "fire-open", fire, 2);
+            compare("low" + base, near, "low-open", low, 1);
+        }
+        for (const auto& [name, setup] : {std::pair{"moving", native}, {"moving67", scale67}})
+            compare(name, {.setup = setup, .content = things, .look = clear, .moves = true}, std::string(name) + "-open", {.setup = setup, .content = things, .moves = true}, 2, 1500);
         // Distances, places and colours, straight behind, aside and along a bent way.
         for (const auto& [name, setup, tall] : {std::tuple{"stock", stock, 0.f}, {"four", four, 0.f}, {"native", native, 0.f}, {"scale67", scale67, 0.f},
                                                 {"reversed", reversed, 0.f}, {"flat", stock, 6.f}, {"flat-four", four, 6.f}}) {
@@ -260,6 +285,9 @@ struct Check {
         look("water-blended", {.setup = scale67, .content = things, .look = water});
         look("water-rich", {.setup = rich, .content = things | post | pane, .look = water, .solid = true});
         look("water-mirrored", {.setup = rich, .content = things | mirrored, .look = water, .solid = true});
+        look("water-low", {.setup = native, .content = things | post, .look = water, .solid = true, .low = true});
+        look("water-moving", {.setup = scale67, .content = things | post, .look = water, .solid = true, .moves = true});
+        look("water-fire", {.setup = burning, .content = things, .look = water, .solid = true});
         look("water-mist", {.setup = foggy, .content = things | post, .look = water, .solid = true, .mist = .1f});
     }
 

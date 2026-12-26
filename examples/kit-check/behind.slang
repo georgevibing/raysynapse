@@ -75,7 +75,9 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
         float reach = min(p.y, min(ground > 0 ? ground : 1e6, wall));
         float2 moved = placeOf(i.position + way * reach, p.z);
         if (!inside(here, moved)) return .4;
-        return saturate(tell(worked ? work(i.position, moved, p.z, empty) : behindAlong(way, p.y)));
+        Behind b = worked ? work(i.position, moved, p.z, empty) : behindAlong(way, p.y);
+        if (worked && reach == p.y) b.distance = reach + length(b.position - i.position - way * reach); // It ended before.
+        return saturate(tell(b));
     }
     if (p.x == 7) return lit;
     if (p.x == 8) {                                           // The red post in front must not show.
@@ -85,5 +87,6 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
     if (p.x == 10) return float3(.2, .5, .4);
     Behind below = behind(), seen = behindAlong(refract(-view, s.normal, 1 / 1.33), 4);
     float foam = saturate(1 - below.depth / .08);
-    return lerp(seen.color * exp(-seen.distance * float3(1.1, .28, .2)) + lit, .8, foam);
+    float3 clearness = exp(-seen.distance * float3(1.1, .28, .2));
+    return lerp(lerp(float3(.01, .06, .07), seen.color, clearness) + lit, .8, foam);
 }

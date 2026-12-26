@@ -27,10 +27,10 @@ inline void requireTemporal(const gpu::Pipeline& pipeline, const render::ViewInp
 }
 #endif
 enum Feature : unsigned {
-    fog, occlusionField, reflections, indirect, cascades, terrain, lobes, fire, diffuse, cloth, brush, host, vertex, pose, count
+    fog, occlusionField, reflections, indirect, cascades, terrain, lobes, fire, behind, diffuse, cloth, brush, host, vertex, pose, count
 };
 inline constexpr std::array names{"fog", "occlusion", "reflections", "indirect", "cascades", "terrain", "lobes", "volumes",
-                                  "diffuse", "cloth", "brush", "host", "vertex", "skin"};
+                                  "behind", "diffuse", "cloth", "brush", "host", "vertex", "skin"};
 struct Pair {
     unsigned first, second;
     std::string name;
@@ -74,6 +74,8 @@ struct Check {
         q.shaders = {"toon"};
         if (pair.has(terrain))
             q.shaders.push_back(gpu::terrainLayersShader);
+        if (pair.has(behind))
+            q.shaders.push_back("behind");
         if (pair.has(vertex))
             q.shaders = {"wave"};
         return q;
@@ -272,6 +274,8 @@ struct Check {
         ball.displacement = pair.has(vertex) && pair.off != vertex ? .3f : 0;
         if (!pair.has(vertex))
             ball.parameters = {};
+        if (pair.has(behind) && pair.off != behind) // Clear water in the shape of the ball.
+            ball.shader = int(q.shaders.size()) - 1, ball.parameters = {9, 0, 0, 0};
         ball.lobes = {};
         ball.roughness = pair.has(brush) ? .4f : .6f;
         ball.metallic = pair.has(brush) ? .95f : 0;
