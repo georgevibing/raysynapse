@@ -112,6 +112,33 @@ void air() {
     lid.clouds.cover = .2f, lid.clouds.storms[0] = {.x = 9000, .z = 0, .radius = 5000};
     near(detail::sunPastClouds(lid, {0, 0}), .8, 1e-6, "a storm far away leaves the sun");
     expect(detail::sunPastClouds(lid, {8000, 1000}) == 0, "and one overhead takes it");
+    // Rays through the clouds show their rain from the eye on. The air keeps what the clouds leave.
+    OpenSky wet;
+    wet.clouds.cover = 1, wet.clouds.rain = 10;
+    auto once = detail::weatherAir(w, n, true, nullptr);
+    detail::rainOfClouds(once, wet, {0, 0}, 0);
+    expect(once == f, "without such rays all of it is in the air");
+    detail::rainOfClouds(once, wet, {0, 0}, 1);
+    expect(once.fall.x == 0 && once.layer == f.layer && once.dust == f.dust, "rain is not there twice, and fog and dust stay");
+    auto part = f;
+    wet.clouds.rain = 4;
+    detail::rainOfClouds(part, wet, {0, 0}, 1);
+    near(part.fall.x, n.rain - weather::rainLoss(4), 1e-7, "clouds that rain less leave the rest");
+    wet.clouds = {}, wet.clouds.storms[0] = {.x = 9000, .z = 0, .radius = 5000, .rain = 40};
+    part = f;
+    detail::rainOfClouds(part, wet, {0, 0}, 1);
+    expect(part == f, "a storm far away has its own rain");
+    detail::rainOfClouds(part, wet, {8000, 0}, 1);
+    expect(part.fall.x == 0, "and one overhead that of the place");
+    OpenSky low{.tier = SkyTier::low}, medium{.tier = SkyTier::medium};
+    low.clouds.cover = medium.clouds.cover = 1, low.clouds.rain = medium.clouds.rain = 12;
+    detail::weatherHaze(low, w), detail::weatherHaze(medium, w);
+    expect(low.clouds.rain == 2 && medium.clouds.rain == 12, "the picture of a low tier has what the air does not");
+    const Weather flakes{.temperature = -5, .precipitation = 3};
+    auto white = detail::weatherAir(flakes, weather::derive(flakes), true, nullptr);
+    wet = {}, wet.clouds.cover = 1, wet.clouds.rain = 3, wet.clouds.snow = 1;
+    detail::WeatherWork both{.medium = {.air = white}, .misty = true};
+    expect(white.fall.y > 0 && !both.beside(wet, 1).misty && both.beside(wet, 0).misty && both.misty, "nor is snow, and then nothing is left in the air");
     expect(!detail::weatherInAir(detail::weatherAir({.wind = {9, 0}}, weather::derive({.wind = {9, 0}}), true, &far.air)), "wind alone is in no air");
 }
 void drops() {

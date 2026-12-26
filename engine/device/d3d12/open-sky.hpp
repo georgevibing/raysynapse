@@ -197,6 +197,7 @@ class OpenSkyPass {
     [[nodiscard]] ID3D12Resource* shadow() const { return work.clouds.on ? &graph.resource(detail::CLOUD_SHADOW) : nullptr; }
     // This view has clouds of its own, which over() draws after its surfaces.
     [[nodiscard]] bool marched() const { return work.clouds.marched; }
+    [[nodiscard]] float carried() const { return work.clouds.carried(); }
     // Clouds are wanted, and what draws them is still on its way.
     [[nodiscard]] bool waits() const { return work.clouds.coming; }
     [[nodiscard]] std::string fault() const { return waits() ? graph.fault() : std::string(); }

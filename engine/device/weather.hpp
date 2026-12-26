@@ -145,6 +145,18 @@ inline WeatherLight weatherLight(WeatherAirFrame air, double y, glm::vec3 toward
     const double beam = std::exp(-depth);
     return {float(beam), light * float((1 - beam) * toward.y / (1 + .75 * depth) * .75 / 3.14159265)};
 }
+// The air without what falls out of the clouds, as far as rays through the clouds of a view show that already, or one
+// would look through the same rain twice. `shown` is how much of the clouds the view draws, 0 to 1.
+inline void rainOfClouds(WeatherAirFrame& air, const render::OpenSky& sky, glm::dvec2 place, float shown) {
+    if (shown <= 0)
+        return;
+    double rate = sky.clouds.cover > 0 ? sky.clouds.rain : 0;
+    for (const auto& storm : sky.clouds.storms)
+        if (glm::length(place - glm::dvec2(storm.x, storm.z)) < storm.radius)
+            rate = std::max(rate, double(storm.rain));
+    air.fall.x = std::max(0.f, air.fall.x - float(render::weather::rainLoss(rate * shown * (1 - sky.clouds.snow))));
+    air.fall.y = std::max(0.f, air.fall.y - float(render::weather::snowLoss(rate * shown * sky.clouds.snow)));
+}
 // The share of the sun's light that the clouds of an open sky leave on the land around a place.
 inline float sunPastClouds(const render::OpenSky& sky, glm::dvec2 place) {
     double share = 1 - sky.clouds.cover;
@@ -158,6 +170,10 @@ inline float sunPastClouds(const render::OpenSky& sky, glm::dvec2 place) {
 inline void weatherHaze(render::OpenSky& sky, const render::Weather& w) {
     if (w.visibility > 0)
         sky.air.visibility = std::max(skyVisibility, w.visibility);
+    // The low tier has no rays through the clouds in front of land. The air holds the rain there, so its picture of a
+    // closed sky leaves it out.
+    if (sky.tier == render::SkyTier::low && sky.clouds.cover >= 1)
+        sky.clouds.rain = std::max(0.f, sky.clouds.rain - w.precipitation);
     if (sky.driftX == 0 && sky.driftZ == 0) {
         sky.driftX = w.driftAloft.x;
         sky.driftZ = w.driftAloft.y;
