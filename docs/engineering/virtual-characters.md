@@ -491,7 +491,7 @@ No false shadow appeared. The largest difference of a block of 8 × 8 pixels to 
 
 ### The frames in which a body changes its path
 
-`begin-0` to `begin-2` of [bodies.mjs](../../examples/kit-check/bodies.mjs) are the three frames after the rule changes to clusters. They are compared with the same frames of a body that stays with the simpler versions, on Direct3D 12 at 960 × 540. In the first the picture is the same byte for byte, because the simpler versions draw once more. In the next two 20 and 33 of 1.5 million values differ by more than 3 of 255, by up to 15. Without that one frame it would be 20, 32 and 60, because the first clusters would not know how the body moved. After the change back it is 22, by up to 14.
+`begin-0` to `begin-3` of [bodies.mjs](../../examples/kit-check/bodies.mjs) are the four frames after the rule changes to clusters. They are compared with the same frames of a body that stays with the simpler versions, on Direct3D 12 at 960 × 540. In the first three the picture is the same byte for byte. Two bring the pieces and the memory, and in the third the simpler versions draw once more. In the fourth 24 of 1.5 million values differ by more than 3 of 255, by up to 24. After the change back it is 33, by up to 11. After a cut the wait is one frame shorter, and 10 values differ, by up to 8. An earlier version without the frame before the first clusters had 60 values in the third frame and not 33, because those clusters did not know how the body moved.
 
 ### A crowd that comes into view
 
@@ -501,9 +501,32 @@ The camera turns to thirty drivers, 4 m away, from one frame to the next. RTX 40
 |---|---|---|---|
 | Simpler versions | 4.3 | 3.7 | |
 | Clusters, before the change | 8.3 | 2.5 | 8 |
-| Clusters, now | 7.6 | 3.1 | 10 |
+| Clusters, as the triangles of a version are looked through over several frames | 7.6 | 3.1 | 10 |
+| Clusters, now | 5.7 | 3.5 | 10 |
 
-To pose only what a frame reads, the renderer looks through the triangles of each version once. Now it looks through a million triangle corners a frame at most, and a body beyond that is posed whole until its turn comes. That takes work from the processor and gives some to the card, which stays below what the simpler versions take. Clusters also wait until their pieces are on the card and the last pose is known, so they come two frames later. A crowd that arrives still costs the processor 3 ms more in one frame than with simpler versions.
+To pose only what a frame reads, the renderer looks through the triangles of each version once. Now it looks through a million triangle corners a frame at most, and a body beyond that is posed whole until its turn comes. That takes work from the processor and gives some to the card, which stays below what the simpler versions take. Clusters also wait until their pieces are on the card and the last pose is known, so they come two frames later.
+
+**Where the 7.6 ms went.** The first frame that wanted clusters made seven buffers, 3.7 to 4.0 ms together. The list of triangles alone, 71 MiB, took 1.9, the pool of 12 MiB 0.5, and the others 0.2 to 0.45 each. The buffer that uploads the first 8 MB took 0.9 more. Poses and lists took little. Now the frames that wait for the pieces share this: the first makes the tree and the pool, the second the list of triangles and the third the rest. Clusters come in the same frame as before.
+
+The six runs after that, with simpler versions between them: 5.5, 5.5, 5.6, 5.8, 6.4 and 12.1 ms. The 12.1 came at frame 221, long after the crowd. Simpler versions took 3.6, 3.8, 3.9, 4.5, 7.7 and 8.6, so 4.2 in the median. **What is left** is mostly the list of triangles, 2.1 ms in a frame of its own. That is 1.5 ms more than with simpler versions in the worst frame. A slower processor takes several times as long, and none has been measured.
+
+- **After a cut nothing is spread,** so no view waits longer there than before. The same goes for a scene in which still models come from clusters.
+- **Where one of these buffers finds no memory,** the tree and the pool stay for the next try, the list of triangles goes, and simpler versions draw.
+
+### The change, filmed
+
+A walk along a street of the town with 24 moving drivers, 10 s at 60 frames a second, 1920 × 1080, Direct3D 12, RTX 4090. The camera passes two drivers, then a crowd of 21, then one driver, about 3 m away. Clusters begin when the crowd comes into view and end 60 frames after it has left. The same walk was drawn by the rule, from simpler versions and from every triangle.
+
+What counts as visible was written down before the first picture. Take the difference to every triangle, in means of 8 × 8 pixels, and look how much it changes from one frame to the next. In one of the three frames at the change it must be over 4 of 255 and over one and a half times the most of the ten frames before. Or more than 0.05% of the blocks must change by over 2, and more than twice as many as in any of those ten frames.
+
+| Change | Ten frames before, up to | At the change | Simpler versions alone, same frames |
+|---|---|---|---|
+| Frame 52, to clusters | 6.14 | 5.14, 7.20, 4.58 | 5.14, 7.20, 4.58 |
+| Frame 503, back | 1.39 | 1.12, 1.19, 1.56 | 2.62, 2.47, 2.77 |
+
+**A review without names.** A reviewer got the three films as A, B and C and did not know which was which. Nothing pops, jumps, is missing or doubled in any of them, and no shadow jumps. The film by the rule and the one from simpler versions could not be told apart. Every triangle won "by a hair", because of small dark dashes on the trousers in the other two: 3 to 8 pixels long, 8 to 14 of 255 darker than the cloth and fixed to it. They are at the lower leg in frames 170 to 296 and at the thigh in 276 and 336. Both films have them, so clusters are not the cause. It is open. The reviewer looked at single frames and strips and not at a film at real speed, and the bodies hardly move. So neither of these is judged.
+
+**Neither change is visible by the measure either.** The 5 to 7 codes at frame 52 lie at the left edge and are there without clusters too. The film does not show a change with bodies far away, because it does not happen with this crowd: at 56 m the simpler versions of 24 drivers still have 798,000 triangles.
 
 ### Traced shadows of a crowd
 
@@ -517,9 +540,20 @@ A build that refuses named buffers played the shots `near`, `stream` and one wit
 
 - **The picture is there in every case.** With a buffer refused for good it is the picture of the simpler versions, byte for byte. If the memory comes back, clusters draw again after the pause.
 - **The state says why.** `reason` is "The graphics card has too little free memory for clusters", and `occlusionCulling().reason` says the same for culling.
-- **More objects than the first list takes**, without memory for a longer one, now draw from their simpler versions. The first version of this work threw there, as it did when only shadow pages drew clusters.
+- **More objects than the first list takes**, without memory for a longer one, now draw from their simpler versions. The first version of this work threw there, as it did when only shadow pages drew clusters. No log of that throw was kept. What is shown is that this path is gone.
 - **Without upload memory a frame fails.** That is main memory and not the card's. `draw` throws before the frame opens its list, the last picture stays, and the next frame draws the simpler versions.
 - **Pieces that stream** stay coarse while the pool cannot grow.
+
+The memory of the first clusters now comes over three frames, so one of them can be refused after the others were made. That ran again with the debug layer, without a message. What had to come out was written down before.
+
+| No memory for | First frame | Second | Third and fourth |
+|---|---|---|---|
+| Nothing refused | On their way | On their way | The last pose, then clusters |
+| The pool | Too little memory | Too little memory | Too little memory |
+| The list of triangles | On their way | Too little memory | Too little memory |
+| The queues | On their way | On their way | Too little memory |
+
+Each refused frame is the picture of the simpler versions, byte for byte. Thirty drivers whose list may not pass 20 MB get a shorter one, and clusters in the same frame as before. Where memory comes back they draw after the pause, which the test build cut from 300 frames to 30. **Without the code that handles a refusal the run fails.** The body then waits for its clusters forever, or the player crashes.
 
 ### A picture beside another
 
@@ -528,6 +562,8 @@ A build that refuses named buffers played the shots `near`, `stream` and one wit
 ### A hang while timing
 
 The first browser run with 24 bodies near the camera hung once and the page lost its device. Three repeats and every later run went through. Another program on the card was stopped by force at about that time, twice, which is the **likely** cause. It is not proven. A joint count that the shader reads from memory now has an upper limit, so a wrong word there cannot make an endless loop.
+
+**A second one is open.** `kit-check --clusters` stood still in Chromium on 26 December 2026, after `air-full` and before `cuts`, for more than three minutes until it was stopped. Seen once beside `--views`, two passes alone. The cause is not known.
 
 ### Clusters or simpler versions
 
@@ -624,7 +660,7 @@ RTX 4090, 1920 × 1080, whole frame on the graphics card, median in ms of both h
 
 The browser rows above ran while the page held far more memory than it used. This has nothing to do with animated models. It showed here because each way to draw opens a new pipeline.
 
-- **On the graphics card.** Every scene of 24 drivers left about 1.39 GB behind when it closed, in 35 buffers and some images. The browser collected them only at about the ninth, at 11 GB. A player from before this work does the same, with 70 MB for each of its smaller shots. The pipeline let go of its buffers and images and did not destroy them. A browser counts its own small objects and not the memory behind them, so it waits. Now a pipeline [destroys what it made](how-it-works.md#the-list-of-what-fills-the-memory) when it closes and what it replaces while it lives. Ten turns of opening and closing the page for static virtual geometry leave 99 MB instead of 2184.
+- **On the graphics card.** Every scene of 24 drivers left about 1.39 GB behind when it closed, in 35 buffers and some images. The browser collected them only at about the ninth, at 11 GB. A player from before this work does the same, with 70 MB for each of its smaller shots. The pipeline let go of its buffers and images and did not destroy them. A browser counts its own small objects and not the memory behind them, so it waits. Now a pipeline [destroys what it made](how-it-works.md#the-list-of-what-fills-the-memory) when it closes and what it replaces while it lives. Ten turns of opening and closing the page for static virtual geometry leave 99 MB instead of 2184. The page for blur grew by 128 MB in every turn before, and stays at the same byte now. One earlier run of it kept 8 bytes from the third turn on. Eight runs of ten turns since then did not, and the cause is not known.
 - **In main memory** nothing is left behind. After each close the program's heap is empty again. But one scene of 24 drivers holds 1152 MB of it, about **48 MB for each body of 210,000 triangles**, the same with every triangle, with simpler versions and with clusters. In the town it is 1174 to 1251 MB, and the heap has grown to 1874 of the 2048 MB that a page gets. A phone or a small laptop feels that. It is not part of this step.
 
 **The crash is open.** The page ended once with `std::bad_alloc`, in the second half of the last group in the town, with 1.6 to 2 GB of main memory free on the computer. The same order went through each time it was played again in one page: once with a forced collection after each scene, once as it was with 13.8 GB free, and once with the memory fix and 12.4 GB free. The card then held 3.3 GB at the end instead of 10.7. Because the order also passes without the fix, that says nothing about the cause. The page was 174 MB from its limit, so a full page is a guess and not a finding. The timing now gives every group a page of its own.
@@ -645,6 +681,6 @@ Files that later stages change.
 
 - How fast or how close to every triangle Unreal is on this scene. It has not been drawn there.
 - What this does to a real game. Before this work 24 posed bodies near the camera took 7.7 ms a frame in the median and 9.1 at the 95th percentile, on an RTX 4090 at 1920 × 1080, High, Direct3D 12. A body had 76,500 triangles near and 17,500 and 6,000 farther away.
-- How the simpler versions of a body look when they switch, and how a body looks when it changes between them and clusters. Nobody has watched it.
+- How the simpler versions of a body look when they switch, to somebody who watches. The change between them and clusters is [filmed, measured and reviewed](#the-change-filmed) near the camera, frame by frame and not at real speed.
 - Whether cloth simulation reaches a Nanite mesh in some way that its source did not show.
 - Whether other shipped engines draw bodies from clusters. Ubisoft's article does not say.

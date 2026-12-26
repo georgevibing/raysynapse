@@ -760,6 +760,7 @@ class Worth {
     // The last frame of the view handed over the matrices of its bodies. The first one with clusters needs them for the
     // motion, so detail levels draw once more before it.
     bool posed = false;
+    bool hurries = false; // There was a cut while the bodies wait for their first clusters.
     // Once a frame. `must` is true where clusters draw anyway, and for a body that streams. Its pieces come when a view
     // asks for them, so a later change would show coarse ones first.
     [[nodiscard]] bool wants(bool must, std::uint64_t triangles, bool cut) {

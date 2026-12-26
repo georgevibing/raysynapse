@@ -1320,8 +1320,10 @@ class Pipeline final {
     // The same of all frames that finished before the last one began. A browser can tell of several at once.
     std::span<const clusters::Counts> geometryFinished(unsigned slot) const;
     // Why its programs cannot draw yet in a view of this size, or null. The first call starts them. `detail` is about
-    // how many triangles the clusters in the view have, and `objects` the most of them that it draws.
-    const char* geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects);
+    // how many triangles the clusters in the view have, and `objects` the most of them that it draws. `early`: this
+    // frame draws none, so the memory can come a part at a time. geometryBegun() says when only a little is left.
+    const char* geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects, bool early);
+    bool geometryBegun() const;
     // How many objects one of its lists can take now, for a view or some shadow pages with up to so many.
     unsigned geometryHolds(std::size_t objects);
     const clusters::Room& geometryRoom() const;

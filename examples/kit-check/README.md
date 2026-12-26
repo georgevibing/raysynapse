@@ -403,6 +403,7 @@ The folder for the pictures must be new. `PLAYWRIGHT_PATH` names Playwright when
 - the camera looks away and back, or the detail changes, and the body is not as it should be at once
 - a body with too little memory leaves something out
 - on Windows a shadow from rays does not follow a new pose in the same frame, or no rays draw
+- on Windows the memory for the first pieces of a body comes in one frame, or a view waits longer for them after a cut
 - shape keys, a see-through body or missing matrices do not fall back to the same picture, or do not say why
 - joints that are one frame old go unseen. That is the control.
 

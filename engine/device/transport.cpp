@@ -554,7 +554,10 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
     }
     auto& worth = geometryWorth[slot];
     const bool alone = clusterStore->bodiesAlone(), wants = worth.wants(must, triangles, packet.view.reset);
-    // The first clusters wait for the pieces of every body in view, so that they do not arrive in one frame.
+    // The first clusters wait for the pieces of every body in view and for the longest list, so that all of that does
+    // not arrive in one frame. After a cut they wait for the pieces alone. Nobody sees a slow frame there.
+    const bool early = alone && !(worth.hurries |= packet.view.reset);
+    ready &= !early || geometryBegun();
     const bool coming = wants && !must && !worth.posed && !ready, draws = wants && !coming;
     const bool idle = alone && !draws; // The programs and their buffers can wait for a view that gains from them.
     if (draws) {
@@ -566,7 +569,7 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
                 joints += body->joints.size();
         clusterStore->hold(joints);
     }
-    geometryWait = alone && !wants ? nullptr : geometryWaits(slot, {packet.temporal.width, packet.temporal.height}, detail, objects);
+    geometryWait = alone && !wants ? nullptr : geometryWaits(slot, {packet.temporal.width, packet.temporal.height}, detail, objects, early && coming);
     if (!geometryWait && effects.finish.debug == Finish::layers)
         geometryWait = "Finish::layers counts the detail levels";
     const bool levels = geometryWait;
@@ -574,6 +577,7 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
         const auto absent = std::exchange(geometryAbsent, levels ? UINT32_MAX : clusterStore->missing());
         geometryStale |= absent > geometryAbsent;
     }
+    worth.hurries &= coming;
     // A body that streams would show coarse pieces first at a later change, so it changes at once.
     const bool first = !std::exchange(worth.posed, draws && !levels) && !packet.view.reset && !clusterStore->streams();
     const char* const few = Worth::chooses ? FEW : BROWSER;

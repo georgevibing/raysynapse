@@ -157,8 +157,9 @@ export function check(dir) {
     return { share: (100 * over) / (wide * high), most };
   };
   const line = ({ share, most }) => `${share.toFixed(2)}% up to ${most.toFixed(1)}`;
-  // The first frame that asks for clusters brings them in, and the next one gives them the last pose.
-  const few = 'simpler versions', simpler = { few, gone: few, 'few-shapes': few, 'begin-0': 'on their way', 'begin-1': few, 'end-0': few, 'end-1': few, 'end-2': few, ...(browser ? { default: few } : {}) };
+  // The first frame that asks for clusters brings them in, on Windows the next one the longest list, and the one after
+  // that gives them the last pose. After a cut nothing is spread.
+  const few = 'simpler versions', simpler = { few, gone: few, 'few-shapes': few, 'begin-0': 'on their way', ...(browser ? { 'begin-1': few } : { 'begin-1': 'on their way', 'begin-2': few }), 'cut-0': 'on their way', 'cut-1': few, 'end-0': few, 'end-1': few, 'end-2': few, ...(browser ? { default: few } : {}) };
   const whole = (name) => {
     const { technique, reason, draws, missing, full } = states[name];
     if (simpler[name]) {
@@ -203,6 +204,8 @@ export function check(dir) {
   }
   for (const name of browser ? [] : ['rays', 'rays-leap', 'rays-shadow']) for (const kind of ['', '-levels', '-full'])
     if (states[name + kind].rays) failures.push(`${name + kind} has no traced shadows: ${states[name + kind].rays}`);
+  const grew = [0, 1, 2].map((i) => states[`begin-${i}`].working);
+  if (!browser && !(grew[0] < grew[1] && grew[1] < grew[2])) failures.push(`The memory of the first clusters comes in one frame: ${grew.join(', ')} bytes`);
   if (states.stream?.waiting) failures.push(`stream: ${states.stream.waiting} pieces never came`);
   if (browser) { // What it does not draw costs nothing.
     console.log(`programs         ${made.near} with clusters, ${made.default} by default, ${made['default-levels']} without. ${states.near.used} bytes of a body, ${states.beside.used} and ${states['default-beside'].used} beside a still model`);
