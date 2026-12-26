@@ -201,6 +201,20 @@ AirPath airWeather(float2 pixel,float depth) {
     path.left=1.-gone;
     return path;
 }
+// Weather and fog as far as `depth`: light, and what is left of what is behind. Both lie low and near, so they dim the
+// light of the long way behind them and of clouds.
+float4 airNear(float2 pixel,float depth) {
+    float4 near=float4(0,0,0,1);
+    [branch] if(airWeathers()) {
+        AirPath weather=airWeather(pixel,depth);
+        near=float4(weather.light,weather.left.x);
+    }
+    [branch] if((fogVolume[0].x&1u)!=0u) { // Nearer yet.
+        float4 fog=fogIntegrated(pixel,depth);
+        near=float4(fog.rgb+fog.a*near.rgb,fog.a*near.a);
+    }
+    return near;
+}
 // Everything between the eye and a point at axial view depth `depth` metres seen through `pixel`.
 AirPath airPath(float2 pixel,float depth) {
     uint parts=fogVolume[0].x;
@@ -208,17 +222,10 @@ AirPath airPath(float2 pixel,float depth) {
     path.light=0;
     path.left=1.;
     [branch] if((parts&2u)!=0u) path=airClear(pixel,depth);
-    // Weather lies low and near, so it dims the light of the long way behind it, and what the froxels hold is nearer yet.
-    [branch] if(airWeathers()) {
-        AirPath near=airWeather(pixel,depth);
-        path.light=near.light+near.left*path.light;
-        path.left*=near.left;
-    }
-    // Fog lies near the eye, so it dims the light of the long way behind it.
-    [branch] if((parts&1u)!=0u) {
-        float4 fog=fogIntegrated(pixel,depth);
-        path.light=fog.rgb+fog.a*path.light;
-        path.left*=fog.a;
+    [branch] if((parts&33u)!=0u) {
+        float4 near=airNear(pixel,depth);
+        path.light=near.rgb+near.a*path.light;
+        path.left*=near.a;
     }
     return path;
 }

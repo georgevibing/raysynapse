@@ -35,15 +35,7 @@ struct FogSky {
 // over the target dims a sky picture there the same way.
 FogSky psFogSky(float4 position:SV_Position) {
     FogSky o;
-    float4 fog=float4(0,0,0,1);
-    [branch] if(airWeathers()) {
-        AirPath weather=airWeather(position.xy,1e6);
-        fog=float4(weather.light,weather.left.x);
-    }
-    [branch] if((fogVolume[0].x&1u)!=0u) {
-        float4 near=fogIntegrated(position.xy,3.4e38);
-        fog=float4(near.rgb+near.a*fog.rgb,near.a*fog.a);
-    }
+    float4 fog=airNear(position.xy,3.4e38);
     o.hdr=float4(fog.rgb*frame.reserved[1].w,1.-fog.a);
     o.motion=0;
     return o;

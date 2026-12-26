@@ -62,7 +62,7 @@ void air() {
     const auto f = detail::weatherAir(w, n, true, nullptr);
     near(detail::weatherLoss(f, {0, 0, 0}, 100), .003 + .02 / (1 + std::exp(-5.)) + .001 + n.rain, 1e-6, "extinctions add up");
     near(detail::weatherLoss(f, {0, 0, 0}, 4), .003 + .02 / (1 + std::exp(-5.)) + .001, 1e-6, "streaks take the near rain");
-    near(detail::weatherLoss(f, {0, 60, 0}, 100), .004 * std::exp(-.05) + n.rain, 1e-6, "above the fog");
+    near(detail::weatherLoss(f, {0, 60, 0}, 100), .004 * std::exp(-.05 / std::sqrt(.0005 / .004)) + n.rain, 1e-6, "above the fog");
     // The number of metres means what it says: 5 % contrast is left.
     const Weather clear{.visibility = 1000};
     near(std::exp(-1000 * detail::weatherLoss(detail::weatherAir(clear, weather::derive(clear), true, nullptr), {0, 0, 0}, 500)), .05, .001, "visibility");

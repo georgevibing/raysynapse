@@ -26,7 +26,8 @@ struct Weather {
     float temperature = 15;  // Degrees Celsius near the ground. Decides rain or snow. [-60, 60].
     float humidity = .5f;    // Relative. The ground dries slowly near 1. [0, 1].
     float visibility = 0;    // Metres at which a black object keeps 5 % contrast, without rain, snow, dust or the layer
-                             // of fog. 0 leaves the air as the sky has it. Else [10, 300000].
+                             // of fog, at the level of SkyAir::seaLevel. The thicker the air, the lower it lies. 0 leaves
+                             // the air as the sky has it. Else [10, 300000].
     float fog = 0;           // Extinction per metre inside a layer of fog: 3 / the metres you can see in it. [0, 1].
     float fogTop = 0;        // World Y of the top of that layer.
     float fogFalloff = 10;   // Metres over which its top thins out. Small is a sharp top. [0.1, 10000].

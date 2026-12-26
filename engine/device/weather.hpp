@@ -82,7 +82,9 @@ inline WeatherAirFrame weatherAir(const render::Weather& w, const render::Weathe
     f.layer = {n.fog, w.fogTop, 1 / w.fogFalloff, float(haze < 1e-7 ? 0 : haze)};
     f.fall = {n.rain, n.snow, streaks ? streaksEnd.x : -2.f, streaks ? streaksEnd.y : -1.f};
     f.dust = {w.dustColor, n.dust};
-    f.more = {sky ? sky->seaLevel : 0.f, 1 / (sky ? sky->hazeHeight : 1200.f), n.clouds.cover > 0 ? n.clouds.base + 200 : 1e6f, 0};
+    // The thicker haze and dust are, the lower they lie: two hundred metres where one sees as far.
+    const double loss = haze + n.dust, low = std::sqrt(std::clamp(3 / skyVisibility / std::max(1e-9, loss), .002, 1.));
+    f.more = {sky ? sky->seaLevel : 0.f, 1 / float(low * (sky ? sky->hazeHeight : 1200.f)), n.clouds.cover > 0 ? n.clouds.base + 200 : 1e6f, 0};
     return f;
 }
 [[nodiscard]] inline bool weatherInAir(const WeatherAirFrame& f) {
