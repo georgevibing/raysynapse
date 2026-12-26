@@ -30,7 +30,7 @@ test('a call that fails again and again leaves the stack of the module as it was
       b.onLoad({ filter: /^fake$/, namespace: 'fake' }, () => ({ contents: fake }));
       // The layout of the options comes from the real module, and no call here reads it.
       b.onResolve({ filter: /\/options\.js$/ }, () => ({ path: 'options', namespace: 'fake' }));
-      b.onLoad({ filter: /^options$/, namespace: 'fake' }, () => ({ contents: 'export const readLayout = () => new Map();' }));
+      b.onLoad({ filter: /^options$/, namespace: 'fake' }, () => ({ contents: 'export const readLayout = () => new Map(), nearest = () => "", among = () => "";' }));
     } }],
   });
   const { Native } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));

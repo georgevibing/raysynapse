@@ -731,6 +731,8 @@ Guide: [Hair and fur](../hair.md). Results: [Hair that lets light through](../pr
 
 Guide: [Write your own surface shader](../shaders.md).
 
+**In TypeScript.** The build of the npm package stages a small shader with `engine_stage_material` for every mix of what one can do, and writes down how each program is compiled. The package carries that list and the shader sources of the engine. `npx raysynapse shaders` reads from the text of a shader what it does, compiles its programs side by side and packs them. They share their lines and short names with the base programs that every page has loaded, so a shader costs little. A fingerprint of the package lies in the file, and a page refuses a file of another version. Finished programs stay in `node_modules/.cache/raysynapse`.
+
 **Units and scale.** The Pipeline grows the world bounds by the declared reach times the draw's largest stretch, so a non-uniform scale such as (0.5, 2, 1) is covered by its long axis.
 
 **Why seams stay closed.** A hard edge, a UV seam or the join between two parts stores the same position twice, with a different normal or UV. Vertices that share a position must move the same way, so the offset is derived from `position`, `time` and `parameters` only. The starter's wobble pushes away from the model's vertical axis for this reason. Moving the normal and tangent with the shape needs the derivative of the offset. The [wobble](../../examples/starter/template/shaders/wobble.slang) shows the Jacobian and its cofactor, which turns the normal.

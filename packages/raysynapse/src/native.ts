@@ -3,6 +3,7 @@ import { fail, RaySynapseError, type ErrorCode } from './errors.js';
 import { enums, structs } from './options.gen.js';
 import { readLayout, type Layout, type Source } from './options.js';
 import { addresses, spare, unpack, type Group, type Packed } from './shaders.js';
+import { checkSurfaces, SurfaceNames, type Surfaces } from './surfaces.js';
 import { compile, guard, lend, locate, once, own, start, type Memory, type Runtime } from './wasm.js';
 
 /** The functions of native/bridge.cpp. bindings.test.mjs compares the names. */
@@ -25,6 +26,9 @@ export interface NativeRenderer {
   setSkyFile(data: number, bytes: number, name: string, turn: number, visible: boolean): void;
   clearSky(): void;
   drawsSky(): boolean;
+  addShader(name: string): void;
+  addPicture(width: number, height: number, single: boolean): void;
+  paint(picture: number, x: number, y: number, width: number, height: number, pixels: number, bytes: number, stride: number): void;
   load(data: number, bytes: number, name: string, pages: string): number;
   createMesh(name: string, vertices: number, positions: number, normals: number, uvs: number, colours: number, indices: number, index: number): number;
   createShape(shape: string, name: string, a: number, b: number, c: number, segments: number): number;
@@ -55,6 +59,7 @@ export interface NativeRenderer {
   outline(object: number, number: number): boolean;
   cutaway(object: number, opens: boolean): boolean;
   opacity(object: number, value: number): boolean;
+  parameters(object: number, own: boolean, x: number, y: number, z: number, w: number): boolean;
   pickable(object: number, on: boolean): void;
   show(object: number, visible: boolean): boolean;
   showPart(object: number, part: number, visible: boolean): boolean;
@@ -210,6 +215,7 @@ export function preload(groups: readonly Group[], base?: string | URL): void {
 export class Native implements Source {
   readonly memory: Memory;
   readonly layout: Layout;
+  readonly names = new SurfaceNames();
   readonly #module: Module;
   readonly #base: string | URL | undefined;
   readonly #written = new Set<Group>();
@@ -241,6 +247,18 @@ export class Native implements Source {
       for (const [name, text] of unpack(rest[i]!, base)) this.call('writeShader', name, text);
       this.#written.add(group);
     });
+  }
+
+  /** Give the module the surface shaders of the game. Once, before the first pipeline. */
+  async surfaces(pack: Surfaces): Promise<void> {
+    const base = await fetchGroup('base', this.#base);
+    checkSurfaces(pack, base);
+    for (const [name, text] of unpack(pack, base)) this.call('writeShader', name, text);
+    for (const { name, behind } of pack.shaders) {
+      this.run('addShader', name);
+      this.names.list.push(name);
+      this.names.behind ||= behind;
+    }
   }
 
   /** Make a pipeline, with the programs of these groups at hand. The engine names one that it misses, and then the spare groups load too. */

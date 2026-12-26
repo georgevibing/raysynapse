@@ -5,7 +5,7 @@ import type { LightSettings, Material } from './options.gen.js';
 import type { Renderer } from './renderer.js';
 import { readImage, type ImageSource } from './images.js';
 import { poseOf, rotationOf, times, within, type Pose } from './pose.js';
-import type { Box, Quat, Vec3, Vector3Tuple } from './types.js';
+import type { Box, Quat, Vec3, Vec4, Vector3Tuple, Vector4Tuple } from './types.js';
 
 /** One animation of a model. */
 export interface Clip { readonly name: string; readonly seconds: number }
@@ -28,6 +28,8 @@ export interface SpawnOptions {
   readonly outline?: number;
   readonly cutaway?: boolean;
   readonly opacity?: number;
+  /** Four numbers for the surface shader of this copy alone. See {@link SceneObject.parameters}. */
+  readonly parameters?: Vec4 | null;
   readonly visible?: boolean;
   readonly pickable?: boolean;
   /** Clip to start with. */
@@ -164,6 +166,7 @@ export class SceneObject {
   #outline = 0;
   #cutaway = false;
   #opacity = 1;
+  #parameters: Vector4Tuple | null = null;
   #visible = true;
   #pickable = true;
   #jump = true;
@@ -252,6 +255,13 @@ export class SceneObject {
     if (!(value >= 0 && value <= 1)) fail('option', `opacity takes a number from 0 to 1, not ${String(value)}`);
     this.#owner._inside.native.run('opacity', this._id, value);
     this.#opacity = value;
+  }
+  /** The four numbers that your surface shader reads, for this copy alone, such as how far it has dissolved. Null, as at the start, takes `parameters` of the material. */
+  get parameters(): Vector4Tuple | null { return this.#parameters; }
+  set parameters(value: Vec4 | null) {
+    const [x, y, z, w] = value === null ? [0, 0, 0, 0] : components(value, 4, 'parameters') as [number, number, number, number];
+    this.#owner._inside.native.run('parameters', this._id, value !== null, x, y, z, w);
+    this.#parameters = value === null ? null : Object.freeze([x, y, z, w] as const);
   }
   get visible(): boolean { return this.#visible; }
   set visible(value: boolean) {

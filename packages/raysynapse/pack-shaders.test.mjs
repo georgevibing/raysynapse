@@ -1,7 +1,7 @@
 // Shader programs get short private names before they are packed. They must stay the same programs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { declarations, linesOf, packGroup, parts, rename, sameAfterPacking, sameProgram, shortNames, squeeze, tidy, unpackGroup } from './pack-shaders.mjs';
+import { cutProgram, declarations, linesOf, packGroup, packPrograms, parts, rename, sameAfterPacking, sameProgram, shortNames, squeeze, tidy, unpackGroup } from './pack-shaders.mjs';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 
@@ -92,11 +92,11 @@ test('only spaces that mean nothing go', () => {
 });
 
 test('short names are one for one and leave the words of WGSL alone', () => {
-  const text = tidy(program(3)), names = shortNames(text), short = rename(text, names);
+  const text = tidy(program(3)), names = shortNames([text]), short = rename(text, names);
   assert.equal(new Set(names.values()).size, names.size);
   for (const word of ['xyz', 'vec3<f32>', '@location(0)', 'fn main(', 'ptr<function']) assert.ok(short.includes(word), word);
   assert.ok(!/_\d/.test(short) && short.length < text.length);
-  const many = shortNames(Array.from({ length: 3000 }, (_, i) => `n_${i}`).join(' ') + ' a b x');
+  const many = shortNames([Array.from({ length: 3000 }, (_, i) => `n_${i}`).join(' ') + ' a b x']);
   for (const word of ['a', 'b', 'x', 'if', 'do', 'fn', 'let', 'var']) assert.ok(![...many.values()].includes(word), word);
   assert.ok(sameAfterPacking(program(3), short, names) && sameAfterPacking(program(40), declarations(short).reverse().join('\n'), names));
   assert.equal(sameAfterPacking(program(3), short.replace('1.5e-3f', '1.5e-4f'), names), false);
@@ -113,4 +113,16 @@ test('programs come out of a pack as they went in, equal parts are stored once, 
   assert.deepEqual(unpack(more, small), unpackGroup(more, linesOf(small)));
   assert.deepEqual(unpack(small, small), unpackGroup(small));
   assert.throws(() => unpack({ ...more, format: 1 }, small), /different versions/);
+});
+
+test('a shader that is compiled later shares lines and names with the base group, and its notes stay as they are', () => {
+  const files = (seed) => [cutProgram('a.wgsl', program(seed)), cutProgram('a.txt', 'This or that may be called so.')], first = files(3), later = [...files(40), cutProgram('b.wgsl', program(40) + 'fn only_0() {}\n')];
+  const text = (some) => [some.flatMap(([, lines]) => lines).join('\n')], names = shortNames(text(first)), base = packPrograms(first, [], names), all = shortNames(text(later), names);
+  for (const [long, short] of names) assert.equal(all.get(long), short);
+  const more = packPrograms(later, linesOf(base), all), out = unpackGroup(more, linesOf(base));
+  assert.ok(more.shared.length, 'It names lines of the base group');
+  assert.ok(sameAfterPacking(program(40), out[0][1], all));
+  assert.equal(out[1][1], 'This or that may be called so.');
+  const [, wrong] = [...all.values()], [some] = all.keys();
+  assert.throws(() => packPrograms(later, [], new Map([...all, [some, wrong]])), /same short one/);
 });

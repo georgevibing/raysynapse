@@ -10,6 +10,8 @@ export interface Packed {
   readonly of: readonly number[];
   readonly shared: readonly (readonly [set: number, from: number, count: number])[];
   readonly text: string;
+  /** Only in base: which build of the package this is. */
+  readonly id?: string;
 }
 
 // Bundlers find these files because each address is written out.
@@ -28,6 +30,7 @@ export const addresses = {
   debug: () => new URL('./shaders/debug.json', import.meta.url),
   fire: () => new URL('./shaders/fire.json', import.meta.url),
   ground: () => new URL('./shaders/ground.json', import.meta.url),
+  behind: () => new URL('./shaders/behind.json', import.meta.url),
   hidden: () => new URL('./shaders/hidden.json', import.meta.url),
   clusters: () => new URL('./shaders/clusters.json', import.meta.url),
   occlusion: () => new URL('./shaders/occlusion.json', import.meta.url),
@@ -55,8 +58,8 @@ export type Group = keyof typeof addresses;
 /** What groupsFor may leave out by mistake. The engine names a program that it misses, and then these load. */
 export const spare: readonly Group[] = ['sky', 'plain', 'direct', 'samples', 'rest'];
 
-/** The groups that a pipeline with these settings draws with. base is always first. `sky` tells whether a picture is behind the scene, and `ground` whether terrain has layers. */
-export function groupsFor(quality: Partial<Quality>, sky: boolean, ground = false): Group[] {
+/** The groups that a pipeline with these settings draws with. base is always first. `sky` tells whether a picture is behind the scene, `ground` whether terrain has layers, and `behind` whether a surface shader of the game reads what is behind it. */
+export function groupsFor(quality: Partial<Quality>, sky: boolean, ground = false, behind = false): Group[] {
   const groups: Group[] = ['base'];
   if (sky) groups.push('sky');
   if (!quality.shadowPages) groups.push('plain');
@@ -73,6 +76,7 @@ export function groupsFor(quality: Partial<Quality>, sky: boolean, ground = fals
   if (quality.outlineSamples) groups.push('outlines');
   if (quality.debugDraw) groups.push('debug');
   if (quality.volumes) groups.push('fire');
+  if (behind) groups.push('behind');
   // Both are on unless a game turns them off, and read the same depth.
   if (quality.shadowPages && (quality.occlusionCulling !== false || quality.virtualGeometry !== 0)) groups.push('hidden');
   if (quality.shadowPages && quality.virtualGeometry !== 0) groups.push('clusters');

@@ -2,6 +2,18 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Write surface shaders in TypeScript
+
+26 December 2026 · [Surface shaders](shaders.md#use-it-in-typescript), [recipes](typescript-recipes.md#water-that-shows-its-ground) · Chromium WebGPU · MacBook Air M5 · [How it works](engineering/how-it-works.md#your-own-shaders)
+
+**Outcome.** A game in TypeScript can have surfaces of its own, with all that a C++ game can do in them. `npx raysynapse shaders` compiles them into one file, and a material names one. Before this the package had no way to compile a shader. One copy of a model can have its own numbers, in C++ too.
+
+**Checks.** The command makes the programs that the C++ build makes: 41 of 41 are the same, for a shader that cuts holes and for one that moves vertices, looks behind itself and keeps lobes. A page test on the graphics card reads the colours of drawn surfaces: a name on a material, numbers for one copy, a hole, moved vertices, the scene behind, a painted picture that stays through a change of quality, glass, ground with layers, and the levels Low, Medium and High. A fresh project installs the package, gets the line of a mistake and bundles the result. In a new game the loaded, animated robot drew with a shader, and `shot` compiled a changed one by itself.
+
+**Size and time.** One shader is 37 to 38 kB for the player, compressed, and three together 53 kB. The compiler is a download of 62 MB for the developer, once. Three shaders with 42 programs took 12 s on a busy computer, and 1 s when nothing had changed.
+
+**Open.** Safari and Firefox were not tried with own shaders. On Windows only CI runs the command.
+
 ## Keep glass and cloth under your own shader
 
 26 December 2026 · [Surface shaders](shaders.md#keep-glass-cloth-and-lacquer) · Chromium WebGPU · MacBook Air M5

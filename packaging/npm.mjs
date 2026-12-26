@@ -75,7 +75,15 @@ export function check(what, play = false) {
     own.dependencies.raysynapse = from;
     writeFileSync(join(game, "package.json"), JSON.stringify(own));
     npm("install --prefer-online --no-audit --no-fund", game);
+    // Surface shaders of the game, one with a mistake first. The compiler comes from PATH or from its release page.
+    const shader = join(game, "src/dissolve.slang"), good = readFileSync(join(root, "examples/starter/template/shaders/dissolve.slang"), "utf8");
+    writeFileSync(shader, good.replace("float amount = i.parameters.x;", "float amount = i.parameters.q;"));
+    const wrong = spawnSync("npm exec -- raysynapse shaders", {cwd: game, shell: true, encoding: "utf8"});
+    if (wrong.status === 0 || !/dissolve\.slang:\d+:\d+: /.test(wrong.stderr)) throw new Error("raysynapse shaders did not name the line of a mistake\n" + wrong.stdout + wrong.stderr);
+    writeFileSync(shader, good);
+    console.log(npm("exec -- raysynapse shaders", game));
     npm("run build", game);
+    if (!existsSync(join(game, "dist/shaders.json"))) throw new Error("A build of the game leaves out its shaders");
     if (!readFileSync(join(game, "AGENTS.md"), "utf8").includes("raysynapse:start") || !existsSync(join(game, "node_modules/raysynapse/AGENTS.md"))) throw new Error("A new game does not lead agents to the notes");
     if (play) {
       const {stdout, stderr} = spawnSync("npm exec -- raysynapse shot start --timeout 120", {cwd: game, shell: true, encoding: "utf8"}), said = stdout + stderr;

@@ -136,6 +136,7 @@ class Renderer : public package::Scenery {
         q.sky = background ? &*background : nullptr;
         q.skinning = stage.skinning();
         q.reflectionPlanes = planes;
+        q.hostPictures = pictures;
         reserveScenery(q);
         next = std::make_unique<gpu::Pipeline>(stage.scene(), config, q);
         gpu::detail::resolveCascades(q);
@@ -153,6 +154,8 @@ class Renderer : public package::Scenery {
         active = std::move(next);
         options = nextOptions;
         useScenery(nextQuality);
+        for (std::size_t i = 0; i < pictures.size(); ++i) // A new pipeline starts with empty ones.
+            (void)active->paint(unsigned(i), {0, 0, pictures[i].width, pictures[i].height}, painted[i]);
         lightsChanged = surfacesChanged = true;
         sentOutput = {};
         shaded = false;
@@ -203,6 +206,24 @@ class Renderer : public package::Scenery {
         return out;
     }
     unsigned firesToReserve() const { return firesWanted(); }
+
+    // The pictures that surface shaders read. What the page paints is kept for the next pipeline.
+    void addPicture(unsigned width, unsigned height, bool single) {
+        auto all = pictures;
+        all.push_back({width, height, single ? gpu::Picture::r8 : gpu::Picture::rgba8});
+        gpu::detail::checkPictures(all);
+        painted.emplace_back(std::size_t(width) * height * gpu::detail::texelBytes(all.back().format));
+        pictures = std::move(all);
+    }
+    void paint(unsigned picture, unsigned x, unsigned y, unsigned width, unsigned height, Address pixels, unsigned bytes, unsigned stride) {
+        const auto given = view<std::uint8_t>(pixels, bytes);
+        const std::size_t row = gpu::detail::checkPaint(pictures, picture, {x, y, width, height}, bytes, stride);
+        const std::size_t texel = gpu::detail::texelBytes(pictures[picture].format), whole = pictures[picture].width;
+        for (std::size_t line = 0; line < height; ++line)
+            std::ranges::copy(given.subspan(line * row * texel, width * texel), painted[picture].begin() + std::ptrdiff_t(((y + line) * whole + x) * texel));
+        if (active)
+            (void)active->paint(picture, {x, y, width, height}, given, stride);
+    }
 
     // Linear radiance, three floats a texel, twice as wide as high, +Y up.
     void setSky(unsigned width, unsigned height, Address pixels, float turn, bool visible) {
@@ -407,6 +428,9 @@ class Renderer : public package::Scenery {
     bool outline(double id, unsigned number) { return stage.outline(object(id), number); }
     bool cutaway(double id, bool opens) { return stage.cutaway(object(id), opens); }
     bool opacity(double id, float value) { return stage.opacity(object(id), value); }
+    bool parameters(double id, bool own, float x, float y, float z, float w) {
+        return stage.parameters(object(id), own ? std::optional(glm::vec4(x, y, z, w)) : std::nullopt);
+    }
     void pickable(double id, bool on) {
         if (on)
             unpicked.erase(id);
@@ -831,6 +855,8 @@ class Renderer : public package::Scenery {
     } states;
     gpu::detail::RasterOptions options, nextOptions;
     gpu::Quality nextQuality;
+    std::vector<gpu::HostPicture> pictures;
+    std::vector<std::vector<std::uint8_t>> painted;
     float passed = 0; // Seconds since the last frame.
     std::unique_ptr<gpu::Pipeline> active, next;
 };
@@ -854,7 +880,7 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(shownCamera) METHOD(cameraLives) METHOD(cameraProgress) METHOD(cameraChange) METHOD(cameraPulled) METHOD(cameraDistance) METHOD(whyCamera);
     class_<package::Scenery, base<package::Cameras>>("Scenery")
         METHOD(makeFire) METHOD(fireAt) METHOD(firePart) METHOD(firePattern) METHOD(fireLamps) METHOD(removeFire) METHOD(checkFire)
-        METHOD(clearLayers) METHOD(addLayer) METHOD(layerMap) METHOD(wantLayers) METHOD(layersReady) METHOD(makeGround) METHOD(groundModel) METHOD(groundObject) METHOD(editGround) METHOD(paintGround)
+        METHOD(addShader) METHOD(clearLayers) METHOD(addLayer) METHOD(layerMap) METHOD(wantLayers) METHOD(layersReady) METHOD(makeGround) METHOD(groundModel) METHOD(groundObject) METHOD(editGround) METHOD(paintGround)
         METHOD(groundHeight) METHOD(groundRay) METHOD(groundCost) METHOD(groundHeights) METHOD(removeGround)
         METHOD(readLevel) METHOD(buildLevel) METHOD(levelNodes) METHOD(levelShots) METHOD(levelLights) METHOD(levelLightCount) METHOD(levelSun) METHOD(levelCamera) METHOD(levelKeys) METHOD(clearLevel) METHOD(removeLevel);
     class_<Renderer, base<package::Scenery>>("Renderer")
@@ -862,9 +888,10 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(root) METHOD(useBudget) METHOD(clearDraft)
         METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)
         METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(firesToReserve) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
+        METHOD(addPicture) METHOD(paint)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
         METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(triangles) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
-        METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity) METHOD(pickable)
+        METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity) METHOD(parameters) METHOD(pickable)
         METHOD(jointNames) METHOD(skeleton) METHOD(pose) METHOD(joint)
         METHOD(debugAt) METHOD(debugShape) METHOD(debugMesh) METHOD(debugText) METHOD(debugPut) METHOD(debugFrame) METHOD(debugStep) METHOD(debugSet) METHOD(debugClear) METHOD(debugChannel) METHOD(debugShow)
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)

@@ -20,6 +20,7 @@ In a project that you have, `npx raysynapse init` adds a few lines to its `AGENT
 | --- | --- |
 | `npx raysynapse docs glowing sign` | The best piece of the guides, the recipes or the settings, for the installed version |
 | `npx raysynapse shot start hold:w:2 walked top` | The game played without a window. Pictures, errors with file and line, and a list of what floats, sinks or is too dark |
+| `npx raysynapse shaders` | Your own [surface shaders](shaders.md#use-it-in-typescript) compiled for the page. A mistake comes with file, line and column |
 | `npx raysynapse model robot.glb` | Size, clips, joints and materials of a model, and a picture of it beside a person |
 
 ### In C++, for Windows and the browser

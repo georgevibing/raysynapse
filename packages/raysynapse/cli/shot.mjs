@@ -5,6 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { launch, Trouble } from './browser.mjs';
 import { judge, lightOf } from './judge.mjs';
 import { locate, serve, written } from './serve.mjs';
+import { projectAround, refresh } from './shaders.mjs';
 
 export const views = ['top', 'front', 'back', 'left', 'right', 'corner'];
 const keys = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', space: 'Space', enter: 'Enter', escape: 'Escape', esc: 'Escape', tab: 'Tab', shift: 'ShiftLeft', ctrl: 'ControlLeft', control: 'ControlLeft', alt: 'AltLeft', backtick: 'Backquote', backspace: 'Backspace' };
@@ -80,6 +81,8 @@ const drawLabels = `async (data, labels) => {
 export async function shoot({ target = '.', steps, out = 'out/shots', width = 1280, height = 720, small = 768, labels = false, profile = false, quality = null, timeout = 60, fps = 60, warm = 45 }) {
   const started = Date.now(), spentOn = [], mark = (what) => { if (process.env.RAYSYNAPSE_TIMES) spentOn.push(`${what} ${Date.now() - started}`); }, end = started + timeout * 1000, left = () => Math.max(1, end - Date.now());
   const place = locate(target), folder = resolve(out);
+  // A picture of an old shader would mislead. This is before the time starts, because the compiler may have to come first.
+  if (place.folder) { const again = await refresh(place.project ?? projectAround(place.folder), (line) => console.error(line)); if (again) console.error(again); }
   mkdirSync(folder, { recursive: true });
   const script = readFileSync(join(import.meta.dirname, 'page.js'), 'utf8');
   let served = null, browser = null, timer = null, late = false, doing = 'the start of the page', frames = 0, spent = 0;

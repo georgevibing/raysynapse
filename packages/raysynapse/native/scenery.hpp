@@ -28,6 +28,9 @@ class Scenery : public Cameras {
     void removeFire(unsigned fire);
     std::string checkFire(unsigned fire, unsigned lights) const; // Empty, or what is wrong with it.
 
+    // Surface shaders in the order of Quality::shaders. The one for layers of ground joins them when it is needed.
+    void addShader(const std::string& name) { shaders.push_back(name); }
+
     // Ground. The layers wait in a draft until the ground is made.
     void clearLayers();
     void addLayer(float tiling);
@@ -104,7 +107,9 @@ class Scenery : public Cameras {
     engine::render::Perspective seen;
     engine::render::TerrainCost changed; // By the last edit.
     std::vector<float> answer = std::vector<float>(8);
+    std::vector<std::string> shaders;
     unsigned made = 0, fireRoom = 0;
-    bool layersWanted = false, layersDrawn = false, burnt = false;
+    int layersShader = -1; // Its place in shaders.
+    bool layersDrawn = false, burnt = false;
 };
 } // namespace package

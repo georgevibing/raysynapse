@@ -14,6 +14,7 @@ import { Profiler, readMemory, type MemoryReport } from './profiler.js';
 import { forget, register } from './registry.js';
 import { draftGround, Fires, Level as SceneLevel, Terrain, type Fire, type FireOptions, type LevelOptions, type TerrainOptions } from './scenery.js';
 import { groupsFor } from './shaders.js';
+import { fetchSurfaces, type PaintedPart, type PaintedPicture } from './surfaces.js';
 import { applySky, type SkyOptions, type SkySource } from './sky.js';
 import { takeDevice, type Started, type Support } from './support.js';
 import type { Device, Input, Level, Vec3, Vector2Tuple, Vector3Tuple } from './types.js';
@@ -33,6 +34,10 @@ export interface RendererOptions {
   readonly budget?: Input<Budget>;
   /** Settings that are fixed when the pipeline is made. You rarely need them: effects reserve what they use by themselves. */
   readonly pipeline?: Input<Quality>;
+  /** Address of the file with your own surface shaders, which `npx raysynapse shaders` writes, such as `'./shaders.json'`. A material names one in `shader`. */
+  readonly shaders?: string | URL;
+  /** At most two pictures that your surface shaders read as `hostPicture0` and `hostPicture1`. {@link Renderer.paint} changes them while the game runs. */
+  readonly pictures?: readonly PaintedPicture[];
   /** Where animated copies are posed. `'gpu'` suits crowds. @defaultValue 'gpu' */
   readonly animation?: 'gpu' | 'cpu';
   /** `'auto'` follows the size of the canvas on the page. With `'manual'` you call `resize`. @defaultValue 'auto' */
@@ -270,6 +275,7 @@ export class Renderer {
   #width = 16;
   #height = 16;
   #centre: Vector3Tuple | null = null;
+  readonly #pictures: readonly (PaintedPicture & PaintedPart)[];
   #ground = false; // Whether terrain with layers was made.
   #loading = 0; // Models, levels and skies on their way.
 
@@ -281,6 +287,7 @@ export class Renderer {
     this.#native = native;
     this.#ending = ending;
     this.#base = options.assetBase;
+    this.#pictures = [...options.pictures ?? []];
     this.#tracked = options.trackMemory === true;
     this.profiler = new Profiler(native);
     this.#limit = started.device.limits.maxTextureDimension2D;
@@ -359,11 +366,13 @@ export class Renderer {
     const { canvas, signal, assetBase } = options;
     if (typeof document === 'undefined') fail('unsupported', 'RaySynapse draws in a browser. Call createRenderer from code that runs in the page, not on the server');
     if (!(canvas instanceof HTMLCanvasElement)) fail('option', 'createRenderer needs { canvas } with a <canvas> element of the page');
-    const known: Record<keyof RendererOptions, true> = { canvas: true, quality: true, sky: true, skyOptions: true, effects: true, lighting: true, budget: true, pipeline: true, animation: true, resize: true, trackMemory: true, assetBase: true, signal: true, onError: true };
+    const known: Record<keyof RendererOptions, true> = { canvas: true, quality: true, sky: true, skyOptions: true, effects: true, lighting: true, budget: true, pipeline: true, shaders: true, pictures: true, animation: true, resize: true, trackMemory: true, assetBase: true, signal: true, onError: true };
     for (const key of Object.keys(options)) if (!Object.hasOwn(known, key)) fail('option', `createRenderer has no option ${key}. It takes ${Object.keys(known).join(', ')}`);
     for (const [name, allowed] of [['quality', ['auto', 'low', 'medium', 'high']], ['animation', ['gpu', 'cpu']], ['resize', ['auto', 'manual']]] as const)
       if (options[name] !== undefined && !(allowed as readonly string[]).includes(options[name]!)) fail('option', `${name} takes ${allowed.map((v) => `'${v}'`).join(', ')}, not '${options[name]}'`);
     signal?.throwIfAborted();
+    const surfaces = options.shaders === undefined ? null : fetchSurfaces(options.shaders);
+    surfaces?.catch(() => {}); // Asked for early and looked at later.
 
     // A canvas has one renderer at a time. One that is on its way out finishes first.
     const before = owners.get(canvas);
@@ -383,12 +392,20 @@ export class Renderer {
       const level = options.quality === undefined || options.quality === 'auto' ? started.support.quality : options.quality;
       preload(groupsFor({ ...reserved, diffuseGrid: bouncesWith(options.pipeline) && levels[level].bounceLight, ...options.pipeline } as Partial<Quality>, draws), assetBase);
       native = await Native.create(started.device, canvas, options.animation !== 'cpu', assetBase);
+      const own = await surfaces, reads = own?.shaders.find((shader) => shader.pictures > (options.pictures?.length ?? 0));
+      if (reads) fail('option', `The surface shader ${reads.name} reads hostPicture${reads.pictures - 1}. Give createRenderer({ pictures: [${Array(reads.pictures).fill('{ width: 256, height: 256 }').join(', ')}] })`);
+      if (options.pictures?.length && !own) fail('option', 'Only your own surface shaders read pictures. Give createRenderer({ shaders }) too');
+      if (own) await native.surfaces(own);
+      for (const { width, height, format = 'rgba8' } of options.pictures ?? []) {
+        if (!['rgba8', 'r8'].includes(format)) fail('option', `The format of a picture is 'rgba8' or 'r8', not '${String(format)}'`);
+        native.run('addPicture', width, height, format === 'r8');
+      }
       signal?.throwIfAborted();
       renderer = new Renderer(options, started, native, ending);
       register(renderer);
       renderer.#finished = finished;
       await applySky(native, options.sky === undefined ? {} : options.sky, { visible: options.sky !== undefined, ...options.skyOptions }, assetBase, signal);
-      await native.shaders(groupsFor(renderer.#quality, native.run('drawsSky')));
+      await native.shaders(groupsFor(renderer.#quality, native.run('drawsSky'), false, native.names.behind));
       signal?.throwIfAborted();
       if (options.resize !== 'manual') renderer.#follow();
       else renderer.resize(canvas.width, canvas.height);
@@ -471,11 +488,25 @@ export class Renderer {
     this.#touched = true;
     return new Model(this, id, options.name ?? shape);
   }
+  /** Names of your surface shaders, for `shader` of a material. */
+  get shaders(): readonly string[] { return [...this.#native.names.list]; }
+  /**
+   * Change a picture of `createRenderer({ pictures })`: 0 is `hostPicture0` of your surface shaders. Give the bytes of `part`,
+   * or of the whole picture without it. The next frame shows it, and a small part costs little.
+   */
+  paint(picture: number, pixels: Uint8Array | Uint8ClampedArray, part?: PaintedPart): void {
+    this.#alive();
+    const whole: PaintedPart = this.#pictures[picture] ?? fail('option', `There is no picture ${String(picture)}. createRenderer({ pictures: [{ width: 256, height: 256 }] }) makes them, and the first is 0`);
+    if (!(pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray)) fail('option', 'paint takes its pixels as a Uint8Array or a Uint8ClampedArray');
+    const { x = 0, y = 0, width, height, stride = 0 } = part ?? whole;
+    for (const value of [x, y, width, height, stride]) if (!Number.isInteger(value) || value < 0) fail('option', `The part of a picture takes whole numbers from 0, not ${String(value)}`);
+    this.#native.lend([pixels], (at) => this.#native.run('paint', picture, x, y, width, height, at!, pixels.length, stride));
+  }
   /** Put a copy of a model in the scene. */
   spawn(model: Model, options: SpawnOptions = {}): SceneObject {
     this.#alive();
     if (!(model instanceof Model) || !model._belongs(this)) fail('option', 'spawn takes a model that this renderer loaded');
-    const allowed = ['position', 'rotation', 'scale', 'tint', 'glow', 'layers', 'outline', 'cutaway', 'opacity', 'visible', 'pickable', 'play'];
+    const allowed = ['position', 'rotation', 'scale', 'tint', 'glow', 'layers', 'outline', 'cutaway', 'opacity', 'parameters', 'visible', 'pickable', 'play'];
     for (const key of Object.keys(options)) if (!allowed.includes(key)) fail('option', `spawn has no option ${key}. It takes ${allowed.join(', ')}`);
     const id = this.#native.run('spawn', model._id), object = new SceneObject(this, model, id);
     this.#objects.set(id, object);
@@ -941,7 +972,7 @@ export class Renderer {
   }
   /** Start a pipeline for the current quality. `when` picks the moment. */
   #make(when: (run: () => void) => void | Promise<void>): Promise<void> {
-    return this.#native.withShaders(groupsFor(this.#quality, this.#native.run('drawsSky'), this.#ground), () => when(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false, this.#tracked)));
+    return this.#native.withShaders(groupsFor(this.#quality, this.#native.run('drawsSky'), this.#ground, this.#native.names.behind), () => when(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false, this.#tracked)));
   }
   /** Make another pipeline while this one keeps drawing, and change over between two frames. */
   async #remake(): Promise<void> {
