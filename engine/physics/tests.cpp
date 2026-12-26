@@ -1181,6 +1181,7 @@ void urgency() {
 }
 
 // engine-physics-tests --busy: the same steps while every core has something else to do, as beside a compiler.
+#if !defined(__EMSCRIPTEN__)
 void busy() {
     std::atomic<bool> done{false};
     std::vector<std::thread> others;
@@ -1191,7 +1192,7 @@ void busy() {
                 x = x * 1.0000001 + 1e-9;
         });
     for (int round = 0; round < 2; ++round) // In turns, because other programs come and go.
-        for (const auto [threads, urgent] : {std::pair{0, false}, {0, true}, {3, false}, {3, true}}) {
+        for (const auto& [threads, urgent] : {std::pair{0, false}, {0, true}, {3, false}, {3, true}}) {
             auto settings = rules();
             settings.threads = threads, settings.urgent = urgent;
             World world(settings);
@@ -1212,6 +1213,7 @@ void busy() {
     for (auto& other : others)
         other.join();
 }
+#endif
 
 // engine-physics-tests --time: how long a step takes.
 void times() {
@@ -1270,8 +1272,10 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
+#if !defined(__EMSCRIPTEN__)
     if (count > 1 && std::string(arguments[1]) == "--busy")
         return busy(), 0;
+#endif
     const std::pair<const char*, void (*)()> all[]{{"shapes", shapes}, {"refusals", refusals}, {"falling", falling}, {"motions", motions}, {"walls", walls}, {"stacks", stacks},
                                                    {"layers", layers}, {"questions", questions}, {"joints", joints}, {"blasts", blasts}, {"shifts", shifts}, {"leaks", leaks}, {"pictures", pictures},
                                                    {"characters", characters}, {"sameness", sameness}, {"urgency", urgency}};
