@@ -87,7 +87,7 @@ float cloudFlash(float3 q,float fold) {
     // Light that has turned very often gets through by one over the depth. Yet nothing is lost in a cloud: what does not
     // come out here comes out where less lies in between. So the depth counts beside that of ordinary cloud.
     float turned=min(1.3,(1.+5.*f.away)/(1.+.11*deep)), within=saturate(.05*deep);
-    return f.light*turned*lerp(1.,lerp(1.5,.6,fold),within)*exp(-f.away/8.)*(.5/SKY_PI)*lamp.flash[3].w;
+    return f.light*turned*lerp(1.,lerp(.95,.35,fold),within)*exp(-f.away/8.)*(.5/SKY_PI)*lamp.flash[3].w;
 }
 #endif
 
