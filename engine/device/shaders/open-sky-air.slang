@@ -172,12 +172,12 @@ float3 againRay(float h,float3 d,float3 toSun,float phase,inout float3 share) {
 // these directions leaves the sky of dusk a quarter too dark, or makes it red where it should be blue.
 static const uint AGAIN_WAYS=256u;
 groupshared float3 againLight[AGAIN_WAYS], againShare[AGAIN_WAYS], againFalls[AGAIN_WAYS];
-// Directions of half a sphere, dense around the horizon that is seen from height h. w: share of the sphere that this one
-// stands for.
+// Directions of half a sphere, dense around the horizon that is seen from height h and toward the sun: with a sun 9
+// degrees below the horizon nearly all light comes from there. w: share of the sphere that this one stands for.
 float4 againWay(float n,float h) {
-    float t=2.*(n+.5)/AGAIN_WAYS-1., low=skyHorizon(h), side=t<0. ? 1.+low : 1.-low;
-    float y=low+side*t*(.15+.85*abs(t)), w=SKY_PI*frac(.61803399*n), s=sqrt(max(0.,1.-y*y));
-    return float4(s*cos(w),y,s*sin(w),side*(.15+1.7*abs(t))/AGAIN_WAYS);
+    float t=2.*(n+.5)/AGAIN_WAYS-1., low=skyHorizon(h), side=t<0. ? 1.+low : 1.-low, u=frac(.61803399*n);
+    float y=low+side*t*(.15+.85*abs(t)), w=SKY_PI*u*(.25+.75*u), s=sqrt(max(0.,1.-y*y));
+    return float4(s*cos(w),y,s*sin(w),side*(.15+1.7*abs(t))*(.25+1.5*u)/AGAIN_WAYS);
 }
 // Begins with a guess, then every pass brings the table closer to where one more scattering changes nothing. Bind the
 // table of the last pass as `again`, or one filled with zero. Three passes after a jump of the air come close.

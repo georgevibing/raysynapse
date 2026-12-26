@@ -1,6 +1,7 @@
 // CPU contracts for the open sky: settings and their messages, where sun and moon stand against published
 // positions, the light that crosses the air, the handover from sun to moon, and the packed constants.
 #include "sky-work.hpp"
+#include "../render/sky-blend.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -706,9 +707,97 @@ void look() {
     }
 }
 
+// From one sky to another: both ends, no jump on the way, and the rules for what cannot be mixed.
+void blending() {
+    OpenSky a = at(30), b = at(-20);
+    a.tier = SkyTier::high, a.time = 77, a.driftX = 5000, a.sunlight = 10, a.starTurn = .1f;
+    a.air.visibility = 100000, a.clouds.cover = .3f, a.clouds.rain = 0;
+    b.tier = SkyTier::low, b.starTurn = float(2 * detail::skyPi - .1), b.moonlight = 100, b.air.visibility = 1000, b.air.hazeTop = 300;
+    b.clouds.cover = 1, b.clouds.heaps = 0, b.clouds.rain = 16, b.clouds.height = 500, b.highClouds.cirrus = .5f;
+    b.look.nightVision = 1, b.look.airReach = 4, b.look.nightLight = 16;
+    expect(blend(a, b, 0) == a, "a share of 0 is the first one");
+    OpenSky end = b;
+    end.tier = a.tier, end.time = a.time, end.driftX = a.driftX, end.driftZ = a.driftZ;
+    expect(blend(a, b, 1) == end, "a share of 1 is the other with tier, time and drift of the first");
+    const auto half = blend(a, b, .5f);
+    expect(half.tier == SkyTier::high && half.time == 77 && half.driftX == 5000, "tier, time and drift on the way");
+    near(half.air.visibility, 1000 * 2 / 1.01, .01, "haze by the light it takes");
+    near(half.air.hazeTop, 600, .1, "the end of the haze comes down from above");
+    near(half.moonlight, 10, 1e-4, "faint light by ratio");
+    near(half.look.nightLight, 4, 1e-4, "the glow too");
+    near(half.look.airReach, 1.6, 1e-5, "reach by the air that counts");
+    near(half.clouds.rain, 4, 1e-4, "the root of rain");
+    near(std::sin(half.starTurn), 0, 1e-6, "the stars turn the shorter way");
+    near(altitude(half.sun), 5, 1e-3, "the sun goes along the arc");
+    near(glm::length(half.sun), 1, 1e-6, "and stays a direction");
+    auto up = a, down = a;
+    up.sun = {0, 0, 1}, down.sun = {0, 0, -1};
+    near(blend(up, down, .5f).sun.y, 1, 1e-6, "opposite ways go over the top");
+    expect(blend(a, a, .3f).clouds == a.clouds && blend(a, a, .3f).air == a.air && blend(a, a, .3f).look == a.look, "nothing changes between two of the same");
+    // Nothing takes the shape of what is not there.
+    auto clear = a, lid = a;
+    clear.clouds = {}, clear.clouds.height = 9000, lid.clouds = b.clouds;
+    near(blend(clear, lid, .01f).clouds.height, 500, 1e-3, "a new layer thickens where it will lie");
+    // What shows, as numbers, so that a step stands out.
+    const auto shown = [](const OpenSky& s) {
+        const auto& c = s.clouds;
+        const auto& h = s.highClouds;
+        const auto f = gpu::detail::skyFrame(s);
+        std::vector<double> v{f.sun.x, f.sun.y, f.sun.z, f.moon.x, f.moon.y, std::log(f.moonLight.y), f.hazeLoss.y, f.stars[0].x, f.stars[1].z, f.colour[0].x, f.colour[2].z,
+                              f.airTint.w, s.look.nightVision, c.cover, c.cover * c.heaps, c.cover * c.height / 5000, c.cover * c.thickness / 5000, c.cover * std::sqrt(c.rain) / 5,
+                              c.cover * float(c.seed) / 10, h.cirrus, h.cirrus * h.cirrusHeight / 10000, h.cirrus * float(h.seed) / 10, h.cirrus * h.tufts, h.veil, h.ripples, h.ripples * h.ripplesHeight / 5000, h.sheet / 10};
+        for (const auto& t : h.trails)
+            v.push_back(t.from == t.to ? 0 : t.density), v.push_back(t.from == t.to ? 0 : t.density * t.from.x / 1000);
+        for (const auto& storm : c.storms) {
+            const double much = double(storm.radius) / 5000 * (1 - glm::smoothstep(.7f, 1.f, storm.age));
+            v.push_back(much), v.push_back(much * storm.x / 20000), v.push_back(much * storm.age), v.push_back(much * storm.rain / 50), v.push_back(storm.flashes / 10);
+        }
+        return v;
+    };
+    auto other = b, gone = b;
+    a.clouds.storms[0] = {.x = 1000, .z = 0, .radius = 5000, .age = .5f, .flashes = 6}, a.clouds.storms[1] = {.x = -20000, .radius = 4000, .age = .4f};
+    b.clouds.storms[0] = {.x = 3000, .z = 0, .radius = 6000, .age = .6f}, b.clouds.storms[2] = {.x = 20000, .radius = 4000, .age = .6f, .flashes = 4};
+    gone.clouds.storms[0] = {.x = 40000, .z = 0, .radius = 6000, .age = .6f};
+    other.clouds.seed = 9, other.clouds.storms[0] = b.clouds.storms[0];
+    a.highClouds.cirrus = .3f, a.highClouds.trails[0] = {{0, 0}, {9000, 0}}, a.highClouds.trails[1] = {{1000, 0}, {9000, 0}};
+    b.highClouds.trails[0] = {{5000, 0}, {9000, 9000}}, other.highClouds.seed = 4, other.highClouds.tufts = 1;
+    const OpenSky empty = at(10);
+    for (const auto& first : std::array{a, empty})
+        for (const auto& second : std::array{b, other, gone, empty}) {
+            constexpr int steps = 4000;
+            auto before = shown(blend(first, second, 0));
+            double worst = 0;
+            std::size_t which = 0;
+            for (int i = 1; i <= steps; ++i) {
+                const auto here = blend(first, second, float(i) / steps);
+                validateOpenSky(here);
+                const auto now = shown(here);
+                for (std::size_t k = 0; k < now.size(); ++k)
+                    if (std::abs(now[k] - before[k]) > worst)
+                        worst = std::abs(now[k] - before[k]), which = k;
+                before = now;
+            }
+            expect(worst < .01, "no jump from one sky to another: " + std::to_string(worst) + " in number " + std::to_string(which));
+            // The same way back, but for storms, which begin and end in different ways.
+            const auto there = shown(blend(first, second, .3f)), back = shown(blend(second, first, .7f));
+            for (std::size_t k = 0; k < there.size() - 5 * first.clouds.storms.size(); ++k)
+                near(there[k], back[k], 2e-3, "the way back, number " + std::to_string(k));
+        }
+    for (const float bad : {-.1f, 1.1f, std::numeric_limits<float>::quiet_NaN()}) {
+        bool thrown = false;
+        try {
+            (void)blend(a, b, bad);
+        } catch (const std::invalid_argument&) {
+            thrown = true;
+        }
+        expect(thrown, "a share outside of 0 to 1 is refused");
+    }
+}
+
 int main() {
     settings();
     look();
+    blending();
     positions();
     light();
     air();
