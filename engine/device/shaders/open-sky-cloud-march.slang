@@ -39,7 +39,6 @@ void csCloudCover(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(11,0)]] Texture3D<float4> depths : register(t6);
 [[vk::binding(14,0)]] StructuredBuffer<float4> skylight : register(t9);
 
-static const float CREASE=.4; // What a crease in thick cloud gets of the light from everywhere.
 // Kilometres along a ray where clouds can be, or an empty span.
 float2 cloudSpan(float h,float mu) {
     float2 l=cloudLevels();
@@ -114,7 +113,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
         [loop] for(int i=0;i<160;++i) {
             if(t>=span.y || used>=steps) break;
             ++used;
-            float ds=cloudStride(t); float3 p=cloudOn(h,eye,d,t);
+            float ds=cloudStride(t)*(1.+max(0.,used-60.)/40.); float3 p=cloudOn(h,eye,d,t); // Nobody runs out of steps.
             if(!near) {
                 float reach=cloudReach(p);
                 if(reach>.5*ds) { t+=reach; continue; }
@@ -177,13 +176,12 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w)*beyond.w;
             source=beam*cloudGlow(look,own,all,slope,abs(tilt));
             behind=beam;
-            // Sky and land light a cloud from everywhere, so only creases stay darker, where it is thick.
-            float seen=lerp(1.,lerp(CREASE,1.15,here.fold),saturate(all/12.));
-            source+=seen*lerp(skylightAt(1,k),skylightAt(0,k),around.z);
+            // Droplets take nothing away, so even light stays even, in a crease as on a billow.
+            source+=lerp(skylightAt(1,k),skylightAt(0,k),around.z);
             light+=w*source; flare=0.;
             [branch] if(lamp.flash[0].w+lamp.flash[1].w>0.) [unroll] for(int k=0;k<2;++k) {
                 float3 to=lamp.flash[k].xyz-q; float square=dot(to,to);
-                if(lamp.flash[k].w>0.) flare+=seen*exp(-sqrt(square)/lamp.flash[k].w)/(square+.04)*(.5/SKY_PI);
+                if(lamp.flash[k].w>0.) flare+=exp(-sqrt(square)/lamp.flash[k].w)/(square+.04)*(.5/SKY_PI);
             }
             flash+=w*flare;
         }
