@@ -66,7 +66,9 @@ static const float CLOUD_AUREOLE=1.05; // The bright sky close around the sun en
 float cloudGlow(CloudLook look,float deep,float all,float slope,float rise,float share) {
     all=max(all,deep);
     float near=exp(-deep)*(look.once+1.52*deep*look.twice);
-    float many=.945/(4.*SKY_PI)*all/(all+3.76)*exp(.375*slope-.0859*deep)*(1.+1.08*look.along*look.along)*pow(max(rise,.04),.204);
+    // A low light grazes what lies flat, but not a wall that faces it.
+    float faces=saturate(1.5*slope);
+    float many=.945/(4.*SKY_PI)*all/(all+3.76)*exp(.375*slope+.2*faces-.0859*deep)*(1.+1.08*look.along*look.along)*pow(max(rise,.04),.204*(1.-faces));
     return near*share+many*pow(max(share,1e-6),.2);
 }
 // Share of the light from above in what reaches a place from above and from below.

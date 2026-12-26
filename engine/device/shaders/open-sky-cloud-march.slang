@@ -186,7 +186,9 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             source=CLOUD_AUREOLE*beam*glow;
             behind=beam*beyond.w;
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
-            float3 even=lerp(skylightAt(1,up),skylightAt(0,up),around.z);
+            // The land under a thick cloud lies in its shadow, and sends less light up to it than the land
+            // around. Under a closed sky all land lies in shadow, and the light from below has it already.
+            float3 even=lerp(skylightAt(1,up)*(1.-.35*skylight[17].w*smoothstep(20.,60.,all)),skylightAt(0,up),around.z);
             [branch] if(any(sky.cloudShade.rgb!=1.)) even*=sky.cloudShade.rgb;
             source+=even;
             light+=w*source;
