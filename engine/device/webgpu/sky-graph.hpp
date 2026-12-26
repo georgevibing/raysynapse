@@ -108,6 +108,18 @@ class SkyGraph {
                 encoder.CopyBufferToTexture(&from, &into, &size);
                 continue;
             }
+            if (p.program == gpu::detail::SkyPass::PLACE) {
+                if (pass)
+                    pass.End();
+                pass = nullptr;
+                const auto& to = images[p.uses[1].id];
+                const wgpu::TexelCopyBufferInfo from{.layout = {.bytesPerRow = SkyList::row(p.groups.x, to.made.format), .rowsPerImage = p.groups.y},
+                                                     .buffer = images[p.uses[0].id].buffer};
+                const wgpu::TexelCopyTextureInfo into{.texture = to.texture, .mipLevel = p.uses[1].level, .origin = {p.origin.x, p.origin.y, p.origin.z}};
+                const wgpu::Extent3D size{p.groups.x, p.groups.y, p.groups.z};
+                encoder.CopyBufferToTexture(&from, &into, &size);
+                continue;
+            }
             if (!pass)
                 pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = label});
             std::vector<wgpu::BindGroupEntry> entries;
@@ -143,6 +155,7 @@ class SkyGraph {
     static wgpu::TextureFormat format(gpu::detail::SkyFormat f) {
         return f == gpu::detail::SkyFormat::half4   ? wgpu::TextureFormat::RGBA16Float
                : f == gpu::detail::SkyFormat::byte4 ? wgpu::TextureFormat::RGBA8Unorm
+               : f == gpu::detail::SkyFormat::byte2 ? wgpu::TextureFormat::RG8Unorm
                                                     : wgpu::TextureFormat::R32Float;
     }
     static wgpu::TextureViewDimension dimension(gpu::detail::SkyShape s) {
@@ -185,9 +198,9 @@ class SkyGraph {
             image.buffer = gpu.CreateBuffer(&desc);
             return;
         }
+        const auto usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst;
         const wgpu::TextureDescriptor desc{.label = item.name,
-                                           .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::StorageBinding | wgpu::TextureUsage::CopySrc |
-                                                    wgpu::TextureUsage::CopyDst,
+                                           .usage = item.format == SkyFormat::byte2 ? usage : usage | wgpu::TextureUsage::StorageBinding,
                                            .dimension = item.shape == SkyShape::volume ? wgpu::TextureDimension::e3D : wgpu::TextureDimension::e2D,
                                            .size = {item.size.x, item.size.y, item.size.z},
                                            .format = format(item.format),

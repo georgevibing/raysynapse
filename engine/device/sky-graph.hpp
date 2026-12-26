@@ -16,9 +16,9 @@
 
 namespace engine::gpu::detail {
 
-enum class SkyFormat : std::uint8_t { half4, byte4, single }; // rgba16f, rgba8 and r32f.
+enum class SkyFormat : std::uint8_t { half4, byte4, byte2, single }; // rgba16f, rgba8, rg8 and r32f. No program writes rg8 in place.
 enum class SkyShape : std::uint8_t { flat, layers, volume, numbers }; // The last one is a buffer.
-inline constexpr unsigned skyTexelBytes(SkyFormat f) { return f == SkyFormat::half4 ? 8 : 4; }
+inline constexpr unsigned skyTexelBytes(SkyFormat f) { return f == SkyFormat::half4 ? 8 : f == SkyFormat::byte2 ? 2 : 4; }
 
 // An image or a buffer that lasts from frame to frame. It starts as zeros. Without a size there is none.
 struct SkyItem {
@@ -73,6 +73,7 @@ struct SkyUse {
 struct SkyPass {
     static constexpr std::uint32_t COPY = ~0u; // Copies the first item into the second one, `groups` texels to `origin`.
     static constexpr std::uint32_t FILL = ~1u; // Fills an item with what fill() has put between the constants.
+    static constexpr std::uint32_t PLACE = ~2u; // Copies the start of a buffer into one level of an image, in rows of SkyList::row().
     std::uint32_t program = 0, count = 0;
     std::array<SkyUse, 20> uses{}; // In the order of the program's bindings. A sampler has none.
     glm::uvec3 groups{1}, origin{0};
@@ -127,6 +128,11 @@ struct SkyList {
         p.origin = origin;
         return p;
     }
+    static SkyPass place(std::uint32_t from, SkyUse to, glm::uvec3 size, glm::uvec3 origin = glm::uvec3(0)) {
+        auto p = pass(SkyPass::PLACE, {{from}, to}, size);
+        p.origin = origin;
+        return p;
+    }
 };
 
 // Calls each(binding, use) for all but the samplers.
@@ -156,6 +162,16 @@ inline std::string skyListFault(const SkyList& list, std::span<const SkyProgram>
                     return std::string("filling of ") + to.name;
                 continue;
             }
+            if (pass.program == SkyPass::PLACE) {
+                const auto &from = items[pass.uses[0].id], &to = items[pass.uses[1].id];
+                const auto level = pass.uses[1].level;
+                const auto size = level < to.levels ? glm::max(glm::uvec3(1), glm::uvec3(to.size.x >> level, to.size.y >> level, to.shape == SkyShape::volume ? to.size.z >> level : to.size.z)) : glm::uvec3(0);
+                if (!from.wanted() || from.shape != SkyShape::numbers || !to.wanted() || to.shape == SkyShape::numbers ||
+                    glm::any(glm::greaterThan(pass.origin + pass.groups, size)) ||
+                    std::uint64_t(SkyList::row(pass.groups.x, to.format)) * pass.groups.y * pass.groups.z > from.size.x)
+                    return std::string("numbers placed into ") + to.name;
+                continue;
+            }
             if (pass.program >= programs.size())
                 return "a program that is not there";
             const auto& program = programs[pass.program];
@@ -174,7 +190,7 @@ inline std::string skyListFault(const SkyList& list, std::span<const SkyProgram>
                 else if (use.id >= given) {
                     const auto& item = items[use.id];
                     if (!item.wanted() || item.shape != bind.shape || (use.level != SkyUse::ALL && use.level >= item.levels) ||
-                        (bind.kind == SkyBind::writes && item.shape != SkyShape::numbers && item.format != bind.format) ||
+                        (bind.kind == SkyBind::writes && item.shape != SkyShape::numbers && (item.format != bind.format || item.format == SkyFormat::byte2)) ||
                         (bind.kind == SkyBind::writes && item.levels > 1 && use.level == SkyUse::ALL))
                         fault = item.name;
                 } else if (bind.kind == SkyBind::writes)

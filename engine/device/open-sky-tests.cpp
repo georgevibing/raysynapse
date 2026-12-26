@@ -433,7 +433,7 @@ void clouds() {
             if (p.program == CLOUD_MAKE_NEAR || p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_HIGH) {
                 CloudFrame shape;
                 std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
-                expect(shape.matter.x == 90, "maps hold clouds that have grown, also while they grow");
+                expect(shape.matter.x == 120, "maps hold clouds that have grown, also while they grow");
             }
     };
     const auto memory = [&] {
@@ -479,7 +479,7 @@ void clouds() {
     expect(half > 1 && half < 10, "after half a second they are still thin");
     for (int i = 0; i < 40; ++i)
         step(0, {1920, 1080});
-    near(density(), 90, 1e-3, "after a second they are all there");
+    near(density(), 120, 1e-3, "after a second they are all there");
     for (int i = 0; i < 120; ++i) {
         step(0, {1920, 1080});
         if (i > 60)
@@ -517,7 +517,7 @@ void clouds() {
             if (p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_NEAR) {
                 CloudFrame shape;
                 std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
-                made += shape.eye.z == float(cloudSizes(tier).columns) && shape.eye.w == float(cloudSizes(tier).boxes) && shape.matter.x == 90;
+                made += shape.eye.z == float(cloudSizes(tier).columns) && shape.eye.w == float(cloudSizes(tier).boxes) && shape.matter.x == 120;
             }
         expect(made > 30, "with the sizes of the new tier and all their density");
         peak = 0;
@@ -526,7 +526,7 @@ void clouds() {
             peak = std::max(peak, memory());
         }
         expect(work.clouds.own == (tier != render::SkyTier::low), "the low tier has no picture of its own");
-        near(density(), 90, 1e-3, "clouds behind a cut are all there");
+        near(density(), 120, 1e-3, "clouds behind a cut are all there");
         const unsigned limit = tier == render::SkyTier::low ? 70 : tier == render::SkyTier::medium ? 117 : 225; // Wanted: 45, 110 and 220.
         // The air alone takes 8 MB.
         expect(peak < (limit - 8) * MB, "megabytes of a tier with everything: " + std::to_string(peak / MB + 8) + " of " + std::to_string(limit));

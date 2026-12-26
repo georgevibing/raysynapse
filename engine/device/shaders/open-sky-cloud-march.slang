@@ -311,7 +311,7 @@ void csCloudShafts(uint3 id:SV_DispatchThreadID) {
 #endif
 
 #ifdef WHOLE
-[[vk::binding(17,0)]] Texture2D<float4> behind : register(t12); // High clouds in the rows in work: light, and what they hide.
+[[vk::binding(19,0)]] Texture2D<float4> behind : register(t13); // High clouds in the rows in work: light, and what they hide.
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> wholeOut : register(u0);
 // lamp.trace.xy: size of the map, see skyUnfold. lamp.part.x: first row in work.
 [numthreads(8,8,1)]

@@ -142,6 +142,19 @@ class SkyGraph {
                 before = pass.program;
                 continue;
             }
+            if (pass.program == detail::SkyPass::PLACE) {
+                auto &from = images[pass.uses[0].id], &to = images[pass.uses[1].id];
+                enter(from, 0, SHARED, false);
+                enter(to, pass.uses[1].level, D3D12_RESOURCE_STATE_COPY_DEST, false);
+                flush(list);
+                D3D12_TEXTURE_COPY_LOCATION source{from.resource.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+                source.PlacedFootprint = {0, {format(to.made.format), pass.groups.x, pass.groups.y, pass.groups.z, detail::SkyList::row(pass.groups.x, to.made.format)}};
+                D3D12_TEXTURE_COPY_LOCATION target{to.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+                target.SubresourceIndex = pass.uses[1].level;
+                list.CopyTextureRegion(&target, pass.origin.x, pass.origin.y, pass.origin.z, &source, nullptr);
+                before = pass.program;
+                continue;
+            }
             const auto& program = programs[pass.program];
             const UINT at = claim();
             empty(gpu, at);
@@ -205,6 +218,7 @@ class SkyGraph {
     static DXGI_FORMAT format(detail::SkyFormat f) {
         return f == detail::SkyFormat::half4   ? DXGI_FORMAT_R16G16B16A16_FLOAT
                : f == detail::SkyFormat::byte4 ? DXGI_FORMAT_R8G8B8A8_UNORM
+               : f == detail::SkyFormat::byte2 ? DXGI_FORMAT_R8G8_UNORM
                                                : DXGI_FORMAT_R32_FLOAT;
     }
     UINT claim() {
@@ -288,7 +302,8 @@ class SkyGraph {
             image.resource = context.buffer(item.size.x, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, name, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             return;
         }
-        auto desc = imageDesc(item.size.x, item.size.y, format(item.format), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UINT16(item.levels), UINT16(item.size.z));
+        auto desc = imageDesc(item.size.x, item.size.y, format(item.format),
+                              item.format == detail::SkyFormat::byte2 ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UINT16(item.levels), UINT16(item.size.z));
         if (item.shape == detail::SkyShape::volume)
             desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
         image.states.assign(item.levels, READS);

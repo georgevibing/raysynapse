@@ -7,6 +7,7 @@
 #include "open-sky-clouds.hpp"
 #include "open-sky-high.hpp"
 #include "open-sky-optics.hpp"
+#include "open-sky-rain.hpp"
 #include "sky-graph.hpp"
 #include "../render/open-sky.hpp"
 #include <cmath>
@@ -74,7 +75,7 @@ inline glm::vec4 cloudDepth(const glm::mat4& vp, glm::vec3 eye, glm::vec3 forwar
 enum CloudItem : std::uint32_t {
     CLOUD_THROUGH, CLOUD_AGAIN, CLOUD_VIEW, CLOUD_HAZE, CLOUD_GALAXY, CLOUD_DEPTH, CLOUD_GIVEN,
     CLOUD_NOTHING = CLOUD_GIVEN, // One texel of zeros, for a picture that is not there.
-    CLOUD_NOISE, CLOUD_NEAR, CLOUD_FAR, CLOUD_HIGH, CLOUD_MAP, CLOUD_DEPTHS, CLOUD_SKYLIGHT, CLOUD_SHADOW,
+    CLOUD_NOISE, CLOUD_NOISE_WORK, CLOUD_NEAR, CLOUD_FAR, CLOUD_HIGH, CLOUD_MAP, CLOUD_DEPTHS, CLOUD_SKYLIGHT, CLOUD_SHADOW,
     CLOUD_WHOLE, CLOUD_STRIP = CLOUD_WHOLE + 3,
     HIGH_SEED, HIGH_HAIR, HIGH_STRANDS, HIGH_FIBRES, HIGH_CELLS, HIGH_WIDE, HIGH_OPTICS, HIGH_AIR, HIGH_SKY,
     CLOUD_COVER, CLOUD_TRACE, CLOUD_PLACES, CLOUD_SHAFTS,
@@ -96,9 +97,10 @@ constexpr SkyBinding out(SkyShape shape, SkyFormat format, std::uint8_t at = 30,
 inline constexpr SkyBinding SKY{0, constants, 0}, CLOUD{1, constants, 1}, SMOOTH{2, smooth, 0}, WRAP{3, wrap, 1}, NOISE{4, reads, 0, volume},
     BOXES{5, reads, 1, layers}, COLUMNS{6, reads, 2, layers}, KINDS{7, reads, 3}, MAP{8, reads, 4}, TILES{9, constants, 2}, LAMP{10, constants, 2},
     DEPTHS{11, reads, 6, volume}, THROUGH{12, reads, 7}, AGAIN{13, reads, 8}, SKYLIGHT{14, reads, 9, numbers, half4, 16},
-    SHADE{16, reads, 11, numbers, half4, 8}, SHADE_OUT{30, writes, 0, numbers, half4, 8};
-inline constexpr std::array noise{TILES, out(volume, byte4)};
-inline constexpr std::array noiseLevel{WRAP, NOISE, TILES, out(volume, byte4)};
+    SHADE{16, reads, 11, numbers, half4, 8}, SHADE_OUT{30, writes, 0, numbers, half4, 8},
+    BOWS{17, reads, 12}, RAIN{18, constants, 3};
+inline constexpr std::array noise{TILES, SHADE_OUT};
+inline constexpr std::array noiseLevel{WRAP, NOISE, TILES, SHADE_OUT};
 inline constexpr std::array boxes{CLOUD, SMOOTH, WRAP, NOISE, MAP, TILES, out(layers, byte4)};
 inline constexpr std::array columns{CLOUD, SMOOTH, WRAP, NOISE, MAP, TILES, out(layers, half4)};
 inline constexpr std::array kinds{CLOUD, SMOOTH, WRAP, NOISE, MAP, TILES, out(flat, half4)};
@@ -107,11 +109,11 @@ inline constexpr std::array shadow{SKY, CLOUD, SMOOTH, WRAP, NOISE, BOXES, COLUM
 inline constexpr std::array skylight{SKY, CLOUD, SMOOTH, LAMP, THROUGH, AGAIN, SHADE, SkyBinding{30, writes, 0, numbers, half4, 16}};
 inline constexpr std::array head{CLOUD, SKYLIGHT, SHADE_OUT};
 inline constexpr std::array whole{SKY, CLOUD, SMOOTH, WRAP, NOISE, BOXES, COLUMNS, KINDS, LAMP, DEPTHS, THROUGH, AGAIN, SKYLIGHT, SHADE,
-                                  SkyBinding{17, reads, 12}, out(flat, half4)};
+                                  BOWS, RAIN, SkyBinding{19, reads, 13}, out(flat, half4)};
 inline constexpr std::array cover{SKY, LAMP, SkyBinding{12, exact, 7}, out(flat, single)};
 inline constexpr std::array coverMany{SKY, LAMP, SkyBinding{12, many, 7}, out(flat, single)};
 inline constexpr std::array march{SKY, CLOUD, SMOOTH, WRAP, NOISE, BOXES, COLUMNS, KINDS, LAMP, DEPTHS, THROUGH, AGAIN, SKYLIGHT,
-                                  SkyBinding{15, exact, 10}, SHADE, out(flat, half4), out(flat, half4, 31, 1)};
+                                  SkyBinding{15, exact, 10}, SHADE, BOWS, RAIN, out(flat, half4), out(flat, half4, 31, 1)};
 inline constexpr std::array shafts{SKY, CLOUD, SMOOTH, LAMP, THROUGH, AGAIN, SKYLIGHT, SHADE, out(flat, half4)};
 inline constexpr std::array rebuild{SKY, CLOUD, SMOOTH, LAMP, SkyBinding{11, reads, 6}, SkyBinding{12, reads, 7}, SkyBinding{13, reads, 8},
                                     SkyBinding{14, reads, 9}, out(flat, half4), out(flat, half4, 31, 1)};
@@ -251,6 +253,11 @@ class CloudWork {
             low.grown = wantsLow && low.begun ? std::min(1.f, low.grown + step) : 0.f;
             highGrown = wantsHigh && bake.ready() ? std::min(1.f, highGrown + step) : 0.f;
             place(s, frame, in, drift);
+            if (!items[HIGH_OPTICS].wanted()) { // Rain has a bow too.
+                items[HIGH_OPTICS] = {"Rings and bows", SkyShape::flat, SkyFormat::half4, {512, 5, 1}};
+                const auto texels = skyOpticsTexels();
+                list.before.push_back(list.fill(HIGH_OPTICS, items[HIGH_OPTICS], std::as_bytes(std::span(texels))));
+            }
             if (wantsLow)
                 makeLow(s, frame, once);
             if (wantsHigh)
@@ -268,7 +275,7 @@ class CloudWork {
         // Not before the maps are made: they hold how dense the clouds are in the end.
         const float dense = cloudGrown(low.grown, 10);
         cloud.matter.x *= dense, cloud.rain.x *= dense, cloud.rain.y *= dense;
-        const Shared with{list.add(frame), list.add(cloud), list.add(lamp), highs ? list.add(thin(s, frame)) : 0u, lows, highs};
+        const Shared with{list.add(frame), list.add(cloud), list.add(lamp), highs ? list.add(thin(s, frame)) : 0u, lows ? list.add(falling(s)) : 0u, lows, highs};
         if (highs) {
             items[HIGH_AIR] = {"Air around high clouds", SkyShape::flat, SkyFormat::half4, {highAirSize, 1}};
             list.before.push_back(SkyList::pass(HIGH_MAKE_AIR, {{with.sky}, {CLOUD_THROUGH}, {CLOUD_AGAIN}, {with.thin}, {HIGH_AIR}}, {8, 5, 2}));
@@ -348,7 +355,7 @@ class CloudWork {
     };
     // Blocks of constants of a view, and what there is to draw.
     struct Shared {
-        std::uint32_t sky, shape, light, thin;
+        std::uint32_t sky, shape, light, thin, rain;
         bool lows, highs;
     };
     static constexpr unsigned SHARES = 16;  // Frames that a turn of the maps takes.
@@ -381,6 +388,16 @@ class CloudWork {
             f.lines[std::size_t(i)].z *= dense, f.lines[std::size_t(i)].w *= dense;
         return f;
     }
+    // Rain and snow below them, as they are seen from afar.
+    static RainFrame falling(const render::OpenSky& s) {
+        const auto& c = s.clouds;
+        RainFall r;
+        r.windAloft = c.wind, r.wind = .6f * c.wind; // The ground holds it back.
+        r.base = std::max(100.f, c.height - s.air.seaLevel);
+        r.snow = c.snow, r.speed = glm::mix(6.5f, 1.2f, c.snow);
+        r.any = (c.cover > 0 && c.rain > 0) || std::ranges::any_of(c.storms, [](const render::SkyStorm& storm) { return storm.radius > 0 && storm.rain > 0; });
+        return rainFrame(r, s.time, {s.driftX, s.driftZ});
+    }
     // Whether the pictures of the whole sky show something else than what is there behind a cut.
     bool changed(const render::OpenSky& s, const SkyFrame& frame) {
         const Seen now{glm::vec3(frame.sun), glm::dvec3(frame.eye) - glm::dvec3(s.driftX, 0, s.driftZ), s.time, s.clouds, s.highClouds};
@@ -397,8 +414,16 @@ class CloudWork {
             list.before.push_back(SkyList::pass(pass, {{shape}, {CLOUD_NOISE}, {CLOUD_MAP}, {block}, {to, 0}}, task.groups));
         };
         switch (task.pass) {
-        case CloudStep::noise: list.before.push_back(SkyList::pass(CLOUD_MAKE_NOISE, {{block}, {CLOUD_NOISE, 0}}, task.groups)); break;
-        case CloudStep::noiseLevel: list.before.push_back(SkyList::pass(CLOUD_NOISE_LEVEL, {{CLOUD_NOISE, level - 1}, {block}, {CLOUD_NOISE, level}}, task.groups)); break;
+        case CloudStep::noise: {
+            const auto n = unsigned(CloudSizes::noiseSize);
+            list.before.push_back(SkyList::pass(CLOUD_MAKE_NOISE, {{block}, {CLOUD_NOISE_WORK}}, task.groups));
+            list.before.push_back(SkyList::place(CLOUD_NOISE_WORK, {CLOUD_NOISE, 0}, {n, n, n / Low::SLABS}, {0, 0, unsigned(task.tiles.size.z)}));
+            break;
+        }
+        case CloudStep::noiseLevel:
+            list.before.push_back(SkyList::pass(CLOUD_NOISE_LEVEL, {{CLOUD_NOISE, level - 1}, {block}, {CLOUD_NOISE_WORK}}, task.groups));
+            list.before.push_back(SkyList::place(CLOUD_NOISE_WORK, {CLOUD_NOISE, level}, glm::uvec3(unsigned(task.tiles.size.w))));
+            break;
         case CloudStep::boxes: map(CLOUD_MAKE_NEAR, CLOUD_NEAR); break;
         case CloudStep::columns: map(CLOUD_MAKE_FAR, CLOUD_FAR); break;
         case CloudStep::high: map(CLOUD_MAKE_HIGH, CLOUD_HIGH); break;
@@ -411,7 +436,8 @@ class CloudWork {
     void makeLow(const render::OpenSky& s, const SkyFrame& frame, bool once) {
         const auto& sizes = low.schedule.sizes();
         const auto n = unsigned(CloudSizes::noiseSize), across = unsigned(sizes.across), kinds = unsigned(sizes.high);
-        items[CLOUD_NOISE] = {"Cloud noise", SkyShape::volume, SkyFormat::byte4, {n, n, n}, unsigned(CloudSizes::noiseLevels)};
+        items[CLOUD_NOISE] = {"Cloud noise", SkyShape::volume, SkyFormat::byte2, {n, n, n}, unsigned(CloudSizes::noiseLevels)};
+        items[CLOUD_NOISE_WORK] = {"Cloud noise in work", SkyShape::numbers, SkyFormat::half4, {low.step <= Low::SLABS ? 256 * n * n / 4 : 0, 1, 1}};
         items[CLOUD_FAR] = {"Columns of clouds", SkyShape::layers, SkyFormat::half4, {across, across, 2}};
         items[CLOUD_HIGH] = {"Kinds of clouds", SkyShape::flat, SkyFormat::half4, {kinds, kinds, 1}};
         items[CLOUD_MAP] = {"No map of clouds", SkyShape::flat, SkyFormat::byte4, {1, 1, 1}};
@@ -468,7 +494,8 @@ class CloudWork {
                 low.ready = 1;
         }
         if (made) {
-            low.schedule.frame(cloud, tasks);
+            const auto way = glm::vec2(frame.forward.x, frame.forward.z);
+            low.schedule.frame(cloud, tasks, frame.forward.w > 0 ? glm::vec2(0) : way);
             run(shape);
             blocks = CloudDepths::due(turn, cloudTier(s.tier).blocks);
         }
@@ -492,11 +519,6 @@ class CloudWork {
         }
         if (due.empty())
             return;
-        if (!items[HIGH_OPTICS].wanted()) {
-            items[HIGH_OPTICS] = {"Rings and bows", SkyShape::flat, SkyFormat::half4, {512, 5, 1}};
-            const auto texels = skyOpticsTexels();
-            list.before.push_back(list.fill(HIGH_OPTICS, items[HIGH_OPTICS], std::as_bytes(std::span(texels))));
-        }
         const auto f = highFrame(s, frame);
         for (const auto& step : due) {
             const std::uint32_t to = HIGH_SEED + std::uint32_t(step.map);
@@ -574,7 +596,7 @@ class CloudWork {
                 l.part.x = float(i * rows);
                 l.march = {48, s.tier == render::SkyTier::low ? 1.3f : 2.f, 90, 2};
                 list.before.push_back(SkyList::pass(CLOUD_MAKE_WHOLE, {{sky}, {with.shape}, {CLOUD_NOISE}, {CLOUD_NEAR}, {CLOUD_FAR}, {CLOUD_HIGH}, {list.add(l)}, {CLOUD_DEPTHS},
-                                                                       {CLOUD_THROUGH}, {CLOUD_AGAIN}, {CLOUD_SKYLIGHT}, {CLOUD_SHADOW}, {strip}, {result}}, groups));
+                                                                       {CLOUD_THROUGH}, {CLOUD_AGAIN}, {CLOUD_SKYLIGHT}, {CLOUD_SHADOW}, {HIGH_OPTICS}, {with.rain}, {strip}, {result}}, groups));
             }
         }
         if (!fresh)
@@ -612,7 +634,7 @@ class CloudWork {
         shafts = CLOUD_SHAFTS, over.used.z = float(wide.x), over.used.w = float(wide.y);
         list.after.push_back(SkyList::pass(in.many ? CLOUD_COVER_MANY : CLOUD_MAKE_COVER, {{with.sky}, {light}, {CLOUD_DEPTH}, {CLOUD_COVER}}, traced));
         list.after.push_back(SkyList::pass(CLOUD_MARCH, {{with.sky}, {with.shape}, {CLOUD_NOISE}, {CLOUD_NEAR}, {CLOUD_FAR}, {CLOUD_HIGH}, {light}, {CLOUD_DEPTHS}, {CLOUD_THROUGH},
-                                                         {CLOUD_AGAIN}, {CLOUD_SKYLIGHT}, {CLOUD_COVER}, {CLOUD_SHADOW}, {CLOUD_TRACE}, {CLOUD_PLACES}}, traced));
+                                                         {CLOUD_AGAIN}, {CLOUD_SKYLIGHT}, {CLOUD_COVER}, {CLOUD_SHADOW}, {HIGH_OPTICS}, {with.rain}, {CLOUD_TRACE}, {CLOUD_PLACES}}, traced));
         list.after.push_back(SkyList::pass(CLOUD_REBUILD, {{with.sky}, {with.shape}, {light}, {CLOUD_TRACE}, {CLOUD_PLACES}, {base + last}, {base + 2 + last}, {base + now},
                                                            {base + 2 + now}}, {(pixels + 7u) / 8u, 1}));
         picture = base + now, distances = base + 2 + now;
