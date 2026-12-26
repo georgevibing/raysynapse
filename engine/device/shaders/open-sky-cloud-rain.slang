@@ -71,18 +71,27 @@ RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice)
     float middle=.5*(span.x+span.y), up=skyHeight(h,d.y,middle), c=dot(d,lamp.toLight.xyz);
     float3 beam=lamp.power.rgb*skyBeam(through,smooth,max(0.,up),lamp.toLight.y,lamp.toLight.w)*rainPhase(optics,smooth,rain,c);
     float3 around=.5*(skylight[0].rgb*skylight[16].w+skylight[16].rgb+skylight[8].rgb);
-    bool strikes=lamp.flash[0].w+lamp.flash[1].w>0.;
     [loop] for(int i=0;i<steps;++i) {
         float a=span.x+i*size, s=a+dice*size; float3 p=float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s);
         float loss=rainAt(rain,p,max(foot*s,.25*size));
         if(loss<=0.) continue;
         float gone=o.left*(1.-exp(-loss*size));
         o.light+=gone*(beam*cloudShade(p,skylight[17].w)+around);
-        [branch] if(strikes) o.flash+=gone*rainFlash(float3(eye.x,h,eye.y),d,a,a+size);
         o.place+=gone*s; sum+=gone; o.first=min(o.first,s); o.left-=gone;
         if(o.left<.01) break;
     }
     o.place/=max(1e-6,sum);
+    // Nothing of a flash comes from the frames before, so its grain would be seen. The middle of each step, without what
+    // is finer than a step, has none.
+    [branch] if(lamp.flash[0].w+lamp.flash[1].w>0.) {
+        float left=1.;
+        [loop] for(int i=0;i<steps;++i) {
+            float a=span.x+i*size, s=a+.5*size;
+            float gone=left*(1.-exp(-size*rainAt(rain,float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s),max(1.2,size))));
+            if(gone<=0.) continue;
+            o.flash+=gone*rainFlash(float3(eye.x,h,eye.y),d,a,a+size); left-=gone;
+        }
+    }
     return o;
 }
 #endif
