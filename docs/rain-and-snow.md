@@ -101,13 +101,13 @@ A dry day draws nothing extra. A street in rain of 10 millimetres an hour that f
 
 | Part | Medium | High | Leave it out with |
 |---|---:|---:|---|
-| Haze of the rain | 2 ms | 2.5 ms | Nothing, it is the rain far away. It is less where you have [fog](fog.md) already |
-| Drops | 1.2 ms | 1.3 ms | `fx.weatherLook.detail = 0` |
-| Splashes | 0.5 ms | 0.7 ms | `fx.weatherLook.splashes = false` |
-| Wet ground | 1.5 ms | 1 ms | An empty `fx.groundWater` |
-| What it mirrors | 4.5 ms | 4 ms | `Quality::screenReflections = false`, and a wet street mirrors the sky alone |
+| Haze of the rain | 1.5 to 3 ms | 1.5 to 4 ms | Nothing, it is the rain far away. It is less where you have [fog](fog.md) already |
+| Drops | 0.5 to 1.5 ms | up to 1.5 ms | `fx.weatherLook.detail = 0` |
+| Splashes | up to 0.5 ms | up to 1 ms | `fx.weatherLook.splashes = false` |
+| Wet ground | 1 to 1.5 ms | up to 2 ms | An empty `fx.groundWater` |
+| What it mirrors | 4.5 ms | 3.5 to 4.5 ms | `Quality::screenReflections = false`, and a wet street mirrors the sky alone |
 
-The columns are the tier of the [sky](open-sky.md), with [reflections](reflections.md) at medium quality. Each number is good to about a millisecond. Without reflections damp ground takes about 1.5 ms, a downpour 4 ms and snow 3.5 ms. Low takes about 2 ms.
+The columns are the tier of the [sky](open-sky.md), with [reflections](reflections.md) at medium quality. The map of what is sheltered is too small to measure here. Without reflections damp ground takes about 1.5 ms, a downpour 4 ms and snow 3.5 ms. Low takes about 2 ms.
 
 Wet ground takes one ray for four pixels. Fine glitter on wet asphalt can flicker a little when nothing moves. `ReflectionQuality::high` traces every pixel there, for about 5 ms more.
 
