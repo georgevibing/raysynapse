@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// What only a graphics card can answer: levels, fire, terrain, a character that moves by a graph, debug shapes and the profiler.
+// What only a graphics card can answer: levels, fire, terrain, weather, a character that moves by a graph, debug shapes and the profiler.
 //   make npm
 //   RAYSYNAPSE_GPU=1 PLAYWRIGHT_PATH=<folder of playwright-core> RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/scene.page.test.mjs
 import assert from 'node:assert/strict';
@@ -94,6 +94,34 @@ for (const name of without ? ['no graphics card'] : ['chromium']) describe(name,
     });
     assert.ok(got.apart > 0.01, `A joint moves: ${got.apart}`), assert.ok(got.frames > 20 && got.game.includes('Move') && got.robots > 0 && got.trace > 100, JSON.stringify(got));
     assert.match(got.csv, /^frame,ms,.*Robots/), assert.ok(got.tracked && got.bytes > 1e7 && got.uses > 5), assert.deepEqual(got.errors, []);
+  });
+  test('rain wets the ground, stays off what is dry by choice, and turns to snow', async () => {
+    const got = await run(async () => {
+      const { renderer, errors, floor } = await open({ pipeline: { openSky: true, weather: true } }), { weather, openSky, groundWater } = renderer.effects, out = {};
+      renderer.camera.position = [0, 3, 6], renderer.camera.target = [0, 0, 0];
+      openSky.tier = 'low', openSky.sun = [0.3, 0.8, 0.4], renderer.skyFollowsWeather = true;
+      let clock = 0, pace = 0;
+      renderer.start((seconds) => { weather.seconds = clock += seconds, renderer.settleGround(seconds * pace); });
+      await renderer.ready, await wait(800);
+      const state = () => renderer.stats.weather, until = async (done) => { for (let i = 0; i < 100 && !done(); ++i) await wait(100); return done(); };
+      out.dry = [state().drops, state().bytes < 1000, state().reason, renderer.inspectWeather().length], out.driest = groundWater.wetness;
+      weather.precipitation = 10, weather.temperature = 12, weather.wind = [3, 1], pace = 60;
+      out.falls = await until(() => state().drops > 1000 && state().sheltered), out.wet = await until(() => groundWater.wetness > 0.9), out.numbers = state().numbers.visibility;
+      renderer.effects.exposure.mode = 'manual', pace = 0, groundWater.puddles = 0, await wait(700);
+      const soaked = await light(200, 250, 240, 80);
+      floor.weathers = false, await wait(700), out.kept = await light(200, 250, 240, 80) - soaked, floor.weathers = true;
+      weather.temperature = -4, pace = 600, out.snows = await until(() => groundWater.snowWater > 5), pace = 0, await wait(700), out.white = await light(200, 250, 240, 80) - soaked;
+      weather.precipitation = 0, await wait(700), out.after = state().drops;
+      out.wrong = await refusal(() => { renderer.settleGround(-1); }), out.errors = errors;
+      await renderer.dispose();
+      return out;
+    });
+    console.log('weather', JSON.stringify(got));
+    assert.deepEqual([got.dry, got.driest], [[0, true, '', 0], 0]);
+    assert.ok(got.falls && got.wet && got.snows && got.after === 0, JSON.stringify(got));
+    assert.ok(got.numbers > 1000 && got.numbers < 20000, `one sees ${got.numbers} m in heavy rain`);
+    assert.ok(got.kept > 3, `a dry floor is brighter than a soaked one by ${got.kept}`), assert.ok(got.white > 15, `snow is brighter by ${got.white}`);
+    assert.match(got.wrong, /^option: settleGround/), assert.deepEqual(got.errors, []);
   });
   test('particles, debug shapes and picture layers draw, and a ray passes what is not pickable', async () => {
     const got = await run(async () => {

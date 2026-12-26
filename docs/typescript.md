@@ -74,6 +74,8 @@ The picture [adapts](exposure.md) to dark and bright places, and from `medium` u
 
 ### Set the sky and the weather
 
+Ask for both when you create the renderer, with `pipeline: { openSky: true, weather: true }`. Their shaders load only then.
+
 ```ts
 const { openSky, weather } = renderer.effects;
 openSky.tier = 'medium';
