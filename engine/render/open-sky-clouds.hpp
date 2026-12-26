@@ -109,7 +109,7 @@ struct alignas(16) CloudFrame {
     glm::vec4 drift{0};
     glm::vec4 eye{0};
     glm::vec4 nearRise{0};
-    std::array<glm::vec4, 3> near{};
+    std::array<glm::vec4, 3> boxes{};
     glm::vec4 farPlace{0}, farWide{0}, highPlace{0};
     glm::vec4 reach{0};
     glm::vec4 heaps{0}, habit{0}, sizes{0};
@@ -277,10 +277,10 @@ struct CloudReader {
             return;
         const auto b = rand(dice(w, salt + 32u));
         const float up = ease(0, .3f, age), late = ease(.62f, 1, age);
-        const float r = size * mix(.2f, .45f, std::pow(b.x, cloud.habit.z)) * std::sqrt(grown), small = 1 - ease(.1f, .6f, r);
-        const float most = 2 * r * cloud.heaps.w * mix(.6f, 1.5f, b.y) * mix(1, .45f, small);
+        const float r = size * mix(.2f, .45f, std::pow(b.x, cloud.habit.z)) * std::sqrt(grown), little = 1 - ease(.1f, .6f, r);
+        const float most = 2 * r * cloud.heaps.w * mix(.6f, 1.5f, b.y) * mix(1, .45f, little);
         const float high = cloud.heaps.z * (1 - std::exp(-1.2f * most / cloud.heaps.z)) * mix(.35f, 1, up) * std::sqrt(grown);
-        const float fall = std::max(late, .75f * small * b.z);
+        const float fall = std::max(late, .75f * little * b.z);
         const float radius = r * mix(.65f, 1, up) * (1 - .3f * late) * ease(0, .06f, age) * (1 - ease(.94f, 1, age));
         if (radius <= .02f || glm::length(air - centre) > 3 * radius + cloud.habit.w * high)
             return;
@@ -408,13 +408,13 @@ struct CloudReader {
             const auto &a = cloud.storms[2 * i], &b = cloud.storms[2 * i + 1];
             if (cloud.reach.w <= 0 || a.z <= 0 || a.w <= .25f || a.w >= 1)
                 continue;
-            const float spread = ease(.25f, .75f, a.w), r = a.z, far = b.y * mix(.15f, 1, spread);
+            const float spread = ease(.25f, .75f, a.w), r = a.z, end = b.y * mix(.15f, 1, spread);
             const glm::vec2 d = air - glm::vec2(a) - wind() * cloud.habit.w * (b.x - cloud.heaps.y);
             const float x = glm::dot(d, wind()), y = glm::dot(d, {-cloud.wind.y, cloud.wind.x}), wide = mix(.8f, 1.5f, spread) * r + .32f * std::max(0.f, x);
-            const float s = std::min((far - x) * .7f, std::min(x + mix(1, 1.9f, spread) * r, (wide - std::abs(y)) * .95f));
+            const float s = std::min((end - x) * .7f, std::min(x + mix(1, 1.9f, spread) * r, (wide - std::abs(y)) * .95f));
             if (s <= 0)
                 continue;
-            const float deep = 1.9f * std::exp(-std::pow(std::max(0.f, glm::length(d) - .5f * r) / (1.1f * r), 1.5f)) + .25f + .55f * (1 - share(x / std::max(1.f, far)));
+            const float deep = 1.9f * std::exp(-std::pow(std::max(0.f, glm::length(d) - .5f * r) / (1.1f * r), 1.5f)) + .25f + .55f * (1 - share(x / std::max(1.f, end)));
             most = std::max(most, deep * ease(0, .6f * r + .08f * std::max(0.f, x), s) * (1 - ease(.85f, 1, a.w)));
         }
         return most;
@@ -459,19 +459,19 @@ class SkyCloudField {
     const SkyCoverMap* map_ = nullptr;
 
 public:
-    // `near` is where the questions will be, for example the player. The map, if any, must outlive the field.
-    explicit SkyCloudField(const OpenSky& sky, glm::dvec2 near = {}, const SkyCoverMap* map = nullptr) : near_(near), sky_(sky), map_(map) {
+    // `around` is where the questions will be, for example the player. The map, if any, must outlive the field.
+    explicit SkyCloudField(const OpenSky& sky, glm::dvec2 around = {}, const SkyCoverMap* map = nullptr) : near_(around), sky_(sky), map_(map) {
         validateOpenSky(sky);
         if (map && map->width > 0 && (map->across == 0 || map->down == 0 || map->cover.size() < std::size_t(map->across) * map->down))
             throw std::invalid_argument("SkyCoverMap::cover must hold across times down values");
-        reader_ = {detail::cloudState(sky, near, map), map};
+        reader_ = {detail::cloudState(sky, around, map), map};
     }
     [[nodiscard]] SkyCloudsHere at(double x, double z) const {
         const glm::dvec2 place(x, z);
         if (glm::length(place - near_) < 1e5)
             return reader_.at(glm::vec2(place / 1000. + glm::dvec2(reader_.cloud.place)));
-        const detail::CloudReader far{detail::cloudState(sky_, place, map_), map_}; // Far away the numbers start anew.
-        return far.at(glm::vec2(place / 1000. + glm::dvec2(far.cloud.place)));
+        const detail::CloudReader there{detail::cloudState(sky_, place, map_), map_}; // Far away the numbers start anew.
+        return there.at(glm::vec2(place / 1000. + glm::dvec2(there.cloud.place)));
     }
 };
 } // namespace engine::render
