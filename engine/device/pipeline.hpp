@@ -1083,6 +1083,9 @@ class Pipeline final {
         bool diffuseLimited = false, diffuseReuse = false, diffuseWide = false;
         bool diffuseLeads = false; // This view decides what the shared store of bounce light holds.
         unsigned diffuseField = 0; // Passes over the probe field, 0 for the surface grid.
+        // First of 16 words in lightWords for the light of an open sky, which the graphics card writes there. 0 for none.
+        unsigned distantWord = 0;
+        static constexpr unsigned distantScale = 21; // Words from there to the scale of that light.
         bool lampMoved = false;    // A mesh light moved in the last frames. Traced occlusion forgets faster.
         bool diffuseMasks = false;
         bool hasLocalLights() const { return (shadeOffset ? shadeOffset : diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
@@ -1505,7 +1508,7 @@ class Pipeline final {
         output.temporal.radialCoverage = radialWidths && scale != TemporalScale::off && activeRaster.sceneSamples == 1;
         output.temporal.splitCoverage = stripWidths && !output.temporal.radialCoverage && scale != TemporalScale::off &&
                                         activeRaster.sceneSamples == 1 && !effects.continuousLighting;
-        output.diffuseOffset = output.diffuseCells = 0;
+        output.diffuseOffset = output.diffuseCells = output.distantWord = 0;
         output.diffuseReuse = output.diffuseLimited = false;
         output.diffuseUpload = {};
         if (diffuse) {

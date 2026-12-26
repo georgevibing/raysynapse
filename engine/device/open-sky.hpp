@@ -88,16 +88,12 @@ inline bool sameAir(const SkyFrame& a, const SkyFrame& b) {
 }
 
 // Constants of open-sky-far.slang.
-struct alignas(16) AirPartsFrame {
-    std::array<std::uint32_t, airParts> at{};
-    std::uint32_t bits = 0, first = 0, across = 0, slices = 0;
+struct alignas(16) AirFarFrame {
+    std::uint32_t at = 0, across = 0, slices = 0, pad = 0;
 };
-static_assert(sizeof(AirPartsFrame) == 48);
 inline constexpr unsigned airAcross = 32, airSlices = 32;
 inline constexpr std::uint64_t airFarBytes = 8ull * (2 + airAcross * airAcross * airSlices);
-inline AirPartsFrame airPartsFrame(const AirTable& table, bool fogged) {
-    return {table.at, table.bits, fogged ? 0u : 1u, airAcross, airSlices};
-}
+inline AirFarFrame airFarFrame(const AirTable& table) { return {table.at[std::size_t(AirPart::far)], airAcross, airSlices, 0}; }
 
 // Sizes of the tables, as the shaders have them.
 inline constexpr glm::uvec2 skyThroughSize{256, 64}, skyAgainSize{32, 32}, skyViewSize{256, 144};

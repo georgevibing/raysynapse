@@ -2333,8 +2333,15 @@ fn gone(p: vec3<f32>) -> f32 {
             skyLit = opened;
             bindScene();
         }
-        if (opened)
+        if (opened) {
             openSky.encode(queue, encoder);
+            if (packet.distantWord) { // Before any pass reads the probes.
+                const auto at = diffuseBegin + 4ull * (packet.distantWord - packet.diffuseOffset);
+                const float scale = uniforms.reserved[0].w;
+                queue.WriteBuffer(localData, at + 4 * packet.distantScale, &scale, sizeof(scale));
+                encoder.CopyBufferToBuffer(openSky.shares(), 0, localData, at, 64);
+            }
+        }
         webgpu::VolumePass::Inputs gas;
         smoke.jobs.clear();
         if (packet.volumes && !packet.volumes->empty()) {
@@ -2488,7 +2495,7 @@ fn gone(p: vec3<f32>) -> f32 {
             fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera, viewSize, in);
         }
         if (clear)
-            openSky.far(queue, encoder, air.buffer(), airs, fogged);
+            openSky.far(queue, encoder, air.buffer(), airs);
         volumes.shine(encoder, smoke, gas);
         const bool pictured = (opened || (sky.ready() && !packet.camera.orthographic())) &&
                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
@@ -3280,6 +3287,8 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     if (!impl_->smoke.jobs.empty())
         volumeLayer = impl_->smoke.layerScale;
     volumeStorage = impl_->volumes.ready() ? impl_->volumes.bytes() : 0;
+    activeSky.bytes = impl_->openSky.memory();
+    activeSky.lightAge = float(impl_->openSky.age());
     return true;
 }
 } // namespace engine::gpu

@@ -5,6 +5,7 @@
 
 #include "own.hpp"
 #include "../fog.hpp"
+#include <utility>
 
 namespace engine::webgpu {
 
@@ -22,17 +23,17 @@ class AirVolume {
     // Before the passes that write a view. Returns true when the buffer was replaced, and the scene's bind groups
     // must be made again before they are used.
     bool begin(const wgpu::Queue& queue, const gpu::detail::AirTable& table, bool froxels) {
-        const bool on = froxels || table.bits;
-        if (!on && shows) { // The header of the last view still says on.
-            const std::array<std::uint32_t, 2> off{};
-            queue.WriteBuffer(volume, 0, off.data(), sizeof(off));
+        const bool on = froxels || table.bits, was = std::exchange(shows, on), replaced = on && volume.GetSize() < table.bytes;
+        if (replaced) {
+            volume.Destroy();
+            volume = make(table.bytes);
         }
-        shows = on;
-        if (!on || volume.GetSize() >= table.bytes)
-            return false;
-        volume.Destroy();
-        volume = make(table.bytes);
-        return true;
+        // Also once after the last part went off. The fog then writes the words of its froxels over the first eight.
+        if (on || was) {
+            const auto header = gpu::detail::airHeader(table);
+            queue.WriteBuffer(volume, 0, header.data(), sizeof(header));
+        }
+        return replaced;
     }
 
   private:

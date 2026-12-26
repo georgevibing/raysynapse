@@ -106,7 +106,7 @@ class OpenSkyPass {
             return gpu.CreateBuffer(&desc);
         };
         frames = buffer(BufferUsage::Uniform | BufferUsage::CopyDst, sizeof(gpu::detail::SkyFrame), "Sky constants");
-        parts = buffer(BufferUsage::Uniform | BufferUsage::CopyDst, sizeof(gpu::detail::AirPartsFrame), "Sky parts of the air");
+        parts = buffer(BufferUsage::Uniform | BufferUsage::CopyDst, sizeof(gpu::detail::AirFarFrame), "Sky far air");
         steps = buffer(BufferUsage::Uniform | BufferUsage::CopyDst, STRIDE * STEPS, "Sky light constants");
         lobes = buffer(BufferUsage::Storage, 12 * 16, "Sky light for probes, in work");
         distant = buffer(BufferUsage::Storage | BufferUsage::CopySrc, 6 * 16, "Sky light for probes");
@@ -227,8 +227,8 @@ class OpenSkyPass {
         pass.End();
     }
     // The clear air of the view that begin() started, behind the froxels of `air`.
-    void far(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const wgpu::Buffer& air, const gpu::detail::AirTable& table, bool froxels) {
-        const auto frame = gpu::detail::airPartsFrame(table, froxels);
+    void far(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const wgpu::Buffer& air, const gpu::detail::AirTable& table) {
+        const auto frame = gpu::detail::airFarFrame(table);
         queue.WriteBuffer(parts, 0, &frame, sizeof(frame));
         auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Far air"});
         pass.SetPipeline(runs.far);

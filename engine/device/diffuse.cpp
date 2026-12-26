@@ -488,6 +488,8 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         put(words, info, fieldEye, std::bit_cast<Word>(detail::DIFFUSE_SPACING));
         for (unsigned k = 0; k < 4; ++k)
             put(words, info + 4 + 4 * k, distantLight[k], 0);
+        const auto& heaven = effects.openSky;
+        packet.distantWord = heaven.enabled() ? info + 4 : 0;
         // For OcclusionQuality::traced. Animated meshes start at the last word.
         const auto bright = [](vec3 c) { return glm::dot(c, vec3(.2126f, .7152f, .0722f)); };
         put(words, info + 20, lighting.direction, std::bit_cast<Word>(bright(lighting.radiance)));
@@ -500,7 +502,9 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         // When a cloud, a switch or a cut changes the main lights by a quarter at once, renew every
         // level on each frame for a while. A slow sunset keeps the usual pace.
         if (leads) {
-            const vec3 sum = lighting.radiance + lighting.ambient + lighting.pointIntensity + distantLight[0];
+            // An open sky follows its sun. Its own brightness here is an estimate.
+            const vec3 distant = heaven.enabled() ? vec3(float(detail::skyGlow(heaven, render::detail::skyHeight(heaven.air, fieldEye.y)))) : distantLight[0];
+            const vec3 sum = lighting.radiance + lighting.ambient + lighting.pointIntensity + distant;
             const float now = sum.x + sum.y + sum.z;
             if (!first && std::abs(now - fieldLight) > .25f * std::max(now, fieldLight))
                 fieldHaste = 24;
@@ -568,6 +572,14 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
                                  lighting.direction, vec3(effects.environmentScale), glm::floor(fieldEye / detail::DIFFUSE_SPACING + .5f)})
                 for (unsigned axis = 0; axis < 3; ++axis)
                     mix(std::bit_cast<Word>(k[axis]));
+            if (heaven.enabled()) {
+                static_assert(sizeof(heaven.air) % 4 == 0);
+                std::array<Word, sizeof(heaven.air) / 4> air;
+                std::memcpy(air.data(), &heaven.air, sizeof(heaven.air));
+                std::ranges::for_each(air, mix);
+                if (heaven.clouds.cover > 0) // They move all the time.
+                    mix(fieldUpdate);
+            }
             for (unsigned i = 0; i < words[start + 7]; ++i)
                 for (unsigned k = 0; k < 12; ++k)
                     mix(words[words[start + 32 + i] + k]);

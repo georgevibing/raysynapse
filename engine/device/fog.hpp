@@ -285,6 +285,12 @@ inline AirTable airTable(std::uint64_t froxels, const std::array<std::uint64_t, 
     t.bytes = 8 * at;
     return t;
 }
+// What the volume starts with before any pass writes froxels.
+inline std::array<std::uint32_t, fogHeaderWords> airHeader(const AirTable& table) {
+    std::array<std::uint32_t, fogHeaderWords> words{table.bits};
+    std::ranges::copy(table.at, words.begin() + fogHeaderWords - airParts);
+    return words;
+}
 
 // The mean radiance of an environment over the whole sphere, from its irradiance tile. The mean
 // of irradiance / pi over all normals equals the mean radiance, so the fog scatters the sky as
