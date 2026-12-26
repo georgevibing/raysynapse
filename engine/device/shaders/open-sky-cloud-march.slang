@@ -111,7 +111,6 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
     float2 l=cloudLevels();
     float left=1., t=span.x, first=1e4, weights=0., places=0., flash=0.;
     float3 light=0, behind=0, source=0; float flare=0., since=0., aged=1.;
-    float coarse=foot*max(1.,lamp.rebuilt.x/lamp.trace.x); // As far as rays lie apart.
     int live=int(lamp.march.w), used=0;
     CloudWay way; way.low=span; way.ice=float2(0,-1); cloudStorms=0u;
     [branch] if(cloud.reach.w>0.) {
@@ -133,11 +132,11 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
     float3 anchor=cloudAnchor(), sun=lamp.toLight.xyz;
     [loop] for(int i=0;i<500;++i) {
         // Late steps grow, as those of a wide lens do, so that nobody runs out of looks before the end of the way.
-        float ds=cloudStride(t), late=max(used-.6*steps,.3*(i-300)), width=max(coarse*t,.012);
+        float ds=cloudStride(t), late=max(used-.6*steps,.3*(i-300)), width=max(foot*t,.012);
         float least=.7*(ds+(.003+.0037*t)*lamp.march.y*(exp2(max(0.,late)/(.1*steps))-1.));
         float3 p;
         if(state==SUN) {
-            p=q+sun*(k<live ? at+.5*longer : max(.3,2.*at)); width=max(coarse*s,max(.012,.5*longer));
+            p=q+sun*(k<live ? at+.5*longer : max(.3,2.*at)); width=max(foot*s,max(.012,.5*longer));
         } else {
             if(t>=span.y || left<.01 || used>=steps) break;
             s=t;
