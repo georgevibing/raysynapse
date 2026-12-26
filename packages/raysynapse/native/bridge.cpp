@@ -601,8 +601,12 @@ class Renderer : public package::Scenery {
         updateScenery(input.camera, height);
         (void)stage.sync(both);
         drawScenery(p, passed, lights.size());
+        auto fx = possible();
+        // Automatic exposure adapts with the time of the game, unless the game gives another.
+        if (fx.exposure.seconds == 0)
+            fx.exposure.seconds = passed;
         passed = 0;
-        p.draw(input, lighting, possible(), stage.policy());
+        p.draw(input, lighting, fx, stage.policy());
     }
 
     Address pick(float u, float v) {

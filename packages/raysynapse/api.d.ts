@@ -1114,8 +1114,8 @@ export declare class Model {
     readonly notes: readonly string[];
     /** False after {@link unload}. */
     get loaded(): boolean;
-    /** A material by name. Change its fields at any time. Every copy of the model shows it. */
-    material(name: string): Material;
+    /** A material by name, or the first one. Change its fields at any time. Every copy of the model shows it. A shape or mesh of yours has one, `surface`. */
+    material(name?: string): Material;
     /** Give a material another picture. The promise settles when the picture is in place. */
     setTexture(material: string, image: ImageSource, slot?: TextureSlot): Promise<void>;
     /**
@@ -2653,7 +2653,7 @@ export declare class Renderer {
      * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz`,
      * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
      */
-    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files, pages, signal }?: LoadOptions): Promise<Model>;
+    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, options?: LoadOptions): Promise<Model>;
     /** Make a model from your own vertices. */
     createMesh(input: MeshInput): Model;
     /** Make a model of a simple shape around the origin, such as `createShape('box', { size: [2, 1, 1] })`. */
@@ -2678,7 +2678,7 @@ export declare class Renderer {
      * Load a level that was laid out in Blender: its objects, lamps, sun, cameras, film shots and custom
      * properties. Takes a `.glb` with the export settings of docs/levels.md, or a pack made by the command line tools.
      */
-    loadLevel(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, lights, sun, pages, signal }?: LevelOptions): Promise<SceneLevel>;
+    loadLevel(source: string | URL | ArrayBuffer | Uint8Array | Blob, options?: LevelOptions): Promise<SceneLevel>;
     /** Change the sky and the light it gives. The old one stays until the new one is ready. */
     setSky(sky: SkySource, options?: SkyOptions): Promise<void>;
     /** Flat, bright surfaces that light the room around them. An empty list switches them off. */
@@ -3166,7 +3166,7 @@ export interface SkyGradient {
     readonly horizon?: Vec3;
     readonly ground?: Vec3;
 }
-/** Linear RGB radiance, three numbers a pixel, twice as wide as high. The first row is straight up. */
+/** Linear RGB radiance, three numbers a pixel, twice as wide as high. The first row is straight up. The middle column is the view along -Z, and +X lies to the right of it. */
 export interface SkyPixels {
     readonly width: number;
     readonly height: number;
