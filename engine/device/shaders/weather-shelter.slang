@@ -64,8 +64,8 @@ float shelterMask(Shelter s,float2 q) {
     }
     return lerp(lerp(v.x,v.y,f.x),lerp(v.z,v.w,f.x),f.y);
 }
-// The same for a surface. Wind stirs what falls, so the edge is wider the higher the roof above, up to a metre. `lift`
-// metres keep a surface from sheltering itself, and `face` is the way that it looks.
+// The same for a surface. Wind stirs what falls, so the edge is wider the more it blows and the higher the roof above, up
+// to two metres. `lift` metres keep a surface from sheltering itself, and `face` is the way that it looks.
 float shelterOpen(Shelter s,float3 p,float lift,float3 face) {
     float2 q=shelterPlace(s,p)-.5;
     float n=float(s.across), border=saturate(.125*min(min(q.x,q.y),min(n-1.-q.x,n-1.-q.y)));
@@ -81,7 +81,7 @@ float shelterOpen(Shelter s,float3 p,float lift,float3 face) {
     if(low>p.y+lift) return 1.-border;
     if(face.y>.5 && p.y-low<SHELTER_LEVEL+.05) return lerp(1.,shelterMask(s,q),border);
     // Down a wall the edge is a level line, and further out is higher up. It is wet from there on, over some centimetres.
-    float reach=clamp(s.scale*n*(.18+.09*above),1.,7.), sum=0.;
+    float reach=clamp(s.scale*n*(.2+.12*above)*(1.+2.*length(s.lean)),1.,7.), sum=0.;
     [branch] if(abs(face.y)<.5) sum=shelterTap(s,q+face.xz*(.4*reach),p.y+lift,4.);
     else {
         // Browsers count the turns of a loop on Metal, which costs more than what is in this one.
