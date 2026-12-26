@@ -549,7 +549,7 @@ void reading() {
     scene.vertices.resize(5000);
     scene.deform.firstVertex = 1000, scene.deform.firstDraw = 1;
     scene.indices = {0, 1, 2, 1000, 1001, 4999, 1000, 1001, 1002, 3000, 3001, 3004};
-    scene.draws = {{0, 0, 0, 3}, {0, 0, 3, 3}, {0, 0, 9, 3}};
+    scene.draws = {{0, 0, 0, 3, {}, {}}, {0, 0, 3, 3, {}, {}}, {0, 0, 9, 3, {}, {}}};
     gpu::detail::PoseNeed reads;
     render::SkinNeed need;
     using Runs = std::vector<render::SkinRun>;
@@ -558,13 +558,13 @@ void reading() {
     require(!need.all && need.runs.empty(), "Nobody looks");
     reads.begin(scene, nullptr);
     reads.add(scene, 0, scene.draws[0]);
-    reads.add(scene, 1, {0, 0, 6, 3});
+    reads.add(scene, 1, {0, 0, 6, 3, {}, {}});
     reads.add(scene, 2, scene.draws[2]);
     reads.end(need);
     require(!need.all && need.runs == Runs{{0, 3}, {2000, 5}}, "The simpler version of one and all of the other");
     reads.begin(scene, nullptr);
     reads.add(scene, 1, scene.draws[1]);
-    reads.add(scene, 1, {0, 0, 6, 3});
+    reads.add(scene, 1, {0, 0, 6, 3, {}, {}});
     reads.end(need);
     require(need.runs == Runs{{0, 4000}}, "The larger version has the vertices of both");
     // Another mesh in its place.
@@ -572,11 +572,11 @@ void reading() {
     const render::SceneEdit::Range triangles{6, 3};
     reads.edited({.indices = {&triangles, 1}});
     reads.begin(scene, nullptr);
-    reads.add(scene, 1, {0, 0, 6, 3});
+    reads.add(scene, 1, {0, 0, 6, 3, {}, {}});
     reads.end(need);
     require(need.runs == Runs{{1, 500}}, "An edit is read again");
     reads.begin(scene, nullptr);
-    reads.add(scene, 1, {0, 0, 12, 3});
+    reads.add(scene, 1, {0, 0, 12, 3, {}, {}});
     reads.end(need);
     require(need.all, "Triangles that are gone need everything");
     scene.deform.firstVertex = 3002;
@@ -588,7 +588,7 @@ void reading() {
     scene.deform.firstVertex = 0, scene.deform.firstDraw = 0;
     scene.vertices.resize(1000 * 1000), scene.indices.clear(), scene.draws.clear();
     for (std::uint32_t i = 0; i < 1000; ++i) {
-        scene.draws.push_back({0, 0, 3 * i, 3});
+        scene.draws.push_back({0, 0, 3 * i, 3, {}, {}});
         for (std::uint32_t k = 0; k < 3; ++k)
             scene.indices.push_back(1000 * i + k);
     }
@@ -612,7 +612,7 @@ void arriving() {
     for (std::uint32_t i = 0; i < bodies; ++i) {
         const std::uint32_t first = 1 + i * corners;
         actors.push_back({std::span(scene.vertices).subspan(first, corners), weights, 1, first});
-        scene.draws.push_back({0, 0, i * indices, indices});
+        scene.draws.push_back({0, 0, i * indices, indices, {}, {}});
         for (std::uint32_t k = 0; k < indices; ++k) // The simpler version uses the first hundred.
             scene.indices.push_back(first + k % 100);
     }
@@ -634,7 +634,7 @@ void arriving() {
     // One draw with many versions in turn remembers the last ones and is right about all.
     for (std::uint32_t k = 0; k < 50; ++k) {
         reads.begin(scene, &setup);
-        reads.add(scene, 0, {0, 0, 3 * k, 3});
+        reads.add(scene, 0, {0, 0, 3 * k, 3, {}, {}});
         reads.end(need);
         require(need.runs.size() == 1 && need.runs[0].count <= 100, "Each version is read");
     }

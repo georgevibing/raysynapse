@@ -119,7 +119,7 @@ Save this as `film.json` beside the game. It presses Enter, which starts the fil
 { "fps": 24, "size": [1920, 1080], "steps": [{ "wait": 1 }, { "record": "intro", "steps": [{ "press": "enter" }, { "wait": 8 }] }] }
 ```
 
-Then run `./dev shot --input film.json --out film`. The game moves by exactly 1/24 of a second a picture, however long a picture takes, so nothing stutters. The answer names the folder and the [ffmpeg](https://ffmpeg.org) command that makes an `.mp4` of it. For finer edges record at twice the size and add `-vf scale=iw/2:ih/2` to that command. Every other step is in the [script format](agents.md#input-script-format).
+Then run `./dev shot --input film.json --out film`. The game moves by exactly 1/24 of a second a picture, however long a picture takes, so nothing stutters. The answer names the folder and the [ffmpeg](https://ffmpeg.org) command that makes an `.mp4` of it. For finer edges record at twice the size and add `-vf scale=iw/2:ih/2` to that command. Every other step is in the [script format](agent-json.md#input-script-format).
 
 ## Cost
 

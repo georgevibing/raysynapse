@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>html, body { margin: 0; height: 100%; background: #222 } canvas { display: block; width: 100%; height: 100% }</style>
+<canvas></canvas>
+<script type="module">
+import { createRenderer } from './-raysynapse/dist/index.js';
+const file = new URLSearchParams(location.search).get('file'), round = (values) => values.map((value) => Number(value.toFixed(3)));
+const renderer = await createRenderer({ canvas: document.querySelector('canvas'), quality: 'high', sky: { top: [0.5, 0.55, 0.62], horizon: [0.8, 0.82, 0.85], ground: [0.25, 0.25, 0.25] }, lighting: { direction: [-0.5, 0.9, 0.7], radiance: [3, 2.9, 2.7] } });
+const model = await renderer.load(encodeURIComponent(file)), box = model.bounds() ?? { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] };
+const size = box.max.map((value, axis) => value - box.min[axis]), middle = box.max.map((value, axis) => (value + box.min[axis]) / 2), tall = Math.max(size[1], 1e-4), wide = Math.max(size[0], size[2], 1e-4), most = Math.max(...size);
+globalThis.found = {
+  size: round(size), low: round(box.min), high: round(box.max), animated: model.animated, joints: [...model.joints], notes: [...model.notes],
+  clips: model.clips.map(({ name, seconds }) => ({ name, seconds: Number(seconds.toFixed(2)) })),
+  materials: model.materials.map((name) => { const { base, roughness, metallic } = model.material(name); return { name, base: round([...base].slice(0, 3)), roughness: Number(roughness.toFixed(2)), metallic: Number(metallic.toFixed(2)) }; }),
+  origin: Math.abs(box.min[1]) < tall * 0.03 ? 'at its feet, so y 0 stands on the ground' : Math.abs(middle[1]) < tall * 0.05 ? `in its middle, so y ${(-box.min[1]).toFixed(2)} stands on the ground` : `${Math.abs(box.min[1]).toFixed(2)} m ${box.min[1] < 0 ? 'above its lowest point' : 'below it'}, so y ${(-box.min[1]).toFixed(2)} stands on the ground`,
+  hint: most > 60 ? 'Very large. A file in centimetres needs scale 0.01' : most < 0.03 ? 'Very small. Check its unit, or give it a scale' : '',
+};
+// In a row on the ground: the front, the left side, the back and a person. The gaps follow the size.
+const gap = wide * 1.35 + 0.02 * most, shown = most > 0.15; // Beside a small thing a person only takes the room.
+const ground = renderer.createShape('box', { size: [most * 60 + 60, 0.02, most * 60 + 60], material: { base: [0.32, 0.32, 0.33, 1], roughness: 0.9 } });
+renderer.spawn(ground, { position: [0, -0.01, 0] });
+[0, -Math.PI / 2, Math.PI].forEach((turn, i) => {
+  const [c, s] = [Math.cos(turn), Math.sin(turn)], one = renderer.spawn(model, { position: [(i - 1) * gap - (middle[0] * c + middle[2] * s), -box.min[1], -(middle[2] * c - middle[0] * s)] });
+  one.rotation.setAxisAngle([0, 1, 0], turn);
+});
+let right = gap * 1.5;
+if (shown) {
+  const body = renderer.createShape('capsule', { radius: 0.2, length: 1.1, material: { base: [0.12, 0.35, 0.7, 1], roughness: 0.6 } }), head = renderer.createShape('sphere', { radius: 0.13, material: { base: [0.12, 0.35, 0.7, 1], roughness: 0.6 } });
+  right += 0.35;
+  renderer.spawn(body, { position: [right, 0.75, 0] });
+  renderer.spawn(head, { position: [right, 1.67, 0] });
+  right += 0.35;
+}
+const left = -gap * 1.5, high = Math.max(tall, shown ? 1.8 : 0), centre = [(left + right) / 2, high * 0.47, 0], view = innerWidth / innerHeight, need = Math.max(high * 1.25, ((right - left) * 1.06) / view), far = need / 2 / Math.tan(0.175) + size[2] / 2;
+renderer.camera.fov = 0.35;
+renderer.camera.near = Math.max(0.01, far * 0.02);
+renderer.camera.position = [centre[0], centre[1] + far * 0.2, far];
+renderer.camera.target = centre;
+renderer.start(() => {});
+</script>

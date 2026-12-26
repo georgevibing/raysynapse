@@ -55,7 +55,7 @@ struct Settings {
 
 // What the pipeline is built with. Everything else changes from frame to frame.
 constexpr std::array reserved{"width", "height", "samples", "reversed", "scale", "fog", "volumes", "ao", "contact", "probes", "mirrors", "planes",
-                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines", "yard", "cloth", "mountains", "weather", "card"};
+                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines", "yard", "cloth", "seeing", "mountains", "weather", "card"};
 
 struct Check {
     fs::path shaders;
@@ -69,7 +69,7 @@ struct Check {
     unsigned width = 960, height = 540;
     std::string said;
 
-    bool yard = false, cloth = false;
+    bool yard = false, cloth = false, seeing = false;
 
     explicit Check(fs::path programs, bool debugLayer = false, bool processor = false, bool traced = false)
         : shaders(std::move(programs)), debug(debugLayer), software(processor), trace(traced) { build(); }
@@ -132,6 +132,14 @@ struct Check {
             (void)b.mesh(peak, dark, at({side - .045f * away, .05f * away, -away}, {.05f * away, .1f * away, .05f * away}));
             (void)b.mesh(peak, snow, at({side + .045f * away, .05f * away, -away}, {.05f * away, .1f * away, .05f * away}));
         }
+        if (seeing) { // A sheet that shows what is behind it, so nothing of it may be seen, and a pool.
+            render::Material sheet{.name = "Sheet", .base = {1, 1, 1, 1}, .roughness = 1};
+            sheet.doubleSided = true, sheet.shader = 0;
+            auto pool = sheet;
+            pool.name = "Pool", pool.parameters = {9, 0, 0, 0};
+            (void)b.mesh(flat, b.material(sheet), at({0, 3, 3}, {7, 5, 1}));
+            (void)b.mesh(flat, b.material(pool), at({6, .5f, 4}, {4, 1, 4}) * lying);
+        }
         // A wall and a roof, for shade that only the sky lights.
         (void)b.mesh(cube, white, at({-9, 1.5f, -2}, {.2f, 3, 6}));
         (void)b.mesh(cube, white, at({-7.5f, 3, -2}, {3, .2f, 6}));
@@ -145,8 +153,8 @@ struct Check {
         if (pipeline && wanted == made)
             return;
         pipeline.reset(); // One pipeline per window.
-        if (yard != (s("yard") != 0) || cloth != (s("cloth") != 0) || landed != (s("mountains") != 0) || card != s("card")) {
-            yard = s("yard") != 0, cloth = s("cloth") != 0, landed = s("mountains") != 0, card = s("card");
+        if (yard != (s("yard") != 0) || cloth != (s("cloth") != 0) || seeing != (s("seeing") != 0) || landed != (s("mountains") != 0) || card != s("card")) {
+            yard = s("yard") != 0, cloth = s("cloth") != 0, seeing = s("seeing") != 0, landed = s("mountains") != 0, card = s("card");
             build();
         }
         width = unsigned(s("width", 960)), height = unsigned(s("height", 540));
@@ -175,6 +183,8 @@ struct Check {
             q.sunCascades = unsigned(s("cascades", 3)), q.sunDistance = landed ? 900.f : 60.f, q.pageSize = 1024;
         if (s("baked"))
             q.environment = &light;
+        if (seeing)
+            q.shaders = {"behind"};
         q.sampleCutouts = s("cutouts");
         q.jointFiltering = s("joint");
         q.differentialMotion = s("motion");

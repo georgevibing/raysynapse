@@ -264,11 +264,14 @@ else if (way === '--light' && rest.length > 0) {
   const visitor = async (fresh, use) => {
     if (fresh || !page) {
       await close?.();
-      await new Promise((ready, fail) => { visit(rest[0], (opened) => new Promise((done) => { page = opened, close = done, ready(); })).catch(fail); });
+      await new Promise((ready, fail) => {
+        const over = visit(rest[0], (opened) => new Promise((done) => { page = opened, close = () => (done(), over), ready(); }));
+        over.catch(fail);
+      });
     }
     await use(page);
   };
-  try { await deckOf(visitor); } finally { close?.(); }
+  try { await deckOf(visitor); } finally { await close?.(); }
 } else if (way === '--windows' && rest.length >= 2) await onWindows(...rest);
 else if (way === '--web' && rest.length > 2) {
   const [player, out, ...names] = rest;

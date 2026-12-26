@@ -28,8 +28,8 @@ const MISSING = {
 
 // Which quality to start with, from what the browser reports about the device. Nothing is
 // measured here, so the page also lets the player choose. device is { adapter, agent, memory,
-// touch }: the adapter from check(), navigator.userAgent, navigator.deviceMemory in gigabytes
-// where the browser has it, and whether the main pointer is a finger.
+// cores, touch }: the adapter from check(), navigator.userAgent, what computer() found
+// and whether the main pointer is a finger.
 export function suggest(device) {
   const info = device.adapter?.info ?? {};
   const kind = family(device.agent ?? '');
@@ -159,6 +159,10 @@ export function renderSize({ width, height, ratio = 1, tier = 'high', limit = 81
   const side = (length) => Math.max(16, Math.min(limit, Math.round(length * scale) || 0));
   return { width: side(width), height: side(height) };
 }
+
+// What the browser says about the computer, as startTier() and suggest() take it. Brave hands out random numbers
+// for both, so that nobody is tracked by them. A fast computer would start low, so there they count as unknown.
+export const computer = (navigator) => (navigator.brave ? {} : { memory: navigator.deviceMemory, cores: navigator.hardwareConcurrency });
 
 // The preset a new player starts with, from what the device reports. Nothing here reads a
 // graphics card or browser name. limits are the adapter's, since a device

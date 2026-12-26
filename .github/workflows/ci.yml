@@ -427,6 +427,43 @@ jobs:
           path: out/npm/*-npm.tgz
           retention-days: 7
 
+  # The same file as people install it on Windows: the commands for people and agents, a new game, and a browser that they start.
+  typescript-windows:
+    name: TypeScript package on Windows
+    needs: typescript-package
+    if: github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Set up the compiler that the tests use
+        uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288
+        with:
+          version: 12.29.0
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Take the package of this commit
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: raysynapse-npm
+          path: out/npm
+
+      - name: Test the commands
+        run: node --test packages/raysynapse/cli.test.mjs
+
+      - name: Install it, make a new game, bundle it and take a picture
+        shell: bash
+        run: node packaging/npm.mjs check out/npm/*-npm.tgz --play
+
   # Parked: Linux Chromium SwiftShader software WebGPU currently loses the graphics device
   # after 3-7 frames (see docs/roadmap.md#parked-issues). Run manually via workflow_dispatch
   # only so pushes/PRs cannot turn red and cannot report a false pass.

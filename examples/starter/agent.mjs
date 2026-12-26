@@ -18,7 +18,8 @@ import {
 } from '../../tools/toolchain.mjs';
 import { defaultBasisCacheDir } from '../../engine/assets/basis.mjs';
 import { findBrowser, hasLinuxHardwareGpu, killProcessTree, registerCleanup, runWebScript, runWebSmoke } from './browser.mjs';
-import { comparePngFiles } from './compare.mjs';
+import { judge, lightOf } from '../../packages/raysynapse/cli/judge.mjs';
+import { comparePngFiles, decodePng } from './compare.mjs';
 import {
   CODES,
   MAX_PROBLEMS,
@@ -717,6 +718,17 @@ function parseD3D12DebugMessages(stderr) {
   return problems;
 }
 
+// What a picture is like in numbers, and what looks wrong about them. Never the reason for a failure: a night is dark on purpose.
+export function lookAt(screenshot) {
+  if (!screenshot || !existsSync(screenshot)) return {};
+  try {
+    const { data } = decodePng(readFileSync(screenshot)), light = lightOf(data, Math.max(1, Math.floor(data.length / 4 / 60000)));
+    return { light, hints: judge(light) };
+  } catch {
+    return {}; // The missing or broken picture is a problem of its own already.
+  }
+}
+
 function prettyFormatStateFile(filePath) {
   if (!existsSync(filePath)) return false;
   try {
@@ -995,7 +1007,7 @@ export async function runCheck(project, context, options = {}) {
       }
       if (!firstLog && run.log) firstLog = run.log;
       extraDropped += run.dropped ?? 0;
-      players[target] = { ...run, durationMs: Date.now() - t0 };
+      players[target] = { ...run, ...lookAt(run.screenshot), durationMs: Date.now() - t0 };
       if (!run.ok) topSummaryProblems.push(playerPointerProblem(target, run.stage, run.problems, run.dropped ?? 0));
     }
 
@@ -1215,7 +1227,7 @@ export async function runShot(project, context, options = {}) {
             // Unreadable state already handled above.
           }
         }
-        shots.push({ name, frame: i + 1, screenshot, state: stateFile, game });
+        shots.push({ name, frame: i + 1, screenshot, state: stateFile, ...lookAt(screenshot), game });
       }
     }
     for (const { picture } of compiled.frames)
@@ -1307,7 +1319,7 @@ export function formatCheckText(report) {
     if (p.ok) {
       const sw = p.softwareAdapter ? ' [software WebGPU; timings not hardware-representative]' : '';
       lines.push(`${target}: ok (${p.frames} frames, median ${p.medianMs} ms, worst ${p.worstMs} ms)${sw}`);
-      if (p.screenshot) lines.push(`  PNG:   ${p.screenshot}`);
+      if (p.screenshot) lines.push(`  PNG:   ${p.screenshot}`, ...(p.hints ?? []).map((hint) => `         ${hint}`));
       if (p.state) lines.push(`  State: ${p.state}`);
     } else {
       lines.push(`${target}: FAILED at stage "${p.stage}"`);
@@ -1337,7 +1349,7 @@ export function formatShotText(report) {
   }
   const sw = report.softwareAdapter ? ' [software WebGPU; timings not hardware-representative]' : '';
   const lines = [`shot (${report.target}): ok (${report.frames} frames, median ${report.medianMs} ms, worst ${report.worstMs} ms)${sw}`];
-  for (const s of report.shots) lines.push(`  ${s.name} (frame ${s.frame}): ${s.screenshot}  ${s.state}`);
+  for (const s of report.shots) lines.push(`  ${s.name} (frame ${s.frame}): ${s.screenshot}  ${s.state}`, ...(s.hints ?? []).map((hint) => `    ${hint}`));
   for (const f of report.films ?? []) lines.push(`  ${f.name}: ${f.pictures} pictures, ${f.seconds} s at ${f.fps} a second in ${f.folder}\n  Make a video with ffmpeg: ${f.video}`);
   return lines.join('\n');
 }

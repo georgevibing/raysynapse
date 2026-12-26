@@ -1,4 +1,4 @@
-import { Camera } from './camera.js';
+import { Camera, type Look } from './camera.js';
 import { Cameras } from './cameras.js';
 import { Debug } from './debug.js';
 import { renderSize, tuner } from './device-support.js';
@@ -9,8 +9,9 @@ import { readImage, type Pixels } from './images.js';
 import { Lights, Model, SceneObject, type Light, type SpawnOptions } from './objects.js';
 import { enums, type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
 import { assign, makeView, snapshot } from './options.js';
-import { daylight, effectsOf, levels, look, reserved, wideMaps } from './presets.js';
+import { bouncesWith, daylight, effectsOf, levels, look, reserved, wideMaps } from './presets.js';
 import { Profiler, readMemory, type MemoryReport } from './profiler.js';
+import { forget, register } from './registry.js';
 import { draftGround, Fires, Level as SceneLevel, Terrain, type Fire, type FireOptions, type LevelOptions, type TerrainOptions } from './scenery.js';
 import { groupsFor } from './shaders.js';
 import { applySky, type SkyOptions, type SkySource } from './sky.js';
@@ -177,6 +178,12 @@ const floats = (value: Float32Array | readonly number[] | undefined, name: strin
   return out;
 };
 
+/** Name the first number that a mesh cannot have. */
+const strange = (values: Float32Array | null, name: string, size: number, most: number): string | null => {
+  const at = values?.findIndex((value) => !(value <= most && value >= (name === 'colours' ? 0 : -most))) ?? -1;
+  return at < 0 ? null : `${name} of vertex ${Math.floor(at / size)} has the number ${values![at]}${name === 'colours' ? '. A colour goes from 0 to 1. For something that shines, set emissive in its material' : ''}`;
+};
+
 const fetchFile = async (source: string | URL | ArrayBuffer | Uint8Array | Blob, name: string | undefined, kind: string, signal?: AbortSignal): Promise<{ address: string | null; title: string; bytes: Uint8Array; magic: string }> => {
   const address = typeof source === 'string' || source instanceof URL ? String(source) : null;
   const title = name ?? (address ? decodeURIComponent(address.split(/[?#]/)[0]!.split('/').at(-1)!) || address : source instanceof Blob && 'name' in source ? String(source.name) : kind);
@@ -221,6 +228,9 @@ export class Renderer {
   readonly _inside: {
     readonly native: Native; readonly moved: SceneObject[]; readonly touch: () => void;
     remove(id: number): void; unload(model: Model, id: number): void; forget(models: readonly Model[]): void;
+    /** For cli/page.js: whether something is still on its way to the picture, a place to look from that the game does not know of, frames that
+     *  only play, and one level instead of 'auto', so that a busy computer changes no picture. */
+    busy(): boolean; begun(): boolean; look(from: Look | null): void; rest(on: boolean): void; steady(level: Level | null): void;
   };
 
   readonly #native: Native;
@@ -236,6 +246,12 @@ export class Renderer {
   readonly #refused = new Set<string>();
   readonly #reported = new Set<string>();
   readonly #penumbra: number;
+  /** Whether a level may use bounce light. */
+  #bounce = true;
+  /** Whether the level chose how the picture is exposed, not the game. */
+  #meters = true;
+  #rests = false; // Frames play without a picture, and a cut among them waits for the next picture.
+  #cutWaits = false;
   #level: Level;
   #auto: ReturnType<typeof tuner> | null;
   #sun: SunShadows = {};
@@ -255,6 +271,7 @@ export class Renderer {
   #height = 16;
   #centre: Vector3Tuple | null = null;
   #ground = false; // Whether terrain with layers was made.
+  #loading = 0; // Models, levels and skies on their way.
 
   private constructor(options: RendererOptions, started: Started, native: Native, ending: { ending: boolean; done: Promise<void> }) {
     const touch = (): void => { this.#touched = true; };
@@ -276,6 +293,11 @@ export class Renderer {
         this._inside.forget([model]);
       },
       forget: (models) => { for (const [key, object] of this.#objects) if (models.includes(object.model)) this.#objects.delete(key); },
+      begun: () => this.#started,
+      busy: () => !this.#started || this.#preparing || this.#loading > 0 || !!this.#missing().length || (this.stats.images?.waiting ?? 0) > 0,
+      look: (from) => { this.camera._look = from; this.camera.cut(); },
+      rest: (on) => { this.#rests = on; },
+      steady: (level) => { if (level || this.#auto) this.setQuality(level ?? this.support.quality); },
     };
     const root = <K extends keyof Structs>(struct: K, name: string): Structs[K] => {
       const at = native.run('root', name);
@@ -301,15 +323,21 @@ export class Renderer {
       native.run('useBudget');
     }
     assign(this.#quality, reserved);
+    // Made at once where the level draws with it. Another level asks for it later.
+    this.#bounce = bouncesWith(options.pipeline);
+    this.#quality.diffuseGrid = this.#bounce && levels[this.#level].bounceLight;
     assign(this.#quality, options.pipeline);
     assign(this.lighting, daylight);
     assign(this.lighting, options.lighting);
     assign(this.effects, look);
-    for (const [path, value] of effectsOf(this.#level, this.#penumbra)) this.#setEffect(path, value);
+    for (const [path, value] of effectsOf(this.#level, this.#penumbra, this.#bounce)) this.#setEffect(path, value);
     if (options.effects) {
-      const { finish, ...rest } = options.effects;
+      const { finish, exposure, ...rest } = options.effects;
       assign(this.effects, rest);
-      if (finish) assign(this.effects.finish, finish); // Keep the look for fields that are not given.
+      // Keep the look for fields that are not given.
+      if (finish) assign(this.effects.finish, finish);
+      if (exposure) assign(this.effects.exposure, exposure);
+      this.#meters = exposure?.mode === undefined;
     }
     let settle!: () => void, broke!: (error: unknown) => void;
     this.ready = new Promise<void>((done, failed) => { [settle, broke] = [done, failed]; });
@@ -352,10 +380,12 @@ export class Renderer {
       started = await takeDevice();
       signal?.throwIfAborted();
       const draws = options.sky !== null && (options.skyOptions?.visible ?? options.sky !== undefined);
-      preload(groupsFor({ ...reserved, ...options.pipeline } as Partial<Quality>, draws), assetBase);
+      const level = options.quality === undefined || options.quality === 'auto' ? started.support.quality : options.quality;
+      preload(groupsFor({ ...reserved, diffuseGrid: bouncesWith(options.pipeline) && levels[level].bounceLight, ...options.pipeline } as Partial<Quality>, draws), assetBase);
       native = await Native.create(started.device, canvas, options.animation !== 'cpu', assetBase);
       signal?.throwIfAborted();
       renderer = new Renderer(options, started, native, ending);
+      register(renderer);
       renderer.#finished = finished;
       await applySky(native, options.sky === undefined ? {} : options.sky, { visible: options.sky !== undefined, ...options.skyOptions }, assetBase, signal);
       await native.shaders(groupsFor(renderer.#quality, native.run('drawsSky')));
@@ -388,7 +418,8 @@ export class Renderer {
    * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz`,
    * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
    */
-  async load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files = [], pages, signal }: LoadOptions = {}): Promise<Model> {
+  load(source: string | URL | ArrayBuffer | Uint8Array | Blob, options: LoadOptions = {}): Promise<Model> { return this.#during(() => this.#load(source, options)); }
+  async #load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files = [], pages, signal }: LoadOptions): Promise<Model> {
     this.#alive();
     signal?.throwIfAborted();
     const { address, title, magic, ...read } = await fetchFile(source, name, 'model', signal);
@@ -410,8 +441,17 @@ export class Renderer {
     const name = input.name ?? 'mesh', positions = floats(input.positions, 'positions', 3)!, count = positions.length / 3;
     const indices = input.indices === undefined ? null : input.indices instanceof Uint32Array ? input.indices : Uint32Array.from(input.indices);
     this.#draft(input.material);
-    const id = this.#native.lend([positions, floats(input.normals, 'normals', 3, count), floats(input.uvs, 'uvs', 2, count), floats(input.colours, 'colours', 4, count), indices],
-      (p, n, u, c, i) => this.#native.run('createMesh', name, count, p!, n!, u!, c!, indices?.length ?? 0, i!));
+    const uvs = floats(input.uvs, 'uvs', 2, count), colours = floats(input.colours, 'colours', 4, count);
+    let id: number;
+    try {
+      id = this.#native.lend([positions, floats(input.normals, 'normals', 3, count), uvs, colours, indices],
+        (p, n, u, c, i) => this.#native.run('createMesh', name, count, p!, n!, u!, c!, indices?.length ?? 0, i!));
+    } catch (error) {
+      // The engine says that a number is wrong, but not which one.
+      const wrong = strange(positions, 'positions', 3, 1e12) ?? strange(uvs, 'uvs', 2, 1e12) ?? strange(colours, 'colours', 4, 1);
+      if (wrong) fail('option', `The mesh ${name} cannot be used: ${wrong}`);
+      throw error;
+    }
     this.#touched = true;
     return new Model(this, id, name);
   }
@@ -513,7 +553,8 @@ export class Renderer {
    * Load a level that was laid out in Blender: its objects, lamps, sun, cameras, film shots and custom
    * properties. Takes a `.glb` with the export settings of docs/levels.md, or a pack made by the command line tools.
    */
-  async loadLevel(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, lights = true, sun = true, pages, signal }: LevelOptions = {}): Promise<SceneLevel> {
+  loadLevel(source: string | URL | ArrayBuffer | Uint8Array | Blob, options: LevelOptions = {}): Promise<SceneLevel> { return this.#during(() => this.#loadLevel(source, options)); }
+  async #loadLevel(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, lights = true, sun = true, pages, signal }: LevelOptions): Promise<SceneLevel> {
     this.#alive();
     signal?.throwIfAborted();
     const { address, title, magic, ...read } = await fetchFile(source, name, 'level', signal);
@@ -548,14 +589,18 @@ export class Renderer {
   /** Change the sky and the light it gives. The old one stays until the new one is ready. */
   async setSky(sky: SkySource, options: SkyOptions = {}): Promise<void> {
     this.#alive();
-    await applySky(this.#native, sky, options, this.#base);
-    await this.#remake();
+    await this.#during(async () => {
+      await applySky(this.#native, sky, options, this.#base);
+      await this.#remake();
+    });
   }
   /** Flat, bright surfaces that light the room around them. An empty list switches them off. */
   async setIndirectSurfaces(surfaces: readonly Input<IndirectSurface>[]): Promise<void> {
     this.#alive();
     this.#list('IndirectSurface', 'surfacesAt', surfaces);
     if (!surfaces.length || this.#quality.indirectSurfaces) return;
+    // They replace the light that a level bounces off the scene.
+    if (this.#bounce) [this.#bounce, this.#quality.diffuseGrid, this.effects.diffuseLight] = [false, false, 'off'];
     this.#quality.indirectSurfaces = true;
     await this.#remake();
   }
@@ -652,13 +697,16 @@ export class Renderer {
     this.#flush();
     const pose = native.run('advance', seconds);
     if (pose) this.#report(new RaySynapseError('asset', pose));
-    const cut = this.camera._write(native, this.#width / this.#height);
+    const cut = this.camera._write(native, this.#width / this.#height) || this.#cutWaits;
+    this.#cutWaits = cut && this.#rests;
     this.#centreShadows();
     this.debug._show(seconds, again);
     const wrong = this.#fires.flush();
     if (wrong) this.#report(new RaySynapseError('option', wrong));
     if (this.#touched) this.#provide();
-    native.run('draw', this.#width, this.#height, cut, this.camera._shot);
+    // An exposure of the game wins over the meter of the level.
+    if (this.#meters && this.lighting.exposure !== 1) [this.#meters, this.effects.exposure.mode] = [false, 'manual'];
+    if (!this.#rests) native.run('draw', this.#width, this.#height, cut, this.camera._shot);
   }
   /** Set the size of the picture in pixels. Only with `resize: 'manual'`. */
   resize(width: number, height: number): void {
@@ -737,6 +785,7 @@ export class Renderer {
     this.stop();
     this.profiler.stop();
     this.#disposed = true;
+    forget(this);
     this.#ending.ending = true;
     this.#watch?.disconnect();
     this.#jobs = [];
@@ -756,6 +805,14 @@ export class Renderer {
   // ---- Inside ----
 
   #started = false;
+  async #during<T>(job: () => Promise<T>): Promise<T> {
+    ++this.#loading;
+    try {
+      return await job();
+    } finally {
+      --this.#loading;
+    }
+  }
   #alive(): void {
     if (this.#disposed) fail('disposed', 'This renderer was disposed. Make a new one with createRenderer');
     if (this.#lost) throw this.#lost;
@@ -804,8 +861,8 @@ export class Renderer {
   }
   #useLevel(next: Level): void {
     // Leave alone what the game changed since the last level was set.
-    const old = effectsOf(this.#level, this.#penumbra);
-    effectsOf(next, this.#penumbra).forEach(([path, value], i) => {
+    const old = effectsOf(this.#level, this.#penumbra, this.#bounce);
+    effectsOf(next, this.#penumbra, this.#bounce).forEach(([path, value], i) => {
       const [first, second] = path.split('.') as [string, string?], group = this.effects as unknown as Record<string, unknown>;
       const now = second ? (group[first] as Record<string, unknown>)[second] : group[first], before = old[i]![1];
       if (now === before || (typeof now === 'number' && Math.fround(now) === Math.fround(before as number))) this.#setEffect(path, value);

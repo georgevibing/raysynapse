@@ -1,6 +1,6 @@
 #pragma once
-// Opaque scene colour for transmissive materials (Quality::lobes), one per view at the view's
-// size, with a box-filtered mip chain for rough transmission. See lobes-mip.slang.
+// Opaque scene colour for transmissive materials (Quality::lobes) and for host shaders that look behind their
+// surface, one per view at the view's size, with a box-filtered mip chain. See lobes-mip.slang and behind.slang.
 #include "scene-pass.hpp"
 #include "timing.hpp"
 #include <algorithm>
@@ -23,13 +23,27 @@ struct SceneColour {
     };
     std::array<Binding, 3> samples;
     std::array<std::array<Binding, 3>, 2> travel; // One group per feedback write and AO read pair.
+    // How far the solid scene lies, for host shaders that look behind their surface. See behind-depth.slang.
+    Image distance;
+    wgpu::BindGroup measured;
+    std::array<Binding, 3> seen;
+    std::array<std::array<Binding, 3>, 2> glassSeen; // For glass whose host shader looks behind it too.
     unsigned width = 0, height = 0;
 
     [[nodiscard]] std::uint64_t bytes() const {
         std::uint64_t total = 0;
         for (unsigned i = 0; i < levels.size(); ++i)
             total += std::uint64_t(std::max(1u, width >> i)) * std::max(1u, height >> i) * 8;
-        return total;
+        return distance.texture ? total + std::uint64_t(width) * height * 4 : total;
+    }
+    void measure(const wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& state) const {
+        const auto target = attachment(distance.view);
+        const wgpu::RenderPassDescriptor desc{.label = "Distance of the solid scene", .colorAttachmentCount = 1, .colorAttachments = &target};
+        auto pass = beginPass(encoder, desc);
+        pass.SetPipeline(state);
+        pass.SetBindGroup(0, measured);
+        pass.Draw(3);
+        pass.End();
     }
     // Copy the view over the clear colour and downsample after the opaque pass.
     void encode(const wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& copy,

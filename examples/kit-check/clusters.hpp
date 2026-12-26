@@ -27,6 +27,8 @@ struct Check {
         bool smoke = false;  // Glass before smoke, which Pipeline::setVolumes draws in between with programs of its own.
         bool skin = false;   // Skin on the crowns and a clear coat on the rings, with the blur of skin.
         bool air = false;    // Probes, fog, ambient occlusion and a glossy ground that reflects.
+        bool sheet = false;  // A solid host surface before the models that shows what is behind it.
+        int lobes = 0;       // Glass rings and cloth crowns. 1 draws them as they are, 2 through a host shader that changes nothing.
         bool cuts = false;   // Objects of one material with a DrawStyle::cutoffScale each.
         int beside = 0;      // Pipeline::draw beside a target that looks from elsewhere. 1 keeps the window, 2 shows the target.
     };
@@ -53,6 +55,15 @@ struct Check {
             Policy::configure(id, material, style);
             if (material.cutoff > 0)
                 style.cutoffScale = id % 2 ? 4.f : 0.f;
+        }
+    };
+
+    // The sheet leaves no shadow.
+    struct Sheets : stage::Policy {
+        explicit Sheets(const stage::Policy& of) : Policy(of) {}
+        void configure(unsigned id, const render::Material& material, render::DrawStyle& style) const {
+            Policy::configure(id, material, style);
+            style.castsShadow &= material.shader < 0;
         }
     };
 
@@ -102,6 +113,13 @@ struct Check {
             painted.roughness = .5f, painted.coat = 1, painted.lobes.coatRoughness = .05f;
             leaves.roughness = .4f, leaves.lobes.scatter = 1, leaves.lobes.scatterDistance = {.03f, .012f, .006f};
         }
+        if (look.lobes) {
+            auto& glass = place->materials(ring)[0];
+            glass.lobes.transmission = .8f, glass.lobes.thickness = .1f, glass.roughness = .2f;
+            leaves.lobes.sheenColour = {.5f, .6f, .3f}, leaves.lobes.sheenRoughness = .4f;
+            if (look.lobes == 2)
+                glass.shader = leaves.shader = 0, glass.parameters = leaves.parameters = {1, 1, 1, 0};
+        }
         if (look.cuts)
             leaves.base.a = .5f, leaves.cutoff = .25f;
         if (look.wind)
@@ -116,6 +134,11 @@ struct Check {
         }
         if (look.board)
             (void)place->spawn(load("board", look.board - 1), glm::rotate(glm::translate(glm::mat4(1), {.2f, .3f, 1.8f}), .5f, {0, 1, 0}));
+        if (look.sheet) {
+            const auto sheet = load("plate");
+            place->materials(sheet)[0].shader = 0, place->materials(sheet)[0].doubleSided = true;
+            (void)place->spawn(sheet, glm::rotate(glm::translate(glm::mat4(1), {0, 1.5f, 3}), 1.5707963f, {1, 0, 0}));
+        }
         if (look.reveal)
             wall = place->spawn(load("plate"), glm::rotate(glm::translate(glm::mat4(1), {0, 1.5f, 3}), 1.5707963f, {1, 0, 0}));
     }
@@ -127,6 +150,10 @@ struct Check {
         q.virtualGeometry = look.most;
         if (look.wind)
             q.shaders = {"sway"};
+        if (look.sheet)
+            q.shaders = {"behind"};
+        if (look.lobes)
+            q.lobes = true, q.shaders = {"kept"};
         if (look.smoke)
             q.lobes = true, q.volumes = 1, q.volumeCells = 1u << 15;
         if (look.skin)
@@ -171,6 +198,8 @@ struct Check {
         view.cut = i == 0 || i == look.near;
         if (look.cuts)
             return pipeline->draw(view, l, e, Cuts(place->policy()));
+        if (look.sheet)
+            return pipeline->draw(view, l, e, Sheets(place->policy()));
         if (!look.target && !look.beside)
             return pipeline->draw(view, l, e, place->policy());
         const gpu::RenderTarget shape{.width = width, .height = height, .clearHint = {0, 0, 0, 1}};
@@ -227,6 +256,9 @@ struct Check {
         shot("target", {.target = true});
         shot("beside", {.beside = 1});
         shot("shown", {.beside = 2});
+        shot("sheet", {.sheet = true});
+        shot("lobes", {.lobes = 1});
+        shot("kept", {.lobes = 2});
         shot("reload", {.reloads = 5});
         shots.back().frames = 86; // With the two extra ones it ends at the same place of the jitter as the others.
         // The two models take 4.1 MiB. With less, the pieces that show come and go.
