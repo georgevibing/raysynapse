@@ -31,7 +31,7 @@ struct SkyFrame {
                       // scatters back, its share. See phaseHaze.
     float4 layers;    // Kilometres where the haze ends, 1/depth of that edge, haze in the free air above as a share of
                       // that at the sea, scattering of the thin dust 20 km up per kilometre.
-    float4 colour[3]; // Rows from light at the three wavelengths to the colours of the scene.
+    float4 colour[3]; // Rows from light at the three wavelengths to the colours of the scene. w of the first: see skyInside.
     float4 work;      // Strip of the milky way that is drawn, first row of repeated scattering that is due, how many.
     // The taste of a game, render::SkyLook. Neutral values change no bit. All colours in here scale light at the three
     // wavelengths, before skyColour.
@@ -202,18 +202,23 @@ float3 skyUnfold(float2 uv) {
     if(d.y<0.) d.xz=(1.-abs(p.yx))*float2(p.x<0. ? -1. : 1.,p.y<0. ? -1. : 1.);
     return normalize(d);
 }
-// Light at the three wavelengths in the colours of the scene. Called once, where light leaves the passes of the sky.
-// The reddest light of a sunset lies outside of what red, green and blue can mix. It keeps its brightness and hue.
-float3 skyColour(float3 light) {
-    float3 c=float3(dot(sky.colour[0].rgb,light),dot(sky.colour[1].rgb,light),dot(sky.colour[2].rgb,light));
+// Keeps a colour inside of what red, green and blue can mix, with its brightness and hue: the reddest light of a sunset
+// lies outside. Colours that a game made stronger bend before a channel runs out, or a sunset ends in a flat patch.
+float3 skyInside(float3 c) {
     float y=max(0.,dot(c,float3(.2126,.7152,.0722))), low=min(c.x,min(c.y,c.z));
+    [branch] if(sky.colour[0].w>0.) {
+        float knee=y*sky.colour[0].w;
+        return low<knee ? y+(c-y)*((y-knee*(.4+.6*exp((low-knee)/max(1e-30,.6*knee))))/max(1e-30,y-low)) : c;
+    }
     return low<0. ? max(0.,y+(c-y)*(y/max(1e-30,y-low))) : c;
+}
+// Light at the three wavelengths in the colours of the scene. Called once, where light leaves the passes of the sky.
+float3 skyColour(float3 light) {
+    return skyInside(float3(dot(sky.colour[0].rgb,light),dot(sky.colour[1].rgb,light),dot(sky.colour[2].rgb,light)));
 }
 // The same for what keeps its colour at night, when the light of the sky takes another.
 float3 skyOwn(float3 light) {
-    float3 c=float3(dot(sky.own[0].rgb,light),dot(sky.own[1].rgb,light),dot(sky.own[2].rgb,light));
-    float y=max(0.,dot(c,float3(.2126,.7152,.0722))), low=min(c.x,min(c.y,c.z));
-    return low<0. ? max(0.,y+(c-y)*(y/max(1e-30,y-low))) : c;
+    return skyInside(float3(dot(sky.own[0].rgb,light),dot(sky.own[1].rgb,light),dot(sky.own[2].rgb,light)));
 }
 // SkyLook::horizonGlow for the light of the air along a direction seen from height h, in a band of some ten degrees.
 float skyBand(float h,float3 d) {

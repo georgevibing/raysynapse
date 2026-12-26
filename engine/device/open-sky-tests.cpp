@@ -771,6 +771,22 @@ void look() {
     dusk.look.dusk = 2;
     const auto colour = [](const OpenSky& s) { const auto c = detail::skyColour({.8, .5, .3}, detail::skyColours(s, 0).sky); return c.x / c.z; };
     expect(colour(dusk) > 1.3 * colour(at(-1)), "dusk is stronger");
+    // However strong, no channel runs out: it bends before, without a kink, and the brightness stays.
+    auto strongest = at(-1);
+    strongest.look.saturation = 3;
+    {
+        const auto deep = detail::skyColours(strongest, 0);
+        double last = 0;
+        for (int i = 0; i <= 1000; ++i) {
+            const glm::dvec3 light(1, .6, .001 * i);
+            const auto c = detail::skyColour(light, deep.sky, deep.soft);
+            const double y = glm::dot(c, detail::skyLuma), low = std::min(c.x, std::min(c.y, c.z)) / y;
+            near(y, std::max(0., glm::dot(glm::dvec3(glm::dot(deep.sky[0], light), glm::dot(deep.sky[1], light), glm::dot(deep.sky[2], light)), detail::skyLuma)), 1e-9, "as bright as before");
+            expect(low >= .4 * deep.soft - 1e-9 && (i == 0 || std::abs(low - last) < .01), "blue bends before it runs out");
+            last = low;
+        }
+        expect(deep.soft > 0 && skyFrame(strongest).colour[0].w > 0 && skyFrame(at(-1)).colour[0].w == 0, "and nothing bends in nature");
+    }
     dusk.sun = at(40).sun;
     near(colour(dusk), colour(at(40)), 0, "and the day the same");
     dusk.sun = at(-30).sun;

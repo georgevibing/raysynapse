@@ -71,7 +71,7 @@ inline SkyFrame skyFrame(const render::OpenSky& s, double h = 0) {
     const auto rows = sky::skyColours(s, h);
     for (std::size_t i = 0; i < 3; ++i)
         f.colour[i] = {glm::vec3(rows.sky[i]), 0}, f.own[i] = {glm::vec3(rows.own[i]), 0};
-    f.own[0].w = rows.sky != rows.own;
+    f.own[0].w = rows.sky != rows.own, f.colour[0].w = float(rows.soft);
     f.work = {0, 0, skyAgainParts, 0};
     const auto& look = s.look;
     f.airTint = {glm::vec3(sky::tintWaves(look.airTint) - 1.), 1 / look.airReach};

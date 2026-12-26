@@ -31,10 +31,14 @@ inline constexpr glm::dvec3 nightEye{0, .59, .41}, nightBlue{.7062, .9899, 1.965
 inline constexpr double sunLux = 132600;
 
 // The colour of light in the scene. The reddest light of a sunset lies outside of what red, green and blue can mix. It
-// keeps its brightness and its hue. Mirrors skyColour in open-sky.slang.
-inline glm::dvec3 skyColour(glm::dvec3 light, const SkyRows& rows = skyPlain) {
+// keeps its brightness and its hue. `soft` is for colours that a game made stronger: from that share of its brightness on
+// the weakest channel falls more and more slowly and stops before zero, or a sunset ends in a flat yellow patch. Mirrors
+// skyColour in open-sky.slang.
+inline glm::dvec3 skyColour(glm::dvec3 light, const SkyRows& rows = skyPlain, double soft = 0) {
     const glm::dvec3 c{glm::dot(rows[0], light), glm::dot(rows[1], light), glm::dot(rows[2], light)};
-    const double y = std::max(0., glm::dot(c, skyLuma)), low = std::min(c.x, std::min(c.y, c.z));
+    const double y = std::max(0., glm::dot(c, skyLuma)), low = std::min(c.x, std::min(c.y, c.z)), knee = y * soft;
+    if (soft > 0)
+        return low < knee ? y + (c - y) * ((y - knee * (.4 + .6 * std::exp((low - knee) / std::max(1e-30, .6 * knee)))) / std::max(1e-30, y - low)) : c;
     return low < 0 ? glm::max(glm::dvec3(0), y + (c - y) * (y / std::max(1e-30, y - low))) : c;
 }
 // Light at the three wavelengths that has a colour of the scene, for a sun or a moon that a game tints.
