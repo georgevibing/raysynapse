@@ -229,8 +229,7 @@ function showTechniques() {
 // Automatic resolution, by the rules of the starter. The first step is a guess for this device.
 function startPace({info, limits}) {
     const touch = matchMedia("(pointer: coarse)").matches
-    const {tier} = kit.startTier({fallback: info.isFallbackAdapter, limits, cores: navigator.hardwareConcurrency,
-        memory: navigator.deviceMemory, touch})
+    const {tier} = kit.startTier({fallback: info.isFallbackAdapter, limits, ...kit.computer(navigator), touch})
     const shared = /^(apple|intel|qualcomm|arm|img)/.test(info.vendor ?? "") // These share memory with the processor.
     const budget = tier === "high" ? shared ? kit.TIERS.medium.pixels : Infinity : kit.TIERS[tier].pixels
     const [width, height] = sizedCanvas(...measure(), limit)

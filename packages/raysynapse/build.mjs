@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 import { defaultBasisCacheDir } from '../../engine/assets/basis.mjs';
 import { names } from '../../packaging/names.mjs';
 import { licences } from '../../packaging/release.mjs';
+import { writeGuides } from './docs.mjs';
 import { generate } from './generate.mjs';
 import { bundleImporter } from './importer/bundle.mjs';
 
@@ -128,10 +129,14 @@ export async function assemble({ native = join(root, 'out/npm/native'), out = jo
   if (!readFileSync(join(built, 'raysynapse.wasm')).includes('N6engine5stage4FullE\0'))
     throw Error('engine::stage::Full has a new name. Change it in src/native.ts too, or a full scene no longer reports the code "budget"');
   for (const file of [...modules, 'shaders']) cpSync(join(built, file), join(dist, file), { recursive: true });
-  for (const file of ['README.md', 'NOTICES.md']) cpSync(join(here, file), join(folder, file));
+  for (const file of ['README.md', 'NOTICES.md', 'AGENTS.md', 'cli', 'template']) cpSync(join(here, file), join(folder, file), { recursive: true });
+  mkdirSync(join(folder, 'template/public'));
+  cpSync(join(root, 'examples/starter/template/models/robot.glb'), join(folder, 'template/public/robot.glb'));
   cpSync(join(root, 'LICENSE'), join(folder, 'LICENSE'));
   writeLicences(join(folder, 'licenses'), native, bundled);
   writeFileSync(join(folder, 'package.json'), JSON.stringify(manifest(), null, 2) + '\n');
+
+  writeGuides(dist, join(folder, 'docs'));
 
   // Ship the types that a caller can reach, and no others.
   const reached = publicTypes(dist);

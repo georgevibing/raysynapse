@@ -441,13 +441,13 @@ test('input script parser matches host::Key order and rejects every invalid form
     assert.throws(() => compileScript(bad), (err) => err.code === 'RS-SHOT-SCRIPT-INVALID', JSON.stringify(bad));
   }
 
-  // M10: {"wait": true, "frames": n} and EVERY documented input-script example in AGENTS.md and docs/agents.md must parse!
+  // M10: {"wait": true, "frames": n} and EVERY documented input-script example in AGENTS.md and docs/agent-json.md must parse!
   const waitTrue = compileScript([{ wait: true, frames: 30 }, { shot: 'a' }]);
   assert.equal(waitTrue.frames.length, 30);
   const waitZero = compileScript([{ wait: 0, frames: 15 }, { shot: 'a' }]);
   assert.equal(waitZero.frames.length, 15);
 
-  const docPaths = [join(template, 'AGENTS.md'), join(root, 'docs/agents.md')];
+  const docPaths = [join(template, 'AGENTS.md'), join(root, 'docs/agent-json.md')];
   let parsedExamples = 0;
   for (const docPath of docPaths) {
     const text = readFileSync(docPath, 'utf8');
@@ -828,17 +828,17 @@ test('parseBuildProblems parses structured RS_PROBLEM (M5), Slang caret identifi
 
 test('AGENTS.md <= 120 lines, zero WebGL mentions (M10), runnable hints (M4), gitignore & clean dist/', (t) => {
   const agents = readFileSync(join(template, 'AGENTS.md'), 'utf8').replaceAll('\r\n', '\n');
-  const docsAgents = readFileSync(join(root, 'docs/agents.md'), 'utf8');
+  const docsAgents = readFileSync(join(root, 'docs/agent-json.md'), 'utf8');
   const lines = agents.trimEnd().split('\n').length;
   assert(lines <= 120, `template/AGENTS.md has ${lines} lines (limit 120)`);
   assert(agents.includes('<!-- raysynapse:managed:start -->') && agents.includes('<!-- raysynapse:managed:end -->'));
   assert(agents.includes('<!-- raysynapse:digest:start -->') && agents.includes('<!-- raysynapse:digest:end -->'));
   // M8: coordinate conventions and stick quantisation documented in both
-  assert(agents.includes('foot point') && agents.includes('-Z') && agents.includes('0.25'), 'AGENTS.md missing coordinate/stick notes');
-  assert(docsAgents.includes('foot point') && docsAgents.includes('0.25'), 'docs/agents.md missing coordinate/stick notes');
-  // M10: no WebGL mentions anywhere in AGENTS.md or docs/agents.md
+  assert(agents.includes('foot point') && agents.includes('-Z'), 'AGENTS.md missing coordinate notes');
+  assert(docsAgents.includes('foot point') && docsAgents.includes('0.25'), 'docs/agent-json.md missing coordinate/stick notes');
+  // M10: no WebGL mentions anywhere in AGENTS.md, docs/agent-json.md or docs/agents.md
   assert(!/webgl/i.test(agents), 'template/AGENTS.md must not mention WebGL (M10)');
-  assert(!/webgl/i.test(docsAgents), 'docs/agents.md must not mention WebGL (M10)');
+  for (const guide of [docsAgents, readFileSync(join(root, 'docs/agents.md'), 'utf8')]) assert(!/webgl/i.test(guide), 'The agent guides must not mention WebGL (M10)');
 
   // M4: gitignore includes node_modules/, fix hints work across PowerShell/Bash/cmd and pin Playwright
   const gitignore = readFileSync(join(template, 'gitignore'), 'utf8');
@@ -1500,7 +1500,8 @@ function checkAgentsCodeSync({
   // 1. State JSON example in AGENTS.md: exact keys match host/state.hpp and cli-output.schema.json recursively (G3-m4)
   const jsonBlocks = [...agentsText.matchAll(/```json\r?\n([\s\S]*?)```/g)];
   assert(jsonBlocks.length >= 1, 'AGENTS.md must contain a real state JSON example');
-  const docState = JSON.parse(jsonBlocks[0][1]);
+  const docState = jsonBlocks.map((block) => JSON.parse(block[1])).find((block) => 'frame' in block);
+  assert(docState, 'docs/agent-json.md must show a state file');
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const schemaErrs = validateSchema(docState, stateSchema);
   assert.deepEqual(schemaErrs, [], `AGENTS.md state example failed schema: ${schemaErrs.join('; ')}`);
@@ -1586,7 +1587,8 @@ test('G3: every new AGENTS.md & recipe statement matches code constants with one
   const recipesDir = join(root, 'docs/recipes');
   const recipeIds = readdirSync(recipesDir).filter((f) => f.endsWith('.md') && f !== 'index.md').map((f) => f.slice(0, -3)).sort();
   const base = {
-    agentsText: readFileSync(join(template, 'AGENTS.md'), 'utf8'),
+    // The notes of a game hold the facts and the command reference the shapes. Both have to stay true.
+    agentsText: readFileSync(join(template, 'AGENTS.md'), 'utf8') + readFileSync(join(root, 'docs/agent-json.md'), 'utf8').replaceAll('\r\n', '\n'),
     mainCpp: readFileSync(join(template, 'main.cpp'), 'utf8'),
     hudHpp: readFileSync(join(template, 'host/hud.hpp'), 'utf8'),
     stateHpp: readFileSync(join(template, 'host/state.hpp'), 'utf8'),
@@ -1605,7 +1607,7 @@ test('G3: every new AGENTS.md & recipe statement matches code constants with one
 
   // One negative control per statement: mutating the underlying code or doc MUST make checkAgentsCodeSync throw!
   const mutations = [
-    ['1a. state JSON top-level key drift', { ...base, agentsText: base.agentsText.replace('"game": {}', '"customGame": {}') }],
+    ['1a. state JSON top-level key drift', { ...base, agentsText: base.agentsText.replace('"game": {}\n}', '"customGame": {}\n}') }],
     ['1b. state JSON nested key drift (G3-m4: drop rendering.fog)', { ...base, agentsText: base.agentsText.replace('"fog": false, ', '') }],
     ['2. shot DEFAULT_FPS drift', { ...base, defaultFps: 30 }],
     ['3a. walkSpeed drift in main.cpp', { ...base, mainCpp: base.mainCpp.replace('walkSpeed = 4.f', 'walkSpeed = 6.f') }],
@@ -1624,7 +1626,7 @@ test('G3: every new AGENTS.md & recipe statement matches code constants with one
     assert.throws(() => checkAgentsCodeSync(mutated), `Negative control failed to catch: ${label}`);
   }
   // G3-m4 direct recursive helper negative control: removing a nested key (lights.sun.radiance) MUST fail!
-  const docExample = JSON.parse(/```json\r?\n([\s\S]*?)```/.exec(base.agentsText)[1]);
+  const docExample = [...base.agentsText.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((block) => JSON.parse(block[1])).find((block) => 'frame' in block);
   const missingNested = structuredClone(docExample);
   delete missingNested.lights.sun.radiance;
   assert.throws(() => assertMatchingStateKeys(missingNested, docExample), /lights\.sun/);

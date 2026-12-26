@@ -40,7 +40,7 @@ test('the levels have the numbers of raster.hpp', () => {
   assert.equal(rows.length, 3);
   ['low', 'medium', 'high'].forEach((level, i) => {
     const { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, detail, history, fogTile } = rows[i];
-    assert.deepEqual(presets.levels[level], { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, scale: detail, history }, level);
+    assert.deepEqual(presets.levels[level], { shadowMap, bloom, cascades, pageSize, sunDistance, sunReach, contactShadows, reflections, bounceLight: given(/bool bounceLight = (\w+);/) && level !== 'low', scale: detail, history }, level);
     assert.equal(fogTile, 0, 'The starter now has fog. Give presets.ts the same');
   });
 });
@@ -48,15 +48,23 @@ test('the levels have the numbers of raster.hpp', () => {
 test('the effects of every level are the same', () => {
   const { look } = presets;
   assert.deepEqual(
-    { extent: look.extent, bias: look.bias, samples: look.samples, environmentScale: look.environmentScale, indirect: look.indirect, bounceRadius: look.bounceRadius },
+    { extent: look.extent, bias: look.bias, samples: look.samples, environmentScale: look.environmentScale, bounceRadius: look.bounceRadius },
     {
       extent: given(/fx\.extent = ([\w.]+);/), bias: given(/fx\.bias = ([\w.]+);/), samples: given(/fx\.samples = ([\w.]+);/), environmentScale: given(/fx\.environmentScale = ([\w.]+);/),
-      indirect: given(/fx\.indirect = fx\.bounceRadius = ([\w.]+);/), bounceRadius: given(/fx\.indirect = fx\.bounceRadius = ([\w.]+);/),
+      bounceRadius: given(/fx\.indirect = fx\.bounceRadius = ([\w.]+);/),
     });
   assert.deepEqual(look.finish, {
     filmic: given(/\.filmic = (\w+)/), contrast: given(/\.contrast = ([\w.]+)/), saturation: given(/\.saturation = ([\w.]+)/),
     bloomFilter: given(/finish\.bloomFilter = ([\w:]+);/),
   });
+  assert.equal(look.exposure.mode, 'automatic');
+  assert.equal(look.exposure.compensation, given(/output\.exposure\(level\(\)\.autoExposure, ([\w.]+)\)/));
+  assert.match(raster, /bool bounces\(\) \{ return bounceLight && !switchQuality && host::preset != host::Preset::low; \}/);
+  const effects = (level, bounce) => { const { indirect, diffuseLight } = Object.fromEntries(presets.effectsOf(level, 2, bounce)); return { indirect, diffuseLight }; };
+  const bounced = { indirect: given(/if \(bounces\(\)\) \{\s*fx\.indirect = ([\w.]+);/), diffuseLight: given(/fx\.diffuseLight = ([\w:]+);/) };
+  for (const level of ['medium', 'high']) assert.deepEqual(effects(level), bounced, level);
+  assert.deepEqual(effects('low'), { indirect: given(/fx\.indirect = fx\.bounceRadius = ([\w.]+);/), diffuseLight: 'off' });
+  assert.deepEqual(effects('high', false), { indirect: 0, diffuseLight: 'off' });
   assert.equal(presets.pyramidBloom, given(/pyramidBloom = ([\w.]+);/));
 });
 

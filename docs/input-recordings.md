@@ -37,7 +37,7 @@ With `poll` a recording runs by the clock. Each press comes at its own moment, b
 
 ### Write a test without a player
 
-`./dev shot` plays [short scripts](agents.md#input-script-format) and takes pictures. For a test in C++ post events yourself, as [the input guide](input.md#bring-your-own-events) shows.
+`./dev shot` plays [short scripts](agent-json.md#input-script-format) and takes pictures. For a test in C++ post events yourself, as [the input guide](input.md#bring-your-own-events) shows.
 
 ## Cost
 

@@ -376,7 +376,9 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
 #endif
     s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
 #ifdef LOBES
+#ifndef MATERIAL // hostSurface does it for the roughness that the host leaves.
     lobeBrush(s.rough,s.brush,s.lobe,a.detail);
+#endif
     coatSurface(s.lobe,a.detail.z,s.rough,n,t,b,front?1.:-1.,uv,du,dv);
 #endif
     return s;

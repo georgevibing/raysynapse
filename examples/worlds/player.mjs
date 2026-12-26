@@ -8,7 +8,7 @@
 //   scene.close()            stops and gives the device back
 //   scene.state()            what is drawn and how, for tools
 import { pacer } from './pace.mjs';
-import { startTier, tuner } from './support.js';
+import { computer, startTier, tuner } from './support.js';
 import { unpack } from './unpack.mjs';
 
 export const worlds = ['choir', 'heliopause', 'meridian', 'flats'];
@@ -130,8 +130,8 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
 
     // The first guess for this device. Measured frames then move it.
     const { vendor = '', isFallbackAdapter = false } = adapter.info ?? {};
-    const guess = TIERS.indexOf(startTier({ fallback: isFallbackAdapter, limits: adapter.limits, cores: navigator.hardwareConcurrency,
-      memory: navigator.deviceMemory, touch: matchMedia('(pointer:coarse)').matches }).tier);
+    const guess = TIERS.indexOf(startTier({ fallback: isFallbackAdapter, limits: adapter.limits, ...computer(navigator),
+      touch: matchMedia('(pointer:coarse)').matches }).tier);
     const shared = /^(apple|intel|qualcomm|arm|img)/i.test(vendor); // These share memory with the processor.
     const fixed = options.quality !== undefined || options.scale !== undefined;
     let tier = options.quality ?? (shared ? Math.min(guess, 1) : guess), scale = options.scale ?? 1;

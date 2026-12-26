@@ -1,6 +1,6 @@
 // Canvas, quality and frame loop for the browser. Your game is in main.cpp. The game itself listens to keys,
 // mouse, gamepads and touch. See ../input.hpp.
-import { check, suggest, tuner, pickQuality, renderSize, qualityLabel, TIERS } from './support.js';
+import { check, computer, suggest, tuner, pickQuality, renderSize, qualityLabel, TIERS } from './support.js';
 
 const canvas = document.getElementById('view');
 const params = new URLSearchParams(location.search);
@@ -258,8 +258,8 @@ async function boot() {
     return fail(support.title, support.steps);
   }
   const total = Number(params.get('smoke')), record = params.has('record'), scripted = record || params.get('script') === '1';
-  auto = suggest({ adapter: support.adapter, agent: navigator.userAgent, memory: navigator.deviceMemory,
-    cores: navigator.hardwareConcurrency, touch: matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches });
+  auto = suggest({ adapter: support.adapter, agent: navigator.userAgent, ...computer(navigator),
+    touch: matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches });
   quality = pickQuality({ query: params.get('quality'), stored: stored(SAVED), slow: stored(SLOW), auto: auto.preset, smoke: total > 0 || scripted });
   if (quality.mode === 'auto' && quality.tier !== auto.preset)
     quality.reason = 'Frames were slow at a higher quality on an earlier visit.';

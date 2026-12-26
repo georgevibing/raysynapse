@@ -55,7 +55,7 @@ async function openDevice() {
         throw new PlayerError("No graphics adapter", "Enable hardware acceleration and update the graphics driver.")
     // A first guess only. The measurement in pace.mjs moves on from it.
     const {vendor = "", isFallbackAdapter: fallback = false} = adapter.info ?? {}
-    const {tier} = kit.startTier({fallback, limits: adapter.limits, cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, touch})
+    const {tier} = kit.startTier({fallback, limits: adapter.limits, ...kit.computer(navigator), touch})
     const shared = /^(apple|intel|qualcomm|arm|img)/.test(vendor) // These share memory with the processor.
     budget = tier === "high" ? shared ? kit.TIERS.medium.pixels : Infinity : kit.TIERS[tier].pixels
     const opened = await adapter.requestDevice({label: "Tidal Relay"})

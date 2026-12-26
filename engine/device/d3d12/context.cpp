@@ -186,6 +186,39 @@ D3D12_GPU_DESCRIPTOR_HANDLE Descriptors::gpu(UINT index) const {
     return {heap->GetGPUDescriptorHandleForHeapStart().ptr + UINT64(index) * stride};
 }
 
+// Command lists and mapped memory of Context::ahead. An item serves again once `serial` has finished.
+struct Context::Ahead {
+    static constexpr UINT64 PAGE = 256ull << 10, MOST = 1ull << 20, KEPT = 4ull << 20;
+    static constexpr unsigned CHANGES = 64;
+    struct Batch {
+        ComPtr<ID3D12CommandAllocator> allocator;
+        ComPtr<List> list;
+        UINT64 serial = 0;
+    };
+    struct Page {
+        Resource buffer;
+        std::byte* data = nullptr;
+        UINT64 size = 0, used = 0, serial = 0;
+    };
+    std::optional<Batch> open;
+    std::vector<Batch> batches;
+    std::vector<Page> pages;
+    UINT64 bytes = 0;     // Of the changes that wait.
+    unsigned changes = 0;
+
+    // Keep a few pages. A large change gives its memory back as soon as it can.
+    void trim(UINT64 finished) {
+        UINT64 held = 0;
+        std::erase_if(pages, [&](const Page& page) {
+            const bool go = page.serial <= finished && (page.size > MOST || held + page.size > KEPT);
+            held += go ? 0 : page.size;
+            return go;
+        });
+        while (batches.size() > FRAME_COUNT + 1 && batches.front().serial <= finished)
+            batches.erase(batches.begin());
+    }
+};
+
 Context::Context(const Choice& choice) {
     const bool validate = choice.validate || choice.validateShaders;
     if (validate) {
@@ -284,39 +317,6 @@ Context::~Context() {
         render::writeLog(render::LogLevel::error, "gpu", e.what());
     }
 }
-
-// Command lists and mapped memory of Context::ahead. An item serves again once `serial` has finished.
-struct Context::Ahead {
-    static constexpr UINT64 PAGE = 256ull << 10, MOST = 1ull << 20, KEPT = 4ull << 20;
-    static constexpr unsigned CHANGES = 64;
-    struct Batch {
-        ComPtr<ID3D12CommandAllocator> allocator;
-        ComPtr<List> list;
-        UINT64 serial = 0;
-    };
-    struct Page {
-        Resource buffer;
-        std::byte* data = nullptr;
-        UINT64 size = 0, used = 0, serial = 0;
-    };
-    std::optional<Batch> open;
-    std::vector<Batch> batches;
-    std::vector<Page> pages;
-    UINT64 bytes = 0;     // Of the changes that wait.
-    unsigned changes = 0;
-
-    // Keep a few pages. A large change gives its memory back as soon as it can.
-    void trim(UINT64 finished) {
-        UINT64 held = 0;
-        std::erase_if(pages, [&](const Page& page) {
-            const bool go = page.serial <= finished && (page.size > MOST || held + page.size > KEPT);
-            held += go ? 0 : page.size;
-            return go;
-        });
-        while (batches.size() > FRAME_COUNT + 1 && batches.front().serial <= finished)
-            batches.erase(batches.begin());
-    }
-};
 
 UINT64 Context::submit(List& list) {
     check(list.Close(), "Close command list");
