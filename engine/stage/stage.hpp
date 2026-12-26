@@ -352,7 +352,10 @@ class Stage {
 
     // Note how large the images of a draw show in this view. Each draw takes its turn once in a few frames.
     void look(std::uint32_t id, const render::ErrorScale& scale, glm::vec3 eye, const render::Frustum& view) const {
-        if (images_.empty() || (id + images_.clock()) % detail::ImageLevels::ROUND || shows[id].model == none)
+        if (images_.empty())
+            return;
+        images_.looked();
+        if ((id + images_.clock()) % detail::ImageLevels::ROUND || shows[id].model == none)
             return;
         const auto& part = assets[shows[id].model].parts[shows[id].part];
         if (part.images.empty())
@@ -1363,6 +1366,9 @@ class Stage {
                 thing.slots.push_back(takeSlot(*asset, part, thing.mirrored));
         }
         usedDraws += parts;
+        for (const auto& part : asset->parts)
+            for (const auto image : part.images)
+                images_.worn(image);
         if (slot == things.size())
             things.emplace_back();
         else

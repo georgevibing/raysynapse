@@ -69,6 +69,7 @@ if (state.technique != engine::gpu::GeometryTechnique::clusters)
 | `working` | Bytes of the lists |
 | `missing` | Models without room for even their simplest pieces. They draw their detail levels |
 | `waiting` | Pieces that the view wants and that are not there yet. Coarser ones draw meanwhile. It follows the picture by up to three frames, so draw four after a cut before you read it |
+| `stage.images().waiting` | Images that still draw blurred, and new ones until a view has drawn eight frames. Behind a loading screen, draw the scene for eight frames and open at 0. Without a view it is 0. After a cut draw eight frames before you read it |
 | `failed`, `error` | Pieces that could not be read, and why |
 | `clusters`, `triangles` | What a frame a moment ago drew, for the camera and the shadows |
 | `coarser`, `coarserShadows` | Over 1 when a frame needed more triangles than fit. Shadows then take a larger error, and the picture after them |
