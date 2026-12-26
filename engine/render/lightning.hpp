@@ -239,13 +239,13 @@ struct Thunder {
     for (const auto& f : flashes(s, from - farthest / speed, to)) {
         const glm::vec3 up{float(f.place.x), f.height, float(f.place.y)}, down{up.x, f.bolt ? s.ground : f.height, up.z};
         const glm::vec3 close{up.x, std::clamp(listener.y, down.y, up.y), up.z};
-        const double near = std::max(1., double(glm::distance(listener, close)) - (f.bolt ? 0. : .5 * f.reach));
-        const double far = std::max(glm::distance(listener, up), glm::distance(listener, down)) + .5 * f.reach;
-        const double at = f.start + near / speed;
-        if (at < from || at >= to || near > farthest)
+        const double shortest = std::max(1., double(glm::distance(listener, close)) - (f.bolt ? 0. : .5 * f.reach));
+        const double longest = std::max(glm::distance(listener, up), glm::distance(listener, down)) + .5 * f.reach;
+        const double at = f.start + shortest / speed;
+        if (at < from || at >= to || shortest > farthest)
             continue;
-        const double fade = 1 - near / farthest, loud = std::min(1., 1.45 / (1 + near / 700)) * fade * std::min(1., .6 + .4 * f.strength);
-        claps.push_back({at, float(near), float((far - near) / speed), float(loud), close, f});
+        const double fade = 1 - shortest / farthest, loud = std::min(1., 1.45 / (1 + shortest / 700)) * fade * std::min(1., .6 + .4 * f.strength);
+        claps.push_back({at, float(shortest), float((longest - shortest) / speed), float(loud), close, f});
     }
     std::sort(claps.begin(), claps.end(), [](const Thunder& a, const Thunder& b) { return a.at < b.at; });
     return claps;

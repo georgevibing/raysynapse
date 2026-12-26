@@ -180,12 +180,13 @@ void csHighFibres(uint3 id:SV_DispatchThreadID) {
 #ifdef CELLS
 [[vk::binding(8,0)]] [format("rgba8")] WTexture2D<float4> cellsOut : register(u0);
 // Distances to the nearest and the second nearest of the points of a grid that was shaken. z: a number of the nearest.
+// Longer on the side that the wind comes from: there a lump ends sharply, and on the other side it frays out.
 float3 nearest(float2 p,int period,uint seed,float t,float shake) {
     float2 i=floor(p), f=p-i; float3 best=float3(9,9,0);
     [loop] for(int y=-1;y<=1;++y) [loop] for(int x=-1;x<=1;++x) {
         float3 r=random3(int2(i)+int2(x,y),period,seed);
         float a=2.*SKY_PI*(r.x+t*(r.z-.5)); float2 d=f-float2(x,y)-.5-shake*sqrt(r.y)*float2(cos(a),sin(a));
-        float e=length(d);
+        float e=length(d); e*=1.-.32*d.x/max(e,.05);
         if(e<best.x) best=float3(e,best.x,r.z); else best.y=min(best.y,e);
     }
     return best;

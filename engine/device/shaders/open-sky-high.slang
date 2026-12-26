@@ -110,6 +110,12 @@ float3 crystals(Texture2D<float4> optics,SamplerState smooth,float3 d,float3 bod
     return 1.+share*more;
 }
 
+// Kilometres to the nearest layer that a ray can meet, or 1e6. What stands nearer hides them.
+float highNearest(HighFrame high,float3 d,float h) {
+    float a=highReach(h,d.y,high.ice.x-.5*high.ice.y), b=highReach(h,d.y,high.middle.x-.5*high.middle.y);
+    return min(a<0. ? 1e6 : a,b<0. ? 1e6 : b);
+}
+
 struct HighSeen {
     float3 light; // Of the layer and of the air in front of it that it makes visible. Exposed.
     float left;   // Share of the light behind it that comes through, for what is smooth like the sky.
@@ -236,9 +242,10 @@ HighDrops highMiddleAt(HighRay r) {
     o.far=high.middle.z*high.middle.w<=0. && high.middleLook.w<=0. ? -1. : highReach(r.h,r.d.y,middle);
     if(o.far<0.) return o;
     o.mu=skyTilt(r.h,r.d.y,o.far,middle); o.slope=max(.03,abs(o.mu));
-    float foot=o.far*r.pixel/sqrt(o.slope); float2 place=r.from-high.middleWind.xy;
-    float4 there=wide.SampleLevel(wrap,(place-high.change.zw+r.d.xz*o.far)/HIGH_WIDE+.37,log2(max(1.,foot*(512./HIGH_WIDE))));
-    float share=highShare(there.g,high.middle.w);
+    float across=o.far*r.pixel, foot=across/sqrt(o.slope); float2 place=r.from-high.middleWind.xy;
+    float4 there=wide.SampleLevel(wrap,(place-high.change.zw+r.d.xz*o.far)/HIGH_WIDE+.37,log2(max(1.,2.*across*(512./HIGH_WIDE))));
+    // Parts of a field are thicker and greyer than others, over some kilometres.
+    float share=highShare(there.g,high.middle.w), full=high.middle.z*(.35+1.3*there.b);
     o.whole=high.middleLook.w*(.6+.8*there.g); o.deep=o.whole/o.slope;
     [branch] if(share>0.) {
         const int steps=5;
@@ -256,10 +263,10 @@ HighDrops highMiddleAt(HighRay r) {
             float own=highLump(cells.SampleLevel(wrap,at+along*k,level),share);
             own=saturate(own-(1.-own)*fine);                // Eats the rims and leaves the middle whole.
             // Flatter below and rounder above, with soft edges wider than a step.
-            float here=own*own*smoothstep(-.42,.42,(y>0. ? own : .8*own)-abs(y));
+            float here=own*own*own*smoothstep(-.42,.42,(y>0. ? own : .8*own)-abs(y));
             sum+=here; most=max(most,own);
         }
-        o.deep+=2.6*high.middle.z/o.slope*sum/steps; o.whole+=high.middle.z*most*most;
+        o.deep+=3.*full/o.slope*sum/steps; o.whole+=full*most*most;
         // The side of the lump that is turned to the sun, by how much thicker the layer is a little closer to it.
         [branch] if(sum>0.) {
             float reach=min(.6*deepness/max(.05,abs(high.body.y)),.4*cell);
