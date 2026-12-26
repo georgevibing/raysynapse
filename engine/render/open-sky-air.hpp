@@ -17,9 +17,11 @@ inline constexpr double skyPi = std::numbers::pi;
 // Rows from the three wavelengths to linear sRGB, fitted to 41 wavelengths over clean and hazy air and all heights of
 // the sun. Sunlight has the luminance 1.
 inline constexpr glm::dvec3 skyMeter[3]{{1.764135, -.728057, .075607}, {-.025007, 1.036933, -.040778}, {-.034611, -.042455, 1.034393}};
-// The same as a camera set to daylight takes it, which is what the sky is drawn with. A white wall in the sun of noon
-// is white then, not yellow, and the sky is as blue as in a photograph. Bradford's adaptation from D55 to D65.
-inline constexpr glm::dvec3 skyRows[3]{{1.698578, -.757644, .064585}, {-.020529, 1.047863, -.044897}, {-.033281, -.036385, 1.227386}};
+// The same as a camera set to daylight takes it, which is what the sky is drawn with. A white wall in the sun of noon is
+// white then, not yellow, and the sky is as blue as in a photograph. Two changes of white after Bradford in one: from D55
+// to D65, and from the light that three wavelengths give to real daylight of the same warmth. Without the second, sunlit
+// clouds and snow lack some green, by the same share at every height of the sun.
+inline constexpr glm::dvec3 skyRows[3]{{1.673054, -0.783565, 0.065737}, {-0.017857, 1.065041, -0.043767}, {-0.033052, -0.039250, 1.170304}};
 inline constexpr glm::dvec3 skyLuma{.2126, .7152, .0722};
 using SkyRows = std::array<glm::dvec3, 3>;
 inline constexpr SkyRows skyPlain{skyRows[0], skyRows[1], skyRows[2]};
