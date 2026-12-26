@@ -251,6 +251,23 @@ void cloudPuffs(Heap h,int level,float floorHere,float2 air,float margin,bool pl
         cloudPuff(h.centre+way*h.radius*lerp(.85,1.35,c.y),floorHere+.35*c.z*c.y*min(h.high,h.radius),r*.5,r,1.,false,.3*r,air,margin);
     }
 }
+// How much higher than the bases of other clouds the base of a storm hangs. It is ragged and rises toward the rim. A shelf
+// hangs lower where the storm goes to.
+float cloudStormFloor(float2 air) {
+    float shift=0.;
+    if(cloud.reach.w<=0.) return 0.;
+    [loop] for(int i=0;i<4;++i) {
+        float4 a=cloud.storms[2*i];
+        if(a.z<=0.) continue;
+        float2 d=(air-a.xy)/a.z; float q=length(d);
+        if(q>2.6) continue;
+        float ahead=dot(d,cloud.wind.xy)/max(.01,q), out_=q+.35*(cloudField(air,2.4,53)-.5);
+        float rises=.55*smoothstep(.75,1.7,out_), band=(out_-1.15)/.2, shelf=.45*smoothstep(.35,.85,ahead)*exp(-band*band);
+        float rags=.35*(cloudField(air,1.2,54)-.5)+.2*(cloudField(air,.48,55)-.5);
+        shift+=(rises+rags-shelf*(cloud.storms[2*i+1].z>0.?1.:.3))*(1.-smoothstep(2.,2.6,q));
+    }
+    return shift;
+}
 // A storm of the state: a core that reaches the anvil, towers around it, and a line of younger ones where the wind
 // comes from. Its age runs from 0 to 1: it grows, stands from .3 to .7 and dissolves.
 void cloudStorm(int index,float2 air,float margin) {
@@ -402,7 +419,7 @@ float cloudJoin(float a,float b,float k) { float h=max(0.,k-abs(a-b))/k; return 
 static const float CLOUD_LOBED=1.6; // Kilometres. Puffs larger than this have no larger lobes.
 float cloudCrest(float r) { return .35*min(r,CLOUD_LOBED); } // The highest lobe on a puff.
 float cloudLobes(float3 air,float r) {
-    return cloud.matter.w*min(r,CLOUD_LOBED)*(cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/4.8,1.).r-.5);
+    return cloud.matter.w*min(r,CLOUD_LOBED)*cloudCrease(cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/4.8,1.).r-.5);
 }
 // Distance to the heaps, how far the nearest has dissolved, and its radius. The sums do not depend on the order of the
 // list, which differs from group to group.
@@ -509,7 +526,7 @@ void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
     cloudCollect(member,tile.zw+(float2(group.xy)*8.+4.)*step,4.*step,near,1.3,true);
     cloudKeep(air,near);
     float3 sheet=cloudSheet(air);
-    float floorHere=cloud.heaps.y+cloudFloor(air), low=cloud.sheet.y+sheet.x;
+    float floorHere=cloud.heaps.y+cloudFloor(air)+cloudStormFloor(air), low=cloud.sheet.y+sheet.x;
     int last=int(cloud.nearRise.w)-1;
     float4 four=0;
     [loop] for(int i=0;i<128;++i) {
@@ -542,7 +559,7 @@ void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
 #endif
 
 float4 cloudFarColumn(float2 air) {
-    float low=cloud.heaps.y+cloudFloor(air);
+    float low=cloud.heaps.y+cloudFloor(air)+cloudStormFloor(air);
     float4 h=cloudHeapsColumn(air); float3 s=cloudSheet(air);
     // Inside, z holds how level the top is instead of a distance. Both are zero on the outline.
     float4 o=float4(low,max(low,h.x),h.y>0.?h.y:-h.z*h.z/6.,h.w);
