@@ -5,6 +5,7 @@
 // Everything is a pure function of the storm and the time in seconds, so a replay, a seek and a network game agree without
 // any saved state. By default each flash is one rise and one fall, and at least a second lies between two of them: quick
 // flicker can harm people who are sensitive to light.
+#include "open-sky.hpp"
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <array>
@@ -32,6 +33,28 @@ struct Storm {
     std::uint32_t index = 0, count = 1;
     bool operator==(const Storm&) const = default;
 };
+
+// The lightning of OpenSky::clouds.storms[number], as gpu::Pipeline draws it: at OpenSky::time in seconds. Give it to
+// thunder() for the sound, or to flashes() to know when it strikes. A flashRate of 0: that storm does not flash.
+[[nodiscard]] inline Storm skyStorm(const OpenSky& sky, std::size_t number) {
+    Storm s;
+    s.flashRate = 0;
+    const auto& storms = sky.clouds.storms;
+    const auto flashing = [](const SkyStorm& storm) { return storm.radius > 0 && storm.flashes > 0; };
+    if (number >= storms.size() || !flashing(storms[number]))
+        return s;
+    const auto& storm = storms[number];
+    s.flashRate = storm.flashes;
+    s.centre = {storm.x, storm.z};
+    s.radius = storm.radius;
+    s.ground = sky.air.seaLevel;
+    s.base = s.ground + sky.clouds.height;
+    s.top = std::max(s.base + 1000, s.ground + sky.clouds.ceiling);
+    s.seed = sky.clouds.seed * 4 + std::uint32_t(number);
+    s.count = std::uint32_t(std::ranges::count_if(storms, flashing));
+    s.index = std::uint32_t(std::count_if(storms.begin(), storms.begin() + std::ptrdiff_t(number), flashing));
+    return s;
+}
 
 // One flash.
 struct Flash {

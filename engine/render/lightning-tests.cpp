@@ -97,6 +97,22 @@ void turns() {
     expect(gap >= detail::flashLong, "four storms never flash within the same second: " + std::to_string(gap));
 }
 
+void ofSky() {
+    OpenSky sky;
+    sky.air.seaLevel = -20;
+    sky.clouds.storms[1] = {.x = 100, .z = 200, .radius = 3000, .flashes = 12};
+    sky.clouds.storms[2] = {.x = 5, .z = 6, .radius = 4000}; // Rain without lightning.
+    sky.clouds.storms[3] = {.x = -100, .z = 9000, .radius = 2000, .flashes = 4};
+    const auto a = skyStorm(sky, 1), b = skyStorm(sky, 3);
+    validateStorm(a), validateStorm(b);
+    expect(a.flashRate == 12 && a.centre == glm::dvec2(100, 200) && a.radius == 3000, "where the storm of the sky stands");
+    expect(a.ground == -20 && a.base == -20 + sky.clouds.height && a.top == -20 + sky.clouds.ceiling, "between the sea and its top");
+    expect(a.index == 0 && b.index == 1 && a.count == 2 && b.count == 2 && a.seed != b.seed, "two that flash take turns");
+    for (const std::size_t other : {0u, 2u, 4u})
+        expect(skyStorm(sky, other).flashRate == 0 && flashes(skyStorm(sky, other), 0, 600).empty(), "no lightning where there is none");
+    expect(!flashes(a, 0, 600).empty() && !flashes(b, 0, 600).empty(), "and both flash");
+}
+
 void glow() {
     const Flash f{.seed = 3};
     // One way up and one way down: what the rule for people who are sensitive to light asks for.
@@ -194,6 +210,7 @@ int main() {
     settings();
     times();
     turns();
+    ofSky();
     glow();
     light();
     path();
