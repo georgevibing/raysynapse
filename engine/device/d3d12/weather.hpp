@@ -1,6 +1,6 @@
 #pragma once
 // Rain, snow and shelter of the D3D12 Pipeline. Mirrors webgpu/weather.hpp and exists only with Quality::weather.
-// See shaders/weather-rain.slang, detail::DropFrame and docs/weather.md.
+// See shaders/weather-rain.slang, detail::DropFrame and docs/rain-and-snow.md.
 
 #include "../shelter.hpp"
 #include "../weather.hpp"

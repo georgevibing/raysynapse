@@ -266,7 +266,7 @@ struct Quality {
     bool openSky = false;
     // Reserve rain, snow and wet ground for Effects::weather and Effects::groundWater. Takes about 9 MB when they are
     // first used, and nothing is drawn while it is dry. Requires photometric raster, outputPass and engine_stage_weather.
-    // See docs/weather.md.
+    // See docs/rain-and-snow.md.
     bool weather = false;
     const render::atmosphere::Atlas* atmosphere = nullptr; // Immutable upload, also borrowed only at setup.
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -523,7 +523,7 @@ struct Effects {
     // docs/open-sky.md.
     render::OpenSky openSky{};
     // Rain, snow, dust, fog and wind around the camera, and what they left on the ground. Clear and dry by default. Fill
-    // both in from a render::weather::Schedule or from your own numbers. Both need Quality::weather. See docs/weather.md.
+    // both in from a render::weather::Schedule or from your own numbers. Both need Quality::weather. See docs/rain-and-snow.md.
     render::Weather weather{};
     render::GroundWater groundWater{};
     WeatherLook weatherLook{};

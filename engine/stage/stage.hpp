@@ -1525,7 +1525,7 @@ class Stage {
         return true;
     }
     // Whether rain wets it and snow lies on it with gpu::Effects::weather. True by default. Roofs keep them off by
-    // themselves. Clear it for somebody indoors and for water. See docs/weather.md.
+    // themselves. Clear it for somebody indoors and for water. See docs/rain-and-snow.md.
     bool weathers(Object object, bool takes) {
         auto* thing = find(object);
         if (!thing)

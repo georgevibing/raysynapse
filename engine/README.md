@@ -69,7 +69,7 @@ Each guide below takes caller data. [Night Shift](../examples/game/README.md) co
 - [Cameras](../docs/cameras.md) for orthographic views and projecting points to the screen with `engine::render`
 - [Fog and flashlight](../docs/forward.md) and [render targets, HUD and vsync](../docs/display.md) with `engine::device`
 - [Frame statistics](../docs/frame-stats.md) for CPU draw counters on the direct forward path
-- [Level of detail](../docs/lod.md), [culling](../docs/culling.md), [weather](../docs/weather.md) and [loading](../docs/loading.md)
+- [Level of detail](../docs/lod.md), [culling](../docs/culling.md), [weather](../docs/weather.md), [rain and snow](../docs/rain-and-snow.md) and [loading](../docs/loading.md)
 - [Skinning](../docs/skinning.md) with caller-owned weights in `engine::render` and the device skinning pass
 - [Skinned vertex ranges](../docs/skin-ranges.md) for smaller deformation uploads with `engine::animation`
 

@@ -1279,13 +1279,13 @@ Guide: [Skip what the camera cannot see](../culling.md).
 
 **CPU tests.** The [CPU tests](../../engine/device/cull-tests.cpp) cover the shared test, command layout and fallback without a GPU.
 
-## Weather
+## Rain, snow and wet ground
 
-Guide: [Weather](../weather.md).
+Guide: [Rain, snow and wet ground](../rain-and-snow.md).
 
 **A function of time.** Nothing falls from frame to frame. The space around the camera is filled with boxes that repeat, and each drop has its place in its box from a hash. Its fall and the way that the wind has carried the air since the start are added to it, in double precision and wrapped at the size of the box before they go to the graphics card. So nothing has to be stored, a pause stops every drop where it is, and wind that changes never makes one jump. A schedule knows the integral of its wind exactly.
 
-**Two ways to see the same rain.** Up to about 12 metres a drop is a streak of its own. From there to 50 metres shells of cells around the camera draw one streak for many drops. Beyond them rain is an extinction in the air. Each way fades out as the next one comes in, and what the drops hide is taken out of the air near by, so the sum stays what the amount of rain asks for. Extinction follows from the rain by the measured law for the sizes of drops, and that of snow, haze, fog and dust is added to it. That is why visibility in metres means what it says.
+**Two ways to see the same rain.** Up to about four metres a drop is a streak of its own. From there to 50 metres shells of cells around the camera draw one streak for many drops. Beyond them rain is an extinction in the air. Each way fades out as the next one comes in, and what the drops hide is taken out of the air near by, so the sum stays what the amount of rain asks for. Extinction follows from the rain by the measured law for the sizes of drops, and that of snow, haze, fog and dust is added to it. That is why visibility in metres means what it says.
 
 **How bright a streak is.** A drop is a small lens that shows the scene upside down, so by day it is nearly as bright as the sky. In front of the sky it hides about what it adds and is hardly seen, and in front of a dark wall it shows. The sun and the lamps come from the same lists as for surfaces, with a phase function that is strong toward the light. Thinner than a pixel, a streak keeps its light and loses its opacity in place of its width. Longer exposure makes it longer and fainter by the same factor.
 
@@ -1299,9 +1299,9 @@ Guide: [Weather](../weather.md).
 
 **What the reflections of wet ground cost.** Most of a wet street is rough enough for one ray in a pixel, turned from frame to frame, and groups of four pixels share one where the film is smooth and the distance hides it. In dry weather nothing of this changes.
 
-## Rain, dust and fire as sprites
+## Weather
 
-Guide: [Rain, dust and fire as sprites](../weather-particles.md).
+Guide: [Add rain, snow, dust, fog and fire](../weather.md).
 
 **What `make weather` checks.** The CPU [Renderer](../../engine/render/README.md) builds every frame and the program checks that switches, fog, storage reuse and replay behave as expected.
 

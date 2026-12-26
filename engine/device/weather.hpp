@@ -1,6 +1,6 @@
 #pragma once
 // The device side of render::Weather: how it looks, what Pipeline reports and the constants that both devices upload.
-// GPU-free, so the portable tests check them. See docs/weather.md.
+// GPU-free, so the portable tests check them. See docs/rain-and-snow.md.
 #include "fog.hpp"
 #include "../render/open-sky.hpp"
 #include "../render/weather-state.hpp"

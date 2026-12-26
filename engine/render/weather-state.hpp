@@ -6,7 +6,7 @@
 // Every result is a pure function of its inputs and the time in seconds. Seeking backwards, a replay, a saved game
 // and a network game agree without any saved state. Presets with names, seasons and probabilities belong to the
 // game. engine/device/shaders/weather.slang has the same wind and the same laws for the graphics card. See
-// docs/weather.md.
+// docs/rain-and-snow.md.
 
 #include <glm/glm.hpp>
 

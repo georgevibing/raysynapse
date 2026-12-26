@@ -1,6 +1,6 @@
 #pragma once
 
-// The sky that a weather needs, and what a weather and its sky say against each other. See docs/weather.md.
+// The sky that a weather needs, and what a weather and its sky say against each other. See docs/rain-and-snow.md.
 
 #include "open-sky.hpp"
 #include "weather-state.hpp"

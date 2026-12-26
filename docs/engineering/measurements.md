@@ -158,7 +158,7 @@ The last row is the frame after a cut, which takes 8 samples per froxel: 0.05 ms
 
 The grader reports the recorded value and the frozen limit for stability, pan, target and resize separately. A smaller error can still miss the limit. The command exits nonzero while any miss remains and calls out regressions separately. Use the same backend and `--games` setting for comparisons. Capture older browser runs again to include the backend tag.
 
-See also [sprites](../weather-particles.md) for sprite and per-draw fog, [volume transport](../medium.md) for the reference math, and the [forward Device's fog](../forward.md).
+See also [weather](../weather.md) for sprite and per-draw fog, [volume transport](../medium.md) for the reference math, and the [forward Device's fog](../forward.md).
 
 ## hdr-display 70
 

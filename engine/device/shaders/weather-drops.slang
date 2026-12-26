@@ -1,4 +1,4 @@
-// Rain and snow around the camera. Matches DropFrame in engine/device/weather.hpp. See docs/weather.md.
+// Rain and snow around the camera. Matches DropFrame in engine/device/weather.hpp. See docs/rain-and-snow.md.
 //   csBehind  averages the picture into a few cells, for the light that shines through a drop
 //   csDrops   works out where every drop is now and was when the shutter opened, and how it is lit
 //   vsDrop, psDrop  draw each one as the streak that it leaves while the shutter is open

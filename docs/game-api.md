@@ -263,7 +263,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | Animation and contacts | [Clips and blends](playback.md), [attachments and picking](gameplay.md), [deformation uploads](skin-ranges.md), [device skinning](skinning.md) |
 | Sun shadows out to a distance | [Sun cascades](sun-shadows.md) |
 | Sharp shadows where things touch | [Contact shadows](contact-shadows.md), [ray-traced shadows](ray-traced-shadows.md) |
-| Impacts and atmosphere | [Decals](fx.md), [bursts](fx-runtime.md), [trails](trails.md), [weather](weather.md), [volumetric fog](fog.md), [volume transport](medium.md) |
+| Impacts and atmosphere | [Decals](fx.md), [bursts](fx-runtime.md), [trails](trails.md), [weather](weather.md), [rain and snow](rain-and-snow.md), [volumetric fog](fog.md), [volume transport](medium.md) |
 | UI and cameras | [HUD text](text.md), [lenses](game-optics.md), [camera takes](optics.md), [automatic exposure](exposure.md), [HDR displays](hdr-display.md) |
 | Coloured bounce and emissive panels | [Indirect light](indirect-light.md) |
 | Grounded characters and corners | [Ambient occlusion](ambient-occlusion.md) |

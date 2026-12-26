@@ -80,7 +80,7 @@ renderer.start((seconds) => {
 console.log(renderer.inspectWeather()); // What does not go together, in plain words.
 ```
 
-[A sky with weather](open-sky.md) and [Weather](weather.md) explain the fields. `object.weathers = false` keeps somebody indoors dry. Keys over time and moving fronts are C++ only. Change the numbers yourself instead.
+[A sky with weather](open-sky.md) and [Rain, snow and wet ground](rain-and-snow.md) explain the fields. `object.weathers = false` keeps somebody indoors dry. Keys over time and moving fronts are C++ only. Change the numbers yourself instead.
 
 ### Follow, blend and film
 
@@ -308,7 +308,7 @@ renderer.start((seconds) => {
 });
 ```
 
-`particles.plume` makes smoke and embers, and `particles.decal` cuts a bullet hole or a poster out of the surface it lies on. The settings are those of [fire](volumes.md), [falling and drifting sprites](weather-particles.md), [particle effects](fx-runtime.md) and [trails](trails.md).
+`particles.plume` makes smoke and embers, and `particles.decal` cuts a bullet hole or a poster out of the surface it lies on. The settings are those of [fire](volumes.md), [weather](weather.md), [particle effects](fx-runtime.md) and [trails](trails.md).
 
 ### See what happens while you work
 
