@@ -9,9 +9,17 @@ struct CloudTiles {
 };
 [[vk::binding(9,0)]] ConstantBuffer<CloudTiles> tiles : register(b2);
 
+#if defined(NOISE) || defined(NOISE_LEVEL)
+// Texels of two bytes cannot be written in place everywhere. So they go into a buffer, in rows of 256 bytes, and are
+// copied from there. An element holds four texels that lie beside each other.
+[[vk::binding(30,0)]] RWStructuredBuffer<uint2> cloudNoiseOut : register(u0);
+void noiseStore(uint3 id,float2 v[4]) {
+    uint4 t=uint4(0);
+    [unroll] for(int i=0;i<4;++i) { uint2 b=uint2(saturate(v[i])*255.+.5); t[i]=b.x|b.y<<8u; }
+    cloudNoiseOut[id.x+32u*(id.y+uint(tiles.size.w)*id.z)]=uint2(t.x|t.y<<16u,t.z|t.w<<16u);
+}
+#endif
 #if defined(NOISE)
-[[vk::binding(30,0)]] [format("rgba8")] WTexture3D<float4> cloudNoiseOut : register(u0);
-
 uint3 noiseDice(int3 p,int around,uint salt) {
     p=((p%around)+around)%around;
     uint3 v=uint3(p)+uint3(salt*131u,salt*7919u,salt*104729u);
@@ -60,25 +68,24 @@ float strands(float3 p,int around,uint salt) {
     float3 q=p+.22*swirl(p,around,salt)+.10*swirl(p*2.,around*2,salt+1);
     return bumps(q,around,salt+2);
 }
-[numthreads(8,8,4)]
+[numthreads(4,8,8)]
 void csCloudNoise(uint3 id:SV_DispatchThreadID) {
-    uint3 at=id+uint3(0,0,tiles.size.z);
-    float3 p=(float3(at)+.5)/tiles.size.w;
-    float4 o;
-    // Each half as wide octave keeps .64 of the height: outlines of real clouds have a dimension of 1.35, and 2^(1.35-2) is .64.
-    o.r=(strands(p*4.,4,11)+.64*strands(p*8.,8,21)+.41*strands(p*16.,16,31))/2.05;
-    o.g=(strands(p*10.,10,41)+.64*strands(p*20.,20,51))/1.64;
-    o.b=(bumps(p*4.,4,61)+.64*bumps(p*8.,8,71)+.41*bumps(p*16.,16,81))/2.05;
-    o.a=(bumps(p*10.,10,91)+.64*bumps(p*20.,20,101))/1.64;
-    // Spread to the whole range, with a mean of one half in every channel.
-    cloudNoiseOut.Store(at,saturate((o-float4(.724,.729,.745,.729))/float4(.48,.59,.46,.58)+.5));
+    float2 v[4];
+    [loop] for(int i=0;i<4;++i) {
+        float3 p=(float3(4u*id.x+uint(i),id.y,id.z+uint(tiles.size.z))+.5)/tiles.size.w;
+        // Each half as wide octave keeps .64 of the height: outlines of real clouds have a dimension of 1.35, and 2^(1.35-2) is .64.
+        float round=(bumps(p*4.,4,61)+.64*bumps(p*8.,8,71)+.41*bumps(p*16.,16,81))/2.05;
+        float torn=(strands(p*4.,4,11)+.64*strands(p*8.,8,21)+.41*strands(p*16.,16,31))/2.05;
+        v[i]=(float2(round,torn)-float2(.745,.724))/float2(.46,.48)+.5; // Spread to the whole range, with a mean of one half.
+    }
+    noiseStore(id,v);
 }
 #elif defined(NOISE_LEVEL)
-[[vk::binding(30,0)]] [format("rgba8")] WTexture3D<float4> cloudNoiseOut : register(u0);
 [numthreads(4,4,4)]
 void csCloudNoiseLevel(uint3 id:SV_DispatchThreadID) { // The mean of eight. The level below repeats, so nothing is lost at the border.
-    float n=float(tiles.size.w);
-    cloudNoiseOut.Store(id,cloudNoise.SampleLevel(wrap,(float3(id)+.5)/n,0));
+    float2 v[4]; float n=float(tiles.size.w);
+    [unroll] for(int i=0;i<4;++i) v[i]=cloudNoise.SampleLevel(wrap,(float3(4u*id.x+uint(i),id.yz)+.5)/n,0);
+    noiseStore(id,v);
 }
 #else
 
@@ -244,6 +251,23 @@ void cloudPuffs(Heap h,int level,float floorHere,float2 air,float margin,bool pl
         cloudPuff(h.centre+way*h.radius*lerp(.85,1.35,c.y),floorHere+.35*c.z*c.y*min(h.high,h.radius),r*.5,r,1.,false,.3*r,air,margin);
     }
 }
+// How much higher than the bases of other clouds the base of a storm hangs. It is ragged and rises toward the rim. A shelf
+// hangs lower where the storm goes to.
+float cloudStormFloor(float2 air) {
+    float shift=0.;
+    if(cloud.reach.w<=0.) return 0.;
+    [loop] for(int i=0;i<4;++i) {
+        float4 a=cloud.storms[2*i];
+        if(a.z<=0.) continue;
+        float2 d=(air-a.xy)/a.z; float q=length(d);
+        if(q>2.6) continue;
+        float ahead=dot(d,cloud.wind.xy)/max(.01,q), out_=q+.35*(cloudField(air,2.4,53)-.5);
+        float rises=.55*smoothstep(.75,1.7,out_), band=(out_-1.15)/.2, shelf=.45*smoothstep(.35,.85,ahead)*exp(-band*band);
+        float rags=.35*(cloudField(air,1.2,54)-.5)+.2*(cloudField(air,.48,55)-.5);
+        shift+=(rises+rags-shelf*(cloud.storms[2*i+1].z>0.?1.:.3))*(1.-smoothstep(2.,2.6,q));
+    }
+    return shift;
+}
 // A storm of the state: a core that reaches the anvil, towers around it, and a line of younger ones where the wind
 // comes from. Its age runs from 0 to 1: it grows, stands from .3 to .7 and dissolves.
 void cloudStorm(int index,float2 air,float margin) {
@@ -292,7 +316,7 @@ float cloudAnvils(float2 air) {
         float x=dot(d,cloud.wind.xy), y=dot(d,float2(-cloud.wind.y,cloud.wind.x));
         float wide=lerp(.8,1.5,spread)*r+.32*max(0.,x);
         // Streaks run out from the core, longer and finer where the wind goes.
-        float streak=cloudNoise.SampleLevel(wrap,float3(x/40.,y/(6.+.2*max(0.,x)),b.w*.137),0).r-.5;
+        float streak=cloudNoise.SampleLevel(wrap,float3(x/40.,y/(6.+.2*max(0.,x)),b.w*.137),0).g-.5;
         float s=min((far-x)*.7,min(x+lerp(1.,1.9,spread)*r,(wide-abs(y))*.95))+streak*(1.4+.12*max(0.,x));
         // Deep where the core feeds it, then a thin sheet that ends in a veil.
         float deep=1.9*exp(-pow(max(0.,length(d)-.5*r)/(1.1*r),1.5))+.25+.55*(1.-saturate(x/max(1.,far)));
@@ -395,7 +419,7 @@ float cloudJoin(float a,float b,float k) { float h=max(0.,k-abs(a-b))/k; return 
 static const float CLOUD_LOBED=1.6; // Kilometres. Puffs larger than this have no larger lobes.
 float cloudCrest(float r) { return .35*min(r,CLOUD_LOBED); } // The highest lobe on a puff.
 float cloudLobes(float3 air,float r) {
-    return cloud.matter.w*min(r,CLOUD_LOBED)*(cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/4.8,1.).b-.5);
+    return cloud.matter.w*min(r,CLOUD_LOBED)*cloudCrease(cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/4.8,1.).r-.5);
 }
 // Distance to the heaps, how far the nearest has dissolved, and its radius. The sums do not depend on the order of the
 // list, which differs from group to group.
@@ -502,7 +526,7 @@ void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
     cloudCollect(member,tile.zw+(float2(group.xy)*8.+4.)*step,4.*step,near,1.3,true);
     cloudKeep(air,near);
     float3 sheet=cloudSheet(air);
-    float floorHere=cloud.heaps.y+cloudFloor(air), low=cloud.sheet.y+sheet.x;
+    float floorHere=cloud.heaps.y+cloudFloor(air)+cloudStormFloor(air), low=cloud.sheet.y+sheet.x;
     int last=int(cloud.nearRise.w)-1;
     float4 four=0;
     [loop] for(int i=0;i<128;++i) {
@@ -535,7 +559,7 @@ void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
 #endif
 
 float4 cloudFarColumn(float2 air) {
-    float low=cloud.heaps.y+cloudFloor(air);
+    float low=cloud.heaps.y+cloudFloor(air)+cloudStormFloor(air);
     float4 h=cloudHeapsColumn(air); float3 s=cloudSheet(air);
     // Inside, z holds how level the top is instead of a distance. Both are zero on the outline.
     float4 o=float4(low,max(low,h.x),h.y>0.?h.y:-h.z*h.z/6.,h.w);

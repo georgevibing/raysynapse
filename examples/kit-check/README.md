@@ -428,6 +428,15 @@ node examples/kit-check/bodies.mjs --cost out/kit-check-cost/bodies-player/kit-c
 `kit-check <new folder> --culling [--debug]` draws 128 pictures of a walk with and without [hidden objects](../../docs/culling.md) from [culling.hpp](culling.hpp). `node examples/kit-check/check.mjs --culling <folder>` compares them in pairs. In the browser use `--culling --web <player folder> <new folder>`.
 
 The camera walks through rows of walls with objects behind them, turns fast, cuts to another place and jumps without saying so. A wall vanishes, comes back, and objects leap from behind it. Every picture must be the same byte for byte in all of these: with copies in one draw and with objects sorted front to back, one and four samples, temporal reconstruction, a mirror, [baked light](../../docs/baked-light.md), beside models with virtual geometry and in a render target beside a window that looks elsewhere. On the walk at least a quarter of the tested objects must be hidden, or the pictures prove nothing.
+
+## Edits during play
+
+`kit-check <new folder> --edits [--debug]` draws 48 pictures of a town of 4,000 draws, or 44 in the browser, from [edits.hpp](edits.hpp). `node examples/kit-check/check.mjs --edits <folder>` compares them in pairs. In the browser use `--edits --web <player folder> <new folder>`.
+
+Something small changes in every frame: a place, 100 vertices, the map of a material, one crate that goes and one that comes. Other shots make 15 edits in a frame, edit before the first frame, let the buffers grow between two edits, change an image twice, make 60 large edits without a frame, make edits that must be refused, or on Windows lose the graphics card with an edit under way. Each picture must be the same byte for byte as one from a new pipeline that saw only the result, except with probe light, which does not repeat to the byte. There the mean of all pixels may be 0.05 of 255 apart. Every shot runs with little reserved and with lobes, baked light, ambient occlusion and a render target. Two pairs have probe light, where a wall sinks or loses most of its triangles.
+
+`kit-check --edits-cost` prints what [an edit](../../engine/device/README.md#edit-a-scene-under-its-pipeline) of each kind takes on the processor: the median of 1,000, the longest, and the frame that draws after it. Beside the clock it counts the cycles the thread worked. An edit that is long by the clock and short in work was put aside by Windows, or it waited, for the driver for example. Waits that come back at the same distance are ours. Each edit over 1 ms gets a line that says what it sent and whether a buffer grew. `node examples/kit-check/check.mjs --edits --cost <player folder>` does the same in Chromium.
+
 ## Closing a renderer in a browser
 
 `node examples/kit-check/memory.mjs <player folder>` opens and closes renderers on six pages of the browser player, ten times each. The buffers and images that are left must take as many bytes after every turn as after the first. Then it closes some while they still draw. The browser must not report an error.

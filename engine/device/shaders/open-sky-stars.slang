@@ -48,7 +48,7 @@ StarVarying vsOpenStars(uint id:SV_VertexID,uint number:SV_InstanceID) {
     // Illuminance over the solid angle of a pixel at this place, which is smaller away from the middle.
     float3 straight=s.direction/at.w;
     float area=4.*length(sky.right.xyz)*length(sky.up.xyz)*frame.screen.z*frame.screen.w/pow(dot(straight,straight),1.5);
-    o.light=skyColour(s.light/area)*sky.clock.w*frame.reserved[1].w;
+    o.light=skyOwn(s.light/area)*sky.clock.w*frame.reserved[1].w;
     return o;
 }
 struct StarResult { float4 hdr:SV_Target0; };

@@ -18,7 +18,8 @@ class SkyGraph {
         gpu = device;
         programs = list;
         count = given;
-        builder.begin(device, true);
+        wanted = false;
+        code.clear();
         kinds.clear();
         runs.assign(list.size(), {});
         images.clear();
@@ -36,13 +37,23 @@ class SkyGraph {
             kinds.push_back(kind);
         }
         for (std::size_t i = 0; i < list.size(); ++i)
-            builder.add(runs[i], list[i].name, load(list[i].name), kinds[i], list[i].entry);
+            code.push_back(load(list[i].name));
         wgpu::SamplerDescriptor desc{.magFilter = wgpu::FilterMode::Linear, .minFilter = wgpu::FilterMode::Linear, .mipmapFilter = wgpu::MipmapFilterMode::Linear};
         smooth = gpu.CreateSampler(&desc);
         desc.addressModeU = desc.addressModeV = desc.addressModeW = wgpu::AddressMode::Repeat;
         wrap = gpu.CreateSampler(&desc);
     }
-    [[nodiscard]] bool ready() { return ready_ = ready_ || (count && builder.arrived()); }
+    // Has the programs compiled in the background, the first time that something needs them. Whether they are there.
+    [[nodiscard]] bool want() {
+        if (!wanted) {
+            wanted = true;
+            builder.begin(gpu, true);
+            for (std::size_t i = 0; i < programs.size(); ++i)
+                builder.add(runs[i], programs[i].name, code[i], kinds[i], programs[i].entry);
+            code.clear();
+        }
+        return ready_ = ready_ || builder.arrived();
+    }
     // Why they will never be ready. Empty while there is hope.
     [[nodiscard]] std::string fault() const { return builder.fault(); }
     [[nodiscard]] std::uint64_t memory() const { return bytes; }
@@ -64,7 +75,7 @@ class SkyGraph {
                 make(images[i], items[i]);
         if (list.constants.empty())
             return;
-        if (!constants || constants.GetSize() < list.constants.size()) {
+        if (!constants || constants.GetSize() < list.constants.size() + gpu::detail::SkyList::BLOCK) { // The last block is bound as a whole one.
             const wgpu::BufferDescriptor desc{.label = "Sky pass constants", .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc,
                                               .size = std::max<std::uint64_t>(4096, 2 * list.constants.size())};
             gpu.replace(constants, gpu.CreateBuffer(&desc));
@@ -97,6 +108,18 @@ class SkyGraph {
                 encoder.CopyBufferToTexture(&from, &into, &size);
                 continue;
             }
+            if (p.program == gpu::detail::SkyPass::PLACE) {
+                if (pass)
+                    pass.End();
+                pass = nullptr;
+                const auto& to = images[p.uses[1].id];
+                const wgpu::TexelCopyBufferInfo from{.layout = {.bytesPerRow = SkyList::row(p.groups.x, to.made.format), .rowsPerImage = p.groups.y},
+                                                     .buffer = images[p.uses[0].id].buffer};
+                const wgpu::TexelCopyTextureInfo into{.texture = to.texture, .mipLevel = p.uses[1].level, .origin = {p.origin.x, p.origin.y, p.origin.z}};
+                const wgpu::Extent3D size{p.groups.x, p.groups.y, p.groups.z};
+                encoder.CopyBufferToTexture(&from, &into, &size);
+                continue;
+            }
             if (!pass)
                 pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = label});
             std::vector<wgpu::BindGroupEntry> entries;
@@ -106,7 +129,7 @@ class SkyGraph {
                     entries.push_back({.binding = b.at, .sampler = b.kind == SkyBind::smooth ? smooth : wrap});
             skyUses(program, p, [&](const SkyBinding& b, const SkyUse& use) {
                 if (b.kind == SkyBind::constants)
-                    entries.push_back({.binding = b.at, .buffer = constants, .offset = use.id, .size = 512});
+                    entries.push_back({.binding = b.at, .buffer = constants, .offset = use.id, .size = gpu::detail::SkyList::BLOCK});
                 else if (b.shape == SkyShape::numbers)
                     entries.push_back({.binding = b.at, .buffer = images[use.id].buffer});
                 else
@@ -132,6 +155,7 @@ class SkyGraph {
     static wgpu::TextureFormat format(gpu::detail::SkyFormat f) {
         return f == gpu::detail::SkyFormat::half4   ? wgpu::TextureFormat::RGBA16Float
                : f == gpu::detail::SkyFormat::byte4 ? wgpu::TextureFormat::RGBA8Unorm
+               : f == gpu::detail::SkyFormat::byte2 ? wgpu::TextureFormat::RG8Unorm
                                                     : wgpu::TextureFormat::R32Float;
     }
     static wgpu::TextureViewDimension dimension(gpu::detail::SkyShape s) {
@@ -174,9 +198,9 @@ class SkyGraph {
             image.buffer = gpu.CreateBuffer(&desc);
             return;
         }
+        const auto usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst;
         const wgpu::TextureDescriptor desc{.label = item.name,
-                                           .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::StorageBinding | wgpu::TextureUsage::CopySrc |
-                                                    wgpu::TextureUsage::CopyDst,
+                                           .usage = item.format == SkyFormat::byte2 ? usage : usage | wgpu::TextureUsage::StorageBinding,
                                            .dimension = item.shape == SkyShape::volume ? wgpu::TextureDimension::e3D : wgpu::TextureDimension::e2D,
                                            .size = {item.size.x, item.size.y, item.size.z},
                                            .format = format(item.format),
@@ -195,6 +219,8 @@ class SkyGraph {
     std::span<const gpu::detail::SkyProgram> programs;
     std::vector<ComputeKind> kinds;
     std::vector<wgpu::ComputePipeline> runs;
+    std::vector<wgpu::ShaderModule> code; // Until they are wanted.
+    bool wanted = false;
     std::vector<Image> images;
     wgpu::Buffer constants;
     wgpu::Sampler smooth, wrap;

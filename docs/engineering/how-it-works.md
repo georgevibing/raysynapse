@@ -981,6 +981,10 @@ Measured on one RTX 4090 workstation with Windows D3D12 and Chromium WebGPU. See
 - **Growing.** Loading three models never seen before and spawning fifteen copies, in a scene that had to grow every time, took one frame of at most 11 ms while the scene held up to 20 MiB and at most 21 ms up to 100 MiB on D3D12. Chromium took at most 8 ms and 16 ms. A usual frame was 6.9 ms.
 - **Scenery beside a crowd.** In the [District](../../examples/district/README.md) level a city block that arrived beside 114 robots took 56 ms on the test computer, because every animated vertex had to move up.
 
+**How a small change reaches the graphics card.** `Pipeline::edit` checks the whole scene once, copies the listed ranges into memory that stays mapped, and records their copies. On Direct3D 12 the list with these copies is submitted in the same call as the next frame, right before it, so the frame reads the new data and no edit pays for a submission of its own. After 64 edits or 1 MiB without a frame the list goes out alone. Memory and lists serve again once the graphics card has passed them, and at most 4 MiB of that memory stays for the next edits. Data that a frame on its way still reads is not overwritten: the copy runs after that frame on the same queue. A buffer that grows, a descriptor table or an image that is replaced lives on until the frames that use it are done. In a browser `writeBuffer` does the same work. A refused edit drops its list before anything in it ran, so the last good frame can still be drawn.
+
+**What probe light keeps through an edit.** The rays of the probes need a tree of triangles for each mesh, built on the processor. Each tree notes the vertices and the triangles that it came from, from the first edit on. An edit drops the trees whose vertices or triangles it lists and leaves the rest. Characters are always built again. A tree from `Scene::levelIndices` also goes with every edit that lists vertices, triangles or draws, because no range names those lists.
+
 **One block a frame.** Measured in the District level on the test computer, with 26 blocks of 1.3 MiB each:
 
 | | Windows D3D12 | Chromium WebGPU |

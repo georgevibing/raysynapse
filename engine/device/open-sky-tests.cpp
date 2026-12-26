@@ -50,6 +50,7 @@ void settings() {
     rejects("OpenSky::sunColor", [=](auto& s) { s.sunColor.y = nan; });
     rejects("OpenSky::moon ", [=](auto& s) { s.moon.z = inf; });
     rejects("OpenSky::moonlight", [=](auto& s) { s.moonlight = inf; });
+    rejects("OpenSky::moonColor", [](auto& s) { s.moonColor.z = 9; });
     rejects("OpenSky::sunSize", [](auto& s) { s.sunSize = 0; });
     rejects("OpenSky::moonSize", [](auto& s) { s.moonSize = 90; });
     rejects("OpenSky::stars", [](auto& s) { s.stars = -1; });
@@ -428,6 +429,12 @@ void clouds() {
         work.plan(slot, sky, camera, in);
         const auto fault = skyListFault(work.clouds.list, gpu::detail::clouds::programs, work.clouds.items, CLOUD_GIVEN);
         expect(fault.empty(), "list of cloud passes: " + fault);
+        for (const auto& p : work.clouds.list.before)
+            if (p.program == CLOUD_MAKE_NEAR || p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_HIGH) {
+                CloudFrame shape;
+                std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
+                expect(shape.matter.x == 120, "maps hold clouds that have grown, also while they grow");
+            }
     };
     const auto memory = [&] {
         std::uint64_t sum = 0;
@@ -472,7 +479,7 @@ void clouds() {
     expect(half > 1 && half < 10, "after half a second they are still thin");
     for (int i = 0; i < 40; ++i)
         step(0, {1920, 1080});
-    near(density(), 90, 1e-3, "after a second they are all there");
+    near(density(), 120, 1e-3, "after a second they are all there");
     for (int i = 0; i < 120; ++i) {
         step(0, {1920, 1080});
         if (i > 60)
@@ -510,16 +517,16 @@ void clouds() {
             if (p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_NEAR) {
                 CloudFrame shape;
                 std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
-                made += shape.eye.z == float(cloudSizes(tier).columns) && shape.eye.w == float(cloudSizes(tier).boxes);
+                made += shape.eye.z == float(cloudSizes(tier).columns) && shape.eye.w == float(cloudSizes(tier).boxes) && shape.matter.x == 120;
             }
-        expect(made > 30, "with the sizes of the new tier");
+        expect(made > 30, "with the sizes of the new tier and all their density");
         peak = 0;
         for (int i = 0; i < 60; ++i) {
             step(0, {1920, 1080});
             peak = std::max(peak, memory());
         }
         expect(work.clouds.own == (tier != render::SkyTier::low), "the low tier has no picture of its own");
-        near(density(), 90, 1e-3, "clouds behind a cut are all there");
+        near(density(), 120, 1e-3, "clouds behind a cut are all there");
         const unsigned limit = tier == render::SkyTier::low ? 70 : tier == render::SkyTier::medium ? 117 : 225; // Wanted: 45, 110 and 220.
         // The air alone takes 8 MB.
         expect(peak < (limit - 8) * MB, "megabytes of a tier with everything: " + std::to_string(peak / MB + 8) + " of " + std::to_string(limit));
@@ -581,8 +588,127 @@ void clouds() {
 }
 } // namespace
 
+OpenSky at(double height) { // The sun, with a full moon high up.
+    OpenSky s;
+    s.sun = {float(std::cos(height / degrees)), float(std::sin(height / degrees)), 0};
+    s.moon = glm::normalize(glm::vec3(-.8f, .6f, .1f));
+    return s;
+}
+
+// The taste of a game: every number has a name and a range, does nothing when neutral, and reaches picture and light alike.
+void look() {
+    struct Field { const char* name; std::function<float&(SkyLook&)> value; float low, high; };
+    const std::array fields{
+        Field{"saturation", [](SkyLook& l) -> float& { return l.saturation; }, 0, 3}, Field{"dusk", [](SkyLook& l) -> float& { return l.dusk; }, 0, 3},
+        Field{"horizonGlow", [](SkyLook& l) -> float& { return l.horizonGlow; }, 0, 10}, Field{"nightColor", [](SkyLook& l) -> float& { return l.nightColor.x; }, 0, 8},
+        Field{"nightColor", [](SkyLook& l) -> float& { return l.nightColor.z; }, 0, 8}, Field{"nightVision", [](SkyLook& l) -> float& { return l.nightVision; }, 0, 1},
+        Field{"nightLight", [](SkyLook& l) -> float& { return l.nightLight; }, 0, 10000}, Field{"galaxy", [](SkyLook& l) -> float& { return l.galaxy; }, 0, 10000},
+        Field{"twinkle", [](SkyLook& l) -> float& { return l.twinkle; }, 0, 2}, Field{"airTint", [](SkyLook& l) -> float& { return l.airTint.y; }, 0, 8},
+        Field{"airReach", [](SkyLook& l) -> float& { return l.airReach; }, .05f, 20}, Field{"cloudColor", [](SkyLook& l) -> float& { return l.cloudColor.y; }, 0, 8},
+        Field{"cloudShade", [](SkyLook& l) -> float& { return l.cloudShade.z; }, 0, 8}, Field{"cloudContrast", [](SkyLook& l) -> float& { return l.cloudContrast; }, 0, 4},
+        Field{"silver", [](SkyLook& l) -> float& { return l.silver; }, 0, 10}, Field{"halo", [](SkyLook& l) -> float& { return l.halo; }, 0, 10},
+        Field{"rainbow", [](SkyLook& l) -> float& { return l.rainbow; }, 0, 10}};
+    const auto refused = [](const OpenSky& s) -> std::string {
+        try {
+            validateOpenSky(s);
+        } catch (const std::invalid_argument& e) {
+            return e.what();
+        }
+        return {};
+    };
+    for (const auto& f : fields) {
+        const std::string name = std::string("SkyLook::") + f.name;
+        for (const float ok : {f.low, f.high}) {
+            OpenSky s;
+            f.value(s.look) = ok;
+            expect(refused(s).empty(), name + " takes the ends of its range");
+            expect(s == OpenSky{} ? ok == 0 : true, "a change of " + name + " is seen");
+        }
+        for (const float bad : {f.low - .01f, f.high * 1.01f, std::numeric_limits<float>::quiet_NaN()}) {
+            OpenSky s;
+            f.value(s.look) = bad;
+            expect(refused(s).starts_with(name + " must be in ["), name + " refuses what lies outside");
+        }
+    }
+    using gpu::detail::skyFrame, gpu::detail::skyKey;
+    // Neutral is the same to the last bit, at every hour and height.
+    for (const double height : {60., 2., -1., -5., -8., -12., -40.})
+        for (const double h : {0., 2., 12., 400.}) {
+            const auto c = detail::skyColours(at(height), h);
+            expect(c.sky == detail::skyPlain && c.own == detail::skyPlain, "a neutral look changes no bit of the colours");
+            const auto f = skyFrame(at(height), h);
+            expect(f.own[0].w == 0 && f.airTint == glm::vec4(0, 0, 0, 1) && f.glow == glm::vec4(0, 1, 0, 0) && f.cloudColor == glm::vec4(1) &&
+                       f.cloudShade == glm::vec4(1) && f.optics == glm::vec4(1, 1, 0, 0),
+                   "nor of the constants");
+        }
+    // The night comes with the end of dusk, and never where the sun still shines.
+    double last = 0;
+    for (double height = 0; height > -20; height -= .1) {
+        const double night = detail::skyColours(at(height), 0).night;
+        expect(night >= last && night - last < .03, "the night comes without a step");
+        last = night;
+    }
+    near(detail::skyColours(at(-5), 0).night, 0, 0, "no night in dusk");
+    near(detail::skyColours(at(-14), 0).night, 1, 0, "night after it");
+    near(detail::skyColours(at(-14), 400).night, 0, 0, "from space the same sun is up");
+    // An eye sees faint light in one colour, as bright as before when it was white.
+    auto eye = at(-30);
+    eye.look.nightVision = 1;
+    const auto rows = detail::skyColours(eye, 0);
+    for (const glm::dvec3 light : {glm::dvec3(1), glm::dvec3(.2, .5, 1), glm::dvec3(1, .8, .3)}) {
+        const auto c = detail::skyColour(light, rows.sky);
+        near(c.x / c.z, detail::nightBlue.x / detail::nightBlue.z, 1e-9, "one blue for all faint light");
+        near(c.y / c.z, detail::nightBlue.y / detail::nightBlue.z, 1e-9, "one blue for all faint light");
+    }
+    near(glm::dot(detail::skyColour(glm::dvec3(1), rows.sky), detail::skyLuma), 1, 1e-3, "white light keeps its luminance");
+    near(detail::nightEye.x + detail::nightEye.y + detail::nightEye.z, 1, 1e-12, "the rods take one of one");
+    expect(rows.own == detail::skyPlain && skyFrame(eye).own[0].w == 1, "stars and moon keep their colours");
+    // The light of the moon on the scene follows the sky, and that of the sun does not.
+    auto blue = at(-30), noon = at(40);
+    blue.look.nightColor = noon.look.nightColor = {.25f, .5f, 2};
+    noon.look.nightVision = noon.look.dusk = 0, noon.look.nightLight = 50;
+    const auto plain = openSkyLight(at(-30), 0).radiance, tinted = openSkyLight(blue, 0).radiance;
+    near(tinted.x / plain.x, .25, 1e-6, "red of the moonlight"), near(tinted.z / plain.z, 2, 1e-6, "blue of the moonlight");
+    expect(openSkyLight(noon, 0).radiance == openSkyLight(at(40), 0).radiance && skyFrame(noon).colour == skyFrame(at(40)).colour, "none of it by day");
+    // Dusk alone, and all colours.
+    auto dusk = at(-1);
+    dusk.look.dusk = 2;
+    const auto colour = [](const OpenSky& s) { const auto c = detail::skyColour({.8, .5, .3}, detail::skyColours(s, 0).sky); return c.x / c.z; };
+    expect(colour(dusk) > 1.3 * colour(at(-1)), "dusk is stronger");
+    dusk.sun = at(40).sun;
+    near(colour(dusk), colour(at(40)), 0, "and the day the same");
+    dusk.sun = at(-30).sun;
+    near(colour(dusk), colour(at(-30)), 0, "and the night");
+    auto grey = at(20);
+    grey.look.saturation = 0;
+    const auto g = openSkyLight(grey, 0).radiance;
+    near(g.x / g.z, 1, 1e-6, "no colour in sunlight without saturation");
+    near(glm::dot(glm::dvec3(g), detail::skyLuma) / glm::dot(glm::dvec3(openSkyLight(at(20), 0).radiance), detail::skyLuma), 1, 1e-3, "but as much light");
+    // Parts of the night one by one.
+    auto parts = at(-30);
+    parts.look.nightLight = 5, parts.look.galaxy = 3;
+    const auto before = skyFrame(at(-30)), after = skyFrame(parts);
+    near(after.stars[1].w / before.stars[1].w, 5, 1e-5, "the glow of the air");
+    near(after.stars[2].w / before.stars[2].w, 3, 1e-5, "the milky way");
+    near(after.stars[0].w / before.stars[0].w, 1, 0, "and not the stars");
+    auto red = at(-30);
+    red.moonColor = {1, .3f, .1f};
+    const auto low = skyFrame(red).moonLight;
+    expect(low.x > 2 * low.y && low.y > low.z, "a moon in eclipse is red");
+    // Surfaces see a change of the look, although no body has moved.
+    for (const auto& f : fields) {
+        OpenSky s = at(-30);
+        auto& v = f.value(s.look);
+        v = v == 0 ? .5f : 1.5f * v;
+        const std::string name = f.name;
+        const bool gathered = name != "galaxy" && !name.starts_with("air") && !name.starts_with("cloud") && name != "silver" && name != "halo" && name != "rainbow" && name != "dusk";
+        expect(skyKey(s, 0).same(skyKey(at(-30), 0)) != gathered, "the light of the sky follows " + name);
+    }
+}
+
 int main() {
     settings();
+    look();
     positions();
     light();
     air();

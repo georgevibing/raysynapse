@@ -2265,7 +2265,7 @@ struct Pipeline::Impl {
             auto drawn = frame; // With the direction of depth that draws.
             if (reverse)
                 detail::reverseDepth(drawn, packet.clipPlanes);
-            openSky.plan(outputSlot, effects.openSky, packet.camera,
+            openSky.plan(context, outputSlot, effects.openSky, packet.camera,
                          {.size = size, .jitter = glm::vec2(frame.jitter) * glm::vec2(size), .gain = frame.reserved[1].x,
                           .dim = effects.environmentScale, .ambient = exposed.ambient, .fog = effects.fog.ambientScale, .cut = packet.effectCut,
                           .depth = detail::cloudDepth(drawn.vp, packet.camera.eye, packet.camera.forward), .many = raster->profile.sceneSamples == 4});
@@ -3831,6 +3831,8 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activeWeather.bytes = impl_->falling.memory();
     activeSky.lightAge = float(impl_->openSky.age());
     activeSky.cloudsComing = activeSky.asked != render::SkyTier::off && impl_->openSky.waits();
+    if (const auto why = impl_->openSky.fault(); activeSky.cloudsComing && !why.empty())
+        activeSky.cloudsComing = false, activeSky.reason = "Clouds cannot run here. " + why;
     activeDiffuseBytes = impl_->diffuse.bytes() + impl_->lastPointBytes;
     return true;
 }

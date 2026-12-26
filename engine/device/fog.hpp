@@ -129,7 +129,7 @@ inline double fogExtinction(const Fog& fog, glm::dvec3 p) {
 
 // What the weather puts into the air, per metre. Constants of weather-air.slang, filled in by weather.hpp. All zero is
 // dry and clear.
-struct alignas(16) WeatherAirFrame {
+struct WeatherAirFrame {
     glm::vec4 layer{0}; // Extinction of the fog, y of its top, 1 / the metres over which it thins, extinction of haze.
     glm::vec4 fall{0};  // Extinction of rain and of snow, then the metres from the eye between which it takes over from the streaks.
     glm::vec4 dust{0};  // Share that dust scatters, extinction.

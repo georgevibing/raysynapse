@@ -84,6 +84,7 @@ struct AirLight {
 static float skyShade=1.; // What is left of the beams of sun and moon.
 static float skyPass=1.;  // What is left of the light of the sky.
 static float3 skyGrey=0;  // Mean radiance from everywhere that comes through the clouds instead.
+static float skyReach=1.; // How much of the air counts, for airOnward(). Before surfaces it is sky.airTint.w.
 void airFrom(float h,float3 d,float t,float there,float tilt,Air air,float4 body,float3 light,inout float3 thin,out float3 haze) {
     float along=dot(d,body.xyz), high=clamp(((sky.ground.w+h)*body.y+t*along)/(sky.ground.w+there),-1.,1.);
     float3 beam=skyBeam(through,smooth,there,high,body.w)*skyShade;
@@ -127,7 +128,7 @@ AirPhases airPhases(float3 d,float width) {
 // with 0 and 1. The far air of surfaces and the sky come from the same sum, so they meet at the horizon.
 void airOnward(float h,float3 d,AirPhases p,float from,float to,inout float3 light,inout float3 left) {
     AirLight air=airLight(h,d,.5*(from+to));
-    float3 step=exp(-air.loss*(to-from)), weight=left*(1.-step)/max(1e-9,air.loss);
+    float3 step=exp(-air.loss*((to-from)*skyReach)), weight=left*(1.-step)/max(1e-9,air.loss);
     light+=weight*(air.thin+air.haze*p.sun+air.moonHaze*p.moon);
     left*=step;
 }
@@ -269,6 +270,8 @@ void csView(uint3 id:SV_DispatchThreadID) {
         moonHaze+=weight*air.moonHaze;
         left*=step;
     }
+    float band=skyBand(h,d);
+    thin*=band; haze*=band; moonHaze*=band;
     if(ground) {
         // The bare planet, wherever nothing of the scene covers it.
         float high=clamp(((r+h)*sky.sun.y+end*dot(d,sky.sun.xyz))/r,-1.,1.);

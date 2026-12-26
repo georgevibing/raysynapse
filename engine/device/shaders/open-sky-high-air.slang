@@ -82,9 +82,9 @@ void csHighAir(uint3 id:SV_DispatchThreadID,uint n:SV_GroupIndex) {
     }
     float tilt=clamp(((r+h)*high.body.y+far*dot(d,high.body.xyz))/(r+top),-1.,1.);
     float3 sun=high.power.rgb*skyBeam(through,smooth,top,bentUp(tilt,top),sky.sun.w);
-    float gain=sky.clock.w; uint2 at=id.xy+uint2(0,id.z*4u*size.y);
+    float gain=sky.clock.w, band=skyBand(h,d); uint2 at=id.xy+uint2(0,id.z*4u*size.y);
     highAirOut.Store(at,float4(sun*left*gain,tilt));
     highAirOut.Store(at+uint2(0,size.y),float4(all*left*gain,1));
-    highAirOut.Store(at+uint2(0,2u*size.y),float4(thin*gain,1));
-    highAirOut.Store(at+uint2(0,3u*size.y),float4(dust*gain,1));
+    highAirOut.Store(at+uint2(0,2u*size.y),float4(thin*(band*gain),1));
+    highAirOut.Store(at+uint2(0,3u*size.y),float4(dust*(band*gain),1));
 }

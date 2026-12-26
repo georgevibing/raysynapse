@@ -119,7 +119,7 @@ inline constexpr glm::dvec4 weatherForward{.8, .75, .5, .7};
 }
 
 // The part AIR_WEATHER of the air: airWeather in fog.slang works it out for each pixel.
-struct alignas(16) WeatherMediumFrame {
+struct WeatherMediumFrame {
     glm::vec4 ambient{0};           // Light from everywhere. w: 1 for a parallel view.
     glm::vec4 eye{0}, forward{0};   // World.
     glm::vec4 right{0}, up{0};      // Times half the extent, as in FogBasis.
@@ -191,7 +191,7 @@ inline constexpr unsigned dropCapacity = [] {
 }();
 inline constexpr std::uint64_t dropBytes = 48; // Of one Drop in the shader.
 
-struct alignas(16) DropFrame {
+struct DropFrame {
     glm::vec4 eye;                 // w: metres that a pixel covers at a distance of one metre.
     glm::vec4 right, up, forward;  // Unit axes. w: tangent of half the view across and up, seconds of the shutter.
     glm::vec4 pastEye;             // w: share of the last frame's time that the shutter is open.

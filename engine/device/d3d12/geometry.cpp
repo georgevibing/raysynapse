@@ -16,10 +16,12 @@ namespace {
 // survives each submission. It can only be released after its fence has completed.
 class Upload {
   public:
-    explicit Upload(Context& ctx, bool defer = false, bool anySize = false)
-        : context(ctx), allocator(ctx.allocator()), list(ctx.commandList(*allocator.Get())), deferred(defer),
-          unbounded(anySize) {
+    explicit Upload(Context& ctx, bool defer = false)
+        : context(ctx), allocator(ctx.allocator()), list(ctx.commandList(*allocator.Get())), deferred(defer) {
     }
+
+    // Into commands that the next submission runs. The caller keeps the staging until then.
+    Upload(Context& ctx, List& ahead) : context(ctx), list(&ahead), deferred(true), unbounded(true) {}
 
     Upload(Context& ctx, std::unique_ptr<UploadBatch> completed)
         : context(ctx), allocator(std::move(completed->allocator)), list(std::move(completed->list)),
@@ -41,17 +43,8 @@ class Upload {
     void reuse(ImageMemory& memory) { spare = &memory; }
     ComPtr<ID3D12Heap> place;
 
-    List& commands() { return *list.Get(); }
     [[nodiscard]] UINT64 staged() const { return stagedBytes; }
-    [[nodiscard]] size_t pending() const { return staging.size(); }
-
-    // Copy into part of a buffer the caller has put in COPY_DEST.
-    void write(ID3D12Resource& target, UINT64 offset, std::span<const std::byte> bytes) {
-        auto& host = stage(bytes.size());
-        const Mapping mapped(host);
-        std::memcpy(mapped.data(), bytes.data(), bytes.size());
-        list->CopyBufferRegion(&target, offset, &host, 0, bytes.size());
-    }
+    std::vector<Resource> takeStaging() { return std::move(staging); }
 
     void flush() {
         if (staging.empty())
@@ -464,9 +457,6 @@ UINT64 Geometry::collect(const Context& context) {
 SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Scene& scene,
                            const render::SceneEdit& change) {
     constexpr UINT limit = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
-    constexpr auto vertexState =
-        D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
-    constexpr auto indexState = D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
     if (hitDraws)
         throw std::logic_error("Scene edits need Tracing::raster. Create a new pipeline for a ray traced scene");
     const UINT64 vertexBytes = scene.vertices.size() * sizeof(Vertex);
@@ -499,10 +489,20 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     const auto texture = [&](UINT m, UINT j) { return j < 3 ? bindings[m][j] : lobeBindings[m][j - 3]; };
 
     // Allocate everything that can fail first. Nothing the frames read has changed yet.
+    context.wait(0); // Throws when the graphics card has stopped. Most edits ask it for nothing new.
     SceneChange result;
-    Upload upload(context, true, true);
-    auto& list = upload.commands();
-    const UINT64 serial = context.latest() + 1; // This edit's own submission.
+    const bool pictures = !change.textures.empty();
+    if (pictures)
+        context.flush(); // An image can still be refused below. Its copies then go alone.
+    struct Undo {
+        Context* context;
+        ~Undo() {
+            if (context)
+                context->forget();
+        }
+    } undo{pictures ? &context : nullptr};
+    const UINT64 latest = context.latest(); // Frames up to this one read what the edit replaces.
+    const UINT64 serial = latest + 1;       // Its own copies are done with the next submission.
     std::vector<Retired> leaving;
     Resource nextVertices, nextIndices, nextBaked, nextNumbers;
     const UINT64 bakedBytes = baked ? scene.vertices.size() * sizeof(render::BakedLight) : 0;
@@ -521,26 +521,45 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         nextNumbers = context.buffer(all.size() * sizeof(uint32_t), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                      L"Object numbers");
     }
-    if (change.levelsOnly)
-        upload.reuse(spareImages);
-    std::vector<Resource> images(textures);
-    std::vector<ComPtr<ID3D12Heap>> nextPlaces(places);
-    nextPlaces.resize(scene.textures.size());
-    std::vector<TextureSlot> nextInfo(textureInfo);
-    images.resize(scene.textures.size());
-    nextInfo.resize(scene.textures.size());
-    for (size_t id = 0; id < images.size(); ++id) {
-        if (!replaced[id])
-            continue;
-        if (images[id]) {
-            const auto old = images[id]->GetDesc();
-            leaving.push_back({serial, images[id], {}, UINT32_MAX,
-                               nextPlaces[id] ? nextPlaces[id]->GetDesc().SizeInBytes : context.gpu->GetResourceAllocationInfo(0, 1, &old).SizeInBytes,
-                               nextPlaces[id], {}});
+    const auto amount = [](std::span<const render::SceneEdit::Range> ranges) {
+        UINT64 count = 0;
+        for (const auto& r : ranges)
+            count += r.count;
+        return count;
+    };
+    const UINT64 bytes = amount(change.vertices) * (sizeof(Vertex) + (baked ? sizeof(render::BakedLight) : 0)) +
+                         amount(change.indices) * sizeof(uint32_t) + all.size() * sizeof(uint32_t);
+    const auto staged = bytes ? context.stage(bytes) : Context::Staged{};
+    const bool copies = bytes || nextVertices || nextIndices || nextBaked;
+    auto* const list = copies || pictures ? &context.ahead() : nullptr;
+    std::vector<Resource> images, staging;
+    std::vector<ComPtr<ID3D12Heap>> nextPlaces;
+    std::vector<TextureSlot> nextInfo;
+    if (pictures) {
+        Upload upload(context, *list);
+        if (change.levelsOnly)
+            upload.reuse(spareImages);
+        images = textures;
+        nextPlaces = places;
+        nextInfo = textureInfo;
+        images.resize(scene.textures.size());
+        nextPlaces.resize(scene.textures.size());
+        nextInfo.resize(scene.textures.size());
+        for (size_t id = 0; id < images.size(); ++id) {
+            if (!replaced[id])
+                continue;
+            if (images[id]) {
+                const auto old = images[id]->GetDesc();
+                leaving.push_back({latest, images[id], {}, UINT32_MAX,
+                                   nextPlaces[id] ? nextPlaces[id]->GetDesc().SizeInBytes : context.gpu->GetResourceAllocationInfo(0, 1, &old).SizeInBytes,
+                                   nextPlaces[id], {}});
+            }
+            images[id] = upload.image(scene.textures[id], id, {}, {}, {}, compression, "D3D12 Pipeline::edit",
+                                      &nextInfo[id]);
+            nextPlaces[id] = std::exchange(upload.place, {});
         }
-        images[id] = upload.image(scene.textures[id], id, {}, {}, {}, compression, "D3D12 Pipeline::edit",
-                                  &nextInfo[id]);
-        nextPlaces[id] = std::exchange(upload.place, {});
+        result.uploaded = upload.staged();
+        staging = upload.takeStaging();
     }
     // Materials that are new, bound differently or showing a replaced image get a table
     // no submitted frame refers to.
@@ -556,7 +575,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
                              std::ranges::none_of(lobeBindings[m], [&](unsigned id) { return replaced[id] != 0; }))))
             continue;
         if (known)
-            leaving.push_back({serial, {}, {}, offsets[m], 0});
+            leaving.push_back({latest, {}, {}, offsets[m], 0});
         if (!spare.empty()) {
             offsets[m] = spare.back();
             spare.pop_back();
@@ -573,42 +592,63 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         const UINT64 room = std::bit_ceil(UINT64(end));
         nextHeap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
                         static_cast<UINT>(std::min<UINT64>(room, limit)));
+        result.materials.resize(bindings.size());
+        for (UINT m = 0; m < bindings.size(); ++m)
+            result.materials[m] = m;
     }
+    leaving.reserve(leaving.size() + 8 + staging.size());
+    retired.reserve(retired.size() + leaving.capacity());
 
-    // Record the copies. From here on only std::bad_alloc or a lost device can interrupt.
-    const auto fill = [&](Resource& live, Resource& next, UINT64 used, D3D12_RESOURCE_STATES state,
-                          std::span<const render::SceneEdit::Range> ranges, const auto& source, size_t stride) {
-        if (ranges.empty() && !next)
-            return;
-        // Staging below can run out of memory. The live buffer stays in place until it cannot.
+    // Record the copies. From here on nothing throws until all of them are in place.
+    std::array<D3D12_RESOURCE_BARRIER, 4> settled{};
+    UINT settling = 0;
+    UINT64 at = staged.offset;
+    const auto put = [&](ID3D12Resource& target, UINT64 offset, UINT64 size) {
+        list->CopyBufferRegion(&target, offset, staged.buffer, at, size);
+        at += size;
+    };
+    const auto here = [&] { return staged.data + (at - staged.offset); };
+    // A buffer is in COMMON here and the copy moves it to COPY_DEST. Afterwards every buffer goes back at once.
+    const auto settle = [&](Resource& target) {
+        auto& barrier = settled[settling++];
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition = {target.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COPY_DEST,
+                              D3D12_RESOURCE_STATE_COMMON};
+    };
+    const auto fill = [&](Resource& live, Resource& next, UINT64 used,
+                          std::span<const render::SceneEdit::Range> ranges, UINT64 size, const auto& write) {
         auto& target = next ? next : live;
+        bool written = false;
         if (next) {
-            transition(list, *live.Get(), state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            list.CopyBufferRegion(next.Get(), 0, live.Get(), 0, used);
-        } else {
-            transition(list, *live.Get(), state, D3D12_RESOURCE_STATE_COPY_DEST);
+            list->CopyBufferRegion(next.Get(), 0, live.Get(), 0, used);
+            written = true;
         }
         for (const auto& r : ranges)
-            if (r.count)
-                upload.write(*target.Get(), UINT64(r.first) * stride, std::as_bytes(source(r)));
-        transition(list, *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST, state);
+            if (r.count) {
+                write(here(), r);
+                put(*target.Get(), r.first * size, r.count * size);
+                written = true;
+            }
+        if (written)
+            settle(target);
     };
-    fill(vertices, nextVertices, vertexUsed, vertexState, change.vertices,
-         [&](auto r) { return std::span(scene.vertices).subspan(r.first, r.count); }, sizeof(Vertex));
-    fill(indices, nextIndices, indexUsed, indexState, change.indices,
-         [&](auto r) { return std::span(scene.indices).subspan(r.first, r.count); }, sizeof(uint32_t));
-    if (baked) {
-        std::vector<render::BakedLight> stream; // The write copies it before the next range.
-        fill(baked, nextBaked, bakedView.SizeInBytes, vertexState, change.vertices, [&](auto r) {
-            stream = render::detail::bakedRange(scene, r.first, r.count);
-            return std::span<const render::BakedLight>(stream);
-        }, sizeof(render::BakedLight));
-    }
+    fill(vertices, nextVertices, vertexUsed, change.vertices, sizeof(Vertex), [&](std::byte* to, auto r) {
+        std::memcpy(to, scene.vertices.data() + r.first, r.count * sizeof(Vertex));
+    });
+    fill(indices, nextIndices, indexUsed, change.indices, sizeof(uint32_t), [&](std::byte* to, auto r) {
+        std::memcpy(to, scene.indices.data() + r.first, r.count * sizeof(uint32_t));
+    });
+    if (baked)
+        fill(baked, nextBaked, bakedView.SizeInBytes, change.vertices, sizeof(render::BakedLight),
+             [&](std::byte* to, auto r) { render::detail::bakedRange(scene, r.first, {reinterpret_cast<render::BakedLight*>(to), r.count}); });
     if (nextNumbers) {
-        upload.write(*nextNumbers.Get(), 0, std::as_bytes(std::span(all)));
-        transition(list, *nextNumbers.Get(), D3D12_RESOURCE_STATE_COPY_DEST, vertexState);
+        std::memcpy(here(), all.data(), all.size() * sizeof(uint32_t));
+        put(*nextNumbers.Get(), 0, all.size() * sizeof(uint32_t));
+        settle(nextNumbers);
     }
-    leaving.reserve(leaving.size() + 8 + upload.pending());
+    if (settling)
+        list->ResourceBarrier(settling, settled.data());
+    undo.context = nullptr;
     const auto adopt = [&](Resource& live, Resource& next) {
         if (!next)
             return;
@@ -630,31 +670,27 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         bakedCapacity = baked->GetDesc().Width;
         bakedView = {baked->GetGPUVirtualAddress(), static_cast<UINT>(bakedBytes), sizeof(render::BakedLight)};
     }
-    result.uploaded = upload.staged();
-    auto batch = upload.detach();
-    if (context.submit(*batch->list.Get()) != serial)
-        throw std::logic_error("Scene edit submitted out of order");
-    leaving.push_back({serial, batch->allocator, {}, UINT32_MAX, result.uploaded});
-    leaving.push_back({serial, batch->list, {}, UINT32_MAX, 0});
-    for (auto& host : batch->staging)
+    result.uploaded += bytes;
+    if (result.uploaded)
+        leaving.push_back({serial, {}, {}, UINT32_MAX, result.uploaded});
+    for (auto& host : staging)
         if (change.levelsOnly)
             leaving.push_back({serial, {}, {}, UINT32_MAX, 0, {}, std::move(host)});
         else
-            leaving.push_back({serial, host, {}, UINT32_MAX, 0});
+            leaving.push_back({serial, std::move(host), {}, UINT32_MAX, 0});
 
-    textures = std::move(images);
-    places = std::move(nextPlaces);
-    textureInfo = std::move(nextInfo);
-    sourceFormatList.resize(textureInfo.size());
-    for (size_t i = 0; i < textureInfo.size(); ++i)
-        sourceFormatList[i] = textureInfo[i].sourceFormat;
+    if (pictures) {
+        textures = std::move(images);
+        places = std::move(nextPlaces);
+        textureInfo = std::move(nextInfo);
+        sourceFormatList.resize(textureInfo.size());
+        for (size_t i = 0; i < textureInfo.size(); ++i)
+            sourceFormatList[i] = textureInfo[i].sourceFormat;
+    }
     if (nextHeap.get()) {
-        leaving.push_back({serial, {}, std::move(heap), UINT32_MAX, 0});
+        leaving.push_back({latest, {}, std::move(heap), UINT32_MAX, 0});
         heap = std::move(nextHeap);
         result.heapReplaced = result.grew = true;
-        result.materials.resize(bindings.size());
-        for (UINT m = 0; m < bindings.size(); ++m)
-            result.materials[m] = m;
     }
     for (const auto m : result.materials)
         for (UINT j = 0; j < stride; ++j)
@@ -672,6 +708,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     instanceRuns = scene.instanceRuns;
     retired.insert(retired.end(), std::make_move_iterator(leaving.begin()),
                    std::make_move_iterator(leaving.end()));
+    context.changed(result.uploaded);
     context.diagnostics();
     return result;
 }
