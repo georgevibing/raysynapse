@@ -130,12 +130,13 @@ void light() {
     sky.sun = {0, 1, 0};
     const auto noon = openSkyLight(sky, 0);
     expect(!noon.moon && noon.direction == glm::vec3(0, 1, 0), "the sun lights the day");
-    // Optical depth straight up at 540 nm: molecules .1046, haze (3/60-.0116)*1.2*1.024, its share above .032*1.024,
+    // Optical depth straight up at 540 nm: molecules .1046, haze (3/80-.0116)*1.2*1.024, its share above .032*1.024,
     // dust .0048, ozone .0249. Green sees hardly anything else.
-    near(noon.radiance.y / sky.sunlight, std::exp(-(12.287e-3 * 8.515 + (.0384 * 1.2 + .004 * 8) * 1.024 + .0006 * 8 + 1.661e-3 * 15)), .025,
+    near(noon.radiance.y / sky.sunlight, std::exp(-(12.287e-3 * 8.515 + (.0259 * 1.2 + .004 * 8) * 1.024 + .0006 * 8 + 1.661e-3 * 15)), .025,
          "light of the zenith sun");
-    expect(noon.radiance.x > noon.radiance.y && noon.radiance.y > noon.radiance.z, "the air takes blue first");
-    expect(openSkyLight(sky, 9000).radiance.z > noon.radiance.z, "there is more light above");
+    const auto above = openSkyLight(sky, 9000).radiance;
+    expect(noon.radiance.z / above.z < noon.radiance.y / above.y && noon.radiance.y / above.y < noon.radiance.x / above.x, "the air takes blue first");
+    expect(above.x > noon.radiance.x && above.z > noon.radiance.z, "there is more light above");
     // The day ends without a step, the moon follows out of darkness, and the light never comes from both.
     sky.moon = {.3f, .9f, 0};
     glm::vec3 last{0};
@@ -187,7 +188,7 @@ void air() {
     struct { double height, lux, x, y; } const table[]{{60, 102.6, .338, .347}, {30, 85.3, .349, .358}, {15, 57.3, .373, .379}, {8, 29.6, .414, .405}, {4, 9.0, .479, .426}, {2, 1.66, .545, .420}};
     for (const auto& row : table) {
         const auto light = airBeam(a, .002, std::sin(row.height / degrees), sunRadius);
-        const glm::dvec3 c{glm::dot(skyRows[0], light), glm::dot(skyRows[1], light), glm::dot(skyRows[2], light)};
+        const glm::dvec3 c{glm::dot(skyMeter[0], light), glm::dot(skyMeter[1], light), glm::dot(skyMeter[2], light)};
         const glm::dvec3 xyz{glm::dot(glm::dvec3(.4124, .3576, .1805), c), glm::dot(skyLuma, c), glm::dot(glm::dvec3(.0193, .1192, .9505), c)};
         const double all = xyz.x + xyz.y + xyz.z;
         const auto at = " with the sun at " + std::to_string(int(row.height)) + " degrees";
@@ -195,6 +196,9 @@ void air() {
         near(xyz.x / all, row.x, .006, "red of sunlight" + at);
         near(xyz.y / all, row.y, .006, "green of sunlight" + at);
     }
+    // A white wall in the sun of noon looks white, and in its shade blue.
+    const auto noon = skyColour(airBeam(a, .002, std::sin(50 / degrees), sunRadius));
+    expect(std::abs(noon.x / noon.y - 1) < .15 && std::abs(noon.z / noon.y - 1) < .05, "sunlight at noon is white");
     const auto white = skyColour(glm::dvec3(1));
     near(glm::dot(white, skyLuma), 1, 1e-3, "sunlight has the luminance 1");
     expect(glm::all(glm::greaterThanEqual(skyColour({1, .01, 0}), glm::dvec3(0))), "the reddest light has no negative colour");
@@ -225,12 +229,12 @@ void packing() {
     OpenSky sky;
     const auto f = gpu::detail::skyFrame(sky);
     near(f.molecules.z, 25.967e-3, 1e-5, "molecules per kilometre");
-    near(f.hazeLoss.y, .0384 * std::pow(540 / 550., -1.3), 1e-6, "haze per kilometre");
+    near(f.hazeLoss.y, .0259 * std::pow(540 / 550., -1.3), 1e-6, "haze per kilometre");
     near(f.haze.y / f.hazeLoss.y, .94, 1e-6, "what it does not swallow");
     expect(f.stars[0].w == 0 && gpu::detail::skyStarCount(f, SkyTier::high) == 0, "no stars by day");
     sky.sun = {1, -.2f, 0};
     const auto night = gpu::detail::skyFrame(sky);
-    near(night.stars[0].w * detail::sunLux / sky.sunlight, 2.54e-6, 1e-12, "lux of a star of magnitude 0");
+    near(night.stars[0].w * detail::sunLux / sky.sunlight, .25 * 2.54e-6, 1e-12, "a quarter of the lux of a star of magnitude 0");
     expect(gpu::detail::skyStarCount(night, SkyTier::high) > gpu::detail::skyStarCount(night, SkyTier::low), "more stars for a fast card");
     near(f.haze.w, 1.2, 1e-6, "haze height in kilometres");
     near(f.ground.w, 6360, 1e-3, "radius in kilometres");
@@ -380,6 +384,91 @@ void track() {
         drove += alone.step(3, sky, camera, {64, 64}, {0, 0}, 1, false).drives;
     expect(drove > 20, "without a window a target lights the scene");
 }
+
+// The passes of the clouds: every list must be one that both devices can run.
+void clouds() {
+    using namespace gpu::detail;
+    namespace render = engine::render;
+    render::OpenSky sky;
+    sky.tier = render::SkyTier::medium;
+    render::Perspective camera;
+    camera.eye = {0, 2, 0};
+    SkyWork work;
+    work.track = SkyTrack(3);
+    work.clouds = CloudWork(3);
+    const auto step = [&](unsigned slot, glm::uvec2 size, bool cut = false, bool ready = true) {
+        sky.time += 1 / 60.;
+        sky.driftX += .2;
+        SkyWork::Inputs in{.size = size, .cut = cut};
+        in.ready = ready;
+        work.plan(slot, sky, camera, in);
+        const auto fault = skyListFault(work.clouds.list, gpu::detail::clouds::programs, work.clouds.items, CLOUD_GIVEN);
+        expect(fault.empty(), "list of cloud passes: " + fault);
+    };
+    const auto memory = [&] {
+        std::uint64_t sum = 0;
+        for (const auto& item : work.clouds.items)
+            sum += item.bytes();
+        return sum;
+    };
+    step(0, {1920, 1080});
+    expect(work.clouds.list.empty() && !memory(), "a clear sky costs nothing for clouds");
+    sky.clouds.cover = .4f;
+    step(0, {1920, 1080}, false, false);
+    expect(!work.clouds.on && !memory(), "clouds wait for their programs");
+    unsigned most = 0;
+    for (int i = 0; i < 70; ++i) {
+        step(0, {1920, 1080}, i == 40);
+        expect(work.clouds.on && work.clouds.marched, "clouds of the window");
+        if (i > 0 && i != 40)
+            most = std::max(most, unsigned(work.clouds.list.before.size()));
+        if (i % 3 == 0)
+            step(1, {512, 512});
+    }
+    expect(most <= 3, "a small share of the maps in each frame");
+    expect(memory() < 110u << 20, "memory at 1080p");
+    const auto before = memory();
+    work.clouds.release(1);
+    expect(memory() < before, "a target gives its memory back");
+    step(2, {128, 128});
+    expect(work.clouds.on && !work.clouds.marched, "a small target shows the whole sky");
+    for (const auto tier : {render::SkyTier::low, render::SkyTier::high, render::SkyTier::medium}) {
+        sky.tier = tier;
+        for (int i = 0; i < 20; ++i)
+            step(0, {1280, 720});
+        expect(work.clouds.marched == (tier != render::SkyTier::low), "the low tier has no picture of its own");
+        expect(memory() < (tier == render::SkyTier::low ? 45u : tier == render::SkyTier::medium ? 110u : 220u) << 20, "memory of a tier");
+    }
+    // Both pictures of the whole sky together show it once.
+    for (int i = 0; i < 40; ++i) {
+        step(0, {1280, 720});
+        const auto w = work.clouds.over.whole;
+        near(w.x + w.y, 1, 1e-5, "shares of the whole sky");
+        near(w.y, w.z, 1e-5, "its light and what it leaves fade together");
+    }
+    sky.clouds.cover = 0;
+    for (int i = 0; i < 200; ++i)
+        step(0, {1280, 720});
+    expect(!work.clouds.on && !memory(), "the memory of clouds that are long gone comes back");
+    sky.clouds.cover = 1;
+    step(0, {1280, 720});
+    expect(work.clouds.on && memory() > 0, "clouds come again");
+
+    // The conversion of depth, for both directions of it.
+    const auto vp = glm::perspectiveRH_ZO(1.f, 1.5f, .1f, 5000.f) * glm::lookAt(glm::vec3(3, 4, 5), glm::vec3(2, 4, -5), glm::vec3(0, 1, 0));
+    const auto forward = glm::normalize(glm::vec3(-1, 0, -10));
+    auto turned = vp;
+    for (int i = 0; i < 4; ++i)
+        turned[i].z = vp[i].w - vp[i].z;
+    for (const auto& m : {vp, turned}) {
+        const auto k = cloudDepth(m, {3, 4, 5}, forward);
+        for (const float d : {.5f, 20.f, 900.f}) {
+            const auto c = m * glm::vec4(glm::vec3(3, 4, 5) + d * forward, 1);
+            const float z = c.z / c.w;
+            near((k.y - z * k.w) / (z * k.z - k.x), d, .02 * d, "metres from depth");
+        }
+    }
+}
 } // namespace
 
 int main() {
@@ -390,6 +479,7 @@ int main() {
     packing();
     slices();
     track();
+    clouds();
     if (!failures)
         std::puts("open-sky: ok");
     return failures != 0;

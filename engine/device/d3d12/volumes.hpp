@@ -52,7 +52,7 @@ class VolumePass {
         {
             const std::array own{range(srv, 1, 10, 0), range(uav, 2, 0, 1)};
             const std::array shared{range(srv, 1, 4, 0), range(srv, 1, 3, 1, 1)};
-            const std::array params{root(CBV, 0), root(CBV, 1), root(SRV, 0, 1), root(SRV, 2, 1), tables(shared), tables(own), root(SRV, 11)};
+            const std::array params{root(CBV, 0), root(CBV, 1), root(SRV, 0, 1), root(SRV, 2, 1), tables(shared), tables(own), root(SRV, 11), root(SRV, 12)};
             auto compare = sampler(1, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
             compare.ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             const std::array samplers{sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP), compare,
@@ -175,6 +175,7 @@ class VolumePass {
         GpuAddress pageTable = 0;
         ID3D12Resource* sunMap = nullptr; // Read by pixel shaders. Left so.
         ID3D12Resource* pageAtlas = nullptr;
+        ID3D12Resource* clouds = nullptr; // What clouds leave of the sun, or nothing.
         UINT pages = 0;
         const void* owner = nullptr; // The command slot, whose upload is free again.
         UINT view = 0, flight = 0;
@@ -312,6 +313,27 @@ class VolumePass {
         }
     }
 
+    // Takes the light from everywhere from 12 bytes of a buffer, a copy source. After step() and before shine().
+    void around(Context& context, List& list, const detail::VolumeFrame& frame, const Inputs& in, ID3D12Resource& light, UINT64 at) {
+        auto& from = *uploads.at(in.owner).Get();
+        const auto base = from.GetGPUVirtualAddress();
+        if (!views || views->GetDesc().Width < frame.jobs.size() * VIEW) {
+            if (views)
+                context.drain();
+            views = context.buffer(std::max(frame.jobs.size(), slots.size()) * VIEW, D3D12_RESOURCE_STATE_COMMON,
+                                   D3D12_HEAP_TYPE_DEFAULT, L"Volume constants under a sky");
+        }
+        barrier(views.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+        flush(list);
+        for (std::size_t j = 0; j < frame.jobs.size(); ++j) {
+            list.CopyBufferRegion(views.Get(), j * VIEW, &from, addresses[j].view - base, sizeof(detail::VolumeView));
+            list.CopyBufferRegion(views.Get(), j * VIEW + offsetof(detail::VolumeView, ambient), &light, at, 12);
+            addresses[j].view = views->GetGPUVirtualAddress() + j * VIEW;
+        }
+        barrier(views.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        flush(list);
+    }
+
     // Light on the smoke that is in sight. After the shadows and before the scene pass.
     void shine(Context& context, List& list, const detail::VolumeFrame& frame, const Inputs& in) {
         if (!frame.any())
@@ -348,6 +370,7 @@ class VolumePass {
         list.SetComputeRootShaderResourceView(2, in.lights->GetGPUVirtualAddress());
         list.SetComputeRootShaderResourceView(3, in.pageTable ? in.pageTable : in.lights->GetGPUVirtualAddress());
         list.SetComputeRootDescriptorTable(4, heap.gpu(first));
+        list.SetComputeRootShaderResourceView(7, (in.clouds ? in.clouds : noFog.Get())->GetGPUVirtualAddress());
         lit([&](std::size_t j, const auto& job, Slot& s) {
             list.SetComputeRootConstantBufferView(1, addresses[j].view);
             list.SetComputeRootDescriptorTable(5, heap.gpu(job.slot * PER_SLOT + LIT + 3 * s.now));
@@ -702,6 +725,7 @@ class VolumePass {
     glm::uvec2 layerSize{0}, copySize{0};
     std::uint64_t layerBytes = 0;
     std::unordered_map<const void*, Resource> uploads;
+    Resource views; // The constants of the jobs, where the light comes from the graphics card.
     std::vector<Address> addresses; // Of the jobs of the frame being recorded.
     std::vector<D3D12_RESOURCE_BARRIER> waiting;
     UINT samples = 1;

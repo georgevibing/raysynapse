@@ -172,11 +172,12 @@ struct Check {
             sky.moon = toward(now("moon", -30), now("moon-azimuth", 200));
             sky.sunlight = s("sunlight", 4);
             sky.moonlight = s("moonlight", 1);
+            sky.clouds = {now("clouds", 0), now("cloud-height", 1500), now("cloud-depth", 700), now("cloud-density", 1)};
             sky.air.visibility = now("visibility", sky.air.visibility / 1000) * 1000;
             sky.air.density = s("density", 1);
             sky.air.ozone = s("ozone", 1);
             sky.time = now("time");
-            sky.clouds.cover = s("clouds");
+            sky.driftX = s("wind") * sky.time;
         }
         if (s("fog"))
             e.fog.extinction = s("fog-density", .02f), e.fog.distance = s("fog-distance", 80);

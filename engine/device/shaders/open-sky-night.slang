@@ -57,9 +57,9 @@ float3 sunDisc(Texture2D<float4> through,SamplerState smooth,float3 d,float h,fl
 
 // The dark seas of the moon: latitude and longitude of their middles in degrees, east positive, half their size from
 // west to east and from south to north. Then bright young craters: place, size, reach of their rays.
-static const float4 MOON_SEAS[17]={float4(35,-17,19,17),float4(28,18,11.5,10.5),float4(8,31,14,11),float4(17,59,8.5,6.5),float4(-5,51,8,13),
-    float4(-15,35,5.5,5.5),float4(-20,-16,13,9),float4(-24,-39,7,6.5),float4(20,-58,14,24),float4(-6,-46,17,11),float4(56,-22,24,4),float4(56,20,20,4),
-    float4(13,3,4.5,4),float4(-10,-23,8,6),float4(6,-28,12,8),float4(-5,-68,3,3),float4(52,-9,1.8,1.8)};
+static const float4 MOON_SEAS[22]={float4(34,-17,18,16),float4(27,18,11,10),float4(9,30,13,9),float4(2,38,9,6),float4(17,59,8,6),float4(-3,50,7,9),float4(-11,54,5,7),
+    float4(-15,35,5.5,5.5),float4(-21,-15,12,8),float4(-16,-6,6,6),float4(-24,-39,6.5,6.5),float4(26,-59,11,16),float4(8,-54,14,12),float4(-5,-50,12,8),float4(47,-52,12,6),
+    float4(57,-30,18,3.6),float4(57,2,18,3.4),float4(55,28,13,3),float4(13,4,4.5,4),float4(-9,-24,8,6),float4(6,-31,12,7),float4(44,-32,4.5,4)};
 static const float4 MOON_CRATERS[7]={float4(-43,-11,2.2,34),float4(10,-20,2,13),float4(8,-38,1,9),float4(24,-47,1.2,8),float4(-9,61,2.6,7),float4(16,47,.8,8),float4(-33,-26,.8,9)};
 float3 moonPoint(float latitude,float longitude) {
     float a=latitude*SKY_PI/180., b=longitude*SKY_PI/180.;
@@ -67,23 +67,30 @@ float3 moonPoint(float latitude,float longitude) {
 }
 // Share of light that the ground of the moon returns, beside its mean. n: x east, y north, z toward the earth.
 float moonGround(float3 n,int octaves) {
-    float3 bent=normalize(n+.05*float3(nightNoise(n*5.),nightNoise(n*5.+31.),nightNoise(n*5.+67.))
-        +.025*float3(nightNoise(n*13.),nightNoise(n*13.+31.),nightNoise(n*13.+67.)));
-    float sea=0.;
-    [loop] for(int i=0;i<17;++i) {
+    float3 bent=n;
+    float size=4.3, much=.085;
+    [loop] for(int k=0;k<4;++k) { // Shores with bays, islands and tongues.
+        bent+=much*float3(nightNoise(n*size),nightNoise(n*size+31.),nightNoise(n*size+67.));
+        size*=2.3; much*=.52;
+    }
+    bent=normalize(bent);
+    float open=1.;
+    [loop] for(int i=0;i<22;++i) {
         float4 s=MOON_SEAS[i];
         float3 p=moonPoint(s.x,s.y), east=normalize(float3(p.z,0,-p.x)), north=cross(p,east);
         float2 at=float2(dot(bent,east),dot(bent,north))/(s.zw*SKY_PI/180.);
-        if(dot(bent,p)>0.) sea=max(sea,1.-smoothstep(.72,1.12,length(at)));
+        // Where two seas come close they run into one another. Some are darker than others.
+        if(dot(bent,p)>0.) open*=1.-(.78+.22*frac(.618*i+.3))*(1.-smoothstep(.7,1.34,length(at)));
     }
-    float land=1.16+.2*nightClouds(n*9.,octaves);
-    float light=lerp(land,.57+.09*nightClouds(n*7.+11.,octaves),sea);
+    float sea=1.-open;
+    float land=1.17+.16*nightClouds(n*9.,octaves)+.1*nightNoise(n*2.7+5.)-.05*n.y;
+    float light=lerp(land,.52+.16*nightClouds(n*5.+11.,octaves),sea);
     [loop] for(int i=0;i<7;++i) {
         float4 s=MOON_CRATERS[i];
         float3 p=moonPoint(s.x,s.y), east=normalize(float3(p.z,0,-p.x)), away=n-p;
         float far=length(away)*180./SKY_PI, turn=atan2(dot(away,cross(p,east)),dot(away,east));
         float ray=.5+.5*nightNoise(float3(cos(turn),sin(turn),i)*4.5);
-        light+=.34*((1.-smoothstep(0.,s.w,far))*smoothstep(.35,.9,ray)+1.-smoothstep(s.z,2.4*s.z,far))*(.5+.5*smoothstep(0.,s.z,far));
+        light+=.3*((1.-smoothstep(0.,s.w,far))*smoothstep(.35,.9,ray)+1.-smoothstep(s.z,2.4*s.z,far))*(.5+.5*smoothstep(0.,s.z,far));
     }
     return light;
 }
@@ -126,7 +133,9 @@ float3 moonDisc(Texture2D<float4> through,SamplerState smooth,float3 d,float h,f
         float3 e=float3(.012,0,0); float here=moonHeight(own);
         float3 slope=float3(moonHeight(own+e.xyy),moonHeight(own+e.yxy),moonHeight(own+e.yyx))-here;
         slope=east*slope.x+north*slope.y-body*slope.z;
-        bump=normalize(n-(slope-n*dot(slope,n))*(1.6*saturate(detail/60.)));
+        // Only there. In full light the moon shows no relief at all.
+        float low=saturate(1.15-1.6*dot(n,sky.sun.xyz));
+        bump=normalize(n-(slope-n*dot(slope,n))*(.8*low*low*smoothstep(0.,.8,sin(phase))*saturate(detail/60.)));
     }
     // Dust scatters back most of what falls on it, so a full moon is bright up to its edge. After Lommel and Seeliger.
     float fall=max(0.,dot(bump,sky.sun.xyz)+.003), seen=max(.02,-dot(n,body));
@@ -154,7 +163,7 @@ float3 nightAir(Texture2D<float4> through,SamplerState smooth,float3 d,float h) 
     // What the air takes out of the way it also adds from everywhere, so not all is lost near the horizon.
     float3 left=skyGround(h,d.y)>0. ? float3(h>85. ? 1. : 0.) : .25+.75*sqrt(skyThrough(through,smooth,h,max(d.y,skyHorizon(h)+1e-4)));
     float faint=d.y<skyHorizon(h) && h<85. ? .15 : 0.;
-    return sky.stars[1].w*float3(1.08,1.,.84)*(path*left+faint);
+    return sky.stars[1].w*float3(.9,1.,.92)*(path*left+faint);
 }
 
 // From the directions of the star map, x to the spring point and z to the pole, to those of the milky way, x to its
@@ -221,7 +230,7 @@ Star starAt(uint n,Texture2D<float4> through,SamplerState smooth,float h) {
     float t=b.x, index=t<.38 ? -.2+.75*t : t<.68 ? .1+2.*(t-.38) : .75+2.6*(t-.68);
     float heat=4600.*(1./(.92*index+1.7)+1./(.92*index+.62));
     float3 color=float3(11.84,21.78,54.2)/float3(1.6965,1.8515,2.0347)/(exp(min(40.,float3(23587.,26644.,31973.)/heat))-1.);
-    color=lerp(1.,color/color.g,.8);
+    color=lerp(1.,color/color.g,.85*saturate(1.2-.22*s.magnitude)); // An eye sees colours in the brightest only.
     // Twinkling: more, slower and in colours where the way through the air is long.
     float way=1./max(.08,d.y), much=min(.55,.06*pow(way,1.4)), turn=sky.clock.x*(9.+7.*b.y)+a.w*40.;
     float3 shift=saturate(.12*(way-2.))*float3(0,1.3,2.6);
@@ -235,7 +244,7 @@ Star starAt(uint n,Texture2D<float4> through,SamplerState smooth,float h) {
 // A star is a soft spot of the same size whatever its brightness: this share of its light for each square pixel, at a
 // distance in pixels. Its sum does not change while the spot moves by parts of a pixel, so nothing shimmers.
 static const float STAR_SIZE=3.;
-float starSpot(float2 away) { return exp(-dot(away,away)/(2.*.7*.7))/(2.*SKY_PI*.7*.7); }
+float starSpot(float2 away) { return exp(-dot(away,away)/(2.*.6*.6))/(2.*SKY_PI*.6*.6); }
 
 #ifdef GALAXY_PASS
 #include "types.slang"
@@ -258,10 +267,10 @@ void csGalaxy(uint3 id:SV_DispatchThreadID) {
         float3 p=float3(-8,0,.02)+d*t; float around=length(p.xy), high=abs(p.z);
         float arm=.5+.5*cos(2.*atan2(p.y,p.x)-2./.22*log(max(.3,around)/3.));
         float rough=nightClouds(p*float3(1.1,1.1,2.4)+3.,5), fine=nightClouds(p*float3(4.3,4.3,9.)+40.,5);
-        float stars=exp(-around/2.8-high/(.24+.02*around))*(.6+.8*arm*arm)*(1.+.9*fine);
+        float stars=exp(-around/2.8-high/(.24+.02*around))*(.6+.8*arm*arm)*(1.+1.3*fine);
         float3 bulge=3.2*exp(-length(p*float3(1,1.3,1.9))/.62)*float3(1.3,1.,.62);
         float dust=exp(-high/.085-around/6.)*smoothstep(1.2,3.5,around)*(.35+.9*arm);
-        float cloud=max(0.,rough*1.5+fine*.9+.1); dust*=cloud*cloud*7.+.12;
+        float cloud=max(0.,rough*1.6+fine*1.2+.08); dust*=cloud*cloud*7.+.12;
         float3 loss=dust*float3(1.55,1.9,2.55), step=exp(-loss*(to-from));
         float birth=max(0.,nightNoise(p*1.7+90.)-.42)*arm*exp(-high/.05)*6.; // Red gas around young stars.
         light+=left*(stars*(1.+birth*float3(3.2,.2,.9))*float3(1.02,1.,.93)+bulge)*(to-from)*exp(-.5*loss*(to-from));

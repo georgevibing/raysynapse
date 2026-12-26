@@ -2236,9 +2236,13 @@ fn gone(p: vec3<f32>) -> f32 {
                 uniforms.reserved[0].x = 2;
             if (opened) {
                 const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
+                auto drawn = uniforms; // With the direction of depth that draws.
+                if (reverse)
+                    detail::reverseDepth(drawn, packet.clipPlanes);
                 openSky.plan(outputSlot, effects.openSky, packet.camera,
                              {.size = pixels, .jitter = glm::vec2(uniforms.jitter) * glm::vec2(pixels), .gain = uniforms.reserved[1].x,
-                              .dim = effects.environmentScale, .ambient = exposed.ambient, .fog = effects.fog.ambientScale, .cut = packet.effectCut});
+                              .dim = effects.environmentScale, .ambient = exposed.ambient, .fog = effects.fog.ambientScale, .cut = packet.effectCut,
+                              .depth = detail::cloudDepth(drawn.vp, packet.camera.eye, packet.camera.forward), .many = camera.samples == 4});
                 // The atlas holds light times a scale of its own.
                 uniforms.reserved[0].w = effects.environmentScale / openSky.scale();
             }
@@ -2363,6 +2367,8 @@ fn gone(p: vec3<f32>) -> f32 {
                 const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
                 gas.pageAtlas = pageDepth.texture.CreateView(&array);
             }
+            if (opened)
+                gas.clouds = openSky.shadow();
             volumes.step(queue, encoder, smoke, gas);
             if (opened)
                 volumes.around(encoder, smoke, openSky.shares(), webgpu::OpenSkyPass::EVERYWHERE);
@@ -2470,9 +2476,12 @@ fn gone(p: vec3<f32>) -> f32 {
              {0, 0, 0, 0});
         // After the sun map, which the fog samples, and before the scene that reads the volume.
         const bool clear = opened && effects.measurement != Measurement::illuminance && effects.finish.debug != Finish::layers;
-        const auto airs = detail::airTable(fogged ? fog.froxelBytes(viewSize) : 0, {clear ? detail::airFarBytes : 0});
+        const auto shade = opened ? openSky.shadow() : wgpu::Buffer{};
+        const auto airs = detail::airTable(fogged ? fog.froxelBytes(viewSize) : 0, {clear ? detail::airFarBytes : 0, shade ? detail::cloudShadowBytes : 0});
         if (air.begin(queue, airs, fogged))
             bindScene(); // The volume grew.
+        if (shade)
+            encoder.CopyBufferToBuffer(shade, 0, air.buffer(), 8ull * airs.at[std::size_t(detail::AirPart::clouds)], detail::cloudShadowBytes);
         if (fog.ready()) {
             webgpu::FogPass::Inputs in{.frame = frame, .lights = localData, .pageTable = pageTable,
                                        .normals = sun.normals.view};
@@ -2495,13 +2504,13 @@ fn gone(p: vec3<f32>) -> f32 {
             fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera, viewSize, in);
         }
         if (clear)
-            openSky.far(queue, encoder, air.buffer(), airs);
+            openSky.farAir(queue, encoder, air.buffer(), airs);
         volumes.shine(encoder, smoke, gas);
         const bool pictured = (opened || (sky.ready() && !packet.camera.orthographic())) &&
                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
-        const auto drawSky = [&](auto& cmds) {
+        const auto drawSky = [&](auto& cmds, bool mirrored) {
             if (opened)
-                openSky.draw(cmds, camera.samples, reverse);
+                openSky.draw(cmds, camera.samples, reverse, mirrored);
             else
                 sky.draw(cmds, reverse);
         };
@@ -2690,7 +2699,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 capture(cmds, packet.mirrorDraws);
                 view(clusters::Current::Rounds::both);
                 if (pictured)
-                    drawSky(cmds);
+                    drawSky(cmds, true);
             };
             const bool active = packet.mirror.index != UINT32_MAX;
             if (active && reflection.frontRow) {
@@ -2796,7 +2805,8 @@ fn gone(p: vec3<f32>) -> f32 {
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                {.probes = atPoints.probes, .occlusion = shadeAtPoints});
         const bool smoky = smoke.any();
-        const bool split = needColour || blurs || smoky;
+        const bool cloudy = opened && pictured && openSky.marched();
+        const bool split = needColour || blurs || smoky || cloudy;
         pass(split ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,
              images.depth.view,
              [&](auto& cmds) {
@@ -2853,7 +2863,7 @@ fn gone(p: vec3<f32>) -> f32 {
                           &splitIndices);
                  }
                  if (pictured)
-                     drawSky(cmds);
+                     drawSky(cmds, false);
                  if (fogged) // The background has no surface to carry the fog in front of it.
                      fog.background(cmds, reverse);
                  if (!split)
@@ -2873,6 +2883,8 @@ fn gone(p: vec3<f32>) -> f32 {
                            });
             heldSkin.clear();
         }
+        if (cloudy) // Glass, blended surfaces and smoke come after it, in front of all clouds.
+            openSky.over(encoder, shading, images.hdr.view, images.motion.view, images.depth.view, viewSize, camera.samples, reverse);
         webgpu::VolumePass::Scene behind;
         std::size_t gasDrawn = 0;
         if (smoky) {
@@ -2892,7 +2904,7 @@ fn gone(p: vec3<f32>) -> f32 {
         if (needColour)
             images.colour->encode(encoder, reflections ? pairState : copyState, mipState,
                                   reflections ? images.history[images.write].view : wgpu::TextureView{});
-        if (needColour || smoky || (blurs && !packet.transparent.empty())) {
+        if (needColour || smoky || ((blurs || cloudy) && !packet.transparent.empty())) {
             // Transmissive surfaces see the copied opaque scene. Then blended surfaces draw over them.
             auto bindings = shading;
             wgpu::RenderPassEncoder cmds;
@@ -3289,6 +3301,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     volumeStorage = impl_->volumes.ready() ? impl_->volumes.bytes() : 0;
     activeSky.bytes = impl_->openSky.memory();
     activeSky.lightAge = float(impl_->openSky.age());
+    activeSky.cloudsComing = activeSky.asked != render::SkyTier::off && impl_->openSky.waits();
     return true;
 }
 } // namespace engine::gpu

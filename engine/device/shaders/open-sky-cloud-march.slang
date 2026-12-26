@@ -3,7 +3,6 @@
 //   MARCH    csCloudMarch    light and what is left of the light behind, one ray for many pixels
 //   WHOLE    csCloudWhole    the same for every direction, for mirrors, light and small devices
 //   REBUILD  csCloudRebuild  puts these rays into a picture that lasts
-//   CLOUDS_SHOWN             cloudsOver(), for the passes that lay them over the sky and over surfaces
 // Light is exposed in all results. See docs/open-sky.md.
 #include "open-sky-cloud-light.slang"
 
@@ -289,21 +288,5 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
     held=min(held>0. ? held+hit : max(.3*hit,.05),max(1.,lamp.rebuilt.w));
     cloudsOut.Store(id.xy,float4(max(result.rgb,0.),saturate(result.a)));
     cloudPlacesOut.Store(id.xy,float4(place,first,flash,held));
-}
-#endif
-
-#ifdef CLOUDS_SHOWN
-[[vk::binding(11,0)]] Texture2D<float4> clouds : register(t6);
-[[vk::binding(12,0)]] Texture2D<float4> cloudPlaces : register(t7);
-// The clouds between the eye and a surface `far` kilometres away along the ray: light, and what is left behind it.
-float4 cloudsOver(float2 uv,float far) {
-    float4 c=clouds.SampleLevel(smooth,uv,0);
-    float4 p=cloudPlaces.SampleLevel(smooth,uv,0);
-    if(far>=1e5 || c.a>=1.) return c;
-    // Thinned evenly from the first cloud on, so that the mean place is right.
-    float share=1.-exp(-max(0.,far-p.y)/max(.01,p.x-p.y));
-    share=min(1.,share*1.02);
-    float left=lerp(1.,c.a,share);
-    return float4(c.rgb*share,left);
 }
 #endif

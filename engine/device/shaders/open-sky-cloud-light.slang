@@ -111,7 +111,6 @@ float4 cloudDepths(Texture3D<float4> depths,float3 p) {
 // What the clouds leave of the light at a place, from the map of csCloudShadow. It looks along the light onto the level
 // lamp.shadow.w. Its width is a whole number of CLOUD_UNITs, the texels along a side a power of two. A texel: height in kilometres where the shadow begins, mean extinction from there on, optical depth of
 // all, share of the light that is left below.
-static const uint SHADOW_HEADER=6u; // Elements that the map begins with, for readers without a CloudLamp.
 #if defined(SKYLIGHT) || defined(SHADOW) || defined(MARCH) || defined(WHOLE) || defined(CLOUD_SHADE)
 #ifndef FOG_PASS
 #define FOG_PASS 1
@@ -129,8 +128,8 @@ float cloudShade(float3 p,float outside) { // `outside`: what to say beyond the 
     int n=int(lamp.part.y);
     float2 at=(q+cloudAnchor().xz+lamp.shadow.xy)/lamp.shadow.z*n-.5, low=floor(at), f=at-low;
     int2 a=int2(low)&(n-1), b=(a+1)&(n-1);
-    float4 s=lerp(lerp(fogUnpack(cloudShadow[SHADOW_HEADER+a.x+n*a.y]),fogUnpack(cloudShadow[SHADOW_HEADER+b.x+n*a.y]),f.x),
-        lerp(fogUnpack(cloudShadow[SHADOW_HEADER+a.x+n*b.y]),fogUnpack(cloudShadow[SHADOW_HEADER+b.x+n*b.y]),f.x),f.y);
+    float4 s=lerp(lerp(fogUnpack(cloudShadow[CLOUD_HEADER+a.x+n*a.y]),fogUnpack(cloudShadow[CLOUD_HEADER+b.x+n*a.y]),f.x),
+        lerp(fogUnpack(cloudShadow[CLOUD_HEADER+a.x+n*b.y]),fogUnpack(cloudShadow[CLOUD_HEADER+b.x+n*b.y]),f.x),f.y);
     float inside=p.y<s.x ? exp(-min(s.z,s.y*(s.x-p.y)*length(way))) : 1.;
     return lerp(outside,max(s.w,inside),edge);
 }
@@ -154,7 +153,7 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
     float open=0., pass=0.; uint side=uint(lamp.part.y)/32u;
     float slant=max(.03,lamp.toLight.y);
     [loop] for(uint i=0u;i<1024u;++i) {
-        float4 s=fogUnpack(cloudShadow[SHADOW_HEADER+(i&31u)*side+uint(lamp.part.y)*((i>>5)*side)]);
+        float4 s=fogUnpack(cloudShadow[CLOUD_HEADER+(i&31u)*side+uint(lamp.part.y)*((i>>5)*side)]);
         open+=s.w/1024.; pass+=1./(1.+s.z*slant/5.6)/1024.;
     }
     float2 l=cloudLevels();
@@ -264,7 +263,7 @@ void csCloudShadow(uint3 id:SV_DispatchThreadID) {
     float middle=sum>0. ? first/sum : l.x;
     // Light fades over the way from twice the distance to the mean place where it is lost.
     float top=min(l.y,mean+max(.03,mean-middle+.03));
-    shadowOut[SHADOW_HEADER+at.x+uint(n)*at.y]=fogPack(float4(top,sum/max(.03,2.*(top-middle)),sum,left));
+    shadowOut[CLOUD_HEADER+at.x+uint(n)*at.y]=fogPack(float4(top,sum/max(.03,2.*(top-middle)),sum,left));
 }
 #endif
 #endif

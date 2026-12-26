@@ -19,9 +19,9 @@ enum class SkyTier { off, low, medium, high };
 struct SkyAir {
     float density = 1;            // Of the air itself, which makes the sky blue. 1 is the earth. [0, 20].
     glm::vec3 color{1};           // Scales what the air scatters, for the sky of another world. [0, 8] each.
-    // Metres at which a dark hill fades into the haze, as weather reports give it. 20 km is hazy, 50 km an ordinary clear
-    // day, 150 km mountain air after rain. [20, 1e7].
-    float visibility = 60000;
+    // Metres at which a dark hill fades into the haze, as weather reports give it. 20 km is hazy, 80 km a clear day
+    // after rain, 200 km the air of high mountains. [20, 1e7].
+    float visibility = 80000;
     float hazeHeight = 1200;      // Metres over which the haze thins to about a third. [10, 20000].
     float hazeTop = 0;            // Metres above the sea where the haze ends, as under a warm layer. 0: it never does. [0, 30000].
     float hazeSize = .4f;         // Micrometres across its droplets. .3 gives a wide glow around the sun, 1 a strong one, 10 is fog. [.05, 50].
@@ -258,7 +258,7 @@ inline glm::dvec3 moonIlluminance(const OpenSky& s) {
         218.32 + 481267.881 * t + 6.29 * s(135.0 + 477198.87 * t) - 1.27 * s(259.3 - 413335.36 * t) + .66 * s(235.7 + 890534.22 * t) +
             .21 * s(269.9 + 954397.74 * t) - .19 * s(357.5 + 35999.05 * t) - .11 * s(186.5 + 966404.03 * t),
         5.13 * s(93.3 + 483202.02 * t) + .28 * s(228.2 + 960400.89 * t) - .28 * s(318.3 + 6003.15 * t) - .17 * s(217.6 - 407332.21 * t));
-    const double near = .9508 + .0518 * c(135.0 + 477198.87 * t) + .0095 * c(259.3 - 413335.36 * t) + .0078 * c(235.7 + 890534.22 * t) +
+    const double moonShift = .9508 + .0518 * c(135.0 + 477198.87 * t) + .0095 * c(259.3 - 413335.36 * t) + .0078 * c(235.7 + 890534.22 * t) +
                         .0028 * c(269.9 + 954397.74 * t); // Its parallax: how much lower it stands than from the middle of the earth.
     // Sidereal time, then the axes of the place in that system.
     const double turn = 15 * std::fmod(18.697374558 + 24.06570982441908 * days, 24.) + place.longitude;
@@ -276,7 +276,7 @@ inline glm::dvec3 moonIlluminance(const OpenSky& s) {
     };
     SkyBodies b;
     b.sun = seen(sun, 0);
-    b.moon = seen(moon, near);
+    b.moon = seen(moon, moonShift);
     b.pole = glm::vec3(sceneNorth * std::cos(place.latitude * rad) + glm::dvec3(0, std::sin(place.latitude * rad), 0));
     b.starTurn = float(std::fmod(std::fmod(turn, 360.) + 360, 360.) * rad);
     b.moonLit = float(.5 * (1 - glm::dot(sun, moon)));

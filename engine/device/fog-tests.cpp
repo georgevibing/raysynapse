@@ -209,7 +209,7 @@ void parts() {
     const auto none = detail::airTable(0, {});
     expect(none.bits == 0 && none.bytes == detail::fogHeaderWords * 4, "a volume without parts is its header");
     std::array<std::uint64_t, detail::airParts> bytes{};
-    bytes[std::size_t(detail::AirPart::far)] = 100;
+    bytes[std::size_t(detail::AirPart::clear)] = 100;
     bytes[std::size_t(detail::AirPart::shelter)] = 64;
     const auto two = detail::airTable(800, bytes);
     expect(two.bits == (2u | 8u), "a bit for each part");

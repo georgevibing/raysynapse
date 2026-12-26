@@ -1,6 +1,7 @@
 #pragma once
 // The device side of render::OpenSky: what Pipeline reports and the constants both devices upload. GPU-free, so the
 // portable tests check them. See docs/open-sky.md.
+#include "cloud-work.hpp"
 #include "fog.hpp"
 #include "../render/open-sky.hpp"
 #include <algorithm>
@@ -17,6 +18,7 @@ struct OpenSkyState {
     render::SkyLight light{};  // What Lighting::direction and radiance were set to.
     float lightAge = 0;        // Frames since the light from the sky was last complete.
     std::uint64_t bytes = 0;   // Graphics memory of the sky.
+    bool cloudsComing = false; // Clouds are wanted, and what draws them is still being made.
 };
 
 namespace detail {
@@ -92,9 +94,9 @@ inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view,
 }
 inline constexpr glm::uvec2 skyGalaxySize{2048, 512};
 inline constexpr unsigned skyGalaxyStrip = 16, skyGalaxyStrips = 32; // Rows that one dispatch of 2 groups down works out.
-// How many stars to draw, the brightest first. Seven thousand is what an eye sees, twenty thousand a good camera.
+// How many stars to draw, the brightest first. Nine thousand is what an eye sees around the whole earth.
 inline unsigned skyStarCount(const SkyFrame& f, render::SkyTier tier) {
-    return f.stars[0].w <= 0 || f.forward.w > 0 ? 0u : tier == render::SkyTier::low ? 8000u : tier == render::SkyTier::medium ? 20000u : 45000u;
+    return f.stars[0].w <= 0 || f.forward.w > 0 ? 0u : tier == render::SkyTier::low ? 6000u : tier == render::SkyTier::medium ? 12000u : 30000u;
 }
 // Whether the tables that belong to the air alone have to be worked out again.
 inline bool sameAir(const SkyFrame& a, const SkyFrame& b) {
@@ -108,7 +110,7 @@ struct alignas(16) AirFarFrame {
 };
 inline constexpr unsigned airAcross = 32, airSlices = 32;
 inline constexpr std::uint64_t airFarBytes = 8ull * (2 + airAcross * airAcross * airSlices);
-inline AirFarFrame airFarFrame(const AirTable& table) { return {table.at[std::size_t(AirPart::far)], airAcross, airSlices, 0}; }
+inline AirFarFrame airFarFrame(const AirTable& table) { return {table.at[std::size_t(AirPart::clear)], airAcross, airSlices, 0}; }
 
 // Sizes of the tables, as the shaders have them.
 inline constexpr glm::uvec2 skyThroughSize{256, 64}, skyAgainSize{32, 192}, skyViewSize{256, 144};
@@ -147,9 +149,10 @@ struct SkyKey {
     SkyFrame light{}; // Without the camera.
     float height = 0; // Of the view that the light belongs to, in kilometres.
     double glow = 0;
+    bool clouds = false; // They change all the time.
     // A few metres up or down change nothing that shows.
     [[nodiscard]] bool same(const SkyKey& o) const {
-        return sameAir(light, o.light) && light.sun == o.light.sun && light.sunLight == o.light.sunLight && light.moon == o.light.moon &&
+        return !clouds && !o.clouds && sameAir(light, o.light) && light.sun == o.light.sun && light.sunLight == o.light.sunLight && light.moon == o.light.moon &&
                light.moonLight == o.light.moonLight && std::abs(height - o.height) <= .02f * o.height + .005f;
     }
     // Too much for one frame to be the day going on.
@@ -161,7 +164,7 @@ struct SkyKey {
 };
 inline SkyKey skyKey(const render::OpenSky& s, float y) {
     const double h = sky::skyHeight(s.air, y);
-    return {skyFrame(s), float(h), skyGlow(s, h)};
+    return {skyFrame(s), float(h), skyGlow(s, h), s.clouds.cover > 0};
 }
 
 // One frame of work on the light of the sky. Three atlases take turns: surfaces see a blend of the older and the
@@ -220,11 +223,11 @@ class SkyPace {
                 // Nothing to do, but for an exposure that has moved far away from the one of the atlas.
                 out.next = next;
                 age = 0;
-                const bool far = gain > 8 * scale || scale > 8 * gain;
-                if (far)
+                const bool away = gain > 8 * scale || scale > 8 * gain;
+                if (away)
                     scale = gain;
                 finish(out, key, 1);
-                out.blend = far;
+                out.blend = away;
                 return out;
             }
             slice = 0;
@@ -309,11 +312,11 @@ class SkyTrack {
         out.air = !tables || !sameAir(out.frame, air);
         if (out.air) {
             // Weather moves a little in each frame, and the table follows it. Other air starts afresh.
-            const auto near = [](float a, float b) { return std::max(a, b) < 1.3f * std::min(a, b) + 1e-4f; };
-            const bool far = !tables || cut || !near(out.frame.hazeLoss.y, air.hazeLoss.y) || !near(out.frame.molecules.y, air.molecules.y) ||
-                             !near(out.frame.haze.w, air.haze.w);
-            out.turns = far ? 4 : 1;
-            owed = far ? 0 : 4;
+            const auto alike = [](float a, float b) { return std::max(a, b) < 1.3f * std::min(a, b) + 1e-4f; };
+            const bool away = !tables || cut || !alike(out.frame.hazeLoss.y, air.hazeLoss.y) || !alike(out.frame.molecules.y, air.molecules.y) ||
+                             !alike(out.frame.haze.w, air.haze.w);
+            out.turns = away ? 4 : 1;
+            owed = away ? 0 : 4;
             air = out.frame, tables = true;
         } else if (owed) {
             out.turns = 1, --owed;
@@ -364,6 +367,42 @@ class SkyTrack {
     unsigned owner = 0;
     unsigned owed = 0, drawn = 0; // Turns that are still to come, strips of the milky way that are done.
     bool tables = false;
+};
+
+// What the pass of a backend knows about the view that it records.
+struct SkyWork {
+    struct Inputs {
+        glm::uvec2 size{0};
+        glm::vec2 jitter{0};     // Pixels.
+        float gain = 1, dim = 1; // Pre-exposure, Effects::environmentScale.
+        glm::vec3 ambient{0};    // Lighting::ambient, which fog and smoke scatter too.
+        float fog = 1;           // Fog::ambientScale.
+        bool cut = false;
+        glm::vec4 depth{0}; // See cloudDepth.
+        bool many = false;  // The depth of the scene has four samples.
+        bool ready = false; // The programs of the clouds are there.
+    };
+    static constexpr unsigned STEPS = skyTiles + 1;
+    SkyTrack track;
+    SkyTrack::Step now;
+    CloudWork clouds;
+    std::array<SkyLightStep, STEPS> light{};
+    unsigned tile = skyTile; // Texels along a tile of the atlas.
+    unsigned stars = 0;
+    float stored = 1;   // The atlas that surfaces read holds light times this.
+    bool fixed = false; // The other half of that atlas came from the game, so it stays 1.
+
+    void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, const Inputs& in) {
+        now = track.step(slot, sky, camera, in.size, in.jitter, in.gain, in.cut);
+        stars = skyStarCount(now.frame, sky.tier);
+        if (fixed)
+            stored = 1;
+        else if (now.shine.blend)
+            stored = now.shine.scale;
+        light = skyLightSteps(now.shine, tile, stored, in.dim, in.ambient, in.fog);
+        clouds.plan(slot, sky, now.frame, {in.size, in.gain, in.depth, in.many, in.cut, now.drives, in.ready});
+        light.back().tile.w = clouds.inWhole;
+    }
 };
 } // namespace detail
 } // namespace engine::gpu

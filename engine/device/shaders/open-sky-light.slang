@@ -13,13 +13,14 @@
 
 static const float WHOLE_LEVELS=6.; // 128 texels along an edge down to 4.
 struct SkyLightStep {
-    float4 tile;   // Number, texels along its side, texels along an edge of the cube, 0.
+    float4 tile;   // Number, texels along its side, texels along an edge of the cube, exposure of the view over
+                   // that of the picture with clouds or 0 without them.
     float4 blend;  // Share of the older and of the newer one, light in the unit of the scene for one of the result, 0.
     float4 turns;  // Which one is in work, which is the older and which the newer one, 0.
     float4 around; // Other light from everywhere, scale of all that for fog.
 };
 #if defined(TILE) || defined(TABLE) || defined(LOBES) || defined(BLEND) || defined(SHINE)
-[[vk::binding(1,0)]] ConstantBuffer<SkyLightStep> step : register(b1);
+[[vk::binding(1,0)]] ConstantBuffer<SkyLightStep> work : register(b1);
 #endif
 
 float3 faceRay(uint face,float2 uv) {
@@ -39,6 +40,8 @@ float3 faceRay(uint face,float2 uv) {
 [[vk::binding(4,0)]] Texture2D<float4> haze : register(t1);
 [[vk::binding(5,0)]] Texture2D<float4> through : register(t2);
 [[vk::binding(1,0)]] SamplerState smooth : register(s1);
+[[vk::binding(6,0)]] ConstantBuffer<SkyLightStep> work : register(b1);
+[[vk::binding(7,0)]] Texture2D<float4> clouds : register(t3); // The whole sky with clouds, see skyFold.
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2DArray<float4> wholeOut : register(u0);
 // Without the discs of sun and moon, whose light has its own path to every surface. Below the horizon the tables show
 // the ground of OpenSky::air in the light of sun, moon and sky, so what faces down gets light from there.
@@ -50,7 +53,12 @@ void csWhole(uint3 id:SV_DispatchThreadID) {
     float h=max(sky.eye.w,.0005);
     float3 d=normalize(faceRay(id.z,(float2(id.xy)+.5)/float2(width,height)));
     float3 light=skyLight(view,haze,around,d,h)+nightAir(through,smooth,d,h)*sky.clock.w;
-    wholeOut.Store(id,float4(clamp(skyColour(light),0.,60000.),1));
+    light=skyColour(light);
+    [branch] if(work.tile.w>0.) {
+        float4 c=clouds.SampleLevel(smooth,skyFold(d),0);
+        light=c.rgb*work.tile.w+light*c.a;
+    }
+    wholeOut.Store(id,float4(clamp(light,0.,60000.),1));
 }
 #endif
 
@@ -78,7 +86,7 @@ void csSmaller(uint3 id:SV_DispatchThreadID) {
 float smithMasking(float c,float a2) { return 2.*c/(c+sqrt(c*c*(1.-a2)+a2)); }
 [numthreads(8,8,1)]
 void csTile(uint3 id:SV_DispatchThreadID) {
-    uint tile=uint(step.tile.x), s=uint(step.tile.y);
+    uint tile=uint(work.tile.x), s=uint(work.tile.y);
     if(any(id.xy>=s)) return;
     // A texel of the border holds what lies across the edge of the octahedron.
     uint end=s-1u, i=clamp(id.x,1u,end-1u), j=clamp(id.y,1u,end-1u);
@@ -92,7 +100,7 @@ void csTile(uint3 id:SV_DispatchThreadID) {
     float footprint=pixel*pixel*shorter*shorter*shorter;
     n*=shorter;
     float3 x=normalize(cross(abs(n.y)<.9999 ? float3(0,1,0) : float3(1,0,0),n)), y=cross(n,x);
-    float texel=4.*SKY_PI/(6.*step.tile.z*step.tile.z);
+    float texel=4.*SKY_PI/(6.*work.tile.z*work.tile.z);
     bool matte=tile==10u;
     float alpha=float(tile*tile)/81., a2=alpha*alpha;
     float3 light=0;
@@ -146,7 +154,7 @@ float3 mirrorShare(float nv,float rough) {
 }
 [numthreads(8,8,1)]
 void csTable(uint3 id:SV_DispatchThreadID) {
-    uint s=uint(step.tile.y);
+    uint s=uint(work.tile.y);
     if(any(id.xy>=s)) return;
     uint2 at=clamp(id.xy,1u,s-2u);
     float c=float(at.x-1u)/float(s-3u), rough=float(at.y-1u)/float(s-3u);
@@ -165,7 +173,7 @@ void csTable(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(8,0)]] RWStructuredBuffer<float4> lobesOut : register(u0);
 [numthreads(1,1,1)]
 void csSkyLobes() {
-    uint first=4u*uint(step.turns.x);
+    uint first=4u*uint(work.turns.x);
     float3 mean=0, x=0, y=0, z=0;
     float all=0.;
     [loop] for(uint k=0u;k<384u;++k) {
@@ -191,11 +199,11 @@ void csSkyLobes() {
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2D<float4> atlasOut : register(u0);
 [numthreads(8,8,1)]
 void csBlend(uint3 id:SV_DispatchThreadID) {
-    uint s=uint(step.tile.y);
+    uint s=uint(work.tile.y);
     if(id.x>=4u*s || id.y>=3u*s) return;
     float4 a=older.Load(int3(int2(id.xy),0)), b=newer.Load(int3(int2(id.xy),0));
     bool table=id.x>=3u*s && id.y>=2u*s;
-    atlasOut.Store(id.xy,table ? b : float4(min(a.rgb*step.blend.x+b.rgb*step.blend.y,65000.),1));
+    atlasOut.Store(id.xy,table ? b : float4(min(a.rgb*work.blend.x+b.rgb*work.blend.y,65000.),1));
 }
 #endif
 
@@ -205,10 +213,10 @@ void csBlend(uint3 id:SV_DispatchThreadID) {
 // Four values as the atlas has them, for the probes. Then the light from everywhere for smoke, and for fog.
 [numthreads(1,1,1)]
 void csShine() {
-    uint older=4u*uint(step.turns.y), newer=4u*uint(step.turns.z);
-    [unroll] for(uint k=0u;k<4u;++k) distantOut[k]=float4(lobes[older+k].rgb*step.blend.x+lobes[newer+k].rgb*step.blend.y,0);
-    float3 around=step.around.rgb+max(0.,lobes[older].rgb*step.blend.x+lobes[newer].rgb*step.blend.y)*step.blend.z;
+    uint older=4u*uint(work.turns.y), newer=4u*uint(work.turns.z);
+    [unroll] for(uint k=0u;k<4u;++k) distantOut[k]=float4(lobes[older+k].rgb*work.blend.x+lobes[newer+k].rgb*work.blend.y,0);
+    float3 around=work.around.rgb+max(0.,lobes[older].rgb*work.blend.x+lobes[newer].rgb*work.blend.y)*work.blend.z;
     distantOut[4]=float4(around,0);
-    distantOut[5]=float4(around*step.around.w,0);
+    distantOut[5]=float4(around*work.around.w,0);
 }
 #endif

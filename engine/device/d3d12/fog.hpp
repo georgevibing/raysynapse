@@ -1,9 +1,8 @@
 #pragma once
 // Volumetric fog of the D3D12 Pipeline. Each view slot keeps two froxel buffers, this frame's
 // lit medium and the last one, so a render target never reprojects the window's fog. This
-// frame's raw samples and the integrated volume the scene reads are shared and rebuilt for
-// every view. Everything here
-// exists only with Quality::fogTile. See docs/fog.md.
+// frame's raw samples and the integrated volume the scene reads, an AirVolume, are shared and
+// rebuilt for every view. Everything here exists only with Quality::fogTile. See docs/fog.md.
 
 #include "../fog.hpp"
 #include "../hud.hpp"
@@ -18,15 +17,6 @@ namespace engine::gpu::d3d12 {
 class FogPass {
   public:
     static constexpr UINT SLOTS = 1 + UINT(maxTargets);
-
-    // The scene of a pipeline without volumetric fog reads this header, which says off.
-    static Resource offHeader(Context& context) {
-        auto buffer = context.buffer(detail::fogHeaderWords * 4, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                     D3D12_HEAP_TYPE_UPLOAD, L"Fog off");
-        const Mapping mapped(*buffer.Get());
-        std::memset(mapped.data(), 0, detail::fogHeaderWords * 4);
-        return buffer;
-    }
 
     void create(Context& context, const std::filesystem::path& directory, bool pages, ID3D12RootSignature& mesh,
                 UINT samples, unsigned pixels, unsigned depth) {
@@ -97,15 +87,22 @@ class FogPass {
         glm::vec3 ambient{0};
         float gain = 1;
         bool cut = false;
+        GpuAddress volume = 0;            // Open for unordered writes, with room for froxelBytes and the parts behind them.
+        std::uint32_t parts = 0;          // Bits of those, AirTable::bits.
+        ID3D12Resource* around = nullptr; // Gives the ambient light in 12 bytes, unless null. A copy source.
+        UINT64 aroundAt = 0;
     };
 
-    // The disabled draw binds the shared off header and records no compute work.
+    // Of the froxels in the volume of a view, without the header.
+    [[nodiscard]] UINT64 froxelBytes(glm::uvec2 size) const { return detail::fogVolumeBytes(detail::fogGrid(size.x, size.y, tile, slices)); }
+
+    // The disabled draw records no compute work.
     // Invalidate only this view, keeping in-flight allocations alive.
     void disable(UINT slot) { views.at(slot).memory.valid = false; }
 
     // Before the scene pass, with the view's descriptor heap bound.
-    D3D12_GPU_VIRTUAL_ADDRESS record(Context& context, List& list, UINT slot, const Fog& fog,
-                                     const render::Perspective& camera, glm::uvec2 size, const Inputs& in) {
+    void record(Context& context, List& list, UINT slot, const Fog& fog, const render::Perspective& camera, glm::uvec2 size,
+                const Inputs& in) {
         auto& view = views.at(slot);
         const auto grid = detail::fogGrid(size.x, size.y, tile, slices);
         const auto bytes = detail::fogVolumeBytes(grid);
@@ -134,16 +131,9 @@ class FogPass {
             raw = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Fog samples",
                                  D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         }
-        const auto total = bytes + detail::fogHeaderWords * 4;
-        if (!integrated || integrated->GetDesc().Width < total) {
-            if (integrated)
-                context.drain();
-            integrated = context.buffer(total, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
-                                        L"Fog volume", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        }
         const bool history = !view.cut && view.stored;
         const auto constants = detail::fogFrame(fog, grid, tile, size, camera, history ? &view.memory.basis : nullptr,
-                                                in.ambient, history ? in.gain / view.memory.gain : 1.f, view.frames);
+                                                in.ambient, history ? in.gain / view.memory.gain : 1.f, view.frames, in.parts);
         auto& upload = uploads[in.owner];
         if (!upload)
             upload = context.buffer(sizeof(constants), D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
@@ -151,6 +141,16 @@ class FogPass {
         {
             const Mapping mapped(*upload.Get());
             std::memcpy(mapped.data(), &constants, sizeof(constants));
+        }
+        auto from = upload->GetGPUVirtualAddress();
+        if (in.around) { // Only the graphics card knows this light.
+            if (!own)
+                own = context.buffer(sizeof(constants), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Fog constants under a sky");
+            transition(list, *own.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+            list.CopyBufferRegion(own.Get(), 0, upload.Get(), 0, sizeof(constants));
+            list.CopyBufferRegion(own.Get(), offsetof(detail::FogFrame, ambient), in.around, in.aroundAt, 12);
+            transition(list, *own.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+            from = own->GetGPUVirtualAddress();
         }
         constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -164,10 +164,9 @@ class FogPass {
             transition(list, *previous, D3D12_RESOURCE_STATE_COMMON, compute);
             transition(list, *current, D3D12_RESOURCE_STATE_COMMON, uav);
         }
-        transition(list, *integrated.Get(), D3D12_RESOURCE_STATE_COMMON, uav);
         list.SetComputeRootSignature(root.Get());
         list.SetComputeRootConstantBufferView(0, in.frame);
-        list.SetComputeRootConstantBufferView(1, upload->GetGPUVirtualAddress());
+        list.SetComputeRootConstantBufferView(1, from);
         list.SetComputeRootShaderResourceView(2, in.lights);
         if (in.pageTable) {
             list.SetComputeRootShaderResourceView(3, in.pageTable);
@@ -175,6 +174,7 @@ class FogPass {
         }
         list.SetComputeRootDescriptorTable(5, in.sunMap);
         list.SetComputeRootUnorderedAccessView(7, raw->GetGPUVirtualAddress());
+        list.SetComputeRootUnorderedAccessView(11, in.volume); // For the shadow of clouds.
         list.SetPipelineState(inject.Get());
         list.Dispatch((grid.x + 7) / 8, (grid.y + 7) / 8, grid.z);
         transition(list, *raw.Get(), uav, compute);
@@ -189,10 +189,8 @@ class FogPass {
             lit = current;
         }
         list.SetComputeRootShaderResourceView(10, lit->GetGPUVirtualAddress());
-        list.SetComputeRootUnorderedAccessView(11, integrated->GetGPUVirtualAddress());
         list.SetPipelineState(integrate.Get());
         list.Dispatch((grid.x + 7) / 8, (grid.y + 7) / 8, 1);
-        transition(list, *integrated.Get(), uav, pixel);
         for (auto* texture : in.textures)
             transition(list, *texture, pixel | compute, pixel);
         if (keeping)
@@ -200,7 +198,6 @@ class FogPass {
         view.stored = keeping;
         view.memory = {true, size, basis, fog, in.gain};
         ++view.frames;
-        return integrated->GetGPUVirtualAddress();
     }
 
     // After the opaque draws, with the mesh root signature and the volume bound.
@@ -219,10 +216,8 @@ class FogPass {
         const auto& view = views.at(slot);
         return view.scatter[0] ? 2 * view.scatter[0]->GetDesc().Width : 0;
     }
-    // Bytes shared by every view: this frame's samples and the integrated volume.
-    [[nodiscard]] UINT64 volumeBytes() const {
-        return (raw ? raw->GetDesc().Width : 0) + (integrated ? integrated->GetDesc().Width : 0);
-    }
+    // Bytes shared by every view: the samples of this frame.
+    [[nodiscard]] UINT64 volumeBytes() const { return raw ? raw->GetDesc().Width : 0; }
 
   private:
     struct View {
@@ -236,7 +231,7 @@ class FogPass {
     ComPtr<ID3D12RootSignature> root;
     Pipeline inject, temporal, integrate, sky;
     std::vector<View> views;
-    Resource raw, integrated;
+    Resource raw, own;
     std::unordered_map<const void*, Resource> uploads;
     unsigned tile = 0, slices = 0;
 };

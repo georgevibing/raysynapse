@@ -43,6 +43,7 @@ FogSky psFogSky(float4 position:SV_Position) {
 
 #else
 #define FOG_PASS 1
+#define AIR_DATA fogOut
 #include "fog.slang"
 #include "medium.slang"
 #include "emission.slang"
@@ -181,6 +182,11 @@ bool reproject(float3 p,uint3 n,out float3 c) {
     return all(c>=0.) && all(c<=float3(n));
 }
 
+// What the clouds of the open sky leave of the sun. Their map lies in the volume before the froxels are lit.
+float fogClouds(float3 p) {
+    [branch] if(airHas(AIR_CLOUDS)) return cloudSun(p,airPart(AIR_CLOUDS));
+    return 1.;
+}
 // The lit medium at one point of a froxel, offset in froxel units from its corner: in-scattered
 // radiance per metre and extinction.
 float4 fogSample(uint3 id,float3 offset) {
@@ -191,7 +197,7 @@ float4 fogSample(uint3 id,float3 offset) {
     float3 source=0;
     [branch] if(sigma>0.) {
         float g=fog.albedo.w;
-        source=singleScatter(airSun()*fogSun(p),0.,sigma,1.,dot(ray,frame.direction.xyz),g);
+        source=singleScatter(airSun()*(fogSun(p)*fogClouds(p)),0.,sigma,1.,dot(ray,frame.direction.xyz),g);
         source+=fog.ambient.rgb*sigma; // Uniform radiance scattered by any phase function.
         float3 d=frame.pointPosition.xyz-p;
         [branch] if(any(frame.pointIntensity.rgb>0.) && dot(d,d)>0.) {

@@ -1,6 +1,7 @@
 // Quality::openSky: the clear air between the camera and its surfaces, written behind the froxels of the fog volume,
 // where every program of the camera finds it. See AIR_FAR in fog.slang and detail::AirTable in fog.hpp.
 #define FOG_PASS 1
+#define AIR_DATA airOut
 #include "open-sky-air.slang"
 #include "fog.slang"
 
@@ -29,9 +30,18 @@ void csFar(uint3 id:SV_DispatchThreadID) {
     float3 light=0, left=1.;
     float from=0.;
     const uint steps=2u;
+    // Haze in the shadow of clouds still has the light of the sky.
+    bool cloudy=airHas(AIR_CLOUDS); uint clouds=cloudy ? airPart(AIR_CLOUDS) : 0u;
+    float3 start=sky.eye.xyz+skyStart(pixel);
     [loop] for(uint z=0u;z<slices*steps;++z) {
         float w=float(z+1u)/float(slices*steps), to=w*w*sky.shell.z*stretch;
+        float3 before=light;
         airOnward(h,d,phases,from,to,light,left);
+        if(cloudy) {
+            float middle=.5*(from+to);
+            float3 p=start+d*(1000.*middle); p.y=start.y+1000.*(skyHeight(h,d.y,middle)-h);
+            light=before+(light-before)*lerp(.3,1.,cloudSun(p,clouds));
+        }
         from=to;
         if(z%steps==steps-1u) airOut[at+2u+id.x+n*(id.y+n*(z/steps))]=airPack(skyColour(light)*sky.clock.w,skyTint(left));
     }
