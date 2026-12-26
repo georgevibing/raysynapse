@@ -5,10 +5,10 @@
 // CPU gets the same answer from the same whole numbers.
 //
 // Three maps hold the large shapes, so a march pays the same for any weather. They rest in the moving air:
-//   cloudNear  a box around the camera. x: distance to the surface, .5 on it. y: how far it has dissolved.
-//              z: 0 a sheet, 1 a heap. w: kilometres without any cloud.
+//   cloudNear  up to three boxes around the camera, each with wider voxels. It holds the distance to the surface, .5
+//              on it. A layer has four heights in xyzw and shares the last with the next layer, so one lookup is enough.
 //   cloudFar   two squares around the camera, by columns. x: base. y: top, outside that of the nearest cloud.
-//              z: distance to the outline, below zero inside. w: how far it has dissolved.
+//              z: distance to the outline. Inside, below zero, how level the top is. w: how far it has dissolved.
 //   cloudHigh  the widest square. x: thickness of the anvil of a storm. y: sheet or heap. z: kilometres without any
 //              cloud. w: falling water, millimetres an hour.
 // The billows and wisps that a march adds come from cloudNoise.
@@ -20,12 +20,12 @@
 #include "open-sky.slang"
 
 struct CloudFrame {
-    float4 place;     // xy: add to x and z of the scene to come to the air frame. z: part of a second. w: near map, 0 off.
+    float4 place;     // xy: add to x and z of the scene to come to the air frame. z: part of a second. w: near boxes, 0 off.
     int4 unit;        // xy: which square of 24 km of the air holds the origin of the air frame. z: whole seconds. w: seed.
-    float4 drift;     // xy: how far the air has moved since the last frame, along x and z. zw: unused.
-    float4 eye;       // xy: the camera in the air frame. zw: between these distances the far maps take over.
-    float4 nearPlace; // xy: add to the air frame for the near map. z: its width. w: its columns along a side.
-    float4 nearRise;  // x: lowest height of the near map. y: its height. z: power of the spacing. w: number of layers.
+    float4 drift;     // xy: how far the air has moved since the last frame, along x and z. z: how far billows have risen, wrapped at 24 km. w: unused.
+    float4 eye;       // xy: the camera in the air frame. z: columns along the side of a near box. w: number of near boxes.
+    float4 nearRise;  // x: lowest height of the near boxes. y: their height. z: power of the spacing. w: heights, 1 + 3 n.
+    float4 near[3];   // xy: add to the air frame for this box. z: its width. w: the largest distance that it knows.
     float4 farPlace;  // xy: add for the finer far map. z: its width. w: texels along a side.
     float4 farWide;   // The same for the wider one.
     float4 highPlace; // The same for cloudHigh.
@@ -46,13 +46,12 @@ struct CloudFrame {
 [[vk::binding(2,0)]] SamplerState smooth : register(s0);
 [[vk::binding(3,0)]] SamplerState wrap : register(s1); // Linear between texels and levels, repeats.
 [[vk::binding(4,0)]] Texture3D<float4> cloudNoise : register(t0);
-[[vk::binding(5,0)]] Texture3D<float4> cloudNear : register(t1);
+[[vk::binding(5,0)]] Texture2DArray<float4> cloudNear : register(t1);
 [[vk::binding(6,0)]] Texture2DArray<float4> cloudFar : register(t2);
 [[vk::binding(7,0)]] Texture2D<float4> cloudHigh : register(t3);
 [[vk::binding(8,0)]] Texture2D<float4> cloudMap : register(t4);
 
 static const float CLOUD_UNIT=24.;   // All that repeats in the air frame repeats after this many kilometres.
-static const float CLOUD_NEAR=.25;   // The near map knows distances up to this.
 static const float CLOUD_BILLOW=.11; // The large billows move the surface by this much at most.
 static const float CLOUD_DETAIL=.05; // The detail that a march adds, at most.
 
@@ -75,8 +74,6 @@ struct CloudHere {
     float kind;    // 0 a sheet, 1 a heap.
     float rain;    // Water that falls below this place, millimetres an hour.
 };
-struct CloudBody { float gap, soft, kind, base; }; // Kilometres to the surface, below zero inside.
-
 // Lowest base and highest top of all clouds now, kilometres above the sea.
 float2 cloudLevels() { return cloud.reach.xy; }
 // How far the air has moved since the last frame, kilometres. The clouds of all heights travel together.
@@ -85,12 +82,26 @@ float3 cloudDrift(float height) { return float3(cloud.drift.x,0,cloud.drift.y); 
 // counts them: a map in that frame keeps its texels when a whole number of them fits into CLOUD_UNIT.
 float3 cloudAnchor() { return float3(cloud.place.x,0,cloud.place.y); }
 
-float cloudNearShare(float2 air) {
-    return cloud.place.w*(1.-smoothstep(cloud.eye.z,cloud.eye.w,max(abs(air.x-cloud.eye.x),abs(air.y-cloud.eye.y))));
+// Distance to the surface in one of the near boxes, kilometres, at most the largest that it knows.
+float cloudNearAt(float3 air,int box) {
+    float4 m=cloud.near[box];
+    float up=pow(saturate((air.y-cloud.nearRise.x)/cloud.nearRise.y),1./cloud.nearRise.z)*(cloud.nearRise.w-1.);
+    float layers=(cloud.nearRise.w-1.)/3., layer=min(floor(up/3.),layers-1.), f=up-3.*layer;
+    float4 s=cloudNear.SampleLevel(wrap,float3((air.xz+m.xy)/m.z,layer+layers*float(box)),0);
+    float d=f<1. ? lerp(s.x,s.y,f) : f<2. ? lerp(s.y,s.z,f-1.) : lerp(s.z,s.w,f-2.);
+    return (.5-d)*2.*m.w;
 }
-float4 cloudNearAt(float3 air) {
-    float up=pow(saturate((air.y-cloud.nearRise.x)/cloud.nearRise.y),1./cloud.nearRise.z), edge=.5/cloud.nearRise.w;
-    return cloudNear.SampleLevel(wrap,float3((air.xz+cloud.nearPlace.xy)/cloud.nearPlace.z,clamp(up,edge,1.-edge)),0);
+// The finest box that holds a place, 3 beyond the last. `next`: how much of the following one belongs in, near its edge.
+int cloudBox(float2 air,out float next) {
+    float away=max(abs(air.x-cloud.eye.x),abs(air.y-cloud.eye.y));
+    next=0.;
+    if(cloud.place.w<=0.) return 3;
+    [loop] for(int i=0;i<3;++i) {
+        if(i>=int(cloud.eye.w)) break;
+        float half=.5*cloud.near[i].z; // The last sixteenth may still hold what was there before.
+        if(away<half*.86) { next=max(smoothstep(.72,.86,away/half),1.-cloud.place.w); return i; }
+    }
+    return 3;
 }
 float4 cloudFarAt(float2 air) {
     float2 d=abs(air-cloud.eye.xy);
@@ -100,87 +111,91 @@ float4 cloudFarAt(float2 air) {
 }
 float4 cloudHighAt(float2 air) { return cloudHigh.SampleLevel(wrap,(air+cloud.highPlace.xy)/cloud.highPlace.z,0); }
 
+// Billows travel up with the air, so a top rolls out instead of passing through a noise that stands still.
+float cloudRisen(float y) { return y-cloud.drift.z; }
 // The large billows, 400, 200 and 100 m across. They grow with the height above the base.
-float cloudBillows(float3 air,float level) { return cloudNoise.SampleLevel(wrap,air.xzy/1.6,level).b-.5; }
+float cloudBillows(float3 air,float level) { return cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/1.6,level).b-.5; }
 float cloudUneven(float up) { return lerp(.35,1.,smoothstep(0.,.35,up)); }
 
-// Distance to the clouds from a column of the far map. The slope of a dome follows from the distance to its outline.
+// Distance to the clouds from a column of the far map.
 float cloudColumn(float y,float4 f) {
     if(f.z>0.) return length(float2(f.z,max(0.,max(y-f.y,f.x-y))));
-    return max(max((y-f.y)*clamp(sqrt(-6.*f.z),.3,1.),f.x-y),f.z);
+    return max((y-f.y)*clamp(sqrt(-6.*f.z),.2,1.),f.x-y);
 }
-CloudBody cloudBody(float3 air,float width) {
-    CloudBody b;
-    b.base=cloud.heaps.y;
-    float share=cloudNearShare(air.xz);
-    float3 near=float3(CLOUD_NEAR,0,1), far=near;
-    if(share>0.) { float4 n=cloudNearAt(air); near=float3((.5-n.x)*2.*CLOUD_NEAR,n.yz); }
-    if(share<1.) {
-        float4 f=cloudFarAt(air.xz);
-        float gap=cloudColumn(air.y,f);
-        if(gap<CLOUD_BILLOW) gap-=2.*CLOUD_BILLOW*cloud.matter.w*cloudUneven(air.y-f.x)*cloudBillows(air,max(0.,log2(width/.0125)));
-        far=float3(gap,f.w,1);
-        b.base=f.x;
-        if(cloud.reach.w>0. || cloud.sheet.x>0.) {
-            float4 h=cloudHighAt(air.xz);
-            far.z=h.y;
-            float anvil=abs(air.y-cloud.reach.w+.5*h.x)-.5*h.x;
-            if(cloud.reach.w>0. && anvil<far.x) far.xy=float2(anvil,.8);
-        }
+float cloudFarGap(float3 air,float width) {
+    float4 f=cloudFarAt(air.xz);
+    float gap=cloudColumn(air.y,f);
+    if(gap<CLOUD_BILLOW) gap-=2.*CLOUD_BILLOW*cloud.matter.w*cloudUneven(air.y-f.x)*cloudBillows(air,max(0.,log2(width/.0125)));
+    if(cloud.reach.w>0.) {
+        float h=cloudHighAt(air.xz).x;
+        gap=min(gap,abs(air.y-cloud.reach.w+.5*h)-.5*h);
     }
-    float3 mixed=lerp(far,near,share);
-    b.gap=mixed.x; b.soft=mixed.y; b.kind=mixed.z;
-    return b;
+    return gap;
+}
+// Distance to the surface with the large billows but without fine detail, below zero inside.
+float cloudGap(float3 air,float width) {
+    float next; int box=cloudBox(air.xz,next);
+    if(box>2) return cloudFarGap(air,width);
+    float gap=cloudNearAt(air,box);
+    if(next>0.) {
+        float other=box+1<int(cloud.eye.w) ? cloudNearAt(air,box+1) : cloudFarGap(air,width);
+        gap=lerp(gap,min(other,cloud.near[box].w),next);
+    }
+    return gap;
 }
 
 // Kilometres around a place that surely hold no cloud. 0 near or in one. Counts all detail.
 float cloudReach(float3 p) {
     float3 air=p+cloudAnchor();
-    float r=max(max(cloud.reach.x-air.y,air.y-cloud.reach.y),cloudHighAt(air.xz).z), share=cloudNearShare(air.xz);
-    if(share>=1.) r=max(r,cloudNearAt(air).w*2.-.01);
-    else if(share<=0. && (cloud.reach.w<=0. || air.y<cloud.reach.z)) {
-        float4 f=cloudFarAt(air.xz); // Beside a tower the map knows only its own column, so keep steps short there.
-        r=max(r,min(cloudColumn(air.y,f),f.z<0.?.3:1e3)-CLOUD_BILLOW-CLOUD_DETAIL-.05);
+    float r=max(max(cloud.reach.x-air.y,air.y-cloud.reach.y),cloudHighAt(air.xz).z);
+    float next; int box=cloudBox(air.xz,next);
+    [loop] for(int i=2;i>=0;--i) // The widest box knows the longest distances.
+        if(i>=box && i<int(cloud.eye.w)) r=max(r,cloudNearAt(air,i)*.9-CLOUD_DETAIL-.5*cloud.near[i].z/cloud.eye.z);
+    if(box>2 && (cloud.reach.w<=0. || air.y<cloud.reach.z)) {
+        float4 f=cloudFarAt(air.xz); // Above a base only the way to the next outline is sure: a tower may stand beside it.
+        r=max(r,length(float2(max(0.,f.z-cloud.farWide.z/cloud.farWide.w),max(0.,f.x-air.y)))-CLOUD_BILLOW-CLOUD_DETAIL);
     }
     return max(0.,r);
 }
 
-float cloudDense(CloudBody b,float up) {
-    return cloud.matter.x*lerp(1.,.25,b.soft)*lerp(.3,1.,pow(saturate(up/cloud.matter.y),2./3.));
+float cloudDense(float up,float soft) {
+    return cloud.matter.x*lerp(1.,.25,soft)*lerp(.3,1.,pow(saturate(up/cloud.matter.y),2./3.));
 }
 // `width`: size of a pixel or a step there. Detail finer than that is left out without changing the size of the cloud.
 CloudHere cloudAt(float3 p,float width) {
     CloudHere o; o.loss=0; o.inside=0; o.kind=1; o.rain=0;
     if(p.y<cloud.reach.x || p.y>cloud.reach.y) return o;
     float3 air=p+cloudAnchor();
-    CloudBody b=cloudBody(air,width);
-    o.kind=b.kind;
-    if(b.gap>CLOUD_DETAIL) return o;
-    float up=max(0.,air.y-b.base);
+    float gap=cloudGap(air,width);
+    if(gap>CLOUD_DETAIL) return o;
+    float4 column=cloudFarAt(air.xz), high=cloudHighAt(air.xz);
+    float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w;
     // Turned against the maps and against each other, and still repeating after CLOUD_UNIT.
-    float3 q=float3(.6*air.x-.8*air.z,.8*air.x+.6*air.z,air.y);
+    float3 q=float3(.6*air.x-.8*air.z,.8*air.x+.6*air.z,rise);
     float4 n=cloudNoise.SampleLevel(wrap,q/(4.8/13.),max(0.,log2(width/.0029)));
     float lump=n.b-.5, curl=n.r;
     if(width<.012) {
-        float3 s=float3(5.*air.x+12.*air.z,5.*air.z-12.*air.x,13.*air.y)/13.;
+        float3 s=float3(5.*air.x+12.*air.z,5.*air.z-12.*air.x,13.*rise)/13.;
         float4 m=cloudNoise.SampleLevel(wrap,s/(24./13./20.),max(0.,log2(width/.00072)));
         float k=.3*(1.-smoothstep(.006,.012,width));
         lump+=k*(m.b-.5); curl+=k*(m.r-.5);
     }
-    float torn=saturate(b.soft+.5*(1.-smoothstep(0.,.12,up)));
-    float dense=saturate((1.5*CLOUD_DETAIL*cloud.matter.w*lump-b.gap)/(cloud.matter.z+width));
-    float body=saturate(.2-b.gap/.16), thin=saturate((body-curl*.9)/(1.001-curl*.9));
-    o.inside=saturate(-b.gap/CLOUD_NEAR);
-    o.loss=cloudDense(b,up)*lerp(dense,thin,torn);
-    o.rain=cloudHighAt(air.xz).w;
+    float torn=saturate(soft+.5*(1.-smoothstep(0.,.12,up)));
+    float dense=saturate((1.5*CLOUD_DETAIL*cloud.matter.w*lump-gap)/(cloud.matter.z+width));
+    float body=saturate(.2-gap/.16), thin=saturate((body-curl*.9)/(1.001-curl*.9));
+    o.inside=saturate(-gap/.25);
+    o.loss=cloudDense(up,soft)*lerp(dense,thin,torn);
+    o.kind=high.y; o.rain=high.w;
     return o;
 }
 // Extinction without detail, for the maps of light and shadow. The mean is that of cloudAt with a width of 100 m.
 float cloudCoarse(float3 p) {
     if(p.y<cloud.reach.x || p.y>cloud.reach.y) return 0.;
     float3 air=p+cloudAnchor();
-    CloudBody b=cloudBody(air,.05);
-    return cloudDense(b,max(0.,air.y-b.base))*saturate(.35-b.gap/.08);
+    float gap=cloudGap(air,.05);
+    if(gap>.03) return 0.;
+    float4 column=cloudFarAt(air.xz);
+    return cloudDense(max(0.,air.y-column.x),column.w)*saturate(.35-gap/.08);
 }
 // Falling water at a place of the scene, millimetres an hour, and the height of the base above it.
 float cloudRain(float2 place) { return cloudHighAt(place+cloud.place.xy).w; }
