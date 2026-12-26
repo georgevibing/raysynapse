@@ -392,7 +392,9 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
             // Few rays miss what is thin. Where nothing moves in front of something else, history knows better.
             float4 wide=(high-low)*.75*saturate(1.-2.*apart);
             if(apart<.5) { a=min(a,low-wide); b=max(b,high+wide); }
-            float4 inside=clamp(kept,min(a,b),max(a,b));
+            // All four together on the line to the mean. One by one, a cloud could get its cover without its light.
+            float4 out_=kept-mean, most=max(select(out_>0.,b-mean,mean-a),.02*max(mean,.5))/max(abs(out_),1e-5);
+            float4 inside=mean+out_*saturate(min(min(most.x,most.y),min(most.z,most.w)));
             float wrong=saturate(4.*abs(inside.a-kept.a));
             held*=1.-.75*wrong; kept=inside;
         }
