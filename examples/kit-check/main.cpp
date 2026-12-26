@@ -27,6 +27,7 @@
 #include "marks.hpp"
 #include "clusters.hpp"
 #include "culling.hpp"
+#include "edits.hpp"
 #include "dense-light.hpp"
 #include "painted.hpp"
 #include "panes.hpp"
@@ -1477,6 +1478,40 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* cullingLog() {
     bakedText = cullShots().describe();
     return bakedText.c_str();
 }
+// Small changes during play: the same page protocol, and one frame of their cost at a time.
+std::unique_ptr<editcheck::Check> edited;
+editcheck::Check& editShots() {
+    if (!edited)
+        edited = std::make_unique<editcheck::Check>("/shaders", false);
+    return *edited;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int drawEdits(int shot) try {
+    editShots().draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* editsLog() {
+    bakedText = editShots().describe();
+    return bakedText.c_str();
+}
+// Milliseconds of the edit, of the whole change and of the picture. restart begins with a new pipeline.
+extern "C" EMSCRIPTEN_KEEPALIVE const char* editsTime(int setup, int change, int restart) try {
+    static std::unique_ptr<editcheck::Cost> trial;
+    if (restart) {
+        trial.reset();
+        trial = std::make_unique<editcheck::Cost>("/shaders", editcheck::Setup(setup));
+    }
+    trial->frame(editcheck::Change(change));
+    std::ostringstream text;
+    text << trial->edit << ' ' << trial->call << ' ' << trial->drawing;
+    bakedText = text.str();
+    return bakedText.c_str();
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return nullptr;
+}
 // Live light among detailed models: the same page protocol.
 std::unique_ptr<denselight::Check> denseLight;
 denselight::Check& denseLightShots() {
@@ -1861,6 +1896,10 @@ int main(int argc, char** argv) try {
         densecheck::travel(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]));
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--edits-cost") {
+        editcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (argc == 2 && std::string_view(argv[1]) == "--cost") {
         vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
@@ -1964,6 +2003,7 @@ int main(int argc, char** argv) try {
     const bool focus = std::ranges::find(args, "--focus") != args.end();
     const bool clusters = std::ranges::find(args, "--clusters") != args.end();
     const bool culling = std::ranges::find(args, "--culling") != args.end();
+    const bool edits = std::ranges::find(args, "--edits") != args.end();
     const bool denseLit = std::ranges::find(args, "--dense-light") != args.end();
     const bool overlay = std::ranges::find(args, "--hud") != args.end();
     const bool views = std::ranges::find(args, "--views") != args.end();
@@ -1977,10 +2017,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked + shade + traced + blended + painted + sky + marks + focus + clusters + culling + denseLit + overlay + views ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + traced + blended + painted + sky + marks + focus + clusters + culling + denseLit + overlay + views > 1 || (games && !fog))
+                           reflections + vectors + baked + shade + traced + blended + painted + sky + marks + focus + clusters + culling + edits + denseLit + overlay + views ||
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + traced + blended + painted + sky + marks + focus + clusters + culling + edits + denseLit + overlay + views > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --dense-scene | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --rays | --panes | --painted | --sky | --marks | --focus | --clusters | --culling | --dense-light | --hud | --views] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --rays | --panes | --painted | --sky | --marks | --focus | --clusters | --culling | --edits | --dense-light | --hud | --views] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
         lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
@@ -2167,6 +2207,16 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "culling.json") << check.describe();
         std::cout << "culling " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (edits) {
+        editcheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "edits.json") << check.describe();
+        std::cout << "edits " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (denseLit) {

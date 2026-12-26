@@ -2,9 +2,12 @@
 // it uses the software adapter of Windows.
 #include "timing.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace {
 using namespace engine;
@@ -69,6 +72,93 @@ void lose() {
         require(false, "a wait does not hang");
     } catch (const gpu::DeviceLost&) {
     }
+    try {
+        (void)context.ahead();
+        require(false, "a scene edit says so too");
+    } catch (const gpu::DeviceLost&) {
+    }
+}
+
+// Copies that the next submission takes along.
+void ahead() {
+    const auto run = [](bool validate) {
+        Context context({.validate = validate, .software = true, .follow = true});
+        constexpr UINT64 size = 64 * sizeof(unsigned);
+        const auto target = context.buffer(size, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Target");
+        const auto result = context.buffer(size, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Result");
+        const auto settle = [&](List& list) { transition(list, *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON); };
+        const auto put = [&](unsigned value) {
+            const auto from = context.stage(size);
+            std::fill_n(reinterpret_cast<unsigned*>(from.data), 64, value);
+            auto& list = context.ahead();
+            list.CopyBufferRegion(target.Get(), 0, from.buffer, from.offset, size);
+            settle(list);
+        };
+        const auto allocator = context.allocator();
+        const auto list = context.commandList(*allocator.Get());
+        check(list->Close(), "Close");
+        // What a frame reads when it copies the buffer, and writes into it afterwards, as an animated character does.
+        const auto frame = [&](bool writes) {
+            check(allocator->Reset(), "Reset"), check(list->Reset(allocator.Get(), nullptr), "Reset");
+            if (writes) {
+                const auto from = context.stage(4);
+                *reinterpret_cast<unsigned*>(from.data) = 1000;
+                list->CopyBufferRegion(target.Get(), 0, from.buffer, from.offset, 4);
+                transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ);
+            }
+            list->CopyBufferRegion(result.Get(), 0, target.Get(), 0, size);
+            context.wait(context.submit(*list.Get()));
+            const Mapping mapped(*result.Get(), {0, SIZE_T(size)});
+            const auto* const read = reinterpret_cast<const unsigned*>(mapped.data());
+            return std::pair{read[0], read[63]};
+        };
+        const auto count = [&](std::string_view name) {
+            const auto report = context.memory();
+            const auto at = std::ranges::find(report.uses, name, &render::MemoryUse::name);
+            return at == report.uses.end() ? 0u : unsigned(at->count);
+        };
+        (void)frame(false);
+        require(!count("Scene edits"), "a scene that nobody edits takes nothing");
+        for (unsigned i = 1; i <= 200; ++i) {
+            put(i);
+            if (i % 3 == 0)
+                put(i + 500);
+            const unsigned last = i % 3 == 0 ? i + 500 : i;
+            const bool writes = i % 2 == 0;
+            require(frame(writes) == std::pair{writes ? 1000u : last, last}, "a frame sees the edits before it, the last one on top");
+        }
+        require(count("Scene edits") == 1, "one piece of memory serves them all");
+        put(7);
+        {
+            const auto gone = context.buffer(size, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Refused");
+            context.ahead().CopyBufferRegion(gone.Get(), 0, target.Get(), 0, size);
+        }
+        context.forget();
+        require(frame(false).second == 200, "a refused edit leaves nothing");
+        put(8);
+        context.drain();
+        require(frame(false).second == 8, "and one that waits is not lost");
+        const auto before = context.latest();
+        for (unsigned i = 0; i < 1000; ++i)
+            put(i), context.changed(size);
+        require(context.latest() > before && context.latest() < before + 100, "without frames they go in groups");
+        require(frame(false).second == 999, "in their order");
+        {
+            const auto large = context.stage(20 << 20);
+            std::memset(large.data, 1, 20 << 20);
+        }
+        (void)frame(false), (void)frame(false);
+        require(count("Scene edits") <= 16 && context.memory().bytes < 8 << 20, "a large one gives its memory back");
+        context.diagnostics();
+    };
+    run(false);
+    try {
+        run(true);
+    } catch (const std::runtime_error& problem) {
+        if (!std::string_view(problem.what()).contains("Graphics Tools"))
+            throw;
+        std::printf("Without the debug layer of Graphics Tools: %s\n", problem.what());
+    }
 }
 
 void memory() {
@@ -125,6 +215,7 @@ int main() {
         lose();
         memory();
         messages();
+        ahead();
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "Graphics failure: %s\n", problem.what());
         return 1;
