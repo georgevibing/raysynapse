@@ -147,7 +147,10 @@ float cloudRisen(float y) { return y-cloud.drift.z; }
 // Creases between billows are shallow. Where three of them meet they would be pores.
 float cloudCrease(float v) { return v<0. ? v/(1.-3.*v) : v; }
 // The large billows, 400, 200 and 100 m across. They grow with the height above the base.
-float cloudBillows(float3 air,float level) { return cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/1.6,level).r-.5; }
+// The level of the noise with texels of about `width`, for finest texels of `texel` kilometres. A whole level, not a mix of
+// two: these reads miss the cache of the card, and they were most of the cost of a march.
+float cloudLevel(float width,float texel) { return floor(max(0.,log2(width/texel))+.5); }
+float cloudBillows(float3 air,float width) { return cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/1.6,cloudLevel(width,.0125)).r-.5; }
 // Tall clouds are rougher toward their tops. The maps are too coarse for that, so the place where they are read moves by
 // up to half this many kilometres.
 float cloudPushes(float y) { return .1*cloud.matter.w*smoothstep(.3,3.5,y-cloud.heaps.y); }
@@ -231,7 +234,7 @@ CloudHere cloudAt(float3 p,float width) {
         anvil=cloudAnvil(air,high.x); o.gap=min(gap,anvil); // A ray outside must know of it, or it jumps across the thin end.
         if(anvil<0.) { // Ice: thin, smooth, drawn out along the wind.
             float2 along=float2(dot(air.xz,cloud.wind.xy)/9.+.35*(air.y-cloud.reach.w),dot(air.xz,float2(-cloud.wind.y,cloud.wind.x))/1.6);
-            float fibre=cloudNoise.SampleLevel(wrap,float3(along,air.y/2.4),max(0.,log2(width/.0125))).g;
+            float fibre=cloudNoise.SampleLevel(wrap,float3(along,air.y/2.4),cloudLevel(width,.0125)).g;
             o.loss=cloud.rain.y*smoothstep(0.,.9,high.x)*saturate(-anvil/.35)*lerp(1.,saturate(2.*fibre-.2),.85*saturate(1.6-high.x));
             o.kind=0.; o.inside=saturate(-anvil/.25);
         }
@@ -242,7 +245,7 @@ CloudHere cloudAt(float3 p,float width) {
     float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, inner=smoothstep(0.,.05,-column.z), uneven=cloudUneven(up,inner,lerp(.35,.1,high.y))*cloud.matter.w; // A layer has lumps below.
     // Billows on billows: the small ones stand on the large ones and hardly in the creases between them. Less of all
     // away from the body, or bits would float beside it.
-    float large=cloudCrease(cloudBillows(air,max(0.,log2(width/.0125)))), curl=.5;
+    float large=cloudCrease(cloudBillows(air,width)), curl=.5;
     if(push>.01 && gap>-.4-push) gap=cloudGap(air+push*cloudWaves(air));
     if(gap>CLOUD_FRINGE) { o.gap=min(gap,anvil); return o; }
     gap-=(2.*CLOUD_BILLOW*cloudUneven(up,inner,lerp(.8,.4,high.y))*cloud.matter.w+1.2*push)*saturate(1.-gap/CLOUD_FRINGE)*large;
@@ -250,12 +253,12 @@ CloudHere cloudAt(float3 p,float width) {
     if(gap<CLOUD_DETAIL) {
         // Turned against the maps and against each other, and still repeating after CLOUD_UNIT.
         float3 q=float3(.6*air.x-.8*air.z,.8*air.x+.6*air.z,rise);
-        float2 n=cloudNoise.SampleLevel(wrap,q/(4.8/13.),max(0.,log2(width/.0029)));
+        float2 n=cloudNoise.SampleLevel(wrap,q/(4.8/13.),cloudLevel(width,.0029));
         float lump=cloudCrease(n.r-.5), crowd=saturate(1.+2.2*large);
         curl=n.g;
         if(width<.012) {
             float3 s=float3(5.*air.x+12.*air.z,5.*air.z-12.*air.x,13.*rise)/13.;
-            float2 m=cloudNoise.SampleLevel(wrap,s/(24./13./20.),max(0.,log2(width/.00072)));
+            float2 m=cloudNoise.SampleLevel(wrap,s/(24./13./20.),cloudLevel(width,.00072));
             float k=1.-smoothstep(.006,.012,width);
             lump+=.9*k*cloudCrease(m.r-.5)*saturate(1.+2.*lump); curl+=.4*k*(m.g-.5);
         }
