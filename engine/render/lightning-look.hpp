@@ -15,7 +15,7 @@ struct LightningLook {
     // The channels.
     float line = 1;          // How bright they are beside the light that they cast. [0, 10].
     float width = 1;         // How thick they are. None is drawn thinner than two pixels. [.1, 100].
-    float glow = 1;          // Soft light around them, and through thin cloud in front of them. [0, 10].
+    float glow = 1;          // Soft light around them in rain and haze. [0, 10].
     float branches = 1;      // How many. 0: bare channels. [0, 3].
     float reach = 1;         // How far branches go. [0, 3].
     float crooked = 1;       // How sharply all of them bend. 0: straight. [0, 2].
