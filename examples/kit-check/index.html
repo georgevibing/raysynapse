@@ -80,27 +80,28 @@ window.ready = (async () => {
         const stamp = i => {
             const commands = gpu.createCommandEncoder();
             commands.beginComputePass({timestampWrites: {querySet: stamps, [i ? 'endOfPassWriteIndex' : 'beginningOfPassWriteIndex']: i}}).end();
-            if (i) {
-                commands.resolveQuerySet(stamps, 0, 2, found, 0);
-                commands.copyBufferToBuffer(found, 0, read, 0, 16);
-            }
-            submit([commands.finish()]);
+            return commands.finish();
         };
-        // The clock starts with the first commands of the frame. Before them the graphics card only waits.
+        // The clock runs inside the submissions of the frame, from the first commands to the last. A browser needs up to a
+        // millisecond to record a frame, and with a submission of its own on either side the card waited for that and
+        // the wait counted. The last submission of a frame leaves the last stamp.
         const submit = gpu.queue.submit.bind(gpu.queue);
-        let first = false;
+        let first = false, timed = false;
         gpu.queue.submit = commands => {
-            if (first) stamp(0);
+            submit(timed ? [...(first ? [stamp(0)] : []), ...commands, stamp(1)] : commands);
             first = false;
-            submit(commands);
         };
         // Milliseconds of the processor and of the graphics card.
         window.denseDraw = async (shot, pose, cut) => {
-            first = true;
+            first = timed = true;
             const start = performance.now();
             const drawn = mod._denseDraw(shot, pose, Number(cut)), sent = performance.now();
-            stamp(1);
+            timed = false;
             checked(drawn);
+            const commands = gpu.createCommandEncoder();
+            commands.resolveQuerySet(stamps, 0, 2, found, 0);
+            commands.copyBufferToBuffer(found, 0, read, 0, 16);
+            submit([commands.finish()]);
             await read.mapAsync(GPUMapMode.READ);
             const [from, to] = new BigUint64Array(read.getMappedRange());
             read.unmap();

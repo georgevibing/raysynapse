@@ -47,12 +47,12 @@ The same frames in Chromium with WebGPU, on the same card. No shipped engine dra
 
 | | Street | Roofs | Close |
 |---|---:|---:|---:|
-| Town, detail levels, hidden objects skipped | 2.38 | 3.05 | **1.74** |
-| Town, virtual geometry | **2.21** | **2.55** | 1.85 |
-| Scan, detail levels, hidden objects skipped | 3.71 | 4.81 | 2.69 |
-| Scan, virtual geometry | **3.16** | **2.91** | **2.30** |
+| Town, detail levels, hidden objects skipped | **1.34** | 2.15 | **1.01** |
+| Town, virtual geometry | 1.71 | **2.05** | 1.23 |
+| Scan, detail levels, hidden objects skipped | 2.87 | 3.87 | 2.08 |
+| Scan, virtual geometry | **2.28** | **2.45** | **1.82** |
 
-Both have the test for hidden objects, as in a new game. Along the wall of the town virtual geometry takes 6% more, so it [misses its limit](../progress.md#rest-the-test-for-hidden-objects-beside-virtual-geometry) on one of the six paths.
+Both have the test for hidden objects, as in a new game. In the street and along the wall of the town virtual geometry takes 0.37 and 0.22 ms more, so it misses its limit on two of the six paths. A whole frame still takes less time with it on all six, by 4 to 33%, because the script and the browser have less to do. The rows that stood here until 26 December were too high, because [the clock counted waits of the browser](../progress.md#time-a-browser-without-its-waits). No slower card has been measured in a browser.
 
 A fast picture is only worth something if it is the same picture. So the first 60 frames of each path are compared with the same frames drawn from every triangle, by the same renderer. The number is the share of blocks of 8 × 8 pixels whose mean differs by more than 2 of 255 in any colour.
 
@@ -152,7 +152,7 @@ The owner closed this work on 25 December 2026, with these limits missed or not 
 | Limit | State |
 |---|---|
 | Changed blocks no more than Nanite, on the scan | [Missed](../progress.md#film-nanite-beside-virtual-geometry) at the default error, 0.205, 0.591 and 0.124% against 0.115, 0.329 and 0.044%. `stage.detail(0.5)` meets it and is 12% over the time limit above the roofs |
-| Less time than detail levels in a browser | Met on five of six paths. [Missed](../progress.md#rest-the-test-for-hidden-objects-beside-virtual-geometry) by 6% along the wall of the town |
+| Less time than detail levels in a browser | [Missed](../progress.md#time-a-browser-without-its-waits) on two of six paths, by 28% in the street and 22% along the wall of the town. This said five of six until 26 December, from a clock that was wrong |
 | The town and an open scene at Medium on a MacBook Air M5 | Not measured |
 
 An independent review found no pop, hole or jumping shadow. The faults it saw are those of [the sun's shadows](../roadmap.md#parked-issues) and are there with every triangle too.

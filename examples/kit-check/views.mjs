@@ -86,15 +86,24 @@ async function time({ setup, menu }) {
     encoder.beginComputePass({ timestampWrites: { querySet, [i % 2 ? 'beginningOfPassWriteIndex' : 'endOfPassWriteIndex']: i } }).end();
     return encoder.finish();
   };
+  // Both marks go into the submissions of the frame. Between submissions of their own the card would wait for the browser
+  // to record the frame, and the wait would count.
+  let timed = -1, first = false;
+  queue.submit = (commands) => {
+    original(timed < 0 ? commands : [...(first ? [mark(2 * timed)] : []), ...commands, mark(2 * timed + 1)]);
+    first = false;
+  };
   const cpu = [];
   for (let i = 0; i < skip + count; ++i) {
-    const timed = i - skip;
-    if (timed >= 0) original([mark(2 * timed)]);
+    timed = i - skip;
+    first = timed >= 0;
     const start = performance.now();
     if (!window.viewsTime(setup, menu, i === 0 ? 1 : 0)) throw Error(window.errors.join('\n'));
-    if (timed >= 0) cpu.push(performance.now() - start), original([mark(2 * timed + 1)]);
+    if (timed >= 0) cpu.push(performance.now() - start);
+    timed = -1;
     await queue.onSubmittedWorkDone(); // One frame at a time, without pauses that slow the clock down.
   }
+  queue.submit = original;
   const size = 16 * count;
   const resolved = d.createBuffer({ size, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
   const read = d.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });

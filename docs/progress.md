@@ -2,6 +2,59 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Time a browser without its waits
+
+26 December 2026 · [Virtual geometry](virtual-geometry.md) and [hidden objects](culling.md) · Chromium WebGPU · 1920 × 1080 · RTX 4090
+
+**Outcome.** The times of the graphics card for the dense scenes in a browser were too high, and most of all those of detail levels. With the right clock virtual geometry takes 0.22 and 0.37 ms more than detail levels along the wall and in the street of the town. It still wins over the roofs and on the whole scan. A player gets more frames with it on all six of these paths, and fewer in an open field. The default stays as it is.
+
+**What was wrong.** `kit-check` stamped the start and the end of a frame in submissions of their own. A browser goes on recording a frame after the script is done with it, for up to a millisecond. The card waited for that between the first stamp and the frame, and the wait counted. The way of drawing with more commands lost most. That is detail levels, with several hundred draws where clusters need some fifty. With enough work queued ahead of a frame the wait was gone, and what was left came close to the sum of the passes. Both stamps now lie in the submissions of the frame, where `indirect-cost.mjs` always had them. Direct3D 12 has both in the command list of the frame, so its times were right.
+
+**The new rows.** Median of the path on the graphics card in ms at High. The renderer did not change, only the clock. Each number stands for one pass in each order of the kinds, no more than 0.03 apart, at 2,745 MHz or more. The old numbers are those of [the day before](#rest-the-test-for-hidden-objects-beside-virtual-geometry). Both ways have the test for hidden objects.
+
+| | Detail levels, old | Detail levels, new | Virtual geometry, old | Virtual geometry, new |
+|---|---:|---:|---:|---:|
+| Town, street | 2.38 | **1.34** | 2.21 | 1.71 |
+| Town, roofs | 3.05 | 2.15 | 2.55 | **2.05** |
+| Town, close | 1.74 | **1.01** | 1.85 | 1.23 |
+| Scan, street | 3.71 | 2.87 | 3.16 | **2.28** |
+| Scan, roofs | 4.81 | 3.87 | 2.91 | **2.45** |
+| Scan, close | 2.69 | 2.08 | 2.30 | **1.82** |
+| Open field, street | 1.56 | **1.05** | | 1.23 |
+| Open field, roofs | 1.65 | **1.17** | | 1.77 |
+| Open field, close | 1.18 | **0.93** | | 1.14 |
+| Grove, street | 4.43 | 3.66 | | **3.44** |
+| Grove, roofs | 4.33 | **3.50** | | 3.53 |
+| Grove, close | 3.88 | 3.21 | | **3.12** |
+
+The new rows of the grove are one pass each, because another program used the card. The old ones of the open field and the grove are from [24 December](#skip-objects-behind-others).
+
+**What a player gets.** Milliseconds from one frame to the next at full load, with at most three frames on their way, one pass in each order:
+
+| | Detail levels | Virtual geometry |
+|---|---:|---:|
+| Town, street | 2.92, 2.73 | **2.55, 2.68** |
+| Town, roofs | 2.88, 2.73 | **2.51, 2.52** |
+| Town, close | 2.37, 2.40 | **2.30, 2.30** |
+| Scan, street | 3.28, 3.25 | **2.79, 2.70** |
+| Scan, roofs | 4.13, 4.11 | **2.79, 2.71** |
+| Scan, close | 2.42, 2.47 | **2.32, 2.27** |
+| Open field, street | **1.58, 1.58** | 1.61, 1.64 |
+| Open field, roofs | **1.66, 1.68** | 2.03, 1.98 |
+| Open field, close | **1.44, 1.45** | 1.52, 1.54 |
+
+So a frame takes 4 to 10% less time in the town, 6 to 33% less on the scan and 3 to 20% more in the open field. In the town the script and the browser hold a fast card back, and they have less to do with clusters. A slower card may hold them back instead, and then its own time decides. No such card has been measured.
+
+**The limit.** In a browser virtual geometry should take less time on the graphics card than detail levels on every path of the town and the scan. That is **missed on two of six**, by 28% in the street and by 22% along the wall of the town. The frames above do not change that, because the limit is for the card.
+
+**Hidden objects save more than we said.** With detail levels the test takes 2.92, 3.09 and 2.29 ms to 1.34, 2.15 and 1.01 in the town, which is 54, 30 and 56% less. The old clock said 13 to 30%. On the scan it saves 43, 19 and 50%. Beside virtual geometry it changes nothing, within 0.02 ms on all six paths. What [resting it there](#rest-the-test-for-hidden-objects-beside-virtual-geometry) saved was not measured again.
+
+**The other side.** Detail levels are closer to every triangle over the roofs of the scan. There they change 0.438% of the blocks and virtual geometry 0.591%. [On the other five paths](engineering/dense-scenes.md#where-we-stand) virtual geometry is closer.
+
+**Still from the old clock, not repeated yet.** The whole frames in Chromium of [sun shadows into the distance](#sun-shadows-into-the-distance), of [contact shadows from lamps](#contact-shadows-from-lamps) and of [a live view in the HUD](#show-a-live-view-in-the-hud), whose own script had the same fault. They compare a frame with nearly the same frame, so the wait is in both numbers. The rule that lets the test for hidden objects rest in a browser also came from the old clock. It was not tuned again.
+
+**Try it.** `dense-web.mjs --time`, once also with `--reverse`, as [described here](../examples/kit-check/reference/README.md#dense-scenes).
+
 ## Release alpha 10
 
 26 December 2026 · Adoption P0.1 · [v0.1.0-alpha.10](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.10) · [Release checklist](releases.md#maintain-a-release)
@@ -1022,6 +1075,8 @@ One browser that picks its own level played the whole film at 59.9 frames a seco
 
 25 December 2026 · [Hidden objects](culling.md) and [virtual geometry](virtual-geometry.md) · Chromium WebGPU · 1920 × 1080 · RTX 4090
 
+**The browser times below are too high.** The clock counted waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
+
 **Outcome.** In a browser the dense town takes 0.2 to 0.5 ms less with both features on, which is how a new game has them. The test for hidden objects ran in every frame beside virtual geometry and cost more than it saved. It now rests where it saves too little.
 
 **What was wrong.** Virtual geometry leaves out hidden pieces by itself. What is left for the other test are the simple objects, here 1.4 million triangles. The code took the test for free there, because the depth pyramid exists anyway. That holds on Direct3D 12, where the test saves 0.05 to 0.09 ms. A browser pays for every indirect draw of the second round, even for an empty one. Nobody had timed the two together in a browser.
@@ -1705,6 +1760,8 @@ Other programs used the card on that day. A row counts only if none of them, apa
 
 24 December 2026 · [Hidden objects](culling.md), `Quality::occlusionCulling`, on by default with shadow pages · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scenes](engineering/dense-scenes.md#the-scene)
 
+**The browser times below are too high.** The clock counted waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
+
 **Outcome.** An object that stands behind others costs no triangles in the picture of the camera, in every scene and without a setting. On Windows the dense town with detail levels takes about half the time on the graphics card in the street and along the wall, and a third less over the roofs. In a browser it takes 13 to 30% less. Every compared picture is the same byte for byte.
 
 Median of the path (95th percentile), whole frame on the graphics card with detail levels, ms:
@@ -1750,6 +1807,8 @@ The open field has the ground of the town with 400 vases on it, so that nothing 
 ## Draw scanned models and forests from clusters
 
 24 December 2026 · [Virtual geometry](virtual-geometry.md), `Quality::virtualGeometry`, on by default · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scene and the other engines](engineering/dense-scenes.md)
+
+**The browser times below are too high.** The clock counted waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
 
 **Outcome.** Static models with 10,000 triangles or more draw from clusters without a setting, and so do plants that a shader moves in the wind. A town of 1.6 billion triangles from scanned models takes about 2 ms a frame on the graphics card. Detail levels take 4.6 and Unreal Engine 5.9 with Nanite 2.0 to 2.2. Where clusters cannot run, detail levels draw and the state says why.
 
