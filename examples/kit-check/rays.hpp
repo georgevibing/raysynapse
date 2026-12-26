@@ -161,13 +161,16 @@ struct Check {
     // The body leans, and the turned box moves.
     void pose(int which) { pose(scene, which); }
     void pose(render::Scene& s, int which) {
+        bend(s, which);
+        ++s.deform.revision;
+        (void)s.deform.record(s.deform.firstVertex, std::uint32_t(rest.size()));
+    }
+    void bend(render::Scene& s, int which) {
         for (std::size_t i = 0; i < rest.size(); ++i) {
             auto v = rest[i];
             v.position.x += which ? -.9f * (v.position.y + .45f) : 0.f;
             s.vertices[s.deform.firstVertex + i] = v;
         }
-        ++s.deform.revision;
-        (void)s.deform.record(s.deform.firstVertex, std::uint32_t(rest.size()));
         auto& node = s.nodes[s.draws[turned].node];
         node.local = node.world = turn(which);
     }
@@ -410,6 +413,17 @@ struct Check {
         // Changed while the maps drew.
         shots.push_back({"behind", [this] { pose(0); render({}, rays); pose(1); render({}, maps); render({}, rays); pose(0); }});
         equal.push_back({"behind", "moved", "0"});
+        // The same change as an edit of the scene.
+        shots.push_back({"rewritten", [this] {
+            pose(0);
+            render({}, rays);
+            bend(scene, 1);
+            const render::SceneEdit::Range body{scene.deform.firstVertex, std::uint32_t(rest.size())};
+            (void)pipeline->edit({.vertices = {&body, 1}});
+            render({}, rays);
+            pose(0);
+        }});
+        equal.push_back({"rewritten", "moved", "0"});
         shots.push_back({"four-open", [this] { render({.four = true}, bare); }});
         shots.push_back({"four", [this] { render({.four = true}, rays); }});
         compare("four", "four-open", scene);
@@ -471,9 +485,11 @@ struct Check {
         const auto change = [](render::Scene& s) {
             auto& d = s.draws[1];
             const auto [low, high] = std::ranges::minmax(std::span(s.indices).subspan(d.firstIndex, d.indexCount));
+            // Three metres tall, for a shadow with a wide edge.
+            const auto tall = [](glm::vec3& p) { p.y = (p.y + .3f) * 5 - .3f; };
             for (auto i = low; i <= high; ++i)
-                s.vertices[i].position *= glm::vec3(2, 1, 1);
-            d.minimum *= glm::vec3(2, 1, 1), d.maximum *= glm::vec3(2, 1, 1);
+                tall(s.vertices[i].position);
+            tall(d.minimum), tall(d.maximum);
             return render::SceneEdit::Range{low, high - low + 1};
         };
         shots.push_back({"shaped", [=, this] {

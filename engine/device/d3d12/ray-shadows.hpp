@@ -101,7 +101,8 @@ class RayScene {
     std::vector<Sheet> sheets; // As many as frames and views need, so that none waits for the card.
     std::size_t cursor = 0, next = 0, room = 0, turn = 0;
     Plan plan;
-    unsigned rest = 0; // Frames until memory is asked for again, after there was none.
+    static constexpr unsigned PAUSE = 300;
+    unsigned rest = 0, patience = 0; // Frames until memory is asked for again, after there was none: for rays, and to pack trees.
     bool remap = true, holes = false, wrote = false;
     bool fresh = false; // A tree changed since the one over all objects was built. A new one can lie where an old one did.
 
@@ -206,7 +207,9 @@ class RayScene {
     }
     // Takes the memory for update().
     void reserve(Context& context, const render::Scene& scene, const Geometry& geometry, bool traces) {
-        if (!batches.empty() && batches.front().serial != UNSENT && context.finished(batches.front().serial)) {
+        if (patience)
+            --patience;
+        else if (!batches.empty() && batches.front().serial != UNSENT && context.finished(batches.front().serial)) {
             const auto& batch = batches.front();
             plan.settles = true;
             plan.sizes.resize(batch.parts.size());
@@ -218,8 +221,15 @@ class RayScene {
             for (std::size_t i = 0; i < plan.sizes.size(); ++i)
                 if (meshes[batch.parts[i].mesh].version == batch.parts[i].version)
                     bytes += aligned(plan.sizes[i]);
-            if (bytes)
-                plan.tight = context.buffer(bytes, TREE, LOCAL, L"Ray trees", UAV);
+            try {
+                if (bytes)
+                    plan.tight = context.buffer(bytes, TREE, LOCAL, L"Ray trees", UAV);
+            } catch (const DeviceLost&) {
+                throw;
+            } catch (const std::runtime_error&) { // The trees are good as they are, only larger.
+                plan.settles = false;
+                patience = PAUSE;
+            }
         }
         // Without the first one a mesh with more than a frame affords would never come.
         UINT64 sum = 0;
@@ -377,12 +387,16 @@ class RayScene {
         const bool moved = touches(change.vertices, 0, vertices), other = touches(change.indices, 0, indices);
         if (!moved && !other && scene.vertices.size() >= vertices)
             return;
-        for (auto& mesh : meshes)
+        for (auto& mesh : meshes) {
+            const bool shaped = moved && touches(change.vertices, mesh.low, std::uint64_t(mesh.high) + 1);
             if (mesh.tree && ((other && touches(change.indices, mesh.first, std::uint64_t(mesh.first) + mesh.count)) ||
-                              (moved && !mesh.body && touches(change.vertices, mesh.low, std::uint64_t(mesh.high) + 1)) ||
-                              mesh.high >= scene.vertices.size()))
+                              (shaped && !mesh.body) || mesh.high >= scene.vertices.size()))
                 forget(mesh);
+            mesh.behind |= mesh.body && shaped;
+        }
     }
+    // The card has too little memory for a view: the maps draw for a few seconds.
+    void pause() { rest = PAUSE; }
     // The animated vertices changed, whether or not this view traces.
     void posed() {
         for (auto& mesh : meshes)
@@ -469,7 +483,7 @@ class RayScene {
             throw;
         } catch (const std::runtime_error&) { // The card has no more memory. The maps draw, and a few seconds later this asks again.
             plan = {};
-            rest = 300;
+            pause();
             result.full = true, result.ready = false;
         }
         return result;

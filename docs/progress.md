@@ -23,23 +23,25 @@
 
 | Path | Ours | Unreal, rays | Unreal, maps | Limit we had set |
 |---|---|---|---|---|
-| Day, street | 0.38 | 0.79 | 0.74 | 0.58 |
-| Day, roofs | 0.37 | 0.71 | 0.65 | 0.57 |
-| Day, close | 0.30 | 0.72 | 0.76 | 0.55 |
-| Night, street | 1.12 | 2.63 | 1.40 | 0.52, missed |
-| Night, roofs | 0.44 | 0.76 | 0.70 | 0.51 |
-| Night, close | 0.84 | 2.80 | 1.27 | 0.44, missed |
+| Day, street | 0.36 | 0.79 | 0.74 | 0.58 |
+| Day, roofs | 0.35 | 0.71 | 0.65 | 0.57 |
+| Day, close | 0.27 | 0.72 | 0.76 | 0.55 |
+| Night, street | 1.04 | 2.63 | 1.40 | 0.52, missed |
+| Night, roofs | 0.43 | 0.76 | 0.70 | 0.51 |
+| Night, close | 0.83 | 2.80 | 1.27 | 0.44, missed |
 
-One lamp alone takes 0.23 to 0.40 ms. Other programs used the card a little while these times were taken. An earlier run without them was within 0.07 ms of each. The limits came from runs of Unreal that traced nothing and were [read too low](engineering/shadows.md#ray-traced-shadows). They were not moved. Against Unreal read right, ours is faster in every view.
+One lamp alone takes 0.23 to 0.38 ms. Each view was timed twice, and the larger median counts. @NIGHT@ The limits came from runs of Unreal that traced nothing and were [read too low](engineering/shadows.md#ray-traced-shadows). They were not moved. Against Unreal read right, ours is faster in every view.
 
 **Checks**
 
 | Check | Result |
 |---|---|
 | Memory | 27.4 bytes for each of 1,987,764 different triangles, 54 MB. The limit was 64 |
-| `--rays`: boxes, a card with holes, a body that bends, a lamp, four samples, glass, a mirror, a mirrored copy, a lamp that reaches the floor, an object that comes in or changes its shape during play, compared with rays that the processor sends | Pass, with the debug layer |
-| The same with one fix after the other taken out again | The pictures of glass, the mirror, the outline with four samples, the mirrored copy and the lamp at the floor fail, as they should |
+| `--rays`: boxes, a card with holes, a body that bends, a lamp, four samples, glass, a mirror, a mirrored copy, a lamp that reaches the floor, an object that comes in or changes its shape during play, compared with rays that the processor sends | 1,457 readings pass, with the debug layer |
+| The same with one fix after the other taken out again | The pictures of glass, the mirror, the outline with four samples, the mirrored copy, the lamp at the floor and a body that an edit reshapes fail, as they should |
 | No memory for the trees, forced | Rays step back, the frames go on, and `reason` says why |
+| No memory for the view, forced once in the starter | The maps and contact shadows draw at frames 30 and 290 with the reason, and the rays are back at frame 420 |
+| No memory to pack the trees, forced | All 1,457 readings pass with the larger trees |
 | Two frames of a still view | The same, byte for byte |
 | Off, and never asked for | The pictures of the maps, byte for byte |
 | Chromium | The same requests draw the maps, byte for byte, and `Pipeline::rayShadows()` gives the reason |
@@ -67,6 +69,7 @@ One lamp alone takes 0.23 to 0.40 ms. Other programs used the card a little whil
 - A scene too large for the card had no limit. The trees now take at most half of the memory that is free, and otherwise the maps draw.
 - An independent reading of the code found nine defects that no picture had shown. Glass, a mirror and the outline of a body with four samples asked the rays, which had not looked from there, and a lamp left them black. Memory that ran out during a frame would have stopped the pipeline. A body that was animated while the scene grew broke a rule of the interface, without a visible effect here. A tree over all objects could have pointed at memory that something else had taken. That did not happen in a test.
 - The new test for a lamp that reaches the floor found a tenth. Points of the lamp below the floor counted as dark and left a pattern of black dots. A ray now goes to the point across.
+- A second reading, of those corrections, found three more. Too little memory for a larger window threw an error in every frame instead of drawing the maps. Too little to pack the trees turned the rays off, though they need no packing. A body whose vertices a game rewrites with `Pipeline::edit` kept its old shadow until its next pose.
 
 **Not tried.** Another make of card, a laptop, and a crowd in which every body has a tree of its own.
 

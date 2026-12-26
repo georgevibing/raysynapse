@@ -2301,6 +2301,16 @@ struct Pipeline::Impl {
                                             },
                                             [&] { return localHeadroom(); });
         bool tracing = traced.any() && casting.ready;
+        if (tracing)
+            try {
+                rayShadows.prepare(context, packet.temporal.width, packet.temporal.height);
+                reserveLight(contactBegin + detail::contactBytes(packet.temporal.width, packet.temporal.height, true));
+            } catch (const DeviceLost&) {
+                throw;
+            } catch (const std::runtime_error&) { // As without memory for the trees.
+                rayShadows.scene.pause();
+                casting.full = true, tracing = false;
+            }
         const bool contact = touching.any() && !tracing;
         detail::ContactPlan contactPlan;
         detail::RayFrame rayPlan;
@@ -2309,16 +2319,13 @@ struct Pipeline::Impl {
             rayPlan = detail::rayView(frame, effects, traced, packet.lightWords, packet.shadowWords, packet.temporal.width,
                                       packet.temporal.height, reverse, unsigned(contactBegin / 4), casting.mapped, count);
             tracing = traced.sun || count; // No lamp may reach the view.
-            if (tracing) {
-                rayShadows.prepare(context, packet.temporal.width, packet.temporal.height);
-                reserveLight(contactBegin + detail::contactBytes(packet.temporal.width, packet.temporal.height, true));
+            if (tracing)
                 lastRays = {.drawn = true, .lamps = count};
-            }
         }
         if (effects.rayShadows.enabled && !tracing)
             lastRays.reason = !rayShadows.created()               ? "This graphics card cannot trace rays, or Quality::rayShadows is off"
                               : !states.paged                     ? "Rays need shadow pages. Set Quality::sunCascades or Quality::shadowPages"
-                              : casting.full                      ? "The graphics card has too little free memory for the trees"
+                              : casting.full                      ? "The graphics card has too little free memory for rays"
                               : traced.any() && !casting.ready    ? "The trees of the scene are being built"
                                                                   : "This view has no shadow that rays could draw";
         if (points || contact) {
