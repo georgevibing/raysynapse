@@ -11,7 +11,7 @@
 //   node open-sky.mjs --deck <player>
 //     looks at a thick closed deck, whose clouds come in play and behind a cut: no hole, no sun and no moon through it
 //   node open-sky.mjs --windows <folder of the players> <new folder> [<name>...]
-//     draws the sky, and rain on wet ground, with Direct3D 12 on the processor (WARP), for a computer without a graphics
+//     draws the sky, and rain, snow and mist in a street, with Direct3D 12 on the processor (WARP), for a computer without a graphics
 //     card. Every picture must show something, and the debug layer of Windows must have nothing to say. Takes ten minutes
 // Needs Playwright. Set PLAYWRIGHT_PATH if it is installed elsewhere.
 import assert from 'node:assert/strict';
@@ -42,6 +42,9 @@ const windows = {
   clear: [`${small} sun=35 frames=3`, 'checked'],
   'clear-traced': [`width=160 height=90 ev=-.7 sun=35 frames=2`, 'traced'], solid: [`${small} sun=35 lobes=0 frames=4`, 'checked'],
   rain: [`${small} sun=35 clouds=1 rain=10 wind=3 wet=1 puddles=.4 lamps=1 frames=4`, 'checked', 'weather'],
+  snow: [`${small} sun=30 rain=3 temperature=-3 cover=40 wind=1 frames=4`, 'checked', 'weather'],
+  mist: [`${small} sun=20 closed=0 mist=.06 mist-top=2 dust=.002 fog=1 frames=4`, 'checked', 'weather'],
+  wet: [`width=480 height=270 nosky=1 ambient=.3 sunlight=1 rain=10 wet=1 puddles=.6 mirrors=0 ao=0 frames=3`, 'checked', 'weather'],
   low: [`${small} sun=35 clouds=.4 cirrus=.5 tier=1 frames=4`, 'checked'], medium: [`${small} sun=20 clouds=.4 cirrus=.4 ripples=.3 tier=2 frames=8`, 'checked'],
   many: [`${small} sun=35 clouds=.4 tier=2 samples=4 temporal=0 reversed=1 frames=3`, 'checked'],
   partners: [`${small} sun=20 clouds=.4 cirrus=.4 tier=2 fog=1 volumes=1 probes=1 mirrors=1 ao=1 contact=1 scale=67 bloom=.3 frames=4`, 'checked'],

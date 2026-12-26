@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Rain, snow and wet ground in a street, on both players (docs/weather.md). A shot is a line of settings, such as
+// Rain, snow and wet ground in a street, on both players (docs/rain-and-snow.md). A shot is a line of settings, such as
 // `rain | rain=10 wind=3 wet=1 frames=24`, and weather.mjs holds those that it measures.
 //   kit-check-weather <new folder> <file of shots> [--debug] [--software]
 #include <engine/device/pipeline.hpp>
@@ -177,8 +177,9 @@ struct Check {
     std::string made, said;
     unsigned width = 1280, height = 720;
     unsigned lift = 0; // The draw of a platform that moves.
+    unsigned card = 0; // That of a white card which stays dry.
 
-    explicit Check(fs::path programs, bool debugLayer, bool processor = false) : shaders(std::move(programs)), debug(debugLayer), software(processor) { build(); }
+    explicit Check(fs::path programs, bool debugLayer = false, bool processor = false) : shaders(std::move(programs)), debug(debugLayer), software(processor) { build(); }
 
     void build() {
         render::MeshBuilder b;
@@ -236,7 +237,7 @@ struct Check {
         // The road falls a little from its middle to the kerbs, like real ones.
         land(road, {-4, -80}, {4, 30}, 64, 4, [](float x, float z) { return -.02f * std::abs(x) - .012f * std::sin(z * .23f) * std::cos(x * .6f); });
         for (int i = 0; i < 9; ++i)
-            (void)sheet(white, {-.07f, .008f, 6 - 9.f * float(i)}, {.14f, 0, 0}, {0, 0, -3}, 1);
+            (void)sheet(white, {-.07f, .016f, 6 - 9.f * float(i)}, {.14f, 0, 0}, {0, 0, -3}, 1);
         for (const float side : {-1.f, 1.f}) {
             (void)block(stone, {side * 4.09f, -.03f, -25}, {.18f, .32f, 110});
             const float inner = side < 0 ? -7.5f : 4.18f;
@@ -317,8 +318,15 @@ struct Check {
             (void)block(dark, p + vec3(0, .8f, 0), {.35f, 4, .35f});
             (void)b.mesh(ball, leaves, at(p + vec3(0, 2.6f + s, 0), {s, 1.25f * s, s}));
         }
+        // Away from the street: road that lies level, and road that falls by 10 degrees, where no puddle stays.
+        (void)sheet(road, {24, .5f, 20}, {6, 0, 0}, {0, 0, -6}, 4);
+        (void)sheet(road, {32, .5f, 20}, {5.909f, 1.042f, 0}, {0, 0, -6}, 4);
+        // A white card and the same as ground that takes the weather, to measure the light and what falls on it.
+        for (const char* name : {"Card", "White ground"})
+            (void)sheet(b.material({.name = name, .base = {.8f, .8f, .8f, 1}, .roughness = 1}), {name[0] == 'C' ? 40.f : 44.f, .5f, 20}, {4, 0, 0}, {0, 0, -4}, 4);
         (void)block(wood, {40, 3.2f, -3}, {3, .12f, 3});
         scene = b.finish();
+        card = unsigned(scene.draws.size() - 3);
         lift = unsigned(scene.draws.size() - 1);
     }
 
@@ -381,6 +389,9 @@ struct Check {
         e.groundWater = {.wetness = now("wet"), .puddles = now("puddles"), .snowWater = now("cover"), .dustCover = now("dusty")};
         if (s("closed", 1) != 0 && s("nosky") == 0)
             sky = render::weatherSky(sky, e.weather, e.groundWater);
+        auto& deck = sky.clouds;
+        deck.thickness = s("cloud-depth", deck.thickness), deck.density = s("cloud-density", deck.density), deck.height = s("cloud-base", deck.height);
+        deck.heaps = s("heaps", deck.heaps), deck.rain = s("cloud-rain", deck.rain), deck.snow = s("cloud-snow", deck.snow), deck.ragged = s("ragged", deck.ragged);
         e.weatherLook = {.brightness = s("bright", 1), .veil = s("veil", 2), .shutter = s("shutter", .02f), .detail = s("detail", 1), .splashes = s("splashes", 1) != 0};
         if (s("noweather"))
             e.weather = {}, e.groundWater = {}, e.weatherLook = {};
@@ -389,13 +400,15 @@ struct Check {
         if (s("ao", 1))
             e.ambientOcclusion.enabled = true;
         if (s("mirrors", 1))
-            e.reflections = 1;
+            e.reflections = 1, e.screenReflections.thickness = s("thick", .3f);
         if (s("auto"))
             e.exposure = {.mode = gpu::ExposureMode::automatic, .compensation = s("compensation", render::weather::snowExposure(e.groundWater)), .seconds = step};
         e.finish.bloom = s("bloom", .15f);
         if (s("bloom", .15f) > 0)
             e.finish.bloomFilter = gpu::BloomFilter::pyramid;
         e.finish.debug = int(s("debug"));
+        if (s.has("channel")) // The light itself, a number in the bytes of each pixel.
+            e.measurement = gpu::Measurement::exposed, e.channel = unsigned(s("channel"));
         const float night = s("lamps");
         auto shining = lamps;
         for (auto& lamp : shining)
@@ -407,11 +420,12 @@ struct Check {
                                      .sampling = s("temporal", 1) != 0 ? render::Sampling::temporal : render::Sampling::single, .cut = k == 0};
         // Something that moves on its own, high above the street, so that its shelter would show.
         struct Moves : render::ScenePolicy {
-            unsigned id = 0;
+            unsigned id = 0, card = 0;
             glm::mat4 place{1};
+            void configure(unsigned draw, const render::Material&, render::DrawStyle& style) const { style.weathers = draw != card; }
             const glm::mat4& world(const render::Scene& from, unsigned draw) const { return draw == id ? place : render::ScenePolicy::world(from, draw); }
         } moves;
-        moves.id = lift;
+        moves.id = lift, moves.card = card;
         moves.place = glm::scale(glm::translate(glm::mat4(1), vec3(now("lift-x", 40), 3.2f, -3)), vec3(3, .12f, 3));
         pipeline->draw(view, l, e, moves);
         const auto& state = pipeline->weatherState();
