@@ -176,14 +176,21 @@ float cloudReach(float3 p) {
     float4 high=cloudHighAt(air.xz);
     float r=max(max(cloud.reach.x-air.y,air.y-cloud.reach.y),high.z);
     float next, sure=cloud.sheet.x>0. ? .75 : .9; int box=cloudBox(air.xz,next); // The top of a sheet falls steeply at its edge.
-    [loop] for(int i=2;i>=0;--i) // The widest box knows the longest distances.
-        if(i>=box && i<int(cloud.eye.w)) r=max(r,cloudNearAt(air,i)*sure-CLOUD_FRINGE-.5*cloud.near[i].z/cloud.eye.z);
+    // The widest box knows the longest distances. The others only help where it says that something is near.
+    [loop] for(int i=2;i>=0;--i) {
+        if(i<box || (i<2 && r>=.7*cloud.near[i].w)) break;
+        if(i<int(cloud.eye.w)) r=max(r,cloudNearAt(air,i)*sure-CLOUD_FRINGE-.5*cloud.near[i].z/cloud.eye.z);
+    }
     if(box>2) {
         float4 f=cloudFarAt(air.xz); // Above a base only the way to the next outline is sure: a tower may stand beside it.
         // A heap beside a sheet has the lower base.
         float base=cloud.heaps.x>0. ? min(f.x,cloud.heaps.y-.04) : f.x;
         float way=length(float2(max(0.,f.z-cloud.farWide.z/cloud.farWide.w),max(0.,.9*(base-air.y))))-CLOUD_FRINGE;
         r=max(r,min(way,cloudStormGap(air)*.9-CLOUD_FRINGE-.1));
+    }
+    if(cloud.reach.w>0.) { // Above the tallest heap and sheet there are storms only.
+        float top=max(cloud.heaps.x>0. ? cloud.heaps.y+1.15*cloud.heaps.z+.25 : 0.,cloud.sheet.x>0. ? cloud.sheet.y+1.35*cloud.sheet.z+.3 : 0.);
+        r=max(r,min(air.y-top,cloudStormGap(air)*.9-CLOUD_FRINGE-.1));
     }
     if(cloud.reach.w>0.) // An anvil is never thicker than 3 km with its pouches.
         r=min(r,max(-high.x-.8,max(cloud.reach.w-3.-air.y,air.y-cloud.reach.w)));
