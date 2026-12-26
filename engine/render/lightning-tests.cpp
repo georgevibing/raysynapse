@@ -44,6 +44,8 @@ void settings() {
     rejects("Storm::ground", [](auto& s) { s.ground = 5000; });
     rejects("Storm::bolts", [](auto& s) { s.bolts = 2; });
     rejects("Storm::brightness", [](auto& s) { s.brightness = -1; });
+    rejects("Storm::count", [](auto& s) { s.count = 0; });
+    rejects("Storm::index", [](auto& s) { s.index = 2, s.count = 2; });
 }
 
 void times() {
@@ -76,6 +78,23 @@ void times() {
     expect(a.size() == b.size() && glm::distance(b[0].place - a[0].place, glm::dvec2(5000, -3000)) < 1e-6, "it moves as a whole");
     for (const auto& f : flashes(storm(), 0, 1000))
         expect(glm::length(f.place) <= 8000 && f.height > 1200 && f.height < 9000, "inside of the cloud");
+}
+
+void turns() {
+    std::vector<double> starts;
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        auto s = storm(30);
+        s.seed = 40 + i, s.index = i, s.count = 4;
+        const auto mine = flashes(s, -400, 600); // 500 cells of 2 seconds from a multiple of four on, some before the start.
+        expect(mine.size() == 125, "a quarter of 30 a minute for each of four: " + std::to_string(mine.size()));
+        for (const auto& f : mine)
+            starts.push_back(f.start);
+    }
+    std::sort(starts.begin(), starts.end());
+    double gap = 1e9;
+    for (std::size_t i = 1; i < starts.size(); ++i)
+        gap = std::min(gap, starts[i] - starts[i - 1]);
+    expect(gap >= detail::flashLong, "four storms never flash within the same second: " + std::to_string(gap));
 }
 
 void glow() {
@@ -165,6 +184,7 @@ void sound() {
 int main() {
     settings();
     times();
+    turns();
     glow();
     light();
     path();

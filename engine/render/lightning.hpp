@@ -27,6 +27,9 @@ struct Storm {
     float brightness = 1;       // Scales the light. Give players a way to lower it. [0, 10].
     bool flicker = false;       // Several strokes in one flash, up to ten a second, as real ones have. Warn players first.
     std::uint32_t seed = 0;
+    // Several storms at once take turns, so that no two of them flash within a second. Number those that flash from 0 and
+    // give each their count. All of them together then flash at most 30 times a minute.
+    std::uint32_t index = 0, count = 1;
     bool operator==(const Storm&) const = default;
 };
 
@@ -73,6 +76,8 @@ inline void validateStorm(const Storm& s) {
     check(s.ground, -100000, s.base, "Storm::ground must be below Storm::base");
     check(s.bolts, 0, 1, "Storm::bolts must be in [0, 1]");
     check(s.brightness, 0, 10, "Storm::brightness must be in [0, 10]");
+    check(s.count, 1, 64, "Storm::count must be in [1, 64]");
+    check(s.index, 0, double(s.count) - 1, "Storm::index must be below Storm::count");
 }
 
 // The flashes that begin in [from, to), the oldest first. At most the last 512.
@@ -82,10 +87,14 @@ inline void validateStorm(const Storm& s) {
     if (!(s.flashRate > 0) || !(to > from) || !std::isfinite(from) || !std::isfinite(to))
         return found;
     using namespace detail;
-    const double chance = std::min(1., s.flashRate * flashCell / 60);
+    const double chance = std::min(1., s.flashRate * flashCell * s.count / 60);
     auto last = std::int64_t(std::floor(to / flashCell)), first = std::max(std::int64_t(std::floor(from / flashCell)), last - 511);
     for (auto cell = first; cell <= last; ++cell) {
         const auto n = std::uint64_t(cell);
+        // Each storm has one cell of every `count`, in an order that changes. The same for all, so without the seed.
+        const auto m = std::int64_t(s.count), place = (cell % m + m) % m, round = (cell - place) / m;
+        if (m > 1 && (std::uint32_t(place) + flashMix(std::uint32_t(round)) % s.count) % s.count != s.index)
+            continue;
         FlashDice dice{flashMix(std::uint32_t(n) ^ flashMix(std::uint32_t(n >> 32) + s.seed * 0x85ebca6bu))};
         const double here = dice(), when = (double(cell) + dice() * (flashCell - flashLong) / flashCell) * flashCell;
         if (here >= chance || when < from || when >= to)

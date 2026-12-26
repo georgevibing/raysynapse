@@ -2,9 +2,12 @@
 // order in which their maps are made.
 #include "open-sky-bolt.hpp"
 #include "open-sky-high.hpp"
+#include "open-sky-optics.hpp"
 #include "open-sky-rain.hpp"
 #include <cstdio>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -190,15 +193,51 @@ void rain() {
     r.any = false;
     expect(gpu::rainFrame(r, 0, {}).streaks.w == 0, "off when nothing falls");
 }
+
+// The table that ships is data. After a change of the formulas or of the colours of the sky write it anew with
+//     engine-open-sky-high-tests --write-optics engine/device/open-sky-optics.hpp
+void optics() {
+    const auto exact = gpu::highOptics();
+    const auto texels = gpu::skyOpticsTexels();
+    expect(exact.texels.size() == 512 * 5 && texels.size() == 512 * 5 * 4, "the table of rings and bows");
+    double worst = 0;
+    for (std::size_t i = 0; i < exact.texels.size(); ++i) {
+        const auto& t = exact.texels[i];
+        const double largest = std::max({std::abs(t.x), std::abs(t.y), std::abs(t.z), 1e-4f}); // An even scatterer gives .08.
+        for (int c = 0; c < 3; ++c)
+            worst = std::max(worst, std::abs(double(glm::unpackHalf1x16(texels[4 * i + std::size_t(c)])) - t[c]) / largest);
+        expect(texels[4 * i + 3] == 0x3c00, "alpha is 1");
+    }
+    expect(worst < .0045, "the data is that of the formulas, within its packing: " + std::to_string(worst) + ". See optics() in this test");
+}
+int writeOptics(const char* path) {
+    std::ifstream in(path);
+    std::string text{std::istreambuf_iterator<char>(in), {}};
+    const auto name = text.find("openSkyOptics{"), from = text.find('{', name), to = text.find("};", from);
+    if (name == std::string::npos || to == std::string::npos)
+        return std::fprintf(stderr, "%s has no table to replace\n", path), 1;
+    std::string numbers;
+    const auto exact = gpu::highOptics();
+    for (std::size_t i = 0; i < exact.texels.size(); ++i) {
+        char word[24];
+        std::snprintf(word, sizeof word, "%s0x%08x,", i % 11 ? " " : "\n    ", unsigned(gpu::skyOpticsPack(glm::vec3(exact.texels[i]))));
+        numbers += word;
+    }
+    text.replace(from + 1, to - from - 1, numbers + "\n");
+    std::ofstream(path) << text;
+    return 0;
+}
 } // namespace
 
-int main() {
+int main(int count, char** words) {
+    if (count == 3 && std::string(words[1]) == "--write-optics")
+        return writeOptics(words[2]);
     settings();
+    optics();
     rain();
     bolts();
     packing();
     maps();
-    expect(gpu::highOptics().texels.size() == 512 * 5, "the table of rings and bows");
     if (!failures)
         std::puts("open-sky-high: ok");
     return failures != 0;
