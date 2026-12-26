@@ -38,9 +38,9 @@ Add to `main.cpp`:
 #include <engine/render/primitives.hpp>
 #include <engine/stage/stage.hpp>
 // `shader` is the place of "water" in Quality::shaders. Call flow() every frame.
-struct Lake {
+struct ClearWater {
     engine::stage::Model model;
-    Lake(engine::stage::Stage& stage, int shader, float level, float side = 60) {
+    ClearWater(engine::stage::Stage& stage, int shader, float level, float side = 60) {
         engine::render::MeshBuilder b;
         const auto water = b.material({.name = "Water", .base = {0, 0, 0, 1}, .blend = true, .shader = shader, .displacement = .2f});
         b.mesh(b.geometry(engine::render::plane(side, side, 200, 200)), water, glm::rotate(glm::mat4(1), -glm::half_pi<float>(), {1, 0, 0}));
