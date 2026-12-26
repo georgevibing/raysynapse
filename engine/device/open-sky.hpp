@@ -24,7 +24,7 @@ namespace detail {
 namespace sky = render::detail;
 inline constexpr double skyHour = 3600; // The clock of the shaders starts again after so many seconds.
 inline constexpr float skyFarKm = 200; // How far the air between camera and surfaces is worked out, at least.
-inline constexpr unsigned skyAgainParts = 4; // Of the heights in the table of repeated scattering.
+inline constexpr unsigned skyAgainParts = 32; // One for each height in the table of repeated scattering.
 // Constants of the open-sky shaders for one view and frame, as open-sky.slang lays them out.
 struct alignas(16) SkyFrame {
     glm::vec4 eye;                                                       // Metres. w: kilometres above the sea.
@@ -314,12 +314,13 @@ class SkyTrack {
         out.frame = key.light;
         out.air = !tables || !sameAir(out.frame, air);
         if (out.air) {
-            // Weather moves a little in each frame, and the table follows it a part at a time. Other air starts afresh.
+            // Weather moves a little in each frame, and the table follows it a part at a time. Other air starts afresh:
+            // three turns at once come within a few percent, and the parts of the next frames do the rest.
             const auto alike = [](float a, float b) { return std::max(a, b) < 1.3f * std::min(a, b) + 1e-4f; };
             const bool jump = !tables || cut || !alike(out.frame.hazeLoss.y, air.hazeLoss.y) || !alike(out.frame.molecules.y, air.molecules.y) ||
                               !alike(out.frame.haze.w, air.haze.w);
-            out.turns = jump ? 4 : 1;
-            owed = jump ? 0 : 4 * skyAgainParts;
+            out.turns = jump ? 3 : 1;
+            owed = (jump ? 2 : 4) * skyAgainParts;
             air = out.frame, tables = true;
         } else if (owed) {
             out.turns = 1, --owed;
