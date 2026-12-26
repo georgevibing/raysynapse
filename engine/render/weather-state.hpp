@@ -255,7 +255,7 @@ struct Flake {
     n.clouds.base = float(std::clamp(125 * (double(w.temperature) - n.dewPoint), 60., 4000.));
     if (w.precipitation > 0) {
         n.clouds.cover = float(detail::mixed(.9, 1, detail::ease(0, .3, w.precipitation)));
-        n.clouds.thickness = float(500 + 189 * std::pow(double(w.precipitation), .723));
+        n.clouds.thickness = float(560 + 188 * std::pow(double(w.precipitation), .69));
     }
     return n;
 }
