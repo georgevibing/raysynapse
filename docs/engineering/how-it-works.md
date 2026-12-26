@@ -2260,6 +2260,17 @@ Guide: [Find what makes a frame slow](../profiler.md).
 
 **Names in other tools.** On D3D12 each step is also an event in the layout that [PIX publishes](https://github.com/microsoft/PixEvents). In a browser the passes have labels.
 
+## Play a page without a window
+
+For [`npx raysynapse shot`](../agents.md). The command starts the page and an installed Chromium browser itself, with a profile that it throws away. It talks to the browser over its debugging port, so the package needs no browser library. `cli/page.js` goes into the page before any script of the game.
+
+- **Time.** The script replaces `requestAnimationFrame` and `performance.now`. While the page loads they run as always. `setTimeout` and `Date.now` stay real, so a game that counts with them does not follow. Then the clock stops, and each frame moves it by a sixtieth of a second, as fast as the graphics card can follow. A run does not depend on how busy the computer is. `eval` lets frames play until the promise of its code is settled, because code may wait for a frame.
+- **Frames that only play.** Between two pictures the game, the poses and the physics run in every frame. One frame in six is drawn, and the last 24 before a picture, which its history needs. Four seconds of walking draw 60 frames, not 240. A cut of the camera in a frame without a picture waits for the next one.
+- **One level.** With `quality: 'auto'` a renderer goes to a lower level on a busy computer. Here it stays at the level that the device was given at its start, or at `--quality`.
+- **What floats.** For each of the 400 nearest objects a ray goes down from its middle, without the object itself. A gap under 1 m is named with its place. Larger ones share a line, because lamps, signs and birds are meant to be there.
+- **The picture in numbers.** `cli/judge.mjs` measures 320 pixels in width: the brightness that 5, 50 and 95% of the pixels stay below, how many are black or white, and how far the channels lie apart. `./dev check` and `./dev shot` use the same file.
+- **Answers of `docs`.** The guides are cut at their headings. A piece counts for each word in its title, its text and in a short list of everyday words, such as neon for glowing signs. A plain word prefers a guide, and a name such as `Exposure` prefers the settings. An answer has at most 6,500 characters, which agents take without cutting it.
+
 ## Debug lines and transparency
 
 Guide: [Draw debug lines and sort glass](../draw-tools.md).

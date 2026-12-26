@@ -11,7 +11,7 @@ It draws with WebGPU only. Every option is typed, and an error says what to chan
 4. `npx raysynapse shot start hold:w:2 walked corner` plays the page without a window and takes pictures. It prints errors with your file and line, the size and place of everything, and what floats, sinks or is too dark. You need no browser tools of your own.
 5. Look at the pictures. Name the worst thing, fix it, take the same picture again. Do this at least twice before you call it done.
 
-`npx raysynapse model <file>` says how large a model is, which clips it has and shows it. `npx raysynapse help` lists every step, such as `press:space`, `drag:200,0`, `until:code` and `eval:code`. In `eval` and `until` the name `renderer` is there.
+`npx raysynapse model <file>` says how large a model is, which clips it has and shows it. `npx raysynapse help` lists every step, such as `press:space`, `drag:200,0`, `until:code` and `eval:code`. In `eval` and `until` the name `renderer` is there. Count time with the `seconds` that `renderer.start` hands you. Timers and `Date.now` do not follow the steps of `shot`.
 
 ## What you cannot guess
 
