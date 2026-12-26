@@ -109,11 +109,12 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
         // Pores fill with water, which swallows light. Metal and smooth paint have none.
         float porous=saturate((c.rough-.5)*2.5)*(1.-c.metal);
         c.base*=lerp(1.,.42+.2*(1.-porous),wet*porous);
-        // Then a film closes over them and shines, first in the pits. It dries before the dark goes. Its roughness stays
-        // below that from which reflections of the picture take four rays for each pixel.
+        // Then a film closes over them and shines, first in the pits. It dries before the dark goes. It is deep and smooth
+        // where the ground lies low, and stones that stand out of it break what it mirrors.
         float film=saturate(4.*(1.6*wet-.45-.5*middle-.25*fine-.45*height));
-        c.rough=lerp(c.rough,min(c.rough,.19),film);
-        c.normal=normalize(lerp(c.normal,face,.55*film));
+        float stands=smoothstep(.32,.68,.4*grain.z+.3*middle+.18*grain.w+.12*fine+.15*(height-.5));
+        c.rough=lerp(c.rough,min(c.rough,.1+.26*stands),film);
+        c.normal=normalize(lerp(c.normal,face,(.8-.55*stands)*film));
         float level=smoothstep(.985,.9985,face.y);
         [branch] if(g.puddles>0. && level>0.) {
             // Hollows of a few metres with ragged edges, and the pits of the material itself.

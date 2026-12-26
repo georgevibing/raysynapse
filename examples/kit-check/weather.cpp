@@ -117,22 +117,29 @@ Look picture(const std::string& name, unsigned size, float metres, const std::fu
             store(surfaces, render::Format::rgba8, " surface", false, false)};
 }
 Texel asphalt(float u, float v) {
-    // Stones of one to two centimetres in dark binder, over four metres.
-    float best = 9, other = 9, tone = 0;
-    const float x = u * 256, y = v * 256;
-    for (int j = -1; j <= 1; ++j)
-        for (int i = -1; i <= 1; ++i) {
-            const int cx = int(std::floor(x)) + i, cy = int(std::floor(y)) + j;
-            const float px = float(cx) + .15f + .7f * hash(cx & 255, cy & 255, 1), py = float(cy) + .15f + .7f * hash(cx & 255, cy & 255, 2);
-            const float d = std::hypot(x - px, y - py);
-            if (d < best)
-                other = best, best = d, tone = hash(cx & 255, cy & 255, 3);
-            else
-                other = std::min(other, d);
-        }
-    const float stone = glm::smoothstep(.0f, .35f, other - best), patches = noise(u * 6, v * 6, 6, 5) * .6f + noise(u * 19, v * 19, 19, 6) * .4f;
-    const vec3 rock = glm::mix(vec3(.085f, .083f, .08f), vec3(.2f, .19f, .175f), tone * tone);
-    return {glm::mix(vec3(.035f), rock, stone) * (.75f + .5f * patches), .0022f * stone + .0015f * tone, .86f + .1f * (1 - stone), .75f + .25f * stone};
+    // Stones of half a centimetre to three in dark binder, over four metres. The large ones lie on the small ones.
+    const auto stones = [&](int across, int seed, float share) {
+        float best = 9, other = 9, tone = 0, high = 0;
+        const float x = u * float(across), y = v * float(across);
+        for (int j = -2; j <= 2; ++j)
+            for (int i = -2; i <= 2; ++i) {
+                const int cx = int(std::floor(x)) + i, cy = int(std::floor(y)) + j, ax = (cx + across) % across, ay = (cy + across) % across;
+                if (hash(ax, ay, seed + 4) > share)
+                    continue;
+                const float size = .7f + .6f * hash(ax, ay, seed + 3);
+                const float d = std::hypot(x - float(cx) - hash(ax, ay, seed), y - float(cy) - hash(ax, ay, seed + 1)) / size;
+                if (d < best)
+                    other = best, best = d, tone = hash(ax, ay, seed + 2), high = hash(ax, ay, seed + 5);
+                else
+                    other = std::min(other, d);
+            }
+        return vec3(glm::smoothstep(.02f, .3f, other - best) * (1 - glm::smoothstep(.45f, .75f, best)), tone, high);
+    };
+    const vec3 large = stones(200, 1, .55f), small = stones(420, 11, .85f);
+    const float stone = std::max(large.x, .7f * small.x), tone = glm::mix(small.y, large.y, large.x);
+    const float patches = noise(u * 6, v * 6, 6, 5) * .6f + noise(u * 19, v * 19, 19, 6) * .4f;
+    const vec3 rock = glm::mix(vec3(.07f, .068f, .066f), vec3(.2f, .19f, .175f), tone * tone * tone);
+    return {glm::mix(vec3(.035f), rock, stone) * (.75f + .5f * patches), std::max((.0014f + .0014f * large.z) * large.x, .0009f * small.x), .86f + .1f * (1 - stone), .75f + .25f * stone};
 }
 Texel flags(float u, float v) {
     // Concrete slabs of half a metre, over two metres.
@@ -370,7 +377,7 @@ struct Check {
         e.groundWater = {.wetness = now("wet"), .puddles = now("puddles"), .snowWater = now("cover"), .dustCover = now("dusty")};
         if (s("closed", 1) != 0 && s("nosky") == 0)
             sky = render::weatherSky(sky, e.weather, e.groundWater);
-        e.weatherLook = {.brightness = s("bright", 1), .veil = s("veil", 3), .shutter = s("shutter", .025f), .detail = s("detail", 1), .splashes = s("splashes", 1) != 0};
+        e.weatherLook = {.brightness = s("bright", 1), .veil = s("veil", 2), .shutter = s("shutter", .02f), .detail = s("detail", 1), .splashes = s("splashes", 1) != 0};
         if (s("noweather"))
             e.weather = {}, e.groundWater = {}, e.weatherLook = {};
         if (s("fog"))
