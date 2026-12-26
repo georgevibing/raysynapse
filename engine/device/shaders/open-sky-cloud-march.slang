@@ -225,6 +225,7 @@ void csCloudShafts(uint3 id:SV_DispatchThreadID) {
 #endif
 
 #ifdef WHOLE
+[[vk::binding(17,0)]] Texture2D<float4> behind : register(t12); // High clouds in the rows in work: light, and what they hide.
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> wholeOut : register(u0);
 // lamp.trace.xy: size of the map, see skyUnfold. lamp.part.x: first row in work.
 [numthreads(8,8,1)]
@@ -233,10 +234,11 @@ void csCloudWhole(uint3 id:SV_DispatchThreadID) {
     if(any(float2(at)>=lamp.trace.xy)) return;
     float3 d=skyUnfold((at+.5)/lamp.trace.xy); float h=max(.0005,sky.eye.w);
     float2 span=cloudSpan(h,d.y); span.y=min(span.y,lamp.march.z);
-    if(span.y<=span.x) { wholeOut.Store(at,float4(0,0,0,1)); return; }
+    float4 high=behind.Load(int3(id.xy,0));
+    if(span.y<=span.x) { wholeOut.Store(at,float4(high.rgb,1.-high.a)); return; }
     CloudRay o=cloudTrace(h,float2(sky.eye.x,sky.eye.z)*.001,d,span,3.545/lamp.trace.x,min(48,int(lamp.march.x)));
     if(o.left>0.) o.light+=o.left*cloudShafts(h,float2(sky.eye.x,sky.eye.z)*.001,d,span.y);
-    wholeOut.Store(at,float4(o.light,o.left));
+    wholeOut.Store(at,float4(o.light+o.left*high.rgb,o.left*(1.-high.a)));
 }
 #endif
 

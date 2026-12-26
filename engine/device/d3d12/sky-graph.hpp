@@ -105,6 +105,17 @@ class SkyGraph {
                 before = pass.program;
                 continue;
             }
+            if (pass.program == detail::SkyPass::FILL) {
+                auto& to = images[pass.uses[1].id];
+                enter(to, 0, D3D12_RESOURCE_STATE_COPY_DEST, false);
+                flush(list);
+                D3D12_TEXTURE_COPY_LOCATION source{now->constants.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+                source.PlacedFootprint = {pass.uses[0].id, {format(to.made.format), to.made.size.x, to.made.size.y, 1, detail::SkyList::row(to.made.size.x, to.made.format)}};
+                const D3D12_TEXTURE_COPY_LOCATION target{to.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+                list.CopyTextureRegion(&target, 0, 0, 0, &source, nullptr);
+                before = pass.program;
+                continue;
+            }
             const auto& program = programs[pass.program];
             const UINT at = claim();
             empty(gpu, at);
@@ -142,8 +153,11 @@ class SkyGraph {
         const UINT at = claim();
         empty(*context.gpu.Get(), at);
         UINT k = at;
-        for (const auto id : ids)
-            readView(*context.gpu.Get(), images[id], {}, detail::SkyUse::ALL, now->heap.cpu(k++));
+        for (const auto id : ids) {
+            if (images[id].lent || images[id].resource) // Otherwise it stays an empty one.
+                readView(*context.gpu.Get(), images[id], {}, detail::SkyUse::ALL, now->heap.cpu(k));
+            ++k;
+        }
         return now->heap.gpu(at);
     }
     [[nodiscard]] ID3D12DescriptorHeap* heap() const { return now->heap.get(); }

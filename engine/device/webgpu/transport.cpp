@@ -3361,6 +3361,8 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activeWeather.bytes = impl_->falling.memory();
     activeSky.lightAge = float(impl_->openSky.age());
     activeSky.cloudsComing = activeSky.asked != render::SkyTier::off && impl_->openSky.waits();
+    if (const auto why = impl_->openSky.fault(); activeSky.cloudsComing && !why.empty())
+        activeSky.cloudsComing = false, activeSky.reason = "Clouds cannot run here. " + why;
     return true;
 }
 } // namespace engine::gpu

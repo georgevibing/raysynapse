@@ -121,17 +121,18 @@ float4 cloudDepths(Texture3D<float4> depths,float3 p) {
 [[vk::binding(16,0)]] StructuredBuffer<uint2> cloudShadow : register(t11);
 float cloudShade(float3 p,float outside) { // `outside`: what to say beyond the map, the mean of csCloudSky.
     float3 way=lamp.toLight.xyz/max(.03,lamp.toLight.y);
-    float2 q=p.xz+way.xz*(lamp.shadow.w-p.y), off=abs(q-float2(sky.eye.x,sky.eye.z)*.001)/lamp.shadow.z;
+    float2 q=p.xz+way.xz*(lamp.shadow.w-p.y), off=abs(q+cloudAnchor().xz-lamp.part.zw)/lamp.shadow.z;
     float edge=saturate(12.*(.485-max(off.x,off.y)));
     if(edge<=0.) return outside;
     // The texels stay in the air, and what leaves the map on one side comes in on the other.
     int n=int(lamp.part.y);
     float2 at=(q+cloudAnchor().xz+lamp.shadow.xy)/lamp.shadow.z*n-.5, low=floor(at), f=at-low;
     int2 a=int2(low)&(n-1), b=(a+1)&(n-1);
-    float4 s=lerp(lerp(fogUnpack(cloudShadow[CLOUD_HEADER+a.x+n*a.y]),fogUnpack(cloudShadow[CLOUD_HEADER+b.x+n*a.y]),f.x),
-        lerp(fogUnpack(cloudShadow[CLOUD_HEADER+a.x+n*b.y]),fogUnpack(cloudShadow[CLOUD_HEADER+b.x+n*b.y]),f.x),f.y);
+    uint2 v00=cloudShadow[CLOUD_HEADER+a.x+n*a.y], v10=cloudShadow[CLOUD_HEADER+b.x+n*a.y], v01=cloudShadow[CLOUD_HEADER+a.x+n*b.y], v11=cloudShadow[CLOUD_HEADER+b.x+n*b.y];
+    float4 s=lerp(lerp(shadeLow(v00),shadeLow(v10),f.x),lerp(shadeLow(v01),shadeLow(v11),f.x),f.y);
+    float thin=lerp(lerp(shadeHigh(v00),shadeHigh(v10),f.x),lerp(shadeHigh(v01),shadeHigh(v11),f.x),f.y);
     float inside=p.y<s.x ? exp(-min(s.z,s.y*(s.x-p.y)*length(way))) : 1.;
-    return lerp(outside,max(s.w,inside),edge);
+    return lerp(outside,thin*max(s.w,inside),edge);
 }
 #endif
 
@@ -153,7 +154,7 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
     float open=0., pass=0.; uint side=uint(lamp.part.y)/32u;
     float slant=max(.03,lamp.toLight.y);
     [loop] for(uint i=0u;i<1024u;++i) {
-        float4 s=fogUnpack(cloudShadow[CLOUD_HEADER+(i&31u)*side+uint(lamp.part.y)*((i>>5)*side)]);
+        float4 s=shadeLow(cloudShadow[CLOUD_HEADER+(i&31u)*side+uint(lamp.part.y)*((i>>5)*side)]);
         open+=s.w/1024.; pass+=1./(1.+s.z*slant/5.6)/1024.;
     }
     float2 l=cloudLevels();
@@ -255,7 +256,7 @@ void csCloudShadow(uint3 id:SV_DispatchThreadID) {
     float middle=sum>0. ? first/sum : l.x;
     // Light fades over the way from twice the distance to the mean place where it is lost.
     float top=min(l.y,mean+max(.03,mean-middle+.03));
-    shadowOut[CLOUD_HEADER+at.x+uint(n)*at.y]=fogPack(float4(top,sum/max(.03,2.*(top-middle)),sum,left));
+    shadowOut[CLOUD_HEADER+at.x+uint(n)*at.y]=cloudPack(float4(top,sum/max(.03,2.*(top-middle)),sum,left),1.);
 }
 #endif
 #endif

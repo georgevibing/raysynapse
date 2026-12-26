@@ -180,12 +180,20 @@ struct Check {
             sky.moon = toward(now("moon", -30), now("moon-azimuth", 200));
             sky.sunlight = s("sunlight", 4);
             sky.moonlight = s("moonlight", 1);
-            sky.clouds = {now("clouds", 0), now("cloud-height", 1500), now("cloud-depth", 700), now("cloud-density", 1)};
+            auto& low = sky.clouds;
+            low.cover = now("clouds"), low.heaps = now("heaps", low.heaps), low.height = now("cloud-height", low.height);
+            low.thickness = now("cloud-depth", low.thickness), low.density = now("cloud-density", low.density);
+            low.size = now("cloud-size", low.size), low.groups = now("groups", low.groups), low.streets = now("streets", low.streets);
+            low.rain = now("cloud-rain"), low.seed = unsigned(s("seed", 7));
+            if (s("storm"))
+                low.storms[0] = {.x = now("storm-x", 0), .z = now("storm-z", -20000), .radius = now("storm", 0), .age = now("storm-age", .5f)};
+            auto& high = sky.highClouds;
+            high.cirrus = now("cirrus"), high.ripples = now("ripples"), high.veil = now("veil"), high.crystals = now("crystals", high.crystals);
             sky.air.visibility = now("visibility", sky.air.visibility / 1000) * 1000;
             sky.air.density = s("density", 1);
             sky.air.ozone = s("ozone", 1);
             sky.time = now("time");
-            sky.driftX = s("wind") * sky.time;
+            sky.driftX = double(s("wind")) * sky.time + s("drift");
             sky.stars = s("stars", 1);
         }
 #endif
@@ -231,7 +239,7 @@ struct Check {
         std::ostringstream text;
         text << R"({"tier":)" << int(state.tier) << R"(,"reason":")" << state.reason << R"(","sun":[)" << state.light.direction.x << ',' << state.light.direction.y << ',' << state.light.direction.z
              << R"(],"light":[)" << state.light.radiance.x << ',' << state.light.radiance.y << ',' << state.light.radiance.z << R"(],"moon":)" << (state.light.moon ? "true" : "false")
-             << R"(,"age":)" << state.lightAge << R"(,"bytes":)" << state.bytes << '}';
+             << R"(,"age":)" << state.lightAge << R"(,"bytes":)" << state.bytes << R"(,"coming":)" << (state.cloudsComing ? "true" : "false") << '}';
         said = text.str();
 #else
         said = "{}";

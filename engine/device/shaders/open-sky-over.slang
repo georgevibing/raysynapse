@@ -7,14 +7,8 @@
 #include "constants.slang"
 #include "open-sky.slang"
 #include "fog.slang"
+#include "open-sky-cloud-over.slang"
 
-// Mirrors gpu::detail::CloudOver in cloud-work.hpp.
-struct CloudOver {
-    float4 depth; // Turns the depth buffer into metres along the axis.
-    float4 whole; // xy: exposure of this view over that of the two pictures of the whole sky times their share. z: share of the second.
-    float4 moved; // Kilometres that the clouds have moved since the last frame, x and z.
-    float4 flash; // Light of lightning in this frame, exposed.
-};
 #ifdef WEB
 [[vk::binding(1,1)]] SamplerState smooth;
 [[vk::binding(2,1)]] Texture2D<float4> clouds;

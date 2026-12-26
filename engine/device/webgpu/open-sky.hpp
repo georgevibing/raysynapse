@@ -8,7 +8,7 @@
 #include "scene-pass.hpp"
 #include "sky-graph.hpp"
 #include "../hud.hpp"
-#include "../open-sky.hpp"
+#include "../sky-work.hpp"
 #include "timing.hpp"
 #include <array>
 #include <vector>
@@ -120,10 +120,12 @@ class OpenSkyPass {
         // The picture on the far plane, where nothing wrote depth. The stars are added to it.
         constexpr ShaderStage FS = ShaderStage::Fragment, BOTH = ShaderStage::Fragment | ShaderStage::Vertex;
         const std::array sees{constant(0, false, BOTH), filter(1, BOTH), filter(2, FS), picture(3, TextureViewDimension::e2D, BOTH),
-                              picture(4, TextureViewDimension::e2D, FS), picture(5, TextureViewDimension::e2D, FS), picture(6, TextureViewDimension::e2D, FS)};
+                              picture(4, TextureViewDimension::e2D, FS), picture(5, TextureViewDimension::e2D, FS), picture(6, TextureViewDimension::e2D, FS),
+                              picture(7, TextureViewDimension::e2D, FS), picture(8, TextureViewDimension::e2D, FS), constant(9, false, FS)};
+        overs = buffer(BufferUsage::Uniform | BufferUsage::CopyDst, sizeof(gpu::detail::CloudOver), "Clouds over a view");
         const BindGroupLayoutDescriptor schema{.entryCount = sees.size(), .entries = sees.data()};
         maps = gpu.CreateBindGroupLayout(&schema);
-        bind();
+        group = seen(none, none);
         const std::array groups{scene, maps};
         const PipelineLayoutDescriptor layout{.bindGroupLayoutCount = groups.size(), .bindGroupLayouts = groups.data()};
         std::array<ColorTargetState, 2> colors{};
@@ -185,7 +187,6 @@ class OpenSkyPass {
         }
         noDepth[0] = flat(1);
         noDepth[1] = flat(4);
-        overs = buffer(BufferUsage::Uniform | BufferUsage::CopyDst, sizeof(gpu::detail::CloudOver), "Clouds over a view");
         graph.create(device, load, gpu::detail::clouds::programs, gpu::detail::CLOUD_GIVEN);
         graph.give(gpu::detail::CLOUD_THROUGH, through);
         graph.give(gpu::detail::CLOUD_VIEW, view);
@@ -208,8 +209,9 @@ class OpenSkyPass {
     [[nodiscard]] wgpu::Buffer shadow() const { return work.clouds.on ? graph.buffer(gpu::detail::CLOUD_SHADOW) : wgpu::Buffer{}; }
     // This view has clouds of its own, which over() draws after its surfaces.
     [[nodiscard]] bool marched() const { return work.clouds.marched; }
-    // Clouds are wanted, and their programs are still on their way.
-    [[nodiscard]] bool waits() const { return waiting; }
+    // Clouds are wanted, and what draws them is still on its way.
+    [[nodiscard]] bool waits() const { return work.clouds.coming; }
+    [[nodiscard]] std::string fault() const { return waits() ? graph.fault() : std::string(); }
     [[nodiscard]] unsigned age() const { return work.track.age(); }
     void release(unsigned slot) {
         work.track.release(slot);
@@ -220,7 +222,6 @@ class OpenSkyPass {
     // What this frame of a view has to do. After it scale() is known, and encode() must follow.
     void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
         in.ready = graph.ready();
-        waiting = sky.clouds.cover > 0 && !in.ready;
         work.plan(slot, sky, camera, in);
     }
     // First in the frame of a view: whatever else reads the light of the sky comes after it.
@@ -247,7 +248,7 @@ class OpenSkyPass {
         if (now.strips && !night) { // It gets dark for the first time.
             galaxy = texture({gpu::detail::skyGalaxySize.x, gpu::detail::skyGalaxySize.y, 1}, 1, "Milky way").CreateView();
             night = true;
-            bind();
+            group = seen(none, none);
         }
         if (now.strips)
             run(runs.galaxy, programs.group(kinds.galaxy, {place(0, frames), place(8, galaxy)}),
@@ -317,15 +318,16 @@ class OpenSkyPass {
     // After the opaque draws, with the scene's group set. Later draws bind their own maps again. `plain`: a view that
     // has no clouds of its own, such as the one in a mirror, shows those of the whole sky.
     void draw(const wgpu::RenderPassEncoder& pass, unsigned samples, bool reversed, bool plain) {
+        const auto& clouds = work.clouds;
+        const bool own = clouds.on && clouds.own && !plain;
         pass.SetPipeline(paints[samples == 4]);
-        pass.SetBindGroup(1, group);
+        pass.SetBindGroup(1, own ? seen(graph.view(clouds.high), graph.view(clouds.shafts)) : group);
         pass.Draw(3, 1, reversed ? 3 : 0);
         if (work.stars) {
             pass.SetPipeline(stars[samples == 4]);
             pass.Draw(6, work.stars, reversed ? 6 : 0);
         }
-        const auto& clouds = work.clouds;
-        if (clouds.on && (plain || !clouds.marched)) {
+        if (clouds.on && !own) {
             pass.SetPipeline(wholes[samples == 4]);
             pass.SetBindGroup(1, layer(samples, graph.view(clouds.whole[0]), graph.view(clouds.whole[1]), noDepth[samples == 4]));
             pass.Draw(3, 1, reversed ? 3 : 0);
@@ -363,11 +365,12 @@ class OpenSkyPass {
         const wgpu::BindGroupDescriptor desc{.label = "Clouds", .layout = cover[samples == 4], .entryCount = bound.size(), .entries = bound.data()};
         return gpu.CreateBindGroup(&desc);
     }
-    void bind() {
+    // What the picture reads: with these high clouds and shafts of light.
+    wgpu::BindGroup seen(const wgpu::TextureView& high, const wgpu::TextureView& shafts) const {
         const std::array bound{place(0, frames), wgpu::BindGroupEntry{.binding = 1, .sampler = smooth}, wgpu::BindGroupEntry{.binding = 2, .sampler = around},
-                               place(3, through), place(4, view), place(5, haze), place(6, galaxy)};
+                               place(3, through), place(4, view), place(5, haze), place(6, galaxy), place(7, high), place(8, shafts), place(9, overs)};
         const wgpu::BindGroupDescriptor desc{.label = "Open sky", .layout = maps, .entryCount = bound.size(), .entries = bound.data()};
-        group = gpu.CreateBindGroup(&desc);
+        return gpu.CreateBindGroup(&desc);
     }
     static wgpu::BindGroupEntry place(unsigned id, const wgpu::Buffer& buffer) { return {.binding = id, .buffer = buffer}; }
     static wgpu::BindGroupEntry place(unsigned id, const wgpu::TextureView& view) { return {.binding = id, .textureView = view}; }
@@ -395,7 +398,7 @@ class OpenSkyPass {
     std::array<wgpu::TextureView, 2> noDepth;
     SkyGraph graph; // The clouds.
     wgpu::BindGroupLayout maps;
-    wgpu::BindGroup group; // What the picture reads.
+    wgpu::BindGroup group; // What the picture reads without clouds.
     wgpu::Sampler smooth, around;
     wgpu::TextureView through, view, haze, whole, shown, galaxy, none;
     std::array<wgpu::TextureView, 2> again; // Each comes from the other.
@@ -407,7 +410,6 @@ class OpenSkyPass {
     unsigned tile = 0, newest = 0;
     bool blank = false; // The atlases have no table yet.
     bool night = false; // The milky way has its texture.
-    bool waiting = false;
 };
 
 } // namespace engine::webgpu

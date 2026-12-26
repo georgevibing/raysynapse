@@ -43,6 +43,8 @@ class SkyGraph {
         wrap = gpu.CreateSampler(&desc);
     }
     [[nodiscard]] bool ready() { return ready_ = ready_ || (count && builder.arrived()); }
+    // Why they will never be ready. Empty while there is hope.
+    [[nodiscard]] std::string fault() const { return builder.fault(); }
     [[nodiscard]] std::uint64_t memory() const { return bytes; }
     [[nodiscard]] const wgpu::Buffer& buffer(std::uint32_t id) const { return images.at(id).buffer; }
     [[nodiscard]] const wgpu::TextureView& view(std::uint32_t id) const { return images.at(id).all; }
@@ -63,7 +65,7 @@ class SkyGraph {
         if (list.constants.empty())
             return;
         if (!constants || constants.GetSize() < list.constants.size()) {
-            const wgpu::BufferDescriptor desc{.label = "Sky pass constants", .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst,
+            const wgpu::BufferDescriptor desc{.label = "Sky pass constants", .usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc,
                                               .size = std::max<std::uint64_t>(4096, 2 * list.constants.size())};
             gpu.replace(constants, gpu.CreateBuffer(&desc));
         }
@@ -81,6 +83,18 @@ class SkyGraph {
                     to{.texture = images[p.uses[1].id].texture, .origin = {p.origin.x, p.origin.y, p.origin.z}};
                 const wgpu::Extent3D size{p.groups.x, p.groups.y, p.groups.z};
                 encoder.CopyTextureToTexture(&from, &to, &size);
+                continue;
+            }
+            if (p.program == gpu::detail::SkyPass::FILL) {
+                if (pass)
+                    pass.End();
+                pass = nullptr;
+                const auto& to = images[p.uses[1].id];
+                const wgpu::TexelCopyBufferInfo from{.layout = {.offset = p.uses[0].id, .bytesPerRow = SkyList::row(to.made.size.x, to.made.format), .rowsPerImage = to.made.size.y},
+                                                     .buffer = constants};
+                const wgpu::TexelCopyTextureInfo into{.texture = to.texture};
+                const wgpu::Extent3D size{to.made.size.x, to.made.size.y, 1};
+                encoder.CopyBufferToTexture(&from, &into, &size);
                 continue;
             }
             if (!pass)

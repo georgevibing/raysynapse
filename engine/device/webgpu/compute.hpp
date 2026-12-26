@@ -51,9 +51,15 @@ class ComputePrograms {
         places.push_back(&to);
         coming->programs.emplace_back();
         gpu.CreateComputePipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous,
-                                       [coming = coming, at = places.size() - 1](wgpu::CreatePipelineAsyncStatus, wgpu::ComputePipeline made,
-                                                                                 wgpu::StringView) { coming->programs[at] = std::move(made); });
+                                       [coming = coming, at = places.size() - 1, name = std::string(label)](wgpu::CreatePipelineAsyncStatus, wgpu::ComputePipeline made,
+                                                                                                            wgpu::StringView why) {
+                                           coming->programs[at] = std::move(made);
+                                           if (!coming->programs[at] && coming->fault.empty())
+                                               coming->fault = name + ": " + std::string(std::string_view(why));
+                                       });
     }
+    // Why one of them will never come. Empty while there is hope.
+    [[nodiscard]] std::string fault() const { return coming ? coming->fault : std::string(); }
     [[nodiscard]] bool arrived() {
         if (!coming)
             return true;
@@ -70,6 +76,7 @@ class ComputePrograms {
     // Programs that the browser still compiles, and where they go. It outlives this while one is on its way.
     struct Coming {
         std::vector<wgpu::ComputePipeline> programs;
+        std::string fault;
     };
     Device gpu;
     std::shared_ptr<Coming> coming;
