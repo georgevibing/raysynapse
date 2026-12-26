@@ -334,7 +334,7 @@ The [test](../../tools/skinned-clusters.test.mjs) has a body with a head and fou
 
 ### The importer, the reader and the detail levels
 
-There is no option to turn it on. `--no-virtual-geometry` leaves the clusters out, as for static models. For a check `compileRig` takes `detail: false` and writes the triangles alone. [skinned.mjs](../../engine/assets/skinned.mjs) gives each part of a model
+There is no option to turn it on. `--no-virtual-geometry` leaves the clusters out, as for static models. `--no-detail-levels`, or `detail: false` in a script, writes the triangles alone. [skinned.mjs](../../engine/assets/skinned.mjs) gives each part of a model
 
 - **clusters**, from 10,000 triangles on, or 1,000 for loose leaves and strips, as for static models. A part with blend shapes gets none.
 - **up to six simpler versions** over the vertices that are there. Every vertex that a blend shape moves stays, and so does every corner where two parts meet. A surface that is seen through keeps its triangles.

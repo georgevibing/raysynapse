@@ -117,7 +117,8 @@ A named policy is held by reference and must outlive the call. A temporary is mo
 ## Cost
 
 - **On a stage.** The versions share the model's vertices. Their indices take about as much memory as the model's own. A stage without room for them in `Budget::indexBytes` loads the model without them.
-- **Animated copies.** Every copy has its own indices, so every copy pays for its versions. Only the vertices of the version that is drawn are posed. Import an older file again to get this. The file of a detailed one grows by a fifth to a third, because it also holds pieces for [virtual geometry](virtual-geometry.md#animated-models), and its import takes about [two and a half times as long](engineering/virtual-characters.md#the-importer-the-reader-and-the-detail-levels).
+- **Animated copies.** Every copy has its own indices, so every copy pays for its versions. Only the vertices of the version that is drawn are posed. Import an older file again to get this. The file of a detailed one grows by a fifth to a third, and by up to two thirds without textures, because it also holds pieces for [virtual geometry](virtual-geometry.md#animated-models). Its import takes about [two and a half times as long](engineering/virtual-characters.md#the-importer-the-reader-and-the-detail-levels).
+- **A smaller download.** `--no-virtual-geometry` leaves out the pieces, which characters do not use in a browser. `--no-detail-levels` leaves out the simpler versions too, for a model that is always near.
 - **Memory.** Extra mesh levels cost storage. In exchange distant objects draw less geometry.
 - **Draws.** Every placement adds one draw per level and section toward the 65,536 draw limit.
 - **CPU.** Hidden levels still cost CPU work per frame. Create the chain while loading, not during play.

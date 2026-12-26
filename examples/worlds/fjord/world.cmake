@@ -6,9 +6,11 @@ foreach(name sea veil)
     engine_stage_material(${WORLD_TARGET} NAME fjord_${name} SOURCE "${WORLD_SOURCE}/shaders/${name}.slang" VERTEX OCCLUSION)
 endforeach()
 engine_stage_skinning(${WORLD_TARGET})
-foreach(name land ice sheets whale station rotor boat)
+foreach(name land ice sheets station rotor boat)
     world_model(${name}.pack ${name}.glb --textures compressed)
 endforeach()
+# Simpler versions of the whale would add 1.3 MB to a download that has to stay under 25 MB.
+world_model(whale.pack whale.glb --textures compressed --no-detail-levels)
 world_file(light.bin light.bin)
 if(NOT EMSCRIPTEN)
     world_file(around.bin around.bin) # Only worlds.exe --author reads it.

@@ -13,6 +13,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - [Physics that keeps its time on a busy computer](docs/physics.md#cost). With `physics::Settings::urgent` a step on Windows goes before other programs, so a compiler or an encoder in the background no longer holds a frame up.
 - [Simpler versions of animated models](docs/lod.md#animated-models-on-a-stage). A stage draws distant copies with fewer triangles, as it does for static ones. The importer measures each version with bent joints. Import a model again to get them.
 - [Animated models from virtual geometry](docs/virtual-geometry.md#animated-models). On Windows it is on by default and draws where it is usually faster than simpler versions. Each part of a body gets the detail that the camera needs. In a browser the simpler versions draw for now. Without a stage, `DrawStyle::joints` hands over the pose. `virtualGeometry().reason` also says how many draws kept their triangles, and why. Shadows use the simpler versions. [What it saves](docs/engineering/virtual-characters.md#clusters-or-simpler-versions).
+- `--no-detail-levels` for the importer keeps the file of a model small. It leaves out the [simpler versions](docs/lod.md#cost) and the pieces of virtual geometry.
 
 ### Changed
 
