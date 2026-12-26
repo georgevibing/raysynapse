@@ -134,7 +134,8 @@ Web hosts request whichever of `texture-compression-bc`, `texture-compression-as
 
 Transcoding runs on the CPU via Basis Universal `v1_50_0_2` and allocates one temporary buffer of the resolved GPU format size per mip before upload. Measured in Release on one desktop CPU (`engine-transcode-tests`, varied multi-mode UASTC 4×4 blocks covering modes 12, 19, 27, 28, 31): **16.79 ms** on first use (includes one-time `basisu_transcoder_init`), then steady-state **11.25 ms/MP** to BC7, **5.17 ms/MP** to ASTC 4×4 and **6.56 ms/MP** to RGBA8.
 
-- **Synchronous upload paths** (initial `Device`/`Pipeline` construction, `Pipeline::edit`, `stage.retexture`, `MeshStream` map batches, `setMaterialMaps`) transcode on the caller's thread if the texture is still `Format::uastc`/`uastcsrgb`.
+- **A new `Pipeline` or `Device` on Direct3D 12** transcodes the textures of its scene on up to 16 threads, a few ahead of the upload. What is ready and waits holds at most 256 MB. An error still names its texture and arrives where it did before. 24 MP to BC7 took 42 ms instead of 294 ms on a desktop CPU with 24 threads.
+- **Synchronous upload paths** (`Device`/`Pipeline` construction in a browser, `Pipeline::edit`, `stage.retexture`, `MeshStream` map batches, `setMaterialMaps`) transcode on the caller's thread if the texture is still `Format::uastc`/`uastcsrgb`.
 - **Off-thread preparation:** call `engine::gpu::prepareTexture(texture, support)` or `engine::gpu::prepareSceneTextures(scene, support)` (from `engine/device/transcode.hpp`) on a worker thread before submitting the scene or edit; the upload then sees the resolved GPU format directly and does zero transcoding on the render thread. [District](../../examples/district/main.cpp) uses this inside its `assets::Stream` worker (in default browser builds without `-pthread`, `assets::Stream` runs cooperatively on the main thread).
 
 ### Design choice: universal UASTC 4×4 vs precompressed variants

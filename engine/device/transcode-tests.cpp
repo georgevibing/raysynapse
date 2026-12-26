@@ -186,6 +186,65 @@ int main() {
             const auto& blk = variedBlocks[b % variedBlocks.size()];
             std::copy(blk.begin(), blk.end(), oneMp.bytes.begin() + i);
         }
+        // Ahead of an upload: the same blocks as one after the other, whatever the order and the room.
+        std::vector<Texture> many;
+        for (std::uint32_t i = 0; i < 40; ++i) {
+            const std::uint32_t side = 4u << (i % 7);
+            Texture t{"many_" + std::to_string(i), side, side, 1, i % 3 ? Format::uastc : Format::uastcsrgb, std::vector<std::uint8_t>(side * side)};
+            for (size_t at = 0, b = i; at < t.bytes.size(); at += 16, ++b)
+                std::ranges::copy(variedBlocks[b % variedBlocks.size()], t.bytes.begin() + at);
+            if (i % 5 == 4) // Between them some that need nothing.
+                t = {"plain_" + std::to_string(i), 4, 4, 1, Format::bc7, std::vector<std::uint8_t>(16, std::uint8_t(i))};
+            many.push_back(std::move(t));
+        }
+        const auto same = [&](size_t i, const engine::gpu::detail::ResolvedTexture& r, CompressionSupport sup) {
+            const auto alone = resolveTexture(many[i], sup, "ahead");
+            return r.transcoded == alone.transcoded && r.texture().format == alone.texture().format && r.texture().bytes == alone.texture().bytes &&
+                   r.texture().name == many[i].name && (r.transcoded || r.borrowed == &many[i]);
+        };
+        using engine::gpu::detail::TexturesAhead;
+        for (const std::size_t waiting : {std::size_t(1), std::size_t(70'000), std::size_t(1) << 28})
+            for (int order = 0; order < 3; ++order) {
+                TexturesAhead ahead(many, {.bc = true}, "ahead", waiting);
+                bool right = true;
+                for (size_t k = 0; k < many.size(); ++k) {
+                    const size_t i = order == 0 ? k : order == 1 ? many.size() - 1 - k : (k * 17) % many.size();
+                    right &= same(i, ahead.take(i), {.bc = true});
+                }
+                right &= same(3, ahead.take(3), {.bc = true}); // Again, which nobody prepared.
+                check(right, "Textures prepared ahead equal those prepared alone");
+            }
+        {
+            TexturesAhead unused(many, {.bc = true}, "ahead"); // An upload that failed takes none of them.
+            TexturesAhead none({}, {.bc = true}, "ahead");
+        }
+        // A bad one is reported when its turn comes, as without threads, and spoils no other.
+        const auto good = many[21];
+        many[21].bytes.pop_back();
+        {
+            TexturesAhead ahead(many, {.bc = true}, "ahead");
+            bool right = true;
+            for (size_t i = 0; i < many.size(); ++i)
+                if (i == 21)
+                    rejectsContaining([&] { (void)ahead.take(i); }, "many_21", "ahead", "A bad texture is reported by name");
+                else
+                    right &= same(i, ahead.take(i), {.bc = true});
+            check(right, "A bad texture leaves the others as they are");
+        }
+        many[21] = good;
+        {
+            const std::vector<Texture> large(24, oneMp);
+            for (const bool threads : {false, true}) {
+                const auto t0 = std::chrono::steady_clock::now();
+                std::optional<TexturesAhead> ahead;
+                if (threads)
+                    ahead.emplace(large, CompressionSupport{.bc = true}, "bench");
+                for (size_t i = 0; i < large.size(); ++i)
+                    (void)(ahead ? ahead->take(i) : resolveTexture(large[i], {.bc = true}, "bench"));
+                std::cout << "24 MP multi-mode UASTC -> bc7 " << (threads ? "ahead: " : "alone: ")
+                          << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() << " ms\n";
+            }
+        }
         const auto bench = [&](const char* label, CompressionSupport sup) {
             const auto t0 = std::chrono::steady_clock::now();
             const auto r = resolveTexture(oneMp, sup, "bench");

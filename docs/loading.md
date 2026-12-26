@@ -214,7 +214,7 @@ ctest --test-dir out/standalone-assets -R "engine-(stream|rig-byte)-tests" --out
 - **Two scenes at once.** Budget the old and new content until the replacement finishes.
 - **Reading.** A path streams straight into the scene buffers. Bytes are read in place and never copied as a whole.
 - **Cooperative loads.** The decode is one step on your thread, so a large pack makes one long frame. Cooperative file loads also hold the whole file until decode finishes. The worker streams files without that copy.
-- **Transcoding.** It allocates a temporary buffer per mip, and the first use costs more. UASTC textures given to `Device`/`Pipeline` construction, `Pipeline::edit`, `stage.retexture`, `MeshStream` or `setMaterialMaps` transcode on the caller's thread and can stall a frame on large packs.
+- **Transcoding.** It allocates a temporary buffer per mip, and the first use costs more. A new `Pipeline` on Direct3D 12 transcodes the UASTC textures of its scene on up to 16 threads, a few ahead of the upload, and holds at most 256 MB of them. Those given to `Pipeline::edit`, `stage.retexture`, `MeshStream` or `setMaterialMaps`, and all of them in a browser, transcode on the caller's thread and can stall a frame on large packs.
 
 ## Limits
 

@@ -74,13 +74,16 @@ class Upload {
     Resource image(const Texture& inputSource, size_t index, std::span<const Volume> volumes,
                    std::span<const std::byte> external = {}, Resource reuse = {},
                    render::CompressionSupport support = {.bc = true},
-                   std::string_view path = "D3D12 texture upload", Geometry::TextureSlot* slotOut = nullptr) {
+                   std::string_view path = "D3D12 texture upload", Geometry::TextureSlot* slotOut = nullptr,
+                   std::optional<detail::ResolvedTexture> ready = {}) {
         std::optional<detail::ResolvedTexture> resolved;
         if (!external.empty()) {
             if (render::isUniversalFormat(inputSource.format))
                 throw std::invalid_argument(std::string(path) +
                                             " cannot pair external pixel span with universal texture format " +
                                             render::formatName(inputSource.format));
+        } else if (ready) {
+            resolved.emplace(std::move(*ready));
         } else {
             resolved.emplace(detail::resolveTexture(inputSource, support, path));
         }
@@ -401,9 +404,11 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     textures.reserve(scene.textures.size());
     textureInfo.resize(scene.textures.size());
     sourceFormatList.resize(scene.textures.size());
+    constexpr std::string_view path = "D3D12 scene upload";
+    detail::TexturesAhead ahead(scene.textures, compression, path);
     for (size_t i = 0; i < scene.textures.size(); ++i) {
-        textures.push_back(uploader.image(scene.textures[i], i, layout.volumes, {}, {}, compression,
-                                          "D3D12 scene upload", &textureInfo[i]));
+        textures.push_back(uploader.image(scene.textures[i], i, layout.volumes, {}, {}, compression, path,
+                                          &textureInfo[i], ahead.take(i)));
         sourceFormatList[i] = scene.textures[i].format;
     }
     uploader.flush();
