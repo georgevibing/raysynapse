@@ -19,7 +19,8 @@ inline constexpr double boltCandela = 3 * render::flashCandela / 4000.;
 [[nodiscard]] inline std::vector<BoltPiece> boltPieces(const render::Storm& s, double seconds, glm::dvec3 eye) {
     std::vector<BoltPiece> out;
     for (const auto& f : render::flashes(s, seconds - render::detail::flashLong, seconds)) {
-        const double glow = s.brightness * f.strength * render::flashGlow(f, seconds - f.start, s.flicker);
+        // The line itself is gone sooner than its light in the clouds, and its faint branches first.
+        const double shine = render::flashGlow(f, seconds - f.start, s.flicker), glow = s.brightness * f.strength * shine * shine;
         if (!f.bolt || !(glow > 1e-4))
             continue;
         out.clear(); // The later one, as flashLights.

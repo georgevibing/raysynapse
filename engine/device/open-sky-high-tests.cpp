@@ -154,7 +154,10 @@ void bolts() {
     for (; frames < 1200; ++frames) {
         const auto lines = gpu::boltPieces(s, double(frames) / 30, eye);
         lit += !lines.empty();
-        expect(lines.empty() == (flashLights(s, double(frames) / 30)[0].reach == 0), "a bolt whenever its light is there");
+        const auto light = flashLights(s, double(frames) / 30)[0];
+        expect(lines.empty() || light.reach > 0, "no bolt without its light");
+        // The line goes sooner than the light, but not while it is bright: half of it is .5 times flashCandela.
+        expect(!lines.empty() || light.reach == 0 || light.intensity.y < .02 * flashCandela, "a bolt while its light is bright");
         expect(lines.size() <= gpu::boltMost, "within the buffer");
         for (const auto& l : lines) {
             expect(std::abs(l.from.x) < 20000 && l.from.y + eye.y < s.base + 160 && l.to.w > 0, "near the camera, below the cloud, and bright");
