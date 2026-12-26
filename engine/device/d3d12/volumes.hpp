@@ -52,7 +52,7 @@ class VolumePass {
         {
             const std::array own{range(srv, 1, 10, 0), range(uav, 2, 0, 1)};
             const std::array shared{range(srv, 1, 4, 0), range(srv, 1, 3, 1, 1)};
-            const std::array params{root(CBV, 0), root(CBV, 1), root(SRV, 0, 1), root(SRV, 2, 1), tables(shared), tables(own), root(SRV, 11)};
+            const std::array params{root(CBV, 0), root(CBV, 1), root(SRV, 0, 1), root(SRV, 2, 1), tables(shared), tables(own), root(SRV, 11), root(SRV, 12)};
             auto compare = sampler(1, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
             compare.ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             const std::array samplers{sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP), compare,
@@ -175,6 +175,7 @@ class VolumePass {
         GpuAddress pageTable = 0;
         ID3D12Resource* sunMap = nullptr; // Read by pixel shaders. Left so.
         ID3D12Resource* pageAtlas = nullptr;
+        ID3D12Resource* clouds = nullptr; // What clouds leave of the sun, or nothing.
         UINT pages = 0;
         const void* owner = nullptr; // The command slot, whose upload is free again.
         UINT view = 0, flight = 0;
@@ -369,6 +370,7 @@ class VolumePass {
         list.SetComputeRootShaderResourceView(2, in.lights->GetGPUVirtualAddress());
         list.SetComputeRootShaderResourceView(3, in.pageTable ? in.pageTable : in.lights->GetGPUVirtualAddress());
         list.SetComputeRootDescriptorTable(4, heap.gpu(first));
+        list.SetComputeRootShaderResourceView(7, (in.clouds ? in.clouds : noFog.Get())->GetGPUVirtualAddress());
         lit([&](std::size_t j, const auto& job, Slot& s) {
             list.SetComputeRootConstantBufferView(1, addresses[j].view);
             list.SetComputeRootDescriptorTable(5, heap.gpu(job.slot * PER_SLOT + LIT + 3 * s.now));

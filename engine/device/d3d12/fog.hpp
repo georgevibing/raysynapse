@@ -174,6 +174,7 @@ class FogPass {
         }
         list.SetComputeRootDescriptorTable(5, in.sunMap);
         list.SetComputeRootUnorderedAccessView(7, raw->GetGPUVirtualAddress());
+        list.SetComputeRootUnorderedAccessView(11, in.volume); // For the shadow of clouds.
         list.SetPipelineState(inject.Get());
         list.Dispatch((grid.x + 7) / 8, (grid.y + 7) / 8, grid.z);
         transition(list, *raw.Get(), uav, compute);
@@ -188,7 +189,6 @@ class FogPass {
             lit = current;
         }
         list.SetComputeRootShaderResourceView(10, lit->GetGPUVirtualAddress());
-        list.SetComputeRootUnorderedAccessView(11, in.volume);
         list.SetPipelineState(integrate.Get());
         list.Dispatch((grid.x + 7) / 8, (grid.y + 7) / 8, 1);
         for (auto* texture : in.textures)
