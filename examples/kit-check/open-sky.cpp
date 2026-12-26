@@ -56,7 +56,7 @@ struct Settings {
 
 // What the pipeline is built with. Everything else changes from frame to frame.
 constexpr std::array reserved{"width", "height", "samples", "reversed", "scale", "fog", "volumes", "ao", "contact", "probes", "mirrors", "planes",
-                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines", "yard", "cloth", "seeing", "mountains"};
+                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines", "yard", "cloth", "seeing", "mountains", "wires"};
 
 struct Check {
     fs::path shaders;
@@ -69,7 +69,7 @@ struct Check {
     unsigned width = 960, height = 540;
     std::string said;
 
-    bool yard = false, cloth = false, seeing = false;
+    bool yard = false, cloth = false, seeing = false, wired = false;
 
     explicit Check(fs::path programs, bool debugLayer = false, bool processor = false, bool traced = false)
         : shaders(std::move(programs)), debug(debugLayer), software(processor), trace(traced) { build(); }
@@ -138,6 +138,14 @@ struct Check {
             (void)b.mesh(flat, b.material(sheet), at({0, 3, 3}, {7, 5, 1}));
             (void)b.mesh(flat, b.material(pool), at({6, .5f, 4}, {4, 1, 4}) * lying);
         }
+        if (wired) { // Wires thinner than a pixel before the sky, a pane and a ball of glass.
+            for (int i = 0; i < 5; ++i)
+                (void)b.mesh(cube, dark, at({0, 7.f + .8f * float(i), -12}, {24, .012f, .012f}) * glm::rotate(glm::mat4(1), .002f * float(i * i), {0, 0, 1}));
+            for (int i = 0; i < 4; ++i)
+                (void)b.mesh(cube, white, at({-6.f + 4.f * float(i), 9, -12}, {.012f, 8, .012f}));
+            (void)b.mesh(flat, pane, at({-3, 9, -11}, {4, 4, 1}));
+            (void)b.mesh(ball, glass, at({4, 9, -11}, glm::vec3(1.6f)));
+        }
         // A wall and a roof, for shade that only the sky lights.
         (void)b.mesh(cube, white, at({-9, 1.5f, -2}, {.2f, 3, 6}));
         (void)b.mesh(cube, white, at({-7.5f, 3, -2}, {3, .2f, 6}));
@@ -151,8 +159,8 @@ struct Check {
         if (pipeline && wanted == made)
             return;
         pipeline.reset(); // One pipeline per window.
-        if (yard != (s("yard") != 0) || cloth != (s("cloth") != 0) || seeing != (s("seeing") != 0) || landed != (s("mountains") != 0)) {
-            yard = s("yard") != 0, cloth = s("cloth") != 0, seeing = s("seeing") != 0, landed = s("mountains") != 0;
+        if (yard != (s("yard") != 0) || cloth != (s("cloth") != 0) || seeing != (s("seeing") != 0) || landed != (s("mountains") != 0) || wired != (s("wires") != 0)) {
+            yard = s("yard") != 0, cloth = s("cloth") != 0, seeing = s("seeing") != 0, landed = s("mountains") != 0, wired = s("wires") != 0;
             build();
         }
         width = unsigned(s("width", 960)), height = unsigned(s("height", 540));

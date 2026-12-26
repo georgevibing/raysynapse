@@ -26,8 +26,8 @@ struct CloudSizes {
     int boxes = 3;                                 // Around the camera, each twice as wide as the last.
     int columns = 384, heights = 43;               // Of one box. Four heights share a texel and neighbours share one: 1 + 3 n.
     double box = 15.36, known = .25;               // Kilometres: width of the first box, and the longest distance that it holds.
-    int across = 1024, high = 512;                 // Columns along the side.
-    double farWide = 65.536, farWider = 262.144, highWide = 262.144;
+    int across = 768, high = 384;                  // Columns along the side: 64 and 256 metres wide in the two far maps, 512 in the high one.
+    double farWide = 49.152, farWider = 196.608, highWide = 196.608; // On the ground, clouds 98 kilometres away stand half a degree high.
     [[nodiscard]] int layers(bool storms) const { return (boxes + (storms ? 1 : 0)) * (heights - 1) / 3; }
     [[nodiscard]] std::uint64_t bytes(bool storms) const {
         std::uint64_t noise = 0;
@@ -279,7 +279,7 @@ public:
         storms(out, f, from, to - from);
     }
     // The share of one frame. Near clouds in view are new after 144 frames, distant ones and those behind the camera
-    // later, the far maps after 640 and the high one after 320. Never more than two tiles of the boxes. `ahead`: X and Z of the way the camera looks, of length 1 when it looks level. Without
+    // later, the far maps after 360 and the high one after 180. Never more than two tiles of the boxes. `ahead`: X and Z of the way the camera looks, of length 1 when it looks level. Without
     // it every way counts as seen.
     void frame(const CloudFrame& f, std::vector<CloudTask>& out, glm::vec2 ahead = {0, 0}) {
         out.clear();

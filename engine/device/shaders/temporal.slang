@@ -96,6 +96,23 @@ struct Reconstruction {
 #endif
 };
 
+#ifdef OPEN_SKY
+// Where all pixels around this one are sky and differ by 1% at most, about a step of the display, history is not read:
+// it is held to their range, so it cannot change more than that. Only a ridge that this frame missed may keep a colour
+// outside that range, such as a wire before the sky. The programs of games without an open sky lack all this.
+static const float SKY_DEPTH=60000.; // As in open-sky-picture.slang.
+bool keepsRidge(float2 uv,float2 size) {
+    if(frame.temporal.x<=0. || any(uv<0.) || any(uv>=1.)) return false;
+    int2 start=int2(floor(uv*size-.5));
+    bool found=false;
+    [unroll] for(int k=0;k<4;++k) {
+        float left=f16tof32(priorDetail[detailIndex(clamp(start+int2(k%2,k/2),0,int2(size)-1),size)].x&65535u);
+        found=found || left>1. && left<BORROWED;
+    }
+    return found;
+}
+#endif
+
 Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     float2 size=frame.reserved[2].zw;
     float2 uv=outPixel/size;
@@ -172,6 +189,20 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     }
     bool open=(seen&1u)!=0u,veiled=(seen&2u)!=0u;
     float3 spatial=filtered/max(1e-5,total);
+#ifdef OPEN_SKY
+    [branch] if(min(mv.z,front.w)>=.99*SKY_DEPTH && !mixed && seen==0u && all(hi-lo<=.01*lo.x)) {
+        [branch] if(!keepsRidge(uv+mv.xy,size)) {
+            Reconstruction sky=(Reconstruction)0;
+            sky.color=spatial;
+            sky.depth=mv.w;
+            sky.lo=lo;
+            sky.hi=hi;
+            sky.anchor=float2(0.,mv.w); // The finer samples keep their depth, but are not read.
+            sky.memory=1.;
+            return sky;
+        }
+    }
+#endif
     float y=yCoCg(centre).x;
     bool vertical=ridge(sides.x,y,sides.w);
     bool thin=vertical || ridge(sides.y,y,sides.z);

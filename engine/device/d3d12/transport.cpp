@@ -772,7 +772,11 @@ struct TransportStates {
             prefix = "temporal-";
         }
         screen = signature(*ctx.gpu.Get(), chosen, std::span(samplers).first(samplerCount));
-        auto post = pixel(prefix + (samples == 4 ? "resolve4" : "resolve"));
+        // With an open sky another program spares the history of an even sky.
+        const auto resolved = [&](const std::string& name) {
+            return !prefix.empty() && quality.openSky ? dir / ("open-sky-" + prefix + name + "-ps.dxil") : pixel(prefix + name);
+        };
+        auto post = resolved(samples == 4 ? "resolve4" : "resolve");
         if (program)
             post = dir / (samples == 4 ? "custom-resolve4-ps.dxil" : "custom-resolve-ps.dxil");
         if (field)
@@ -798,7 +802,7 @@ struct TransportStates {
             chosen.push_back(descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4));
             linearState = UINT(chosen.size() - 1);
             screenLinear = signature(*ctx.gpu.Get(), chosen, std::span(samplers).first(samplerCount));
-            const Shader linearPs(pixel(prefix + (samples == 4 ? "linear-resolve4" : "linear-resolve")));
+            const Shader linearPs(resolved(samples == 4 ? "linear-resolve4" : "linear-resolve"));
             desc.pRootSignature = screenLinear.Get();
             desc.PS = linearPs.code();
             desc.RTVFormats[0] = HDR_FORMAT;

@@ -109,8 +109,8 @@ inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view,
     f.jitter = {jitter, lastJitter};
     f.clock = {float(s.time - std::floor(s.time / skyHour) * skyHour), step, float(frame % 65536), exposure};
 }
-inline constexpr glm::uvec2 skyGalaxySize{2048, 512};
-inline constexpr unsigned skyGalaxyStrip = 16, skyGalaxyStrips = 32; // Rows that one dispatch of 2 groups down works out.
+inline constexpr glm::uvec2 skyGalaxySize{1024, 256}; // Of 4 bytes each. Finer ones look the same, for its light is soft.
+inline constexpr unsigned skyGalaxyStrip = 16, skyGalaxyStrips = skyGalaxySize.y / skyGalaxyStrip; // Rows that one dispatch of 2 groups down works out.
 // How many stars to draw, the brightest first. Nine thousand is what an eye sees around the whole earth.
 inline unsigned skyStarCount(const SkyFrame& f, render::SkyTier tier) {
     return f.stars[0].w <= 0 || f.forward.w > 0 ? 0u : tier == render::SkyTier::low ? 6000u : tier == render::SkyTier::medium ? 12000u : 30000u;

@@ -32,15 +32,15 @@ class OpenSkyPass {
             return BindGroupLayoutEntry{.binding = id, .visibility = ShaderStage::Compute,
                                         .buffer = {.type = writes ? BufferBindingType::Storage : BufferBindingType::ReadOnlyStorage}};
         };
-        const auto writes = [](unsigned id, TextureViewDimension shape = TextureViewDimension::e2D) {
+        const auto writes = [](unsigned id, TextureViewDimension shape = TextureViewDimension::e2D, TextureFormat format = HDR) {
             return BindGroupLayoutEntry{.binding = id, .visibility = ShaderStage::Compute,
-                                        .storageTexture = {.access = StorageTextureAccess::WriteOnly, .format = HDR, .viewDimension = shape}};
+                                        .storageTexture = {.access = StorageTextureAccess::WriteOnly, .format = format, .viewDimension = shape}};
         };
         constexpr auto cube = TextureViewDimension::Cube, faces = TextureViewDimension::e2DArray;
         kinds.through = programs.kind({constant(0), writes(8)});
         kinds.again = programs.kind({constant(0), filter(1), picture(3), picture(4), writes(8)});
         kinds.view = programs.kind({constant(0), filter(1), picture(3), picture(4), writes(8), writes(9)});
-        kinds.galaxy = programs.kind({constant(0), writes(8)});
+        kinds.galaxy = programs.kind({constant(0), writes(8, TextureViewDimension::e2D, TextureFormat::RGBA8Unorm)});
         kinds.air = programs.kind({constant(0), filter(1), picture(3), picture(4), constant(7), data(8, true)});
         kinds.whole = programs.kind({constant(0), filter(1), filter(2), picture(3), picture(4), picture(5), constant(6, true), picture(7), writes(8, faces)});
         kinds.smaller = programs.kind({picture(3, faces), writes(8, faces)});
@@ -207,7 +207,7 @@ class OpenSkyPass {
                 gpu::detail::skyAgainGroups);
         }
         if (now.strips && !night) { // It gets dark for the first time.
-            galaxy = texture({gpu::detail::skyGalaxySize.x, gpu::detail::skyGalaxySize.y, 1}, 1, "Milky way").CreateView();
+            galaxy = texture({gpu::detail::skyGalaxySize.x, gpu::detail::skyGalaxySize.y, 1}, 1, "Milky way", wgpu::TextureUsage::None, wgpu::TextureFormat::RGBA8Unorm).CreateView();
             night = true;
             group = seen(none, none);
         }
@@ -418,14 +418,15 @@ class OpenSkyPass {
     }
     static wgpu::BindGroupEntry place(unsigned id, const wgpu::Buffer& buffer) { return {.binding = id, .buffer = buffer}; }
     static wgpu::BindGroupEntry place(unsigned id, const wgpu::TextureView& view) { return {.binding = id, .textureView = view}; }
-    wgpu::Texture texture(wgpu::Extent3D size, unsigned count, const char* name, wgpu::TextureUsage more = wgpu::TextureUsage::None) {
+    wgpu::Texture texture(wgpu::Extent3D size, unsigned count, const char* name, wgpu::TextureUsage more = wgpu::TextureUsage::None,
+                          wgpu::TextureFormat format = HDR) {
         const wgpu::TextureDescriptor desc{.label = name,
                                            .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::StorageBinding | more,
                                            .size = size,
-                                           .format = HDR,
+                                           .format = format,
                                            .mipLevelCount = count};
         for (unsigned level = 0; level < count; ++level)
-            bytes += 8ull * std::max(1u, size.width >> level) * std::max(1u, size.height >> level) * size.depthOrArrayLayers;
+            bytes += (format == HDR ? 8ull : 4ull) * std::max(1u, size.width >> level) * std::max(1u, size.height >> level) * size.depthOrArrayLayers;
         return gpu.CreateTexture(&desc);
     }
     static constexpr unsigned STRIDE = 256, STEPS = gpu::detail::SkyWork::STEPS;
