@@ -3103,7 +3103,8 @@ void Pipeline::switchRaster() {
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned) const { return impl_->picks.finished(); }
-const char* Pipeline::geometryWaits(unsigned, glm::uvec2, std::uint64_t, std::size_t) { return impl_->wakeClusters(); }
+const char* Pipeline::geometryWaits(unsigned, glm::uvec2, std::uint64_t, std::size_t, bool) { return impl_->wakeClusters(); }
+bool Pipeline::geometryBegun() const { return true; } // Its buffers come with its programs.
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
 unsigned Pipeline::geometryHolds(std::size_t) { return impl_->picks.queue(); }
 std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }

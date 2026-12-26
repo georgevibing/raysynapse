@@ -33,7 +33,9 @@ A driver of 210,000 triangles in a town of 1.6 billion, whole frame on the graph
 
 That is 0.15 to 0.17 ms and 12.5 MiB of trees for each body. On the processor a frame takes 1.6 ms and not 1.1. Bodies had such trees before this work too, and every vertex was posed in every frame. The shadow follows a new pose in the same frame.
 
-**Open.** Faces with shape keys keep all their triangles. Nothing skips a hidden character yet. Unreal has not been measured on the same scene, and nobody has watched the change between pieces and simpler versions at normal speed. Each copy of such a model keeps about 48 MB in main memory.
+**A crowd that comes into view.** Thirty drivers appear from one frame to the next. The worst frame takes 5.7 ms of the processor with pieces and 4.2 with simpler versions, median of six runs. [It was 8.3 at first](engineering/virtual-characters.md#a-crowd-that-comes-into-view).
+
+**Open.** Faces with shape keys keep all their triangles. Nothing skips a hidden character yet. Unreal has not been measured on the same scene, and the change between pieces and simpler versions is [filmed and reviewed](engineering/virtual-characters.md#the-change-filmed) near the camera only, and not yet at real speed. Each copy of such a model keeps about 48 MB in main memory.
 
 ## Time a browser without its waits
 

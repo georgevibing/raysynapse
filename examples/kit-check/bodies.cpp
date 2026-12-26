@@ -49,6 +49,7 @@ struct Look {
     // the frame so many later.
     bool few = false;
     int after = -1;
+    bool cuts = false; // The camera cuts in the frame in which `few` changes.
     bool asked = true; // Clusters in a browser too. False is what a game gets there.
     bool front = false; // The second model stands nearer to the camera.
     bool gone = false;  // The camera looks the other way.
@@ -148,6 +149,8 @@ struct Check {
             add("begin-" + std::to_string(i), {.error = 1, .moves = true, .few = false, .after = i}, true);
         for (int i = 0; i < 3; ++i)
             add("end-" + std::to_string(i), {.error = 1, .moves = true, .few = true, .after = i}, true);
+        for (int i = 0; i < 3; ++i)
+            add("cut-" + std::to_string(i), {.error = 1, .moves = true, .few = false, .after = i, .cuts = true}, true);
         // What the state says when the first model has a reason of its own, and when none is in view.
         add("few-shapes", {.second = "stalk", .distance = 3, .error = 1, .moves = true, .few = true, .front = true}, true);
         add("gone", {.error = 1, .moves = true, .few = true, .gone = true}, true);
@@ -253,7 +256,7 @@ struct Check {
         render::ViewInput view{.camera = {eye, glm::normalize(aim - eye), look.close ? .7f : 1.1f, float(width) / height, .05f, 200},
                                .width = width, .height = height, .time = 2,
                                .sampling = look.temporal ? render::Sampling::temporal : render::Sampling::single};
-        view.cut = drawn == 0;
+        view.cut = drawn == 0 || (look.cuts && drawn + look.after == FRAMES - 1);
         if (look.shadow) // It falls to the left, and the body stands behind the right edge of the picture.
             view.camera.eye = {-3.6f, 2.2f, 1.2f}, view.camera.forward = glm::normalize(glm::vec3(-.25f, -1, -1.2f));
         if (look.gone || (look.away && drawn >= 8 && drawn < 22))
@@ -266,7 +269,7 @@ struct Check {
         std::ostringstream text;
         text << R"({"technique":")" << (s.technique == gpu::GeometryTechnique::clusters ? "clusters" : s.technique == gpu::GeometryTechnique::levels ? "levels" : "off")
              << R"(","reason":")" << s.reason << R"(","draws":)" << s.draws << R"(,"triangles":)" << s.triangles
-             << R"(,"used":)" << s.used << R"(,"missing":)" << s.missing << R"(,"waiting":)" << s.waiting << R"(,"coarser":)" << s.coarser << R"(,"full":)" << (s.full ? "true" : "false");
+             << R"(,"used":)" << s.used << R"(,"working":)" << s.working << R"(,"missing":)" << s.missing << R"(,"waiting":)" << s.waiting << R"(,"coarser":)" << s.coarser << R"(,"full":)" << (s.full ? "true" : "false");
         if (look.rays)
             text << R"(,"rays":")" << (pipeline->rayShadows().drawn ? "" : pipeline->rayShadows().reason) << '"';
         text << '}';

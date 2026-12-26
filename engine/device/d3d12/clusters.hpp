@@ -57,7 +57,7 @@ class ClusterPass {
     // Without the clusters themselves.
     [[nodiscard]] UINT64 bytes() const {
         UINT64 sum = 0;
-        for (auto* r : {tree.Get(), counters.Get(), items.Get(), drawn.Get(), args.Get(), indices.Get()})
+        for (auto* r : {tree.Get(), counters.Get(), items.Get(), drawn.Get(), args.Get(), indices.Get(), longest.Get()})
             sum += r ? r->GetDesc().Width : 0;
         return sum;
     }
@@ -65,7 +65,10 @@ class ClusterPass {
     // Before a view counts on clusters: memory for those of `store`, and for lists that hold up to `seeds` objects of the
     // view, whose clusters have about `detail` triangles. False when there is too little. Everything that is there stays.
     // The shadow pages may draw clusters where the view has none, so the shortest lists are always there.
-    [[nodiscard]] bool reserve(Context& context, const clusters::Store& store, glm::uvec2 pixels, std::uint64_t detail, std::size_t seeds) {
+    // `early` is for a frame that brings the first pieces and draws none. It makes what they need, the next one the
+    // longest list, and the first one after that the rest, so that no frame pays for all of it. See begun(). Where one of
+    // them finds no memory the tree and the pool stay for the next try, and the longest list goes.
+    [[nodiscard]] bool reserve(Context& context, const clusters::Store& store, glm::uvec2 pixels, std::uint64_t detail, std::size_t seeds, bool early) {
         const auto fits = [&](Resource& at, UINT64 bytes, const wchar_t* name, bool written) {
             if (at && at->GetDesc().Width >= bytes)
                 return true;
@@ -75,12 +78,27 @@ class ClusterPass {
             replace(at, std::move(longer));
             return true;
         };
+        const bool again = tree != nullptr;
         // The store sends all of a longer tree again. The next frame brings over what a pool held before.
-        return fits(counters, 4ull * clusters::Room::counters() + store.askBytes(), L"Cluster counters", true) &&
-               fits(args, 4ull * clusters::Room::arguments(), L"Cluster draws", true) && fits(tree, store.treeBytes(), L"Cluster trees", false) &&
-               deepen(context, store.poolBytes()) &&
-               (indices || widen(context, growth.before(0, seeds, detail, pixels)) || widen(context, growth.least(seeds))) && lengthen(context, seeds);
+        if (!fits(tree, store.treeBytes(), L"Cluster trees", false) || !deepen(context, store.poolBytes()))
+            return false;
+        const auto before = growth.before(0, seeds, detail, pixels), least = growth.least(seeds);
+        if (early && !store.askBytes()) {
+            if (again && !begun())
+                for (const auto triangles : {before, least})
+                    if (!longest)
+                        longest = corners(context, triangles);
+            return !again || begun();
+        }
+        const bool all = fits(counters, 4ull * clusters::Room::counters() + store.askBytes(), L"Cluster counters", true) &&
+                         fits(args, 4ull * clusters::Room::arguments(), L"Cluster draws", true) &&
+                         (indices || widen(context, before) || widen(context, least)) && lengthen(context, seeds);
+        if (!all)
+            longest = nullptr;
+        return all;
     }
+    // Whether the longest list is there, so that a frame can make the rest and draw.
+    [[nodiscard]] bool begun() const { return indices || longest; }
     // After reserve(), and while the frame still chooses what draws from clusters: how many objects a first queue can
     // take, of the `seeds` that a turn may want. Where longer lists find no memory it asks again after `pause` frames.
     [[nodiscard]] unsigned holds(Context& context, std::size_t seeds, unsigned pause) {
@@ -319,17 +337,22 @@ class ClusterPass {
             replaced.push_back(std::move(at));
         at = std::move(longer);
     }
+    [[nodiscard]] static Resource corners(Context& context, unsigned triangles) {
+        return make(context, 12ull * triangles, L"Cluster triangles", true);
+    }
     // Lists for so many triangles. All of them or none, because they share `room`.
     [[nodiscard]] bool widen(Context& context, unsigned triangles) {
         const clusters::Room wanted(triangles);
         auto queues = make(context, UINT64(clusters::ITEM_BYTES) * wanted.items(), L"Cluster queues", true);
         auto shown = make(context, UINT64(clusters::DRAWN_BYTES) * wanted.drawn, L"Drawn clusters", true);
-        auto corners = make(context, 12ull * wanted.triangles, L"Cluster triangles", true);
-        if (!queues || !shown || !corners)
+        const bool there = longest && longest->GetDesc().Width >= 12ull * wanted.triangles;
+        auto written = there ? longest : corners(context, wanted.triangles);
+        if (!queues || !shown || !written)
             return false;
         replace(items, std::move(queues));
         replace(drawn, std::move(shown));
-        replace(indices, std::move(corners));
+        replace(indices, std::move(written));
+        longest = nullptr; // No frame has read it, so one that is too short can go.
         room = wanted;
         return true;
     }
@@ -416,6 +439,7 @@ class ClusterPass {
     ComPtr<ID3D12CommandSignature> dispatch, indexed;
     Pipeline records, groups, later, step, plan, next, retry, bins, write, draws;
     Resource tree, pool, counters, items, drawn, args, indices;
+    Resource longest; // The triangles of the first lists, until widen() takes them.
     Resource former;                // The pool whose pages the next frame brings over.
     std::vector<Resource> replaced; // Since the last frame that reached the graphics card.
     clusters::Room room{0};

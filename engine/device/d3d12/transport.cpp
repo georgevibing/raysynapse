@@ -3585,14 +3585,15 @@ std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::u
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return {&geometryCounts(slot), 1}; }
-const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects) {
+const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects, bool early) {
     auto& my = *impl_;
     if (my.pickPause)
         --my.pickPause;
-    if (!my.pickPause && !(my.farthest.reserve(my.context, slot, pixels) && my.picks.reserve(my.context, *my.clusterStore, pixels, detail, objects)))
+    if (!my.pickPause && !((early || my.farthest.reserve(my.context, slot, pixels)) && my.picks.reserve(my.context, *my.clusterStore, pixels, detail, objects, early)))
         my.pickPause = Impl::PAUSE;
     return my.pickPause ? "The graphics card has too little free memory for clusters" : nullptr;
 }
+bool Pipeline::geometryBegun() const { return impl_->picks.begun(); }
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
 unsigned Pipeline::geometryHolds(std::size_t objects) { return impl_->picks.holds(impl_->context, objects, Impl::PAUSE); }
 std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
