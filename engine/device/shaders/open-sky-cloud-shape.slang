@@ -110,24 +110,29 @@ float cloudStormAway(int i,float3 air) {
     float wide=max(2.4*a.z-slim*up,1.2*a.z)+.15;
     return (length(air.xz-a.xy-cloud.wind.xy*cloud.habit.w*up)-wide)/sqrt(1.+lean*lean); // Its side is not upright.
 }
-// Distance to the nearest storm, at most 1 km inside its square and the way to the square outside of it. `alone`: other
-// clouds in its square do not matter, so far from its body the distance may be longer.
-float cloudStormGap(float3 air,bool alone=false) {
-    float gap=1e3; uint left=cloud.reach.w>0. ? cloudStorms : 0u;
+// x: distance to what the maps of the storms hold, other clouds in their squares too. At most 1 km inside a square, and the
+// way to it outside. y: to the body of a storm alone, which can be longer. `low`: other clouds can be at this height.
+float2 cloudStormGap(float3 air,bool low=true) {
+    float2 gap=1e3; uint left=cloud.reach.w>0. ? cloudStorms : 0u;
     [loop] for(int n=0;n<4;++n) {
         if(left==0u) break;
         int i=int(firstbitlow(left)); left&=left-1u;
         if(cloud.storms[2*i].z<=0.) continue;
-        if(alone) { float body=cloudStormAway(i,air); if(body>1.) { gap=min(gap,body); continue; } }
-        float3 place=cloudStormPlace(i);
-        float2 at=(air.xz-place.xy)/place.z, out_=max(0.,abs(at)-.49)*place.z;
-        float away=length(out_);
-        if(away>0.) { gap=min(gap,away+.25); continue; } // Near zero the billows would make cloud of the border.
-        gap=min(gap,cloudHeld(.5*(at+.5+float2(i&1,i>>1)),air.y,int(cloud.eye.w),1.));
+        float body=cloudStormAway(i,air), held;
+        [branch] if(body>1. && !low) held=body;
+        else {
+            float3 place=cloudStormPlace(i);
+            float2 at=(air.xz-place.xy)/place.z, out_=max(0.,abs(at)-.49)*place.z;
+            float away=length(out_);
+            if(away>0.) held=away+.25; // Near zero the billows would make cloud of the border.
+            else held=cloudHeld(.5*(at+.5+float2(i&1,i>>1)),air.y,int(cloud.eye.w),1.);
+            if(body<=1.) body=held;
+        }
+        gap=min(gap,float2(held,body));
     }
     return gap;
 }
-float cloudBeyond(float3 air) { return min(cloudColumn(air.y,cloudFarAt(air.xz)),cloudStormGap(air)); }
+float cloudBeyond(float3 air) { return min(cloudColumn(air.y,cloudFarAt(air.xz)),cloudStormGap(air).x); }
 int cloudBox(float2 air,out float next) {
     float away=max(abs(air.x-cloud.eye.x),abs(air.y-cloud.eye.y));
     next=0.;
@@ -222,28 +227,30 @@ struct CloudWay {
     float2 low; // Between the lowest base and the top of the tallest heap or sheet.
     float2 ice; // Where anvils hang.
 };
-// What one lookup of the maps says about a place `s` kilometres along such a ray.
+// What one look at the maps says about a place `s` kilometres along such a ray.
 struct CloudNearby {
     float gap;   // To the surface with its largest lobes, below zero inside. As cloudGap, with the push of tall clouds.
-    float reach; // Kilometres around the place that surely hold no cloud. Counts all detail. Only for a jump.
+    float reach; // Kilometres around the place that surely hold no cloud. Counts all detail. 0 where the gap says more.
     float push;  // cloudPushes there.
 };
-// `jump`: ask for the reach, from the widest box, which knows the longest distances. Without it the gap is the finest.
-CloudNearby cloudNearby(float3 air,float s,CloudWay way,bool jump) {
+// `free`: ask for the reach too. It comes from wider maps, so only where the finest one says that nothing is near.
+CloudNearby cloudNearby(float3 air,float s,CloudWay way,bool free) {
     CloudNearby o; float next; int box=cloudBox(air.xz,next);
-    float4 high=jump ? cloudHighAt(air.xz) : 0;
-    bool low=s>=way.low.x && s<way.low.y;
-    o.push=cloudPushes(air.y);
-    if(jump) { box=max(box,2); next=0.; }
-    else if(o.push>.01) air+=o.push*cloudWaves(air);
-    if(box>=int(cloud.eye.w)) box=3;
+    bool low=s>=way.low.x && s<way.low.y; float3 still=air;
+    o.push=cloudPushes(air.y); o.reach=0.;
+    if(o.push>.01) air+=o.push*cloudWaves(air);
+    float way_=1e3; // Kilometres to what is not a storm.
     [branch] if(box<3) {
         o.gap=cloudNearAt(air,box);
-        // The top of a sheet falls steeply at its edge.
-        o.reach=o.gap*(cloud.sheet.x>0. ? .75 : .9)-.5*cloud.near[box].z/cloud.eye.z;
         [branch] if(next>0.) {
             float other=box+1<int(cloud.eye.w) ? cloudNearAt(air,box+1) : cloudBeyond(air);
             o.gap=lerp(o.gap,min(other,cloud.near[box].w),next);
+        }
+        free=free && o.gap>=.9*cloud.near[0].w;
+        // The top of a sheet falls steeply at its edge.
+        [branch] if(free && low) {
+            int wide=int(cloud.eye.w)-1; float gap=wide>box ? cloudNearAt(still,wide) : o.gap-o.push;
+            way_=gap*(cloud.sheet.x>0. ? .75 : .9)-.5*cloud.near[wide].z/cloud.eye.z;
         }
     } else {
         float4 f=cloudFarAt(air.xz);
@@ -251,22 +258,25 @@ CloudNearby cloudNearby(float3 air,float s,CloudWay way,bool jump) {
         // Above a base only the way to the next outline is sure: a tower may stand beside it. A heap beside a sheet has
         // the lower base.
         float base=cloud.heaps.x>0. ? min(f.x,cloud.heaps.y-.04) : f.x;
-        o.reach=length(float2(max(0.,f.z-cloud.farWide.z/cloud.farWide.w),max(0.,.9*(base-air.y))));
+        if(low) way_=length(float2(max(0.,f.z-cloud.farWide.z/cloud.farWide.w),max(0.,.9*(base-air.y))));
     }
-    if(!low) o.reach=1e3; // Only a storm is in the way there.
-    [branch] if(cloudStorms!=0u && (box>2 || !low)) {
-        float storm=cloudStormGap(air,jump || !low); // The far map knows the others.
-        o.gap=min(o.gap,storm); o.reach=min(o.reach,.9*storm-.1);
+    [branch] if(cloudStorms!=0u && (box>2 || (free && !low))) {
+        float2 storm=cloudStormGap(air,low);
+        o.gap=min(o.gap,storm.x); way_=min(way_,.9*storm.y-.1);
     }
-    if(!jump) return o;
-    // The form of a storm stands out farther.
-    o.reach-=CLOUD_FRINGE+o.push+(cloud.sheet.x>0. ? .03 : 0.)+(cloudStorms!=0u ? .3*cloudStormy(air).x : 0.);
-    if(s<way.low.x) o.reach=min(o.reach,way.low.x-s);
-    o.reach=max(o.reach,high.z);
-    // The distance in the map of the high air does not know anvils, so they come last.
-    if(s<way.ice.x) o.reach=min(o.reach,way.ice.x-s); else if(s<way.ice.y) o.reach=min(o.reach,-high.x-.8);
+    [branch] if(free) {
+        // The form of a storm stands out farther.
+        float4 high=cloudHighAt(air.xz);
+        o.reach=way_-CLOUD_FRINGE-o.push-(cloud.sheet.x>0. ? .03 : 0.)-(cloudStorms!=0u ? .3*cloudStormy(air).x : 0.);
+        if(s<way.low.x) o.reach=min(o.reach,way.low.x-s);
+        o.reach=max(o.reach,high.z);
+        // The distance in the map of the high air does not know anvils, so they come last.
+        if(s<way.ice.x) o.reach=min(o.reach,way.ice.x-s); else if(s<way.ice.y) o.reach=min(o.reach,-high.x-.8);
+        if(o.gap<.3 && box>2 || box<3 && o.reach<.8*o.gap) o.reach=0.; // Close to a cloud the gap is better.
+    }
     return o;
 }
+
 float cloudDense(float up,float soft) {
     return cloud.matter.x*lerp(1.,.3,smoothstep(.45,1.,soft))*(.35+.65*pow(min(up/cloud.matter.y,10.),2./3.));
 }
@@ -312,12 +322,17 @@ CloudSeen cloudDetailed(float3 air,float gap,float push,float width) {
         o.gap-=2.*CLOUD_DETAIL*uneven*(cloud.reach.w>0. ? slight : 1.)*saturate(1.-gap/.05)*crowd*lump;
         o.fold=saturate(o.fold+crowd*lump);
     }
-    // Where a cloud grows its edge is a surface. Where it dissolves, and a little at its base, wisps reach far in, and
-    // each of them has an edge of its own.
+    // Where a cloud grows, at its top, the edge is a surface. Its sides thin out in strands over some tens of metres.
+    // Where it dissolves, and a little at its base, wisps reach far in, and each of them has an edge of its own.
     soft=lerp(soft,.6*stormy.y,vast);
     float torn=saturate(1.3*soft+.35*(1.-smoothstep(0.,.08,up))*inner);
-    float dense=saturate(-o.gap/(cloud.matter.z+width));
-    float body=saturate(.25-gap/.14), thin=saturate((body-curl*.95)/.3);
+    float grows=lerp(smoothstep(.45,.8,up/max(.1,column.y-column.x))*(1.-smoothstep(.1,.5,soft)),1.-stormy.y,vast), thins=.08*(1.-grows)*smoothstep(0.,.06,air.y-column.x);
+    float shed=soft*kind; // Layers shed no shreds.
+    float reaches=.14*(lerp(.25,.5,shed)-curl*lerp(.95,1.35,shed)); // How far outside wisps begin.
+    float thin=saturate((reaches-gap)/(.14*.3));
+    o.gap-=thins*(.3-curl); // Mostly inward, so a cloud keeps its size.
+    float dense=saturate(-o.gap/(cloud.matter.z+width+thins));
+    o.gap=lerp(o.gap,min(o.gap,gap-reaches),torn); // The march goes by it, so it is the way to the first thin cloud.
     o.loss=cloudDense(up,soft)*lerp(dense,thin,torn);
     return o;
 }
@@ -333,16 +348,19 @@ void cloudIce(float3 air,float width,inout CloudSeen o) {
 }
 
 // Extinction without detail, for the maps of light and shadow. The mean is that of cloudAt with a width of 100 m.
-float cloudCoarse(float3 p) {
+// `clear`: kilometres around the place without any, for callers who can leave out looks.
+float cloudCoarse(float3 p,out float clear) {
+    clear=0.;
     if(p.y<cloud.reach.x || p.y>cloud.reach.y) return 0.;
     float3 air=p+cloudAnchor();
     float2 stormy=cloudStormy(air); float vast=saturate(2.*stormy.x-1.);
     float gap=cloudGap(air)-.04*vast, ice=0.; // The billows of a storm make it larger.
     if(cloud.reach.w>0. && air.y>cloud.reach.w-CLOUD_ANVIL) { float thick=cloudHighAt(air.xz).x; ice=lerp(.75,1.,smoothstep(.7,1.6,thick))*cloud.rain.y*smoothstep(0.,.9,thick)*saturate(-cloudAnvil(air,thick)/.35); }
-    if(gap>.076) return ice;
+    if(gap>.069) { if(cloud.reach.w<=0. || air.y<cloud.reach.w-CLOUD_ANVIL-1.) clear=min(gap-.069,.95); return ice; }
     float4 column=cloudFarAt(air.xz);
-    return max(ice,cloudDense(max(0.,air.y-column.x),lerp(column.w,.6*stormy.y,vast))*saturate(.38-gap/.2));
+    return max(ice,cloudDense(max(0.,air.y-column.x),lerp(column.w,.6*stormy.y,vast))*saturate(.345-gap/.2));
 }
+float cloudCoarse(float3 p) { float clear; return cloudCoarse(p,clear); }
 // Falling water at a place of the scene, millimetres an hour, and the height of the base above it.
 float cloudRain(float2 place) { return cloudHighAt(place+cloud.place.xy).w; }
 float cloudBase(float2 place) { return cloudFarAt(place+cloud.place.xy).x; }
