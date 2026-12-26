@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Weather in the kit check</title>
+<style>body{margin:0}canvas{display:block}</style>
+<canvas id="view" width="1280" height="720" aria-label="A street with houses, lamps and a park"></canvas>
+<script type="module">
+// The scene of weather.cpp. draw(settings, frame) draws one frame and gives the state of the weather.
+window.errors = [];
+window.ready = (async () => {
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
+    const timed = new URLSearchParams(location.search).has('passes');
+    const gpu = await adapter.requestDevice(timed ? { requiredFeatures: ['timestamp-query'] } : {});
+    gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
+    gpu.lost.then(info => window.errors.push(info.message));
+    const { default: create } = await import('./kit-check-weather.js');
+    const mod = await create({ canvas: document.querySelector('#view'), preinitializedWebGPUDevice: gpu,
+                               printErr: message => { console.error(message); window.errors.push(message); } });
+    window.said = () => mod.UTF8ToString(mod._weatherSaid());
+    window.draw = async (settings, frame) => {
+        const drawn = mod.ccall('drawWeather', 'number', ['string', 'number'], [settings, frame]);
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(done => requestAnimationFrame(done));
+        if (!drawn || window.errors.length) throw Error(window.errors.splice(0).join('\n') || window.said());
+        return JSON.parse(window.said());
+    };
+    if (timed) {
+        const MOST = 512;
+        const stamps = gpu.createQuerySet({type: 'timestamp', count: MOST});
+        const found = gpu.createBuffer({size: 8 * MOST, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
+        const read = gpu.createBuffer({size: 8 * MOST, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+        let passes = [];
+        for (const kind of ['beginComputePass', 'beginRenderPass']) {
+            const begin = GPUCommandEncoder.prototype[kind];
+            GPUCommandEncoder.prototype[kind] = function(desc = {}) {
+                const at = 2 * passes.length;
+                if (desc.timestampWrites || at + 2 > MOST) return begin.call(this, desc);
+                passes.push(desc.label || kind.slice(5));
+                return begin.call(this, {...desc, timestampWrites: {querySet: stamps, beginningOfPassWriteIndex: at, endOfPassWriteIndex: at + 1}});
+            };
+        }
+        // Milliseconds of each pass of one frame.
+        window.time = async (settings, frame) => {
+            passes = [];
+            await window.draw(settings, frame);
+            const commands = gpu.createCommandEncoder(), count = passes.length;
+            commands.resolveQuerySet(stamps, 0, 2 * count, found, 0);
+            commands.copyBufferToBuffer(found, 0, read, 0, 16 * count);
+            gpu.queue.submit([commands.finish()]);
+            await read.mapAsync(GPUMapMode.READ);
+            const ticks = new BigUint64Array(read.getMappedRange()).slice(0, 2 * count), parts = {};
+            read.unmap();
+            for (const [i, name] of passes.entries()) parts[name] = (parts[name] ?? 0) + Number(ticks[2 * i + 1] - ticks[2 * i]) / 1e6;
+            return parts;
+        };
+    }
+    const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
+    return { vendor, architecture, description, isFallbackAdapter };
+})();
+</script>
+</html>

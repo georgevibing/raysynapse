@@ -1,4 +1,4 @@
-// Rain and snow around the camera. Matches engine/device/weather.hpp. See docs/weather.md.
+// Rain and snow around the camera. Matches DropFrame in engine/device/weather.hpp. See docs/weather.md.
 //   csBehind  averages the picture into a few cells, for the light that shines through a drop
 //   csDrops   works out where every drop is now and was when the shutter opened, and how it is lit
 //   vsDrop, psDrop  draw each one as the streak that it leaves while the shutter is open
@@ -18,10 +18,12 @@ struct DropFrame {
     float4 screen;          // Pixels, and one over them.
     float4 air;             // Drift of the air in metres, wrapped at 2400, and the wind in metres a second.
     float4 clock;           // Seconds, wrapped at DROP_PERIOD, gustiness, brightness, seconds between frames.
-    float4 rain;            // Extinction per metre, share of the drops, one over the slope of their sizes in metres, exposure.
+    float4 rain;            // Extinction per metre, share of the drops, one over the slope of their sizes in metres, 0.
     float4 snow;            // Extinction per metre, share of the flakes, metres across, metres a second.
-    float4 splash;          // Splashes, the first one, metres of their square, 0.
+    float4 splash;          // Splashes, the first one, metres of their square, 1 with a map of shelter.
     float4 levels[2*DROP_LEVELS]; // Metres of the box, drops in it, the first one, 0. Then the metres at which they come and go.
+    float4 around[4];       // Light from all around as a mean and one slope for each axis.
+    float4 ambient;         // Light that comes from everywhere alike, exposed. w: scale that exposes `around`.
 };
 [[vk::binding(20,0)]] ConstantBuffer<DropFrame> drops : register(b2);
 

@@ -110,7 +110,8 @@ void shelter() {
     const auto at = m * glm::vec4(a, 1), below = m * glm::vec4(b, 1);
     near(at.x, below.x, 1e-5, "the map looks along the fall");
     near(at.y, below.y, 1e-5, "the map looks along the fall");
-    expect(at.z < below.z && at.z > 0 && below.z < 1, "what is above is nearer");
+    expect(at.z > below.z && at.z < 1 && below.z > 0, "what is above is nearer");
+    near(view.level - detail::shelterBelow + at.z * (detail::shelterAbove + detail::shelterBelow), a.y, 1e-3, "height from depth");
     // The same texel as shelterPlace in the shader: x to the right, z downward.
     near(at.x * .5 + .5, (a.x + view.lean.x * (a.y - view.level) - view.middle.x) / detail::shelterWidth + .5, 1e-5, "texel across");
     near(.5 - at.y * .5, (a.z + view.lean.y * (a.y - view.level) - view.middle.y) / detail::shelterWidth + .5, 1e-5, "texel down");

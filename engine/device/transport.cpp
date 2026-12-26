@@ -364,6 +364,9 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     }
     if (quality.atmosphere)
         atmosphereHeight = float(render::atmosphere::profile(*quality.atmosphere).height);
+    weatherReserved = quality.weather;
+    if (weatherReserved)
+        renderer.output().casters.resize(scene.draws.size());
     if (!quality.shadowPages)
         return;
     automaticPages = quality.tracing == Tracing::automatic;
@@ -922,7 +925,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     std::vector<std::unique_ptr<View>> next;
     next.reserve(list.size());
     for (size_t i = 0; i < list.size(); ++i)
-        next.emplace_back(std::make_unique<View>(*shadowScene, shadowSet != nullptr, renderer.output().motion));
+        next.emplace_back(std::make_unique<View>(*shadowScene, shadowSet != nullptr || weatherReserved, renderer.output().motion));
     for (auto& view : next)
         reserveMirror(view->renderer.output(), shadowScene->draws.size());
     configureTargets(list);
@@ -1042,6 +1045,41 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
     packet.changes = shadowSet->updates();
 }
 
+void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned target, glm::uvec2 size, bool cut) {
+    auto& work = packet.weather;
+    const auto& weather = effects.weather;
+    const auto slot = target == UINT32_MAX ? 0u : 1 + target;
+    const auto numbers = render::weather::derive(weather);
+    const bool shown = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+    weatherEyes.resize(std::max<std::size_t>(weatherEyes.size(), slot + 1));
+    auto& eye = weatherEyes[slot];
+    const double step = eye.known && !cut ? weather.seconds - eye.seconds : 0;
+    const bool goesOn = step > 0 && step < .5; // Neither paused nor at another time.
+    work = {};
+    if (shown)
+        work.drops = detail::dropPlan(weather, numbers, effects.weatherLook, packet.camera, goesOn ? &eye.camera : nullptr, goesOn ? step : 0, size);
+    eye = {packet.camera, weather.seconds, true};
+    work.ground = shown && effects.groundWater.any();
+    auto lean = detail::fallLean(weather, numbers);
+    if (work.drops.count || work.ground) {
+        // What has fallen stays where it fell when the wind turns later.
+        if (weather.precipitation <= 0 && slot < shelterLeans.size())
+            lean = shelterLeans[slot];
+        shelterLeans.resize(std::max<std::size_t>(shelterLeans.size(), slot + 1));
+        shelterLeans[slot] = lean;
+        work.shelter = &shelterPlan.update(slot, *shadowScene, packet.instances, packet.casters, drawRevision, packet.camera.eye, lean);
+    }
+    work.header = detail::groundHeader(effects.groundWater, weather, numbers, lean);
+    work.air = detail::weatherAir(weather, numbers, work.drops.count > 0, effects.openSky.enabled());
+    activeWeather.numbers = numbers;
+    activeWeather.drops = work.drops.drops;
+    activeWeather.sheltered = work.shelter != nullptr;
+    activeWeather.reason = weather.precipitation <= 0 || work.drops.count ? ""
+                           : packet.camera.orthographic()                 ? "Drops need a perspective camera"
+                           : !shown                                       ? "This view shows a measurement or a layer of its surfaces"
+                                                                          : "WeatherLook::detail is zero, so rain is in the air alone";
+}
+
 std::uint64_t Pipeline::setTerrainLayers(unsigned material, const render::TerrainLayers& layers,
                                          const render::Terrain& terrain) {
     if (batch || preparing)
@@ -1140,13 +1178,13 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
         view.output().firstDynamic = scene.deform.firstDraw;
         view.output().motion.grow(count);
         reserveMirror(view.output(), count);
-        if (shadowSet)
+        if (shadowSet || weatherReserved)
             view.output().casters.resize(count);
     };
     refresh(renderer);
     for (auto& view : views)
         refresh(view->renderer);
-    if (shadowSet) {
+    if (shadowSet || weatherReserved) {
         drawRevision.resize(count);
         for (const auto& r : change.draws)
             for (auto id = r.first; id < r.first + r.count; ++id)
@@ -1301,6 +1339,9 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     detail::validateFog(effects.fog);
     if (effects.openSky.enabled())
         render::validateOpenSky(effects.openSky);
+    render::weather::validate(effects.weather);
+    render::weather::validate(effects.groundWater);
+    detail::validateLook(effects.weatherLook);
     detail::validateOutlines(effects.outlines, effects.outlineMargin);
     detail::validateCutaways(effects.cutaways);
     if (screenReflections)
@@ -1631,6 +1672,12 @@ void validateQuality(const Quality& quality) {
         if (quality.sky || quality.atmosphere)
             throw std::invalid_argument(std::string("Quality::openSky draws the sky itself. Leave out Quality::") +
                                         (quality.sky ? "sky" : "atmosphere"));
+    }
+    if (quality.weather) {
+        if (!quality.photometric || quality.tracing != Tracing::raster || quality.atmosphere)
+            throw std::invalid_argument("Quality::weather requires Quality::photometric and Tracing::raster, without Quality::atmosphere");
+        if (!quality.outputPass)
+            throw std::invalid_argument("Quality::weather requires Quality::outputPass. Stage engine_stage_output");
     }
     if (quality.sky) {
         if (!quality.photometric || quality.tracing != Tracing::raster || !quality.environment)

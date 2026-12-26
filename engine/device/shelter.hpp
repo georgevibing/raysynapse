@@ -1,0 +1,146 @@
+#pragma once
+// What keeps rain and snow away from the ground around a camera: which draws belong in the map of heights from above,
+// and when it has to be drawn again. GPU-free. The map itself is drawn by webgpu/weather.hpp and d3d12/weather.hpp.
+#include "../render/error-scale.hpp"
+#include "../render/renderer.hpp"
+#include "../render/shadow-pages.hpp"
+#include "weather.hpp"
+#include <bit>
+#include <cstring>
+#include <span>
+#include <vector>
+
+namespace engine::gpu::detail {
+
+// Follows every draw of the scene for all views. Whatever moves is left out until it has stood still for a while, so
+// a door that opens draws the map twice and a car that drives by never does.
+class ShelterPlan {
+  public:
+    struct View {
+        ShelterView place;
+        std::vector<unsigned> draws;       // In the map, by draw ID.
+        std::vector<render::Draw> ranges;  // Their triangles, by draw ID.
+        unsigned generation = 0;           // Counts up when the map has to be drawn. 0 before the first one.
+        unsigned seen = 0;                 // Generation of `objects` that it was made of.
+    };
+    // Views between two looks at the scene, and looks that something must stand still for.
+    static constexpr unsigned every = 8, settle = 6;
+
+    void reset() { *this = {}; }
+    // One call for each view that is about to draw. `edits` are revisions of the meshes, by draw ID, or empty.
+    const View& update(unsigned slot, const render::Scene& scene, std::span<const render::Instance> instances,
+                       std::span<const render::shadows::State> states, std::span<const std::uint64_t> edits, glm::vec3 eye, glm::vec2 lean) {
+        if (views.size() <= slot)
+            views.resize(slot + 1), stampOf.resize(slot + 1);
+        const bool first = objects.size() != scene.draws.size() || owner != &scene;
+        if (first || ++calls % every == 0)
+            look(scene, instances, states, edits, first);
+        auto& view = views[slot];
+        const auto place = shelterView(view.generation ? &view.place : nullptr, eye, lean);
+        if (view.generation && place == view.place && view.seen == revision)
+            return view;
+        std::vector<unsigned> next;
+        const render::Frustum box(shelterMatrix(place));
+        for (unsigned i = 0; i < objects.size(); ++i)
+            if (objects[i].rests() && box.intersects(objects[i].bounds))
+                next.push_back(i);
+        // A change far away is none here.
+        std::uint64_t stamp = 1469598103934665603ull;
+        for (const auto id : next)
+            stamp = mix(mix(stamp, id), objects[id].stamp);
+        view.seen = revision;
+        if (view.generation && place == view.place && stamp == stampOf[slot])
+            return view;
+        stampOf[slot] = stamp;
+        view.place = place;
+        view.draws = std::move(next);
+        view.ranges.assign(scene.draws.begin(), scene.draws.end());
+        for (const auto id : view.draws)
+            simplest(view.ranges[id], states[id], instances[id].world);
+        ++view.generation;
+        return view;
+    }
+
+  private:
+    struct Object {
+        std::uint64_t stamp = 0;
+        render::Bounds bounds{};
+        unsigned rested = 0; // Looks since it last changed.
+        bool casts = false;
+        [[nodiscard]] bool rests() const { return casts && rested >= settle; }
+    };
+    static std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
+        h = (h ^ v) * 0x9e3779b97f4a7c15ull;
+        return h ^ (h >> 29);
+    }
+    void look(const render::Scene& scene, std::span<const render::Instance> instances, std::span<const render::shadows::State> states,
+              std::span<const std::uint64_t> edits, bool first) {
+        if (first) {
+            objects.assign(scene.draws.size(), {});
+            owner = &scene;
+            ++revision;
+        }
+        for (std::size_t i = 0; i < objects.size(); ++i) {
+            const auto& draw = scene.draws[i];
+            const auto& state = states[i];
+            auto& object = objects[i];
+            const bool casts = state.visible && state.castsShadow && !state.moves && !state.dynamic && i < scene.deform.firstDraw;
+            std::array<std::uint64_t, 8> words{};
+            static_assert(sizeof(instances[i].world) == sizeof(words));
+            std::memcpy(words.data(), &instances[i].world, sizeof(words));
+            std::uint64_t stamp = mix(std::uint64_t(draw.firstIndex) << 32 | draw.indexCount, std::uint64_t(state.firstIndex) << 32 | state.indexCount);
+            for (const auto word : words)
+                stamp = mix(stamp, word);
+            if (i < edits.size())
+                stamp = mix(stamp, edits[i]);
+            const bool was = object.rests(), changed = stamp != object.stamp;
+            if (changed) {
+                object.stamp = stamp;
+                object.bounds = render::worldBounds(draw.minimum, draw.maximum, instances[i].world);
+                object.bounds.half += state.padding;
+                object.rested = first ? settle : 0;
+            } else if (object.rested < settle)
+                ++object.rested;
+            object.casts = casts;
+            revision += (changed && was) || object.rests() != was;
+        }
+    }
+    // A texel is a hand wide, so any version of a mesh that stays within half of that will do.
+    static void simplest(render::Draw& draw, const render::shadows::State& state, const glm::mat4& world) {
+        if (state.levels.empty()) {
+            if (state.indexCount)
+                draw.firstIndex = state.firstIndex, draw.indexCount = state.indexCount;
+            return;
+        }
+        const double stretch = render::ErrorScale::stretch(world);
+        for (const auto& level : state.levels) {
+            if (level.error > 0 && !(level.error * stretch <= .5 * shelterWidth / shelterAcross))
+                break;
+            draw.firstIndex = level.firstIndex + state.levelShift;
+            draw.indexCount = level.indexCount;
+        }
+    }
+    std::vector<Object> objects;
+    std::vector<View> views;
+    std::vector<std::uint64_t> stampOf;
+    const render::Scene* owner = nullptr;
+    unsigned calls = 0, revision = 0;
+};
+
+// The camera of a view a frame ago.
+struct WeatherEye {
+    render::Perspective camera{};
+    double seconds = 0;
+    bool known = false;
+};
+// What a view draws of the weather.
+struct WeatherWork {
+    WeatherAirFrame air{};
+    DropPlan drops{};
+    const ShelterPlan::View* shelter = nullptr; // Null while nothing falls and the ground is dry.
+    bool ground = false;                        // Surfaces are wet, dusty or under snow.
+    std::array<std::uint32_t, 16> header{};     // Of AIR_GROUND.
+    glm::vec3 ambient{0};
+};
+
+} // namespace engine::gpu::detail

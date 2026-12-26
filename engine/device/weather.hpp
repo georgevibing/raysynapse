@@ -28,7 +28,7 @@ struct WeatherState {
     render::WeatherNumbers numbers{}; // What followed from Effects::weather. See render::weather::derive.
     unsigned drops = 0;               // Streaks or flakes that were worked out, and those with a splash.
     bool sheltered = false;           // A map of what keeps rain away was there.
-    std::string reason;               // What is missing of the weather and why. Empty when all of it draws.
+    std::string reason;               // Why rain or snow does not draw as drops. Empty when it does, or when it is dry.
     std::uint64_t bytes = 0;          // Graphics memory of the weather.
 };
 
@@ -147,13 +147,14 @@ struct alignas(16) DropFrame {
     glm::vec4 screen;              // Pixels, and one over them.
     glm::vec4 air;                 // Drift of the air, wrapped at windTile, and the wind.
     glm::vec4 clock;               // Seconds, wrapped at dropPeriod, gustiness, brightness, seconds between frames.
-    glm::vec4 rain;                // Extinction, share of the drops, one over the slope of their sizes in metres, scale of `around`.
+    glm::vec4 rain;                // Extinction, share of the drops, one over the slope of their sizes in metres, 0.
     glm::vec4 snow;                // Extinction, share of the flakes, metres across, metres a second.
-    glm::vec4 splash;              // Splashes, the first one, metres of their square, where the shelter begins in the air buffer or 0.
+    glm::vec4 splash;              // Splashes, the first one, metres of their square, 1 with a map of shelter.
     std::array<glm::vec4, 2 * dropLevels> levels; // Metres of the box, drops in it, the first one, 0. Then its fades.
     std::array<glm::vec4, 4> around; // Light from all around as a mean and one slope for each axis.
+    glm::vec4 ambient;             // Light that comes from everywhere alike, exposed. w: scale that exposes `around`.
 };
-static_assert(sizeof(DropFrame) == 416);
+static_assert(sizeof(DropFrame) == 432);
 
 struct DropPlan {
     DropFrame frame{};
@@ -184,7 +185,7 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
     f.clock = {float(seconds), w.gustiness, look.brightness, float(step)};
     const double snow = n.snowFraction, rain = w.precipitation * (1 - snow), slope = render::weather::rainSlope(std::max(rain, .1));
     const auto flake = render::weather::flake(w.temperature);
-    f.rain = {n.rain, 1 - n.snowFraction, float(1e-3 / slope), 1};
+    f.rain = {n.rain, 1 - n.snowFraction, float(1e-3 / slope), 0};
     f.snow = {n.snow, n.snowFraction, flake.diameter, flake.fall};
     // As many as there really are in the box, up to what can be drawn. Then each stands for several.
     const double real = render::weather::rainDrops(rain, .0006) + n.snow / (.7854 * flake.diameter * flake.diameter);
@@ -235,7 +236,7 @@ inline ShelterView shelterView(const ShelterView* last, glm::vec3 eye, glm::vec2
         return *last;
     return next;
 }
-// Into the picture of the map: x and z across it, and depth from above.
+// Into the picture of the map: x and z across it, and 1 at the top down to 0, as the shadow pages keep their depth.
 inline glm::mat4 shelterMatrix(const ShelterView& v) {
     const float s = 2 / shelterWidth, range = shelterAbove + shelterBelow;
     glm::mat4 m(0);
@@ -245,8 +246,8 @@ inline glm::mat4 shelterMatrix(const ShelterView& v) {
     m[2][1] = -s;
     m[1][1] = -s * v.lean.y;
     m[3][1] = s * (v.middle.y + v.lean.y * v.level);
-    m[1][2] = -1 / range;
-    m[3][2] = (v.level + shelterAbove) / range;
+    m[1][2] = 1 / range;
+    m[3][2] = (shelterBelow - v.level) / range;
     m[3][3] = 1;
     return m;
 }
@@ -261,11 +262,11 @@ inline std::array<std::uint32_t, 16> shelterHeader(const ShelterView& v) {
 // The ground. Header of AIR_GROUND, which is all of that part. weather-ground.slang.
 
 inline constexpr std::uint64_t groundBytes = 64;
-inline std::array<std::uint32_t, 16> groundHeader(const render::GroundWater& g, const render::Weather& w, const render::WeatherNumbers& n) {
+inline std::array<std::uint32_t, 16> groundHeader(const render::GroundWater& g, const render::Weather& w, const render::WeatherNumbers& n, glm::vec2 lean) {
     const auto bits = [](float x) { return std::bit_cast<std::uint32_t>(x); };
     const auto dust = glm::uvec3(glm::round(w.dustColor * 255.f));
     const double seconds = w.seconds - dropPeriod * std::floor(w.seconds / dropPeriod);
-    const glm::vec2 lean = fallLean(w, n), wind = w.wind * float(render::weather::windProfile(1, w.groundRoughness));
+    const glm::vec2 wind = w.wind * float(render::weather::windProfile(1, w.groundRoughness));
     return {bits(g.wetness), bits(g.puddles), bits(g.snowWater * .01f), bits(g.dustCover),
             bits(w.precipitation * (1 - n.snowFraction)), bits(float(seconds)), bits(wind.x), bits(wind.y), bits(lean.x), bits(lean.y),
             dust.x | dust.y << 8 | dust.z << 16, bits(g.snowWater > 0 ? std::clamp(w.temperature * .25f + .25f, 0.f, 1.f) : 0.f)};

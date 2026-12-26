@@ -173,6 +173,12 @@ function(engine_stage_open_sky target)
     _engine_stage_folder(${target} engine-open-sky-shaders)
 endfunction()
 
+# Rain, snow, wet and snowy ground. Pair with Quality::weather, Quality::outputPass and the photometric programs. See
+# docs/weather.md.
+function(engine_stage_weather target)
+    _engine_stage_folder(${target} engine-weather-shaders)
+endfunction()
+
 # Screen-space reflections. Pair with Quality::screenReflections and engine_stage_photometric.
 # See docs/reflections.md.
 function(engine_stage_reflections target)
