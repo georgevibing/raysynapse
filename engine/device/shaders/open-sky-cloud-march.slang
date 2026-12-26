@@ -176,9 +176,9 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             float own=deep+beyond.x, all=max(own,around.x+around.y);
             float k=saturate((q.y-l.x)/(l.y-l.x));
             float tilt=clamp(((sky.ground.w+h)*lamp.toLight.y+s*c)/(sky.ground.w+q.y),-1.,1.);
-            float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w)*beyond.w;
-            source=beam*cloudGlow(look,own,all,slope,abs(tilt));
-            behind=beam;
+            float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w);
+            source=beam*cloudGlow(look,own,all,slope,abs(tilt),beyond.w);
+            behind=beam*beyond.w;
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
             source+=lerp(skylightAt(1,k),skylightAt(0,k),around.z);
             light+=w*source; flare=0.;
