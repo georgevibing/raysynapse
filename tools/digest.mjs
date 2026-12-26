@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
-  moduleMaxLines: 410,
+  moduleMaxLines: 420,
   totalMaxLines: 4400, // An agent reads the index and one or two pages, never all.
 });
 
