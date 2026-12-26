@@ -211,7 +211,8 @@ void csCloudWhole(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(14,0)]] Texture2D<float4> lastPlaces : register(t9);
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> cloudsOut : register(u0);
 [[vk::binding(31,0)]] [format("rgba16f")] WTexture2D<float4> cloudPlacesOut : register(u1);
-// Keeps thin parts sharp where the picture moves by parts of a pixel.
+// Keeps thin parts sharp where the picture moves by parts of a pixel. The result stays between the four values around
+// the place, or what it adds to an edge would add up from frame to frame.
 float4 cloudSharp(Texture2D<float4> image,float2 uv,float2 size) {
     float2 at=uv*size-.5, base=floor(at), f=at-base;
     float2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), w=w1+w2;
@@ -219,7 +220,10 @@ float4 cloudSharp(Texture2D<float4> image,float2 uv,float2 size) {
     float4 sum=image.SampleLevel(smooth,m,0)*w.x*w.y
         +image.SampleLevel(smooth,float2(a.x,m.y),0)*w0.x*w.y+image.SampleLevel(smooth,float2(b.x,m.y),0)*w3.x*w.y
         +image.SampleLevel(smooth,float2(m.x,a.y),0)*w.x*w0.y+image.SampleLevel(smooth,float2(m.x,b.y),0)*w.x*w3.y;
-    return sum/(w.x*w.y+(w0.x+w3.x)*w.y+w.x*(w0.y+w3.y));
+    sum/=w.x*w.y+(w0.x+w3.x)*w.y+w.x*(w0.y+w3.y);
+    int2 end=int2(size)-1, i=clamp(int2(base),0,end), j=min(i+1,end);
+    float4 p=image.Load(int3(i,0)), q=image.Load(int3(j,0)), r=image.Load(int3(i.x,j.y,0)), t=image.Load(int3(j.x,i.y,0));
+    return clamp(sum,min(min(p,q),min(r,t)),max(max(p,q),max(r,t)));
 }
 [numthreads(8,8,1)]
 void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
