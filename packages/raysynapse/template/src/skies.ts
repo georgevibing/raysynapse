@@ -95,10 +95,10 @@ export const skies = {
     ground: { wetness: 0.3 },
     stops: 1.1,
   },
-  /** Deserts, races, a world after its end. */
+  /** Deserts, races, a world after its end. The sun is a pale disc and hills are flat shapes. Five times the dust hides them. */
   dust: {
-    sky: { sun: toward(38, 60) },
-    weather: { temperature: 34, humidity: 0.12, visibility: 20000, dust: 0.0008, wind: [13, 4], gustiness: 0.35 },
+    sky: { sun: toward(20, 12) },
+    weather: { temperature: 34, humidity: 0.12, visibility: 60000, dust: 0.00018, wind: [13, 4], gustiness: 0.35 },
     ground: { dustCover: 0.6 },
     stops: 1.5,
   },

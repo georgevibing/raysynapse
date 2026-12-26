@@ -141,11 +141,11 @@ inline State mistAtDawn(float ground = 0) {
     s.stops = 1.1f;
     return finished(s);
 }
-// Deserts, races, a world after its end.
+// Deserts, races, a world after its end. The sun is a pale disc and hills are flat shapes. Five times the dust hides them.
 inline State dust() {
     State s;
-    s.sky.sun = toward(38, 60);
-    s.weather = {.temperature = 34, .humidity = .12f, .visibility = 20000, .dust = .0008f, .wind = {13, 4}, .gustiness = .35f};
+    s.sky.sun = toward(20, 12);
+    s.weather = {.temperature = 34, .humidity = .12f, .visibility = 60000, .dust = .00018f, .wind = {13, 4}, .gustiness = .35f};
     s.ground = {.dustCover = .6f};
     s.stops = 1.5f;
     return finished(s);
