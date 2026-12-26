@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
@@ -229,4 +229,22 @@ test('no shader calls what needs a later shader model of Direct3D 12', () => {
     'Quad(Any|All)', 'Interlocked\\w+(64|FloatBitwise)'].join('|') + String.raw`)\s*[(<\[]`);
   for (const folder of ['engine', 'examples']) for (const file of readdirSync(join(root, folder), { recursive: true }).filter((name) => name.endsWith('.slang')))
     readFileSync(join(root, folder, file), 'utf8').split('\n').forEach((line, at) => assert.doesNotMatch(line.replace(/\/\/.*/, ''), later, `${folder}/${file}:${at + 1}`));
+});
+
+// Windows defines these words as nothing, or as a type, before the headers that the Direct3D 12 side includes.
+test('no header that Direct3D 12 includes has a name that Windows takes away', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url)), seen = new Set(), found = [];
+  const visit = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const text = readFileSync(file, 'utf8');
+    for (const [, name] of text.matchAll(/^#include "([^"]+)"/gm))
+      for (const path of [join(dirname(file), name), join(root, name), join(root, 'engine', name)]) if (existsSync(path)) { visit(path); break; }
+    text.split('\n').forEach((line, at) => {
+      if (/\b(near|far|small|interface)\b/.test(line.replace(/\/\/.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, ''))) found.push(`${relative(root, file)}:${at + 1} ${line.trim()}`);
+    });
+  };
+  visit(join(root, 'engine/device/d3d12/transport.cpp'));
+  assert.ok([...seen].some((file) => file.endsWith('lightning.hpp')), 'It follows includes');
+  assert.deepEqual(found, []);
 });

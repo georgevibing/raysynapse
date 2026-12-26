@@ -82,12 +82,16 @@ float degreesBetween(float c) { return acos(clamp(c,-1.,1.))*(180./SKY_PI); }
 // the sun. Most goes on forward. The bows stand opposite the sun, with the dark band between them.
 float3 phaseRain(Texture2D<float4> optics,SamplerState smooth,float c) {
     float3 p=float3(.93*lobe(c,.86)+.0053);
-    [branch] if(c<-.5) { float a=degreesBetween(-c); p+=opticsRow(optics,smooth,0,(a-30.)/30.)*smoothstep(60.,57.,a); }
+    [branch] if(c<-.5) {
+        float a=degreesBetween(-c); float3 bow=opticsRow(optics,smooth,0,(a-30.)/30.)*smoothstep(60.,57.,a);
+        if(sky.optics.y!=1.) bow*=sky.optics.y; // SkyLook::rainbow.
+        p+=bow;
+    }
     return p;
 }
 // Droplets of a radius in micrometres: corona near the sun, bow and glory opposite to it.
 float3 phaseDrops(Texture2D<float4> optics,SamplerState smooth,float c,float radius) {
-    float3 p=float3(phaseWater(c));
+    float3 p=float3(phaseWater(c)), plain=p;
     [branch] if(c>.93) { // Rings of small droplets are wide and faint.
         float k=max(1.,radius)*.1, a=degreesBetween(c)*k;
         if(a<20.) p+=k*k*max(-.8*p/(k*k),opticsRow(optics,smooth,2,sqrt(a/20.))-phaseWater(cos(a*SKY_PI/180.)))*smoothstep(20.,12.,a);
@@ -95,6 +99,7 @@ float3 phaseDrops(Texture2D<float4> optics,SamplerState smooth,float c,float rad
         float a=degreesBetween(-c);
         p=lerp(opticsRow(optics,smooth,1,sqrt(a/60.)),p,smoothstep(50.,60.,a));
     }
+    if(sky.optics.x!=1.) p=max(.2*plain,plain+sky.optics.x*(p-plain)); // SkyLook::halo.
     return p;
 }
 // How much brighter regular crystals make ice at an angle. `body`: toward the light. `dogs`: degrees of azimuth to its
@@ -107,6 +112,7 @@ float3 crystals(Texture2D<float4> optics,SamplerState smooth,float3 d,float3 bod
         float round=degreesBetween(dot(normalize(d.xz+1e-6),normalize(body.xz+1e-6)))-dogs;
         more+=5.*opticsRow(optics,smooth,4,(round+2.)/20.)*smoothstep(18.,12.,round)*exp(-.5*up*up/1.2)*smoothstep(48.,30.,dogs);
     }
+    if(sky.optics.x!=1.) more*=sky.optics.x; // SkyLook::halo.
     return 1.+share*more;
 }
 

@@ -219,6 +219,8 @@ class SkyGraph {
         return f == detail::SkyFormat::half4   ? DXGI_FORMAT_R16G16B16A16_FLOAT
                : f == detail::SkyFormat::byte4 ? DXGI_FORMAT_R8G8B8A8_UNORM
                : f == detail::SkyFormat::byte2 ? DXGI_FORMAT_R8G8_UNORM
+               : f == detail::SkyFormat::bits2 ? DXGI_FORMAT_R32G32_UINT
+               : f == detail::SkyFormat::bits4 ? DXGI_FORMAT_R32G32B32A32_UINT
                                                : DXGI_FORMAT_R32_FLOAT;
     }
     UINT claim() {

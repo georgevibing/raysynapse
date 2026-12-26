@@ -117,6 +117,26 @@ for (const auto& clap : render::thunder(storm, camera.eye, sky.time - step, sky.
 
 **Flashes can harm people who are sensitive to light.** Each flash rises and falls once, and all storms together flash at most 30 times a minute with a second between two of them. Still give players a switch that sets `flashes` to 0.
 
+### Shape the lightning
+
+`sky.lightning` says how flashes look. Its defaults are those of nature, and none of it costs more.
+
+```cpp
+sky.lightning = {.color = {1, .5f, 2}, .bolts = .6f, .branches = 2}; // Violet, many bolts, richly forked.
+```
+
+| For | Set |
+|---|---|
+| Colour and strength of all the light | `color`, `strength` |
+| More bolts, more channels along the cloud, or flashes only inside it | `bolts`, `crawlers`, both 0 for the last |
+| Several strikes at once | `forks` |
+| Bare or rich channels, short or far branches, straight or crooked | `branches`, `reach`, `crooked` |
+| Thicker or brighter channels, a softer light around them | `width`, `line`, `glow` |
+| What lights up around them | `clouds`, `rain` |
+| A quick or a slow flash | `duration` |
+
+Real lightning flickers. `flicker = true` shows the strokes one by one, up to ten a second. That is the kind of light that harms, so warn players before it and let them turn it off.
+
 ### Let it rain on the player
 
 The sky draws rain in the distance. [Weather](weather.md) adds rain, snow, fog and dust around the camera, wet ground and snow that stays. Leave `driftX` and `driftZ` at 0 and the clouds go with its wind.
@@ -135,7 +155,7 @@ On the processor the sky takes TBD ms a frame. Reading `openSkyState().bytes` te
 
 ## Limits
 
-- **Every tier draws the same sky.** On `low`, clouds are softer, follow a change more slowly and cannot be flown through. The game reads what ran in `openSkyState().tier`, and why in `reason`.
+- **Every tier draws the same sky.** On `low`, clouds are softer, follow a change more slowly, do not light up in a flash and cannot be flown through. The game reads what ran in `openSkyState().tier`, and why in `reason`.
 - **If a device cannot make the clouds,** the sky with sun, moon, stars and air still draws.
 - **Up to four storms.** Fair weather fills the rest of the sky by itself.
 - **Glass, fire and particles** show in front of a cloud that hangs before them.

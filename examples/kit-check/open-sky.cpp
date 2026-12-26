@@ -226,7 +226,8 @@ struct Check {
             low.size = now("cloud-size", low.size), low.groups = now("groups", low.groups), low.streets = now("streets", low.streets);
             low.rain = now("cloud-rain"), low.seed = unsigned(s("seed", 7));
             if (s("storm"))
-                low.storms[0] = {.x = now("storm-x", 0), .z = now("storm-z", -20000), .radius = now("storm", 0), .age = now("storm-age", .5f)};
+                low.storms[0] = {.x = now("storm-x", 0), .z = now("storm-z", -20000), .radius = now("storm", 0), .age = now("storm-age", .5f), .flashes = s("flashes")};
+            sky.lightning.bolts = s("bolts", sky.lightning.bolts), sky.lightning.crawlers = s("crawlers", sky.lightning.crawlers);
             auto& high = sky.highClouds;
             high.cirrus = now("cirrus"), high.ripples = now("ripples"), high.veil = now("veil"), high.crystals = now("crystals", high.crystals);
             sky.air.visibility = now("visibility", sky.air.visibility / 1000) * 1000;
@@ -236,6 +237,9 @@ struct Check {
             sky.air.ozone = s("ozone", 1);
             sky.air.highDust = s("dust", 1);
             sky.time = now("time");
+            if (s.has("flash")) // So many seconds after lightning number `flash-number` began.
+                if (const auto all = render::flashes(render::skyStorm(sky, 0), 0, 3600); !all.empty())
+                    sky.time = all[std::min(all.size() - 1, std::size_t(s("flash-number")))].start + now("flash");
             sky.driftX = double(s("wind")) * sky.time + s("drift");
             sky.stars = s("stars", 1);
             sky.starTurn = now("star-turn");

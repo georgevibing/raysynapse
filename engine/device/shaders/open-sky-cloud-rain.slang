@@ -50,17 +50,17 @@ float rainStart(uint2 pixel,uint frame) {
     float b=min(abs(a),.8); b=b<.2 ? b : .5-(.8-b)*(.8-b)/1.2;
     return frac(.5+(a<0. ? -b : b)+.61803399*(frame&1023u));
 }
-// Mean light of a lightning between two places of a ray, as flashAt() for one place. Steps are longer than the bright
-// part around a bolt is wide, so this is the whole sum.
+// Mean light of a lightning between two places of a ray.
 float rainFlash(float3 eye,float3 d,float a,float b) {
     float sum=0.;
-    [unroll] for(int k=0;k<2;++k) {
-        if(lamp.flash[k].w<=0.) continue;
-        float3 to=lamp.flash[k].xyz-eye; float along=dot(to,d), s=clamp(along,a,b);
-        float beside=sqrt(max(0.,dot(to,to)-along*along)+.04);
-        sum+=exp(-length(to-d*s)/lamp.flash[k].w)*(atan((b-along)/beside)-atan((a-along)/beside))/(beside*(b-a))*(.5/SKY_PI);
+    [unroll] for(int k=0;k<4;++k) {
+        int i=k<3 ? k : 4; float share=k<3 ? lamp.flash[0].w : lamp.flash[4].w;
+        if(share<=0.) continue;
+        float away, light=flashAlong(eye,d,a,b,lamp.flash[i].xyz,lamp.flash[i+1].xyz,.03,away);
+        // Rain hangs below the cloud, which holds back what shines in it.
+        sum+=share*light*exp(-away/4.)*(k<3 ? .12 : 1.);
     }
-    return sum;
+    return sum*(.5/SKY_PI)*lamp.flash[1].w;
 }
 // What falls along the part `span` of a ray. dice: rainStart(). foot: as cloudTrace.
 RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice) {
@@ -70,26 +70,34 @@ RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice)
     // The beam reddens slowly along the ray, so one look at the middle does. Only the shade of clouds changes quickly.
     float middle=.5*(span.x+span.y), up=skyHeight(h,d.y,middle), c=dot(d,lamp.toLight.xyz);
     float3 beam=lamp.power.rgb*skyBeam(through,smooth,max(0.,up),lamp.toLight.y,lamp.toLight.w)*rainPhase(optics,smooth,rain,c);
-    float3 around=.5*(skylight[0].rgb*skylight[16].w+skylight[16].rgb+skylight[8].rgb);
+    // Between the clouds and the ground light has turned in the rain and haze before it arrives here, so the edges of
+    // shade are soft: a random place in a disc across the beam, for each step.
+    float3 east=normalize(cross(lamp.toLight.xyz,float3(.1,0,1))), north=cross(east,lamp.toLight.xyz);
     [loop] for(int i=0;i<steps;++i) {
         float a=span.x+i*size, s=a+dice*size; float3 p=float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s);
-        float loss=rainAt(rain,p,max(foot*s,.25*size));
+        float roof, loss=rainAt(rain,p,d.xz*size,foot*s,roof);
         if(loss<=0.) continue;
-        float gone=o.left*(1.-exp(-loss*size));
-        o.light+=gone*(beam*cloudShade(p,skylight[17].w)+around);
+        float gone=o.left*(1.-exp(-loss*size)), turn=6.2831853*frac(5.*dice+.618*i), wide=.45*sqrt(frac(11.*dice+.7549*i));
+        float shade=cloudShade(p+wide*(cos(turn)*east+sin(turn)*north),skylight[17].w)/(1.+.5*loss); // Little gets deep into dense rain.
+        float3 around=.5*(skylight[0].rgb*(skylight[16].w*(1.-roof))+skylight[16].rgb+skylight[8].rgb*(1.-.5*roof));
+        o.light+=gone*(beam*shade+around);
         o.place+=gone*s; sum+=gone; o.first=min(o.first,s); o.left-=gone;
         if(o.left<.01) break;
     }
     o.place/=max(1e-6,sum);
-    // Nothing of a flash comes from the frames before, so its grain would be seen. The middle of each step, without what
-    // is finer than a step, has none.
-    [branch] if(lamp.flash[0].w+lamp.flash[1].w>0.) {
-        float left=1.;
-        [loop] for(int i=0;i<steps;++i) {
-            float a=span.x+i*size, s=a+.5*size;
-            float gone=left*(1.-exp(-size*rainAt(rain,float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s),max(1.2,size))));
+    // Nothing of a flash comes from the frames before, so its grain would be seen. The middle of each step has none, and
+    // steps that begin at the same places for all rays leave no mark where `span` changes.
+    [branch] if(flashes()) {
+        const int most=24; float left=1.; size=max(.5,(span.y-span.x)/most);
+        [loop] for(int i=0;i<=most;++i) {
+            float a=(floor(span.x/size)+i)*size, s=a+.5*size, roof;
+            if(a>=span.y || left<.01) break;
+            float3 p=float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s);
+            float gone=left*(1.-exp(-size*rainAt(rain,p,d.xz*size,foot*s,roof))), light=1.;
             if(gone<=0.) continue;
-            o.flash+=gone*rainFlash(float3(eye.x,h,eye.y),d,a,a+size); left-=gone;
+            // Below clouds that a game keeps darker than the rain, the light begins softly and not at a line.
+            if(lamp.flash[3].w<1.) light=lerp(smoothstep(-.1,.8,cloudBase(p.xz)-p.y),1.,lamp.flash[3].w);
+            o.flash+=gone*light*rainFlash(float3(eye.x,h,eye.y),d,a,a+size); left-=gone;
         }
     }
     return o;

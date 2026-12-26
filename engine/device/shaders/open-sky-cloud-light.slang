@@ -28,7 +28,7 @@ struct CloudLamp {
     float4 trace;     // Traced pixels across and down, place of the sample in its pixel.
     float4 rebuilt;   // Rebuilt pixels across and down, pixels of the view that one is wide, rays that history holds or 0 for none.
     float4 depth;     // Turns the depth buffer into metres along the axis, as volume-draw.slang.
-    float4 flash[2];  // Places of lightning, kilometres. w: reach of its light, or 0.
+    float4 flash[6];  // Stretches of lightning, kilometres. Mirrors gpu::detail::FlashPlaces. All w are 0 without any.
 };
 [[vk::binding(10,0)]] ConstantBuffer<CloudLamp> lamp : register(b2);
 
@@ -56,6 +56,7 @@ CloudLook cloudLook(float c) {
     o.along=.5+.5*c;
     return o;
 }
+static const float CLOUD_AUREOLE=1.05; // The bright sky close around the sun enters a cloud as its beam does.
 // Light that a place in a cloud sends toward the eye, for a unit of illuminance. `deep`: depth toward the light,
 // `all`: through the whole cloud on the same line, `slope`: how far the surface near by turns to the light, 1 for
 // straight on and below zero for the far side, `rise`: sine of the height of the light. The first part has turned once or
@@ -70,6 +71,25 @@ float cloudGlow(CloudLook look,float deep,float all,float slope,float rise,float
 }
 // Share of the light from above in what reaches a place from above and from below.
 float cloudOpen(float up,float down) { return (down+5.9)/(up+down+11.8); }
+
+#if defined(MARCH) || defined(WHOLE) || defined(SHAFTS)
+#include "open-sky-flash.slang"
+bool flashes() { return lamp.flash[0].w+lamp.flash[4].w>0.; }
+// What a place on a cloud sends toward the eye of the light of a flash of one unit. fold: as CloudHere. What lies between
+// the place and the channel holds it back, so folds and layers in front stay dark, and thin places glow.
+float cloudFlash(float3 q,float fold) {
+    FlashFall f=flashFall(q,lamp.flash,.02);
+    const int steps=6; float far=min(f.away,4.), deep=0.;
+    [loop] for(int i=0;i<steps;++i) {
+        float a=float(i)/steps, b=float(i+1)/steps; a*=a*far; b*=b*far;
+        deep+=cloudCoarse(q+f.to*(.5*(a+b)))*(b-a);
+    }
+    // Light that has turned very often gets through by one over the depth. Yet nothing is lost in a cloud: what does not
+    // come out here comes out where less lies in between. So the depth counts beside that of ordinary cloud.
+    float turned=min(1.3,(1.+5.*f.away)/(1.+.11*deep)), within=saturate(.05*deep);
+    return f.light*turned*lerp(1.,lerp(.95,.35,fold),within)*exp(-f.away/8.)*(.5/SKY_PI)*lamp.flash[3].w;
+}
+#endif
 
 // The light volume: x own depth toward the light, y own depth away from it, z cloudOpen, w what other clouds leave.
 float3 depthsPlace(float3 air,int level,out float edge) {
@@ -156,7 +176,7 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
     float h=max(.0005,lerp(l.x,l.y,(id.x+.5)/8.));
     // On land under them: the beam in gaps, what the air above sends through them and light that has turned inside them and
     // comes down evenly. Land and clouds throw it back and forth, over snow most of it several times.
-    float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y), white=.21*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
+    float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y), white=.21*CLOUD_AUREOLE*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
     lit*=skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)/SKY_PI;
     float3 straight=landBeam()*open+landSky()*pass;
     float3 falls=(straight+SKY_PI*CLOUDS_EVEN*lit*max(0.,pass-open))/(1.-min(.95,sky.ground.rgb*(1.-pass)));
@@ -174,11 +194,13 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
             airOnward(h,d,p,u*u*end,v*v*end,light,left);
         }
         light*=skyBand(h,d);
-        if(y>0.) { above+=y*(light+nightAir(through,smooth,d,h)); sumUp+=y; } // Cosine weights: what crosses a level plane.
+        // A level sheet gets the sky by the cosine. The sides of heaps see the bright horizon too.
+        float w=pow(abs(y),lerp(1.,.5,cloud.rain.w));
+        if(y>0.) { above+=w*(light+nightAir(through,smooth,d,h)); sumUp+=w; }
         else {
             light*=pass;
             if(ground>0.) light+=left*sky.ground.rgb/SKY_PI*falls;
-            below-=y*light; sumDown-=y;
+            below+=w*light; sumDown+=w;
         }
     }
     // White is what finds its way behind and between other clouds. None are there in a clear sky, and a closed one lets none in.
