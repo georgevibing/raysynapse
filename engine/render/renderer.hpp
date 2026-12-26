@@ -63,7 +63,7 @@ struct DrawStyle {
     // gpu::Effects::outlines, zero leaves it alone. Draws of one number share one line.
     std::uint32_t outline = 0;
     // Opens where it hides one of gpu::Effects::cutaways from the camera, such as a roof above a hero. Its
-    // shadow and its reflection stay whole. Keep it set: a change draws its shadows again.
+    // shadow and its reflection stay whole.
     bool cutaway = false;
     // This draw moves, turns or changes its shape while the rest of the place stands still. With
     // Quality::movingShadows its shadow is drawn again without the place around it. Skinned draws and

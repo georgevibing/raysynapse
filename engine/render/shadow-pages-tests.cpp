@@ -215,6 +215,15 @@ void invalidation() {
     changed();
     f.scene.draws[1].firstIndex += 3;
     changed();
+    // A host shader may cut its coverage from its light, and never from the layers and marks beside it.
+    f.scene.materials[0].shader = 0;
+    changed();
+    inst.emissive.x = 2;
+    changed();
+    inst.emissive.w = 65537;
+    require(!f.build().updates, "A mark that no shadow reads drew one");
+    f.scene.materials[0].shader = -1;
+    changed();
     f.states[1].indexCount = 3; // A simpler version that starts at the scene's first index.
     changed();
     f.states[1].firstIndex = 3;
@@ -774,6 +783,52 @@ void windowBesideTargets() {
                 "A render target changed what the window's cascades cost");
         require(frame == 0 || !a.updates, "A still window redrew a cascade");
     }
+}
+
+// A view without shadows between others. It reads the table that a build without sources wrote, looks at no
+// caster and costs the other views no page. What moved meanwhile is still found.
+void restingViews() {
+    for (const bool window : {false, true}) {
+        Fixture f, fresh;
+        f.count = fresh.count = 150;
+        fresh.options.cache = false;
+        f.viewId = fresh.viewId = window ? 0 : 1;
+        f.build();
+        std::map<uint32_t, glm::vec4> drawn; // Where the caster stood when each page was drawn.
+        for (const auto& page : f.set.updates())
+            drawn[page.slot] = f.instances[1].world[3];
+        for (unsigned frame = 0; frame < 60; ++frame) {
+            const bool moves = frame % 3 == 1;
+            // It passes through places where nobody looks.
+            for (unsigned step = 0; step < 3; ++step) {
+                const float was = f.instances[1].world[3].x;
+                f.instances[1].world[3].x += moves ? .11f : .5f;
+                f.set.rest(f.count, f.size, f.sources);
+                require(f.set.updates().empty() && !f.set.stats().pages && !f.set.stats().evictions, "A view without shadows asks for pages");
+                Set empty;
+                empty.build(f.count, f.size, {}, f.scene, f.instances, f.states, f.sources, f.sun, f.point, f.focus, f.extent, f.view, nullptr, f.viewId);
+                require(std::ranges::equal(empty.words(), f.set.words()), "A view without shadows reads another table");
+                if (!moves)
+                    f.instances[1].world[3].x = was;
+            }
+            const auto cost = f.build();
+            fresh.instances = f.instances;
+            fresh.build();
+            require(moves ? cost.updates > 0 : !cost.updates, moves ? "What moved during a rest was not found" : "A rest cost a page");
+            for (const auto& page : f.set.updates())
+                drawn[page.slot] = f.instances[1].world[3];
+            // Page by page the same casters as in a full redraw, where they are now.
+            require(std::ranges::equal(f.set.words(), fresh.set.words()), "A rest changed which pages are chosen");
+            for (const auto& page : fresh.set.updates())
+                require(page.draws.empty() || drawn.at(page.slot) == f.instances[1].world[3], "A page is stale after a rest");
+        }
+    }
+    // The first view of all may be one.
+    Fixture f;
+    f.set.rest(f.count, f.size, f.sources);
+    require(f.build().updates > 0, "Nothing was drawn after a rest");
+    f.sources[0].range = -1;
+    rejects([&] { f.set.rest(f.count, f.size, f.sources); });
 }
 
 void requireNamed(auto action, std::string_view setting) {
@@ -1713,6 +1768,7 @@ int main(int argc, char** argv) try {
     sharedViews(false);
     sharedViews(true);
     windowBesideTargets();
+    restingViews();
     for (bool refine : {false, true}) {
         movingCoverage(false, refine);
         movingCoverage(true, refine);

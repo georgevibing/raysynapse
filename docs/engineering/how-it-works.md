@@ -516,7 +516,7 @@ Guide: [Draw several cameras and a HUD](../display.md).
 
 **A target beside a window.** `renderTo` puts a bit into the batch of the frame. `present` or `draw` ends the batch and restarts the history of every target without one. The rest of a window frame is shared, and these rules keep a target from changing it:
 
-- **Shadow pages.** The window and the targets each keep their own view of what casts and which pages they asked for. A page of the other side goes only when the pool is full. On Direct3D 12 each target also keeps up to three page tables of about 0.3 MB.
+- **Shadow pages.** The window and the targets each keep their own view of what casts and which pages they asked for. A page of the other side goes only when the pool is full. A view with `Effects::shadows` off asks for none. It does not look at the casters and keeps the pages of the others, and the next view with shadows finds what moved in between. On Direct3D 12 each target also keeps up to three page tables of about 0.3 MB.
 - **Bounce light.** One store holds the probe field or the surface grid. The window leads while it uses it. A target beside it reads its probes. Without a window the last target that asked leads, as before.
 - **Light lists.** Each view keeps the list it drew last. Two views that take turns with `setLights` do not cut each other's history.
 - **Skinning.** The first view of a frame poses, and all others read that pose. A target that starts its history again does not erase the motion that the window reads. A window that starts again poses once more.

@@ -42,7 +42,7 @@ export function check(dir) {
   };
 
   const setups = [...new Set(log.shots.filter((name) => name.includes('-alone-')).map((name) => name.split('-')[0]))];
-  assert.equal(setups.length, 6);
+  assert.equal(setups.length, 7);
   // The probe field differs by one code in up to 500 pixels between two runs of the same window.
   const probes = ['bounce', 'starter'];
   for (const setup of setups) {

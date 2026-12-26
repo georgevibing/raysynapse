@@ -1031,7 +1031,7 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
             for (unsigned i = 0; i < std::min<std::size_t>(7, sources.size()); ++i)
                 fallback.lights.push_back(i);
     }
-    const auto& selected = automaticPages || !active ? fallback : shadowOptions;
+    const auto& selected = automaticPages ? fallback : shadowOptions;
     // A planar mirror shades points outside the view, and fog reads the sun in the air.
     const auto readers = packet.mirror.index != UINT32_MAX ? render::shadows::Readers::anywhere
                          : effects.fog.enabled()           ? render::shadows::Readers::view
@@ -1043,6 +1043,12 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
         const auto finished = geometryFinished(target == UINT32_MAX ? 0 : 1 + target);
         for (const auto slot : geometryPages.again(finished, clusters::aim(clusters::SHADOWS, geometryRoom()), packet.store->arrivals(), packet.store->quiet()))
             shadowSet->redraw(slot);
+    }
+    if (!active) {
+        shadowSet->rest(pageCount, pageSize, sources);
+        packet.shadowWords = shadowSet->words();
+        packet.changes = {};
+        return;
     }
     shadowSet->build(pageCount, pageSize, selected, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
