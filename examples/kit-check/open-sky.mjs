@@ -34,8 +34,7 @@ const off = {
 };
 
 // What Windows draws: all programs of the sky at least once, and those that share buffers with it. Few frames of small pictures,
-// because the processor draws them. `checked` ones run with the debug layer of Windows. The first ones have no surface with
-// lobes: Windows needs minutes to translate that program for the processor.
+// because the processor draws them. `checked` ones run with the debug layer of Windows. None has a surface with lobes, see `cards`.
 const small = 'width=480 height=270 ev=-.7', solid = `${small} lobes=0`;
 const windows = {
   solid: [`${solid} sun=35 frames=4`, 'checked'], low: [`${solid} sun=35 clouds=.4 cirrus=.5 tier=1 frames=4`, 'checked'],
@@ -47,8 +46,12 @@ const windows = {
   rain: [`${solid} sun=35 clouds=1 rain=10 wind=3 wet=1 puddles=.4 lamps=1 frames=4`, 'checked', 'weather'],
   many: [`${solid} sun=35 clouds=.4 tier=2 samples=4 temporal=0 reversed=1 frames=3`, 'checked'],
   partners: [`${solid} sun=20 clouds=.4 cirrus=.4 tier=2 fog=1 volumes=1 probes=1 mirrors=1 ao=1 contact=1 scale=67 bloom=.3 frames=4`, 'checked'],
-  'glass-alone': [`${small} nosky=1 baked=1 frames=3`, 'checked'], 'cloth-alone': [`${small} nosky=1 baked=1 cloth=1 frames=3`, 'checked'],
-  clear: [`${small} sun=35 frames=3`, 'checked'],
+};
+// For a real card, by name only. WARP of the runner took minutes for the program that has lobes and shadow pages, drew glass
+// white and cloth grey and lost the device after it (26 December 2026). An RTX 4090 draws the same files right in a second.
+const cards = {
+  clear: [`${small} sun=35 frames=3`, 'checked'], 'glass-alone': [`${small} nosky=1 baked=1 frames=3`, 'checked'],
+  'cloth-alone': [`${small} nosky=1 baked=1 cloth=1 frames=3`, 'checked'],
 };
 
 // Opens a player in a browser and hands its page to `use`.
@@ -123,10 +126,10 @@ async function onWindows(players, out, ...names) {
   mkdirSync(out, { recursive: true });
   const waiting = names.length ? names : Object.keys(windows), failed = [], began = Date.now(), end = began + 1500000;
   const draw = async (name) => {
-    const [settings, how, player = 'open-sky'] = windows[name], folder = join(out, name), list = join(out, `${name}.txt`), parts = [], began = Date.now();
+    const [settings, how, player = 'open-sky'] = windows[name] ?? cards[name], folder = join(out, name), list = join(out, `${name}.txt`), parts = [], began = Date.now();
     writeFileSync(list, `${name} | ${settings}\n`);
     const code = await new Promise((done, fail) => {
-      const child = spawn(resolve(players, `${player}-player`, `kit-check-${player}.exe`), [folder, list, '--software', ...(how ? ['--debug'] : [])],
+      const child = spawn(resolve(players, `${player}-player`, `kit-check-${player}.exe`), [folder, list, ...(windows[name] ? ['--software'] : []), ...(how ? ['--debug'] : [])],
                           { windowsHide: true, timeout: Math.max(1000, Math.min(300000, end - Date.now())) });
       for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => parts.push(chunk));
       child.once('error', fail).once('exit', (value, signal) => done(value ?? signal));
@@ -277,7 +280,7 @@ else if (way === '--light' && rest.length > 0) {
 else if (way === '--web' && rest.length > 2) {
   const [player, out, ...names] = rest;
   mkdirSync(out);
-  const all = { ...off, ...Object.fromEntries(Object.entries(windows).map(([name, [settings]]) => [name, settings])) };
+  const all = { ...off, ...Object.fromEntries(Object.entries({ ...windows, ...cards }).map(([name, [settings]]) => [name, settings])) };
   await visit(player, async (page) => {
     for (const name of names) console.log(name, JSON.stringify((await shoot(page, all[name], join(out, `${name}.png`))).state));
   });
