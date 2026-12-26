@@ -256,9 +256,9 @@ float cloudCoarse(float3 p) {
     float3 air=p+cloudAnchor();
     float gap=cloudGap(air), ice=0.;
     if(cloud.reach.w>0. && air.y>cloud.reach.w-3.) { float thick=cloudHighAt(air.xz).x; ice=.8*cloud.rain.y*smoothstep(0.,.9,thick)*saturate(-cloudAnvil(air,thick)/.35); }
-    if(gap>.08) return ice;
+    if(gap>.06) return ice;
     float4 column=cloudFarAt(air.xz);
-    return max(ice,cloudDense(max(0.,air.y-column.x),column.w)*saturate(.4-gap/.2));
+    return max(ice,cloudDense(max(0.,air.y-column.x),column.w)*saturate(.3-gap/.2));
 }
 // Falling water at a place of the scene, millimetres an hour, and the height of the base above it.
 float cloudRain(float2 place) { return cloudHighAt(place+cloud.place.xy).w; }
