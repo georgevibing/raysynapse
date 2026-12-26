@@ -118,17 +118,25 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
         [loop] for(int i=used;i<steps;++i) {
             if(t>=span.y) break;
             ++used;
-            float ds=cloudStride(t)*exp2(max(0.,used-60.)/20.); float3 p=cloudOn(h,eye,d,t); // Nobody runs out of steps.
+            // Late steps grow, so that nobody runs out of them before the end of the way.
+            float ds=cloudStride(t), least=.7*ds*exp2(max(0.,used-.6*steps)/(.12*steps)); float3 p=cloudOn(h,eye,d,t);
             if(!near) {
                 float reach=cloudReach(p);
-                if(reach>.5*ds) { t+=reach; continue; }
-                near=true; before=0;
+                if(reach>.5*ds) { before=float2(t,reach); t+=max(reach,least); continue; }
+                near=true;
             }
             CloudHere here=cloudAt(p,max(coarse*t,.012)); // The finest billows cost most and hardly move the front.
             if(here.loss>.02) {
                 inside=true;
                 // Close in on the front with all its detail. A straight line between the two places would paint rings.
                 float2 a=before, b=float2(t,min(here.gap,-.0005));
+                // A long step may have gone through the front and into something behind it.
+                int parts=a.y>0. ? min(8,int(ceil((t-a.x)/(1.2*ds)))) : 1; float part=(t-a.x)/parts;
+                [loop] for(int k=1;k<parts;++k) {
+                    float m=b.x-part*(parts-k); CloudHere there=cloudAt(cloudOn(h,eye,d,m),max(coarse*m,.012));
+                    if(there.loss>.02) { b=float2(m,min(there.gap,-.0005)); break; }
+                    a=float2(m,max(there.gap,.0005));
+                }
                 if(a.y>0.) [loop] for(int k=0;k<3;++k) {
                     float m=lerp(a.x,b.x,clamp(a.y/(a.y-b.y),.15,.85));
                     here=cloudAt(cloudOn(h,eye,d,m),max(foot*m,.001));
@@ -137,7 +145,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
                 t=b.x;
                 break;
             }
-            before=float2(t,here.gap); t+=max(.7*ds,.8*here.gap);
+            before=float2(t,here.gap); t+=max(least,.8*here.gap);
             near=here.gap<.3;
         }
         if(!inside) break;
