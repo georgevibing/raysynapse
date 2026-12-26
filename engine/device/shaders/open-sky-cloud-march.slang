@@ -124,7 +124,9 @@ float3 cloudShafts(float h,float2 eye,float3 d,float end) {
 // `foot`: width of what the ray stands for at one kilometre. `falls`: the rain along the ray.
 CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps,RainRay falls) {
     float range=lamp.march.z, c=dot(d,lamp.toLight.xyz);
-    CloudLook look=cloudLook(c);
+    CloudLook look=cloudLook(c); float peak=cloudPeak(c);
+    // SkyLook::silver. Only what goes on forward gets it, and of that only what has turned once or twice: the rims.
+    [branch] if(sky.cloudShade.w!=1.) { float rim=lerp(1.,sky.cloudShade.w,pow(look.along,16.)); look.once*=rim; look.twice*=rim; peak*=sky.cloudShade.w; }
     float2 l=cloudLevels();
     float left=1., t=span.x, first=1e4, weights=0., places=0., flash=0.;
     float3 light=0, behind=0, source=0; float since=0.; float3 front=0, rest=0; // Place, weight and fold of the first half kilometre of cloud, and of what is seen behind it.
@@ -181,10 +183,16 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             float up=saturate((q.y-l.x)/(l.y-l.x));
             float tilt=clamp(((sky.ground.w+h)*sun.y+s*c)/(sky.ground.w+q.y),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w);
-            source=CLOUD_AUREOLE*beam*cloudGlow(look,own,all,slope,abs(tilt),beyond.w);
+            float glow=cloudGlow(look,own,all,slope,abs(tilt),beyond.w);
+            // The look of a game, see render::SkyLook. A real sky takes none of these ways, so no bit of it changes.
+            [branch] if(any(sky.cloudColor.rgb!=1.)) beam*=sky.cloudColor.rgb;
+            [branch] if(sky.cloudColor.w!=1.) glow*=pow(clamp(glow/cloudGlow(look,.5,all,1.,abs(tilt),1.),1e-4,1.),sky.cloudColor.w-1.);
+            source=CLOUD_AUREOLE*beam*glow;
             behind=beam*beyond.w;
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
-            source+=lerp(skylightAt(1,up),skylightAt(0,up),around.z);
+            float3 even=lerp(skylightAt(1,up),skylightAt(0,up),around.z);
+            [branch] if(any(sky.cloudShade.rgb!=1.)) even*=sky.cloudShade.rgb;
+            source+=even;
             light+=w*source;
             continue;
         }
@@ -242,7 +250,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
     CloudRay o;
     // A ray that ran out of light early lets nothing through.
     o.left=left<.01 ? 0. : (left-.01)/.99;
-    light+=behind*cloudPeak(c)*o.left*(1.-o.left);
+    light+=behind*peak*o.left*(1.-o.left);
     // Rain hangs before the clouds for all who stand below them, and behind them for all who fly above.
     [branch] if(falls.left<1.) {
         float hidden=1.-falls.left, seen=falls.behind ? o.left : 1.;
