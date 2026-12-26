@@ -9,8 +9,11 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <iterator>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace engine::gpu::d3d12 {
 
@@ -47,58 +50,143 @@ class ClusterPass {
         indexed = argument(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
     }
     [[nodiscard]] bool ready() const { return root != nullptr; }
+    void edited() { poolPause = listPause = 0; } // The scene changed, so there may be memory again.
     [[nodiscard]] const clusters::Room& lists() const { return room; }
     // The most objects of a first queue.
     [[nodiscard]] unsigned queue() const { return clusters::Room(growth.most).queue; }
     // Without the clusters themselves.
     [[nodiscard]] UINT64 bytes() const {
         UINT64 sum = 0;
-        for (auto* r : {tree.Get(), counters.Get(), items.Get(), drawn.Get(), args.Get(), indices.Get()})
+        for (auto* r : {tree.Get(), counters.Get(), items.Get(), drawn.Get(), args.Get(), indices.Get(), longest.Get()})
             sum += r ? r->GetDesc().Width : 0;
         return sum;
     }
 
-    // Upload what changed and the lists of this frame. The flight is idle. `constants` has its views. Every buffer
-    // starts the list in COMMON. `seen` is the pyramid of this view, which lies at `farthest`.
-    void begin(Context& context, List& list, UINT slot, UINT flight, clusters::Store& store, const clusters::Lists& lists,
-               clusters::Constants& constants, glm::uvec2 pixels, unsigned samples, bool reversed, const pyramid::Seen& seen, GpuAddress farthest) {
-        const bool cut = !seen.fresh;
+    // Before a view counts on clusters: memory for those of `store`, and for lists that hold up to `seeds` objects of the
+    // view, whose clusters have about `detail` triangles. False when there is too little. Everything that is there stays.
+    // The shadow pages may draw clusters where the view has none, so the shortest lists are always there.
+    // `early` is for a frame that brings the first pieces and draws none. It makes what they need, the next one the
+    // longest list, and the first one after that the rest, so that no frame pays for all of it. See begun(). Where one of
+    // them finds no memory the tree and the pool stay for the next try, and the longest list goes.
+    [[nodiscard]] bool reserve(Context& context, const clusters::Store& store, glm::uvec2 pixels, std::uint64_t detail, std::size_t seeds, bool early) {
+        const auto fits = [&](Resource& at, UINT64 bytes, const wchar_t* name, bool written) {
+            if (at && at->GetDesc().Width >= bytes)
+                return true;
+            auto longer = make(context, bytes, name, written);
+            if (!longer)
+                return false;
+            replace(at, std::move(longer));
+            return true;
+        };
+        const bool again = tree != nullptr;
+        // The store sends all of a longer tree again. The next frame brings over what a pool held before.
+        if (!fits(tree, store.treeBytes(), L"Cluster trees", false) || !deepen(context, store.poolBytes()))
+            return false;
+        const auto before = growth.before(0, seeds, detail, pixels), least = growth.least(seeds);
+        if (early && !store.askBytes()) {
+            if (again && !begun())
+                for (const auto triangles : {before, least})
+                    if (!longest)
+                        longest = corners(context, triangles);
+            return !again || begun();
+        }
+        const bool all = fits(counters, 4ull * clusters::Room::counters() + store.askBytes(), L"Cluster counters", true) &&
+                         fits(args, 4ull * clusters::Room::arguments(), L"Cluster draws", true) &&
+                         (indices || widen(context, before) || widen(context, least)) && lengthen(context, seeds);
+        if (!all)
+            longest = nullptr;
+        return all;
+    }
+    // Whether the longest list is there, so that a frame can make the rest and draw.
+    [[nodiscard]] bool begun() const { return indices || longest; }
+    // After reserve(), and while the frame still chooses what draws from clusters: how many objects a first queue can
+    // take, of the `seeds` that a turn may want. Where longer lists find no memory it asks again after `pause` frames.
+    [[nodiscard]] unsigned holds(Context& context, std::size_t seeds, unsigned pause) {
+        if (!listPause && !lengthen(context, seeds))
+            listPause = pause;
+        return room.queue;
+    }
+    // After reserve(), and before the list of the frame opens, which without memory could not close: read what the flight
+    // left, which is idle, and make room for what this frame uploads. Where a longer pool finds no memory the pages stay
+    // away. Without memory for longer lists the clusters get coarser. Both ask again after `pause` frames. What is left to
+    // throw for lack of memory is the upload and the readback. Those are ordinary memory, and the frame has not begun.
+    void prepare(Context& context, UINT slot, UINT flight, clusters::Store& store, const clusters::Lists& lists, glm::uvec2 pixels, unsigned pause) {
         auto& eye = eyes[slot];
         auto& now = eye.flights[flight];
-        if (now.results) {
+        if (now.asked) { // It drew clusters.
             const Mapping mapped(*now.results.Get(), {0, sizeof(eye.last) + now.askBytes});
             std::memcpy(eye.last.data(), mapped.data(), sizeof(eye.last));
-            if (now.askBytes && now.asked)
-                store.asked({reinterpret_cast<const unsigned*>(mapped.data() + sizeof(eye.last)), std::size_t(now.askBytes / 4)});
+            if (now.askBytes)
+                store.asked({reinterpret_cast<const unsigned*>(mapped.data() + sizeof(eye.last)), std::size_t(now.askBytes / 4)}, slot);
             for (unsigned turn = 0; turn < clusters::TURNS; ++turn)
                 if (turn != clusters::PICTURE && !now.turns[turn].seedBytes) // It did not run.
                     eye.last[turn] = {};
         }
         now.retired.clear();
         now.turns = {};
-        store.turn(clusters::PACE);
+        poolPause -= poolPause > 0, listPause -= listPause > 0;
+        store.turn(clusters::PACE, [&](std::uint64_t bytes) {
+            if (!poolPause && !deepen(context, bytes))
+                poolPause = pause;
+            return !poolPause;
+        });
+        // All copies of this frame are there now. One outside its buffer would cost the device.
+        for (const auto& c : store.copies)
+            if (auto* const to = (c.pool ? pool : tree).Get(); !to || c.to + c.bytes.size() > to->GetDesc().Width)
+                throw std::logic_error("The clusters of mesh " + std::to_string(c.mesh) + " lie outside their buffer");
         now.askBytes = store.askBytes();
+        if (now.askBytes)
+            store.looks();
         now.asked = false;
-        const bool moved = fit(context, list, now, eye, store, lists, pixels);
-        eye.farthest = farthest;
-        constants.mips = seen.mips;
-        constants.before = seen.before;
-
-        const auto aligned = [](UINT64 n) { return (n + 255) & ~UINT64(255); };
-        const auto entryBytes = lists.entries.size() * sizeof(clusters::Entry);
-        UINT64 bytes = aligned(entryBytes);
+        std::size_t seeds = 0;
+        UINT64 bytes = aligned(lists.entries.size() * sizeof(clusters::Entry)) + aligned(lists.bodies.rows.size() * sizeof(glm::vec4)) + aligned(now.askBytes);
         for (unsigned turn = 0; turn < lists.turns(); ++turn) {
             const auto& part = lists.parts[turn];
-            lists.start(start[turn], turn, turn == clusters::PICTURE ? clusters::coarser(eye.last[turn], room, part.seeds.size()) : part.error, cut);
-            bytes += aligned(sizeof(constants)) + aligned(part.seeds.size() * sizeof(glm::uvec4)) + aligned(4 * start[turn].size());
+            seeds = (std::max)(seeds, part.seeds.size());
+            bytes += aligned(sizeof(clusters::Constants)) + aligned(part.seeds.size() * sizeof(glm::uvec4)) + aligned(4 * clusters::Lists::counters(part));
         }
         for (const auto& c : store.copies)
             bytes += aligned(c.bytes.size());
-        bytes += aligned(now.askBytes);
+        if (lists.active()) {
+            auto triangles = growth.before(guessed ? room.triangles : 0, seeds, lists.detail, pixels);
+            if (guessed)
+                for (unsigned turn = 0; turn < clusters::TURNS; ++turn)
+                    triangles = (std::max)(triangles, growth.saw(eye.last[turn], room, turn));
+            if (triangles > room.triangles && !listPause && !widen(context, triangles))
+                listPause = pause;
+            if (seeds > room.queue)
+                throw std::logic_error("A view has more objects with clusters than holds() said");
+            guessed = true;
+        }
         if (!now.upload || now.upload->GetDesc().Width < bytes)
             now.upload = context.buffer((std::max)(bytes, UINT64(1) << 20), D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
                                         L"Cluster lists");
-        bool pooled = moved;
+        if (!now.results || now.results->GetDesc().Width < sizeof(eye.last) + now.askBytes)
+            now.results = context.buffer(sizeof(eye.last) + now.askBytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Cluster counts");
+    }
+    // Upload the pages that came and the lists of this frame, after prepare(). `constants` has its views. Every buffer
+    // starts the list in COMMON. `seen` is the pyramid of this view, which lies at `farthest`. A frame that draws
+    // nothing from clusters brings pages in all the same.
+    void begin(List& list, UINT slot, UINT flight, const clusters::Store& store, const clusters::Lists& lists,
+               clusters::Constants& constants, glm::uvec2 pixels, unsigned samples, bool reversed, const pyramid::Seen& seen, GpuAddress farthest) {
+        const bool cut = !seen.fresh;
+        auto& eye = eyes[slot];
+        auto& now = eye.flights[flight];
+        eye.farthest = farthest;
+        constants.mips = seen.mips;
+        constants.before = seen.before;
+        const auto entryBytes = lists.entries.size() * sizeof(clusters::Entry), bodyBytes = lists.bodies.rows.size() * sizeof(glm::vec4);
+        for (unsigned turn = 0; turn < lists.turns(); ++turn) {
+            const auto& part = lists.parts[turn];
+            lists.start(start[turn], turn, turn == clusters::PICTURE ? clusters::coarser(eye.last[turn], room, part.seeds.size()) : part.error, cut);
+        }
+        bool pooled = former != nullptr, treed = entryBytes || bodyBytes;
+        if (former) {
+            list.CopyBufferRegion(pool.Get(), 0, former.Get(), 0, former->GetDesc().Width);
+            // The copies of this frame may write over parts of it.
+            transition(list, *pool.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            transition(list, *pool.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+        }
         {
             const Mapping mapped(*now.upload.Get());
             UINT64 at = 0;
@@ -123,21 +211,28 @@ class ClusterPass {
             }
             for (const auto& c : store.copies) {
                 send(c.pool ? *pool.Get() : *tree.Get(), c.to, c.bytes.data(), c.bytes.size());
-                pooled |= c.pool;
+                (c.pool ? pooled : treed) = true;
             }
-            store.copies.clear();
             send(*tree.Get(), 0, lists.entries.data(), entryBytes);
+            send(*tree.Get(), entryBytes, lists.bodies.rows.data(), bodyBytes);
             if (now.askBytes) { // Nobody has looked for a page yet.
                 std::memset(mapped.data() + at, 0, std::size_t(now.askBytes));
                 list.CopyBufferRegion(counters.Get(), 4ull * clusters::Room::counters(), now.upload.Get(), at, now.askBytes);
                 at += aligned(now.askBytes);
             }
         }
-        transition(list, *tree.Get(), entryBytes ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON, READABLE);
+        transition(list, *tree.Get(), treed ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON, READABLE);
         transition(list, *pool.Get(), pooled ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON, READABLE);
-        if (!now.results || now.results->GetDesc().Width < sizeof(eye.last) + now.askBytes)
-            now.results = context.buffer(sizeof(eye.last) + now.askBytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Cluster counts");
         opened = false;
+    }
+    // The graphics card got the frame that begin() recorded. Until then what it uploads waits for one that gets there.
+    void committed(UINT slot, UINT flight, clusters::Store& store) {
+        store.copies.clear();
+        if (former)
+            replaced.push_back(std::move(former));
+        auto& retired = eyes[slot].flights[flight].retired;
+        retired.insert(retired.end(), std::make_move_iterator(replaced.begin()), std::make_move_iterator(replaced.end()));
+        replaced.clear();
     }
     // Pick what a turn draws. The draws of the turn before must be in the list already. The picture is the last one.
     void pick(List& list, UINT slot, UINT flight, unsigned turn, GpuAddress instances) {
@@ -206,6 +301,7 @@ class ClusterPass {
     // Root views for the vertex programs.
     [[nodiscard]] GpuAddress drawnAddress() const { return drawn->GetGPUVirtualAddress(); }
     [[nodiscard]] GpuAddress poolAddress() const { return pool->GetGPUVirtualAddress(); }
+    [[nodiscard]] GpuAddress treeAddress() const { return tree->GetGPUVirtualAddress(); }
     // The counters of the last finished frame of a view.
     [[nodiscard]] const clusters::Counts& last(UINT slot) const { return eyes[slot].last; }
 
@@ -222,7 +318,7 @@ class ClusterPass {
         Resource upload, results;
         std::array<Source, clusters::TURNS> turns;
         UINT64 askBytes = 0; // Of the pages that its views looked for, behind the counters.
-        bool asked = false;
+        bool asked = false; // Its counters are there once it has finished.
         std::vector<Resource> retired; // Read by frames up to this one.
     };
     struct Eye {
@@ -230,46 +326,52 @@ class ClusterPass {
         std::array<Flight, FRAME_COUNT> flights;
         clusters::Counts last{};
     };
-    // Make the buffers as long as this frame needs. Returns whether the clusters moved to a new one, which is then
-    // in COPY_DEST.
-    bool fit(Context& context, List& list, Flight& now, const Eye& eye, const clusters::Store& store, const clusters::Lists& lists, glm::uvec2 pixels) {
-        const auto own = [&](Resource& at, UINT64 bytes, const wchar_t* name, bool written = true) {
-            if (at)
-                now.retired.push_back(std::move(at));
-            at = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, name,
-                                written ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE);
-        };
-        if (!counters || counters->GetDesc().Width < 4ull * clusters::Room::counters() + now.askBytes)
-            own(counters, 4ull * clusters::Room::counters() + now.askBytes, L"Cluster counters");
-        if (!args) {
-            own(args, 4ull * clusters::Room::arguments(), L"Cluster draws");
-        }
-        std::size_t seeds = 0;
-        for (const auto& part : lists.parts)
-            seeds = (std::max)(seeds, part.seeds.size());
-        auto triangles = growth.before(indices ? room.triangles : 0, seeds, lists.detail, pixels);
-        if (indices)
-            for (unsigned turn = 0; turn < clusters::TURNS; ++turn)
-                triangles = (std::max)(triangles, growth.saw(eye.last[turn], room, turn));
-        if (!indices || triangles > room.triangles) {
-            room = clusters::Room(triangles);
-            own(items, UINT64(clusters::ITEM_BYTES) * room.items(), L"Cluster queues");
-            own(drawn, UINT64(clusters::DRAWN_BYTES) * room.drawn, L"Drawn clusters");
-            own(indices, 12ull * room.triangles, L"Cluster triangles");
-        }
-        if (!tree || tree->GetDesc().Width < store.treeBytes()) // The store sends all of it again.
-            own(tree, store.treeBytes(), L"Cluster trees", false);
-        const auto held = pool ? pool->GetDesc().Width : 0;
-        if (held >= store.poolBytes())
+    [[nodiscard]] static UINT64 aligned(UINT64 bytes) { return (bytes + 255) & ~UINT64(255); }
+    [[nodiscard]] static Resource make(Context& context, UINT64 bytes, const wchar_t* name, bool written) {
+        return context.tryBuffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, name,
+                                 written ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE);
+    }
+    // Frames on their way may still read the one from before.
+    void replace(Resource& at, Resource longer) {
+        if (at)
+            replaced.push_back(std::move(at));
+        at = std::move(longer);
+    }
+    [[nodiscard]] static Resource corners(Context& context, unsigned triangles) {
+        return make(context, 12ull * triangles, L"Cluster triangles", true);
+    }
+    // Lists for so many triangles. All of them or none, because they share `room`.
+    [[nodiscard]] bool widen(Context& context, unsigned triangles) {
+        const clusters::Room wanted(triangles);
+        auto queues = make(context, UINT64(clusters::ITEM_BYTES) * wanted.items(), L"Cluster queues", true);
+        auto shown = make(context, UINT64(clusters::DRAWN_BYTES) * wanted.drawn, L"Drawn clusters", true);
+        const bool there = longest && longest->GetDesc().Width >= 12ull * wanted.triangles;
+        auto written = there ? longest : corners(context, wanted.triangles);
+        if (!queues || !shown || !written)
             return false;
-        own(pool, store.poolBytes(), L"Clusters", false);
-        if (held) {
-            list.CopyBufferRegion(pool.Get(), 0, now.retired.back().Get(), 0, held);
-            // The copies of this frame may write over parts of it.
-            transition(list, *pool.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            transition(list, *pool.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
-        }
-        return held != 0;
+        replace(items, std::move(queues));
+        replace(drawn, std::move(shown));
+        replace(indices, std::move(written));
+        longest = nullptr; // No frame has read it, so one that is too short can go.
+        room = wanted;
+        return true;
+    }
+    // Whether a first queue holds `seeds`, or as many of them as one can, now or with longer lists.
+    [[nodiscard]] bool lengthen(Context& context, std::size_t seeds) {
+        seeds = (std::min)(seeds, std::size_t(queue()));
+        return seeds <= room.queue || widen(context, growth.before(room.triangles, seeds, 0, {})) || widen(context, growth.least(seeds));
+    }
+    [[nodiscard]] bool deepen(Context& context, UINT64 bytes) {
+        if (!bytes || (pool && pool->GetDesc().Width >= bytes)) // None of the meshes has found room.
+            return true;
+        auto deeper = make(context, bytes, L"Clusters", false);
+        if (!deeper)
+            return false;
+        if (former) // No frame has filled the last one yet.
+            replace(pool, std::move(deeper));
+        else
+            former = std::exchange(pool, std::move(deeper));
+        return true;
     }
     // Keep the counters of a turn for the processor.
     void report(List& list, const Flight& now, unsigned turn) const {
@@ -337,8 +439,13 @@ class ClusterPass {
     ComPtr<ID3D12CommandSignature> dispatch, indexed;
     Pipeline records, groups, later, step, plan, next, retry, bins, write, draws;
     Resource tree, pool, counters, items, drawn, args, indices;
+    Resource longest; // The triangles of the first lists, until widen() takes them.
+    Resource former;                // The pool whose pages the next frame brings over.
+    std::vector<Resource> replaced; // Since the last frame that reached the graphics card.
     clusters::Room room{0};
     clusters::Growth growth;
+    unsigned poolPause = 0, listPause = 0; // Frames until it asks for a longer pool and longer lists again.
+    bool guessed = false; // The first frame has said how long its lists may get.
     std::array<Eye, SLOTS> eyes;
     std::array<std::vector<UINT>, clusters::TURNS> start;
     bool opened = false; // The lists were used in this frame.

@@ -276,7 +276,7 @@ class Shards {
 //
 // A node without a model gets a body only when it has a collider or a trigger: a box of twice its scale, which is what
 // a cube-shaped empty shows in Blender.
-enum class Collider { none, mesh, hull, box };
+enum class Collider { none, mesh, hull, box, cylinder };
 struct LevelRules {
     Collider collider = Collider::mesh; // For nodes with a model that say nothing.
     Id layer{};
@@ -431,8 +431,10 @@ class LevelBodies {
                 collider = Collider::hull;
             else if (says == "box")
                 collider = Collider::box;
+            else if (says == "cylinder")
+                collider = Collider::cylinder;
             else if (!says.empty())
-                throw wrong("has the collider \"" + says + "\". It can be mesh, hull, box or none");
+                throw wrong("has the collider \"" + says + "\". It can be mesh, hull, box, cylinder or none");
             if (collider == Collider::none)
                 continue;
             if (node.model < 0)
@@ -444,6 +446,8 @@ class LevelBodies {
             plan.body.at = stand.pose.at;
             plan.body.turn = stand.pose.turn;
             plan.scale = stand.scale;
+            if (collider == Collider::cylinder && std::abs(std::abs(plan.scale.x) - std::abs(plan.scale.z)) > 1e-3f * std::abs(plan.scale.x))
+                collider = Collider::hull; // An oval is no cylinder.
             plan.shape = kindOf(node.model, collider);
             plans.push_back(std::move(plan));
         }
@@ -469,7 +473,7 @@ class LevelBodies {
             }
             try {
                 const auto model = trianglesOf(file->scene(std::size_t(kind.model)));
-                kind.shape = kind.collider == Collider::mesh ? mesh(model) : kind.collider == Collider::hull ? hull(model) : box(model);
+                kind.shape = kind.collider == Collider::mesh ? mesh(model) : kind.collider == Collider::hull ? hull(model) : kind.collider == Collider::cylinder ? cylinder(model) : box(model);
             } catch (const std::invalid_argument& error) {
                 throw std::invalid_argument(std::string(error.what()) + " (the model " + file->models[std::size_t(kind.model)].name + " of the level)");
             }

@@ -24,7 +24,7 @@ class HiddenPass {
         return nullptr;
     }
     // With `later` the browser compiles in the background. Draw nothing before arrived().
-    void create(const wgpu::Device& device, const ComputePrograms::Load& load, bool later) {
+    void create(const Device& device, const ComputePrograms::Load& load, bool later) {
         using namespace wgpu;
         gpu = device;
         programs.begin(device, later);
@@ -76,12 +76,11 @@ class HiddenPass {
         plan.expect(eye.shown, guess);
         now = {slot, plan.words()};
         count = unsigned(plan.boxes.size());
-        // The queue keeps an old buffer until its last frame has run.
         const auto fit = [&](wgpu::Buffer& at, std::uint64_t bytes, BufferUsage more) {
             if (at && at.GetSize() >= bytes)
                 return;
             const wgpu::BufferDescriptor desc{.label = "Occlusion culling", .usage = BufferUsage::Storage | more, .size = (bytes + bytes / 2 + 3) & ~std::uint64_t(3)};
-            at = gpu.CreateBuffer(&desc);
+            gpu.replace(at, gpu.CreateBuffer(&desc));
             for (auto& each : eyes)
                 each.pyramid = nullptr;
             counting = nullptr;
@@ -154,7 +153,7 @@ class HiddenPass {
     };
     // The bits of what showed, then the counts. A frame fills as much as it has objects.
     using Results = std::array<unsigned, gpu::hidden::MOST / 32 + 1 + gpu::hidden::COUNTS>;
-    wgpu::Device gpu;
+    Device gpu;
     ComputePrograms programs;
     ComputeKind tests, counts, writes;
     wgpu::ComputePipeline test, start, draws;

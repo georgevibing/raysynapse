@@ -35,7 +35,7 @@ class SkinPass {
         return setup && setup->vertices() ? setup->profile(packedMotion, firstPackedDraw) : render::SkinProfile{};
     }
 
-    void create(const wgpu::Device& device, const wgpu::Queue&, const wgpu::ShaderModule& module,
+    void create(const Device& device, const wgpu::Queue&, const wgpu::ShaderModule& module,
                 const render::Skinning& skinning, const render::Scene& scene, bool retainPositions) {
         using namespace wgpu;
         skinning.associate(scene);
@@ -72,9 +72,10 @@ class SkinPass {
 
     // Records one dispatch and a copy into the vertex stream before scene
     // passes and returns true. An unchanged still pose records nothing and
-    // keeps the last submitted result.
+    // keeps the last submitted result. Vertices outside `need` keep an old pose.
     bool encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder,
-                const wgpu::Buffer& destination, size_t offset, render::SkinProfile job, bool reset, bool shared) {
+                const wgpu::Buffer& destination, size_t offset, render::SkinProfile job, bool reset, bool shared,
+                const render::SkinNeed& need) {
         if (!setup)
             throw std::invalid_argument("Invalid skinning frame");
         const auto bytes = size_t(job.count) * sizeof(render::Vertex);
@@ -82,7 +83,7 @@ class SkinPass {
         if (offset > extent || offset % sizeof(render::Vertex) || bytes > extent - offset)
             throw std::invalid_argument("Invalid skinning target");
         // A cut on one camera must not erase the other cameras' shared pose.
-        const auto plan = history.plan(*setup, job, reset && !(retained && shared), retained && job.count <= capacity);
+        const auto plan = history.plan(*setup, job, reset && !(retained && shared), retained && job.count <= capacity, &need);
         if (!plan.dispatch)
             return false;
         sync(queue, plan.current.size_bytes() * 2, plan.runs.size());
@@ -91,8 +92,9 @@ class SkinPass {
         queue.WriteBuffer(palette, 0, plan.current.data(), half);
         if (!plan.prior.empty())
             queue.WriteBuffer(palette, half, plan.prior.data(), half);
-        job.motion |= plan.readPosed ? 2u : 0u;
+        const auto motion = job.motion;
         for (size_t i = 0; i < plan.runs.size(); ++i) {
+            job.motion = motion | (i < plan.kept ? 2u : 0u);
             job.first = plan.runs[i].first, job.count = plan.runs[i].count;
             std::memcpy(profiles.data() + i * profileStride, &job, sizeof(job));
         }
@@ -114,7 +116,7 @@ class SkinPass {
     void committed() { history.committed(); }
 
   private:
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::Limits limits;
     size_t capacity{}, paletteBytes{}; // Vertices the buffers hold.
     uint64_t seen{};
@@ -148,12 +150,12 @@ class SkinPass {
         bool rebind = groups.empty();
         if (runs * profileStride > profiles.size()) {
             profiles.resize(std::bit_ceil(runs) * profileStride);
-            profileBuffer = allocate(BufferUsage::Uniform | BufferUsage::CopyDst, profiles.size());
+            gpu.replace(profileBuffer, allocate(BufferUsage::Uniform | BufferUsage::CopyDst, profiles.size()));
             rebind = true;
         }
         if (rows > paletteBytes) {
             paletteBytes = std::bit_ceil(rows);
-            palette = allocate(BufferUsage::Storage | BufferUsage::CopyDst, paletteBytes);
+            gpu.replace(palette, allocate(BufferUsage::Storage | BufferUsage::CopyDst, paletteBytes));
             rebind = true;
         }
         if (!synced || seen != setup->layout() || count > capacity) {
@@ -166,9 +168,9 @@ class SkinPass {
                 // Written whole from the CPU copy. A copy between buffers would run after the
                 // queue writes below and put old rows over new ones.
                 const auto data = BufferUsage::Storage | BufferUsage::CopyDst;
-                source = allocate(data, uint64_t(size) * sizeof(render::Vertex));
-                influences = allocate(data, uint64_t(size) * sizeof(render::SkinInfluence));
-                output = allocate(BufferUsage::Storage | BufferUsage::CopySrc, uint64_t(size) * sizeof(render::Vertex));
+                gpu.replace(source, allocate(data, uint64_t(size) * sizeof(render::Vertex)));
+                gpu.replace(influences, allocate(data, uint64_t(size) * sizeof(render::SkinInfluence)));
+                gpu.replace(output, allocate(BufferUsage::Storage | BufferUsage::CopySrc, uint64_t(size) * sizeof(render::Vertex)));
                 capacity = size;
                 rebind = whole = true;
             }

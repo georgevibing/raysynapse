@@ -57,6 +57,14 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND TARGET engine-assets AND TARGET en
                             "${RAYSYNAPSE_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/engine/animation/level-tests.mjs"
                     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
             endif()
+            if(TARGET engine-body-tests)
+                # Models that follow joints, with simpler versions and clusters.
+                add_test(
+                    NAME body-import-tests
+                    COMMAND "${CMAKE_COMMAND}" -E env "RAYSYNAPSE_BODY_TESTS=$<TARGET_FILE:engine-body-tests>"
+                            "${RAYSYNAPSE_NODE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/engine/animation/body-tests.mjs"
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+            endif()
         endif()
     endif()
 endif()

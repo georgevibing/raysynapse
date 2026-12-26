@@ -78,7 +78,7 @@ test('draws of one mesh share its triangles in the file', () => {
 });
 
 // A model whose sheet is solid, blended or on a moving node, through the importer that games use.
-async function imported(folder, name, { alpha = 'OPAQUE', moving = false } = {}) {
+async function imported(folder, name, { alpha = 'OPAQUE', moving = false, ...options } = {}) {
   const { vertex, index } = sheet(32), doc = new Document(), buffer = doc.createBuffer(), n = vertex.length / 16;
   const part = (from, size) => Float32Array.from({ length: n * size }, (_, i) => vertex[Math.floor(i / size) * 16 + from + (i % size)]);
   const attribute = (type, data) => doc.createAccessor().setType(type).setArray(data).setBuffer(buffer);
@@ -93,17 +93,23 @@ async function imported(folder, name, { alpha = 'OPAQUE', moving = false } = {})
   }
   const input = join(folder, name + '.glb'), output = join(folder, name + '.pack');
   await new NodeIO().write(input, doc);
-  await importModel(input, output);
+  await importModel(input, output, options);
   return readFileSync(output).includes(Buffer.from([...Buffer.from('LODS'), 1, 0, 0, 0, 0, 0, 0, 0]));
 }
 
-test('an imported static model has simpler versions, a blended or animated one has none', async () => {
+test('an imported model has simpler versions, a blended one has none', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'simpler-'));
   try {
     assert(await imported(folder, 'solid'));
     assert(await imported(folder, 'leaf', { alpha: 'MASK' }));
     assert(!(await imported(folder, 'glass', { alpha: 'BLEND' })));
-    assert(!(await imported(folder, 'lift', { moving: true })));
+    assert(await imported(folder, 'lift', { moving: true }));
+    // Asked to stay small, still and moving models hold their own triangles alone, even where clusters are asked for.
+    for (const moving of [false, true]) {
+      const name = `small-${moving}`;
+      assert(!(await imported(folder, name, { moving, detail: false, virtualGeometry: true })));
+      assert(!readFileSync(join(folder, name + '.pack')).includes('CLUS'));
+    }
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

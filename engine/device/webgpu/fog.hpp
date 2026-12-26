@@ -20,7 +20,7 @@ class FogPass {
     static constexpr auto COMPUTE = wgpu::ShaderStage::Compute;
 
     // The scene of a pipeline without volumetric fog reads this header, which says off.
-    static wgpu::Buffer offHeader(const wgpu::Device& gpu) {
+    static wgpu::Buffer offHeader(const Device& gpu) {
         const wgpu::BufferDescriptor desc{.label = "Fog off",
                                           .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst,
                                           .size = gpu::detail::fogHeaderWords * 4};
@@ -30,7 +30,7 @@ class FogPass {
     struct Modules {
         wgpu::ShaderModule inject, temporal, integrate, skyVs, skyPs;
     };
-    void create(const wgpu::Device& device, const Modules& modules, const wgpu::BindGroupLayout& scene, bool pages,
+    void create(const Device& device, const Modules& modules, const wgpu::BindGroupLayout& scene, bool pages,
                 unsigned samples, unsigned pixels, unsigned depth) {
         using namespace wgpu;
         Limits limits;
@@ -262,7 +262,7 @@ class FogPass {
         unsigned parity = 0, cut = 0;
         bool stored = false; // The last frame wrote its result to the history buffers.
     };
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::BindGroupLayout injectLayout, temporalLayout, integrateLayout;
     wgpu::ComputePipeline inject, temporal, integrate;
     wgpu::RenderPipeline sky;

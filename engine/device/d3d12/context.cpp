@@ -481,13 +481,21 @@ UINT64 Context::allocated() const {
 
 Resource Context::create(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
                          std::wstring_view label, const D3D12_CLEAR_VALUE* clear) const {
+    auto result = tryCreate(desc, state, heap, label, clear);
+    check(result ? S_OK : E_OUTOFMEMORY, "Create GPU resource");
+    return result;
+}
+
+Resource Context::tryCreate(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
+                            std::wstring_view label, const D3D12_CLEAR_VALUE* clear) const {
     Resource result;
     D3D12_HEAP_PROPERTIES props{};
     props.Type = heap;
     props.CreationNodeMask = props.VisibleNodeMask = 1;
-    check(gpu->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, state, clear,
-                                       IID_PPV_ARGS(&result)),
-          "Create GPU resource");
+    const auto made = gpu->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, state, clear, IID_PPV_ARGS(&result));
+    if (made == E_OUTOFMEMORY)
+        return {};
+    check(made, "Create GPU resource");
     const std::wstring title(label);
     check(result->SetName(title.c_str()), "Label GPU resource");
     if (followed)
@@ -584,6 +592,11 @@ D3D12_RESOURCE_DESC bufferDesc(UINT64 bytes, D3D12_RESOURCE_FLAGS flags) {
 Resource Context::buffer(UINT64 bytes, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
                          std::wstring_view label, D3D12_RESOURCE_FLAGS flags) const {
     return create(bufferDesc(bytes, flags), state, heap, label);
+}
+
+Resource Context::tryBuffer(UINT64 bytes, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
+                            std::wstring_view label, D3D12_RESOURCE_FLAGS flags) const {
+    return tryCreate(bufferDesc(bytes, flags), state, heap, label);
 }
 
 ComPtr<ID3D12CommandAllocator> Context::allocator() const {

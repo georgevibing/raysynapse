@@ -44,25 +44,35 @@ class DepthPyramid {
             sum += eye.texels ? eye.texels->GetDesc().Width : 0;
         return sum;
     }
-    // Once for each frame of a view, before anything reads it. `vp` is the camera of this frame.
-    pyramid::Seen begin(Context& context, List& list, UINT slot, glm::uvec2 pixels, bool reversed, const glm::mat4& vp, bool cut) {
+    // Its memory for a view of this size. False when there is too little.
+    [[nodiscard]] bool reserve(Context& context, UINT slot, glm::uvec2 pixels) {
         auto& eye = eyes[slot];
-        if (eye.pixels != pixels) {
-            if (eye.texels)
-                context.drain();
-            eye.shape = pyramid::Pyramid(pixels);
-            eye.texels = context.buffer(4ull * eye.shape.texels, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+        if (eye.texels && eye.pixels == pixels)
+            return true;
+        const pyramid::Pyramid shape(pixels);
+        auto texels = context.tryBuffer(4ull * shape.texels, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                         L"Farthest depth", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            const pyramid::Constants constants{{glm::vec2(pixels), reversed ? 1.f : 0.f, 0}, eye.shape.mips};
-            eye.constants = context.buffer(512, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Depth pyramid");
+        auto constants = context.tryBuffer(512, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Depth pyramid");
+        if (!texels || !constants)
+            return false;
+        if (eye.texels)
+            context.drain();
+        eye = {std::move(texels), std::move(constants), shape, pixels, eye.before};
+        return true;
+    }
+    // Once for each frame of a view, after reserve() and before its list opens. `vp` is the camera of this frame.
+    [[nodiscard]] pyramid::Seen begin(UINT slot, bool reversed, const glm::mat4& vp, bool cut) {
+        auto& eye = eyes[slot];
+        if (std::exchange(eye.empty, false)) {
+            const pyramid::Constants constants{{glm::vec2(eye.pixels), reversed ? 1.f : 0.f, 0}, eye.shape.mips};
             const Mapping mapped(*eye.constants.Get());
             std::memcpy(mapped.data(), &constants, sizeof(constants));
-            eye.pixels = pixels;
             cut = true;
         }
-        transition(list, *eye.texels.Get(), D3D12_RESOURCE_STATE_COMMON, READABLE);
         return {eye.shape.mips, std::exchange(eye.before, vp), !cut};
     }
+    // In the list, before anything reads it.
+    void open(List& list, UINT slot) const { transition(list, *eyes[slot].texels.Get(), D3D12_RESOURCE_STATE_COMMON, READABLE); }
     // Look at the depth that this view has now. It is in DEPTH_WRITE and comes back in it. The caller binds its
     // descriptor heap again.
     void cover(Context& context, List& list, UINT slot, UINT flight, ID3D12Resource& depth, UINT samples) {
@@ -111,6 +121,7 @@ class DepthPyramid {
         pyramid::Pyramid shape;
         glm::uvec2 pixels{0};
         glm::mat4 before{1};
+        bool empty = true; // No frame has used it.
     };
     ComPtr<ID3D12RootSignature> root;
     Pipeline reduce;

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <map>
 #include <random>
+#include <utility>
 
 namespace {
 using namespace engine::gpu::clusters;
@@ -169,6 +170,10 @@ void growth() {
                lists.before(0, 10, 1ull << 40, {7680, 4320}) == Room::MOST,
            "the first frame guesses");
     expect(lists.before(Room::LEAST, 40000, 0, {1920, 1080}) == 8 * Room::LEAST, "the first queue holds every object");
+    const auto queue = [&](std::size_t seeds) { return Room(lists.least(seeds)).queue; };
+    expect(lists.least(0) == Room::LEAST && lists.least(queue(0)) == Room::LEAST && lists.least(queue(0) + 1) == 2 * Room::LEAST && queue(100000) >= 100000 &&
+               lists.least(1ull << 40) == Room::MOST,
+           "without memory to spare it is just long enough");
     std::array<unsigned, BINS> last{};
     const Room room(Room::LEAST);
     const auto saw = [&](float used, float triangles, bool full = false, unsigned turn = PICTURE) {
@@ -267,6 +272,9 @@ struct Streamed {
     std::vector<std::shared_ptr<const Data>> drawn; // What the last frame knew. Only of that can it say what it looked for.
     std::size_t copied = 0; // Words into the pool by the last frame.
     std::mt19937 random{5};
+    // Like Direct3D 12: all buffers are made before a frame looks at the copies, and memory can be short.
+    std::optional<std::uint64_t> memory;
+    unsigned longer = 0; // How often a turn asked for a longer pool.
     Streamed(unsigned models, unsigned pages, std::uint64_t budget) : store(budget, 4) {
         for (unsigned m = 0; m < models; ++m) {
             auto made = std::make_shared<Data>();
@@ -298,7 +306,7 @@ struct Streamed {
         return count;
     }
     // One frame that looks for `wants`, by model and page.
-    void frame(const std::map<std::pair<unsigned, unsigned>, unsigned>& wants, std::uint64_t bytes = 1 << 20) {
+    void frame(const std::map<std::pair<unsigned, unsigned>, unsigned>& wants, std::uint64_t bytes = 1 << 20, unsigned view = 0) {
         store.follow(set);
         std::vector<unsigned> asked(store.pageCount());
         for (const auto& [which, want] : wants)
@@ -307,16 +315,32 @@ struct Streamed {
                 std::memcpy(&head, tree.data() + 4 * (store.meshBase() + 3 * which.first), sizeof(head));
                 asked[head.page + which.second] = want;
             }
-        store.asked(asked);
-        store.turn(bytes);
+        store.asked(asked, view);
+        if (memory) {
+            pool.resize(store.poolBytes() / 4);
+            store.turn(bytes, [&](std::uint64_t all) {
+                expect(all > pool.size() * 4 && all <= store.mostBytes(), "a turn asks for more, inside the budget");
+                ++longer;
+                if (all > *memory)
+                    return false;
+                pool.resize(all / 4);
+                return true;
+            });
+            expect(pool.size() * 4 == store.poolBytes(), "the pool is as long as the store says");
+        } else {
+            store.turn(bytes);
+            pool.resize(store.poolBytes() / 4);
+        }
         if (tree.size() * 4 < store.treeBytes())
             tree.assign(store.treeBytes() / 4, 0xdeadu);
-        pool.resize(store.poolBytes() / 4);
         copied = 0;
         std::vector<std::pair<std::uint64_t, std::uint64_t>> written[2];
         for (const auto& c : store.copies) {
             auto& to = c.pool ? pool : tree;
-            expect(c.to + c.bytes.size() <= to.size() * 4, "a copy stays inside its buffer");
+            const bool inside = c.to + c.bytes.size() <= to.size() * 4;
+            expect(inside, "a copy stays inside its buffer");
+            if (!inside)
+                continue;
             for (const auto& [from, end] : written[c.pool]) // A device may do them in any order.
                 expect(c.to >= end || c.to + c.bytes.size() <= from, "no two copies of a frame meet");
             written[c.pool].emplace_back(c.to, c.to + c.bytes.size());
@@ -402,13 +426,44 @@ void streaming() {
             test.set.meshes[i / 40 % 3] = Streamed(1, PAGES - test.random() % 40, 1).set.meshes[0];
         test.frame(wants, test.random() % (1 << 20));
     }
+    // A pool that grows in the middle of a frame, on a device that has made its buffers by then.
+    Wants every;
+    for (unsigned m = 0; m < 3; ++m)
+        for (unsigned p = 0; p < PAGES; ++p)
+            every[{m, p}] = 1000 + PAGES - p;
+    const auto apart = [&](std::uint64_t memory) {
+        auto test = std::make_unique<Streamed>(3, PAGES, 64ull << 20);
+        for (unsigned m = 0; m < 3; ++m)
+            test->apart(m, std::make_shared<Slow>());
+        test->memory = memory;
+        test->frame({});
+        return test;
+    };
+    const auto rich = apart(1ull << 40);
+    for (int i = 0; i < 200 && rich->there() < 3 * PAGES; ++i)
+        rich->frame(every);
+    expect(rich->there() == 3 * PAGES && rich->longer > 2, "a pool grows with what comes from files");
+    const auto poor = apart(3ull << 20); // About 10 MB want to come.
+    for (int i = 0; i < 200; ++i)
+        poor->frame(every);
+    const auto held = poor->there();
+    expect(held > 3 && held < 3 * PAGES && poor->store.waiting() && poor->pool.size() * 4 <= *poor->memory && poor->store.has(0) && poor->store.has(2),
+           "without memory for more the coarser pages draw and the rest waits");
+    poor->memory = 1ull << 40;
+    for (int i = 0; i < 200 && poor->there() < 3 * PAGES; ++i)
+        poor->frame(every);
+    expect(poor->there() == 3 * PAGES, "and comes once there is some");
     // The same from a file, with room for everything: only what a view needs is read, once.
     const auto slow = std::make_shared<Slow>();
     Streamed file(3, PAGES, 64ull << 20);
     for (unsigned m = 0; m < 3; ++m)
         file.apart(m, slow);
+    file.store.follow(file.set);
+    expect(!file.store.waiting(), "nobody waits for models that no frame draws");
+    file.store.looks();
+    expect(file.store.waiting() == 3 * PAGES - 3, "until the first answer a view waits for all that is not there");
     file.frame({});
-    expect(file.store.streams() && file.there() == 3 && !slow->asked, "nothing is read before a view looks for it");
+    expect(!file.store.waiting() && file.store.streams() && file.there() == 3 && !slow->asked, "nothing is read before a view looks for it");
     int frames = 0;
     for (; frames < 40 && file.at(1, 60) == NONE; ++frames)
         file.frame(branch(1, 60));
@@ -416,13 +471,32 @@ void streaming() {
     for (int i = 0; i < 100; ++i)
         file.frame({});
     expect(file.at(1, 60) != NONE && slow->asked == 3, "what has room stays");
+    // A browser may draw a frame before the graphics card has answered for the last ones, and a second view starts its own
+    // turn in the same frame. Neither says that all is there.
+    slow->wait = -20;
+    file.frame(branch(0, 70));
+    expect(file.store.waiting() == 3, "a slow disk keeps the view waiting");
+    file.store.turn(1 << 20);
+    expect(file.store.waiting() == 3, "a frame without an answer does not end the wait");
+    file.frame(branch(1, 60), 1 << 20, 1);
+    expect(file.store.waiting() == 3, "nor does a second view that has all it needs");
+    file.frame(branch(0, 70), 1 << 20, 1);
+    expect(file.store.waiting() == 3, "two views that need the same count it once");
+    file.frame(branch(1, 60), 1 << 20, 1);
+    file.frame(branch(1, 60));
+    expect(!file.store.waiting(), "a view that has moved on needs no more");
+    file.frame(branch(0, 70), 1 << 20, 1);
+    for (int i = 0; i < 70; ++i)
+        file.frame({});
+    expect(!file.store.waiting(), "nor does one that no longer draws");
+    const auto had = file.there();
     // One that no view looks for any more is not placed, and a model that leaves takes its reads along.
     slow->wait = -200;
     file.frame(branch(2, 80));
     expect(slow->reads.size() == 3 && file.store.waiting() && !file.store.quiet(), "it is on its way");
     for (int i = 0; i < 70; ++i)
         file.frame({});
-    expect(slow->reads.empty() && file.there() == 6, "and is dropped when the view has moved on");
+    expect(slow->reads.empty() && file.there() == had, "and is dropped when the view has moved on");
     file.frame(branch(2, 80));
     file.set.meshes[2] = nullptr;
     file.frame({});
@@ -481,9 +555,9 @@ struct Frame {
     render::Scene scene;
     std::vector<render::Instance> instances;
     std::vector<Choice> choices;
-    Store store{1 << 20, 6};
+    Store store;
     Lists lists;
-    Frame() {
+    explicit Frame(unsigned entries = 6) : store(1 << 20, entries) {
         scene.materials.resize(2);
         scene.clusters.meshes = {mesh(100), mesh(100)};
         for (unsigned id = 0; id < 8; ++id) {
@@ -524,6 +598,9 @@ void lists() {
     f.lists.begin(8, 2);
     expect(!f.lists.active(), "a new frame begins without any");
     expect(f.add({0, 1, 2, 3}, 2) == std::vector<unsigned>{0, 1, 2, 3} && picture.seeds.size() == 2 && !shadows.active(), "a short queue leaves the rest");
+    expect(f.lists.crowded == 2, "and says how many the view has to draw from their triangles");
+    f.lists.page(0, 10, 1000);
+    expect(f.add({4, 5}, 0) == std::vector<unsigned>{4, 5} && f.lists.crowded == 2, "a shadow page does not count");
 
     Current now;
     now.enter(f.lists, 0, 8, Current::Rounds::first);
@@ -554,6 +631,188 @@ void lists() {
     (void)f.add({2, 3});
     expect(f.lists.entries[0].place.z == (BOTH_SIDES | WHOLE) && std::bit_cast<float>(f.lists.entries[0].place.w) == .5f && f.lists.entries[1].place.z == MIRRORED,
            "an entry says which triangles may be left out");
+}
+
+// The same mesh for a body with so many joints. Each of its three records follows one of them.
+std::shared_ptr<const Data> bodyMesh(unsigned words, unsigned joints) {
+    auto made = std::make_shared<Data>(*mesh(words));
+    made->body = joints;
+    made->joints = {3u | 1u << 24, 3u | 1u << 24, 4u | 1u << 24, 0, joints - 1};
+    return made;
+}
+
+// A body draws its detail levels until all its pages are there, so they need not come in one frame.
+void portions() {
+    render::clusters::Set set;
+    set.meshes = {mesh(1000), bodyMesh(1000, 7), bodyMesh(500, 7)};
+    Store store(4 * 5000, 16);
+    const auto pages = [&] { return std::ranges::count_if(store.copies, &Store::Copy::pool); };
+    store.follow(set);
+    expect(store.settled(0) && !store.settled(1) && !store.settled(2) && store.owes() && pages() == 1, "a body waits for its pages, and nothing else does");
+    store.turn(0);
+    expect(!store.settled(1) && pages() == 1, "nothing comes without a turn for it");
+    store.turn(1);
+    expect(store.settled(1) && !store.settled(2) && store.owes() && pages() == 2, "a turn brings what it may and the rest of a page");
+    store.follow(set);
+    store.turn(4000);
+    expect(store.settled(2) && !store.owes() && pages() == 3 && store.used() == 4 * 2500, "the next one brings the rest");
+    store.copies.clear();
+    // One that leaves while it waits.
+    set.meshes[1] = bodyMesh(2000, 7);
+    store.follow(set);
+    expect(!store.settled(1) && store.owes(), "another one in its place waits again");
+    set.meshes[1] = nullptr;
+    store.follow(set);
+    store.turn(1 << 20);
+    expect(!store.owes() && !pages() && store.used() == 4 * 1500, "nothing waits for a body that left");
+    // With too little room for all of them a view asks for what it needs, so nothing waits here.
+    set.meshes = {bodyMesh(3000, 7), bodyMesh(2500, 7)};
+    store.follow(set);
+    expect(store.streams() && store.has(0) && store.settled(0) && !store.owes() && !store.has(1), "a pool that is too small does not wait");
+}
+
+// Where no view draws a body from clusters, as in a browser, it costs nothing.
+void left() {
+    render::clusters::Set set;
+    set.meshes = {bodyMesh(1000, 7), bodyMesh(1000, 7)};
+    Store store(4 * 5000, 16);
+    store.follow(set, false);
+    store.turn(PACE);
+    expect(!store.has(0) && store.bodiesAlone() && !store.poolBytes() && !store.owes() && store.copies.empty() && !store.missing(), "bodies alone take nothing");
+    const bool usual = std::exchange(Worth::chooses, false);
+    expect(!draws(set), "and start nothing");
+    set.meshes.push_back(mesh(1000));
+    expect(draws(set), "a mesh that stands still does");
+    store.follow(set, false);
+    store.turn(PACE);
+    expect(store.has(2) && !store.has(0) && !store.bodiesAlone() && store.used() == 4 * 1000 && !store.missing(), "beside it they still take no page");
+    Worth::chooses = true;
+    set.meshes.pop_back();
+    expect(draws(set), "where a view chooses, bodies alone do as well");
+    Worth::chooses = usual;
+    store.follow(set, true);
+    expect(store.has(0) && store.has(1) && !store.has(2) && store.owes(), "and come in later");
+    store.follow(set, false);
+    expect(!store.has(0) && !store.used() && !store.owes(), "or leave again");
+}
+
+// The joints of a mesh lie behind the page list, and leave with it.
+void names() {
+    render::clusters::Set set;
+    set.meshes = {mesh(100), bodyMesh(100, 7)};
+    Store store(4 * 5000, 16);
+    std::vector<unsigned> tree;
+    const auto follow = [&] {
+        store.follow(set);
+        store.turn(0);
+        tree.resize(store.treeBytes() / 4);
+        for (const auto& copy : store.copies)
+            if (!copy.pool)
+                std::memcpy(reinterpret_cast<std::byte*>(tree.data()) + copy.to, copy.bytes.data(), copy.bytes.size());
+        store.copies.clear();
+    };
+    const auto joints = [&](unsigned i) { return tree[4 * (store.meshBase() + 3 * i) + 11]; };
+    follow();
+    expect(joints(0) == 0, "a mesh without joints says so");
+    const auto at = joints(1);
+    expect(at >= 4 * store.nameBase() && at + 6 <= tree.size() && tree[at] == 7 && std::equal(set.meshes[1]->joints.begin(), set.meshes[1]->joints.end(), tree.begin() + at + 1),
+           "a body has how many joints it has, and then those of its records");
+    // The matrices of a frame have room of their own, beside that of every entry.
+    const auto base = store.meshBase();
+    expect(base == 2 * store.entries() && !store.joints(), "without bodies in view they take none");
+    store.hold(1500);
+    expect(store.joints() >= 1500 && store.meshBase() == base + store.joints() * JOINT_ROWS, "room for the joints in view");
+    follow();
+    expect(joints(0) == 0 && tree[joints(1)] == 7 && std::equal(set.meshes[1]->joints.begin(), set.meshes[1]->joints.end(), tree.begin() + joints(1) + 1),
+           "what lies behind them moves on");
+    const auto room = store.joints();
+    store.hold(200);
+    expect(store.joints() == room, "a smaller crowd keeps the room");
+    store.hold(1u << 30);
+    expect(store.joints() == MOST_JOINTS, "which has a limit");
+    for (int i = 0; i < 3000; ++i) { // More than its area holds, if any of it stayed behind.
+        set.meshes[1] = i % 2 ? bodyMesh(100, 7) : nullptr;
+        store.follow(set);
+        store.turn(0);
+        store.copies.clear();
+        expect(store.has(1) == (i % 2 == 1), "a body that left makes room");
+    }
+}
+
+void bodies() {
+    const auto moved = [](float x) { return glm::translate(glm::mat4(1), glm::vec3(x, 0, 0)); };
+    std::vector<glm::mat4> hero{moved(1), moved(2)}, crowd{moved(5)};
+    Bodies all;
+    // Where a joint takes the origin along x, in this frame and before.
+    const auto now = [&](unsigned joint) { return all.rows[joint * Bodies::ROWS].w; };
+    const auto before = [&](unsigned joint) { return all.rows[joint * Bodies::ROWS + 3].w; };
+    all.begin(4, 100);
+    expect(all.add(0, hero, false) == 0u && all.add(1, hero, false) == 0u && all.add(2, crowd, false) == 2u && all.rows.size() == 3 * Bodies::ROWS,
+           "the draws of one body share its matrices");
+    expect(now(1) == 2 && before(1) == 2 && now(2) == 5 && before(2) == 5, "a body that was not there does not move");
+    all.drew();
+    hero = {moved(3), moved(4)};
+    const auto next = [&](bool fresh = false) {
+        all.begin(4, 100);
+        (void)all.add(2, crowd, false);
+        return all.add(0, hero, fresh).value_or(NONE);
+    };
+    expect(next() == 1 && now(1) == 3 && before(1) == 1 && now(2) == 4 && before(2) == 2, "it moves from the frame before, wherever that lay");
+    all.begin(0, 0);
+    expect(next() == 1 && before(1) == 1, "a frame that begins without draws forgets nothing");
+    // This frame was never drawn.
+    hero = {moved(6), moved(7)};
+    expect(next() == 1 && now(2) == 7 && before(2) == 2, "a lost frame changes nothing");
+    expect(next(true) == 1 && before(1) == 6, "a restart has no motion");
+    all.drew();
+    hero.push_back(moved(9));
+    expect(next() == 1 && now(3) == 9 && before(1) == 6 && before(3) == 9, "another body in its place has none either");
+    all.drew();
+    all.begin(4, 100);
+    all.drew();
+    expect(next() == 1 && before(1) == 6 && now(1) == 6, "and neither has one that comes back");
+    // Two draws of one body. The first was out of the last view, whichever of them comes first now.
+    for (const unsigned seen : {0u, 1u}) {
+        all.begin(4, 100);
+        (void)all.add(seen, crowd, false);
+        all.drew();
+        crowd = {moved(crowd[0][3].x + 1)};
+        all.begin(4, 100);
+        expect(all.add(0, crowd, false) == 0u && all.add(1, crowd, false) == 0u && now(0) == before(0) + 1 && all.rows.size() == Bodies::ROWS, "one draw that was in view knows the earlier pose for all");
+    }
+    all.begin(4, 3);
+    expect(all.add(0, hero, false) == 0u && !all.add(2, crowd, false) && all.add(1, hero, false) == 0u, "one that finds no room is left out");
+}
+
+void posed() {
+    Frame f(100);
+    f.scene.clusters.meshes[1] = bodyMesh(100, 2);
+    f.store.follow(f.scene.clusters);
+    for (unsigned id = 4; id < 7; ++id)
+        f.choices[id].joints = true;
+    std::vector<glm::mat4> palette(2, glm::mat4(1)), other = palette;
+    const auto pose = [&](unsigned id, std::span<const glm::mat4> joints) { return f.lists.pose(f.store, id, f.choices[id], joints, false); };
+    f.lists.begin(8, 2, 100);
+    expect(!pose(4, palette) && !pose(5, other), "a body takes its matrices");
+    expect(pose(6, std::span(palette).first(1)) && pose(0, palette), "with one for each joint, and only a body");
+    expect(f.add({0, 1, 4, 5, 6}) == std::vector<unsigned>{0, 1, 6}, "a body without matrices draws its triangles");
+    const auto& entries = f.lists.entries;
+    expect(entries.size() == 4 && entries[2].place.z == 0 && entries[3].place.z == 2 * JOINT && entries[0].place.z == 0, "an entry knows its first joint");
+    Constants all;
+    f.lists.describe(all, PICTURE, f.store, Room{}, {1920, 1080, 1, 0}, 1);
+    expect(all.asks.y == 8, "the matrices lie behind the entries");
+    f.lists.page(0, 10, 1000);
+    expect(f.add({4, 5, 6}) == std::vector<unsigned>{4, 5, 6} && !f.lists.of(1).size(), "its shadow is the one of its triangles");
+    expect(Lists::weight(f.store, f.choices, std::vector<unsigned>{4, 5}) == 0, "and counts as such");
+    // No matrices, although its mesh follows joints.
+    f.choices[4].joints = false;
+    f.lists.begin(8, 2, 100);
+    expect(f.add({4}) == std::vector<unsigned>{4}, "no body draws unposed");
+    // Room for two joints.
+    f.choices[4].joints = true;
+    f.lists.begin(8, 2, 2);
+    expect(!pose(4, palette) && pose(5, other) && f.add({0, 4, 5}) == std::vector<unsigned>{0, 5} && f.lists.entries.size() == 2,
+           "a body too many draws its triangles, and the rest go on");
 }
 
 // The shader measures with View what the Pipeline measures with ErrorScale for detail levels, so that a pixel
@@ -738,6 +997,11 @@ int main() {
     growth();
     streaming();
     lists();
+    portions();
+    left();
+    names();
+    bodies();
+    posed();
     measure();
     room();
     watch();

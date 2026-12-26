@@ -2,7 +2,32 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.9...HEAD)
+## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.10...HEAD)
+
+### Added
+
+- [Ray-traced shadows](docs/ray-traced-shadows.md) for the sun and up to four lamps, on Windows with a card that can trace rays. They have the exact shape of what throws them, down to the holes in a leaf, and edges that grow softer with distance. `Quality::rayShadows` reserves them and `Effects::rayShadows` draws them. Everywhere else the same request draws the shadow maps, and `Pipeline::rayShadows()` says why.
+- [Fly and swim](docs/flying.md). Birds, drones and fish find a short way through the air or the water of your level, around roofs, through windows and past each other, by the hundred. The same calls as for people on the ground, in C++ and in [TypeScript](docs/typescript.md#find-the-way).
+- [Jump down, across and up](docs/navigation.md#jump-down-across-and-up). Say how far your characters can jump, and the map finds every ledge, gap and crate where that leads somewhere.
+- [Hold a loud group of sounds](docs/sound-mix.md#hold-a-loud-group-in-its-place). With `sounds.hold` a crowd of shots no longer presses music and speech down. A duck with `from` [takes only the high tones](docs/sound-mix.md#turn-down-only-the-high-tones).
+- [Physics that keeps its time on a busy computer](docs/physics.md#cost). With `physics::Settings::urgent` a step on Windows goes before other programs, so a compiler or an encoder in the background no longer holds a frame up.
+- [Simpler versions of animated models](docs/lod.md#animated-models-on-a-stage). A stage draws distant copies with fewer triangles, as it does for static ones. The importer measures each version with bent joints. Import a model again to get them.
+- [Animated models from virtual geometry](docs/virtual-geometry.md#animated-models). On Windows it is on by default and draws where it is usually faster than simpler versions. Each part of a body gets the detail that the camera needs. In a browser the simpler versions draw for now. Without a stage, `DrawStyle::joints` hands over the pose. `virtualGeometry().reason` also says how many draws kept their triangles, and why. Shadows use the simpler versions. [What it saves](docs/engineering/virtual-characters.md#clusters-or-simpler-versions).
+- `--no-detail-levels` for the importer keeps the file of a model small. It leaves out the [simpler versions](docs/lod.md#cost) and the pieces of virtual geometry.
+
+### Changed
+
+- Animated models cost less to pose. A frame poses the vertices that its view and its shadows draw, and a body that nothing draws costs only its joints. [Import a model again](docs/lod.md#cost) to get all of it. The picture stays the same.
+- `virtualGeometry().waiting` no longer says 0 while pieces are still on their way: not before the first answer of a view, not in a frame of a browser without an answer, and not when a second view has all it needs.
+- On Direct3D 12 a graphics card without free memory for [virtual geometry](docs/virtual-geometry.md#when-it-fails) or [occlusion culling](docs/culling.md#when-it-fails) draws the picture without them. `reason` says so, and they come back once there is room. A pipeline used to stop for good.
+
+### Fixed
+
+- The guides had wrong browser times for [virtual geometry](docs/virtual-geometry.md#cost) and [hidden objects](docs/culling.md#cost), because our clock counted waits of the browser. Virtual geometry takes longer on the graphics card than detail levels in some views there, and hidden objects save more than we said. [The new times](docs/progress.md#time-a-browser-without-its-waits).
+- A renderer that closes in a browser gives its graphics memory back at once. A game that starts its renderer again for every level could fill the graphics card before the browser cleaned up. The same goes for what a larger window or a scene that grows replaces.
+- A monitor or a rear mirror no longer changes the detail in the main picture. Each [render target](docs/display.md) now remembers for itself which [simpler versions](docs/lod.md) it drew last.
+
+## [0.1.0-alpha.10](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.10) · 2026-12-26
 
 ### Added
 
@@ -33,6 +58,13 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - [Let players choose their controls](docs/own-controls.md). `player.listen` waits for the next key, button or stick, `bind` swaps it with an action that has it already, and `save` and `load` keep the choices as text. `host::settings()` stores them on Windows and in the browser. [A recipe](docs/recipes/choose-controls.md) has the menu.
 - [Find the way](docs/navigation.md) as an optional module. Give it your level, and people walk the shortest way over stairs, slopes, bridges and ladders, by the hundred, without running into each other. Put something in their way, shut a door or add a new piece of level, and they go around it. Mud and roads have a price. Blender marks doors, links and kinds of ground. The same run gives the same result on Windows and in the browser, and it can be saved.
 - [Pathfinding in TypeScript](docs/typescript.md#find-the-way), from `raysynapse/navigation`, without the renderer if you like.
+- [Physics in TypeScript](docs/typescript.md#let-things-fall-collide-and-break), from `raysynapse/physics`: bodies, joints, characters that walk and fall, vehicles, water, things that break and saves, under the same names as in C++. It downloads only for pages that use it, and it needs no renderer.
+- [Levels, ground and fire in TypeScript](docs/typescript.md#load-a-level-and-make-ground). `renderer.loadLevel` reads a Blender level with its places, lamps, cameras, film shots and custom properties, and `LevelBodies` makes it solid. `renderer.createTerrain` draws hills with painted layers that you can dig, and `renderer.addFire` burns.
+- [An animation graph in TypeScript](docs/typescript.md#blend-clips-and-reach-for-things), from `raysynapse/animation`, with blends by speed, layers, footsteps, and hands and heads that reach. Objects have `joint` and `pose`.
+- [Particles in TypeScript](docs/typescript.md#add-fire-rain-and-sparks), from `raysynapse/particles`: rain, snow, smoke, sparks that bounce, trails, bullet holes and posters.
+- [Debug shapes, the profiler and the memory list in TypeScript](docs/typescript.md#see-what-happens-while-you-work), as `renderer.debug`, `renderer.profiler` and `renderer.memory()`. The physics, the walkable ground and a crowd draw themselves there. `object.pickable = false` lets clicks and rays through.
+- The new modules in [vcpkg and Conan](docs/distribution.md#choose-components), as `input`, `save`, `navigation`, `physics` and `shaping`. The package brings Jolt Physics, HarfBuzz and SheenBidi with their licences.
+- `collider` in a Blender level can be `cylinder`, for posts and barrels. The lamp posts of the starter's own level say so already, and the physics refused them.
 - [Toy Town](examples/toy-town/README.md), an example with two hundred wooden people on errands and a bridge that you can lift.
 - [Save games and settings](docs/saving.md) as an optional module. Say once what belongs to a type, and it saves and loads on Windows and in the browser. Slots with a list and pictures, autosaves in turn, a save when the player leaves, and saves of older versions that still load. The game never stops for it, and a save is there completely or not at all. Recipes [save and continue](docs/recipes/save-and-continue.md) and [keep settings](docs/recipes/settings-that-stay.md). In TypeScript it comes [from `raysynapse/save`](docs/typescript.md#save-and-keep-settings).
 - [Record and replay input](docs/input-recordings.md), to repeat a mistake, test a level or run a demo.
@@ -46,6 +78,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Changed
 
 - [Hills](examples/hills/README.md) is no longer dark at Low.
+- The npm package downloads about 0.7 MB on a first visit instead of 0.6, for all that is new in the renderer.
 - The shadow of a chin, an arm or a belt on a character's own body has a soft edge. It used to end in teeth that crawled as the body turned. Everything with a skeleton gets it, whatever its material.
 - A face that has turned away from the sun no longer lets some of it through beside a close caster.
 - The starter's `host/` hears all input through `engine::input`. `host::Input` has `stick`, and `move()` walks slowly when a stick is pushed a little. The start button of a gamepad asks `Game::escape()`. A page also asks it for Escape.

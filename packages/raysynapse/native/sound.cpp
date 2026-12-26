@@ -55,6 +55,7 @@ class Sounds {
     float volumeOf(Group group) const { return mixer.volume(group); }
     void trebleGroup(Group group, float hertz, float seconds) { mixer.treble(group, hertz, seconds); }
     bool duck(Group group, Group under) { return mixer.duck(group, under, given<Duck>()); }
+    bool hold(Group group, float level) { return mixer.hold(group, level); }
     bool save(Text mix) { return mixer.save(mix, given<std::vector<Part>>()); }
     bool blend(Text mix, float amount, float seconds) { return mixer.blend(mix, amount, seconds); }
     void level(Group group, float lufs) { mixer.level(group, lufs); }
@@ -104,7 +105,7 @@ EMSCRIPTEN_BINDINGS(raysynapse_sound) {
     class_<Sounds>("Sounds").constructor<>()
         METHOD(update) METHOD(load) METHOD(unload) METHOD(info) METHOD(ready)
         METHOD(play) METHOD(drive) METHOD(follow) METHOD(vary) METHOD(stop) METHOD(pause) METHOD(resume) METHOD(volume) METHOD(pitch) METHOD(treble) METHOD(move) METHOD(turn) METHOD(playing)
-        METHOD(group) METHOD(stopGroup) METHOD(pauseGroup) METHOD(resumeGroup) METHOD(setVolume) METHOD(volumeOf) METHOD(trebleGroup) METHOD(duck) METHOD(save) METHOD(blend) METHOD(level) METHOD(measure)
+        METHOD(group) METHOD(stopGroup) METHOD(pauseGroup) METHOD(resumeGroup) METHOD(setVolume) METHOD(volumeOf) METHOD(trebleGroup) METHOD(duck) METHOD(hold) METHOD(save) METHOD(blend) METHOD(level) METHOD(measure)
         METHOD(limit) METHOD(limitGroup) METHOD(priority)
         METHOD(music) METHOD(stopMusic) METHOD(layer) METHOD(beat)
         METHOD(listen) METHOD(headphones) METHOD(rooms) METHOD(walls) METHOD(restart)

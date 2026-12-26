@@ -24,13 +24,17 @@ constexpr std::uint32_t TRIANGLES = 128, CORNERS = 128;
 constexpr std::uint32_t PAGE_WORDS = 32768;    // The largest page, 128 KB. A group lies in one page.
 constexpr std::uint32_t CORNER_WORDS = 7;
 constexpr std::uint32_t MOST_STEPS = 8;        // Down a tree. Eight hold a trillion groups.
+constexpr std::uint32_t JOINTS = 32;           // Of a cluster, a group or a node. Those with more follow the whole body.
+constexpr std::uint32_t WEIGHTS = 8;           // Joints of a corner.
+constexpr std::uint32_t WHOLE = 2047;          // The sum of the weights of a corner.
 
 // The head of a mesh. A file and a device keep several, and `record` and `page` say where each one starts.
 struct Mesh {
     glm::vec3 origin{0};
     float step = 0; // A corner is origin + step times its three whole numbers.
     std::uint32_t record = 0, roots = 0, depth = 0;
-    std::uint32_t page = 0, pages = 0, clusters = 0, triangles = 0, reserved = 0;
+    std::uint32_t page = 0, pages = 0, clusters = 0, triangles = 0;
+    std::uint32_t joints = 0; // In a file, where its joints start, NONE for a mesh that follows nothing. Zero in Data.
 };
 static_assert(sizeof(Mesh) == 48);
 
@@ -53,7 +57,12 @@ struct Cluster {
     std::uint32_t size = 0;               // Triangles, and corners in the upper half.
     std::uint32_t corner = 0, triangle = 0; // Words from the start of the page.
     std::uint32_t finer = NONE;           // The page with the finer version of it, NONE for the mesh itself.
-    std::uint32_t reserved[3]{};
+    // For a mesh that follows joints, three places in its page, each with a number in the upper half. `skin` stands right
+    // behind the triangles and `own` right behind that. The vertex programs find both there.
+    std::uint32_t skin = 0; // Its corners in the same order, and the joints of each. One takes 16 bits: 5 for a joint of
+                            // the cluster and 11 for its weight.
+    std::uint32_t own = 0;  // The joints of its corners, two in a word. `bounds` follows these.
+    std::uint32_t made = 0; // The joints that `sphere` and `error` follow. None stands for the whole body.
     [[nodiscard]] std::uint32_t triangles() const noexcept { return size & 0xffff; }
     [[nodiscard]] std::uint32_t corners() const noexcept { return size >> 16; }
 };
@@ -95,6 +104,11 @@ struct Data {
     std::vector<Record> records;
     std::vector<std::uint32_t> pages{0}; // Where each page starts in `words`, and where the last one ends.
     std::vector<std::uint32_t> words;
+    // For a mesh that follows joints: how many joints the body has, zero for any other mesh. Then for each record where
+    // its joints start in this list, with their number << 24, none for the whole body, and behind those the joints, two
+    // in a word.
+    std::uint32_t body = 0;
+    std::vector<std::uint32_t> joints;
     // For a mesh that keeps some of its pages in a file. They take no words here. Both lists are empty when all are
     // here, and coarser() then finds the second.
     std::shared_ptr<Source> source;
@@ -106,7 +120,7 @@ struct Data {
     [[nodiscard]] bool here(std::uint32_t i) const { return pages.at(i) != pages.at(i + 1); }
     [[nodiscard]] std::uint32_t size(std::uint32_t i) const { return here(i) || away.empty() ? pages.at(i + 1) - pages[i] : away.at(i).words; }
     [[nodiscard]] std::uint64_t bytes() const noexcept {
-        return records.size() * sizeof(Record) + words.size() * sizeof(std::uint32_t);
+        return records.size() * sizeof(Record) + (words.size() + joints.size()) * sizeof(std::uint32_t);
     }
 };
 
@@ -144,6 +158,18 @@ inline Coarser coarser(const Data& mesh) {
     return out;
 }
 
+// Numbers of 16 bits, two in a word, from this word on.
+inline std::vector<std::uint16_t> numbers(std::span<const std::uint32_t> words, std::size_t first, std::uint32_t count) {
+    std::vector<std::uint16_t> out(count);
+    for (std::uint32_t i = 0; i < count; ++i)
+        out[i] = std::uint16_t(words[first + i / 2] >> (16 * (i & 1)));
+    return out;
+}
+// The joints that a record follows. None stands for the whole body.
+inline std::vector<std::uint16_t> joints(const Data& mesh, std::size_t record) {
+    return mesh.body ? numbers(mesh.joints, mesh.joints[record] & 0xffffff, mesh.joints[record] >> 24) : std::vector<std::uint16_t>{};
+}
+
 // A corner as the shader reads it.
 struct Corner {
     glm::vec3 position{0}, normal{0}, tangent{0};
@@ -178,7 +204,8 @@ inline bool sound(const glm::vec4& s) {
     return std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(s.z) && std::isfinite(s.w) && s.w >= 0;
 }
 // A cluster in page `number` of a mesh with `pages`, whose head lies inside the page.
-inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, std::uint32_t number, std::uint32_t pages) {
+// `body` is the number of joints that the mesh follows.
+inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, std::uint32_t number, std::uint32_t pages, std::uint32_t body) {
     const auto c = cluster(page, slot);
     need(sound(c.bounds) && sound(c.sphere) && std::isfinite(c.error) && c.error >= 0, "a cluster without a size");
     need(c.triangles() >= 1 && c.triangles() <= TRIANGLES && c.corners() >= 3 && c.corners() <= CORNERS &&
@@ -192,7 +219,43 @@ inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, st
         need((w & 255) < c.corners() && (w >> 8 & 255) < c.corners() && (w >> 16) < c.corners(),
              "a triangle with a missing corner");
     }
+    if (!body)
+        return c;
+    const auto names = [&](std::uint32_t place, std::uint32_t least) {
+        const std::uint32_t first = place & 0xffff, count = place >> 16;
+        need(count >= least && count <= JOINTS && first <= page.size() && (count + 1) / 2 <= page.size() - first,
+             "the joints of a cluster outside its page");
+        for (const auto joint : numbers(page, first, count))
+            need(joint < body, "a cluster that follows a missing joint");
+        return count;
+    };
+    const std::uint32_t own = names(c.own, 1), first = c.skin & 0xffff, most = c.skin >> 16, wide = (most + 1) / 2;
+    (void)names(c.made, 0);
+    need(most >= 1 && most <= WEIGHTS && first <= page.size() && std::uint64_t(c.corners()) * wide <= page.size() - first,
+         "the weights of a cluster outside its page");
+    need(first == c.triangle + c.triangles() && (c.own & 0xffff) == first + c.corners() * wide, "the weights of a cluster in another place");
+    for (std::uint32_t i = 0; i < c.corners(); ++i) {
+        std::uint32_t sum = 0;
+        for (const auto n : numbers(page, first + std::size_t(i) * wide, most)) {
+            need((n & (JOINTS - 1)) < own, "a corner that follows a missing joint");
+            sum += n >> 5;
+        }
+        need(sum == WHOLE, "a corner whose weights do not add up");
+    }
     return c;
+}
+// Whether a record that knows `all` also knows these. An empty list stands for the whole body.
+inline bool knows(std::vector<std::uint16_t> all, std::vector<std::uint16_t> some, bool wholeBody) {
+    std::ranges::sort(all);
+    std::ranges::sort(some);
+    return all.empty() || (!wholeBody && std::ranges::includes(all, some));
+}
+// A cluster moves within the box that its group and the nodes above it are tested with.
+inline void follows(const Data& mesh, std::size_t record, std::span<const std::uint32_t> page, const Cluster& c) {
+    const auto all = joints(mesh, record);
+    need(knows(all, numbers(page, c.own & 0xffff, c.own >> 16), false) &&
+             (c.finer == NONE || knows(all, numbers(page, c.made & 0xffff, c.made >> 16), !(c.made >> 16))),
+         "a cluster with a joint that its group does not know");
 }
 } // namespace detail
 
@@ -206,8 +269,13 @@ inline std::uint32_t checksum(std::span<const std::uint32_t> words) noexcept {
 inline void check(const Data& mesh, std::uint32_t page, std::span<const std::uint32_t> words) {
     const auto& away = mesh.away.at(page);
     detail::need(words.size() == away.words && checksum(words) == away.sum, "a page that belongs to another import");
+    std::vector<Cluster> clusters;
     for (std::uint32_t slot = 0; slot < away.clusters; ++slot)
-        (void)detail::check(words, slot, page, mesh.head.pages);
+        clusters.push_back(detail::check(words, slot, page, mesh.head.pages, mesh.body));
+    for (std::size_t i = 0; mesh.body && i < mesh.records.size(); ++i)
+        if (const auto& r = mesh.records[i]; r.group() && r.to == page)
+            for (std::uint32_t k = 0; k < (r.count & ~GROUP); ++k)
+                detail::follows(mesh, i, words, clusters.at(std::size_t(r.at) + k));
 }
 
 // Everything a graphics card follows without looking: numbers of records, pages, clusters and words. Throws
@@ -236,6 +304,21 @@ inline void check(const Data& mesh) {
         for (auto i = from; i < to; ++i)
             need(mesh.above.pages[i] < p, "a coarser version in a missing page");
     }
+    if (mesh.body) {
+        need(mesh.joints.size() >= records.size(), "a record without joints");
+        std::size_t end = records.size();
+        for (std::size_t i = 0; i < records.size(); ++i) {
+            const std::uint32_t first = mesh.joints[i] & 0xffffff, count = mesh.joints[i] >> 24;
+            need(count <= JOINTS && first >= records.size() && first <= mesh.joints.size() && (count + 1) / 2 <= mesh.joints.size() - first,
+                 "the joints of a record outside its mesh");
+            for (const auto joint : joints(mesh, i))
+                need(joint < mesh.body, "a record that follows a missing joint");
+            end = (std::max)(end, std::size_t(first) + (count + 1) / 2);
+        }
+        need(end == mesh.joints.size(), "joints that no record follows");
+    } else {
+        need(mesh.joints.empty(), "joints in a mesh without a body");
+    }
     // Records only point down, so one pass in order visits every parent first.
     std::vector<std::uint8_t> steps(records.size());
     std::fill_n(steps.begin(), head.roots, std::uint8_t(1));
@@ -252,6 +335,9 @@ inline void check(const Data& mesh) {
                  "a node outside its tree");
             for (std::uint32_t k = 0; k < count; ++k) {
                 need(!steps[r.to + k], "a record with two parents");
+                if (mesh.body)
+                    need(detail::knows(joints(mesh, i), joints(mesh, r.to + k), joints(mesh, r.to + k).empty()),
+                         "a record with a joint that the one above it does not know");
                 steps[r.to + k] = std::uint8_t(steps[i] + 1);
             }
             continue;
@@ -266,8 +352,10 @@ inline void check(const Data& mesh) {
             continue;
         }
         for (std::uint32_t k = 0; k < count; ++k) {
-            const auto c = detail::check(mesh.page(r.to), r.at + k, r.to, head.pages);
+            const auto c = detail::check(mesh.page(r.to), r.at + k, r.to, head.pages, mesh.body);
             need(c.error <= r.error, "a cluster without a size");
+            if (mesh.body)
+                detail::follows(mesh, i, mesh.page(r.to), c);
             triangles += c.finer == NONE ? c.triangles() : 0;
         }
     }

@@ -188,7 +188,7 @@ It follows the rules of the `LOBE` chunk for lengths, repeats, damaged data and 
 
 ### Simpler versions: the LODS chunk
 
-[Simpler versions of static meshes](../../docs/lod.md#models-on-a-stage) are one optional chunk, written by `writePack` from `draws[i].levels` (see [levels.mjs](levels.mjs) `levelSection`) and absent when no draw has one. The importer makes the versions with [simpler.mjs](simpler.mjs). They use the vertices of the scene, and the scene's own indices stay complete.
+[Simpler versions of meshes](../../docs/lod.md#models-on-a-stage) are one optional chunk, written by `writePack` from `draws[i].levels` (see [levels.mjs](levels.mjs) `levelSection`) and absent when no draw has one. The importer makes the versions with [simpler.mjs](simpler.mjs), and those of rigs with [skinned.mjs](skinned.mjs). They use the vertices of the scene, and the scene's own indices stay complete.
 
 | Field | Value |
 |---|---|

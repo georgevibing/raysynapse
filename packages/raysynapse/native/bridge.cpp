@@ -4,8 +4,10 @@
 // Options live here, in the structs of the engine. TypeScript reads and writes them in place with
 // the layout in options.gen.hpp. A handle crosses as one double: slot + version * 2^32.
 
-#include "cameras.hpp"
 #include "options.gen.hpp"
+#include "picture.hpp"
+#include "scenery.hpp"
+#include "skeleton.hpp"
 
 #include <engine/assets/pages.hpp>
 #include <engine/device/pipeline.hpp>
@@ -29,6 +31,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 // The C++ library turns the type of an exception into readable text with 45 kB of code. The library
@@ -63,6 +66,7 @@ void writeShader(const std::string& name, const std::string& text) {
         throw std::runtime_error("Cannot store the shader " + name);
 }
 std::string readString(Address text) { return *reinterpret_cast<const std::string*>(text); }
+std::string readView(Address text) { return std::string(*reinterpret_cast<const std::string_view*>(text)); }
 void writeString(Address text, const std::string& value) { *reinterpret_cast<std::string*>(text) = value; }
 Address defaultsOf(unsigned index) { return reinterpret_cast<Address>(package::defaults(index)); }
 Address layoutTable() { return address(package::layout); }
@@ -83,61 +87,11 @@ struct Found {
 };
 static_assert(sizeof(Found) == 48);
 
-// A full mip chain of 8-bit RGBA. Colours average in linear light and normals stay unit length.
-render::Texture picture(std::string name, unsigned width, unsigned height, Address pixels, stage::Map map) {
-    if (!width || !height || width > 16384 || height > 16384)
-        throw std::invalid_argument("An image needs 1 to 16384 pixels on each side");
-    render::Texture out{std::move(name), width, height, 1, map == stage::Map::colour ? render::Format::srgb8 : render::Format::rgba8, {}};
-    const auto source = view<std::uint8_t>(pixels, std::size_t(width) * height * 4);
-    out.bytes.assign(source.begin(), source.end());
-    static const auto linear = [] {
-        std::array<float, 256> table{};
-        for (unsigned i = 0; i < 256; ++i) {
-            const float c = float(i) / 255;
-            table[i] = c <= .04045f ? c / 12.92f : std::pow((c + .055f) / 1.055f, 2.4f);
-        }
-        return table;
-    }();
-    const auto byte = [](float x) { return std::uint8_t(std::clamp(x, 0.f, 1.f) * 255 + .5f); };
-    std::size_t from = 0;
-    while (width > 1 || height > 1) {
-        const unsigned w = std::max(1u, width / 2), h = std::max(1u, height / 2);
-        const auto to = out.bytes.size();
-        out.bytes.resize(to + std::size_t(w) * h * 4);
-        for (unsigned y = 0; y < h; ++y)
-            for (unsigned x = 0; x < w; ++x) {
-                glm::vec4 sum(0);
-                for (unsigned k = 0; k < 4; ++k) {
-                    const auto* p = &out.bytes[from + (std::size_t(std::min(y * 2 + k / 2, height - 1)) * width +
-                                                       std::min(x * 2 + k % 2, width - 1)) * 4];
-                    sum += map == stage::Map::colour ? glm::vec4(linear[p[0]], linear[p[1]], linear[p[2]], p[3] / 255.f)
-                                                     : glm::vec4(p[0], p[1], p[2], p[3]) / 255.f;
-                }
-                sum /= 4.f;
-                if (map == stage::Map::normal) {
-                    const auto n = glm::vec3(sum) * 2.f - 1.f;
-                    if (const float length = glm::length(n); length > 1e-4f)
-                        sum = glm::vec4(n / length * .5f + .5f, sum.w);
-                }
-                if (map == stage::Map::colour)
-                    for (int c = 0; c < 3; ++c)
-                        sum[c] = sum[c] <= .0031308f ? sum[c] * 12.92f : 1.055f * std::pow(sum[c], 1 / 2.4f) - .055f;
-                for (int c = 0; c < 4; ++c)
-                    out.bytes[to + (std::size_t(y) * w + x) * 4 + std::size_t(c)] = byte(sum[c]);
-            }
-        from = to;
-        width = w;
-        height = h;
-        ++out.levels;
-    }
-    return out;
-}
-
-class Renderer : public package::Cameras {
+class Renderer : public package::Scenery {
     using Option = gpu::detail::Option;
 
   public:
-    explicit Renderer(bool gpuAnimation) : Cameras(stage, effects), stage(stage::Budget{}, gpuAnimation ? stage::Skin::gpu : stage::Skin::cpu) {}
+    explicit Renderer(bool gpuAnimation) : Scenery(stage, effects), stage(stage::Budget{}, gpuAnimation ? stage::Skin::gpu : stage::Skin::cpu) {}
 
     // Where an option struct is. The address of a light or a material changes when others arrive.
     Address root(const std::string& name) {
@@ -161,7 +115,7 @@ class Renderer : public package::Cameras {
             return address(input.camera);
         if (name == "draft")
             return address(draft);
-        if (const auto at = cameraRoot(name))
+        if (const auto at = sceneryRoot(name))
             return at;
         throw std::invalid_argument("No option struct is called " + name);
     }
@@ -170,10 +124,11 @@ class Renderer : public package::Cameras {
 
     // Pipelines. prepare() makes one from the current quality while the active one keeps drawing.
     // adopt() swaps them when preparing() is zero.
-    void prepare(const std::string& canvas, unsigned width, unsigned height, bool uncompressed) {
+    void prepare(const std::string& canvas, unsigned width, unsigned height, bool uncompressed, bool trackMemory) {
         next.reset();
         gpu::Config config{.width = width, .height = height, .shaderDirectory = shaderFolder};
         config.canvas = canvas;
+        config.trackMemory = trackMemory;
         config.forceUncompressedTextures = uncompressed;
         auto q = quality;
         q.photometric = true;
@@ -181,9 +136,12 @@ class Renderer : public package::Cameras {
         q.sky = background ? &*background : nullptr;
         q.skinning = stage.skinning();
         q.reflectionPlanes = planes;
+        reserveScenery(q);
         next = std::make_unique<gpu::Pipeline>(stage.scene(), config, q);
         gpu::detail::resolveCascades(q);
         nextOptions = gpu::detail::rasterOptions(q);
+        nextQuality.volumes = q.volumes;
+        nextQuality.shaders = q.shaders;
     }
     unsigned preparing() const { return next ? next->compiling() : 0; }
     unsigned compiling() const { return active ? active->compiling() : 0; }
@@ -194,6 +152,7 @@ class Renderer : public package::Cameras {
             throw std::logic_error("Prepare a pipeline first");
         active = std::move(next);
         options = nextOptions;
+        useScenery(nextQuality);
         lightsChanged = surfacesChanged = true;
         sentOutput = {};
         shaded = false;
@@ -239,8 +198,11 @@ class Renderer : public package::Cameras {
                 return m.name != "free" && !m.unlit && (m.orm >= 0 || m.roughness < cutoff || coated);
             }))
             add("Quality::screenReflections");
+        if (firesWanted())
+            add("Quality::volumes");
         return out;
     }
+    unsigned firesToReserve() const { return firesWanted(); }
 
     // Linear radiance, three floats a texel, twice as wide as high, +Y up.
     void setSky(unsigned width, unsigned height, Address pixels, float turn, bool visible) {
@@ -383,10 +345,10 @@ class Renderer : public package::Cameras {
             return val::null();
         return val::global("Float32Array").new_(typed_memory_view(corners.size() * 3, &corners.data()->x));
     }
-    bool reshape(double id, unsigned first, unsigned count, Address positions, Address normals) {
+    bool reshape(double id, unsigned first, unsigned count, Address positions, Address normals, Address uvs, Address colours) {
         const auto asked = model(id);
         std::vector<render::Vertex> vertices(count);
-        // Texture coordinates and colours stay as the model has them.
+        // What the page leaves out stays as the model was made.
         const auto old = original(id);
         if (first > old.size() || count > old.size() - first)
             throw std::invalid_argument("The new vertices lie outside the " + std::to_string(old.size()) + " of the model");
@@ -395,11 +357,15 @@ class Renderer : public package::Cameras {
             vertices[i].position = view<glm::vec3>(positions, count)[i];
             if (normals)
                 vertices[i].normal = view<glm::vec3>(normals, count)[i];
+            if (uvs)
+                vertices[i].uv = view<glm::vec2>(uvs, count)[i];
+            if (colours)
+                vertices[i].color = view<glm::vec4>(colours, count)[i];
         }
         return stage.reshape(asked, first, vertices);
     }
     bool setTexture(double id, const std::string& material, unsigned map, unsigned width, unsigned height, Address pixels) {
-        return stage.retexture(model(id), material, picture(material, width, height, pixels, stage::Map(map)), stage::Map(map));
+        return stage.retexture(model(id), material, package::picture(material, width, height, pixels, stage::Map(map)), stage::Map(map));
     }
     bool bakeThickness(double id, const std::string& material, float most, unsigned size) { return stage.bakeThickness(model(id), material, most, size); }
     bool fitCornea(double id, const std::string& material) { return stage.fitCornea(model(id), material); }
@@ -440,6 +406,12 @@ class Renderer : public package::Cameras {
     bool outline(double id, unsigned number) { return stage.outline(object(id), number); }
     bool cutaway(double id, bool opens) { return stage.cutaway(object(id), opens); }
     bool opacity(double id, float value) { return stage.opacity(object(id), value); }
+    void pickable(double id, bool on) {
+        if (on)
+            unpicked.erase(id);
+        else
+            unpicked.insert(id);
+    }
     bool show(double id, bool visible) { return stage.show(object(id), visible); }
     bool showPart(double id, unsigned part, bool visible) { return stage.show(object(id), part, visible); }
     bool play(double id, int clip, bool loop, float fade) { return stage.play(object(id), clip, loop, fade); }
@@ -459,6 +431,108 @@ class Renderer : public package::Cameras {
         const auto* player = stage.player(object(id));
         return player && player->finished();
     }
+    // Joints and clips for the other modules, and the poses that they send back.
+    val jointNames(double id) {
+        auto out = val::array();
+        if (const auto* rig = stage.rig(model(id)))
+            for (const auto& bone : rig->bones)
+                out.call<void>("push", bone.name);
+        return out;
+    }
+    val skeleton(double id) {
+        const auto* rig = stage.rig(model(id));
+        if (!rig)
+            return val::null();
+        const auto bytes = package::writeSkeleton(*rig, stage.limbs(model(id)));
+        return val::global("Uint8Array").new_(typed_memory_view(bytes.size(), reinterpret_cast<const unsigned char*>(bytes.data())));
+    }
+    bool pose(double id, Address joints, unsigned count, Address weights, unsigned morphs) {
+        auto* player = stage.player(object(id));
+        return player && player->drive(view<animation::Transform>(joints, count), view<float>(weights, morphs));
+    }
+    // A column for each axis and then the place, in the space of the model. 0 without such a joint.
+    Address joint(double id, unsigned index) {
+        const auto* player = stage.player(object(id));
+        if (!player || index >= player->joints().size())
+            return 0;
+        jointAt = player->joints()[index];
+        return address(jointAt);
+    }
+
+    // Shapes and words over the scene. The numbers of a call lie in one list: the style first and then the shape.
+    Address debugAt(unsigned count) {
+        debugNumbers.resize(std::max<std::size_t>(debugNumbers.size(), count));
+        return reinterpret_cast<Address>(debugNumbers.data());
+    }
+    void debugShape(unsigned kind, unsigned count, unsigned channel) { // In the order of `kinds` in ../src/debug.ts.
+        static_assert(sizeof(glm::vec3) == 12);
+        const auto* n = debugNumbers.data() + 9;
+        const auto style = debugStyle(channel);
+        const auto at = [&](unsigned i) { return glm::vec3(n[i], n[i + 1], n[i + 2]); };
+        const std::span points(reinterpret_cast<const glm::vec3*>(n + 1), (count - 1) / 3);
+        const auto place = [&](unsigned i) {
+            auto out = glm::mat4(glm::mat3_cast(glm::quat(n[i + 6], n[i + 3], n[i + 4], n[i + 5])));
+            for (int k = 0; k < 3; ++k)
+                out[k] *= n[i + 7 + unsigned(k)];
+            out[3] = glm::vec4(at(i), 1);
+            return out;
+        };
+        effects.debugDraw = &debug;
+        switch (kind) {
+        case 0: debug.line(at(0), at(3), style); break;
+        case 1: debug.lines(points, n[0] != 0, style); break;
+        case 2: debug.arrow(at(0), at(3), style, n[6]); break;
+        case 3: debug.ray(at(0), at(3), n[6] != 0 ? std::optional(at(7)) : std::nullopt, at(10), style); break;
+        case 4: debug.cross(at(0), n[3], style); break;
+        case 5: debug.axes(place(0), n[10], style); break;
+        case 6: debug.grid(at(0), at(3), n[6], unsigned(n[7]), style); break;
+        case 7: debug.polygon(points, style); break;
+        case 8: debug.box(at(0), at(3), place(6), style); break;
+        case 9: debug.frustum({at(0), at(3), n[6], n[7], n[8], n[9], at(10), n[13]}, n[14], style); break;
+        case 10: debug.arc(at(0), at(3), at(6), n[9], n[10], style); break;
+        case 11: debug.circle(at(0), at(3), n[6], style); break;
+        case 12: debug.plane(at(0), at(3), n[6], style); break;
+        case 13: debug.sphere(at(0), n[3], style); break;
+        case 14: debug.capsule(at(0), at(3), n[6], style); break;
+        case 15: debug.cylinder(at(0), at(3), n[6], style, n[7]); break;
+        case 16: debug.screenLine(at(0), at(3), style); break;
+        case 17: debug.screenBox(at(0), at(3), style); break;
+        default: throw std::invalid_argument("No debug shape has this number");
+        }
+    }
+    void debugMesh(Address points, unsigned count, Address indices, unsigned corners, unsigned channel) {
+        const auto* n = debugNumbers.data() + 9;
+        auto world = glm::mat4(glm::mat3_cast(glm::quat(n[6], n[3], n[4], n[5])));
+        for (int k = 0; k < 3; ++k)
+            world[k] *= n[7 + k];
+        world[3] = glm::vec4(n[0], n[1], n[2], 1);
+        debug.mesh(view<glm::vec3>(points, count), view<std::uint32_t>(indices, corners), world, debugStyle(channel));
+        effects.debugDraw = &debug;
+    }
+    void debugText(const std::string& words, bool screen, unsigned channel) {
+        const auto* n = debugNumbers.data() + 9;
+        const auto style = debugStyle(channel);
+        if (screen)
+            debug.screenText({n[0], n[1]}, words, style, n[3]);
+        else
+            debug.text({n[0], n[1], n[2]}, words, style, n[3]);
+        effects.debugDraw = &debug;
+    }
+    void debugPut(Address records, unsigned count, unsigned channel) {
+        debug.put(view<render::DebugRecord>(records, count), {}, {.channel = channel});
+        effects.debugDraw = &debug;
+    }
+    void debugFrame(float seconds) { debug.frame(seconds); }
+    void debugStep(bool begins) {
+        debugStepping.reset();
+        if (begins)
+            debugStepping.emplace(debug.step());
+    }
+    void debugSet(bool on, bool frozen) { debug.enable(on), debug.freeze(frozen); }
+    void debugClear() { debug.clear(); }
+    unsigned debugChannel(const std::string& name) { return debug.channel(name); }
+    bool debugShow(unsigned channel, bool shown) { return debug.show(channel, shown); }
+
     float detail() const { return stage.detail(); }
     void setDetail(float pixels) { stage.detail(pixels); }
 
@@ -482,6 +556,7 @@ class Renderer : public package::Cameras {
     // Advance every animation. Empty, or what is wrong with the first copy that could not be posed.
     std::string advance(float seconds) {
         input.time += seconds;
+        passed = seconds;
         return std::string(stage.update(seconds).message());
     }
     void draw(unsigned width, unsigned height, bool cut, double shot) {
@@ -523,7 +598,10 @@ class Renderer : public package::Cameras {
             bool editable() const { return shown.editable(); }
             gpu::DeviceLimits limits() const { return shown.limits(); }
         } both{p, next.get()};
+        updateScenery(input.camera, height);
         (void)stage.sync(both);
+        drawScenery(p, passed, lights.size());
+        passed = 0;
         p.draw(input, lighting, possible(), stage.policy());
     }
 
@@ -579,12 +657,17 @@ class Renderer : public package::Cameras {
             return put(states.storage, active->rasterStorage());
         if (name == "textures")
             return put(states.textures, active->textureStats());
+        if (name == "volumes")
+            return put(states.volumes, active->volumeState());
+        if (name == "debug")
+            return put(states.debug, active->debugDrawStats());
         if (name == "exposure") {
             const auto reading = active->exposure();
             return reading ? put(states.exposure, *reading) : 0;
         }
         throw std::invalid_argument("No state is called " + name);
     }
+    std::string memory() const { return active ? active->memory().json() : ""; }
     std::string diffuseTechnique() const {
         constexpr const char* names[]{"off", "surface", "rayTraced", "probes"};
         return active ? names[unsigned(active->diffuseLight())] : "off";
@@ -609,6 +692,10 @@ class Renderer : public package::Cameras {
     static constexpr bool reserved(Option option) { return option < Option::Effects_center; }
     stage::Model model(double id) const { return {std::uint32_t(std::fmod(id, 4294967296.)), std::uint32_t(id / 4294967296.), owner}; }
     stage::Object object(double id) const { return {std::uint32_t(std::fmod(id, 4294967296.)), std::uint32_t(id / 4294967296.), owner}; }
+    render::DebugStyle debugStyle(unsigned channel) const {
+        const auto* n = debugNumbers.data();
+        return {.color = {n[0], n[1], n[2], n[3]}, .width = n[4], .fill = n[5], .depth = render::DebugDepth(n[6]), .seconds = n[7], .channel = channel};
+    }
     void useSky(materials::Panorama&& picture, float turn, bool visible) {
         if (turn != 0)
             materials::turnPanorama(picture, turn);
@@ -653,7 +740,8 @@ class Renderer : public package::Cameras {
         throw std::invalid_argument("Only a mesh made with createMesh or createShape takes new vertices");
     }
     Address raycast(const render::Ray& ray) {
-        const auto hit = stage.pick(ray);
+        std::erase_if(unpicked, [&](double id) { return !stage.alive(object(id)); });
+        const auto hit = stage.pick(ray, [&](stage::Object one) { return unpicked.empty() || !unpicked.contains(pack(one)); });
         if (!hit)
             return 0;
         found = {pack(hit->object), hit->part, hit->distance, {hit->position.x, hit->position.y, hit->position.z},
@@ -692,7 +780,6 @@ class Renderer : public package::Cameras {
 
     // Pipelines read the scene, the sky and the skeletons. They are last here, so they go first.
     stage::Stage stage;
-    std::uint64_t owner = 0;
     std::optional<materials::Environment> light;
     std::optional<materials::SkyPicture> background;
     gpu::Quality quality;
@@ -703,15 +790,19 @@ class Renderer : public package::Cameras {
     render::shade::Options shade;
     render::lights::Options lightGrid, sentGrid;
     stage::Budget budget;
-    render::Material draft;
     std::vector<render::lights::Light> lights;
     std::vector<gpu::IndirectSurface> surfaces;
     std::vector<gpu::ReflectionPlane> planes;
     std::vector<std::pair<double, std::vector<render::Vertex>>> shapes;
     std::vector<Move> moved;
+    std::unordered_set<double> unpicked; // Copies that picking passes through.
     Found found{};
     glm::vec4 placed{};
     std::array<glm::vec3, 2> box{};
+    glm::mat4 jointAt{1};
+    std::vector<float> debugNumbers = std::vector<float>(64);
+    render::DebugDraw debug;
+    std::optional<render::DebugDraw::Step> debugStepping;
     bool lightsChanged = false, surfacesChanged = false, shaded = false;
     float shadeDistance = 0;
     struct {
@@ -730,8 +821,12 @@ class Renderer : public package::Cameras {
         gpu::ExposureReading exposure;
         gpu::RasterStorage storage;
         gpu::TextureStats textures;
+        render::DebugDrawStats debug;
+        gpu::VolumeState volumes;
     } states;
     gpu::detail::RasterOptions options, nextOptions;
+    gpu::Quality nextQuality;
+    float passed = 0; // Seconds since the last frame.
     std::unique_ptr<gpu::Pipeline> active, next;
 };
 } // namespace
@@ -739,6 +834,7 @@ class Renderer : public package::Cameras {
 EMSCRIPTEN_BINDINGS(raysynapse) {
     function("writeShader", &writeShader);
     function("readString", &readString);
+    function("readView", &readView);
     function("writeString", &writeString);
     function("defaultsOf", &defaultsOf);
     function("layoutTable", &layoutTable);
@@ -751,17 +847,24 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(makeRail) METHOD(railLength) METHOD(railAt) METHOD(railNearest) METHOD(lookAt) METHOD(withinPlace)
         METHOD(nameCamera) METHOD(offerCamera) METHOD(ignoreWalls) METHOD(setWalls) METHOD(stepCameras) METHOD(shakeCamera) METHOD(cutCameras)
         METHOD(shownCamera) METHOD(cameraLives) METHOD(cameraProgress) METHOD(cameraChange) METHOD(cameraPulled) METHOD(cameraDistance) METHOD(whyCamera);
-    class_<Renderer, base<package::Cameras>>("Renderer")
+    class_<package::Scenery, base<package::Cameras>>("Scenery")
+        METHOD(makeFire) METHOD(fireAt) METHOD(firePart) METHOD(firePattern) METHOD(fireLamps) METHOD(removeFire) METHOD(checkFire)
+        METHOD(clearLayers) METHOD(addLayer) METHOD(layerMap) METHOD(wantLayers) METHOD(layersReady) METHOD(makeGround) METHOD(groundModel) METHOD(groundObject) METHOD(editGround) METHOD(paintGround)
+        METHOD(groundHeight) METHOD(groundRay) METHOD(groundCost) METHOD(groundHeights) METHOD(removeGround)
+        METHOD(readLevel) METHOD(buildLevel) METHOD(levelNodes) METHOD(levelShots) METHOD(levelLights) METHOD(levelLightCount) METHOD(levelSun) METHOD(levelCamera) METHOD(levelKeys) METHOD(clearLevel) METHOD(removeLevel);
+    class_<Renderer, base<package::Scenery>>("Renderer")
         .constructor<bool>()
         METHOD(root) METHOD(useBudget) METHOD(clearDraft)
         METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)
-        METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
+        METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(firesToReserve) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
         METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(triangles) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
-        METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity)
+        METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity) METHOD(pickable)
+        METHOD(jointNames) METHOD(skeleton) METHOD(pose) METHOD(joint)
+        METHOD(debugAt) METHOD(debugShape) METHOD(debugMesh) METHOD(debugText) METHOD(debugPut) METHOD(debugFrame) METHOD(debugStep) METHOD(debugSet) METHOD(debugClear) METHOD(debugChannel) METHOD(debugShow)
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
         METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)
         METHOD(advance) METHOD(draw) METHOD(pick) METHOD(cast) METHOD(project)
-        METHOD(state) METHOD(diffuseTechnique) METHOD(scatterMode) METHOD(focusBlur) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(contactShadows) METHOD(contactLamps) METHOD(coatMapsLimited);
+        METHOD(state) METHOD(memory) METHOD(diffuseTechnique) METHOD(scatterMode) METHOD(focusBlur) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(contactShadows) METHOD(contactLamps) METHOD(coatMapsLimited);
 #undef METHOD
 }

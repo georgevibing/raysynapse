@@ -60,7 +60,7 @@ About 0.1 ms at 1920 × 1080 on an RTX 4090 for the sun, and 0.1 to 0.15 ms for 
 - **Hair and the far side of thin leaves** use the shadow map alone.
 - **Glass** gets none. What stands behind it does.
 - **The shadow map draws alone** in layer inspection, with `jointFiltering` and on Direct3D 12 without shadow pages. In a browser also where the picture needs a larger buffer than the device allows. If there is room for the sun but not for lamps, only the sun has them. `pipeline.contactShadows()` and `contactLamps()` say what drew, and the picture stays complete.
-- **Raster pipelines only.** Ray-traced pipelines trace the sun.
+- **Raster pipelines only.** Ray-traced pipelines trace the sun. Where [ray-traced shadows](ray-traced-shadows.md) draw, they take the place of these.
 
 ## When it fails
 

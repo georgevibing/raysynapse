@@ -328,6 +328,7 @@ export async function readGeometry(
     prepareTextures,
     basisDirectory,
     basisSource = basisDirectory ? 'ktx2' : 'png',
+    detail = true, // Simpler versions, and the clusters below. false keeps the file small and draws all triangles at any distance.
     virtualGeometry = 'auto', // Also make the clusters of clusters.mjs: for all parts, for none, or for detailed ones.
     stream = false, // They stream. Then the ordinary triangles are only what draws without them.
     fallback = 0.05, // The share of the triangles that those keep, about, and never less than 10,000.
@@ -373,7 +374,7 @@ export async function readGeometry(
   await doc.transform(corners, ...frames, weld());
   await orderMeshes(primitives);
   await simplifierReady;
-  if (virtualGeometry) await clustersReady;
+  if (detail && virtualGeometry) await clustersReady;
   const materials = root.listMaterials();
   const textures = root.listTextures();
   const nodes = [],
@@ -412,12 +413,12 @@ export async function readGeometry(
       return vertexCount + i;
     });
     const blends = primitive.getMaterial()?.getAlphaMode() === 'BLEND';
-    const clusters = !blends && (virtualGeometry === 'auto' ? dense(vertex, index, vertexCount) : virtualGeometry);
+    const clusters = detail && !blends && (virtualGeometry === 'auto' ? dense(vertex, index, vertexCount) : virtualGeometry);
     // A blended surface draws its triangles over each other in the order of its file.
     const made = clusters && clusterMesh(vertex, index, vertexCount, meets(primitive)), pieces = made ? packClusters(made) : null;
     let levels = [];
     if (stream && pieces?.above.some((list) => list.length)) ({ vertex, index, levels } = lighter(made, index.length / 3, vertexCount, fallback));
-    else if (!blends) levels = simplerLevels(vertex, index, vertexCount);
+    else if (detail && !blends) levels = simplerLevels(vertex, index, vertexCount);
     const draw = {
       material,
       first: indexCount,

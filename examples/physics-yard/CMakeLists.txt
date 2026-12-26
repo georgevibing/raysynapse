@@ -34,15 +34,21 @@ engine_stage_focus(physics-yard) # raster.hpp asks for it.
 engine_stage_sky(physics-yard) # The clouds behind the yard.
 engine_stage_reflections(physics-yard) # The water, at High.
 engine_stage_contact_shadows(physics-yard) # raster.hpp asks for them at Medium and High.
+engine_stage_ray_shadows(physics-yard) # raster.hpp asks for them at High, on Windows cards that can trace.
 engine_stage_debug_draw(physics-yard) # The shapes behind key 4.
 cmake_language(DEFER CALL engine_stage_diffuse_grid physics-yard) # Light that bounces, at Medium and High.
 
 # The crash test dummy, made and imported by the build.
 find_program(YARD_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(files "${content}/dummy.rig" "${content}/fonts/NotoSans.ttf")
+# A browser draws characters from their simpler versions, so clusters would only make the download larger.
+set(dummy_options "")
+if(EMSCRIPTEN)
+    set(dummy_options --no-virtual-geometry)
+endif()
 add_custom_command(OUTPUT "${content}/dummy.rig"
     COMMAND "${YARD_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/dummy.mjs" "${CMAKE_CURRENT_BINARY_DIR}/dummy.glb"
-    COMMAND "${YARD_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${CMAKE_CURRENT_BINARY_DIR}/dummy.glb" "${content}/dummy"
+    COMMAND "${YARD_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${CMAKE_CURRENT_BINARY_DIR}/dummy.glb" "${content}/dummy" ${dummy_options}
     DEPENDS dummy.mjs "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs"
     COMMENT "Making the dummy" VERBATIM)
 add_custom_command(OUTPUT "${content}/fonts/NotoSans.ttf"

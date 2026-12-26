@@ -58,7 +58,7 @@ struct Triangles {
         }
     return mesh(made.points, made.indices, each);
 }
-// The box around it. The cheapest of the three.
+// The box around it. The cheapest of them.
 [[nodiscard]] inline Shape box(const Triangles& made, Made material = {}) {
     if (made.points.empty())
         throw std::invalid_argument("Physics: The model has no triangles to make a shape of");
@@ -67,6 +67,19 @@ struct Triangles {
         low = glm::min(low, point), high = glm::max(high, point);
     const auto middle = .5f * (low + high);
     return box(glm::max(high - low, glm::vec3(.01f)), material).moved({.at = middle});
+}
+// Upright, around all of it. For a post, a barrel or a tree.
+[[nodiscard]] inline Shape cylinder(const Triangles& made, Made material = {}) {
+    if (made.points.empty())
+        throw std::invalid_argument("Physics: The model has no triangles to make a shape of");
+    auto low = made.points.front(), high = low;
+    for (const auto point : made.points)
+        low = glm::min(low, point), high = glm::max(high, point);
+    const auto middle = (low + high) * .5f;
+    float radius = 0;
+    for (const auto point : made.points)
+        radius = std::max(radius, glm::length(glm::vec2(point.x - middle.x, point.z - middle.z)));
+    return cylinder(std::max(high.y - low.y, .01f), std::max(radius, .005f), material).moved({.at = middle});
 }
 // The tightest wrapping without dents. Something as flat as a sheet of paper gets a thin box.
 [[nodiscard]] inline Shape hull(const Triangles& made, Made material = {}) {
@@ -77,6 +90,7 @@ struct Triangles {
 [[nodiscard]] inline Shape mesh(const render::Scene& model, std::span<const Id> materials = {}) { return mesh(trianglesOf(model), materials); }
 [[nodiscard]] inline Shape hull(const render::Scene& model, Made material = {}) { return hull(trianglesOf(model), material); }
 [[nodiscard]] inline Shape box(const render::Scene& model, Made material = {}) { return box(trianglesOf(model), material); }
+[[nodiscard]] inline Shape cylinder(const render::Scene& model, Made material = {}) { return cylinder(trianglesOf(model), material); }
 // The ground that engine/stage/terrain.hpp draws, split along the same lines. Heights::origin is its place, so add it to
 // BodySettings::at.
 [[nodiscard]] inline Shape heights(const render::Heights& ground, std::span<const Id> materials = {}) {

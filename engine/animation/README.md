@@ -114,6 +114,8 @@ Wrote out/hero.rig
 
 A file that is not glTF becomes a GLB in memory first, in [convert.mjs](../assets/convert.mjs), so everything below holds for it too. FBX, OBJ and OpenEXR files need the readers in `packages/readers` of a checkout.
 
+The rig also gets [simpler versions](../../docs/lod.md#animated-models-on-a-stage) of the triangles, and clusters that follow the joints for a detailed model. `--no-virtual-geometry` leaves the clusters out and `--no-detail-levels` both. They are optional chunks of the scene pack inside the rig, so an older reader still draws the model. They need version 2 of the format. A stage uses the versions by itself. Your own loop gets them from `ReadOptions::detail`, with draws, vertices and indices that count from those of the actor. Skin weights are then rounded to parts of 2,047.
+
 From a script, call `importModel(input, output)` and print `report(name, result)`, or `failure(name, error)` after a refusal. The result has `draws`, `clips`, the material names in `materials`, the notes in `dropped`, `leftOut` and `frozen` when the animation could not be used and the model was imported as a still.
 
 - Before compiling, it decodes Draco and Meshopt geometry and WebP images, moves a texture transform shared by a material's maps into the UVs, packs separate occlusion into the surface map and keeps the pattern of a glow texture in that map's alpha, which [scales emission](../../docs/meshes.md#paint-and-texture).

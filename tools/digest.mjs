@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 410,
-  totalMaxLines: 4300, // An agent reads the index and one or two pages, never all.
+  totalMaxLines: 4400, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -165,8 +165,8 @@ export const MODULES = Object.freeze([
     title: 'Find the way',
     target: 'engine::navigation',
     include: '#include <engine/navigation/crowd.hpp>',
-    summary: 'The ground of a level, paths over it, obstacles, doors, links and many people who walk at once.',
-    headers: ['engine/navigation/navigation.hpp', 'engine/navigation/crowd.hpp', 'engine/navigation/scene.hpp', 'engine/navigation/level.hpp', 'engine/navigation/bodies.hpp'],
+    summary: 'The ground of a level, paths over it, obstacles, doors, links and many people who walk at once. Air and water, and many who fly or swim.',
+    headers: ['engine/navigation/navigation.hpp', 'engine/navigation/crowd.hpp', 'engine/navigation/volume.hpp', 'engine/navigation/flock.hpp', 'engine/navigation/scene.hpp', 'engine/navigation/level.hpp', 'engine/navigation/bodies.hpp'],
     skipSymbols: new Set(),
   },
   {

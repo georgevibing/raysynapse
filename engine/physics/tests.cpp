@@ -22,6 +22,13 @@
 #elif defined(__APPLE__)
 #include <malloc/malloc.h>
 #endif
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#undef near
+#undef far
+#endif
 
 namespace {
 using namespace engine::physics;
@@ -1102,9 +1109,9 @@ std::uint64_t hash(std::uint64_t so_far, const Pose& pose) {
     return so_far;
 }
 // A heap of everything. No sine here: only what every computer rounds alike.
-std::uint64_t heap(int threads, int steps = 300) {
+std::uint64_t heap(int threads, int steps = 300, bool urgent = false) {
     auto settings = rules();
-    settings.threads = threads;
+    settings.threads = threads, settings.urgent = urgent;
     World world(settings);
     std::vector<float> hills(32 * 32);
     for (std::size_t i = 0; i < hills.size(); ++i)
@@ -1138,11 +1145,75 @@ void sameness() {
 #if !defined(__EMSCRIPTEN__)
     check(first == heap(3), "And with four threads");
     check(first == heap(1), "And with two");
+    check(first == heap(3, 300, true), "And with threads that go before other programs");
 #endif
     constexpr std::uint64_t everywhere = 16452773034490472130u;
     check(first == everywhere, "The result is " + std::to_string(first) + ". Every platform has " + std::to_string(everywhere) +
                                    ". If the change is meant to move bodies differently, write the new number here");
 }
+
+// Settings::urgent raises every thread on Windows and none where a program may not.
+void urgency() {
+#if !defined(__EMSCRIPTEN__)
+    for (const bool urgent : {false, true}) {
+        World world({.threads = 3, .urgent = urgent});
+        const std::uint32_t wanted =
+#ifdef _WIN32
+            urgent ? 3 : 0;
+#else
+            0;
+#endif
+        for (int i = 0; i < 200 && world.stats().urgent < wanted; ++i) // Each thread asks for it as it starts.
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        check(world.stats().urgent == wanted, std::to_string(world.stats().urgent) + " threads go first, not " + std::to_string(wanted));
+    }
+#endif
+    World alone({.threads = 0, .urgent = true});
+    alone.step();
+    check(!alone.stats().urgent, "Without threads only the caller goes first");
+#ifdef _WIN32
+    check(GetThreadPriority(GetCurrentThread()) == THREAD_PRIORITY_NORMAL, "After a step the caller is as it was");
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    alone.step();
+    check(GetThreadPriority(GetCurrentThread()) == THREAD_PRIORITY_TIME_CRITICAL, "And one that was higher stays there");
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+#endif
+}
+
+// engine-physics-tests --busy: the same steps while every core has something else to do, as beside a compiler.
+#if !defined(__EMSCRIPTEN__)
+void busy() {
+    std::atomic<bool> done{false};
+    std::vector<std::thread> others;
+    for (unsigned i = 0; i < std::thread::hardware_concurrency(); ++i)
+        others.emplace_back([&] {
+            volatile double x = 1;
+            while (!done.load(std::memory_order_relaxed))
+                x = x * 1.0000001 + 1e-9;
+        });
+    for (int round = 0; round < 2; ++round) // In turns, because other programs come and go.
+        for (const auto& [threads, urgent] : {std::pair{0, false}, {0, true}, {3, false}, {3, true}}) {
+            auto settings = rules();
+            settings.threads = threads, settings.urgent = urgent;
+            World world(settings);
+            floor(world);
+            for (int i = 0; i < 1000; ++i)
+                world.add(i % 3 ? box({.6f, .6f, .6f}) : ball(.35f), {.at = {float(i % 10) * .8f, .5f + float(i / 100) * .8f, float(i / 10 % 10) * .8f}, .canSleep = false});
+            std::vector<double> each;
+            for (int i = 0; i < 160; ++i) {
+                const auto start = std::chrono::steady_clock::now();
+                world.step();
+                each.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+                std::this_thread::sleep_for(std::chrono::milliseconds(2)); // The rest of a frame.
+            }
+            std::ranges::sort(each);
+            std::printf("1000 bodies, %d threads%s: %.2f ms half of the time, %.2f ms in 95 of 100, %.1f ms at most\n", threads + 1, urgent ? ", urgent" : "", each[80], each[152], each.back());
+        }
+    done = true;
+    for (auto& other : others)
+        other.join();
+}
+#endif
 
 // engine-physics-tests --time: how long a step takes.
 void times() {
@@ -1201,9 +1272,13 @@ void times() {
 int main(int count, char** arguments) {
     if (count > 1 && std::string(arguments[1]) == "--time")
         return times(), 0;
+#if !defined(__EMSCRIPTEN__)
+    if (count > 1 && std::string(arguments[1]) == "--busy")
+        return busy(), 0;
+#endif
     const std::pair<const char*, void (*)()> all[]{{"shapes", shapes}, {"refusals", refusals}, {"falling", falling}, {"motions", motions}, {"walls", walls}, {"stacks", stacks},
                                                    {"layers", layers}, {"questions", questions}, {"joints", joints}, {"blasts", blasts}, {"shifts", shifts}, {"leaks", leaks}, {"pictures", pictures},
-                                                   {"characters", characters}, {"sameness", sameness}};
+                                                   {"characters", characters}, {"sameness", sameness}, {"urgency", urgency}};
     for (const auto& [name, test] : all) {
         if (count > 1 && std::string(arguments[1]) != name)
             continue;

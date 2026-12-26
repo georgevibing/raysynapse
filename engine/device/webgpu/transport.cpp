@@ -118,7 +118,7 @@ struct Pipeline::Impl final : MapScene {
         const auto encoder = gpu.CreateCommandEncoder();
         encoder.CopyBufferToBuffer(localData, 0, grown, 0, localData.GetSize()); // The probes stay.
         ScenePass::submit(encoder);
-        localData = grown;
+        gpu.replace(localData, grown);
         bindScene();
         if (diffuseKernels[0].program)
             bindDiffuse();
@@ -612,7 +612,7 @@ struct Pipeline::Impl final : MapScene {
                 clusterStore.emplace((std::min)(std::uint64_t(quality.virtualGeometry) << 20, picks.most()), clusters::ENTRIES);
                 clusterFrame = std::make_unique<clusters::Constants>();
                 // A scene that has none yet does not wait for the programs. See wakeClusters.
-                clustersAwake = !scene.clusters.empty();
+                clustersAwake = clusters::draws(scene.clusters);
                 if (clustersAwake)
                     createPicks(false);
                 enableCollected(cfg.shaderDirectory, clustersAwake);
@@ -1542,8 +1542,9 @@ fn gone(p: vec3<f32>) -> f32 {
             return;
         camera.window.temporal.destroy();
         camera.window.reflect.destroy();
-        camera.window = {};
+        const auto old = std::exchange(camera.window, {});
         camera.window = viewImages(camera, size, depth, {});
+        old.retire(gpu);
         const auto& images = camera.window;
         for (unsigned i = 0; i < 2; ++i) {
             if (field.program.enabled()) {
@@ -1565,10 +1566,12 @@ fn gone(p: vec3<f32>) -> f32 {
         }
         if (spareCamera) {
             // Only one profile records at a time. Switching profiles always cuts history.
-            spareCamera->window = {};
+            const auto spare = std::exchange(spareCamera->window, {});
             spareCamera->window = viewImages(*spareCamera, size,
                                              image(size, DEPTH, ATTACH, "Camera depth", 1, spareCamera->samples),
                                              camera.window.temporal);
+            spare.retire(gpu);
+            gpu.retire(spare.depth.texture);
         }
     }
 
@@ -2371,6 +2374,8 @@ fn gone(p: vec3<f32>) -> f32 {
                         all.views[view] = {packet.changes[i].matrix, glm::vec2(float(packet.shadowWords.front()))};
             if (picks.begin(queue, outputSlot, *packet.store, packet.picked, all, pixels, camera.samples, reverse, seen, farthest.texels(outputSlot), instances))
                 bindCollected(picks.drawnClusters(), picks.words(), picks.triangles(), picks.arguments());
+        } else if (packet.feed) {
+            picks.feed(queue, *packet.feed);
         }
         // What the next draws of the camera take from the clusters.
         const auto view = [&](clusters::Current::Rounds rounds) {
@@ -2399,7 +2404,7 @@ fn gone(p: vec3<f32>) -> f32 {
         if (skinning.count) {
             if (!display.recorded || (!target && packet.view.reset))
                 (void)skins.encode(queue, encoder, vertices, skin.offset(), skinning,
-                                   packet.view.reset && !(target && beside), target != nullptr);
+                                   packet.view.reset && !(target && beside), target != nullptr, packet.pose);
         } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)
@@ -3061,7 +3066,6 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     geometryReason = impl_->clusterReason;
     if (impl_->clusterStore) {
         clusterStore = &*impl_->clusterStore;
-        clusterRoom = impl_->picks.queue();
     }
     cullingAsked = impl_->hiding.ready();
     if (!cullingAsked)
@@ -3107,6 +3111,7 @@ std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
 unsigned Pipeline::compiling() const noexcept {
     return impl_->compiling();
 }
+bool Pipeline::raysReady() const { return false; }
 bool Pipeline::tracing() const {
     return false;
 }
@@ -3115,8 +3120,10 @@ void Pipeline::switchRaster() {
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned) const { return impl_->picks.finished(); }
-const char* Pipeline::geometryWaits() { return impl_->wakeClusters(); }
+const char* Pipeline::geometryWaits(unsigned, glm::uvec2, std::uint64_t, std::size_t, bool) { return impl_->wakeClusters(); }
+bool Pipeline::geometryBegun() const { return true; } // Its buffers come with its programs.
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
+unsigned Pipeline::geometryHolds(std::size_t) { return impl_->picks.queue(); }
 std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
 const char* Pipeline::cullingWaits() { return impl_->cullingWaits(); }
 std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
@@ -3233,6 +3240,9 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
                     : packet.diffuseField ? DiffuseTechnique::probes : DiffuseTechnique::surface;
     activePoints = impl_->lastPoints;
     activeContact = impl_->lastContact;
+    activeRays = {};
+    if (effects.rayShadows.enabled)
+        activeRays.reason = "A browser cannot trace rays yet";
     activeContactLamps = impl_->lastContactLamps;
     activeScatter = impl_->lastScatter;
     activeLayer = impl_->lastLayer;

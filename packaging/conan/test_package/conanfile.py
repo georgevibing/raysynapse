@@ -22,7 +22,8 @@ class TestInstalledRaySynapse(ConanFile):
         tc.variables["EXPECTED_VERSION"] = str(sdk.ref.version)
         options = sdk.options
         components = ["render"]
-        for name in ("assets", "animation", "materials", "text", "sound", "editor", "device"):
+        for name in ("assets", "animation", "materials", "text", "shaping", "sound", "input", "save", "navigation", "physics",
+                     "editor", "device"):
             if options.get_safe(name):
                 components.append(name)
         if options.assets:

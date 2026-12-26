@@ -19,14 +19,15 @@ set(ENGINE_BUILD_SOUND ON)
 set(ENGINE_BUILD_INPUT ON)
 set(ENGINE_BUILD_SAVE ON)
 set(ENGINE_BUILD_NAVIGATION ON)
+set(ENGINE_BUILD_PHYSICS ON)
 set(ENGINE_ASSETS_THIN_FEATURES OFF CACHE BOOL "" FORCE) # Nothing in the package asks for them.
 set(BUILD_TESTING OFF)
 add_subdirectory("${root}/engine" engine)
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -flto")
 
 set(output "${CMAKE_BINARY_DIR}/package")
-add_executable(raysynapse bridge.cpp cameras.cpp)
-set_source_files_properties(cameras.cpp PROPERTIES COMPILE_OPTIONS -Os) # They run once a frame.
+add_executable(raysynapse bridge.cpp cameras.cpp profiler.cpp scenery.cpp)
+set_source_files_properties(cameras.cpp profiler.cpp scenery.cpp PROPERTIES COMPILE_OPTIONS -Os) # They run once a frame.
 target_compile_features(raysynapse PRIVATE cxx_std_23)
 target_compile_options(raysynapse PRIVATE -Wall -Wextra)
 target_link_libraries(raysynapse PRIVATE engine::assets-stream engine::device engine::stage embind)
@@ -38,7 +39,7 @@ target_link_options(raysynapse PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEM
     --no-entry)
 
 # A page without sound downloads nothing of this one, and a page with sound alone nothing of the other.
-# The same holds for the others. Pathfinding also runs in a worker.
+# The same holds for the others. Pathfinding and physics also run in a worker.
 function(small_module name memory methods where)
     add_executable(raysynapse-${name} ${name}.cpp)
     set_source_files_properties(${name}.cpp PROPERTIES COMPILE_OPTIONS -Os)
@@ -55,6 +56,14 @@ small_module(sound 4MB "" web)
 small_module(input 1MB "specialHTMLTargets," web)
 small_module(save 1MB "" web)
 small_module(navigation 4MB "" web,worker)
+small_module(physics 16MB "" web,worker)
+target_link_libraries(raysynapse-physics PRIVATE engine::animation) # Characters that fall.
+small_module(animation 1MB "" web,worker)
+add_library(engine-particles INTERFACE)
+add_library(engine::particles ALIAS engine-particles)
+target_link_libraries(engine-particles INTERFACE engine::render)
+target_include_directories(engine-particles INTERFACE "${root}")
+small_module(particles 1MB "" web)
 
 # Shader programs stay outside the module, in one file for each group of settings. The library
 # fetches the groups that the chosen quality draws with. src/shaders.ts names the same groups.
@@ -91,6 +100,10 @@ function(shader_group name)
     endif()
 endfunction()
 add_custom_target(shader-programs)
+# The program for layers of ground is built for a player of its own, which nobody makes.
+file(CONFIGURE OUTPUT ground.cpp CONTENT "int main() {}\n")
+add_executable(ground EXCLUDE_FROM_ALL "${CMAKE_CURRENT_BINARY_DIR}/ground.cpp")
+engine_stage_terrain_layers(ground)
 shader_group(base engine-pipeline-shaders engine-photometric-shaders engine-output-shaders
              engine-bloom-shaders engine-focus-shaders engine-sky-shaders engine-skinning-shaders)
 shader_group(lobes engine-lobe-shaders)
@@ -98,6 +111,9 @@ shader_group(scatter engine-scatter-shaders)
 shader_group(reflections engine-reflection-shaders)
 shader_group(fog engine-fog-shaders)
 shader_group(outlines engine-outline-shaders)
+shader_group(debug engine-debug-draw-shaders)
+shader_group(fire engine-volume-shaders)
+shader_group(ground ground-material-terrain_layers)
 shader_group(hidden engine-occlusion-culling-shaders engine-depth-pyramid-shaders)
 shader_group(clusters engine-virtual-geometry-shaders)
 shader_group(occlusion engine-ambient-occlusion-shaders)

@@ -87,7 +87,7 @@ The browser check needs Playwright with Chromium. Set `CULL_PLAYWRIGHT` to its m
 
 ## Cost
 
-- **It saves the most where much is hidden.** On an RTX 4090 a town of 81 million triangles takes about half as long in a street and along a wall, and a third less over the roofs. In a browser it takes 13 to 30% less. [All times](progress.md#skip-objects-behind-others).
+- **It saves the most where much is hidden.** On an RTX 4090 a town of 81 million triangles takes about half as long in a street and along a wall, and a third less over the roofs. In a browser it saves as much. All times [on Windows](progress.md#skip-objects-behind-others) and [in a browser](progress.md#time-a-browser-without-its-waits).
 - **Where nothing is hidden** it costs almost nothing. Such a view tests in every eighth frame only, which then takes 0.1 to 0.2 ms longer.
 - **Processor.** With 5,000 objects in view it takes up to 0.4 ms more of the processor on Windows and 0.6 ms in a browser.
 - **Memory.** About 3 MB of graphics memory for each view at 1920 × 1080, shared with virtual geometry. The shaders add 3 KB to a compressed browser download.
@@ -117,6 +117,7 @@ The browser check needs Playwright with Chromium. Set `CULL_PLAYWRIGHT` to its m
 - **`technique` is `view`.** Read `reason`. Change the setting it names, or leave it: the picture is complete either way.
 - **`reason` says that its shaders are not staged.** Add `engine_stage_photometric` or `engine_stage_occlusion_culling` to CMakeLists.txt and build again.
 - **`reason` says that the browser is still compiling.** Wait a moment. It starts by itself.
+- **`reason` says that the graphics card has too little free memory.** Every object in view draws. It tries again after 300 frames or a scene edit.
 - **An object vanishes behind a wall that it reaches past, or near the edge of the screen.** Its box is smaller than what it draws. Enlarge the `Draw` bounds, or raise `Material::displacement` for a shader that moves vertices.
 - **`Only Device::render with Config::gpuCulling accepts gpuDriven frames`.** Set `gpuCulling`, or prepare a direct packet.
 - **Missing `cull.dxil` or `cull.wgsl` at startup.** Call `engine_stage_culling` for the target.

@@ -176,8 +176,8 @@ Destroy the GPU pipeline before the first `skinRange` call, which changes the ta
 ## Cost
 
 - **First frame.** Rest vertices and influences upload once. Later only new and reshaped actors do.
-- **Each posed frame** uploads 48 bytes per joint, or 96 with packed motion, plus 16 bytes for each group of neighbouring shown actors, with no readback or wait. Frames with no palette change and no packed motion in this frame or the last skip the upload, dispatch and copy.
-- **Hidden actors** are not posed or copied. They still upload their joints.
+- **Each posed frame** uploads 48 bytes per joint, or 96 with packed motion, plus 16 bytes for each group of neighbouring vertices, with no readback or wait. A still pose without packed motion skips all of it.
+- **Only what a frame draws is posed,** in the view or in a shadow. A [simpler version](lod.md) uses fewer vertices. [Some features need whole bodies](engineering/how-it-works.md#skinning).
 - **Device memory.** 192 bytes per tail vertex, rounded up to a power of two for a setup that grows. Palette buffers reserve 96 bytes per joint, once on WebGPU and once per frame slot on D3D12. `SceneStorage::skinning`, returned by `Pipeline::edit`, is the size in bytes after the next frame.
 - **Switching to the CPU** creates a pipeline, which can stall.
 

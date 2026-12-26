@@ -127,7 +127,7 @@ level.clear(stage); // Removes the level's models and copies. Everything else on
 ## Limits
 
 - **No editor inside the game.** Edit in Blender and save. Keep the source files.
-- **No navigation meshes or lightmaps.** Pass hints as custom properties. Your game owns behaviour. [Physics](physics.md#make-a-level-solid) makes the level solid.
+- **No lightmaps.** Pass hints as custom properties. [Physics](physics.md#make-a-level-solid) makes the level solid and [pathfinding](navigation.md) finds the way in it.
 - **No loading by distance.** The whole level loads at once. [District](../examples/district/README.md) shows city blocks loading around the player.
 - **No skinned characters, animation or `EXT_mesh_gpu_instancing`.** Put characters in `models/` and use linked duplicates.
 - **Only the sun casts shadows in the starter.**

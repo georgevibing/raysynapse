@@ -269,6 +269,11 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += game.renderer().contactShadows() ? "true" : "false";
     out += ",\"contactLamps\":";
     out += std::to_string(game.renderer().contactLamps());
+    const auto& rays = game.renderer().rayShadows();
+    out += ",\"rayShadows\":";
+    out += rays.drawn ? "true" : "false";
+    out += ",\"rayShadowsReason\":";
+    appendJsonString(out, rays.reason);
     out += ",\"screenReflections\":";
     out += snap.screenReflections ? "true" : "false";
     const auto reflection = game.renderer().reflectionState();

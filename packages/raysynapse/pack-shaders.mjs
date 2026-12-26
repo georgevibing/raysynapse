@@ -225,7 +225,7 @@ export function packShaders(lists, output) {
   const cut = new Map(order.map((group) => [group, groups.get(group).map(([name, text]) => {
     // The engine marks the first position that it finds, so there may be only one.
     if (/@vertex\b/.test(text) && text.split('@builtin(position)').length > 2) throw Error(name + ' names @builtin(position) twice');
-    return [name, declarations(tidy(text))];
+    return [name, name.endsWith('.wgsl') ? declarations(tidy(text)) : [text.trim()]]; // A note beside a surface program is one line.
   })]));
   const unique = (some) => [...new Set(some.flatMap((group) => cut.get(group).flatMap(([, lines]) => lines)))].join('\n');
   const names = shortNames(unique(['base']), unique(order));
@@ -235,7 +235,7 @@ export function packShaders(lists, output) {
   return order.map((group) => {
     const packed = packGroup(cut.get(group), base, (line) => squeeze(rename(line, names)));
     const again = unpackGroup(packed, base), sources = groups.get(group);
-    sources.forEach(([name, text], i) => { if (again[i][0] !== name || !sameAfterPacking(text, again[i][1], names)) throw Error(name + ' is another program after packing'); });
+    sources.forEach(([name, text], i) => { if (again[i][0] !== name || !(name.endsWith('.wgsl') ? sameAfterPacking(text, again[i][1], names) : text.trim() === again[i][1])) throw Error(name + ' is another program after packing'); });
     if (group === 'base') base = linesOf(packed);
     const json = JSON.stringify(packed);
     writeFileSync(join(output, group + '.json'), json);

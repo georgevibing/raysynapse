@@ -1,6 +1,7 @@
 // Portable CPU checks for render::Skinning and the animation adapter. The
 // reference evaluates the GPU data layout on the CPU; it is not a GPU result.
 #include "skinning.hpp"
+#include "../device/pose-need.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -463,6 +464,182 @@ void hiding() {
     history.committed();
 }
 
+// Only the vertices that a frame reads are posed, and motion stays that of the last frame.
+void parts() {
+    using Runs = std::vector<render::SkinRun>;
+    Runs in, out;
+    render::SkinNeed::split(Runs{{0, 10}, {20, 5}}, Runs{{2, 3}, {8, 14}}, &in, &out);
+    require(in == Runs{{2, 3}, {8, 2}, {20, 2}} && out == Runs{{0, 2}, {5, 3}, {22, 3}}, "Runs split where others start and end");
+    in.clear(), out.clear();
+    render::SkinNeed::split(Runs{{4, 6}}, {}, &in, &out);
+    require(in.empty() && out == Runs{{4, 6}}, "Nothing to share");
+    Runs joined{{9, 3}, {0, 4}, {5, 0}, {4, 2}, {8, 2}};
+    render::SkinNeed::join(joined);
+    require(joined == Runs{{0, 6}, {8, 4}}, "Runs that touch or overlap are one");
+    render::SkinNeed::join(joined, 2);
+    require(joined == Runs{{0, 12}}, "A narrow gap is posed with them");
+
+    Fixture f;
+    render::Skinning skinning(f.scene, f.actors());
+    const auto still = skinning.profile(false), motion = skinning.profile(true);
+    const auto size = std::uint32_t(skinning.vertices()), first = std::uint32_t(skinning.vertices(0));
+    const auto runs = [](const render::SkinHistory::Plan& plan) { return Runs(plan.runs.begin(), plan.runs.end()); };
+    const auto move = [&](float x) {
+        std::vector<glm::mat4> pose(skinning.joints(0), glm::mat4(1));
+        pose[1] = translation({x, 0, 0});
+        require(skinning.setPalette(0, pose), "Pose the first actor");
+    };
+    std::vector<float> rows(skinning.joints() * render::Skinning::JOINT_FLOATS), before = rows;
+    render::SkinHistory history;
+    render::SkinNeed need{false, {{0, 4}}};
+    require(runs(history.plan(skinning, still, false, false, &need)) == need.runs, "Pose what is read");
+    history.committed();
+    require(!history.plan(skinning, still, false, false, &need).dispatch, "It is there");
+    history.committed();
+    need.runs = {{2, 6}};
+    require(runs(history.plan(skinning, still, false, false, &need)) == Runs{{4, 4}}, "A pose that stays only gets the rest");
+    history.committed();
+    need.runs = {{0, 8}};
+    require(!history.plan(skinning, still, false, false, &need).dispatch, "Both parts are there");
+    history.committed();
+    require(runs(history.plan(skinning, still, false, false)) == Runs{{8, size - 8}}, "And the rest of everything");
+    history.committed();
+    history.invalidate();
+    require(runs(history.plan(skinning, still, false, false, &need)) == need.runs, "A new vertex buffer has nothing");
+    history.committed();
+
+    // Motion: what the last frame posed keeps its positions, the rest takes them from the last joints.
+    move(1);
+    need.runs = {{0, 4}, {first, 2}};
+    auto plan = history.plan(skinning, motion, false, true, &need);
+    require(plan.dispatch && !plan.readPosed && plan.kept == 1 && runs(plan) == Runs{{0, 4}, {first, 2}} && !plan.prior.empty(), "Two sources of motion");
+    history.committed();
+    skinning.pack(before);
+    move(2);
+    plan = history.plan(skinning, motion, false, true, &need);
+    require(plan.readPosed && plan.kept == 2 && plan.prior.empty(), "All of it was posed");
+    history.committed();
+    // Nobody looks for a frame. The pose still counts as the last one.
+    move(3);
+    need.runs.clear();
+    require(!history.plan(skinning, motion, false, true, &need).dispatch, "Nothing is read");
+    history.committed();
+    skinning.pack(before);
+    move(4);
+    need.runs = {{0, 4}};
+    plan = history.plan(skinning, motion, false, true, &need);
+    require(plan.dispatch && plan.kept == 0 && same(plan.prior, before), "Motion from the frame before, though nobody saw it");
+    history.committed();
+
+    // A changed shape has its motion in the last positions, so its actor is posed whole.
+    const auto rest = f.scene.vertices;
+    require(skinning.reshape(1, std::span(rest).subspan(skinning.firstVertex(1), skinning.vertices(1))), "Change its shape");
+    move(5);
+    plan = history.plan(skinning, motion, false, true, &need);
+    require(runs(plan) == Runs{{0, 4}, {first, size - first}}, "The changed actor is posed whole");
+    history.committed();
+    require(skinning.show(1, false), "Hide it");
+    move(6);
+    require(runs(history.plan(skinning, motion, false, true, &need)) == Runs{{0, 4}}, "And not at all when hidden");
+}
+
+// Which vertices the triangles of a frame use.
+void reading() {
+    render::Scene scene;
+    scene.vertices.resize(5000);
+    scene.deform.firstVertex = 1000, scene.deform.firstDraw = 1;
+    scene.indices = {0, 1, 2, 1000, 1001, 4999, 1000, 1001, 1002, 3000, 3001, 3004};
+    scene.draws = {{0, 0, 0, 3}, {0, 0, 3, 3}, {0, 0, 9, 3}};
+    gpu::detail::PoseNeed reads;
+    render::SkinNeed need;
+    using Runs = std::vector<render::SkinRun>;
+    reads.begin(scene, nullptr);
+    reads.end(need);
+    require(!need.all && need.runs.empty(), "Nobody looks");
+    reads.begin(scene, nullptr);
+    reads.add(scene, 0, scene.draws[0]);
+    reads.add(scene, 1, {0, 0, 6, 3});
+    reads.add(scene, 2, scene.draws[2]);
+    reads.end(need);
+    require(!need.all && need.runs == Runs{{0, 3}, {2000, 5}}, "The simpler version of one and all of the other");
+    reads.begin(scene, nullptr);
+    reads.add(scene, 1, scene.draws[1]);
+    reads.add(scene, 1, {0, 0, 6, 3});
+    reads.end(need);
+    require(need.runs == Runs{{0, 4000}}, "The larger version has the vertices of both");
+    // Another mesh in its place.
+    scene.indices[6] = 1500;
+    const render::SceneEdit::Range triangles{6, 3};
+    reads.edited({.indices = {&triangles, 1}});
+    reads.begin(scene, nullptr);
+    reads.add(scene, 1, {0, 0, 6, 3});
+    reads.end(need);
+    require(need.runs == Runs{{1, 500}}, "An edit is read again");
+    reads.begin(scene, nullptr);
+    reads.add(scene, 1, {0, 0, 12, 3});
+    reads.end(need);
+    require(need.all, "Triangles that are gone need everything");
+    scene.deform.firstVertex = 3002;
+    reads.begin(scene, nullptr);
+    reads.add(scene, 2, scene.draws[2]);
+    reads.end(need);
+    require(need.all, "So does a draw that also uses still vertices");
+    // Many parts far from each other.
+    scene.deform.firstVertex = 0, scene.deform.firstDraw = 0;
+    scene.vertices.resize(1000 * 1000), scene.indices.clear(), scene.draws.clear();
+    for (std::uint32_t i = 0; i < 1000; ++i) {
+        scene.draws.push_back({0, 0, 3 * i, 3});
+        for (std::uint32_t k = 0; k < 3; ++k)
+            scene.indices.push_back(1000 * i + k);
+    }
+    reads.begin(scene, nullptr);
+    for (std::uint32_t i = 0; i < 1000; ++i)
+        reads.add(scene, i, scene.draws[i]);
+    reads.end(need);
+    require(need.runs == Runs{{0, 999003}}, "Too many runs join");
+}
+
+// A crowd that arrives in one frame. Only some of its triangles are read then, and the rest of the bodies are posed whole.
+void arriving() {
+    constexpr std::uint32_t bodies = 5, corners = 3000, indices = gpu::detail::PoseNeed::LOOK / 2;
+    render::Scene scene;
+    scene.vertices.assign(1 + bodies * corners, vertex({0, 0, 0}, 0));
+    scene.deform.firstVertex = 1, scene.deform.firstDraw = 0;
+    std::vector<render::SkinWeights> weights(corners);
+    for (auto& w : weights)
+        w.weights[0] = 1;
+    std::vector<render::SkinActor> actors;
+    for (std::uint32_t i = 0; i < bodies; ++i) {
+        const std::uint32_t first = 1 + i * corners;
+        actors.push_back({std::span(scene.vertices).subspan(first, corners), weights, 1, first});
+        scene.draws.push_back({0, 0, i * indices, indices});
+        for (std::uint32_t k = 0; k < indices; ++k) // The simpler version uses the first hundred.
+            scene.indices.push_back(first + k % 100);
+    }
+    const render::Skinning setup(scene, actors);
+    gpu::detail::PoseNeed reads;
+    render::SkinNeed need;
+    using Runs = std::vector<render::SkinRun>;
+    const auto frame = [&] {
+        reads.begin(scene, &setup);
+        for (std::uint32_t i = 0; i < bodies; ++i)
+            reads.add(scene, i, scene.draws[i]);
+        reads.end(need);
+        return need.runs;
+    };
+    const auto run = [&](std::uint32_t body, std::uint32_t count) { return render::SkinRun{body * corners, count}; };
+    require(frame() == Runs{run(0, 100), run(1, 100), {2 * corners, 3 * corners}} && !need.all, "Two are read, three are posed whole");
+    require(frame() == Runs{run(0, 100), run(1, 100), run(2, 100), run(3, 100), run(4, corners)}, "Two more in the next frame");
+    require(frame() == Runs{run(0, 100), run(1, 100), run(2, 100), run(3, 100), run(4, 100)}, "And then all of them");
+    // One draw with many versions in turn remembers the last ones and is right about all.
+    for (std::uint32_t k = 0; k < 50; ++k) {
+        reads.begin(scene, &setup);
+        reads.add(scene, 0, {0, 0, 3 * k, 3});
+        reads.end(need);
+        require(need.runs.size() == 1 && need.runs[0].count <= 100, "Each version is read");
+    }
+}
+
 // High dynamic range affine terms whose translation cancels a large rotated term.
 void cancellation() {
     render::Scene scene;
@@ -662,6 +839,9 @@ int main() try {
     history();
     growth();
     hiding();
+    parts();
+    reading();
+    arriving();
     cancellation();
     std::puts("skinning tests passed");
     return 0;

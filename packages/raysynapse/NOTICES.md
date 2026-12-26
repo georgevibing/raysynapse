@@ -7,6 +7,8 @@ RaySynapse is under the [MIT license](https://github.com/georgevibing/raysynapse
 | `raysynapse.wasm`, `raysynapse.js` | GLM, Emscripten, Emdawnwebgpu, musl, libc++, libc++abi, compiler-rt, libunwind and LLVM libc |
 | `raysynapse-sound.wasm`, `raysynapse-sound.js` | stb_vorbis, dr_mp3, a table made from the SADIE II database of the University of York, GLM, Emscripten, musl, libc++, libc++abi, compiler-rt, libunwind and LLVM libc |
 | `raysynapse-navigation.wasm`, `raysynapse-navigation.js` | Recast Navigation in a changed form, GLM, Emscripten, musl, libc++, libc++abi, compiler-rt, libunwind and LLVM libc |
+| `raysynapse-physics.wasm`, `raysynapse-physics.js` | Jolt Physics, GLM, Emscripten, musl, libc++, libc++abi, compiler-rt, libunwind and LLVM libc |
+| `raysynapse-input`, `raysynapse-save`, `raysynapse-animation` and `raysynapse-particles`, each as `.wasm` and `.js` | GLM, Emscripten, musl, libc++, libc++abi, compiler-rt, libunwind and LLVM libc |
 | `gltf.js`, `gltf-worker.js` | glTF Transform, property-graph, ktx-parse, meshoptimizer, mikktspace, pngjs and fflate |
 | `codecs/tangents.wasm` | mikktspace |
 | `codecs/usd.js` | The USD file parser of three.js |

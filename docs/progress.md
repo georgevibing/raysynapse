@@ -2,6 +2,292 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Draw animated models from clusters
+
+25 December 2026 · [Virtual geometry](virtual-geometry.md#animated-models), [simpler versions](lod.md#animated-models-on-a-stage), on by default for models from a file · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [Plan, sources, all tables and misses](engineering/virtual-characters.md)
+
+**Outcome.** A game with many detailed characters gets faster on Windows without a setting. Every animated model from a file now has simpler versions for the distance and pieces that bend with its joints. The renderer takes the pieces where they are usually faster, and shadows always come from the simpler versions. In the browser the pieces work too, but characters keep their simpler versions there for now. Their times there came from [a clock that counted waits](#time-a-browser-without-its-waits) and are being measured again, so the browser column below says nothing yet about their speed. A frame also poses only the vertices that it reads, on both.
+
+A driver of 210,000 triangles in a town of 1.6 billion, whole frame on the graphics card on Direct3D 12, median of two halves in ms:
+
+| Drivers | Every triangle | Simpler versions | What the renderer chooses |
+|---|---:|---:|---:|
+| 1, near | 1.08 | 1.08 | 1.06 |
+| 12, near | 2.27 | 2.00 | 1.59 |
+| 24, near | 3.61 | 2.96 | 2.11 |
+| 24, far | 3.65 | 2.68 | 2.07 |
+
+| Limit | Direct3D 12 | Browser |
+|---|---|---|
+| No view more than 3% slower than with simpler versions | Met | **Missed** in three of eleven, old clock |
+| 24 near in the town at least 25% faster than with every triangle | Met, 42% | **Missed**, 17%, old clock |
+| At next to no error no pixel more than 3 of 255 from every triangle | **Missed** by up to 34 single pixels of 518,400 | **Missed** by up to 40 |
+| No more stray than the simpler versions, near, far and at the edge of a low sun | Met | Met |
+
+**Traced shadows of a crowd.** [Rays](ray-traced-shadows.md) meet every triangle of a body, so it is posed whole and has a tree of its own. Thirty drivers, 4 m away, without the town, whole frame on the graphics card, median of four halves in turns in ms:
+
+| | Shadow maps | Traced shadows |
+|---|---:|---:|
+| Simpler versions | 2.64 | 7.17 to 7.31 |
+| What the renderer chooses, clusters | 1.83 | 6.98 to 7.01 |
+
+That is 0.15 to 0.17 ms and 12.5 MiB of trees for each body. On the processor a frame takes 1.6 ms and not 1.1. Bodies had such trees before this work too, and every vertex was posed in every frame. The shadow follows a new pose in the same frame.
+
+**A crowd that comes into view.** Thirty drivers appear from one frame to the next. The worst frame takes 5.7 ms of the processor with pieces and 4.2 with simpler versions, median of six runs. [It was 8.3 at first](engineering/virtual-characters.md#a-crowd-that-comes-into-view).
+
+**Open.** Faces with shape keys keep all their triangles. Nothing skips a hidden character yet. Unreal has not been measured on the same scene, and the change between pieces and simpler versions is [filmed and reviewed](engineering/virtual-characters.md#the-change-filmed) near the camera only, and not yet at real speed. Each copy of such a model keeps about 48 MB in main memory.
+
+## Time a browser without its waits
+
+26 December 2026 · [Virtual geometry](virtual-geometry.md) and [hidden objects](culling.md) · Chromium WebGPU · 1920 × 1080 · RTX 4090
+
+**Outcome.** The times of the graphics card for the dense scenes in a browser were too high, and most of all those of detail levels. With the right clock virtual geometry takes 0.22 and 0.37 ms more than detail levels along the wall and in the street of the town. It still wins over the roofs and on the whole scan. A player gets more frames with it on all six of these paths, and fewer in an open field. The default stays as it is.
+
+**What was wrong.** `kit-check` stamped the start and the end of a frame in submissions of their own. A browser goes on recording a frame after the script is done with it, for up to a millisecond. The card waited for that between the first stamp and the frame, and the wait counted. The way of drawing with more commands lost most. That is detail levels, with several hundred draws where clusters need some fifty. With enough work queued ahead of a frame the wait was gone, and what was left came close to the sum of the passes. Both stamps now lie in the submissions of the frame, where `indirect-cost.mjs` always had them. Direct3D 12 has both in the command list of the frame, so its times were right.
+
+**The new rows.** Median of the path on the graphics card in ms at High. The renderer did not change, only the clock. Each number stands for one pass in each order of the kinds, no more than 0.03 apart, at 2,745 MHz or more. The old numbers are those of [the day before](#rest-the-test-for-hidden-objects-beside-virtual-geometry). Both ways have the test for hidden objects.
+
+| | Detail levels, old | Detail levels, new | Virtual geometry, old | Virtual geometry, new |
+|---|---:|---:|---:|---:|
+| Town, street | 2.38 | **1.34** | 2.21 | 1.71 |
+| Town, roofs | 3.05 | 2.15 | 2.55 | **2.05** |
+| Town, close | 1.74 | **1.01** | 1.85 | 1.23 |
+| Scan, street | 3.71 | 2.87 | 3.16 | **2.28** |
+| Scan, roofs | 4.81 | 3.87 | 2.91 | **2.45** |
+| Scan, close | 2.69 | 2.08 | 2.30 | **1.82** |
+| Open field, street | 1.56 | **1.05** | | 1.23 |
+| Open field, roofs | 1.65 | **1.17** | | 1.77 |
+| Open field, close | 1.18 | **0.93** | | 1.14 |
+| Grove, street | 4.43 | 3.66 | | **3.44** |
+| Grove, roofs | 4.33 | **3.50** | | 3.53 |
+| Grove, close | 3.88 | 3.21 | | **3.12** |
+
+The new rows of the grove are one pass each, because another program used the card. The old ones of the open field and the grove are from [24 December](#skip-objects-behind-others).
+
+**What a player gets.** Milliseconds from one frame to the next at full load, with at most three frames on their way, one pass in each order:
+
+| | Detail levels | Virtual geometry |
+|---|---:|---:|
+| Town, street | 2.92, 2.73 | **2.55, 2.68** |
+| Town, roofs | 2.88, 2.73 | **2.51, 2.52** |
+| Town, close | 2.37, 2.40 | **2.30, 2.30** |
+| Scan, street | 3.28, 3.25 | **2.79, 2.70** |
+| Scan, roofs | 4.13, 4.11 | **2.79, 2.71** |
+| Scan, close | 2.42, 2.47 | **2.32, 2.27** |
+| Open field, street | **1.58, 1.58** | 1.61, 1.64 |
+| Open field, roofs | **1.66, 1.68** | 2.03, 1.98 |
+| Open field, close | **1.44, 1.45** | 1.52, 1.54 |
+
+So a frame takes 4 to 10% less time in the town, 6 to 33% less on the scan and 3 to 20% more in the open field. In the town the script and the browser hold a fast card back, and they have less to do with clusters. A slower card may hold them back instead, and then its own time decides. No such card has been measured.
+
+**The limit.** In a browser virtual geometry should take less time on the graphics card than detail levels on every path of the town and the scan. That is **missed on two of six**, by 28% in the street and by 22% along the wall of the town. The frames above do not change that, because the limit is for the card.
+
+**Hidden objects save more than we said.** With detail levels the test takes 2.92, 3.09 and 2.29 ms to 1.34, 2.15 and 1.01 in the town, which is 54, 30 and 56% less. The old clock said 13 to 30%. On the scan it saves 43, 19 and 50%. The rows without the test differ by up to 0.14 ms between the two passes. Beside virtual geometry it changes nothing, within 0.02 ms on all six paths. What [resting it there](#rest-the-test-for-hidden-objects-beside-virtual-geometry) saved was not measured again.
+
+**The other side.** Detail levels are closer to every triangle over the roofs of the scan. There they change 0.438% of the blocks and virtual geometry 0.591%. [On the other five paths](engineering/dense-scenes.md#where-we-stand) virtual geometry is closer.
+
+**A live view in the HUD, again.** The script of [that test](#show-a-live-view-in-the-hud) had the same fault. `check.mjs --views --cost` on a free card, ms on the graphics card, the fastest tenth and the median of 720 frames:
+
+| Chromium | No target | Declared, not drawn | Drawn |
+|---|---:|---:|---:|
+| A sun map | 0.16, 0.38 | 0.17, 0.32 | 0.40, 0.54 |
+| Exposure, fog, occlusion and reflections | 1.48, 1.72 | 1.45, 1.68 | 1.91, 2.21 |
+| The starter's High | 2.01, 2.53 | 2.03, 2.51 | 2.53, 3.06 |
+
+A target that is not drawn costs nothing here either. A drawn one goes to the card in a submission of its own, so its rows may still hold a wait between the two.
+
+**Still from the old clock, not repeated yet.** The whole frames in Chromium of [sun shadows into the distance](#sun-shadows-into-the-distance) and of [contact shadows from lamps](#contact-shadows-from-lamps). They compare a frame with nearly the same frame, so the wait is in both numbers. The rule that lets the test for hidden objects rest in a browser also came from the old clock. It was not tuned again.
+
+**Try it.** `dense-web.mjs --time`, with `--flow` for the time from frame to frame and once also with `--reverse`, as [described here](../examples/kit-check/reference/README.md#dense-scenes).
+
+## Release alpha 10
+
+26 December 2026 · Adoption P0.1 · [v0.1.0-alpha.10](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.10) · [Release checklist](releases.md#maintain-a-release)
+
+| Check on the release commit `f10fe12` | Result |
+| --- | --- |
+| The C++ core, all Node tests, the examples, lint and boundary on a MacBook Air M5 | Pass |
+| The unpacked source archive: the portable suite and the installed SDK | 94 tests pass, and separate projects build against the SDK |
+| `packaging/candidate.mjs` on macOS | All 15 steps pass, vcpkg and Conan, with the new modules |
+| `packaging/candidate.mjs` on Windows | All 19 steps pass, vcpkg and Conan, with the new modules and the device. The first draw reached an RTX 4090 |
+| The site and its tests | Pass |
+| The packaged viewer in Chromium on the M5, and without WebGPU | Opens a model. Explains itself before the download |
+| The npm file: installed, compiled and bundled, and 59 browser tests | Pass. CI on Linux built the same file to the byte |
+| The TypeScript example with that file in Chromium and in Playwright's WebKit | Plays without an error, with crates, balls and shadows |
+| CI on the branch and on the tag | Pass. The parked software WebGPU job fails on the branch as before |
+| The six published files, downloaded again | Match `SHA256SUMS.txt` |
+
+**The first release commit did not install on Windows.** On `5b3a14f` the command `vcpkg install raysynapse[navigation]` stopped there. vcpkg also builds for debugging, where MSVC warns of unreachable code, and the module treats warnings as errors. CI had built it on Windows for release only. The search now has two `else` branches, CI builds the game modules for debugging too, and `f10fe12` has both. Between the two commits only `search.cpp` differs in the SDK archive and only the pathfinding module in the npm file. The kit-check, the two games, the packaged viewer and the example in WebKit ran on `5b3a14f`. The SDK and npm files were tested on `5265acd`, which made the same bytes: the last commit only gives a CI job more time.
+
+**Two builds of the npm file can differ in one place.** One CI run gave 15 other characters in `gltf.js`. The importer reaches `png.js` by the name `pngjs` and by its path. The bundler marks it as a strict module only by the path, and whichever import it reads first decides. Both files do the same. The release has the one that the tests ran with.
+
+**Kit-check in Chromium on the M5.** All 24 modes ran and 20 pass. The other four end as `main` did on the same computer before the TypeScript work.
+
+- `--lobes` needs reference pictures from Windows. 422 of 452 pictures are the same to the byte as before. The other 30 use probe light and differ between two runs of one build.
+- `--occlusion` has no new failure.
+- `--reflections` misses the same 11 checks as alphas 8 and 9.
+- `--fog` misses `pan`, `target` and `resize`, and on this card also the brightness of a `halo`, by 10.15% where 10% is allowed.
+
+**Kit-check on Direct3D 12 with the debug layer**, on an RTX 4090. All 24 modes were drawn without a message from it. 21 pass. `--fog`, `--occlusion` and `--reflections` have the misses of 24 December, before alpha 9, and no new one. `--dense-light --debug` stops with "invalid stof argument", in alpha 9 too: the test player reads its arguments wrong in that order. It ran with them the other way round, and `main` has the fix.
+
+**Two games on Windows, played by a script without a window.** Physics Yard drew 900 frames and Toy Town 1,100, and both closed without a message from the debug layer. Toy Town shows fine saw teeth along the shadow at the edge of the right lawn. The cause is not known.
+
+**The vcpkg port has `input`, `navigation`, `physics`, `save` and `shaping` from this version on.** `physics` and `shaping` download Jolt Physics, HarfBuzz and SheenBidi at the hash that the engine pins and compile them in.
+
+**Not tried.** Safari itself, a phone, a real gamepad, and a person at the keyboard on Windows.
+
+## Ray-traced shadows
+
+26 December 2026 · [Ray-traced shadows](ray-traced-shadows.md), `Quality::rayShadows` · RTX 4090, Direct3D 12 · [Plan and limits](engineering/shadows.md#ray-traced-shadows)
+
+**Outcome.** On a card that can trace, the sun and up to four lamps throw shadows with the exact shape of what stands in the light. Beside a reference with 256 rays for every pixel they leave less than a fiftieth of the wrong pixels that the maps leave with contact shadows. They take less time than Unreal Engine 5.9 needs for its own shadows in all six views. Two of our own time limits were missed. Every other card and every browser draws as before.
+
+**Beside 256 rays**, the scanned town, 20 frames of each path. Pixels off by more than 12 of 255:
+
+| Path | Maps and contact shadows, lighter | Darker | Mean | Rays, lighter | Darker | Mean |
+|---|---|---|---|---|---|---|
+| Day, close | 0.025% | 0.233% | 0.141 | 0.001% | 0.000% | 0.016 |
+| Day, street | 0.068% | 0.485% | 0.305 | 0.004% | 0.001% | 0.041 |
+| Day, roofs | 0.064% | 0.726% | 0.632 | 0.001% | 0.000% | 0.058 |
+| Night, close | 0.102% | 1.436% | 0.758 | 0.011% | 0.002% | 0.032 |
+| Night, street | 0.043% | 0.884% | 0.677 | 0.006% | 0.002% | 0.032 |
+| Night, roofs | 0.000% | 0.006% | 0.027 | 0.000% | 0.000% | 0.002 |
+
+**Time** at 1920 × 1080, in milliseconds for all shadows of a frame. Ours has the tree over all objects and leaves out the maps, which still draw for glass and hair. Unreal traces six lamps at night and ours four.
+
+| Path | Ours | Unreal, rays | Unreal, maps | Limit we had set |
+|---|---|---|---|---|
+| Day, street | 0.36 | 0.79 | 0.74 | 0.58 |
+| Day, roofs | 0.35 | 0.71 | 0.65 | 0.57 |
+| Day, close | 0.27 | 0.72 | 0.76 | 0.55 |
+| Night, street | 1.04 | 2.63 | 1.40 | 0.52, missed |
+| Night, roofs | 0.43 | 0.76 | 0.70 | 0.51 |
+| Night, close | 0.84 | 2.80 | 1.27 | 0.44, missed |
+
+One lamp alone takes 0.23 to 0.39 ms. Each view was timed twice, and the larger median counts. One round of the night close up in an earlier run read 2.27 ms. The five rounds after it read 0.82 to 0.84. The limits came from runs of Unreal that traced nothing and were [read too low](engineering/shadows.md#ray-traced-shadows). They were not moved. Against Unreal read right, ours is faster in every view.
+
+**Checks**
+
+| Check | Result |
+|---|---|
+| Memory | 27.4 bytes for each of 1,987,764 different triangles, 54 MB. The limit was 64 |
+| `--rays`: boxes, a card with holes, a body that bends, a lamp, four samples, glass, a mirror, a mirrored copy, a lamp that reaches the floor, an object that comes in or changes its shape during play, compared with rays that the processor sends | 1,457 readings pass, with the debug layer |
+| The same with one fix after the other taken out again | The pictures of glass, the mirror, the outline with four samples, the mirrored copy, the lamp at the floor and a body that an edit reshapes fail, as they should |
+| No memory for the trees, forced | Rays step back, the frames go on, and `reason` says why |
+| No memory for the view, forced once in the starter | The maps and contact shadows draw at frames 30 and 290 with the reason, and the rays are back at frame 420 |
+| No memory to pack the trees, forced | All 1,457 readings pass with the larger trees |
+| Two frames of a still view | The same, byte for byte |
+| Off, and never asked for | The pictures of the maps, byte for byte |
+| Chromium | The same requests draw the maps, byte for byte, and `Pipeline::rayShadows()` gives the reason |
+| The starter and Hills at High, frames 3, 12, 60 and 240 | Rays draw from the third frame on or before. At Medium the maps draw |
+
+**In motion, beside Unreal.** Three times a reviewer who did not know which film was whose looked at two seconds of each path, drawn by the maps, by the rays and by Unreal 5.9 with its rays. The first two reviews found hard blocks near lamps and light in the joints of a wall, and both were corrected. The third looked at the version before the last corrections:
+
+| Path | Order |
+|---|---|
+| Night, close and street | Rays and Unreal level, the maps clearly behind |
+| Night, roofs | All level. Most of it is black |
+| Day, roofs | Rays, the maps, Unreal, whose sunlit pots throw no shadow there |
+| Day, close | Unreal by a little, rays and maps level |
+| Day, street | Unreal, the maps, rays, all close |
+
+**One limit was missed.** Nothing should flicker that Unreal does not show as strongly. At the far end of the street by day, dots of light one to three pixels wide change from frame to frame on a wall that the sun nearly runs along. The reviewer called them borderline. The maps show steady stripes there and Unreal neither. They are [parked](roadmap.md#parked-issues), with the one attempt that changed nothing.
+
+**Found on the way**
+
+- The range of a lamp never reached the pass, so pixels that a lamp cannot light sent rays too. The street at night then took a quarter less.
+- The filter first widened hard edges by a pixel and drew a light rim at night. It now leaves an edge that is sharp as it is.
+- Clear glass would have thrown a black shadow, and a host shader that cuts holes the shadow of a whole body. Glass throws none now, and the maps hold the other.
+- Flat triangles near the edge of light showed as hard dark blocks on the arch and on stones close to a lamp. A ray may now leave its own body again within a pixel of depth. [How that works](engineering/how-it-works.md#ray-traced-shadows) and [what else was tried](engineering/shadows.md#tried-and-left-out).
+- Every new game stopped its first check on a note of the debug layer, about the state in which one buffer was made. There are no notes now.
+- A scene too large for the card had no limit. The trees now take at most half of the memory that is free, and otherwise the maps draw.
+- An independent reading of the code found nine defects that no picture had shown. Glass, a mirror and the outline of a body with four samples asked the rays, which had not looked from there, and a lamp left them black. Memory that ran out during a frame would have stopped the pipeline. A body that was animated while the scene grew broke a rule of the interface, without a visible effect here. A tree over all objects could have pointed at memory that something else had taken. That did not happen in a test.
+- The new test for a lamp that reaches the floor found a tenth. Points of the lamp below the floor counted as dark and left a pattern of black dots. A ray now goes to the point across.
+- A second reading, of those corrections, found three more. Too little memory for a larger window threw an error in every frame instead of drawing the maps. Too little to pack the trees turned the rays off, though they need no packing. A body whose vertices a game rewrites with `Pipeline::edit` kept its old shadow until its next pose.
+
+**Not tried.** Another make of card, a laptop, and a crowd in which every body has a tree of its own.
+
+## Physics that keeps its time on a busy computer
+
+26 December 2026 · [Physics](physics.md#cost), `physics::Settings::urgent` · Ryzen desktop with 12 cores and Windows 11 · MSVC
+
+**Outcome.** A step waits for its threads several times. When every core has other work, Windows can put one of them aside in the middle of it, and the frame waits. With `urgent` the threads run at `THREAD_PRIORITY_HIGHEST`, and so does the caller until the step is done.
+
+`engine-physics-tests --busy` keeps every core busy with an endless loop at normal priority and moves a restless heap of 1,000 bodies, 160 steps each, two rounds in turns.
+
+| Threads | `urgent` | Half of the steps under | 95 of 100 under | Longest |
+|---|---|---:|---:|---:|
+| 1 | No | 4.4 and 5.0 ms | 50 and 24 ms | 68 and 39 ms |
+| 1 | Yes | 4.1 and 3.7 ms | 8.4 and 8.2 ms | 57 and 8.9 ms |
+| 4 | No | 1.2 and 1.4 ms | 93 and 118 ms | 112 and 145 ms |
+| 4 | Yes | 1.1 and 1.3 ms | 7.2 and 8.9 ms | 34 and 27 ms |
+
+[The tests](../engine/physics/tests.cpp) check that a heap of 400 bodies ends in the same place to the bit with and without it, that every thread is raised, and that the caller has its own priority back after a step.
+
+**What did not work.** Raising only the threads, or only the caller. Single steps still took longer than 0.1 s, because whoever was not raised held the others up.
+
+**Not tested.** Linux and macOS, where it does nothing.
+
+## Hold a loud group, and turn down only its high tones
+
+25 December 2026 · [Mix music, speech and effects](sound-mix.md#hold-a-loud-group-in-its-place), `engine::sound` · Ryzen desktop with Windows 11 · MSVC, g++ and WebAssembly · [How it works](engineering/how-it-works.md#mixing)
+
+**Outcome.** `hold(group, level)` keeps the peaks of one group below a level, so a crowd of shots no longer presses music and speech down through the limiter of the sum. `Duck::from` turns down only the tones above a frequency, so an engine keeps its growl under the radio.
+
+**Tested without a sound card.** [The tests](../engine/sound/tests.cpp) mix into a buffer.
+
+| Check | Result |
+|---|---|
+| Music while sixteen blows start at once | Within 0.5 dB of its level. More than 3 dB down without `hold` |
+| A held group at 60, 1,000, 7,000 and 12,000 Hz, between two samples too | At most 3% above its level |
+| A held group that stays below its level | The same samples, 2 ms later |
+| Tones up to 2,500 Hz under `from = 2500` | Within 0.5 dB of their level |
+| Tones from 6,000 Hz | Within 0.5 dB of the volume that was asked for |
+| The echo of a room behind a held group | Goes down as far as the sounds do |
+| Beginning, changing and ending under a tone | No click |
+| A busy mix that uses neither | Bit for bit as before |
+
+**Cost.** Median of 3,000 runs, for 21.3 ms of sound with 16 voices.
+
+| Mix | Speakers | Headphones |
+|---|---:|---:|
+| Neither | 0.068 ms | 0.21 ms |
+| Held, below its level | 0.074 ms | 0.29 ms |
+| Held and pressed | 0.094 ms | 0.32 ms |
+| High tones down | 0.080 ms | 0.30 ms |
+| Both | 0.106 ms | 0.33 ms |
+
+**Found on the way.** The look-ahead searched its whole window for every sample. It keeps track of the lowest value now, with the same result, and a held group costs a third of what it did.
+
+**Not tested.** Nobody has judged the default times by ear.
+
+## Bring the rest of C++ to TypeScript
+
+25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run
+
+**Outcome.** The package has the physics module, levels, terrain, fire, the animation graph, particles, trails, decals, debug shapes, the profiler and the memory list. It is the same compiled code, and the options come from the headers. A test names each public option and method that is neither there nor left out with a reason.
+
+| Check | Result |
+|---|---|
+| Physics, animation graph, particles and pathfinding in headless Chromium, without a graphics card | 35 tests pass. They run on every commit |
+| A level, a fire, terrain, a robot with a graph, the profiler, debug shapes and picture layers on the graphics card | 5 tests pass in 18 s. `RAYSYNAPSE_GPU=1` turns them on, and CI has no card for them |
+| The starter's level, made solid | 22 bodies in 5 ms |
+| Terrain and the physics on it | The same heights within 0.01 m |
+| Snow, flames, sparks and a trail in one scene | 0.9 ms of the processor in a frame |
+| The example, played with keys | The robot shoves crates and throws balls, a copy stands behind it, and the camera flies |
+
+| Download with Brotli | alpha.9 | Now |
+|---|---:|---:|
+| A first visit with a box | 556 kB | 662 kB |
+| The module in it | 454 kB | 542 kB |
+| Physics | | 360 kB |
+| Animation graph | | 61 kB |
+| Particles | | 50 kB |
+
+Most of the 88 kB in the module are the profiler, debug shapes, levels, terrain and fire. Building the rare functions of the bridge for size saved 3 kB and was taken back.
+
+**Found on the way.** The published types of the physics named internal ones that the package leaves out, so a strict project could not compile. The check that compiles the example found it. Fields declared only for the compiler hold them now.
+
 ## See inside a running game
 
 25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw`, `Finish::layer`, `render::Console`, `render::Log`, `Pipeline::lost`, `Pipeline::memory`, `./dev measure`, `render::TimeControl`, `render::DebugHistory`, `gpu::captureFrames`, `Effects::lastPass` · MacBook Air M5, native and Chromium with WebGPU; Windows in CI with Direct3D 12 on the processor; Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [Picture layers](picture-layers.md) · [Console](console.md) · [Failures](graphics-failures.md) · [Memory](memory.md) · [Slower or not](measure.md) · [Pause and inspect](pause-and-inspect.md) · [Look back](look-back.md) · [RenderDoc and PIX](frame-capture.md) · [Own panels](own-panels.md) · [How it works](engineering/how-it-works.md#the-profiler)
@@ -103,6 +389,83 @@ Whole frames in Chromium grew by 0.06 to 0.63 ms with four lamps, and two runs w
 
 **Not tried.** A laptop, a phone and another make of card. The reviewer saw stills and strips, not the film at full speed.
 
+## Fly and swim
+
+25 December 2026 · `engine::navigation` · `raysynapse/navigation` · MacBook Air M5, native and WebAssembly, Chromium · [How it works](engineering/how-it-works.md#fly-and-swim)
+
+**Outcome.** Rooms of a level become air or water, any two places in it have a short way, and hundreds fly at once around each other. Obstacles, doors and new pieces of level count in the air too. TypeScript has the same volume and flock.
+
+| Check | Result |
+|---|---|
+| Volumes, ways, changes and a flock, native and WebAssembly | The same, to the last bit |
+| 60 random worlds with 1 to 40 flyers and more that join, doors, blocks and saves | Everybody at the same place at the end in both builds |
+| Ways against a search over every edge of the obstacles, 184 with a bend | 0.21% longer on average, 0.85% at the 95th percentile, 3.7% at most |
+| 2,708 ways through a town | None touches a wall |
+| A volume from a file | The same bytes and ways as the one that was built |
+| Damaged files, with changed bytes | Refused, and the volume stays as it was |
+| 681 random worlds with memory and undefined behaviour checks | Clean |
+| Thread checks | Clean |
+
+**Speed.** One processor thread, while other work was running on the computer. The town has 8 by 8 blocks, 176 m on a side and 40 m high, with 37,528 triangles. The body has a radius of 0.4 m and the cells have 0.2 m.
+
+| | Native | WebAssembly |
+|---|---:|---:|
+| To build all of it | 0.30 s | 0.59 s |
+| From a file of 3.8 MB | 3.8 ms | 4.8 ms |
+| Memory | 4.0 MB | 3.9 MB |
+| A way, median, 99% and the longest | 0.26, 2.1, 3.9 ms | 0.30, 2.4, 4.5 ms |
+| 500 flyers for one frame with their searches, mean and 99% | 0.32, 1.3 ms | 0.41, 1.4 ms |
+| `update` when nothing changes | under 0.01 ms | under 0.01 ms |
+| A door every ten steps, mean and the longest | 0.01, 0.23 ms | 0.02, 0.35 ms |
+| An obstacle that moves in every step, with its ground | 0.86 ms | 1.1 ms |
+| The ground alone | 0.50 ms | 0.60 ms |
+| A house that comes and goes, mean and the longest | 0.90, 3.1 ms | 1.2, 6.2 ms |
+
+With cells of 0.1 m the same town takes 18 MB.
+
+**Flocks.** The step is 1/30 s, the radius 0.4 m and the speed 5 m/s. Overlap is the deepest of any two, as a part of one radius.
+
+| Flock | There | The last one after | Overlap |
+|---|---:|---:|---:|
+| 100 from all sides of a ball of 16 m through its middle | 100 | 9.6 s | 4% |
+| 48 through a hole of 3 m, half of them against the others | 48 | 14.4 s | 0% |
+
+Nobody was in a wall in any step.
+
+**What went wrong on the way.**
+
+- Cubes with an obstacle in them came some steps after `load`, so there was no way until then, and a volume that was baked in between lacked them. They come at once now.
+- A flyer that a block was put on stayed in it when somebody heavy rested where it wanted to come out. It passes through others now.
+- A flyer that lost sight of its corner went back and forth between two of them. It goes back along its way now.
+- A group took up to 40 s to settle around one place. With places further apart, which two can swap, 60 are there after 12 s.
+- Changes that came faster than cubes were built could lose an obstacle. The newest one counts now, whatever is still being built.
+
+**An independent review** checked 30,000 ways against the triangles and found none that came nearer than the radius. It found 17 faults elsewhere, each with a program that shows it. Sixteen are fixed and have a test. The last was a promise about narrow gaps that holds only along the axes, and the guide says so now.
+
+| Fault | Now |
+|---|---|
+| A bird without a way did not go when a wall was removed or a door opened | It goes as soon as the new air is there |
+| Birds left through walls when their part of the world was unloaded, or a crate fell on them beside a wall | They wait, or leave on their side |
+| 200 birds sent to one place one by one never came to rest | All rest |
+| Of 400 birds with a new goal in every step, 61 never left | All leave |
+| `load`, `stream` and `unload` in some orders brought back old cubes | The last call counts |
+| A place in a closed room behind a thin wall counted as reached | `ends`, as on the ground |
+| 4,189 rooms stopped the game for 3.1 s | 35 ms |
+| A file for other rooms was taken without a word | Refused, with the reason |
+| Slow flyers never left far from the origin at 144 steps a second. People on the ground neither | Both leave |
+
+**When many set out at once** in the town, each across all of it, the last one stood for long. Everybody gets a first stretch now. Across the town both parts together are 0.3% longer than the whole way, and 1.2% between any two places. One frame with searches costs as much as before.
+
+| Birds | The last one left after | Now |
+|---:|---:|---:|
+| 50 | 2.4 s | 0.5 s |
+| 200 | 8.1 s | 0.9 s |
+| 1,000 | 37.7 s | 2.7 s |
+
+**Left.** In about one of 200 crowded random worlds two flows meet in a passage for one and block each other for 25 to 50 s. A rule by which the lower number goes first did not help. A cube that is built again in the browser can take 6 ms of one frame.
+
+**Not tried.** Windows, Linux, Safari and a phone.
+
 ## Find the way
 
 25 December 2026 · `engine::navigation` · `raysynapse/navigation` · MacBook Air M5, native and WebAssembly, Chromium; Linux, Windows and WebAssembly in CI · [How it works](engineering/how-it-works.md#find-the-way)
@@ -190,6 +553,20 @@ The ground, 1,200 ways and the overviews of three bodies in one map are those of
 
 Whoever stands upright in a map with crouching has the ground of a map without it: 6,000 places in a town agree, and ways differ by 0.1% at most. Twelve people go through a duct of 1.3 m at 1.8 m/s, and each is down at least half a metre before it.
 
+**Jumps.** The town of 180 m, built on one thread. The columns are what a body can do, in metres across, down and up. A box is put down in 40 places. "Islands" are pieces of ground that nobody can walk between.
+
+| | Walks | 0, 4, 0 | 2, 4, 1 | 5, 10, 2 |
+|---|---:|---:|---:|---:|
+| Jumps found, and islands left | 0, 159 | 3,080, 40 | 9,804, 40 | 12,363, 15 |
+| To build all of it, native and WebAssembly | 0.56, 0.64 s | 1.1, 1.2 s | 1.9, 2.1 s | 3.6, 4.2 s |
+| Memory, and as a file | 2.5, 5.2 MB | 2.9, 10.4 MB | 4.2, 14.9 MB | 4.6, 29.3 MB |
+| `path`, median and 99%, native | 0.03, 0.45 ms | 0.05, 0.61 ms | 0.07, 1.3 ms | 0.11, 3.7 ms |
+| 1,000 agents for one frame, native and WebAssembly | 0.31, 0.46 ms | 0.31, 0.46 ms | 0.31, 0.46 ms | 0.33, 0.50 ms |
+| A box is in the ground after | 3.4 steps | 4.8 steps | 7.3 steps | 14 steps |
+| All jumps around it are right after | 3.4 steps | 11 steps | 19 steps | 74 steps |
+
+Ways with jumps are at most 0.3% longer than those of a search that tries everything. A character of the physics module made about 10,300 of the jumps in six towns, and all but two ended where the map said. Those two end on rubble right above the landing. 40 people leave a ledge in 8 to 10 s and cross a gap in 8 to 9 s, and are at most 0.2 m into each other when they land. Without jumps the ground is the same as before, to the last bit.
+
 **Ground that moves.** 200 people wander about on a deck of 120 by 30 metres with 24 huts, for 50 seconds. The same deck lies on land, or sails and turns. Other work was running on the computer.
 
 | | Native | WebAssembly |
@@ -225,10 +602,19 @@ The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest
 - Detailed models made new obstacles wait for up to four seconds, because the plan expected 27 times the work that a triangle takes.
 - Loading a saved crowd could crash when somebody waited for a link. The new test for queues found it.
 - An independent review with random worlds and random orders found 15 mistakes, most of them on links: an agent that got a new goal, a stop, a load or a changed ground at the wrong moment could hang or crash. Each has a test now. After that, 400 more random worlds ran without a crash. In three of them somebody stood before a place that others had filled.
+- Somebody between a wall and a person without a goal could stand there for good, since avoiding people never leads back. That and other ways to get stuck happened in 32 of 3,000 random worlds. It is two now. In both of them others stand so close that nobody fits through. 16 of the 32 were worlds with jumps, and 13 of those ended when new blocks no longer had to wait behind jumps.
+- With an overview and jumps, `path.rest` can be up to twice as long as the way really is, since the overview keeps one jump of all those between two regions. Who gets where was right in all of 1,988 ways.
 - Somebody could not find a way that is there, once in tens of thousands of random questions. Three zones across each other gave a polygon that bends inwards, one in 240,000 tiles, and a line of sight ran around in it. Such a tile is drawn again now with every cell of its outline, as already happens when an outline crosses itself. And a line that leaves a polygon where several of its sides lie in one line could take the wrong one and report a wall beside its way.
+- The search took two pieces of ground that touch in one point for one place. With a chessboard of zones that are not for everybody it found no way in 217 of 125,758 cases and a longer one in 982. Now there are none.
+- Whoever stood a few millimetres beside the line of a long wall got a way that was up to 10 m too long, or none, because a strip of view thinner than a millimetre was dropped at the wall. Made on purpose, that happened in one of ten cases. In 1.8 million it does not happen now. The search takes 0.3% more work.
+- A jump was looked for from the middle of a cell, so a body that can jump 1.3 m went over a gap of 1.5 m. The gap counts from edge to edge now.
+- A new obstacle took up to 66 steps to be in the ground when bodies jump far, since every tile in reach was built again at once. The ground comes first now, and tiles of which only jumps can change come after it, a few at a time. With two blocks a second and jumps of 4 m, each block is in the ground after two seconds at most. The jumps catch up 19 seconds after the last one, and until then nobody jumps into a block.
+- An independent review of the jumps found eight mistakes. The worst: rubble that is put down in the same step in which a wall falls stopped everybody in front of it for good. A wall that is added as ground was jumped through for a few steps. A way over uneven ground was out of date as soon as it was made. Somebody who got a new goal just before an edge jumped down, went back up and jumped again. Each has a test now.
+- Microsoft's compiler, version 19.52, gave other heights for the curve of a jump where it merged the formula into a loop of a test. The formula is a function of its own now, and the tests compare people in the air with the law of falling bodies on every platform.
 - A runner at 8 m/s overshot a sharp corner, came back and overshot it again, for ever. Whoever is past a corner looks for the way from there now.
 
-**Not tried.** Safari, a phone, and levels of more than two kilometres. Moving ground, links that place themselves and ways through air and water come later.
+**Not tried.** Safari, a phone, and levels of more than two kilometres. Air and water have [a section of their own](#fly-and-swim).
+
 ## Sun shadows into the distance
 
 25 December 2026 · [Sun shadows](sun-shadows.md#shade-the-distance), `Quality::sunReach` · RTX 4090, Direct3D 12 and Chromium · [Plan and limits](engineering/shadows.md#shadows-into-the-distance)
@@ -733,6 +1119,8 @@ One browser that picks its own level played the whole film at 59.9 frames a seco
 ## Rest the test for hidden objects beside virtual geometry
 
 25 December 2026 · [Hidden objects](culling.md) and [virtual geometry](virtual-geometry.md) · Chromium WebGPU · 1920 × 1080 · RTX 4090
+
+**The browser times below are too high.** The clock counted waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
 
 **Outcome.** In a browser the dense town takes 0.2 to 0.5 ms less with both features on, which is how a new game has them. The test for hidden objects ran in every frame beside virtual geometry and cost more than it saved. It now rests where it saves too little.
 
@@ -1417,6 +1805,8 @@ Other programs used the card on that day. A row counts only if none of them, apa
 
 24 December 2026 · [Hidden objects](culling.md), `Quality::occlusionCulling`, on by default with shadow pages · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scenes](engineering/dense-scenes.md#the-scene)
 
+**The browser times below are too high.** The clock counted waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
+
 **Outcome.** An object that stands behind others costs no triangles in the picture of the camera, in every scene and without a setting. On Windows the dense town with detail levels takes about half the time on the graphics card in the street and along the wall, and a third less over the roofs. In a browser it takes 13 to 30% less. Every compared picture is the same byte for byte.
 
 Median of the path (95th percentile), whole frame on the graphics card with detail levels, ms:
@@ -1462,6 +1852,8 @@ The open field has the ground of the town with 400 vases on it, so that nothing 
 ## Draw scanned models and forests from clusters
 
 24 December 2026 · [Virtual geometry](virtual-geometry.md), `Quality::virtualGeometry`, on by default · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scene and the other engines](engineering/dense-scenes.md)
+
+**The browser times below are too high.** The clock counted waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
 
 **Outcome.** Static models with 10,000 triangles or more draw from clusters without a setting, and so do plants that a shader moves in the wind. A town of 1.6 billion triangles from scanned models takes about 2 ms a frame on the graphics card. Detail levels take 4.6 and Unreal Engine 5.9 with Nanite 2.0 to 2.2. Where clusters cannot run, detail levels draw and the state says why.
 
@@ -1585,6 +1977,8 @@ Detail levels make crowns thinner in the distance, and clusters keep them as ful
 | Chromium, a sun map | 0.18 to 0.47 | 0.18 | 0.18 | 0.24 to 0.45 |
 | Chromium, exposure, fog, occlusion and reflections | 2.23 to 2.99 | 2.16 to 2.64 | 2.15 to 2.57 | 2.43 to 2.78 |
 | Chromium, the starter's High | 3.43 to 4.43 | 3.55 to 3.74 | 3.57 to 3.66 | 3.64 to 3.95 |
+
+The Chromium rows also hold waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
 
 The card was shared, so the Chromium rows show no more than that a window without a target costs what it did. On a quiet card one round on Direct3D 12 gave medians of 0.18, 1.64 and 1.84 ms without a target, and 0.24, 1.71 and 1.98 ms with one.
 

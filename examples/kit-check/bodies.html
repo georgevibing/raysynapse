@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Posed bodies from clusters</title>
+<style>body{margin:0}canvas{display:block}</style>
+<canvas id="view" width="960" height="540" aria-label="A trunk with leaves or a star that moves over a floor"></canvas>
+<script type="module">
+// The shots of bodies.cpp, in order. bodies.mjs calls draw() for each. ?rig=<address> takes another model for the trunk.
+// With ?cost it draws the groups of --cost instead, at 1920 x 1080, and takes the time of each frame. ?rigs=<addresses> takes
+// the files of the body, ?world=<addresses> the files of a world, and ?passes also takes the time of each pass.
+window.errors = [];
+window.ready = (async () => {
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
+    const query = new URLSearchParams(location.search), cost = query.has('cost');
+    const gpu = await adapter.requestDevice(cost ? {requiredFeatures: ['timestamp-query'], requiredLimits: {maxBufferSize: adapter.limits.maxBufferSize,
+        maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize}} : {});
+    let made = 0; // Programs so far.
+    for (const kind of ['createRenderPipeline', 'createComputePipeline', 'createRenderPipelineAsync', 'createComputePipelineAsync']) {
+        const make = gpu[kind].bind(gpu);
+        gpu[kind] = desc => { ++made; return make(desc); };
+    }
+    if (cost) Object.assign(document.querySelector('#view'), {width: 1920, height: 1080});
+    gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
+    gpu.lost.then(info => window.errors.push(info.message));
+    const { default: create } = await import('./kit-check-bodies.js');
+    const mod = await create({ canvas: document.querySelector('#view'), preinitializedWebGPUDevice: gpu,
+                               printErr: message => { console.error(message); window.errors.push(message); } });
+    const rig = query.get('rig');
+    const put = async (from, folder, name) => mod.FS_createDataFile(folder, name, new Uint8Array(await (await fetch(from)).arrayBuffer()), true, false, true);
+    if (rig) await put(rig, '/', 'other.rig');
+    window.shotLog = () => mod.UTF8ToString(mod._bodiesLog());
+    window.draw = async shot => { // Tells how many programs it made.
+        const before = made;
+        for (let drawn = 2; drawn === 2;) {
+            drawn = mod._drawBodies(shot);
+            if (!drawn || window.errors.length) throw Error(window.errors.join('\n') || 'The bodies did not draw');
+            await gpu.queue.onSubmittedWorkDone();
+            await new Promise(done => requestAnimationFrame(done));
+        }
+        return made - before;
+    };
+    if (cost) {
+        for (const [i, from] of (query.get('rigs')?.split(',') ?? []).entries()) await put(from, '/', `other${i}.rig`);
+        if (query.has('world')) mod.FS_createPath('/', 'world', true, true);
+        for (const from of query.get('world')?.split(',') ?? []) await put(from, '/world', from.split('/').at(-1));
+        const checked = drawn => { if (!drawn || window.errors.length) throw Error(window.errors.join('\n') || 'The bodies did not draw'); };
+        window.costGroup = (count, distance) => checked(mod._costGroup(count, distance));
+        window.costOpen = (draws, file) => checked(mod._costOpen(draws, file));
+        window.costState = () => mod.UTF8ToString(mod._costState());
+        const MOST = 1024;
+        const stamps = gpu.createQuerySet({type: 'timestamp', count: MOST});
+        const found = gpu.createBuffer({size: 8 * MOST, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
+        const read = gpu.createBuffer({size: 8 * MOST, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+        // Two stamps a pass, behind the two of the frame.
+        let passes = [];
+        if (query.has('passes')) for (const kind of ['beginComputePass', 'beginRenderPass']) {
+            const begin = GPUCommandEncoder.prototype[kind];
+            GPUCommandEncoder.prototype[kind] = function(desc = {}) {
+                const at = 2 + 2 * passes.length;
+                if (desc.timestampWrites || at + 2 > MOST) return begin.call(this, desc);
+                passes.push(desc.label || kind.slice(5));
+                return begin.call(this, {...desc, timestampWrites: {querySet: stamps, beginningOfPassWriteIndex: at, endOfPassWriteIndex: at + 1}});
+            };
+        }
+        const submit = gpu.queue.submit.bind(gpu.queue);
+        const stamp = i => {
+            const commands = gpu.createCommandEncoder();
+            commands.beginComputePass({timestampWrites: {querySet: stamps, [i ? 'endOfPassWriteIndex' : 'beginningOfPassWriteIndex']: i}}).end();
+            if (i) {
+                commands.resolveQuerySet(stamps, 0, 2 + 2 * passes.length, found, 0);
+                commands.copyBufferToBuffer(found, 0, read, 0, 16 + 16 * passes.length);
+            }
+            submit([commands.finish()]);
+        };
+        // The clock starts with the first commands of the frame. Before them the graphics card only waits.
+        let first = false;
+        gpu.queue.submit = commands => {
+            if (first) { first = false; stamp(0); }
+            submit(commands);
+        };
+        // Milliseconds of the processor and of the graphics card, and of the passes with one name together.
+        window.costFrame = async () => {
+            first = true;
+            passes = [];
+            const start = performance.now(), drawn = mod._costFrame(), sent = performance.now();
+            stamp(1);
+            checked(drawn);
+            await read.mapAsync(GPUMapMode.READ);
+            const ticks = new BigUint64Array(read.getMappedRange()).slice(0, 2 + 2 * passes.length), parts = {};
+            read.unmap();
+            for (const [i, name] of passes.entries()) parts[name] = (parts[name] ?? 0) + Number(ticks[3 + 2 * i] - ticks[2 + 2 * i]) / 1e6;
+            return [sent - start, Number(ticks[1] - ticks[0]) / 1e6, parts];
+        };
+        // Work of some milliseconds between two frames that are timed. A card with little to do lowers its clock,
+        // and the faster way to draw would then be timed on a slower card.
+        const load = gpu.createComputePipeline({layout: 'auto', compute: {module: gpu.createShaderModule({code: `
+            @group(0) @binding(0) var<storage, read_write> last: array<f32, 64>;
+            @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) i: u32) {
+                var x = f32(id.x);
+                for (var k = 0; k < 512; k++) { x = fract(x * 1.37 + 0.21) * 3.1; }
+                if (x > 9.0) { last[i] = x; }
+            }`})}});
+        const loaded = gpu.createBindGroup({layout: load.getBindGroupLayout(0), entries: [{binding: 0, resource: {buffer: gpu.createBuffer({size: 256, usage: GPUBufferUsage.STORAGE})}}]});
+        let rounds = 1;
+        window.costBusy = async () => {
+            const commands = gpu.createCommandEncoder(), pass = commands.beginComputePass();
+            pass.setPipeline(load);
+            pass.setBindGroup(0, loaded);
+            for (let i = 0; i < rounds; ++i) pass.dispatchWorkgroups(16384);
+            pass.end();
+            const start = performance.now();
+            submit([commands.finish()]);
+            await gpu.queue.onSubmittedWorkDone();
+            const took = performance.now() - start;
+            rounds = Math.max(1, Math.min(500, Math.round(rounds * Math.min(2, 10 / took))));
+        };
+    }
+    const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
+    return { vendor, architecture, description, isFallbackAdapter };
+})();
+</script>
+</html>

@@ -30,7 +30,7 @@ export function check(what) {
     npm("install --prefer-online --no-audit --no-fund", folder);
     const library = join(folder, "node_modules/raysynapse"), {version, dependencies} = JSON.parse(readFileSync(join(library, "package.json"), "utf8"));
     if (dependencies) throw new Error("The package brings others with it: " + Object.keys(dependencies));
-    for (const file of ["README.md", "NOTICES.md", "LICENSE", "licenses/emscripten-license.txt", "licenses/draco3dgltf-license.txt", "licenses/sound-readers-license.txt", "licenses/navigation-license.txt", "licenses/contact-shadows-license.txt"])
+    for (const file of ["README.md", "NOTICES.md", "LICENSE", "licenses/emscripten-license.txt", "licenses/draco3dgltf-license.txt", "licenses/sound-readers-license.txt", "licenses/navigation-license.txt", "licenses/physics-license.txt", "licenses/contact-shadows-license.txt"])
       if (!existsSync(join(library, file))) throw new Error("The package has no " + file);
 
     // A server renders pages without a browser. The import works there, and a browser without WebGPU downloads nothing.
@@ -45,6 +45,12 @@ export function check(what) {
       await openSaves({game: "a"}).then(() => { throw Error("It opened saves"); }, error => { if (error.code !== "unsupported") throw error; });
       const {createMap} = await import("raysynapse/navigation");
       await createMap().then(() => { throw Error("It made a map"); }, error => { if (error.code !== "unsupported") throw error; });
+      const {createWorld} = await import("raysynapse/physics");
+      await createWorld().then(() => { throw Error("It made a world"); }, error => { if (error.code !== "unsupported") throw error; });
+      const {createGraph} = await import("raysynapse/animation");
+      await createGraph({}, {}).then(() => { throw Error("It made a graph"); }, error => { if (error.name !== "RaySynapseError") throw error; });
+      const {createParticles} = await import("raysynapse/particles");
+      await createParticles(null).then(() => { throw Error("It made particles"); }, error => { if (error.name !== "RaySynapseError") throw error; });
       if (support.ok || !support.title || !support.steps.length) throw Error("No help without WebGPU: " + JSON.stringify(support));
       await createRenderer({canvas: null}).then(() => { throw Error("It made a renderer"); }, error => { if (error.name !== "RaySynapseError") throw error; });`);
     execFileSync(process.execPath, ["server.mjs"], {cwd: folder});
@@ -57,7 +63,7 @@ export function check(what) {
     npm("exec -- tsc -p .", folder);
     npm("exec -- vite build", folder);
     const built = readdirSync(join(folder, "dist/assets"));
-    for (const part of [/^raysynapse-(?!sound|input|save|navigation).*\.wasm$/, /^raysynapse-sound-.*\.wasm$/, /^raysynapse-input-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/, /^draco_decoder-.*\.js$/, /^usd-.*\.js$/, /^tangents-.*\.wasm$/])
+    for (const part of [/^raysynapse-(?!sound|input|save|navigation|physics|animation|particles).*\.wasm$/, /^raysynapse-sound-.*\.wasm$/, /^raysynapse-input-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/, /^draco_decoder-.*\.js$/, /^usd-.*\.js$/, /^tangents-.*\.wasm$/])
       if (!built.some(file => part.test(file))) throw new Error("Vite left out " + part);
     return version;
   } finally {

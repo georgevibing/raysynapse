@@ -34,6 +34,7 @@ engine_stage_focus(toy-town) # raster.hpp asks for it.
 engine_stage_sky(toy-town) # The sky behind the houses.
 engine_stage_reflections(toy-town) # The river, at High.
 engine_stage_contact_shadows(toy-town) # raster.hpp asks for them at Medium and High.
+engine_stage_ray_shadows(toy-town) # raster.hpp asks for them at High, on Windows cards that can trace.
 cmake_language(DEFER CALL engine_stage_diffuse_grid toy-town) # Light that bounces, at Medium and High.
 
 set(files "${content}/fonts/NotoSans.ttf")

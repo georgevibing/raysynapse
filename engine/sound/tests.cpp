@@ -698,6 +698,166 @@ void ducking() {
     check(!m.duck(groups::speech, shout) && !m.duck(groups::all, groups::speech) && !m.duck(groups::music, groups::music) && m.problems().size() == 3, "a rule that turns itself down is refused");
     check(m.duck(groups::music, shout), "a group below another can be listened for");
 }
+// The highest point of the curve through the samples, which is what speakers play.
+float highest(const Stage& s, std::size_t from, std::size_t to) {
+    double most = 0;
+    to = std::min(to, s.frames());
+    for (unsigned side = 0; side < 2; ++side)
+        for (auto i = from; i < to; ++i)
+            most = std::max(most, std::abs(double(s.at(i, side))));
+    const double near = most * .6; // Lower samples have no higher point beside them.
+    for (unsigned side = 0; side < 2; ++side)
+        for (auto i = std::max<std::size_t>(from, 16); i + 17 < to; ++i)
+            for (unsigned q = 1; q < 8 && std::max(std::abs(double(s.at(i, side))), std::abs(double(s.at(i + 1, side)))) > near; ++q) {
+                double sum = 0;
+                for (int t = -15; t <= 16; ++t) {
+                    const double x = double(t) - q / 8., turn = std::numbers::pi * x;
+                    sum += double(s.at(std::size_t(std::ptrdiff_t(i) + t), side)) * std::sin(turn) / turn * (.5 + .5 * std::cos(turn / 16.5));
+                }
+                most = std::max(most, std::abs(sum));
+            }
+    return float(most);
+}
+void holding() {
+    // Music, and sixteen blows at once in a group of their own.
+    const auto blow = [](std::uint32_t i, std::uint32_t) { return .9 * std::exp(-double(i) / 5000) * (.7 * std::sin(TAU * 90 * i / 48000) + .3 * std::sin(TAU * 1700 * i / 48000)); };
+    const auto scene = [&](float level, unsigned blows, double fps = 60) {
+        auto stage = std::make_unique<Stage>();
+        auto& s = *stage;
+        s.sounds.load("music", wav(48000, sine(440, .25))), s.sounds.load("blow", wav(24000, blow));
+        const auto fight = s.sounds.group("fight");
+        if (level < 1)
+            check(s.sounds.hold(fight, level), "a group is held");
+        s.sounds.play("music", {.loop = true, .group = groups::music});
+        s.run(.5, fps);
+        for (unsigned i = 0; i < blows; ++i)
+            s.sounds.play("blow", {.volume = .7f, .group = fight});
+        s.run(.8, fps);
+        return stage;
+    };
+    const auto music = [](const Stage& s) { return tone(s, 440, 24000 + 480, 4800).first / (.25 / std::sqrt(2.)); };
+    const auto loose = scene(1, 16), tight = scene(decibels(-7), 16), one = scene(decibels(-7), 1), none = scene(1, 1);
+    check(decibel(music(*loose)) < -3, "sixteen blows press the music down: " + std::to_string(decibel(music(*loose))));
+    near(decibel(music(*tight)), 0, .5, "and not when their group is held");
+    check(highest(*tight, 24000, 40000) < decibels(-7) + .26f, "the sum is no louder than the level and the music");
+    std::size_t other = 0;
+    for (std::size_t i = 0; i < 20000; ++i)
+        other += one->at(i) != none->at(i);
+    check(!other, "a group that is held changes nothing else");
+    const auto slow = scene(decibels(-7), 16, 24);
+    check(slow->heard == tight->heard, "the frame rate does not matter");
+
+    // Alone: the level is kept between two samples too, at every pitch, and what lies below it passes as it is.
+    for (const double hertz : {60., 1000., 7000., 12000.}) {
+        Stage s;
+        s.sounds.load("tone", wav(48000, [&](auto i, auto) { return .7 * std::sin(TAU * hertz * i / 48000 + .785); }));
+        s.sounds.hold(groups::effects, .25f);
+        for (int i = 0; i < 6; ++i)
+            s.sounds.play("tone", {.pitch = 1 + float(i) * .013f, .loop = true});
+        s.run(.6);
+        const float top = highest(s, 0, s.frames());
+        check(top < .25f * 1.03f && top > .2f, "a held group keeps its level at " + std::to_string(int(hertz)) + " Hz: " + std::to_string(top));
+        check(s.sounds.state().held < -3 && s.sounds.state().limited == 0, "the state says by how much it is held: " + std::to_string(s.sounds.state().held));
+    }
+    Stage quiet, plain;
+    for (auto* s : {&quiet, &plain}) {
+        s->sounds.load("noise", wav(24000, [random = std::minstd_rand(4)](auto, auto) mutable { return double(random() % 2001) / 5000 - .2; }));
+        if (s == &quiet)
+            s->sounds.hold(groups::effects, .5f);
+        s->sounds.play("noise"), s->run(.7);
+    }
+    std::size_t wrong = 0;
+    for (std::size_t i = 0; i + core::Press::LATE < plain.frames(); ++i)
+        wrong += quiet.at(i + core::Press::LATE) != plain.at(i);
+    check(!wrong && quiet.sounds.state().held == 0, "a sound below the level passes bit for bit, 2 ms later: " + std::to_string(wrong));
+
+    // It begins, changes and ends under a tone without a click.
+    Stage s;
+    s.sounds.load("tone", wav(48000, sine(200, .8)));
+    s.sounds.play("tone", {.loop = true});
+    s.run(.3);
+    const auto then = [&](float level, double seconds) {
+        const auto from = s.frames();
+        s.sounds.hold(groups::effects, level), s.run(seconds);
+        check(s.jump(from, s.frames()) < 1.15 * slope(200, .8 / std::sqrt(2.) ), "no click at a level of " + std::to_string(level) + ": " + std::to_string(s.jump(from, s.frames()) / slope(200, .8 / std::sqrt(2.))));
+        return highest(s, s.frames() - 4800, s.frames());
+    };
+    near(then(.2f, .4), .2, .004, "a tone that plays already is held"), near(then(.4f, .8), .4, .008, "a new level counts");
+    near(then(1, 2.5), .8 / std::sqrt(2.), .001, "and without one it is as before");
+    const auto from = s.frames();
+    s.run(.2);
+    near(tone(s, 200, from, 9600).first, .8 / std::sqrt(2.), .001, "and stays so");
+
+    // The level counts before the volumes of the groups above, and one held group can lie in another.
+    Stage deep;
+    deep.sounds.load("tone", wav(48000, sine(300, .9)));
+    const auto outer = deep.sounds.group("outer"), inner = deep.sounds.group("inner", outer), beside = deep.sounds.group("beside", outer);
+    deep.sounds.hold(outer, .4f), deep.sounds.hold(inner, .1f), deep.sounds.volume(groups::effects, .5f, 0);
+    const auto first = deep.sounds.play("tone", {.loop = true, .group = inner});
+    deep.run(.5);
+    near(highest(deep, 9600, 24000), .05, .002, "the inner group is held at its level, times the volume above");
+    deep.sounds.play("tone", {.pitch = 1.3f, .loop = true, .group = beside}), deep.sounds.stop(first, 0);
+    deep.run(.5);
+    near(highest(deep, 38400, 48000), .2, .006, "and the outer one at its own");
+
+    // With headphones, places and the echo of a room, which goes down as far as the sounds do.
+    for (const auto ears : {Headphones::on, Headphones::off}) {
+        const auto room = [&](float level) {
+            auto stage = std::make_unique<Stage>(Config{.headphones = ears});
+            auto& t = *stage;
+            t.sounds.load("tone", wav(24000, sine(500, .2)));
+            t.sounds.listen(Listener{}), t.sounds.rooms({}, {.seconds = 1, .volume = .5f}), t.sounds.hold(groups::effects, level);
+            for (int i = 0; i < 3; ++i)
+                t.sounds.play("tone", {.at = glm::vec3(float(i) - 1, 0, -1)});
+            t.run(3);
+            return std::array{both(t, 14400, 19200), both(t, 28800, 48000), both(t, t.frames() - 4800, t.frames())};
+        };
+        const auto open = room(1), held = room(.05f);
+        near(decibel(held[1] / open[1]), decibel(held[0] / open[0]), 1, "the echo of a held group goes down with it"), check(held[0] < open[0] * .5 && held[1] > 1e-5, "and is there");
+        check(held[2] < 1e-5, "until it rang out");
+    }
+
+    Mixer m(Config{.output = offline()});
+    check(!m.hold(groups::music, 0) && !m.hold(groups::music, 2) && !m.hold(groups::music, NAN) && !m.hold(Group{99}, .5f), "a level that is none is refused");
+    check(m.problems().size() == 1 && m.problems()[0].sound == "hold(music)" && m.problems()[0].times == 3, "and named");
+    for (unsigned i = 0; i < core::LANES; ++i)
+        check(m.hold(m.group("g" + std::to_string(i)), .5f), "eight groups can be held");
+    check(!m.hold(m.group("more"), .5f) && !m.duck(m.group("more"), groups::speech, {.from = 2000}) && m.problems().size() == 3, "and a ninth is refused");
+    check(m.duck(m.group("more"), groups::speech) && m.duck(m.group("g1"), groups::speech, {.from = 2000}), "a common duck needs no place, and one group needs one");
+    check(m.hold(m.group("g3"), 1) && m.hold(m.group("more"), .5f), "one that ends makes room");
+}
+void highTones() { // A duck that leaves the low tones alone.
+    const auto level = [](double hertz, const Duck& how, bool two = false) {
+        Stage s;
+        s.sounds.load("tone", wav(48000, sine(hertz, .3))), s.sounds.load("words", wav(48000, sine(1500, .02)));
+        const auto cars = s.sounds.group("cars");
+        s.sounds.duck(cars, groups::speech, how);
+        if (two)
+            s.sounds.duck(cars, groups::menus, how), s.sounds.play("words", {.loop = true, .group = groups::menus});
+        s.sounds.play("tone", {.loop = true, .group = cars}), s.sounds.play("words", {.loop = true, .group = groups::speech});
+        s.run(1);
+        check(s.jump(200, s.frames()) < 1.08 * (slope(hertz, .3 / std::sqrt(2.)) + slope(1500, .04)), "without a click at " + std::to_string(int(hertz)) + " Hz");
+        return decibel(tone(s, hertz, 24000, 9600).first / (.3 / std::sqrt(2.)));
+    };
+    const Duck radio{.volume = .4f, .attack = .02f, .from = 2500};
+    for (const double hertz : {60., 700., 1700., 2500.})
+        near(level(hertz, radio), 0, .5, "a tone of " + std::to_string(int(hertz)) + " Hz stays");
+    for (const double hertz : {6000., 9000., 15000.})
+        near(level(hertz, radio), decibel(.4), .5, "one of " + std::to_string(int(hertz)) + " Hz goes down");
+    near(level(9000, radio, true), decibel(.4), .5, "two rules do not add up");
+    check(level(10000, {.volume = 0, .attack = .02f, .from = 2500}) < -35, "none of it is left when the volume is 0");
+    near(level(9000, {.volume = .4f, .attack = .02f}), decibel(.4), .05, "without `from` all tones go down");
+
+    // While nobody speaks the group passes bit for bit.
+    Stage with, without;
+    for (auto* s : {&with, &without}) {
+        s->sounds.load("noise", wav(24000, [random = std::minstd_rand(4)](auto, auto) mutable { return double(random() % 2001) / 5000 - .2; }));
+        if (s == &with)
+            s->sounds.duck(groups::effects, groups::speech, {.from = 1000});
+        s->sounds.play("noise"), s->run(.6);
+    }
+    check(with.heard == without.heard, "a rule that waits changes nothing");
+}
 void mixes() {
     Stage s;
     s.sounds.load("low", wav(48000, sine(200, .2))), s.sounds.load("high", wav(48000, sine(6000, .2)));
@@ -1464,7 +1624,7 @@ void startingOver() {
     const auto play = [](bool again) {
         auto s = std::make_unique<Stage>(OFF);
         s->sounds.load("tone", wav(48000, sine(440, .3))), s->sounds.load("words", wav(48000, sine(1000, .2))), s->sounds.load("steps", wav(48000, sine(3000, .2)));
-        s->sounds.duck(groups::music, groups::speech, {.volume = .25f}), s->sounds.level(groups::speech, -30), s->sounds.volume(groups::effects, .5f);
+        s->sounds.duck(groups::music, groups::speech, {.volume = .25f}), s->sounds.level(groups::speech, -30), s->sounds.volume(groups::effects, .5f), s->sounds.hold(groups::effects, .05f);
         s->sounds.save("far", {{groups::effects, .5f}}), s->sounds.blend("far"), s->sounds.listen(Listener{});
         s->sounds.play("tone", {.loop = true, .group = groups::music}), s->sounds.play("words", {.loop = true, .group = groups::speech});
         s->sounds.play("steps", {.loop = true, .at = glm::vec3(3, 0, 0)});
@@ -1667,6 +1827,17 @@ void platforms() {
         const auto part = fingerprint(t.heard);
         now.insert(now.end(), part.begin(), part.end());
     }
+    for (const auto& ears : {OFF, ON}) { // A held group, and one that loses its high tones.
+        Stage t(ears);
+        t.sounds.load("noise", wav(24000, [r = std::minstd_rand(9)](auto, auto) mutable { return double(r() % 2001) / 4000 - .25; }));
+        const auto guns = t.sounds.group("guns");
+        t.sounds.hold(guns, .12f), t.sounds.duck(guns, groups::speech, {.volume = .2f, .attack = .05f, .from = 3000});
+        t.sounds.listen(Listener{}), t.sounds.rooms({}, {.seconds = .6f, .volume = .5f}), t.sounds.play("noise", {.pitch = .8f, .loop = true, .group = guns, .at = glm::vec3(-2, 0, 1)});
+        t.sounds.play("noise", {.volume = .4f, .delay = .2f, .group = groups::speech});
+        t.run(.35), t.sounds.hold(guns, 1), t.run(.35);
+        const auto part = fingerprint(t.heard);
+        now.insert(now.end(), part.begin(), part.end());
+    }
     double worst = 0;
     for (std::size_t i = 0; i < now.size(); ++i)
         worst = std::max(worst, i < std::size(expected) ? std::abs(double(now[i]) - double(expected[i])) : 1);
@@ -1709,7 +1880,7 @@ void speakersOfThisComputer() { // With or without a sound card. A build server 
 } // namespace
 
 int main(int, char** argv) {
-    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), treble(), ducking(), mixes(), levels(), many(), limits(), driven(), rooms(), walls(), longFiles(), slowReader(), music(), frames(), resting();
+    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), treble(), ducking(), holding(), highTones(), mixes(), levels(), many(), limits(), driven(), rooms(), walls(), longFiles(), slowReader(), music(), frames(), resting();
     mistakes(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-files");
     variations(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-steps");
     reasons(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-reasons");

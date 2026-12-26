@@ -436,7 +436,9 @@ void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
     if (!cullingRuns)
         return;
     cullingReason.clear();
-    if (effects.finish.debug == Finish::layers)
+    if (const auto* const wait = cullingWaits())
+        cullingReason = wait; // For memory, because its programs are there.
+    else if (effects.finish.debug == Finish::layers)
         cullingReason = "Finish::layers counts every surface";
     else if (scene.draws.size() > hidden::MOST)
         cullingReason = "The scene has more than " + std::to_string(hidden::MOST) + " draws";
@@ -460,6 +462,46 @@ void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
         plan.begin(0);
 }
 
+// Everything that reads the posed vertices of this frame. Whatever comes from clusters does not: those pose their own
+// corners. Nor do contact shadows, light points, fog, body shade and the blur of skin, which read depth or joints.
+void Pipeline::preparePose(Packet& packet, const Lighting& light, const Effects& effects) {
+    const auto& scene = renderer.source();
+    // Rays meet the whole mesh. The views of one window frame share the pose of the first, which cannot know the others.
+    packet.pose.all = packet.target != UINT32_MAX || tracing() || automaticPages || effects.diffuseLight == DiffuseLight::enhanced ||
+                      effects.finish.debug == Finish::layers || !scene.thin.empty();
+    if (packet.pose.all)
+        return;
+    poseNeed.begin(scene, skinningSetup);
+    const std::span<const render::Draw> chosen = packet.ranges.empty() ? std::span<const render::Draw>(scene.draws) : std::span<const render::Draw>(packet.ranges);
+    const auto add = [&](std::span<const unsigned> ids, std::span<const render::Draw> draws) {
+        for (const auto id : ids)
+            poseNeed.add(scene, id, draws[id]);
+    };
+    const auto standing = packet.picked.of(clusters::Lists::CAMERA);
+    for (const auto id : packet.opaque)
+        if (id >= scene.deform.firstDraw && (!packet.store || std::ranges::none_of(standing, [&](const auto& bin) { return bin.draw == id; })))
+            poseNeed.add(scene, id, chosen[id]);
+    add(packet.transparent, chosen);
+    if (packet.collectMirror)
+        add(packet.mirrorDraws, chosen);
+    add(packet.outline.draws, chosen);
+    add(packet.shadows[0], chosen);
+    if (shadowSet)
+        for (const auto& page : packet.changes)
+            for (const auto* ids : {&page.draws, &page.movers})
+                add(*ids, page.ranges.empty() ? chosen : page.ranges);
+    // Traced shadows meet every triangle of a body, wherever it stands. One whose clusters stream keeps its map.
+    const auto& rays = effects.rayShadows;
+    if (rays.enabled && raysReady() && !effects.jointFiltering && !packet.shadowWords.empty() &&
+        (glm::any(glm::greaterThan(light.radiance, glm::vec3(0))) || (rays.lamps > 0 && detail::contactPages(packet.shadowWords))))
+        for (auto id = scene.deform.firstDraw; id < packet.casters.size(); ++id) {
+            const auto mesh = packet.store && !packet.choices.empty() ? packet.choices[id].mesh : render::clusters::NONE;
+            if (packet.casters[id].visible && packet.casters[id].castsShadow && (mesh == render::clusters::NONE || scene.clusters.meshes[mesh]->away.empty()))
+                poseNeed.add(scene, id, scene.draws[id]);
+        }
+    poseNeed.end(packet.pose);
+}
+
 CullingState Pipeline::occlusionCulling(unsigned target) const {
     CullingState out;
     out.reason = cullingReason;
@@ -476,39 +518,119 @@ CullingState Pipeline::occlusionCulling(unsigned target) const {
 }
 
 void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool reflecting) {
-    packet.store = nullptr;
+    using clusters::Worth;
+    packet.store = packet.feed = nullptr;
     packet.picked.begin(0, 0);
     if (!clusterStore)
         return;
     const auto& scene = renderer.source();
-    clusterStore->follow(scene.clusters);
+    const auto& meshes = scene.clusters.meshes;
+    clusterStore->follow(scene.clusters, Worth::chooses);
     if (scene.clusters.empty()) {
         geometryWait = UNDRAWN; // For models that come later. Until then virtualGeometry() says there are none.
         return;
     }
-    geometryWait = geometryWaits();
+    const auto slot = packet.target == UINT32_MAX ? 0 : 1 + packet.target;
+    if (geometryDraws.size() <= slot)
+        geometryDraws.resize(slot + 1), geometryKept.resize(slot + 1), geometryBodies.resize(slot + 1), geometryWorth.resize(slot + 1);
+    // What the view has of them.
+    bool must = false, seen = false, ready = true;
+    std::uint64_t triangles = 0, detail = 0;
+    std::size_t objects = 0;
+    posedDraws.clear();
+    for (const auto id : packet.opaque) {
+        const auto mesh = packet.choices[id].mesh;
+        seen |= mesh < meshes.size() && meshes[mesh] && meshes[mesh]->body;
+        if (!clusterStore->has(mesh))
+            continue;
+        detail += clusterStore->triangles(mesh);
+        ++objects;
+        must |= !clusterStore->data(mesh).body || clusterStore->streams();
+        if (clusterStore->data(mesh).body) {
+            triangles += (packet.ranges.empty() ? scene.draws : packet.ranges)[id].indexCount / 3;
+            ready &= clusterStore->settled(mesh);
+            posedDraws.push_back(id);
+        }
+    }
+    auto& worth = geometryWorth[slot];
+    const bool alone = clusterStore->bodiesAlone(), wants = worth.wants(must, triangles, packet.view.reset);
+    // The first clusters wait for the pieces of every body in view and for the longest list, so that all of that does
+    // not arrive in one frame. After a cut they wait for the pieces alone. Nobody sees a slow frame there.
+    const bool early = alone && !(worth.hurries |= packet.view.reset);
+    ready &= !early || geometryBegun();
+    const bool coming = wants && !must && !worth.posed && !ready, draws = wants && !coming;
+    const bool idle = alone && !draws; // The programs and their buffers can wait for a view that gains from them.
+    if (draws) {
+        std::ranges::sort(posedDraws); // Whoever finds no room then does not change with the camera.
+        std::size_t joints = 0;
+        const glm::mat4* last = nullptr;
+        for (const auto id : posedDraws)
+            if (const auto* const body = packet.body(id); body && body->joints.data() != std::exchange(last, body->joints.data()))
+                joints += body->joints.size();
+        clusterStore->hold(joints);
+    }
+    geometryWait = alone && !wants ? nullptr : geometryWaits(slot, {packet.temporal.width, packet.temporal.height}, detail, objects, early && coming);
     if (!geometryWait && effects.finish.debug == Finish::layers)
         geometryWait = "Finish::layers counts the detail levels";
     const bool levels = geometryWait;
-    // What detail levels drew into the shadow pages stays there until something in a page changes.
-    const auto absent = std::exchange(geometryAbsent, levels ? UINT32_MAX : clusterStore->missing());
-    geometryStale |= absent > geometryAbsent;
+    if (!alone) { // What detail levels drew into the shadow pages stays there until something in a page changes.
+        const auto absent = std::exchange(geometryAbsent, levels ? UINT32_MAX : clusterStore->missing());
+        geometryStale |= absent > geometryAbsent;
+    }
+    worth.hurries &= coming;
+    // A body that streams would show coarse pieces first at a later change, so it changes at once.
+    const bool first = !std::exchange(worth.posed, draws && !levels) && !packet.view.reset && !clusterStore->streams();
+    const char* const few = Worth::chooses ? FEW : BROWSER;
+    const char* const whole = !wants ? few : coming ? COMING : first ? FEW : nullptr; // Why no body in view draws from clusters.
+    geometryBodies[slot] = alone || (seen && !must) ? whole : nullptr;
     if (levels)
         return;
-    packet.store = clusterStore;
-    packet.picked.begin(scene.draws.size(), scene.materials.size());
-    const float limit = effects.screenReflections.maxRoughness;
-    const detail::Holes holes(packet.instances, std::ranges::any_of(effects.cutaways, &Cutaway::opens));
-    // Whether it cuts holes or can reflect decides which program draws it.
-    packet.picked.add(*clusterStore, clusterRoom, scene, packet.instances, packet.choices, packet.opaque, [&](unsigned id) {
-        const auto& instance = packet.instances[id];
-        return unsigned(holes(id)) +
-               2u * unsigned(reflecting && detail::canReflect(scene, instance, id, limit, !mapState.empty()));
-    });
-    const auto slot = packet.target == UINT32_MAX ? 0 : 1 + packet.target;
-    if (geometryDraws.size() <= slot)
-        geometryDraws.resize(slot + 1);
-    geometryDraws[slot] = unsigned(packet.picked.parts[clusters::PICTURE].seeds.size());
+    if (wants && clusterStore->owes())
+        packet.feed = clusterStore;
+    if (!idle) {
+        packet.store = clusterStore;
+        packet.picked.begin(scene.draws.size(), scene.materials.size(), clusterStore->joints());
+    }
+    Kept kept;
+    const auto keep = [&](const char* why, unsigned count = 1) {
+        if (why && count && !kept.draws)
+            kept.why = why;
+        kept.draws += why ? count : 0;
+    };
+    for (const auto* list : {&packet.opaque, &packet.transparent})
+        for (const auto id : *list) {
+            const auto& choice = packet.choices[id];
+            if (choice.mesh == clusters::NONE)
+                keep(choice.refused);
+            else if (!clusterStore->has(choice.mesh))
+                keep(!Worth::chooses && meshes[choice.mesh]->body ? BROWSER : "Its clusters found no room");
+            else if (!draws && clusterStore->data(choice.mesh).body)
+                keep(whole);
+        }
+    if (draws)
+        for (const auto id : posedDraws) {
+            const auto& choice = packet.choices[id];
+            const auto* const body = choice.joints ? packet.body(id) : nullptr;
+            const char* why = body ? packet.picked.pose(*clusterStore, id, choice, body->joints, body->fresh || packet.view.reset) : "DrawStyle::joints is empty";
+            const bool settled = clusterStore->settled(choice.mesh);
+            if (!why && (first || !settled)) // The next frame then knows how it moved.
+                packet.picked.leave(id), why = settled ? FEW : COMING;
+            keep(why);
+        }
+    geometryDraws[slot] = 0;
+    if (!idle) {
+        const float limit = effects.screenReflections.maxRoughness;
+        const detail::Holes holes(packet.instances, std::ranges::any_of(effects.cutaways, &Cutaway::opens));
+        // Whether it cuts holes or can reflect decides which program draws it.
+        packet.picked.add(*clusterStore, geometryHolds(objects), scene, packet.instances, packet.choices, packet.opaque, [&](unsigned id) {
+            const auto& instance = packet.instances[id];
+            return unsigned(holes(id)) +
+                   2u * unsigned(reflecting && detail::canReflect(scene, instance, id, limit, !mapState.empty()));
+        });
+        geometryDraws[slot] = unsigned(packet.picked.parts[clusters::PICTURE].seeds.size());
+        keep("The view has more draws with clusters than its lists hold", packet.picked.crowded);
+    }
+    geometryKept[slot] = kept;
 }
 
 GeometryState Pipeline::virtualGeometry(unsigned target) const {
@@ -530,6 +652,12 @@ GeometryState Pipeline::virtualGeometry(unsigned target) const {
         out.error = clusterStore->error();
     const auto slot = target == UINT32_MAX ? 0 : 1 + target;
     out.draws = slot < geometryDraws.size() ? geometryDraws[slot] : 0;
+    if (slot < geometryKept.size() && geometryKept[slot].draws)
+        out.reason = std::to_string(geometryKept[slot].draws) + (geometryKept[slot].draws == 1 ? " draw" : " draws") + " from triangles: " + geometryKept[slot].why;
+    if (slot < geometryBodies.size() && geometryBodies[slot]) { // The counters are those of an older frame.
+        out.technique = GeometryTechnique::levels, out.reason = geometryBodies[slot];
+        return out;
+    }
     const auto& all = geometryCounts(slot);
     for (unsigned turn = 0; turn < clusters::TURNS; ++turn) {
         const auto& counts = all[turn];
@@ -554,8 +682,10 @@ void Pipeline::prepareGeometryPages(Packet& packet) {
                           clusters::Lists::weight(*packet.store, packet.choices, change.movers);
         const float guess = (std::min)(float(most), picked.side * picked.side);
         picked.page(std::size_t(&change - picked.changes.data()), geometryPages.expects(change.slot, guess), aim);
+        // The pages of a turn share a list.
+        const auto room = geometryHolds(picked.parts[picked.turns() - 1].seeds.size() + change.draws.size() + change.movers.size());
         for (auto* ids : {&change.draws, &change.movers})
-            picked.add(*packet.store, clusterRoom, renderer.source(), packet.instances, packet.choices, *ids,
+            picked.add(*packet.store, room, renderer.source(), packet.instances, packet.choices, *ids,
                        [&](unsigned id) { return unsigned(holes(id)); });
     }
     picked.serial = geometryPages.drew(picked, packet.store->arrivals());
@@ -798,6 +928,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     configureTargets(list);
     targets.swap(specs);
     views.swap(next);
+    ++targetSet;
     batch.configure(targets.size());
 }
 
@@ -994,6 +1125,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     for (const auto& view : views)
         view->renderer.checkGrowth(true);
     const auto storage = store(change);
+    poseNeed.edited(change);
     editDiffuse(change);
     const auto refresh = [&](render::Renderer<1, Packet>& view) {
         view.grow(true);
@@ -1128,6 +1260,8 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         detail::validateOcclusion(effects.ambientOcclusion);
     if (effects.contactShadows.enabled)
         detail::validateContact(effects.contactShadows);
+    if (effects.rayShadows.enabled)
+        detail::validateRays(effects.rayShadows);
     if (hdrRequested && effects.measurement != Measurement::none)
         throw std::invalid_argument("Effects::measurement cannot use HDR. Choose SDR with Pipeline::setOutput");
     if (effects.finish.debug == Finish::layers && !layerInspection)
@@ -1409,6 +1543,10 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Quality::contactShadows requires Quality::photometric");
     if (quality.contactShadows && quality.tracing != Tracing::raster)
         throw std::invalid_argument("Quality::contactShadows requires raster. Disable Tracing::automatic or Tracing::required");
+    if (quality.rayShadows && !quality.photometric)
+        throw std::invalid_argument("Quality::rayShadows requires Quality::photometric");
+    if (quality.rayShadows && quality.tracing != Tracing::raster)
+        throw std::invalid_argument("Quality::rayShadows requires raster. Disable Tracing::automatic or Tracing::required");
     if (quality.outputPass && !quality.photometric)
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
     if (quality.outputPass && quality.tracing != Tracing::raster)

@@ -19,7 +19,7 @@ class BloomPyramid {
     static constexpr unsigned PASSES = 2 * LEVELS - 1;
     static constexpr unsigned SOURCES = 3; // The linear image and a view's two histories.
 
-    void create(const wgpu::Device& device, const wgpu::ShaderModule& downModule, const wgpu::ShaderModule& upModule,
+    void create(const Device& device, const wgpu::ShaderModule& downModule, const wgpu::ShaderModule& upModule,
                 unsigned slots) {
         using namespace wgpu;
         gpu = device;
@@ -108,6 +108,8 @@ class BloomPyramid {
         for (auto* list : {&v.downs, &v.ups})
             for (auto& level : *list)
                 level.texture.Destroy();
+        if (v.constants)
+            v.constants.Destroy();
         v = {};
     }
 
@@ -170,7 +172,7 @@ class BloomPyramid {
         const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
         return gpu.CreateBindGroup(&desc);
     }
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::BindGroupLayout layout;
     wgpu::ComputePipeline down, up;
     wgpu::Sampler mirror;

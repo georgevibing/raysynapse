@@ -204,6 +204,30 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.match(got.wrong, /^option: .*Who::body is 3/);
   });
 
+  test('jumps down from a crate, and up again if it can', async () => {
+    const got = await run(async () => {
+      const crate = { positions: Float32Array.from([-2, 1, -8, -2, 1, -5, 2, 1, -5, -2, 1, -8, 2, 1, -5, 2, 1, -8]) }, from = [0, 1, -6.5], to = [0, 0, -2];
+      const made = async (body) => { const map = await yard({ body }); map.add(crate), map.finish(); return map; };
+      const none = await made({}), down = await made({ jumpDown: 1.5 }), both = await made({ jumpDown: 1.5, jumpUp: 1.2 });
+      const path = down.path(from, to), jump = path.corners.find(({ jumps }) => jumps), next = path.corners[path.corners.indexOf(jump) + 1];
+      const ways = [none, down, both].map((map) => [map.path(from, to).is, map.path(to, from).is, map.stats.jumps > 0]);
+      const never = down.path(from, to, { jumping: Infinity }).is, fresh = [down.fresh(path), down.fresh(path, { jumping: Infinity })];
+      const crowd = down.crowd(), one = crowd.add({ at: from }), seen = [];
+      one.go(to);
+      for (let step = 0; step < 300; ++step) {
+        down.update(), crowd.update(1 / 60);
+        for (const { agent, link, top, seconds, along, from, to } of crowd.crossings) seen.push([agent === one, link, top > 0, seconds < 1, along(0).join() === from.join(), along(1).every((x, i) => Math.abs(x - to[i]) < 1e-3), along(0.2)[1] > to[1]]);
+      }
+      down.block({ box: [8, 1, 3] }, { position: [0, 0.5, -3.5] }), down.finish();
+      return { ways, never, fresh, height: [jump.at[1], next.at[1], jump.top > 0, jump.link], seen, end: [one.doing, one.at[1]], later: down.fresh(path) };
+    });
+    assert.deepEqual(got.ways, [['ends', 'ends', false], ['complete', 'ends', true], ['complete', 'complete', true]]);
+    assert.deepEqual([got.never, got.fresh, got.later], ['ends', [true, false], false]);
+    assert.ok(Math.abs(got.height[0] - 1) < 0.06 && Math.abs(got.height[1]) < 0.06 && got.height[2] && got.height[3] === null, `${got.height}`);
+    assert.deepEqual(got.seen, [[true, null, true, true, true, true, true]]);
+    assert.ok(got.end[0] === 'arrived' && Math.abs(got.end[1]) < 0.06, `${got.end}`);
+  });
+
   test('a save goes on in the next page', async () => {
     const saved = await run(async () => {
       const map = await yard(), crowd = map.crowd(), door = map.door({ box: [2.6, 3, 0.4] }, { position: [0, 1.5, 0] }), guard = crowd.add({ at: [0, 0, -8], tag: 7 });
@@ -288,6 +312,55 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.ok(got.problems.length === 1 && got.problems[0].includes('platform'), String(got.problems));
   });
 
+  test('birds fly over the wall, and a door shuts the air too', async () => {
+    const got = await run(async () => {
+      const map = await yard(), rooms = [{ low: [-10, 0, -10], high: [10, 8, 10] }], air = map.volume({ radius: 0.4, rooms });
+      map.finish();
+      const over = air.path([-8, 1, -5], { x: -8, y: 1, z: 5 }), later = air.find([-8, 1, -5], [-8, 1, 5]);
+      map.update();
+      const same = JSON.stringify(await later) === JSON.stringify(over), straight = air.line([-8, 1, -5], [-8, 1, 5]), slid = air.slide([-8, 1, -5], [-6, 1, 5]);
+      const lid = map.door({ box: [20, 6, 0.4] }, { position: [0, 6, 0] }), gap = map.door({ box: [2, 3, 0.4] }, { position: [0, 1.5, 0] }), steps = (count) => { for (let i = 0; i < count; ++i) map.update(); };
+      steps(60);
+      const shut = [air.fresh(over), air.reaches([-8, 1, -5], [-8, 1, 5]), air.path([-8, 1, -5], [-8, 1, 5]).is];
+      map.open(lid, true), steps(60);
+      const open = [air.fresh(over), air.reaches([-8, 1, -5], [-8, 1, 5])], baked = air.bake();
+      const other = map.volume({ radius: 0.4, rooms, built: false }), read = other.load(baked), again = JSON.stringify(other.path([-8, 1, -5], [-8, 1, 5])) === JSON.stringify(air.path([-8, 1, -5], [-8, 1, 5]));
+      const bad = other.load(baked.slice(0, 40)), near = air.nearest([-5, 1, 0]), some = air.random([0, 4, 5], 3, () => 0.5), none = air.nearest([0, 50, 0]);
+
+      const flock = air.flock(), birds = Array.from({ length: 12 }, (_, i) => flock.add({ at: [-8 + i, 1, -6], speed: 6, tag: i }));
+      birds.forEach((bird, i) => bird.go([8 - i, 1, 6]));
+      let highest = 0, closest = 9;
+      for (let step = 0; step < 480; ++step) {
+        map.update(), flock.update(1 / 60);
+        const all = flock.flyers.map((bird) => bird.at);
+        highest = Math.max(highest, ...all.map((at) => at[1]));
+        all.forEach((a, i) => all.slice(i + 1).forEach((b) => { closest = Math.min(closest, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])); }));
+      }
+      const there = birds.map((bird) => bird.doing), saved = flock.save();
+      flock.go(birds.slice(0, 5), [0, 5, -6]);
+      const left = birds[0].left;
+      for (let step = 0; step < 480; ++step) map.update(), flock.update(1 / 60);
+      const group = birds.slice(0, 5).map((bird) => [bird.doing, Math.hypot(bird.at[0], bird.at[1] - 5, bird.at[2] + 6) < 3]);
+      const back = flock.restore(saved), home = birds[3].at, stats = air.stats;
+      birds[2].remove();
+      const count = flock.flyers.length, gone = [birds[2].alive, await refusal(() => birds[2].at), flock.flyer(birds[4].number) === birds[4]];
+      const wrong = [await refusal(() => map.volume({ radius: 0.4 })), await refusal(() => map.volume({ radius: -1, rooms })), await refusal(() => flock.add({ at: [0, 1, 5], radius: 2 })), await refusal(() => air.path([0, NaN, 0], [0, 0, 0]))];
+      const waiting = refusal(() => air.find([-8, 1, -5], [-8, 1, 5]));
+      map.dispose();
+      wrong.push(await waiting, await refusal(() => air.stats), await refusal(() => flock.update(1)));
+      return { over, same, straight, slid, shut, open, read, again, bad, near, some, none, highest, closest, there, left, group, back, home, stats, count, gone, wrong };
+    });
+    const text = JSON.stringify(got);
+    assert.ok(got.over.is === 'complete' && got.over.corners.length > 2 && got.over.length > 10 && got.over.length < 13 && got.same, text);
+    assert.ok(got.straight.wall && Math.abs(got.straight.at[2] + 0.6) < 0.25 && got.straight.normal[2] === -1 && got.slid[0] > -6.1 && got.slid[2] < -0.5, text);
+    assert.deepEqual([got.shut, got.open, got.read.ok, got.again, got.bad.ok, got.none], [[false, false, 'ends'], [true, true], true, true, false, null], text);
+    assert.ok(Math.abs(got.near[2]) > 0.5 && got.near[1] > 0.3 && Math.hypot(got.some[0], got.some[1] - 4, got.some[2] - 5) <= 3, text);
+    assert.ok(got.highest > 3.3 && got.closest > 0.7 && got.there.every((one) => one === 'arrived'), text);
+    assert.ok(got.left > 10 && got.group.every(([doing, near]) => doing === 'arrived' && near) && got.back && Math.abs(got.home[2] - 6) < 0.3 && got.stats.cubes > 0 && got.stats.waiting === 0, text);
+    assert.deepEqual([got.count, got.gone[0], got.gone[2]], [11, false, true]), assert.match(got.gone[1], /^removed: /);
+    [/^option: .*rooms/, /^option: .*radius/, /^option: .*radius/, /^option: path: from takes 3 finite/, /^disposed: /, /^disposed: /, /^disposed: /].forEach((pattern, i) => assert.match(got.wrong[i], pattern));
+  });
+
   test('mistakes say what to do', async () => {
     const got = await run(async () => {
       const map = await yard(), crowd = map.crowd(), other = await createMap(), door = map.door({ box: [1, 1, 1] });
@@ -332,5 +405,24 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.deepEqual([said.beside, said.there, said.gone], [[true, false], ['arrived', 'nothing'], 'notLoaded']);
     assert.deepEqual(said.near.slice(0, 3), ['complete', null, 0]), assert.ok(Math.abs(said.near[3] - 87) < 0.1);
     assert.match(said.none, /cut off or empty/);
+  });
+
+  test('a drawing shows the ground, and the crowd with where it goes', async () => {
+    const got = await run(async () => {
+      const map = await yard(), crowd = map.crowd(), sheets = [], to = { eye: [0, 5, 0], put: (records, words, channel) => sheets.push([channel, records.length, words.length]) };
+      crowd.add({ at: [-8, 0, -5] }).go([-8, 0, 5]);
+      for (let i = 0; i < 30; ++i) map.update(), crowd.update(1 / 60);
+      map.draw(to), map.draw(to, { channel: 'near', eye: [-9, 0, -9], distance: 2 }), crowd.draw(to), map.crowd().draw(to, { channel: 'nobody' });
+      const air = map.volume({ radius: 0.4, rooms: [{ low: [-10, 0, -10], high: [10, 8, 10] }] }), flock = air.flock();
+      map.finish(), flock.add({ at: [-8, 1, -5] }).go([-8, 1, 5]), flock.update(1 / 60), air.draw(to), flock.draw(to, { channel: 'birds' });
+      return { sheets, wrong: await refusal(() => map.draw(to, { distanse: 1 })) };
+    });
+    const [all, near, people, nobody, air, birds] = got.sheets;
+    assert.ok(air[0] === 'volume' && air[1] > 48 * 20 && birds[0] === 'birds' && birds[1] >= 48, String([air, birds]));
+    assert.ok(all[0] === 'navigation' && all[1] > 48 * 20 && all[1] % 48 === 0, String(all));
+    assert.ok(near[0] === 'near' && near[1] < all[1], String(near));
+    assert.ok(people[0] === 'crowd' && people[1] >= 48, String(people));
+    assert.ok(!nobody || nobody[1] === 0);
+    assert.match(got.wrong, /distanse.*distance/);
   });
 });

@@ -1,6 +1,7 @@
 #pragma once
 #include "ambient-occlusion.hpp"
 #include "contact-shadows.hpp"
+#include "ray-shadows.hpp"
 #include "clusters.hpp"
 #include "diffuse-set.hpp"
 #include "hidden.hpp"
@@ -17,6 +18,7 @@
 #include "focus.hpp"
 #include "fog.hpp"
 #include "pictures.hpp"
+#include "pose-need.hpp"
 #include "reflections.hpp"
 #include "raster-rules.hpp"
 #include <cmath>
@@ -242,8 +244,9 @@ struct Quality {
     // The most megabytes of clusters on the graphics card, for draws with DrawStyle::clusters. It then picks
     // the detail of each piece of a model by itself, for the camera and every shadow page, and skips the
     // pieces that something else hides. Zero is off. It takes memory as models with clusters arrive, and
-    // none without them. Needs photometric raster and shadow pages. Where it cannot run the ordinary
-    // triangles draw, and Pipeline::virtualGeometry() says why. See docs/virtual-geometry.md.
+    // none without them. Bodies that follow joints use it where that is usually faster than their simpler versions,
+    // and not yet in a browser. Needs photometric raster and shadow pages. Where it cannot run the ordinary triangles draw, and
+    // Pipeline::virtualGeometry() says why. See docs/virtual-geometry.md.
     unsigned virtualGeometry = 256;
     // Skip objects that something else hides. The graphics card tests the box of each one against the depth
     // of the picture. The picture stays the same and a game does nothing for it. Needs photometric raster and
@@ -317,6 +320,9 @@ struct Quality {
     // 4 bytes a pixel of the largest view, or 8 with lamps. The depth of a view then draws before its colour. Requires
     // photometric raster and engine_stage_contact_shadows. See docs/contact-shadows.md.
     bool contactShadows = false;
+    // Reserve ray-traced shadows for Effects::rayShadows. A card that cannot trace, and every browser, draws
+    // the shadow maps and contact shadows instead. See docs/ray-traced-shadows.md.
+    bool rayShadows = false;
     // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
     // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
     unsigned fogTile = 0;
@@ -381,6 +387,7 @@ struct Quality {
 struct BenchmarkSample {
     double lightMs, sceneMs, resolveMs, gpuMs;
     uint64_t videoBytes;
+    double shadeMs = 0; // The part of sceneMs that contact shadows or ray-traced shadows take, with the trees of the rays.
 };
 #endif
 
@@ -497,6 +504,8 @@ struct Effects {
     // Fine shadows of the sun and of lamps where things touch. Off by default. Needs Quality::contactShadows. See
     // docs/contact-shadows.md.
     ContactShadows contactShadows{};
+    // Shadows from rays where the card can trace. Off by default. Needs Quality::rayShadows. See docs/ray-traced-shadows.md.
+    RayShadows rayShadows{};
     // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
     Fog fog{};
     // Shape of the screen-space reflections. Needs Quality::screenReflections to change from the
@@ -638,7 +647,9 @@ enum class GeometryTechnique {
 // What Quality::virtualGeometry does.
 struct GeometryState {
     GeometryTechnique technique = GeometryTechnique::off;
-    std::string reason;             // The setting or limit in the way, or empty.
+    // The setting or limit in the way, or while clusters draw, how many draws kept their triangles and why the first did.
+    // Else empty.
+    std::string reason;
     std::uint64_t capacity = 0, used = 0; // Bytes for clusters on the graphics card.
     std::uint64_t working = 0;      // Bytes of its other buffers.
     unsigned missing = 0;           // Meshes that found no room. Their draws keep the ordinary triangles.
@@ -718,7 +729,7 @@ class Pipeline final {
     // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
     [[nodiscard]] ShadowTechnique shadowTechnique() const noexcept {
-        return tracing() ? ShadowTechnique::rayTraced : ShadowTechnique::raster;
+        return tracing() || activeRays.drawn ? ShadowTechnique::rayTraced : ShadowTechnique::raster;
     }
     // Last submitted view. Working bytes include the share of the existing light buffer, the light
     // points and the peak acceleration payload, excluding driver alignment and shader binaries.
@@ -729,6 +740,8 @@ class Pipeline final {
     [[nodiscard]] FocusTechnique focusBlur() const noexcept { return activeFocus; }
     // What the last submitted view worked out at light points and not at every pixel.
     [[nodiscard]] LightPointState lightPoints() const noexcept { return activePoints; }
+    // Whether rays drew the shadows of the last submitted view with Effects::rayShadows, and why not.
+    [[nodiscard]] const RayShadowState& rayShadows() const noexcept { return activeRays; }
     // True when the last submitted view drew Effects::contactShadows. The shadow map alone draws elsewhere.
     [[nodiscard]] bool contactShadows() const noexcept { return activeContact; }
     // How many lamps had them in that view, at most ContactShadows::lamps.
@@ -1056,6 +1069,18 @@ class Pipeline final {
         std::vector<clusters::Choice> choices;
         clusters::Lists picked;
         clusters::Store* store = nullptr; // Null when this frame draws detail levels alone.
+        clusters::Store* feed = nullptr;  // Pages wait there for a frame, whether or not this one draws clusters.
+        render::SkinNeed pose; // Quality::skinning: the vertices that this frame reads.
+        struct Body { // A draw with DrawStyle::joints.
+            unsigned draw;
+            std::span<const glm::mat4> joints;
+            bool fresh; // It has no earlier pose.
+        };
+        std::vector<Body> bodies; // In the order of the draws.
+        [[nodiscard]] Body* body(unsigned id) {
+            const auto found = std::ranges::lower_bound(bodies, id, {}, &Body::draw);
+            return found != bodies.end() && found->draw == id ? &*found : nullptr;
+        }
         // Quality::occlusionCulling: the boxes of what is in view, and what this frame tests.
         std::vector<render::Bounds> viewBounds;
         mutable hidden::Plan hidden; // It counts its draws while a backend records them.
@@ -1071,6 +1096,8 @@ class Pipeline final {
         // A changed generation has no correspondence, even when it replaces
         // a surface at the same depth. A whole-view cut already rejects history.
         void invalidateMotion(unsigned id) {
+            if (auto* const restarted = body(id))
+                restarted->fresh = true;
             if (temporal.scale != TemporalScale::off && !view.reset)
                 instances[id].previous = glm::mat4(0);
         }
@@ -1096,9 +1123,21 @@ class Pipeline final {
             if (!choices.empty()) {
                 // A shader may move clusters when its material says how far.
                 const bool moves = motion.moves(material.shader), told = !moves || (motion.movesClusters(material.shader) && material.displacement > 0);
-                const bool fits = told && !style.outline && !style.blend && !material.wireframe && id < firstDynamic;
-                const clusters::Choice next{fits ? style.clusters : clusters::NONE, (std::max)(style.clusterError, 1e-3f),
-                                            clusters::SHADOW * (style.levelError > 0 ? style.levelError : 1.f), moves ? material.displacement : 0.f};
+                const bool dynamic = id >= firstDynamic, joints = !style.joints.empty();
+                const char* const refused = style.clusters == clusters::NONE ? style.unclustered
+                                            : style.outline                  ? "DrawStyle::outline"
+                                            : style.blend                    ? "DrawStyle::blend"
+                                            : material.wireframe             ? "Material::wireframe"
+                                            : !told                          ? "Its shader moves it by an unknown distance"
+                                            : dynamic && moves               ? "Its shader moves a body that follows joints"
+                                            : dynamic && !joints             ? "DrawStyle::joints is empty"
+                                            : joints && !dynamic             ? "It has DrawStyle::joints and is not in Scene::deform"
+                                                                             : nullptr;
+                const clusters::Choice next{refused ? clusters::NONE : style.clusters, (std::max)(style.clusterError, 1e-3f),
+                                            clusters::SHADOW * (style.levelError > 0 ? style.levelError : 1.f), moves ? material.displacement : 0.f,
+                                            joints, refused};
+                if (visible && next.mesh != clusters::NONE && joints)
+                    bodies.push_back({id, style.joints, restart || switched});
                 if (next != choices[id])
                     unchangedSurfaces = false;
                 choices[id] = next;
@@ -1126,7 +1165,8 @@ class Pipeline final {
     void switchRaster();
     size_t bendSize{};
     bool bakedLight = false;
-    const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
+    const render::Skinning* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
+    detail::PoseNeed poseNeed;
     bool stripWidths = false, solidWidths = false, radialWidths = false;
     size_t thinVertices{}; // The static width stream and draw classification are uploaded together.
     std::vector<std::array<unsigned, 4>> thinRanges;
@@ -1203,6 +1243,7 @@ class Pipeline final {
     FocusTechnique activeFocus = FocusTechnique::none;
     LightPointState activePoints;
     bool activeContact = false;
+    RayShadowState activeRays;
     unsigned activeContactLamps = 0;
     ScatterMode activeScatter = ScatterMode::none;
     PictureLayer activeLayer = PictureLayer::finished;
@@ -1246,10 +1287,12 @@ class Pipeline final {
     void resizePages(unsigned side);
     void initShadows(const render::Scene&, const Quality&);
     clusters::Store* clusterStore = nullptr; // Of the device. Null where Quality::virtualGeometry cannot draw.
-    unsigned clusterRoom = 0;                // Entries of its first queue.
     bool geometryAsked = false;              // Quality::virtualGeometry.
     std::string geometryReason;              // Why it does not draw.
     static constexpr const char* UNDRAWN = "No frame has drawn the models with clusters yet";
+    static constexpr const char* FEW = "So few triangles of animated models draw faster from simpler versions";
+    static constexpr const char* BROWSER = "In a browser animated models draw from simpler versions";
+    static constexpr const char* COMING = "The clusters of animated models are on their way to the graphics card";
     const char* geometryWait = UNDRAWN;      // Why it did not draw the last frame.
     unsigned geometryAbsent = 0;             // Meshes with clusters that detail levels drew in the last frame.
     bool geometryStale = false;              // Fewer than before, so shadow pages still hold levels of some.
@@ -1262,17 +1305,33 @@ class Pipeline final {
         bool tested = false; // The last frame had objects to test.
     };
     std::vector<CullingView> cullingViews; // The window and then each target.
-    const char* cullingWaits(); // Why its programs cannot draw yet, or null.
+    const char* cullingWaits(); // Why its programs cannot draw yet, or what memory it waits for, or null.
     void prepareHidden(Packet&, const Effects&);
+    void preparePose(Packet&, const Lighting&, const Effects&);
+    bool raysReady() const; // Whether the next view may trace shadows: the card can, and has the memory.
     std::span<const unsigned> cullingCounts(unsigned slot) const; // See hidden::Count.
     std::uint64_t cullingBytes() const;
     clusters::PageWatch geometryPages;
     std::vector<unsigned> geometryDraws; // Of the last frame with clusters, for the window and then each target.
+    struct Kept {
+        unsigned draws = 0;
+        const char* why = nullptr;
+    };
+    std::vector<Kept> geometryKept; // The same for the draws that kept their triangles.
+    std::vector<const char*> geometryBodies; // Why such a view drew from detail levels although clusters can draw, or null.
+    std::vector<unsigned> posedDraws;        // Those of bodies with clusters in the view that a frame prepares.
+    std::vector<clusters::Worth> geometryWorth; // Whether bodies come from clusters, for the window and then each target.
     // The counters of the last finished frame of a view.
     const clusters::Counts& geometryCounts(unsigned slot) const;
     // The same of all frames that finished before the last one began. A browser can tell of several at once.
     std::span<const clusters::Counts> geometryFinished(unsigned slot) const;
-    const char* geometryWaits(); // Why its programs cannot draw yet, or null. The first call starts them.
+    // Why its programs cannot draw yet in a view of this size, or null. The first call starts them. `detail` is about
+    // how many triangles the clusters in the view have, and `objects` the most of them that it draws. `early`: this
+    // frame draws none, so the memory can come a part at a time. geometryBegun() says when only a little is left.
+    const char* geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects, bool early);
+    bool geometryBegun() const;
+    // How many objects one of its lists can take now, for a view or some shadow pages with up to so many.
+    unsigned geometryHolds(std::size_t objects);
     const clusters::Room& geometryRoom() const;
     std::uint64_t geometryBytes() const; // Of its working buffers.
     void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&, unsigned target);
@@ -1319,6 +1378,7 @@ class Pipeline final {
         bool& flag;
     };
     std::vector<RenderTarget> targets;
+    unsigned targetSet = 0; // How often they changed. A policy forgets the targets of an earlier set.
     std::vector<std::unique_ptr<View>> views;
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
@@ -1486,10 +1546,13 @@ class Pipeline final {
         // would destroy or desynchronize the view being prepared.
         output.outlined.clear();
         output.outline.clear();
+        output.bodies.clear();
         output.debug.clear();
         const auto& packet = [&]() -> decltype(auto) {
             const Preparing guard(preparing);
             const render::Zone choosing("Choose what to draw");
+            output.view.picture = target == UINT32_MAX ? 0 : target + 1;
+            output.view.pictureSet = targetSet;
             return active.prepare(input, {sun}, std::forward<Policy>(policy));
         }();
         output.accumulate = integrate && output.unchangedSurfaces;
@@ -1554,10 +1617,13 @@ class Pipeline final {
                 if (output.store)
                     prepareGeometryPages(output);
             }
+            if (skinningSetup)
+                preparePose(output, lighting, effects);
             render::Zone recording("Record commands");
             const bool submitted = submit(packet, lighting, effects, stats);
             recording.end();
             if (submitted) {
+                output.picked.bodies.drew();
                 volumePlan.recorded();
                 activeTemporal = packet.temporal;
                 activeTemporal.recovering = packet.view.recovering;

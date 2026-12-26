@@ -2,7 +2,7 @@
 # Find the way
 
 Target: `engine::navigation` · `#include <engine/navigation/crowd.hpp>`
-Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `engine/navigation/scene.hpp`, `engine/navigation/level.hpp`, `engine/navigation/bodies.hpp`
+Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `engine/navigation/volume.hpp`, `engine/navigation/flock.hpp`, `engine/navigation/scene.hpp`, `engine/navigation/level.hpp`, `engine/navigation/bodies.hpp`
 
 ## Free Functions, Enums and Constants
 - `inline constexpr std::size_t engine::navigation::kinds = 32` — Of ground: 0 is ordinary ground, and the others are what you make them.
@@ -28,6 +28,9 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float step = .4f` — How high it climbs without a jump.
 - `float slope = .87f` — Radians. Ground that is steeper is no ground.
 - `float crouched = 0` — Its height when it crouches, for ways under low ceilings. 0 never crouches.
+- `float jumpAcross = 0` — How far it jumps, in metres.
+- `float jumpDown = 0` — From a ledge.
+- `float jumpUp = 0` — Onto something, or over it.
 
 ### `engine::navigation::Area` — A part of the world from above, in x and z. Let the outer parts reach a few metres beyond the world, or the tiles on its edge are in no part.
 - `glm::vec2 low{-never}`
@@ -67,6 +70,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `std::uint8_t body = 0` — 0 is Settings::body, and 1 the first of Settings::others.
 - `std::array<float, kinds> price = [] { std::array<float, kinds> all; all.fill(1); return all; }()` — Of a metre on each kind of ground.
 - `float crouching = 2` — The price of a metre where it has to crouch, times that of the ground.
+- `float jumping = 2` — The price of a jump, times the seconds that it takes. `never` does not jump.
 - `std::uint32_t keys = 0` — One bit for each key. Doors that are closed open for these.
 - `std::uint32_t links = ~0u` — One bit for each kind of link that it can use. All of them, if you do not say.
 - `float speed = 3.5f` — Metres in a second, to weigh the seconds of a link against a walk around.
@@ -88,6 +92,9 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `Link link{}` — Goes from here to the next corner over this link.
 - `Platform on{}` — The platform that it is on.
 - `glm::vec3 local{0}` — Its place on that, which stays the same while it moves. See Map::now().
+- `bool jumps = false` — Goes from here to the next corner with a jump, whose curve is `top` metres above the higher end.
+- `float top = 0`
+- `bool leaves() const` — The ground, until the next corner.
 
 ### `engine::navigation::Path`
 - `Is is = Is::none`
@@ -121,7 +128,8 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 ### `engine::navigation::Stats`
 - `unsigned tiles = 0` — Squares with ground, of all bodies.
 - `unsigned polygons = 0` — Of all tiles.
-- `unsigned islands = 0` — Parts of the ground with no ground between them.
+- `unsigned islands = 0` — Parts of the ground with no way between them.
+- `unsigned jumps = 0` — Stretches of an edge from which somebody can jump, of all bodies.
 - `unsigned waiting = 0` — Tiles that are not built or streamed yet.
 - `unsigned searched = 0` — Polygons that the last update() went through for paths.
 - `std::uint64_t step = 0` — How often update() ran.
@@ -210,7 +218,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float weight = 1` — Lighter ones make way for heavier ones. 1000 makes way for nobody, such as the player.
 - `Who who{}` — Who::speed is set to `speed`.
 - `bool driven = false` — The game moves it, for example with a physics character: use `wanted` and call moved().
-- `bool crosses = true` — The crowd carries it over links in a straight line. Without it call finish().
+- `bool crosses = true` — The crowd carries it over links in a straight line, and through jumps on their curve. Without it call finish().
 - `std::uint64_t tag = 0` — Your number for it. The crowd only hands it back.
 
 ### `engine::navigation::Agent`
@@ -232,14 +240,17 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float pace = 1` — Of the speed: .4 to stroll.
 - `Platform on{}` — The goal is in its space, and moves with it. So does a goal in the world that is on a platform.
 
-### `engine::navigation::Crossing` — Somebody has begun to cross a link in this update.
+### `engine::navigation::Crossing`
 - `Member member`
 - `std::uint64_t tag = 0`
-- `Link link`
+- `Link link` — Somebody has begun to cross a link in this update.
 - `std::uint8_t kind = 0`
 - `glm::vec3 from{0}`
 - `glm::vec3 to{0}`
 - `float seconds = 0`
+- `bool jumps = false` — A jump that the map has found, without a link. Its curve is that of something thrown, with its
+- `float top = 0` — highest point so many metres above the higher end.
+- `glm::vec3 along(float t) const` — Its place from 0 at the start to 1: on the curve, or on the line of a link.
 
 ### `engine::navigation::CrowdSettings`
 - `unsigned most = 4096` — How many members it takes.
@@ -272,6 +283,101 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `std::vector<std::byte> save() const` — Members, goals and places, but not the map.
 - `bool restore(std::span<const std::byte> bytes)` — False if they are damaged, and then nothing changes.
 - `std::uint32_t id() const` — To make a handle again from a number that was saved: Member{number, crowd.id()}.
+
+### `engine::navigation::Room` — A box of air or water. Rooms that touch are one.
+- `glm::vec3 low{0}`
+- `glm::vec3 high{0}`
+
+### `engine::navigation::VolumeSettings`
+- `float radius = .5f` — Of a ball around the whole body. It nowhere touches the level, nor leaves the rooms.
+- `std::vector<Room> rooms{}`
+- `float cell = 0` — Metres. How finely the level is measured. 0 is half the radius. Gaps of two radii and four cells are always found, and of two cells if they lie along x, y and z.
+- `bool built = true` — From the triangles of the map. Without it, the volume has only what load() and stream() bring.
+- `unsigned searched = 500` — Places that one Map::update() goes through for find() and for flocks.
+
+### `engine::navigation::Route`
+- `Is is = Is::none`
+- `std::vector<glm::vec3> corners` — From the start to the end, with a straight and free line from each to the next.
+- `float length = 0`
+- `unsigned searched = 0` — Places that it took.
+- `explicit operator bool() const`
+
+### `engine::navigation::VolumeStats`
+- `unsigned cubes = 0` — Of 64 cells on a side, that are there.
+- `unsigned islands = 0` — Parts with no way between them. The inside of a closed house or rock is one too.
+- `unsigned waiting = 0` — Cubes that are not built or streamed yet.
+- `unsigned searched = 0` — Places that the last update went through for routes.
+- `std::size_t bytes = 0`
+
+### `engine::navigation::Volume`
+- `explicit Volume(Map& map, const VolumeSettings& settings)` — The map can move, but has to live as long.
+- `Volume(Volume&&) noexcept`
+- `Volume& operator=(Volume&&) noexcept`
+- `Route path(glm::vec3 from, glm::vec3 to, float within = 2) const`
+- `Ticket find(glm::vec3 from, glm::vec3 to, float within = 2)` — The same for later: it waits its turn in Map::update().
+- `std::optional<Route> take(Ticket ticket)` — Once, when it is there. Nothing before.
+- `void forget(Ticket ticket)`
+- `bool fresh(const Route& route) const` — False when something is in its way now.
+- `bool reaches(glm::vec3 from, glm::vec3 to, float within = 2) const`
+- `std::optional<glm::vec3> nearest(glm::vec3 point, float within = 2) const`
+- `Hit line(glm::vec3 from, glm::vec3 to) const` — Straight, for the whole body.
+- `glm::vec3 slide(glm::vec3 from, glm::vec3 to) const` — As far as walls allow.
+- `std::optional<glm::vec3> random(const std::function<float()>& roll, glm::vec3 from, float within) const` — `roll` gives numbers from 0 up to 1. Everywhere that can be reached from a place, and no further away than so many metres.
+- `std::vector<std::byte> bake(const Area& area = {}) const`
+- `Report load(std::span<const std::byte> bytes)` — At once, and beside what is there.
+- `Report stream(std::vector<std::byte> bytes)` — A few cubes in every Map::update().
+- `void unload(const Area& area)`
+- `const VolumeSettings& settings() const`
+- `std::uint32_t id() const`
+- `VolumeStats stats() const`
+- `void draw(render::DebugLines& lines, glm::vec3 eye, float distance = 15) const` — The edges of what is in the way for the middle of a body: the level, grown by the radius.
+
+### `engine::navigation::FlyerSettings`
+- `glm::vec3 at{0}` — The middle of its body.
+- `float radius = 0` — 0 is that of the volume. It cannot be more.
+- `float speed = 6` — Metres in a second.
+- `float acceleration = 10` — Metres in a second, for each second. Also how it stops, and how narrow its curves are.
+- `float turning = 6` — Radians in a second, for `facing`.
+- `float weight = 1` — Lighter ones make way for heavier ones. 1000 makes way for nobody.
+- `bool driven = false` — The game moves it: use `wanted` and call moved().
+- `std::uint64_t tag = 0` — Your number for it. The flock only hands it back.
+
+### `engine::navigation::Flyer`
+- `Member member`
+- `std::uint64_t tag = 0`
+- `glm::vec3 at{0}`
+- `glm::vec3 velocity{0}` — As it really moved, for its animation.
+- `glm::vec3 wanted{0}` — As it wants to move, for a body that the game moves.
+- `glm::vec3 facing{0, 0, 1}` — Also up and down.
+- `Doing doing = Doing::standing` — Never waiting or crossing.
+- `Why why = Why::nothing` — `noGround` is a place without free air or water.
+- `float left = 0` — Metres to the goal.
+- `float held = 0` — Seconds without getting on.
+
+### `engine::navigation::FlockSettings`
+- `unsigned most = 4096` — How many members it takes.
+- `float sideways = .5f` — How much they like to pass each other on the right.
+
+### `engine::navigation::Flock`
+- `explicit Flock(Volume& volume, const FlockSettings& settings = {})` — The volume has to live as long as the flock is used.
+- `Flock(Flock&&) noexcept`
+- `Flock& operator=(Flock&&) noexcept`
+- `Member add(const FlyerSettings& settings)`
+- `void remove(Member member)`
+- `void change(Member member, const FlyerSettings& settings)` — Everything but the place.
+- `void go(Member member, glm::vec3 goal, const Go& how = {})` — As often as you like, also in every step.
+- `void go(std::span<const Member> members, glm::vec3 goal, const Go& how = {})` — Together: each to its own place around the goal, at the pace of the slowest.
+- `void follow(Member member, Member whom, float distance = 1.5f)`
+- `void stop(Member member)`
+- `void place(Member member, glm::vec3 at)` — Without flying.
+- `void update(float seconds)` — After Map::update().
+- `void moved(Member member, glm::vec3 at, glm::vec3 velocity)` — Where a driven body really is.
+- `std::span<const Flyer> flyers() const` — As of the last update().
+- `Flyer state(Member member) const`
+- `void draw(render::DebugLines& lines, glm::vec3 eye, float distance = 60) const` — Bodies, ways and velocities.
+- `std::vector<std::byte> save() const` — Members, goals and places, but not the volume.
+- `bool restore(std::span<const std::byte> bytes)` — False if they are damaged, and then nothing changes.
+- `std::uint32_t id() const` — To make a handle again from a number that was saved: Member{number, flock.id()}.
 
 ### `engine::navigation::Mesh`
 - `std::vector<glm::vec3> points`

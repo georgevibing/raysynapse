@@ -270,10 +270,20 @@ struct Check {
         note(s.state, s.look.target || s.look.beside == 2);
         if (s.name == "late-2" && drawn == 1 && pipeline->virtualGeometry().technique != gpu::GeometryTechnique::clusters)
             drawn = 0;
-        if (drawn < s.frames)
+        if (drawn < s.frames || arrives(s))
             return true;
         drawn = 0;
         return false;
+    }
+    // Whether a shot that reads files goes on until all is there, which takes as long as the disk or the server needs. It
+    // ends at the same place of the jitter as one that has everything from the start.
+    [[nodiscard]] bool arrives(const Shot& s) const {
+        static constexpr int MOST = 12000; // Frames. Reads of 4 ms each take about a thousand.
+        const bool pieces = s.look.streams == 1 || s.look.streams == 3, images = s.look.board == 2 || s.look.board == 4;
+        const unsigned waiting = (pieces ? pipeline->virtualGeometry().waiting : 0) + (images ? place->images().waiting : 0);
+        if ((pieces || images) && waiting && drawn >= MOST)
+            throw std::runtime_error(s.name + ": " + std::to_string(waiting) + " parts are still on their way after " + std::to_string(MOST) + " frames");
+        return (pieces || images) && (waiting || (drawn - s.frames) % int(render::ViewInput{}.period));
     }
     int drawn = 0, turn = 0;
     std::string loaded = "null";

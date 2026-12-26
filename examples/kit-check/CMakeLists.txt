@@ -96,6 +96,7 @@ engine_stage_outlines(kit-check) # kit-check --marks: outlines around chosen dra
 engine_stage_reflections(kit-check) # kit-check --reflections: screen-space reflections.
 engine_stage_ambient_occlusion(kit-check) # The occlusion check.
 engine_stage_contact_shadows(kit-check) # kit-check --dense-contact.
+engine_stage_ray_shadows(kit-check) # kit-check --dense-rays.
 engine_stage_bend(kit-check) # The occlusion check bends a stalk with Quality::computeBend.
 engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
 engine_stage_lobes(kit-check) # The material lobe check (--lobes).
@@ -145,6 +146,7 @@ add_custom_command(OUTPUT "${clusters}/ring.pack" "${clusters}/crown.pack" "${cl
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/reference/mesh.mjs"
             "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/geometry.mjs"
             "${RAYSYNAPSE_ROOT}/engine/assets/clusters.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/cluster-pack.mjs"
+            "${RAYSYNAPSE_ROOT}/engine/assets/cluster-skin.mjs"
             "${RAYSYNAPSE_ROOT}/engine/assets/mips.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
     COMMENT "Making the models of kit-check --clusters and --dense-light"
     VERBATIM)
@@ -167,3 +169,45 @@ else()
 endif()
 add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
     "${cluster_pages}" "${folder}/cluster-pages" VERBATIM)
+
+# Posed bodies from clusters: kit-check-bodies (bodies.cpp), a small player of its own.
+if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
+    set(bodyFolder "${CMAKE_CURRENT_BINARY_DIR}/bodies-player")
+    set(bodyModels "${CMAKE_CURRENT_BINARY_DIR}/bodies")
+    add_executable(kit-check-bodies bodies.cpp)
+    set_target_properties(kit-check-bodies PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${bodyFolder}")
+    target_link_libraries(kit-check-bodies PRIVATE engine::device engine::stage engine::assets-stream)
+    engine_stage_forward(kit-check-bodies)
+    engine_stage_pipeline(kit-check-bodies)
+    engine_stage_photometric(kit-check-bodies)
+    engine_stage_photometric_cutouts(kit-check-bodies)
+    engine_stage_output(kit-check-bodies)
+    engine_stage_skinning(kit-check-bodies)
+    engine_stage_reflections(kit-check-bodies)
+    engine_stage_ray_shadows(kit-check-bodies)
+    if(MSVC)
+        target_compile_options(kit-check-bodies PRIVATE /W4 /utf-8)
+    endif()
+    add_custom_command(OUTPUT "${bodyModels}/trunk.rig" "${bodyModels}/star.rig" "${bodyModels}/stalk.rig" "${bodyModels}/plate.pack" "${bodyModels}/stump.pack"
+            "${bodyModels}/trunk-s.rig" "${bodyModels}/stump-s.pack"
+        COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/body-models.mjs" "${bodyModels}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/body-models.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/reference/mesh.mjs"
+                "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/gltf.mjs"
+                "${RAYSYNAPSE_ROOT}/engine/animation/pack.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/geometry.mjs"
+                "${RAYSYNAPSE_ROOT}/engine/assets/clusters.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/cluster-pack.mjs"
+                "${RAYSYNAPSE_ROOT}/engine/assets/cluster-skin.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/skinned.mjs"
+                "${RAYSYNAPSE_ROOT}/engine/assets/mips.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+        COMMENT "Making the models of kit-check-bodies"
+        VERBATIM)
+    add_custom_target(kit-check-body-models DEPENDS "${bodyModels}/trunk.rig")
+    add_dependencies(kit-check-bodies kit-check-body-models)
+    set_property(TARGET kit-check-bodies APPEND PROPERTY LINK_DEPENDS "${bodyModels}/trunk.rig")
+    if(EMSCRIPTEN)
+        target_link_options(kit-check-bodies PRIVATE "SHELL:--preload-file \"${bodyModels}@/bodies\"" -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web
+            -sNO_EXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1 --no-entry -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=UTF8ToString,FS_createDataFile")
+        configure_file(bodies.html "${bodyFolder}/index.html" COPYONLY)
+    else()
+        add_custom_command(TARGET kit-check-bodies POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
+            "${bodyModels}" "${bodyFolder}/bodies" VERBATIM)
+    endif()
+endif()

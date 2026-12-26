@@ -21,6 +21,8 @@ struct Input {
     float3 position,normal;
     float2 uv;
     float4 tangent,color;
+    bool posed;    // It follows joints. Its colour is then its own, unlike that of a posed vertex.
+    float3 before; // Where they took it in the last frame.
 };
 #else
 struct Input {

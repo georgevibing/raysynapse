@@ -4,7 +4,7 @@ Use CMake 3.28 or newer, Ninja, Conan 2 and a C++23 developer shell. On Windows 
 
 ## Add the recipe to your cache
 
-Extract [raysynapse-0.1.0-alpha.9-sdk.tar.gz](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.9/raysynapse-0.1.0-alpha.9-sdk.tar.gz). Run this command from the extracted directory.
+Extract [raysynapse-0.1.0-alpha.10-sdk.tar.gz](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.10/raysynapse-0.1.0-alpha.10-sdk.tar.gz). Run this command from the extracted directory.
 
 ```sh
 conan create packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing
@@ -18,7 +18,7 @@ In a new directory put the archive's [first frame](../../examples/first-frame/ma
 
 ```ini
 [requires]
-raysynapse/0.1.0-alpha.9
+raysynapse/0.1.0-alpha.10
 
 [generators]
 CMakeDeps
@@ -56,6 +56,6 @@ raysynapse/*:assets=True
 raysynapse/*:animation=True
 ```
 
-The other switches are `materials`, `material_json` (requires `materials`), `editor`, `text` and `device`. Each defaults to off. For a missing component enable its switch and rerun `conan install` with `--build=missing`. Keep the same options and compiler profile when rebuilding.
+The other switches are `materials`, `material_json` (requires `materials`), `editor`, `text`, `shaping` (requires `text`), `sound`, `input`, `save`, `navigation`, `physics` and `device`. Each defaults to off. `physics` and `shaping` download the sources of the libraries they compile in, checked by their hash, and the package holds the licences. For a missing component enable its switch and rerun `conan install` with `--build=missing`. Keep the same options and compiler profile when rebuilding.
 
 For the [first GPU draw](../../examples/installed/CMakeLists.txt) enable `device` and put the host Slang compiler `slangc` on PATH before building the package. The device requires Windows D3D12 or an Emscripten WebGPU toolchain. Link `RaySynapse::device` and call `engine_stage_forward(your_target)` to ship the forward shaders.

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <iterator>
 #include <vector>
 
 namespace engine::gpu::d3d12 {
@@ -62,44 +63,47 @@ class HiddenPass {
         std::memcpy(eye.last.data(), mapped.data() + 4 * from.words, sizeof(eye.last));
         from.words = 0;
     }
-    // Upload the boxes of this frame and what the first round draws, after collect(). Every buffer starts the list
-    // in COMMON.
-    void begin(Context& context, UINT slot, UINT flight, hidden::Plan& plan, const glm::mat4& vp, glm::uvec2 pixels, bool reversed,
-               const pyramid::Seen& seen, GpuAddress pyramid) {
-        auto& eye = eyes[slot];
-        now = &eye.flights[flight];
+    // The memory for this frame, after collect() and before its list opens. False when there is too little.
+    [[nodiscard]] bool reserve(Context& context, UINT slot, UINT flight, const hidden::Plan& plan) {
+        now = &eyes[slot].flights[flight];
         now->retired.clear();
-        farthest = pyramid;
-        const auto fit = [&](Resource& at, UINT64 bytes, const wchar_t* name) {
+        const auto fit = [&](Resource& at, UINT64 bytes, const wchar_t* name, D3D12_HEAP_TYPE heap = D3D12_HEAP_TYPE_DEFAULT) {
             if (at && at->GetDesc().Width >= bytes)
-                return;
+                return true;
+            const auto state = heap == D3D12_HEAP_TYPE_DEFAULT ? D3D12_RESOURCE_STATE_COMMON
+                               : heap == D3D12_HEAP_TYPE_UPLOAD ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COPY_DEST;
+            auto longer = context.tryBuffer(heap == D3D12_HEAP_TYPE_READBACK ? bytes : bytes + bytes / 2, state, heap, name,
+                                            heap == D3D12_HEAP_TYPE_DEFAULT ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE);
+            if (!longer)
+                return false;
             if (at)
-                now->retired.push_back(std::move(at));
-            at = context.buffer(bytes + bytes / 2, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, name, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+                replaced.push_back(std::move(at)); // A frame on its way may still read it.
+            at = std::move(longer);
+            return true;
         };
-        plan.expect(eye.shown, guess);
-        count = UINT(plan.boxes.size()), words = plan.words();
-        const hidden::Constants constants{vp, {glm::vec2(pixels), reversed ? 1.f : 0.f, 0}, {count, words, 0, 0}, seen.mips};
-        fit(bits, 4 * guess.size(), L"What shows");
-        fit(starts, 8ull * 2 * words, L"Where lists start");
-        fit(objects, 4ull * plan.places(), L"Objects that show");
-        fit(args, 20ull * plan.calls(), L"Draws of what shows");
         const auto aligned = [](UINT64 at) { return (at + 255) / 256 * 256; };
-        const UINT64 boxes = plan.boxes.size() * sizeof(hidden::Box);
-        now->guess = aligned(BOXES + boxes);
-        now->commands = aligned(now->guess + 4 * guess.size());
+        const UINT64 flags = 4ull * (hidden::PARTS * plan.words() + hidden::COUNTS);
+        now->guess = aligned(BOXES + plan.boxes.size() * sizeof(hidden::Box));
+        now->commands = aligned(now->guess + flags);
         now->list = aligned(now->commands + UINT64(plan.calls()) * sizeof(hidden::Command));
         now->places = plan.places();
-        const UINT64 bytes = now->list + 4ull * now->places;
-        if (!now->upload || now->upload->GetDesc().Width < bytes)
-            now->upload = context.buffer(bytes + bytes / 2, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Occlusion culling");
+        return fit(bits, flags, L"What shows") && fit(starts, 8ull * 2 * plan.words(), L"Where lists start") &&
+               fit(objects, 4ull * plan.places(), L"Objects that show") && fit(args, 20ull * plan.calls(), L"Draws of what shows") &&
+               fit(now->upload, now->list + 4ull * now->places, L"Occlusion culling", D3D12_HEAP_TYPE_UPLOAD) &&
+               fit(now->results, 4ull * (hidden::MOST / 32 + 1 + hidden::COUNTS), L"Hidden objects", D3D12_HEAP_TYPE_READBACK);
+    }
+    // Upload the boxes of this frame and what the first round draws, after reserve(). Every buffer starts the list
+    // in COMMON.
+    void begin(UINT slot, hidden::Plan& plan, const glm::mat4& vp, glm::uvec2 pixels, bool reversed, const pyramid::Seen& seen, GpuAddress pyramid) {
+        farthest = pyramid;
+        plan.expect(eyes[slot].shown, guess);
+        count = UINT(plan.boxes.size()), words = plan.words();
+        const hidden::Constants constants{vp, {glm::vec2(pixels), reversed ? 1.f : 0.f, 0}, {count, words, 0, 0}, seen.mips};
+        const UINT64 boxes = plan.boxes.size() * sizeof(hidden::Box);
         const Mapping mapped(*now->upload.Get());
         std::memcpy(mapped.data(), &constants, sizeof(constants));
         std::memcpy(mapped.data() + BOXES, plan.boxes.data(), boxes);
         std::memcpy(mapped.data() + now->guess, guess.data(), 4 * guess.size());
-        if (!now->results)
-            now->results = context.buffer(4ull * (hidden::MOST / 32 + 1 + hidden::COUNTS), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK,
-                                          L"Hidden objects");
         states = {D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON};
     }
     // Between the two rounds, with the pyramid of what the first one drew.
@@ -139,7 +143,9 @@ class HiddenPass {
         to(list, ARGS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     }
     // After the last draw of the frame, before the list runs. The graphics card reads this memory only then.
-    void close(const hidden::Plan& plan) const {
+    void close(const hidden::Plan& plan) {
+        now->retired.insert(now->retired.end(), std::make_move_iterator(replaced.begin()), std::make_move_iterator(replaced.end()));
+        replaced.clear();
         const Mapping mapped(*now->upload.Get());
         const std::array<UINT, 3> groups{UINT(plan.commands.size()), 1, 1};
         std::memcpy(mapped.data() + GROUPS, groups.data(), sizeof(groups));
@@ -182,6 +188,7 @@ class HiddenPass {
     ComPtr<ID3D12CommandSignature> dispatch, indexed;
     Pipeline test, start, draws;
     Resource bits, starts, objects, args;
+    std::vector<Resource> replaced; // By longer ones since close().
     std::array<D3D12_RESOURCE_STATES, 4> states{};
     std::array<Eye, SLOTS> eyes;
     std::vector<UINT> guess; // Plan::expect.

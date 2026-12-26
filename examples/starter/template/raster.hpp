@@ -62,16 +62,19 @@ struct Level {
     // Metres around the camera with sun shadows of what stands still, from two coarse maps beyond the
     // cascades. They take two more pages. Zero ends them at `sunDistance`. See docs/sun-shadows.md.
     float sunReach = 0;
+    // Shadows from rays, with the exact shape of what throws them. A card that cannot trace, and every browser,
+    // draws the maps and contact shadows above. Read rendering.rayShadows. See docs/ray-traced-shadows.md.
+    bool rayShadows = false;
 };
 using Scale = engine::gpu::TemporalScale;
 using History = engine::gpu::TemporalHistory;
 // Low, medium and high. Write Scale::off in a row to draw it with the plain resolve. Write false
-// after .01f in the last row to turn its reflections off. The last two values are contact shadows
-// and the metres that sun shadows reach.
+// after .01f in the last row to turn its reflections off. The last values are contact shadows, the
+// metres that sun shadows reach, and shadows from rays.
 inline constexpr Level levels[]{
     {512, 0, false, 0, 128},
     {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320},
-    {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320}};
+    {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320, true}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }
@@ -99,6 +102,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     q.pageSize = level().pageSize;
     q.ambientOcclusion = level().occlusion.enabled;
     q.contactShadows = level().contactShadows;
+    q.rayShadows = level().rayShadows;
     q.fogTile = level().fogTile;
 #ifdef GAME_NO_VIRTUAL_GEOMETRY
     q.virtualGeometry = 0; // Turned off in CMakeLists.txt. The renderer's default draws detailed models from clusters.
@@ -167,6 +171,7 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
         q.bloomPyramid |= entry.bloom > 0;
         q.ambientOcclusion |= entry.occlusion.enabled;
         q.contactShadows |= entry.contactShadows;
+        q.rayShadows |= entry.rayShadows;
         if (q.temporalScale == engine::gpu::TemporalScale::off)
             q.temporalScale = entry.detail;
         if (entry.fogTile)
@@ -195,6 +200,7 @@ inline engine::gpu::Effects effects() {
     fx.reflections = level().reflections ? 1.f : 0.f;
     fx.ambientOcclusion = level().occlusion;
     fx.contactShadows.enabled = level().contactShadows;
+    fx.rayShadows.enabled = level().rayShadows;
     fx.scatterBlur = host::preset != host::Preset::low; // Low softens the edge of a shadow on skin instead.
     return fx;
 }

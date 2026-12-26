@@ -305,7 +305,8 @@ static MeshRange appendFromImpl(Scene& scene, Reader& file, Rig& rig, ReadOption
                .coordinateLimit = options.coordinateLimit,
                .expectedVertices = static_cast<uint32_t>(rig.influences.size()),
                .info = &packInfo.mesh,
-               .pages = options.pages});
+               .pages = options.pages,
+               .joints = static_cast<uint32_t>(rig.bindings.size())});
     checkMesh(mesh);
     rig.vertices = std::move(mesh.vertices);
     std::string error;
@@ -344,6 +345,8 @@ static MeshRange appendFromImpl(Scene& scene, Reader& file, Rig& rig, ReadOption
     scene.deform.firstVertex = std::min(scene.deform.firstVertex, actor.firstVertex);
     if (options.info)
         *options.info = std::move(packInfo);
+    if (options.detail)
+        *options.detail = {std::move(mesh.levels), std::move(mesh.levelIndices), std::move(mesh.clusters)};
     return actor;
 }
 

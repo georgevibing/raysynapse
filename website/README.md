@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 make docs PORT=8080
 ```
 
-Open [localhost](http://127.0.0.1:8080/). Stop with Ctrl+C. The first build fetches GLM and the public alpha viewer. It verifies the ZIP by SHA-256 before extraction. A local copy at `out/raysynapse-0.1.0-alpha.9-web.zip` is verified the same way.
+Open [localhost](http://127.0.0.1:8080/). Stop with Ctrl+C. The first build fetches GLM and the public alpha viewer. It verifies the ZIP by SHA-256 before extraction. A local copy at `out/raysynapse-0.1.0-alpha.10-web.zip` is verified the same way.
 
 Without Make, run the underlying commands.
 

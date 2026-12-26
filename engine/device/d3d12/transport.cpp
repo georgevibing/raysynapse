@@ -24,6 +24,7 @@
 #include "depth-pyramid.hpp"
 #include "hidden.hpp"
 #include "contact-shadows.hpp"
+#include "ray-shadows.hpp"
 #include "light-points.hpp"
 #include "lobes.hpp"
 #include "scatter.hpp"
@@ -88,7 +89,7 @@ static_assert(UINT(MOTION) - UINT(HDR) == UINT(TargetView::MOTION) &&
 // One query set per command slot. Slot::begin waits on the previous use before
 // recording again, even if the host skipped reading one or more warmup frames.
 struct StudioTimestamps {
-    enum Stamp : UINT { FRAME_START, LIGHT_START, SCENE_START, RESOLVE_START, FRAME_END, STAMP_COUNT };
+    enum Stamp : UINT { FRAME_START, LIGHT_START, SCENE_START, RESOLVE_START, FRAME_END, SHADE_START, SHADE_END, STAMP_COUNT };
     using Ticks = std::array<UINT64, STAMP_COUNT>;
     ComPtr<ID3D12QueryHeap> queries;
     Resource readback;
@@ -104,6 +105,9 @@ struct StudioTimestamps {
         if (!queries)
             return;
         list.EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stamp);
+        if (stamp == SCENE_START) // A frame without the shade passes counts them as nothing.
+            for (const auto none : {SHADE_START, SHADE_END})
+                list.EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, none);
         if (stamp == FRAME_END)
             list.ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, STAMP_COUNT, readback.Get(),
                                   0);
@@ -117,7 +121,7 @@ struct StudioTimestamps {
         Ticks ticks{};
         const Mapping mapped(*readback.Get(), {0, sizeof(ticks)});
         std::memcpy(ticks.data(), mapped.data(), sizeof(ticks));
-        if (!context.frequency || !std::ranges::is_sorted(ticks) || ticks.front() == ticks.back())
+        if (!context.frequency || !std::ranges::is_sorted(ticks.begin(), ticks.begin() + SHADE_START) || ticks[SHADE_START] > ticks[SHADE_END] || ticks[FRAME_START] == ticks[FRAME_END])
             throw std::runtime_error("Invalid studio graphics queue timestamps");
         const auto ms = [&](Stamp from, Stamp to) {
             return static_cast<double>(ticks[to] - ticks[from]) * 1000.0 /
@@ -127,7 +131,8 @@ struct StudioTimestamps {
                 .sceneMs = ms(SCENE_START, RESOLVE_START),
                 .resolveMs = ms(RESOLVE_START, FRAME_END),
                 .gpuMs = ms(FRAME_START, FRAME_END),
-                .videoBytes = context.allocated()};
+                .videoBytes = context.allocated(),
+                .shadeMs = ms(SHADE_START, SHADE_END)};
     }
 };
 #endif
@@ -201,9 +206,9 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
         *field = UINT(chosen.size());
         chosen.push_back(parameter);
     }
-    if (clusters) { // Quality::virtualGeometry: what is drawn and the pool, for its vertex programs.
+    if (clusters) { // Quality::virtualGeometry: what is drawn, the pool and the tree, for its vertex programs.
         *clusters = UINT(chosen.size());
-        for (UINT i = 0; i < 2; ++i) {
+        for (UINT i = 0; i < 3; ++i) {
             chosen.push_back(srv(i));
             chosen.back().Descriptor.RegisterSpace = 3;
         }
@@ -257,7 +262,7 @@ struct TransportStates {
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
     UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
     UINT reflectTable = 0;
-    // Quality::virtualGeometry: the root parameter of its two buffers, and the same programs with the
+    // Quality::virtualGeometry: the root parameter of its three buffers, and the same programs with the
     // vertex stage that reads clusters, by the program they stand for.
     UINT clusterRoot = 0;
     struct Twins {
@@ -873,6 +878,8 @@ struct Pipeline::Impl {
     d3d12::ContactPass contacts; // Quality::contactShadows.
     bool lastContact = false;
     unsigned lastContactLamps = 0;
+    d3d12::RayShadowPass rayShadows; // Quality::rayShadows, on a card that can trace.
+    RayShadowState lastRays;
     d3d12::ScatterPass scatter; // Quality::scatterBlur.
     // Quality::virtualGeometry: the meshes, the passes that pick from them and the view that draws now.
     std::optional<clusters::Store> clusterStore;
@@ -884,6 +891,9 @@ struct Pipeline::Impl {
     d3d12::DepthPyramid farthest;
     d3d12::HiddenPass hiding;
     std::string cullingReason;
+    // Neither asks for memory again in the frames after it found none, unless the scene changes.
+    static constexpr unsigned PAUSE = 300;
+    unsigned pickPause = 0, hidePause = 0;
     std::vector<unsigned> own, stand;
     ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastPointBytes = 0;
@@ -1208,7 +1218,7 @@ struct Pipeline::Impl {
                                         : render::lights::MAX_BYTES + (quality.shadowPages ? render::shadows::MAX_BYTES : 0);
             localData = context.buffer(lightBytes,
                                        D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
-                                       quality.diffuseGrid || quality.ambientOcclusion || quality.volumes || quality.contactShadows
+                                       quality.diffuseGrid || quality.ambientOcclusion || quality.volumes || quality.contactShadows || quality.rayShadows
                                            ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                                            : D3D12_RESOURCE_FLAG_NONE);
             pointsBegin = lightBytes;
@@ -1219,6 +1229,10 @@ struct Pipeline::Impl {
             }
             if (quality.contactShadows && !trace) {
                 contacts.create(context, config.shaderDirectory);
+                readableDepth = true;
+            }
+            if (quality.rayShadows && !trace && context.raytracing) {
+                rayShadows.create(context, config.shaderDirectory);
                 readableDepth = true;
             }
             if (quality.diffuseGrid && quality.temporalScale != TemporalScale::off)
@@ -1564,6 +1578,8 @@ struct Pipeline::Impl {
     SceneStorage edit(const render::SceneEdit& change) {
         using namespace d3d12;
         requireUsable();
+        pickPause = hidePause = 0;
+        picks.edited();
         if (rays || sets || bent)
             throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
                                    "Quality::materialMaps = false");
@@ -1576,6 +1592,7 @@ struct Pipeline::Impl {
         const auto serial = context.latest();
         if (!change.levelsOnly) {
             diffuse.edited(change, vertices, indices, scene);
+            rayShadows.scene.edited(change, vertices, indices, scene);
             skin.rebind();
             skins.edited();
         }
@@ -2267,8 +2284,55 @@ struct Pipeline::Impl {
         const auto contactBegin = pointsBegin + (points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0);
         const auto touching = contacts.created() && !rays && states.paged ? detail::contactShown(effects, frame, packet.shadowWords)
                                                                            : detail::ContactLights{};
-        const bool contact = touching.any();
+        const auto traced = rayShadows.created() && !rays && states.paged ? detail::raysShown(effects, frame, packet.shadowWords)
+                                                                          : detail::ContactLights{};
+        // The trees of a new scene come in over some frames. The shadow maps draw until they are there.
+        lastRays = {};
+        d3d12::RayScene::Look casting;
+        if (traced.any())
+            casting = rayShadows.scene.look(context, scene, geometry, packet.instances, packet.casters,
+                                            frame.temporal.z >= 0 ? unsigned(frame.temporal.z) : UINT32_MAX,
+                                            [&](unsigned id, const render::Material& material, const render::Instance& inst) {
+                                                using Caster = d3d12::RayScene::Caster;
+                                                if (colour && !effects.disableLobes && material.shader < 0 &&
+                                                    render::lobes::shadowStrength(material.lobes.transmission, inst.surface.y) == 0)
+                                                    return Caster::none; // As lobeShadowCut in mesh.slang.
+                                                // Only the shader itself knows where it moves a corner or cuts a hole.
+                                                if (packet.motion.moves(material.shader) ||
+                                                    (material.shader >= 0 && (inst.surface.w > 0 || !states.hosts[size_t(material.shader)].cutDepth)))
+                                                    return Caster::maps;
+                                                const auto mesh = packet.store && !packet.choices.empty() ? packet.choices[id].mesh : render::clusters::NONE;
+                                                return mesh != render::clusters::NONE && !scene.clusters.meshes[mesh]->away.empty() ? Caster::maps : Caster::rays;
+                                            },
+                                            [&] { return localHeadroom(); });
+        bool tracing = traced.any() && casting.ready;
+        if (tracing)
+            try {
+                rayShadows.prepare(context, packet.temporal.width, packet.temporal.height);
+                reserveLight(contactBegin + detail::contactBytes(packet.temporal.width, packet.temporal.height, true));
+            } catch (const DeviceLost&) {
+                throw;
+            } catch (const std::runtime_error&) { // As without memory for the trees.
+                rayShadows.scene.pause();
+                casting.full = true, tracing = false;
+            }
+        const bool contact = touching.any() && !tracing;
         detail::ContactPlan contactPlan;
+        detail::RayFrame rayPlan;
+        if (tracing) {
+            unsigned count = 0;
+            rayPlan = detail::rayView(frame, effects, traced, packet.lightWords, packet.shadowWords, packet.temporal.width,
+                                      packet.temporal.height, reverse, unsigned(contactBegin / 4), casting.mapped, count);
+            tracing = traced.sun || count; // No lamp may reach the view.
+            if (tracing)
+                lastRays = {.drawn = true, .lamps = count};
+        }
+        if (effects.rayShadows.enabled && !tracing)
+            lastRays.reason = !rayShadows.created()               ? "This graphics card cannot trace rays, or Quality::rayShadows is off"
+                              : !states.paged                     ? "Rays need shadow pages. Set Quality::sunCascades or Quality::shadowPages"
+                              : casting.full                      ? "The graphics card has too little free memory for rays"
+                              : traced.any() && !casting.ready    ? "The trees of the scene are being built"
+                                                                  : "This view has no shadow that rays could draw";
         if (points || contact) {
             if (points && !lightPoints.ready(samples))
                 lightPoints.add(context, samples, probeLight, occlusion.ready());
@@ -2323,6 +2387,31 @@ struct Pipeline::Impl {
                 return detail::fieldResolve(frame, packet.field, field->program, lights.ambient);
             return detail::customResolve(frame, effects.resolve, lights.ambient);
         };
+        // What may find no memory comes before the list, which could not close after it.
+        const UINT flightIndex = UINT(offscreen ? offscreen->cursor : cursor);
+        const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
+        const bool picking = packet.store && packet.picked.active();
+        auto* const feed = picking ? packet.store : packet.feed;
+        bool culling = packet.hidden.active();
+        pyramid::Seen seen;
+        if (feed || hiding.ready())
+            context.wait(slot.serial);
+        if (hiding.ready())
+            hiding.collect(outputSlot, flightIndex);
+        if (feed) {
+            pickPause = PAUSE; // Unless this returns.
+            picks.prepare(context, outputSlot, flightIndex, *feed, packet.picked, pixels, PAUSE);
+            pickPause = 0;
+        }
+        if (culling && !(farthest.reserve(context, outputSlot, pixels) && hiding.reserve(context, outputSlot, flightIndex, packet.hidden))) {
+            packet.hidden.begin(scene.draws.size()); // Every object draws.
+            culling = false;
+            hidePause = PAUSE;
+        }
+        if (picking || culling)
+            seen = farthest.begin(outputSlot, reverse, frame.vp, packet.view.reset);
+        if (culling)
+            hiding.begin(outputSlot, packet.hidden, frame.vp, pixels, reverse, seen, farthest.address(outputSlot));
         auto& list = separateResolve ? slot.begin(context, std::array{frame, post()}, packet.instances)
                                      : slot.begin(context, frame, packet.instances);
         PassTimer::Submission timed(timing, context); // After the wait for this slot, so that its times are there.
@@ -2398,7 +2487,7 @@ struct Pipeline::Impl {
             }
             gas.owner = &slot;
             gas.view = outputSlot;
-            gas.flight = UINT(offscreen ? offscreen->cursor : cursor);
+            gas.flight = flightIndex;
             {
                 const TimedPass pass(list, "Fire and smoke");
                 volumes.step(context, list, smoke, *packet.volumes, gas);
@@ -2415,7 +2504,7 @@ struct Pipeline::Impl {
             if (skinning.count)
                 deformed = (!posed || (!offscreen && packet.view.reset)) &&
                            skins.encode(context, list, slot.posing, *geometry.vertices.Get(), skin.offset(), skinning,
-                                        packet.view.reset && !(offscreen && beside), offscreen != nullptr);
+                                        packet.view.reset && !(offscreen && beside), offscreen != nullptr, packet.pose);
             else
                 bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
             if (deformed)
@@ -2429,6 +2518,8 @@ struct Pipeline::Impl {
         // The light phase builds the shadow map or updates the DXR hierarchy.
         timer.mark(list, StudioTimestamps::LIGHT_START);
 #endif
+        if (deformed)
+            rayShadows.scene.posed();
         if (rays) {
             rays->setMasks(packet.masks);
             {
@@ -2438,27 +2529,19 @@ struct Pipeline::Impl {
         }
         const auto base = slot.upload->GetGPUVirtualAddress();
         const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
-        const UINT flightIndex = UINT(offscreen ? offscreen->cursor : cursor);
         const auto instances = resolveBase + sizeof(frame);
-        const bool picking = packet.store && packet.picked.active(), culling = packet.hidden.active();
-        const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
-        pyramid::Seen seen;
         if (picking || culling)
-            seen = farthest.begin(context, list, outputSlot, pixels, reverse, frame.vp, packet.view.reset);
-        if (hiding.ready())
-            hiding.collect(outputSlot, flightIndex);
-        if (culling)
-            hiding.begin(context, outputSlot, flightIndex, packet.hidden, frame.vp, pixels, reverse, seen, farthest.address(outputSlot));
+            farthest.open(list, outputSlot);
         geometry.counting = culling ? &packet.hidden : nullptr;
         geometry.counted = &hiding;
-        if (picking) {
+        if (feed) {
             auto& all = *clusterFrame;
             all.views[clusters::Lists::CAMERA] = {frame.vp, glm::vec2(pixels)};
             for (std::size_t i = 0; i < packet.changes.size(); ++i)
                 for (const bool movers : {false, true})
                     if (const auto view = clusters::Lists::page(i, movers); view < clusters::VIEWS)
                         all.views[view] = {packet.changes[i].matrix, glm::vec2(float(packet.shadowWords.front()))};
-            picks.begin(context, list, outputSlot, flightIndex, *packet.store, packet.picked, all, pixels, samples, reverse, seen, farthest.address(outputSlot));
+            picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, all, pixels, samples, reverse, seen, picking ? farthest.address(outputSlot) : 0);
         }
         if (packet.diffuseOffset) {
             const TimedPass pass(list, "Bounce light");
@@ -2476,6 +2559,7 @@ struct Pipeline::Impl {
                 return;
             list.SetGraphicsRootShaderResourceView(states.clusterRoot, picks.drawnAddress());
             list.SetGraphicsRootShaderResourceView(states.clusterRoot + 1, picks.poolAddress());
+            list.SetGraphicsRootShaderResourceView(states.clusterRoot + 2, picks.treeAddress());
         };
         bindClusters();
         // What the next draws take from the clusters. Without a view the lists hold ordinary draws alone.
@@ -2918,7 +3002,7 @@ struct Pipeline::Impl {
             }
             finish(HDR);
             surfaces.end();
-            TimedPass tracing(list, "Trace reflections");
+            TimedPass follow(list, "Trace reflections");
             auto& output = offscreen ? offscreen->reflection : windowReflection.result;
             auto& prefiltered = offscreen ? offscreen->pyramid : windowReflection.pyramid;
             auto& bounds = offscreen ? offscreen->depthRange : windowReflection.range;
@@ -2926,7 +3010,7 @@ struct Pipeline::Impl {
                                  *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
                                  *surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get(), *output.Get(),
                                  *prefiltered.Get(), *bounds.Get(), targetMirror, cfg);
-            tracing.end();
+            follow.end();
             list.SetDescriptorHeaps(1, heaps);
             list.SetGraphicsRootConstantBufferView(FRAME, base);
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
@@ -2949,7 +3033,7 @@ struct Pipeline::Impl {
         const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
         const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
         const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
-        const bool whole = depthDrawn || points || contact || picking || culling ||
+        const bool whole = depthDrawn || points || contact || tracing || picking || culling ||
                            (early && !inspect && !effects.jointFiltering &&
                             detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
         const bool cutFirst = stock && cutsFirst && !inspect;
@@ -2961,10 +3045,26 @@ struct Pipeline::Impl {
             depthFirst(opaqueDraws, whole);
         }
         auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
+#ifdef ENGINE_STUDIO_BENCHMARK
+        if (contact || traced.any())
+            timer.mark(list, StudioTimestamps::SHADE_START);
+#endif
         if (contact) {
             const TimedPass pass(list, "Contact shadows");
             contacts.record(context, list, outputSlot, flightIndex, samples, depth, *localData.Get(), contactPlan);
         }
+        if (traced.any()) {
+            const TimedPass pass(list, "Trees for shadow rays");
+            rayShadows.scene.update(list, geometry, tracing);
+        }
+        if (tracing) {
+            const TimedPass pass(list, "Shadow rays");
+            rayShadows.record(context, list, outputSlot, flightIndex, samples, depth, *localData.Get(), geometry, active, rayPlan);
+        }
+#ifdef ENGINE_STUDIO_BENCHMARK
+        if (contact || traced.any())
+            timer.mark(list, StudioTimestamps::SHADE_END);
+#endif
         if (points) {
             const TimedPass pass(list, "Light points");
             lightPoints.record(context, list, outputSlot, flightIndex, samples, depth,
@@ -2974,7 +3074,7 @@ struct Pipeline::Impl {
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                {.probes = atPoints.probes, .occlusion = shadeAtPoints});
         }
-        if (points || contact)
+        if (points || contact || tracing)
             restore(reflecting);
         pointsDrawn = atPoints.probes;
         lastPoints = atPoints;
@@ -3310,9 +3410,13 @@ struct Pipeline::Impl {
             slot.serial = context.submit(list);
             timed.sent(slot.serial);
             pictures.submitted();
+            if (feed)
+                picks.committed(outputSlot, flightIndex, *feed);
             if (field)
                 field->submitted(fieldResult, plan, slot.serial);
             diffuse.submitted(technique, slot.serial, deformed);
+            rayShadows.scene.submitted(context, slot.serial);
+            lastRays.triangles = rayShadows.scene.triangles(), lastRays.bytes = rayShadows.scene.bytes();
             if (sets)
                 sets->budget.submitted(cursor);
             if (linear)
@@ -3379,7 +3483,6 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
         cullingReason = impl_->cullingReason;
     if (impl_->clusterStore) {
         clusterStore = &*impl_->clusterStore;
-        clusterRoom = impl_->picks.queue();
     }
     if (quality.diffuseGrid && quality.environment)
         distantLight = detail::environmentLobes(*quality.environment);
@@ -3435,6 +3538,7 @@ std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
 unsigned Pipeline::compiling() const noexcept {
     return 0; // Pipelines are compiled before the constructor returns.
 }
+bool Pipeline::raysReady() const { return impl_->rayShadows.created() && !impl_->rayShadows.scene.resting(); }
 bool Pipeline::tracing() const {
     return bool(impl_->rays);
 }
@@ -3481,10 +3585,21 @@ std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::u
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return {&geometryCounts(slot), 1}; }
-const char* Pipeline::geometryWaits() { return nullptr; }
+const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects, bool early) {
+    auto& my = *impl_;
+    if (my.pickPause)
+        --my.pickPause;
+    if (!my.pickPause && !((early || my.farthest.reserve(my.context, slot, pixels)) && my.picks.reserve(my.context, *my.clusterStore, pixels, detail, objects, early)))
+        my.pickPause = Impl::PAUSE;
+    return my.pickPause ? "The graphics card has too little free memory for clusters" : nullptr;
+}
+bool Pipeline::geometryBegun() const { return impl_->picks.begun(); }
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
+unsigned Pipeline::geometryHolds(std::size_t objects) { return impl_->picks.holds(impl_->context, objects, Impl::PAUSE); }
 std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
-const char* Pipeline::cullingWaits() { return nullptr; }
+const char* Pipeline::cullingWaits() {
+    return impl_->hidePause && --impl_->hidePause ? "The graphics card has too little free memory for occlusion culling" : nullptr;
+}
 std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
 std::uint64_t Pipeline::cullingBytes() const { return impl_->hiding.bytes() + impl_->farthest.bytes(); }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
@@ -3565,6 +3680,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activeDiffuse = packet.diffuseOffset ? impl_->diffuse.active() : DiffuseTechnique::off;
     activePoints = impl_->lastPoints;
     activeContact = impl_->lastContact;
+    activeRays = impl_->lastRays;
     activeContactLamps = impl_->lastContactLamps;
     activeScatter = impl_->lastScatter;
     activeLayer = PictureLayer(effects.finish.debug);

@@ -39,7 +39,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raysynapse.json")
     endif()
 endif()
 
-# The graphics card picks what to draw of very detailed static models. The import makes the clusters for it where a
+# The graphics card picks what to draw of very detailed models. The import makes the clusters for it where a
 # model has enough triangles. OFF draws detail levels alone. See docs/virtual-geometry.md in the renderer.
 set(GAME_VIRTUAL_GEOMETRY ON)
 # Models leave the detail of such geometry and of large images in a .pages file beside them, and the game reads what the
@@ -124,6 +124,7 @@ engine_stage_photometric(game)
 engine_stage_lobes(game) # Glass, cloth, brushed metal, car paint, skin, eyes and hair. See raster.hpp.
 engine_stage_scatter(game) # Light that spreads under skin at Medium and High.
 engine_stage_contact_shadows(game) # Fine shadows where things touch, at Medium and High. See raster.hpp.
+engine_stage_ray_shadows(game) # Shadows from rays at High, on Windows cards that can trace.
 engine_stage_reflections(game) # Glossy surfaces at High. See raster.hpp.
 engine_stage_fog(game)
 engine_stage_hud(game)
@@ -172,6 +173,8 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
         "${engine}/engine/assets/simpler.mjs"
         "${engine}/engine/assets/clusters.mjs"
         "${engine}/engine/assets/cluster-pack.mjs"
+        "${engine}/engine/assets/cluster-skin.mjs"
+        "${engine}/engine/assets/skinned.mjs"
         "${engine}/engine/assets/mips.mjs"
         "${engine}/engine/assets/tool-revision.mjs"
         "${engine}/engine/animation/pack.mjs"

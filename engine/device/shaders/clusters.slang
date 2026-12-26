@@ -14,7 +14,8 @@ struct Frame {
     uint4 lists;   // Where the groups, the later records and the later clusters start in items, and end.
     uint4 tree;    // Where the meshes, the records and the page table start in tree, in uint4. The triangles to aim for while
                    // the error is at most SPARED times what was asked.
-    uint4 asks;    // Where the pages start in counters, 0 while all of them are there.
+    uint4 asks;    // Where the pages start in counters, 0 while all of them are there. Then where the matrices of the
+                   // bodies start in tree.
     float4 screen; // Drawn pixels or texels, 1 with reversed depth, and 1 when the depth of the last frame is of use. -1 for
                    // shadows, which have one round.
     uint4 mips[16]; // Of the pyramid: start, width, height.
@@ -50,19 +51,22 @@ static const uint WIDE=32768; // A browser starts at most 65535 groups in a row.
 static const uint GROUP=0x80000000u,NONE=0xffffffffu;
 
 struct Entry {
-    uint4 place;  // Instance, mesh, bits, and a float: how far its shader moves a corner, in mesh units.
+    uint4 place;  // Instance, mesh, bits, and a float: how far its shader moves a corner, in mesh units. Above the
+                  // bits is the first joint of a body among the matrices.
     float4 scale; // Its error in pixels and in shadow texels, its size, and its size a frame ago.
 };
 static const uint MIRRORED=1,BOTH_SIDES=2,WHOLE=4; // Bits of an entry. WHOLE draws all triangles of a cluster.
 struct Mesh {
     float4 grid;   // Origin and step of its corners.
     uint4 records; // The first record, the roots, steps down the tree, and the first place in the page table.
+    uint joints;   // For a body, where its joints start in tree, in words: how many it has, a place for each record, lists.
 };
 struct Record { float4 bounds,sphere; uint4 rest; };
 struct Drawn {
     uint4 place; // Instance, first corner in pool, a number that stays the same, view and the bits above it.
     float4 grid; // Origin and step of its mesh.
-    uint4 draw;  // Bin and mirrored, triangles and corners, first triangle in pool, unused.
+    uint4 draw;  // Bin and mirrored, triangles and corners, first triangle in pool, and for a body its matrices in
+                 // tree, with the joints of a corner << 28.
 };
 
 #if defined(RECORDS) || defined(CLUSTERS_PASS) || defined(LATER)
@@ -78,7 +82,7 @@ struct Drawn {
 Entry entryAt(uint i) { Entry e; e.place=tree[2*i]; e.scale=asfloat(tree[2*i+1]); return e; }
 Mesh meshAt(uint i) {
     uint at=frame.tree.x+3*i;
-    Mesh m; m.grid=asfloat(tree[at]); m.records=tree[at+1]; return m;
+    Mesh m; m.grid=asfloat(tree[at]); m.records=tree[at+1]; m.joints=tree[at+2].w; return m;
 }
 Record recordAt(uint i) {
     uint at=frame.tree.y+3*i;
@@ -86,6 +90,47 @@ Record recordAt(uint i) {
 }
 // Where a page lies in pool, or NONE while it is not there.
 uint pageAt(uint page) { return tree[frame.tree.z+(page>>2)][page&3]; }
+uint treeWord(uint i) { return tree[i>>2][i&3]; }
+
+// The joints that a sphere follows. A corner with several of them stays between the places to which each would take it, so
+// every test looks at all of those. The processor does the same in engine/assets/cluster-skin.mjs.
+struct Joints {
+    uint count; // Zero for what follows none.
+    uint at;    // The word where their numbers start, two in each, or NONE for all joints of the body.
+    uint first; // The matrices of the body in tree.
+    bool paged; // Those words are in pool.
+};
+Joints jointsAt(Entry e,Mesh m,uint at,uint count,bool paged) {
+    Joints j;
+    j.count=j.first=0;
+    j.at=NONE;
+    j.paged=paged;
+    [branch] if(m.joints!=0) {
+        j.first=frame.asks.y+6*(e.place.z>>8);
+        j.count=count>0 ? count : treeWord(m.joints)&0xffffu; // As many as a joint has numbers, whatever the word says.
+        if(count>0) j.at=at;
+    }
+    return j;
+}
+Joints jointsOf(Entry e,Mesh m,uint record) {
+    uint word=0;
+    [branch] if(m.joints!=0) word=treeWord(m.joints+1+record-m.records.x);
+    return jointsAt(e,m,m.joints+1+(word&0xffffffu),word>>24,false);
+}
+// Where one of them takes a sphere of the mesh, and how much it stretches it at most. As ErrorScale::stretch.
+float4 moved(Joints j,uint i,float4 s,out float longer) {
+    uint number=i;
+    [branch] if(j.at!=NONE) {
+        uint word=0;
+        [branch] if(j.paged) word=pool[j.at+(i>>1)]; else word=treeWord(j.at+(i>>1));
+        number=(word>>(16*(i&1)))&0xffffu;
+    }
+    uint at=j.first+6*number;
+    float4 x=asfloat(tree[at]),y=asfloat(tree[at+1]),z=asfloat(tree[at+2]);
+    float xy=abs(dot(x.xyz,y.xyz)),xz=abs(dot(x.xyz,z.xyz)),yz=abs(dot(y.xyz,z.xyz));
+    longer=sqrt(max(dot(x.xyz,x.xyz)+xy+xz,max(xy+dot(y.xyz,y.xyz)+yz,xz+yz+dot(z.xyz,z.xyz))));
+    return float4(x.xyz*s.x+y.xyz*s.y+z.xyz*s.z+float3(x.w,y.w,z.w),s.w*longer);
+}
 
 float4 sphereOf(Transform world,float stretch,float4 local) {
     return float4(world.apply(float4(local.xyz,1)).xyz,local.w*stretch);
@@ -99,6 +144,31 @@ bool fits(View v,float4 s,float error) {
 bool outside(View v,float4 s) {
     float4 p=v.vp.apply(float4(s.xyz,1));
     return any(float4(p.w+p.x,p.w-p.x,p.w+p.y,p.w-p.y)<-s.w*v.sides) || any(float2(p.z,p.w-p.z)<-s.w*v.depths.xy);
+}
+// The same for a sphere that follows joints: all places have to lie behind one plane.
+bool outside(View v,Entry e,float4 local,Joints j) {
+    Transform world=instances[e.place.x].world;
+    float4 sides=-3e38;
+    float2 depths=-3e38;
+    [loop] for(uint i=0;i<j.count;++i) {
+        float longer;
+        float4 s=sphereOf(world,e.scale.z,moved(j,i,local,longer)),p=v.vp.apply(float4(s.xyz,1));
+        sides=max(sides,float4(p.w+p.x,p.w-p.x,p.w+p.y,p.w-p.y)+s.w*v.sides);
+        depths=max(depths,float2(p.z,p.w-p.z)+s.w*v.depths.xy);
+    }
+    return any(sides<0) || any(depths<0);
+}
+// Between which clip depths its joints take a sphere, and how much they stretch it at most.
+float3 reaches(View v,Entry e,float4 local,Joints j) {
+    Transform world=instances[e.place.x].world;
+    float3 to=float3(3e38,-3e38,0);
+    [loop] for(uint i=0;i<j.count;++i) {
+        float longer;
+        float4 s=sphereOf(world,e.scale.z,moved(j,i,local,longer));
+        float w=v.vp.apply(float4(s.xyz,1)).w,spread=v.depths.w*s.w;
+        to=float3(min(to.x,w-spread),max(to.y,w+spread),max(to.z,longer));
+    }
+    return to;
 }
 #include "occluded.slang"
 // Whether the depth in the pyramid hides a sphere. The bounds are exact for every projection.
@@ -115,8 +185,10 @@ bool hidden(Transform vp,float4 s) {
     return front<farthestIn(lo,hi);
 }
 // Leave out what the view does not see. In the first round, `later` says that last frame's depth hides it.
-bool gone(uint view,Entry e,float4 bounds,out bool later) {
+// Nothing hides a body yet.
+bool gone(uint view,Entry e,float4 bounds,Joints j,out bool later) {
     later=false;
+    [branch] if(j.count>0) return outside(frame.views[view],e,bounds,j);
     Instance a=instances[e.place.x];
     bounds.w+=asfloat(e.place.w);
     float4 s=sphereOf(a.world,e.scale.z,bounds);
@@ -126,19 +198,30 @@ bool gone(uint view,Entry e,float4 bounds,out bool later) {
     later=frame.screen.w>0 && hidden(frame.before,sphereOf(a.previous,e.scale.w,bounds));
     return false;
 }
-bool replaced(uint view,Entry e,float4 sphere,float error) {
+bool replaced(uint view,Entry e,float4 sphere,float error,Joints j) {
     float seen=error*(view==0 ? e.scale.x : e.scale.y)/asfloat(now[NOW_COARSER]);
+    [branch] if(j.count>0) {
+        float3 to=reaches(frame.views[view],e,sphere,j);
+        return min(seen*to.z,1e28)*frame.views[view].depths.z<=(to.x>0 ? to.x : to.y<0 ? -to.y : 0);
+    }
     sphere.w+=asfloat(e.place.w);
     return fits(frame.views[view],sphereOf(instances[e.place.x].world,e.scale.z,sphere),seen);
 }
 void full(uint list) { counters[FULL].or(1u<<list); }
 // Tell the processor that a view looks for the page of a group, and how much more error than asked shows without it.
 // Shadows count half.
-void ask(uint view,Entry e,Record r) {
+void ask(uint view,Entry e,Record r,Joints j) {
     View v=frame.views[view];
-    float4 s=sphereOf(instances[e.place.x].world,e.scale.z,float4(r.sphere.xyz,r.sphere.w+asfloat(e.place.w)));
-    float w=abs(v.vp.apply(float4(s.xyz,1)).w),depth=max(w-v.depths.w*s.w,1e-3*w+1e-6);
-    float error=min(asfloat(r.rest.x),1e20)*(view==0 ? e.scale.x : .5*e.scale.y)*v.depths.z/depth;
+    float w,depth,longer=1;
+    [branch] if(j.count>0) {
+        float3 to=reaches(v,e,r.sphere,j);
+        w=abs(.5*(to.x+to.y)); depth=to.x; longer=to.z;
+    } else {
+        float4 s=sphereOf(instances[e.place.x].world,e.scale.z,float4(r.sphere.xyz,r.sphere.w+asfloat(e.place.w)));
+        w=abs(v.vp.apply(float4(s.xyz,1)).w); depth=w-v.depths.w*s.w;
+    }
+    depth=max(depth,1e-3*w+1e-6);
+    float error=min(asfloat(r.rest.x)*longer,1e20)*(view==0 ? e.scale.x : .5*e.scale.y)*v.depths.z/depth;
     counters[frame.asks.x+meshAt(e.place.y).records.w+r.rest.z].max(uint(clamp(error*256.,1.,4e9)));
 }
 
@@ -154,11 +237,13 @@ void test(uint2 draw,uint record,uint number) {
     float4 bounds=asfloat(uint4(pool[head],pool[head+1],pool[head+2],pool[head+3]));
     float4 sphere=asfloat(uint4(pool[head+4],pool[head+5],pool[head+6],pool[head+7]));
     uint finer=pool[head+12];
+    uint own=pool[head+14],made=pool[head+15];
     // Something finer replaces it, if that is there.
-    bool wanted=finer!=NONE && !replaced(view,e,sphere,asfloat(pool[head+8]));
+    bool wanted=finer!=NONE && !replaced(view,e,sphere,asfloat(pool[head+8]),jointsAt(e,m,page+(made&0xffffu),made>>16,true));
     if(wanted && pageAt(m.records.w+finer)!=NONE) return;
+    Joints follows=jointsAt(e,m,page+(own&0xffffu),own>>16,true);
     bool later;
-    if(gone(view,e,bounds,later)) return;
+    if(gone(view,e,bounds,follows,later)) return;
     if(later) {
         uint slot=counters[LATER_CLUSTERS].add(1);
         if(slot<frame.lists.w-frame.lists.z) items[frame.lists.z+slot]=uint4(draw,record,number);
@@ -170,9 +255,9 @@ void test(uint2 draw,uint record,uint number) {
     if(wanted) counters[LACKED].add(1);
     uint size=pool[head+9],triangles=size&0xffffu,bin=draw.y&0xffffu;
     Drawn d;
-    d.place=uint4(e.place.x,page+pool[head+10],head*2654435761u,view|e.place.z<<16);
+    d.place=uint4(e.place.x,page+pool[head+10],head*2654435761u,view|(e.place.z&255u)<<16);
     d.grid=m.grid;
-    d.draw=uint4(bin|e.place.z<<31,size,page+pool[head+11],0);
+    d.draw=uint4(bin|e.place.z<<31,size,page+pool[head+11],follows.count>0 ? follows.first|(pool[head+13]>>16)<<28 : 0);
     drawn[slot]=d;
     counters[BINS+now[NOW_ROUND]*frame.sizes.x+bin].add(triangles);
 }
@@ -188,9 +273,10 @@ void clusterRecords(uint3 at:SV_GroupID,uint thread:SV_GroupIndex) {
     uint view=item.y>>16,number=item.z+thread;
     Entry e=entryAt(item.x);
     Record r=recordAt(number);
-    if(replaced(view,e,r.sphere,asfloat(r.rest.x))) return;
+    Joints follows=jointsOf(e,meshAt(e.place.y),number);
+    if(replaced(view,e,r.sphere,asfloat(r.rest.x),follows)) return;
     bool later;
-    if(gone(view,e,r.bounds,later)) return;
+    if(gone(view,e,r.bounds,follows,later)) return;
     if(later) {
         uint slot=counters[LATER_RECORDS].add(1);
         if(slot<frame.lists.z-frame.lists.y) items[frame.lists.y+slot]=uint4(item.xy,number,1);
@@ -201,7 +287,7 @@ void clusterRecords(uint3 at:SV_GroupID,uint thread:SV_GroupIndex) {
         uint slot=counters[GROUP_TAIL].add(1);
         if(slot<frame.lists.y-frame.lists.x) items[frame.lists.x+slot]=uint4(item.xy,number,r.rest.y&~GROUP);
         else full(1);
-        if(frame.asks.x!=0) ask(view,e,r);
+        if(frame.asks.x!=0) ask(view,e,r,follows);
         return;
     }
     uint slot=counters[QUEUE_TAIL].add(1);
@@ -378,11 +464,15 @@ void clusterDraws() {
 #endif
 #ifdef INDEX
 [[vk::binding(1,0)]] StructuredBuffer<Instance> instances : register(t0);
+[[vk::binding(2,0)]] StructuredBuffer<uint4> tree : register(t1);
 [[vk::binding(3,0)]] StructuredBuffer<uint> pool : register(t2);
 [[vk::binding(5,0)]] RWStructuredBuffer<Atomic<uint>> counters : register(u0);
 [[vk::binding(7,0)]] StructuredBuffer<Drawn> drawn : register(t5);
 [[vk::binding(9,0)]] RWStructuredBuffer<uint> indices : register(u4);
 [[vk::binding(12,0)]] StructuredBuffer<uint> now : register(t7);
+#define CLUSTER_WORD(i) pool[i]
+#define CLUSTER_ROW(i) asfloat(tree[i])
+#include "cluster-pose.slang"
 static const float FINE=256; // The rasterizer rounds corners to this part of a pixel.
 groupshared float3 corners[128]; // On the screen in those parts, y upward, and 1 when that says where it lies.
 groupshared Atomic<uint> kept[4];
@@ -412,6 +502,7 @@ void clusterIndices(uint3 at:SV_GroupID,uint thread:SV_GroupIndex) {
     if(used && !whole && thread<(d.draw.y>>16)) {
         uint word=d.place.y+7*thread,x=pool[word],y=pool[word+1];
         float3 p=d.grid.xyz+d.grid.w*float3(uint3(x&0x1fffff,(x>>21)|((y&0x3ff)<<11),(y>>10)&0x1fffff));
+        [branch] if(d.draw.w!=0) p=posedPoint(cornerPose(d.draw,thread,0),p);
         float4 clip=frame.views[d.place.w&0xffffu].vp.apply(float4(a.world.apply(float4(p,1)).xyz,1));
         float2 on=clip.w>1e-6 ? round((clip.xy/clip.w*.5+.5)*frame.screen.xy*FINE) : 0;
         corners[thread]=float3(on,clip.w>1e-6 && all(abs(on)<16384*FINE) ? 1 : 0);

@@ -81,7 +81,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 ### `engine::stage::PartInfo`
 - `std::uint32_t parts = 0` — Of the model.
 - `std::uint32_t triangles = 0` — At its finest.
-- `std::uint32_t drawn = 0` — In the last frame, with the level below. The same as triangles for an animated copy. One part of a live object: what it is made of and how much of it was drawn. The pointers stay valid until the next call that changes the stage.
+- `std::uint32_t drawn = 0` — In the last frame of the window, with the level below. As triangles for an animated copy. One part of a live object: what it is made of and how much of it was drawn. The pointers stay valid until the next call that changes the stage.
 - `std::uint32_t level = 0` — 0 is the finest. How many simpler versions there are.
 - `std::uint32_t levels = 0`
 - `bool clusters = false` — Virtual geometry chooses its triangles by itself.

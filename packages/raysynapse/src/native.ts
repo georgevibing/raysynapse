@@ -10,7 +10,7 @@ export interface NativeRenderer {
   root(name: string): number;
   useBudget(): void;
   clearDraft(name: string): void;
-  prepare(canvas: string, width: number, height: number, uncompressed: boolean): void;
+  prepare(canvas: string, width: number, height: number, uncompressed: boolean, trackMemory: boolean): void;
   preparing(): number;
   compiling(): number;
   started(): boolean;
@@ -20,6 +20,7 @@ export interface NativeRenderer {
   setSunCascades(cascades: number, distance: number): void;
   resetHistory(): void;
   missing(reflections: boolean): string;
+  firesToReserve(): number;
   setSky(width: number, height: number, pixels: number, turn: number, visible: boolean): void;
   setSkyFile(data: number, bytes: number, name: string, turn: number, visible: boolean): void;
   clearSky(): void;
@@ -39,7 +40,7 @@ export interface NativeRenderer {
   bakeThickness(model: number, material: string, most: number, size: number): boolean;
   fitCornea(model: number, material: string): boolean;
   triangles(model: number): Float32Array | null;
-  reshape(model: number, first: number, count: number, positions: number, normals: number): boolean;
+  reshape(model: number, first: number, count: number, positions: number, normals: number, uvs: number, colours: number): boolean;
   setTexture(model: number, material: string, map: number, width: number, height: number, pixels: number): boolean;
   bounds(model: number, clip: number, seconds: number): number;
   spawn(model: number): number;
@@ -54,6 +55,7 @@ export interface NativeRenderer {
   outline(object: number, number: number): boolean;
   cutaway(object: number, opens: boolean): boolean;
   opacity(object: number, value: number): boolean;
+  pickable(object: number, on: boolean): void;
   show(object: number, visible: boolean): boolean;
   showPart(object: number, part: number, visible: boolean): boolean;
   play(object: number, clip: number, loop: boolean, fade: number): boolean;
@@ -61,6 +63,54 @@ export interface NativeRenderer {
   clip(object: number): number;
   clipTime(object: number): number;
   clipFinished(object: number): boolean;
+  jointNames(model: number): string[];
+  skeleton(model: number): Uint8Array | null;
+  pose(object: number, joints: number, count: number, weights: number, morphs: number): boolean;
+  joint(object: number, index: number): number;
+  debugAt(count: number): number;
+  debugShape(kind: number, count: number, channel: number): void;
+  debugMesh(points: number, count: number, indices: number, corners: number, channel: number): void;
+  debugText(words: string, screen: boolean, channel: number): void;
+  debugPut(records: number, count: number, channel: number): void;
+  debugFrame(seconds: number): void;
+  debugStep(begins: boolean): void;
+  debugSet(on: boolean, frozen: boolean): void;
+  debugClear(): void;
+  debugChannel(name: string): number;
+  debugShow(channel: number, shown: boolean): boolean;
+  makeFire(): number;
+  fireAt(fire: number): number;
+  firePart(fire: number, part: number, count: number): number;
+  firePattern(fire: number, texels: number, width: number, height: number, length: number): void;
+  fireLamps(fire: number, lamps: number, count: number): void;
+  removeFire(fire: number): void;
+  checkFire(fire: number, lights: number): string;
+  clearLayers(): void;
+  addLayer(tiling: number): void;
+  layerMap(map: number, width: number, height: number, pixels: number): void;
+  wantLayers(): void;
+  layersReady(): boolean;
+  makeGround(name: string, columns: number, rows: number, metres: number, codes: number, weights: number): number;
+  groundModel(ground: number): number;
+  groundObject(ground: number): number;
+  editGround(ground: number, column: number, row: number, columns: number, rows: number, metres: number): number;
+  paintGround(ground: number, column: number, row: number, columns: number, rows: number, weights: number): number;
+  groundHeight(ground: number, x: number, z: number): number;
+  groundRay(ground: number, x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number): number;
+  groundCost(ground: number): number;
+  groundHeights(ground: number): number;
+  removeGround(ground: number): void;
+  readLevel(data: number, bytes: number, name: string, pages: string): number;
+  buildLevel(level: number, models: number): boolean;
+  levelNodes(level: number): object;
+  levelShots(level: number): object[];
+  levelLights(level: number): number;
+  levelLightCount(level: number): number;
+  levelSun(level: number): number;
+  levelCamera(level: number, camera: number, aspect: number): number;
+  levelKeys(level: number, shot: number): number;
+  clearLevel(level: number): void;
+  removeLevel(level: number): void;
   detail(): number;
   setDetail(pixels: number): void;
   lightsAt(count: number): number;
@@ -110,6 +160,7 @@ export interface NativeRenderer {
   cameraDistance(): number;
   whyCamera(): string;
   state(name: string): number;
+  memory(): string;
   diffuseTechnique(): string;
   scatterMode(): string;
   focusBlur(): string;
@@ -123,10 +174,21 @@ export interface NativeRenderer {
 interface Functions {
   writeShader(name: string, text: string): void;
   readString(address: number): string;
+  readView(address: number): string;
   writeString(address: number, value: string): void;
   defaultsOf(index: number): number;
   layoutTable(): number;
   layoutSize(): number;
+  profileStart(target: number, hitch: number, hold: boolean, frames: number, spans: number): void;
+  profileStop(): void;
+  profileRuns(): boolean;
+  profileFrame(): void;
+  profileSkip(): void;
+  profileName(text: string): number;
+  profileOpen(name: number): void;
+  profileClose(): void;
+  profileCount(name: number, value: number): void;
+  profileText(kind: number, newest: number): string;
 }
 interface Module extends Functions, Runtime {
   Renderer: new (gpuAnimation: boolean) => NativeRenderer & { delete(): void };
@@ -206,6 +268,7 @@ export class Native implements Source {
   }
 
   readString(at: number): string { return this.call('readString', at); }
+  readView(at: number): string { return this.call('readView', at); }
   writeString(at: number, value: string): void { this.call('writeString', at, value); }
   defaultsOf(index: number): number { return this.call('defaultsOf', index); }
 

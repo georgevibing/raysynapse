@@ -18,6 +18,14 @@ struct RigPackInfo {
     assets::PackInfo mesh;
 };
 
+// What a rig has beside its triangles. Draws, vertices and indices count from
+// those of the actor. All of it is optional, and empty for the rig of an older importer.
+struct ActorDetail {
+    std::vector<render::DrawLevel> levels;   // Simpler versions of its draws, from fine to coarse.
+    std::vector<std::uint32_t> levelIndices; // Their triangles, over the same vertices.
+    render::clusters::Set clusters;          // Clusters that follow its bindings. See DrawStyle::joints.
+};
+
 struct ReadOptions {
     // Empty accepts standard RaySynapse rigs (SKIN0001 v1 and SKIN0002 v2) and diagnoses
     // newer SKIN#### versions by name. Supply a custom 8-byte signature for host-wrapped rigs.
@@ -33,6 +41,8 @@ struct ReadOptions {
     RigPackInfo* info = nullptr;
     // The .pages file of a model that was imported with --stream, for its images. See assets::ReadOptions::pages.
     std::shared_ptr<render::clusters::Source> pages{};
+    // Where to put the simpler versions of the rig. They are read and checked without it too.
+    ActorDetail* detail = nullptr;
 };
 
 // Keep the imported ranges unchanged. They use indices so the scene may move

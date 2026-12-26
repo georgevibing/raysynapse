@@ -15,6 +15,8 @@ const replaced = {
   ...Object.fromEntries(['fs', 'path', 'os', 'url', 'util', 'crypto', 'module', 'vm', 'assert', 'assert/strict', 'zlib', 'stream'].flatMap((name) => [[name, 'node.js'], ['node:' + name, 'node.js']])),
 };
 
+const standIns = new Set(Object.values(replaced));
+
 /** Dynamic imports hide a missing name until a model needs it, so compare what the engine asks a library for with what its stand-in gives. */
 function checkNames(files) {
   for (const name of ['@gltf-transform/functions', 'meshoptimizer']) {
@@ -52,6 +54,9 @@ export async function bundleImporter(dist) {
           if (path === './usd.mjs' && /[\\/]readers[\\/]index\.mjs$/.test(importer)) return { path: join(here, 'usd.js') };
           if (path === './clusters.mjs' && importer.startsWith(join(root, 'engine'))) return { path: join(here, 'clusters.js') };
           if (path === './basis.mjs' && importer.startsWith(join(root, 'engine'))) return { path: join(here, 'basis.js') };
+          // esbuild marks a file as a module only when it finds the path itself, and the first import decides.
+          // So a replacement comes from here for its neighbours too, and two builds give the same bytes.
+          if (path.startsWith('./') && importer.startsWith(here) && standIns.has(path.slice(2))) return { path: join(here, path) };
           const file = Object.hasOwn(swaps, path) ? swaps[path] : null;
           // A replacement imports the package that it stands for.
           if (!file || (importer === join(here, file) && !path.startsWith('node:'))) return undefined;

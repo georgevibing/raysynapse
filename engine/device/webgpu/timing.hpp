@@ -1,5 +1,6 @@
 #pragma once
 
+#include "own.hpp"
 #include "../../render/profile.hpp"
 #include <webgpu/webgpu_cpp.h>
 #include <algorithm>
@@ -16,7 +17,7 @@ class PassTimer {
   public:
     static constexpr unsigned SLOTS = 4, PASSES = 256;
 
-    explicit PassTimer(const wgpu::Device& device) : gpu(device), able(device.HasFeature(wgpu::FeatureName::TimestampQuery)) {}
+    explicit PassTimer(const Device& device) : gpu(device), able(device.HasFeature(wgpu::FeatureName::TimestampQuery)) {}
     PassTimer(const PassTimer&) = delete;
     PassTimer& operator=(const PassTimer&) = delete;
 
@@ -163,7 +164,7 @@ class PassTimer {
         profiler.addPasses(from.ticket, spans);
     }
 
-    wgpu::Device gpu;
+    Device gpu;
     bool able = false, known = false;
     std::int64_t offset = 0;
     wgpu::QuerySet queries;

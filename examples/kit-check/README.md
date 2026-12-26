@@ -340,6 +340,8 @@ The shots cover the sky, single lamps, lamps with and without a shadow page, 4×
 
 Seven more shots are the [contact shadows of lamps](../../docs/contact-shadows.md), alone, together with the sun and with 4× samples. Three boxes that no shadow map holds must still darken the floor behind them, on a stock material, one with lobes and a host shader. A bracket right below a lamp must not.
 
+`kit-check <new folder> --rays [--debug]` draws [ray-traced shadows](../../docs/ray-traced-shadows.md) from [rays.hpp](rays.hpp), and `node examples/kit-check/check.mjs --rays <folder>` compares them with rays that the processor sends through the same triangles. A box, a turned box, a card with holes and a body that changes its shape stand in a wide sun and under a lamp. Clear glass must throw no shadow and milk glass a full one. One more box arrives in an edit. In the browser use `--rays --web <player folder> <new folder>`. No browser can trace, so the same requests must draw the shadow maps byte for byte.
+
 ## A picture as the sky
 
 `kit-check <new folder> --sky [--debug]` draws 37 shots of [a picture as the sky](../../docs/sky.md) from [sky.hpp](sky.hpp). `node examples/kit-check/check.mjs --sky <folder>` compares 195 readings and 8 pairs of pictures through [baked.mjs](baked.mjs). In the browser use `--sky --web <player folder> <new folder>`.
@@ -380,6 +382,47 @@ One scene starts with nothing that has clusters and gets its models later. D3D12
 
 A board with images of 1,024 texels is drawn from its pack, from a file, from a server that only sends whole files and with every read failing. The first three must be the same within 2 codes in all but 0.1% of the pixels. The last must cover as much of the picture, be blurred in at least 1% of it and name the error.
 
+### Animated models
+
+`kit-check-bodies` is a player of its own. It draws models that follow joints from [virtual geometry](../../docs/virtual-geometry.md#animated-models) beside the same frame from every triangle and from [simpler versions](../../docs/lod.md#animated-models-on-a-stage). Build it beside `kit-check`.
+
+```sh
+cmake --build out/kit-check --target kit-check-bodies
+out/kit-check/bodies-player/kit-check-bodies.exe out/bodies-win --debug
+node examples/kit-check/bodies.mjs out/bodies-win
+node examples/kit-check/bodies.mjs --web out/kit-check-web/bodies-player out/bodies-web
+```
+
+The folder for the pictures must be new. `PLAYWRIGHT_PATH` names Playwright when it is not installed here. [body-models.mjs](body-models.mjs) makes the models during the build: a trunk of eight joints with cut-out leaves, a star with up to eight weights a corner and a stalk with shape keys.
+
+[bodies.mjs](bodies.mjs) says how far each picture is from every triangle and ends with `bodies: passed`. It fails when
+
+- at next to no error a block of 8 × 8 pixels differs by more than 3 of 255
+- at one pixel of error, near, far or with 12 bodies, more than 1% of the blocks differ by more than 2, or one by more than 16
+- close to a low sun, or on a walk from 1.2 to 8 m, more blocks differ than with simpler versions
+- the camera looks away and back, or the detail changes, and the body is not as it should be at once
+- a body with too little memory leaves something out
+- on Windows a shadow from rays does not follow a new pose in the same frame, or no rays draw
+- on Windows the memory for the first pieces of a body comes in one frame, or a view waits longer for them after a cut
+- shape keys, a see-through body or missing matrices do not fall back to the same picture, or do not say why
+- joints that are one frame old go unseen. That is the control.
+
+`LIMIT NOT MET` is not a failure. It names shots in which single pixels differ by more than 3 of 255 at next to no error. [The plan](../../docs/engineering/virtual-characters.md#bodies-in-the-camera) has the numbers and the reason.
+
+To look at a model of your own, import it and give its `.rig` file. Its frames have no limits. The picture then has a row for each shot, with virtual geometry, simpler versions and every triangle from left to right.
+
+```sh
+out/kit-check/bodies-player/kit-check-bodies.exe out/hero-win --rig out/hero.rig
+node examples/kit-check/bodies.mjs --web out/kit-check-web/bodies-player out/hero-web out/hero.rig
+node examples/kit-check/bodies.mjs --beside out/hero-win out/hero.png near far edge
+```
+
+`--cost` times groups of bodies at 1920 × 1080 with every triangle, from simpler versions, from virtual geometry and as the renderer chooses: here 12 of them 3 m away and 24 at 20 m. Every way runs twice, the second time in the opposite order. The player for Windows needs `-DKIT_CHECK_COST=ON`. Add `--web` and the folder of the browser player to time a browser, and `--world <folder>` to put them in a town of [dense-scene.mjs](reference/dense-scene.mjs).
+
+```sh
+node examples/kit-check/bodies.mjs --cost out/kit-check-cost/bodies-player/kit-check-bodies.exe 12:3,24:20 out/hero.rig
+```
+
 ## Hidden objects
 
 `kit-check <new folder> --culling [--debug]` draws 128 pictures of a walk with and without [hidden objects](../../docs/culling.md) from [culling.hpp](culling.hpp). `node examples/kit-check/check.mjs --culling <folder>` compares them in pairs. In the browser use `--culling --web <player folder> <new folder>`.
@@ -388,11 +431,15 @@ The camera walks through rows of walls with objects behind them, turns fast, cut
 
 ## Edits during play
 
-`kit-check <new folder> --edits [--debug]` draws 50 pictures of a town of 4,000 draws, or 46 in the browser, from [edits.hpp](edits.hpp). `node examples/kit-check/check.mjs --edits <folder>` compares them in pairs. In the browser use `--edits --web <player folder> <new folder>`.
+`kit-check <new folder> --edits [--debug]` draws 48 pictures of a town of 4,000 draws, or 44 in the browser, from [edits.hpp](edits.hpp). `node examples/kit-check/check.mjs --edits <folder>` compares them in pairs. In the browser use `--edits --web <player folder> <new folder>`.
 
-Something small changes in every frame: a place, 100 vertices, the map of a material, one crate that goes and one that comes. Other shots make 15 edits in a frame, edit before the first frame, let the buffers grow between two edits, change an image twice, make 60 large edits without a frame, make edits that must be refused, or on Windows lose the graphics card with an edit under way. Each picture must be the same byte for byte as one from a new pipeline that saw only the result. Every shot runs with little reserved and with lobes, baked light, ambient occlusion and a render target. Three pairs have probe light, where a wall sinks or loses most of its triangles, and small things change for 40 frames.
+Something small changes in every frame: a place, 100 vertices, the map of a material, one crate that goes and one that comes. Other shots make 15 edits in a frame, edit before the first frame, let the buffers grow between two edits, change an image twice, make 60 large edits without a frame, make edits that must be refused, or on Windows lose the graphics card with an edit under way. Each picture must be the same byte for byte as one from a new pipeline that saw only the result, except with probe light, which does not repeat to the byte. There the mean of all pixels may be 0.05 of 255 apart. Every shot runs with little reserved and with lobes, baked light, ambient occlusion and a render target. Two pairs have probe light, where a wall sinks or loses most of its triangles.
 
-`kit-check --edits-cost` prints what [an edit](../../engine/device/README.md#edit-a-scene-under-its-pipeline) of each kind takes on the processor: the median of 1,000, the longest, and the frame that draws after it. `node examples/kit-check/check.mjs --edits --cost <player folder>` does the same in Chromium.
+`kit-check --edits-cost` prints what [an edit](../../engine/device/README.md#edit-a-scene-under-its-pipeline) of each kind takes on the processor: the median of 1,000, the longest, and the frame that draws after it. Beside the clock it counts the cycles the thread worked. An edit that is long by the clock and short in work was put aside by Windows, or it waited, for the driver for example. Waits that come back at the same distance are ours. Each edit over 1 ms gets a line that says what it sent and whether a buffer grew. `node examples/kit-check/check.mjs --edits --cost <player folder>` does the same in Chromium.
+
+## Closing a renderer in a browser
+
+`node examples/kit-check/memory.mjs <player folder>` opens and closes renderers on six pages of the browser player, ten times each. The buffers and images that are left must take as many bytes after every turn as after the first. Then it closes some while they still draw. The browser must not report an error.
 
 ## Bounce light among detailed models
 

@@ -1630,6 +1630,38 @@ void distant() {
     camera.eye.z = -20;
     packet = &frame();
     check(first(-40) == fine + 3, "A larger one does");
+    // What render targets draw. The middle copy is ten metres away in the window and in slot 1 it is far off. Between the
+    // two limits a picture keeps the version that it had, so this place shows which memory a view reads.
+    const auto version = [&](render::Renderer<1>& view, unsigned picture, unsigned set, float eye) {
+        auto from = camera;
+        from.eye.z = eye;
+        view.output().view.picture = picture, view.output().view.pictureSet = set;
+        const auto& drew = view.prepare({from, 100, 100}, {}, stage.policy());
+        const auto id = idAt(-40);
+        return drew.ranges.empty() || drew.ranges[id].indexCount != 3 ? 0u : drew.ranges[id].firstIndex - fine ? 2u : 1u;
+    };
+    constexpr float CLOSE = -30, BETWEEN = -28, AWAY = 400;
+    {
+        render::Renderer<1> monitor(stage.scene()), other(stage.scene());
+        check(version(renderer, 0, 1, CLOSE) == 1 && version(monitor, 1, 1, AWAY) == 2, "The window and a target, each by its own distance");
+        check(version(renderer, 0, 1, BETWEEN) == 1, "The target changes nothing in the window");
+        for (int i = 0; i < 5; ++i)
+            check(version(renderer, 0, 1, BETWEEN) == 1, "The window goes on without the target");
+        check(version(monitor, 1, 1, BETWEEN) == 2, "A target that rested has its own memory still, and not that of the window");
+        check(version(other, 2, 1, BETWEEN) == 1, "A second target starts without the memory of the first");
+        check(version(monitor, 1, 1, BETWEEN) == 2 && version(renderer, 0, 1, BETWEEN) == 1, "Nor does it touch the others");
+    }
+    {
+        // Another target in the same slot, while the window goes on.
+        render::Renderer<1> monitor(stage.scene());
+        check(version(monitor, 1, 2, BETWEEN) == 1, "A new target starts without the memory of the old one");
+    }
+    camera.eye.z = BETWEEN;
+    packet = &frame();
+    check(first(-40) == fine, "The window kept its own all along");
+    camera.eye.z = -20;
+    packet = &frame();
+    check(first(-40) == fine + 3, "This one coarsens by itself");
     // A mirrored copy draws the same version of its reversed triangles.
     check(stage.move(far, glm::scale(at(0, 0, -300), glm::vec3(-1, 1, 1))), "Mirrored");
     render::Renderer<1> second(stage.scene());

@@ -1,4 +1,5 @@
 // Turn a model into the pack that Stage::load reads, with the importer that C++ games use.
+import { importLevel, levelFailure, levelReport } from '../../../engine/animation/level.mjs';
 import { importModel } from '../../../engine/animation/model.mjs';
 import { failure, report } from '../../../engine/animation/model-report.mjs';
 import { setBase } from './codec.js';
@@ -28,13 +29,14 @@ function wantsTangents(bytes) {
   return /normalTexture/i.test(new TextDecoder('latin1').decode(bytes.subarray(20, 20 + view.getUint32(12, true))));
 }
 
-/** Returns { bytes, notes }, or throws an Error whose message says what to do. */
-export async function importFile(bytes, name, { base, address, files: given = [] } = {}) {
+/** Returns { bytes, notes }, or throws an Error whose message says what to do. With `level` the file becomes a level of many models. */
+export async function importFile(bytes, name, { base, address, files: given = [], level = false } = {}) {
   setBase(base);
   const input = 'in/' + name.replaceAll('/', ' '), output = 'out/model.pack';
   const read = finder(address, given), run = async () => {
     files.set(input, bytes);
-    return importModel(input, output, { read, virtualGeometry: false }); // See clusters.js.
+    const options = { read, virtualGeometry: false }; // See clusters.js.
+    return level ? importLevel(input, output, { ...options, name }) : importModel(input, output, options);
   };
   tangents.missed = false;
   try {
@@ -45,13 +47,14 @@ export async function importFile(bytes, name, { base, address, files: given = []
       return run();
     });
     // The lines that every tool prints, without the first one and without texture sizes.
-    const notes = report(name, { ...result, textures: [] }).slice(1).map((line) => line.replace(`${name}: `, ''));
+    const lines = level ? levelReport(name, { ...result, textures: [], models: result.models.filter((m) => m.dropped.length), lights: [], cameras: [], shots: [], properties: [] }).filter((line) => !/ placements?\b/.test(line)) : report(name, { ...result, textures: [] }).slice(1);
+    const notes = lines.map((line) => line.replace(`${name}: `, ''));
     const pack = files.get(output);
     return { bytes: pack.byteLength === pack.buffer.byteLength ? pack : pack.slice(), notes };
   } catch (error) {
     // The advice below is about the file. This problem is in the page.
     if (/content security policy/i.test(error?.message)) throw Error(`${name} could not be imported. ${error.message}`, { cause: error });
-    throw Error(failure(name, error).join(' '), { cause: error });
+    throw Error((level ? levelFailure : failure)(name, error).join(' '), { cause: error });
   } finally {
     files.clear();
   }
