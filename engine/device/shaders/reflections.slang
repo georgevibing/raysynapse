@@ -126,7 +126,7 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
     float pixels=span*sEnd;
     if(!(pixels>=1) || !(sEnd>0)) return none;
     uint refinements=uint(abs(reflection.march.y));
-    steps=min(steps,uint(ceil(pixels))); // Never two in one pixel.
+    if(reflection.march.y<0.) steps=min(steps,uint(ceil(pixels))); // Never two in one pixel.
     float s0=min(sEnd,1.5/pixels*sEnd);
     float stride=(sEnd-s0)/float(steps);
     float thickness=reflectReach();
