@@ -154,20 +154,25 @@ static const float CLOUDS_WHITE=.4; // Share of what clouds stop that lights the
 // For each of eight heights the light from above, then for each the light from below, under and between the clouds that
 // are there now. Then two values for the air: skyGrey with skyPass under them, and skyGrey above them with the mean
 // share of the beam that they leave. All light is radiance at the three wavelengths.
-[numthreads(8,1,1)]
-void csCloudSky(uint3 id:SV_DispatchThreadID) {
+// One group does it all. Each of 64 threads takes six directions of a height and a part of the map of shade, and the first
+// eight add up.
+groupshared float4 skyAbove[64], skyBelow[64]; // Light, and the sum of its weights.
+groupshared float2 skyOpen[64];
+[numthreads(64,1,1)]
+void csCloudSky(uint member:SV_GroupIndex) {
     // What all clouds around let through: straight, and with what finds its way after many turns.
-    float open=0., pass=0.; uint side=uint(lamp.part.y)/32u;
+    float open=0., pass=0.; uint side=uint(lamp.part.y)/32u, height=member&7u;
     float slant=max(.03,lamp.toLight.y);
-    [loop] for(uint i=0u;i<1024u;++i) {
+    [loop] for(uint i=16u*member;i<16u*member+16u;++i) {
         float4 s=shadeLow(cloudShadow[CLOUD_HEADER+(i&31u)*side+uint(lamp.part.y)*((i>>5)*side)]);
         open+=s.w/1024.; pass+=1./(1.+s.z*slant/5.6)/1024.;
     }
+    skyOpen[member]=float2(open,pass);
     float2 l=cloudLevels();
-    float h=max(.0005,lerp(l.x,l.y,(id.x+.5)/8.));
+    float h=max(.0005,lerp(l.x,l.y,(height+.5)/8.));
     float3 above=0, below=0; float sumUp=0, sumDown=0;
-    const int rays=48, steps=10;
-    [loop] for(int n=0;n<rays;++n) {
+    const int rays=48, steps=10, first=6*int(member>>3u);
+    [loop] for(int n=first;n<first+6;++n) {
         float y=1.-2.*(n+.5)/rays, a=2.39996323*n, s=sqrt(1.-y*y);
         float3 d=float3(s*cos(a),y,s*sin(a));
         float ground=skyGround(h,y), end=ground>0. ? ground : skyTop(h,y);
@@ -188,12 +193,20 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
             below+=w*light; sumDown+=w;
         }
     }
+    skyAbove[member]=float4(above,sumUp); skyBelow[member]=float4(below,sumDown);
+    GroupMemoryBarrierWithGroupSync();
+    if(member>7u) return;
+    float4 up=0, down=0; open=0.; pass=0.;
+    [loop] for(uint i=0u;i<64u;++i) {
+        open+=skyOpen[i].x; pass+=skyOpen[i].y;
+        if((i&7u)==member) { up+=skyAbove[i]; down+=skyBelow[i]; }
+    }
     // What finds its way behind and between other clouds. None are there in a clear sky, and a closed one lets none in.
     float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y);
     float3 white=.21*CLOUD_AUREOLE*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
-    skylightOut[id.x]=float4(above/sumUp+white,0);
-    skylightOut[8u+id.x]=float4(below/sumDown*pass+white,0);
-    if(id.x!=7u) return;
+    skylightOut[member]=float4(up.rgb/up.w+white,0);
+    skylightOut[8u+member]=float4(down.rgb/down.w*pass+white,0);
+    if(member!=7u) return;
     // Light that has turned inside the clouds comes down evenly, and some of it up again from the ground.
     lit*=skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)*(.5/SKY_PI);
     skylightOut[16]=float4(lit*max(0.,pass-open)*(1.+sky.ground.rgb),pass);
@@ -222,22 +235,24 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID) {
         float3 p=base+float3(0,(k+.5)*tall,0);
         float own=0., away=0., other=0.;
         // Sections that grow with the distance.
-        const int steps=9;
+        const int steps=9; float2 free=0.; // How far the last look says that the air is clear, toward the light and away.
         [loop] for(int i=0;i<steps;++i) {
-            float a=float(i)/steps, b=float(i+1)/steps; a*=a*OWN_WINDOW, b*=b*OWN_WINDOW;
+            float a=float(i)/steps, b=float(i+1)/steps; a*=a*OWN_WINDOW; b*=b*OWN_WINDOW;
             float s=.5*(a+b), near=smoothstep(OWN_WINDOW,.5*OWN_WINDOW,s);
             float rise=s*s/(2.*sky.ground.w);
-            float d=cloudCoarse(p+way*s+float3(0,rise,0))*CLOUD_TURNED*(b-a);
-            own+=d*near; other+=d*(1.-near);
-            away+=cloudCoarse(p-way*s)*CLOUD_TURNED*(b-a)*near;
+            [branch] if(s>free.x) {
+                float clear, d=cloudCoarse(p+way*s+float3(0,rise,0),clear)*CLOUD_TURNED*(b-a);
+                own+=d*near; other+=d*(1.-near); free.x=s+.9*clear;
+            }
+            [branch] if(s>free.y) { float clear; away+=cloudCoarse(p-way*s,clear)*CLOUD_TURNED*(b-a)*near; free.y=s+.9*clear; }
         }
         // Then all the way out of the layer, or a low sun would shine through a cloud far off.
         const int more=14;
         [loop] for(int i=0;i<more;++i) {
-            float a=float(i)/more, b=float(i+1)/more; a=OWN_WINDOW+a*a*30., b=OWN_WINDOW+b*b*30.;
+            float a=float(i)/more, b=float(i+1)/more; a=OWN_WINDOW+a*a*30.; b=OWN_WINDOW+b*b*30.;
             float s=.5*(a+b), y=p.y+way.y*s+s*s/(2.*sky.ground.w);
             if(y>l.y+.05 || other>12.) break;
-            other+=cloudCoarse(float3(p.x+way.x*s,y,p.z+way.z*s))*CLOUD_TURNED*(b-a);
+            [branch] if(s>free.x) { float clear; other+=cloudCoarse(float3(p.x+way.x*s,y,p.z+way.z*s),clear)*CLOUD_TURNED*(b-a); free.x=s+.9*clear; }
         }
         depthsOut.Store(int3(int2(lamp.block.xy)+int2(id.xy),k+level*DEPTHS_HIGH),float4(min(own,6e4),min(away,6e4),cloudOpen(sum-down[k],down[k]),exp(-other)));
     }
@@ -255,11 +270,12 @@ void csCloudShadow(uint3 id:SV_DispatchThreadID) {
     float2 q=(at+.5)/n*lamp.shadow.z-lamp.shadow.xy-cloudAnchor().xz, eye=float2(sky.eye.x,sky.eye.z)*.001;
     q+=lamp.shadow.z*round((eye-q)/lamp.shadow.z);
     const int steps=32;
-    float dy=(l.y-l.x)/steps, longer=length(way)*dy, sum=0., first=0., second=0.;
+    float dy=(l.y-l.x)/steps, longer=length(way)*dy, sum=0., first=0., second=0., free=-1.; // How far the air is clear.
     [loop] for(int i=0;i<steps;++i) {
         float y=l.y-(i+.5)*dy;
         float3 p=float3(q.x,y,q.y); p.xz+=way.xz*(y-lamp.shadow.w);
-        float d=cloudCoarse(p)*CLOUD_TURNED*longer;
+        if(i*longer<=free) continue;
+        float clear, d=cloudCoarse(p,clear)*CLOUD_TURNED*longer; free=i*longer+.9*clear;
         first+=d*y; second+=exp(-sum)*(1.-exp(-d))*y; sum+=d;
     }
     float left=exp(-sum), mean=sum>0. ? second/max(1e-5,1.-left) : l.x;
