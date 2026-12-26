@@ -57,26 +57,27 @@ export function checkEdges(dir, kind) {
 export function check(dir, kind = 'baked', [width, height] = [W, H]) {
   const log = JSON.parse(readFileSync(join(dir, `${kind}.json`), 'utf8'));
   const images = new Map();
-  const image = (name) => {
+  const image = (name, lines = height) => {
     if (!images.has(name)) {
       const png = PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
-      assert.deepEqual([png.width, png.height], [width, height]);
+      assert.deepEqual([png.width, png.height], [lines * width / height, lines]);
       images.set(name, png.data);
     }
     return images.get(name);
   };
   const failures = [];
-  for (const [a, b, most, edges = 0] of log.equal) {
+  for (const [a, b, most, edges = 0, { lines, turned } = {}] of log.equal) {
     // `edges` channels may stray further: the smoothed edges of a picture that was copied before it was finished.
-    const [x, y] = [image(a), image(b)];
+    // A `turned` picture was drawn upside down, from its last pixel to its first.
+    const [x, y] = [image(a, lines), image(b, lines)];
     let worst = 0, lit = 0, strays = 0;
     for (let i = 0; i < x.length; ++i) {
-      const off = Math.abs(x[i] - y[i]);
+      const off = Math.abs(x[i] - y[turned ? y.length - 4 - i + 2 * (i % 4) : i]);
       worst = Math.max(worst, off);
       if (off > most) ++strays;
       if (i % 4 === 1 && x[i] > 40) ++lit;
     }
-    assert(lit * W * H > 50000 * width * height, `${a}: only ${lit} lit pixels`);
+    assert(lit * W * H > 50000 * (x.length / 4), `${a}: only ${lit} lit pixels`);
     if (strays > edges) failures.push(`${a} and ${b} differ by ${worst} codes, ${strays} channels by more than ${most}`);
   }
   for (const r of log.reads) {

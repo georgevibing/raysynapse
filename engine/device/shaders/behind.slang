@@ -155,7 +155,8 @@ Behind behindAt(float2 shift,float blur) {
     sceneColour.GetDimensions(0,width,height,levels);
     float2 extent=float2(width,height);
     float lod=clamp(log2(max(1.,blur*frame.screen.y)),0.,float(levels-1));
-    float margin=max(.5,exp2(ceil(lod))*(lod>0. ? 1. : .5)), apart=.5*(exp2(lod)-1.);
+    float2 margin=lod>0. ? extent/float2(max(uint2(width,height)>>uint(ceil(lod)),1u)) : .5;
+    float apart=.5*(exp2(lod)-1.);
     float2 centre=clamp(at,min(margin,.5*frame.screen.xy),max(frame.screen.xy-margin,.5*frame.screen.xy));
     float3 light=0.;
     [branch] if(lod>0.) {

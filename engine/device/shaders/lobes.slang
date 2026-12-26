@@ -551,9 +551,9 @@ float3 lobeTransmission(Lobes l,Instance a,float3 pigment,float rough,float meta
     sceneColour.GetDimensions(0,width,height,levels);
     float lod=min(log2(frame.screen.x)*saturate(rough)*saturate(l.ior*2-2),float(levels-1));
     // Keep the filter footprint inside the valid view rectangle at the sampled level.
-    float margin=.5*exp2(ceil(lod));
-    pixel=clamp(pixel,float2(margin,margin),max(frame.screen.xy-margin,float2(margin,margin)));
-    float3 behind=max(sceneColour.SampleLevel(wrap,pixel/float2(width,height),lod).rgb-front,0.);
+    float2 extent=float2(width,height), margin=.5*extent/float2(max(uint2(width,height)>>uint(ceil(lod)),1u));
+    pixel=clamp(pixel,margin,max(frame.screen.xy-margin,margin));
+    float3 behind=max(sceneColour.SampleLevel(wrap,pixel/extent,lod).rgb-front,0.);
     return behind*pigment*exp(-l.sigma*length(ray))*weight;
 }
 #endif

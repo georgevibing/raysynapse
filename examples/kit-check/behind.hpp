@@ -14,7 +14,7 @@ using namespace engine;
 
 enum Setup { stock, four, native, scale67, scale67four, paged, foggy, foggyFour, reversed, reversedFour, rich, richFour, fixed, alternate, bare, burning };
 enum Look : int { clear = 0, metres = 1, place = 2, aside = 3, along = 4, nothing = 5, colour = 6, surface = 7, trap = 8, water = 9, flat = 10, soft = 11 };
-enum Content : unsigned { planes = 1, things = 2, post = 4, pane = 8, second = 16, stand = 32, mirrored = 64 };
+enum Content : unsigned { planes = 1, things = 2, post = 4, pane = 8, second = 16, stand = 32, mirrored = 64, frosted = 128 };
 
 struct Policy : render::ScenePolicy {
     unsigned first = 0, last = 0; // The sheets. They cast no shadow, solid or not.
@@ -30,7 +30,7 @@ struct Check {
         std::function<void()> draw;
     };
     std::vector<Shot> shots;
-    std::vector<std::array<std::string, 4>> equal; // Two shots, codes between them and channels that may stray.
+    std::vector<std::array<std::string, 5>> equal; // Two shots, codes between them, channels that may stray and what baked.mjs must know.
     std::string refusals = "[]";
     std::filesystem::path shaders;
     bool debug;
@@ -70,6 +70,17 @@ struct Check {
         render::Material glass{.name = "Pane", .base = {.8f, .9f, .85f, 1}, .roughness = .05f};
         glass.lobes.transmission = 1;
         (void)draw(pane, render::plane(1.8f, 1.4f), glass, at({-1, .8f, 2.2f}));
+        // Three rough panes square to the camera, and white cards behind them.
+        const auto eye = lens(0);
+        const auto facing = [&](float right, float up, float away) {
+            return glm::rotate(at(eye.eye + eye.forward * away + glm::vec3(right, 0, 0) + glm::cross(glm::vec3(1, 0, 0), eye.forward) * up), std::atan2(eye.forward.y, -eye.forward.z), {1, 0, 0});
+        };
+        for (int i = 0; i < 3; ++i) {
+            glass.roughness = .25f + .25f * float(i);
+            (void)draw(frosted, render::plane(1.4f, 2.4f), glass, facing(1.45f * float(i - 1), 0, 3));
+        }
+        for (int i = 0; i < 15; ++i)
+            (void)draw(frosted, render::plane(.3f, .2f), plain("Card", {.9f, .9f, .9f}), facing(.8f * float(i % 5 - 2), .75f * float(i / 5 - 1), 5));
         render::Material own{.name = "Sheet", .base = {.5f, .5f, .5f, 1}, .roughness = .5f};
         own.shader = 1, own.doubleSided = true;
         lower = policy.first = draw(second, render::plane(8, 6.5f, 160, 130), own, lying({0, -.35f, -.25f}));
@@ -106,8 +117,8 @@ struct Check {
             q.screenReflections = q.ambientOcclusion = q.contactShadows = q.outputPass = true;
         return q;
     }
-    std::unique_ptr<gpu::Pipeline> make(const gpu::Quality& q) {
-        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .softwareAdapter = software, .repeatable = true};
+    std::unique_ptr<gpu::Pipeline> make(const gpu::Quality& q, unsigned wide, unsigned high) {
+        gpu::Config c{.width = wide, .height = high, .shaderDirectory = shaders, .debug = debug, .softwareAdapter = software, .repeatable = true};
         c.canvas = canvas;
         return std::make_unique<gpu::Pipeline>(scene, c, q);
     }
@@ -127,6 +138,8 @@ struct Check {
         bool other = false; // Quality::alternateRaster.
         bool low = false;   // The camera a hand above the water.
         bool moves = false; // It moves to the side.
+        bool turned = false;    // The camera stands on its head.
+        unsigned lines = 0;     // Of a picture of another size.
         bool shade = true; // Ambient occlusion, contact shadows and reflections where they are reserved.
     };
     render::Perspective lens(float tall) const {
@@ -135,13 +148,16 @@ struct Check {
         return c;
     }
     std::optional<Setup> current;
+    unsigned lines = 0; // Of the picture that the pipeline draws.
     void render(const Frame& f) {
-        if (!pipeline || current != f.setup || f.setup == burning) { // Every flame starts anew.
+        const unsigned high = f.lines ? f.lines : height, wide = high * width / height;
+        if (!pipeline || current != f.setup || lines != high || f.setup == burning) { // Every flame starts anew.
             pipeline.reset(); // One pipeline per window.
             for (const auto id : {sheet, lower})
                 scene.materials[scene.draws[id].material].shader = f.setup == bare ? 0 : 1;
-            pipeline = make(quality(f.setup));
+            pipeline = make(quality(f.setup), wide, high);
             current = f.setup;
+            lines = high;
         }
         if (f.setup == alternate)
             (void)pipeline->selectRaster(f.other ? *quality(alternate).alternateRaster : gpu::RasterProfile{});
@@ -187,12 +203,14 @@ struct Check {
                 camera.eye = {.3f, .13f, 2.6f}, camera.forward = glm::normalize(glm::vec3(0, -.12f, -1));
             if (f.moves)
                 camera.eye.x += .012f * float(i);
+            if (f.turned)
+                camera.up = -camera.up;
             if (f.setup == burning) {
                 const gpu::VolumeSource burner{.a = {-.6f, -.9f, -1.6f}, .b = {-.2f, -.9f, -1.6f}, .radius = .14f};
                 const gpu::Volume fire{.lower = {-.9f, -1.1f, -2.1f}, .upper = {.1f, -.06f, -1.1f}, .sources = std::span(&burner, 1)};
                 pipeline->setVolumes(std::span(&fire, 1), 1. / 30);
             }
-            const render::ViewInput view{.camera = camera, .width = width, .height = height, .time = 1 + float(i) / 60,
+            const render::ViewInput view{.camera = camera, .width = wide, .height = high, .time = 1 + float(i) / 60,
                                          .sampling = jittered ? render::Sampling::temporal : render::Sampling::single, .cut = i == 0};
             if (f.target) {
                 gpu::Hud hud;
@@ -208,7 +226,8 @@ struct Check {
         for (const auto& [shot, frame] : {std::pair{name, a}, std::pair{other, b}})
             if (std::ranges::none_of(shots, [&](const Shot& s) { return s.name == shot; }))
                 shots.push_back({shot, [this, frame] { render(frame); }});
-        equal.push_back({name, other, std::to_string(limit), std::to_string(edges)});
+        const std::string size = a.lines ? "\"lines\":" + std::to_string(a.lines) : "";
+        equal.push_back({name, other, std::to_string(limit), std::to_string(edges), "{" + size + (a.lines && b.turned ? "," : "") + (b.turned ? "\"turned\":true" : "") + "}"});
     }
     // Asked for against worked out.
     void ask(const std::string& name, Frame f, int limit, int edges = 0) {
@@ -267,6 +286,14 @@ struct Check {
             ask(base + "surface", {.setup = setup, .look = surface, .tall = tall}, 2);
             ask(base + "soft", {.setup = setup, .look = soft, .amount = .03f, .tall = tall}, 2);
         }
+        // A blur stays where it is, also where the size of the picture does not halve evenly: in a host shader, and in rough glass,
+        // whose picture must be the same upside down when the camera stands on its head.
+        for (const unsigned size : {360u, 540u, 810u, 1080u}) {
+            const auto end = std::to_string(size);
+            if (size != 540)
+                ask("soft-" + end, {.look = soft, .amount = .03f, .lines = size}, 2);
+            compare("frosted-" + end, {.content = planes | frosted, .lines = size}, "frosted-turned-" + end, {.content = planes | frosted, .turned = true, .lines = size}, 1, 100);
+        }
         ask("nothing", {.content = 0, .look = nothing}, 0);
         ask("nothing-flat", {.content = 0, .look = nothing, .tall = 6}, 0);
         // What stands in front of the sheet does not show in it.
@@ -301,7 +328,7 @@ struct Check {
             text << (i ? "," : "") << '"' << shots[i].name << '"';
         text << R"(],"patches":[],"reads":[],"equal":[)";
         for (std::size_t i = 0; i < equal.size(); ++i)
-            text << (i ? "," : "") << R"([")" << equal[i][0] << R"(",")" << equal[i][1] << R"(",)" << equal[i][2] << ',' << equal[i][3] << ']';
+            text << (i ? "," : "") << R"([")" << equal[i][0] << R"(",")" << equal[i][1] << R"(",)" << equal[i][2] << ',' << equal[i][3] << ',' << equal[i][4] << ']';
         text << R"(],"refusals":)" << refusals << '}';
         return text.str();
     }
