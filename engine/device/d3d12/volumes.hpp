@@ -312,6 +312,27 @@ class VolumePass {
         }
     }
 
+    // Takes the light from everywhere from 12 bytes of a buffer, a copy source. After step() and before shine().
+    void around(Context& context, List& list, const detail::VolumeFrame& frame, const Inputs& in, ID3D12Resource& light, UINT64 at) {
+        auto& from = *uploads.at(in.owner).Get();
+        const auto base = from.GetGPUVirtualAddress();
+        if (!views || views->GetDesc().Width < frame.jobs.size() * VIEW) {
+            if (views)
+                context.drain();
+            views = context.buffer(std::max(frame.jobs.size(), slots.size()) * VIEW, D3D12_RESOURCE_STATE_COMMON,
+                                   D3D12_HEAP_TYPE_DEFAULT, L"Volume constants under a sky");
+        }
+        barrier(views.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+        flush(list);
+        for (std::size_t j = 0; j < frame.jobs.size(); ++j) {
+            list.CopyBufferRegion(views.Get(), j * VIEW, &from, addresses[j].view - base, sizeof(detail::VolumeView));
+            list.CopyBufferRegion(views.Get(), j * VIEW + offsetof(detail::VolumeView, ambient), &light, at, 12);
+            addresses[j].view = views->GetGPUVirtualAddress() + j * VIEW;
+        }
+        barrier(views.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        flush(list);
+    }
+
     // Light on the smoke that is in sight. After the shadows and before the scene pass.
     void shine(Context& context, List& list, const detail::VolumeFrame& frame, const Inputs& in) {
         if (!frame.any())
@@ -702,6 +723,7 @@ class VolumePass {
     glm::uvec2 layerSize{0}, copySize{0};
     std::uint64_t layerBytes = 0;
     std::unordered_map<const void*, Resource> uploads;
+    Resource views; // The constants of the jobs, where the light comes from the graphics card.
     std::vector<Address> addresses; // Of the jobs of the frame being recorded.
     std::vector<D3D12_RESOURCE_BARRIER> waiting;
     UINT samples = 1;

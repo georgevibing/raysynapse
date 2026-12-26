@@ -24,7 +24,7 @@ class OpenSkyPass {
                 unsigned side, std::span<const std::uint16_t> local) {
         using namespace wgpu;
         gpu = device;
-        tile = side;
+        work.tile = tile = side;
         programs.begin(device, false);
         bytes = 0;
         const auto constant = [](unsigned id, bool moves = false, ShaderStage stage = ShaderStage::Compute) {
@@ -49,7 +49,7 @@ class OpenSkyPass {
         kinds.again = programs.kind({constant(0), filter(1), picture(3), picture(4), writes(8)});
         kinds.view = programs.kind({constant(0), filter(1), picture(3), picture(4), writes(8), writes(9)});
         kinds.galaxy = programs.kind({constant(0), writes(8)});
-        kinds.far = programs.kind({constant(0), filter(1), picture(3), picture(4), constant(7), data(8, true)});
+        kinds.air = programs.kind({constant(0), filter(1), picture(3), picture(4), constant(7), data(8, true)});
         kinds.whole = programs.kind({constant(0), filter(1), filter(2), picture(3), picture(4), picture(5), writes(8, faces)});
         kinds.smaller = programs.kind({picture(3, faces), writes(8, faces)});
         kinds.tile = programs.kind({constant(1, true), filter(2), picture(3, cube), writes(8)});
@@ -64,7 +64,7 @@ class OpenSkyPass {
         add(runs.again, "open-sky-again", kinds.again, "csAgain");
         add(runs.view, "open-sky-view", kinds.view, "csView");
         add(runs.galaxy, "open-sky-galaxy", kinds.galaxy, "csGalaxy");
-        add(runs.far, "open-sky-far", kinds.far, "csFar");
+        add(runs.air, "open-sky-far", kinds.air, "csFar");
         add(runs.whole, "open-sky-whole", kinds.whole, "csWhole");
         add(runs.smaller, "open-sky-smaller", kinds.smaller, "csSmaller");
         add(runs.tile, "open-sky-tile", kinds.tile, "csTile");
@@ -82,7 +82,8 @@ class OpenSkyPass {
         through = table(gpu::detail::skyThroughSize, "Sky, light through the air");
         for (auto& each : again)
             each = table(gpu::detail::skyAgainSize, "Sky, repeated scattering");
-        galaxy = table(gpu::detail::skyGalaxySize, "Milky way");
+        galaxy = texture({1, 1, 1}, 1, "No milky way").CreateView();
+        night = false;
         view = table(gpu::detail::skyViewSize, "Sky from the camera");
         haze = table(gpu::detail::skyViewSize, "Sky, haze from the camera");
         const auto sphere = texture({gpu::detail::skyCube, gpu::detail::skyCube, 6}, gpu::detail::skyCubeLevels, "Whole sky");
@@ -103,7 +104,7 @@ class OpenSkyPass {
             const Extent3D half{4 * tile, 3 * tile, 1};
             gpu.GetQueue().WriteTexture(&out, local.data(), local.size_bytes(), &rows, &half);
         }
-        fixed = !local.empty();
+        work.fixed = !local.empty();
         const auto buffer = [&](BufferUsage usage, std::uint64_t size, const char* name) {
             bytes += size;
             const BufferDescriptor desc{.label = name, .usage = usage, .size = size};
@@ -120,11 +121,8 @@ class OpenSkyPass {
         const std::array sees{constant(0, false, BOTH), filter(1, BOTH), filter(2, FS), picture(3, TextureViewDimension::e2D, BOTH),
                               picture(4, TextureViewDimension::e2D, FS), picture(5, TextureViewDimension::e2D, FS), picture(6, TextureViewDimension::e2D, FS)};
         const BindGroupLayoutDescriptor schema{.entryCount = sees.size(), .entries = sees.data()};
-        const auto maps = gpu.CreateBindGroupLayout(&schema);
-        const std::array bound{place(0, frames), BindGroupEntry{.binding = 1, .sampler = smooth}, BindGroupEntry{.binding = 2, .sampler = around},
-                               place(3, through), place(4, view), place(5, haze), place(6, galaxy)};
-        const BindGroupDescriptor desc{.label = "Open sky", .layout = maps, .entryCount = bound.size(), .entries = bound.data()};
-        group = gpu.CreateBindGroup(&desc);
+        maps = gpu.CreateBindGroupLayout(&schema);
+        bind();
         const std::array groups{scene, maps};
         const PipelineLayoutDescriptor layout{.bindGroupLayoutCount = groups.size(), .bindGroupLayouts = groups.data()};
         std::array<ColorTargetState, 2> colors{};
@@ -153,7 +151,7 @@ class OpenSkyPass {
             draws.multisample.count = count;
             stars[count == 4] = gpu.CreateRenderPipeline(&draws);
         }
-        track = gpu::detail::SkyTrack(1 + unsigned(gpu::maxTargets));
+        work.track = gpu::detail::SkyTrack(1 + unsigned(gpu::maxTargets));
         blank = true;
     }
     [[nodiscard]] bool ready() const { return bool(runs.through); }
@@ -164,31 +162,17 @@ class OpenSkyPass {
     [[nodiscard]] const wgpu::Buffer& shares() const { return distant; }
     static constexpr std::uint64_t EVERYWHERE = 64, FOG = 80;
     // The atlas holds light times this.
-    [[nodiscard]] float scale() const { return stored; }
+    [[nodiscard]] float scale() const { return work.stored; }
     [[nodiscard]] std::uint64_t memory() const { return bytes; }
-    [[nodiscard]] unsigned age() const { return track.age(); }
-    void release(unsigned slot) { track.release(slot); }
+    [[nodiscard]] unsigned age() const { return work.track.age(); }
+    void release(unsigned slot) { work.track.release(slot); }
 
-    struct Inputs {
-        glm::uvec2 size{0};
-        glm::vec2 jitter{0};         // Pixels.
-        float gain = 1, dim = 1;     // Pre-exposure, Effects::environmentScale.
-        glm::vec3 ambient{0};        // Lighting::ambient, which fog and smoke scatter too.
-        float fog = 1;               // Fog::ambientScale.
-        bool cut = false;
-    };
+    using Inputs = gpu::detail::SkyWork::Inputs;
     // What this frame of a view has to do. After it scale() is known, and encode() must follow.
-    void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, const Inputs& in) {
-        now = track.step(slot, sky, camera, in.size, in.jitter, in.gain, in.cut);
-        count = gpu::detail::skyStarCount(now.frame, sky.tier);
-        if (fixed)
-            stored = 1; // The other half of the atlas came from the game.
-        else if (now.shine.blend)
-            stored = now.shine.scale;
-        light = gpu::detail::skyLightSteps(now.shine, tile, stored, in.dim, in.ambient, in.fog);
-    }
+    void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, const Inputs& in) { work.plan(slot, sky, camera, in); }
     // First in the frame of a view: whatever else reads the light of the sky comes after it.
     void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder) {
+        const auto& now = work.now;
         queue.WriteBuffer(frames, 0, &now.frame, sizeof(now.frame));
         const auto& shine = now.shine;
         auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Open sky"});
@@ -208,6 +192,11 @@ class OpenSkyPass {
             run(runs.again, programs.group(kinds.again, {place(0, frames), smoothly, place(3, through), place(4, last), place(8, again[newest])}),
                 cells(glm::uvec2(gpu::detail::skyAgainSize.x)));
         }
+        if (now.strips && !night) { // It gets dark for the first time.
+            galaxy = texture({gpu::detail::skyGalaxySize.x, gpu::detail::skyGalaxySize.y, 1}, 1, "Milky way").CreateView();
+            night = true;
+            bind();
+        }
         if (now.strips)
             run(runs.galaxy, programs.group(kinds.galaxy, {place(0, frames), place(8, galaxy)}),
                 cells({gpu::detail::skyGalaxySize.x, now.strips * gpu::detail::skyGalaxyStrip}));
@@ -215,7 +204,7 @@ class OpenSkyPass {
             cells(gpu::detail::skyViewSize));
         std::array<std::byte, STRIDE * STEPS> blocks{};
         for (unsigned i = 0; i < STEPS; ++i)
-            std::memcpy(blocks.data() + std::size_t(i) * STRIDE, &light[i], sizeof(light[i]));
+            std::memcpy(blocks.data() + std::size_t(i) * STRIDE, &work.light[i], sizeof(work.light[i]));
         queue.WriteBuffer(steps, 0, blocks.data(), blocks.size());
         const auto constants = wgpu::BindGroupEntry{.binding = 1, .buffer = steps, .size = sizeof(gpu::detail::SkyLightStep)};
         const auto step = [&](const wgpu::ComputePipeline& program, const wgpu::BindGroup& bindings, unsigned which, glm::uvec3 groups) {
@@ -252,12 +241,12 @@ class OpenSkyPass {
         pass.End();
     }
     // The clear air of the view that begin() started, behind the froxels of `air`.
-    void far(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const wgpu::Buffer& air, const gpu::detail::AirTable& table) {
+    void farAir(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const wgpu::Buffer& air, const gpu::detail::AirTable& table) {
         const auto frame = gpu::detail::airFarFrame(table);
         queue.WriteBuffer(parts, 0, &frame, sizeof(frame));
         auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Far air"});
-        pass.SetPipeline(runs.far);
-        pass.SetBindGroup(0, programs.group(kinds.far, {place(0, frames), {.binding = 1, .sampler = smooth}, place(3, through), place(4, again[newest]),
+        pass.SetPipeline(runs.air);
+        pass.SetBindGroup(0, programs.group(kinds.air, {place(0, frames), {.binding = 1, .sampler = smooth}, place(3, through), place(4, again[newest]),
                                                         place(7, parts), place(8, air)}));
         pass.DispatchWorkgroups(gpu::detail::airAcross / 8, gpu::detail::airAcross / 8, 1);
         pass.End();
@@ -267,13 +256,19 @@ class OpenSkyPass {
         pass.SetPipeline(paints[samples == 4]);
         pass.SetBindGroup(1, group);
         pass.Draw(3, 1, reversed ? 3 : 0);
-        if (count) {
+        if (work.stars) {
             pass.SetPipeline(stars[samples == 4]);
-            pass.Draw(6, count, reversed ? 6 : 0);
+            pass.Draw(6, work.stars, reversed ? 6 : 0);
         }
     }
 
   private:
+    void bind() {
+        const std::array bound{place(0, frames), wgpu::BindGroupEntry{.binding = 1, .sampler = smooth}, wgpu::BindGroupEntry{.binding = 2, .sampler = around},
+                               place(3, through), place(4, view), place(5, haze), place(6, galaxy)};
+        const wgpu::BindGroupDescriptor desc{.label = "Open sky", .layout = maps, .entryCount = bound.size(), .entries = bound.data()};
+        group = gpu.CreateBindGroup(&desc);
+    }
     static wgpu::BindGroupEntry place(unsigned id, const wgpu::Buffer& buffer) { return {.binding = id, .buffer = buffer}; }
     static wgpu::BindGroupEntry place(unsigned id, const wgpu::TextureView& view) { return {.binding = id, .textureView = view}; }
     wgpu::Texture texture(wgpu::Extent3D size, unsigned count, const char* name, wgpu::TextureUsage more = wgpu::TextureUsage::None) {
@@ -286,30 +281,29 @@ class OpenSkyPass {
             bytes += 8ull * std::max(1u, size.width >> level) * std::max(1u, size.height >> level) * size.depthOrArrayLayers;
         return gpu.CreateTexture(&desc);
     }
-    static constexpr unsigned STRIDE = 256, STEPS = gpu::detail::skyTiles + 1;
+    static constexpr unsigned STRIDE = 256, STEPS = gpu::detail::SkyWork::STEPS;
     Device gpu;
     ComputePrograms programs;
     struct {
-        ComputeKind through, again, view, galaxy, far, whole, smaller, tile, table, lobes, blend, shine;
+        ComputeKind through, again, view, galaxy, air, whole, smaller, tile, table, lobes, blend, shine;
     } kinds;
     struct {
-        wgpu::ComputePipeline through, again, view, galaxy, far, whole, smaller, tile, table, lobes, blend, shine;
+        wgpu::ComputePipeline through, again, view, galaxy, air, whole, smaller, tile, table, lobes, blend, shine;
     } runs;
     std::array<wgpu::RenderPipeline, 2> paints, stars; // For 1 and 4 samples.
-    wgpu::BindGroup group;                      // What the picture reads.
+    wgpu::BindGroupLayout maps;
+    wgpu::BindGroup group; // What the picture reads.
     wgpu::Sampler smooth, around;
     wgpu::TextureView through, view, haze, whole, shown, galaxy;
     std::array<wgpu::TextureView, 2> again; // Each comes from the other.
     std::array<wgpu::TextureView, gpu::detail::skyCubeLevels> levels;
     std::array<wgpu::TextureView, 3> atlases;
     wgpu::Buffer frames, parts, steps, lobes, distant;
-    gpu::detail::SkyTrack track;
-    gpu::detail::SkyTrack::Step now; // Of the view being recorded.
-    std::array<gpu::detail::SkyLightStep, STEPS> light{};
+    gpu::detail::SkyWork work;
     std::uint64_t bytes = 0;
-    unsigned tile = 0, newest = 0, count = 0;
-    float stored = 1;
-    bool fixed = false, blank = false;
+    unsigned tile = 0, newest = 0;
+    bool blank = false; // The atlases have no table yet.
+    bool night = false; // The milky way has its texture.
 };
 
 } // namespace engine::webgpu

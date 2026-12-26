@@ -108,7 +108,7 @@ win(submit, `            slot.serial = context.submit(list);
             if (field)`);
 
 const web = (a, b) => replace('webgpu/transport.cpp', a, b);
-web('    wgpu::Buffer fogOff;', '    wgpu::Buffer observations;\n    wgpu::Buffer fogOff;');
+web('    webgpu::AirVolume air;', '    wgpu::Buffer observations;\n    webgpu::AirVolume air;');
 web('        camera.samples = quality.sceneSamples;',
     '        camera.samples = quality.sceneSamples;\n' +
     '        observations = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, ' + allocation + ');');

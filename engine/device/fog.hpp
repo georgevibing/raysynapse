@@ -259,7 +259,7 @@ inline constexpr unsigned fogHeaderWords = 16;
 // What Quality::openSky puts behind the froxels of that volume, AIR_ in fog.slang. Every program of the camera reads
 // the volume already, so a new part needs no binding. A part that is missing costs one test of a bit.
 enum class AirPart : unsigned {
-    far,     // The clear air between the camera and a surface, for one view.
+    clear,   // The air between the camera and a surface, for one view.
     clouds,  // What clouds leave of the sun around the camera.
     shelter, // Heights of what keeps rain and snow away from the ground around the camera.
     ground   // How wet the ground is, its puddles and its snow.
