@@ -170,6 +170,10 @@ void growth() {
                lists.before(0, 10, 1ull << 40, {7680, 4320}) == Room::MOST,
            "the first frame guesses");
     expect(lists.before(Room::LEAST, 40000, 0, {1920, 1080}) == 8 * Room::LEAST, "the first queue holds every object");
+    const auto queue = [&](std::size_t seeds) { return Room(lists.least(seeds)).queue; };
+    expect(lists.least(0) == Room::LEAST && lists.least(queue(0)) == Room::LEAST && lists.least(queue(0) + 1) == 2 * Room::LEAST && queue(100000) >= 100000 &&
+               lists.least(1ull << 40) == Room::MOST,
+           "without memory to spare it is just long enough");
     std::array<unsigned, BINS> last{};
     const Room room(Room::LEAST);
     const auto saw = [&](float used, float triangles, bool full = false, unsigned turn = PICTURE) {
@@ -767,6 +771,15 @@ void bodies() {
     all.begin(4, 100);
     all.drew();
     expect(next() == 1 && before(1) == 6 && now(1) == 6, "and neither has one that comes back");
+    // Two draws of one body. The first was out of the last view, whichever of them comes first now.
+    for (const unsigned seen : {0u, 1u}) {
+        all.begin(4, 100);
+        (void)all.add(seen, crowd, false);
+        all.drew();
+        crowd = {moved(crowd[0][3].x + 1)};
+        all.begin(4, 100);
+        expect(all.add(0, crowd, false) == 0u && all.add(1, crowd, false) == 0u && now(0) == before(0) + 1 && all.rows.size() == Bodies::ROWS, "one draw that was in view knows the earlier pose for all");
+    }
     all.begin(4, 3);
     expect(all.add(0, hero, false) == 0u && !all.add(2, crowd, false) && all.add(1, hero, false) == 0u, "one that finds no room is left out");
 }

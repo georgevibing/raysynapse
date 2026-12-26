@@ -1271,7 +1271,6 @@ class Pipeline final {
     void resizePages(unsigned side);
     void initShadows(const render::Scene&, const Quality&);
     clusters::Store* clusterStore = nullptr; // Of the device. Null where Quality::virtualGeometry cannot draw.
-    unsigned clusterRoom = 0;                // Entries of its first queue.
     bool geometryAsked = false;              // Quality::virtualGeometry.
     std::string geometryReason;              // Why it does not draw.
     static constexpr const char* UNDRAWN = "No frame has drawn the models with clusters yet";
@@ -1310,8 +1309,10 @@ class Pipeline final {
     // The same of all frames that finished before the last one began. A browser can tell of several at once.
     std::span<const clusters::Counts> geometryFinished(unsigned slot) const;
     // Why its programs cannot draw yet in a view of this size, or null. The first call starts them. `detail` is about
-    // how many triangles the clusters in the view have.
-    const char* geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail);
+    // how many triangles the clusters in the view have, and `objects` the most of them that it draws.
+    const char* geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail, std::size_t objects);
+    // How many objects one of its lists can take now, for a view or some shadow pages with up to so many.
+    unsigned geometryHolds(std::size_t objects);
     const clusters::Room& geometryRoom() const;
     std::uint64_t geometryBytes() const; // Of its working buffers.
     void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&, unsigned target);

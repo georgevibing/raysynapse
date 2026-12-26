@@ -527,6 +527,7 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
     // What the view has of them.
     bool must = false, seen = false, ready = true;
     std::uint64_t triangles = 0, detail = 0;
+    std::size_t objects = 0;
     posedDraws.clear();
     for (const auto id : packet.opaque) {
         const auto mesh = packet.choices[id].mesh;
@@ -534,6 +535,7 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
         if (!clusterStore->has(mesh))
             continue;
         detail += clusterStore->triangles(mesh);
+        ++objects;
         must |= !clusterStore->data(mesh).body || clusterStore->streams();
         if (clusterStore->data(mesh).body) {
             triangles += (packet.ranges.empty() ? scene.draws : packet.ranges)[id].indexCount / 3;
@@ -555,7 +557,7 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
                 joints += body->joints.size();
         clusterStore->hold(joints);
     }
-    geometryWait = alone && !wants ? nullptr : geometryWaits(slot, {packet.temporal.width, packet.temporal.height}, detail);
+    geometryWait = alone && !wants ? nullptr : geometryWaits(slot, {packet.temporal.width, packet.temporal.height}, detail, objects);
     if (!geometryWait && effects.finish.debug == Finish::layers)
         geometryWait = "Finish::layers counts the detail levels";
     const bool levels = geometryWait;
@@ -607,7 +609,7 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
         const float limit = effects.screenReflections.maxRoughness;
         const detail::Holes holes(packet.instances, std::ranges::any_of(effects.cutaways, &Cutaway::opens));
         // Whether it cuts holes or can reflect decides which program draws it.
-        packet.picked.add(*clusterStore, clusterRoom, scene, packet.instances, packet.choices, packet.opaque, [&](unsigned id) {
+        packet.picked.add(*clusterStore, geometryHolds(objects), scene, packet.instances, packet.choices, packet.opaque, [&](unsigned id) {
             const auto& instance = packet.instances[id];
             return unsigned(holes(id)) +
                    2u * unsigned(reflecting && detail::canReflect(scene, instance, id, limit, !mapState.empty()));
@@ -667,8 +669,10 @@ void Pipeline::prepareGeometryPages(Packet& packet) {
                           clusters::Lists::weight(*packet.store, packet.choices, change.movers);
         const float guess = (std::min)(float(most), picked.side * picked.side);
         picked.page(std::size_t(&change - picked.changes.data()), geometryPages.expects(change.slot, guess), aim);
+        // The pages of a turn share a list.
+        const auto room = geometryHolds(picked.parts[picked.turns() - 1].seeds.size() + change.draws.size() + change.movers.size());
         for (auto* ids : {&change.draws, &change.movers})
-            picked.add(*packet.store, clusterRoom, renderer.source(), packet.instances, packet.choices, *ids,
+            picked.add(*packet.store, room, renderer.source(), packet.instances, packet.choices, *ids,
                        [&](unsigned id) { return unsigned(holes(id)); });
     }
     picked.serial = geometryPages.drew(picked, packet.store->arrivals());

@@ -3049,7 +3049,6 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     geometryReason = impl_->clusterReason;
     if (impl_->clusterStore) {
         clusterStore = &*impl_->clusterStore;
-        clusterRoom = impl_->picks.queue();
     }
     cullingAsked = impl_->hiding.ready();
     if (!cullingAsked)
@@ -3103,8 +3102,9 @@ void Pipeline::switchRaster() {
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned) const { return impl_->picks.finished(); }
-const char* Pipeline::geometryWaits(unsigned, glm::uvec2, std::uint64_t) { return impl_->wakeClusters(); }
+const char* Pipeline::geometryWaits(unsigned, glm::uvec2, std::uint64_t, std::size_t) { return impl_->wakeClusters(); }
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
+unsigned Pipeline::geometryHolds(std::size_t) { return impl_->picks.queue(); }
 std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
 const char* Pipeline::cullingWaits() { return impl_->cullingWaits(); }
 std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }

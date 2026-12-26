@@ -90,6 +90,11 @@ class Growth {
             now *= 2;
         return (std::min)(now, most);
     }
+    // The shortest lists whose first queue holds `seeds`, or as many of them as one can.
+    [[nodiscard]] unsigned least(std::size_t seeds) const {
+        const auto one = std::uint64_t(Room::LEAST) / Room(Room::LEAST).queue; // Triangles for each.
+        return unsigned((std::min)(std::bit_ceil((std::max)(seeds * one, std::uint64_t(Room::LEAST))), std::uint64_t(most)));
+    }
     // After a turn that has finished. One that had to take more error waits less. A cut draws every shadow at once.
     // That passes, and is no reason to grow as far as it asks.
     unsigned saw(std::span<const unsigned> last, const Room& room, unsigned turn) {
@@ -799,16 +804,19 @@ class Bodies {
     // The first joint of a draw that follows these matrices, or nothing without room. Draws of one body hand over the
     // same list and share it. `fresh` draws have no earlier pose, so they show no motion of their joints.
     [[nodiscard]] std::optional<unsigned> add(unsigned draw, std::span<const glm::mat4> joints, bool fresh) {
+        const auto old = before[draw];
+        const bool known = !fresh && old.count == joints.size();
         const auto same = std::ranges::find_if(places, [&](const Place& p) { return p.from == joints.data() && p.count == joints.size() && p.fresh == fresh; });
         if (same != places.end()) {
+            if (known && !std::exchange(same->known, true)) // The draws before this one were out of the last view.
+                for (unsigned i = 0; i < same->count; ++i)
+                    std::copy_n(last.begin() + (old.first + i) * ROWS, 3, rows.begin() + (same->first + i) * ROWS + 3);
             now[draw] = {same->first, same->count};
             return same->first;
         }
         const auto first = unsigned(rows.size() / ROWS), count = unsigned(joints.size());
         if (first + joints.size() > most)
             return {};
-        const auto old = before[draw];
-        const bool known = !fresh && old.count == count;
         for (unsigned i = 0; i < count; ++i) {
             const auto& m = joints[i];
             for (int c = 0; c < 3; ++c)
@@ -816,7 +824,7 @@ class Bodies {
             for (unsigned c = 0; c < 3; ++c)
                 rows.push_back(known ? last[(old.first + i) * ROWS + c] : rows[(first + i) * ROWS + c]);
         }
-        places.push_back({joints.data(), first, count, fresh});
+        places.push_back({joints.data(), first, count, fresh, known});
         now[draw] = {first, count};
         return first;
     }
@@ -833,7 +841,7 @@ class Bodies {
     struct Place {
         const glm::mat4* from;
         unsigned first, count;
-        bool fresh;
+        bool fresh, known; // Known: the rows have an earlier pose.
     };
     std::vector<Place> places;
     std::vector<Range> now, before; // By draw. No joints for one that was not there.
