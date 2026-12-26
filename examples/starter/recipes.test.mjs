@@ -473,6 +473,10 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
     'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save)',
     'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::save engine::assets-stream)',
   );
+  // world-in-parts writes the ground of a whole level.
+  assert(cmakeText.includes('set(ENGINE_BUILD_SAVE ON)'));
+  cmakeText = cmakeText.replace('set(ENGINE_BUILD_SAVE ON)', 'set(ENGINE_BUILD_SAVE ON)\n    set(ENGINE_BUILD_NAVIGATION ON)')
+    .replace('engine::save engine::assets-stream)', 'engine::save engine::assets-stream engine::navigation)');
   // day-and-night reads bounce light from the programs that the starter stages last, after every material.
   assert(cmakeText.includes('cmake_language(DEFER CALL engine_stage_diffuse_grid game)'));
   writeFileSync(cmakePath, cmakeText, 'utf8');
