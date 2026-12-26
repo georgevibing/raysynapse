@@ -116,15 +116,15 @@ struct TerrainPack;
 
 // Whether a draw can show a reflection of the picture. Unmapped roughness can round down by .001 in
 // encodeSurface. Programs, lobe maps and ORM can change it. No strand of hair is a mirror. Unlit
-// surfaces and those without DrawStyle::reflects show none.
+// surfaces and those without DrawStyle::reflects show none. In `wet` weather everything with DrawStyle::weathers can.
 inline bool canReflect(const render::Scene& scene, const render::Instance& instance, unsigned id, float limit,
-                       bool liveMaps = false) {
+                       bool liveMaps = false, bool wet = false) {
     if (instance.detail.w != 0 || instance.emissive.w < 0)
         return false;
     const auto& m = scene.materials[scene.draws[id].material];
     if (m.shader < 0 && m.lobes.hair > 0)
         return false;
-    return liveMaps || m.shader >= 0 || m.orm >= 0 || m.lobes.active() || instance.surface.x <= limit + .001f;
+    return liveMaps || (wet && render::detail::packedWeathers(instance.emissive.w)) || m.shader >= 0 || m.orm >= 0 || m.lobes.active() || instance.surface.x <= limit + .001f;
 }
 }
 // Name of the engine's terrain layer program in Quality::shaders. Stage it with
@@ -1057,10 +1057,10 @@ class Pipeline final {
         // others only hide them.
         std::vector<unsigned> receivers, panes;
         bool captureFront() const { return !receivers.empty() || !panes.empty(); }
-        void collectReceivers(const render::Scene& scene, float limit, bool liveMaps) {
+        void collectReceivers(const render::Scene& scene, float limit, bool liveMaps, bool wet) {
             const auto collect = [&](std::vector<unsigned>& out, std::span<const unsigned> ids) {
                 for (const auto id : ids)
-                    if (detail::canReflect(scene, instances[id], id, limit, liveMaps))
+                    if (detail::canReflect(scene, instances[id], id, limit, liveMaps, wet))
                         out.push_back(id);
             };
             collect(receivers, opaque);
@@ -1652,7 +1652,8 @@ class Pipeline final {
             output.receivers.clear();
             output.panes.clear();
             if (reflecting)
-                output.collectReceivers(active.source(), effects.screenReflections.maxRoughness, !mapState.empty());
+                output.collectReceivers(active.source(), effects.screenReflections.maxRoughness, !mapState.empty(),
+                                        weatherReserved && effects.groundWater.shines());
             if (output.collectMirror && output.captureFront())
                 prepareMirror(output, effects.screenReflections);
             active.output().volumes = volumePlan.capacity() ? &volumePlan : nullptr;

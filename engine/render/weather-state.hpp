@@ -59,6 +59,7 @@ struct GroundWater {
     float dustCover = 0; // Share of upward faces that dust has covered. [0, 1].
     bool operator==(const GroundWater&) const = default;
     [[nodiscard]] bool any() const noexcept { return wetness > 0 || puddles > 0 || snowWater > 0 || dustCover > 0; }
+    [[nodiscard]] bool shines() const noexcept { return wetness > 0 || puddles > 0; }
 };
 
 // How quickly the ground answers. The defaults suit a game, where a street is wet in a minute and dry again in ten.

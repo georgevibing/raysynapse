@@ -628,7 +628,8 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
         packet.picked.add(*clusterStore, geometryHolds(objects), scene, packet.instances, packet.choices, packet.opaque, [&](unsigned id) {
             const auto& instance = packet.instances[id];
             return unsigned(holes(id)) +
-                   2u * unsigned(reflecting && detail::canReflect(scene, instance, id, limit, !mapState.empty()));
+                   2u * unsigned(reflecting && detail::canReflect(scene, instance, id, limit, !mapState.empty(),
+                                                                    weatherReserved && effects.groundWater.shines()));
         });
         geometryDraws[slot] = unsigned(packet.picked.parts[clusters::PICTURE].seeds.size());
         keep("The view has more draws with clusters than its lists hold", packet.picked.crowded);
