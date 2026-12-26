@@ -20,7 +20,7 @@ const still = 'width=640 height=360 step=0 temporal=0 mirrors=0 ao=0 bloom=0 nos
 const under = 'x=-6.6 y=1.7 yaw=-90 pitch=0', drops = 'rain=50 bright=6 veil=6 splashes=0';
 const slab = 'y=4.5 z=17 yaw=0 pitch=-89 fov=60';
 const measured = {
-  roof: `${still} ${under} z=-1.8 ${drops}`, 'roof without': `${still} ${under} z=-1.8 ${drops} detail=0`,
+  roof: `${still} ${under} z=-1.8 ${drops}`, 'roof without': `${still} ${under} z=-1.8 ${drops} time=101`, // A second later: drops would have moved on.
   open: `${still} ${under} z=8 ${drops}`, 'open without': `${still} ${under} z=8 ${drops} detail=0`,
   level: `${still} ${slab} x=27 wet=1 puddles=1`, 'level without': `${still} ${slab} x=27 wet=1`,
   slope: `${still} ${slab} x=35 wet=1 puddles=1`, 'slope without': `${still} ${slab} x=35 wet=1`,
@@ -75,14 +75,14 @@ async function shoot(page, settings, file) {
 }
 // How far two pictures differ within a part, given in shares of the width and height, and how bright the second one is.
 function compare(a, b, [x0, y0, x1, y1] = [0, 0, 1, 1]) {
-  let sum = 0, light = 0, most = 0, low = 255, high = -255, n = 0;
+  let sum = 0, light = 0, most = 0, n = 0;
   for (let y = Math.floor(y0 * a.height); y < y1 * a.height; ++y)
     for (let x = Math.floor(x0 * a.width); x < x1 * a.width; ++x)
       for (let c = 0; c < 3; ++c, ++n) {
-        const i = 4 * (y * a.width + x) + c, change = a.data[i] - b.data[i], d = Math.abs(change);
-        sum += d, light += b.data[i], most = Math.max(most, d), low = Math.min(low, change), high = Math.max(high, change);
+        const i = 4 * (y * a.width + x) + c, d = Math.abs(a.data[i] - b.data[i]);
+        sum += d, light += b.data[i], most = Math.max(most, d);
       }
-  return { mean: sum / n, most, uneven: high - low, share: sum / Math.max(1, light) };
+  return { mean: sum / n, most, share: sum / Math.max(1, light) };
 }
 // The light that the card returns, red, green and blue. The player writes a number into the bytes of each pixel.
 async function light(page, settings, file) {
@@ -115,7 +115,7 @@ async function check(player, out) {
   const want = (ok, what, ...numbers) => { console.log(`${ok ? 'ok     ' : 'FAILED '} ${what}: ${numbers.map((n) => n.toFixed(3)).join(', ')}`); if (!ok) failed.push(what); };
   const roof = pair('roof'), open = pair('open');
   want(open.mean > .3, 'drops fall in the open', open.mean);
-  want(roof.uneven <= 1, 'and none below a roof', roof.uneven); // The rain far away may change all of it alike.
+  want(roof.most <= 1, 'and none below a roof', roof.most);
   const middle = [.3, .2, .7, .8], level = pair('level', middle), slope = pair('slope', middle);
   want(level.mean > 1, 'puddles stand on level ground', level.mean);
   want(slope.mean < .05 * level.mean, 'and none on a slope of 10 degrees', slope.mean);
