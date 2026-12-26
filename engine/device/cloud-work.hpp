@@ -394,8 +394,11 @@ class CloudWork {
         RainFall r;
         r.windAloft = c.wind, r.wind = .6f * c.wind; // The ground holds it back.
         r.base = std::max(100.f, c.height - s.air.seaLevel);
-        r.snow = c.snow, r.speed = glm::mix(6.5f, 1.2f, c.snow);
-        r.any = (c.cover > 0 && c.rain > 0) || std::ranges::any_of(c.storms, [](const render::SkyStorm& storm) { return storm.radius > 0 && storm.rain > 0; });
+        float rate = c.cover > 0 ? c.rain : 0;
+        for (const auto& storm : c.storms)
+            rate = storm.radius > 0 ? std::max(rate, storm.rain) : rate;
+        r.snow = c.snow, r.speed = glm::mix(rainSpeed(rate), 1.2f, c.snow);
+        r.any = rate > 0;
         return rainFrame(r, s.time, {s.driftX, s.driftZ});
     }
     // Whether the pictures of the whole sky show something else than what is there behind a cut.
