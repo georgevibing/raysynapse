@@ -70,13 +70,17 @@ RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice)
     // The beam reddens slowly along the ray, so one look at the middle does. Only the shade of clouds changes quickly.
     float middle=.5*(span.x+span.y), up=skyHeight(h,d.y,middle), c=dot(d,lamp.toLight.xyz);
     float3 beam=lamp.power.rgb*skyBeam(through,smooth,max(0.,up),lamp.toLight.y,lamp.toLight.w)*rainPhase(optics,smooth,rain,c);
-    float3 around=.5*(skylight[0].rgb*skylight[16].w+skylight[16].rgb+skylight[8].rgb);
+    // Between the clouds and the ground light has turned in the rain and haze before it arrives here, so the edges of
+    // shade are soft: a random place in a disc across the beam, for each step.
+    float3 east=normalize(cross(lamp.toLight.xyz,float3(.1,0,1))), north=cross(east,lamp.toLight.xyz);
     [loop] for(int i=0;i<steps;++i) {
         float a=span.x+i*size, s=a+dice*size; float3 p=float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s);
-        float loss=rainAt(rain,p,max(foot*s,.25*size));
+        float roof, loss=rainAt(rain,p,d.xz*size,foot*s,roof);
         if(loss<=0.) continue;
-        float gone=o.left*(1.-exp(-loss*size));
-        o.light+=gone*(beam*cloudShade(p,skylight[17].w)+around);
+        float gone=o.left*(1.-exp(-loss*size)), turn=6.2831853*frac(5.*dice+.618*i), wide=.45*sqrt(frac(11.*dice+.7549*i));
+        float shade=cloudShade(p+wide*(cos(turn)*east+sin(turn)*north),skylight[17].w)/(1.+.5*loss); // Little gets deep into dense rain.
+        float3 around=.5*(skylight[0].rgb*(skylight[16].w*(1.-roof))+skylight[16].rgb+skylight[8].rgb*(1.-.5*roof));
+        o.light+=gone*(beam*shade+around);
         o.place+=gone*s; sum+=gone; o.first=min(o.first,s); o.left-=gone;
         if(o.left<.01) break;
     }
@@ -86,9 +90,9 @@ RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice)
     [branch] if(flashes()) {
         const int most=24; float left=1.; size=max(.5,(span.y-span.x)/most);
         [loop] for(int i=0;i<=most;++i) {
-            float a=(floor(span.x/size)+i)*size, s=a+.5*size;
+            float a=(floor(span.x/size)+i)*size, s=a+.5*size, roof;
             if(a>=span.y || left<.01) break;
-            float gone=left*(1.-exp(-size*rainAt(rain,float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s),max(1.2,size))));
+            float gone=left*(1.-exp(-size*rainAt(rain,float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s),d.xz*size,foot*s,roof)));
             if(gone<=0.) continue;
             o.flash+=gone*rainFlash(float3(eye.x,h,eye.y),d,a,a+size); left-=gone;
         }

@@ -194,8 +194,8 @@ void rain() {
     gpu::RainFall r;
     r.windAloft = {13, 0}, r.base = 1500, r.speed = 6.5f;
     auto f = gpu::rainFrame(r, 0, {});
-    // Falls 1.5 km in 231 s in a wind that is weaker by half of 13 m/s on the way: 1.5 km behind its cloud.
-    expect(std::abs(f.lean.x * 1.5f * 1.5f + 1.5f) < 1e-4f && f.lean.y == 0, "rain trails behind its cloud");
+    // Falls 1.5 km in 231 s in a wind that is weaker by a quarter of 13 m/s on the way: 750 m behind its cloud.
+    expect(std::abs(f.lean.x * 1.5f * 1.5f + .75f) < 1e-4f && f.lean.y == 0, "rain trails behind its cloud");
     r.speed = 1;
     expect(gpu::rainFrame(r, 0, {}).lean.x < 6 * f.lean.x, "snow trails much farther");
     r.windAloft = r.wind;
