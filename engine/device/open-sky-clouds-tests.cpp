@@ -192,11 +192,11 @@ void tiles() {
         for (const auto& w : out)
             seen[{int(w.pass), w.tiles.size.z}].insert({int(w.tiles.tiles[0].x), int(w.tiles.tiles[0].y)});
         if (i == 143)
-            expect(seen[{int(CloudStep::near), 0}].size() == 144, "the first box is new after 144 frames");
+            expect(seen[{int(CloudStep::boxes), 0}].size() == 144, "the first box is new after 144 frames");
     }
     for (int box = 0; box < 3; ++box)
-        expect(seen[{int(CloudStep::near), box}].size() == 144, "every tile of every box comes round");
-    expect(seen[{int(CloudStep::far), 0}].size() == 256 && seen[{int(CloudStep::far), 1}].size() == 256 && seen[{int(CloudStep::high), 0}].size() == 64, "so do the far maps");
+        expect(seen[{int(CloudStep::boxes), box}].size() == 144, "every tile of every box comes round");
+    expect(seen[{int(CloudStep::columns), 0}].size() == 256 && seen[{int(CloudStep::columns), 1}].size() == 256 && seen[{int(CloudStep::high), 0}].size() == 64, "so do the far maps");
     // A tile keeps its corner in the endless air when the camera flies on: that is what lets its texels stay.
     const auto corner = [&](glm::dvec3 eye) {
         const auto g = cloudFrame(s, eye, medium, {});
@@ -204,7 +204,7 @@ void tiles() {
         std::map<std::pair<int, int>, glm::dvec2> where;
         for (const auto& w : again)
             for (int i = 0; i < w.tiles.size.y; ++i)
-                if (const auto t = w.tiles.tiles[std::size_t(i)]; w.pass == CloudStep::near && w.tiles.size.z == 0)
+                if (const auto t = w.tiles.tiles[std::size_t(i)]; w.pass == CloudStep::boxes && w.tiles.size.z == 0)
                     where[{int(t.x), int(t.y)}] = glm::dvec2(t.z, t.w) + glm::dvec2(g.unit) * 24.;
         return where;
     };

@@ -21,7 +21,7 @@ struct CloudSizes {
     int boxes = 3;                                 // Around the camera, each twice as wide as the last.
     int columns = 384, heights = 43;               // Of one box. Four heights share a texel and neighbours share one: 1 + 3 n.
     double box = 15.36, known = .25;               // Kilometres: width of the first box, and the longest distance that it holds.
-    int far = 1024, high = 512;                    // Columns along the side.
+    int across = 1024, high = 512;                 // Columns along the side.
     double farWide = 65.536, farWider = 262.144, highWide = 262.144;
     [[nodiscard]] int layers(bool storms) const { return (boxes + (storms ? 1 : 0)) * (heights - 1) / 3; }
     [[nodiscard]] std::uint64_t bytes(bool storms) const {
@@ -29,7 +29,7 @@ struct CloudSizes {
         for (std::uint64_t n = noiseSize; n > 0; n /= 2)
             noise += n * n * n * 4;
         return noise + std::uint64_t(columns) * std::uint64_t(columns) * std::uint64_t(layers(storms)) * 4 +
-               std::uint64_t(far) * std::uint64_t(far) * 2 * 8 + std::uint64_t(high) * std::uint64_t(high) * 8;
+               std::uint64_t(across) * std::uint64_t(across) * 2 * 8 + std::uint64_t(high) * std::uint64_t(high) * 8;
     }
     static constexpr int noiseSize = 128, noiseLevels = 8;
     bool operator==(const CloudSizes&) const = default;
@@ -51,9 +51,9 @@ struct alignas(16) CloudTiles {
 };
 static_assert(sizeof(CloudTiles) == 256);
 
-enum class CloudStep { noise, noiseLevel, near, far, high };
-// `groups` for dispatch. noiseLevel writes level `level` from the one before, near writes layers `tiles.size.z` times
-// the layers of a box and on, far writes layer tiles.size.z.
+enum class CloudStep { noise, noiseLevel, boxes, columns, high };
+// `groups` for dispatch. noiseLevel writes level `level` from the one before, boxes writes layers `tiles.size.z` times
+// the layers of a box and on, columns writes layer tiles.size.z.
 struct CloudTask {
     CloudStep pass = CloudStep::noise;
     int level = 0;
@@ -83,10 +83,10 @@ inline CloudFrame cloudFrame(const render::OpenSky& sky, glm::dvec3 eye, const C
     f.nearRise = {f.reach.x, rise.x, rise.y, float(z.heights)};
     for (int i = 0; i < 3; ++i) {
         const double wide = z.box * double(1 << i);
-        f.near[std::size_t(i)] = {shift(wide), wide, z.known * double(1 << i)};
+        f.boxes[std::size_t(i)] = {shift(wide), wide, z.known * double(1 << i)};
     }
-    f.farPlace = {shift(z.farWide), z.farWide, float(z.far)};
-    f.farWide = {shift(z.farWider), z.farWider, float(z.far)};
+    f.farPlace = {shift(z.farWide), z.farWide, float(z.across)};
+    f.farWide = {shift(z.farWider), z.farWider, float(z.across)};
     f.highPlace = {shift(z.highWide), z.highWide, float(z.high)};
     return f;
 }
@@ -134,7 +134,7 @@ class CloudSchedule {
     [[nodiscard]] int quarter() const { return across() / 2; }
     void storms(std::vector<CloudTask>& out, const CloudFrame& f, int from, int count) const {
         const int h = quarter();
-        auto w = work(CloudStep::near, 32, z_.boxes, z_.columns);
+        auto w = work(CloudStep::boxes, 32, z_.boxes, z_.columns);
         int k = 0;
         for (int i = 0; i < 4; ++i) {
             const auto &a = f.storms[std::size_t(2 * i)], &b = f.storms[std::size_t(2 * i + 1)];
@@ -185,18 +185,18 @@ public:
     void start(const CloudFrame& f, int step, std::vector<CloudTask>& out) const {
         out.clear();
         if (step < farSteps) {
-            const int far = z_.far / 64, high = z_.high / 64, some = far * far / farSteps;
+            const int wide = z_.across / 64, high = z_.high / 64, some = wide * wide / farSteps;
             if (step == 0)
                 square(out, f, CloudStep::high, z_.highWide, z_.high, 64, 0, 0, high * high);
-            square(out, f, CloudStep::far, z_.farWide, z_.far, 64, 0, step * some, some);
-            square(out, f, CloudStep::far, z_.farWider, z_.far, 64, 1, step * some, some);
+            square(out, f, CloudStep::columns, z_.farWide, z_.across, 64, 0, step * some, some);
+            square(out, f, CloudStep::columns, z_.farWider, z_.across, 64, 1, step * some, some);
             return;
         }
         constexpr int steps = startSteps - farSteps;
         const auto part = [&](int total) { return std::pair(total * (step - farSteps) / steps, total * (step - farSteps + 1) / steps); };
         for (int i = 0; i < z_.boxes; ++i) {
             const auto [from, to] = part(across() * across());
-            square(out, f, CloudStep::near, z_.box * double(1 << i), z_.columns, 32, i, from, to - from);
+            square(out, f, CloudStep::boxes, z_.box * double(1 << i), z_.columns, 32, i, from, to - from);
         }
         const auto [from, to] = part(stormTiles(f));
         storms(out, f, from, to - from);
@@ -207,16 +207,16 @@ public:
         out.clear();
         const auto turn = turn_++;
         const int slow = int(turn % 5), round = int(turn / 5 % (1u << 20));
-        const int far = z_.far / 64, high = z_.high / 64;
+        const int wide = z_.across / 64, high = z_.high / 64;
         if (slow == 4)
             square(out, f, CloudStep::high, z_.highWide, z_.high, 64, 0, round % (high * high), 1);
         else
-            square(out, f, CloudStep::far, slow % 2 ? z_.farWider : z_.farWide, z_.far, 64, slow % 2, (2 * round + slow / 2) % (far * far), 1);
+            square(out, f, CloudStep::columns, slow % 2 ? z_.farWider : z_.farWide, z_.across, 64, slow % 2, (2 * round + slow / 2) % (wide * wide), 1);
         if (const int n = stormTiles(f))
             storms(out, f, int(turn % unsigned(n)), 1);
         for (int i = 0; i < z_.boxes; ++i)
             if (const unsigned every = 1u << i; turn % every == every - 1)
-                square(out, f, CloudStep::near, z_.box * double(every), z_.columns, 32, i, int(turn / every % unsigned(across() * across())), 1);
+                square(out, f, CloudStep::boxes, z_.box * double(every), z_.columns, 32, i, int(turn / every % unsigned(across() * across())), 1);
     }
 };
 } // namespace engine::gpu::detail
