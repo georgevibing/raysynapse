@@ -5,7 +5,7 @@ struct ReflectionConstants {
     float4 eye;           // xyz previous eye, w 1 / previous pre-exposure.
     float4 forward;       // xyz previous forward, w frame index for the step dither.
     float4 limits;        // x strength (0 = no source), y max distance m, z thickness m, w max roughness.
-    float4 march;         // x steps, y refinements, z edge fade, w pyramid levels.
+    float4 march;         // x steps, y refinements, negative while water lies on surfaces, z edge fade, w pyramid levels.
     float4 currentEye;     // w 1 for orthographic projection.
     float4 currentForward; // w 0 single, 1 temporal, 2 temporal with resolved mirror.
     uint4 viewport;        // xy active scene dimensions, zw output dimensions.
@@ -97,7 +97,8 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
     float span=max(abs(delta.x),abs(delta.y));
     float pixels=span*sEnd;
     if(!(pixels>=1) || !(sEnd>0)) return none;
-    uint refinements=uint(reflection.march.y);
+    uint refinements=uint(abs(reflection.march.y));
+    steps=min(steps,uint(ceil(pixels))); // Never two in one pixel.
     float s0=min(sEnd,1.5/pixels*sEnd);
     float stride=(sEnd-s0)/float(steps);
     float thickness=reflection.limits.z;
@@ -237,6 +238,8 @@ ReflectionHit hierarchicalMarch(float3 origin,float3 direction,float2 extent,flo
     return none;
 }
 
+// A film of water from the weather. It covers whole streets, so it takes half the steps. See groundCover.
+bool reflectFilm(float rough) { return reflection.march.y<0. && rough>=.12 && rough<.2; }
 // Mirrors detail::reflectionFade and detail::reflectionLevel.
 float reflectFade(float2 pixel,float2 extent,float travelled,float rough) {
     float2 uv=pixel/extent;
@@ -288,20 +291,22 @@ float4 reflectTrace(float3 origin,float3 n,float3 v,float rough,float2 fragment)
     uint steps=uint(reflection.march.x);
     float4 sum=0;
     [branch] if(rough<.2) {
-        sum=reflectRay(origin,direction,extent,dither,steps,rough,alpha);
+        sum=reflectRay(origin,direction,extent,dither,reflectFilm(rough)?max(1u,steps/2u):steps,rough,alpha);
     } else {
         float3 side=unit(cross(direction,abs(direction.y)<.99 ? float3(0,1,0) : float3(1,0,0)));
         float3 up=cross(side,direction);
         // Over the whole lobe, not its rim: radius alpha * sqrt(u) spreads the four rays evenly
         // over the cone's disc, a stratified radius and golden-angle turns, rotated each frame.
         float turn=frac(dither*7.3123);
-        [loop] for(uint k=0;k<4;k++) {
+        // Where water dries, whole streets are half rough. One ray that turns with each frame has the same mean.
+        uint rays=reflection.march.y<0.?1u:4u;
+        [loop] for(uint k=0;k<rays;k++) {
             float u=frac((float(k)+.5)*.25+dither);
             float angle=6.2831853*frac(float(k)*.618034+turn);
             float3 d=unit(direction+alpha*sqrt(u)*(cos(angle)*side+sin(angle)*up));
             // A ray below the surface sees nothing: it keeps the environment's share.
             [branch] if(dot(d,n)>.01)
-                sum+=.25*reflectRay(origin,d,extent,frac(dither+.37*float(k)),max(1u,steps/2),rough,.5*alpha);
+                sum+=reflectRay(origin,d,extent,frac(dither+.37*float(k)),max(1u,steps/2),rough,.5*alpha)/float(rays);
         }
     }
     [branch] if(!(sum.a>0)) return 0;

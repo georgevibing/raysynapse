@@ -182,8 +182,9 @@ class OpenSkyPass {
     [[nodiscard]] ID3D12Resource* shadow() const { return work.clouds.on ? &graph.resource(detail::CLOUD_SHADOW) : nullptr; }
     // This view has clouds of its own, which over() draws after its surfaces.
     [[nodiscard]] bool marched() const { return work.clouds.marched; }
-    // Clouds are wanted, and their maps are still being made.
+    // Clouds are wanted, and what draws them is still on its way.
     [[nodiscard]] bool waits() const { return work.clouds.coming; }
+    [[nodiscard]] std::string fault() const { return waits() ? graph.fault() : std::string(); }
     [[nodiscard]] unsigned age() const { return work.track.age(); }
     void release(unsigned slot) {
         work.track.release(slot);
@@ -191,8 +192,8 @@ class OpenSkyPass {
     }
 
     // What this frame of a view has to do. After it scale() is known, and encode() must follow.
-    void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
-        in.ready = true; // Every program was made with the pipeline.
+    void plan(Context& context, unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
+        in.ready = (sky.clouds.any() || sky.highClouds.any()) && graph.want(context);
         work.plan(slot, sky, camera, in);
     }
 

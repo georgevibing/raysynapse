@@ -91,6 +91,7 @@ class FogPass {
         std::uint32_t parts = 0;          // Bits of those, AirTable::bits.
         ID3D12Resource* around = nullptr; // Gives the ambient light in 12 bytes, unless null. A copy source.
         UINT64 aroundAt = 0;
+        detail::WeatherAirFrame weather{}; // Joins the fog where its last value is above zero.
     };
 
     // Of the froxels in the volume of a view, without the header.
@@ -132,8 +133,9 @@ class FogPass {
                                  D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         }
         const bool history = !view.cut && view.stored;
-        const auto constants = detail::fogFrame(fog, grid, tile, size, camera, history ? &view.memory.basis : nullptr,
+        auto constants = detail::fogFrame(fog, grid, tile, size, camera, history ? &view.memory.basis : nullptr,
                                                 in.ambient, history ? in.gain / view.memory.gain : 1.f, view.frames, in.parts);
+        constants.weather = in.weather;
         auto& upload = uploads[in.owner];
         if (!upload)
             upload = context.buffer(sizeof(constants), D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,

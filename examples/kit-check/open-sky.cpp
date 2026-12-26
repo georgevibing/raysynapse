@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The open sky with everything else that a view can have, on both players (docs/open-sky.md). A shot is a line of
 // settings, such as `noon | sun=50 visibility=20 frames=12`, and open-sky.mjs holds those that it measures.
-//   kit-check-open-sky <new folder> <file of shots> [--debug]
+//   kit-check-open-sky <new folder> <file of shots> [--debug] [--software]
 // It also builds with an engine that has no open sky yet. `node open-sky.mjs --off` compares the two.
 #include <engine/device/pipeline.hpp>
 #include <engine/materials/environment.hpp>
@@ -55,7 +55,7 @@ constexpr std::array reserved{"width", "height", "samples", "reversed", "scale",
 
 struct Check {
     fs::path shaders;
-    bool debug = false;
+    bool debug = false, software = false;
     render::Scene scene;
     materials::Environment light = materials::bakeEnvironment(64, 32, std::vector<glm::vec3>(64 * 32, {.42f, .48f, .58f}), 32, 64);
     gpu::ReflectionPlane floor{{0, .02f, 6}, {0, 1, 0}, {1, 0, 0}, {5, 5}, .5f};
@@ -64,7 +64,8 @@ struct Check {
     unsigned width = 960, height = 540;
     std::string said;
 
-    explicit Check(fs::path programs, bool debugLayer) : shaders(std::move(programs)), debug(debugLayer) { build(); }
+    explicit Check(fs::path programs, bool debugLayer = false, bool processor = false) : shaders(std::move(programs)), debug(debugLayer), software(processor) { build(); }
+    void forget() { pipeline.reset(), made.clear(); }
 
     void build() {
         render::MeshBuilder b;
@@ -142,7 +143,7 @@ struct Check {
         q.indirectSurfaces = s("patches");
         if (s("alternate"))
             q.alternateRaster = gpu::RasterProfile{q.sceneSamples == 4 ? 1u : 4u, q.shadowResolution};
-        pipeline = std::make_unique<gpu::Pipeline>(scene, gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#view", .debug = debug, .repeatable = true}, q);
+        pipeline = std::make_unique<gpu::Pipeline>(scene, gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#view", .debug = debug, .softwareAdapter = software, .repeatable = true}, q);
         if (s("alternate"))
             (void)pipeline->selectRaster(*q.alternateRaster);
         if (s("patches")) {
@@ -268,7 +269,7 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE int drawSky(const char* settings, int frame) {
     try {
         if (!check)
-            check = std::make_unique<Check>("/shaders", false);
+            check = std::make_unique<Check>("/shaders");
         check->draw(Settings(settings), frame);
         return 1;
     } catch (const std::exception& e) {
@@ -283,30 +284,43 @@ EMSCRIPTEN_KEEPALIVE const char* skySaid() { return check ? check->said.c_str() 
 int main() {}
 #else
 int main(int argc, char** argv) try {
-    const std::vector<std::string> args(argv + 1, argv + argc);
-    if (args.size() < 2)
-        throw std::runtime_error("Usage: kit-check-open-sky <new folder> <file of shots> [--debug]");
+    std::vector<std::string> args(argv + 1, argv + argc);
+    const bool debug = std::erase(args, "--debug") > 0, software = std::erase(args, "--software") > 0;
+    if (args.size() != 2)
+        throw std::runtime_error("Usage: kit-check-open-sky <new folder> <file of shots> [--debug] [--software]");
     const fs::path out(args[0]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh folder");
-    Check check(fs::absolute(argv[0]).parent_path() / "shaders", args.back() == "--debug");
+    Check check(fs::absolute(argv[0]).parent_path() / "shaders", debug, software);
     std::ifstream file(args[1]);
     std::ofstream states(out / "states.txt");
+    int failed = 0;
     for (std::string line; std::getline(file, line);) {
         const auto bar = line.find('|');
         if (bar == std::string::npos)
             continue;
         auto name = line.substr(0, bar);
         name.erase(name.find_last_not_of(' ') + 1);
-        const Settings settings(line.substr(bar + 1));
-        const int frames = int(settings("frames", 24));
-        for (int k = 0; k < frames; ++k)
-            check.draw(settings, k);
-        check.pipeline->capture(out / (name + ".png"));
-        states << name << ' ' << check.said << '\n';
+        // One that fails does not hide what is wrong with the next.
+        try {
+            const Settings settings(line.substr(bar + 1));
+            const int frames = int(settings("frames", 24));
+            do // What draws clouds is made in the background.
+                check.draw(settings, 0);
+            while (check.pipeline->openSkyState().cloudsComing);
+            for (int k = 0; k < frames; ++k)
+                check.draw(settings, k);
+            check.pipeline->capture(out / (name + ".png"));
+            states << name << ' ' << check.said << std::endl;
+        } catch (const std::exception& e) {
+            ++failed;
+            std::cerr << name << ": " << e.what() << '\n';
+            check.forget();
+        }
     }
-    std::cout << "open sky " << check.pipeline->adapter() << '\n';
-    return 0;
+    if (check.pipeline)
+        std::cout << "open sky " << check.pipeline->adapter() << '\n';
+    return failed ? 1 : 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

@@ -430,6 +430,12 @@ void clouds() {
         work.plan(slot, sky, camera, in);
         const auto fault = skyListFault(work.clouds.list, gpu::detail::clouds::programs, work.clouds.items, CLOUD_GIVEN);
         expect(fault.empty(), "list of cloud passes: " + fault);
+        for (const auto& p : work.clouds.list.before)
+            if (p.program == CLOUD_MAKE_NEAR || p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_HIGH) {
+                CloudFrame shape;
+                std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
+                expect(shape.matter.x == 120, "maps hold clouds that have grown, also while they grow");
+            }
     };
     const auto memory = [&] {
         std::uint64_t sum = 0;
@@ -457,6 +463,24 @@ void clouds() {
     expect(!work.clouds.on && work.clouds.coming && !memory(), "clouds wait for their programs");
     expect(wait(60) && frames > 8 && most <= 40, "their maps come over some frames in play: " + std::to_string(frames) + ", with passes " + std::to_string(most));
     expect(work.clouds.on && work.clouds.marched, "clouds of the window");
+    // The density in the constants of the pass that every frame has.
+    const auto density = [&] {
+        for (const auto& p : work.clouds.list.before)
+            if (p.program == CLOUD_MAKE_SHADOW) {
+                CloudFrame shape;
+                std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[1].id, sizeof(shape));
+                return shape.matter.x;
+            }
+        return -1.f;
+    };
+    expect(density() > 0 && density() < 1, "clouds that come in play begin thin");
+    for (int i = 0; i < 30; ++i)
+        step(0, {1920, 1080});
+    const float half = density();
+    expect(half > 1 && half < 10, "after half a second they are still thin");
+    for (int i = 0; i < 40; ++i)
+        step(0, {1920, 1080});
+    near(density(), 120, 1e-3, "after a second they are all there");
     for (int i = 0; i < 120; ++i) {
         step(0, {1920, 1080});
         if (i > 60)
@@ -494,15 +518,16 @@ void clouds() {
             if (p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_NEAR) {
                 CloudFrame shape;
                 std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
-                made += shape.eye.z == float(cloudSizes(tier).columns) && shape.eye.w == float(cloudSizes(tier).boxes);
+                made += shape.eye.z == float(cloudSizes(tier).columns) && shape.eye.w == float(cloudSizes(tier).boxes) && shape.matter.x == 120;
             }
-        expect(made > 30, "with the sizes of the new tier");
+        expect(made > 30, "with the sizes of the new tier and all their density");
         peak = 0;
         for (int i = 0; i < 60; ++i) {
             step(0, {1920, 1080});
             peak = std::max(peak, memory());
         }
         expect(work.clouds.own == (tier != render::SkyTier::low), "the low tier has no picture of its own");
+        near(density(), 120, 1e-3, "clouds behind a cut are all there");
         const unsigned limit = tier == render::SkyTier::low ? 70 : tier == render::SkyTier::medium ? 117 : 225; // Wanted: 45, 110 and 220.
         // The air alone takes 8 MB.
         expect(peak < (limit - 8) * MB, "megabytes of a tier with everything: " + std::to_string(peak / MB + 8) + " of " + std::to_string(limit));
@@ -517,6 +542,22 @@ void clouds() {
     expect(strips() == 16, "a cut to another height does not");
     camera.eye.y = 2;
     step(0, {1920, 1080}, true);
+    // Another tier in play keeps the clouds. On the low one a camera above them has a picture of its own.
+    for (const auto tier : {render::SkyTier::low, render::SkyTier::high, render::SkyTier::low}) {
+        sky.tier = tier, sky.highClouds = {};
+        for (int i = 0; i < 20; ++i) {
+            step(0, {1920, 1080});
+            expect(work.clouds.on && !work.clouds.coming, "a change of tier keeps the low clouds");
+        }
+    }
+    expect(!work.clouds.own, "from below the low tier shows the whole sky");
+    camera.eye.y = 3000;
+    step(0, {1920, 1080});
+    expect(work.clouds.own && work.clouds.marched, "from above it has clouds of its own");
+    camera.eye.y = 2;
+    step(0, {1920, 1080});
+    expect(!work.clouds.own, "and below them the whole sky again");
+    sky.tier = render::SkyTier::medium;
     // Both pictures of the whole sky together show it once.
     for (int i = 0; i < 40; ++i) {
         step(0, {1280, 720});

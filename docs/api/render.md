@@ -202,7 +202,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::span<const Range> vertices` — Appended or rewritten elements.
 - `std::span<const Range> indices`
 - `std::span<const std::uint32_t> textures` — Appended or replaced images. Each index once.
-- `std::span<const Range> draws` — Draws that now show another mesh, or a new one.
+- `std::span<const Range> draws` — Draws that now show another mesh, or whose vertices or simpler versions in Scene::levelIndices were rewritten.
 - `bool levelsOnly = false` — Nothing changed but `textures`, and those show the same as before with more or fewer mip levels. A device then keeps everything that does not depend on them.
 
 ### `engine::render::CompressionSupport` — Device compressed texture capability set reported by D3D12 or WebGPU. Both D3D12 (BC7_UNORM_SRGB) and WebGPU (texture-compression-{bc,astc,etc2}) guarantee sRGB format variants whenever the corresponding base feature is enabled.

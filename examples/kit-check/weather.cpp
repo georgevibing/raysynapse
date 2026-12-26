@@ -5,6 +5,7 @@
 #include <engine/device/pipeline.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
+#include <engine/render/weather-sky.hpp>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -367,6 +368,8 @@ struct Check {
                      .fogFalloff = s("mist-falloff", 1), .dust = now("dust"), .precipitation = now("rain"), .snowFraction = s("snow", -1),
                      .wind = vec2(s("wind"), s("wind-z")), .gustiness = s("gusts", .17f), .seconds = double(s("time", 20)) + double(k) * step};
         e.groundWater = {.wetness = now("wet"), .puddles = now("puddles"), .snowWater = now("cover"), .dustCover = now("dusty")};
+        if (s("closed", 1) != 0 && s("nosky") == 0)
+            sky = render::weatherSky(sky, e.weather, e.groundWater);
         e.weatherLook = {.brightness = s("bright", 1), .veil = s("veil", 3), .shutter = s("shutter", .025f), .detail = s("detail", 1), .splashes = s("splashes", 1) != 0};
         if (s("noweather"))
             e.weather = {}, e.groundWater = {}, e.weatherLook = {};
@@ -377,7 +380,7 @@ struct Check {
         if (s("mirrors", 1))
             e.reflections = 1;
         if (s("auto"))
-            e.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = step};
+            e.exposure = {.mode = gpu::ExposureMode::automatic, .compensation = s("compensation", render::weather::snowExposure(e.groundWater)), .seconds = step};
         e.finish.bloom = s("bloom", .15f);
         if (s("bloom", .15f) > 0)
             e.finish.bloomFilter = gpu::BloomFilter::pyramid;
@@ -403,7 +406,7 @@ struct Check {
         const auto& state = pipeline->weatherState();
         std::ostringstream text;
         text << R"({"drops":)" << state.drops << R"(,"sheltered":)" << (state.sheltered ? "true" : "false") << R"(,"rain":)" << state.numbers.rain << R"(,"snow":)"
-             << state.numbers.snow << R"(,"visibility":)" << state.numbers.visibility << R"(,"bytes":)" << state.bytes << R"(,"reason":")" << state.reason << "\"}";
+             << state.numbers.snow << R"(,"visibility":)" << state.numbers.visibility << R"(,"bytes":)" << state.bytes << R"(,"reason":")" << state.reason << R"(","sky":")" << pipeline->openSkyState().reason << (pipeline->openSkyState().cloudsComing ? " coming" : "") << "\"}";
         said = text.str();
     }
 };
