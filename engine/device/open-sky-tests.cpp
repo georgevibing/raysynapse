@@ -200,6 +200,94 @@ void packing() {
     expect(v.previousEye.w == 0 && glm::vec3(v.previousForward) == view.forward, "a first frame has no history");
     near(v.clock.z, 70000 % 65536, 0, "the frame number wraps");
 }
+
+// The light of the sky in slices: every tile once, no step in what surfaces see, and rest when nothing changes.
+void slices() {
+    using gpu::detail::SkyPace, gpu::detail::skyKey, gpu::detail::skySlices, gpu::detail::skyTiles;
+    OpenSky sky;
+    const auto turn = [&](double height) { sky.sun = {float(std::cos(height / degrees)), float(std::sin(height / degrees)), 0}; };
+    turn(40);
+    SkyPace pace;
+    // Follow the numbers through the three atlases: what a surface would see of light times exposure.
+    std::array<double, 3> atlas{};
+    std::array<unsigned, 3> tiles{};
+    unsigned work = 0;
+    double seen = 0;
+    const auto frame = [&](float gain, bool cut = false) {
+        const auto key = skyKey(sky, 2);
+        const auto s = pace.step(key, gain, cut);
+        if (s.whole)
+            atlas[s.next] = key.glow * gain, tiles[s.next] = 0;
+        expect(s.first == tiles[s.next] || !s.count, "tiles follow each other");
+        tiles[s.next] += s.count;
+        work += s.count + s.whole;
+        if (s.blend) {
+            expect((s.olderShare == 0 || tiles[s.older] == skyTiles) && tiles[s.newer] == skyTiles, "only complete atlases show");
+            seen = (atlas[s.older] * s.olderShare + atlas[s.newer] * s.newerShare) / s.scale;
+        }
+        return s;
+    };
+    const auto first = frame(2);
+    expect(first.whole && first.count == skyTiles && first.newerShare == 1 && first.scale == 2, "a first frame works out all");
+    work = 0;
+    for (int i = 0; i < 30; ++i)
+        expect(!frame(2).blend, "an unchanged sky rests");
+    expect(work == 0, "and costs nothing");
+    // A sun that sinks by a degree a second, seen with an exposure that follows it.
+    double before = seen;
+    for (int i = 0; i < 1500; ++i) {
+        turn(40 - i / 60.);
+        const auto s = frame(2 + .01f * float(i));
+        expect(s.count <= 2 && !(s.whole && s.count), "a frame has a small share of the work");
+        if (i > 0)
+            expect(std::abs(seen / before - 1) < .01, "no step in the light, frame " + std::to_string(i));
+        before = seen;
+    }
+    near(seen / skyKey(sky, 2).glow, 1, .02, "and it follows the sun");
+    for (unsigned i = 0; i < 3 * skySlices; ++i)
+        frame(17);
+    near(seen / skyKey(sky, 2).glow, 1, 1e-4, "it ends exact");
+    work = 0;
+    frame(17);
+    expect(work == 0, "and rests again");
+    turn(-10);
+    const auto jump = frame(17);
+    expect(jump.whole && jump.count == skyTiles, "a jump of the sun is there at once");
+    near(seen / skyKey(sky, 2).glow, 1, 1e-4, "with its light");
+    turn(-10.5);
+    expect(frame(17, true).count == skyTiles, "a cut to another light is there at once");
+    expect(frame(17, true).count == 0, "a cut in the same light needs no work");
+    // Fast days and wild exposures stay finite.
+    for (int i = 0; i < 4000; ++i) {
+        turn(i * 1.7);
+        const auto s = frame(std::pow(10.f, float(i % 17) - 8));
+        expect(std::isfinite(s.olderShare) && std::isfinite(s.newerShare) && s.scale > 0, "finite shares");
+    }
+}
+
+void track() {
+    gpu::detail::SkyTrack track(4);
+    OpenSky sky;
+    engine::render::Perspective camera;
+    const auto step = [&](unsigned slot) { return track.step(slot, sky, camera, {640, 360}, {0, 0}, 1, false); };
+    const auto one = step(0);
+    expect(one.air && one.drives && one.shine.count, "a first view works out everything");
+    expect(one.frame.previousEye.w == 0, "without a history");
+    const auto two = step(2);
+    expect(!two.air && !two.drives && !two.shine.blend, "a target reads the light of the window");
+    sky.time = .02f;
+    const auto three = step(0);
+    expect(three.frame.previousEye.w == 1 && three.frame.clock.z == 1, "the window has its own history");
+    near(three.frame.clock.y, .02, 1e-6, "and its own time step");
+    sky.air.haze = 3;
+    expect(step(2).air, "other air needs other tables");
+    expect(!step(0).air, "once");
+    gpu::detail::SkyTrack alone(4);
+    unsigned drove = 0;
+    for (int i = 0; i < 40; ++i)
+        drove += alone.step(3, sky, camera, {64, 64}, {0, 0}, 1, false).drives;
+    expect(drove > 20, "without a window a target lights the scene");
+}
 } // namespace
 
 int main() {
@@ -207,6 +295,8 @@ int main() {
     positions();
     light();
     packing();
+    slices();
+    track();
     if (!failures)
         std::puts("open-sky: ok");
     return failures != 0;
