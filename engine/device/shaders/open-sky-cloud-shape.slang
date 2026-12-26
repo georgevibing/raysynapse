@@ -146,10 +146,16 @@ float cloudRisen(float y) { return y-cloud.drift.z; }
 // Creases between billows are shallow. Where three of them meet they would be pores.
 float cloudCrease(float v) { return v<0. ? v/(1.-3.*v) : v; }
 // The large billows, 400, 200 and 100 m across. They grow with the height above the base.
-float4 cloudBillows(float3 air,float level) { return cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/1.6,level)-.5; }
-// Tall clouds are rough at 400 and 160 metres, more so toward their tops. The maps are too coarse for that, so the place
-// where they are read moves by about this many kilometres, and bulges of the smaller size stand on the surface.
+float cloudBillows(float3 air,float level) { return cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/1.6,level).b-.5; }
+// Tall clouds are rougher toward their tops. The maps are too coarse for that, so the place where they are read moves by
+// this many kilometres.
 float cloudPushes(float y) { return .1*cloud.matter.w*smoothstep(.3,3.5,y-cloud.heaps.y); }
+// Where to: waves of 800 and 400 m that repeat after CLOUD_UNIT. Steeper ones would fold the surface into pits.
+float3 cloudWaves(float3 air) {
+    float3 p=6.2831853/CLOUD_UNIT*float3(air.x,cloudRisen(air.y),air.z);
+    float3 a=sin(float3(27.*p.x+11.*p.y-9.*p.z,25.*p.y+13.*p.z+7.*p.x,29.*p.z-10.*p.x+8.*p.y));
+    return .7*a*float3(1.,.6,1.)+.15*sin(float3(55.*p.y-19.*p.x,53.*p.z+21.*p.y,57.*p.x-17.*p.z)+a.yzx);
+}
 // A base is flat: the air condenses at one height. Billows begin above it.
 // `inner`: 0 at the rim of a cloud, which is as rough at its base as above, and 1 under its body. `least`: what is
 // left of the billows there.
@@ -185,7 +191,7 @@ float cloudReach(float3 p) {
     float3 air=p+cloudAnchor();
     float4 high=cloudHighAt(air.xz);
     float r=max(max(cloud.reach.x-air.y,air.y-cloud.reach.y),high.z);
-    float pushed=cloudPushes(air.y), next, sure=cloud.sheet.x>0. ? .75 : .9; int box=cloudBox(air.xz,next); // The top of a sheet falls steeply at its edge.
+    float pushed=2.5*cloudPushes(air.y)+(cloud.sheet.x>0. ? .03 : 0.), next, sure=cloud.sheet.x>0. ? .75 : .9; int box=cloudBox(air.xz,next); // The top of a sheet falls steeply at its edge.
     // The widest box knows the longest distances. The others only help where it says that something is near.
     [loop] for(int i=2;i>=0;--i) {
         if(i<box || (i<2 && r>=.7*cloud.near[i].w)) break;
@@ -235,12 +241,8 @@ CloudHere cloudAt(float3 p,float width) {
     float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, inner=smoothstep(0.,.05,-column.z), uneven=cloudUneven(up,inner,lerp(.35,.1,high.y))*cloud.matter.w; // A layer has lumps below.
     // Billows on billows: the small ones stand on the large ones and hardly in the creases between them. Less of all
     // away from the body, or bits would float beside it.
-    float4 rough=cloudBillows(air,max(0.,log2(width/.0125)));
-    float large=cloudCrease(rough.b), curl=.5;
-    if(push>.01 && gap>-.4-push) {
-        float3 wave=cloudBillows(air+float3(.31,.47,.13),2.5).rgb; // Smooth, or it would fold the surface into pits.
-        gap=cloudGap(air+3.*push*float3(wave.r,.6*(wave.r-wave.b),wave.b))-1.2*push*cloudCrease(rough.a)*saturate(1.+2.*large);
-    }
+    float large=cloudCrease(cloudBillows(air,max(0.,log2(width/.0125)))), curl=.5;
+    if(push>.01 && gap>-.4-push) gap=cloudGap(air+push*cloudWaves(air))-1.2*push*large;
     if(gap>CLOUD_FRINGE) { o.gap=min(gap,anvil); return o; }
     gap-=2.*CLOUD_BILLOW*cloudUneven(up,inner,lerp(.8,.4,high.y))*cloud.matter.w*saturate(1.-gap/CLOUD_FRINGE)*large;
     o.gap=gap;
@@ -276,9 +278,9 @@ float cloudCoarse(float3 p) {
     float3 air=p+cloudAnchor();
     float gap=cloudGap(air), ice=0.;
     if(cloud.reach.w>0. && air.y>cloud.reach.w-3.) { float thick=cloudHighAt(air.xz).x; ice=.8*cloud.rain.y*smoothstep(0.,.9,thick)*saturate(-cloudAnvil(air,thick)/.35); }
-    if(gap>.06) return ice;
+    if(gap>.072) return ice;
     float4 column=cloudFarAt(air.xz);
-    return max(ice,cloudDense(max(0.,air.y-column.x),column.w)*saturate(.3-gap/.2));
+    return max(ice,cloudDense(max(0.,air.y-column.x),column.w)*saturate(.36-gap/.2));
 }
 // Falling water at a place of the scene, millimetres an hour, and the height of the base above it.
 float cloudRain(float2 place) { return cloudHighAt(place+cloud.place.xy).w; }

@@ -552,7 +552,7 @@ void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
 #endif
 
 float4 cloudFarColumn(float2 air) {
-    float low=cloud.heaps.y+cloudFloor(air);
+    float low=cloud.heaps.y+cloudFloor(air)+cloudStormFloor(air);
     float4 h=cloudHeapsColumn(air); float3 s=cloudSheet(air);
     // Inside, z holds how level the top is instead of a distance. Both are zero on the outline.
     float4 o=float4(low,max(low,h.x),h.y>0.?h.y:-h.z*h.z/6.,h.w);
