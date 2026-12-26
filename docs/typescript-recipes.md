@@ -139,6 +139,8 @@ await renderer.setReflectionPlanes([{ center: [0, 0.002, 0], halfExtent: [12, 12
 
 `renderer.stats.reflections?.technique` says what draws. It is `screen` at the level `low` and with `effects.screenReflections.quality = 'low'`. Then only what the picture already shows is mirrored.
 
+With a mirror in view `renderer.stats.temporal?.technique` is `stock`. Edges are still smoothed over time, a little coarser than without one, so that moving reflections stay sharp. For finer edges start with `pipeline: { sceneSamples: 4 }`. It costs a lot, and it stays for as long as the renderer lives.
+
 ## Glass, car paint, cloth and skin
 
 ```ts

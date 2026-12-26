@@ -72,6 +72,8 @@ The first version was no cheaper. A third of its steps went to three faults of o
 | Four pictures of nothing after an error at the start | It stops at the error |
 | Pictures of a page that was still loading, on a busy computer | It waits for as long as its time limit allows, then says so |
 | Half of the leaves and blades were black | The helper draws both sides with the same light. A two-sided material turns the light around on the back, as glTF asks |
+| Trunks, rails and arms showed the inside of their far wall | The `tube` helper was inside out. A test now checks which way every triangle of the helpers faces |
+| It searched for what made edges coarse beside a mirror | The recipe says it, and what to do |
 | Trees that touch were reported as sunk, a buried chest was not | Neighbours are left out, and what is nearly buried is found |
 | Beams of the lighthouse looked like plastic | A [recipe](typescript-recipes.md#show-the-beam-of-a-lamp) for a soft beam |
 | 40 kB of helper sources were read to learn their calls | One table in the [recipes](typescript-recipes.md) |
