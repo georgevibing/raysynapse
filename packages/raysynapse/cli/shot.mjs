@@ -117,6 +117,14 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
       report.notes.push(`No renderer started.${state?.canvas ? '' : ' The page has no canvas.'}${state?.text ? ` The page says: ${state.text.replace(/\s+/g, ' ')}` : ''}`);
       return report;
     }
+    // An error that stopped the page before its first frame. More pictures of nothing would only hide it.
+    if (state.busy && page.wrong.length) {
+      const data = await page.picture();
+      writeFileSync(join(folder, 'page.png'), marked(data));
+      report.pictures.push({ name: 'page', file: join(folder, 'page.png') });
+      report.notes.push('The page stopped before its first frame, so no step was played');
+      return report;
+    }
     if (state.busy) report.notes.push('Something was still loading when the pictures were taken');
     await page.run('__raysynapse.hold()');
     // In pieces, so that a run without enough time can say how far it came.

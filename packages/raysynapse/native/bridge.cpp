@@ -274,7 +274,8 @@ class Renderer : public package::Scenery {
             const double length = glm::length(glm::dvec3(normals[i]));
             const bool given = length > 0 && std::isfinite(length);
             if (!given && sum.used)
-                throw std::invalid_argument("Normal " + std::to_string(i) + " of " + name + " has no direction");
+                throw std::invalid_argument("Normal " + std::to_string(i) + " of " + name +
+                                            " has no direction. It is zero or not a number, as at the tip of a cone or in a flat triangle. Give it one, such as 0, 1, 0");
             const auto n = given ? glm::dvec3(normals[i]) / length : glm::dvec3(0, 1, 0);
             auto u = sum.u - n * glm::dot(sum.u, n);
             if (!(glm::dot(u, u) > 1e-12 * glm::dot(sum.u, sum.u)))

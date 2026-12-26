@@ -87,9 +87,11 @@ export class Build {
     const first = this.#positions.length / 3, e = 1e-3;
     for (let j = 0; j <= rows; ++j) for (let i = 0; i <= columns; ++i) {
       const u = i / columns, v = j / rows, at = point(u, v);
-      let normal = cross(less(point(u + e, v), point(u - e, v)), less(point(u, v + e), point(u, v - e)));
-      if (Math.hypot(...normal) < 1e-12) normal = cross(less(point(u + e, 0.5), point(u - e, 0.5)), less(point(u, 0.5 + e), point(u, 0.5 - e)));
-      this.#vertex(at, unit(normal), u * columns, v * rows, paint, at);
+      // Never asks for a u or v outside of 0 to 1. A tip has no direction of its own and takes one from beside it.
+      const facing = (u: number, v: number) => cross(less(point(Math.min(1, u + e), v), point(Math.max(0, u - e), v)), less(point(u, Math.min(1, v + e)), point(u, Math.max(0, v - e))));
+      let normal = facing(u, v);
+      for (let k = 1; !(Math.hypot(...normal) > 1e-12) && k < 6; ++k) normal = facing(u + (0.5 - u) * 0.02 * (k - 1), v + (0.5 - v) * 0.02 * k);
+      this.#vertex(at, Math.hypot(...normal) > 1e-12 ? unit(normal) : [0, 1, 0], u * columns, v * rows, paint, at);
     }
     for (let j = 0; j < rows; ++j) for (let i = 0; i < columns; ++i) { const a = first + j * (columns + 1) + i; this.#quad(a, a + 1, a + columns + 2, a + columns + 1); }
     return this;
