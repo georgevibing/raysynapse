@@ -157,8 +157,12 @@ inline constexpr std::array<SkyProgram, CLOUD_PASSES> programs{{
 inline CloudTier cloudTier(render::SkyTier tier) {
     if (tier == render::SkyTier::high)
         return {2, 1, {200, .8f, 150, 4}, 8, 2};
-    return {4, 2, {200, 1.3f, 90, 3}, 8, 1};
+    if (tier == render::SkyTier::low) // Only for a camera above the clouds: see `own`.
+        return {8, 4, {160, 1.6f, 90, 3}, 8, 1};
+    return {4, 2, {160, 1.3f, 90, 3}, 8, 1};
 }
+// Clouds that appear in play gain their density in such steps that their opacity grows evenly. `share`: 0 to 1.
+inline float cloudGrown(float share, float steps) { return share >= 1 ? 1.f : std::exp2(steps * (share - 1)); }
 
 // The same on both devices. One for a pipeline.
 class CloudWork {
@@ -201,6 +205,8 @@ class CloudWork {
         if ((!wantsLow && !wantsHigh) || !in.ready) {
             first = false;
             view.rays = 0;
+            if (in.drives)
+                low.grown = highGrown = 0;
             if (!coming && ++idle == 4 * unsigned(views.size()) + 120) // Clouds may come back soon.
                 forget();
             return;
@@ -228,17 +234,27 @@ class CloudWork {
             if (drawn && (glm::distance(eye - drift, centre - moved) > 1000 || (in.cut && !(s.clouds == before))))
                 low.restart();
             centre = eye, moved = drift, before = s.clouds;
-            if (const auto sizes = cloudSizes(s.tier); !(sizes == low.schedule.sizes())) { // The frame below needs them.
+            if (const auto sizes = cloudSizes(s.tier), old = low.schedule.sizes(); !(sizes == old)) { // The frame below needs them.
+                const bool wide = sizes.across != old.across || sizes.high != old.high;
                 low.schedule = CloudSchedule(sizes);
-                low.restart();
-                low.begun = false;
+                if (wide || low.step < Low::STEPS) {
+                    low.restart();
+                    low.begun = false;
+                }
+                low.ready = 0;
                 items[CLOUD_NEAR].size = {};
             }
+            // Clouds that come in play grow over about a second.
+            const float step = once ? 1.f : std::clamp(frame.clock.y, 1 / 90.f, 1 / 20.f);
+            low.grown = wantsLow && low.begun ? std::min(1.f, low.grown + step) : 0.f;
+            highGrown = wantsHigh && bake.ready() ? std::min(1.f, highGrown + step) : 0.f;
             place(s, frame, in, drift);
             if (wantsLow)
                 makeLow(s, frame, once);
             if (wantsHigh)
                 makeHigh(s, frame, once);
+            if (once)
+                low.grown = highGrown = 1;
         }
         coming = (wantsLow && !low.begun) || (wantsHigh && !bake.ready());
         const bool lows = wantsLow && low.begun, highs = wantsHigh && bake.ready();
@@ -247,7 +263,7 @@ class CloudWork {
         // Constants that all passes of the view share.
         place(s, frame, in, view.drifted ? view.drift : drift);
         view.drift = drift, view.drifted = true;
-        const Shared with{list.add(frame), list.add(cloud), list.add(lamp), highs ? list.add(highFrame(s, frame)) : 0u, lows, highs};
+        const Shared with{list.add(frame), list.add(cloud), list.add(lamp), highs ? list.add(thin(s, frame)) : 0u, lows, highs};
         if (highs) {
             items[HIGH_AIR] = {"Air around high clouds", SkyShape::flat, SkyFormat::half4, {highAirSize, 1}};
             list.before.push_back(SkyList::pass(HIGH_MAKE_AIR, {{with.sky}, {CLOUD_THROUGH}, {CLOUD_AGAIN}, {with.thin}, {HIGH_AIR}}, {8, 5, 2}));
@@ -274,7 +290,9 @@ class CloudWork {
         over = {in.depth, {share(older, 1 - t), share(newer, t), t, 0}, {cloud.drift.x, cloud.drift.y, 0, 0}, {}, {}};
         inWhole = in.gain / gains[newer];
 
-        if (s.tier == render::SkyTier::low || in.size.x < 256)
+        // The low tier shows the whole sky from below. From above the clouds hide the ground, which that picture cannot.
+        view.above = frame.eye.w > cloud.reach.x - (view.above ? .1f : .05f);
+        if ((s.tier == render::SkyTier::low && !(lows && view.above)) || in.size.x < 256)
             return;
         own = true;
         if (highs) {
@@ -309,6 +327,7 @@ class CloudWork {
         unsigned rays = 0; // Frames that its picture holds.
         glm::dvec2 drift{0};
         bool drifted = false;
+        bool above = false; // Its camera is higher than the base of the low clouds.
     };
     // How far the maps of the low clouds are: the noise, the wide maps, the light in them, and then the boxes around the
     // camera, which the picture does not wait for.
@@ -318,6 +337,7 @@ class CloudWork {
         int step = 0;    // Of STEPS.
         int box = 0;     // Of CloudSchedule::startSteps.
         float ready = 0; // How much the boxes count.
+        float grown = 0; // How far the clouds have appeared.
         bool begun = false;
         void restart() { step = std::min(step, SLABS + 1), box = WIDE, ready = 0; }
     };
@@ -337,6 +357,8 @@ class CloudWork {
     // Where the clouds stand now. The maps lie around the window for every view.
     void place(const render::OpenSky& s, const SkyFrame& frame, const Inputs& in, glm::dvec2 lastDrift) {
         cloud = cloudFrame(s, {centre.x, 0, centre.y}, low.schedule.sizes(), lastDrift, low.ready);
+        const float dense = cloudGrown(low.grown, 10);
+        cloud.matter.x *= dense, cloud.rain.x *= dense, cloud.rain.y *= dense;
         const bool sunny = frame.sun.y > -.06f;
         const glm::dvec2 origin = glm::dvec2(glm::ivec2(cloud.unit)) * render::detail::cloudUnit;
         lamp = {};
@@ -346,6 +368,15 @@ class CloudWork {
         lamp.shadow = {glm::vec2(origin - WRAP * glm::floor(origin / WRAP)), WRAP, s.clouds.height / 1000};
         lamp.part = {0, cloudShadowSide, cloud.eye.x, cloud.eye.y};
         lamp.depth = in.depth;
+    }
+    // High clouds as far as they have appeared.
+    HighFrame thin(const render::OpenSky& s, const SkyFrame& frame) const {
+        auto f = highFrame(s, frame);
+        const float dense = cloudGrown(highGrown, 7);
+        f.ice.z *= dense, f.iceLook.w *= dense, f.middle.z *= dense, f.middleLook.w *= dense;
+        for (int i = 1; i < 8; i += 2)
+            f.lines[std::size_t(i)].z *= dense, f.lines[std::size_t(i)].w *= dense;
+        return f;
     }
     // Whether the pictures of the whole sky show something else than what is there behind a cut.
     bool changed(const render::OpenSky& s, const SkyFrame& frame) {
@@ -590,6 +621,7 @@ class CloudWork {
     std::vector<View> views;
     Low low;
     HighBake bake;
+    float highGrown = 0;
     std::vector<CloudTask> tasks;
     CloudFrame cloud;
     CloudLamp lamp;
