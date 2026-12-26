@@ -412,7 +412,7 @@ float cloudJoin(float a,float b,float k) { float h=max(0.,k-abs(a-b))/k; return 
 static const float CLOUD_LOBED=1.6; // Kilometres. Puffs larger than this have no larger lobes.
 float cloudCrest(float r) { return .35*min(r,CLOUD_LOBED); } // The highest lobe on a puff.
 float cloudLobes(float3 air,float r) {
-    return cloud.matter.w*min(r,CLOUD_LOBED)*(cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/4.8,1.).b-.5);
+    return cloud.matter.w*min(r,CLOUD_LOBED)*cloudCrease(cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/4.8,1.).b-.5);
 }
 // Distance to the heaps, how far the nearest has dissolved, and its radius. The sums do not depend on the order of the
 // list, which differs from group to group.
