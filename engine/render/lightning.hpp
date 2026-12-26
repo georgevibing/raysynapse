@@ -214,6 +214,8 @@ struct BoltPath {
     auto& pieces = path.pieces;
     detail::FlashDice dice{f.seed};
     const auto& look = s.look;
+    // Each channel has numbers of its own, so it stays where it is when a game asks for more branches.
+    const auto begin = [&dice, &f](std::uint32_t which) { dice.state = detail::flashMix(f.seed ^ which * 0x9e3779b9u); };
     const auto between = [&dice](double a, double b) { return float(a + (b - a) * dice()); };
     const auto side = [&dice](float up) { return glm::vec3(float(dice() + dice() - 1), float(up * (dice() + dice() - 1)), float(dice() + dice() - 1)); };
     using Line = std::vector<glm::vec3>;
@@ -295,6 +297,7 @@ struct BoltPath {
         const int arms = 2 + int(dice() * 2.4);
         Line whole;
         for (int i = 0; i < arms; ++i) {
+            begin(std::uint32_t(i) + 1);
             const float angle = level + (i == 0 ? 0 : above ? between(-1.2, 1.2) : i == 1 ? between(2.2, 4) : between(.7, 5.6)), length = far * (i == 0 ? 1.f : i == 1 ? between(.45, .9) : between(.2, .5));
             auto arm = broken(middle, middle + length * glm::vec3(std::cos(angle), 0, std::sin(angle)), 45, .3f, .06f);
             for (auto& p : arm)
@@ -337,8 +340,10 @@ struct BoltPath {
     };
     branched(down, 1, 0, 5, 11);
     // Other places that the same flash strikes.
+    begin(1);
     if (dice() < look.forks)
         for (int more = 1 + int(dice() * 2.3); more > 0; --more) {
+            begin(std::uint32_t(more) + 1);
             const auto root = std::size_t(double(down.size() - 1) * (dice() < .35 ? 0. : .5 * dice()));
             const auto angle = float(2 * std::numbers::pi * dice());
             const float left = down[root].y - s.ground, bright = between(.35, .9);

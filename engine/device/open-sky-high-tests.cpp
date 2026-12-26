@@ -183,11 +183,26 @@ void bolts() {
     expect(lines()[0] == 0, "without a line");
     s.look.clouds = 0;
     for (int f = 0; f < 600; ++f)
-        expect(gpu::flashPlaces(s, f / 30., 0).color == glm::vec4(0), "without light on clouds");
+        if (const auto p = gpu::flashPlaces(s, f / 30., 0); p.color.y > 0)
+            expect(p.places[3].w == 0 && p.places[1].w == 1 && p.places[2].w == 1, "without light on clouds, but on rain and ground");
     s.look = {.color = {4, 1, .2f}};
     for (int f = 0; f < 600; ++f)
         if (const auto c = gpu::flashPlaces(s, f / 30., 0).color; c.y > 0)
             expect(c.x > 2 * c.z, "orange lightning");
+    // The air makes a far flash redder, as it does the bolt.
+    const auto seen = [&](float away) {
+        OpenSky sky;
+        auto frame = gpu::skyFrame(sky);
+        frame.eye = {4e5, 60, -4e5, .06f}, frame.clock.w = .5f;
+        gpu::FlashPlaces f;
+        f.color = {1, 1, 1, 0};
+        f.places[0].w = .2f, f.places[4] = {400 + away, 1.5f, -400, .4f}, f.places[5] = {400 + away, 0, -400, 0};
+        return gpu::flashSeen(f, frame, sky.air);
+    };
+    const auto close = seen(.01f), far = seen(40), farther = seen(80);
+    expect(close.y > 0 && std::abs(close.x / close.z / (seen(0).x / seen(0).z) - 1) < .01f, "no color of its own nearby");
+    expect(far.x / far.z > 1.2f * close.x / close.z && farther.x / farther.z > far.x / far.z && farther.x < 1e3f, "redder far away");
+    expect(gpu::flashSeen({}, gpu::skyFrame({}), {}) == glm::vec3(0), "nothing without a flash");
 }
 
 void rain() {

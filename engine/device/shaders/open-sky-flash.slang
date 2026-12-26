@@ -37,8 +37,8 @@ FlashFall flashFall(float3 p,float4 places[6],float wide) {
     o.away=max(1e-4,length(o.to)); o.to/=o.away;
     return o;
 }
-// Lux on a face with the normal n, for each unit of FlashPlaces::color. cloud: what the cloud lets through of the part
-// that shines in it. That part arrives from the whole underside, so it knows no direction.
+// Thousands of lux on a face with the normal n, for each unit of FlashPlaces::color. cloud: what the cloud lets through
+// of the part that shines in it. That part arrives from the whole underside, so it knows no direction.
 float flashOnGround(float3 p,float3 n,float4 places[6],float cloud) {
     float light=0.; float3 near;
     if(places[4].w>0.) {
@@ -50,6 +50,6 @@ float flashOnGround(float3 p,float3 n,float4 places[6],float cloud) {
         }
     }
     [unroll] for(int k=0;k<3;++k) if(places[0].w>0.) light+=places[0].w*flashStretch(p,places[k].xyz,places[k+1].xyz,1.,near)*cloud*(.6+.4*n.y);
-    return light;
+    return light*places[2].w;
 }
 #endif

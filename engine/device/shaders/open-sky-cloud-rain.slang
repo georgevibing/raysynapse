@@ -92,9 +92,12 @@ RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice)
         [loop] for(int i=0;i<=most;++i) {
             float a=(floor(span.x/size)+i)*size, s=a+.5*size, roof;
             if(a>=span.y || left<.01) break;
-            float gone=left*(1.-exp(-size*rainAt(rain,float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s),d.xz*size,foot*s,roof)));
+            float3 p=float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s);
+            float gone=left*(1.-exp(-size*rainAt(rain,p,d.xz*size,foot*s,roof))), light=1.;
             if(gone<=0.) continue;
-            o.flash+=gone*rainFlash(float3(eye.x,h,eye.y),d,a,a+size); left-=gone;
+            // Below clouds that a game keeps darker than the rain, the light begins softly and not at a line.
+            if(lamp.flash[3].w<1.) light=lerp(smoothstep(-.1,.8,cloudBase(p.xz)-p.y),1.,lamp.flash[3].w);
+            o.flash+=gone*light*rainFlash(float3(eye.x,h,eye.y),d,a,a+size); left-=gone;
         }
     }
     return o;

@@ -2,6 +2,7 @@
 // What the light and the draw of lightning need from the CPU. No graphics types in here. See open-sky-flash.slang and
 // open-sky-bolts.slang.
 #include "../render/lightning.hpp"
+#include "open-sky.hpp"
 #include <utility>
 #include <vector>
 
@@ -9,11 +10,11 @@ namespace engine::gpu::detail {
 // The stretches of channel that shine, for the passes that light clouds, rain and ground.
 struct FlashPlaces { // Mirrors CloudLamp::flash in open-sky-cloud-light.slang.
     // Kilometres of the scene, the height above the sea. The first four are the ends of three stretches in the cloud, the
-    // last two of the one below it. w: share of the light of each stretch, brightness of rain beside clouds, nothing twice,
-    // share of the light of the last one, nothing.
+    // last two of the one below it. w: share of the light of each stretch in the cloud, LightningLook::rain, ground and
+    // clouds, share of the light of the stretch below, nothing.
     std::array<glm::vec4, 6> places{};
-    // Of clouds: millions of lux at one metre, at the three wavelengths of the sky. The picture of the clouds is
-    // multiplied by it.
+    // Thousands of lux at one kilometre, at the three wavelengths of the sky. All that the shaders say about the light of
+    // a flash is multiplied by it.
     glm::vec4 color{0};
 };
 [[nodiscard]] inline glm::dvec3 flashWaves(const render::Storm& s) {
@@ -28,9 +29,27 @@ struct FlashPlaces { // Mirrors CloudLamp::flash in open-sky-cloud-light.slang.
     for (std::size_t i = 0; i < 4; ++i)
         f.places[i] = place(l.inside[i]);
     f.places[4] = place(l.base), f.places[5] = place(l.foot);
-    f.places[0].w = l.within / 3, f.places[1].w = s.look.clouds > 0 ? s.look.rain / s.look.clouds : 0, f.places[4].w = l.below;
-    f.color = glm::vec4(flashWaves(s) * (double(l.intensity) * s.look.clouds / 1e9), 0);
+    f.places[0].w = l.within / 3, f.places[1].w = s.look.rain, f.places[2].w = s.look.ground, f.places[3].w = s.look.clouds, f.places[4].w = l.below;
+    f.color = glm::vec4(flashWaves(s) * (double(l.intensity) / 1e9), 0);
     return f;
+}
+// What the picture gets for one unit in the third number of the places of the clouds: the colours of the scene, with
+// exposure. That number has lost the green light that the air takes. Red comes further and blue less far. All of a flash
+// is about equally far away, so one look at the air will do.
+[[nodiscard]] inline glm::vec3 flashSeen(const FlashPlaces& f, const SkyFrame& sky, const render::SkyAir& air) {
+    if (!(f.color.y > 0 || f.color.x > 0 || f.color.z > 0))
+        return {0, 0, 0};
+    const glm::dvec3 eye{sky.eye.x / 1000., std::max(0.f, sky.eye.w), sky.eye.z / 1000.};
+    const glm::dvec3 to = (f.places[4].w > 0 ? glm::dvec3(f.places[4]) : .5 * (glm::dvec3(f.places[1]) + glm::dvec3(f.places[2]))) - eye;
+    const auto numbers = render::detail::airNumbers(air);
+    glm::dvec3 loss{0};
+    for (int i = 0; i < 8; ++i)
+        loss += render::detail::airAt(numbers, std::max(0., eye.y + to.y * (i + .5) / 8)).loss * (glm::length(to) / 8);
+    const glm::dvec3 light = glm::dvec3(f.color) * glm::exp(loss.y - loss);
+    glm::vec3 seen;
+    for (int i = 0; i < 3; ++i)
+        seen[i] = float(std::max(0., glm::dot(glm::dvec3(sky.own[std::size_t(i)]), light)) * sky.clock.w);
+    return seen;
 }
 
 struct BoltPiece {

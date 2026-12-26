@@ -244,7 +244,15 @@ void path() {
         };
         branches += far(bolt);
         s.look.branches = 0;
-        bare += far(boltPath(s, f));
+        const auto plain = boltPath(s, f);
+        bare += far(plain);
+        std::vector<glm::vec3> with, without; // The channels alone.
+        for (const auto& piece : all)
+            if (piece.main)
+                with.push_back(piece.to);
+        for (const auto& piece : plain.pieces)
+            without.push_back(piece.to);
+        expect(with == without, "the channels stay where they are");
         s.look.branches = 1, s.look.reach = .4f;
         near += far(boltPath(s, f));
         s.look.reach = 2;
