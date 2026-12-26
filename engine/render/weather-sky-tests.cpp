@@ -1,4 +1,4 @@
-#include "engine/render/weather-sky.hpp"
+#include "weather-sky.hpp"
 
 #include <iostream>
 

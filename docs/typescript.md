@@ -61,6 +61,27 @@ renderer.setQuality('medium');
 
 The options are those of C++, so [the feature guides](features.md) hold here too: `Effects::fog` there is `renderer.effects.fog` here. `low`, `medium` and `high` are the levels of the [C++ starter](../examples/starter/README.md). `'auto'`, the default, picks one for the device and goes lower when frames take too long.
 
+### Set the sky and the weather
+
+```ts
+const { openSky, weather } = renderer.effects;
+openSky.tier = 'medium';
+renderer.placeSky({ latitude: 47, longitude: 8 }, { year: 2026, month: 6, day: 21, hour: 17.5 }); // Universal time.
+renderer.skyFollowsWeather = true; // Rain closes the clouds and takes the hard sun away.
+weather.precipitation = 8; // Millimetres an hour. Snow below about one degree.
+weather.temperature = 9;
+weather.wind = [4, 1];
+
+let clock = 0;
+renderer.start((seconds) => {
+  weather.seconds = clock += seconds; // Drops and clouds stand still without it.
+  renderer.settleGround(seconds); // Streets get wet, dry again and gather snow.
+});
+console.log(renderer.inspectWeather()); // What does not go together, in plain words.
+```
+
+[A sky with weather](open-sky.md) and [Weather](weather.md) explain the fields. `object.weathers = false` keeps somebody indoors dry. Keys over time and moving fronts are C++ only. Change the numbers yourself instead.
+
 ### Follow, blend and film
 
 Set `renderer.camera` yourself. Or offer cameras, and the one with the highest priority has the picture.
