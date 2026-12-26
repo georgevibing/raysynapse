@@ -71,6 +71,31 @@ With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set
 
 `view` points from the surface to the camera. `lit` is linear light already multiplied by the exposure, before fog and tone mapping. A white unlit surface at an exposure of 2 arrives as 2. Compare it with values you scale the same way.
 
+### Look behind the surface
+
+Ask for what stands behind a pixel, for water that gets darker with depth, foam, heat haze, a force field or a soft edge. Call either function.
+
+```hlsl
+float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit) {
+    Behind seen = behindAlong(refract(-view, s.normal, 1 / 1.33), 4); // As water bends it, 4 metres far.
+    return lit + seen.color * exp(-seen.distance * float3(1, .3, .2)); // Red goes first.
+}
+```
+
+| Call | What it finds |
+| --- | --- |
+| `behind(offset, blur)` | What stands behind this pixel. `offset` looks beside it, right and up, and `blur` softens the colour. Both are parts of the picture's height, so .02 is a fiftieth. Leave out what you do not need |
+| `behindAlong(direction, metres, blur)` | What a ray meets that leaves the surface in this world direction. One that meets nothing within `metres` goes on straight to what shows at its end |
+
+| `Behind` | Meaning |
+| --- | --- |
+| `color` | Its light, in the units of `lit` |
+| `distance` | Metres from the surface to it, along the ray with `behindAlong`. `BEHIND_FAR`, 65504, for the sky |
+| `depth` | Metres that it lies below the surface, straight down. `saturate(1 - behind().depth / .1)` is a line of foam ten centimetres deep |
+| `position` | Its place in the world |
+
+Both work in `materialSurface` too, so foam takes light and shadow like any colour. What stands in front of the surface never shows in it. In a shadow pass everything is far away and black. Set `blend` on the material of water, or its ground lies in shadow. See the [lake recipe](recipes/clear-water.md).
+
 ### Move the surface
 
 Add a third function to move vertices on the GPU, for water, cloth in the wind, a pulse or a squash. It is optional. A file without it compiles exactly as before.
@@ -95,9 +120,8 @@ material.parameters = {.25f, 3.1416f, 3, 0};
 material.displacement = .25f; // In mesh units, like the function. Culling and shadows grow by it.
 ```
 
-- **Units.** The function works in mesh space, in the units the mesh was authored in, before the draw's world transform. Declare `Material::displacement` in the same units, from 0 to 10000. A model drawn at a scale of 0.01, such as a file in centimetres, needs its reach and lengths divided by 0.01 to move by metres. The [starter's looks.hpp](../examples/starter/template/looks.hpp) converts its numbers with the model's scale.
-- **Bounds.** Culling and shadows use the world bounds grown by the declared reach times the draw's largest stretch. A policy can add to `DrawStyle::padding`, which starts at that world value.
-- **Keep the surface closed.** A hard edge, a UV seam or the join between two parts stores the same position twice. Derive the offset from `position`, `time` and `parameters` only. An offset along `normal` or from `uv` opens a crack at every such seam.
+- **Units.** The function works in the units of the mesh, before the draw's world transform. Declare `Material::displacement` in the same units, from 0 to 10000. A model drawn at a scale of 0.01 needs its reach and lengths divided by 0.01 to move by metres, as in the [starter's looks.hpp](../examples/starter/template/looks.hpp).
+- **Keep the surface closed.** Derive the offset from `position`, `time` and `parameters` only. An offset along `normal` or from `uv` opens a crack at every hard edge and seam.
 - **Keep the normal yourself.** `MaterialVertex` starts with the posed `position`, `normal` and `tangent`. Change them in mesh space. The engine does not recompute the normal. [wobble.slang](../examples/starter/template/shaders/wobble.slang) shows how to turn it with the shape.
 - **Every pass sees the same shape.** The function runs after skinning and morphs. Shadows and motion vectors follow the moved surface.
 
@@ -111,12 +135,13 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 
 ## Cost
 
-- **Programs.** Every shader adds its own GPU programs. A save can exceed two seconds. A browser game waits only for the shaders that its scene shows at the start and compiles the others behind the game. If a new model needs one too soon, the page can stand still for about two seconds. To avoid that, keep one model with that shader in the scene from the start.
-- **Later visits.** The browser stores finished programs, and programs that nothing draws can push out the ones a visit needs. If no material changes its `shader`, `blend` or `doubleSided` in play, set `Quality::fixedMaterials`. The browser then compiles only what the scene draws. In one flight with six shaders a later visit started after 1.5 s instead of 4. A combination that appears after all still draws, and the page can stand still for about two seconds. [Measurements](progress.md#start-a-later-visit-sooner).
+- **Programs.** Every shader adds its own GPU programs. A save can exceed two seconds. A browser game waits only for the shaders that its scene shows at the start. If a new model needs another too soon, the page can stand still for about two seconds. Keep one model with that shader in the scene from the start.
+- **Later visits.** If no material changes its `shader`, `blend` or `doubleSided` in play, set `Quality::fixedMaterials`. The browser then compiles and stores only what the scene draws. In one flight with six shaders a later visit started after 1.5 s instead of 4. [Measurements](progress.md#start-a-later-visit-sooner).
+- **Looking behind.** A view that shows such a surface copies its solid scene once. [Glass](surfaces.md#glass-cloth-and-brushed-metal) shares the copy. It takes about 15 bytes a pixel, 30 MB at 1920 × 1080. Other views copy nothing. `behindAlong` reads some 20 pixels, `behind` far fewer. [Measurements](progress.md#look-behind-a-surface).
 - **Stock programs.** A Pipeline without moving shaders keeps its stock programs and output.
 - **Holes.** The GPU skips the hidden parts of a surface before your shader runs, unless its file or one it includes says `discard`. To keep this, cut holes with `s.alpha` and set `cutoff` on the material. In the browser this covers materials without a `cutoff`, on Apple and NVIDIA GPUs, and on Apple GPUs only shaders without a vertex function. [Measurements](progress.md#skip-hidden-surfaces-with-your-own-shaders).
 - **Shadow pages.** Cached shadow pages redraw when the parameters, material factors or map indices change. Maps replaced with `setMaterialMaps` redraw them too.
-- **Moving surfaces.** A moving draw runs the function twice in the camera pass and once in each shadow pass. While its time or parameters change, the shadow pages its padded bounds touch redraw every frame. Pages it cannot reach stay cached. A draw whose shader stays on the same time and parameters redraws nothing. In the starter, a wobbling robot redraws the pages around it, the same as a walking one.
+- **Moving surfaces.** A moving draw runs the function twice in the camera pass and once in each shadow pass. While its time or parameters change, the shadow pages around it redraw every frame.
 
 ## Limits
 
@@ -124,7 +149,10 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 - **Unsupported combinations.** The Pipeline rejects `Quality::shaders` together with ray tracing, the sky atmosphere, sample-rate cutouts, joint filtering or the experimental lighting options. `Quality::computeBend` cannot be combined with a moving shader. The message names the conflict.
 - **16 shaders.** Names take lowercase letters, digits and underscores, up to 32 characters. `Quality::lobes` uses one of the 16 slots, so a pipeline with lobes takes at most 15 host shaders.
 - **Reserved name.** `terrain_layers` is the engine's [terrain layer program](terrain.md#layers). `engine_stage_material` refuses it. Stage it with `engine_stage_terrain_layers`.
-- **Lobes.** A material with both `shader` and [lobes](surfaces.md#glass-cloth-and-brushed-metal) draws your shader without its glass, sheen or specular, so a game can switch a cloth or glass model to a host look and back. The brush direction in `Instance.detail.xy` is shared: glTF anisotropy and the library brush both write it, and your shader can read it there.
+- **Lobes.** A material with both `shader` and [lobes](surfaces.md#glass-cloth-and-brushed-metal) draws your shader without its glass, sheen or specular, so a game can switch a cloth or glass model to a host look and back.
+- **Only the solid scene lies behind.** `behind` finds solid surfaces and the fire behind them, not glass, smoke in front or other blended surfaces. A blended surface and glass find a solid one that looks behind itself. Two solid ones do not find each other.
+- **What the picture does not show is a guess.** Behind an object and past the edge of the picture the colour comes from beside it. A strong bend can show a faint edge around a post in deep water. With the eye a hand above the water it smears what the lower edge cuts off, so pass fewer `metres` there.
+- **Mirrored views.** In a [flat mirror](reflections.md) a solid surface draws as if nothing lay behind it, and a blended one is left out.
 - **Shadow passes have no view direction.** `position` and `normal` in a shadow pass describe the same surface point. The view direction is not available there, so a camera-dependent `discard` is not supported. For a hole that follows the player use [cutaways](cutaways.md).
 - **Fine normal maps.** `Effects::filterNormals` still softens them, but the extra pass that averages sun highlights inside a pixel runs only on the stock surface. Very fine maps can sparkle more.
 - **Picking uses the rest shape.** So do [`game::Picker`](gameplay.md) and the CPU bounds. For a hit that follows the surface, evaluate the same offset on the CPU at the hit point, or move a separate collision shape on the CPU.
@@ -144,8 +172,9 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 | A CMake warning that the source defines `materialVertex` | Add `VERTEX` to `engine_stage_material`. Without it the function is not run |
 | A CMake error that the source has no `materialVertex` | Define the function, or remove `VERTEX` |
 
-- **A moving surface pops out of view or loses its shadow.** It moves further than `Material::displacement` declares, which is a host error. To see the declared reach, draw the padded bounds with [debug lines](draw-tools.md): `lines.box(draw.minimum - reach, draw.maximum + reach, node.world, colour, 2)`, with `reach` in mesh units as declared. A surface that leaves the box has a reach that is too small.
-- **A moved surface cracks at its seams.** The offset depends on `normal` or `uv`. Derive it from `position`, `time` and `parameters` only.
+- **The water is black.** Nothing solid lies behind it, or the shader multiplies by a distance of `BEHIND_FAR`. Give the lake a bed.
+- **The ground under the water is dark.** The water throws a shadow. Set `blend` on its material.
+- **A moving surface pops out of view or loses its shadow.** It moves further than `Material::displacement` declares, which is a host error. Declare more.
 - **After a teleport or a time jump.** Set `ViewInput::cut` when you teleport the camera or jump the time. Use a changed history stamp to invalidate a surface when its material jumps.
 - **Turn it off.** Leave `Quality::shaders` empty. The output is then identical to a build without it.
 

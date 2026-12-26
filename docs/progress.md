@@ -2,6 +2,29 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Look behind a surface
+
+26 December 2026 · [Surface shaders](shaders.md#look-behind-the-surface), [lake recipe](recipes/clear-water.md) · Chromium WebGPU · MacBook Air M5
+
+**Outcome.** A surface shader can ask for the colour, distance, depth and place of the solid scene behind it. A game can now have water that shows its ground and foams at the shore, heat haze and soft edges with a shader of its own. Before this only glass saw what lies behind it.
+
+**Checks.** `kit-check --behind` compares 91 pairs of pictures. In most of them one picture asks and the other works out the same answer from known planes, or has no surface there at all. They agree within the limits set beforehand: 1 to 4 steps of 255, and up to 1500 colour values at edges where four samples or frames are averaged. All 346 programs that the same build had before are the same byte for byte, so a game without such a shader draws and loads as it did. `--options` allows such a surface beside every option it tried, and `--clusters` draws the same picture through one.
+
+**Time on the graphics card** at 1920 × 1080 at High, with the lake of the recipe over about half of the picture. Other programs were running, so take these as a rough size.
+
+| Part | ms |
+|---|---:|
+| Copy of the scene | 0.17 to 0.36 |
+| Distances | 0.07 |
+| The lake, without looking behind it | 8.5 to 8.6 |
+| The lake as in the recipe | 9.4 to 11.3 |
+
+Most of the cost is the light on a large see-through surface, and not the look behind it.
+
+**What a look showed.** A first version shifted the picture by the depth at the pixel itself. Things under water then showed twice. The ray now follows the picture. Two later versions guessed what lies behind an object from its own side and left dark or pale columns above it. The third takes the surface beside the edge. A faint column is left above things in deep water, and a camera a hand above the water smears what the lower edge of the picture cuts off.
+
+**Not run.** Direct3D 12. Its programs compile to HLSL here and were read, and its C++ was not compiled on this machine.
+
 ## Make small changes to a scene cheap
 
 26 December 2026 · [`Pipeline::edit`](../engine/device/README.md#edit-a-scene-under-its-pipeline), used by every [stage](stage.md) · D3D12 and Chromium WebGPU · RTX 4090 at 960 × 540 · [How it works](engineering/how-it-works.md#load-and-spawn-models)

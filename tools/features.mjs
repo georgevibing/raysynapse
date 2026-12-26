@@ -37,6 +37,7 @@ const rows = [
   ['Hair and fur','hair','With data','','A longer light step and sixteen shadow texels per light with shadow pages where hair shows. No pass or image. Elsewhere a brushed surface draws.','Two highlights and light through strands','Two highlights and light through strands'],
   ['Transmit glass, shade cloth and brush metal','surfaces#glass-cloth-and-brushed-metal','With data','Q.lobes E.disableLobes','Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5.'],
   ['Displace a surface','shaders','Opt-in, staged by starter','Q.shaders','Stage the vertex program and bound displacement. Extra camera and shadow programs. Saves can exceed 2 s.'],
+  ['Look behind a surface','shaders#look-behind-the-surface','Opt-in','','For water, haze and soft edges in your own shaders. One copy of the solid scene in views that show one, which glass shares, about 15 bytes a pixel. It finds solid surfaces alone.'],
   ['Paint pictures that surfaces read','painted-pictures','Opt-in','Q.hostPictures P.paint','Footprints, soot or a fog of war at one cost however many. 1 or 4 bytes a texel. Two pictures, for your own surface shaders alone.'],
   ['Start later visits sooner','shaders','Opt-in','Q.fixedMaterials','Materials must keep their shader, blending and sides. A new combination can hold the page for seconds.','No effect','Yes'],
   ['Shade pixels and update fields','fields','Experimental','Q.field Q.resolve E.resolve','Supply Slang for the primary view. Storage scales with field records and uploaded images.'],
