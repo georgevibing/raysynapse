@@ -3,6 +3,7 @@
 // Ray-traced shadows of the D3D12 Pipeline, with Quality::rayShadows only. Compute between the depth of a view
 // and its colour, like contact-shadows.hpp, and the shade lies in the same words. See shaders/ray-shadows.slang.
 
+#include "../lost-device.hpp"
 #include "../ray-shadows.hpp"
 #include "../output.hpp"
 #include "../../render/shadow-pages.hpp"
@@ -14,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace engine::gpu::d3d12 {
 
@@ -41,6 +43,7 @@ class RayScene {
     struct Mesh {
         std::uint64_t key = 0;
         std::uint32_t first = 0, count = 0, uses = 0; // Its triangles in Scene::indices, and how many draws have it.
+        std::uint32_t low = 0, high = 0;              // Its first and last vertex when the tree was built.
         GpuAddress tree = 0;                          // None until a frame has built it.
         Resource home;                                // Where the tree lies, with others of its batch.
         UINT64 bytes = 0, refit = 0;                  // Of the tree, and of the memory to follow a pose.
@@ -61,6 +64,24 @@ class RayScene {
         UINT64 serial = UNSENT;
         Resource memory;
     };
+    // Trees that this frame builds, with their memory.
+    struct Lot {
+        std::vector<unsigned> some;
+        std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> shapes;
+        std::vector<UINT64> places, rooms;
+        Resource loose, space, sizes, back;
+    };
+    // Everything that a frame needs is there before its list opens. What fails then costs no more than the rays.
+    struct Plan {
+        bool settles = false;
+        std::vector<UINT64> sizes; // Of the oldest batch, packed.
+        Resource tight;
+        Lot still, animated;
+    };
+    struct Sheet { // The objects as the card reads them, and the frame that read them last.
+        Resource memory;
+        UINT64 serial = 0;
+    };
     struct Cut { // Of an object whose texture has holes. See shaders/ray-shadows.slang.
         std::uint32_t first = 0, map = 0;
         float least = 0; // The smallest alpha that stops light.
@@ -77,10 +98,12 @@ class RayScene {
     std::vector<Cut> cuts, heldCuts;
     std::vector<unsigned> owners; // The mesh of every object.
     Resource top, scratch, refits;
-    std::array<Resource, FRAME_COUNT> upload;
-    std::array<UINT64, FRAME_COUNT> serials{};
-    std::size_t cursor = 0, room = 0, turn = 0;
+    std::vector<Sheet> sheets; // As many as frames and views need, so that none waits for the card.
+    std::size_t cursor = 0, next = 0, room = 0, turn = 0;
+    Plan plan;
+    unsigned rest = 0; // Frames until memory is asked for again, after there was none.
     bool remap = true, holes = false, wrote = false;
+    bool fresh = false; // A tree changed since the one over all objects was built. A new one can lie where an old one did.
 
     void drop(Resource memory) {
         if (memory)
@@ -92,6 +115,7 @@ class RayScene {
         mesh.tree = 0, mesh.bytes = 0;
         ++mesh.version;
     }
+    // The count of vertices has to stay the same while a tree follows a pose, whatever else the scene takes in.
     D3D12_RAYTRACING_GEOMETRY_DESC shape(const Geometry& geometry, const Mesh& mesh) const {
         D3D12_RAYTRACING_GEOMETRY_DESC d{};
         d.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
@@ -100,7 +124,7 @@ class RayScene {
         t.IndexFormat = DXGI_FORMAT_R32_UINT;
         t.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
         t.IndexCount = mesh.count;
-        t.VertexCount = UINT(geometry.vbv.SizeInBytes / sizeof(render::Vertex));
+        t.VertexCount = mesh.high + 1;
         t.IndexBuffer = geometry.ibv.BufferLocation + UINT64(mesh.first) * sizeof(std::uint32_t);
         t.VertexBuffer = {geometry.vbv.BufferLocation + offsetof(render::Vertex, position), sizeof(render::Vertex)};
         return d;
@@ -154,99 +178,162 @@ class RayScene {
         remap = false;
     }
 
+    void lay(Context& context, const render::Scene& scene, const Geometry& geometry, Lot& lot) {
+        if (lot.some.empty())
+            return;
+        UINT64 result = 0, staging = 0;
+        for (const auto i : lot.some) {
+            auto& mesh = meshes[i];
+            const auto [low, high] = std::ranges::minmax(std::span(scene.indices).subspan(mesh.first, mesh.count));
+            mesh.low = low, mesh.high = high;
+            lot.shapes.push_back(shape(geometry, mesh));
+            const auto in = inputs(mesh, lot.shapes.back());
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO need{};
+            context.gpu->GetRaytracingAccelerationStructurePrebuildInfo(&in, &need);
+            lot.places.push_back(result), lot.rooms.push_back(staging);
+            result += aligned(need.ResultDataMaxSizeInBytes), staging += aligned(need.ScratchDataSizeInBytes);
+            // One of the bodies is built again in full each frame.
+            mesh.refit = aligned((std::max)(need.ScratchDataSizeInBytes, need.UpdateScratchDataSizeInBytes));
+        }
+        lot.places.push_back(result);
+        lot.loose = context.buffer(result, TREE, LOCAL, L"New ray trees", UAV);
+        lot.space = context.buffer(staging, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray tree staging", UAV);
+        if (meshes[lot.some.front()].body)
+            return;
+        const auto bytes = lot.some.size() * 8;
+        lot.sizes = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray tree sizes", UAV);
+        lot.back = context.buffer(bytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Ray tree sizes");
+    }
+    // Takes the memory for update().
+    void reserve(Context& context, const render::Scene& scene, const Geometry& geometry, bool traces) {
+        if (!batches.empty() && batches.front().serial != UNSENT && context.finished(batches.front().serial)) {
+            const auto& batch = batches.front();
+            plan.settles = true;
+            plan.sizes.resize(batch.parts.size());
+            {
+                const Mapping map(*batch.back.Get(), {0, plan.sizes.size() * 8});
+                std::memcpy(plan.sizes.data(), map.data(), plan.sizes.size() * 8);
+            }
+            UINT64 bytes = 0;
+            for (std::size_t i = 0; i < plan.sizes.size(); ++i)
+                if (meshes[batch.parts[i].mesh].version == batch.parts[i].version)
+                    bytes += aligned(plan.sizes[i]);
+            if (bytes)
+                plan.tight = context.buffer(bytes, TREE, LOCAL, L"Ray trees", UAV);
+        }
+        // Without the first one a mesh with more than a frame affords would never come.
+        UINT64 sum = 0;
+        for (const auto i : wanted) {
+            const auto count = meshes[i].count / 3;
+            if (sum && sum + count > BUDGET)
+                continue;
+            sum += count;
+            (meshes[i].body ? plan.animated : plan.still).some.push_back(i);
+        }
+        lay(context, scene, geometry, plan.still);
+        lay(context, scene, geometry, plan.animated);
+        if (!traces)
+            return;
+        UINT64 staging = 0;
+        for (const auto i : bodies)
+            staging += meshes[i].tree ? meshes[i].refit : 0;
+        if (staging && (!refits || refits->GetDesc().Width < staging)) {
+            auto more = context.buffer(staging + staging / 4, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray trees that follow", UAV);
+            drop(std::exchange(refits, std::move(more)));
+        }
+        if (objects.size() > room || !top) {
+            const auto size = (std::max)(objects.size() + objects.size() / 2, std::size_t(64));
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS most = over();
+            most.NumDescs = UINT(size);
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes{};
+            context.gpu->GetRaytracingAccelerationStructurePrebuildInfo(&most, &sizes);
+            auto tree = context.buffer(sizes.ResultDataMaxSizeInBytes, TREE, LOCAL, L"Ray tree of all objects", UAV);
+            auto space = context.buffer(sizes.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray tree staging", UAV);
+            auto sheet = objectsFor(context, size);
+            drop(std::exchange(top, std::move(tree))), drop(std::exchange(scratch, std::move(space)));
+            for (auto& one : sheets)
+                drop(std::move(one.memory));
+            sheets.clear();
+            sheets.push_back({std::move(sheet)});
+            room = size, next = cursor = 0, fresh = true;
+            return;
+        }
+        for (next = 0; next < sheets.size(); ++next)
+            if (context.finished(sheets[next].serial))
+                return;
+        sheets.push_back({objectsFor(context, room)});
+    }
+    static Resource objectsFor(Context& context, std::size_t count) {
+        return context.buffer(count * (sizeof(D3D12_RAYTRACING_INSTANCE_DESC) + sizeof(Cut)), D3D12_RESOURCE_STATE_GENERIC_READ,
+                              D3D12_HEAP_TYPE_UPLOAD, L"Ray objects");
+    }
+    static D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS over() {
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
+        in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+        in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        return in;
+    }
+
     // The trees of one batch, each as small as it can be, once the card has finished them.
-    void settle(Context& context, List& list) {
-        if (batches.empty() || batches.front().serial == UNSENT || !context.finished(batches.front().serial))
+    void settle(List& list) {
+        if (!plan.settles)
             return;
         auto batch = std::move(batches.front());
         batches.erase(batches.begin());
-        std::vector<UINT64> sizes(batch.parts.size());
-        {
-            const Mapping map(*batch.back.Get(), {0, sizes.size() * 8});
-            std::memcpy(sizes.data(), map.data(), sizes.size() * 8);
-        }
-        UINT64 bytes = 0;
-        for (std::size_t i = 0; i < sizes.size(); ++i)
-            if (meshes[batch.parts[i].mesh].version == batch.parts[i].version)
-                bytes += aligned(sizes[i]);
-        if (bytes) {
-            const auto tight = context.buffer(bytes, TREE, LOCAL, L"Ray trees", UAV);
-            UINT64 at = tight->GetGPUVirtualAddress();
-            for (std::size_t i = 0; i < sizes.size(); ++i) {
+        if (plan.tight) {
+            UINT64 at = plan.tight->GetGPUVirtualAddress();
+            for (std::size_t i = 0; i < plan.sizes.size(); ++i) {
                 auto& mesh = meshes[batch.parts[i].mesh];
                 if (mesh.version != batch.parts[i].version)
                     continue;
                 list.CopyRaytracingAccelerationStructure(at, mesh.tree, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
-                mesh.tree = at, mesh.home = tight, mesh.bytes = aligned(sizes[i]);
+                mesh.tree = at, mesh.home = plan.tight, mesh.bytes = aligned(plan.sizes[i]);
                 at += mesh.bytes;
             }
-            order(list, tight.Get());
+            order(list, plan.tight.Get());
+            fresh = true;
         }
         drop(std::move(batch.loose));
     }
 
-    void build(Context& context, List& list, const Geometry& geometry, std::span<const unsigned> some) {
-        if (some.empty())
+    void build(List& list, Lot& lot) {
+        if (lot.some.empty())
             return;
-        std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> shapes(some.size());
-        std::vector<UINT64> places(some.size()), rooms(some.size());
-        UINT64 result = 0, staging = 0;
-        for (std::size_t i = 0; i < some.size(); ++i) {
-            auto& mesh = meshes[some[i]];
-            shapes[i] = shape(geometry, mesh);
-            const auto in = inputs(mesh, shapes[i]);
-            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO need{};
-            context.gpu->GetRaytracingAccelerationStructurePrebuildInfo(&in, &need);
-            places[i] = result, rooms[i] = staging;
-            mesh.bytes = aligned(need.ResultDataMaxSizeInBytes);
-            // One of the bodies is built again in full each frame.
-            mesh.refit = aligned((std::max)(need.ScratchDataSizeInBytes, need.UpdateScratchDataSizeInBytes));
-            result += mesh.bytes, staging += aligned(need.ScratchDataSizeInBytes);
-        }
-        auto loose = context.buffer(result, TREE, LOCAL, L"New ray trees", UAV);
-        auto space = context.buffer(staging, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray tree staging", UAV);
         Batch batch;
-        const bool still = !meshes[some.front()].body;
-        if (still) {
-            batch.sizes = context.buffer(some.size() * 8, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray tree sizes", UAV);
-            batch.back = context.buffer(some.size() * 8, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Ray tree sizes");
-        }
-        for (std::size_t i = 0; i < some.size(); ++i) {
-            auto& mesh = meshes[some[i]];
+        const bool still = lot.sizes != nullptr;
+        for (std::size_t i = 0; i < lot.some.size(); ++i) {
+            auto& mesh = meshes[lot.some[i]];
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
-            desc.Inputs = inputs(mesh, shapes[i]);
-            desc.DestAccelerationStructureData = mesh.tree = loose->GetGPUVirtualAddress() + places[i];
-            desc.ScratchAccelerationStructureData = space->GetGPUVirtualAddress() + rooms[i];
+            desc.Inputs = inputs(mesh, lot.shapes[i]);
+            desc.DestAccelerationStructureData = mesh.tree = lot.loose->GetGPUVirtualAddress() + lot.places[i];
+            desc.ScratchAccelerationStructureData = lot.space->GetGPUVirtualAddress() + lot.rooms[i];
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC ask{
-                still ? batch.sizes->GetGPUVirtualAddress() + 8 * i : 0, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE};
+                still ? lot.sizes->GetGPUVirtualAddress() + 8 * i : 0, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE};
             list.BuildRaytracingAccelerationStructure(&desc, still, still ? &ask : nullptr);
-            mesh.home = loose, mesh.behind = false;
+            mesh.home = lot.loose, mesh.bytes = lot.places[i + 1] - lot.places[i], mesh.behind = false;
             ++mesh.version;
-            batch.parts.push_back({some[i], mesh.version, places[i]});
+            batch.parts.push_back({lot.some[i], mesh.version, lot.places[i]});
         }
-        order(list, loose.Get());
-        drop(std::move(space));
+        order(list, lot.loose.Get());
+        fresh = true;
+        drop(std::move(lot.space));
         if (!still)
             return;
-        transition(list, *batch.sizes.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        list.CopyResource(batch.back.Get(), batch.sizes.Get());
-        batch.loose = std::move(loose);
+        transition(list, *lot.sizes.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list.CopyResource(lot.back.Get(), lot.sizes.Get());
+        batch.loose = std::move(lot.loose), batch.sizes = std::move(lot.sizes), batch.back = std::move(lot.back);
         batches.push_back(std::move(batch));
     }
 
     // Trees of animated draws follow the pose. A tree that only follows gets slower, so one a frame is built again.
-    bool pose(Context& context, List& list, const Geometry& geometry) {
-        UINT64 staging = 0;
+    bool pose(List& list, const Geometry& geometry) {
         std::vector<unsigned> some;
         for (const auto i : bodies)
             if (meshes[i].tree && meshes[i].behind)
-                some.push_back(i), staging += meshes[i].refit;
+                some.push_back(i);
         if (some.empty())
             return false;
-        if (!refits || refits->GetDesc().Width < staging) {
-            drop(std::move(refits));
-            refits = context.buffer(staging + staging / 4, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray trees that follow", UAV);
-        }
         ++turn;
         order(list, nullptr); // The frame before may still trace them.
         UINT64 at = refits->GetGPUVirtualAddress();
@@ -275,12 +362,12 @@ class RayScene {
     struct Look {
         bool ready = false;  // The trees of all casters are there when this frame traces.
         bool mapped = false; // Some casters are in the shadow maps alone, so those count as well.
-        bool full = false;   // The trees would take more than half of the memory that is free.
+        bool full = false;   // The trees would take more than half of the memory that is free, or found none.
     };
     enum class Caster { rays, maps, none };
     // After every edit, with the size of the scene before it.
     void edited(const render::SceneEdit& change, std::size_t vertices, std::size_t indices, const render::Scene& scene) {
-        remap = true;
+        remap = true, rest = 0;
         const auto touches = [](std::span<const render::SceneEdit::Range> ranges, std::uint64_t first, std::uint64_t end) {
             for (const auto& r : ranges)
                 if (r.first < end && std::uint64_t(r.first) + r.count > first)
@@ -288,19 +375,13 @@ class RayScene {
             return false;
         };
         const bool moved = touches(change.vertices, 0, vertices), other = touches(change.indices, 0, indices);
-        if (!moved && !other)
+        if (!moved && !other && scene.vertices.size() >= vertices)
             return;
-        for (auto& mesh : meshes) {
-            if (!mesh.count || !mesh.tree || std::uint64_t(mesh.first) + mesh.count > scene.indices.size())
-                continue;
-            bool changed = other && touches(change.indices, mesh.first, std::uint64_t(mesh.first) + mesh.count);
-            if (!changed && moved && !mesh.body) {
-                const auto [low, high] = std::ranges::minmax(std::span(scene.indices).subspan(mesh.first, mesh.count));
-                changed = touches(change.vertices, low, std::uint64_t(high) + 1);
-            }
-            if (changed)
+        for (auto& mesh : meshes)
+            if (mesh.tree && ((other && touches(change.indices, mesh.first, std::uint64_t(mesh.first) + mesh.count)) ||
+                              (moved && !mesh.body && touches(change.vertices, mesh.low, std::uint64_t(mesh.high) + 1)) ||
+                              mesh.high >= scene.vertices.size()))
                 forget(mesh);
-        }
     }
     // The animated vertices changed, whether or not this view traces.
     void posed() {
@@ -308,7 +389,7 @@ class RayScene {
             mesh.behind |= mesh.body;
     }
     [[nodiscard]] GpuAddress address() const { return top->GetGPUVirtualAddress(); }
-    [[nodiscard]] GpuAddress cutAddress() const { return upload[cursor]->GetGPUVirtualAddress() + room * sizeof(D3D12_RAYTRACING_INSTANCE_DESC); }
+    [[nodiscard]] GpuAddress cutAddress() const { return sheets[cursor].memory->GetGPUVirtualAddress() + room * sizeof(D3D12_RAYTRACING_INSTANCE_DESC); }
     [[nodiscard]] bool cutouts() const { return holes; }
     [[nodiscard]] UINT64 bytes() const {
         UINT64 all = top ? top->GetDesc().Width : 0;
@@ -323,15 +404,19 @@ class RayScene {
         return all;
     }
 
-    // What throws shadows in this view. Before the frame opens its list. `kind` says who holds a draw: the
+    // What throws shadows in this view, and the memory for it. Before the frame opens its list. `kind` says who holds a draw: the
     // maps where it has another shape on screen than in Scene::indices, and nobody where light goes through it.
     // `memory` tells how many bytes are free. It is asked only while trees are missing.
     Look look(Context& context, const render::Scene& scene, const Geometry& geometry, std::span<const render::Instance> instances,
               std::span<const render::shadows::State> casters, unsigned packed, const auto& kind, const auto& memory) {
-        std::erase_if(old, [&](const Old& o) { return o.serial != UNSENT && context.finished(o.serial); });
         if (remap)
             follow(scene);
+        plan = {};
         objects.clear(), cuts.clear(), owners.clear(), wanted.clear(), bodies.clear();
+        if (rest) {
+            --rest;
+            return {.full = true};
+        }
         for (auto& mesh : meshes)
             mesh.wanted = false;
         holes = false;
@@ -368,7 +453,9 @@ class RayScene {
             o.InstanceID = id;
             o.InstanceMask = 1;
             // Rays tell the two sides of a triangle apart only where they start inside a body. ray-shadows.slang, blocked.
-            o.Flags = cut ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
+            // They go by the order of the corners before the object is placed, and a mirrored copy has it the other way round.
+            o.Flags = (cut ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE) |
+                      (glm::determinant(glm::mat3(inst.world)) < 0 ? D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_FRONT_COUNTERCLOCKWISE : 0);
         }
         // A packed triangle takes about 64 bytes. A new one takes 160 more until the card has packed it. Both
         // sides shrink as trees arrive, the left one faster, so a scene that fits at first fits to the end.
@@ -376,64 +463,42 @@ class RayScene {
             if (const std::optional<std::uint64_t> free = memory(); free && missing * 64 + (std::min)(missing, BUDGET) * 160 > *free / 2)
                 result.full = true, wanted.clear();
         result.ready = missing <= BUDGET && !result.full;
+        try {
+            reserve(context, scene, geometry, result.ready);
+        } catch (const DeviceLost&) {
+            throw;
+        } catch (const std::runtime_error&) { // The card has no more memory. The maps draw, and a few seconds later this asks again.
+            plan = {};
+            rest = 300;
+            result.full = true, result.ready = false;
+        }
         return result;
     }
 
     // Into the open frame, after look() and once the pose lies in the vertex buffer.
-    void update(Context& context, List& list, const Geometry& geometry, bool traces) {
-        settle(context, list);
-        if (!wanted.empty()) {
-            // Without this many a mesh with more than a frame affords would never come.
-            UINT64 sum = 0;
-            std::vector<unsigned> still, animated;
-            for (const auto i : wanted) {
-                const auto count = meshes[i].count / 3;
-                if (sum && sum + count > BUDGET)
-                    continue;
-                sum += count;
-                (meshes[i].body ? animated : still).push_back(i);
-            }
-            build(context, list, geometry, still);
-            build(context, list, geometry, animated);
-        }
+    void update(List& list, const Geometry& geometry, bool traces) {
+        settle(list);
+        build(list, plan.still);
+        build(list, plan.animated);
+        plan = {};
         if (!traces)
             return;
-        const bool follows = pose(context, list, geometry);
+        const bool follows = pose(list, geometry);
         for (std::size_t i = 0; i < objects.size(); ++i)
             objects[i].AccelerationStructure = meshes[owners[i]].tree;
-        if (top && !follows && objects.size() == held.size() && cuts == heldCuts &&
+        if (!fresh && !follows && objects.size() == held.size() && cuts == heldCuts &&
             !std::memcmp(objects.data(), held.data(), objects.size() * sizeof(objects.front())))
             return;
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
-        auto& in = desc.Inputs;
-        in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-        in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-        in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
-        in.NumDescs = UINT(objects.size());
-        if (objects.size() > room || !top) {
-            room = (std::max)(objects.size() + objects.size() / 2, std::size_t(64));
-            auto most = in;
-            most.NumDescs = UINT(room);
-            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO sizes{};
-            context.gpu->GetRaytracingAccelerationStructurePrebuildInfo(&most, &sizes);
-            drop(std::move(top)), drop(std::move(scratch));
-            top = context.buffer(sizes.ResultDataMaxSizeInBytes, TREE, LOCAL, L"Ray tree of all objects", UAV);
-            scratch = context.buffer(sizes.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_COMMON, LOCAL, L"Ray tree staging", UAV);
-            for (auto& buffer : upload) {
-                drop(std::move(buffer));
-                buffer = context.buffer(room * (sizeof(objects.front()) + sizeof(Cut)), D3D12_RESOURCE_STATE_GENERIC_READ,
-                                        D3D12_HEAP_TYPE_UPLOAD, L"Ray objects");
-            }
-            serials = {};
-        }
-        cursor = (cursor + 1) % FRAME_COUNT;
-        context.wait(serials[cursor]);
+        cursor = next;
         if (!objects.empty()) {
-            const Mapping map(*upload[cursor].Get());
+            const Mapping map(*sheets[cursor].memory.Get());
             std::memcpy(map.data(), objects.data(), objects.size() * sizeof(objects.front()));
             std::memcpy(map.data() + room * sizeof(objects.front()), cuts.data(), cuts.size() * sizeof(Cut));
         }
-        in.InstanceDescs = upload[cursor]->GetGPUVirtualAddress();
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
+        desc.Inputs = over();
+        desc.Inputs.NumDescs = UINT(objects.size());
+        desc.Inputs.InstanceDescs = sheets[cursor].memory->GetGPUVirtualAddress();
         desc.DestAccelerationStructureData = top->GetGPUVirtualAddress();
         desc.ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress();
         order(list, top.Get());
@@ -441,12 +506,13 @@ class RayScene {
         list.BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
         order(list, top.Get());
         held = objects, heldCuts = cuts;
-        wrote = true;
+        wrote = true, fresh = false;
     }
-    void submitted(UINT64 serial) {
+    void submitted(const Context& context, UINT64 serial) {
+        std::erase_if(old, [&](const Old& o) { return o.serial != UNSENT && context.finished(o.serial); });
         // Frames after this one may read the same objects, so the latest of them counts.
-        if (!held.empty() || wrote)
-            serials[cursor] = serial;
+        if (!sheets.empty() && (!held.empty() || wrote))
+            sheets[cursor].serial = serial;
         wrote = false;
         for (auto& batch : batches)
             if (batch.serial == UNSENT)
@@ -474,16 +540,22 @@ class RayShadowPass {
         root = signature(*context.gpu.Get(), params, wrap);
         heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SLOTS * FRAME_COUNT);
         constants = context.buffer(SLOTS * FRAME_COUNT * STEP, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Ray shadow constants");
-        folder = directory;
+        // All programs now, so that no frame waits for a compiler.
+        const auto load = [&](Pipeline& program, ID3D12RootSignature& layout, const char* name) {
+            const Shader code(directory / name);
+            D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
+            compute.pRootSignature = &layout;
+            compute.CS = code.code();
+            program = build(context, compute, "Create ray-traced shadows");
+        };
+        load(copies[0], *copyRoot.Get(), "ray-depth.dxil"), load(copies[1], *copyRoot.Get(), "ray-depth4.dxil");
+        load(first[0], *root.Get(), "ray-first.dxil"), load(first[1], *root.Get(), "ray-first-cut.dxil");
+        load(edge[0], *root.Get(), "ray-edge.dxil"), load(edge[1], *root.Get(), "ray-edge-cut.dxil");
+        load(smooth, *root.Get(), "ray-smooth.dxil");
     }
     [[nodiscard]] bool created() const { return root != nullptr; }
-    // Before the frame opens its list, after scene.look(): the programs and the memory between the passes.
-    void prepare(Context& context, UINT samples, unsigned width, unsigned height) {
-        load(context, copies[samples > 1], *copyRoot.Get(), samples > 1 ? "ray-depth4.dxil" : "ray-depth.dxil");
-        const bool cut = scene.cutouts();
-        load(context, first[cut], *root.Get(), cut ? "ray-first-cut.dxil" : "ray-first.dxil");
-        load(context, edge[cut], *root.Get(), cut ? "ray-edge-cut.dxil" : "ray-edge.dxil");
-        load(context, smooth, *root.Get(), "ray-smooth.dxil");
+    // Before the frame opens its list: the memory between the passes.
+    void prepare(Context& context, unsigned width, unsigned height) {
         const auto bytes = std::max<UINT64>(64, UINT64(width) * height * 12);
         if (!work || work->GetDesc().Width < bytes) {
             context.drain();
@@ -552,17 +624,6 @@ class RayShadowPass {
     Pipeline smooth;
     Descriptors heap;
     Resource constants, work;
-    std::filesystem::path folder;
-
-    void load(Context& context, Pipeline& program, ID3D12RootSignature& layout, const char* name) {
-        if (program)
-            return;
-        const Shader code(folder / name);
-        D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
-        compute.pRootSignature = &layout;
-        compute.CS = code.code();
-        program = build(context, compute, "Create ray-traced shadows");
-    }
 };
 
 } // namespace engine::gpu::d3d12

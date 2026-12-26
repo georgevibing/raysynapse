@@ -90,7 +90,8 @@ The passes run between the depth of a view and its colour, where contact shadows
 - **One tree for each mesh.** All copies of a wall share it. The card builds the trees from the vertices it already has, up to half a million triangles a frame, and packs each one as soon as its final size is known. A tree over all objects is built again only when something moved.
 - **Bodies** have a tree each, which follows the pose. A tree that only follows gets slower with time, so one of them is built afresh each frame.
 - **Holes.** Only objects with a cutoff stop a ray to read their texture. A scene without them uses programs that never ask.
-- **The maps stay.** They shade what the depth does not hold, such as glass. Where a host shader moves a caster or can cut holes in it, or its finest pieces stream, the triangles in the scene are not those on screen. Such a caster is in the maps alone, and the darker of both wins.
+- **Memory before the frame.** Everything a frame needs is taken before its commands are recorded. When the card has none left, the maps draw and nothing else fails.
+- **The maps stay.** They shade what the depth does not hold: glass, thin lines, what a mirror shows, and the other surface of a pixel with four samples. Where a host shader moves a caster or can cut holes in it, or its finest pieces stream, the triangles in the scene are not those on screen. Such a caster is in the maps alone, and the darker of both wins.
 
 ## Contact shadows of the sun and of lamps
 

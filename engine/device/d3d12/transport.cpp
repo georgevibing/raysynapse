@@ -2300,22 +2300,27 @@ struct Pipeline::Impl {
                                                 return mesh != render::clusters::NONE && !scene.clusters.meshes[mesh]->away.empty() ? Caster::maps : Caster::rays;
                                             },
                                             [&] { return localHeadroom(); });
-        const bool tracing = traced.any() && casting.ready, contact = touching.any() && !tracing;
+        bool tracing = traced.any() && casting.ready;
+        const bool contact = touching.any() && !tracing;
         detail::ContactPlan contactPlan;
         detail::RayFrame rayPlan;
         if (tracing) {
-            rayShadows.prepare(context, samples, packet.temporal.width, packet.temporal.height);
-            reserveLight(contactBegin + detail::contactBytes(packet.temporal.width, packet.temporal.height, true));
             unsigned count = 0;
             rayPlan = detail::rayView(frame, effects, traced, packet.lightWords, packet.shadowWords, packet.temporal.width,
                                       packet.temporal.height, reverse, unsigned(contactBegin / 4), casting.mapped, count);
-            lastRays = {.drawn = true, .lamps = count};
-        } else if (effects.rayShadows.enabled) {
-            lastRays.reason = !rayShadows.created() ? "This graphics card cannot trace rays, or Quality::rayShadows is off"
-                              : casting.full        ? "The graphics card has too little free memory for the trees"
-                              : traced.any()        ? "The trees of the scene are being built"
-                                                    : "This view has no shadow that rays could draw";
+            tracing = traced.sun || count; // No lamp may reach the view.
+            if (tracing) {
+                rayShadows.prepare(context, packet.temporal.width, packet.temporal.height);
+                reserveLight(contactBegin + detail::contactBytes(packet.temporal.width, packet.temporal.height, true));
+                lastRays = {.drawn = true, .lamps = count};
+            }
         }
+        if (effects.rayShadows.enabled && !tracing)
+            lastRays.reason = !rayShadows.created()               ? "This graphics card cannot trace rays, or Quality::rayShadows is off"
+                              : !states.paged                     ? "Rays need shadow pages. Set Quality::sunCascades or Quality::shadowPages"
+                              : casting.full                      ? "The graphics card has too little free memory for the trees"
+                              : traced.any() && !casting.ready    ? "The trees of the scene are being built"
+                                                                  : "This view has no shadow that rays could draw";
         if (points || contact) {
             if (points && !lightPoints.ready(samples))
                 lightPoints.add(context, samples, probeLight, occlusion.ready());
@@ -3020,7 +3025,7 @@ struct Pipeline::Impl {
         }
         if (traced.any()) {
             const TimedPass pass(list, "Trees for shadow rays");
-            rayShadows.scene.update(context, list, geometry, tracing);
+            rayShadows.scene.update(list, geometry, tracing);
         }
         if (tracing) {
             const TimedPass pass(list, "Shadow rays");
@@ -3378,7 +3383,7 @@ struct Pipeline::Impl {
             if (field)
                 field->submitted(fieldResult, plan, slot.serial);
             diffuse.submitted(technique, slot.serial, deformed);
-            rayShadows.scene.submitted(slot.serial);
+            rayShadows.scene.submitted(context, slot.serial);
             lastRays.triangles = rayShadows.scene.triangles(), lastRays.bytes = rayShadows.scene.bytes();
             if (sets)
                 sets->budget.submitted(cursor);

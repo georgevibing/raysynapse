@@ -78,6 +78,7 @@ inline Constants mirrorConstants(Constants frame, const Mirror& m, const Reflect
     frame.clear = m.equation();
     frame.cutaways = {}; // A mirror shows the whole roof.
     frame.contact = {};  // The shade belongs to the pixels of the view itself.
+    frame.rays = {};
     return frame;
 }
 
@@ -386,6 +387,8 @@ inline RayFrame rayView(Constants& frame, const Effects& effects, ContactLights 
     if (shown.sun) // The width of the sun is that of the soft filter.
         f.lights[n++] = {{glm::normalize(glm::vec3(frame.direction)), 0}, {frame.filter.w / frame.filter.x, 0, 0, 0}};
     count = lamps.count;
+    if (!shown.sun && !count)
+        return f;
     frame.contact = {float(first), float(width), shown.sun ? 1 : 0, lamps.count ? float(height) : 0};
     frame.rays = {shown.sun ? 1 : 0, lamps.count ? 1 : 0, mapped ? 1 : 0, 0};
     for (unsigned i = 0; i < lamps.count; ++i) {

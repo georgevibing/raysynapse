@@ -165,6 +165,7 @@ void lampContacts(float3 clip,float steep,float3 between) {
     uint shades=lightSet[pixel+uint(frame.contact.y)*uint(frame.contact.w)];
 #ifndef WEB
     if(frame.rays.y>0.) {
+        lampRays=true;
         lampSmooth=between;
         lampDark=frame.contactStrengths*(1.-float4(uint4(shades,shades>>8u,shades>>16u,shades>>24u)&255u)/255.);
         lampKeep=frame.rays.z>0.?float4(1.):1.-frame.contactStrengths;

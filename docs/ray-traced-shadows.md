@@ -54,10 +54,12 @@ The trees take about 30 bytes for each triangle of the different meshes. Copies 
 ## Limits
 
 - **Windows only, with a card that can trace.** The game does not have to ask. `rayShadows().reason` says why the maps drew.
-- **The maps still draw.** Glass, hair, light through thin leaves and what comes in during a load read them. Set `movingShadows` to keep them cheap.
+- **The maps still draw.** Hair, light through thin leaves and what comes in during a load read them. Set `movingShadows` to keep them cheap.
 - **A scene comes in over some frames.** The card builds half a million triangles a frame, and the maps draw until all of it is there. A new object below that size has its shadow in its first frame.
 - **Some objects keep their maps.** Rays see neither how a host shader bends grass or cuts holes, nor the finest pieces of a [model that streams](virtual-geometry.md#read-the-detail-while-you-play). While such an object casts, the maps count as well, so no shadow is missing.
-- **Memory.** The trees take at most half of the graphics memory that is free. A scene that needs more keeps its maps.
+- **Glass, thin lines and mirrors** show the shadow maps, because rays only look from what wrote the depth.
+- **No contact shadows beside rays.** Lamps past `lamps` and objects that keep their maps go without them.
+- **Memory.** The trees take at most half of the graphics memory that is free. A scene that needs more keeps its maps. They stay while `enabled` is off, so that rays return at once.
 - **Holes come from the colour texture** and `Material::cutoff`.
 - **Raster pipelines only,** with shadow pages. Layer inspection and `jointFiltering` draw the maps.
 
@@ -67,6 +69,6 @@ The trees take about 30 bytes for each triangle of the different meshes. Copies 
 - **`Effects::rayShadows requires Quality::rayShadows`.** Reserve them when you make the pipeline.
 - **`RayShadows::lamps` or `rays` must be in a range.** Correct the field and draw again. The last good frame stays.
 - **A shader is missing.** Call `engine_stage_ray_shadows` for the target and build again.
-- **`drawn` is false.** Read `reason`. A loading scene needs some frames. A view without the sun and without a lamp that has a shadow map has nothing to trace.
+- **`drawn` is false.** Read `reason`. A loading scene needs some frames. A view that neither the sun nor a lamp with a shadow map reaches has nothing to trace. When the card runs out of memory, the maps draw and rays try again after a few seconds.
 
 [How it works](engineering/how-it-works.md#ray-traced-shadows) · [The plan and its sources](engineering/shadows.md)

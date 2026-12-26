@@ -1846,7 +1846,7 @@ int terrainMain(const fs::path& root, const fs::path& out, bool debug) {
 
 int main(int argc, char** argv) try {
     // Both take the largest error on screen as a last argument. See Stage::detail().
-    const bool dense = (argc == 3 || argc == 4) && std::string_view(argv[2]).starts_with("--dense-");
+    const bool dense = (argc == 3 || (argc == 4 && !std::string_view(argv[3]).starts_with("--"))) && std::string_view(argv[2]).starts_with("--dense-");
     const float denseDetail = dense && argc == 4 ? std::stof(argv[3]) : 1.f;
     if (dense && (std::string_view(argv[2]) == "--dense-film" || std::string_view(argv[2]) == "--dense-contact" ||
                   std::string_view(argv[2]) == "--dense-wide" || std::string_view(argv[2]) == "--dense-rays")) {

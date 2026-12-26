@@ -12,12 +12,12 @@
 
 | Path | Maps and contact shadows, lighter | Darker | Mean | Rays, lighter | Darker | Mean |
 |---|---|---|---|---|---|---|
-| Day, close | 0.088% | 0.190% | 0.153 | 0.001% | 0.000% | 0.018 |
-| Day, street | 0.093% | 0.423% | 0.292 | 0.004% | 0.001% | 0.041 |
-| Day, roofs | 0.067% | 0.713% | 0.629 | 0.001% | 0.000% | 0.058 |
-| Night, close | 0.286% | 1.289% | 0.771 | 0.018% | 0.001% | 0.038 |
-| Night, street | 0.101% | 0.820% | 0.682 | 0.007% | 0.002% | 0.034 |
-| Night, roofs | 0.001% | 0.005% | 0.026 | 0.000% | 0.000% | 0.002 |
+| Day, close | 0.025% | 0.233% | 0.141 | 0.001% | 0.000% | 0.016 |
+| Day, street | 0.068% | 0.485% | 0.305 | 0.004% | 0.001% | 0.041 |
+| Day, roofs | 0.064% | 0.726% | 0.632 | 0.001% | 0.000% | 0.058 |
+| Night, close | 0.102% | 1.436% | 0.758 | 0.011% | 0.002% | 0.032 |
+| Night, street | 0.043% | 0.884% | 0.677 | 0.006% | 0.002% | 0.032 |
+| Night, roofs | 0.000% | 0.006% | 0.027 | 0.000% | 0.000% | 0.002 |
 
 **Time** at 1920 × 1080, in milliseconds for all shadows of a frame. Ours has the tree over all objects and leaves out the maps, which still draw for glass and hair. Unreal traces six lamps at night and ours four.
 
@@ -37,7 +37,9 @@ One lamp alone takes 0.23 to 0.40 ms. Other programs used the card a little whil
 | Check | Result |
 |---|---|
 | Memory | 27.4 bytes for each of 1,987,764 different triangles, 54 MB. The limit was 64 |
-| `--rays`: boxes, a card with holes, a body that bends, a lamp, four samples, glass, an object that comes in during play, compared with rays that the processor sends | Pass, with the debug layer |
+| `--rays`: boxes, a card with holes, a body that bends, a lamp, four samples, glass, a mirror, a mirrored copy, a lamp that reaches the floor, an object that comes in or changes its shape during play, compared with rays that the processor sends | Pass, with the debug layer |
+| The same with one fix after the other taken out again | The pictures of glass, the mirror, the outline with four samples, the mirrored copy and the lamp at the floor fail, as they should |
+| No memory for the trees, forced | Rays step back, the frames go on, and `reason` says why |
 | Two frames of a still view | The same, byte for byte |
 | Off, and never asked for | The pictures of the maps, byte for byte |
 | Chromium | The same requests draw the maps, byte for byte, and `Pipeline::rayShadows()` gives the reason |
@@ -53,6 +55,8 @@ One lamp alone takes 0.23 to 0.40 ms. Other programs used the card a little whil
 - Flat triangles near the edge of light showed as hard dark blocks on the arch and on stones close to a lamp. A ray may now leave its own body again within a pixel of depth. [How that works](engineering/how-it-works.md#ray-traced-shadows) and [what else was tried](engineering/shadows.md#tried-and-left-out).
 - Every new game stopped its first check on a note of the debug layer, about the state in which one buffer was made. There are no notes now.
 - A scene too large for the card had no limit. The trees now take at most half of the memory that is free, and otherwise the maps draw.
+- An independent reading of the code found nine defects that no picture had shown. Glass, a mirror and the outline of a body with four samples asked the rays, which had not looked from there, and a lamp left them black. Memory that ran out during a frame would have stopped the pipeline. A body that was animated while the scene grew broke a rule of the interface, without a visible effect here. A tree over all objects could have pointed at memory that something else had taken. That did not happen in a test.
+- The new test for a lamp that reaches the floor found a tenth. Points of the lamp below the floor counted as dark and left a pattern of black dots. A ray now goes to the point across.
 
 **Not tried.** Another make of card, a laptop, and a crowd in which every body has a tree of its own.
 

@@ -126,8 +126,11 @@ float trace(RayDesc ray,uint flags) {
     return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT?q.CommittedRayT():-1.;
 }
 // A flat triangle can be turned away from a light that the round surface it stands for still sees. Such a pixel sends
-// its rays from inside the body, and they may leave it again before they are two pixels deep: about as much as the outline
-// of the body may show its triangles. The colour asks the smooth normal (transport.slang, turned).
+// its rays from inside the body, and they may leave it again before they are a pixel deep: about as much as the outline
+// of the body may show its triangles. Far away a pixel is wider than a ledge, and the sun would come through one. So
+// they never get deeper than `DEEP`, in metres. The colour asks the smooth normal (transport.slang, turned).
+static const float DEEP=.02;
+float leaving(float3 place,float turn) { return min(rays.settle.w*across(place),DEEP)/max(-turn,.02); }
 // Sine of how far below a face a light may stand. Further down the smooth surface is dark as well.
 static const float TURNED=.25;
 // How far a ray goes before something stops it, or -1. Up to `leave` it passes the back of a face. What lies beyond is
@@ -140,18 +143,21 @@ float blocked(float3 from,float3 way,float leave,float reach) {
     ray.TMin=0.;
     return trace(ray,RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
 }
-// To a point of a light. False where it cannot arrive or the surface is turned away.
-bool aim(RayLight light,float3 from,float2 spot,out float3 way,out float reach) {
+// To a point of a light, as seen from a surface that faces `n`. False inside a lamp. Next to a large lamp a part of it lies
+// behind the surface. The point across from such a one is in front.
+bool aim(RayLight light,float3 from,float3 n,float2 spot,out float3 way,out float reach) {
     bool lamp=light.place.w>0.;
     float3 to=lamp?light.place.xyz-from:light.place.xyz;
     float away=length(to);
     way=to/away;
     float3 side=normalize(cross(abs(way.y)<.9?float3(0,1,0):float3(1,0,0),way)), rise=cross(way,side);
-    to=way*(lamp?away:1.)+(side*spot.x+rise*spot.y)*(lamp?light.shape.y:light.shape.x);
+    float3 middle=way*(lamp?away:1.),aside=(side*spot.x+rise*spot.y)*(lamp?light.shape.y:light.shape.x);
+    to=middle+aside;
+    if(dot(n,to)<=-TURNED*length(to)) to=middle-aside;
     float whole=length(to);
     way=to/whole;
     reach=lamp?whole-light.shape.y:1e5;
-    return reach>0.;
+    return !lamp || away>light.shape.y;
 }
 // Whether a light can reach a place at all, which saves the rays where it cannot.
 bool reaches(RayLight light,float3 from) {
@@ -175,11 +181,12 @@ void rayPass(uint3 id:SV_DispatchThreadID) {
         float2 spot=disc(sobol(cellOf(p)));
         for(uint i=0u;i<rays.layout.w;++i) {
             float3 way; float reach;
-            // Which lights sent a ray, and above them which arrived.
-            bool asks=reaches(rays.lights[i],from) && aim(rays.lights[i],from,spot,way,reach) && dot(n,way)>-TURNED;
+            if(!reaches(rays.lights[i],from)) continue;
+            // Which lights sent a ray, and above them which arrived. Nothing stands between a lamp and a place inside it.
+            if(!aim(rays.lights[i],from,n,spot,way,reach)) { result|=0x101u<<i; continue; }
             float turn=dot(n,way);
             bool under=turn<=0.;
-            if(asks) result|=(blocked(under?place-off:from,way,under?rays.settle.w*across(place)/max(-turn,.02):0.,reach)<0.?0x101u:1u)<<i;
+            if(turn>-TURNED) result|=(blocked(under?place-off:from,way,under?leaving(place,turn):0.,reach)<0.?0x101u:1u)<<i;
         }
     }
     shade[rays.layout.x+word(p)]=result;
@@ -221,11 +228,11 @@ void rayPass(uint3 id:SV_DispatchThreadID) {
                 float2 inside=frac(float2(.7548776662,.5698402910)*float(k+count*cell)+float2(.5,.25))-.5;
                 float3 from=place+right*inside.x+low*inside.y+n*raise;
                 float3 way; float reach;
-                if(!aim(light,from,disc(frac(sobol(k+count*cell)+float2(.37,.71))),way,reach)) { ++arrived; continue; }
+                if(!aim(light,from,n,disc(frac(sobol(k+count*cell)+float2(.37,.71))),way,reach)) { ++arrived; continue; }
                 float turn=dot(n,way);
                 if(turn<=-TURNED) continue;
                 bool under=turn<=0.;
-                float t=blocked(under?from-2.*raise*n:from,way,under?rays.settle.w*across(place)/max(-turn,.02):0.,reach);
+                float t=blocked(under?from-2.*raise*n:from,way,under?leaving(place,turn):0.,reach);
                 if(t<0.) { ++arrived; continue; }
                 far+=light.place.w>0.?light.shape.y*t/max(reach-t,1e-3):light.shape.x*t;
             }

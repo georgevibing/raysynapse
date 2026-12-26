@@ -10,12 +10,13 @@ float4 localRecord(uint offset) {
 // How much of up to four lamps contact-shadows.slang takes from this pixel. See lampContacts.
 static float4 lampDark=0.,lampKeep=1.;
 static float3 lampSmooth=0.; // The normal between the corners of the triangle.
+static bool lampRays=false;  // Rays looked from this pixel. Glass, thin lines and mirrors ask the shadow map.
 float lampContact(uint id,float3 face,float3 toLight) {
     if(!holds(PART_CONTACT_LAMPS)) return 1.;
     float4 own=float4(frame.contactLamps==float4(float(id)));
     float dark=dot(own,lampDark);
 #ifndef WEB
-    [branch] if(frame.rays.y>0.) {
+    [branch] if(lampRays) {
         float strength=dot(own,frame.contactStrengths);
         dark=strength-(strength-dark)*turned(face,lampSmooth,toLight);
     }

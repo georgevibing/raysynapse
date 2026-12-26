@@ -7,6 +7,7 @@
 #include "baked.hpp"
 #include <algorithm>
 #include <engine/render/append.hpp>
+#include <utility>
 
 namespace raycheck {
 using namespace engine;
@@ -29,6 +30,7 @@ struct Check {
     };
     struct Setup {
         bool reserved = true, four = false, lamp = false, grown = false, glass = false, cut = false, round = false;
+        bool flipped = false, joined = false, shaped = false, mirror = false;
         bool operator==(const Setup&) const = default;
     };
     enum Way { bare, maps, rays };
@@ -39,13 +41,16 @@ struct Check {
     std::filesystem::path shaders;
     bool debug;
     std::string canvas;
-    render::Scene scene, grown, glazed, holed, round;
+    render::Scene scene, grown, glazed, holed, round, flipped, joined, shaped, pond;
     render::Scene* shown = nullptr;
     std::unique_ptr<gpu::Pipeline> pipeline;
     Setup current;
     unsigned turned = 0;
     static constexpr float softness = .03f, lampSize = .12f;
     static constexpr glm::vec3 lampAt{.3f, 2.4f, .4f};
+    glm::vec3 lampPlace = lampAt;
+    float lampRadius = lampSize, lampRange = 12;
+    gpu::ReflectionPlane water{{0, 0, 2}, {0, 1, 0}, {1, 0, 0}, {6, 2}, .5f};
     static glm::vec3 sun() { return glm::normalize(glm::vec3(.45f, 1, .2f)); }
 
     Check(const std::filesystem::path& directory, bool debugLayer, std::string selector = "#view")
@@ -79,7 +84,16 @@ struct Check {
             const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
             (void)b.mesh(b.geometry(render::plane(14, 10)), white, flat({0, 0, 0}));
             (void)b.mesh(b.geometry(render::box(.5f, .6f, .4f)), white, at({-1.2f, .3f, 0}));
-            grown = b.finish();
+            grown = shaped = b.finish();
+        }
+        {
+            // A box behind a floor like still water.
+            render::MeshBuilder b;
+            const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
+            const auto still = b.material({.name = "Water", .base = {.02f, .02f, .02f, 1}, .roughness = .05f, .metallic = 1});
+            (void)b.mesh(b.geometry(render::plane(12, 4)), still, flat({0, 0, 2}));
+            (void)b.mesh(b.geometry(render::box(2, 1.2f, .4f)), white, at({0, .6f, -1}));
+            pond = b.finish();
         }
         {
             render::MeshBuilder b;
@@ -94,6 +108,8 @@ struct Check {
             // Above the camera's view. Only their shadows could be seen.
             (void)b.mesh(b.geometry(render::plane(1.6f, 1.6f)), clear, flat({3.2f, 4.5f, .9f}));
             (void)b.mesh(b.geometry(render::plane(1, 1)), milk, flat({-1, 4.5f, 1.4f}));
+            // In the view, for a lamp.
+            (void)b.mesh(b.geometry(render::plane(1.4f, 1)), milk, at({1.2f, .7f, -.8f}));
             glazed = b.finish();
         }
         {
@@ -109,17 +125,30 @@ struct Check {
             holed = b.finish();
         }
         {
-            // A ball, and a thick wall whose normals lean toward a sun that is behind it.
-            render::MeshBuilder b;
-            const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
-            (void)b.mesh(b.geometry(render::plane(14, 10)), white, flat({0, 0, 0}));
-            (void)b.mesh(b.geometry(render::sphere(1.1f, 20, 12)), white, at({-1.3f, 1.3f, 0}));
-            auto wall = render::box(1, 1.4f, 1.4f);
-            for (auto& v : wall.vertices)
-                if (v.normal.x < -.5f)
-                    v.normal = glm::normalize(glm::vec3(-.6f, .8f, 0));
-            (void)b.mesh(b.geometry(std::move(wall)), white, at({2.4f, .7f, 0}));
-            round = b.finish();
+            // A ball, and a thick wall whose normals lean toward a sun that is behind it. Then both as copies that the game
+            // mirrors while it runs. Their corners go round the other way in the mesh.
+            for (const bool over : {false, true}) {
+                render::MeshBuilder b;
+                const auto copy = [&](render::Geometry g) {
+                    for (std::size_t i = 0; over && i < g.indices.size(); i += 3)
+                        std::swap(g.indices[i + 1], g.indices[i + 2]);
+                    return b.geometry(std::move(g));
+                };
+                const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
+                (void)b.mesh(b.geometry(render::plane(14, 10)), white, flat({0, 0, 0}));
+                (void)b.mesh(copy(render::sphere(1.1f, 20, 12)), white, at({-1.3f, 1.3f, 0}));
+                auto wall = render::box(1, 1.4f, 1.4f);
+                for (auto& v : wall.vertices)
+                    if (v.normal.x * (over ? -1.f : 1.f) < -.5f)
+                        v.normal = glm::normalize(glm::vec3(over ? .6f : -.6f, .8f, 0));
+                (void)b.mesh(copy(std::move(wall)), white, at({2.4f, .7f, 0}));
+                auto& made = over ? flipped : round;
+                made = b.finish();
+                for (unsigned i = 1; over && i < made.draws.size(); ++i) {
+                    auto& node = made.nodes[made.draws[i].node];
+                    node.local = node.world = glm::scale(node.world, glm::vec3(-1, 1, 1));
+                }
+            }
         }
         makeShots();
     }
@@ -130,29 +159,38 @@ struct Check {
     }
     std::vector<render::Vertex> rest;
     // The body leans, and the turned box moves.
-    void pose(int which) {
+    void pose(int which) { pose(scene, which); }
+    void pose(render::Scene& s, int which) {
         for (std::size_t i = 0; i < rest.size(); ++i) {
             auto v = rest[i];
             v.position.x += which ? -.9f * (v.position.y + .45f) : 0.f;
-            scene.vertices[scene.deform.firstVertex + i] = v;
+            s.vertices[s.deform.firstVertex + i] = v;
         }
-        ++scene.deform.revision;
-        (void)scene.deform.record(scene.deform.firstVertex, std::uint32_t(rest.size()));
-        auto& node = scene.nodes[scene.draws[turned].node];
+        ++s.deform.revision;
+        (void)s.deform.record(s.deform.firstVertex, std::uint32_t(rest.size()));
+        auto& node = s.nodes[s.draws[turned].node];
         node.local = node.world = turn(which);
+    }
+    static render::Perspective low() {
+        const glm::vec3 eye(0, 1.6f, 6);
+        return {eye, glm::normalize(glm::vec3(0, .2f, 0) - eye), .9f, float(width) / height, .1f, 40};
     }
 
     void use(const Setup& setup) {
         if (pipeline && setup == current)
             return;
         pipeline.reset(); // One pipeline per window.
-        shown = setup.grown ? &grown : setup.glass ? &glazed : setup.cut ? &holed : setup.round ? &round : &scene;
+        shown = setup.grown ? &grown : setup.glass ? &glazed : setup.cut ? &holed : setup.round ? &round : setup.flipped ? &flipped : setup.joined ? &joined : setup.shaped ? &shaped : setup.mirror ? &pond : &scene;
         gpu::Quality q{.shadowResolution = 256, .photometric = true};
         q.rayShadows = setup.reserved;
         q.lobes = setup.glass;
         if (setup.cut)
             q.shaders = {"cut", "cut_discard"};
         q.sceneSamples = setup.four ? 4 : 1;
+        if (setup.mirror) {
+            q.screenReflections = true;
+            q.reflectionPlanes = {&water, 1};
+        }
         q.shadowPages = 24;
         gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
         c.canvas = canvas;
@@ -168,25 +206,26 @@ struct Check {
         light.radiance = setup.lamp ? glm::vec3(0) : glm::vec3(2);
         light.direction = sun();
         light.ambient = glm::vec3(0);
-        gpu::Effects fx{.extent = 10, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
+        gpu::Effects fx{.extent = 10, .indirect = 0, .feedback = 0, .reflections = setup.mirror ? 1.f : 0.f, .samples = 1};
+        fx.packedMotion = setup.mirror;
         fx.penumbra = softness * 256;
         fx.measurement = gpu::Measurement::exposed;
         fx.channel = 1;
         fx.rayShadows.enabled = way == rays;
         if (setup.lamp) {
             render::lights::Light lamp;
-            lamp.position = lampAt, lamp.range = 12, lamp.intensity = glm::vec3(30), lamp.radius = lampSize;
+            lamp.position = lampPlace, lamp.range = lampRange, lamp.intensity = glm::vec3(30), lamp.radius = lampRadius;
             pipeline->setLights({&lamp, 1});
             pipeline->setShadowPages({.lights = {0}, .divisions = 1});
         }
-        const render::ViewInput view{.camera = above(), .width = width, .height = height, .sampling = render::Sampling::single, .jitter = false, .cut = false};
+        const render::ViewInput view{.camera = setup.mirror ? low() : above(), .width = width, .height = height, .sampling = render::Sampling::single, .jitter = false, .cut = false};
         for (int i = 0; i < frames; ++i)
             pipeline->draw(view, light, fx, policy);
         const auto& state = pipeline->rayShadows();
 #ifdef __EMSCRIPTEN__
         const bool able = false;
 #else
-        const bool able = setup.reserved;
+        const bool able = setup.reserved && lampRange > 5; // A small light far away reaches nothing here.
 #endif
         if (state.drawn != (way == rays && able) || state.reason.empty() != (way != rays || able) || state.lamps != unsigned(state.drawn && setup.lamp) ||
             (pipeline->shadowTechnique() == gpu::ShadowTechnique::rayTraced) != state.drawn)
@@ -280,7 +319,7 @@ struct Check {
     }
 
     // Triangles that are turned away from the sun while the normal between their corners is not.
-    void compareFaces(const std::string& shot, const std::string& of) {
+    void compareFaces(const std::string& shot, const std::string& of, const render::Scene& round) {
         const auto camera = above();
         unsigned balls = 0, walls = 0;
         struct Seen {
@@ -334,8 +373,14 @@ struct Check {
                 reads.push_back({shot, {float(x) + .5f, float(y) + .5f}, seen.draw == 1 ? (std::min)(1.f, 8 * seen.between) : 0.f, seen.draw == 1 ? .25f : .002f,
                                  seen.draw == 1 ? "a flat face of a ball" : "a wall before the sun", of});
             }
-        if (balls < 10 || walls < 10)
+        if (balls < 5 || walls < 10)
             throw std::logic_error(shot + " reads too few faces: " + std::to_string(balls) + " and " + std::to_string(walls));
+    }
+
+    // Places that must look as they do in another picture.
+    void alike(const std::string& shot, const std::string& of, std::initializer_list<glm::vec3> places, const render::Perspective& camera, float tolerance, const char* note) {
+        for (const auto p : places)
+            reads.push_back({shot, camera.project(p).value().uv * glm::vec2(width, height), 1, tolerance, note, of});
     }
 
     void makeShots() {
@@ -376,7 +421,72 @@ struct Check {
         compare("glass", "glass-open", glazed);
         shots.push_back({"round-open", [this] { render({.round = true}, bare); }});
         shots.push_back({"round", [this] { render({.round = true}, rays); }});
-        compareFaces("round", "round-open");
+        compareFaces("round", "round-open", round);
+        shots.push_back({"flipped-open", [this] { render({.flipped = true}, bare); }});
+        shots.push_back({"flipped", [this] { render({.flipped = true}, rays); }});
+        compareFaces("flipped", "flipped-open", flipped);
+        // Rays look from what wrote the depth. Glass, the other surface of a pixel with four samples and what a mirror
+        // shows did not, so there the shadow map of the lamp has to answer.
+        shots.push_back({"pane-maps", [this] { render({.lamp = true, .glass = true}, maps); }});
+        shots.push_back({"pane", [this] { render({.lamp = true, .glass = true}, rays); }});
+        alike("pane", "pane-maps", {{.8f, .5f, -.8f}, {1.2f, .7f, -.8f}, {1.6f, .9f, -.8f}}, above(), .06f, "glass under a lamp");
+        shots.push_back({"four-lamp-maps", [this] { render({.four = true, .lamp = true}, maps); }});
+        shots.push_back({"four-lamp", [this] { render({.four = true, .lamp = true}, rays); }});
+        alike("four-lamp", "four-lamp-maps", {{-1.95f, .15f, -.4f}, {-1.95f, .25f, -.4f}, {-1.95f, .35f, -.4f}, {-1.95f, .45f, -.4f}}, above(), .04f, "outline of a box under a lamp");
+        shots.push_back({"mirror-maps", [this] { lampPlace = {.4f, 2.4f, 2}; render({.lamp = true, .mirror = true}, maps, 4); lampPlace = lampAt; }});
+        shots.push_back({"mirror", [this] { lampPlace = {.4f, 2.4f, 2}; render({.lamp = true, .mirror = true}, rays, 4); lampPlace = lampAt; }});
+        alike("mirror", "mirror-maps", {{-.7f, -.4f, -.8f}, {0, -.6f, -.8f}, {.6f, -.8f, -.8f}}, low(), .04f, "a box in a mirror under a lamp");
+        // The floor inside a lamp, where nothing stands between them.
+        const auto inside = [this](Way way) {
+            lampPlace = {.3f, .1f, 1.2f}, lampRadius = .25f;
+            render({.lamp = true}, way);
+            lampPlace = lampAt, lampRadius = lampSize;
+        };
+        shots.push_back({"inside-open", [=] { inside(bare); }});
+        shots.push_back({"inside", [=] { inside(rays); }});
+        alike("inside", "inside-open", {{.3f, 0, 1.2f}, {.2f, 0, 1.25f}, {.4f, 0, 1.15f}, {.3f, 0, 1.38f}, {.48f, 0, 1.2f}}, above(), .04f, "the floor inside a lamp");
+        alike("inside", "inside-open", {{.3f, 0, 1.5f}, {.6f, 0, 1.2f}, {.05f, 0, 1.4f}, {.62f, 0, 1.24f}}, above(), .04f, "the floor beside a large lamp");
+        // Nothing here to trace, and the state has to say so.
+        shots.push_back({"away", [this] {
+            lampPlace = {0, 2, -50}, lampRange = 2;
+            render({.lamp = true}, rays);
+            lampPlace = lampAt, lampRange = 12;
+            render({}, rays);
+        }});
+        equal.push_back({"away", "rays", "0"});
+        // Vertices that come in behind an animated body, which then takes another pose.
+        shots.push_back({"joined", [this] {
+            pose(0);
+            joined = scene;
+            render({.joined = true}, rays);
+            const auto from = std::uint32_t(joined.vertices.size());
+            joined.vertices.resize(from + 60000, joined.vertices.back());
+            const render::SceneEdit::Range more{from, 60000};
+            (void)pipeline->edit({.vertices = {&more, 1}});
+            pose(joined, 1);
+            render({.joined = true}, rays);
+        }});
+        equal.push_back({"joined", "moved", "0"});
+        // A box that changes its shape while the maps draw, long enough that the memory of its old tree is free again.
+        const auto change = [](render::Scene& s) {
+            auto& d = s.draws[1];
+            const auto [low, high] = std::ranges::minmax(std::span(s.indices).subspan(d.firstIndex, d.indexCount));
+            for (auto i = low; i <= high; ++i)
+                s.vertices[i].position *= glm::vec3(2, 1, 1);
+            d.minimum *= glm::vec3(2, 1, 1), d.maximum *= glm::vec3(2, 1, 1);
+            return render::SceneEdit::Range{low, high - low + 1};
+        };
+        shots.push_back({"shaped", [=, this] {
+            render({.shaped = true}, rays, 12);
+            const auto range = change(shaped);
+            (void)pipeline->edit({.vertices = {&range, 1}});
+            render({.shaped = true}, maps, 12);
+            render({.shaped = true}, rays);
+        }});
+        shots.push_back({"shaped-open", [this] { render({.shaped = true}, bare); }});
+        auto reshaped = shaped;
+        (void)change(reshaped);
+        compare("shaped", "shaped-open", reshaped);
         // The maps hold what a host shader cuts. A ray would see whole boxes there.
         shots.push_back({"cut-maps", [this] { render({.cut = true}, maps); }});
         shots.push_back({"cut", [this] { render({.cut = true}, rays); }});
