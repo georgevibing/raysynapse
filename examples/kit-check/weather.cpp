@@ -251,6 +251,8 @@ struct Check {
             (void)sheet(wall, foot, along, {0, tall, 0}, 2);
             (void)sheet(wall, {left ? back : face, 0, z + wide}, {deep, 0, 0}, {0, tall, 0}, 2);
             (void)sheet(wall, {left ? face : back, 0, z}, {-deep, 0, 0}, {0, tall, 0}, 2);
+            // The walls are sheets with one side. This keeps the sun from shining through the house.
+            (void)block(wall, {.5f * (face + back), .5f * tall - .05f, z + .5f * wide}, {deep - .1f, tall - .1f, wide - .1f});
             // A roof with a ridge along the street that stands out over the walls.
             const float low = tall - .1f, ridge = tall + 2.6f, mid = .5f * (face + back), over = .55f;
             (void)sheet(tiles, {left ? mid : mid, ridge, z - over}, {left ? (face - mid) + over : (back - mid) + over, low - ridge, 0}, {0, 0, wide + 2 * over}, 1);
@@ -413,7 +415,14 @@ struct Check {
         auto shining = lamps;
         for (auto& lamp : shining)
             lamp.intensity *= night;
-        pipeline->setLights(night > 0 ? std::span<const render::lights::Light>(shining) : std::span<const render::lights::Light>{});
+        // The platform can be as tall as a car and drive with two lights in front, toward positive Z.
+        const vec3 platform(now("lift-x", 40), now("lift-y", 3.2f), now("lift-z", -3));
+        const float tall = s("lift-tall", .12f), beams = s("beams");
+        if (beams > 0)
+            for (const float side : {-1.f, 1.f})
+                shining.push_back({.position = platform + vec3(side * .7f, 0, 1.6f), .range = 40, .intensity = vec3(1, .93f, .82f) * beams, .radius = .08f,
+                                   .direction = glm::normalize(vec3(0, -.09f, 1)), .outer = .45f, .inner = .1f});
+        pipeline->setLights(night + beams > 0 ? std::span<const render::lights::Light>(shining) : std::span<const render::lights::Light>{});
         const vec3 eye(now("x", -1.2f), now("y", 1.65f), now("z", 8));
         render::Perspective camera{eye, toward(now("pitch", -2), now("yaw")), glm::radians(s("fov", 55)), float(width) / float(height), .1f, s("far", 1e4f)};
         const render::ViewInput view{.camera = camera, .width = width, .height = height, .time = float(k) * step,
@@ -426,7 +435,7 @@ struct Check {
             const glm::mat4& world(const render::Scene& from, unsigned draw) const { return draw == id ? place : render::ScenePolicy::world(from, draw); }
         } moves;
         moves.id = lift, moves.card = card;
-        moves.place = glm::scale(glm::translate(glm::mat4(1), vec3(now("lift-x", 40), 3.2f, -3)), vec3(3, .12f, 3));
+        moves.place = glm::scale(glm::translate(glm::mat4(1), platform), vec3(3, tall, 3));
         pipeline->draw(view, l, e, moves);
         const auto& state = pipeline->weatherState();
         std::ostringstream text;
