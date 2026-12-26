@@ -255,7 +255,7 @@ struct Check {
         const auto s = pipeline->virtualGeometry();
         std::ostringstream text;
         text << R"({"technique":")" << (s.technique == gpu::GeometryTechnique::clusters ? "clusters" : s.technique == gpu::GeometryTechnique::levels ? "levels" : "off")
-             << R"(","reason":")" << s.reason << R"(","draws":)" << s.draws << R"(,"kept":)" << s.kept << R"(,"keeps":")" << s.keeps << R"(","triangles":)" << s.triangles
+             << R"(","reason":")" << s.reason << R"(","draws":)" << s.draws << R"(,"triangles":)" << s.triangles
              << R"(,"used":)" << s.used << R"(,"missing":)" << s.missing << R"(,"waiting":)" << s.waiting << R"(,"coarser":)" << s.coarser << R"(,"full":)" << (s.full ? "true" : "false") << '}';
         shot.state = text.str();
         if (look.streams && s.waiting && drawn + 1 == FRAMES) {
@@ -386,7 +386,7 @@ struct Cost {
     [[nodiscard]] std::string state() const {
         const auto s = pipeline->virtualGeometry();
         std::ostringstream text;
-        text << seen << " in view, " << s.draws << " bodies' parts from clusters, " << s.kept << " kept " << s.keeps << ", " << s.triangles << " triangles with nothing left out, " << s.waiting << " waiting" << (s.full ? ", FULL" : "");
+        text << seen << " in view, " << s.draws << " bodies' parts from clusters, " << s.reason << (s.reason.empty() ? "" : ", ") << s.triangles << " triangles with nothing left out, " << s.waiting << " waiting" << (s.full ? ", FULL" : "");
         return text.str();
     }
 };

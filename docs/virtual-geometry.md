@@ -38,7 +38,7 @@ Pieces share `q.virtualGeometry`. Images share what `Budget::textureBytes` of th
 
 ### Animated models
 
-On Windows a [stage](stage.md) draws its copies from pieces that bend with the joints where that is usually faster: in a view with a still model from pieces, or with 450,000 triangles of animated models. That number was measured on one graphics card. Elsewhere, in shadows, in a browser and until the pieces arrive the file's [simpler versions](lod.md#animated-models-on-a-stage) draw.
+On Windows a [stage](stage.md) draws them from pieces that bend with the joints, in a view with a still model from pieces or with 450,000 triangles of animated models. We found that number on one graphics card. Shadows, other views and browsers use the file's [simpler versions](lod.md#animated-models-on-a-stage).
 
 Without a stage, also set `style.joints` to the matrices that posed the draw's own triangles, and keep them until the frame is drawn.
 
@@ -51,7 +51,7 @@ material.shader = 0;          // The first of q.shaders, staged with VERTEX.
 material.displacement = .3f;  // The farthest it moves a vertex, in mesh units.
 ```
 
-Leaves, shadows and motion follow the wind at every distance. A crown far away draws fewer and larger leaves, so it stays as full as it is near the camera.
+Leaves, shadows and motion follow the wind at every distance, and a crown far away stays as full as near the camera.
 
 ### See what draws
 
@@ -64,26 +64,25 @@ if (state.technique != engine::gpu::GeometryTechnique::clusters)
 | Field | What it says |
 |---|---|
 | `technique` | `off`, `levels` or `clusters` |
-| `reason` | The setting or the limit of the device in the way |
+| `reason` | The setting or the limit of the device in the way. With `clusters`: how many objects in view kept their triangles, and why the first one did, as in `1 draw from triangles: Shape keys move it` |
 | `used`, `capacity` | Bytes of pieces on the graphics card, and the room for them |
 | `working` | Bytes of the lists |
 | `missing` | Models without room for even their simplest pieces. They draw their detail levels |
-| `kept`, `keeps` | Objects in view that have pieces and drew their triangles, and why the first one did |
 | `waiting` | Pieces that the view wants and that are not there yet. Coarser ones draw meanwhile. It follows the picture by up to three frames, so draw four after a cut before you read it |
 | `failed`, `error` | Pieces that could not be read, and why |
 | `clusters`, `triangles` | What a frame a moment ago drew, for the camera and the shadows |
 | `coarser`, `coarserShadows` | Over 1 when a frame needed more triangles than fit. Shadows then take a larger error, and the picture after them |
 
-The starter writes `technique` and `reason` to its [state](agents.md) as `rendering.geometry` and `rendering.geometryReason`. The [TypeScript package](typescript.md) has the option `virtualGeometry` and reports `renderer.stats.geometry`. It reads the pieces from a pack that you import ahead of time. A `.glb` that it loads directly has none.
+The starter writes `technique` and `reason` to its [state](agents.md) as `rendering.geometry` and `rendering.geometryReason`. The [TypeScript package](typescript.md) has the option `virtualGeometry` and reports `renderer.stats.geometry`. It needs an imported pack, because a `.glb` that it loads directly has no pieces.
 
 ## Cost
 
 - **Time.** The cost follows the picture and hardly the model. A town of 1.6 billion triangles takes 1.4 to 1.9 ms on an RTX 4090 at 1920 × 1080. Detail levels take 1.9 to 3.8, even with [hidden objects](culling.md) skipped. [All times](engineering/dense-scenes.md#where-we-stand). An open field with little to skip takes 0.5 to 1 ms longer than with detail levels in a browser. Turn it off for such a game.
 - **Graphics memory.** It follows the scene, and a game without such models pays nothing. A million triangles take about 27 MB. The lists take about 25 MB in a small scene and up to 232 MB in a forest.
-- **Animated models.** 96 bytes a joint in each frame, and [a larger file](lod.md#cost). Pieces take graphics memory once a view draws them. Each copy of 210,000 triangles keeps about 48 MB in main memory, much for a phone.
-- **Streaming.** A pack shrinks to about a twentieth, and its detail lies beside it. A new view starts coarse and is sharp within half a second from a fast disk. Pieces and images each move at most 8 MB a frame, so no frame waits. Compressed images take twice their size on the disk, so that a desktop reads its own format.
+- **Animated models.** Each copy of 210,000 triangles keeps about 48 MB in main memory, much for a phone. [Its file grows too](lod.md#cost).
+- **Streaming.** A pack shrinks to about a twentieth, and its detail lies beside it. A new view starts coarse and is sharp within half a second from a fast disk. Pieces and images each move at most 8 MB a frame, so no frame waits. Compressed images take twice their size on the disk.
 - **Files.** The file of a model with pieces grows by about 85%, and its import takes about twice as long. The shaders add 10 KB to a compressed browser download.
-- **Start.** A scene that has such models when the pipeline starts takes up to half a second longer in a browser. One that loads the first later does not wait. Detail levels draw until the browser is ready.
+- **Start.** A scene that has such models when the pipeline starts takes up to half a second longer in a browser.
 - **Processor.** Hidden pieces cost it nothing. It still visits every object once a frame.
 
 ## Limits
@@ -94,7 +93,7 @@ The starter writes `technique` and `reason` to its [state](agents.md) as `render
 - **Some settings turn it off for the whole pipeline.** `reason` then names the one: no photometric raster, no shadow pages, ray tracing, `directionalRefinement`, `jointFiltering`, `differentialMotion`, `sampleCutouts`, `materialMaps`, `bakedLight`, `atmosphere`, `computeBend` or `Scene::thin`.
 - **A browser device needs compute shaders with eight storage buffers.** A device in compatibility mode draws the detail levels.
 - **At most 65,536 objects with pieces, and 262,144 joints of animated models, in a view.** The rest draw their detail levels.
-- **A model that streams has a coarser fallback.** Where virtual geometry cannot run, it draws about 5% of its triangles, and never fewer than 10,000. `--fallback 0.2` keeps 20%. Animated models keep every triangle and have no such option.
+- **A model that streams has a coarser fallback.** Where virtual geometry cannot run, it draws about 5% of its triangles, and never fewer than 10,000. `--fallback 0.2` keeps 20%. Animated models keep every triangle.
 - **Images stream from 512 texels**, as colour, normal and roughness maps. Smaller ones and the maps of coats, cloth and skin load with the model.
 - **A pipeline that refuses scene edits keeps streamed images blurred.** Ray tracing, `materialMaps` and `computeBend` do. Import without `--stream` there.
 - **At most 16 million triangles a frame.** A denser view takes a little more error everywhere. `coarser` tells how much.
@@ -105,15 +104,14 @@ The starter writes `technique` and `reason` to its [state](agents.md) as `render
 - **`technique` is `levels`.** Read `reason`. Change the setting it names, or leave it: the picture is complete either way.
 - **`reason` says that its shaders are not staged.** Add `engine_stage_photometric` or `engine_stage_virtual_geometry` to CMakeLists.txt and build again.
 - **`reason` says that no model has clusters.** Import a model again. A small one needs `--virtual-geometry`.
-- **`reason` says that the browser is still compiling, or that no frame has drawn the models yet.** Wait a moment. It changes over by itself.
+- **`reason` says that the browser is still compiling, or that no frame has drawn the models yet.** Wait a moment.
 - **Leaves vanish at the edge of the picture or lose their shadow.** `displacement` is smaller than the movement. Raise it.
 - **`reason` names too little free memory.** Detail levels draw. It tries again after 300 frames or a scene edit.
 - **`missing` is not 0, or `waiting` stays above 0.** The pieces need more room. Raise `virtualGeometry`, or load fewer different models at once. Copies of one model share its pieces.
-- **`kept` is not 0.** `keeps` names what is in the way. The picture is complete either way.
+- **`technique` is `clusters` and `reason` is not empty.** Some objects drew their triangles, and it names what is in the way. The picture is complete either way.
 - **`failed` is not 0.** `error` names the file. Put the `.pages` file of the same import beside the pack. The coarser pieces and images stay, and the renderer tries again.
 - **An image stays blurred.** Read `stage.images()`. If `wanted` is over `room`, raise `textureBytes` or import with `--textures compressed`.
 - **Loading says that the detail is in the `.pages` file.** Pass `openPages()` as above.
-- **`coarser` stays above 1.** The view needs more than 16 million triangles. Raise `stage.detail()`.
-- **`full` is true.** Even the largest error did not make the frame fit, and some pieces are missing in it. Raise `stage.detail()`.
+- **`coarser` stays above 1, or `full` is true.** The view needs more than 16 million triangles. With `full` some pieces are missing in the picture. Raise `stage.detail()`.
 
 [How it works](engineering/how-it-works.md#virtual-geometry) · [Measured beside Unreal](engineering/dense-scenes.md)

@@ -263,7 +263,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 
 ### `engine::gpu::GeometryState` — What Quality::virtualGeometry does.
 - `GeometryTechnique technique = GeometryTechnique::off`
-- `std::string reason` — The setting or limit in the way, or empty.
+- `std::string reason` — The setting or limit in the way, or while clusters draw, how many draws kept their triangles and why the first did.
 - `std::uint64_t capacity = 0` — Bytes for clusters on the graphics card.
 - `std::uint64_t used = 0`
 - `std::uint64_t working = 0` — Bytes of its other buffers.
@@ -272,8 +272,6 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `unsigned failed = 0` — Those of them that a .pages file did not give. They are tried again.
 - `std::string error` — Why the last one failed, or empty.
 - `unsigned draws = 0` — Draws of the last view that it stood for, the camera's alone.
-- `unsigned kept = 0` — Draws of that view that have clusters and drew their ordinary triangles.
-- `std::string keeps` — Why the first of those did, or empty.
 - `unsigned clusters = 0` — From a frame the graphics card has finished, a few back: the camera and the shadow pages together.
 - `unsigned triangles = 0`
 - `float coarser = 1` — Over 1: the picture and the shadows took this much more error than asked, to make them fit.

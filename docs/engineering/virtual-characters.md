@@ -390,7 +390,7 @@ The [player](../../examples/kit-check/bodies.cpp) draws a trunk of 8 joints with
 - **The driver**, from `--rig`, with cut-out hair and lashes. Whole and from 3 m it looks the same from clusters, from the simpler versions and from every triangle. With the face 0.7 m away and no antialiasing the clusters stray more than the simpler versions: 16 blocks of 8,040 against 11, 0.20% against 0.14%. All five are at the eyes, where one pixel of error thins the lashes. At .001 pixels none differs. With temporal antialiasing both have 8. The body of this test has no such lashes, so the check does not catch it. [What was decided](#eyelashes).
 - **Rounded weights.** The same character with every triangle, imported with and without detail, differs by at most 2 of 255, and by 8 in one pixel of the close face.
 - **Scenes without such a body.** The cluster check of static models was drawn on Direct3D 12 7 times before this change and 10 times after it, in Chromium 5 and 4 times. Pictures that never change before it, 28 of 48 on Direct3D 12 and 25 of 48 in Chromium, are the same bytes after it. The others change from run to run before it as well. One run in ten after it, the first, ended the shot `disk` with four pieces still on their way from the disk, so it failed. The shot had a fixed 120 frames. [The cause](#pieces-that-came-late) is known now. All 20 pictures of `--vectors`, with a skinned model, are the same bytes on both backends.
-- **What falls back** draws its triangles, and `virtualGeometry().keeps` says why: shape keys, a see-through or outlined draw, a wireframe, a shader that moves vertices, no matrices, too many joints for the lists, no room for the simplest pieces. A device with too few bindings names that in `reason`.
+- **What falls back** draws its triangles, and `virtualGeometry().reason` says how many and why: shape keys, a see-through or outlined draw, a wireframe, a shader that moves vertices, no matrices, too many joints for the lists, no room for the simplest pieces. A device with too few bindings names that in `reason`.
 
 Not done in this stage: the cables of the plan in a picture, a graphics card with few bindings, and a person who watches it.
 
@@ -502,7 +502,7 @@ The owner decided on 25 December 2026 that animated models get clusters by defau
 - where a body streams its pieces. They come when a view asks for them, so a later change would show coarse ones first
 - from N triangles of bodies in view, counted as their simpler versions would draw them.
 
-Else the simpler versions draw, and `keeps` says so. Clusters end after 60 frames below seven tenths of N, or at once with a cut. In the first frame with clusters the simpler versions draw once more and the matrices of that frame are kept, or the motion of the next one would be wrong.
+Else the simpler versions draw, and `reason` says so. Clusters end after 60 frames below seven tenths of N, or at once with a cut. In the first frame with clusters the simpler versions draw once more and the matrices of that frame are kept, or the motion of the next one would be wrong.
 
 **How N is found.** Written down before the times were taken, so that it does not follow the tables that judge it.
 

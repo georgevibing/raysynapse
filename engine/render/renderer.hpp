@@ -100,7 +100,7 @@ struct DrawStyle {
     // Pipeline remembers them to know how the body moved. Without them the triangles draw.
     std::span<const glm::mat4> joints{};
     // Why a draw has no clusters although its model has some, for example that shape keys move it. For
-    // gpu::GeometryState::keeps.
+    // gpu::GeometryState::reason.
     const char* unclustered = nullptr;
     // With Quality::bakedLight, the light at the place of this copy or moving object. Its sky
     // and lamp shares multiply those of the vertices, and its bounce adds to theirs where they

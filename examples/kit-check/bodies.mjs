@@ -160,15 +160,13 @@ export function check(dir) {
   // The first frame that asks for clusters brings them in, and the next one gives them the last pose.
   const few = 'simpler versions', simpler = { few, gone: few, 'few-shapes': few, 'begin-0': 'on their way', 'begin-1': few, 'end-0': few, 'end-1': few, 'end-2': few, ...(browser ? { default: few } : {}) };
   const whole = (name) => {
-    const { technique, reason, draws, kept, keeps, missing, full } = states[name];
+    const { technique, reason, draws, missing, full } = states[name];
     if (simpler[name]) {
-      // With several reasons `keeps` has the first one. Nothing is kept where nothing is in view.
-      const right = name === 'gone' ? !kept && !keeps : name === 'few-shapes' ? kept > 1 : kept && keeps === reason;
-      if (technique !== 'levels' || !reason.includes(simpler[name]) || !right || draws) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+      if (technique !== 'levels' || !reason.includes(simpler[name]) || draws) failures.push(`${name}: ${JSON.stringify(states[name])}`);
       if (name[0] !== 'e' && pixels(name, `${name}-levels`).most) failures.push(`${name} is not the picture of the simpler versions`);
       return;
     }
-    if (technique !== 'clusters' || reason || !draws || kept || missing || full) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+    if (technique !== 'clusters' || reason || !draws || missing || full) failures.push(`${name}: ${JSON.stringify(states[name])}`);
   };
   for (const name of ['rest', 'sharp', 'moving', 'cpu', 'star', 'star-cpu']) {
     whole(name);
@@ -179,8 +177,8 @@ export function check(dir) {
   }
   for (const name of Object.keys(states).filter((name) => states[`${name}-levels`])) {
     if (name === 'default-beside' && browser) { // The still model comes from clusters, and the body does not.
-      const { technique, draws, kept, keeps } = states[name];
-      if (technique !== 'clusters' || !draws || !kept || !keeps.includes(few)) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+      const { technique, reason, draws } = states[name];
+      if (technique !== 'clusters' || !draws || !reason.startsWith('2 draws from triangles: ') || !reason.includes(few)) failures.push(`${name}: ${JSON.stringify(states[name])}`);
     } else if (name === 'small') { if (states.small.technique !== 'clusters' || states.small.missing) failures.push(`small: ${JSON.stringify(states.small)}`); } else whole(name);
     const ours = blocks(name, `${name}-full`), theirs = blocks(`${name}-levels`, `${name}-full`);
     console.log(`${name.padEnd(16)} clusters ${line(ours)}, detail levels ${line(theirs)}. ${states[name].triangles} triangles`);
@@ -197,8 +195,8 @@ export function check(dir) {
   console.log(`small            covers ${(100 * share).toFixed(1)}% of what the whole body does`);
   if (!(share > .9)) failures.push(`small leaves something out: it covers ${(100 * share).toFixed(1)}%`);
   for (const [name, why] of [['shapes', 'Shape keys'], ['unposed', 'DrawStyle::joints is empty'], ['blended', 'DrawStyle::blend']]) {
-    const { kept, keeps } = states[name], apart = pixels(name, `${name}-full`), wide = blocks(name, `${name}-full`);
-    if (!kept || !keeps.includes(why)) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+    const { reason } = states[name], apart = pixels(name, `${name}-full`), wide = blocks(name, `${name}-full`);
+    if (!reason.includes(` from triangles: ${why}`)) failures.push(`${name}: ${JSON.stringify(states[name])}`);
     // Clusters still draw the trunk beside the one with shape keys.
     if (name === 'shapes' ? wide.most > 3 : apart.most) failures.push(`${name} is not the picture without clusters: ${apart.over} pixels up to ${apart.most} codes`);
   }

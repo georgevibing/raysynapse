@@ -640,7 +640,9 @@ enum class GeometryTechnique {
 // What Quality::virtualGeometry does.
 struct GeometryState {
     GeometryTechnique technique = GeometryTechnique::off;
-    std::string reason;             // The setting or limit in the way, or empty.
+    // The setting or limit in the way, or while clusters draw, how many draws kept their triangles and why the first did.
+    // Else empty.
+    std::string reason;
     std::uint64_t capacity = 0, used = 0; // Bytes for clusters on the graphics card.
     std::uint64_t working = 0;      // Bytes of its other buffers.
     unsigned missing = 0;           // Meshes that found no room. Their draws keep the ordinary triangles.
@@ -648,8 +650,6 @@ struct GeometryState {
     unsigned failed = 0;            // Those of them that a .pages file did not give. They are tried again.
     std::string error;              // Why the last one failed, or empty.
     unsigned draws = 0;             // Draws of the last view that it stood for, the camera's alone.
-    unsigned kept = 0;              // Draws of that view that have clusters and drew their ordinary triangles.
-    std::string keeps;              // Why the first of those did, or empty.
     // From a frame the graphics card has finished, a few back: the camera and the shadow pages together.
     unsigned clusters = 0, triangles = 0;
     // Over 1: the picture and the shadows took this much more error than asked, to make them fit.

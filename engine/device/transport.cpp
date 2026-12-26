@@ -640,7 +640,7 @@ GeometryState Pipeline::virtualGeometry(unsigned target) const {
     const auto slot = target == UINT32_MAX ? 0 : 1 + target;
     out.draws = slot < geometryDraws.size() ? geometryDraws[slot] : 0;
     if (slot < geometryKept.size() && geometryKept[slot].draws)
-        out.kept = geometryKept[slot].draws, out.keeps = geometryKept[slot].why;
+        out.reason = std::to_string(geometryKept[slot].draws) + (geometryKept[slot].draws == 1 ? " draw" : " draws") + " from triangles: " + geometryKept[slot].why;
     if (slot < geometryBodies.size() && geometryBodies[slot]) { // The counters are those of an older frame.
         out.technique = GeometryTechnique::levels, out.reason = geometryBodies[slot];
         return out;

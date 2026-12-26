@@ -2067,7 +2067,10 @@ export interface OutlineState {
 export interface GeometryState {
   /** @defaultValue 'off' */
   readonly technique: GeometryTechnique;
-  /** The setting or limit in the way, or empty. */
+  /**
+   * The setting or limit in the way, or while clusters draw, how many draws kept their triangles and
+   * why the first did.
+   */
   readonly reason: string;
   /**
    * Bytes for clusters on the graphics card.
@@ -2103,13 +2106,6 @@ export interface GeometryState {
    * @defaultValue 0
    */
   readonly draws: number;
-  /**
-   * Draws of that view that have clusters and drew their ordinary triangles.
-   * @defaultValue 0
-   */
-  readonly kept: number;
-  /** Why the first of those did, or empty. */
-  readonly keeps: string;
   /**
    * From a frame the graphics card has finished, a few back: the camera and the shadow pages
    * together.
@@ -2928,8 +2924,6 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['failed', 'u32'],
     ['error', 'string'],
     ['draws', 'u32'],
-    ['kept', 'u32'],
-    ['keeps', 'string'],
     ['clusters', 'u32'],
     ['triangles', 'u32'],
     ['coarser', 'f32'],
