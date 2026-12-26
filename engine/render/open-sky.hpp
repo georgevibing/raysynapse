@@ -58,7 +58,7 @@ struct OpenSky {
     float stars = 1;                   // Brightness of the stars. 0 draws none. [0, 1e6].
     glm::vec3 pole{0, .7f, -.7f};      // Direction around which the stars turn, of any length.
     float starTurn = 0;                // How far they have turned around it, in radians.
-    float time = 0;                    // Seconds of the game. The clouds change their shape with it.
+    double time = 0;                   // Seconds of the game, for months. The clouds change their shape with it.
     // Metres that the clouds have moved toward world X and Z. In a steady wind that is its speed times the time. Add
     // up small steps when the wind changes, or they jump. Take a shift of the scene's origin away from it.
     double driftX = 0, driftZ = 0;
@@ -127,8 +127,8 @@ inline void validateOpenSky(const OpenSky& s) {
         fail("OpenSky::pole must be a finite direction that is not zero");
     if (!std::isfinite(s.starTurn))
         fail("OpenSky::starTurn must be a finite angle in radians");
-    if (!in(s.time, -1e7f, 1e7f))
-        fail("OpenSky::time must be seconds within 10000000 of zero");
+    if (!(std::abs(s.time) <= 1e9))
+        fail("OpenSky::time must be seconds within 1000000000 of zero");
     if (!(std::abs(s.driftX) <= 1e12) || !(std::abs(s.driftZ) <= 1e12))
         fail("OpenSky::driftX and driftZ must be finite metres");
     const auto& a = s.air;

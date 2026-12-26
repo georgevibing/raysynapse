@@ -47,14 +47,14 @@ struct Settings {
 
 // What the pipeline is built with. Everything else changes from frame to frame.
 constexpr std::array reserved{"width", "height", "samples", "reversed", "scale", "fog", "volumes", "ao", "contact", "probes", "mirrors", "planes",
-                              "lobes", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines"};
+                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines"};
 
 struct Check {
     fs::path shaders;
     bool debug = false;
     render::Scene scene;
     materials::Environment light = materials::bakeEnvironment(64, 32, std::vector<glm::vec3>(64 * 32, {.42f, .48f, .58f}), 32, 64);
-    gpu::ReflectionPlane floor{{0, .002f, 6}, {0, 1, 0}, {1, 0, 0}, {5, 5}, .5f};
+    gpu::ReflectionPlane floor{{0, .02f, 6}, {0, 1, 0}, {1, 0, 0}, {5, 5}, .5f};
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::string made;
     unsigned width = 960, height = 540;
@@ -87,7 +87,7 @@ struct Check {
         (void)b.mesh(ball, mirror, at({-1.1f, 1, 0}));
         (void)b.mesh(ball, metal, at({1.1f, 1, 0}));
         (void)b.mesh(ball, glass, at({3.3f, 1, 0}));
-        (void)b.mesh(flat, wet, at({0, .001f, 6}, {10, 1, 10}) * lying);
+        (void)b.mesh(flat, wet, at({0, .02f, 6}, {10, 1, 10}) * lying);
         (void)b.mesh(flat, pane, at({5.6f, 1, 0}, {1.6f, 2, 1}));
         // Dark and bright hills side by side, each pair farther away and further to the right.
         float away = 120;
@@ -129,7 +129,20 @@ struct Check {
             q.sunCascades = unsigned(s("cascades", 3)), q.sunDistance = 60, q.pageSize = 1024;
         if (s("baked"))
             q.environment = &light;
+        q.sampleCutouts = s("cutouts");
+        q.jointFiltering = s("joint");
+        q.differentialMotion = s("motion");
+        q.indirectSurfaces = s("patches");
+        if (s("alternate"))
+            q.alternateRaster = gpu::RasterProfile{q.sceneSamples == 4 ? 1u : 4u, q.shadowResolution};
         pipeline = std::make_unique<gpu::Pipeline>(scene, gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#view", .debug = debug, .repeatable = true}, q);
+        if (s("alternate"))
+            (void)pipeline->selectRaster(*q.alternateRaster);
+        if (s("patches")) {
+            const std::array patches{gpu::IndirectSurface{{-8.9f, 1.5f, -2}, {0, 0, 3}, {0, 1.5f, 0}, glm::vec3(.8f)},
+                                     gpu::IndirectSurface{{-6, 0, -2}, {3, 0, 0}, {0, 0, -3}, glm::vec3(.18f)}};
+            pipeline->setIndirectSurfaces(patches);
+        }
         made = wanted;
     }
 
@@ -191,6 +204,10 @@ struct Check {
         camera.orthoHeight = s("ortho");
         const render::ViewInput view{.camera = camera, .width = width, .height = height, .time = float(k) / 60,
                                      .sampling = s("temporal", 1) != 0 ? render::Sampling::temporal : render::Sampling::single, .cut = k == 0 || int(s("cut", -1)) == k};
+        if (s("joint"))
+            e.jointFiltering = true;
+        if (s("patches"))
+            e.indirect = 1;
         if (s("volumes")) {
             const gpu::VolumeSource fire{.radius = .35f, .soot = s("soot", .5f)};
             gpu::Volume v{.sources = {&fire, 1}};

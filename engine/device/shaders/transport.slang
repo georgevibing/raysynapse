@@ -274,9 +274,8 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
 #include "joint.slang"
 #endif
 
-// Volumetric fog (docs/fog.md) in the photometric programs that Quality::fogTile accepts.
-#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY) && !defined(SAMPLE_CUTOUTS) && \
-    !defined(JOINT_FILTER) && !defined(DIFFERENTIAL_MOTION)
+// Volumetric fog (docs/fog.md) and the air of the open sky (docs/open-sky.md) in the photometric programs.
+#if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY)
 #define VOLUME_FOG 1
 #include "fog.slang"
 #endif

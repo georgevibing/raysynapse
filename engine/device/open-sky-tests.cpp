@@ -341,6 +341,12 @@ void track() {
     const auto three = step(0);
     expect(three.frame.previousEye.w == 1 && three.frame.clock.z == 1, "the window has its own history");
     near(three.frame.clock.y, .02, 1e-6, "and its own time step");
+    sky.time = 86400 * 60 + 7.25; // Two months later.
+    (void)step(0);
+    sky.time += 1. / 60;
+    const auto late = step(0);
+    near(late.frame.clock.x, 7.25 + 1. / 60, 1e-5, "the clock starts again each hour");
+    near(late.frame.clock.y, 1. / 60, 1e-6, "and no step is lost after months");
     sky.air.visibility = 9000;
     expect(step(2).air, "other air needs other tables");
     expect(!step(0).air, "once");
