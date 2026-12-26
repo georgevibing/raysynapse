@@ -304,7 +304,8 @@ struct Check {
         compare("two-solid", {.content = things, .look = clear, .solid = true, .under = water}, "stock-open", {.content = things}, 1);
         compare("two", {.content = things, .look = clear, .under = water}, "one", {.content = things, .under = water}, 1);
         // Glass in front shows the sheet as it shows a stock surface.
-        compare("glass", {.content = planes | pane, .look = flat, .solid = true}, "glass-stock", {.content = planes | pane | stand}, 1);
+        // One pixel may fall on the other side of the border between two bands, where cards round differently.
+        compare("glass", {.content = planes | pane, .look = flat, .solid = true}, "glass-stock", {.content = planes | pane | stand}, 1, 3);
         compare("target", {.setup = native, .content = things, .look = clear, .target = true}, "target-open", {.setup = native, .content = things, .target = true}, 2, 1500);
         compare("alternate", {.setup = alternate, .content = things, .look = clear, .solid = true}, "alternate-open", {.setup = alternate, .content = things}, 1);
         compare("alternate-four", {.setup = alternate, .content = things, .look = clear, .solid = true, .other = true}, "alternate-four-open", {.setup = alternate, .content = things, .other = true}, 2, 1500);
