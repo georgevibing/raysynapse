@@ -104,13 +104,19 @@ for (const name of without ? ['no graphics card'] : ['chromium']) describe(name,
       renderer.start((seconds) => { weather.seconds = clock += seconds, renderer.settleGround(seconds * pace); });
       await renderer.ready, await wait(800);
       const state = () => renderer.stats.weather, until = async (done) => { for (let i = 0; i < 100 && !done(); ++i) await wait(100); return done(); };
+      // Clouds are worked out over many frames, and a slow machine draws few: wait until the ground looks the same for a second.
+      const settled = async () => {
+        let last = -99, now = await light(200, 250, 240, 80);
+        for (let same = 0, i = 0; i < 80 && (same < 4 || renderer.stats.openSky.cloudsComing); ++i) await wait(250), last = now, now = await light(200, 250, 240, 80), same = Math.abs(now - last) < 1.5 ? same + 1 : 0;
+        return now;
+      };
       out.dry = [state().drops, state().bytes < 1000, state().reason, renderer.inspectWeather().length], out.driest = groundWater.wetness;
       weather.precipitation = 10, weather.temperature = 12, weather.wind = [3, 1], pace = 60;
       out.falls = await until(() => state().drops > 1000 && state().sheltered), out.wet = await until(() => groundWater.wetness > 0.9), out.numbers = state().numbers.visibility;
-      renderer.effects.exposure.mode = 'manual', pace = 0, groundWater.puddles = 0, await wait(700);
-      const soaked = await light(200, 250, 240, 80);
-      floor.weathers = false, await wait(700), out.kept = await light(200, 250, 240, 80) - soaked, floor.weathers = true;
-      weather.temperature = -4, pace = 600, out.snows = await until(() => groundWater.snowWater > 5), pace = 0, await wait(700), out.white = await light(200, 250, 240, 80) - soaked;
+      renderer.effects.exposure.mode = 'manual', pace = 0, groundWater.puddles = 0;
+      const soaked = out.soaked = await settled();
+      floor.weathers = false, out.kept = await settled() - soaked, floor.weathers = true;
+      weather.temperature = -4, pace = 600, out.snows = await until(() => groundWater.snowWater > 5), pace = 0, out.white = await settled() - soaked;
       weather.precipitation = 0, await wait(700), out.after = state().drops;
       out.wrong = await refusal(() => { renderer.settleGround(-1); }), out.errors = errors;
       await renderer.dispose();
