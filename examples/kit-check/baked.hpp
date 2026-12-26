@@ -7,6 +7,7 @@
 #include <engine/device/pipeline.hpp>
 #include <engine/materials/environment.hpp>
 #include <engine/render/append.hpp>
+#include <engine/render/atmosphere.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 #include <engine/render/skinning.hpp>

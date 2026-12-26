@@ -14,7 +14,9 @@
 
 **Size.** Four more programs for each shader in a browser, 218 KB compressed, and 258 KB more with light probes. A game that does not ask gets none.
 
-**Not drawn.** Direct3D 12. CI builds its C++ on Windows, and nothing was drawn there. The programs of such a shader compile to HLSL here and were not built in CI.
+**Direct3D 12.** The Windows job of CI builds the programs and draws four of the pairs with the processor, with and without the debug layer: the row under both shaders, blended glass, and lobes that arrive with an edit. No graphics card has drawn them with Direct3D 12.
+
+**Open.** What `LOBES` costs on the graphics card was not measured. A body that the graphics card skins was not drawn under a host shader that keeps its lobes.
 
 ## Look behind a surface
 
@@ -22,7 +24,7 @@
 
 **Outcome.** A surface shader can ask for the colour, distance, depth and place of the solid scene behind it. A game can now have water that shows its ground and foams at the shore, heat haze and soft edges with a shader of its own. Before this only glass saw what lies behind it.
 
-**Checks.** `kit-check --behind` compares 91 pairs of pictures. In most of them one picture asks and the other works out the same answer from known planes, or has no surface there at all. They agree within the limits set beforehand: 1 to 4 steps of 255, and up to 1500 colour values at edges where four samples or frames are averaged. All 346 programs that the same build had before are the same byte for byte, so a game without such a shader draws and loads as it did. `--options` allows such a surface beside every option it tried, and `--clusters` draws the same picture through one.
+**Checks.** `kit-check --behind` compares 100 pairs of pictures. In most of them one picture asks and the other works out the same answer from known planes, or has no surface there at all. They agree within the limits set beforehand: 1 to 4 steps of 255, and up to 1500 colour values at edges where four samples or frames are averaged. All 346 programs that the same build had before are the same byte for byte, so a game without such a shader draws and loads as it did. `--options` allows such a surface beside every option it tried, and `--clusters` draws the same picture through one.
 
 **Time on the graphics card** at 1920 × 1080 at High, with the lake of the recipe over about half of the picture. Other programs were running, so take these as a rough size.
 
@@ -37,7 +39,9 @@ Most of the cost is the light on a large see-through surface, and not the look b
 
 **What a look showed.** A first version shifted the picture by the depth at the pixel itself. Things under water then showed twice. The ray now follows the picture. Two later versions guessed what lies behind an object from its own side and left dark or pale columns above it. The third takes the surface beside the edge. Columns are left above things that stand in the water, clearly visible where a second thing stands close behind the first, and the picture smears along its lower edge. A fourth version took the length from the depth of the place beside the edge, a fifth took colour and depth from straight behind the pixel. Both were worse and are not in: the ground behind a tall thing lies metres further out, and deeper.
 
-**Not drawn.** Direct3D 12. CI builds its C++ on Windows, and nothing was drawn there. The programs of such a shader compile to HLSL here and were not built in CI.
+**Direct3D 12.** The Windows job of CI builds the programs and draws four of the pairs with the processor, with and without the debug layer: distances, a bent ray, a blurred look, and a surface that must vanish with four samples and reversed depth. No graphics card has drawn them with Direct3D 12.
+
+**Open.** A blurred look lands a little too low where the height of the picture does not halve evenly: with a blur of 16 pixels up to 12 pixels at the lower edge of 540. Rough glass reads the same copy in the same way.
 
 ## Let an AI agent make a game
 

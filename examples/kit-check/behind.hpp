@@ -11,10 +11,9 @@
 
 namespace behindcheck {
 using namespace engine;
-using bakedcheck::width, bakedcheck::height;
 
-enum Setup { stock, four, native, scale67, scale67four, paged, foggy, foggyFour, reversed, rich, richFour, fixed, alternate, bare, burning };
-enum Look : int { clear = 0, metres = 1, place = 2, aside = 3, along = 4, nothing = 5, colour = 6, surface = 7, trap = 8, water = 9, flat = 10 };
+enum Setup { stock, four, native, scale67, scale67four, paged, foggy, foggyFour, reversed, reversedFour, rich, richFour, fixed, alternate, bare, burning };
+enum Look : int { clear = 0, metres = 1, place = 2, aside = 3, along = 4, nothing = 5, colour = 6, surface = 7, trap = 8, water = 9, flat = 10, soft = 11 };
 enum Content : unsigned { planes = 1, things = 2, post = 4, pane = 8, second = 16, stand = 32, mirrored = 64 };
 
 struct Policy : render::ScenePolicy {
@@ -36,6 +35,8 @@ struct Check {
     std::filesystem::path shaders;
     bool debug;
     std::string canvas;
+    unsigned width = bakedcheck::width, height = bakedcheck::height; // Any size of the same shape.
+    bool software = false;                                           // Draws with the processor, on Windows.
     render::Scene scene;
     Policy policy;
     std::map<unsigned, std::vector<unsigned>> content;
@@ -85,7 +86,7 @@ struct Check {
         if (setup != bare)
             q.shaders.push_back("behind");
         q.lobes = setup == stock || setup == four || setup == native || setup == rich || setup == richFour;
-        if (setup == four || setup == scale67four || setup == foggyFour || setup == richFour)
+        if (setup == four || setup == scale67four || setup == foggyFour || setup == reversedFour || setup == richFour)
             q.sceneSamples = 4;
         if (setup == native || setup == rich || setup == richFour)
             q.temporalScale = gpu::TemporalScale::native;
@@ -97,7 +98,7 @@ struct Check {
             q.fogTile = 8;
         if (setup == burning)
             q.volumes = 1, q.volumeCells = 1u << 15;
-        q.reversedDepth = setup == reversed;
+        q.reversedDepth = setup == reversed || setup == reversedFour;
         q.fixedMaterials = setup == fixed;
         if (setup == alternate)
             q.alternateRaster = gpu::RasterProfile{4, 512};
@@ -106,7 +107,7 @@ struct Check {
         return q;
     }
     std::unique_ptr<gpu::Pipeline> make(const gpu::Quality& q) {
-        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .softwareAdapter = software, .repeatable = true};
         c.canvas = canvas;
         return std::make_unique<gpu::Pipeline>(scene, c, q);
     }
@@ -128,7 +129,7 @@ struct Check {
         bool moves = false; // It moves to the side.
         bool shade = true; // Ambient occlusion, contact shadows and reflections where they are reserved.
     };
-    static render::Perspective lens(float tall) {
+    render::Perspective lens(float tall) const {
         render::Perspective c{{0, 2.4f, 5}, glm::normalize(glm::vec3(0, -2.6f, -6)), .8f, float(width) / height, .1f, 60};
         c.orthoHeight = tall;
         return c;
@@ -221,7 +222,7 @@ struct Check {
     void makeShots() {
         // A sheet that shows what is behind it must not be there.
         for (const auto& [name, setup] : {std::pair{"stock", stock}, {"four", four}, {"native", native}, {"scale67", scale67}, {"scale67-four", scale67four},
-                                          {"paged", paged}, {"reversed", reversed}, {"fixed", fixed}, {"rich", rich}, {"rich-four", richFour}}) {
+                                          {"paged", paged}, {"reversed", reversed}, {"reversed-four", reversedFour}, {"fixed", fixed}, {"rich", rich}, {"rich-four", richFour}}) {
             const std::string base = name;
             // The copy averages four samples, and frames, before the picture smooths its edges.
             const bool smooth = setup != stock && setup != paged && setup != reversed && setup != fixed;
@@ -264,6 +265,7 @@ struct Check {
             ask(base + "bent", {.setup = setup, .look = along, .amount = 6, .tall = tall}, setup == scale67 ? 8 : 5, 100); // The nearest pixel answers. A few at the edge of the water stray.
             ask(base + "colour", {.setup = setup, .look = colour, .amount = -1, .tall = tall}, 1);
             ask(base + "surface", {.setup = setup, .look = surface, .tall = tall}, 2);
+            ask(base + "soft", {.setup = setup, .look = soft, .amount = .03f, .tall = tall}, 2);
         }
         ask("nothing", {.content = 0, .look = nothing}, 0);
         ask("nothing-flat", {.content = 0, .look = nothing, .tall = 6}, 0);

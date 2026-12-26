@@ -1,5 +1,5 @@
 // Host shader functions behind and behindAlong for kit-check --behind. behind.hpp has the same scene and lens.
-// parameters: x = what to show, y = how far to look aside or along, z = metres of an orthographic picture from top
+// parameters: x = what to show, y = how far to look aside or along, or the blur, z = metres of an orthographic picture from top
 // to bottom or 0, w = 1 works the answer out from the known planes instead of asking for it.
 static const float3 EYE = float3(0, 2.4, 5), AHEAD = normalize(float3(0, -2.6, -6));
 static const float3 RIGHT = normalize(cross(AHEAD, float3(0, 1, 0))), UP = cross(RIGHT, AHEAD);
@@ -78,6 +78,16 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
         Behind b = worked ? work(i.position, moved, p.z, empty) : behindAlong(way, p.y);
         if (worked && reach == p.y) b.distance = reach + length(b.position - i.position - way * reach); // It ended before.
         return saturate(tell(b));
+    }
+    if (p.x == 11) {                                          // Blurred. One colour stays, and two mix where they meet.
+        float2 apart = 2 * p.y, up = float2(0, .004);
+        if (!inside(here, here + 2 * apart) || !inside(here, here - 2 * apart)) return .4;
+        float3 own = work(i.position, here, p.z, empty).color, found = worked ? own : behind(0, p.y).color;
+        bool same = true, meet = any(work(i.position, here + up, p.z, empty).color != work(i.position, here - up, p.z, empty).color);
+        [unroll] for (int k = 0; k < 4; ++k)
+            same = same && all(work(i.position, here + 2 * apart * float2((k & 1) * 2 - 1, (k & 2) - 1), p.z, empty).color == own);
+        // At least a tenth of each. Not half and half: the blur lands beside its place, see docs/progress.md.
+        return same ? found : !meet ? .4 : worked || abs(found.r - .4) < .16 ? 1 : 0;
     }
     if (p.x == 7) return lit;
     if (p.x == 8) {                                           // The red post in front must not show.

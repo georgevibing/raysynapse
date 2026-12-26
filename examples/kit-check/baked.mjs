@@ -53,13 +53,14 @@ export function checkEdges(dir, kind) {
   }
 }
 
-export function check(dir, kind = 'baked') {
+// A smaller picture of the same shape has as many lit pixels in proportion.
+export function check(dir, kind = 'baked', [width, height] = [W, H]) {
   const log = JSON.parse(readFileSync(join(dir, `${kind}.json`), 'utf8'));
   const images = new Map();
   const image = (name) => {
     if (!images.has(name)) {
       const png = PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
-      assert.deepEqual([png.width, png.height], [W, H]);
+      assert.deepEqual([png.width, png.height], [width, height]);
       images.set(name, png.data);
     }
     return images.get(name);
@@ -75,7 +76,7 @@ export function check(dir, kind = 'baked') {
       if (off > most) ++strays;
       if (i % 4 === 1 && x[i] > 40) ++lit;
     }
-    assert(lit > 50000, `${a}: only ${lit} lit pixels`);
+    assert(lit * W * H > 50000 * width * height, `${a}: only ${lit} lit pixels`);
     if (strays > edges) failures.push(`${a} and ${b} differ by ${worst} codes, ${strays} channels by more than ${most}`);
   }
   for (const r of log.reads) {

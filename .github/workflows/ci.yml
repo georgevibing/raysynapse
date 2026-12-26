@@ -186,7 +186,7 @@ jobs:
     name: New game outside the checkout (${{ matrix.player }})
     if: github.event.repository.private == false
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -299,6 +299,20 @@ jobs:
           out/physics-yard/player/physics-yard.exe --help
           ls out/toy-town/player/shaders/*.dxil > /dev/null
           out/toy-town/player/toy-town.exe --help
+
+      # Surface shaders that look behind their surface or keep glass, cloth and lacquer, drawn with the processor too.
+      - name: Compare surface shaders with Direct3D 12
+        if: matrix.player == 'windows'
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+            import { activate } from "./tools/toolchain.mjs";
+            const env = await activate(process.env);
+            for (const step of [["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", "out/kit-check", "--target", "kit-check-host-shaders"]])
+              if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
+          '
+          node examples/kit-check/host-shaders.mjs out/kit-check/host-shaders-player/kit-check-host-shaders.exe out/drawn/host-shaders
 
       # The machine has no graphics card, so Windows draws with the processor. Slow, and the same Direct3D 12 code.
       - name: Draw with Direct3D 12, and lose the graphics device
