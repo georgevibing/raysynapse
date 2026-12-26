@@ -702,8 +702,15 @@ void clouds() {
     auto turned = vp;
     for (int i = 0; i < 4; ++i)
         turned[i].z = vp[i].w - vp[i].z;
-    for (const auto& m : {vp, turned}) {
+    const auto flat = glm::orthoRH_ZO(-9.f, 9.f, -6.f, 6.f, .1f, 5000.f) * glm::lookAt(glm::vec3(3, 4, 5), glm::vec3(2, 4, -5), glm::vec3(0, 1, 0));
+    auto flatTurned = flat;
+    for (int i = 0; i < 4; ++i)
+        flatTurned[i].z = flat[i].w - flat[i].z;
+    bool ahead = false;
+    for (const auto& m : {vp, turned, flat, flatTurned}) {
         const auto k = cloudDepth(m, {3, 4, 5}, forward);
+        ahead = !ahead;
+        expect((k.x > .5f * k.z) == ahead, "the shaders can tell whether an empty pixel is 1 or 0");
         for (const float d : {.5f, 20.f, 900.f}) {
             const auto c = m * glm::vec4(glm::vec3(3, 4, 5) + d * forward, 1);
             const float z = c.z / c.w;
