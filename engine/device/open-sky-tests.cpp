@@ -73,6 +73,23 @@ void settings() {
     rejects("SkyClouds::height", [](auto& s) { s.clouds.height = 0; });
     rejects("SkyClouds::thickness", [](auto& s) { s.clouds.thickness = 0; });
     rejects("SkyClouds::density", [](auto& s) { s.clouds.density = 11; });
+    rejects("SkyClouds::heaps", [](auto& s) { s.clouds.heaps = -1; });
+    rejects("SkyClouds::size", [](auto& s) { s.clouds.size = 2; });
+    rejects("SkyClouds::groups", [](auto& s) { s.clouds.groups = 2; });
+    rejects("SkyClouds::streets", [](auto& s) { s.clouds.streets = -1; });
+    rejects("SkyClouds::rolls", [](auto& s) { s.clouds.rolls = 2; });
+    rejects("SkyClouds::ragged", [](auto& s) { s.clouds.ragged = 2; });
+    rejects("SkyClouds::shear", [](auto& s) { s.clouds.shear = 3; });
+    rejects("SkyClouds::rain", [](auto& s) { s.clouds.rain = -1; });
+    rejects("SkyClouds::snow", [](auto& s) { s.clouds.snow = 2; });
+    rejects("SkyClouds::wind", [=](auto& s) { s.clouds.wind.y = nan; });
+    rejects("SkyClouds::ceiling", [](auto& s) { s.clouds.ceiling = 100; });
+    rejects("SkyStorm::x", [=](auto& s) { s.clouds.storms[1].x = inf; });
+    rejects("SkyStorm::radius", [](auto& s) { s.clouds.storms[3].radius = 1e6f; });
+    rejects("SkyStorm::age", [](auto& s) { s.clouds.storms[0].age = 2; });
+    rejects("SkyStorm::anvil", [](auto& s) { s.clouds.storms[0].anvil = -1; });
+    rejects("SkyStorm::rain", [](auto& s) { s.clouds.storms[0].rain = 1000; });
+    rejects("SkyStorm::flashes", [](auto& s) { s.clouds.storms[0].flashes = 100; });
 }
 
 void positions() {
