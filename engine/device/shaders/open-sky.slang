@@ -32,7 +32,7 @@ struct SkyFrame {
     float4 layers;    // Kilometres where the haze ends, 1/depth of that edge, haze in the free air above as a share of
                       // that at the sea, scattering of the thin dust 20 km up per kilometre.
     float4 colour[3]; // Rows from light at the three wavelengths to the colours of the scene.
-    float4 work;      // Strip of the milky way that is drawn, first of the 4 parts of repeated scattering, how many.
+    float4 work;      // Strip of the milky way that is drawn, first row of repeated scattering that is due, how many.
 };
 // The programs of the camera have their own constants in the first group, so there the sky has the second.
 #ifdef SKY_SECOND

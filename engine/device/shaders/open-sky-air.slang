@@ -161,38 +161,41 @@ float3 againRay(float h,float3 d,float3 toSun,float phase,inout float3 share) {
     }
     return light;
 }
-groupshared float3 againLight[64], againShare[64], againFalls[64];
-// Directions of half a sphere, dense around the horizon that is seen from height h. After sunset the light comes from a
-// thin strip there, which even ones miss. w: share of the sphere that this one stands for.
+// After sunset light reaches the high air from a strip a few degrees thick along the horizon. A quarter of
+// these directions leaves the sky of dusk a quarter too dark, or makes it red where it should be blue.
+static const uint AGAIN_WAYS=256u;
+groupshared float3 againLight[AGAIN_WAYS], againShare[AGAIN_WAYS], againFalls[AGAIN_WAYS];
+// Directions of half a sphere, dense around the horizon that is seen from height h. w: share of the sphere that this one
+// stands for.
 float4 againWay(float n,float h) {
-    float t=(n+.5)/32.-1., low=skyHorizon(h), side=t<0. ? 1.+low : 1.-low;
+    float t=2.*(n+.5)/AGAIN_WAYS-1., low=skyHorizon(h), side=t<0. ? 1.+low : 1.-low;
     float y=low+side*t*(.15+.85*abs(t)), w=SKY_PI*frac(.61803399*n), s=sqrt(max(0.,1.-y*y));
-    return float4(s*cos(w),y,s*sin(w),side*(.15+1.7*abs(t))/64.);
+    return float4(s*cos(w),y,s*sin(w),side*(.15+1.7*abs(t))/AGAIN_WAYS);
 }
 // Begins with a guess, then every pass brings the table closer to where one more scattering changes nothing. Bind the
-// table of the last pass as `again`, or one filled with zero. Four passes after a jump of the air are plenty.
+// table of the last pass as `again`, or one filled with zero. Three passes after a jump of the air come close.
 // 32x32 groups, one for each place. Each of its threads looks in one direction. Both sides of the plane through sun
 // and zenith look the same, so half of a sphere is enough.
-[numthreads(64,1,1)]
+[numthreads(256,1,1)]
 void csAgain(uint3 place:SV_GroupID,uint n:SV_GroupIndex) {
     if(any(place.xy>=uint2(AGAIN_SIZE))) return;
-    // While weather changes the air, a frame takes up a quarter of the heights and keeps the others.
-    uint part=place.y/8u, first=uint(sky.work.y);
-    bool keep=part<first || part>=first+uint(sky.work.z);
+    // While weather changes the air, a frame takes up one of the heights and keeps the others.
+    uint first=uint(sky.work.y);
+    bool keep=place.y<first || place.y>=first+uint(sky.work.z);
     float2 uv=float2(place.xy)/(AGAIN_SIZE-1.);
     float k=2.*uv.x-1., mu=k*abs(k)*(k<0. ? .4 : 1.), g=sky.hazeLoss.w, h=max(.0005,uv.y*uv.y*sky.shell.x*.9999);
     float3 toSun=float3(sqrt(saturate(1.-mu*mu)),mu,0), light=0, share=0, falls=0;
     [branch] if(!keep) {
         // So few directions miss the narrow glow of the haze or hit it twice. Scaled to keep its light.
         float all=0.;
-        [loop] for(uint i=0u;i<64u;++i) {
+        [loop] for(uint i=0u;i<AGAIN_WAYS;++i) {
             float4 way=againWay(i,h);
             all+=phaseWide(dot(way.xyz,toSun),g)*4.*SKY_PI*way.w;
         }
         float3 d=againWay(n,h).xyz;
         light=againRay(h,d,toSun,phaseWide(dot(d,toSun),g)/all,share);
         [branch] if(place.y<3u) { // Directions that favour the zenith as level ground does.
-            float y=sqrt(1.-(n+.5)/64.), w=SKY_PI*frac(.61803399*n), s=sqrt(1.-y*y);
+            float y=sqrt(1.-(n+.5)/AGAIN_WAYS), w=SKY_PI*frac(.61803399*n), s=sqrt(1.-y*y);
             float3 unused=0;
             d=float3(s*cos(w),y,s*sin(w));
             falls=againRay(.0005,d,toSun,phaseWide(dot(d,toSun),g),unused);
@@ -210,12 +213,12 @@ void csAgain(uint3 place:SV_GroupID,uint n:SV_GroupIndex) {
     float3 mean=0, sum=0;
     share=0;
     falls=0;
-    [loop] for(uint i=0u;i<64u;++i) {
+    [loop] for(uint i=0u;i<AGAIN_WAYS;++i) {
         float4 d=againWay(i,h);
         float3 part=againLight[i]*d.w;
         mean+=part;
         share+=againShare[i]*d.w;
-        falls+=againFalls[i]*(SKY_PI/64.);
+        falls+=againFalls[i]*(SKY_PI/AGAIN_WAYS);
         sum+=part*(n==1u ? d.y : n==2u ? d.x : n==3u ? d.y*d.y : n==4u ? d.x*d.x : d.x*d.y);
     }
     if(n>0u) { // Lean and shape.
