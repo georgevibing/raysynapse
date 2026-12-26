@@ -1239,7 +1239,7 @@ struct Pipeline::Impl {
                                alternate ? std::initializer_list<unsigned>{quality.sceneSamples, alternate->profile.sceneSamples}
                                          : std::initializer_list<unsigned>{quality.sceneSamples},
                                local ? materials::ibl::tileSize(local->width, local->height) : detail::skyTile,
-                               local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{});
+                               local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{}, quality.reversedDepth);
                 openSky.views(*context.gpu.Get(), heap);
                 readableDepth = true; // The clouds end at the surfaces.
             }

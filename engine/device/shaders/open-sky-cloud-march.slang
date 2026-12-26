@@ -282,6 +282,10 @@ void cloudsBeyond(inout CloudRay o,float h,float2 eye,float3 d,float reach) {
 }
 #endif
 
+// Which frame a ray is of, in the last lane of tracePlaces. 0 stands for land in front of all clouds. A frame may leave out
+// rays: what the last ray there found stays, and only a ray of this frame counts as new.
+float cloudStamp() { return 1.+float(uint(sky.clock.z)&63u); }
+
 #ifdef MARCH
 [[vk::binding(15,0)]] Texture2D<float> cover : register(t10);
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> traceOut : register(u0);
@@ -321,8 +325,8 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
     bool closes=reach>.8*lamp.march.z && far*stretch>lamp.march.z;
     if((span.y<=span.x || far*stretch<span.x) && wet.y<=wet.x && !closes) {
         traceOut.Store(id.xy,float4(0,0,0,1));
-        // The last lane says that nothing is known here, or that there is no cloud to know.
-        tracePlacesOut.Store(id.xy,float4(lamp.march.z,1e4,0,span.y>span.x ? 0. : 1.));
+        // The last lane says that nothing is known here, or when a ray found no cloud.
+        tracePlacesOut.Store(id.xy,float4(lamp.march.z,1e4,0,span.y>span.x ? 0. : cloudStamp()));
         return;
     }
     // Width of a rebuilt pixel at one kilometre.
@@ -335,7 +339,7 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
     CloudRay o=cloudTrace(h,eye,d,span,foot,int(lamp.march.x),falls);
     if(closes) cloudsBeyond(o,h,eye,d,reach);
     traceOut.Store(id.xy,float4(o.light,o.left));
-    tracePlacesOut.Store(id.xy,float4(o.place,o.first,min(o.flash,6e4),1));
+    tracePlacesOut.Store(id.xy,float4(o.place,o.first,min(o.flash,6e4),cloudStamp()));
 }
 #endif
 
@@ -423,7 +427,7 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
     if(place.w<=0.) { raysOut.Store(id.xy,uint2(0,4095u)); return; } // Behind land. Nothing here is ever shown.
     // Did a ray of this frame go through this very place?
     float2 beside=(float2(middle)-at)*lamp.rebuilt.xy/lamp.trace.xy;
-    bool hit=all(abs(beside)<=.5) && tracePlaces.Load(nearest).w>0.;
+    bool hit=all(abs(beside)<=.5) && tracePlaces.Load(nearest).w==cloudStamp();
     // The same piece of air in the last picture.
     float3 ray=skyRay(uv*sky.screen.xy); ray/=length(ray);
     float3 moved=(sky.eye.xyz-sky.previousEye.xyz)*.001-cloudDrift(0.), v=moved+ray*place.x;

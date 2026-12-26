@@ -584,6 +584,35 @@ void clouds() {
         expect(work.clouds.on && work.clouds.own && work.clouds.high == CLOUD_NOTHING, "low clouds alone");
     }
     expect(most <= 16, "a small share of the maps in each frame: " + std::to_string(most));
+    // Lightning reaches the constants of the march, the picture and the list of lines, and is gone after a second.
+    {
+        const auto calm = sky;
+        sky.clouds.storms[2] = {.x = 3000, .z = -20000, .radius = 5000, .flashes = 10};
+        sky.lightning.bolts = 1;
+        const auto storm = render::skyStorm(sky, 2);
+        const auto first = render::flashes(storm, 0, 600).at(0);
+        sky.time = first.start + .05;
+        step(0, {1920, 1080});
+        const auto lamp = [&] {
+            for (const auto& p : work.clouds.list.after)
+                if (p.program == CLOUD_MARCH) {
+                    CloudLamp l;
+                    std::memcpy(&l, work.clouds.list.constants.data() + p.uses[6].id, sizeof(l));
+                    return l;
+                }
+            return CloudLamp{};
+        };
+        expect(!work.clouds.bolts.empty() && work.clouds.bolts.size() <= boltMost, "a bolt has lines");
+        expect(lamp().flash[0].w > 0 && lamp().flash[4].w > 0 && work.clouds.over.flash.g > 0, "and lights clouds");
+        sky.time = first.start + 1.2;
+        step(0, {1920, 1080});
+        if (render::flashLights(storm, sky.time).intensity <= 0)
+            expect(work.clouds.bolts.empty() && lamp().flash[0].w == 0 && work.clouds.over.flash == glm::vec4(0), "nothing is left of it");
+        sky = calm;
+        step(0, {1920, 1080});
+        expect(work.clouds.bolts.empty() && work.clouds.over.flash == glm::vec4(0), "no storm, no lightning");
+    }
+
     const auto before = memory();
     work.clouds.release(1);
     expect(memory() < before, "a target gives its memory back");

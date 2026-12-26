@@ -25,9 +25,9 @@ class OpenSkyPass {
     UINT srv = 0; // Of the atlas in each view's heap.
 
     // `side`: texels along a tile of the atlas. `local`: the lower half of an atlas with a second one from
-    // Quality::probeEnvironment, or empty.
+    // Quality::probeEnvironment, or empty. `backwards`: the scene has reversed depth.
     void create(Context& context, const std::filesystem::path& directory, std::initializer_list<unsigned> samples, unsigned side,
-                std::span<const std::uint16_t> local) {
+                std::span<const std::uint16_t> local, bool backwards) {
         auto& gpu = *context.gpu.Get();
         work.tile = tile = side;
         bytes = 0;
@@ -155,6 +155,21 @@ class OpenSkyPass {
             lay(wholes, count, "whole", D3D12_COMPARISON_FUNC_EQUAL, false);
             lay(planes, count, "plane", D3D12_COMPARISON_FUNC_EQUAL, true);
             lay(nears, count, count == 4 ? "near-many" : "near", D3D12_COMPARISON_FUNC_NOT_EQUAL, false);
+        }
+        // Lightning over the clouds: lines of light, tested against the scene.
+        const D3D12_DESCRIPTOR_RANGE held{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 1, 0, 0};
+        const std::array casts{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2),
+                               descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 3), table(held), descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3)};
+        boltRoot = signature(gpu, casts, samplers(true));
+        const Shader boltVs(directory / "open-sky-bolts-vs.dxil"), boltPs(directory / "open-sky-bolts-ps.dxil");
+        auto lines = screen(boltVs, boltPs);
+        lines.pRootSignature = boltRoot.Get();
+        lines.BlendState = spots.BlendState;
+        lines.DepthStencilState.DepthFunc = backwards ? D3D12_COMPARISON_FUNC_GREATER_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+        for (const unsigned count : samples) {
+            lines.SampleDesc.Count = count;
+            lines.RasterizerState.MultisampleEnable = count > 1;
+            flashes[count == 4] = build(context, lines);
         }
         graph.create(context, directory, detail::clouds::programs, detail::CLOUD_GIVEN);
         graph.give(detail::CLOUD_THROUGH, through.Get());
@@ -413,10 +428,32 @@ class OpenSkyPass {
         const auto tested = surfaces.cpu(0);
         list.OMSetRenderTargets(UINT(scene.colors.size()), scene.colors.data(), FALSE, &tested);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        layer(list, scene.frame, scene.air, scene.reversed, graph.seen(context, {clouds.picture, clouds.distances, detail::CLOUD_DEPTH}));
+        const auto seenBy = graph.seen(context, {clouds.picture, clouds.distances, detail::CLOUD_DEPTH});
+        layer(list, scene.frame, scene.air, scene.reversed, seenBy);
         for (const auto* program : {&planes, &nears}) {
             list.SetPipelineState((*program)[many].Get());
             list.DrawInstanced(3, 1, 0, 0);
+        }
+        if (!clouds.bolts.empty()) {
+            auto& pieces = channels[owner];
+            if (!pieces) {
+                constexpr UINT64 size = detail::boltMost * sizeof(detail::BoltPiece);
+                pieces = context.buffer(size, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Lightning");
+                bytes += size;
+            }
+            {
+                const Mapping mapped(*pieces.Get());
+                std::memcpy(mapped.data(), clouds.bolts.data(), clouds.bolts.size() * sizeof(detail::BoltPiece));
+            }
+            list.SetGraphicsRootSignature(boltRoot.Get());
+            list.SetPipelineState(flashes[many].Get());
+            list.SetGraphicsRootConstantBufferView(0, scene.frame);
+            list.SetGraphicsRoot32BitConstant(1, scene.reversed, 0);
+            list.SetGraphicsRootConstantBufferView(2, frames);
+            list.SetGraphicsRootConstantBufferView(3, frames + OVER);
+            list.SetGraphicsRootDescriptorTable(4, seenBy);
+            list.SetGraphicsRootShaderResourceView(5, pieces->GetGPUVirtualAddress());
+            list.DrawInstanced(6, UINT(clouds.bolts.size()), 0, 0);
         }
         transition(list, *scene.depth, reads, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     }
@@ -544,11 +581,11 @@ class OpenSkyPass {
     }
 
     std::array<ComPtr<ID3D12RootSignature>, 2> roots;
-    ComPtr<ID3D12RootSignature> pictureRoot, overRoot;
+    ComPtr<ID3D12RootSignature> pictureRoot, overRoot, boltRoot;
     struct {
         Pipeline through, again, view, galaxy, air, whole, smaller, tile, table, lobes, blend, shine;
     } runs;
-    std::array<Pipeline, 2> paints, stars, wholes, planes, nears; // For 1 and 4 samples.
+    std::array<Pipeline, 2> paints, stars, wholes, planes, nears, flashes; // For 1 and 4 samples.
     SkyGraph graph; // The clouds.
     std::array<Resource, 3> seen; // Pictures of the clouds in the tables of the whole sky.
     std::unordered_map<const void*, Descriptors> depths;
@@ -557,7 +594,7 @@ class OpenSkyPass {
     std::array<Resource, 2> again; // Each comes from the other.
     std::array<Resource, 3> atlases;
     Resource volume; // The one in the tables of the far air. Held, so that a new one never has its address.
-    std::unordered_map<const void*, Resource> uploads, farUploads;
+    std::unordered_map<const void*, Resource> uploads, farUploads, channels; // The last one holds the pieces of a bolt.
     std::vector<D3D12_RESOURCE_BARRIER> waiting;
     detail::SkyWork work;
     GpuAddress frames = 0; // The constants of the view being recorded.

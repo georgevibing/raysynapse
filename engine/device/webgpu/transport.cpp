@@ -800,7 +800,7 @@ struct Pipeline::Impl final : MapScene {
                 openSky.create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, sceneLayout,
                                spareCamera ? std::initializer_list<unsigned>{camera.samples, spareCamera->samples} : std::initializer_list<unsigned>{camera.samples},
                                local ? materials::ibl::tileSize(local->width, local->height) : detail::skyTile,
-                               local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{});
+                               local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{}, quality.reversedDepth);
             }
             if (quality.weather) {
                 if (!quality.shadowPages)

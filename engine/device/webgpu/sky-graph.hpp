@@ -156,6 +156,8 @@ class SkyGraph {
         return f == gpu::detail::SkyFormat::half4   ? wgpu::TextureFormat::RGBA16Float
                : f == gpu::detail::SkyFormat::byte4 ? wgpu::TextureFormat::RGBA8Unorm
                : f == gpu::detail::SkyFormat::byte2 ? wgpu::TextureFormat::RG8Unorm
+               : f == gpu::detail::SkyFormat::bits2 ? wgpu::TextureFormat::RG32Uint
+               : f == gpu::detail::SkyFormat::bits4 ? wgpu::TextureFormat::RGBA32Uint
                                                     : wgpu::TextureFormat::R32Float;
     }
     static wgpu::TextureViewDimension dimension(gpu::detail::SkyShape s) {
@@ -175,7 +177,9 @@ class SkyGraph {
         else if (b.kind == writes)
             e.storageTexture = {.access = wgpu::StorageTextureAccess::WriteOnly, .format = format(b.format), .viewDimension = dimension(b.shape)};
         else
-            e.texture = {.sampleType = b.kind == reads ? wgpu::TextureSampleType::Float : wgpu::TextureSampleType::UnfilterableFloat,
+            e.texture = {.sampleType = b.kind == reads  ? wgpu::TextureSampleType::Float
+                                       : b.kind == bits ? wgpu::TextureSampleType::Uint
+                                                        : wgpu::TextureSampleType::UnfilterableFloat,
                          .viewDimension = dimension(b.shape),
                          .multisampled = b.kind == many};
         return e;

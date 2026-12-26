@@ -22,7 +22,10 @@ ConstantBuffer<CloudOver> over : register(b3);
 BoltCorner vsOpenBolts(uint id:SV_VertexID,uint number:SV_InstanceID) {
     BoltPiece p=pieces[number];
     float4 a=frame.vp.apply(float4(p.from.xyz+sky.eye.xyz,1)), b=frame.vp.apply(float4(p.to.xyz+sky.eye.xyz,1));
-    return boltCorner(p,id,a,b,frame.screen.xy,2.*length(sky.up.xyz)*frame.screen.w);
+    BoltCorner o=boltCorner(p,id,a,b,frame.screen.xy,2.*length(sky.up.xyz)*frame.screen.w);
+    // A storm may stand beyond the far plane. The bolt lies on it then, where the sky is.
+    o.position.z=clamp(o.position.z,0.,o.position.w);
+    return o;
 }
 struct BoltResult { float4 hdr:SV_Target0; };
 BoltResult psOpenBolts(BoltCorner i) {
