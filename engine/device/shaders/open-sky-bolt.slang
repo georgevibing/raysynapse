@@ -3,6 +3,7 @@
 // they meet. Mirrors gpu::detail::BoltPiece in engine/device/open-sky-bolt.hpp.
 #ifndef OPEN_SKY_BOLT
 #define OPEN_SKY_BOLT
+#include "open-sky-cloud-rays.slang"
 struct BoltPiece {
     float4 from; // Metres from the camera. w: width of the channel in metres, or below zero that of the glow around it.
     float4 to;
@@ -55,19 +56,19 @@ float boltShape(float2 at,float4 ends,float half) {
     if(soft) shape*=2.*shape*shape; // Bright in the middle, and no edge anywhere.
     return shape/half*max(0.,smoothstep(-half,half,s)-smoothstep(-half,half,s-size));
 }
-// What clouds and rain leave of its light. clouds and places: the picture of the clouds of this view, and where they are,
-// as cloudsOver() reads them. far: kilometres to the bolt. half: as BoltCorner::light.w. The glow is the light
+// What clouds and rain leave of its light. clouds and places: the rays of the clouds of this view, and where they are, as
+// cloudsOver() reads them. rays and spot: of CloudOver. far: kilometres to the bolt. half: as BoltCorner::light.w. The glow is the light
 // that rain and thin cloud take from the line and turn by a few degrees, so it gets through twice as much of them. In
 // clear air there is next to none, and thick cloud spreads it so far that it is the light of the cloud itself.
-float boltSeen(Texture2D<float4> clouds,Texture2D<float4> places,SamplerState smooth,float2 uv,float far,float half) {
+float boltSeen(Texture2D<uint2> clouds,Texture2D<float4> places,SamplerState smooth,float2 uv,float far,float half,float4 rays,float2 spot) {
     // Rain hangs in front of a bolt and behind it, and its places are known for groups of pixels, so take the mean of some.
-    uint2 size; places.GetDimensions(size.x,size.y); float left=0., share=0.;
+    float left=0., share=0.;
     [unroll] for(int i=0;i<8;++i) {
-        float2 off=float2((i&1)!=0 ? 1. : -1.,(i&2)!=0 ? 1. : -1.); off=i<4 ? 6.*off : 2.5*float2(off.x+off.y,off.x-off.y);
-        float2 at=uv+off/float2(size); float4 p=places.SampleLevel(smooth,at,0);
-        share+=.125*saturate(1.02-1.02*exp(-max(0.,far-p.y)/max(.01,p.x-p.y))); left+=.125*clouds.SampleLevel(smooth,at,0).a;
+        float2 off=float2((i&1)!=0 ? 1. : -1.,(i&2)!=0 ? 1. : -1.); off=i<4 ? 12.*off : 5.*float2(off.x+off.y,off.x-off.y);
+        float2 at=uv+off*sky.screen.zw; float4 p=places.SampleLevel(smooth,at+spot,0);
+        share+=.125*saturate(1.02-1.02*exp(-max(0.,far-p.y)/max(.01,p.x-p.y))); left+=.125*cloudUnpack(clouds.Load(int3(clamp(int2(at*rays.xy),0,int2(rays.xy)-1),0))).seen.a;
     }
-    if(half>0.) return lerp(clouds.SampleLevel(smooth,uv,0).a,1.,(1.-share)*(1.-share)); // A thin line is blurred before it is dark.
+    [branch] if(half>0.) return lerp(cloudMix(clouds,uv,rays.xy,rays.zw).a,1.,(1.-share)*(1.-share)); // A thin line is blurred before it is dark.
     float seen=lerp(1.,left,share);
     return .005*seen+.2*(sqrt(seen)-seen);
 }

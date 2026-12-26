@@ -44,8 +44,10 @@ struct CloudOver {
     glm::vec4 moved{0}; // Kilometres that the clouds have moved since the last frame, x and z.
     glm::vec4 flash{0}; // Light of lightning now, exposed.
     glm::vec4 used{0};  // Texels that belong to this view: of the high clouds, of the shafts of light.
+    glm::vec4 rays{0};  // Places that keep a ray, across and down, and how many pixels one spans.
+    glm::vec4 spot{0};  // From a point of the view to where the rays of this frame hold their distances.
 };
-static_assert(sizeof(CloudOver) == 80);
+static_assert(sizeof(CloudOver) == 112);
 
 // The head of the map of cloud shadow but for what the pass adds. See CLOUD_HEADER in fog.slang.
 struct CloudHead {
