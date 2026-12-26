@@ -1495,7 +1495,7 @@ class Pipeline final {
         if (weatherReserved) {
             weatherTrack.advance(effects.weather);
             if (effects.openSky.enabled())
-                detail::weatherSky(effects.openSky, effects.weather);
+                detail::weatherHaze(effects.openSky, effects.weather);
         }
         const Lighting lighting = skyLighting(given, effects, input.camera.eye.y, target);
         checkShaders(active.source());

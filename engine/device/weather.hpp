@@ -146,7 +146,7 @@ inline WeatherLight weatherLight(WeatherAirFrame air, double y, glm::vec3 toward
 }
 // What an open sky takes from the weather: the haze of its visibility, and the wind that carries its clouds unless the
 // game moves them itself.
-inline void weatherSky(render::OpenSky& sky, const render::Weather& w) {
+inline void weatherHaze(render::OpenSky& sky, const render::Weather& w) {
     if (w.visibility > 0)
         sky.air.visibility = std::max(skyVisibility, w.visibility);
     if (sky.driftX == 0 && sky.driftZ == 0) {
