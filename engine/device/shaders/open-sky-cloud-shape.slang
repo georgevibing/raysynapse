@@ -143,8 +143,13 @@ float4 cloudHighAt(float2 air) { return cloudHigh.SampleLevel(wrap,(air+cloud.hi
 
 // Billows travel up with the air, so a top rolls out instead of passing through a noise that stands still.
 float cloudRisen(float y) { return y-cloud.drift.z; }
+// Creases between billows are shallow. Where three of them meet they would be pores.
+float cloudCrease(float v) { return v<0. ? v/(1.-3.*v) : v; }
 // The large billows, 400, 200 and 100 m across. They grow with the height above the base.
-float cloudBillows(float3 air,float level) { return cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/1.6,level).b-.5; }
+float4 cloudBillows(float3 air,float level) { return cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/1.6,level)-.5; }
+// Tall clouds are rough at 400 and 160 metres, more so toward their tops. The maps are too coarse for that, so the place
+// where they are read moves by about this many kilometres, and bulges of the smaller size stand on the surface.
+float cloudPushes(float y) { return .1*cloud.matter.w*smoothstep(.3,3.5,y-cloud.heaps.y); }
 // A base is flat: the air condenses at one height. Billows begin above it.
 // `inner`: 0 at the rim of a cloud, which is as rough at its base as above, and 1 under its body. `least`: what is
 // left of the billows there.
@@ -180,11 +185,11 @@ float cloudReach(float3 p) {
     float3 air=p+cloudAnchor();
     float4 high=cloudHighAt(air.xz);
     float r=max(max(cloud.reach.x-air.y,air.y-cloud.reach.y),high.z);
-    float next, sure=cloud.sheet.x>0. ? .75 : .9; int box=cloudBox(air.xz,next); // The top of a sheet falls steeply at its edge.
+    float pushed=cloudPushes(air.y), next, sure=cloud.sheet.x>0. ? .75 : .9; int box=cloudBox(air.xz,next); // The top of a sheet falls steeply at its edge.
     // The widest box knows the longest distances. The others only help where it says that something is near.
     [loop] for(int i=2;i>=0;--i) {
         if(i<box || (i<2 && r>=.7*cloud.near[i].w)) break;
-        if(i<int(cloud.eye.w)) r=max(r,cloudNearAt(air,i)*sure-CLOUD_FRINGE-.5*cloud.near[i].z/cloud.eye.z);
+        if(i<int(cloud.eye.w)) r=max(r,cloudNearAt(air,i)*sure-CLOUD_FRINGE-pushed-.5*cloud.near[i].z/cloud.eye.z);
     }
     if(box>2) {
         float4 f=cloudFarAt(air.xz); // Above a base only the way to the next outline is sure: a tower may stand beside it.
@@ -192,11 +197,11 @@ float cloudReach(float3 p) {
         float base=cloud.heaps.x>0. ? min(f.x,cloud.heaps.y-.04) : f.x;
         float way=length(float2(max(0.,f.z-cloud.farWide.z/cloud.farWide.w),max(0.,.9*(base-air.y))))-CLOUD_FRINGE;
         way=max(way,air.y-cloud.reach.z); // Above them all only a storm is in the way.
-        r=max(r,min(way,cloudStormGap(air)*.9-CLOUD_FRINGE-.1));
+        r=max(r,min(way,cloudStormGap(air)*.9-CLOUD_FRINGE-pushed-.1));
     }
     if(cloud.reach.w>0.) { // Above the tallest heap and sheet there are storms only.
         float top=max(cloud.heaps.x>0. ? cloud.heaps.y+1.15*cloud.heaps.z+.25 : 0.,cloud.sheet.x>0. ? cloud.sheet.y+1.35*cloud.sheet.z+.3 : 0.);
-        r=max(r,min(air.y-top,cloudStormGap(air)*.9-CLOUD_FRINGE-.1));
+        r=max(r,min(air.y-top,cloudStormGap(air)*.9-CLOUD_FRINGE-pushed-.1));
     }
     if(cloud.reach.w>0.) // An anvil is never thicker than 3 km with its pouches.
         r=min(r,max(-high.x-.8,max(cloud.reach.w-3.-air.y,air.y-cloud.reach.w)));
@@ -211,7 +216,7 @@ CloudHere cloudAt(float3 p,float width) {
     CloudHere o; o.loss=0; o.inside=0; o.kind=1; o.rain=0; o.gap=1.; o.fold=.5;
     if(p.y<cloud.reach.x || p.y>cloud.reach.y) return o;
     float3 air=p+cloudAnchor();
-    float gap=cloudGap(air);
+    float gap=cloudGap(air), push=cloudPushes(air.y);
     float4 high=0;
     o.gap=gap;
     if(cloud.reach.w>0. && air.y>cloud.reach.w-3.) {
@@ -224,27 +229,32 @@ CloudHere cloudAt(float3 p,float width) {
             o.kind=0.; o.inside=saturate(-anvil/.25); o.gap=min(gap,anvil);
         }
     }
-    if(gap>CLOUD_FRINGE) return o;
+    if(gap>CLOUD_FRINGE+push) return o;
     float4 column=cloudFarAt(air.xz);
     high=cloudHighAt(air.xz);
     float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, inner=smoothstep(0.,.05,-column.z), uneven=cloudUneven(up,inner,lerp(.35,.1,high.y))*cloud.matter.w; // A layer has lumps below.
     // Billows on billows: the small ones stand on the large ones and hardly in the creases between them. Less of all
     // away from the body, or bits would float beside it.
-    float large=cloudBillows(air,max(0.,log2(width/.0125))), curl=.5;
-    o.fold=large;
+    float4 rough=cloudBillows(air,max(0.,log2(width/.0125)));
+    float large=cloudCrease(rough.b), curl=.5;
+    if(push>.01 && gap>-.4-push) {
+        float3 wave=cloudBillows(air+float3(.31,.47,.13),2.5).rgb; // Smooth, or it would fold the surface into pits.
+        gap=cloudGap(air+3.*push*float3(wave.r,.6*(wave.r-wave.b),wave.b))-1.2*push*cloudCrease(rough.a)*saturate(1.+2.*large);
+    }
+    if(gap>CLOUD_FRINGE) { o.gap=min(o.gap,gap); return o; }
     gap-=2.*CLOUD_BILLOW*cloudUneven(up,inner,lerp(.8,.4,high.y))*cloud.matter.w*saturate(1.-gap/CLOUD_FRINGE)*large;
     o.gap=gap;
     if(gap<CLOUD_DETAIL) {
         // Turned against the maps and against each other, and still repeating after CLOUD_UNIT.
         float3 q=float3(.6*air.x-.8*air.z,.8*air.x+.6*air.z,rise);
         float4 n=cloudNoise.SampleLevel(wrap,q/(4.8/13.),max(0.,log2(width/.0029)));
-        float lump=n.b-.5, crowd=saturate(1.+2.2*large);
+        float lump=cloudCrease(n.b-.5), crowd=saturate(1.+2.2*large);
         curl=n.r;
         if(width<.012) {
             float3 s=float3(5.*air.x+12.*air.z,5.*air.z-12.*air.x,13.*rise)/13.;
             float4 m=cloudNoise.SampleLevel(wrap,s/(24./13./20.),max(0.,log2(width/.00072)));
             float k=1.-smoothstep(.006,.012,width);
-            lump+=.9*k*(m.b-.5)*saturate(1.+2.*lump); curl+=.4*k*(m.r-.5);
+            lump+=.9*k*cloudCrease(m.b-.5)*saturate(1.+2.*lump); curl+=.4*k*(m.r-.5);
         }
         o.gap-=2.*CLOUD_DETAIL*uneven*saturate(1.-gap/.05)*crowd*lump;
         o.fold+=.7*crowd*lump;

@@ -244,6 +244,23 @@ void cloudPuffs(Heap h,int level,float floorHere,float2 air,float margin,bool pl
         cloudPuff(h.centre+way*h.radius*lerp(.85,1.35,c.y),floorHere+.35*c.z*c.y*min(h.high,h.radius),r*.5,r,1.,false,.3*r,air,margin);
     }
 }
+// How much higher than the bases of other clouds the base of a storm hangs. It is ragged and rises toward the rim. A shelf
+// hangs lower where the storm goes to.
+float cloudStormFloor(float2 air) {
+    float shift=0.;
+    if(cloud.reach.w<=0.) return 0.;
+    [loop] for(int i=0;i<4;++i) {
+        float4 a=cloud.storms[2*i];
+        if(a.z<=0.) continue;
+        float2 d=(air-a.xy)/a.z; float q=length(d);
+        if(q>2.6) continue;
+        float ahead=dot(d,cloud.wind.xy)/max(.01,q), out_=q+.35*(cloudField(air,2.4,53)-.5);
+        float rises=.55*smoothstep(.75,1.7,out_), band=(out_-1.15)/.2, shelf=.45*smoothstep(.35,.85,ahead)*exp(-band*band);
+        float rags=.35*(cloudField(air,1.2,54)-.5)+.2*(cloudField(air,.48,55)-.5);
+        shift+=(rises+rags-shelf*(cloud.storms[2*i+1].z>0.?1.:.3))*(1.-smoothstep(2.,2.6,q));
+    }
+    return shift;
+}
 // A storm of the state: a core that reaches the anvil, towers around it, and a line of younger ones where the wind
 // comes from. Its age runs from 0 to 1: it grows, stands from .3 to .7 and dissolves.
 void cloudStorm(int index,float2 air,float margin) {
@@ -502,7 +519,7 @@ void csCloudNear(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint member
     cloudCollect(member,tile.zw+(float2(group.xy)*8.+4.)*step,4.*step,near,1.3,true);
     cloudKeep(air,near);
     float3 sheet=cloudSheet(air);
-    float floorHere=cloud.heaps.y+cloudFloor(air), low=cloud.sheet.y+sheet.x;
+    float floorHere=cloud.heaps.y+cloudFloor(air)+cloudStormFloor(air), low=cloud.sheet.y+sheet.x;
     int last=int(cloud.nearRise.w)-1;
     float4 four=0;
     [loop] for(int i=0;i<128;++i) {
