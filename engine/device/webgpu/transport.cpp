@@ -2421,7 +2421,8 @@ fn gone(p: vec3<f32>) -> f32 {
                 queue.WriteBuffer(images.frames[i], 0, &uniforms, sizeof(uniforms));
         webgpu::PassTimer::Submission timed(timing);
         auto encoder = gpu.CreateCommandEncoder();
-        const bool misty = falling.ready() && packet.weather.misty;
+        const auto weather = packet.weather.beside(effects.openSky, opened ? openSky.carried() : 0);
+        const bool misty = falling.ready() && weather.misty;
         const bool fogged = fog.ready() && (effects.fog.enabled() || misty) && effects.measurement != Measurement::illuminance &&
                             effects.finish.debug != Finish::layers;
         const glm::uvec2 viewSize{packet.temporal.width, packet.temporal.height};
@@ -2584,7 +2585,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 view(clusters::Current::Rounds::both);
             });
         if (wetted || misty || (falling.ready() && packet.weather.shelter)) {
-            auto work = packet.weather;
+            auto work = weather;
             work.medium.air.more.w = fogged ? effects.fog.distance : 0.f;
             work.medium.ambient += glm::vec4(exposed.ambient + (hasEnvironment ? fogSky * effects.environmentScale : glm::vec3(0)), 0);
             falling.share(queue, encoder, outputSlot, air, airs, work, opened ? openSky.shares() : wgpu::Buffer{}, webgpu::OpenSkyPass::EVERYWHERE);
@@ -2609,7 +2610,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 in.aroundAt = webgpu::OpenSkyPass::FOG;
             }
             if (misty) {
-                in.weather = packet.weather.medium.air;
+                in.weather = weather.medium.air;
                 in.weather.more.w = effects.fog.distance;
             }
             fog.encode(queue, encoder, outputSlot, fogged ? effects.fog : Fog{}, packet.camera, viewSize, in);

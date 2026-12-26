@@ -117,7 +117,7 @@ On Windows the weather builds one more variant of each camera program that you s
 
 ## Limits
 
-- **Drops are drawn out to 50 metres.** Beyond them rain is in the air as haze, and the [open sky](open-sky.md) draws curtains below distant clouds.
+- **Drops are drawn out to 50 metres.** Beyond them rain is in the air as haze. Under an [open sky](open-sky.md) from the medium tier on, the clouds draw it, so far rain has curtains and gaps.
 - **Shelter reaches 48 metres** from the camera on each side, with an edge as fine as a hand. Farther out everything counts as open.
 - **What moves shelters nothing** until it has stood still for about a second. A roof on wheels stays leaky.
 - **Lamps without shadows light the drops** behind a wall too, and the dry patch under a parked car.

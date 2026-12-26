@@ -2210,8 +2210,9 @@ struct Pipeline::Impl {
             in.around = &openSky.shares();
             in.aroundAt = OpenSkyPass::FOG;
         }
-        if (falling.ready() && packet.weather.misty) {
-            in.weather = packet.weather.medium.air;
+        const auto weather = packet.weather.beside(effects.openSky, effects.openSky.enabled() && openSky.ready() ? openSky.carried() : 0);
+        if (falling.ready() && weather.misty) {
+            in.weather = weather.medium.air;
             in.weather.more.w = effects.fog.distance;
         }
         fog.record(context, list, slot, effects.fog, packet.camera, size, in);
@@ -2563,7 +2564,8 @@ struct Pipeline::Impl {
             }
             transition(list, *localData.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
         }
-        const bool misty = falling.ready() && packet.weather.misty, wetted = falling.ready() && packet.weather.ground;
+        const auto weather = packet.weather.beside(effects.openSky, opened ? openSky.carried() : 0);
+        const bool misty = falling.ready() && weather.misty, wetted = falling.ready() && packet.weather.ground;
         const bool fogged = fog.ready() && (effects.fog.enabled() || misty) && effects.measurement != Measurement::illuminance &&
                             effects.finish.debug != Finish::layers;
         VolumePass::Inputs gas;
@@ -2980,7 +2982,7 @@ struct Pipeline::Impl {
             if (shade)
                 list.CopyBufferRegion(&air.buffer(), 8ull * airs.at[std::size_t(detail::AirPart::clouds)], shade, 0, detail::cloudShadowBytes);
             if (wetted || misty || (falling.ready() && packet.weather.shelter)) {
-                auto work = packet.weather;
+                auto work = weather;
                 work.medium.air.more.w = fogged ? effects.fog.distance : 0.f;
                 work.medium.ambient += glm::vec4(exposed.ambient + (hasEnvironment ? fogSky * effects.environmentScale : glm::vec3(0)), 0);
                 falling.share(context, list, outputSlot, air, airs, work, opened ? &openSky.shares() : nullptr, OpenSkyPass::EVERYWHERE, &slot);

@@ -170,6 +170,7 @@ class OpenSkyPass {
     [[nodiscard]] wgpu::Buffer shadow() const { return work.clouds.on ? graph.buffer(gpu::detail::CLOUD_SHADOW) : wgpu::Buffer{}; }
     // This view has clouds of its own, which over() draws after its surfaces.
     [[nodiscard]] bool marched() const { return work.clouds.marched; }
+    [[nodiscard]] float carried() const { return work.clouds.carried(); }
     // Clouds are wanted, and what draws them is still on its way.
     [[nodiscard]] bool waits() const { return work.clouds.coming; }
     [[nodiscard]] std::string fault() const { return waits() ? graph.fault() : std::string(); }

@@ -202,6 +202,9 @@ class CloudWork {
     std::uint32_t high = CLOUD_NOTHING, shafts = CLOUD_NOTHING;       // What the sky itself reads: high clouds, shafts of light.
     std::vector<BoltPiece> bolts;                                     // Lightning over the clouds of the view. Empty most of the time.
 
+    // How much of the low clouds, and of what falls out of them, the rays of the view show.
+    [[nodiscard]] float carried() const { return marched ? cloudGrown(low.grown, 10) : 0; }
+
     explicit CloudWork(unsigned slots = 1) : items(CLOUD_VIEWS + CLOUD_OWN * slots), views(slots) {
         for (std::uint32_t i = 0; i < CLOUD_GIVEN; ++i)
             items[i].name = "Sky";

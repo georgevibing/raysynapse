@@ -143,6 +143,14 @@ struct WeatherWork {
     bool ground = false;                        // Surfaces are wet, dusty or under snow.
     std::array<std::uint32_t, 16> header{};     // Of AIR_GROUND.
     glm::vec3 ambient{0};
+
+    // The same for a view that draws the clouds of `sky` itself. See rainOfClouds.
+    [[nodiscard]] WeatherWork beside(const render::OpenSky& sky, float shown) const {
+        auto work = *this;
+        rainOfClouds(work.medium.air, sky, {medium.eye.x, medium.eye.z}, shown);
+        work.misty = misty && weatherInAir(work.medium.air);
+        return work;
+    }
 };
 
 } // namespace engine::gpu::detail
