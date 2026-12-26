@@ -298,10 +298,11 @@ CloudSeen cloudDetailed(float3 air,float gap,float push,float width) {
     // away from the body, or bits would float beside it.
     float2 rough=cloudBillows(air,width);
     float large=cloudCrease(rough.r-.5), curl=rough.g;
-    [branch] if(vast>0.) { // Billows of 700 to 200 m carry the form. The smaller ones stand on their crests, and only where it boils.
+    [branch] if(vast>0.) { // Billows of 700 to 200 m carry the form. Heads of 400 to 100 m stand on them everywhere, the largest on their
+        // crests and where it boils. In the shade only the creases between heads show that there is a cloud.
         form=cloudCrease(cloudNoise.SampleLevel(wrap,float3(air.xz,rise)/(CLOUD_UNIT/9.),cloudLevel(width,.0208)).r-.5,9.);
         gap-=.75*vast*cloud.matter.w*smoothstep(0.,.3,up)*saturate(1.-gap/.4)*form;
-        crest=lerp(1.,saturate(.5+2.5*form)*lerp(.45,1.,cloudBoils(air)),vast);
+        crest=lerp(1.,1.3*lerp(.65,1.,saturate(.5+2.5*form))*lerp(.75,1.,cloudBoils(air)),vast); large=lerp(large,cloudCrease(rough.r-.5,1.5),vast);
     }
     o.gap=gap;
     if(gap>CLOUD_FRINGE) return o;
