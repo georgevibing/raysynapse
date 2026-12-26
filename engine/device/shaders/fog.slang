@@ -58,11 +58,11 @@ uint2 airPack(float3 light,float3 left) {
 //   0 middle of what it covers, x and z in metres of the scene   1 height of the plane there, 1/width in 1/metres
 //   2 metres toward x and z for each metre of height             3 texels along a side, height of the sea in metres
 //   4 share of the light outside of the map, and what is left of the light of the sky below the clouds
-//   5 metres to add to x and z before looking it up              6 and 7 light that comes through them instead
-//   8 lowest and highest place of the low clouds in kilometres above the sea
+//   5 metres to add to x and z before looking it up              6 and 7 even light that comes through them instead
+//   8 lowest and highest place of the low clouds in kilometres above the sea   7.y and 9 even light above them
 // It repeats, so its texels rest in the moving air while the camera goes on. See cloudPack for a texel. The count of
 // texels along a side is a power of two.
-static const uint CLOUD_HEADER=9u;
+static const uint CLOUD_HEADER=10u;
 
 #ifndef FOG_PASS
 // The scene passes read the volume of the view being drawn. A pipeline without fog binds a

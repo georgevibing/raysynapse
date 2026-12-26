@@ -57,7 +57,7 @@ struct alignas(16) CloudHead {
 };
 static_assert(sizeof(CloudHead) == 64);
 
-inline constexpr unsigned cloudHeader = 9;       // Elements of 8 bytes before the texels of the shadow map, CLOUD_HEADER in fog.slang.
+inline constexpr unsigned cloudHeader = 10;      // Elements of 8 bytes before the texels of the shadow map, CLOUD_HEADER in fog.slang.
 inline constexpr unsigned cloudShadowSide = 512; // Texels along a side.
 inline constexpr std::uint64_t cloudShadowBytes = 8ull * (cloudHeader + cloudShadowSide * cloudShadowSide);
 
