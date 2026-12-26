@@ -39,6 +39,48 @@ Most of the cost is the light on a large see-through surface, and not the look b
 
 **Not drawn.** Direct3D 12. CI builds its C++ on Windows, and nothing was drawn there. The programs of such a shader compile to HLSL here and were not built in CI.
 
+## Let an AI agent make a game
+
+26 December 2026 · [Commands of the npm package](agents.md), its starter, notes and guides, and the notes of a new C++ game · MacBook Air M5, Brave without a window at 1280 × 720 · [How it works](engineering/how-it-works.md#play-a-page-without-a-window)
+
+**Outcome.** An agent that installs the package finds short notes, a starter that already has light and a world, one command that plays the page and looks at it, and guides that it can search offline. Before, the package had a README and types.
+
+**Blind runs.** Each run is a new agent in an empty folder with one request, no other help and no settings of this computer. The baseline is alpha 10 from npm. Runs with the new package found it installed, which saves them one step. One run each. Other programs used the computer, so times are left out:
+
+| Request and model | Package | Steps | Tokens written | Cost | Errors met |
+|---|---|---:|---:|---:|---:|
+| Night market, Claude Opus 5.6 | alpha 10 | 48 | 67,742 | $3.59 | 1 |
+| | first new version | 59 | 71,819 | $4.05 | 2 |
+| Fox in a winter forest, Claude Sonnet 5.6 | alpha 10 | 17 | 24,687 | $0.62 | 0 |
+| | second new version | 27 | 30,883 | $0.89 | 2 |
+| Lighthouse island, Claude Opus 5.6 | alpha 10 | 85 | 106,274 | $5.36 | 5 |
+| | third new version | 35 | 48,308 | $2.49 | 0 |
+
+The first version was no cheaper. A third of its steps went to three faults of ours, listed below. The second cost more too, but the forest got smooth shapes, light with depth and an ending with its own shot, where alpha 10 gave a plain one. With the third version the same request took less than half of the steps and the money, for a picture that is as good. One run is not a proof.
+
+**What the logs changed.** Reading what an agent does is worth more than its result. Each of these was seen in a run, then fixed:
+
+| Seen | Now |
+|---|---|
+| Bounce light stopped with `own is not a function` | It draws, and `medium` and `high` have it by default as in C++ |
+| Automatic exposure never moved | It gets the time of each frame |
+| A street of stalls filled 512 MB with copies of one wood texture | [Equal images](stage.md#cost) are in memory once |
+| The level was `low` in one picture and `high` in the next | Brave reports random memory and cores, so they no longer count there. `shot` keeps one level |
+| Long walks ran into the time limit | One frame in six is drawn between pictures: 60 instead of 240 for four seconds |
+| A time limit lost every picture | Those taken before it stay, with the time of a frame |
+| The tip of a cone had no direction, twice | The helper takes one from beside the tip, and the error says what to do |
+| Four pictures of nothing after an error at the start | It stops at the error |
+| Pictures of a page that was still loading, on a busy computer | It waits for as long as its time limit allows, then says so |
+| Half of the leaves and blades were black | The helper draws both sides with the same light. A two-sided material turns the light around on the back, as glTF asks |
+| Trees that touch were reported as sunk, a buried chest was not | Neighbours are left out, and what is nearly buried is found |
+| Beams of the lighthouse looked like plastic | A [recipe](typescript-recipes.md#show-the-beam-of-a-lamp) for a soft beam |
+| 40 kB of helper sources were read to learn their calls | One table in the [recipes](typescript-recipes.md) |
+| The renderer's source was searched for what `high` draws | A table of the levels in the [guide](typescript.md#change-light-and-effects) |
+
+**Notes.** The notes in a new C++ game went from 2,197 to 1,050 words, with the formats in [a page of their own](agent-json.md). The notes of the package have about 700.
+
+**Not tested.** Windows runs the commands only in CI, on a machine without a graphics card. No other agent than Claude Code was tried. Nobody but the author has judged the pictures.
+
 ## Make small changes to a scene cheap
 
 26 December 2026 · [`Pipeline::edit`](../engine/device/README.md#edit-a-scene-under-its-pipeline), used by every [stage](stage.md) · D3D12 and Chromium WebGPU · RTX 4090 at 960 × 540 · [How it works](engineering/how-it-works.md#load-and-spawn-models)
