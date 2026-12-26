@@ -23,6 +23,7 @@ namespace detail {
 namespace sky = render::detail;
 inline constexpr double skyHour = 3600; // The clock of the shaders starts again after so many seconds.
 inline constexpr float skyFarKm = 200; // How far the air between camera and surfaces is worked out, at least.
+inline constexpr unsigned skyAgainParts = 4; // Of the heights in the table of repeated scattering.
 // Constants of the open-sky shaders for one view and frame, as open-sky.slang lays them out.
 struct alignas(16) SkyFrame {
     glm::vec4 eye;                                                       // Metres. w: kilometres above the sea.
@@ -37,8 +38,9 @@ struct alignas(16) SkyFrame {
     std::array<glm::vec4, 3> stars;  // w: a star of magnitude 0, the glow of the night, the milky way.
     glm::vec4 droplets, layers;      // See open-sky.slang.
     std::array<glm::vec4, 3> colour; // Rows from the three wavelengths to the colours of the scene.
+    glm::vec4 work;                  // Strip of the milky way, first part of repeated scattering, how many of them.
 };
-static_assert(sizeof(SkyFrame) == 464);
+static_assert(sizeof(SkyFrame) == 480);
 
 // The part that follows from the sky alone.
 inline SkyFrame skyFrame(const render::OpenSky& s) {
@@ -60,6 +62,7 @@ inline SkyFrame skyFrame(const render::OpenSky& s) {
     f.layers = glm::vec4(air.hazeTop, air.hazeEdge, air.hazeAbove, air.dust);
     for (std::size_t i = 0; i < 3; ++i)
         f.colour[i] = {glm::vec3(sky::skyRows[i]), 0};
+    f.work = {0, 0, skyAgainParts, 0};
     // Rows of the turn from the scene to the stars, whose z is the pole.
     const glm::vec3 pole = glm::normalize(s.pole);
     const glm::vec3 west = glm::normalize(glm::cross(std::abs(pole.y) < .999f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, -1), pole));
@@ -112,6 +115,7 @@ inline AirFarFrame airFarFrame(const AirTable& table) { return {table.at[std::si
 
 // Sizes of the tables, as the shaders have them.
 inline constexpr glm::uvec2 skyThroughSize{256, 64}, skyAgainSize{32, 192}, skyViewSize{256, 144};
+inline constexpr glm::uvec3 skyAgainGroups{32, 32, 1}; // One for each place in the first block of that table.
 inline constexpr unsigned skyCube = 128, skyCubeLevels = 6; // Edge of the whole sky and its levels, down to 4.
 inline constexpr unsigned skyTile = 128;                    // Texels along the side of a tile of the environment atlas.
 // Constants of open-sky-light.slang.
@@ -290,7 +294,7 @@ class SkyTrack {
     struct Step {
         SkyFrame frame{};
         bool air = false;    // Work out how much light the air lets through.
-        unsigned turns = 0;  // How often to work out repeated scattering, each from the last result.
+        unsigned turns = 0;  // How often to work out repeated scattering, each from the last result. See work.yz.
         // Strips of the milky way to draw, first and count. All of them in a first frame, else one in each.
         unsigned strip = 0, strips = 0;
         bool drives = false; // This view renews the light.
@@ -308,15 +312,19 @@ class SkyTrack {
         out.frame = key.light;
         out.air = !tables || !sameAir(out.frame, air);
         if (out.air) {
-            // Weather moves a little in each frame, and the table follows it. Other air starts afresh.
+            // Weather moves a little in each frame, and the table follows it a part at a time. Other air starts afresh.
             const auto alike = [](float a, float b) { return std::max(a, b) < 1.3f * std::min(a, b) + 1e-4f; };
-            const bool away = !tables || cut || !alike(out.frame.hazeLoss.y, air.hazeLoss.y) || !alike(out.frame.molecules.y, air.molecules.y) ||
-                             !alike(out.frame.haze.w, air.haze.w);
-            out.turns = away ? 4 : 1;
-            owed = away ? 0 : 4;
+            const bool jump = !tables || cut || !alike(out.frame.hazeLoss.y, air.hazeLoss.y) || !alike(out.frame.molecules.y, air.molecules.y) ||
+                              !alike(out.frame.haze.w, air.haze.w);
+            out.turns = jump ? 4 : 1;
+            owed = jump ? 0 : 4 * skyAgainParts;
             air = out.frame, tables = true;
         } else if (owed) {
             out.turns = 1, --owed;
+        }
+        if (out.turns == 1) {
+            out.frame.work = {0, float(part), 1, 0};
+            part = (part + 1) % skyAgainParts;
         }
         if (drawn < skyGalaxyStrips && out.frame.stars[2].w > 0) {
             out.strip = drawn;
@@ -327,7 +335,7 @@ class SkyTrack {
         const float seconds = view.valid && passed > 0 && passed < 1 ? float(passed) : 0.f;
         skyView(out.frame, s, basis, view.valid && !cut ? &view.basis : nullptr, screen, jitter, view.valid ? view.jitter : jitter, seconds,
                 view.frames, gain);
-        out.frame.shell.w = float(out.strip);
+        out.frame.work.x = float(out.strip);
         out.drives = drives(slot);
         if (out.drives) {
             owner = slot, idle = 0;
@@ -362,7 +370,7 @@ class SkyTrack {
     SkyFrame air{};
     std::size_t idle = 0;
     unsigned owner = 0;
-    unsigned owed = 0, drawn = 0; // Turns that are still to come, strips of the milky way that are done.
+    unsigned owed = 0, part = 0, drawn = 0; // Turns that are still to come, the part in turn, strips of the milky way that are done.
     bool tables = false;
 };
 
