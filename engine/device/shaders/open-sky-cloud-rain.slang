@@ -50,6 +50,18 @@ float rainStart(uint2 pixel,uint frame) {
     float b=min(abs(a),.8); b=b<.2 ? b : .5-(.8-b)*(.8-b)/1.2;
     return frac(.5+(a<0. ? -b : b)+.61803399*(frame&1023u));
 }
+// Mean light of a lightning between two places of a ray, as flashAt() for one place. Steps are longer than the bright
+// part around a bolt is wide, so this is the whole sum.
+float rainFlash(float3 eye,float3 d,float a,float b) {
+    float sum=0.;
+    [unroll] for(int k=0;k<2;++k) {
+        if(lamp.flash[k].w<=0.) continue;
+        float3 to=lamp.flash[k].xyz-eye; float along=dot(to,d), s=clamp(along,a,b);
+        float beside=sqrt(max(0.,dot(to,to)-along*along)+.04);
+        sum+=exp(-length(to-d*s)/lamp.flash[k].w)*(atan((b-along)/beside)-atan((a-along)/beside))/(beside*(b-a))*(.5/SKY_PI);
+    }
+    return sum;
+}
 // What falls along the part `span` of a ray. dice: rainStart(). foot: as cloudTrace.
 RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice) {
     RainRay o=rainNone(); o.behind=h>rainTop();
@@ -59,12 +71,14 @@ RainRay rainTrace(float h,float2 eye,float3 d,float2 span,float foot,float dice)
     float middle=.5*(span.x+span.y), up=skyHeight(h,d.y,middle), c=dot(d,lamp.toLight.xyz);
     float3 beam=lamp.power.rgb*skyBeam(through,smooth,max(0.,up),lamp.toLight.y,lamp.toLight.w)*rainPhase(optics,smooth,rain,c);
     float3 around=.5*(skylight[0].rgb*skylight[16].w+skylight[16].rgb+skylight[8].rgb);
+    bool strikes=lamp.flash[0].w+lamp.flash[1].w>0.;
     [loop] for(int i=0;i<steps;++i) {
         float a=span.x+i*size, s=a+dice*size; float3 p=float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s);
         float loss=rainAt(rain,p,max(foot*s,.25*size));
         if(loss<=0.) continue;
         float gone=o.left*(1.-exp(-loss*size));
         o.light+=gone*(beam*cloudShade(p,skylight[17].w)+around);
+        [branch] if(strikes) o.flash+=gone*rainFlash(float3(eye.x,h,eye.y),d,a,a+size);
         o.place+=gone*s; sum+=gone; o.first=min(o.first,s); o.left-=gone;
         if(o.left<.01) break;
     }
