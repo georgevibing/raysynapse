@@ -13,7 +13,7 @@ import { daylight, effectsOf, levels, look, reserved, wideMaps } from './presets
 import { Profiler, readMemory, type MemoryReport } from './profiler.js';
 import { draftGround, Fires, Level as SceneLevel, Terrain, type Fire, type FireOptions, type LevelOptions, type TerrainOptions } from './scenery.js';
 import { groupsFor } from './shaders.js';
-import { applySky, type SkyOptions, type SkySource } from './sky.js';
+import { applySky, type SkyOptions, type SkyPlace, type SkySource, type SkyTime } from './sky.js';
 import { takeDevice, type Started, type Support } from './support.js';
 import type { Device, Input, Level, Vec3, Vector2Tuple, Vector3Tuple } from './types.js';
 import { download } from './wasm.js';
@@ -83,6 +83,10 @@ export interface RendererStats {
   readonly outlines: Structs['OutlineState'] | null;
   /** What the fires of `addFire` cost, and which technique draws them. */
   readonly fires: Structs['VolumeState'] | null;
+  /** Which sky of `effects.openSky` draws, and the light that it gives. */
+  readonly openSky: Structs['OpenSkyState'] | null;
+  /** What followed from `effects.weather`, and why drops do not draw. */
+  readonly weather: Structs['WeatherState'] | null;
   /** What `virtualGeometry` does for packs imported with it. */
   readonly geometry: Structs['GeometryState'] | null;
   /** The images of packs made with `--stream`. */
@@ -239,6 +243,7 @@ export class Renderer {
   #level: Level;
   #auto: ReturnType<typeof tuner> | null;
   #sun: SunShadows = {};
+  #follows = false;
   #shadeDistance = 0;
   #disposed = false;
   #lost: RaySynapseError | null = null;
@@ -435,7 +440,7 @@ export class Renderer {
   spawn(model: Model, options: SpawnOptions = {}): SceneObject {
     this.#alive();
     if (!(model instanceof Model) || !model._belongs(this)) fail('option', 'spawn takes a model that this renderer loaded');
-    const allowed = ['position', 'rotation', 'scale', 'tint', 'glow', 'layers', 'outline', 'cutaway', 'opacity', 'visible', 'pickable', 'play'];
+    const allowed = ['position', 'rotation', 'scale', 'tint', 'glow', 'layers', 'outline', 'cutaway', 'weathers', 'opacity', 'visible', 'pickable', 'play'];
     for (const key of Object.keys(options)) if (!allowed.includes(key)) fail('option', `spawn has no option ${key}. It takes ${allowed.join(', ')}`);
     const id = this.#native.run('spawn', model._id), object = new SceneObject(this, model, id);
     this.#objects.set(id, object);
@@ -551,6 +556,30 @@ export class Renderer {
     await applySky(this.#native, sky, options, this.#base);
     await this.#remake();
   }
+  /**
+   * Put sun, moon and stars of `effects.openSky` where they stand above a place on the earth. Degrees count north and east,
+   * the time is universal and not that of a time zone, and `north` is the direction of north in the scene.
+   */
+  placeSky({ latitude, longitude, north = [0, 0, -1] }: SkyPlace, { year, month, day, hour }: SkyTime): void {
+    this.#alive();
+    for (const value of [latitude, longitude, year, month, day, hour]) if (!Number.isFinite(value)) fail('option', 'placeSky takes { latitude, longitude } and { year, month, day, hour } as numbers');
+    const [x, y, z] = components(north, 3, 'north') as [number, number, number];
+    this.#native.run('placeSky', latitude, longitude, x, y, z, year, month, day, hour);
+  }
+  /** Whether the clouds and the air of `effects.openSky` follow `effects.weather`. Settings that you changed yourself stay. */
+  get skyFollowsWeather(): boolean { return this.#follows; }
+  set skyFollowsWeather(value: boolean) {
+    if (typeof value !== 'boolean') fail('option', `skyFollowsWeather takes true or false, not ${String(value)}`);
+    this.#native.run('followWeather', value);
+    this.#follows = value;
+  }
+  /** Let `effects.groundWater` get wet, dry, gather snow and melt it as `effects.weather` does in so many seconds. A `pace` of 0.1 is as slow as real ground. */
+  settleGround(seconds: number, pace = 1): void {
+    if (!(seconds >= 0 && pace >= 0)) fail('option', 'settleGround takes seconds and a pace from 0');
+    this.#native.run('settleGround', seconds, pace);
+  }
+  /** What in `effects.weather` and its sky does not go together, in plain words. An empty list is good. */
+  inspectWeather(): readonly string[] { return this.#native.run('inspectWeather').split('\n').filter(Boolean); }
   /** Flat, bright surfaces that light the room around them. An empty list switches them off. */
   async setIndirectSurfaces(surfaces: readonly Input<IndirectSurface>[]): Promise<void> {
     this.#alive();
@@ -712,7 +741,7 @@ export class Renderer {
       quality: this.#level, width: this.#width, height: this.#height, memory: native.memory.HEAPU8.byteLength,
       scene: state('StageStats', 'stage')!, lights: state('LightStats', 'lights'), shadows: state('ShadowStats', 'shadows'), bodyShade: state('BodyShadeStats', 'bodyShade'),
       temporal: state('TemporalState', 'temporal'), reflections: state('ReflectionState', 'reflections'), lightPoints: state('LightPointState', 'lightPoints'),
-      outlines: state('OutlineState', 'outlines'), fires: state('VolumeState', 'volumes'), geometry: state('GeometryState', 'geometry'), images: state('ImageState', 'images'), culling: state('CullingState', 'culling'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
+      outlines: state('OutlineState', 'outlines'), fires: state('VolumeState', 'volumes'), openSky: state('OpenSkyState', 'openSky'), weather: state('WeatherState', 'weather'), geometry: state('GeometryState', 'geometry'), images: state('ImageState', 'images'), culling: state('CullingState', 'culling'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
       indirectLight: Object.freeze({ technique: native.run('diffuseTechnique'), limited: native.run('diffuseLimited'), bytes: native.run('diffuseBytes') }),
       scatter: native.run('scatterMode') as RendererStats['scatter'],
       focus: native.run('focusBlur') as RendererStats['focus'],

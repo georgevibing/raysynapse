@@ -72,6 +72,10 @@ export interface RendererStats {
     readonly outlines: Structs['OutlineState'] | null;
     /** What the fires of `addFire` cost, and which technique draws them. */
     readonly fires: Structs['VolumeState'] | null;
+    /** Which sky of `effects.openSky` draws, and the light that it gives. */
+    readonly openSky: Structs['OpenSkyState'] | null;
+    /** What followed from `effects.weather`, and why drops do not draw. */
+    readonly weather: Structs['WeatherState'] | null;
     /** What `virtualGeometry` does for packs imported with it. */
     readonly geometry: Structs['GeometryState'] | null;
     /** The images of packs made with `--stream`. */
@@ -260,6 +264,18 @@ export declare class Renderer {
     loadLevel(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, lights, sun, pages, signal }?: LevelOptions): Promise<SceneLevel>;
     /** Change the sky and the light it gives. The old one stays until the new one is ready. */
     setSky(sky: SkySource, options?: SkyOptions): Promise<void>;
+    /**
+     * Put sun, moon and stars of `effects.openSky` where they stand above a place on the earth. Degrees count north and east,
+     * the time is universal and not that of a time zone, and `north` is the direction of north in the scene.
+     */
+    placeSky({ latitude, longitude, north }: SkyPlace, { year, month, day, hour }: SkyTime): void;
+    /** Whether the clouds and the air of `effects.openSky` follow `effects.weather`. Settings that you changed yourself stay. */
+    get skyFollowsWeather(): boolean;
+    set skyFollowsWeather(value: boolean);
+    /** Let `effects.groundWater` get wet, dry, gather snow and melt it as `effects.weather` does in so many seconds. A `pace` of 0.1 is as slow as real ground. */
+    settleGround(seconds: number, pace?: number): void;
+    /** What in `effects.weather` and its sky does not go together, in plain words. An empty list is good. */
+    inspectWeather(): readonly string[];
     /** Flat, bright surfaces that light the room around them. An empty list switches them off. */
     setIndirectSurfaces(surfaces: readonly Input<IndirectSurface>[]): Promise<void>;
     /** Glossy flat surfaces that show a sharp mirror image, such as a wet floor. */
@@ -374,6 +390,7 @@ export interface SpawnOptions {
     readonly layers?: number;
     readonly outline?: number;
     readonly cutaway?: boolean;
+    readonly weathers?: boolean;
     readonly opacity?: number;
     readonly visible?: boolean;
     readonly pickable?: boolean;
@@ -471,6 +488,9 @@ export declare class SceneObject {
     /** Opens where it hides one of `renderer.effects.cutaways` from the camera, such as a roof above a hero. Its shadow stays whole. */
     get cutaway(): boolean;
     set cutaway(value: boolean);
+    /** Whether rain wets it and snow lies on it with `renderer.effects.weather`. Roofs keep them off by themselves. Set false for somebody indoors and for water. */
+    get weathers(): boolean;
+    set weathers(value: boolean);
     /** From 0 to 1. */
     get opacity(): number;
     set opacity(value: number);
@@ -838,6 +858,22 @@ export interface SkyPixels {
     readonly width: number;
     readonly height: number;
     readonly data: Float32Array;
+}
+/** A place on the earth for {@link Renderer.placeSky}. */
+export interface SkyPlace {
+    /** Degrees, north is positive. */
+    readonly latitude: number;
+    /** Degrees, east is positive. */
+    readonly longitude: number;
+    /** Horizontal direction of north in the scene, -Z by default. */
+    readonly north?: Vec3;
+}
+/** Universal time, not that of a time zone. An `hour` of 25.5 is half past one on the next day. */
+export interface SkyTime {
+    readonly year: number;
+    readonly month: number;
+    readonly day: number;
+    readonly hour: number;
 }
 /** How a sky is used. */
 export interface SkyOptions {
@@ -1262,6 +1298,13 @@ export type ReflectionQuality = 'low' | 'medium' | 'high';
 /** One request. */
 export type ReflectionTechnique = 'automatic' | 'screen' | 'off' | 'planar';
 export type Sampling = 'single' | 'temporal' | 'progressive';
+/**
+ * How much work the sky may take. Every tier shows the same sky and lights the scene with it. low
+ * clouds come from one picture of the whole sky that is renewed over many frames medium clouds are
+ * worked out for each view, at a quarter of its pixels across and down high finer clouds and
+ * light, for a fast graphics card
+ */
+export type SkyTier = 'off' | 'low' | 'medium' | 'high';
 /** When a view settles, record which coverage observations feed the finer history. */
 export type TemporalCoverage = 'none' | 'estimated' | 'samples';
 export type TemporalHistory = 'automatic' | 'output' | 'surface';
@@ -1308,6 +1351,18 @@ export interface Quality {
      * @defaultValue true
      */
     occlusionCulling: boolean;
+    /**
+     * Reserve a sky that is worked out from sun and air while the game runs, for `Effects.openSky`.
+     * Requires photometric raster and engine_stage_open_sky.
+     * @defaultValue false
+     */
+    openSky: boolean;
+    /**
+     * Reserve rain, snow and wet ground for `Effects.weather` and `Effects.groundWater`. Requires
+     * photometric raster, outputPass and engine_stage_weather.
+     * @defaultValue false
+     */
+    weather: boolean;
     /**
      * Four explicit alpha tests per pixel in the 4x photometric scene pass.
      * @defaultValue false
@@ -1610,6 +1665,22 @@ export interface Effects {
     get fog(): Fog;
     set fog(value: Input<Fog>);
     /**
+     * The sky with its sun and moon, and the air in front of everything. Off by default. Needs
+     * `Quality.openSky`.
+     */
+    get openSky(): OpenSky;
+    set openSky(value: Input<OpenSky>);
+    /**
+     * Rain, snow, dust, fog and wind around the camera, and what they left on the ground. Clear and
+     * dry by default. Both need `Quality.weather`.
+     */
+    get weather(): Weather;
+    set weather(value: Input<Weather>);
+    get groundWater(): GroundWater;
+    set groundWater(value: Input<GroundWater>);
+    get weatherLook(): WeatherLook;
+    set weatherLook(value: Input<WeatherLook>);
+    /**
      * Shape of the screen-space reflections. Needs `Quality.screenReflections` to change from the
      * defaults.
      */
@@ -1659,8 +1730,8 @@ export interface Effects {
     diffuseSamples: number;
 }
 /**
- * How the draws look that name it in render::`DrawStyle.outline`. No light, exposure or bloom
- * changes them, and an alpha of zero leaves a part out.
+ * How the draws look that name it in `DrawStyle.outline`. No light, exposure or bloom changes
+ * them, and an alpha of zero leaves a part out.
  */
 export interface Outline {
     /**
@@ -1694,7 +1765,7 @@ export interface Outline {
     width: number;
 }
 /**
- * A round hole in every draw with render::`DrawStyle.cutaway` that stands between the camera and
+ * A round hole in every draw with `DrawStyle.cutaway` that stands between the camera and
  * `position`.
  */
 export interface Cutaway {
@@ -1955,6 +2026,668 @@ export interface FogVolume {
      * @defaultValue 0
      */
     falloff: number;
+}
+/**
+ * The sky of a game. State it once a frame, and the view, the light of the sun or the moon, the
+ * light from the sky, reflections and the air between things follow from it.
+ */
+export interface OpenSky {
+    /** @defaultValue 'off' */
+    tier: SkyTier;
+    /**
+     * Direction toward the sun, of any length. May point below the ground.
+     * @defaultValue [0.45, 0.8, 0.4]
+     */
+    get sun(): Vector3Tuple;
+    set sun(value: Vec3);
+    /**
+     * Light of the sun above the air, in the unit of `Lighting.radiance`. [0, 1e6].
+     * @defaultValue 4
+     */
+    sunlight: number;
+    /**
+     * Scales it, for another star. [0, 8] each.
+     * @defaultValue [1, 1, 1]
+     */
+    get sunColor(): Vector3Tuple;
+    set sunColor(value: Vec3);
+    /**
+     * Direction toward the moon. Sun and moon together give its phase.
+     * @defaultValue [-0.45, -0.8, -0.4]
+     */
+    get moon(): Vector3Tuple;
+    set moon(value: Vec3);
+    /**
+     * 1 is as faint beside the sun as on earth, 400000 times. Raise it to see at night. [0, 1e6].
+     * @defaultValue 1
+     */
+    moonlight: number;
+    /**
+     * Scales it, for another moon or one in eclipse. [0, 8] each.
+     * @defaultValue [1, 1, 1]
+     */
+    get moonColor(): Vector3Tuple;
+    set moonColor(value: Vec3);
+    /**
+     * Of their discs, beside those seen from the earth. [0.1, 40].
+     * @defaultValue 1
+     */
+    sunSize: number;
+    /** @defaultValue 1 */
+    moonSize: number;
+    /**
+     * Brightness of the stars. 0 draws none. [0, 1e6].
+     * @defaultValue 1
+     */
+    stars: number;
+    /**
+     * Direction around which the stars turn, of any length.
+     * @defaultValue [0, 0.7, -0.7]
+     */
+    get pole(): Vector3Tuple;
+    set pole(value: Vec3);
+    /**
+     * How far they have turned around it, in radians.
+     * @defaultValue 0
+     */
+    starTurn: number;
+    /**
+     * Seconds of the game, for months. The clouds change their shape with it.
+     * @defaultValue 0
+     */
+    time: number;
+    /**
+     * Metres that the clouds have moved toward world X and Z.
+     * @defaultValue 0
+     */
+    driftX: number;
+    /** @defaultValue 0 */
+    driftZ: number;
+    get air(): SkyAir;
+    set air(value: Input<SkyAir>);
+    get clouds(): SkyClouds;
+    set clouds(value: Input<SkyClouds>);
+    get highClouds(): SkyHighClouds;
+    set highClouds(value: Input<SkyHighClouds>);
+    /** Taste. The defaults are nature. */
+    get look(): SkyLook;
+    set look(value: Input<SkyLook>);
+}
+/** What the air is made of. All lengths are metres. */
+export interface SkyAir {
+    /**
+     * Of the air itself, which makes the sky blue. 1 is the earth. [0, 20].
+     * @defaultValue 1
+     */
+    density: number;
+    /**
+     * Scales what the air scatters, for the sky of another world. [0, 8] each.
+     * @defaultValue [1, 1, 1]
+     */
+    get color(): Vector3Tuple;
+    set color(value: Vec3);
+    /**
+     * Metres at which a dark hill fades into the haze, as weather reports give it.
+     * @defaultValue 80000
+     */
+    visibility: number;
+    /**
+     * Metres over which the haze thins to about a third. [10, 20000].
+     * @defaultValue 1200
+     */
+    hazeHeight: number;
+    /**
+     * Metres above the sea where the haze ends, as under a warm layer. 0: it never does. [0, 30000].
+     * @defaultValue 0
+     */
+    hazeTop: number;
+    /**
+     * Micrometres across its droplets. .3 gives a wide glow around the sun, 1 a strong one, 10 is fog.
+     * [.05, 50].
+     * @defaultValue 0.4
+     */
+    hazeSize: number;
+    /**
+     * How much more it takes of blue than of red. 1.3 over land, near 0 for sea spray and dust. [0,
+     * 4].
+     * @defaultValue 1.3
+     */
+    hazeSlope: number;
+    /**
+     * Share of the light that haze scatters and does not swallow. [0, 1] each.
+     * @defaultValue [0.94, 0.94, 0.94]
+     */
+    get hazeColor(): Vector3Tuple;
+    set hazeColor(value: Vec3);
+    /**
+     * Thin dust 20 km up, which lights up after sunset. 1 is usual, 20 follows a great eruption. [0,
+     * 200].
+     * @defaultValue 1
+     */
+    highDust: number;
+    /**
+     * Keeps the sky blue after sunset. 1 is the earth. [0, 20].
+     * @defaultValue 1
+     */
+    ozone: number;
+    /**
+     * Share of light that the land below the horizon returns. [0, 1] each.
+     * @defaultValue [0.15, 0.15, 0.13]
+     */
+    get ground(): Vector3Tuple;
+    set ground(value: Vec3);
+    /**
+     * World Y of the sea, where the air is densest.
+     * @defaultValue 0
+     */
+    seaLevel: number;
+    /**
+     * From the middle of the planet to the sea. [1e5, 1e8].
+     * @defaultValue 6360000
+     */
+    planetRadius: number;
+    /**
+     * From the sea to where the air ends. [1e4, 1e6].
+     * @defaultValue 100000
+     */
+    thickness: number;
+}
+/**
+ * The clouds of the lower sky. The default has none. All fields may change at any time: clouds
+ * then grow, thin out or close up where they are.
+ */
+export interface SkyClouds {
+    /**
+     * Share of the ground with cloud above it. 0 draws none, .3 is a fine day, 1 is overcast. [0, 1].
+     * @defaultValue 0
+     */
+    cover: number;
+    /**
+     * 1: single clouds that rise and dissolve. 0: a layer. Between them both. [0, 1].
+     * @defaultValue 1
+     */
+    heaps: number;
+    /**
+     * Metres above the sea of their flat base. [100, 15000].
+     * @defaultValue 1500
+     */
+    height: number;
+    /**
+     * Metres to the highest tops. 300 are small fair-weather clouds, 4000 great towers. [50, 15000].
+     * @defaultValue 1200
+     */
+    thickness: number;
+    /**
+     * How much light they hold back. 1 is ordinary cloud. [0, 10].
+     * @defaultValue 1
+     */
+    density: number;
+    /**
+     * 0: many small clouds, 1: few wide ones. [0, 1].
+     * @defaultValue 0.5
+     */
+    size: number;
+    /**
+     * How much they gather and leave wide gaps. [0, 1].
+     * @defaultValue 0.7
+     */
+    groups: number;
+    /**
+     * How much they line up along the wind. [0, 1].
+     * @defaultValue 0.35
+     */
+    streets: number;
+    /**
+     * A layer of cells at 0, of long rolls along the wind at 1. [0, 1].
+     * @defaultValue 0
+     */
+    rolls: number;
+    /**
+     * How torn their old side is. [0, 1].
+     * @defaultValue 0.5
+     */
+    ragged: number;
+    /**
+     * Metres that a tower leans with the wind for each metre up. [0, 2].
+     * @defaultValue 0.25
+     */
+    shear: number;
+    /**
+     * Millimetres an hour below the thick parts of a layer. [0, 300].
+     * @defaultValue 0
+     */
+    rain: number;
+    /**
+     * Share of it that falls as snow, below storms too. [0, 1].
+     * @defaultValue 0
+     */
+    snow: number;
+    /**
+     * The wind at their height, metres a second.
+     * @defaultValue [6, 2]
+     */
+    get wind(): Vector2Tuple;
+    set wind(value: Vec2);
+    /**
+     * Metres above the sea where storms stop and their anvils spread. [3000, 18000].
+     * @defaultValue 11500
+     */
+    ceiling: number;
+    /**
+     * Another number gives another sky of the same kind.
+     * @defaultValue 7
+     */
+    seed: number;
+    get storms(): readonly SkyStorm[];
+    set storms(value: readonly Input<SkyStorm>[]);
+}
+/**
+ * A storm that the game places: a tower up to `SkyClouds.ceiling` with an anvil that spreads where
+ * the wind goes, and younger towers behind it.
+ */
+export interface SkyStorm {
+    /**
+     * World metres of its middle.
+     * @defaultValue 0
+     */
+    x: number;
+    /** @defaultValue 0 */
+    z: number;
+    /**
+     * Metres. 0: there is none. Most are 3000 to 8000. [0, 20000].
+     * @defaultValue 0
+     */
+    radius: number;
+    /**
+     * 0 it begins, .3 to .7 it stands, 1 it is gone. Real ones take one to three hours. [0, 1].
+     * @defaultValue 0.5
+     */
+    age: number;
+    /**
+     * Metres that the anvil reaches at last. [0, 200000].
+     * @defaultValue 40000
+     */
+    anvil: number;
+    /**
+     * Millimetres an hour below it. [0, 300].
+     * @defaultValue 40
+     */
+    rain: number;
+    /**
+     * Of lightning, in a minute. [0, 30].
+     * @defaultValue 0
+     */
+    flashes: number;
+}
+/** The default has none. All heights are metres above the sea. */
+export interface SkyHighClouds {
+    /**
+     * Ice, 6 to 13 km up: cirrus.
+     * @defaultValue 0
+     */
+    cirrus: number;
+    /**
+     * Of its top. [1000, 20000].
+     * @defaultValue 10000
+     */
+    cirrusHeight: number;
+    /**
+     * Metres that ice falls before it is gone. [100, 5000].
+     * @defaultValue 1600
+     */
+    cirrusThickness: number;
+    /**
+     * Optical depth of dense trails. A shadow is still seen through 3. [0, 8].
+     * @defaultValue 1
+     */
+    cirrusDensity: number;
+    /**
+     * Optical depth of an even sheet of ice, cirrostratus. .3 whitens the sky. [0, 8].
+     * @defaultValue 0
+     */
+    veil: number;
+    /**
+     * Share of regular crystals. They draw a ring around the sun and, when it is low, its dogs. [0,
+     * 1].
+     * @defaultValue 0.25
+     */
+    crystals: number;
+    /**
+     * Droplets, 2 to 8 km up: altocumulus, smaller and higher cirrocumulus.
+     * @defaultValue 0
+     */
+    ripples: number;
+    /**
+     * Of their tops. [500, 20000].
+     * @defaultValue 4500
+     */
+    ripplesHeight: number;
+    /**
+     * Metres. [20, 3000].
+     * @defaultValue 350
+     */
+    ripplesThickness: number;
+    /**
+     * Optical depth of their middles. 2 for cirrocumulus, 40 for grey bases. [0, 200].
+     * @defaultValue 30
+     */
+    ripplesDensity: number;
+    /**
+     * Metres from one lump to the next. 180 for cirrocumulus. [50, 5000].
+     * @defaultValue 500
+     */
+    ripplesSize: number;
+    /**
+     * 0 cells, 1 long waves. [0, 1].
+     * @defaultValue 0.3
+     */
+    rows: number;
+    /**
+     * Optical depth of an even grey veil in the same layer, altostratus. The sun shows dimly through
+     * 6. [0, 200].
+     * @defaultValue 0
+     */
+    sheet: number;
+    /**
+     * Radius in micrometres. Small ones draw wide coloured rings around the sun. [2, 30].
+     * @defaultValue 10
+     */
+    droplets: number;
+    get trails(): readonly SkyTrail[];
+    set trails(value: readonly Input<SkyTrail>[]);
+    /**
+     * Changes of these make the maps of the clouds again, over a few frames.
+     * @defaultValue 20000
+     */
+    trailLength: number;
+    /**
+     * 0 long fibres, 1 thick tufts with short tails. [0, 1].
+     * @defaultValue 0.5
+     */
+    tufts: number;
+    /**
+     * Radians from +X toward +Z in which trails stretch away from where ice forms. Usually that of the
+     * wind.
+     * @defaultValue 0
+     */
+    direction: number;
+    /**
+     * Another sky with the same weather. At most 65535.
+     * @defaultValue 0
+     */
+    seed: number;
+}
+/** A line of ice behind an aircraft. */
+export interface SkyTrail {
+    /**
+     * Where the aircraft is, world X and Z in metres.
+     * @defaultValue [0, 0]
+     */
+    get from(): Vector2Tuple;
+    set from(value: Vec2);
+    /**
+     * Where the oldest part of the trail has drifted to by now. The same place draws none.
+     * @defaultValue [0, 0]
+     */
+    get to(): Vector2Tuple;
+    set to(value: Vec2);
+    /**
+     * Seconds since that oldest part was made. [0, 36000].
+     * @defaultValue 120
+     */
+    age: number;
+    /**
+     * Optical depth when new. Dry air takes a trail at once: 0. [0, 4].
+     * @defaultValue 0.8
+     */
+    density: number;
+}
+export interface SkyLook {
+    /**
+     * Strength of all colours of the sky and its light. 0 is grey. [0, 3].
+     * @defaultValue 1
+     */
+    saturation: number;
+    /**
+     * The same around sunset and in dusk alone. [0, 3].
+     * @defaultValue 1
+     */
+    dusk: number;
+    /**
+     * Brightness of the air along the horizon, by day, in dusk and at night. [0, 10].
+     * @defaultValue 1
+     */
+    horizonGlow: number;
+    /**
+     * The night begins as the last colours of dusk go, with the sun 6 to 13 degrees below the horizon.
+     * @defaultValue [1, 1, 1]
+     */
+    get nightColor(): Vector3Tuple;
+    set nightColor(value: Vec3);
+    /**
+     * 0 is how a camera sees that light. 1 is how eyes do: colours are lost and turn deep blue. [0,
+     * 1].
+     * @defaultValue 0
+     */
+    nightVision: number;
+    /**
+     * Of the air itself, which glows faintly without a moon. For the moon see `OpenSky.moonlight`. [0,
+     * 10000].
+     * @defaultValue 1
+     */
+    nightLight: number;
+    /**
+     * Of the milky way beside the stars. `OpenSky.stars` scales both. [0, 10000].
+     * @defaultValue 1
+     */
+    galaxy: number;
+    /**
+     * How much stars flicker. 0 holds them still, as in space. [0, 2].
+     * @defaultValue 1
+     */
+    twinkle: number;
+    /**
+     * Scales the light of the air in front of surfaces and clouds. Fades where they meet the sky. [0,
+     * 8] each.
+     * @defaultValue [1, 1, 1]
+     */
+    get airTint(): Vector3Tuple;
+    set airTint(value: Vec3);
+    /**
+     * How much farther one sees surfaces through the same air. 2 is twice as far. [.05, 20].
+     * @defaultValue 1
+     */
+    airReach: number;
+    /**
+     * Scales the light of clouds where sun or moon reach them. [0, 8] each.
+     * @defaultValue [1, 1, 1]
+     */
+    get cloudColor(): Vector3Tuple;
+    set cloudColor(value: Vec3);
+    /**
+     * Scales the light of the sky in them, which colours their dark side. [0, 8] each.
+     * @defaultValue [1, 1, 1]
+     */
+    get cloudShade(): Vector3Tuple;
+    set cloudShade(value: Vec3);
+    /**
+     * How much darker the shaded side is than the lit one. 0 is flat. [0, 4].
+     * @defaultValue 1
+     */
+    cloudContrast: number;
+    /**
+     * Brightness of the rim of a cloud in front of the sun or the moon. [0, 10].
+     * @defaultValue 1
+     */
+    silver: number;
+    /**
+     * Brightness of rings, dogs and pillars in ice, and of coloured rings in droplets. [0, 10].
+     * @defaultValue 1
+     */
+    halo: number;
+    /**
+     * Of rainbows. [0, 10].
+     * @defaultValue 1
+     */
+    rainbow: number;
+}
+/**
+ * The air near the ground and what falls through it. The default is dry, still and clear, and
+ * draws nothing.
+ */
+export interface Weather {
+    /**
+     * Degrees Celsius near the ground. Decides rain or snow. [-60, 60].
+     * @defaultValue 15
+     */
+    temperature: number;
+    /**
+     * Relative. The ground dries slowly near 1. [0, 1].
+     * @defaultValue 0.5
+     */
+    humidity: number;
+    /**
+     * Metres at which a black object keeps 5 % contrast, without rain, snow, dust or the layer of fog,
+     * at the level of `SkyAir.seaLevel`. Else [10, 300000].
+     * @defaultValue 0
+     */
+    visibility: number;
+    /**
+     * Extinction per metre inside a layer of fog: 3 / the metres you can see in it. [0, 1].
+     * @defaultValue 0
+     */
+    fog: number;
+    /**
+     * World Y of the top of that layer.
+     * @defaultValue 0
+     */
+    fogTop: number;
+    /**
+     * Metres over which its top thins out. Small is a sharp top. [0.1, 10000].
+     * @defaultValue 10
+     */
+    fogFalloff: number;
+    /**
+     * Extinction per metre of sand and dust in the air. [0, 1].
+     * @defaultValue 0
+     */
+    dust: number;
+    /**
+     * Share of light that dust scatters and does not swallow. [0, 1] each.
+     * @defaultValue [0.95, 0.8, 0.6]
+     */
+    get dustColor(): Vector3Tuple;
+    set dustColor(value: Vec3);
+    /**
+     * Rain, or the water in snow, in millimetres an hour: 2 light, 8 heavy, 50 violent. [0, 150].
+     * @defaultValue 0
+     */
+    precipitation: number;
+    /**
+     * 0 is rain and 1 is snow. -1 follows the temperature.
+     * @defaultValue -1
+     */
+    snowFraction: number;
+    /**
+     * Metres a second toward world X and Z, 10 m above the ground. At most 100.
+     * @defaultValue [0, 0]
+     */
+    get wind(): Vector2Tuple;
+    set wind(value: Vec2);
+    /**
+     * How far the wind swings around that mean. 0 steady, .17 open land, .4 a town. [0, 0.6].
+     * @defaultValue 0.17
+     */
+    gustiness: number;
+    /**
+     * Metres. Slows the wind near the ground: .0002 water, .03 grass, 1 town or wood. [0.0001, 3].
+     * @defaultValue 0.03
+     */
+    groundRoughness: number;
+    /**
+     * Metres a second at the height of the clouds. 0, 0 follows `wind`. At most 200.
+     * @defaultValue [0, 0]
+     */
+    get windAloft(): Vector2Tuple;
+    set windAloft(value: Vec2);
+    /**
+     * Flashes of lightning a minute. [0, 60].
+     * @defaultValue 0
+     */
+    flashRate: number;
+    /**
+     * Time of the weather. It stands still when this does. Within 1000000000 of zero.
+     * @defaultValue 0
+     */
+    seconds: number;
+    /**
+     * How far the wind has carried the air since the start, in metres toward X and Z, near the ground
+     * and at the clouds.
+     * @defaultValue [0, 0]
+     */
+    get drift(): Vector2Tuple;
+    set drift(value: Vec2);
+    /** @defaultValue [0, 0] */
+    get driftAloft(): Vector2Tuple;
+    set driftAloft(value: Vec2);
+    /** @defaultValue false */
+    carried: boolean;
+}
+/** What the ground remembers. */
+export interface GroundWater {
+    /**
+     * Water in and on whatever takes it up. 0 dry, 1 soaked. [0, 1].
+     * @defaultValue 0
+     */
+    wetness: number;
+    /**
+     * How far hollows have filled. [0, 1].
+     * @defaultValue 0
+     */
+    puddles: number;
+    /**
+     * Water in the snow that lies, in millimetres. One makes about a centimetre of fresh snow. [0,
+     * 1000].
+     * @defaultValue 0
+     */
+    snowWater: number;
+    /**
+     * Share of upward faces that dust has covered. [0, 1].
+     * @defaultValue 0
+     */
+    dustCover: number;
+}
+/** How `Effects.weather` is drawn. It changes nothing of the weather itself. */
+export interface WeatherLook {
+    /**
+     * Light of drops and flakes near the camera. 1 is real. [0, 16].
+     * @defaultValue 1
+     */
+    brightness: number;
+    /**
+     * How much more the drops within 50 metres show than real ones. 1 is real rain, which is faint up
+     * to 20 mm/h. Films use larger drops, as 2 does. The air farther away stays as clear as the
+     * weather says. Snow needs none. [0, 16].
+     * @defaultValue 2
+     */
+    veil: number;
+    /**
+     * Seconds that a drop leaves its streak. Longer draws longer and fainter ones. Flakes take .4 of
+     * it. [0.0005, 0.1].
+     * @defaultValue 0.02
+     */
+    shutter: number;
+    /**
+     * Share of the near drops that are drawn. Fewer stand for more each. 0 leaves rain to the air
+     * alone. [0, 1].
+     * @defaultValue 1
+     */
+    detail: number;
+    /**
+     * Where drops land.
+     * @defaultValue true
+     */
+    splashes: boolean;
 }
 /** Screen-space reflections of the previous frame. */
 export interface ScreenReflections {
@@ -3215,6 +3948,131 @@ export interface ReflectionState {
      */
     readonly triangles: number;
 }
+/** What `Effects.openSky` drew in the last view. */
+export interface OpenSkyState {
+    /** @defaultValue 'off' */
+    readonly asked: SkyTier;
+    /**
+     * `tier` is what ran.
+     * @defaultValue 'off'
+     */
+    readonly tier: SkyTier;
+    /** Why it is not what was asked. Empty when it is. */
+    readonly reason: string;
+    /** What `Lighting.direction` and radiance were set to. */
+    readonly light: SkyLight;
+    /**
+     * Graphics memory of the sky.
+     * @defaultValue 0
+     */
+    readonly bytes: number;
+    /**
+     * Clouds are wanted, and what draws them is still being made.
+     * @defaultValue false
+     */
+    readonly cloudsComing: boolean;
+}
+/** The light that falls on a scene from the brighter of sun and moon. */
+export interface SkyLight {
+    /**
+     * Unit, toward it. For `Lighting.direction`.
+     * @defaultValue [0, 1, 0]
+     */
+    readonly direction: Vector3Tuple;
+    /**
+     * On a face turned to it, in the unit of `OpenSky.sunlight`. For `Lighting.radiance`.
+     * @defaultValue [0, 0, 0]
+     */
+    readonly radiance: Vector3Tuple;
+    /**
+     * It comes from the moon.
+     * @defaultValue false
+     */
+    readonly moon: boolean;
+}
+/** What `Effects.weather` did in the last submitted view. */
+export interface WeatherState {
+    /** What followed from `Effects.weather`. See render::weather::derive. */
+    readonly numbers: WeatherNumbers;
+    /**
+     * Streaks or flakes that were worked out, and those with a splash.
+     * @defaultValue 0
+     */
+    readonly drops: number;
+    /**
+     * A map of what keeps rain away was there.
+     * @defaultValue false
+     */
+    readonly sheltered: boolean;
+    /** Why rain or snow does not draw as drops. Empty when it does, or when it is dry. */
+    readonly reason: string;
+    /**
+     * Graphics memory of the weather.
+     * @defaultValue 0
+     */
+    readonly bytes: number;
+}
+/** What follows from a Weather. All extinctions are per metre and add up. */
+export interface WeatherNumbers {
+    /** @defaultValue 0 */
+    readonly snowFraction: number;
+    /**
+     * Degrees Celsius.
+     * @defaultValue 0
+     */
+    readonly dewPoint: number;
+    /** @defaultValue [0, 0] */
+    readonly windAloft: Vector2Tuple;
+    /**
+     * Of the air itself, from `visibility`. 0 when the sky decides.
+     * @defaultValue 0
+     */
+    readonly haze: number;
+    /**
+     * Inside the layer of fog, and of dust.
+     * @defaultValue 0
+     */
+    readonly fog: number;
+    /** @defaultValue 0 */
+    readonly dust: number;
+    /**
+     * As a camera sees them. See weather::rainLoss.
+     * @defaultValue 0
+     */
+    readonly rain: number;
+    /** @defaultValue 0 */
+    readonly snow: number;
+    /**
+     * Metres through all of it at the ground.
+     * @defaultValue 0
+     */
+    readonly visibility: number;
+    /**
+     * Metres a second of what carries most of the water.
+     * @defaultValue 0
+     */
+    readonly fallSpeed: number;
+    /** Clouds that would bring this weather. `cover` 0 when it needs none. */
+    readonly clouds: WeatherClouds;
+}
+/** The clouds as far as the weather needs to know them. */
+export interface WeatherClouds {
+    /**
+     * Share of the sky, [0, 1].
+     * @defaultValue 0
+     */
+    readonly cover: number;
+    /**
+     * Metres above the ground.
+     * @defaultValue 1500
+     */
+    readonly base: number;
+    /**
+     * Metres.
+     * @defaultValue 1200
+     */
+    readonly thickness: number;
+}
 /** What the last frame of a view outlined. */
 export interface OutlineState {
     /**
@@ -3470,6 +4328,16 @@ export interface Structs {
     ContactShadows: ContactShadows;
     Fog: Fog;
     FogVolume: FogVolume;
+    OpenSky: OpenSky;
+    SkyAir: SkyAir;
+    SkyClouds: SkyClouds;
+    SkyStorm: SkyStorm;
+    SkyHighClouds: SkyHighClouds;
+    SkyTrail: SkyTrail;
+    SkyLook: SkyLook;
+    Weather: Weather;
+    GroundWater: GroundWater;
+    WeatherLook: WeatherLook;
     ScreenReflections: ScreenReflections;
     ReflectionPlane: ReflectionPlane;
     Lighting: Lighting;
@@ -3509,6 +4377,11 @@ export interface Structs {
     BodyShadeStats: BodyShadeStats;
     TemporalState: TemporalState;
     ReflectionState: ReflectionState;
+    OpenSkyState: OpenSkyState;
+    SkyLight: SkyLight;
+    WeatherState: WeatherState;
+    WeatherNumbers: WeatherNumbers;
+    WeatherClouds: WeatherClouds;
     OutlineState: OutlineState;
     GeometryState: GeometryState;
     CullingState: CullingState;
@@ -3519,7 +4392,7 @@ export interface Structs {
     RasterStorage: RasterStorage;
     TextureStats: TextureStats;
 }
-export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'quat';
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'quat' | 'dvec2';
 /** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
 export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
 export declare const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;
