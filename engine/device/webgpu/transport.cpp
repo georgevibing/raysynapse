@@ -2789,7 +2789,7 @@ fn gone(p: vec3<f32>) -> f32 {
                                                   viewWidth, viewHeight});
             c.march.w = float(webgpu::ReflectionPass::levels(viewWidth, viewHeight));
             if (wetted)
-                c.march.y = -c.march.y;
+                detail::reflectWet(c);
             c.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
             c.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
             if (packet.mirror.index != UINT32_MAX)

@@ -3038,7 +3038,7 @@ struct Pipeline::Impl {
                                                     viewWidth, viewHeight});
             cfg.march.w = float(ReflectionPass::levels(viewWidth, viewHeight));
             if (wetted)
-                cfg.march.y = -cfg.march.y;
+                detail::reflectWet(cfg);
             cfg.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
             cfg.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
             // `after` says that the depth of all of them is there.

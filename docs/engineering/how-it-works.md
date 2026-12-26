@@ -1299,6 +1299,8 @@ Guide: [Rain, snow and wet ground](../rain-and-snow.md).
 
 **What the reflections of wet ground cost.** Most of a wet street is rough enough for one ray in a pixel, turned from frame to frame, and groups of four pixels share one where the film is smooth and the distance hides it. In dry weather nothing of this changes.
 
+**How deep a thing is that a ray passes behind.** A ray from the road below a car goes up behind the front that the picture shows. If it may not end there, it goes on to the bright road beyond, and a pale strip shines below every car. If it may always end there, each lamp post casts a wide dark band. So the ray walks from the pixel to the edges of the thing, left and right, up and down, as long as its depth goes on. A post is narrow and counts as deep as it is wide. What measures 70 centimetres both ways counts as 3 metres deep. A ray that passes behind goes on, and one that finds nothing takes the sky.
+
 ## Weather
 
 Guide: [Add rain, snow, dust, fog and fire](../weather.md).

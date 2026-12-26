@@ -17,7 +17,7 @@ engine_stage_open_sky(my_game)
 engine_stage_weather(my_game)
 ```
 
-This example rains out of a sky that fits. `weatherSky` closes the clouds, takes the hard sun away and whitens the land when snow lies. It only fills in what you left at its default.
+This example rains out of a sky that fits. `weatherSky` closes the clouds, takes the hard sun away, whitens the land when snow lies and gives the sky the clock of the weather. It only fills in what you left at its default.
 
 ```cpp
 #include <engine/device/pipeline.hpp>
@@ -105,7 +105,7 @@ Most of a wet street is its [reflections](reflections.md). Leave `Quality::scree
 - **Drops are drawn out to 50 metres.** Beyond them rain is in the air as haze, and the [open sky](open-sky.md) draws curtains below distant clouds.
 - **Shelter reaches 48 metres** from the camera on each side, with an edge as fine as a hand. Farther out everything counts as open.
 - **What moves shelters nothing** until it has stood still for about a second. A roof on wheels stays leaky.
-- **Lamps without shadows light the drops** behind a wall too.
+- **Lamps without shadows light the drops** behind a wall too, and the dry patch under a parked car.
 - **Snow has no depth.** It colours and rounds the surface and leaves no tracks. Paint those with [painted pictures](painted-pictures.md).
 - **No drops on the lens, no sounds and no presets.** They belong to your game.
 - **Glass, hair and eyes stay dry.**
