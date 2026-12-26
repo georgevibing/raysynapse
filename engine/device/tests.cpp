@@ -2026,6 +2026,22 @@ void finish() {
                 "An exposure mode change sets Packet::hostCut");
     }
 
+    // Rain over an open sky moves the light in every frame. Only a jump and the host's own changes start history again.
+    {
+        gpu::Lighting was, now;
+        was.direction = {0, 1, 0}, was.radiance = {20, 19, 18}, was.ambient = {1, 1, 1};
+        now = was, now.radiance *= .98f, now.ambient += .05f;
+        auto compared = was;
+        gpu::detail::followSky(compared, now, true);
+        require(compared == now, "Weather that comes on must keep the history of an open sky");
+        compared = was;
+        gpu::detail::followSky(compared, now, false);
+        require(compared != now, "Ambient light that the host changed itself starts history again");
+        compared = was, now.radiance *= .2f;
+        gpu::detail::followSky(compared, now, true);
+        require(compared == was, "A jump of the sun starts history again");
+    }
+
     auto stable = base;
     stable.recenter = true;
     const auto centred = gpu::detail::constants(packet, light, stable, 512, UINT32_MAX);

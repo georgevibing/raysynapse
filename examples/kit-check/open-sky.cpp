@@ -353,7 +353,7 @@ struct Check {
         std::ranges::replace_if(reason, [](unsigned char c) { return c < 32 || c == '"' || c == '\\'; }, ' ');
         text << R"({"tier":)" << int(state.tier) << R"(,"reason":")" << reason << R"(","sun":[)" << state.light.direction.x << ',' << state.light.direction.y << ',' << state.light.direction.z
              << R"(],"light":[)" << state.light.radiance.x << ',' << state.light.radiance.y << ',' << state.light.radiance.z << R"(],"moon":)" << (state.light.moon ? "true" : "false")
-             << R"(,"metered":)" << (pipeline->exposure() ? pipeline->exposure()->metered : 0.f) << R"(,"age":)" << state.lightAge << R"(,"bytes":)" << state.bytes << R"(,"coming":)" << (state.cloudsComing ? "true" : "false") << '}';
+             << R"(,"metered":)" << (pipeline->exposure() ? pipeline->exposure()->metered : 0.f) << R"(,"age":)" << state.lightAge << R"(,"history":)" << pipeline->temporalState().historyFrames << R"(,"bytes":)" << state.bytes << R"(,"coming":)" << (state.cloudsComing ? "true" : "false") << '}';
         said = text.str();
 #else
         said = "{}";

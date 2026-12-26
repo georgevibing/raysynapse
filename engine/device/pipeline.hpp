@@ -621,6 +621,16 @@ inline bool skyJumps(const Lighting& now, const Lighting& was) {
     const bool turned = glm::dot(glm::normalize(now.direction), glm::normalize(was.direction)) < .99905f;
     return turned ? std::min(a, b) > .01f * std::max(a, b) : a > 2 * b + 1e-4f || b > 2 * a + 1e-4f;
 }
+// Takes what an open sky and its weather moved in a frame into the light that the last frame is compared with. The rest
+// still counts as a change. `sameAmbient`: the host's own ambient light is that of the last frame, so weather moved it.
+inline void followSky(Lighting& compared, const Lighting& now, bool sameAmbient) {
+    if (skyJumps(now, compared))
+        return;
+    compared.direction = now.direction;
+    compared.radiance = now.radiance;
+    if (sameAmbient)
+        compared.ambient = now.ambient;
+}
 // Prepares a view for Finish::layer: takes its number and turns off what would falsify the layer.
 void revealLayer(render::ViewInput& input, Effects& effects);
 // Whether a view with these effects blurs what lies out of focus. Inspection and measurements stay sharp.
@@ -1412,6 +1422,7 @@ class Pipeline final {
     struct History {
         Effects effects;
         Lighting light;
+        glm::vec3 ambient{0}; // Of the host alone. `light` has what weather adds.
         bool lightsChanged = false;
         bool reconstruction = false;
         bool exposureFresh = true;
@@ -1584,11 +1595,9 @@ class Pipeline final {
         if (adapting)
             compared.exposure = lighting.exposure;
         // Neither is the way of the sun over an open sky. Only a jump is.
-        const bool sameSky = lighting.direction == compared.direction && lighting.radiance == compared.radiance;
-        if (effects.openSky.enabled() && history.effects.openSky.enabled() && !detail::skyJumps(lighting, compared)) {
-            compared.direction = lighting.direction;
-            compared.radiance = lighting.radiance;
-        }
+        const bool sameSky = lighting.direction == compared.direction && lighting.radiance == compared.radiance && lighting.ambient == compared.ambient;
+        if (effects.openSky.enabled() && history.effects.openSky.enabled())
+            detail::followSky(compared, lighting, given.ambient == history.ambient);
         const bool hostCut = detail::hostCut(input.cut, history.exposureFresh, history.size, glm::uvec2(w, h),
                                              history.effects.exposure.mode, effects.exposure.mode);
         // Manual and automatic exposure store history at different pre-exposures and the
@@ -1815,6 +1824,7 @@ class Pipeline final {
         history.stockMirror = stockMirror;
         history.effects = effects;
         history.light = lighting;
+        history.ambient = given.ambient;
         history.shot = input.shot;
         history.exposureFresh = false;
         history.size = {w, h};
