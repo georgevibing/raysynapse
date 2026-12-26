@@ -385,8 +385,11 @@ function(engine_stage_material target)
             list(APPEND options -DEARLY_DEPTH=1)
         endif()
         # The camera program up to the surface it finds, for Quality::screenReflections.
-        engine_shader(surface "${dir}" ${stem}-surface-ps "${shaders}/transport.slang" psScene fragment
-                      ${options} ${pages} -DSURFACE_ONLY=1)
+        set(record ${options} ${pages} -DSURFACE_ONLY=1)
+        if(behind)
+            list(APPEND record -DSEES_BEHIND=1)
+        endif()
+        engine_shader(surface "${dir}" ${stem}-surface-ps "${shaders}/transport.slang" psScene fragment ${record})
         list(APPEND cut "${surface}")
     else()
         # WGSL has no early depth test. This file tells the Pipeline that the shader cuts no holes, so

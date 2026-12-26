@@ -305,7 +305,7 @@ float surfaceBits(uint value) {
     return f16tof32(1024u+(value&16383u)+((value&16384u)<<1));
 }
 bool transmitting(Surface s) {
-#ifdef BEHIND
+#if defined(BEHIND) || defined(SEES_BEHIND)
     return true; // The solid scene is in the picture without it, so what lies behind keeps its own light.
 #else
 #ifdef LOBES

@@ -151,6 +151,8 @@ struct Pipeline::Impl final : MapScene {
                 partialDepth = cut && (!camera.holes || masked);
                 continue;
             }
+            if (detail::seesBehind(seeing, material.shader)) // It draws after the others, and reads no occlusion.
+                continue;
             const auto& host = camera.surfaces[size_t(material.shader)];
             partialDepth = cut || !host.depth;
             if (!partialDepth)
