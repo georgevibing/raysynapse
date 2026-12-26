@@ -1,5 +1,5 @@
-// The maps of the high clouds. Each repeats without a seam and is renewed part by part over a few seconds, so that
-// clouds change their form while they drift.
+// The maps of the high clouds. Each repeats without a seam. They are made once, part by part. Clouds change their form
+// afterwards because their sheets and the places where there are clouds at all move beside one another.
 //   csHighSeed    where ice forms, in four sizes
 //   csHighStrands fine noise drawn out along the wind, the hair of the trails
 //   csHighFibres  the trails that ice draws while it falls through wind that changes with height
@@ -76,7 +76,7 @@ void csHighSeed(uint3 id:SV_DispatchThreadID) {
     seedOut.GetDimensions(size.x,size.y);
     uint2 at=uint2(high.bake.xy)+id.xy;
     if(any(at>=size)) return;
-    float2 u=(at+.5)/size; float t=high.bake.w/900.;
+    float2 u=(at+.5)/size; float t=high.bake.w;
     // Weather of some tens of kilometres decides where ice forms at all.
     float2 bend=float2(wave(u*5.,5,11u,t),wave(u*5.,5,12u,t));
     float region=smoothstep(-.1,.55,waves(u*3.+bend*.25,3,1u,t*.5,3));
@@ -87,7 +87,7 @@ void csHighSeed(uint3 id:SV_DispatchThreadID) {
     float r=large*lerp(.45+.35*turrets,1.4*turrets*turrets,tufts)*lerp(.25,1.,region);
     float g=small*(.05+.95*region)*(.3+.7*turrets);
     float turn=.6*wave(u*3.,3,31u,t*.4)+.2*wave(u*7.,7,32u,t*.6)+.03*wave(u*19.,19,33u,t);
-    seedOut.Store(at,float4(sqrt(r),sqrt(g),saturate(.5+.5*turn/FAN),saturate(.5+.36*waves(u*70.+rough*.4,70,5u,t*2.,5,.8))));
+    seedOut.Store(at,float4(sqrt(r),sqrt(g),saturate(.5+.5*turn/FAN),saturate(.5+.2*waves(u*70.+rough*.4,70,5u,t*2.,5,1.2))));
 }
 #endif
 
@@ -127,10 +127,10 @@ void csHighStrands(uint3 id:SV_DispatchThreadID) {
     }
     // The mean of many grains lies close to one half. Spread it again.
 #if STRANDS==2
-    float3 v=saturate(.5+(sum/all-.5)*float3(2.6,2.6,1.9));
+    float3 v=saturate(.5+(sum/all-.5)*float3(3.6,4.7,1.9));
 #else
-    float3 v=saturate(.5+(sum/all-.5)*float3(1.5,1.6,0.));
-    v.b=saturate(.5+.7*waves(u*26.,26,6u,high.bake.w/900.,3)); // Bundles, in which strands lie closer.
+    float3 v=saturate(.5+(sum/all-float3(.5,.515,.5))*float3(3.,4.5,0.));
+    v.b=saturate(.5+.7*waves(u*26.,26,6u,high.bake.w,3)); // Bundles, in which strands lie closer.
 #endif
     strandsOut.Store(at,float4(v,1));
 }
@@ -146,7 +146,7 @@ void csHighFibres(uint3 id:SV_DispatchThreadID) {
     fibresOut.GetDimensions(size.x,size.y);
     uint2 at=uint2(high.bake.xy)+id.xy;
     if(any(at>=size)) return;
-    float2 u=(at+.5)/size; float t=high.bake.w/900.;
+    float2 u=(at+.5)/size; float t=high.bake.w;
     float length=high.iceLook.x*(1.+.7*wave(u*4.,4,33u,t))/HIGH_TILE;
     float4 sheets=0;
     // Up the trail, from this place to where its ice formed. Ice falls through ever slower wind, so the trail is steep
@@ -170,8 +170,8 @@ void csHighFibres(uint3 id:SV_DispatchThreadID) {
     float region=smoothstep(-.3,.9,waves(u*4.,4,36u,t*.5,4)), haze=.09*region*region*exp(1.6*h.z);
     [unroll] for(int s=0;s<HIGH_SHEETS;++s) {
         float thick=smoothstep(.1,1.3,sheets[s]), pull=lerp(1.,.5,thick)*(.8+.15*s);
-        float strand=dot(h,float3(1.8,2.1,1.6));
-        sheets[s]=sheets[s]*exp(pull*strand-pull*pull*.9)+(s==1 || s==2 ? haze*exp(.55*(h.x*1.5+h.y*2.4)-.2) : 0.);
+        float strand=dot(h,float3(1.1,1.4,1.6));
+        sheets[s]=sheets[s]*exp(pull*strand-pull*pull*.4)+(s==1 || s==2 ? haze*exp(.6*(h.x+1.3*h.y)-.1) : 0.);
     }
     fibresOut.Store(at,sqrt(saturate(sheets*2.2/HIGH_MOST)));
 }
@@ -196,7 +196,7 @@ void csHighCells(uint3 id:SV_DispatchThreadID) {
     cellsOut.GetDimensions(size.x,size.y);
     uint2 at=uint2(high.bake.xy)+id.xy;
     if(any(at>=size)) return;
-    float2 u=(at+.5)/size; float t=high.bake.w/500.;
+    float2 u=(at+.5)/size; float t=high.bake.w;
     const int N=32; // Cells along one side of the map.
     float2 bend=float2(waves(u*6.,6,61u,t*.5,3),waves(u*6.,6,62u,t*.5,3));
     float2 rough=float2(waves(u*90.,90,63u,t*2.,3),waves(u*90.,90,64u,t*2.,3));
@@ -228,7 +228,7 @@ void csHighWide(uint3 id:SV_DispatchThreadID) {
     wideOut.GetDimensions(size.x,size.y);
     uint2 at=uint2(high.bake.xy)+id.xy;
     if(any(at>=size)) return;
-    float2 u=(at+.5)/size; float t=high.bake.w/3600.;
+    float2 u=(at+.5)/size; float t=high.bake.w;
     float2 bend=float2(wave(u*5.,5,81u,t),wave(u*5.,5,82u,t));
     float ice=waves(u*6.+bend*.35,6,83u,t,6), middle=waves(u*8.+bend.yx*.35,8,84u,t,6);
     float2 push=float2(waves(u*30.,30,85u,t,2),waves(u*30.,30,86u,t,2));
