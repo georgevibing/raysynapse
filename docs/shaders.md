@@ -96,9 +96,20 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
 
 Both work in `materialSurface` too, so foam takes light and shadow like any colour. What stands in front of the surface never shows in it. In a shadow pass everything is far away and black. Set `blend` on the material of water, or its ground lies in shadow. See the [lake recipe](recipes/clear-water.md).
 
+### Keep glass, cloth and lacquer
+
+Add `LOBES` for a material that also has [lobes](surfaces.md#glass-cloth-and-brushed-metal), such as frosted glass or worn velvet.
+
+```cmake
+engine_stage_lobes(my_player)
+engine_stage_material(my_player NAME frost SOURCE shaders/frost.slang LOBES)
+```
+
+Set `Quality::lobes`. `materialSurface` then changes what the glass or cloth starts from, and `lit` holds the result with what shows through it.
+
 ### Move the surface
 
-Add a third function to move vertices on the GPU, for water, cloth in the wind, a pulse or a squash. It is optional. A file without it compiles exactly as before.
+Add a third function to move vertices on the GPU, for water, cloth in the wind, a pulse or a squash.
 
 ```hlsl
 // parameters: x = height, y = radians per unit, z = radians per second, w = phase.
@@ -135,10 +146,10 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 
 ## Cost
 
-- **Programs.** Every shader adds its own GPU programs. A save can exceed two seconds. A browser game waits only for the shaders that its scene shows at the start. If a new model needs another too soon, the page can stand still for about two seconds. Keep one model with that shader in the scene from the start.
-- **Later visits.** If no material changes its `shader`, `blend` or `doubleSided` in play, set `Quality::fixedMaterials`. The browser then compiles and stores only what the scene draws. In one flight with six shaders a later visit started after 1.5 s instead of 4. [Measurements](progress.md#start-a-later-visit-sooner).
+- **Programs.** Every shader adds GPU programs. A save can exceed two seconds. A browser game waits only for the shaders that its scene shows at the start. If a new model needs another too soon, the page can stand still for two seconds, so keep one model with it in the scene.
+- **Later visits.** If no material changes its `shader`, `blend` or `doubleSided` in play, set `Quality::fixedMaterials`. The browser then compiles and stores only what the scene draws. [Measurements](progress.md#start-a-later-visit-sooner).
 - **Looking behind.** A view that shows such a surface copies its solid scene once. [Glass](surfaces.md#glass-cloth-and-brushed-metal) shares the copy. It takes about 15 bytes a pixel, 30 MB at 1920 × 1080. Other views copy nothing. `behindAlong` reads some 20 pixels, `behind` far fewer. [Measurements](progress.md#look-behind-a-surface).
-- **Stock programs.** A Pipeline without moving shaders keeps its stock programs and output.
+- **Lobes.** With `LOBES` a browser loads about 0.2 MB more for each shader, and as much again with light probes.
 - **Holes.** The GPU skips the hidden parts of a surface before your shader runs, unless its file or one it includes says `discard`. To keep this, cut holes with `s.alpha` and set `cutoff` on the material. In the browser this covers materials without a `cutoff`, on Apple and NVIDIA GPUs, and on Apple GPUs only shaders without a vertex function. [Measurements](progress.md#skip-hidden-surfaces-with-your-own-shaders).
 - **Shadow pages.** Cached shadow pages redraw when the parameters, material factors or map indices change. Maps replaced with `setMaterialMaps` redraw them too.
 - **Moving surfaces.** A moving draw runs the function twice in the camera pass and once in each shadow pass. While its time or parameters change, the shadow pages around it redraw every frame.
@@ -147,15 +158,15 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 
 - **Photometric raster Pipeline only.** The forward `Device` draws the stock surface, ignores `shader` and draws the rest shape.
 - **Unsupported combinations.** The Pipeline rejects `Quality::shaders` together with ray tracing, the sky atmosphere, sample-rate cutouts, joint filtering or the experimental lighting options. `Quality::computeBend` cannot be combined with a moving shader. The message names the conflict.
-- **16 shaders.** Names take lowercase letters, digits and underscores, up to 32 characters. `Quality::lobes` uses one of the 16 slots, so a pipeline with lobes takes at most 15 host shaders.
+- **16 shaders.** Names take lowercase letters, digits and underscores, up to 32 characters. `Quality::lobes` takes one of the 16.
 - **Reserved name.** `terrain_layers` is the engine's [terrain layer program](terrain.md#layers). `engine_stage_material` refuses it. Stage it with `engine_stage_terrain_layers`.
-- **Lobes.** A material with both `shader` and [lobes](surfaces.md#glass-cloth-and-brushed-metal) draws your shader without its glass, sheen or specular, so a game can switch a cloth or glass model to a host look and back.
+- **Lobes.** Without `LOBES` your shader draws alone, without the glass or sheen of its material. With it, [skin](skin.md) gets the softer edge and never the blur, and an [iris](eyes.md) keeps its own colour. Such a shader cannot read `Quality::hostPictures`.
 - **Only the solid scene lies behind.** `behind` finds solid surfaces and the fire behind them, not glass, smoke in front or other blended surfaces. A blended surface and glass find a solid one that looks behind itself. Two solid ones do not find each other.
 - **What the picture does not show is a guess.** Behind an object and past the edge of the picture the colour comes from beside it. Water can show a darker or paler column above a stone or a post that stands in it, and smears along the lower edge of the picture. Fewer `metres` keep the smear short.
 - **Mirrored views.** In a [flat mirror](reflections.md) a solid surface draws as if nothing lay behind it, and a blended one is left out.
-- **Shadow passes have no view direction.** `position` and `normal` in a shadow pass describe the same surface point. The view direction is not available there, so a camera-dependent `discard` is not supported. For a hole that follows the player use [cutaways](cutaways.md).
-- **Fine normal maps.** `Effects::filterNormals` still softens them, but the extra pass that averages sun highlights inside a pixel runs only on the stock surface. Very fine maps can sparkle more.
-- **Picking uses the rest shape.** So do [`game::Picker`](gameplay.md) and the CPU bounds. For a hit that follows the surface, evaluate the same offset on the CPU at the hit point, or move a separate collision shape on the CPU.
+- **Shadow passes have no view direction.** A `discard` that depends on the camera is not supported. For a hole that follows the player use [cutaways](cutaways.md).
+- **Fine normal maps.** `Effects::filterNormals` softens them, but the pass that averages sun highlights inside a pixel runs only on the stock surface. Very fine maps can sparkle more.
+- **Picking uses the rest shape.** So do [`game::Picker`](gameplay.md) and the CPU bounds. For a hit that follows the surface, evaluate the same offset on the CPU at the hit point.
 - **Animated texture coordinates** have no separate geometric velocity.
 
 ## When it fails
@@ -172,6 +183,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 | A CMake warning that the source defines `materialVertex` | Add `VERTEX` to `engine_stage_material`. Without it the function is not run |
 | A CMake error that the source has no `materialVertex` | Define the function, or remove `VERTEX` |
 
+- **The glass is solid or the velvet is flat.** Stage the shader with `LOBES` and set `Quality::lobes`.
 - **The water is black.** Nothing solid lies behind it, or the shader multiplies by a distance of `BEHIND_FAR`. Give the lake a bed.
 - **The ground under the water is dark.** The water throws a shadow. Set `blend` on its material.
 - **A moving surface pops out of view or loses its shadow.** It moves further than `Material::displacement` declares, which is a host error. Declare more.

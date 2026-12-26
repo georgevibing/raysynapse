@@ -2,6 +2,20 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep glass and cloth under your own shader
+
+26 December 2026 · [Surface shaders](shaders.md#keep-glass-cloth-and-lacquer) · Chromium WebGPU · MacBook Air M5
+
+**Outcome.** A material can have its own shader and stay glass, velvet, brushed metal, lacquer, wax or hair. Before this a shader of its own took all of that away. The shader is staged with `LOBES`. It changes the surface that the glass or cloth starts from and gets the finished light, with what shows through, to change again.
+
+**Checks.** `kit-check --kept` draws twelve balls of such materials with the stock surface and with two shaders that change nothing. One of them also moves vertices and looks behind itself. 53 pairs of pictures agree within one step of 255, with no pixel left out. They cover one and four samples, both reconstructions, the sun map, shadow pages and a lamp, reversed depth, prepared materials, fog, screen reflections, a mirrored floor, occlusion, contact shadows, light probes, a render target, blended glass, maps that a browser cannot pack, lobes that come or go while the game runs, and bodies that shade. `--clusters` draws the same picture from pieces with such a shader and without it. All 346 programs that the same build had before are the same byte for byte.
+
+**What the pictures found.** Brushed metal came out too rough: the renderer stretched its highlight before the shader ran and again after it. It now does so once, for the roughness that the shader leaves. A stock ball that turned to glass while the game ran kept its old shadow in shadow pages. The page now draws again.
+
+**Size.** Four more programs for each shader in a browser, 218 KB compressed, and 258 KB more with light probes. A game that does not ask gets none.
+
+**Not run.** Direct3D 12. Its programs compile to HLSL here, and its C++ was not compiled on this machine.
+
 ## Look behind a surface
 
 26 December 2026 · [Surface shaders](shaders.md#look-behind-the-surface), [lake recipe](recipes/clear-water.md) · Chromium WebGPU · MacBook Air M5
