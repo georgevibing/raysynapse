@@ -248,7 +248,7 @@ class OpenSkyPass {
             newest = 1 - newest;
             turn({again[newest].Get()}, READS, WRITES);
             // One dispatch writes all blocks of a column. The very first one reads zeros.
-            run(runs.again, first ? AGAIN_FIRST : AGAIN + last, cells(glm::uvec2(detail::skyAgainSize.x)));
+            run(runs.again, first ? AGAIN_FIRST : AGAIN + last, detail::skyAgainGroups);
             turn({again[newest].Get()}, WRITES, READS);
             first = false;
         }

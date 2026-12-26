@@ -186,6 +186,7 @@ struct Check {
             sky.air.ozone = s("ozone", 1);
             sky.time = now("time");
             sky.driftX = s("wind") * sky.time;
+            sky.stars = s("stars", 1);
         }
 #endif
         if (s("fog"))

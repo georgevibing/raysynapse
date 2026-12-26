@@ -24,8 +24,7 @@ struct SkyFrame {
     float4 hazeLoss;  // Extinction at the sea, per kilometre. w: how strongly it scatters forward, the mean cosine.
     float4 ozone;     // Absorption at its densest, per kilometre. w: height of that place.
     float4 ground;    // Share of light that the ground returns. w: radius of the planet.
-    float4 shell;     // Thickness of the air, half the thickness of the ozone, kilometres of the distance grid, strip of the
-                      // milky way in work.
+    float4 shell;     // Thickness of the air, half the thickness of the ozone, kilometres of the distance grid, unused.
     float4 stars[3];  // Rows that turn a direction to that of the star map. w: light of a star of magnitude 0, radiance
                       // of the glow of the night overhead, radiance of the brightest parts of the milky way.
     float4 droplets;  // How haze scatters: forwardness of its wide lobe and of its narrow one, how much the narrow one
@@ -33,6 +32,7 @@ struct SkyFrame {
     float4 layers;    // Kilometres where the haze ends, 1/depth of that edge, haze in the free air above as a share of
                       // that at the sea, scattering of the thin dust 20 km up per kilometre.
     float4 colour[3]; // Rows from light at the three wavelengths to the colours of the scene.
+    float4 work;      // Strip of the milky way that is drawn, first of the 4 parts of repeated scattering, how many.
 };
 // The programs of the camera have their own constants in the first group, so there the sky has the second.
 #ifdef SKY_SECOND
