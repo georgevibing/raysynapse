@@ -44,7 +44,7 @@ struct CloudSizes {
 }
 
 // Constants of one dispatch of a pass that makes a map. One layer of the dispatch is one tile.
-struct alignas(16) CloudTiles {
+struct CloudTiles {
     static constexpr int most = 15;
     glm::ivec4 size{0}; // Texels along the side of a tile, number of tiles, first layer or slab, texels of the map.
     std::array<glm::vec4, most> tiles{}; // First texel, corner in the air frame.

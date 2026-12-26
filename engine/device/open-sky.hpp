@@ -26,7 +26,7 @@ inline constexpr double skyHour = 3600; // The clock of the shaders starts again
 inline constexpr float skyFarKm = 200; // How far the air between camera and surfaces is worked out, at least.
 inline constexpr unsigned skyAgainParts = 32; // One for each height in the table of repeated scattering.
 // Constants of the open-sky shaders for one view and frame, as open-sky.slang lays them out.
-struct alignas(16) SkyFrame {
+struct SkyFrame {
     glm::vec4 eye;                                                       // Metres. w: kilometres above the sea.
     glm::vec4 forward;                                                   // w: 1 for a parallel view.
     glm::vec4 right, up;                                                 // Times the half extent.
@@ -107,7 +107,7 @@ inline bool sameAir(const SkyFrame& a, const SkyFrame& b) {
 }
 
 // Constants of open-sky-far.slang.
-struct alignas(16) AirFarFrame {
+struct AirFarFrame {
     std::uint32_t at = 0, across = 0, slices = 0, pad = 0;
 };
 inline constexpr unsigned airAcross = 32, airSlices = 32;
@@ -120,7 +120,7 @@ inline constexpr glm::uvec3 skyAgainGroups{32, 32, 1}; // One for each place in 
 inline constexpr unsigned skyCube = 128, skyCubeLevels = 6; // Edge of the whole sky and its levels, down to 4.
 inline constexpr unsigned skyTile = 128;                    // Texels along the side of a tile of the environment atlas.
 // Constants of open-sky-light.slang.
-struct alignas(16) SkyLightStep {
+struct SkyLightStep {
     glm::vec4 tile, blend, turns, around;
 };
 static_assert(sizeof(SkyLightStep) == 64);

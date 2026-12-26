@@ -19,7 +19,7 @@
 namespace engine::gpu::detail {
 inline constexpr double highWide = 384; // Kilometres after which everything repeats, as HIGH_WIDE.
 // Constants for one view and frame, as open-sky-high.slang lays them out.
-struct alignas(16) HighFrame {
+struct HighFrame {
     glm::vec4 ice, iceLook, iceWind;
     glm::vec4 middle, middleLook, middleWind;
     glm::vec4 change;

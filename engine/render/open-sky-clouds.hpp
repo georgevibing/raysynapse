@@ -107,7 +107,7 @@ inline CloudNumbers cloudNumbers(const SkyClouds& c) {
 }
 
 // Constants of the cloud shaders, as open-sky-cloud-shape.slang lays them out and explains them.
-struct alignas(16) CloudFrame {
+struct CloudFrame {
     glm::vec4 place{0, 0, 0, 1};
     glm::ivec4 unit{0};
     glm::vec4 drift{0};

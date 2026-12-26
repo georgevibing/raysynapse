@@ -13,7 +13,7 @@
 
 namespace engine::gpu::detail {
 // Mirrors CloudLamp in the shaders: light, maps and sizes of one frame.
-struct alignas(16) CloudLamp {
+struct CloudLamp {
     glm::vec4 toLight{0};              // Unit, toward the sun or the moon. w: radius of its disc.
     glm::vec4 power{0};                // Its illuminance above the air.
     std::array<glm::vec4, 3> place{};  // Light volume, one level each.
@@ -29,23 +29,25 @@ struct alignas(16) CloudLamp {
 static_assert(sizeof(CloudLamp) == 224);
 
 // Mirrors HighWork in open-sky-high-picture.slang.
-struct alignas(16) HighWork {
+struct HighWork {
     glm::vec4 rows{0};  // First row in work, texels across, row of the result, 1 without low clouds.
     glm::vec4 place{0}; // Map of cloud shadow: kilometres to add to the scene, its width, height of its plane.
     glm::vec4 eye{0};   // Its middle in the scene, kilometres. w: exposure of the result over that of the view.
 };
+static_assert(sizeof(HighWork) == 48);
 
 // Mirrors CloudOver in open-sky-over.slang and open-sky-picture.slang.
-struct alignas(16) CloudOver {
+struct CloudOver {
     glm::vec4 depth{0}; // As CloudLamp::depth.
     glm::vec4 whole{0}; // How much of the two pictures of the whole sky, exposed as this view.
     glm::vec4 moved{0}; // Kilometres that the clouds have moved since the last frame, x and z.
     glm::vec4 flash{0}; // Light of lightning now, exposed.
     glm::vec4 used{0};  // Texels that belong to this view: of the high clouds, of the shafts of light.
 };
+static_assert(sizeof(CloudOver) == 80);
 
 // The head of the map of cloud shadow but for what the pass adds. See CLOUD_HEADER in fog.slang.
-struct alignas(16) CloudHead {
+struct CloudHead {
     glm::vec2 middle{0};            // Metres of the scene.
     float plane = 0, perMetre = 0;  // Height of its plane there, 1/width.
     glm::vec2 way{0};               // Metres toward x and z for each metre of height.
@@ -263,6 +265,9 @@ class CloudWork {
         // Constants that all passes of the view share.
         place(s, frame, in, view.drifted ? view.drift : drift);
         view.drift = drift, view.drifted = true;
+        // Not before the maps are made: they hold how dense the clouds are in the end.
+        const float dense = cloudGrown(low.grown, 10);
+        cloud.matter.x *= dense, cloud.rain.x *= dense, cloud.rain.y *= dense;
         const Shared with{list.add(frame), list.add(cloud), list.add(lamp), highs ? list.add(thin(s, frame)) : 0u, lows, highs};
         if (highs) {
             items[HIGH_AIR] = {"Air around high clouds", SkyShape::flat, SkyFormat::half4, {highAirSize, 1}};
@@ -357,8 +362,6 @@ class CloudWork {
     // Where the clouds stand now. The maps lie around the window for every view.
     void place(const render::OpenSky& s, const SkyFrame& frame, const Inputs& in, glm::dvec2 lastDrift) {
         cloud = cloudFrame(s, {centre.x, 0, centre.y}, low.schedule.sizes(), lastDrift, low.ready);
-        const float dense = cloudGrown(low.grown, 10);
-        cloud.matter.x *= dense, cloud.rain.x *= dense, cloud.rain.y *= dense;
         const bool sunny = frame.sun.y > -.06f;
         const glm::dvec2 origin = glm::dvec2(glm::ivec2(cloud.unit)) * render::detail::cloudUnit;
         lamp = {};
