@@ -1,0 +1,212 @@
+// CPU contracts for the open sky: settings and their messages, where sun and moon stand against published
+// positions, the light that crosses the air, the handover from sun to moon, and the packed constants.
+#include "open-sky.hpp"
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using namespace engine::gpu;
+int failures = 0;
+void expect(bool ok, const std::string& what) {
+    if (!ok) {
+        std::fprintf(stderr, "open-sky: FAILED %s\n", what.c_str());
+        ++failures;
+    }
+}
+void near(double value, double wanted, double error, const std::string& what) {
+    expect(std::abs(value - wanted) <= error, what + ": " + std::to_string(value) + ", not " + std::to_string(wanted));
+}
+constexpr double degrees = 180 / detail::skyPi;
+double altitude(glm::vec3 d) { return std::asin(double(d.y)) * degrees; }
+double compass(glm::vec3 d) { return std::fmod(std::atan2(double(d.x), double(-d.z)) * degrees + 360, 360.); } // From north over east.
+
+void settings() {
+    validateOpenSky({});
+    expect(!OpenSky{}.enabled(), "the default sky is off");
+    const auto rejects = [](const char* field, const std::function<void(OpenSky&)>& set) {
+        OpenSky sky;
+        set(sky);
+        expect(!(sky == OpenSky{}), std::string("a change of ") + field + " is seen");
+        try {
+            validateOpenSky(sky);
+        } catch (const std::invalid_argument& e) {
+            expect(std::string(e.what()).starts_with(field), std::string("the message names ") + field);
+            return;
+        }
+        expect(false, std::string("rejects ") + field);
+    };
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    rejects("OpenSky::tier", [](auto& s) { s.tier = SkyTier(7); });
+    rejects("OpenSky::sun ", [](auto& s) { s.sun = glm::vec3(0); });
+    rejects("OpenSky::sun ", [=](auto& s) { s.sun.x = nan; });
+    rejects("OpenSky::sunlight", [](auto& s) { s.sunlight = -1; });
+    rejects("OpenSky::sunColor", [=](auto& s) { s.sunColor.y = nan; });
+    rejects("OpenSky::moon ", [=](auto& s) { s.moon.z = inf; });
+    rejects("OpenSky::moonlight", [=](auto& s) { s.moonlight = inf; });
+    rejects("OpenSky::sunSize", [](auto& s) { s.sunSize = 0; });
+    rejects("OpenSky::moonSize", [](auto& s) { s.moonSize = 90; });
+    rejects("OpenSky::stars", [](auto& s) { s.stars = -1; });
+    rejects("OpenSky::pole", [](auto& s) { s.pole = glm::vec3(0); });
+    rejects("OpenSky::starTurn", [=](auto& s) { s.starTurn = inf; });
+    rejects("OpenSky::time", [=](auto& s) { s.time = nan; });
+    rejects("OpenSky::wind", [](auto& s) { s.wind.y = 900; });
+    rejects("SkyAir::density", [](auto& s) { s.air.density = -1; });
+    rejects("SkyAir::color", [](auto& s) { s.air.color.z = 9; });
+    rejects("SkyAir::haze ", [](auto& s) { s.air.haze = 1000; });
+    rejects("SkyAir::hazeHeight", [](auto& s) { s.air.hazeHeight = 0; });
+    rejects("SkyAir::hazeColor", [](auto& s) { s.air.hazeColor.x = 2; });
+    rejects("SkyAir::hazeForward", [](auto& s) { s.air.hazeForward = 1; });
+    rejects("SkyAir::ozone", [](auto& s) { s.air.ozone = -1; });
+    rejects("SkyAir::ground", [](auto& s) { s.air.ground.x = 1.5f; });
+    rejects("SkyAir::seaLevel", [=](auto& s) { s.air.seaLevel = inf; });
+    rejects("SkyAir::planetRadius", [](auto& s) { s.air.planetRadius = 10; });
+    rejects("SkyAir::thickness", [](auto& s) { s.air.thickness = 10; });
+    rejects("SkyClouds::cover", [](auto& s) { s.clouds.cover = 2; });
+    rejects("SkyClouds::height", [](auto& s) { s.clouds.height = 0; });
+    rejects("SkyClouds::thickness", [](auto& s) { s.clouds.thickness = 0; });
+    rejects("SkyClouds::density", [](auto& s) { s.clouds.density = 11; });
+}
+
+void positions() {
+    // The worked example of Reda and Andreas, Solar Position Algorithm for Solar Radiation Applications (NREL, 2008):
+    // 17 October 2003, 12:30:30 at seven hours before universal time. Zenith angle 50.11162, azimuth 194.34024 degrees.
+    // Its air is thinner, which moves the sun by 0.004 degrees.
+    const auto nrel = placeSky({.latitude = 39.742476, .longitude = -105.1786}, {.year = 2003, .month = 10, .day = 17, .hour = 19 + 30.5 / 60});
+    near(altitude(nrel.sun), 90 - 50.11162, .02, "height of the sun after NREL");
+    near(compass(nrel.sun), 194.34024, .02, "compass direction of the sun after NREL");
+    // Meeus, Astronomical Algorithms, example 25.a: 13 October 1992, 0 hours. Right ascension 198.38083, declination
+    // -7.78507 degrees. From the place below it the sun is at the zenith.
+    const auto below = [](double ascension, double declination, SkyTime time) {
+        const auto at = placeSky({.latitude = 90, .longitude = 0}, time); // At the pole the spring point is all that turns.
+        return placeSky({.latitude = declination, .longitude = ascension - double(at.starTurn) * degrees}, time);
+    };
+    expect(altitude(below(198.38083, -7.78507, {1992, 10, 13, 0}).sun) > 89.97, "the sun after Meeus 25.a");
+    // Example 47.a: 12 April 1992, 0 hours. The moon at 134.688470, 13.768368 degrees.
+    const auto moon = below(134.688470, 13.768368, {1992, 4, 12, 0});
+    expect(altitude(moon.moon) > 89.6, "the moon after Meeus 47.a: " + std::to_string(altitude(moon.moon)));
+    // Example 48.a: the lit share of its disc then is 0.6786.
+    near(moon.moonLit, .6786, .005, "the lit share of the moon after Meeus 48.a");
+    // Example 12.a: sidereal time of Greenwich on 10 April 1987, 0 hours: 13h 10m 46.3668s.
+    near(placeSky({.latitude = 0, .longitude = 0}, {1987, 4, 10, 0}).starTurn * degrees, 15 * (13 + 10 / 60. + 46.3668 / 3600), .002,
+         "sidereal time after Meeus 12.a");
+    // The pole star's place, and a scene that is turned.
+    const auto turned = placeSky({.latitude = 47, .longitude = 8, .north = {1, 0, 0}}, {});
+    near(altitude(turned.pole), 47, 1e-3, "the pole stands as high as the latitude");
+    near(turned.pole.x, std::cos(47 / degrees), 1e-5, "the pole stands in the north of the scene");
+    const auto plain = placeSky({}, {});
+    near(turned.sun.x, -plain.sun.z, 1e-5, "north turns the sun with it");
+    near(turned.sun.z, plain.sun.x, 1e-5, "and east stays to its right");
+    // An hour over the end of a day is an hour of the next one.
+    const auto late = placeSky({}, {2026, 12, 31, 25}), next = placeSky({}, {2027, 1, 1, 1});
+    expect(glm::length(late.sun - next.sun) < 1e-6f, "hours run over the end of the year");
+    // Nothing jumps through a whole day, also not where the bend of light ends below the horizon.
+    glm::vec3 lastSun{}, lastMoon{};
+    for (int i = 0; i <= 1440; ++i) {
+        const auto b = placeSky({}, {2026, 12, 26, i / 60.});
+        near(glm::length(b.sun), 1, 1e-5, "a unit direction");
+        if (i)
+            expect(glm::length(b.sun - lastSun) < .008f && glm::length(b.moon - lastMoon) < .008f, "a minute moves the sky by a quarter of a degree");
+        lastSun = b.sun, lastMoon = b.moon;
+    }
+    for (const SkyTime wrong : {SkyTime{2026, 13, 1, 0}, SkyTime{2026, 1, 0, 0}, SkyTime{2026, 1, 1, NAN}})
+        try {
+            (void)placeSky({}, wrong);
+            expect(false, "rejects a wrong date");
+        } catch (const std::invalid_argument& e) {
+            expect(std::string(e.what()).starts_with("SkyTime::"), "the message names SkyTime");
+        }
+}
+
+void light() {
+    OpenSky sky;
+    sky.sun = {0, 1, 0};
+    const auto noon = openSkyLight(sky, 0);
+    expect(!noon.moon && noon.direction == glm::vec3(0, 1, 0), "the sun lights the day");
+    // Optical depth straight up at 550 nm: molecules .1085, haze .0053, ozone .0282.
+    near(noon.radiance.y / sky.sunlight, std::exp(-(13.558e-3 * 8 + 4.44e-3 * 1.2 + 1.881e-3 * 15)), .002, "light of the zenith sun");
+    expect(noon.radiance.x > noon.radiance.y && noon.radiance.y > noon.radiance.z, "the air takes blue first");
+    expect(openSkyLight(sky, 9000).radiance.z > noon.radiance.z, "there is more light above");
+    // The day ends without a step, the moon follows out of darkness, and the light never comes from both.
+    sky.moon = {.3f, .9f, 0};
+    glm::vec3 last{0};
+    bool moon = false;
+    float darkest = 1e9f, latest = 0;
+    for (int i = 0; i <= 4000; ++i) {
+        const double a = (30 - i * .015) / degrees;
+        sky.sun = {float(std::cos(a)), float(std::sin(a)), 0};
+        const auto l = openSkyLight(sky, 2);
+        if (i)
+            expect(glm::length(l.radiance - last) < .01f * sky.sunlight, "no step in the light at " + std::to_string(a * degrees));
+        if (l.moon && !moon)
+            darkest = std::max(l.radiance.x, last.x);
+        expect(!(moon && !l.moon), "the sun does not come back");
+        moon = l.moon, last = l.radiance;
+        latest = l.radiance.x;
+    }
+    expect(moon && darkest < 1e-3f, "the moon takes over in the dark");
+    expect(latest > 0 && latest < 1e-5f * sky.sunlight, "and is as faint as on earth");
+    sky.moonlight = 1000;
+    near(openSkyLight(sky, 2).radiance.x / latest, 1000, 1, "moonlight raises it");
+    sky.sun = {0, -1, 0}, sky.moon = {0, -1, .1f};
+    expect(openSkyLight(sky, 0).radiance == glm::vec3(0), "nothing shines through the ground");
+    near(detail::moonPhase({0, 1, 0}, {0, -1, 0}), 1, 1e-6, "a full moon");
+    near(detail::moonPhase({0, 1, 0}, {1, 0, 0}), .091, .003, "a half moon gives a tenth");
+    for (const float y : {-500.f, 0.f, 15000.f, 99999.f, 5e5f})
+        for (const float up : {-1.f, -.01f, 0.f, .01f, 1.f}) {
+            sky.sun = {.3f, up, .2f};
+            const auto l = openSkyLight(sky, y);
+            expect(std::isfinite(l.radiance.x + l.radiance.y + l.radiance.z) && glm::all(glm::greaterThanEqual(l.radiance, glm::vec3(0))),
+                   "a finite light at any height");
+        }
+}
+
+void packing() {
+    OpenSky sky;
+    const auto f = detail::skyFrame(sky);
+    near(f.molecules.z, 33.1e-3, 1e-7, "molecules per kilometre");
+    near(f.haze.x, 3.996e-3, 1e-7, "haze per kilometre");
+    near(f.haze.w, 1.2, 1e-6, "haze height in kilometres");
+    near(f.ground.w, 6360, 1e-3, "radius in kilometres");
+    near(f.ozone.w, 25, 1e-6, "ozone height in kilometres");
+    // The rows turn a direction to the system of the stars: Sirius (101.287, -16.716 degrees) stands where the
+    // almanac puts it over Zurich on 26 December 2026 at 23 hours.
+    const SkyPlace zurich{.latitude = 47.37, .longitude = 8.54};
+    placeSky(sky, zurich, {2026, 12, 26, 23});
+    const auto g = detail::skyFrame(sky);
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            near(glm::dot(glm::vec3(g.stars[i]), glm::vec3(g.stars[j])), i == j, 1e-5, "the turn of the stars is a rotation");
+    const glm::dvec3 star{std::cos(-16.716 / degrees) * std::cos(101.287 / degrees), std::cos(-16.716 / degrees) * std::sin(101.287 / degrees),
+                          std::sin(-16.716 / degrees)};
+    const auto seen = glm::vec3(g.stars[0]) * float(star.x) + glm::vec3(g.stars[1]) * float(star.y) + glm::vec3(g.stars[2]) * float(star.z);
+    const double hour = double(sky.starTurn) * degrees - 101.287, lat = 47.37 / degrees, dec = -16.716 / degrees;
+    near(altitude(seen), std::asin(std::sin(lat) * std::sin(dec) + std::cos(lat) * std::cos(dec) * std::cos(hour / degrees)) * degrees, .01,
+         "height of Sirius");
+    near(seen.x, -std::cos(dec) * std::sin(hour / degrees), 1e-4, "Sirius moves from east to west");
+    // A place centimetres above the sea keeps its height.
+    const auto ball = detail::skyBall(sky.air);
+    near(ball.height(.0005, 0, .01), .0005 + .01 * .01 / (2 * 6360), 1e-9, "height along a level ray");
+    near(ball.toTop(0, 1), 100, 1e-9, "the end of the air");
+    detail::FogBasis view{{5, 1500, 7}, {0, 0, -1}, {1, 0, 0}, {0, 1, 0}, false};
+    auto v = f;
+    sky.air.seaLevel = 500;
+    detail::skyView(v, sky, view, nullptr, {640, 480}, {.25f, -.25f}, {0, 0}, .016f, 70000, 2);
+    near(v.eye.w, 1, 1e-6, "height above the sea");
+    expect(v.previousEye.w == 0 && glm::vec3(v.previousForward) == view.forward, "a first frame has no history");
+    near(v.clock.z, 70000 % 65536, 0, "the frame number wraps");
+}
+} // namespace
+
+int main() {
+    settings();
+    positions();
+    light();
+    packing();
+    if (!failures)
+        std::puts("open-sky: ok");
+    return failures != 0;
+}
