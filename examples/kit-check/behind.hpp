@@ -138,6 +138,7 @@ struct Check {
         bool other = false; // Quality::alternateRaster.
         bool low = false;   // The camera a hand above the water.
         bool moves = false; // It moves to the side.
+        bool leans = false; // It leans to the side by .3 radians.
         bool turned = false;    // The camera stands on its head.
         unsigned lines = 0;     // Of a picture of another size.
         bool shade = true; // Ambient occlusion, contact shadows and reflections where they are reserved.
@@ -168,7 +169,7 @@ struct Check {
             scene.nodes[scene.draws[draw].node].visible = look.has_value();
             auto& m = scene.materials[scene.draws[draw].material];
             m.blend = !solid;
-            m.parameters = {float(look.value_or(clear)), amount, f.tall, f.worked ? 1.f : 0.f};
+            m.parameters = {float(look.value_or(clear)), amount, f.tall, f.leans ? (f.worked ? 2.f : -2.f) : f.worked ? 1.f : 0.f};
             if (look == trap)
                 m.parameters.z = 0;
         };
@@ -205,6 +206,10 @@ struct Check {
                 camera.eye.x += .012f * float(i);
             if (f.turned)
                 camera.up = -camera.up;
+            if (f.leans) {
+                const auto level = glm::normalize(glm::cross(camera.forward, glm::vec3(0, 1, 0)));
+                camera.up = std::cos(.3f) * glm::cross(level, camera.forward) - std::sin(.3f) * level;
+            }
             if (f.setup == burning) {
                 const gpu::VolumeSource burner{.a = {-.6f, -.9f, -1.6f}, .b = {-.2f, -.9f, -1.6f}, .radius = .14f};
                 const gpu::Volume fire{.lower = {-.9f, -1.1f, -2.1f}, .upper = {.1f, -.06f, -1.1f}, .sources = std::span(&burner, 1)};
@@ -294,6 +299,10 @@ struct Check {
                 ask("soft-" + end, {.look = soft, .amount = .03f, .lines = size}, 2);
             compare("frosted-" + end, {.content = planes | frosted, .lines = size}, "frosted-turned-" + end, {.content = planes | frosted, .turned = true, .lines = size}, 1, 100);
         }
+        // A post covers what the bent way meets. The beach goes on behind it, as it does without the post.
+        for (const auto& [name, setup, tall, leans] : {std::tuple{"cover", stock, 0.f, false}, {"cover-four", four, 0.f, false}, {"cover-scale67", scale67, 0.f, false},
+                                                       {"cover-flat", stock, 6.f, false}, {"cover-leaning", stock, 0.f, true}})
+            ask(name, {.setup = setup, .content = planes | post, .look = along, .amount = 6, .tall = tall, .leans = leans}, setup == scale67 ? 8 : 5, 100);
         ask("nothing", {.content = 0, .look = nothing}, 0);
         ask("nothing-flat", {.content = 0, .look = nothing, .tall = 6}, 0);
         // What stands in front of the sheet does not show in it.

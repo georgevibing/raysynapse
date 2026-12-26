@@ -24,7 +24,7 @@
 
 **Outcome.** A surface shader can ask for the colour, distance, depth and place of the solid scene behind it. A game can now have water that shows its ground and foams at the shore, heat haze and soft edges with a shader of its own. Before this only glass saw what lies behind it.
 
-**Checks.** `kit-check --behind` compares 107 pairs of pictures. In most of them one picture asks and the other works out the same answer from known planes, or has no surface there at all. They agree within the limits set beforehand: 1 to 4 steps of 255, and up to 1500 colour values at edges where four samples or frames are averaged. All 346 programs that the same build had before are the same byte for byte, so a game without such a shader draws and loads as it did. `--options` allows such a surface beside every option it tried, and `--clusters` draws the same picture through one.
+**Checks.** `kit-check --behind` compares 112 pairs of pictures. In most of them one picture asks and the other works out the same answer from known planes, or has no surface there at all. In five a post covers what the ray meets, and the answer must be the plane behind it: with one and four samples, at 67%, in a parallel view and with a camera that leans. With the filling before this one only the parallel view fails, by up to 24 steps, so the other four guard the new code but do not show what it gained. The lake does. They agree within the limits set beforehand: 1 to 4 steps of 255, and up to 1500 colour values at edges where four samples or frames are averaged. All 346 programs that the same build had before are the same byte for byte, so a game without such a shader draws and loads as it did. `--options` allows such a surface beside every option it tried, and `--clusters` draws the same picture through one.
 
 **Time on the graphics card** at 1920 × 1080 at High, with the lake of the recipe over about half of the picture. Other programs were running, so take these as a rough size.
 
@@ -33,13 +33,27 @@
 | Copy of the scene | 0.17 to 0.36 |
 | Distances | 0.07 |
 | The lake, without looking behind it | 8.5 to 8.6 |
-| The lake as in the recipe | 9.4 to 11.3 |
+| The lake as in the recipe, before the filling below | 9.4 to 11.3 |
 
 Most of the cost is the light on a large see-through surface, and not the look behind it.
 
-**What a look showed.** A first version shifted the picture by the depth at the pixel itself. Things under water then showed twice. The ray now follows the picture. Two later versions guessed what lies behind an object from its own side and left dark or pale columns above it. The third takes the surface beside the edge. Columns are left above things that stand in the water, clearly visible where a second thing stands close behind the first, and the picture smears along its lower edge. A fourth version took the length from the depth of the place beside the edge, a fifth took colour and depth from straight behind the pixel. Both were worse and are not in: the ground behind a tall thing lies metres further out, and deeper.
+**Time of the filling.** Other programs ran and the clock of the graphics card moved between two speeds. So the versions took turns of 24 frames, six times, and each time is divided by passes of the same frame whose work never changes. The load of the machine was 12 to 20. The last column is worked out for the clock of a calm run, where those passes take 4.5 to 4.9 ms.
 
-**Direct3D 12.** The Windows job of CI builds the programs and draws four of the pairs with the processor, with and without the debug layer: distances, a bent ray, a blurred look, and a surface that must vanish with four samples and reversed depth. An RTX 4090 with Direct3D 12 drew all 100 pairs that there were before the blur below was mended, without a message of the debug layer. In one of them a single pixel of glass fell on the other side of the border between two bands, which the check now allows. No graphics card has drawn the mended blur with Direct3D 12.
+| The lake at 1920 × 1080 at High | No look behind | Before | Filled | More at full clock |
+|---|---:|---:|---:|---:|
+| From the shore | 1.72 | 2.29 | 2.61 | about 1.6 ms |
+| From behind the player | 2.31 | 2.98 | 3.45 | about 2.5 ms |
+| From above, with almost nothing covered | 2.84 | 3.50 | 3.48 | none |
+
+The searched pixels cost, and the longer program does not. A first version looked to the sides twice for every covered pixel. In one short run its filling took 15 to 30% more.
+
+**What a look showed.** A first version shifted the picture by the depth at the pixel itself. Things under water then showed twice. The ray now follows the picture. Two later versions guessed what lies behind an object from its own side and left dark or pale columns above it. The third took the surface beside the edge and left columns above things that stand in the water. A fourth took the length from the depth of the place beside the edge, a fifth took colour and depth from straight behind the pixel. Both were worse.
+
+The sixth is in. It fills what is covered from the ground around it: beside the edge, and to the left and right of where the ray ends. The columns above the robot, the ball and the near stones are gone, and so is the smear along the lower edge. Away from the smoothed outlines, every pixel that nothing covers has the same bits in the same frame, 718,000 from the shore and 1,339,000 from behind the player. The camera walked a metre to the side in eight steps, and the waves ran for 32 frames. The picture flickers no more than before.
+
+Behind the far end of the jetty about half of a dark patch is left, where one stone stands close behind another in shallow water seen at a flat angle. Thin lines are left above one far stone. Both change their shape while the camera walks. Softer colours far from the edge brought the colour of the cover in and were dropped.
+
+**Direct3D 12.** The Windows job of CI builds the programs and draws four of the pairs with the processor, with and without the debug layer: distances, a bent ray, a blurred look, and a surface that must vanish with four samples and reversed depth. An RTX 4090 with Direct3D 12 drew all 100 pairs that there were before the blur below was mended, without a message of the debug layer. In one of them a single pixel of glass fell on the other side of the border between two bands, which the check now allows. No graphics card has drawn the mended blur or the filling with Direct3D 12.
 
 **A blur that stays in its place.** Rough glass and a blurred look read smaller copies of the picture. Where a size did not halve evenly, each copy moved everything a little to the right and down. A blur of 16 pixels landed up to 12 pixels too low at the lower edge of 540 lines. Now each copy covers the whole of the one above it. A seam between two colours lies in the middle of its blur within 8 parts in 100 at 360, 540, 810 and 1080 lines, and rough glass shows the same picture when the camera stands on its head. With the old copies both checks fail. Looks and glass without blur are the same byte for byte. The copies take 0.8% more reads at 1920 × 1080 and 10% more at 1440 × 810. Making them took 0.68 ms against 0.67 and 0.54 ms against 0.50, the medians of four runs in turns in the browser on an Apple M5 with other programs running. Single runs differ by up to 0.2 ms, so this is a rough size.
 
