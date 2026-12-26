@@ -3,7 +3,12 @@
 //   MARCH    csCloudMarch    light and what is left of the light behind, one ray for many pixels
 //   SHAFTS   csCloudShafts   what the shade of clouds changes in the sky behind them, in gaps and shafts
 //   WHOLE    csCloudWhole    the same for every direction, for mirrors, light and small devices
-//   REBUILD  csCloudRebuild  puts these rays into a picture that lasts
+//   AROUND   csCloudAround   what neighbouring rays have in common, and where the clouds in them are
+//   REBUILD  csCloudRebuild  keeps the ray nearest to each place of the view from frame to frame
+// What the last two read and write, besides sky, cloud and lamp:
+//   AROUND   11 trace t6, 12 tracePlaces t7 -> 30 cloudPlaces u0 rgba16f, 31 around u1 rgba32ui, both as wide as the trace
+//   REBUILD  11 trace t6, 12 tracePlaces t7, 13 lastRays t8, 14 around t9, 15 cloudPlaces t10 -> 30 rays u0 rg32ui, lamp.rebuilt.xy wide
+// Rays are a picture for cloudMix() in open-sky-cloud-rays.slang. A place may be higher than wide.
 // Light is exposed in all results. See docs/open-sky.md.
 #include "open-sky-cloud-light.slang"
 
@@ -329,87 +334,98 @@ void csCloudWhole(uint3 id:SV_DispatchThreadID) {
 }
 #endif
 
-#ifdef REBUILD
+#ifdef AROUND
 [[vk::binding(11,0)]] Texture2D<float4> trace : register(t6);
 [[vk::binding(12,0)]] Texture2D<float4> tracePlaces : register(t7);
-[[vk::binding(13,0)]] Texture2D<float4> last : register(t8);
-[[vk::binding(14,0)]] Texture2D<float4> lastPlaces : register(t9);
-[[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> cloudsOut : register(u0);
-[[vk::binding(31,0)]] [format("rgba16f")] WTexture2D<float4> cloudPlacesOut : register(u1);
-// Keeps thin parts sharp where the picture moves by parts of a pixel. The result stays between the four values around
-// the place, or what it adds to an edge would add up from frame to frame.
-float4 cloudSharp(Texture2D<float4> image,float2 uv,float2 size) {
-    float2 at=uv*size-.5, base=floor(at), f=at-base;
-    float2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), w=w1+w2;
-    float2 m=(base+.5+w2/w)/size, a=(base-.5)/size, b=(base+2.5)/size;
-    float4 sum=image.SampleLevel(smooth,m,0)*w.x*w.y
-        +image.SampleLevel(smooth,float2(a.x,m.y),0)*w0.x*w.y+image.SampleLevel(smooth,float2(b.x,m.y),0)*w3.x*w.y
-        +image.SampleLevel(smooth,float2(m.x,a.y),0)*w.x*w0.y+image.SampleLevel(smooth,float2(m.x,b.y),0)*w.x*w3.y;
-    sum/=w.x*w.y+(w0.x+w3.x)*w.y+w.x*(w0.y+w3.y);
-    int2 end=int2(size)-1, i=clamp(int2(base),0,end), j=min(i+1,end);
-    float4 p=image.Load(int3(i,0)), q=image.Load(int3(j,0)), r=image.Load(int3(i.x,j.y,0)), t=image.Load(int3(j.x,i.y,0));
-    return clamp(sum,min(min(p,q),min(r,t)),max(max(p,q),max(r,t)));
+[[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> cloudPlacesOut : register(u0);
+[[vk::binding(31,0)]] [format("rgba32ui")] WTexture2D<uint4> aroundOut : register(u1);
+// What the rays around each ray have in common: their mean and how far they scatter, and where the clouds in them are.
+[numthreads(8,8,1)]
+void csCloudAround(uint3 id:SV_DispatchThreadID) {
+    if(any(float2(id.xy)>=lamp.trace.xy)) return;
+    int2 end=int2(lamp.trace.xy)-1;
+    float4 mean=0, second=0; float known=0., place=0., opaque=0., first=1e4, flash=0., open=1e4, own=-1.;
+    [loop] for(int k=0;k<9;++k) {
+        int3 p=int3(clamp(int2(id.xy)+int2(k%3,k/3)-1,0,end),0);
+        float4 c=trace.Load(p), q=tracePlaces.Load(p);
+        if(q.w<=0.) continue;
+        if(k==4) own=q.z;
+        mean+=c; second+=c*c; known+=1.; flash+=q.z;
+        float o=1.-c.a; place+=o*q.x; opaque+=o; first=min(first,q.y); open=min(open,q.x);
+    }
+    if(known<=0.) { cloudPlacesOut.Store(id.xy,float4(1e3,1e4,0,0)); aroundOut.Store(id.xy,0u); return; } // Behind land.
+    mean/=known; second=sqrt(max(0.,second/known-mean*mean)); flash/=known;
+    // No history makes thin clouds smooth in the light of a flash.
+    cloudPlacesOut.Store(id.xy,float4(opaque>.001 ? place/opaque : open,first,own<0. ? flash : lerp(own,flash,saturate(1.5*mean.a)),1.));
+    uint4 a=f32tof16(mean), b=f32tof16(second); aroundOut.Store(id.xy,a|b<<16u);
 }
+#endif
+
+#ifdef REBUILD
+#include "open-sky-cloud-rays.slang"
+[[vk::binding(11,0)]] Texture2D<float4> trace : register(t6);
+[[vk::binding(12,0)]] Texture2D<float4> tracePlaces : register(t7);
+[[vk::binding(13,0)]] Texture2D<uint2> lastRays : register(t8);
+[[vk::binding(14,0)]] Texture2D<uint4> around : register(t9);
+[[vk::binding(15,0)]] Texture2D<float4> cloudPlaces : register(t10);
+[[vk::binding(30,0)]] [format("rg32ui")] WTexture2D<uint2> raysOut : register(u0);
 [numthreads(8,8,1)]
 void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
     if(any(float2(id.xy)>=lamp.rebuilt.xy)) return;
-    float2 uv=(id.xy+.5)/lamp.rebuilt.xy, at=uv*lamp.trace.xy-lamp.trace.zw, across=lamp.rebuilt.xy/lamp.trace.xy;
-    int2 middle=int2(floor(at+.5)), end=int2(lamp.trace.xy)-1;
-    float2 off=at-float2(middle);
-    float4 soft=0, mean=0, second=0, low=1e9, high=-1e9;
-    float known=0., weight=0., place=0., opaque=0., first=1e4, flash=0., even=0., open=1e4;
-    [loop] for(int k=0;k<9;++k) {
-        int2 d=int2(k%3,k/3)-1; int3 p=int3(clamp(middle+d,0,end),0);
-        float4 c=trace.Load(p), q=tracePlaces.Load(p);
-        if(q.w<=0.) continue;
-        float2 far=max(0.,1.-abs(off-float2(d))); float w=far.x*far.y+1e-4;
-        soft+=c*w; flash+=q.z*w; even+=q.z; weight+=w;
-        mean+=c; second+=c*c; low=min(low,c); high=max(high,c); known+=1.;
-        float o=1.-c.a; place+=o*q.x; opaque+=o; first=min(first,q.y); open=min(open,q.x);
-    }
-    if(known<=0.) { // Behind land. Nothing here is ever shown.
-        cloudsOut.Store(id.xy,float4(0,0,0,1)); cloudPlacesOut.Store(id.xy,float4(1e3,1e4,0,0));
-        return;
-    }
-    soft/=weight; mean/=known; second=sqrt(max(0.,second/known-mean*mean));
-    place=opaque>.001 ? place/opaque : open;
-    flash=lerp(flash/weight,even/known,saturate(1.5*mean.a)); // No history makes thin clouds smooth in its light.
-    // Where the ray of this frame went through this very pixel, and how much it counts.
-    float2 beside=max(0.,1.-abs(off*across)); float hit=beside.x*beside.y;
-    if(tracePlaces.Load(int3(clamp(middle,0,end),0)).w<=0.) hit=0.;
-    float4 now=trace.Load(int3(clamp(middle,0,end),0));
+    float2 uv=(id.xy+.5)/lamp.rebuilt.xy, at=uv*lamp.trace.xy-lamp.trace.zw, pixels=sky.screen.xy/lamp.rebuilt.xy;
+    int2 middle=int2(floor(at+.5)), end=int2(lamp.trace.xy)-1; int3 nearest=int3(clamp(middle,0,end),0);
+    float4 place=cloudPlaces.Load(nearest);
+    if(place.w<=0.) { raysOut.Store(id.xy,uint2(0,4095u)); return; } // Behind land. Nothing here is ever shown.
+    // Did a ray of this frame go through this very place?
+    float2 beside=(float2(middle)-at)*lamp.rebuilt.xy/lamp.trace.xy;
+    bool hit=all(abs(beside)<=.5) && tracePlaces.Load(nearest).w>0.;
     // The same piece of air in the last picture.
     float3 ray=skyRay(uv*sky.screen.xy); ray/=length(ray);
-    float3 v=(sky.eye.xyz-sky.previousEye.xyz)*.001-cloudDrift(0.)+ray*place;
+    float3 moved=(sky.eye.xyz-sky.previousEye.xyz)*.001-cloudDrift(0.), v=moved+ray*place.x;
     float z=dot(v,sky.previousForward.xyz);
     float2 ndc=float2(dot(v,sky.previousRight.xyz)/dot(sky.previousRight.xyz,sky.previousRight.xyz),dot(v,sky.previousUp.xyz)/dot(sky.previousUp.xyz,sky.previousUp.xyz))/max(z,1e-6);
     float2 was=ndc*float2(.5,-.5)+.5;
-    float held=0.; float4 kept=soft;
+    CloudKept kept; kept.seen=0; kept.spot=0; kept.age=0.;
     if(lamp.rebuilt.w>0. && sky.previousEye.w>0. && z>0. && all(was>0.) && all(was<1.)) {
-        float4 n=lastPlaces.GatherAlpha(smooth,was);
-        held=min(min(n.x,n.y),min(n.z,n.w));
-        if(held>0.) {
-            held=lastPlaces.SampleLevel(smooth,was,0).w;
-            kept=cloudSharp(last,was,lamp.rebuilt.xy);
-            // How far places that lie behind each other move apart, in rebuilt pixels.
-            float3 moved=(sky.eye.xyz-sky.previousEye.xyz)*.001-cloudDrift(0.);
-            float apart=length(moved-ray*dot(moved,ray))/max(place,.05)/(length(sky.up.xyz)*2./lamp.rebuilt.y);
-            float room=lerp(3.,1.,saturate(apart));
-            float4 a=max(low,mean-room*second), b=min(high,mean+room*second);
-            // Few rays miss what is thin. Where nothing moves in front of something else, history knows better.
-            float4 wide=(high-low)*.75*saturate(1.-2.*apart);
-            if(apart<.5) { a=min(a,low-wide); b=max(b,high+wide); }
-            // All four together on the line to the mean. One by one, a cloud could get its cover without its light.
-            float4 out_=kept-mean, most=max(select(out_>0.,b-mean,mean-a),.02*max(mean,.5))/max(abs(out_),1e-5);
-            float4 inside=mean+out_*saturate(min(min(most.x,most.y),min(most.z,most.w)));
-            float wrong=saturate(4.*abs(inside.a-kept.a));
-            held*=1.-.75*wrong; kept=inside;
+        // The ray nearest to this place is kept, and only its spot moves. Mostly it is the one in the place itself. If not,
+        // it is one on the sides where the borders are nearest.
+        float2 to=was*lamp.rebuilt.xy; int2 base=int2(floor(to)), edge=int2(lamp.rebuilt.xy)-1, beyond=select(to-float2(base)>.5,int2(1),int2(-1));
+        float best=1e9;
+        [loop] for(int j=0;j<4 && best>.2;++j) {
+            int2 n=clamp(base+beyond*int2(j&1,j>>1),0,edge); CloudKept c=cloudUnpack(lastRays.Load(int3(n,0)));
+            c.spot+=float2(n)+.5-to; float far=dot(c.spot*pixels,c.spot*pixels)+(c.age<.5 ? 1. : 0.);
+            if(c.age>0. && far<best) { best=far; kept=c; }
         }
+        kept.spot=clamp(kept.spot,-1.5,1.5);
+        uint4 near=around.Load(nearest); float4 mean=f16tof32(near&65535u), room=f16tof32(near>>16u);
+        // How far places that lie behind each other move apart, in pixels. Where they do not, history knows better than
+        // the few rays of one frame, which miss what is thin.
+        float apart=length(moved-ray*dot(moved,ray))/max(place.x,.05)/(length(sky.up.xyz)*2.*sky.screen.w);
+        float doubt=saturate(4.*apart/max(1.,pixels.x)-1.);
+        [branch] if(doubt>0. && kept.age>0.) {
+            // All four together on the line to the mean. One by one, a cloud could get its cover without its light.
+            float4 off=kept.seen-mean, most=max(1.25*room,.02*max(mean,.5))/max(abs(off),1e-5);
+            float4 inside=lerp(kept.seen,mean+off*saturate(min(min(most.x,most.y),min(most.z,most.w))),doubt);
+            kept.age*=1.-.75*saturate(4.*abs(inside.a-kept.seen.a)); kept.seen=inside;
+        }
+        // A rest of the moon would shine through a closed deck.
+        if(kept.seen.a<.05) kept.seen.a=min(kept.seen.a,mean.a+2.*room.a);
     }
-    float share=held>0. ? hit/(held+hit) : 0.;
-    float4 result=lerp(kept,now,share);
-    held=min(held>0. ? held+hit : max(.3*hit,.05),max(1.,lamp.rebuilt.w));
-    cloudsOut.Store(id.xy,float4(max(result.rgb,0.),saturate(result.a)));
-    cloudPlacesOut.Store(id.xy,float4(place,first,flash,held));
+    if(hit) {
+        // Rays through the same spot are averaged as long as they agree. One through another replaces what was there.
+        float4 now=trace.Load(nearest); float2 off=(kept.spot-beside)*pixels; bool same=kept.age>.9 && dot(off,off)<.02;
+        float differs=max(4.*abs(now.a-kept.seen.a),2.*abs(now.g-kept.seen.g)/max(max(now.g,kept.seen.g),1e-5));
+        float share=same ? max(1./(kept.age+1.),saturate(differs)) : 1.;
+        kept.seen=lerp(kept.seen,now,share); kept.spot=lerp(kept.spot,beside,share); kept.age=same ? min(kept.age+1.,max(1.,lamp.rebuilt.w)) : 1.;
+    } else if(kept.age<=0.) {
+        // New in the picture: what lies between the rays of this frame.
+        float weight=0.; int2 base=int2(floor(at));
+        [loop] for(int k=0;k<4;++k) {
+            int2 n=base+int2(k&1,k>>1); int3 p=int3(clamp(n,0,end),0); float2 far=1.-abs(at-float2(n));
+            float w=(far.x*far.y+1e-4)*step(1e-6,tracePlaces.Load(p).w); kept.seen+=w*trace.Load(p); weight+=w;
+        }
+        kept.seen=weight>0. ? kept.seen/weight : f16tof32(around.Load(nearest)&65535u); kept.age=.05;
+    }
+    raysOut.Store(id.xy,cloudPack(kept,frac(52.9829189*frac(dot(float2(id.xy)+5.588238*float(uint(sky.clock.z)&63u),float2(.06711056,.00583715))))));
 }
 #endif
