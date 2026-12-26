@@ -73,6 +73,23 @@ void settings() {
     rejects("SkyClouds::height", [](auto& s) { s.clouds.height = 0; });
     rejects("SkyClouds::thickness", [](auto& s) { s.clouds.thickness = 0; });
     rejects("SkyClouds::density", [](auto& s) { s.clouds.density = 11; });
+    rejects("SkyClouds::heaps", [](auto& s) { s.clouds.heaps = -1; });
+    rejects("SkyClouds::size", [](auto& s) { s.clouds.size = 2; });
+    rejects("SkyClouds::groups", [](auto& s) { s.clouds.groups = 2; });
+    rejects("SkyClouds::streets", [](auto& s) { s.clouds.streets = -1; });
+    rejects("SkyClouds::rolls", [](auto& s) { s.clouds.rolls = 2; });
+    rejects("SkyClouds::ragged", [](auto& s) { s.clouds.ragged = 2; });
+    rejects("SkyClouds::shear", [](auto& s) { s.clouds.shear = 3; });
+    rejects("SkyClouds::rain", [](auto& s) { s.clouds.rain = -1; });
+    rejects("SkyClouds::snow", [](auto& s) { s.clouds.snow = 2; });
+    rejects("SkyClouds::wind", [=](auto& s) { s.clouds.wind.y = nan; });
+    rejects("SkyClouds::ceiling", [](auto& s) { s.clouds.ceiling = 100; });
+    rejects("SkyStorm::x", [=](auto& s) { s.clouds.storms[1].x = inf; });
+    rejects("SkyStorm::radius", [](auto& s) { s.clouds.storms[3].radius = 1e6f; });
+    rejects("SkyStorm::age", [](auto& s) { s.clouds.storms[0].age = 2; });
+    rejects("SkyStorm::anvil", [](auto& s) { s.clouds.storms[0].anvil = -1; });
+    rejects("SkyStorm::rain", [](auto& s) { s.clouds.storms[0].rain = 1000; });
+    rejects("SkyStorm::flashes", [](auto& s) { s.clouds.storms[0].flashes = 100; });
 }
 
 void positions() {
@@ -358,15 +375,20 @@ void track() {
     const auto turns = [&] { return step(0).turns; };
     gpu::detail::SkyTrack fresh(1);
     expect(fresh.step(0, sky, camera, {64, 64}, {0, 0}, 1, false).turns == 4, "the first table takes four turns");
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 20; ++i)
         (void)step(0);
     expect(turns() == 0, "a settled table rests");
     sky.air.visibility *= 1.02f;
     expect(turns() == 1, "weather takes a turn in each frame");
     unsigned more = 0;
-    for (int i = 0; i < 12; ++i)
-        more += turns();
-    expect(more == 4, "and a few after it");
+    glm::uvec4 parts(0);
+    for (int i = 0; i < 30; ++i) {
+        const auto s = step(0);
+        more += s.turns;
+        if (s.turns)
+            parts[int(s.frame.work.y)] += unsigned(s.frame.work.z);
+    }
+    expect(more == 16 && parts == glm::uvec4(4), "and a few after it, each part as often as the others");
     // The milky way is drawn once, when it first gets dark.
     unsigned strips = 0;
     sky.sun = {1, -.3f, 0};

@@ -93,11 +93,11 @@ class OpenSkyPass {
         tables(gpu);
 
         // The picture on the far plane, where nothing wrote depth. The stars are added to it.
-        const D3D12_DESCRIPTOR_RANGE seen{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 1, 0, 0};
+        const D3D12_DESCRIPTOR_RANGE pictures{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 1, 0, 0};
         D3D12_ROOT_PARAMETER reversed{};
         reversed.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         reversed.Constants = {1, 0, 1};
-        const std::array sees{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2), table(seen)};
+        const std::array sees{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2), table(pictures)};
         pictureRoot = signature(gpu, sees, samplers(true));
         const Shader vs(directory / "open-sky-vs.dxil"), ps(directory / "open-sky-ps.dxil"), starVs(directory / "open-sky-stars-vs.dxil"),
             starPs(directory / "open-sky-stars-ps.dxil");
@@ -248,7 +248,7 @@ class OpenSkyPass {
             newest = 1 - newest;
             turn({again[newest].Get()}, READS, WRITES);
             // One dispatch writes all blocks of a column. The very first one reads zeros.
-            run(runs.again, first ? AGAIN_FIRST : AGAIN + last, cells(glm::uvec2(detail::skyAgainSize.x)));
+            run(runs.again, first ? AGAIN_FIRST : AGAIN + last, detail::skyAgainGroups);
             turn({again[newest].Get()}, WRITES, READS);
             first = false;
         }

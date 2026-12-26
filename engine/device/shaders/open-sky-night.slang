@@ -44,7 +44,9 @@ float aboveGround(float3 d,float h,float pixel) { return saturate(.5+(d.y-skyHor
 
 // `pixel`: size of a pixel in radians.
 float3 sunDisc(Texture2D<float4> through,SamplerState smooth,float3 d,float h,float pixel) {
-    float radius=max(sky.sun.w,.75*pixel);
+    float radius=max(sky.sun.w,.75*pixel), wide=1.6*radius+2.*pixel;
+    float3 away=d-sky.sun.xyz;
+    [branch] if(dot(away,away)>wide*wide) return 0;
     float3 at=discPlace(d,sky.sun.xyz,radius);
     float cover=discCover(at.z,radius,pixel);
     if(cover<=0.) return 0;
@@ -114,8 +116,9 @@ float moonShare(float p) {
     return max(1e-5,1.-sin(.5*p)*tan(.5*p)*log(1./tan(.25*p)));
 }
 float3 moonDisc(Texture2D<float4> through,SamplerState smooth,float3 d,float h,float pixel) {
-    float radius=max(sky.moon.w,.75*pixel);
-    [branch] if(dot(d,sky.moon.xyz)<cos(min(1.,1.6*radius+2.*pixel)) || sky.moonLight.g<=0.) return 0;
+    float radius=max(sky.moon.w,.75*pixel), wide=1.6*radius+2.*pixel;
+    float3 away=d-sky.moon.xyz;
+    [branch] if(dot(away,away)>wide*wide || sky.moonLight.g<=0.) return 0;
     float3 body=sky.moon.xyz, at=discPlace(d,body,radius);
     float cover=discCover(at.z,radius,pixel)*aboveGround(d,h,pixel);
     if(cover<=0.) return 0;
@@ -157,13 +160,21 @@ float shellLength(float h,float mu,float height) {
 }
 // The air glows a little at night, in a layer around 90 km. Overhead it is weakest, because the way through it is
 // shortest there. No sky is ever darker than this.
-float3 nightAir(Texture2D<float4> through,SamplerState smooth,float3 d,float h) {
+// `clear`: what nightClear returns.
+float3 nightClear(Texture2D<float4> through,SamplerState smooth,float3 d,float h) {
+    return skyThrough(through,smooth,h,max(d.y,skyHorizon(h)+1e-4));
+}
+float3 nightAir(float3 clear,float3 d,float h) {
     if(sky.stars[1].w<=0.) return 0;
     float path=(shellLength(h,d.y,100.)-shellLength(h,d.y,85.))/15.;
-    // What the air takes out of the way it also adds from everywhere, so not all is lost near the horizon.
-    float3 left=skyGround(h,d.y)>0. ? float3(h>85. ? 1. : 0.) : .25+.75*sqrt(skyThrough(through,smooth,h,max(d.y,skyHorizon(h)+1e-4)));
+    // What the air takes out of the way it also adds from everywhere, and most of the blue. So not all is lost near the
+    // horizon, and the glow keeps its colour.
+    float3 left=skyGround(h,d.y)>0. ? float3(h>85. ? 1. : 0.) : .25+.75*sqrt(lerp(clear,clear.ggg,.75));
     float faint=d.y<skyHorizon(h) && h<85. ? .15 : 0.;
     return sky.stars[1].w*float3(.9,1.,.92)*(path*left+faint);
+}
+float3 nightAir(Texture2D<float4> through,SamplerState smooth,float3 d,float h) {
+    return sky.stars[1].w>0. ? nightAir(nightClear(through,smooth,d,h),d,h) : float3(0);
 }
 
 // From the directions of the star map, x to the spring point and z to the pole, to those of the milky way, x to its
@@ -173,13 +184,19 @@ float3 starMap(float3 d) { return float3(dot(sky.stars[0].xyz,d),dot(sky.stars[1
 float3 fromStarMap(float3 m) { return sky.stars[0].xyz*m.x+sky.stars[1].xyz*m.y+sky.stars[2].xyz*m.z; }
 
 // The milky way as a picture, 1 where it is brightest: once around from left to right, 40 degrees up and down, finer
-// near its middle line. csGalaxy draws it once.
-static const float GALAXY_HIGH=.7;
+// near its middle line. csGalaxy draws it once. The way around counts quarters of a turn along a square instead of a
+// circle, which needs no arc tangent.
+static const float GALAXY_HIGH=.644; // Sine of those 40 degrees.
 float2 galaxyPlace(float3 g) {
-    float b=asin(clamp(g.z,-1.,1.))/GALAXY_HIGH;
-    return float2(.5-atan2(g.y,g.x)/(2.*SKY_PI),.5-.5*sign(b)*sqrt(min(1.,abs(b))));
+    float t=g.y/max(1e-6,abs(g.x)+abs(g.y)), turn=g.x>=0. ? t : (g.y<0. ? -2. : 2.)-t, b=g.z/GALAXY_HIGH;
+    return float2(.5-.25*turn,.5-.5*sign(b)*sqrt(min(1.,abs(b))));
 }
-float3 milkyWay(Texture2D<float4> galaxy,Texture2D<float4> through,SamplerState smooth,float3 d,float h) {
+float3 galaxyWay(float2 uv) { // And back.
+    float turn=2.-4.*uv.x, k=1.-2.*uv.y, z=sign(k)*k*k*GALAXY_HIGH;
+    float2 around=normalize(float2(1.-abs(turn),abs(turn)<1. ? turn : sign(turn)*(2.-abs(turn))));
+    return float3(around*sqrt(1.-z*z),z);
+}
+float3 milkyWay(Texture2D<float4> galaxy,SamplerState smooth,float3 clear,float3 d,float h) {
     if(sky.stars[2].w<=0. || skyGround(h,d.y)>0.) return 0;
     float3 m=starMap(d);
     float2 at=galaxyPlace(float3(dot(GALAXY[0],m),dot(GALAXY[1],m),dot(GALAXY[2],m)));
@@ -187,7 +204,7 @@ float3 milkyWay(Texture2D<float4> galaxy,Texture2D<float4> through,SamplerState 
     float2 size; galaxy.GetDimensions(size.x,size.y);
     at.x=clamp(at.x,.5/size.x,1.-.5/size.x);
     float3 c=galaxy.SampleLevel(smooth,at,0).rgb;
-    return sky.stars[2].w*c*c*skyThrough(through,smooth,h,max(d.y,skyHorizon(h)+1e-4));
+    return sky.stars[2].w*c*c*clear;
 }
 
 // A star by its number. The first is the brightest. How many there are of each brightness, how they gather toward the
@@ -255,11 +272,10 @@ static const uint GALAXY_STRIP=16u;
 [numthreads(8,8,1)]
 void csGalaxy(uint3 id:SV_DispatchThreadID) {
     uint2 size; galaxyOut.GetDimensions(size.x,size.y);
-    id.y+=uint(sky.shell.w)*GALAXY_STRIP; // A few rows in a frame, so that nothing stalls.
+    id.y+=uint(sky.work.x)*GALAXY_STRIP; // A few rows in a frame, so that nothing stalls.
     if(any(id.xy>=size)) return;
     float2 uv=(id.xy+.5)/size;
-    float l=(.5-uv.x)*2.*SKY_PI, k=1.-2.*uv.y, b=sign(k)*k*k*GALAXY_HIGH;
-    float3 d=float3(cos(b)*cos(l),cos(b)*sin(l),sin(b)), light=0, left=1.;
+    float3 d=galaxyWay(uv), light=0, left=1.;
     const int steps=72;
     float from=.04;
     [loop] for(int i=0;i<steps;++i) {
@@ -277,7 +293,7 @@ void csGalaxy(uint3 id:SV_DispatchThreadID) {
         left*=step;
         from=to;
     }
-    light*=.62*(1.-smoothstep(.7,1.,abs(k))); // Fades before the picture ends.
+    light*=.62*(1.-smoothstep(.7,1.,abs(1.-2.*uv.y))); // Fades before the picture ends.
     galaxyOut.Store(id.xy,float4(sqrt(light),1));
 }
 #endif
