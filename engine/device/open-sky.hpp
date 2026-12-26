@@ -102,8 +102,12 @@ inline AirPartsFrame airPartsFrame(const AirTable& table, bool fogged) {
 // Sizes of the tables, as the shaders have them.
 inline constexpr glm::uvec2 skyThroughSize{256, 64}, skyAgainSize{32, 32}, skyViewSize{256, 144};
 inline constexpr unsigned skyCube = 128, skyCubeLevels = 6; // Edge of the whole sky and its levels, down to 4.
-// Texels along the side of a tile of the environment atlas.
-constexpr unsigned skyTile(render::SkyTier tier) { return tier == render::SkyTier::low ? 64 : tier == render::SkyTier::high ? 256 : 128; }
+inline constexpr unsigned skyTile = 128;                    // Texels along the side of a tile of the environment atlas.
+// Constants of open-sky-light.slang.
+struct alignas(16) SkyLightStep {
+    glm::vec4 tile, blend, turns, around;
+};
+static_assert(sizeof(SkyLightStep) == 64);
 
 // How bright the sky straight above is, only to compare two moments: light scattered once on the way down.
 inline double skyGlow(const render::OpenSky& s, double h) {
@@ -160,6 +164,19 @@ struct SkyShine {
     float olderShare = 0, newerShare = 1;
     float scale = 1;                 // What surfaces read is light times this.
 };
+// One block of constants for each tile, then one for everything else. `stored`: what surfaces read is light times
+// this. `dim` is Effects::environmentScale, `ambient` other light from everywhere and `fog` Fog::ambientScale.
+inline std::array<SkyLightStep, skyTiles + 1> skyLightSteps(const SkyShine& s, unsigned side, float stored, float dim, glm::vec3 ambient,
+                                                            float fog) {
+    std::array<SkyLightStep, skyTiles + 1> steps{};
+    const float unit = stored / s.scale;
+    for (unsigned i = 0; i < steps.size(); ++i)
+        steps[i] = {{float(i), float(side), float(skyCube), 0},
+                    {s.olderShare * unit, s.newerShare * unit, dim / stored, 0},
+                    {float(s.next), float(s.older), float(s.newer), 0},
+                    {ambient, fog}};
+    return steps;
+}
 class SkyPace {
   public:
     SkyShine step(const SkyKey& key, float gain, bool cut) {
@@ -189,12 +206,13 @@ class SkyPace {
             working = !key.same(now) || drift > 64 || drift < 1 / 64.f;
             if (!working && older == newer) {
                 // Nothing to do, but for an exposure that has moved far away from the one of the atlas.
-                out.older = older, out.newer = newer, out.next = next, out.scale = scale;
+                out.next = next;
                 age = 0;
-                if (gain > 8 * scale || scale > 8 * gain) {
+                const bool far = gain > 8 * scale || scale > 8 * gain;
+                if (far)
                     scale = gain;
-                    finish(out, key, 1);
-                }
+                finish(out, key, 1);
+                out.blend = far;
                 return out;
             }
             slice = 0;

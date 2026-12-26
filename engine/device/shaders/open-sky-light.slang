@@ -7,14 +7,16 @@
 //   TABLE    the last tile, which does not depend on the sky
 //   LOBES    the mean light and its slope along each axis, for light probes and fog
 //   BLEND    the atlas that surfaces read, between the last two that are complete
-//   SHINE    the same for the lobes
+//   SHINE    the same for the lobes, and the light from everywhere for fog and smoke
 #include "open-sky.slang"
 #include "types.slang"
 
 static const float WHOLE_LEVELS=6.; // 128 texels along an edge down to 4.
 struct SkyLightStep {
-    float4 tile;  // Number, texels along its side, texels along an edge of the cube, 0.
-    float4 blend; // Share of the older and of the newer one, 1 / exposure of the result, scale of the light for fog.
+    float4 tile;   // Number, texels along its side, texels along an edge of the cube, 0.
+    float4 blend;  // Share of the older and of the newer one, light in the unit of the scene for one of the result, 0.
+    float4 turns;  // Which one is in work, which is the older and which the newer one, 0.
+    float4 around; // Other light from everywhere, scale of all that for fog.
 };
 #if defined(TILE) || defined(TABLE) || defined(LOBES) || defined(BLEND) || defined(SHINE)
 [[vk::binding(1,0)]] ConstantBuffer<SkyLightStep> step : register(b1);
@@ -34,17 +36,38 @@ float3 faceRay(uint face,float2 uv) {
 [[vk::binding(2,0)]] SamplerState around : register(s0);
 [[vk::binding(3,0)]] Texture2D<float4> view : register(t0);
 [[vk::binding(4,0)]] Texture2D<float4> haze : register(t1);
+[[vk::binding(5,0)]] Texture2D<float4> through : register(t2);
+[[vk::binding(1,0)]] SamplerState smooth : register(s1);
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2DArray<float4> wholeOut : register(u0);
-// Without the discs of sun and moon, whose light has its own path to every surface.
+float3 skyLight(float3 d,float h) {
+    float2 uv=viewPlace(d,h);
+    return view.SampleLevel(around,uv,0).rgb+haze.SampleLevel(around,uv,0).rgb*phaseHaze(dot(d,sky.sun.xyz),sky.hazeLoss.w);
+}
+groupshared float3 above[64];
+// Without the discs of sun and moon, whose light has its own path to every surface. Below the horizon lies the ground of
+// OpenSky::air in the light of sun and sky, so what faces down gets light from there.
 [numthreads(8,8,1)]
-void csWhole(uint3 id:SV_DispatchThreadID) {
+void csWhole(uint3 id:SV_DispatchThreadID,uint own:SV_GroupIndex) {
     uint width, height, faces;
     wholeOut.GetDimensions(width,height,faces);
+    float h=clamp(sky.eye.w,.0005,sky.shell.x-.01);
+    // 64 directions of the upper half, as many as fall on a flat ground.
+    float up=sqrt(1.-(float(own)+.5)/64.), turn=2.39996322973*float(own), flat=sqrt(1.-up*up);
+    above[own]=skyLight(float3(flat*cos(turn),up,flat*sin(turn)),h);
+    GroupMemoryBarrierWithGroupSync();
     if(id.x>=width || id.y>=height || id.z>=6u) return;
     float3 d=normalize(faceRay(id.z,(float2(id.xy)+.5)/float2(width,height)));
-    float h=clamp(sky.eye.w,.0005,sky.shell.x-.01);
-    float2 uv=viewPlace(d,h);
-    float3 light=view.SampleLevel(around,uv,0).rgb+haze.SampleLevel(around,uv,0).rgb*phaseHaze(dot(d,sky.sun.xyz),sky.hazeLoss.w);
+    float3 light=skyLight(d,h);
+    if(d.y<skyHorizon(h)) {
+        float3 open=0;
+        [loop] for(uint k=0u;k<64u;++k) open+=above[k]/64.;
+        float3 sun=sky.sunLight.rgb*skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y)
+            +sky.moonLight.rgb*skyBeam(through,smooth,0.,sky.moon.y,sky.moon.w)*max(0.,sky.moon.y);
+        float low=max(1e-3,-d.y);
+        float3 left=exp(-(sky.molecules.rgb*sky.molecules.w*(1.-exp(-h/sky.molecules.w))
+            +sky.hazeLoss.rgb*sky.haze.w*(1.-exp(-h/sky.haze.w)))/low);
+        light+=sky.ground.rgb*left*(open+sun*sky.clock.w/SKY_PI);
+    }
     wholeOut.Store(id,float4(clamp(skyColour(light),0.,60000.),1));
 }
 #endif
@@ -160,7 +183,7 @@ void csTable(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(8,0)]] RWStructuredBuffer<float4> lobesOut : register(u0);
 [numthreads(1,1,1)]
 void csSkyLobes() {
-    uint first=4u*uint(step.tile.x);
+    uint first=4u*uint(step.turns.x);
     float3 mean=0, x=0, y=0, z=0;
     float all=0.;
     [loop] for(uint k=0u;k<384u;++k) {
@@ -197,10 +220,13 @@ void csBlend(uint3 id:SV_DispatchThreadID) {
 #ifdef SHINE
 [[vk::binding(3,0)]] StructuredBuffer<float4> lobes : register(t0);
 [[vk::binding(8,0)]] RWStructuredBuffer<float4> distantOut : register(u0);
-// Four values as the atlas has them, for the probes, then the mean in the unit of the scene, for fog and smoke.
+// Four values as the atlas has them, for the probes. Then the light from everywhere for smoke, and for fog.
 [numthreads(1,1,1)]
 void csShine() {
-    [unroll] for(uint k=0u;k<4u;++k) distantOut[k]=float4(lobes[k].rgb*step.blend.x+lobes[4u+k].rgb*step.blend.y,0);
-    distantOut[4]=float4(max(0.,distantOut[0].rgb)*(step.blend.z*step.blend.w),0);
+    uint older=4u*uint(step.turns.y), newer=4u*uint(step.turns.z);
+    [unroll] for(uint k=0u;k<4u;++k) distantOut[k]=float4(lobes[older+k].rgb*step.blend.x+lobes[newer+k].rgb*step.blend.y,0);
+    float3 around=step.around.rgb+max(0.,lobes[older].rgb*step.blend.x+lobes[newer].rgb*step.blend.y)*step.blend.z;
+    distantOut[4]=float4(around,0);
+    distantOut[5]=float4(around*step.around.w,0);
 }
 #endif
