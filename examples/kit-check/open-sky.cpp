@@ -187,7 +187,7 @@ struct Check {
         q.screenReflections = s("mirrors") || s("planes");
         if (s("planes"))
             q.reflectionPlanes = {&floor, 1};
-        q.outputPass = s("output") || s("weather");
+        q.outputPass = s("output") || s("weather") || s("film");
         q.bloomPyramid = s("film") != 0;
 #ifdef KIT_CHECK_OPEN_SKY
         q.weather = s("weather");
