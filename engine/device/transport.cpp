@@ -1241,8 +1241,8 @@ void detail::checkShaders(const render::Scene& scene, std::size_t count) {
     for (const auto& material : scene.materials) {
         if (material.shader < -1 || (material.shader >= 0 && size_t(material.shader) >= count))
             throw std::invalid_argument("Material shader index is outside Quality::shaders");
-        // A host surface shader owns the instance lanes, so it draws the material without its
-        // lobes. A game can switch a lobed model to a host shader and back.
+        // Lobes beside a host shader are fine: without LOBES it draws the material without them. A game
+        // can switch a lobed model to a host shader and back.
         render::lobes::validate(material.lobes, material.name);
     }
 }

@@ -14,6 +14,9 @@ using bakedcheck::width, bakedcheck::height;
 enum Setup { stock, four, native, scale67, paged, pagedFour, reversed, fixed, probes, baked, foggy, reflect, mirrored, rich, richFour };
 enum Shader : int { none = -1, kept = 0, behind = 1, unkept = 2 }; // unkept is staged without LOBES.
 
+// What the first frame draws instead. The rest comes with Pipeline::edit before the last frame.
+enum Before : int { always, noLobes, withLobes, stockShader, packedMaps, otherImage, noRow };
+
 inline constexpr float grown = .05f; // Metres.
 struct Frame {
     Setup setup = stock;
@@ -28,6 +31,8 @@ struct Frame {
     bool shade = false;    // Bodies that shade the row, whose list stands before the lobes.
     bool grows = false;    // Larger by `grown`, through the host shader or as larger balls.
     bool bands = false;    // The shader paints, to look at.
+    Before before = always;
+    bool fresh = false;    // From a new pipeline, whatever the last one was.
 };
 
 struct Check {
@@ -174,15 +179,55 @@ struct Check {
         }
     }
 
+    // The scene as the first frame of an edited shot has it, and the edit that brings the rest.
+    struct Tail {
+        std::vector<render::Draw> draws;
+        std::vector<render::Material> materials;
+        std::vector<std::uint8_t> image;
+    };
+    Tail holdBack(const Frame& f) {
+        Tail tail;
+        if (f.before == noRow) { // The balls and their materials stand at the end of the scene.
+            tail.draws.assign(scene.draws.begin() + balls.front(), scene.draws.end());
+            tail.materials.assign(scene.materials.begin() + materials.front(), scene.materials.end());
+            scene.draws.resize(balls.front()), scene.materials.resize(materials.front());
+        } else if (f.before == otherImage) {
+            tail.image = scene.textures[std::size_t(maps[0][0])].bytes;
+            std::ranges::fill(scene.textures[std::size_t(maps[0][0])].bytes, std::uint8_t(60));
+        }
+        return tail;
+    }
+    void bring(const Frame& f, Tail& tail) {
+        if (f.before == noRow) {
+            scene.draws.insert(scene.draws.end(), tail.draws.begin(), tail.draws.end());
+            scene.materials.insert(scene.materials.end(), tail.materials.begin(), tail.materials.end());
+        }
+        dress(f);
+        scene.updateWorld();
+        if (f.before == otherImage) {
+            const auto id = std::uint32_t(maps[0][0]);
+            scene.textures[id].bytes = std::move(tail.image);
+            (void)pipeline->edit({.textures = {&id, 1}});
+        }
+        (void)pipeline->edit({}); // After an image too: an edit without one must keep what that one bound.
+    }
+
     void render(const Frame& f) {
         Frame first = f;
-        if (f.late)
+        if (f.late || f.before == noLobes)
             first.bare = true, first.apart = false;
+        if (f.before == withLobes)
+            first.bare = false;
+        if (f.before == stockShader)
+            first.shader = none;
+        if (f.before == packedMaps)
+            first.apart = false;
         dress(first);
         scene.nodes[scene.draws[mirror].node].visible = f.setup == mirrored;
         scene.updateWorld();
+        auto tail = holdBack(f);
         const std::array wanted{int(f.setup), int(f.apart), int(f.bare), int(f.late)};
-        if (!pipeline || current != wanted) {
+        if (!pipeline || current != wanted || f.before != always || f.fresh) {
             pipeline.reset(); // One pipeline per window.
             gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
             c.canvas = canvas;
@@ -217,6 +262,8 @@ struct Check {
         for (int i = 0; i < frames; ++i) {
             if (i == 1 && f.late)
                 dress(f);
+            if (i == 1 && f.before != always)
+                bring(f, tail);
             const render::ViewInput view{.camera = camera, .width = width, .height = height, .time = 1 + float(i) / 60,
                                          .sampling = temporal ? render::Sampling::temporal : render::Sampling::single, .cut = i == 0};
             if (f.target) {
@@ -227,6 +274,8 @@ struct Check {
             } else
                 pipeline->draw(view, light, fx);
         }
+        if (f.before != always)
+            current.reset();
     }
 
     void shot(const std::string& name, const Frame& f) {
@@ -269,6 +318,27 @@ struct Check {
             shot(name + "-behind", {.setup = setup, .shader = behind, .grows = true});
             equal.push_back({name + "-behind", name + "-stock", "1", "0"});
         }
+        // What an edit brings during play against a new pipeline that saw only the result. The same byte for byte.
+        const auto edited = [&](const char* name, Before before, Frame f) {
+            const std::string end = f.shader == none ? "-stock" : f.shader == kept ? "-kept" : "-behind";
+            const auto fresh = "new" + std::string(f.apart ? "-apart" : f.bare ? "-bare" : "") + (f.target ? "-target" : "") + end;
+            f.setup = f.target ? stock : paged, f.lamp = !f.target;
+            f.before = before;
+            shot(name + end, f);
+            f.before = always, f.fresh = true;
+            shot(fresh, f);
+            equal.push_back({name + end, fresh, "0", "0"});
+        };
+        for (const Shader shader : {none, kept, behind}) {
+            edited("arrived", noLobes, {.shader = shader});
+            edited("gone", withLobes, {.shader = shader, .bare = true});
+            edited("repacked", packedMaps, {.shader = shader, .apart = true});
+            edited("rewoven", otherImage, {.shader = shader});
+            edited("added", noRow, {.shader = shader});
+            if (shader != none)
+                edited("changed", stockShader, {.shader = shader});
+        }
+        edited("arrived-target", noLobes, {.shader = kept, .target = true});
         // Without LOBES a shader draws as if the lobes were off.
         shot("unkept", {.shader = unkept});
         shot("unkept-off", {.shader = unkept, .plain = true});
