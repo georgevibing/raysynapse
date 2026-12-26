@@ -4,7 +4,7 @@
 
 ## Ray-traced shadows
 
-25 December 2026 · [Ray-traced shadows](ray-traced-shadows.md), `Quality::rayShadows` · RTX 4090, Direct3D 12 · [Plan and limits](engineering/shadows.md#ray-traced-shadows)
+26 December 2026 · [Ray-traced shadows](ray-traced-shadows.md), `Quality::rayShadows` · RTX 4090, Direct3D 12 · [Plan and limits](engineering/shadows.md#ray-traced-shadows)
 
 **Outcome.** On a card that can trace, the sun and up to four lamps throw shadows with the exact shape of what stands in the light. Beside a reference with 256 rays for every pixel they leave less than a fiftieth of the wrong pixels that the maps leave with contact shadows. They take less time than Unreal Engine 5.9 needs for its own shadows in all six views. Two of our own time limits were missed. Every other card and every browser draws as before.
 
@@ -28,9 +28,9 @@
 | Day, close | 0.27 | 0.72 | 0.76 | 0.55 |
 | Night, street | 1.04 | 2.63 | 1.40 | 0.52, missed |
 | Night, roofs | 0.43 | 0.76 | 0.70 | 0.51 |
-| Night, close | 0.83 | 2.80 | 1.27 | 0.44, missed |
+| Night, close | 0.84 | 2.80 | 1.27 | 0.44, missed |
 
-One lamp alone takes 0.23 to 0.38 ms. Each view was timed twice, and the larger median counts. @NIGHT@ The limits came from runs of Unreal that traced nothing and were [read too low](engineering/shadows.md#ray-traced-shadows). They were not moved. Against Unreal read right, ours is faster in every view.
+One lamp alone takes 0.23 to 0.39 ms. Each view was timed twice, and the larger median counts. One round of the night close up in an earlier run read 2.27 ms. The five rounds after it read 0.82 to 0.84. The limits came from runs of Unreal that traced nothing and were [read too low](engineering/shadows.md#ray-traced-shadows). They were not moved. Against Unreal read right, ours is faster in every view.
 
 **Checks**
 
