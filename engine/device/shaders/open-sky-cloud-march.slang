@@ -284,7 +284,7 @@ void cloudsBeyond(inout CloudRay o,float h,float2 eye,float3 d,float reach) {
 
 // Which frame a ray is of, in the last lane of tracePlaces. 0 stands for land in front of all clouds. A frame may leave out
 // rays: what the last ray there found stays, and only a ray of this frame counts as new.
-float cloudStamp() { return 1.+float(uint(sky.clock.z)&3u); }
+float cloudStamp() { return 1.+float(uint(sky.clock.z)&63u); }
 
 #ifdef MARCH
 [[vk::binding(15,0)]] Texture2D<float> cover : register(t10);
