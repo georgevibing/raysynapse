@@ -130,7 +130,7 @@ for (const auto& clap : render::thunder(storm, camera.eye, sky.time - step, sky.
 
 ### Let it rain on the player
 
-The sky draws rain in the distance. [Weather](weather.md) adds rain, snow, fog and dust around the camera, wet ground and snow that stays. Leave `driftX` and `driftZ` at 0 and the clouds go with its wind.
+The sky draws rain in the distance. [Rain, snow and wet ground](rain-and-snow.md) adds rain, snow, fog and dust around the camera, wet ground and snow that stays. Leave `driftX` and `driftZ` at 0 and the clouds go with its wind.
 
 ## Cost
 

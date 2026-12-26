@@ -1,6 +1,6 @@
 #pragma once
 // Rain, snow and shelter of the D3D12 Pipeline. Mirrors webgpu/weather.hpp and exists only with Quality::weather.
-// See shaders/weather-rain.slang, detail::DropFrame and docs/weather.md.
+// See shaders/weather-rain.slang, detail::DropFrame and docs/rain-and-snow.md.
 
 #include "../shelter.hpp"
 #include "../weather.hpp"
@@ -50,6 +50,7 @@ class WeatherPass {
         };
         runs.pack = compute("shelter");
         runs.squares = compute("squares");
+        runs.mask = compute("mask");
         runs.behind = compute("behind");
         runs.drops = compute(pages ? "drops-pages" : "drops");
         runs.veil = compute(pages ? "veil-pages" : "veil", true);
@@ -99,12 +100,7 @@ class WeatherPass {
             const Mapping mapped(*tile.Get());
             std::memcpy(mapped.data(), noise.data(), size);
         }
-        nothing = context.buffer(16, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"No shelter");
-        {
-            const Mapping mapped(*nothing.Get());
-            std::memset(mapped.data(), 0, 16);
-        }
-        bytes = size + 16;
+        bytes = size;
         views.clear();
         views.resize(SLOTS);
     }
@@ -171,6 +167,12 @@ class WeatherPass {
         list.Dispatch(detail::shelterAcross / 32, detail::shelterAcross / 8, 1);
         list.SetPipelineState(runs.squares.Get());
         list.Dispatch(detail::shelterAcross / detail::shelterSquare / 16, detail::shelterAcross / detail::shelterSquare / 8, 1);
+        D3D12_RESOURCE_BARRIER squared{};
+        squared.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        squared.UAV.pResource = &heights;
+        list.ResourceBarrier(1, &squared); // The mask reads the squares.
+        list.SetPipelineState(runs.mask.Get());
+        list.Dispatch(detail::shelterAcross / 64, detail::shelterAcross / 8, 1);
         // Buffers are back in the common state when the list ends, and go from there to any read by themselves.
         transition(list, heights, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SHARED);
         view.generation = plan.generation;
@@ -211,7 +213,7 @@ class WeatherPass {
     }
 
     struct Lights {
-        GpuAddress frame = 0, pageTable = 0;
+        GpuAddress frame = 0, pageTable = 0, air = 0; // `air` holds the map of shelter and that of clouds.
         ID3D12Resource *lights = nullptr, *normals = nullptr, *pageAtlas = nullptr; // Readable by pixel shaders.
         UINT pages = 0;                   // Layers of the atlas.
         ID3D12Resource* around = nullptr; // Its first 64 bytes give the light from all around, unless null.
@@ -219,7 +221,7 @@ class WeatherPass {
     // Over the finished light of a view, whose size is the viewport. `scene` is its picture with the distance of every
     // pixel in w, readable by pixel shaders. `target` is open for drawing. Sets its own descriptor heap.
     void drops(Context& context, List& list, const detail::DropPlan& plan, const Lights& in, ID3D12Resource& scene, D3D12_CPU_DESCRIPTOR_HANDLE target,
-               UINT slot, const void* owner) {
+               const void* owner) {
         constexpr auto PIXEL = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, COMPUTE = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         constexpr auto WRITES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS, COMMON = D3D12_RESOURCE_STATE_COMMON;
         auto& gpu = *context.gpu.Get();
@@ -284,8 +286,7 @@ class WeatherPass {
                 list.SetComputeRootShaderResourceView(TABLE, in.pageTable);
                 list.SetComputeRootDescriptorTable(PAGES, now.heap.gpu(ATLAS));
             }
-            const auto& heights = views.at(slot).heights;
-            list.SetComputeRootShaderResourceView(SHELTER, (heights ? heights : nothing)->GetGPUVirtualAddress());
+            list.SetComputeRootShaderResourceView(AIR, in.air);
             list.SetComputeRootDescriptorTable(SUN_MAP, now.heap.gpu(NORMALS));
             list.SetComputeRootDescriptorTable(PICTURE, now.heap.gpu(SCENE));
         };
@@ -349,7 +350,7 @@ class WeatherPass {
   private:
     static constexpr auto READABLE = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     static constexpr auto SHARED = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
-    enum Root : UINT { FRAME, FALLS, LIGHTS, TABLE, SHELTER, BEHIND, OUTPUT, ABOVE_MAP, SUN_MAP, PAGES, PICTURE };
+    enum Root : UINT { FRAME, FALLS, LIGHTS, TABLE, AIR, BEHIND, OUTPUT, ABOVE_MAP, SUN_MAP, PAGES, PICTURE };
     // Descriptors of a command slot. SHINE follows SCENE.
     enum Place : UINT { ABOVE, NORMALS, ATLAS, SCENE, SHINE, SHINE_OUT, PLACES };
     // Bytes in the upload of a command slot. Constants start at multiples of 256.
@@ -389,11 +390,11 @@ class WeatherPass {
     std::array<ComPtr<ID3D12RootSignature>, 2> roots; // The second one writes a texture.
     ComPtr<ID3D12RootSignature> shown;
     struct {
-        Pipeline pack, squares, behind, drops, veil;
+        Pipeline pack, squares, mask, behind, drops, veil;
     } runs;
     Pipeline paint, veil, sky;
     Descriptors targets;
-    Resource depth, tile, nothing, falling, behind, own, shine;
+    Resource depth, tile, falling, behind, own, shine;
     std::unordered_map<const void*, Turn> turns;
     std::vector<View> views;
     Held held;

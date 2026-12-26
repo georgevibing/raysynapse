@@ -1,6 +1,6 @@
 # Add rain, snow, dust, fog and fire
 
-Describe rain, snow, dust and fire as particles, evaluate them at an absolute time and draw them as sprites in your scene. You supply every colour, texture, speed and position. The result depends only on your inputs and the time, so you can pause, seek and replay without saving particle state.
+Describe rain, snow, dust and fire as particles, evaluate them at an absolute time and draw them as sprites in your scene. You supply every colour, texture, speed and position. You can pause, seek and replay without saving particle state. For weather around the player that wets the ground, see [Rain, snow and wet ground](rain-and-snow.md).
 
 ## Use it
 

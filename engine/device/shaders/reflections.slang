@@ -66,6 +66,34 @@ float localThickness(float2 p,float d,float2 extent,float2 delta,float limit) {
     return min(limit,max(float(width)*pitch,farthest-d));
 }
 
+// How far something reaches behind the pixel that shows it, for a ray from wet ground. Mirrors detail::reflectionDepth.
+float reflectDeep(float2 p,float d,float2 extent,float most) {
+    float3 row=float3(reflection.source.x.y,reflection.source.y.y,reflection.source.z.y);
+    float pitch=4.*(reflection.source.w.w==1. ? 1. : d)/max(.0001,extent.y*length(row));
+    int2 cell=int2(p*.5), end=(int2(extent)+1)/2;
+    float narrow=.7;
+    [loop] for(int axis=0;axis<2;axis++) {
+        float cells=1;
+        [loop] for(int side=-1;side<=1;side+=2) {
+            float last=d, reach=0;
+            [loop] for(int step=1;step<=64;step*=2) {
+                int2 at=cell+(axis==0 ? int2(side*step,0) : int2(0,side*step));
+                if(any(at<0) || any(at>=end)) break;
+                float2 span=depthRange.Load(int3(at,0)).rg;
+                float slack=.1+2.*float(step)*pitch;
+                if(span.y==0 || span.x>last+slack || span.y<last-slack) break;
+                last=clamp(last,span.x,span.y);
+                reach=1.5*float(step)-.5;
+            }
+            cells+=reach;
+        }
+        narrow=min(narrow,cells*pitch);
+    }
+    return min(most,lerp(narrow,most,smoothstep(.2,.7,narrow)));
+}
+// How far behind a surface a ray may still end.
+float reflectReach() { return reflection.march.y<0. ? max(reflection.limits.z,3.) : reflection.limits.z; }
+
 ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float dither,uint steps) {
     ReflectionHit none;
     none.pixel=0;
@@ -101,7 +129,7 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
     steps=min(steps,uint(ceil(pixels))); // Never two in one pixel.
     float s0=min(sEnd,1.5/pixels*sEnd);
     float stride=(sEnd-s0)/float(steps);
-    float thickness=reflection.limits.z;
+    float thickness=reflectReach();
     // The stored depth is the jittered sample of a whole texel. Near grazing the ray must pass a
     // surface by what its own depth changes over 1.5 pixels, at most half the thickness.
     float perPixel=(sEnd-s0)/pixels;
@@ -112,7 +140,7 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
         float ray=reflectRayDepth(z0,z1,k0,k1,s);
         float d=reflectDepth(p0+delta*s,extent);
         float bias=d*(1./512);
-        float margin=min(.5*thickness,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,s+1.5*perPixel))-ray));
+        float margin=min(.5*reflection.limits.z,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,s+1.5*perPixel))-ray));
         // A crossing (McGuire and Mara 2014): over the step the ray reaches the surface and is
         // not yet thickness behind it.
         if(d>0 && max(previousRay,ray)>=d-bias+margin && min(previousRay,ray)<=d+thickness+bias) {
@@ -129,15 +157,18 @@ ReflectionHit reflectionMarch(float3 origin,float3 direction,float2 extent,float
             // the stored depth can tell.
             float h=reflectDepth(p0+delta*hi,extent);
             float behind=reflectRayDepth(z0,z1,k0,k1,hi)-h;
-            float bound=behind>0 ? localThickness(p0+delta*hi,h,extent,delta,thickness) : thickness;
+            float hiRay=reflectRayDepth(z0,z1,k0,k1,hi);
+            float from=min(.5*reflection.limits.z,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
+            float bound=thickness;
+            if(reflection.march.y<0.) {
+                if(h>0 && behind>from) bound=reflectDeep(p0+delta*hi,h,extent,thickness);
+            } else if(behind>0) bound=localThickness(p0+delta*hi,h,extent,delta,thickness);
             if(!(h>0) || behind<-h*(1./512) || behind>bound+h*(1./512)) {
                 previous=s;
                 previousRay=ray;
                 continue;
             }
             ReflectionHit result;
-            float hiRay=reflectRayDepth(z0,z1,k0,k1,hi);
-            float from=min(.5*thickness,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
             result.confidence=1-smoothstep(from,max(from+.000001,bound),behind);
             result.pixel=p0+delta*hi;
             float k=k0+(k1-k0)*hi;
@@ -185,7 +216,7 @@ ReflectionHit hierarchicalMarch(float3 origin,float3 direction,float2 extent,flo
     float pixels=span*sEnd;
     if(!(pixels>=1) || !(sEnd>0)) return none;
     float s0=min(sEnd,1.5/pixels*sEnd);
-    float thickness=reflection.limits.z;
+    float thickness=reflectReach();
     float perPixel=(sEnd-s0)/pixels;
     float enter=s0;
     int level=1;
@@ -215,16 +246,26 @@ ReflectionHit hierarchicalMarch(float3 origin,float3 direction,float2 extent,flo
                 continue;
             }
             float d=range.x;
-            float margin=min(.5*thickness,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,exitAt+1.5*perPixel))-b));
+            float margin=min(.5*reflection.limits.z,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,exitAt+1.5*perPixel))-b));
             if(max(a,b)>=d-d/512.+margin) {
                 // Invert the homogeneous depth at the surface and clamp it to this texel.
                 float denominator=z1-z0-d*(k1-k0);
                 float hi=abs(denominator)>1e-8 ? clamp((d*k0-z0)/denominator,enter,exitAt) : enter;
                 float hiRay=reflectRayDepth(z0,z1,k0,k1,hi);
                 float behind=hiRay-d;
-                float from=min(.5*thickness,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
+                float from=min(.5*reflection.limits.z,abs(reflectRayDepth(z0,z1,k0,k1,min(sEnd,hi+1.5*perPixel))-hiRay));
+                if(reflection.march.y<0. && behind>from) {
+                    // It passed behind something. From here on the ray looks only for what is as deep as that.
+                    float bound=reflectDeep(p0+delta*hi,d,extent,thickness);
+                    if(behind>bound+d/512.) {
+                        thickness=max(bound,reflection.limits.z);
+                        enter=max(exitAt,enter+.001/span);
+                        continue;
+                    }
+                    thickness=bound;
+                }
                 ReflectionHit result;
-                result.confidence=1-smoothstep(from,thickness,behind);
+                result.confidence=1-smoothstep(from,max(from+.000001,thickness),behind);
                 result.pixel=p0+delta*hi;
                 float k=k0+(k1-k0)*hi;
                 result.travelled=hi*k1/k*len/reflection.limits.y;

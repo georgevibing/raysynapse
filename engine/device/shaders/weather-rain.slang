@@ -1,11 +1,14 @@
 // The programs of Quality::weather. See engine/device/weather.hpp.
 //   csShelter  packs the map of what keeps rain away, drawn as depth from above
 //   csSquares  finds the highest and the lowest around each of its squares
+//   csMask     works out how open the lowest ground of each square is
 //   csBehind, csDrops, vsDrop, psDrop  are those of weather-drops.slang, lit like the fog of the view
 #if defined(SHELTER_PACK)
 [[vk::binding(3,0)]] Texture2D<float> above : register(t3); // 1 at the top of the map, 0 where nothing is.
 [[vk::binding(21,0)]] RWStructuredBuffer<uint2> packed : register(u0);
 static const uint SHELTER_ACROSS=768u, SHELTER_HEADER=8u, SHELTER_SQUARE=8u; // detail::shelterAcross, shelterSquare.
+static const float SHELTER_LEVEL=.4; // As in weather-shelter.slang.
+float above1(int2 at) { return above.Load(int3(clamp(at,0,int(SHELTER_ACROSS)-1),0)); }
 
 uint height(uint2 at) {
     float z=above.Load(int3(at,0));
@@ -33,6 +36,31 @@ void csSquares(uint3 id:SV_DispatchThreadID) {
     if(2u*id.x>=n || id.y>=n) return;
     packed[SHELTER_HEADER+SHELTER_ACROSS*SHELTER_ACROSS/4u+id.x+n/2u*id.y]=uint2(around(int2(2*id.x,id.y)),around(int2(2*id.x+1,id.y)));
 }
+// The search of shelterOpen once for each texel, for the ground that most of a picture shows. After csSquares.
+[numthreads(8,8,1)]
+void csMask(uint3 id:SV_DispatchThreadID) {
+    uint2 at=uint2(8u*id.x,id.y);
+    if(any(at>=SHELTER_ACROSS)) return;
+    uint n=SHELTER_ACROSS/SHELTER_SQUARE, i=at.x/SHELTER_SQUARE+n*(at.y/SHELTER_SQUARE), squares=SHELTER_HEADER+SHELTER_ACROSS*SHELTER_ACROSS/4u;
+    uint2 pair=packed[squares+(i>>1u)], mask=~0u;
+    uint both=(i&1u)!=0u?pair.y:pair.x;
+    float range=asfloat(packed[4].x), low=float(max(both&0xffffu,1u)-1u)/65534.+SHELTER_LEVEL/range;
+    float above=(float(max(both>>16u,1u)-1u)/65534.-low)*range;
+    if(above>0. && (both&0xffffu)!=0u) {
+        float reach=clamp(asfloat(packed[1].y)*float(SHELTER_ACROSS)*(.18+.09*above),1.,7.);
+        mask=0u;
+        [loop] for(uint k=0u;k<8u;++k) {
+            uint open=0u;
+            [loop] for(uint t=0u;t<16u;++t) {
+                float a=2.3999632*float(t)+.4;
+                int2 q=int2(floor(float2(at.x+k,at.y)+.5+float2(cos(a),sin(a))*(reach*sqrt((float(t)+.5)*.0625))));
+                if(above1(q)<=low) ++open;
+            }
+            mask[k>>2u]|=uint(smoothstep(0.,16.,float(open))*255.+.5)<<(8u*(k&3u));
+        }
+    }
+    packed[squares+n*n/2u+id.x+SHELTER_ACROSS/8u*id.y]=mask;
+}
 #else
 #ifdef DROPS_COMPUTE
 #include "types.slang"
@@ -40,8 +68,12 @@ void csSquares(uint3 id:SV_DispatchThreadID) {
 #include "medium.slang"
 #include "air-light.slang"
 #include "air-lamps.slang"
-[[vk::binding(12,0)]] StructuredBuffer<uint2> shelterMap : register(t8);
-#define SHELTER_MAP shelterMap
+// The air of the view, for the map of shelter and what the clouds leave of the sun. See fog.slang.
+[[vk::binding(12,0)]] StructuredBuffer<uint2> airOfView : register(t8);
+#define FOG_PASS 1
+#define AIR_DATA airOfView
+#define SHELTER_MAP airOfView
+#include "fog.slang"
 #include "weather-wind.slang"
 #include "weather-shelter.slang"
 float dropOpen(float3 p);
@@ -51,10 +83,11 @@ float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g);
 #endif
 #include "weather-drops.slang"
 #ifdef DROPS_COMPUTE
-float dropOpen(float3 p) { return drops.splash.w>0.?shelterDrop(shelterRead(0u),p):1.; }
+float dropOpen(float3 p) { return airHas(AIR_SHELTER)?shelterDrop(shelterRead(airPart(AIR_SHELTER)),p):1.; }
 // Where what falls through a place on the level of the map ends.
 float3 dropGround(float2 xz) {
-    Shelter s=shelterRead(0u);
+    if(!airHas(AIR_SHELTER)) return float3(xz.x,-1e6,xz.y);
+    Shelter s=shelterRead(airPart(AIR_SHELTER));
     float2 q=shelterPlace(s,float3(xz.x,s.level,xz.y));
     if(any(q<0.) || any(q>=float(s.across))) return float3(xz.x,-1e6,xz.y);
     float y=shelterHeight(s,int2(q));
@@ -67,6 +100,7 @@ float3 dropAround(float3 n) {
 // Sun and lamps on their way through a drop toward the eye.
 float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g) {
     float3 sun=airSun(), sum=0.;
+    [branch] if(any(sun>0.) && airHas(AIR_CLOUDS)) sun*=cloudSun(p,airPart(AIR_CLOUDS));
     [branch] if(any(sun>0.)) sum=singleScatter(sun*fogSun(p),0.,1.,1.,dot(way,frame.direction.xyz),g);
     float3 d=frame.pointPosition.xyz-p;
     [branch] if(any(frame.pointIntensity.rgb>0.) && dot(d,d)>0.) {

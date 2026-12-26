@@ -2570,7 +2570,7 @@ fn gone(p: vec3<f32>) -> f32 {
         const bool wetted = falling.ready() && packet.weather.ground;
         const auto shade = opened ? openSky.shadow() : wgpu::Buffer{};
         const auto airs = detail::airTable(fogged ? fog.froxelBytes(viewSize) : 0, {clear ? detail::airFarBytes : 0, shade ? detail::cloudShadowBytes : 0,
-                                                                                        wetted && packet.weather.shelter ? detail::shelterBytes : 0, wetted ? detail::groundBytes : 0, misty ? sizeof(detail::WeatherMediumFrame) : 0});
+                                                                                        falling.ready() && packet.weather.shelter ? detail::shelterBytes : 0, wetted ? detail::groundBytes : 0, misty ? sizeof(detail::WeatherMediumFrame) : 0});
         if (air.begin(queue, airs, fogged))
             bindScene(); // The volume grew.
         if (shade)
@@ -2582,7 +2582,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 drawDepth(cmds, packet, packet.weather.shelter->draws, effects.disableLobes ? -1 : lobeProgram, packet.weather.shelter->ranges);
                 view(clusters::Current::Rounds::both);
             });
-        if (wetted || misty) {
+        if (wetted || misty || (falling.ready() && packet.weather.shelter)) {
             auto work = packet.weather;
             work.medium.air.more.w = fogged ? effects.fog.distance : 0.f;
             work.medium.ambient += glm::vec4(exposed.ambient + (hasEnvironment ? fogSky * effects.environmentScale : glm::vec3(0)), 0);
@@ -2842,7 +2842,7 @@ fn gone(p: vec3<f32>) -> f32 {
                                                   viewWidth, viewHeight});
             c.march.w = float(webgpu::ReflectionPass::levels(viewWidth, viewHeight));
             if (wetted)
-                c.march.y = -c.march.y;
+                detail::reflectWet(c);
             c.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
             c.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
             if (packet.mirror.index != UINT32_MAX)
@@ -3184,14 +3184,14 @@ fn gone(p: vec3<f32>) -> f32 {
             plan.frame.ambient = {exposed.ambient * gain, gain * (opened ? uniforms.reserved[0].w : effects.environmentScale)};
             for (unsigned i = 0; hasEnvironment && i < 4; ++i)
                 plan.frame.around[i] = {skyAround[i], 0};
-            webgpu::WeatherPass::Lights in{.frame = frame, .lights = localData, .pageTable = pageTable, .normals = sun.normals.view, .pageCompare = pageCompare};
+            webgpu::WeatherPass::Lights in{.frame = frame, .lights = localData, .pageTable = pageTable, .air = air.buffer(), .normals = sun.normals.view, .pageCompare = pageCompare};
             if (pageTable) {
                 const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
                 in.pageAtlas = pageDepth.texture.CreateView(&array);
             }
             if (opened)
                 in.around = openSky.shares();
-            falling.drops(queue, encoder, outputSlot, plan, in, images.history[images.write].view, linearTarget);
+            falling.drops(queue, encoder, plan, in, images.history[images.write].view, linearTarget);
         }
         if (defocused)
             focus.encode(queue, encoder, outputSlot,

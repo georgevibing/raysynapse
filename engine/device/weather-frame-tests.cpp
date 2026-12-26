@@ -1,6 +1,6 @@
 // CPU contracts for the weather: settings and their messages, drift that a pipeline adds up, how much rain hides in
 // the air and as streaks, the map of shelter and the packed constants.
-#include "weather.hpp"
+#include "shelter.hpp"
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -43,14 +43,24 @@ void drift() {
     detail::WeatherTrack track;
     Weather w{.wind = {3, -1}, .seconds = 100};
     track.advance(w);
-    expect(w.drift == glm::dvec2(0), "the drift starts at zero");
+    expect(w.drift == glm::dvec2(300, -100), "the drift starts as if this wind had always blown");
     for (int i = 1; i <= 100; ++i) {
         w.seconds = 100 + i * .1;
         track.advance(w);
         track.advance(w); // A second view of the same time.
     }
-    near(w.drift.x, 30, 1e-6, "drift after ten seconds");
-    near(w.drift.y, -10, 1e-6, "drift after ten seconds");
+    near(w.drift.x, 330, 1e-6, "drift after ten seconds");
+    near(w.drift.y, -110, 1e-6, "drift after ten seconds");
+    // A jump there, in a new pipeline or in a running one, shows the same air as playing up to it.
+    detail::WeatherTrack fresh, jumps;
+    Weather sought{.wind = {3, -1}, .seconds = 110}, early{.wind = {3, -1}, .seconds = 7};
+    fresh.advance(sought);
+    near(glm::length(sought.drift - w.drift), 0, 1e-6, "a sought moment of a steady wind equals a played one");
+    near(glm::length(sought.driftAloft - w.driftAloft), 0, 1e-6, "and so do its clouds");
+    jumps.advance(early);
+    sought.drift = {};
+    jumps.advance(sought);
+    near(glm::length(sought.drift - w.drift), 0, 1e-6, "also after a jump in time");
     Weather own = w;
     own.carried = true, own.drift = {5, 5};
     track.advance(own);
@@ -94,6 +104,14 @@ void air() {
     const auto thick = detail::weatherLight(detail::weatherAir({.fog = .1f, .fogTop = 60}, weather::derive({.fog = .1f, .fogTop = 60}), false, nullptr), 2, {0, 1, 0}, glm::vec3(4));
     expect(thick.beam < .4f && thick.spread.x > .2f && thick.spread.x < 4 / 3.14f, "fog spreads the sun");
     expect(detail::weatherLight({}, 2, {0, 1, 0}, glm::vec3(4)).beam == 1, "clear air leaves it");
+    // A closed sky has no sun left that rain could spread. With it the air would glow in front of dark clouds.
+    OpenSky lid;
+    expect(detail::sunPastClouds(lid, {0, 0}) == 1, "the sun reaches the land under a clear sky");
+    lid.clouds.cover = 1;
+    expect(detail::sunPastClouds(lid, {0, 0}) == 0, "but not under a closed one");
+    lid.clouds.cover = .2f, lid.clouds.storms[0] = {.x = 9000, .z = 0, .radius = 5000};
+    near(detail::sunPastClouds(lid, {0, 0}), .8, 1e-6, "a storm far away leaves the sun");
+    expect(detail::sunPastClouds(lid, {8000, 1000}) == 0, "and one overhead takes it");
     expect(!detail::weatherInAir(detail::weatherAir({.wind = {9, 0}}, weather::derive({.wind = {9, 0}}), true, &far.air)), "wind alone is in no air");
 }
 void drops() {
@@ -168,9 +186,47 @@ void shelter() {
     expect(!(detail::shelterView(&view, {120, 6, -31}, lean) == view), "a long way moves it");
     expect(!(detail::shelterView(&view, {101, 5, -33}, -lean) == view), "a new wind moves it");
 }
+// The map is drawn again when something near the camera changes, and only then.
+void plan() {
+    Scene scene;
+    scene.draws.resize(3);
+    for (auto& draw : scene.draws)
+        draw.indexCount = 3, draw.minimum = glm::vec3(-1), draw.maximum = glm::vec3(1);
+    std::vector<Instance> instances(3);
+    std::vector<shadows::State> states(3);
+    const auto put = [&](unsigned id, glm::vec3 at) { instances[id].world = glm::translate(glm::mat4(1), at); };
+    put(0, {2, 3, 0}), put(1, {-4, 1, 6}), put(2, {5000, 0, 0});
+    for (auto& state : states)
+        state.visible = state.castsShadow = true, state.indexCount = 3;
+    states[1].moves = true;
+    detail::ShelterPlan made;
+    const auto step = [&](unsigned times = 1) {
+        const detail::ShelterPlan::View* view = nullptr;
+        for (unsigned i = 0; i < times; ++i)
+            view = &made.update(0, scene, instances, states, {}, {}, {});
+        return *view;
+    };
+    constexpr unsigned longEnough = detail::ShelterPlan::every * (detail::ShelterPlan::settle + 2);
+    const auto first = step();
+    expect(first.draws == std::vector<unsigned>{0}, "the map holds what stands near, and neither what moves nor what is far away");
+    expect(step(longEnough).generation == first.generation, "a scene that stands still draws its map once");
+    put(2, {5000, 9, 0});
+    expect(step(longEnough).generation == first.generation, "a change far away draws nothing");
+    put(0, {2, 4, 0});
+    const auto left = step(detail::ShelterPlan::every);
+    expect(left.draws.empty() && left.generation == first.generation + 1, "what sets off leaves the map");
+    for (unsigned i = 0; i < 20; ++i)
+        put(0, {2, 4 + .1f * i, 0}), step(detail::ShelterPlan::every);
+    expect(step().generation == left.generation, "what keeps moving never draws the map");
+    const auto back = step(longEnough);
+    expect(back.draws == first.draws && back.generation == left.generation + 1, "what stands still for a while comes back");
+    states[0].castsShadow = false;
+    expect(step(longEnough).draws.empty(), "what casts no shadow keeps nothing dry");
+}
 } // namespace
 
 int main() {
+    plan();
     settings();
     drift();
     air();

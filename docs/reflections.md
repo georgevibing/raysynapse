@@ -51,7 +51,7 @@ Set the last five fields on `fx.screenReflections`.
 | `fx.reflections` | 1 | Strength from 0 to 1. Zero skips the effect. On DXR this controls ray-traced reflections. |
 | `maxRoughness` | 0.5 | 0.05 to 1. Surfaces at or above this value keep the environment. |
 | `maxDistance` | 20 m | 0.1 to 1000 m. Reflections fade near the end of this distance. |
-| `thickness` | 0.3 m | 0.01 to 100 m. How far an object is assumed to extend behind its visible surface. |
+| `thickness` | 0.3 m | 0.01 to 100 m. How far an object is assumed to extend behind its visible surface. On ground that [rain](rain-and-snow.md) wets, a wide object such as a car counts as at least 3 m deep and a post as deep as it is wide. |
 | `edgeFade` | 0.1 | 0.01 to 0.5. Fraction of the image over which the reflection fades at each edge. |
 | `quality` | `medium` | `low`, `medium` or `high`. Higher settings search more finely for a hit. |
 

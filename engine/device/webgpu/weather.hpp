@@ -1,6 +1,6 @@
 #pragma once
 // Rain, snow and shelter of the WebGPU Pipeline. Mirrors d3d12/weather.hpp and exists only with Quality::weather.
-// See shaders/weather-rain.slang, detail::DropFrame and docs/weather.md.
+// See shaders/weather-rain.slang, detail::DropFrame and docs/rain-and-snow.md.
 
 #include "compute.hpp"
 #include "scene-pass.hpp"
@@ -47,6 +47,7 @@ class WeatherPass {
         }
         programs.add(runs.pack, "Shelter", load("weather-shelter"), kinds.pack, "csShelter");
         programs.add(runs.squares, "Squares of shelter", load("weather-squares"), kinds.pack, "csSquares");
+        programs.add(runs.mask, "Mask of shelter", load("weather-mask"), kinds.pack, "csMask");
         programs.add(runs.behind, "Light behind drops", load("weather-behind"), kinds.behind, "csBehind");
         programs.add(runs.drops, "Drops", load(pages ? "weather-drops-pages" : "weather-drops"), kinds.drops, "csDrops");
         programs.add(runs.veil, "Light of distant drops", load(pages ? "weather-veil-pages" : "weather-veil"), kinds.veil, "csVeil");
@@ -96,7 +97,6 @@ class WeatherPass {
         sky = gpu.CreateRenderPipeline(&veil);
         views.resize(SLOTS);
         page = make(BufferUsage::Uniform | BufferUsage::CopyDst, sizeof(gpu::detail::PageFrame), "Shelter constants");
-        nothing = make(BufferUsage::Storage, 16, "No shelter");
     }
     [[nodiscard]] bool ready() const { return bool(paint); }
     [[nodiscard]] std::uint64_t memory() const { return bytes; }
@@ -135,6 +135,8 @@ class WeatherPass {
         pack.DispatchWorkgroups(detail::shelterAcross / 32, detail::shelterAcross / 8, 1);
         pack.SetPipeline(runs.squares);
         pack.DispatchWorkgroups(detail::shelterAcross / detail::shelterSquare / 16, detail::shelterAcross / detail::shelterSquare / 8, 1);
+        pack.SetPipeline(runs.mask);
+        pack.DispatchWorkgroups(detail::shelterAcross / 64, detail::shelterAcross / 8, 1);
         pack.End();
         view.generation = plan.generation;
         ++changes;
@@ -167,13 +169,13 @@ class WeatherPass {
     }
 
     struct Lights {
-        wgpu::Buffer frame, lights, pageTable;
+        wgpu::Buffer frame, lights, pageTable, air; // `air` holds the map of shelter and that of clouds.
         wgpu::TextureView normals, pageAtlas;
         wgpu::Sampler pageCompare;
         wgpu::Buffer around; // Takes the light from all around from 64 bytes of this buffer, unless empty.
     };
     // Over the finished light of a view. `scene` is its picture with the distance of every pixel in w.
-    void drops(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot, const gpu::detail::DropPlan& plan, const Lights& in,
+    void drops(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const gpu::detail::DropPlan& plan, const Lights& in,
                const wgpu::TextureView& scene, const wgpu::TextureView& target) {
         using namespace wgpu;
         namespace detail = gpu::detail;
@@ -194,7 +196,6 @@ class WeatherPass {
         queue.WriteBuffer(frame, 0, &plan.frame, sizeof(plan.frame));
         if (in.around)
             encoder.CopyBufferToBuffer(in.around, 0, frame, offsetof(detail::DropFrame, around), 64);
-        const auto& heights = views.at(slot).heights ? views[slot].heights : nothing;
         const BindGroupEntry seen{.binding = 23, .textureView = scene}, normals{.binding = 3, .textureView = in.normals};
         auto work = beginPass(encoder, ComputePassDescriptor{.label = "Drops"});
         work.SetPipeline(runs.behind);
@@ -203,16 +204,16 @@ class WeatherPass {
         work.SetPipeline(runs.drops);
         work.SetBindGroup(0, paged ? programs.group(kinds.drops, {place(0, in.frame), normals, place(5, in.lights), place(7, in.pageTable),
                                                                  {.binding = 8, .textureView = in.pageAtlas}, {.binding = 9, .sampler = in.pageCompare},
-                                                                 place(12, heights), place(20, frame), place(21, falling), place(22, behind)})
-                                   : programs.group(kinds.drops, {place(0, in.frame), normals, place(5, in.lights), place(12, heights), place(20, frame),
+                                                                 place(12, in.air), place(20, frame), place(21, falling), place(22, behind)})
+                                   : programs.group(kinds.drops, {place(0, in.frame), normals, place(5, in.lights), place(12, in.air), place(20, frame),
                                                                   place(21, falling), place(22, behind)}));
         work.DispatchWorkgroups(plan.count / 64, 1, 1);
         const BindGroupEntry glows{.binding = 24, .textureView = shine};
         work.SetPipeline(runs.veil);
         work.SetBindGroup(0, paged ? programs.group(kinds.veil, {place(0, in.frame), normals, place(5, in.lights), place(7, in.pageTable),
                                                                 {.binding = 8, .textureView = in.pageAtlas}, {.binding = 9, .sampler = in.pageCompare},
-                                                                place(12, heights), place(20, frame), place(22, behind), glows})
-                                   : programs.group(kinds.veil, {place(0, in.frame), normals, place(5, in.lights), place(12, heights), place(20, frame),
+                                                                place(12, in.air), place(20, frame), place(22, behind), glows})
+                                   : programs.group(kinds.veil, {place(0, in.frame), normals, place(5, in.lights), place(12, in.air), place(20, frame),
                                                                  place(22, behind), glows}));
         work.DispatchWorkgroups((detail::veilAcross + 7) / 8, (detail::veilDown + 7) / 8, detail::veilShells);
         work.End();
@@ -266,13 +267,13 @@ class WeatherPass {
         ComputeKind pack, behind, drops, veil;
     } kinds;
     struct {
-        wgpu::ComputePipeline pack, squares, behind, drops, veil;
+        wgpu::ComputePipeline pack, squares, mask, behind, drops, veil;
     } runs;
     wgpu::BindGroupLayout shown;
     wgpu::RenderPipeline paint, veil, sky;
     wgpu::Sampler smooth;
     wgpu::TextureView depth, shine;
-    wgpu::Buffer page, nothing, falling, behind;
+    wgpu::Buffer page, falling, behind;
     std::array<wgpu::Buffer, 3> turns;
     std::vector<View> views;
     Held held;

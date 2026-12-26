@@ -110,11 +110,12 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
         // Pores fill with water, which swallows light. Metal and smooth paint have none.
         float porous=saturate((c.rough-.5)*2.5)*(1.-c.metal);
         c.base*=lerp(1.,.42+.2*(1.-porous),wet*porous);
-        // Then a film closes over them and shines, first in the pits. It dries before the dark goes. Its roughness stays
-        // below that from which reflections of the picture take four rays for each pixel.
+        // Then a film closes over them and shines, first in the pits. It dries before the dark goes. It is deep and smooth
+        // where the ground lies low, and stones that stand out of it break what it mirrors.
         float film=saturate(4.*(1.6*wet-.45-.5*middle-.25*fine-.45*height));
-        c.rough=lerp(c.rough,min(c.rough,.19),film);
-        c.normal=normalize(lerp(c.normal,face,.55*film));
+        float stands=smoothstep(.32,.68,.4*grain.z+.3*middle+.18*grain.w+.12*fine+.15*(height-.5));
+        c.rough=lerp(c.rough,min(c.rough,.1+.26*stands),film);
+        c.normal=normalize(lerp(c.normal,face,(.8-.55*stands)*film));
         float level=smoothstep(.985,.9985,face.y);
         [branch] if(g.puddles>0. && level>0.) {
             // Hollows of a few metres with ragged edges, and the pits of the material itself.
@@ -137,10 +138,12 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
     }
     [branch] if(g.snow>0.) {
         float patch=.5*middle+.3*fine+.2*height;
-        // A dusting gathers in the pits and on the lee, two centimetres close.
-        float thick=saturate(g.snow*(60.-20.*g.melting)-patch*(1.-saturate(g.snow*25.))*1.1);
-        float lies=smoothstep(.0,.35,thick)*smoothstep(.5,.78,face.y+.25*(patch-.5)*(1.-face.y)*4.+.04*(normal.y-face.y))*saturate(open*1.3-.3*patch);
-        float3 white=lerp(float3(.88,.9,.93),float3(.62,.64,.68),.7*g.melting);
+        // A dusting gathers in the pits and on the lee, two centimetres close. Under something less has fallen, but a little
+        // of deep snow still covers a sill.
+        float fallen=g.snow*open*open;
+        float thick=saturate(fallen*(60.-20.*g.melting)-patch*(1.-saturate(fallen*25.))*1.1);
+        float lies=smoothstep(.0,.35,thick)*smoothstep(.5,.78,face.y+.25*(patch-.5)*(1.-face.y)*4.+.04*(normal.y-face.y))*saturate(open*12.-.4);
+        float3 white=lerp(float3(.89,.9,.91),float3(.62,.64,.66),.7*g.melting);
         float2 soft=-bend*(.02*(1.-smoothstep(.02,.12,pixel)));
         float3 bed=normalize(lerp(face,float3(0,1,0),.35)+float3(soft.x,0.,soft.y));
         // It hangs over an edge a little, round and uneven.

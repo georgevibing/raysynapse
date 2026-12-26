@@ -6,7 +6,7 @@
 // Every result is a pure function of its inputs and the time in seconds. Seeking backwards, a replay, a saved game
 // and a network game agree without any saved state. Presets with names, seasons and probabilities belong to the
 // game. engine/device/shaders/weather.slang has the same wind and the same laws for the graphics card. See
-// docs/weather.md.
+// docs/rain-and-snow.md.
 
 #include <glm/glm.hpp>
 
@@ -25,9 +25,9 @@ namespace engine::render {
 struct Weather {
     float temperature = 15;  // Degrees Celsius near the ground. Decides rain or snow. [-60, 60].
     float humidity = .5f;    // Relative. The ground dries slowly near 1. [0, 1].
-    float visibility = 0;    // Metres at which a black object keeps 5 % contrast, without rain, snow, dust or the layer
-                             // of fog, at the level of SkyAir::seaLevel. The thicker the air, the lower it lies. 0 leaves
-                             // the air as the sky has it. Else [10, 300000].
+    // Metres at which a black object keeps 5 % contrast, without rain, snow, dust or the layer of fog, at the level of
+    // SkyAir::seaLevel. The thicker the air, the lower it lies. 0 leaves the air as the sky has it. Else [10, 300000].
+    float visibility = 0;
     float fog = 0;           // Extinction per metre inside a layer of fog: 3 / the metres you can see in it. [0, 1].
     float fogTop = 0;        // World Y of the top of that layer.
     float fogFalloff = 10;   // Metres over which its top thins out. Small is a sharp top. [0.1, 10000].
@@ -43,7 +43,8 @@ struct Weather {
     double seconds = 0;      // Time of the weather. It stands still when this does. Within 1000000000 of zero.
     // How far the wind has carried the air since the start, in metres toward X and Z, near the ground and at the
     // clouds. A schedule fills both in, exact for any time, and sets `carried`. Without it the Pipeline adds up the wind
-    // from frame to frame. That never jumps, but a replay that seeks sees other drops.
+    // from frame to frame. That never jumps, and a steady wind shows the same drops at the same time. After a wind that has
+    // changed, a replay that seeks sees other drops.
     glm::dvec2 drift{0};
     glm::dvec2 driftAloft{0};
     bool carried = false;
@@ -248,11 +249,13 @@ struct Flake {
     n.visibility = float(3 / ((n.haze > 0 ? double(n.haze) : clearLoss) + n.fog + n.dust + n.rain + n.snow));
     // Half of the water falls in drops wider than the median one.
     n.fallSpeed = float(detail::mixed(dropSpeed(3.67e-3 / rainSlope(std::max(rain, .1))), flake(w.temperature).fall, share));
-    // Rain needs cloud, and much rain a tall one. The base is where rising air reaches its dew point.
+    // Rain needs cloud, and much rain a tall one. The base is where rising air reaches its dew point. A closed layer of this
+    // thickness leaves the light of real rain at noon: about 13000 lux at half a millimetre an hour, 4000 at ten and 1000 at
+    // fifty.
     n.clouds.base = float(std::clamp(125 * (double(w.temperature) - n.dewPoint), 60., 4000.));
     if (w.precipitation > 0) {
-        n.clouds.cover = float(detail::mixed(.8, 1, detail::ease(0, 4, w.precipitation)));
-        n.clouds.thickness = float(detail::mixed(1200, 9000, detail::ease(0, 30, w.precipitation)));
+        n.clouds.cover = float(detail::mixed(.9, 1, detail::ease(0, .3, w.precipitation)));
+        n.clouds.thickness = float(500 + 189 * std::pow(double(w.precipitation), .723));
     }
     return n;
 }

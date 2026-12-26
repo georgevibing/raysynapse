@@ -1,4 +1,4 @@
-// Rain and snow around the camera. Matches DropFrame in engine/device/weather.hpp. See docs/weather.md.
+// Rain and snow around the camera. Matches DropFrame in engine/device/weather.hpp. See docs/rain-and-snow.md.
 //   csBehind  averages the picture into a few cells, for the light that shines through a drop
 //   csDrops   works out where every drop is now and was when the shutter opened, and how it is lit
 //   vsDrop, psDrop  draw each one as the streak that it leaves while the shutter is open
@@ -224,10 +224,11 @@ void csDrops(uint3 id:SV_DispatchThreadID) {
     hides*=share*(flake?.6+.8*own.z:.25+3.*own.z*own.z*own.z);
     float wide=max(.5*width,(flake?.8:.9)*drops.eye.w*middle.z);
     // The lens is sharp a few metres away. What is nearer covers the width of its opening too, thinly.
-    float blur=.0022*saturate(1.-.16*far);
+    float blur=.006*saturate(1.-.16*far);
     wide=sqrt(wide*wide+blur*blur);
     // Where one stands for many it grows, so that it never hides all of what is behind it.
-    wide=max(wide,(sqrt(2.0227*run*run+3.664*hides/(flake?.85:.7))-1.4222*run)/1.832);
+    float full=(sqrt(2.0227*run*run+3.664*hides/(flake?.85:.7))-1.4222*run)/1.832;
+    wide=max(wide,flake?min(full,1.7*wide):full); // Snow gives up some of it, for flakes as large as coins look false.
     drop.middle=middle;
     drop.along=along;
     drop.hides=hides/(wide*(1.4222*run+.916*wide)); // Over the area of dropShape.
@@ -326,7 +327,7 @@ float4 psDrop(DropVertex i):SV_Target0 {
     [branch] if((i.kind&0x20000u)!=0u) {
         // A clump of crystals has no even outline, and it turns.
         float turn=float(i.kind&0xffu)*(6.2831853/256.)+drops.clock.x*(float((i.kind>>8u)&0xffu)*(1./32.)-4.), around=atan2(place.y,place.x)+turn;
-        place*=1.+.22*sin(2.*around)+.16*sin(3.*around+float(i.kind&15u))+.1*sin(7.*around);
+        place*=1.+.17*sin(2.*around)+.11*sin(3.*around+float(i.kind&15u))+.05*sin(7.*around);
     }
     hides=min(1.,dropShape(place,i.shape.x,i.shape.y)*i.light.w*clear);
     return float4(i.light.rgb*hides,hides);
@@ -368,7 +369,7 @@ float4 psVeil(float4 position:SV_Position):SV_Target0 {
         float sharp=e.w*saturate(.5*(6.2831853*sees/columns-1.5)), thick=e.x*far;
         float wide=min(max(size*(flake?.5+1.3*r.y*r.y:.6+.8*r.y),.7*c.w/sees),.22*column);
         float half=min(run*(flake?1.:.6+.4*(r.x+r.y)),.5*row-wide), strength=flake?.6+.8*r.z:.25+3.*r.z*r.z*r.z;
-        if(e.z>0.) wide=clamp((.6+.6*r.y)*sqrt(1.36*thick*column*row),wide,.3*column); // Flakes nearby are few and large.
+        if(e.z>0.) wide=clamp((.35+1.1*r.y*r.y)*sqrt(1.36*thick*column*row),wide,.35*column); // Flakes nearby are few and large.
         float2 place=float2((a-first-.5)*column-(r.x-.5)*(column-2.*wide),(v-cell-.5)*row-(float((h>>2u)&1023u)*(1./1023.)-.5)*(row-2.*(half+wide)));
         float shown=strength*column*row/(e.y*wide*(1.4222*half+.916*wide)); // Beside the mean of the shell, in the middle of a streak.
         if(flake) sharp*=min(1.,.8/(thick*shown)); // One can hide no more than all. The rest is spread evenly.
