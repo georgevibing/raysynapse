@@ -1,6 +1,7 @@
 // CPU contracts for lightning: the same flashes for the same time, never two within a second, one rise and one fall, a bolt
-// that reaches the ground, light and thunder by distance.
+// that reaches the ground, the settings of its look, light and thunder by distance.
 #include "lightning.hpp"
+#include <array>
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -42,8 +43,22 @@ void settings() {
     rejects("Storm::base", [](auto& s) { s.base = std::numeric_limits<float>::quiet_NaN(); });
     rejects("Storm::top", [](auto& s) { s.top = s.base; });
     rejects("Storm::ground", [](auto& s) { s.ground = 5000; });
-    rejects("Storm::bolts", [](auto& s) { s.bolts = 2; });
-    rejects("Storm::brightness", [](auto& s) { s.brightness = -1; });
+    rejects("Storm::anvil", [](auto& s) { s.anvil = 1e6; });
+    rejects("LightningLook::color", [](auto& s) { s.look.color.g = -1; });
+    rejects("LightningLook::strength", [](auto& s) { s.look.strength = 11; });
+    rejects("LightningLook::bolts", [](auto& s) { s.look.bolts = 2; });
+    rejects("LightningLook::crawlers", [](auto& s) { s.look.crawlers = -1; });
+    rejects("LightningLook::forks", [](auto& s) { s.look.forks = 2; });
+    rejects("LightningLook::line", [](auto& s) { s.look.line = -1; });
+    rejects("LightningLook::width", [](auto& s) { s.look.width = 0; });
+    rejects("LightningLook::glow", [](auto& s) { s.look.glow = 11; });
+    rejects("LightningLook::branches", [](auto& s) { s.look.branches = 4; });
+    rejects("LightningLook::reach", [](auto& s) { s.look.reach = 4; });
+    rejects("LightningLook::crooked", [](auto& s) { s.look.crooked = 3; });
+    rejects("LightningLook::clouds", [](auto& s) { s.look.clouds = -1; });
+    rejects("LightningLook::rain", [](auto& s) { s.look.rain = std::numeric_limits<float>::quiet_NaN(); });
+    rejects("LightningLook::ground", [](auto& s) { s.look.ground = 11; });
+    rejects("LightningLook::duration", [](auto& s) { s.look.duration = .1f; });
     rejects("Storm::count", [](auto& s) { s.count = 0; });
     rejects("Storm::index", [](auto& s) { s.index = 2, s.count = 2; });
 }
@@ -77,7 +92,7 @@ void times() {
     const auto a = flashes(storm(), 0, 100), b = flashes(moved, 0, 100);
     expect(a.size() == b.size() && glm::distance(b[0].place - a[0].place, glm::dvec2(5000, -3000)) < 1e-6, "it moves as a whole");
     for (const auto& f : flashes(storm(), 0, 1000))
-        expect(glm::length(f.place) <= 8000 && f.height > 1200 && f.height < 9000, "inside of the cloud");
+        expect(glm::length(f.place) <= 8000 && (f.kind == FlashKind::crawler ? f.height == 1140 : f.height > 1200 && f.height < 9000), "inside of the cloud, or just below it");
 }
 
 void turns() {
@@ -107,6 +122,9 @@ void ofSky() {
     validateStorm(a), validateStorm(b);
     expect(a.flashRate == 12 && a.centre == glm::dvec2(100, 200) && a.radius == 3000, "where the storm of the sky stands");
     expect(a.ground == -20 && a.base == -20 + sky.clouds.height && a.top == -20 + sky.clouds.ceiling, "between the sea and its top");
+    expect(a.anvil == -20 + sky.clouds.ceiling && glm::dot(a.anvilReach, sky.clouds.wind) > 0, "its anvil spreads where the wind goes");
+    sky.clouds.storms[1].age = .2f, sky.lightning.bolts = .7f;
+    expect(skyStorm(sky, 1).anvil == 0 && skyStorm(sky, 1).look == sky.lightning, "a young one has none, and it looks as the sky says");
     expect(a.index == 0 && b.index == 1 && a.count == 2 && b.count == 2 && a.seed != b.seed, "two that flash take turns");
     for (const std::size_t other : {0u, 2u, 4u})
         expect(skyStorm(sky, other).flashRate == 0 && flashes(skyStorm(sky, other), 0, 600).empty(), "no lightning where there is none");
@@ -114,76 +132,152 @@ void ofSky() {
 }
 
 void glow() {
-    const Flash f{.seed = 3};
     // One way up and one way down: what the rule for people who are sensitive to light asks for.
-    int turns = 0;
-    float last = 0, most = 0;
-    bool up = true;
-    for (int i = 0; i <= 1000; ++i) {
-        const float g = flashGlow(f, i / 1000.);
-        expect(g >= 0 && g <= 1, "between 0 and 1");
-        if ((g > last) != up && g != last)
-            up = !up, ++turns;
-        most = std::max(most, g), last = g;
-    }
-    expect(turns == 1 && most > .95f && last == 0, "one rise and one fall to nothing");
+    for (const auto kind : {FlashKind::bolt, FlashKind::crawler})
+        for (const float duration : {.3f, 1.f, 2.f}) {
+            int turns = 0;
+            float last = 0, most = 0;
+            bool up = true;
+            for (int i = 0; i <= 1000; ++i) {
+                const float g = flashGlow({.kind = kind, .seed = 3}, i / 1000., {.duration = duration});
+                expect(g >= 0 && g <= 1, "between 0 and 1");
+                if ((g > last) != up && g != last)
+                    up = !up, ++turns;
+                most = std::max(most, g), last = g;
+            }
+            expect(turns == 1 && most > .95f && last == 0, "one rise and one fall to nothing within a second");
+        }
+    const Flash f{.kind = FlashKind::bolt, .seed = 3};
+    const auto sum = [&](float duration) {
+        double all = 0;
+        for (int i = 0; i < 1000; ++i)
+            all += flashGlow(f, i / 1000., {.duration = duration}) / 1000;
+        return all;
+    };
+    expect(std::abs(sum(1) - .24) < .02 && sum(.4f) < .5 * sum(1) && sum(2) > 1.4 * sum(1), "a quarter of a second of light, as asked");
     float quick = 0;
     for (int i = 1; i < 1000; ++i)
-        quick = std::max(quick, flashGlow(f, i / 1000., true));
-    expect(quick > .9f && flashGlow(f, -1, true) == 0 && flashGlow(f, 2, true) == 0, "with strokes on request");
+        quick = std::max(quick, flashGlow(f, i / 1000., {.flicker = true}));
+    expect(quick > .9f && flashGlow(f, -1, {.flicker = true}) == 0 && flashGlow(f, 2, {.flicker = true}) == 0, "with strokes on request");
+}
+
+void kinds() {
+    auto s = storm(30);
+    const auto count = [&s] {
+        std::array<double, 3> n{};
+        const auto all = flashes(s, 0, 20000);
+        for (const auto& f : all)
+            n[std::size_t(f.kind)] += 1. / double(all.size());
+        return n;
+    };
+    auto n = count();
+    expect(std::abs(n[1] - .25) < .02 && std::abs(n[2] - .06) < .02, "a quarter strikes the ground and few run along the cloud");
+    s.look.bolts = 0, s.look.crawlers = 1;
+    n = count();
+    expect(n[2] > .999, "crawlers alone");
+    s.look.crawlers = 0;
+    expect(count()[0] > .999, "or none that is seen below the cloud");
 }
 
 void light() {
     auto s = storm(20);
-    s.bolts = 1;
+    s.look.bolts = 1;
     int lit = 0;
     for (int i = 0; i < 6000; ++i) {
         const auto l = flashLights(s, i / 60.);
-        if (l[0].reach > 0) {
+        if (l.intensity > 0) {
             ++lit;
-            expect(l[1].reach > 0 && l[1].position.y < s.base && l[0].position.y > s.base, "one light in the cloud and one below it");
-            expect(l[0].intensity.x > 0 && l[0].intensity.z > l[0].intensity.x, "blueish white");
+            expect(l.base.y == s.base && l.foot.y == s.ground && l.inside[3] == l.base && l.inside[0].y > s.base, "from the cloud to its base and to the ground");
+            expect(std::abs(l.within + l.below - 1) < 1e-5f && l.below > 0, "shares of one light");
         }
     }
     expect(lit > 300 && lit < 3000, "dark most of the time");
-    s.brightness = 0;
+    s.look.bolts = 0;
+    for (int i = 0; i < 6000; ++i)
+        expect(flashLights(s, i / 60.).below == 0, "none below the cloud without a bolt");
+    s.look.strength = 0;
     for (int i = 0; i < 600; ++i)
-        expect(flashLights(s, i / 10.)[0].reach == 0, "a player can switch it off");
+        expect(flashLights(s, i / 10.).intensity == 0, "a player can switch it off");
+}
+
+double bends(const BoltPath& path) {
+    double sum = 0, count = 0;
+    for (std::size_t i = 1; i < path.pieces.size(); ++i) {
+        const auto &a = path.pieces[i - 1], &b = path.pieces[i];
+        if (a.main && b.main && a.to == b.from)
+            sum += std::acos(std::clamp(double(glm::dot(glm::normalize(a.to - a.from), glm::normalize(b.to - b.from))), -1., 1.)), ++count;
+    }
+    return sum * 180 / std::numbers::pi / std::max(1., count);
 }
 
 void path() {
     auto s = storm();
-    s.bolts = 1;
-    for (const auto& f : flashes(s, 0, 600)) {
+    s.look.bolts = 1;
+    std::size_t one = 0, more = 0;
+    double branches = 0, bare = 0, near = 0, wide = 0;
+    for (const auto& f : flashes(s, 0, 3000)) {
+        s.look = {.bolts = 1};
         const auto bolt = boltPath(s, f);
-        expect(bolt.size() > 200 && bolt.size() < 2048, "some hundred pieces: " + std::to_string(bolt.size()));
-        expect(glm::distance(bolt[0].from, glm::vec3(f.place.x, f.height, f.place.y)) < 1, "it begins in the cloud");
-        std::size_t main = 0;
-        double bend = 0;
-        while (main < bolt.size() && bolt[main].main)
-            ++main;
-        expect(std::abs(bolt[main - 1].to.y - s.ground) < 1, "and ends on the ground");
-        for (std::size_t i = 1; i < main; ++i)
-            bend += std::acos(std::clamp(double(glm::dot(glm::normalize(bolt[i].to - bolt[i].from), glm::normalize(bolt[i - 1].to - bolt[i - 1].from))), -1., 1.));
-        bend *= 180 / std::numbers::pi / double(main - 1);
-        expect(bend > 12 && bend < 24, "it bends by about 16 degrees at each step: " + std::to_string(bend));
-        double mean = 0;
-        for (std::size_t i = 0; i < main; ++i)
-            mean += bolt[i].bright / double(main);
-        expect(mean > .7 && mean < 1.3, "the channel is about 1 bright: " + std::to_string(mean));
-        std::size_t ends = 0;
-        for (std::size_t i = main; i < bolt.size(); ++i) {
-            expect(!bolt[i].main && bolt[i].bright < .35f && bolt[i].to.y > s.ground - 1, "branches are faint and stay above the ground");
-            if (i + 1 == bolt.size() || bolt[i + 1].from != bolt[i].to)
-                ++ends, expect(bolt[i].bright < .04f, "and fade away: " + std::to_string(bolt[i].bright));
+        const auto& all = bolt.pieces;
+        expect(all.size() > 60 && all.size() <= 2048, "some hundred pieces: " + std::to_string(all.size()));
+        expect(glm::distance(all[0].from, bolt.inside[0]) < 1 && bolt.inside[0].y > s.base && bolt.base.y == s.base, "it begins in the cloud");
+        int feet = 0;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            expect(all[i].to.y > s.ground - 40 && all[i].bright < 3 && all[i].bright >= 0, "nothing below the ground"); // Small bends at its foot.
+            const bool last = i + 1 == all.size() || all[i + 1].from != all[i].to;
+            if (all[i].main && last && std::abs(all[i].to.y - s.ground) < 1)
+                ++feet;
+            if (!all[i].main && last)
+                expect(all[i].bright < .06f, "branches fade away: " + std::to_string(all[i].bright));
         }
-        expect(ends >= 15, "many of them: " + std::to_string(ends));
-        expect(boltPath(s, f)[main / 2].to == bolt[main / 2].to, "the same path each time");
-        if (f.start > 60)
+        expect(feet >= 1 && feet <= 4 && glm::distance(glm::vec2(bolt.foot.x, bolt.foot.z), glm::vec2(f.place)) < 2 * (s.base - s.ground), "it strikes one place or a few");
+        ++(feet > 1 ? more : one);
+        const double bend = bends(bolt);
+        expect(bend > 10 && bend < 28, "it bends by about 16 degrees at each step: " + std::to_string(bend));
+        expect(boltPath(s, f).pieces[all.size() / 2].to == all[all.size() / 2].to, "the same path each time");
+        // What the game chooses.
+        const auto far = [&](const BoltPath& p) {
+            double sum = 0;
+            for (const auto& piece : p.pieces)
+                sum += piece.main ? 0 : glm::distance(piece.from, piece.to);
+            return sum;
+        };
+        branches += far(bolt);
+        s.look.branches = 0;
+        bare += far(boltPath(s, f));
+        s.look.branches = 1, s.look.reach = .4f;
+        near += far(boltPath(s, f));
+        s.look.reach = 2;
+        wide += far(boltPath(s, f));
+        s.look = {.bolts = 1, .crooked = 0};
+        expect(bends(boltPath(s, f)) < 1, "straight without bends");
+        s.look.crooked = 1.8f;
+        expect(bends(boltPath(s, f)) > 1.4 * bend, "and sharper with more");
+        s.look = {.bolts = 1, .branches = 3, .reach = 3, .crooked = 2};
+        expect(boltPath(s, f).pieces.size() <= 2048, "never too many");
+        if (one + more >= 200)
             break;
     }
-    s.bolts = 0;
-    expect(boltPath(s, flashes(s, 0, 600)[0]).empty(), "no channel for a flash in the cloud");
+    expect(float(more) > .3f * float(one + more) && float(more) < .5f * float(one + more), "four in ten strike several places: " + std::to_string(more));
+    expect(branches > 0 && bare == 0 && near < .7 * branches && wide > 1.2 * branches, "as many branches as asked, and as long");
+
+    s = storm(), s.look = {.bolts = 0, .crawlers = 1};
+    s.anvil = 9000, s.anvilReach = {30000, 0};
+    for (const auto& f : flashes(s, 0, 600)) {
+        const auto crawler = boltPath(s, f);
+        double far = 0;
+        float late = 0;
+        for (const auto& p : crawler.pieces) {
+            expect(p.to.y > 5500 && p.to.y < 9000, "below the anvil: " + std::to_string(p.to.y));
+            far = std::max(far, double(glm::distance(p.to, crawler.pieces[0].from))), late = std::max(late, p.after);
+        }
+        expect(far > 1500 && far < 14000 && late > .03f && late < .8f, "kilometres long, and it takes time to get there: " + std::to_string(far));
+        expect(crawler.pieces.size() > 60 && crawler.pieces.size() <= 2048 && crawler.base == crawler.foot, "it stays up there");
+    }
+    s.look = {.bolts = 0, .crawlers = 0};
+    for (const auto& f : flashes(s, 0, 600))
+        for (const auto& p : boltPath(s, f).pieces)
+            expect(p.to.y > s.base - 1000 && p.to.y < s.top + 500, "a flash inside stays inside, but for some of its branches");
 }
 
 void sound() {
@@ -212,6 +306,7 @@ int main() {
     turns();
     ofSky();
     glow();
+    kinds();
     light();
     path();
     sound();

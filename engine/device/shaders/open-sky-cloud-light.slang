@@ -28,7 +28,7 @@ struct CloudLamp {
     float4 trace;     // Traced pixels across and down, place of the sample in its pixel.
     float4 rebuilt;   // Rebuilt pixels across and down, pixels of the view that one is wide, rays that history holds or 0 for none.
     float4 depth;     // Turns the depth buffer into metres along the axis, as volume-draw.slang.
-    float4 flash[2];  // Places of lightning, kilometres. w: reach of its light, or 0.
+    float4 flash[6];  // Stretches of lightning, kilometres. Mirrors gpu::detail::FlashPlaces. All w are 0 without any.
 };
 [[vk::binding(10,0)]] ConstantBuffer<CloudLamp> lamp : register(b2);
 
@@ -69,6 +69,25 @@ float cloudGlow(CloudLook look,float deep,float all,float slope,float rise) {
 }
 // Share of the light from above in what reaches a place from above and from below.
 float cloudOpen(float up,float down) { return (down+5.9)/(up+down+11.8); }
+
+#if defined(MARCH) || defined(WHOLE) || defined(SHAFTS)
+#include "open-sky-flash.slang"
+bool flashes() { return lamp.flash[0].w+lamp.flash[4].w>0.; }
+// What a place on a cloud sends toward the eye of the light of a flash of one unit. fold: as CloudHere. What lies between
+// the place and the channel holds it back, so folds and layers in front stay dark, and thin places glow.
+float cloudFlash(float3 q,float fold) {
+    FlashFall f=flashFall(q,lamp.flash,.02);
+    const int steps=6; float far=min(f.away,4.), deep=0.;
+    [loop] for(int i=0;i<steps;++i) {
+        float a=float(i)/steps, b=float(i+1)/steps; a*=a*far; b*=b*far;
+        deep+=cloudCoarse(q+f.to*(.5*(a+b)))*(b-a);
+    }
+    // Light that has turned very often gets through by one over the depth. Yet nothing is lost in a cloud: what does not
+    // come out here comes out where less lies in between. So the depth counts beside that of ordinary cloud.
+    float turned=min(1.3,(1.+5.*f.away)/(1.+.11*deep)), within=saturate(.05*deep);
+    return f.light*turned*lerp(1.,lerp(1.5,.6,fold),within)*exp(-f.away/8.)*(.5/SKY_PI);
+}
+#endif
 
 // The light volume: x own depth toward the light, y own depth away from it, z cloudOpen, w what other clouds leave.
 float3 depthsPlace(float3 air,int level,out float edge) {

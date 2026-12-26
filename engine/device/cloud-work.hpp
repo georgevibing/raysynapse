@@ -20,9 +20,9 @@ struct alignas(16) CloudLamp {
     glm::vec4 trace{0};                // Traced pixels across and down, place of the sample in its pixel.
     glm::vec4 rebuilt{0};              // Rebuilt pixels across and down, pixels of the view that one is wide, rays that history holds.
     glm::vec4 depth{0};                // Turns the depth buffer into metres along the axis.
-    std::array<glm::vec4, 2> flash{};
+    std::array<glm::vec4, 6> flash{}; // Lightning now, as FlashPlaces::places in open-sky-bolt.hpp.
 };
-static_assert(sizeof(CloudLamp) == 224);
+static_assert(sizeof(CloudLamp) == 288);
 
 // The clouds themselves. Mirrors CloudFrame in the shaders.
 struct alignas(16) CloudFrame {

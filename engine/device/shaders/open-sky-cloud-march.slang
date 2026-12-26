@@ -107,7 +107,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
     CloudLook look=cloudLook(c);
     float2 l=cloudLevels();
     float left=1., t=span.x, first=1e4, weights=0., places=0., flash=0.;
-    float3 light=0, behind=0, source=0; float flare=0., since=0.;
+    float3 light=0, behind=0, source=0; float flare=0., since=0., aged=1.;
     float coarse=foot*max(1.,lamp.rebuilt.x/lamp.trace.x); // As far as rays lie apart.
     int live=int(lamp.march.w), used=0;
     // Rays of a group wait for each other, so the way to a cloud and the way through it have loops of their own.
@@ -155,7 +155,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             float w=left*opaque; weights+=w; places+=w*s;
             left*=1.-opaque;
             // What adds little takes the light of the step before it.
-            since+=w;
+            since+=w; aged+=w;
             if(since<.08 && weights>w) { light+=w*source; flash+=w*flare; continue; }
             since=0.;
             float deep=0., at=0., fine=0., middle=0.;
@@ -183,11 +183,8 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             behind=beam;
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
             source+=lerp(skylightAt(1,k),skylightAt(0,k),around.z);
-            light+=w*source; flare=0.;
-            [branch] if(lamp.flash[0].w+lamp.flash[1].w>0.) [unroll] for(int k=0;k<2;++k) {
-                float3 to=lamp.flash[k].xyz-q; float square=dot(to,to);
-                if(lamp.flash[k].w>0.) flare+=exp(-sqrt(square)/lamp.flash[k].w)/(square+.04)*(.5/SKY_PI);
-            }
+            light+=w*source;
+            [branch] if(aged>.25 && flashes()) { flare=cloudFlash(q,here.fold); aged=0.; }
             flash+=w*flare;
         }
     }
@@ -348,13 +345,13 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
     int2 middle=int2(floor(at+.5)), end=int2(lamp.trace.xy)-1;
     float2 off=at-float2(middle);
     float4 soft=0, mean=0, second=0, low=1e9, high=-1e9;
-    float known=0., weight=0., place=0., opaque=0., first=1e4, flash=0., open=1e4;
+    float known=0., weight=0., place=0., opaque=0., first=1e4, flash=0., even=0., open=1e4;
     [loop] for(int k=0;k<9;++k) {
         int2 d=int2(k%3,k/3)-1; int3 p=int3(clamp(middle+d,0,end),0);
         float4 c=trace.Load(p), q=tracePlaces.Load(p);
         if(q.w<=0.) continue;
         float2 far=max(0.,1.-abs(off-float2(d))); float w=far.x*far.y+1e-4;
-        soft+=c*w; flash+=q.z*w; weight+=w;
+        soft+=c*w; flash+=q.z*w; even+=q.z; weight+=w;
         mean+=c; second+=c*c; low=min(low,c); high=max(high,c); known+=1.;
         float o=1.-c.a; place+=o*q.x; opaque+=o; first=min(first,q.y); open=min(open,q.x);
     }
@@ -362,8 +359,9 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
         cloudsOut.Store(id.xy,float4(0,0,0,1)); cloudPlacesOut.Store(id.xy,float4(1e3,1e4,0,0));
         return;
     }
-    soft/=weight; flash/=weight; mean/=known; second=sqrt(max(0.,second/known-mean*mean));
+    soft/=weight; mean/=known; second=sqrt(max(0.,second/known-mean*mean));
     place=opaque>.001 ? place/opaque : open;
+    flash=lerp(flash/weight,even/known,saturate(1.5*mean.a)); // No history makes thin clouds smooth in its light.
     // Where the ray of this frame went through this very pixel, and how much it counts.
     float2 beside=max(0.,1.-abs(off*across)); float hit=beside.x*beside.y;
     if(tracePlaces.Load(int3(clamp(middle,0,end),0)).w<=0.) hit=0.;

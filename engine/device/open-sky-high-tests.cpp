@@ -147,28 +147,47 @@ void maps() {
 
 void bolts() {
     Storm s;
-    s.flashRate = 30, s.bolts = 1;
+    s.flashRate = 30, s.look.bolts = 1;
     const glm::dvec3 eye{4e5, 60, -4e5};
     s.centre = {eye.x + 5000, eye.z};
     std::size_t lit = 0, frames = 0;
     for (; frames < 1200; ++frames) {
         const auto lines = gpu::boltPieces(s, double(frames) / 30, eye);
         lit += !lines.empty();
-        const auto light = flashLights(s, double(frames) / 30)[0];
-        expect(lines.empty() || light.reach > 0, "no bolt without its light");
-        // The line goes sooner than the light, but not while it is bright: half of it is .5 times flashCandela.
-        expect(!lines.empty() || light.reach == 0 || light.intensity.y < .02 * flashCandela, "a bolt while its light is bright");
+        const auto light = flashLights(s, double(frames) / 30);
+        const auto places = gpu::flashPlaces(s, double(frames) / 30, -100);
+        expect(lines.empty() || light.intensity > 0, "no bolt without its light");
+        // The line goes sooner than the light, but not while it is bright.
+        expect(!lines.empty() || light.intensity < .02 * flashCandela, "a bolt while its light is bright");
+        expect((places.color.y > 0) == (light.intensity > 0) && (places.places[0].w > 0) == (light.intensity > 0), "and light for the clouds");
+        if (light.intensity > 0)
+            expect(std::abs(places.places[5].y - .001f * (light.foot.y + 100)) < 1e-4f && std::abs(3 * places.places[0].w + places.places[4].w - 1) < 1e-5f, "kilometres above the sea, shares of one");
         expect(lines.size() <= gpu::boltMost, "within the buffer");
         for (const auto& l : lines) {
-            expect(std::abs(l.from.x) < 20000 && l.from.y + eye.y < s.base + 160 && l.to.w > 0, "near the camera, below the cloud, and bright");
-            if (l.from.y + eye.y > s.base + 160)
-                return;
+            expect(std::abs(l.from.x) < 24000 && l.from.y + eye.y < s.top && l.light.y > 0 && l.from.w != 0, "near the camera, below the top, and bright");
         }
     }
     expect(lit > 100 && lit < frames, "it comes and goes");
-    s.bolts = 0;
+    // What the game chooses: no line, no glow, no light on clouds.
+    const auto lines = [&] {
+        std::array<double, 2> sum{};
+        for (int f = 0; f < 600; ++f)
+            for (const auto& l : gpu::boltPieces(s, f / 30., eye))
+                sum[l.from.w < 0] += l.light.y;
+        return sum;
+    };
+    const auto common = lines();
+    s.look.glow = 0;
+    expect(common[1] > 0 && lines()[1] == 0 && std::abs(lines()[0] / common[0] - 1) < 1e-6, "without glow");
+    s.look.line = 0;
+    expect(lines()[0] == 0, "without a line");
+    s.look.clouds = 0;
     for (int f = 0; f < 600; ++f)
-        expect(gpu::boltPieces(s, f / 30., eye).empty(), "none for flashes inside a cloud");
+        expect(gpu::flashPlaces(s, f / 30., 0).color == glm::vec4(0), "without light on clouds");
+    s.look = {.color = {4, 1, .2f}};
+    for (int f = 0; f < 600; ++f)
+        if (const auto c = gpu::flashPlaces(s, f / 30., 0).color; c.y > 0)
+            expect(c.x > 2 * c.z, "orange lightning");
 }
 
 void rain() {

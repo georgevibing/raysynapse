@@ -24,7 +24,7 @@ BoltCorner vsOpenBolts(uint id:SV_VertexID,uint number:SV_InstanceID) {
 struct BoltResult { float4 hdr:SV_Target0; };
 BoltResult psOpenBolts(BoltCorner i) {
     float2 uv=(i.position.xy-sky.jitter.xy)*sky.screen.zw;
-    float seen=boltSeen(clouds.SampleLevel(smooth,uv,0),places.SampleLevel(smooth,uv,0),i.far);
+    float seen=boltSeen(clouds,places,smooth,uv,i.far,i.light.w);
     BoltResult o;
     o.hdr=float4(min(skyColour(i.light.rgb)*(boltShape(i.position.xy,i.ends,i.light.w)*seen*sky.clock.w*frame.reserved[1].w),60000.),0);
     return o;
