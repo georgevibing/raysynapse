@@ -80,10 +80,10 @@ float3 airUnder(float h,float2 eye,float3 d,float end,float less,inout float3 op
         float shade=0.;
         [loop] for(int k=0;k<looks;++k) {
             float s=lerp(a,b,(k+.5)/looks), up=skyHeight(h,d.y,s);
-            shade+=cloudShade(float3(eye.x+d.x*s,up,eye.y+d.z*s),lerp(1.,skylight[17].x,1.-smoothstep(l.x,l.y,up)))/looks;
+            shade+=cloudShade(float3(eye.x+d.x*s,up,eye.y+d.z*s),lerp(1.,skylight[17].w,1.-smoothstep(l.x,l.y,up)))/looks;
         }
         float under=1.-smoothstep(l.x,l.y,skyHeight(h,d.y,.5*(a+b)));
-        skyShade=shade-less; skyPass=lerp(1.,skylight[16].w,under)-less; skyGrey=skylight[16].rgb*under;
+        skyShade=shade-less; skyPass=lerp(1.,skylight[16].w,under)-less; skyGrey=lerp(skylight[17].rgb,skylight[16].rgb,under);
         airOnward(h,d,p,a,b,air,open);
     }
     return air;
@@ -92,6 +92,7 @@ float3 airUnder(float h,float2 eye,float3 d,float end,float less,inout float3 op
 // a shaft of shade. Gaps between clouds get it, and nothing in front of land, whose air knows the shade already.
 float3 cloudShafts(float h,float2 eye,float3 d,float end) {
     if(end<=0. || skyGround(h,d.y)>0.) return 0;
+    end=max(end,min(24./max(.16,d.y),150.)); // Clouds light the air high above them too.
     float3 open=1., c=airUnder(h,eye,d,end,1.,open);
     return sky.clock.w*float3(dot(sky.colour[0].rgb,c),dot(sky.colour[1].rgb,c),dot(sky.colour[2].rgb,c));
 }
@@ -174,7 +175,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             float k=saturate((q.y-l.x)/(l.y-l.x));
             float tilt=clamp(((sky.ground.w+h)*lamp.toLight.y+s*c)/(sky.ground.w+q.y),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w)*beyond.w;
-            source=beam*cloudGlow(look,own,all,slope,here.kind,abs(tilt));
+            source=beam*cloudGlow(look,own,all,slope,abs(tilt));
             behind=beam;
             // Sky and land light a cloud from everywhere, so only creases stay darker, where it is thick.
             float seen=lerp(1.,lerp(CREASE,1.15,here.fold),saturate(all/12.));
