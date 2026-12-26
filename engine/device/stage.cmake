@@ -168,6 +168,11 @@ function(engine_stage_sky target)
     engine_stage_shaders(${target} engine-sky-shaders)
 endfunction()
 
+# A sky from sun and air. Pair with Quality::openSky and the photometric programs. See docs/open-sky.md.
+function(engine_stage_open_sky target)
+    _engine_stage_folder(${target} engine-open-sky-shaders)
+endfunction()
+
 # Screen-space reflections. Pair with Quality::screenReflections and engine_stage_photometric.
 # See docs/reflections.md.
 function(engine_stage_reflections target)

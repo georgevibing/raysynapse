@@ -1246,6 +1246,23 @@ void Pipeline::checkShaders(const render::Scene& scene) const {
     detail::checkShaders(scene, shaderCount);
 }
 
+Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, float eye, unsigned target) {
+    activeSky.asked = activeSky.tier = effects.openSky.tier;
+    if (!effects.openSky.enabled()) {
+        activeSky.light = {};
+        return given;
+    }
+    // Every view of a frame has the sun of the window, or shadow pages that they share would differ.
+    const bool window = target == UINT32_MAX;
+    if (window || !skyWindow)
+        skyEye = eye;
+    skyWindow |= window;
+    activeSky.light = render::openSkyLight(effects.openSky, skyEye);
+    auto lighting = given;
+    lighting.direction = activeSky.light.direction;
+    lighting.radiance = activeSky.light.radiance;
+    return lighting;
+}
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
     detail::validateResolve(customResolve, effects);
@@ -1282,6 +1299,8 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     if (lighting.fogDensity > 0 && (!photometric || atmosphereHeight > 0))
         throw std::invalid_argument("Simple fog requires photometric rendering without atmosphere");
     detail::validateFog(effects.fog);
+    if (effects.openSky.enabled())
+        render::validateOpenSky(effects.openSky);
     detail::validateOutlines(effects.outlines, effects.outlineMargin);
     detail::validateCutaways(effects.cutaways);
     if (screenReflections)
@@ -1605,6 +1624,13 @@ void validateQuality(const Quality& quality) {
         if (!quality.photometric)
             throw std::invalid_argument("Atmospheric scattering requires the photometric pipeline");
         render::atmosphere::validate(*quality.atmosphere);
+    }
+    if (quality.openSky) {
+        if (!quality.photometric || quality.tracing != Tracing::raster)
+            throw std::invalid_argument("Quality::openSky requires Quality::photometric and Tracing::raster");
+        if (quality.sky || quality.atmosphere)
+            throw std::invalid_argument(std::string("Quality::openSky draws the sky itself. Leave out Quality::") +
+                                        (quality.sky ? "sky" : "atmosphere"));
     }
     if (quality.sky) {
         if (!quality.photometric || quality.tracing != Tracing::raster || !quality.environment)

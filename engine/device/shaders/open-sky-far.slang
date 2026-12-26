@@ -4,11 +4,10 @@
 #include "open-sky-air.slang"
 #include "fog.slang"
 
-struct AirParts {
-    uint4 at[2]; // Where the parts of the volume begin, for its header.
-    uint4 shape; // Bits of the parts, 1 where no fog writes the first word, columns across, slices.
+struct AirFar {
+    uint4 shape; // Where it begins, columns across, slices, 0.
 };
-[[vk::binding(7,0)]] ConstantBuffer<AirParts> parts : register(b1);
+[[vk::binding(7,0)]] ConstantBuffer<AirFar> far : register(b1);
 [[vk::binding(8,0)]] RWStructuredBuffer<uint2> airOut : register(u0);
 
 // Each column goes from the eye outward. The far side of slice i lies at reach*((i+1)/slices)^2 of axial depth, as
@@ -16,13 +15,8 @@ struct AirParts {
 // the ground: below the sea the air stays as dense as at the sea.
 [numthreads(8,8,1)]
 void csFar(uint3 id:SV_DispatchThreadID) {
-    uint n=parts.shape.z, slices=parts.shape.w, at=parts.at[0].x;
+    uint at=far.shape.x, n=far.shape.y, slices=far.shape.z;
     if(all(id.xy==0u)) {
-        if(parts.shape.y!=0u) airOut[0]=uint2(parts.shape.x,0u);
-        airOut[4]=parts.at[0].xy;
-        airOut[5]=parts.at[0].zw;
-        airOut[6]=parts.at[1].xy;
-        airOut[7]=parts.at[1].zw;
         airOut[at]=uint2(asuint(.001/sky.shell.z),n);
         airOut[at+1u]=uint2(slices,0u);
     }
