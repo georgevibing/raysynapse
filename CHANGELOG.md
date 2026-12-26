@@ -6,6 +6,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Commands for you and your AI agent](docs/agents.md) in the npm package. `npx raysynapse new` makes a small game that already looks good. `shot` plays a page without a window, takes pictures and names errors, things that float and pictures without contrast. `docs` searches the guides and every setting offline. `model` measures a model file, and `init` tells the agents of a project about all this.
+- [TypeScript recipes](docs/typescript-recipes.md), each one played by a test: glowing signs, wet streets, shapes, textures and sounds made in code, a first-person camera, picking and menus.
+- [Make it look good](docs/look.md), ten steps and eight looks from golden hour to fog. The starter of the npm package has them in `src/look.ts`.
+- `./dev check` and `./dev shot` say what a picture is like: `light` has its brightness in numbers and `hints` what looks wrong. See [command output](docs/agent-json.md).
 - [Ray-traced shadows](docs/ray-traced-shadows.md) for the sun and up to four lamps, on Windows with a card that can trace rays. They have the exact shape of what throws them, down to the holes in a leaf, and edges that grow softer with distance. `Quality::rayShadows` reserves them and `Effects::rayShadows` draws them. Everywhere else the same request draws the shadow maps, and `Pipeline::rayShadows()` says why.
 - [Fly and swim](docs/flying.md). Birds, drones and fish find a short way through the air or the water of your level, around roofs, through windows and past each other, by the hundred. The same calls as for people on the ground, in C++ and in [TypeScript](docs/typescript.md#find-the-way).
 - [Jump down, across and up](docs/navigation.md#jump-down-across-and-up). Say how far your characters can jump, and the map finds every ledge, gap and crate where that leads somewhere.
@@ -17,12 +21,17 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- **TypeScript games look different.** The exposure adapts to bright and dark places, and from `medium` up light bounces off walls and floors, as in the C++ starter. To keep the old picture give `createRenderer` `pipeline: { diffuseGrid: false }` and `effects: { exposure: { mode: 'manual' } }`. A game that sets `lighting.exposure` keeps its fixed exposure.
+- The notes for agents in a new C++ game are half as long. The formats of answers and state files have [a page of their own](docs/agent-json.md).
+- Errors of the TypeScript package name what there is: the material names of a model, the options of a setting, and the vertex and the number that a mesh cannot have.
 - Animated models cost less to pose. A frame poses the vertices that its view and its shadows draw, and a body that nothing draws costs only its joints. [Import a model again](docs/lod.md#cost) to get all of it. The picture stays the same.
 - `virtualGeometry().waiting` no longer says 0 while pieces are still on their way: not before the first answer of a view, not in a frame of a browser without an answer, and not when a second view has all it needs.
 - On Direct3D 12 a graphics card without free memory for [virtual geometry](docs/virtual-geometry.md#when-it-fails) or [occlusion culling](docs/culling.md#when-it-fails) draws the picture without them. `reason` says so, and they come back once there is room. A pipeline used to stop for good.
 
 ### Fixed
 
+- Bounce light in the TypeScript package. `pipeline: { diffuseGrid: true }` stopped with `own is not a function`.
+- Automatic exposure in the TypeScript package never moved, because nothing told it how much time had passed.
 - The guides had wrong browser times for [virtual geometry](docs/virtual-geometry.md#cost) and [hidden objects](docs/culling.md#cost), because our clock counted waits of the browser. Virtual geometry takes longer on the graphics card than detail levels in some views there, and hidden objects save more than we said. [The new times](docs/progress.md#time-a-browser-without-its-waits).
 - A renderer that closes in a browser gives its graphics memory back at once. A game that starts its renderer again for every level could fill the graphics card before the browser cleaned up. The same goes for what a larger window or a scene that grows replaces.
 - A monitor or a rear mirror no longer changes the detail in the main picture. Each [render target](docs/display.md) now remembers for itself which [simpler versions](docs/lod.md) it drew last.
