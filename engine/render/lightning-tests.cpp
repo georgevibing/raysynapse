@@ -131,11 +131,12 @@ void path() {
         for (std::size_t i = 1; i < main; ++i)
             bend += std::acos(std::clamp(double(glm::dot(glm::normalize(bolt[i].to - bolt[i].from), glm::normalize(bolt[i - 1].to - bolt[i - 1].from))), -1., 1.));
         bend *= 180 / std::numbers::pi / double(main - 1);
-        expect(bend > 10 && bend < 30, "it bends by about 16 degrees at each step: " + std::to_string(bend));
+        expect(bend > 12 && bend < 24, "it bends by about 16 degrees at each step: " + std::to_string(bend));
         for (std::size_t i = main; i < bolt.size(); ++i)
             expect(bolt[i].bright < .35f && bolt[i].to.y > s.ground - 1, "branches are faint and end in the air");
         expect(boltPath(s, f)[main / 2].to == bolt[main / 2].to, "the same path each time");
-        break;
+        if (f.start > 60)
+            break;
     }
     s.bolts = 0;
     expect(boltPath(s, flashes(s, 0, 600)[0]).empty(), "no channel for a flash in the cloud");

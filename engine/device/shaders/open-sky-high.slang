@@ -259,15 +259,18 @@ HighDrops highMiddleAt(HighRay r) {
         float level=log2(max(1.,(foot+.9*through/steps)*(size.x/scale)));
         // The finest detail is the same for all of the ray. Repeated at each step it would draw stripes.
         float fine=.8*cells.SampleLevel(wrap,at,log2(max(1.,foot*(size.x/scale)))).b-.14;
-        float most=0., sum=0.;
+        float most=0., sum=0., weights=1e-6;
         [unroll] for(int i=0;i<steps;++i) {
             float k=(i+.5)/steps*2.-1., y=o.mu>0. ? k : -k; // -1 at the bottom of the layer, 1 at its top.
             float own=highLump(cells.SampleLevel(wrap,at+along*k,level),share);
             own=saturate(own-(1.-own)*fine);                // Eats the rims and leaves the middle whole.
             // Flatter below and rounder above, with soft edges wider than a step.
             float here=own*own*own*smoothstep(-.42,.42,(y>0. ? own : .8*own)-abs(y));
-            sum+=here; most=max(most,own);
+            sum+=here;
+            // Close to the largest of them. The largest itself would leave a ridge for each step.
+            float w=own*own*own*own; most+=w*own; weights+=w;
         }
+        most/=weights;
         o.deep+=3.*full/o.slope*sum/steps; o.whole+=full*most*most;
         // The side of the lump that is turned to the sun, by how much thicker the layer is a little closer to it.
         [branch] if(sum>0.) {

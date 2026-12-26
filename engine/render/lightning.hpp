@@ -130,35 +130,6 @@ inline void validateStorm(const Storm& s) {
 }
 
 // ---------------------------------------------------------------------------
-// Light
-
-// A light in the air, to add to clouds, haze and ground.
-struct FlashLight {
-    glm::vec3 position{0};    // World metres.
-    float reach = 0;          // Metres of cloud that shine by themselves. 0: this light is off.
-    glm::vec3 intensity{0};   // Candela in linear sRGB. A face at d metres that is turned to it gets intensity/d^2 lux.
-};
-// Candela of a common flash at its brightest. It gives as much light as a first stroke, 28 million lumen seconds, over the
-// quarter of a second that flashGlow takes.
-inline constexpr float flashCandela = 9e6f;
-// The flash of a moment: its part inside the cloud and, for one that strikes, the channel below. Never more than two.
-[[nodiscard]] inline std::array<FlashLight, 2> flashLights(const Storm& s, double seconds) {
-    std::array<FlashLight, 2> lights{};
-    for (const auto& f : flashes(s, seconds - detail::flashLong, seconds)) {
-        const float glow = s.brightness * f.strength * flashGlow(f, seconds - f.start, s.flicker);
-        if (!(glow > 1e-4f))
-            continue;
-        const glm::vec3 color = glm::vec3(.90f, .99f, 1.40f) * (flashCandela * glow); // As 9000 kelvin.
-        const glm::vec2 place(f.place);
-        lights = {}; // The later one, if two of them touch.
-        lights[0] = {{place.x, f.height, place.y}, f.reach, color * (f.bolt ? .4f : 1.f)};
-        if (f.bolt)
-            lights[1] = {{place.x, .5f * (s.ground + s.base), place.y}, .25f * (s.base - s.ground), color * .6f};
-    }
-    return lights;
-}
-
-// ---------------------------------------------------------------------------
 // The bolt
 
 // A straight piece of a bolt, world metres.
@@ -166,7 +137,7 @@ struct BoltPiece {
     glm::vec3 from{0}, to{0};
     float bright = 1; // Beside the main channel.
 };
-// The path of a flash that strikes the ground: about a hundred steps of 50 metres down and up to twelve branches that end
+// The path of a flash that strikes the ground: about a hundred steps of 40 metres down and up to twelve branches that end
 // in the air. It stays the same as long as it shines, relative to the storm. Empty for a flash inside a cloud.
 [[nodiscard]] inline std::vector<BoltPiece> boltPath(const Storm& s, const Flash& f) {
     std::vector<BoltPiece> pieces;
@@ -177,11 +148,11 @@ struct BoltPiece {
     // A line that is broken in the middle again and again, always by the same share of its length: as crooked near as far.
     const auto broken = [&](glm::vec3 a, glm::vec3 b) {
         std::vector<glm::vec3> line{a, b};
-        while (glm::distance(line[0], line[1]) > 60 && line.size() < 200) {
+        while (glm::distance(line[0], line[1]) > 45 && line.size() < 200) {
             std::vector<glm::vec3> finer;
             for (std::size_t i = 0; i + 1 < line.size(); ++i) {
                 finer.push_back(line[i]);
-                finer.push_back(.5f * (line[i] + line[i + 1]) + side() * (.21f * glm::distance(line[i], line[i + 1])));
+                finer.push_back(.5f * (line[i] + line[i + 1]) + side() * (.15f * glm::distance(line[i], line[i + 1])));
             }
             finer.push_back(line.back());
             line = std::move(finer);
@@ -198,13 +169,15 @@ struct BoltPiece {
     };
     add(line, 1, 1);
     const int branches = 6 + int(dice() * 7);
+    const float hidden = std::max(.02f, (f.height - s.base) / fall - .04f); // Share of the way that lies in the cloud.
     for (int b = 0; b < branches; ++b) {
-        // More of them leave high up, and those are longer.
-        const double down = .1 + .75 * dice() * dice();
+        // From just inside the cloud down to near the ground. The high ones are longer.
+        const double down = glm::mix(double(hidden), .88, std::pow(dice(), 1.3));
         const auto at = std::size_t(down * double(line.size() - 1));
-        const float length = fall * float((.08 + .3 * dice()) * (1 - down));
-        glm::vec3 out = side();
-        out.y = -.9f - .8f * float(dice());
+        const float length = fall * float((.12 + .4 * dice()) * (1 - down));
+        // Away from the channel by 30 to 60 degrees.
+        const double turn = 2 * std::numbers::pi * dice(), wide = .6 + 1.1 * dice();
+        const glm::vec3 out(float(wide * std::cos(turn)), -1, float(wide * std::sin(turn)));
         const glm::vec3 a = line[at], tip = a + glm::normalize(out) * std::min(length, .8f * (a.y - s.ground));
         const auto branch = broken(a, tip);
         const float bright = float(.1 + .2 * dice());
@@ -217,6 +190,43 @@ struct BoltPiece {
         }
     }
     return pieces;
+}
+
+// ---------------------------------------------------------------------------
+// Light
+
+// A light in the air, to add to clouds, haze and ground.
+struct FlashLight {
+    glm::vec3 position{0};    // World metres.
+    float reach = 0;          // Metres of cloud that shine by themselves. 0: this light is off.
+    glm::vec3 intensity{0};   // Candela in linear sRGB. A face at d metres that is turned to it gets intensity/d^2 lux.
+};
+// Candela of a common flash at its brightest. It gives as much light as a first stroke, 28 million lumen seconds, over the
+// quarter of a second that flashGlow takes.
+inline constexpr float flashCandela = 9e6f;
+// The flash of a moment: its part inside the cloud and, for one that strikes, the channel below. Never more than two, and
+// both of the same intensity.
+[[nodiscard]] inline std::array<FlashLight, 2> flashLights(const Storm& s, double seconds) {
+    std::array<FlashLight, 2> lights{};
+    for (const auto& f : flashes(s, seconds - detail::flashLong, seconds)) {
+        const float glow = s.brightness * f.strength * flashGlow(f, seconds - f.start, s.flicker);
+        if (!(glow > 1e-4f))
+            continue;
+        const glm::vec3 color = glm::vec3(.90f, .99f, 1.40f) * (flashCandela * glow); // As 9000 kelvin.
+        const glm::vec2 place(f.place);
+        lights = {}; // The later one, if two of them touch.
+        lights[0] = {{place.x, f.height, place.y}, f.reach, color * (f.bolt ? .5f : 1.f)};
+        if (f.bolt) {
+            // On the channel, half way down from the cloud.
+            const float half = .5f * (s.ground + s.base);
+            glm::vec3 at(place.x, s.ground, place.y);
+            for (const auto& p : boltPath(s, f))
+                if (p.bright == 1 && std::abs(p.from.y - half) < std::abs(at.y - half))
+                    at = p.from;
+            lights[1] = {at, .25f * (s.base - s.ground), color * .5f};
+        }
+    }
+    return lights;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,8 @@
 // CPU contracts for the high clouds: messages of their settings, the packed constants, drift without a jump and the
 // order in which their maps are made.
+#include "open-sky-bolt.hpp"
 #include "open-sky-high.hpp"
+#include "open-sky-rain.hpp"
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -139,10 +141,56 @@ void maps() {
     const auto step = gpu::highStep(gpu::highFrame(s, gpu::skyFrame(s)), {gpu::HighMap::cells, 0, 256, 0, 256}, 5);
     expect(step.bake == glm::vec4(256, 0, 256, 5), "the part and the seed");
 }
+
+void bolts() {
+    Storm s;
+    s.flashRate = 30, s.bolts = 1;
+    const glm::dvec3 eye{4e5, 60, -4e5};
+    s.centre = {eye.x + 5000, eye.z};
+    std::size_t lit = 0, frames = 0;
+    for (; frames < 1200; ++frames) {
+        const auto lines = gpu::boltPieces(s, double(frames) / 30, eye);
+        lit += !lines.empty();
+        expect(lines.empty() == (flashLights(s, double(frames) / 30)[0].reach == 0), "a bolt whenever its light is there");
+        expect(lines.size() <= gpu::boltMost, "within the buffer");
+        for (const auto& l : lines) {
+            expect(std::abs(l.from.x) < 20000 && l.from.y + eye.y < s.base + 500 && l.to.w > 0, "near the camera, below the cloud, and bright");
+            if (l.from.y + eye.y > s.base + 500)
+                return;
+        }
+    }
+    expect(lit > 100 && lit < frames, "it comes and goes");
+    s.bolts = 0;
+    for (int f = 0; f < 600; ++f)
+        expect(gpu::boltPieces(s, f / 30., eye).empty(), "none for flashes inside a cloud");
+}
+
+void rain() {
+    gpu::RainFall r;
+    r.windAloft = {13, 0}, r.base = 1500, r.speed = 6.5f;
+    auto f = gpu::rainFrame(r, 0, {});
+    // Falls 1.5 km in 231 s in a wind that is weaker by half of 13 m/s on the way: 1.5 km behind its cloud.
+    expect(std::abs(f.lean.x * 1.5f * 1.5f + 1.5f) < 1e-4f && f.lean.y == 0, "rain trails behind its cloud");
+    r.speed = 1;
+    expect(gpu::rainFrame(r, 0, {}).lean.x < 6 * f.lean.x, "snow trails much farther");
+    r.windAloft = r.wind;
+    expect(gpu::rainFrame(r, 0, {}).lean.x == 0, "straight down in even wind");
+    r.humidity = .4f;
+    expect(std::abs(1 / gpu::rainFrame(r, 0, {}).lean.z - .667f) < .01f, "dry air ends it after 670 m");
+    r.humidity = 1;
+    expect(gpu::rainFrame(r, 0, {}).lean.z == 0, "damp air never does");
+    r.humidity = 0;
+    expect(std::isfinite(gpu::rainFrame(r, 0, {}).lean.z), "no division by nothing");
+    const auto a = gpu::rainFrame(r, 1e9, {1e9, -1e9}), b = gpu::rainFrame(r, 1e9 + 1, {1e9 + 10, -1e9});
+    expect(a.streaks.x >= 0 && a.streaks.x <= 64 && a.streaks.y >= 0 && a.streaks.y <= 64, "drift within one repeat");
+    expect(std::abs(b.streaks.x - a.streaks.x - .01f) < 1e-4f && std::abs(b.streaks.z - a.streaks.z - .001f) < 1e-4f, "small steps after years");
+}
 } // namespace
 
 int main() {
     settings();
+    rain();
+    bolts();
     packing();
     maps();
     expect(gpu::highOptics().texels.size() == 512 * 5, "the table of rings and bows");
