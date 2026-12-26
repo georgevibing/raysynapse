@@ -118,6 +118,7 @@ class FogPass {
         std::uint32_t parts = 0; // Bits of those, AirTable::bits.
         wgpu::Buffer around;     // Takes the ambient light from 12 bytes of this buffer, unless empty.
         std::uint64_t aroundAt = 0;
+        gpu::detail::WeatherAirFrame weather{}; // Joins the fog where its last value is above zero.
     };
 
     // Of the froxels in the volume of a view, without the header.
@@ -129,7 +130,7 @@ class FogPass {
                 const render::Perspective& camera, glm::uvec2 size, const Inputs& in) {
         using namespace wgpu;
         auto& view = views.at(slot);
-        if (!fog.enabled()) {
+        if (!fog.enabled() && in.weather.more.w <= 0) {
             view.memory.valid = false;
             return;
         }
@@ -163,8 +164,9 @@ class FogPass {
             raw = gpu.CreateBuffer(&desc);
         }
         const bool history = !view.cut && view.stored;
-        const auto frame = gpu::detail::fogFrame(fog, grid, tile, size, camera, history ? &view.memory.basis : nullptr,
+        auto frame = gpu::detail::fogFrame(fog, grid, tile, size, camera, history ? &view.memory.basis : nullptr,
                                                  in.ambient, history ? in.gain / view.memory.gain : 1.f, view.frames, in.parts);
+        frame.weather = in.weather;
         // Every view writes the same constants and volume buffers. That is safe because the
         // Pipeline submits each view before it encodes the next, so a view's passes have read
         // them before the next write lands. Encoding several views into one submission would

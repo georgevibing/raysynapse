@@ -132,10 +132,12 @@ struct WeatherEye {
     render::Perspective camera{};
     double seconds = 0;
     bool known = false;
+    VeilTrack veil{};
 };
 // What a view draws of the weather.
 struct WeatherWork {
-    WeatherAirFrame air{};
+    WeatherMediumFrame medium{}; // What is in the air. Its ambient light is still missing.
+    bool misty = false;          // Something is.
     DropPlan drops{};
     const ShelterPlan::View* shelter = nullptr; // Null while nothing falls and the ground is dry.
     bool ground = false;                        // Surfaces are wet, dusty or under snow.

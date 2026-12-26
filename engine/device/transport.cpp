@@ -1028,8 +1028,8 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
     const auto& selected = automaticPages || !active ? fallback : shadowOptions;
     // A planar mirror shades points outside the view, and fog reads the sun in the air.
     const auto readers = packet.mirror.index != UINT32_MAX ? render::shadows::Readers::anywhere
-                         : effects.fog.enabled()           ? render::shadows::Readers::view
-                                                           : render::shadows::Readers::surfaces;
+                         : effects.fog.enabled() || packet.weather.misty ? render::shadows::Readers::view
+                                                                                 : render::shadows::Readers::surfaces;
     if (packet.store) {
         if (std::exchange(geometryStale, false))
             for (unsigned slot = 0; slot < pageCount; ++slot)
@@ -1051,15 +1051,18 @@ void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned t
     const auto& weather = effects.weather;
     const auto slot = target == UINT32_MAX ? 0u : 1 + target;
     const auto numbers = render::weather::derive(weather);
+    auto looks = numbers;
+    looks.rain *= effects.weatherLook.veil;
     const bool shown = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
     weatherEyes.resize(std::max<std::size_t>(weatherEyes.size(), slot + 1));
     auto& eye = weatherEyes[slot];
     const double step = eye.known && !cut ? weather.seconds - eye.seconds : 0;
-    const bool goesOn = step > 0 && step < .5; // Neither paused nor at another time.
+    const bool goesOn = step > 0 && step < .5, held = eye.known && !cut && step == 0; // Neither goes on after a jump in time.
     work = {};
     if (shown)
-        work.drops = detail::dropPlan(weather, numbers, effects.weatherLook, packet.camera, goesOn ? &eye.camera : nullptr, goesOn ? step : 0, size);
-    eye = {packet.camera, weather.seconds, true};
+        work.drops = detail::dropPlan(weather, looks, effects.weatherLook, packet.camera, goesOn || held ? &eye.camera : nullptr,
+                                       goesOn ? step : 0, size, &eye.veil);
+    eye = {packet.camera, weather.seconds, true, work.drops.veil};
     work.ground = shown && effects.groundWater.any();
     auto lean = detail::fallLean(weather, numbers);
     if (work.drops.count || work.ground) {
@@ -1071,7 +1074,8 @@ void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned t
         work.shelter = &shelterPlan.update(slot, *shadowScene, packet.instances, packet.casters, drawRevision, packet.camera.eye, lean);
     }
     work.header = detail::groundHeader(effects.groundWater, weather, numbers, lean);
-    work.air = detail::weatherAir(weather, numbers, work.drops.count > 0, effects.openSky.enabled());
+    work.medium = detail::weatherMedium(detail::weatherAir(weather, looks, work.drops.count > 0, effects.openSky.enabled() ? &effects.openSky.air : nullptr), packet.camera, {});
+    work.misty = shown && detail::weatherInAir(work.medium.air);
     activeWeather.numbers = numbers;
     activeWeather.drops = work.drops.drops;
     activeWeather.sheltered = work.shelter != nullptr;
@@ -1300,6 +1304,13 @@ Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, fl
     auto lighting = given;
     lighting.direction = activeSky.light.direction;
     lighting.radiance = activeSky.light.radiance;
+    if (weatherReserved && effects.weather.any()) { // Thick weather spreads the sun over the whole sky.
+        auto numbers = render::weather::derive(effects.weather);
+        numbers.rain *= effects.weatherLook.veil;
+        const auto light = detail::weatherLight(detail::weatherAir(effects.weather, numbers, false, &effects.openSky.air), skyEye, lighting.direction, lighting.radiance);
+        lighting.radiance *= light.beam;
+        lighting.ambient += light.spread;
+    }
     return lighting;
 }
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,

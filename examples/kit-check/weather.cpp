@@ -359,7 +359,7 @@ struct Check {
             sky.sun = toward(now("sun", 35), now("azimuth", 40));
             sky.moon = toward(now("moon", -30), now("moon-azimuth", 200));
             sky.sunlight = s("sunlight", 4);
-            sky.air.haze = now("haze", sky.air.haze);
+            sky.air.visibility = now("clear", sky.air.visibility);
             sky.clouds.cover = s("clouds");
         }
         e.environmentScale = s("env", 1);
@@ -367,7 +367,7 @@ struct Check {
                      .fogFalloff = s("mist-falloff", 1), .dust = now("dust"), .precipitation = now("rain"), .snowFraction = s("snow", -1),
                      .wind = vec2(s("wind"), s("wind-z")), .gustiness = s("gusts", .17f), .seconds = double(s("time", 20)) + double(k) * step};
         e.groundWater = {.wetness = now("wet"), .puddles = now("puddles"), .snowWater = now("cover"), .dustCover = now("dusty")};
-        e.weatherLook = {.brightness = s("bright", 1), .shutter = s("shutter", .01f), .detail = s("detail", 1), .splashes = s("splashes", 1) != 0};
+        e.weatherLook = {.brightness = s("bright", 1), .veil = s("veil", 3), .shutter = s("shutter", .025f), .detail = s("detail", 1), .splashes = s("splashes", 1) != 0};
         if (s("noweather"))
             e.weather = {}, e.groundWater = {}, e.weatherLook = {};
         if (s("fog"))

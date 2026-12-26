@@ -35,7 +35,15 @@ struct FogSky {
 // over the target dims a sky picture there the same way.
 FogSky psFogSky(float4 position:SV_Position) {
     FogSky o;
-    float4 fog=fogIntegrated(position.xy,3.4e38);
+    float4 fog=float4(0,0,0,1);
+    [branch] if(airWeathers()) {
+        AirPath weather=airWeather(position.xy,1e6);
+        fog=float4(weather.light,weather.left.x);
+    }
+    [branch] if((fogVolume[0].x&1u)!=0u) {
+        float4 near=fogIntegrated(position.xy,3.4e38);
+        fog=float4(near.rgb+near.a*fog.rgb,near.a*fog.a);
+    }
     o.hdr=float4(fog.rgb*frame.reserved[1].w,1.-fog.a);
     o.motion=0;
     return o;
@@ -53,6 +61,7 @@ struct FogFrame {
     float4 previousEye, previousForward, previousRight, previousUp;
     float4 temporal, ambient, shapes;
     float4 volumes[16];
+    WeatherAirFrame weather;
 };
 [[vk::binding(13,0)]] ConstantBuffer<FogFrame> fog : register(b1);
 
@@ -147,10 +156,15 @@ float4 fogSample(uint3 id,float3 offset) {
     float depth;
     float3 p=froxelPosition(float3(id)+offset,depth);
     float3 ray=fog.depth.w>0. ? fog.forward.xyz : normalize(p-fog.eye.xyz);
-    float sigma=fogExtinction(p);
-    float3 source=0;
+    float own=fogExtinction(p), sigma=own, g=fog.albedo.w;
+    float3 albedo=fog.albedo.rgb, source=0;
+    [branch] if(fog.weather.more.w>0.) {
+        WeatherAir w=weatherAir(fog.weather,p,length(p-fog.eye.xyz));
+        sigma+=w.loss;
+        albedo=(albedo*own+w.scatter)/max(1e-9,sigma);
+        g=(g*own+w.g*w.loss)/max(1e-9,sigma);
+    }
     [branch] if(sigma>0.) {
-        float g=fog.albedo.w;
         source=singleScatter(airSun()*(fogSun(p)*fogClouds(p)),0.,sigma,1.,dot(ray,frame.direction.xyz),g);
         source+=fog.ambient.rgb*sigma; // Uniform radiance scattered by any phase function.
         float3 d=frame.pointPosition.xyz-p;
@@ -166,7 +180,7 @@ float4 fogSample(uint3 id,float3 offset) {
         float2 pixel=(float2(id.xy)+offset.xy)*fog.grid.w;
         if(frame.finishBloom.w>=4.) pixel+=frame.jitter.xy*frame.screen.xy;
         source+=fogLights(p,ray,sigma,g,pixel,depth);
-        source*=fog.albedo.rgb*frame.reserved[1].x;
+        source*=albedo*frame.reserved[1].x;
     }
     return float4(source,sigma);
 }
