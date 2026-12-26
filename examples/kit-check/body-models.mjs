@@ -109,6 +109,7 @@ async function write(name, joints, parts, clip) {
   const source = join(folder, `${name}.glb`);
   writeFileSync(source, await new NodeIO().writeBinary(doc));
   await importModel(source, join(folder, `${name}.${skin ? 'rig' : 'pack'}`));
+  if (name === 'trunk' || name === 'stump') await importModel(source, join(folder, `${name}-s.${skin ? 'rig' : 'pack'}`), { stream: true });
   rmSync(source);
 }
 

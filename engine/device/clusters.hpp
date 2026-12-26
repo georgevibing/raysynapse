@@ -13,6 +13,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -198,6 +199,8 @@ class Store {
         std::shared_ptr<const render::clusters::Data> keeps;
         unsigned mesh = NONE, page = NONE; // The page in the table.
     };
+    // Gets a new size of the pool and says whether the device has the memory for it.
+    using Makes = std::function<bool(std::uint64_t poolBytes)>;
     Store() = default;
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;
@@ -317,7 +320,10 @@ class Store {
     }
     // Once a frame: bring in what was asked for, at most `bytes` and what the last page has more. Then write what
     // changed in the table into `copies`. As much again of the pages that wait goes there too.
-    void turn(std::uint64_t bytes) {
+    //
+    // poolBytes() may rise here. A device that cannot make a longer pool afterwards passes `makes`, which then comes
+    // before anything has a place in the new part. Where it says no, pages stay away as with a full pool.
+    void turn(std::uint64_t bytes, const Makes& makes = {}) {
         std::size_t sent = 0;
         for (std::uint64_t taken = 0; sent < later.size() && taken < bytes; ++sent) {
             taken += later[sent].bytes.size();
@@ -346,7 +352,7 @@ class Store {
                 if (pages[i].mesh == NONE || pages[i].at != NONE)
                     continue;
                 if (room && taken < bytes)
-                    room = chain(i, taken) != Got::full;
+                    room = chain(i, taken, makes) != Got::full;
                 if (!room && !refused)
                     refused = pages[i].want;
                 if (pages[i].at != NONE)
@@ -412,17 +418,18 @@ class Store {
             list[k] = down ? ~ranked[k].second : ranked[k].second;
     }
 
-    // Room for this much, as far as it may. Grows by half at least, so that a world that loads piece by piece does
-    // not move everything each time. Returns whether anything did.
+    // Grows by half at least, so that a world that loads piece by piece does not move everything each time.
+    [[nodiscard]] static unsigned more(unsigned has, unsigned want, unsigned limit, unsigned step) {
+        if (want <= has)
+            return has;
+        const auto next = (std::max)(std::uint64_t(want), std::uint64_t(has) + has / 2);
+        return unsigned((std::min)((next + step - 1) / step * step, std::uint64_t(limit)));
+    }
+    [[nodiscard]] unsigned wordsFor(unsigned wanted) const { return more(size.words, wanted, most.words, 1u << 18); }
+    // Room for this much, as far as it may. Returns whether anything grew.
     bool grow(const Size& wanted) {
         const auto old = size;
-        const auto more = [](unsigned has, unsigned want, unsigned limit, unsigned step) {
-            if (want <= has)
-                return has;
-            const auto next = (std::max)(std::uint64_t(want), std::uint64_t(has) + has / 2);
-            return unsigned((std::min)((next + step - 1) / step * step, std::uint64_t(limit)));
-        };
-        size = {more(old.words, wanted.words, most.words, 1u << 18), more(old.meshes, wanted.meshes, most.meshes, 64),
+        size = {wordsFor(wanted.words), more(old.meshes, wanted.meshes, most.meshes, 64),
                 more(old.records, wanted.records, most.records, 1024), more(old.pages, wanted.pages, most.pages, 256),
                 more(old.names, wanted.names, most.names, 1024), more(old.joints, wanted.joints, MOST_JOINTS, 1024)};
         if (size == old)
@@ -516,7 +523,7 @@ class Store {
     }
     [[nodiscard]] unsigned words(unsigned i) const { return slots[pages[i].mesh].data->size(pages[i].number); }
     // A page and the coarser ones it needs, those first. Reads of all of them start together.
-    Got chain(unsigned i, std::uint64_t& taken) {
+    Got chain(unsigned i, std::uint64_t& taken, const Makes& makes) {
         bool ready = fetch(i);
         for (const auto above : slots[pages[i].mesh].coarser.of(pages[i].number)) {
             const auto up = slots[pages[i].mesh].page + above;
@@ -524,7 +531,7 @@ class Store {
             pages[up].seen = clock;
             if (pages[up].at != NONE)
                 continue;
-            const auto got = chain(up, taken);
+            const auto got = chain(up, taken, makes);
             if (got == Got::full)
                 return got;
             ready &= got == Got::yes;
@@ -532,7 +539,7 @@ class Store {
         if (!ready)
             return Got::later;
         taken += 4ull * words(i);
-        return bring(i) ? Got::yes : Got::full;
+        return bring(i, makes) ? Got::yes : Got::full;
     }
     // Whether the words of a page are in memory. Else it reads them, unless what shows more had no room last time.
     bool fetch(unsigned i) {
@@ -585,12 +592,13 @@ class Store {
         page.read = {};
         return true;
     }
-    bool bring(unsigned i) {
+    bool bring(unsigned i, const Makes& makes = {}) {
         const auto count = words(i);
         auto at = freeWords.take(count);
         if (auto wanted = size; !at) {
             wanted.words = unsigned((std::min)(std::uint64_t(size.words) + count, std::uint64_t(most.words)));
-            if (grow(wanted))
+            const auto longer = wordsFor(wanted.words);
+            if ((longer == size.words || !makes || makes(4ull * longer)) && grow(wanted))
                 at = freeWords.take(count);
         }
         while (!at && leave(pages[i].want))

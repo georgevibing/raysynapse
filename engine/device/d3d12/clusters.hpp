@@ -50,6 +50,7 @@ class ClusterPass {
         indexed = argument(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
     }
     [[nodiscard]] bool ready() const { return root != nullptr; }
+    void edited() { poolPause = 0; } // The scene changed, so there may be memory again.
     [[nodiscard]] const clusters::Room& lists() const { return room; }
     // The most objects of a first queue.
     [[nodiscard]] unsigned queue() const { return clusters::Room(growth.most).queue; }
@@ -80,8 +81,9 @@ class ClusterPass {
                (indices || !detail || widen(context, growth.before(0, 0, detail, pixels)) || widen(context, clusters::Room::LEAST));
     }
     // After reserve(), and before the list of the frame opens, which without memory could not close: read what the flight
-    // left, which is idle, and make room for what this frame uploads.
-    void prepare(Context& context, UINT slot, UINT flight, clusters::Store& store, const clusters::Lists& lists, glm::uvec2 pixels) {
+    // left, which is idle, and make room for what this frame uploads. Where a longer pool finds no memory the pages stay
+    // away, and it asks again after `pause` frames.
+    void prepare(Context& context, UINT slot, UINT flight, clusters::Store& store, const clusters::Lists& lists, glm::uvec2 pixels, unsigned pause) {
         auto& eye = eyes[slot];
         auto& now = eye.flights[flight];
         if (now.asked) { // It drew clusters.
@@ -95,7 +97,16 @@ class ClusterPass {
         }
         now.retired.clear();
         now.turns = {};
-        store.turn(clusters::PACE);
+        poolPause -= poolPause > 0;
+        store.turn(clusters::PACE, [&](std::uint64_t bytes) {
+            if (!poolPause && !deepen(context, bytes))
+                poolPause = pause;
+            return !poolPause;
+        });
+        // All copies of this frame are there now. One outside its buffer would cost the device.
+        for (const auto& c : store.copies)
+            if (auto* const to = (c.pool ? pool : tree).Get(); !to || c.to + c.bytes.size() > to->GetDesc().Width)
+                throw std::logic_error("The clusters of mesh " + std::to_string(c.mesh) + " lie outside their buffer");
         now.askBytes = store.askBytes();
         if (now.askBytes)
             store.looks();
@@ -394,6 +405,7 @@ class ClusterPass {
     std::vector<Resource> replaced; // Since the last frame that reached the graphics card.
     clusters::Room room{0};
     clusters::Growth growth;
+    unsigned poolPause = 0; // Frames until it asks for a longer pool again.
     bool guessed = false; // The first frame has said how long its lists may get.
     std::array<Eye, SLOTS> eyes;
     std::array<std::vector<UINT>, clusters::TURNS> start;

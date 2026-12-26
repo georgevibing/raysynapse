@@ -2,9 +2,10 @@
 // Posed bodies that Quality::virtualGeometry draws from clusters, on both players (docs/virtual-geometry.md). A trunk
 // with cut-out leaves and a star (body-models.mjs) must look as they do with every triangle, at rest and while they
 // move. Where clusters cannot draw a body its triangles do, and the state says why. bodies.mjs compares the frames.
-//   kit-check-bodies <new folder> [--debug] [--rig <file>]
-// --rig draws another model in the place of the trunk, to look at. Its frames have no limits. bodies.mjs --cost times a
+//   kit-check-bodies <new folder> [--debug] [--rig <file>] [--only <shots>]
+// --only draws the shots whose names start so. --rig draws another model in the place of the trunk, to look at. Its frames have no limits. bodies.mjs --cost times a
 // group of bodies instead.
+#include <engine/assets/pages.hpp>
 #include <engine/device/pipeline.hpp>
 #include <engine/materials/environment.hpp>
 #include <engine/stage/stage.hpp>
@@ -53,6 +54,7 @@ struct Look {
     bool gone = false;  // The camera looks the other way.
     bool mirror = false, glass = false; // The ground reflects. A half-clear sheet stands before the body.
     unsigned samples = 1; // Quality::sceneSamples.
+    bool streams = false; // Clusters come from files while it draws. The shot ends when all are there.
 };
 struct Shot {
     std::string name;
@@ -71,7 +73,7 @@ struct Check {
     std::vector<stage::Object> bodies;
     std::vector<Shot> shots;
     std::vector<std::vector<glm::mat4>> before; // The matrices of every draw a frame ago, for Trick::late.
-    int drawn = 0;
+    int drawn = 0, waited = 0;
     const std::uint64_t usual = gpu::clusters::Worth::from; // Triangles from which bodies come from clusters.
     const bool chooses = gpu::clusters::Worth::chooses; // Whether a game gets them without a check.
     static constexpr int FRAMES = 24;
@@ -120,6 +122,10 @@ struct Check {
         add("mirror", {.error = 1, .moves = true, .mirror = true}, true);
         add("glass", {.error = 1, .moves = true, .glass = true}, true);
         add("samples", {.error = 1, .moves = true, .temporal = false, .samples = 4}, true);
+#ifndef __EMSCRIPTEN__ // The page has no files beside it.
+        // From an empty store, so that the pool grows in the middle of a frame.
+        add("stream", {.second = "stump", .error = 1, .temporal = false, .streams = true}, true);
+#endif
         // The edge between a body and its shadow, which comes from the simpler versions.
         add("edge", {.distance = .7f, .error = 1, .temporal = false, .close = true, .low = true}, true);
         add("edge-moving", {.distance = .7f, .error = 1, .moves = true, .close = true, .low = true}, true);
@@ -155,7 +161,10 @@ struct Check {
         const std::vector<char> bytes(std::istreambuf_iterator<char>(file), {});
         if (bytes.empty())
             throw std::runtime_error("No file " + path.string());
-        return place->load(std::as_bytes(std::span(bytes)), name);
+        std::shared_ptr<render::clusters::Source> from;
+        if (name.contains("-s."))
+            from = assets::openPages(fs::path(path).replace_extension(".pages"));
+        return place->load(std::as_bytes(std::span(bytes)), name, std::move(from));
     }
     void begin(const Shot& shot) {
         const auto& look = shot.look;
@@ -171,7 +180,8 @@ struct Check {
             const auto sheet = place->spawn(plate, glm::scale(glm::rotate(glm::translate(glm::mat4(1), {.3f, 1, .8f}), .5f * glm::pi<float>(), {1, 0, 0}), glm::vec3(.03f)));
             (void)place->opacity(sheet, .5f);
         }
-        const auto body = load(std::string(look.model) + ".rig");
+        const std::string apart = look.streams && shot.draws == Draws::clusters ? "-s" : "";
+        const auto body = load(look.model + apart + ".rig");
         for (int i = 0; i < look.bodies; ++i) {
             const float side = look.bodies == 1 ? 0.f : 1.1f * float(i % 4) - 1.6f;
             bodies.push_back(place->spawn(body, glm::rotate(glm::translate(glm::mat4(1), {side, 0, -1.5f * float(i / 4)}), .9f * float(i), {0, 1, 0})));
@@ -179,7 +189,7 @@ struct Check {
         }
         if (look.second) {
             const bool still = std::string_view(look.second) == "stump";
-            const auto other = place->spawn(load(std::string(look.second) + (still ? ".pack" : ".rig")), glm::translate(glm::mat4(1), {look.front ? .7f : 1.f, 0, look.front ? 1.f : 0.f}));
+            const auto other = place->spawn(load(look.second + apart + (still ? ".pack" : ".rig")), glm::translate(glm::mat4(1), {look.front ? .7f : 1.f, 0, look.front ? 1.f : 0.f}));
             if (!still)
                 (void)place->play(other, 0, true, 0);
         }
@@ -248,6 +258,12 @@ struct Check {
              << R"(","reason":")" << s.reason << R"(","draws":)" << s.draws << R"(,"kept":)" << s.kept << R"(,"keeps":")" << s.keeps << R"(","triangles":)" << s.triangles
              << R"(,"used":)" << s.used << R"(,"missing":)" << s.missing << R"(,"waiting":)" << s.waiting << R"(,"coarser":)" << s.coarser << R"(,"full":)" << (s.full ? "true" : "false") << '}';
         shot.state = text.str();
+        if (look.streams && s.waiting && drawn + 1 == FRAMES) {
+            if (++waited > 12000)
+                throw std::runtime_error(shot.name + ": " + std::to_string(s.waiting) + " pieces are still on their way");
+            return true;
+        }
+        waited = 0;
         drawn = (drawn + 1) % FRAMES;
         return drawn != 0;
     }
@@ -437,7 +453,9 @@ int main(int argc, char** argv) try {
             args.erase(at, at + 2);
         }
     };
+    std::string only;
     take("--rig", [&](std::string file) { rigs.push_back(std::move(file)); });
+    take("--only", [&](std::string name) { only = std::move(name); });
 #ifdef ENGINE_STUDIO_BENCHMARK
     // In a build with -DKIT_CHECK_COST=ON: --cost <bodies> <metres> [--rig <file>]... [--world <folder>]. Each way to
     // draw twice, in turns.
@@ -528,11 +546,12 @@ int main(int argc, char** argv) try {
     }
 #endif
     if (args.size() != 1 || args[0].starts_with("--"))
-        throw std::runtime_error("Usage: kit-check-bodies <new folder> [--debug] [--rig <file>]");
+        throw std::runtime_error("Usage: kit-check-bodies <new folder> [--debug] [--rig <file>] [--only <shots>]");
     const fs::path out(args[0]), root = fs::absolute(argv[0]).parent_path();
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh folder");
     Check check(root / "shaders", root / "bodies", debug, rigs.empty() ? "" : rigs[0]);
+    std::erase_if(check.shots, [&](const Shot& shot) { return !shot.name.starts_with(only); });
     for (std::size_t i = 0; i < check.shots.size(); ++i) {
         while (check.draw(i)) {
         }

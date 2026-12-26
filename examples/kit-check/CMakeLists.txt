@@ -175,7 +175,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
     set(bodyModels "${CMAKE_CURRENT_BINARY_DIR}/bodies")
     add_executable(kit-check-bodies bodies.cpp)
     set_target_properties(kit-check-bodies PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${bodyFolder}")
-    target_link_libraries(kit-check-bodies PRIVATE engine::device engine::stage)
+    target_link_libraries(kit-check-bodies PRIVATE engine::device engine::stage engine::assets-stream)
     engine_stage_forward(kit-check-bodies)
     engine_stage_pipeline(kit-check-bodies)
     engine_stage_photometric(kit-check-bodies)
@@ -186,6 +186,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
         target_compile_options(kit-check-bodies PRIVATE /W4 /utf-8)
     endif()
     add_custom_command(OUTPUT "${bodyModels}/trunk.rig" "${bodyModels}/star.rig" "${bodyModels}/stalk.rig" "${bodyModels}/plate.pack" "${bodyModels}/stump.pack"
+            "${bodyModels}/trunk-s.rig" "${bodyModels}/stump-s.pack"
         COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/body-models.mjs" "${bodyModels}"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/body-models.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/reference/mesh.mjs"
                 "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/gltf.mjs"

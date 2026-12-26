@@ -1568,6 +1568,7 @@ struct Pipeline::Impl {
         using namespace d3d12;
         requireUsable();
         pickPause = hidePause = 0;
+        picks.edited();
         if (rays || sets || bent)
             throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
                                    "Quality::materialMaps = false");
@@ -2340,7 +2341,7 @@ struct Pipeline::Impl {
             hiding.collect(outputSlot, flightIndex);
         if (feed) {
             pickPause = PAUSE; // Unless this returns.
-            picks.prepare(context, outputSlot, flightIndex, *feed, packet.picked, pixels);
+            picks.prepare(context, outputSlot, flightIndex, *feed, packet.picked, pixels, PAUSE);
             pickPause = 0;
         }
         if (culling && !(farthest.reserve(context, outputSlot, pixels) && hiding.reserve(context, outputSlot, flightIndex, packet.hidden))) {

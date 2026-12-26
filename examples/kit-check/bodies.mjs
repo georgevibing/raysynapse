@@ -202,6 +202,7 @@ export function check(dir) {
     // Clusters still draw the trunk beside the one with shape keys.
     if (name === 'shapes' ? wide.most > 3 : apart.most) failures.push(`${name} is not the picture without clusters: ${apart.over} pixels up to ${apart.most} codes`);
   }
+  if (states.stream?.waiting) failures.push(`stream: ${states.stream.waiting} pieces never came`);
   if (browser) { // What it does not draw costs nothing.
     console.log(`programs         ${made.near} with clusters, ${made.default} by default, ${made['default-levels']} without. ${states.near.used} bytes of a body, ${states.beside.used} and ${states['default-beside'].used} beside a still model`);
     if (made.default !== made['default-levels'] || !(made.near > made['near-levels'])) failures.push('Bodies alone compile the programs of clusters');

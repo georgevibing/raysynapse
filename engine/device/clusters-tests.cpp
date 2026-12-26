@@ -268,6 +268,9 @@ struct Streamed {
     std::vector<std::shared_ptr<const Data>> drawn; // What the last frame knew. Only of that can it say what it looked for.
     std::size_t copied = 0; // Words into the pool by the last frame.
     std::mt19937 random{5};
+    // Like Direct3D 12: all buffers are made before a frame looks at the copies, and memory can be short.
+    std::optional<std::uint64_t> memory;
+    unsigned longer = 0; // How often a turn asked for a longer pool.
     Streamed(unsigned models, unsigned pages, std::uint64_t budget) : store(budget, 4) {
         for (unsigned m = 0; m < models; ++m) {
             auto made = std::make_shared<Data>();
@@ -309,15 +312,31 @@ struct Streamed {
                 asked[head.page + which.second] = want;
             }
         store.asked(asked, view);
-        store.turn(bytes);
+        if (memory) {
+            pool.resize(store.poolBytes() / 4);
+            store.turn(bytes, [&](std::uint64_t all) {
+                expect(all > pool.size() * 4 && all <= store.mostBytes(), "a turn asks for more, inside the budget");
+                ++longer;
+                if (all > *memory)
+                    return false;
+                pool.resize(all / 4);
+                return true;
+            });
+            expect(pool.size() * 4 == store.poolBytes(), "the pool is as long as the store says");
+        } else {
+            store.turn(bytes);
+            pool.resize(store.poolBytes() / 4);
+        }
         if (tree.size() * 4 < store.treeBytes())
             tree.assign(store.treeBytes() / 4, 0xdeadu);
-        pool.resize(store.poolBytes() / 4);
         copied = 0;
         std::vector<std::pair<std::uint64_t, std::uint64_t>> written[2];
         for (const auto& c : store.copies) {
             auto& to = c.pool ? pool : tree;
-            expect(c.to + c.bytes.size() <= to.size() * 4, "a copy stays inside its buffer");
+            const bool inside = c.to + c.bytes.size() <= to.size() * 4;
+            expect(inside, "a copy stays inside its buffer");
+            if (!inside)
+                continue;
             for (const auto& [from, end] : written[c.pool]) // A device may do them in any order.
                 expect(c.to >= end || c.to + c.bytes.size() <= from, "no two copies of a frame meet");
             written[c.pool].emplace_back(c.to, c.to + c.bytes.size());
@@ -403,6 +422,33 @@ void streaming() {
             test.set.meshes[i / 40 % 3] = Streamed(1, PAGES - test.random() % 40, 1).set.meshes[0];
         test.frame(wants, test.random() % (1 << 20));
     }
+    // A pool that grows in the middle of a frame, on a device that has made its buffers by then.
+    Wants every;
+    for (unsigned m = 0; m < 3; ++m)
+        for (unsigned p = 0; p < PAGES; ++p)
+            every[{m, p}] = 1000 + PAGES - p;
+    const auto apart = [&](std::uint64_t memory) {
+        auto test = std::make_unique<Streamed>(3, PAGES, 64ull << 20);
+        for (unsigned m = 0; m < 3; ++m)
+            test->apart(m, std::make_shared<Slow>());
+        test->memory = memory;
+        test->frame({});
+        return test;
+    };
+    const auto rich = apart(1ull << 40);
+    for (int i = 0; i < 200 && rich->there() < 3 * PAGES; ++i)
+        rich->frame(every);
+    expect(rich->there() == 3 * PAGES && rich->longer > 2, "a pool grows with what comes from files");
+    const auto poor = apart(3ull << 20); // About 10 MB want to come.
+    for (int i = 0; i < 200; ++i)
+        poor->frame(every);
+    const auto held = poor->there();
+    expect(held > 3 && held < 3 * PAGES && poor->store.waiting() && poor->pool.size() * 4 <= *poor->memory && poor->store.has(0) && poor->store.has(2),
+           "without memory for more the coarser pages draw and the rest waits");
+    poor->memory = 1ull << 40;
+    for (int i = 0; i < 200 && poor->there() < 3 * PAGES; ++i)
+        poor->frame(every);
+    expect(poor->there() == 3 * PAGES, "and comes once there is some");
     // The same from a file, with room for everything: only what a view needs is read, once.
     const auto slow = std::make_shared<Slow>();
     Streamed file(3, PAGES, 64ull << 20);
