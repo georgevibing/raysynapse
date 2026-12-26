@@ -4,7 +4,11 @@
 
 [Virtual geometry](../virtual-geometry.md) draws static models and plants from small clusters. Bodies that follow joints began without them. This page says how other renderers solve that, what we should build, in which order, and what "done" means. A limit here never moves to fit a result.
 
-**State.** Three of eight stages are done. The importer gives every skinned model simpler versions and clusters that keep their joints. On Direct3D 12 the renderer draws a body from clusters [where that is usually faster](#clusters-or-simpler-versions), and from the [simpler versions](../lod.md#animated-models-on-a-stage) elsewhere. In the browser clusters work too, but bodies do not use them by default yet: [three rows were slower](#the-rule-against-the-simpler-versions). Shadows always come from the simpler versions. Hidden bodies, shadows from clusters and the scene beside Unreal are still to come. Lines in our code are those of `ea0f3220`.
+**State.** Three of eight stages are done. The importer gives every skinned model simpler versions and clusters that keep their joints. On Direct3D 12 the renderer draws a body from clusters [where that is usually faster](#clusters-or-simpler-versions), and from the [simpler versions](../lod.md#animated-models-on-a-stage) elsewhere. In the browser clusters work too, but bodies do not use them by default yet. How fast they are there is [not known](#browser-times). Shadows always come from the simpler versions. Hidden bodies, shadows from clusters and the scene beside Unreal are still to come. Lines in our code are those of `ea0f3220`.
+
+### Browser times
+
+**The browser times on this page prove nothing, in either direction.** They came from a clock that also [counted waits of the browser](../progress.md#time-a-browser-without-its-waits). They stay here as a record of what was run, and they are being measured again. That goes for N in the browser as well, and for both limits that were judged by them. The times on Direct3D 12 are right.
 
 **The short answer**
 
@@ -423,7 +427,7 @@ Before posing changed and before the renderer chose. RTX 4090, 1920 × 1080, who
 
 **Clusters were no faster than simpler versions.** They won one row of twelve, by 3%, and lost up to 0.33 ms with one body.
 
-**Where it went.** The passes that find, sort and write clusters take 0.07 ms on Direct3D 12 and 0.12 ms in the browser for one body, and the first depth with its pyramid 0.05 and 0.04 ms. The browser loses another 0.15 to 0.2 ms between its passes. **That part is unexplained.** With 24 bodies near the camera posing took 1.41 of 2.98 ms on Direct3D 12 and about 0.9 ms in the browser, the same for all three ways.
+**Where it went.** The passes that find, sort and write clusters take 0.07 ms on Direct3D 12 and 0.12 ms in the browser for one body, and the first depth with its pyramid 0.05 and 0.04 ms. The browser loses another 0.15 to 0.2 ms between its passes. **That part may be the wait that [the old clock](#browser-times) counted.** With 24 bodies near the camera posing took 1.41 of 2.98 ms on Direct3D 12 and about 0.9 ms in the browser, the same for all three ways.
 
 **In a town** of still models from clusters most of those passes run anyway.
 
@@ -455,6 +459,7 @@ The passes above showed that posing was the largest part of a frame with many bo
 | Draws of the view that do not come from clusters, see-through draws, mirrors, outlines | The version that they draw |
 | Shadow map, changed shadow pages | The versions of the casters |
 | Rays, live light that traces them, `Scene::thin`, `Finish::layers`, render targets, an actor whose shape changed | Every vertex of every body |
+| [Ray-traced shadows](../ray-traced-shadows.md) | Every vertex of each body that casts, in view or not |
 | Contact shadows, light points, fog, body shade, the blur of skin | Nothing. They read depth or joints |
 | Picking and bounce light on the processor | Nothing. They have their own pose |
 
@@ -487,6 +492,38 @@ No false shadow appeared. The largest difference of a block of 8 × 8 pixels to 
 ### The frames in which a body changes its path
 
 `begin-0` to `begin-2` of [bodies.mjs](../../examples/kit-check/bodies.mjs) are the three frames after the rule changes to clusters. They are compared with the same frames of a body that stays with the simpler versions, on Direct3D 12 at 960 × 540. In the first the picture is the same byte for byte, because the simpler versions draw once more. In the next two 20 and 33 of 1.5 million values differ by more than 3 of 255, by up to 15. Without that one frame it would be 20, 32 and 60, because the first clusters would not know how the body moved. After the change back it is 22, by up to 14.
+
+### A crowd that comes into view
+
+The camera turns to thirty drivers, 4 m away, from one frame to the next. RTX 4090, Direct3D 12, 1920 × 1080, the worst frame in ms, median of six runs in turns:
+
+| | On the processor | On the graphics card | Clusters draw from frame |
+|---|---|---|---|
+| Simpler versions | 4.3 | 3.7 | |
+| Clusters, before the change | 8.3 | 2.5 | 8 |
+| Clusters, now | 7.6 | 3.1 | 10 |
+
+To pose only what a frame reads, the renderer looks through the triangles of each version once. Now it looks through a million triangle corners a frame at most, and a body beyond that is posed whole until its turn comes. That takes work from the processor and gives some to the card, which stays below what the simpler versions take. Clusters also wait until their pieces are on the card and the last pose is known, so they come two frames later. A crowd that arrives still costs the processor 3 ms more in one frame than with simpler versions.
+
+### Traced shadows of a crowd
+
+[Rays](../ray-traced-shadows.md) meet the whole mesh of a body, whatever draws it. So `Pipeline::preparePose` asks for every vertex of each body that casts, as soon as rays draw in a view. [Thirty drivers](../progress.md#draw-animated-models-from-clusters) then take 5.2 ms more with clusters and 4.6 more with simpler versions than with the shadow maps. About 4 ms of that lie where the scene draws, with the trees and the rays. The rest is the pose of every vertex. A frame with `Effects::rayShadows.enabled` off looks at no body and refits no tree. `Quality::movingShadows` spares only the maps and changes nothing here.
+
+**The shadow follows in the same frame.** In `rays-leap` and `rays-shadow` of [bodies.mjs](../../examples/kit-check/bodies.mjs) a body takes another pose in the last frame alone. Where only its shadow is in view the picture is that of every triangle, byte for byte. Without the line in `preparePose` the shadow keeps the old pose there: 2.06% of the blocks differ, by up to 24 of 255, with clusters and with simpler versions. With the body in view it is 6.39%, by up to 55.
+
+### Short graphics memory
+
+A build that refuses named buffers played the shots `near`, `stream` and one with 400 still models beside the body, with the debug layer. A buffer was refused from the start, for a while, or once the scene had grown.
+
+- **The picture is there in every case.** With a buffer refused for good it is the picture of the simpler versions, byte for byte. If the memory comes back, clusters draw again after the pause.
+- **The state says why.** `reason` is "The graphics card has too little free memory for clusters", and `occlusionCulling().reason` says the same for culling.
+- **More objects than the first list takes**, without memory for a longer one, now draw from their simpler versions. The first version of this work threw there, as it did when only shadow pages drew clusters.
+- **Without upload memory a frame fails.** That is main memory and not the card's. `draw` throws before the frame opens its list, the last picture stays, and the next frame draws the simpler versions.
+- **Pieces that stream** stay coarse while the pool cannot grow.
+
+### A picture beside another
+
+`kit-check --views` found that a render target changed the picture of the window, by up to 204 of 255 in some hundred pixels at the edge of a character. A stage remembers which version of a model it drew last, so that it does not switch back and forth, and all pictures shared that memory. A character that a target showed from far away kept its coarse version in the window. Static models had the same fault before this work. Now every target has a memory of its own.
 
 ### A hang while timing
 
@@ -539,8 +576,8 @@ Else the simpler versions draw, and `reason` says so. Clusters end after 60 fram
 
 | Limit | |
 |---|---|
-| No row of the driver alone or of the town is more than 3% slower with the rule than with simpler versions | Direct3D 12: met. No row is slower. Browser: **missed** in three of eleven rows, by up to 4.9% |
-| 24 drivers near the camera in the town are at least 25% faster than with every triangle, on both backends | Direct3D 12: met, 41%. Browser: **missed**, 17% |
+| No row of the driver alone or of the town is more than 3% slower with the rule than with simpler versions | Direct3D 12: met. No row is slower. Browser: **missed** in three of eleven rows, by up to 4.9%, with [the old clock](#browser-times) |
+| 24 drivers near the camera in the town are at least 25% faster than with every triangle, on both backends | Direct3D 12: met, 41%. Browser: **missed**, 17%, with the old clock |
 
 ### The rule against the simpler versions
 
@@ -574,7 +611,9 @@ RTX 4090, 1920 × 1080, whole frame on the graphics card, median in ms of both h
 | Town, 24 near | 4.67 / 4.61 | 4.42 / 5.00 | | 3.85 / 3.83 | Clusters, −18%, not firm |
 | Town, 24 far | 4.62 / 4.61 | 4.33 | | 3.95 | Clusters, one half only |
 
+- **The browser table came from [the old clock](#browser-times).**
 - "Not firm" stands where two halves are more than 5% apart.
+- **Two rows were measured again** on 26 December 2026, on Direct3D 12 with the final posing. Town, 24 near: 3.61 / 3.61 with every triangle, 2.95 / 2.96 with simpler versions and 2.11 / 2.11 with the rule, so −29%, and 42% less than with every triangle. Town, 12 near: 2.27 / 2.28, 2.00 / 2.00 and 1.59 / 1.59.
 - **In the browser rows 9 to 20 GB of the card were in use**, and 1.6 GB before them. That was the page itself, see [below](#a-page-that-kept-its-memory). So the browser rows are not beyond doubt.
 - In the last browser row the page ran out of main memory (`std::bad_alloc`) after one half.
 - A wallpaper that moves ran on the card all the time, at 3 to 4% before most runs and 20% before the browser town. There were no driver errors.

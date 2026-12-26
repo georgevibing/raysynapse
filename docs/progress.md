@@ -6,7 +6,7 @@
 
 25 December 2026 · [Virtual geometry](virtual-geometry.md#animated-models), [simpler versions](lod.md#animated-models-on-a-stage), on by default for models from a file · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [Plan, sources, all tables and misses](engineering/virtual-characters.md)
 
-**Outcome.** A game with many detailed characters gets faster on Windows without a setting. Every animated model from a file now has simpler versions for the distance and pieces that bend with its joints. The renderer takes the pieces where they are usually faster, and shadows always come from the simpler versions. In the browser the pieces work too, but characters keep their simpler versions there for now, because three of eleven views were 3.7 to 4.9% slower. A frame also poses only the vertices that it reads, on both.
+**Outcome.** A game with many detailed characters gets faster on Windows without a setting. Every animated model from a file now has simpler versions for the distance and pieces that bend with its joints. The renderer takes the pieces where they are usually faster, and shadows always come from the simpler versions. In the browser the pieces work too, but characters keep their simpler versions there for now. Their times there came from [a clock that counted waits](#time-a-browser-without-its-waits) and are being measured again, so the browser column below says nothing yet about their speed. A frame also poses only the vertices that it reads, on both.
 
 A driver of 210,000 triangles in a town of 1.6 billion, whole frame on the graphics card on Direct3D 12, median of two halves in ms:
 
@@ -14,15 +14,24 @@ A driver of 210,000 triangles in a town of 1.6 billion, whole frame on the graph
 |---|---:|---:|---:|
 | 1, near | 1.08 | 1.08 | 1.06 |
 | 12, near | 2.27 | 2.00 | 1.59 |
-| 24, near | 3.61 | 2.95 and 3.30 | 2.13 |
+| 24, near | 3.61 | 2.96 | 2.11 |
 | 24, far | 3.65 | 2.68 | 2.07 |
 
 | Limit | Direct3D 12 | Browser |
 |---|---|---|
-| No view more than 3% slower than with simpler versions | Met | **Missed** in three of eleven |
-| 24 near in the town at least 25% faster than with every triangle | Met, 41% | **Missed**, 17% |
+| No view more than 3% slower than with simpler versions | Met | **Missed** in three of eleven, old clock |
+| 24 near in the town at least 25% faster than with every triangle | Met, 42% | **Missed**, 17%, old clock |
 | At next to no error no pixel more than 3 of 255 from every triangle | **Missed** by up to 34 single pixels of 518,400 | **Missed** by up to 40 |
 | No more stray than the simpler versions, near, far and at the edge of a low sun | Met | Met |
+
+**Traced shadows of a crowd.** [Rays](ray-traced-shadows.md) meet every triangle of a body, so it is posed whole and has a tree of its own. Thirty drivers, 4 m away, without the town, whole frame on the graphics card, median of four halves in turns in ms:
+
+| | Shadow maps | Traced shadows |
+|---|---:|---:|
+| Simpler versions | 2.64 | 7.17 to 7.31 |
+| What the renderer chooses, clusters | 1.83 | 6.98 to 7.01 |
+
+That is 0.15 to 0.17 ms and 12.5 MiB of trees for each body. On the processor a frame takes 1.6 ms and not 1.1. Bodies had such trees before this work too, and every vertex was posed in every frame. The shadow follows a new pose in the same frame.
 
 **Open.** Faces with shape keys keep all their triangles. Nothing skips a hidden character yet. Unreal has not been measured on the same scene, and nobody has watched the change between pieces and simpler versions at normal speed. Each copy of such a model keeps about 48 MB in main memory.
 
