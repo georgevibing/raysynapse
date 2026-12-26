@@ -145,7 +145,9 @@ float4 cloudHighAt(float2 air) { return cloudHigh.SampleLevel(wrap,(air+cloud.hi
 float cloudRisen(float y) { return y-cloud.drift.z; }
 // The large billows, 400, 200 and 100 m across. They grow with the height above the base.
 float cloudBillows(float3 air,float level) { return cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/1.6,level).b-.5; }
-float cloudUneven(float up) { return lerp(.4,1.,smoothstep(0.,.15,up)); }
+// A base is flat: the air condenses at one height. Billows begin above it.
+// `least`: what is left of them on it.
+float cloudUneven(float up,float least) { return lerp(least,1.,smoothstep(0.,.2,up)); }
 
 // Distance to the clouds from a column of the far map.
 float cloudColumn(float y,float4 f) {
@@ -216,12 +218,12 @@ CloudHere cloudAt(float3 p,float width) {
     if(gap>CLOUD_FRINGE) return o;
     float4 column=cloudFarAt(air.xz);
     high=cloudHighAt(air.xz);
-    float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, uneven=cloudUneven(up)*cloud.matter.w;
+    float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, uneven=cloudUneven(up,.1)*cloud.matter.w;
     // Billows on billows: the small ones stand on the large ones and hardly in the creases between them. Less of all
     // away from the body, or bits would float beside it.
     float large=cloudBillows(air,max(0.,log2(width/.0125))), curl=.5;
     o.fold=large;
-    gap-=2.*CLOUD_BILLOW*uneven*saturate(1.-gap/CLOUD_FRINGE)*large;
+    gap-=2.*CLOUD_BILLOW*cloudUneven(up,.4)*cloud.matter.w*saturate(1.-gap/CLOUD_FRINGE)*large;
     o.gap=gap;
     if(gap<CLOUD_DETAIL) {
         // Turned against the maps and against each other, and still repeating after CLOUD_UNIT.
@@ -239,7 +241,7 @@ CloudHere cloudAt(float3 p,float width) {
         o.fold+=.7*crowd*lump;
     }
     o.fold=saturate(.5+1.4*o.fold);
-    float torn=saturate(1.3*soft+.35*(1.-smoothstep(0.,.08,up)));
+    float torn=saturate(1.3*soft+.65*(1.-smoothstep(0.,.14,up)));
     float dense=saturate(-o.gap/(cloud.matter.z+width));
     float body=saturate(.25-gap/.14), thin=saturate((body-curl*.95)/(1.001-curl*.95));
     float loss=cloudDense(up,soft)*lerp(dense,thin,torn);

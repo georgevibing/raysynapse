@@ -48,6 +48,7 @@ void cover() {
     for (const float asked : {.3f, .6f, .85f})
         near(measured(day(asked, 0, 400)), asked, .08, "a layer at a cover of " + std::to_string(asked));
     near(measured(day(1, 0, 450)), 1, .01, "overcast");
+    near(measured(day(1, 0, 200)), 1, .01, "a thin overcast");
     auto s = day(.3f);
     const double before = measured(s);
     s.clouds.seed = 8;

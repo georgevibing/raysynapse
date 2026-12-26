@@ -65,10 +65,11 @@ void csCloudNoise(uint3 id:SV_DispatchThreadID) {
     uint3 at=id+uint3(0,0,tiles.size.z);
     float3 p=(float3(at)+.5)/tiles.size.w;
     float4 o;
-    o.r=(strands(p*4.,4,11)+.5*strands(p*8.,8,21)+.25*strands(p*16.,16,31))/1.75;
-    o.g=(strands(p*10.,10,41)+.5*strands(p*20.,20,51))/1.5;
-    o.b=(bumps(p*4.,4,61)+.5*bumps(p*8.,8,71)+.25*bumps(p*16.,16,81))/1.75;
-    o.a=(bumps(p*10.,10,91)+.5*bumps(p*20.,20,101))/1.5;
+    // Each half as wide octave keeps .64 of the height: outlines of real clouds have a dimension of 1.35, and 2^(1.35-2) is .64.
+    o.r=(strands(p*4.,4,11)+.64*strands(p*8.,8,21)+.41*strands(p*16.,16,31))/2.05;
+    o.g=(strands(p*10.,10,41)+.64*strands(p*20.,20,51))/1.64;
+    o.b=(bumps(p*4.,4,61)+.64*bumps(p*8.,8,71)+.41*bumps(p*16.,16,81))/2.05;
+    o.a=(bumps(p*10.,10,91)+.64*bumps(p*20.,20,101))/1.64;
     // Spread to the whole range, with a mean of one half in every channel.
     cloudNoiseOut.Store(at,saturate((o-float4(.724,.729,.745,.729))/float4(.48,.59,.46,.58)+.5));
 }
@@ -467,7 +468,7 @@ float3 cloudSheet(float2 air) {
     float level=cloud.weave.w;
     if(cloud.map.w>0.) {
         float share=cloudAsked(air).y, most=clamp(share,.001,.999);
-        float thin=.113/cloud.sheet.z; // cloudLevel of the CPU, by a formula.
+        float thin=(.12+(.115-.035*cloud.sheet.w)*smoothstep(.3,.8,share))/cloud.sheet.z; // cloudLevel of the CPU, by a formula.
         level=lerp(level,.5-.32*tanh(.42*log(most/(1.-most)))-.55*smoothstep(.97,1.,share)
             +.3*(1.-smoothstep(0.,.02,share))-thin*thin/3.5,cloud.map.w);
     }
