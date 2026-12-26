@@ -195,6 +195,7 @@ if (loads.poll() == assets::LoadStatus::ready)
 ## Cost
 
 - **Moving copies.** Thousands of moving copies cost about a millisecond of main-thread time a frame. Batch edits between syncs.
+- **Small changes.** Another material, a few hundred vertices or one copy more or less in every frame is fine, on Windows and in the browser.
 - **Growing.** Storage doubles when it runs out, and old buffers stay for a frame or two until the GPU is done. A frame that grows the scene is longer, more so in a larger scene.
 - **One sync per batch.** Many blocks in one frame make that frame many times longer than one block a frame.
 - **GPU posing.** Each joint needs 48 bytes, or 96 with packed motion. For a crowd it takes a fraction of the CPU's frame time but reserves GPU memory. Edits can grow its buffers. Check the storage report's `skinning` count apart from scene bytes.

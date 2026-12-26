@@ -427,6 +427,47 @@ void diffuseTreeRelocation() {
     }
 }
 
+// Which trees of probe light an edit leaves alone.
+void diffuseEdits() {
+    using namespace engine;
+    using namespace engine::gpu::detail;
+    using Range = render::SceneEdit::Range;
+    render::Scene scene;
+    scene.vertices.resize(20);
+    scene.indices = {0, 1, 2, /* the mesh of draw 1 */ 5, 6, 7, 6, 7, 9, /* a simpler version beside it */ 5, 7, 9, /* another mesh */ 10, 11, 12};
+    scene.levelIndices = {5, 6, 9};
+    scene.draws = {{0, 0, 0, 3, {}, {}}, {0, 0, 3, 6, {}, {}}, {0, 0, 12, 3, {}, {}}};
+    scene.levels = {{1, 0, 3, .2f}};
+    const render::MeshLevel simple[]{{9, 3, .1f}};
+    const auto of = [&](unsigned id, const DiffuseDetail& detail, float tolerance) {
+        return diffuseUse(scene, diffuseSource(scene, id, detail, tolerance), scene.draws[id]);
+    };
+    const auto whole = of(1, {}, 0), beside = of(1, {simple}, .1f), apart = of(1, {}, .2f);
+    require(whole.firstVertex == 5 && whole.lastVertex == 9 && whole.list.first == 3 && whole.list.count == 6 && !whole.apart, "The mesh itself");
+    require(beside.list.first == 9 && beside.list.count == 3 && beside.whole.first == 3 && !beside.apart, "A simpler version among the triangles of the scene");
+    require(apart.apart && !apart.list.count && apart.whole.count == 6 && apart.lastVertex == 9, "One in the list of its own");
+    const auto vertices = [](const DiffuseUse& use, Range r) { return diffuseKept(use, {.vertices = {&r, 1}}, false); };
+    const auto indices = [](const DiffuseUse& use, Range r) { return diffuseKept(use, {.indices = {&r, 1}}, false); };
+    for (const auto& use : {whole, beside, apart}) {
+        require(diffuseKept(use, {}, false), "Materials and places change no tree");
+        require(vertices(use, {0, 5}) && vertices(use, {10, 10}) && vertices(use, {7, 0}), "Nor do the vertices of others");
+        require(!vertices(use, {0, 6}) && !vertices(use, {9, 1}) && !vertices(use, {7, 1}) && !vertices(use, {0, UINT32_MAX}), "Its own do, up to the first and the last");
+        require(indices(use, {0, 3}) && indices(use, {12, 3}) && indices(use, {4, 0}), "The triangles of others leave it alone");
+        require(!indices(use, {0, 4}) && !indices(use, {8, 1}), "Those of its mesh do not");
+    }
+    require(indices(whole, {9, 3}) && !indices(beside, {11, 1}), "A simpler version counts only where it was used");
+    require(diffuseKept(whole, {}, true) && diffuseKept(beside, {}, true) && !diffuseKept(apart, {}, true), "Nobody names a change of Scene::levelIndices");
+    const Range several[]{{0, 2}, {15, 1}, {6, 1}};
+    require(!diffuseKept(whole, {.vertices = several}, false), "Every range counts");
+    // Clusters bring their own positions. The mesh still says how round they are.
+    const render::clusters::Data data;
+    const auto cut = diffuseUse(scene, {{}, &data, .1f, true}, scene.draws[1]);
+    require(!cut.apart && !cut.list.count && cut.whole.count == 6 && diffuseKept(cut, {}, true) && !vertices(cut, {5, 1}), "A cut of clusters");
+    scene.draws[2].firstIndex = 14;
+    const auto lost = diffuseUse(scene, diffuseSource(scene, 2, {}, 0), scene.draws[2]);
+    require(diffuseKept(lost, {}, true) && vertices(lost, {0, 20}), "A mesh outside the scene has nothing to follow");
+}
+
 // Live light traces the simplest version of a mesh that stays close enough, wherever the version comes from.
 void diffuseMeshes() {
     using namespace engine;
@@ -2894,6 +2935,7 @@ int main() try {
     mirroredViews();
     diffuseTreeRelocation();
     diffuseMeshes();
+    diffuseEdits();
     diffuseSets();
     cameraVersions();
     transport();

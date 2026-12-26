@@ -129,6 +129,10 @@ void ahead() {
         }
         require(count("Scene edits") == 1, "one piece of memory serves them all");
         put(7);
+        {
+            const auto gone = context.buffer(size, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Refused");
+            context.ahead().CopyBufferRegion(gone.Get(), 0, target.Get(), 0, size);
+        }
         context.forget();
         require(frame(false).second == 200, "a refused edit leaves nothing");
         put(8);

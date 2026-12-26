@@ -22,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #if !defined(__EMSCRIPTEN__)
@@ -35,7 +36,7 @@ inline constexpr unsigned width = 960, height = 540;
 // One edit of each kind that a game makes during play.
 enum class Change { nothing, place, vertices, material, draws };
 inline constexpr std::array changes{"nothing", "one place", "100 vertices", "one material", "one draw in, one out"};
-// What the pipeline has reserved: the least, and lobes, probe light, baked light and a render target.
+// What the pipeline has reserved: the least, and lobes, a render target and either probe light or baked light.
 enum class Setup { plain, full };
 inline constexpr std::array setups{"plain", "full"};
 
@@ -55,7 +56,9 @@ struct Town {
     stage::Model crate, patch;
     std::vector<stage::Object> crates;
     stage::Object lone;
-    std::uint32_t loneDraw = 0, patchVertex = 0, patchMaterial = 0;
+    std::uint32_t loneDraw = 0, patchDraw = 0, patchVertex = 0, patchMaterial = 0;
+    std::array<std::uint32_t, 2> pair{}; // Two draws. One of them shows its mesh.
+    std::array<render::Draw, 2> meshes{};
     std::vector<render::Vertex> flat;
 
     static glm::mat4 at(glm::vec3 p) { return glm::translate(glm::mat4(1), p); }
@@ -98,13 +101,23 @@ struct Town {
         flat.assign(place.scene().vertices.begin() + patchVertex, place.scene().vertices.begin() + patchVertex + 100);
         for (unsigned i = 0; i < COLUMNS * ROWS; ++i)
             things.push_back(place.spawn(kinds[i % KINDS], at({1.4f * (float(i % COLUMNS) - 19.5f), 0, -2.f - 1.4f * float(i / COLUMNS)})));
-        loneDraw = std::uint32_t(place.scene().draws.size());
-        lone = place.spawn(crate, at({-2, .2f, 0}));
-        (void)place.spawn(patch, at({1.2f, .5f, 0}));
+        const auto first = [&](stage::Model kind, glm::vec3 p) { // The first copy of a model adds one draw, later ones more at once.
+            const auto id = std::uint32_t(place.scene().draws.size());
+            const auto object = place.spawn(kind, at(p));
+            if (place.scene().draws.size() != id + 1)
+                throw std::runtime_error("The first copy did not add one draw");
+            return std::pair(object, id);
+        };
+        std::tie(lone, loneDraw) = first(crate, {-2, .2f, 0});
+        for (unsigned i = 0; i < 2; ++i) {
+            pair[i] = first(model({render::box(.6f, .6f, .6f)}, 6200 + 10 * i, "Pair"), {-3.4f, .1f + .8f * float(i), .3f}).second;
+            meshes[i] = place.scene().draws[pair[i]];
+        }
+        patchDraw = first(patch, {1.2f, .5f, 0}).second;
         for (int i = 0; i < 4; ++i)
             crates.push_back(place.spawn(crate, crateAt(i)));
         place.scene().instanceRuns = true;
-        if (which == Setup::full)
+        if (which == Setup::full && !probeLight) // The two exclude each other.
             for (const auto& v : place.scene().vertices)
                 place.scene().baked.push_back(render::bakeLight(glm::abs(v.position) * .1f, .8f));
     }
@@ -116,7 +129,7 @@ struct Town {
         gpu::Quality q{.photometric = true, .reversedDepth = true, .environment = &light};
         q.sunCascades = 3, q.pageSize = 1024, q.sunDistance = 60;
         if (setup == Setup::full)
-            q.lobes = q.bakedLight = q.ambientOcclusion = true, q.diffuseGrid = probes;
+            q.lobes = q.ambientOcclusion = true, q.diffuseGrid = probes, q.bakedLight = !probes;
         pipeline = std::make_unique<gpu::Pipeline>(place.scene(), config, q);
         if (setup == Setup::full) {
             const gpu::RenderTarget screen{.width = 160, .height = 90, .clearHint = {0, 0, 0, 1}};
@@ -156,8 +169,8 @@ struct Town {
         }
         case Change::vertices: {
             bend(step);
-            const auto range = one(patchVertex, 100);
-            (void)device.edit({.vertices = {&range, 1}});
+            const auto range = one(patchVertex, 100), shown = one(patchDraw, 1); // The draw, so that its cached shadow follows.
+            (void)device.edit({.vertices = {&range, 1}, .draws = {&shown, 1}});
             break;
         }
         case Change::material: {
@@ -173,13 +186,19 @@ struct Town {
             if (place.move(oldest, glm::mat4(1)))
                 throw std::runtime_error("A removed crate moved");
             oldest = place.spawn(crate, crateAt(step));
-            (void)place.sync(device);
+            (void)place.sync(device); // Nothing to send: the new crate takes the slot of the old one.
+            auto& draws = place.scene().draws;
+            const auto in = std::size_t(step % 2);
+            draws[pair[in]] = meshes[in];
+            draws[pair[1 - in]] = draws.front(); // Nothing, as the stage leaves a free draw.
+            const std::array ranges{one(pair[0], 1), one(pair[1], 1)};
+            (void)device.edit({.draws = ranges});
             break;
         }
         }
         return ms;
     }
-    void draw(int step, bool cut) {
+    void draw(int step, bool cut, gpu::DiffuseLight bounce = gpu::DiffuseLight::probes) {
         gpu::Lighting l;
         l.direction = glm::normalize(glm::vec3(.45f, .62f, .35f));
         l.radiance = {3.4f, 3.1f, 2.7f};
@@ -190,7 +209,7 @@ struct Town {
         if (setup == Setup::full) {
             e.ambientOcclusion.enabled = true;
             if (probes)
-                e.indirect = 1, e.diffuseLight = gpu::DiffuseLight::probes;
+                e.indirect = 1, e.diffuseLight = bounce;
         }
         render::ViewInput view{.camera = {{0, 5.5f, 8}, glm::normalize(glm::vec3(0, -.42f, -1)), .9f, float(config.width) / float(config.height), .05f, 200},
                                .width = config.width, .height = config.height, .time = float(step) / 60, .sampling = render::Sampling::single};
@@ -275,6 +294,7 @@ struct Check {
         std::string name;
         Setup setup;
         std::function<void(Town&)> play; // Null for the twin of the shot before.
+        bool probes = false;             // Probe light instead of baked light. The probes start again for the last picture.
     };
     std::vector<Shot> shots;
     std::filesystem::path shaders;
@@ -301,6 +321,10 @@ struct Check {
                 shots.push_back({full, setup, play});
                 shots.push_back({full + "-new", setup, nullptr});
             }
+        };
+        const auto lit = [&](const char* name, std::function<void(Town&)> play) {
+            shots.push_back({std::string(name) + "-probes", Setup::full, std::move(play), true});
+            shots.push_back({std::string(name) + "-probes-new", Setup::full, nullptr, true});
         };
         const auto each = [](Change what) {
             return [what](Town& t) {
@@ -388,7 +412,7 @@ struct Check {
                 scene.vertices[t.patchVertex + i].position *= 3.f;
             auto cut = scene.textures[images[1]].bytes;
             scene.textures[images[1]].bytes.resize(cut.size() / 2);
-            refuse<std::runtime_error>(t, "half an image", {.vertices = {&bent, 1}, .textures = images});
+            refuse<std::invalid_argument>(t, "half an image", {.vertices = {&bent, 1}, .textures = images});
             scene.textures[images[1]].bytes = std::move(cut);
             for (std::uint32_t i = 0; i < 100; ++i)
                 scene.vertices[t.patchVertex + i].position /= 3.f;
@@ -396,6 +420,50 @@ struct Check {
             t.draw(1, false);
             (void)t.change(Change::place, 4);
             (void)t.change(Change::draws, 4);
+        });
+        // Probe light keeps what it knows of a mesh until an edit names its triangles or vertices. A wall in the sun
+        // sinks to a low strip inside the same bounds, so an old one would still take light and give it.
+        const auto wall = [](Town& t, bool triangles) {
+            const auto first = std::uint32_t(t.place.scene().vertices.size()), draw = std::uint32_t(t.place.scene().draws.size());
+            const auto list = std::uint32_t(t.place.scene().indices.size());
+            (void)t.place.spawn(t.model({render::box(.3f, 3, 7, 2, 10, 12)}, 8000, "Wall"), Town::at({-4.6f, 1.2f, 0}));
+            (void)t.place.sync(*t.pipeline);
+            for (int i = 1; i <= 6; ++i) { // It is known by now, and stays so through edits of other things.
+                (void)t.change(Change(1 + i % 4), i);
+                t.draw(i, false);
+            }
+            auto& scene = t.place.scene();
+            const render::SceneEdit::Range vertices{first, std::uint32_t(scene.vertices.size()) - first}, shown{draw, 1};
+            const render::SceneEdit::Range indices{scene.draws[draw].firstIndex, scene.draws[draw].indexCount};
+            if (indices.first < list || scene.draws.size() != draw + 1)
+                throw std::runtime_error("The wall is not where the scene ended");
+            if (triangles) { // Only every eighth triangle is left.
+                for (std::uint32_t i = 0; i + 2 < indices.count; i += 3)
+                    if (i % 24)
+                        scene.indices[indices.first + i + 1] = scene.indices[indices.first + i + 2] = scene.indices[indices.first + i];
+                (void)t.pipeline->edit({.indices = {&indices, 1}, .draws = {&shown, 1}});
+            } else {
+                const auto low = scene.draws[draw].minimum.y, top = scene.draws[draw].maximum.y;
+                bool kept = false; // One corner stays up, so the bounds do.
+                for (std::uint32_t i = vertices.first; i < vertices.first + vertices.count; ++i) {
+                    auto& y = scene.vertices[i].position.y;
+                    if (!kept && y == top)
+                        kept = true;
+                    else
+                        y = low + (y - low) * .12f;
+                }
+                (void)t.pipeline->edit({.vertices = {&vertices, 1}, .draws = {&shown, 1}});
+            }
+            t.draw(7, false);
+        };
+        lit("wall", [wall](Town& t) { wall(t, false); });
+        lit("holes", [wall](Town& t) { wall(t, true); });
+        lit("swaps", [](Town& t) { // Trees that come, go and stay over many edits.
+            for (int i = 1; i <= 40; ++i) {
+                for (const auto what : {Change::vertices, Change::draws, Change::material, Change::place})
+                    (void)t.change(what, i);
+                t.draw(i, false);
+            }
         });
 #if !defined(__EMSCRIPTEN__)
         add("lost", [](Town& t) { // The graphics card goes away with an edit that waits. The next one says so.
@@ -413,7 +481,7 @@ struct Check {
         const auto& shot = shots.at(index);
         if (shot.play) {
             town = nullptr;
-            town = std::make_unique<Town>(shaders, shot.setup, false, width, height, debug, canvas.c_str());
+            town = std::make_unique<Town>(shaders, shot.setup, shot.probes, width, height, debug, canvas.c_str());
             town->open();
             (void)town->place.sync(*town->pipeline);
             town->draw(0, true);
@@ -422,6 +490,8 @@ struct Check {
             town->open();
         }
         pipeline = town->pipeline.get();
+        if (shot.probes) // A frame without probes. After it they settle from nothing, in one go.
+            town->draw(19, true, gpu::DiffuseLight::low);
         town->draw(20, true);
     }
     std::string describe() const {

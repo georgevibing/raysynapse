@@ -193,8 +193,9 @@ struct SceneEdit {
     // until a later edit lists them, so do not draw them before.
     std::span<const Range> vertices, indices;
     std::span<const std::uint32_t> textures;  // Appended or replaced images. Each index once.
-    // Draws that now show another mesh, or a new one. Their motion history restarts and
-    // cached shadows of them are drawn again. Appended draws are included automatically.
+    // Draws that now show another mesh, or whose vertices or simpler versions in
+    // Scene::levelIndices were rewritten. Their motion history restarts and cached shadows
+    // of them are drawn again. Appended draws are included automatically.
     std::span<const Range> draws;
     // Nothing changed but `textures`, and those show the same as before with more or fewer mip levels. A device then
     // keeps everything that does not depend on them.

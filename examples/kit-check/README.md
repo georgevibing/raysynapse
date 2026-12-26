@@ -388,9 +388,9 @@ The camera walks through rows of walls with objects behind them, turns fast, cut
 
 ## Edits during play
 
-`kit-check <new folder> --edits [--debug]` draws 44 pictures of a town of 4,000 draws, or 40 in the browser, from [edits.hpp](edits.hpp). `node examples/kit-check/check.mjs --edits <folder>` compares them in pairs. In the browser use `--edits --web <player folder> <new folder>`.
+`kit-check <new folder> --edits [--debug]` draws 50 pictures of a town of 4,000 draws, or 46 in the browser, from [edits.hpp](edits.hpp). `node examples/kit-check/check.mjs --edits <folder>` compares them in pairs. In the browser use `--edits --web <player folder> <new folder>`.
 
-Something small changes in every frame: a place, 100 vertices, the map of a material, one crate that goes and one that comes. Other shots make 15 edits in a frame, edit before the first frame, let the buffers grow between two edits, change an image twice, make 60 large edits without a frame, make edits that must be refused, or on Windows lose the graphics card with an edit under way. Each picture must be the same byte for byte as one from a new pipeline that saw only the result. Every shot runs with little reserved and with lobes, baked light, ambient occlusion and a render target.
+Something small changes in every frame: a place, 100 vertices, the map of a material, one crate that goes and one that comes. Other shots make 15 edits in a frame, edit before the first frame, let the buffers grow between two edits, change an image twice, make 60 large edits without a frame, make edits that must be refused, or on Windows lose the graphics card with an edit under way. Each picture must be the same byte for byte as one from a new pipeline that saw only the result. Every shot runs with little reserved and with lobes, baked light, ambient occlusion and a render target. Three pairs have probe light, where a wall sinks or loses most of its triangles, and small things change for 40 frames.
 
 `kit-check --edits-cost` prints what [an edit](../../engine/device/README.md#edit-a-scene-under-its-pipeline) of each kind takes on the processor: the median of 1,000, the longest, and the frame that draws after it. `node examples/kit-check/check.mjs --edits --cost <player folder>` does the same in Chromium.
 

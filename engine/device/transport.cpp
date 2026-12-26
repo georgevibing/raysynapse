@@ -994,11 +994,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     for (const auto& view : views)
         view->renderer.checkGrowth(true);
     const auto storage = store(change);
-    lastDiffuse.clear();
-    diffuseRoots.clear();
-    diffuseGeometry.clear();
-    diffuseMeshes.clear();
-    diffuseUploaded = 0;
+    editDiffuse(change);
     const auto refresh = [&](render::Renderer<1, Packet>& view) {
         view.grow(true);
         view.output().diffuseCells = 0; // Even an unchanged draw ID can now name another mesh.

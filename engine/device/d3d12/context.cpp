@@ -410,13 +410,9 @@ UINT64 Context::flush() {
 }
 
 void Context::forget() noexcept {
-    if (!copies || !copies->open)
-        return;
-    if (SUCCEEDED(copies->open->list->Close())) {
-        copies->open->serial = 0; // Nothing ran, so it can serve at once.
-        copies->batches.push_back(std::move(*copies->open));
-    }
-    copies->open.reset();
+    // The refused change has destroyed some of what its commands name, so the list cannot be closed any more.
+    if (copies)
+        copies->open.reset();
 }
 
 void Context::wait(UINT64 serial) {

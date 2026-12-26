@@ -842,10 +842,11 @@ class Pipeline final {
     // The caller appended to the scene or rewrote part of it. Call between frames, after
     // changing the arrays and before the next draw. Returns without waiting for the GPU:
     // frames already submitted finish with the old data, and storage they still read is
-    // released when they are done. Buffers and tables grow by doubling. Throws
+    // released when they are done. Buffers and tables grow by doubling. D3D12 runs the copies
+    // of small changes with the next frame, so several edits before it cost one submission. Throws
     // std::invalid_argument before anything changes when the edit is not usable, and
     // std::length_error naming the limit when the scene outgrows the device. D3D12 reports
-    // texture data that does not match its size as std::runtime_error, also before any change.
+    // texture data that it cannot decode as std::runtime_error, also before any change.
     // Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false.
     // With Quality::skinning, add or remove the actor before the call. A setup that did not
     // follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a
@@ -1175,6 +1176,11 @@ class Pipeline final {
     DiffuseLight windowLight = DiffuseLight::off;
     std::map<DiffuseKey, DiffuseMesh> diffuseMeshes;
     unsigned diffuseUploaded = 0;
+    // From the first edit on: Scene::indices and Scene::levelIndices as the keys know them, and what each tree came from.
+    const std::uint32_t* diffuseIndices = nullptr;
+    std::pair<const std::uint32_t*, std::size_t> diffuseLevels{};
+    std::map<DiffuseKey, detail::DiffuseUse> diffuseUses;
+    void editDiffuse(const render::SceneEdit& change);
     unsigned fieldUpdate = 0; // Updates since the probe field last started again.
     unsigned fieldView = UINT32_MAX, fieldIdle = 0, fieldRest = 0;
     std::uint64_t fieldPixels = 0;

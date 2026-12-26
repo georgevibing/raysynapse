@@ -134,4 +134,41 @@ inline std::vector<glm::vec3> diffuseCorners(const render::Scene& scene, const D
     }
     return out;
 }
+
+// What the tree of a mesh was made from, to tell after an edit whether it still holds.
+struct DiffuseUse {
+    std::uint32_t firstVertex = UINT32_MAX, lastVertex = 0; // Of Scene::vertices. Both count.
+    // Of Scene::indices: the triangles of the tree, and the whole mesh of its draw, which says how round it is.
+    render::SceneEdit::Range list{}, whole{};
+    bool apart = false; // The triangles are in Scene::levelIndices.
+};
+inline DiffuseUse diffuseUse(const render::Scene& scene, const DiffuseSource& source, const render::Draw& draw) {
+    DiffuseUse use;
+    const std::span all(scene.indices);
+    const auto see = [&](std::span<const std::uint32_t> some) {
+        for (const auto v : some)
+            use.firstVertex = std::min(use.firstVertex, v), use.lastVertex = std::max(use.lastVertex, v);
+    };
+    see(source.indices); // Clusters have none. They bring their own positions.
+    if (!source.indices.empty()) {
+        const auto at = std::uintptr_t(source.indices.data()), begin = std::uintptr_t(all.data());
+        use.apart = at < begin || at >= begin + all.size_bytes();
+        if (!use.apart)
+            use.list = {std::uint32_t((at - begin) / sizeof(std::uint32_t)), std::uint32_t(source.indices.size())};
+    }
+    if (draw.firstIndex <= all.size() && draw.indexCount <= all.size() - draw.firstIndex) {
+        use.whole = {draw.firstIndex, draw.indexCount};
+        see(all.subspan(draw.firstIndex, draw.indexCount));
+    }
+    return use;
+}
+// `levels` says that Scene::levelIndices may hold something else now. No list of an edit names them.
+inline bool diffuseKept(const DiffuseUse& use, const render::SceneEdit& change, bool levels) {
+    const auto touched = [](std::span<const render::SceneEdit::Range> ranges, std::uint64_t first, std::uint64_t end) {
+        return std::ranges::any_of(ranges, [&](const auto& r) { return r.count && r.first < end && std::uint64_t(r.first) + r.count > first; });
+    };
+    const auto rewritten = [&](const render::SceneEdit::Range& r) { return r.count && touched(change.indices, r.first, std::uint64_t(r.first) + r.count); };
+    return !(use.apart && levels) && !rewritten(use.list) && !rewritten(use.whole) &&
+           !(use.firstVertex <= use.lastVertex && touched(change.vertices, use.firstVertex, std::uint64_t(use.lastVertex) + 1));
+}
 } // namespace engine::gpu::detail
