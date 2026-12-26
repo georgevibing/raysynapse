@@ -1399,7 +1399,7 @@ class Pipeline final {
     void checkShaders(const render::Scene&) const;
     void checkProfile(const render::ViewInput&, const Lighting&, const Effects&) const;
     // The light of a frame, with the sun or moon of the open sky while it is on. `eye` is the height of the camera.
-    [[nodiscard]] Lighting skyLighting(const Lighting& given, const Effects& effects, float eye, unsigned target);
+    [[nodiscard]] Lighting skyLighting(const Lighting& given, const Effects& effects, glm::vec3 eye, unsigned target);
     render::Bend lastBend{};
     struct History {
         Effects effects;
@@ -1503,7 +1503,7 @@ class Pipeline final {
             if (effects.openSky.enabled())
                 detail::weatherHaze(effects.openSky, effects.weather);
         }
-        const Lighting lighting = skyLighting(given, effects, input.camera.eye.y, target);
+        const Lighting lighting = skyLighting(given, effects, input.camera.eye, target);
         checkShaders(active.source());
         // The window keeps the store of bounce light. A view beside it reads the window's probes. A grid
         // fits only one view, so without probes it draws the light that any pipeline has.

@@ -249,11 +249,13 @@ struct Flake {
     n.visibility = float(3 / ((n.haze > 0 ? double(n.haze) : clearLoss) + n.fog + n.dust + n.rain + n.snow));
     // Half of the water falls in drops wider than the median one.
     n.fallSpeed = float(detail::mixed(dropSpeed(3.67e-3 / rainSlope(std::max(rain, .1))), flake(w.temperature).fall, share));
-    // Rain needs cloud, and much rain a tall one. The base is where rising air reaches its dew point.
+    // Rain needs cloud, and much rain a tall one. The base is where rising air reaches its dew point. A closed layer of this
+    // thickness leaves the light of real rain at noon: about 13000 lux at half a millimetre an hour, 4000 at ten and 1000 at
+    // fifty.
     n.clouds.base = float(std::clamp(125 * (double(w.temperature) - n.dewPoint), 60., 4000.));
     if (w.precipitation > 0) {
-        n.clouds.cover = float(detail::mixed(.8, 1, detail::ease(0, 4, w.precipitation)));
-        n.clouds.thickness = float(detail::mixed(1200, 9000, detail::ease(0, 30, w.precipitation)));
+        n.clouds.cover = float(detail::mixed(.9, 1, detail::ease(0, .3, w.precipitation)));
+        n.clouds.thickness = float(500 + 189 * std::pow(double(w.precipitation), .723));
     }
     return n;
 }

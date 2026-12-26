@@ -145,6 +145,14 @@ inline WeatherLight weatherLight(WeatherAirFrame air, double y, glm::vec3 toward
     const double beam = std::exp(-depth);
     return {float(beam), light * float((1 - beam) * toward.y / (1 + .75 * depth) * .75 / 3.14159265)};
 }
+// The share of the sun's light that the clouds of an open sky leave on the land around a place.
+inline float sunPastClouds(const render::OpenSky& sky, glm::dvec2 place) {
+    double share = 1 - sky.clouds.cover;
+    for (const auto& storm : sky.clouds.storms)
+        if (storm.radius > 0)
+            share *= glm::smoothstep(.8, 1.2, glm::length(place - glm::dvec2(storm.x, storm.z)) / storm.radius);
+    return float(share);
+}
 // What an open sky takes from the weather: the haze of its visibility, and the wind that carries its clouds unless the
 // game moves them itself.
 inline void weatherHaze(render::OpenSky& sky, const render::Weather& w) {

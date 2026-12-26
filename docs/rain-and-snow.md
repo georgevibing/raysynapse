@@ -17,7 +17,7 @@ engine_stage_open_sky(my_game)
 engine_stage_weather(my_game)
 ```
 
-This example rains out of a sky that fits. `weatherSky` closes the clouds, takes the hard sun away, whitens the land when snow lies and gives the sky the clock of the weather. It only fills in what you left at its default.
+This example rains out of a sky that fits. `weatherSky` closes the clouds, takes the hard sun away, whitens the land when snow lies and gives the sky the clock of the weather. It only fills in what you left at its default. The more it rains, the darker the day.
 
 ```cpp
 #include <engine/device/pipeline.hpp>
@@ -96,7 +96,7 @@ A dry day costs nothing. Rain and wet ground are paid apart, so you can have one
 | Wet ground over the whole view | TBD ms |
 | Reflections that wet ground switches on | TBD ms |
 
-The first use takes about 9 MB. The map of what is sheltered is drawn again when something within 48 metres comes to rest or leaves, or when the camera has gone 8 metres, not every frame.
+The first use takes about 7 MB of graphics memory. The map of what is sheltered is drawn again when something within 48 metres comes to rest or leaves, or when the camera has gone 8 metres, not every frame.
 
 Most of a wet street is its [reflections](reflections.md). Leave `Quality::screenReflections` off and it mirrors the sky alone. On Windows the weather builds one more variant of each camera program that you stage.
 

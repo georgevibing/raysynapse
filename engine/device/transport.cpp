@@ -1285,7 +1285,7 @@ void Pipeline::checkShaders(const render::Scene& scene) const {
     detail::checkShaders(scene, shaderCount);
 }
 
-Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, float eye, unsigned target) {
+Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, glm::vec3 eye, unsigned target) {
     activeSky.asked = activeSky.tier = effects.openSky.tier;
     activeSky.reason.clear();
     if (!effects.openSky.enabled()) {
@@ -1295,17 +1295,17 @@ Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, fl
     // Every view of a frame has the sun of the window, or shadow pages that they share would differ.
     const bool window = target == UINT32_MAX;
     if (window || !skyWindow)
-        skyEye = eye;
+        skyEye = eye.y;
     skyWindow |= window;
     activeSky.light = render::openSkyLight(effects.openSky, skyEye);
     auto lighting = given;
     lighting.direction = activeSky.light.direction;
     lighting.radiance = activeSky.light.radiance;
-    if (weatherReserved && effects.weather.any()) { // Thick weather spreads the sun over the whole sky.
+    if (weatherReserved && effects.weather.any()) { // Thick weather spreads the sun over the whole sky, where clouds let it through.
         const auto numbers = render::weather::derive(effects.weather);
         const auto light = detail::weatherLight(detail::weatherAir(effects.weather, numbers, false, &effects.openSky.air), skyEye, lighting.direction, lighting.radiance);
         lighting.radiance *= light.beam;
-        lighting.ambient += light.spread;
+        lighting.ambient += light.spread * detail::sunPastClouds(effects.openSky, {eye.x, eye.z});
     }
     return lighting;
 }

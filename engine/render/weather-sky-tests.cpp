@@ -21,7 +21,7 @@ int main() {
     const Weather rain{.temperature = 12, .humidity = .9f, .precipitation = 10, .wind = {6, 0}};
     const auto closed = weatherSky(own, rain);
     validateOpenSky(closed);
-    check(closed.clouds.cover == 1 && closed.clouds.heaps == 0 && closed.clouds.thickness > 2000, "Heavy rain needs a closed, thick layer");
+    check(closed.clouds.cover == 1 && closed.clouds.heaps == 0 && closed.clouds.thickness > 1400, "Heavy rain needs a closed, thick layer");
     check(closed.clouds.rain == 10 && closed.clouds.snow == 0, "The layer does not carry the rain");
     check(closed.clouds.wind == weather::windAloft(rain), "The clouds have another wind");
     check(weather::inspect(rain, closed).empty(), "The sky of a rain contradicts it");
