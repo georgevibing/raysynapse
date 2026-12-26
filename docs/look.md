@@ -42,4 +42,4 @@ Rooms have no sky to help. Let one window or one lamp be the main light, add two
 npx raysynapse shot start hold:w:2 walked corner
 ```
 
-It plays the page, takes the pictures and names what it can measure: things that float or sink, lost contrast, burnt whites and the size of everything. It cannot say whether the picture is good. Look at it, or let somebody look who has not seen the code and knows only the sentence of step one. In the C++ starter it is `npm run shot`.
+It plays the page, takes the pictures and names what it can measure: things that float or sink, lost contrast, burnt whites and the size of everything. It cannot say whether the picture is good. Look at it, or let somebody look who has not seen the code and knows only the sentence of step one. In a C++ game [`./dev shot`](agents.md) does the same.

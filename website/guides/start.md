@@ -27,6 +27,7 @@ The new game has an animated character, sun shadows, text, input from keyboard, 
 | You want to | Read |
 |---|---|
 | Make a new game | [Make a game](../../examples/starter/README.md) |
+| Make a browser game in TypeScript | [Use it from TypeScript](../../docs/typescript.md) |
 | Let an agent build it | [Build with an AI agent](../../docs/agents.md) |
 | Add the renderer to your own engine | [Install with vcpkg or Conan](../../docs/distribution.md), then [choose a rendering path](../../docs/game-api.md) |
 | See what it can draw | [All features](../../docs/features.md) and the [examples](../../docs/examples.md) |
