@@ -115,9 +115,10 @@ Most of a wet street is its [reflections](reflections.md). Leave `Quality::scree
 - **Shelter reaches 48 metres** from the camera on each side, with an edge as fine as a hand. Farther out everything counts as open.
 - **What moves shelters nothing** until it has stood still for about a second. A roof on wheels stays leaky.
 - **Lamps without shadows light the drops** behind a wall too, and the dry patch under a parked car.
-- **Snow has no depth.** It colours and rounds the surface and leaves no tracks. Paint those with [painted pictures](painted-pictures.md).
+- **Snow has no depth.** It colours and smooths the surface, ends in a line at its edges and leaves no tracks. Paint those with [painted pictures](painted-pictures.md).
 - **No drops on the lens, no sounds and no presets.** They belong to your game.
 - **Glass, hair and eyes stay dry.**
+- **A bare lawn turns into a pond.** Puddles know the slope of the ground and not what grows there. Draw blades of grass over it, or set `weathers = false` for that ground.
 - **Photometric raster only.** `Quality::atmosphere` and `Quality::tracing` are refused by name.
 - **Both devices draw the same.** `pipeline.weatherState()` says how many drops there are, how far one sees, and in `reason` why something is missing.
 

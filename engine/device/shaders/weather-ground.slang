@@ -80,9 +80,8 @@ struct GroundCover {
 };
 // `face` is the normal without the bumps, `height` the height within the material in [0, 1] or .5, `pixel` the metres
 // that a pixel covers there, `open` the share that rain and snow reach. `halfway` is the unit way between those to the eye
-// and to the sun, for crystals in the snow that shine, or 0. `below` is how many metres the place lies below the edge of a
-// top that snow lies on. See shelterEdge. All of it leaves the surface as it was in dry weather.
-GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3 normal,float3 face,float3 p,float height,float pixel,float open,float3 halfway=0.,float below=1e3) {
+// and to the sun, for crystals in the snow that shine, or 0. All of it leaves the surface as it was in dry weather.
+GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3 normal,float3 face,float3 p,float height,float pixel,float open,float3 halfway=0.) {
     GroundCover c;
     c.base=base; c.rough=rough; c.metal=metal; c.normal=normal; c.water=c.snow=0.;
     [branch] if(g.dust>0.) {
@@ -146,13 +145,6 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
         float3 white=lerp(float3(.89,.9,.91),float3(.62,.64,.66),.7*g.melting);
         float2 soft=-bend*(.02*(1.-smoothstep(.02,.12,pixel)));
         float3 bed=normalize(lerp(face,float3(0,1,0),.35)+float3(soft.x,0.,soft.y));
-        // It hangs over an edge a little, round and uneven.
-        float hangs=min(.07,.35*g.snow)*(.45+1.1*grain.w);
-        [branch] if(below<hangs) {
-            float t=below/hangs;
-            lies=max(lies,smoothstep(1.,.7,t)*saturate(open*2.));
-            bed=normalize(face*(.35+.65*t)+float3(0.,1.-t*t,0.));
-        }
         c.base=lerp(c.base,white,lies);
         c.metal*=1.-lies;
         c.rough=lerp(c.rough,lerp(.85,.45,g.melting),lies);
