@@ -157,8 +157,8 @@ void bolts() {
         expect(lines.empty() == (flashLights(s, double(frames) / 30)[0].reach == 0), "a bolt whenever its light is there");
         expect(lines.size() <= gpu::boltMost, "within the buffer");
         for (const auto& l : lines) {
-            expect(std::abs(l.from.x) < 20000 && l.from.y + eye.y < s.base + 500 && l.to.w > 0, "near the camera, below the cloud, and bright");
-            if (l.from.y + eye.y > s.base + 500)
+            expect(std::abs(l.from.x) < 20000 && l.from.y + eye.y < s.base + 160 && l.to.w > 0, "near the camera, below the cloud, and bright");
+            if (l.from.y + eye.y > s.base + 160)
                 return;
         }
     }

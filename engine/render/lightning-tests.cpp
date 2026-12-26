@@ -140,19 +140,28 @@ void path() {
     s.bolts = 1;
     for (const auto& f : flashes(s, 0, 600)) {
         const auto bolt = boltPath(s, f);
-        expect(bolt.size() > 60 && bolt.size() < 1500, "some hundred pieces: " + std::to_string(bolt.size()));
+        expect(bolt.size() > 200 && bolt.size() < 2048, "some hundred pieces: " + std::to_string(bolt.size()));
         expect(glm::distance(bolt[0].from, glm::vec3(f.place.x, f.height, f.place.y)) < 1, "it begins in the cloud");
         std::size_t main = 0;
         double bend = 0;
-        while (main < bolt.size() && bolt[main].bright == 1)
+        while (main < bolt.size() && bolt[main].main)
             ++main;
         expect(std::abs(bolt[main - 1].to.y - s.ground) < 1, "and ends on the ground");
         for (std::size_t i = 1; i < main; ++i)
             bend += std::acos(std::clamp(double(glm::dot(glm::normalize(bolt[i].to - bolt[i].from), glm::normalize(bolt[i - 1].to - bolt[i - 1].from))), -1., 1.));
         bend *= 180 / std::numbers::pi / double(main - 1);
         expect(bend > 12 && bend < 24, "it bends by about 16 degrees at each step: " + std::to_string(bend));
-        for (std::size_t i = main; i < bolt.size(); ++i)
-            expect(bolt[i].bright < .35f && bolt[i].to.y > s.ground - 1, "branches are faint and end in the air");
+        double mean = 0;
+        for (std::size_t i = 0; i < main; ++i)
+            mean += bolt[i].bright / double(main);
+        expect(mean > .7 && mean < 1.3, "the channel is about 1 bright: " + std::to_string(mean));
+        std::size_t ends = 0;
+        for (std::size_t i = main; i < bolt.size(); ++i) {
+            expect(!bolt[i].main && bolt[i].bright < .35f && bolt[i].to.y > s.ground - 1, "branches are faint and stay above the ground");
+            if (i + 1 == bolt.size() || bolt[i + 1].from != bolt[i].to)
+                ++ends, expect(bolt[i].bright < .04f, "and fade away: " + std::to_string(bolt[i].bright));
+        }
+        expect(ends >= 15, "many of them: " + std::to_string(ends));
         expect(boltPath(s, f)[main / 2].to == bolt[main / 2].to, "the same path each time");
         if (f.start > 60)
             break;

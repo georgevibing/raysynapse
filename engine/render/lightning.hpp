@@ -144,24 +144,27 @@ inline void validateStorm(const Storm& s) {
 // A straight piece of a bolt, world metres.
 struct BoltPiece {
     glm::vec3 from{0}, to{0};
-    float bright = 1; // Beside the main channel.
+    float bright = 1;  // Beside the mean of the main channel.
+    bool main = false; // Part of that channel. The others are branches, which end in the air.
 };
-// The path of a flash that strikes the ground: about a hundred steps of 40 metres down and up to twelve branches that end
-// in the air. It stays the same as long as it shines, relative to the storm. Empty for a flash inside a cloud.
+// The path of a flash that strikes the ground, some hundred to 2000 pieces of about 15 metres: a channel from inside the
+// cloud down, branches that leave it by 20 to 50 degrees, and twigs on those. All of them are as crooked near as far, and
+// branches fade toward their ends. It stays the same while it shines. Empty for a flash inside a cloud.
 [[nodiscard]] inline std::vector<BoltPiece> boltPath(const Storm& s, const Flash& f) {
     std::vector<BoltPiece> pieces;
     if (!f.bolt)
         return pieces;
     detail::FlashDice dice{f.seed};
     const auto side = [&dice] { return glm::vec3(float(dice() + dice() - 1), float(.35 * (dice() + dice() - 1)), float(dice() + dice() - 1)); };
-    // A line that is broken in the middle again and again, always by the same share of its length: as crooked near as far.
-    const auto broken = [&](glm::vec3 a, glm::vec3 b) {
+    // A line that is broken in the middle again and again, by the same share of its length, and a little more at first.
+    const auto broken = [&](glm::vec3 a, glm::vec3 b, float smallest) {
         std::vector<glm::vec3> line{a, b};
-        while (glm::distance(line[0], line[1]) > 45 && line.size() < 200) {
+        for (float size = glm::distance(a, b); size > smallest && line.size() < 512; size *= .5f) {
             std::vector<glm::vec3> finer;
+            finer.reserve(line.size() * 2);
             for (std::size_t i = 0; i + 1 < line.size(); ++i) {
                 finer.push_back(line[i]);
-                finer.push_back(.5f * (line[i] + line[i + 1]) + side() * (.15f * glm::distance(line[i], line[i + 1])));
+                finer.push_back(.5f * (line[i] + line[i + 1]) + side() * ((.14f + .1f / float(line.size())) * glm::distance(line[i], line[i + 1])));
             }
             finer.push_back(line.back());
             line = std::move(finer);
@@ -171,32 +174,37 @@ struct BoltPiece {
     const glm::vec2 place(f.place);
     const float fall = f.height - s.ground, lean = .22f * fall;
     const glm::vec3 start(place.x, f.height, place.y), end = glm::vec3(place.x, s.ground, place.y) + glm::vec3(lean, 0, lean) * side();
-    const auto line = broken(start, end);
-    const auto add = [&pieces](const std::vector<glm::vec3>& l, float bright, float tip) {
-        for (std::size_t i = 0; i + 1 < l.size(); ++i)
-            pieces.push_back({l[i], l[i + 1], glm::mix(bright, tip, float(i) / float(l.size() - 1))});
+    const auto line = broken(start, end, 22);
+    // Some lengths of the channel shine more than others.
+    double shine = 1, next = 1;
+    for (std::size_t i = 0; i + 1 < line.size(); ++i) {
+        if (i % 6 == 0)
+            shine = next, next = .55 * std::pow(3., dice());
+        pieces.push_back({line[i], line[i + 1], float(glm::mix(shine, next, double(i % 6) / 6)), true});
+    }
+    // A branch from one point of a line, and its twigs. It loses all of its light on the way.
+    const auto grow = [&](auto&& self, const std::vector<glm::vec3>& from, double at, float length, float bright, int order) -> void {
+        const auto root = std::size_t(at * double(from.size() - 1));
+        const glm::vec3 a = from[root], ahead = glm::normalize(from.back() - from.front());
+        const double turn = 2 * std::numbers::pi * dice(), wide = .4 + .9 * dice(); // 22 to 52 degrees.
+        glm::vec3 way = ahead + glm::vec3(float(wide * std::cos(turn)), order > 1 ? float(.5 * (dice() - .5)) : 0.f, float(wide * std::sin(turn)));
+        way = glm::normalize(way);
+        way.y = std::min(way.y, .15f);
+        if (way.y < 0)
+            length = std::min(length, .9f * (a.y - s.ground) / -way.y);
+        const auto branch = broken(a, a + way * length, std::min(24.f, length / 5)); // At least 8 pieces, to fade over.
+        const auto count = float(branch.size() - 1);
+        for (std::size_t i = 0; i + 1 < branch.size(); ++i)
+            pieces.push_back({branch[i], branch[i + 1], bright * std::pow(1 - (float(i) + .5f) / count, 1.7f)});
+        if (order < 3 && length > 60)
+            for (int twigs = 1 + int(dice() * 4.5); twigs > 0; --twigs)
+                self(self, branch, .1 + .7 * dice(), length * float(.2 + .35 * dice()), bright * float(.35 + .3 * dice()), order + 1);
     };
-    add(line, 1, 1);
-    const int branches = 6 + int(dice() * 7);
+    // From just inside the cloud down to near the ground. The high ones are longer.
     const float hidden = std::max(.02f, (f.height - s.base) / fall - .04f); // Share of the way that lies in the cloud.
-    for (int b = 0; b < branches; ++b) {
-        // From just inside the cloud down to near the ground. The high ones are longer.
-        const double down = glm::mix(double(hidden), .88, std::pow(dice(), 1.3));
-        const auto at = std::size_t(down * double(line.size() - 1));
-        const float length = fall * float((.12 + .4 * dice()) * (1 - down));
-        // Away from the channel by 30 to 60 degrees.
-        const double turn = 2 * std::numbers::pi * dice(), wide = .6 + 1.1 * dice();
-        const glm::vec3 out(float(wide * std::cos(turn)), -1, float(wide * std::sin(turn)));
-        const glm::vec3 a = line[at], tip = a + glm::normalize(out) * std::min(length, .8f * (a.y - s.ground));
-        const auto branch = broken(a, tip);
-        const float bright = float(.1 + .2 * dice());
-        add(branch, bright, .25f * bright);
-        if (dice() < .6 && branch.size() > 6) {
-            const glm::vec3 c = branch[branch.size() / 3];
-            glm::vec3 more = glm::normalize(tip - a) + .9f * side();
-            more.y = std::min(more.y, -.1f);
-            add(broken(c, c + glm::normalize(more) * (.4f * length)), .25f * bright, .06f * bright);
-        }
+    for (int branches = 9 + int(dice() * 7); branches > 0; --branches) {
+        const double down = glm::mix(double(hidden), .93, std::pow(dice(), 1.2));
+        grow(grow, line, down, fall * float((.05 + .65 * std::pow(dice(), 1.6)) * (1.1 - down)), float(.045 * std::pow(5., dice())), 1);
     }
     return pieces;
 }
@@ -210,9 +218,9 @@ struct FlashLight {
     float reach = 0;          // Metres of cloud that shine by themselves. 0: this light is off.
     glm::vec3 intensity{0};   // Candela in linear sRGB. A face at d metres that is turned to it gets intensity/d^2 lux.
 };
-// Candela of a common flash at its brightest. It gives as much light as a first stroke, 28 million lumen seconds, over the
-// quarter of a second that flashGlow takes.
-inline constexpr float flashCandela = 9e6f;
+// Candela of a common flash at its brightest. Over the quarter of a second that flashGlow takes it gives 120 million lumen
+// seconds, as much light as four or five first strokes.
+inline constexpr float flashCandela = 4e7f;
 // The flash of a moment: its part inside the cloud and, for one that strikes, the channel below. Never more than two, and
 // both of the same intensity.
 [[nodiscard]] inline std::array<FlashLight, 2> flashLights(const Storm& s, double seconds) {
@@ -226,13 +234,13 @@ inline constexpr float flashCandela = 9e6f;
         lights = {}; // The later one, if two of them touch.
         lights[0] = {{place.x, f.height, place.y}, f.reach, color * (f.bolt ? .5f : 1.f)};
         if (f.bolt) {
-            // On the channel, half way down from the cloud.
-            const float half = .5f * (s.ground + s.base);
+            // On the channel, a third of the way down from the cloud, where it lights the underside most as the whole line does.
+            const float half = glm::mix(s.base, s.ground, 1 / 3.f);
             glm::vec3 at(place.x, s.ground, place.y);
             for (const auto& p : boltPath(s, f))
-                if (p.bright == 1 && std::abs(p.from.y - half) < std::abs(at.y - half))
+                if (p.main && std::abs(p.from.y - half) < std::abs(at.y - half))
                     at = p.from;
-            lights[1] = {at, .25f * (s.base - s.ground), color * .5f};
+            lights[1] = {at, s.base - s.ground, color * .5f};
         }
     }
     return lights;
