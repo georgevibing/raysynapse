@@ -10,15 +10,15 @@ float waves(float2 at, float t) { return .12 * sin(at.x * .7 + t * 1.4) + .08 * 
 void materialVertex(MaterialVertexInput i, inout MaterialVertex v) { v.position.z += waves(i.origin.xz + i.position.xy * float2(1, -1), i.parameters.x); }
 
 void materialSurface(MaterialInput i, inout MaterialSurface s) {
-    float2 at = i.position.xz, way = float2(.8, .6);
-    float t = i.parameters.x;
+    float t = i.parameters.x; float2 at = i.position.xz, way = float2(.8, .6);
     float2 slope = float2(.084 * cos(at.x * .7 + t * 1.4), .088 * cos(at.y * 1.1 - t * 1.9));
     for (float k = 2.6; k < 28; k *= 1.6) { // Ripples that only bend the light, each finer than the last.
         slope += .03 * way * cos(dot(at, way) * k - t * sqrt(9.8 * k));
         way = float2(-.74 * way.x - .67 * way.y, .67 * way.x - .74 * way.y);
     }
-    s.normal = normalize(float3(-slope.x, 1, -slope.y));
     Behind below = behind();
+    float3 look = normalize(below.position - i.position), up = normalize(float3(-slope.x, 1, -slope.y));
+    s.normal = normalize(up - look * max(0, dot(up, look) - .6 * look.y)); // Far off, no ripple mirrors the ground.
     float lace = saturate(sin(at.x * 21 + slope.y * 45) * sin(at.y * 17 + slope.x * 45) * 1.6);
     float foam = saturate(1.3 - below.depth / .03) + lace * saturate(.9 - below.depth / .16);
     s.color = lerp(float3(.01, .05, .055) * (1 - exp(-below.distance / i.parameters.y)), .7, saturate(foam));
