@@ -204,6 +204,18 @@ void constants() {
     expect(detail::fogJitter(1) != detail::fogJitter(2) && detail::fogJitter(0) == detail::fogJitter(16),
            "16 jitter positions repeat");
 }
+// Where the parts of the open sky lie behind the froxels.
+void parts() {
+    const auto none = detail::airTable(0, {});
+    expect(none.bits == 0 && none.bytes == detail::fogHeaderWords * 4, "a volume without parts is its header");
+    std::array<std::uint64_t, detail::airParts> bytes{};
+    bytes[std::size_t(detail::AirPart::far)] = 100;
+    bytes[std::size_t(detail::AirPart::shelter)] = 64;
+    const auto two = detail::airTable(800, bytes);
+    expect(two.bits == (2u | 8u), "a bit for each part");
+    expect(two.at[0] == 8 + 100 && two.at[1] == 0 && two.at[2] == 8 + 100 + 13 && two.bytes == 8 * (8 + 100 + 13 + 8),
+           "parts follow the froxels and begin at whole elements");
+}
 } // namespace
 
 // The sky's mean radiance: a constant irradiance tile gives that constant, and two halves of
@@ -293,6 +305,7 @@ int main() {
     volumes();
     validation();
     constants();
+    parts();
     if (failures)
         return 1;
     std::puts("fog: all checks passed");

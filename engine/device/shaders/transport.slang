@@ -819,6 +819,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
     float3 d=frame.pointPosition.xyz-i.position;
     float3 key=keyLight(a);
+#ifdef VOLUME_FOG
+    [branch] if(holds(PART_EFFECTS)) key*=airSunShare(i.position);
+#endif
     float3 direct=key*litSurface(s,a,v,frame.direction.xyz);
 #ifdef LOBES
     float3 directBack=key*scatterBack, localBack=0;
@@ -1392,16 +1395,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 #ifdef VOLUME_FOG
     // The fog in front of this surface, transparent or not: blending keeps the order right.
-    float4 volume=float4(0,0,0,1);
+    AirPath air;
+    air.light=0;
+    air.left=1.;
 #ifdef REFLECT
     [branch] if(holds(PART_EFFECTS) && !meter && frame.occlusion.y!=-2. && fogOn()) {
 #else
     [branch] if(holds(PART_EFFECTS) && !meter && fogOn()) {
 #endif
-        volume=fogIntegrated(cameraPixel,axialDepth);
-        light=light*volume.a+volume.rgb;
+        air=airPath(cameraPixel,axialDepth);
+        light=light*air.left+air.light;
 #ifdef SCATTER
-        lit*=volume.a;
+        lit*=air.left;
 #endif
     }
 #endif
@@ -1437,7 +1442,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         Result source;
         float3 exposed=a.emissive.rgb*frame.reserved[1].x*frame.reserved[1].w;
 #ifdef VOLUME_FOG
-        exposed=exposed*volume.a+volume.rgb*frame.reserved[1].w;
+        exposed=exposed*air.left+air.light*frame.reserved[1].w;
 #endif
         source.hdr=float4(frame.reserved[0].y==1?float3(0):min(exposed,65000.),alpha);
         source.motion=float4(0);
@@ -1472,7 +1477,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         }
 #endif
 #ifdef VOLUME_FOG
-        front+=volume.rgb*frame.reserved[1].w;
+        front+=air.light*frame.reserved[1].w;
 #endif
         o.hdr.rgb=min(o.hdr.rgb+lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,cameraPixel,
                                                        axialDepth,front),65000);
