@@ -75,6 +75,7 @@ struct CloudHere {
     float inside;  // 0 at the edge, 1 deep in.
     float kind;    // 0 a sheet, 1 a heap.
     float rain;    // Water that falls below this place, millimetres an hour.
+    float gap;     // Kilometres to the surface with its detail, below zero inside. Only near and in cloud.
 };
 // Lowest base and highest top of all clouds now, kilometres above the sea.
 float2 cloudLevels() { return cloud.reach.xy; }
@@ -159,34 +160,39 @@ float cloudReach(float3 p) {
 }
 
 float cloudDense(float up,float soft) {
-    return cloud.matter.x*lerp(1.,.25,soft)*lerp(.3,1.,pow(saturate(up/cloud.matter.y),2./3.));
+    return cloud.matter.x*lerp(1.,.3,smoothstep(.45,1.,soft))*lerp(.35,1.,pow(saturate(up/cloud.matter.y),2./3.));
 }
 // `width`: size of a pixel or a step there. Detail finer than that is left out without changing the size of the cloud.
 CloudHere cloudAt(float3 p,float width) {
-    CloudHere o; o.loss=0; o.inside=0; o.kind=1; o.rain=0;
+    CloudHere o; o.loss=0; o.inside=0; o.kind=1; o.rain=0; o.gap=1.;
     if(p.y<cloud.reach.x || p.y>cloud.reach.y) return o;
     float3 air=p+cloudAnchor();
     float gap=cloudGap(air);
+    o.gap=gap;
     if(gap>CLOUD_FRINGE) return o;
     float4 column=cloudFarAt(air.xz), high=cloudHighAt(air.xz);
     float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, uneven=cloudUneven(up)*cloud.matter.w;
-    // Less of it away from the body, or bits would float beside it.
-    gap-=2.*CLOUD_BILLOW*uneven*saturate(1.-gap/CLOUD_FRINGE)*cloudBillows(air,max(0.,log2(width/.0125)));
-    // Turned against the maps and against each other, and still repeating after CLOUD_UNIT.
-    float lump=0., curl=.5;
+    // Billows on billows: the small ones stand on the large ones and hardly in the creases between them. Less of all
+    // away from the body, or bits would float beside it.
+    float large=cloudBillows(air,max(0.,log2(width/.0125))), curl=.5;
+    gap-=2.*CLOUD_BILLOW*uneven*saturate(1.-gap/CLOUD_FRINGE)*large;
+    o.gap=gap;
     if(gap<CLOUD_DETAIL) {
+        // Turned against the maps and against each other, and still repeating after CLOUD_UNIT.
         float3 q=float3(.6*air.x-.8*air.z,.8*air.x+.6*air.z,rise);
         float4 n=cloudNoise.SampleLevel(wrap,q/(4.8/13.),max(0.,log2(width/.0029)));
-        lump=n.b-.5; curl=n.r;
+        float lump=n.b-.5, crowd=saturate(1.+2.2*large);
+        curl=n.r;
         if(width<.012) {
             float3 s=float3(5.*air.x+12.*air.z,5.*air.z-12.*air.x,13.*rise)/13.;
             float4 m=cloudNoise.SampleLevel(wrap,s/(24./13./20.),max(0.,log2(width/.00072)));
-            float k=.3*(1.-smoothstep(.006,.012,width));
-            lump+=k*(m.b-.5); curl+=k*(m.r-.5);
+            float k=.35*(1.-smoothstep(.006,.012,width));
+            lump+=k*(m.b-.5)*saturate(1.+2.*lump); curl+=k*(m.r-.5);
         }
+        o.gap-=2.*CLOUD_DETAIL*uneven*saturate(1.-gap/.05)*crowd*lump;
     }
     float torn=saturate(1.3*soft+.35*(1.-smoothstep(0.,.08,up)));
-    float dense=saturate((2.*CLOUD_DETAIL*uneven*saturate(1.-gap/.05)*lump-gap)/(cloud.matter.z+width));
+    float dense=saturate(-o.gap/(cloud.matter.z+width));
     float body=saturate(.25-gap/.14), thin=saturate((body-curl*.95)/(1.001-curl*.95));
     o.inside=saturate(-gap/.25);
     o.loss=cloudDense(up,soft)*lerp(dense,thin,torn);
