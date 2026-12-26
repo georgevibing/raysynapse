@@ -97,6 +97,22 @@ void turns() {
     expect(gap >= detail::flashLong, "four storms never flash within the same second: " + std::to_string(gap));
 }
 
+void ofSky() {
+    OpenSky sky;
+    sky.air.seaLevel = -20;
+    sky.clouds.storms[1] = {.x = 100, .z = 200, .radius = 3000, .flashes = 12};
+    sky.clouds.storms[2] = {.x = 5, .z = 6, .radius = 4000}; // Rain without lightning.
+    sky.clouds.storms[3] = {.x = -100, .z = 9000, .radius = 2000, .flashes = 4};
+    const auto a = skyStorm(sky, 1), b = skyStorm(sky, 3);
+    validateStorm(a), validateStorm(b);
+    expect(a.flashRate == 12 && a.centre == glm::dvec2(100, 200) && a.radius == 3000, "where the storm of the sky stands");
+    expect(a.ground == -20 && a.base == -20 + sky.clouds.height && a.top == -20 + sky.clouds.ceiling, "between the sea and its top");
+    expect(a.index == 0 && b.index == 1 && a.count == 2 && b.count == 2 && a.seed != b.seed, "two that flash take turns");
+    for (const std::size_t other : {0u, 2u, 4u})
+        expect(skyStorm(sky, other).flashRate == 0 && flashes(skyStorm(sky, other), 0, 600).empty(), "no lightning where there is none");
+    expect(!flashes(a, 0, 600).empty() && !flashes(b, 0, 600).empty(), "and both flash");
+}
+
 void glow() {
     const Flash f{.seed = 3};
     // One way up and one way down: what the rule for people who are sensitive to light asks for.
@@ -140,19 +156,28 @@ void path() {
     s.bolts = 1;
     for (const auto& f : flashes(s, 0, 600)) {
         const auto bolt = boltPath(s, f);
-        expect(bolt.size() > 60 && bolt.size() < 1500, "some hundred pieces: " + std::to_string(bolt.size()));
+        expect(bolt.size() > 200 && bolt.size() < 2048, "some hundred pieces: " + std::to_string(bolt.size()));
         expect(glm::distance(bolt[0].from, glm::vec3(f.place.x, f.height, f.place.y)) < 1, "it begins in the cloud");
         std::size_t main = 0;
         double bend = 0;
-        while (main < bolt.size() && bolt[main].bright == 1)
+        while (main < bolt.size() && bolt[main].main)
             ++main;
         expect(std::abs(bolt[main - 1].to.y - s.ground) < 1, "and ends on the ground");
         for (std::size_t i = 1; i < main; ++i)
             bend += std::acos(std::clamp(double(glm::dot(glm::normalize(bolt[i].to - bolt[i].from), glm::normalize(bolt[i - 1].to - bolt[i - 1].from))), -1., 1.));
         bend *= 180 / std::numbers::pi / double(main - 1);
         expect(bend > 12 && bend < 24, "it bends by about 16 degrees at each step: " + std::to_string(bend));
-        for (std::size_t i = main; i < bolt.size(); ++i)
-            expect(bolt[i].bright < .35f && bolt[i].to.y > s.ground - 1, "branches are faint and end in the air");
+        double mean = 0;
+        for (std::size_t i = 0; i < main; ++i)
+            mean += bolt[i].bright / double(main);
+        expect(mean > .7 && mean < 1.3, "the channel is about 1 bright: " + std::to_string(mean));
+        std::size_t ends = 0;
+        for (std::size_t i = main; i < bolt.size(); ++i) {
+            expect(!bolt[i].main && bolt[i].bright < .35f && bolt[i].to.y > s.ground - 1, "branches are faint and stay above the ground");
+            if (i + 1 == bolt.size() || bolt[i + 1].from != bolt[i].to)
+                ++ends, expect(bolt[i].bright < .04f, "and fade away: " + std::to_string(bolt[i].bright));
+        }
+        expect(ends >= 15, "many of them: " + std::to_string(ends));
         expect(boltPath(s, f)[main / 2].to == bolt[main / 2].to, "the same path each time");
         if (f.start > 60)
             break;
@@ -185,6 +210,7 @@ int main() {
     settings();
     times();
     turns();
+    ofSky();
     glow();
     light();
     path();

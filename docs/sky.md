@@ -66,7 +66,7 @@ A larger file looks sharper. A view of 60 degrees across shows a sixth of the wi
 - **Fog.** [Volumetric fog](fog.md) covers the sky like any distance. `Lighting::fogDensity` leaves the sky clear, so match its colour to the picture near the horizon.
 - **Below the horizon** the lower half of the picture shows past the edge of your ground. Use distant hills or fog to hide the line.
 - **Orthographic views** have no horizon. They show `Lighting::clear`.
-- **Photometric raster only.** `Quality::atmosphere`, `Quality::tracing` and `Quality::alternateRaster` are refused by name. Use the [atmosphere](weather.md) when the player leaves the ground or the sun moves.
+- **Photometric raster only.** `Quality::atmosphere`, `Quality::tracing` and `Quality::alternateRaster` are refused by name. Use [a sky with weather](open-sky.md) when the sun or the clouds should move, or when the player flies.
 - **It works the same on Windows and in the browser.** There is no fallback to choose.
 
 ## When it fails

@@ -128,7 +128,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::outlineSamples`, `Quality::debugDraw`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::volumes`, `Quality::sky` |
+| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::outlineSamples`, `Quality::debugDraw`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::volumes`, `Quality::sky`, `Quality::openSky`, `Quality::weather` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -139,8 +139,10 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Quality::virtualGeometry` | On by default for models with clusters. Where another setting is in the way, detail levels draw | — |
 | `Quality::occlusionCulling` | On by default with shadow pages. Where another setting is in the way, every object in view draws | — |
 | `Quality::environment` | Borrow a validated baked atlas | — |
-| `Quality::sky` | Requires `Quality::environment` and `Quality::photometric`. Bake the light from the same picture. Use a photometric raster camera | `Quality::atmosphere`, `Quality::tracing`, `Quality::alternateRaster` |
-| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::volumes`, `Quality::sky`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
+| `Quality::sky` | Requires `Quality::environment` and `Quality::photometric`. Bake the light from the same picture. Use a photometric raster camera | `Quality::atmosphere`, `Quality::tracing`, `Quality::alternateRaster`, `Quality::openSky` |
+| `Quality::openSky` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::sky`, `Quality::atmosphere`, `Quality::tracing` |
+| `Quality::weather` | Requires `Quality::photometric` and `Quality::outputPass`. Use a photometric raster camera. Stage output, which draws drops over the picture before it tones | `Quality::atmosphere`, `Quality::tracing` |
+| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::volumes`, `Quality::sky`, `Quality::openSky`, `Quality::weather`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
 | `Quality::benchmark` | Benchmark builds only | — |
 | `Quality::sampleCutouts` | Requires `Quality::sceneSamples`. Use four scene samples | `Quality::bakedLight`, `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
 | `Quality::directionalRefinement` | Requires `Quality::shadowPages`. Reserve a page pool | `Quality::bakedLight`, `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
@@ -223,6 +225,10 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Effects::contactShadows` | Requires `Quality::contactShadows`. Reserve the shade or disable contact shadows | — |
 | `Effects::rayShadows` | Requires `Quality::rayShadows`. Reserve the rays or disable them | — |
 | `Effects::fog` | Requires `Quality::fogTile`. Reserve the grid or disable fog | — |
+| `Effects::openSky` | Requires `Quality::openSky`. Reserve the sky and stage engine_stage_open_sky, or leave its tier off | — |
+| `Effects::weather` | Requires `Quality::weather`. Reserve the weather and stage engine_stage_weather, or leave the weather clear | — |
+| `Effects::groundWater` | Requires `Quality::weather`. Reserve the weather and stage engine_stage_weather, or leave the ground dry | — |
+| `Effects::weatherLook` | Requires Quality::weather | — |
 | `Effects::screenReflections` | Requires `Quality::screenReflections`. Reserve reflection history or use default settings | — |
 | `Effects::disableLobes` | Requires `Quality::lobes`. Leave disableLobes false on a plain pipeline | — |
 | `Effects::scatterBlur` | Quality::scatterBlur reserves it. False draws the softer shadow edge | — |
