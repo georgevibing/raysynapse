@@ -104,7 +104,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             float opaque=1.-exp(-loss*ds);
             float3 q=p;
             if(weights<=0.) first=s;
-            float deep=0., at=0., slope=1.; bool turned=false;
+            float deep=0., at=0., fine=0., middle=0.;
             // Each is twice as long as the last, and all together reach past a texel of the light volume.
             float size=max(max(live<4 ? .016 : .012,.35*foot*s),cloudDepthsWidth(q)*(live<4 ? .17 : .08));
             [loop] for(int k=0;k<live;++k) { // Sections toward the light, each longer than the last.
@@ -113,9 +113,13 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
                 CloudHere there=cloudAt(a,max(foot*s,.5*long));
                 deep+=there.loss*CLOUD_TURNED*long; at+=long;
                 // The way out of the cloud gets longer or shorter toward the light: that is how its surface stands.
-                float far=at-.5*long;
-                if(!turned && (far>.02 || k==live-1)) { slope=clamp((there.gap-here.gap)/far,-1.,1.); turned=true; }
+                middle=clamp((there.gap-here.gap)/(at-.5*long),-1.,1.);
+                if(k<2) fine=middle;
             }
+            // Light wanders some 200 metres inside a cloud, so what is smaller shades softly and only a whole cloud has a
+            // dark side. A ball turns the same at all three distances.
+            float3 inAir=q+cloudAnchor(); float wide=max(.3,2.*at);
+            float slope=.45*fine+.35*middle+.2*clamp((cloudGap(inAir+lamp.toLight.xyz*wide)-cloudGap(inAir))/wide,-1.,1.);
             float4 beyond=cloudDepths(depths,q+lamp.toLight.xyz*at), around=cloudDepths(depths,q);
             float own=deep+beyond.x, all=max(own,beyond.x+beyond.y);
             float k=saturate((there-l.x)/(l.y-l.x));
@@ -125,7 +129,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             behind=beam;
             // Sky and land light a cloud from everywhere, so only creases stay darker, where it is thick.
             float seen=lerp(1.,lerp(CREASE,1.15,here.fold),saturate(all/12.));
-            source+=seen*lerp(lerp(skylightAt(2,k),skylightAt(1,k),beyond.w),skylightAt(0,k),around.z);
+            source+=seen*lerp(skylightAt(1,k),skylightAt(0,k),around.z);
             light+=left*opaque*source;
             [branch] if(lamp.flash[0].w+lamp.flash[1].w>0.) [unroll] for(int k=0;k<2;++k) {
                 float3 to=lamp.flash[k].xyz-q; float square=dot(to,to);
@@ -149,7 +153,9 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
         [loop] for(int i=0;i<parts;++i) {
             float a=float(i)/parts, b=float(i+1)/parts; a*=a*o.place, b*=b*o.place;
             float s=.5*(a+b);
-            skyShade=cloudShade(float3(eye.x+d.x*s,skyHeight(h,d.y,s),eye.y+d.z*s));
+            float up=skyHeight(h,d.y,s), under=1.-smoothstep(l.x,l.y,up);
+            skyShade=cloudShade(float3(eye.x+d.x*s,up,eye.y+d.z*s),lerp(1.,skylight[17].x,under));
+            skyPass=lerp(1.,skylight[16].w,under); skyGrey=skylight[16].rgb*under;
             airOnward(h,d,p,a,b,air,open);
         }
         light=light*open+air*(1.-o.left);

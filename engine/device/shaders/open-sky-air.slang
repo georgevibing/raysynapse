@@ -80,14 +80,16 @@ struct AirLight {
     float3 moonHaze; // From the moon by the haze.
     float3 loss;     // Extinction per kilometre.
 };
-// What clouds leave of the beams at the place in work. A pass that knows sets it before airLight() or airOnward().
-static float skyShade=1.;
+// What clouds do to the light at the place in work. A pass that knows sets them before airLight() or airOnward().
+static float skyShade=1.; // What is left of the beams of sun and moon.
+static float skyPass=1.;  // What is left of the light of the sky.
+static float3 skyGrey=0;  // Mean radiance from everywhere that comes through the clouds instead.
 void airFrom(float h,float3 d,float t,float there,float tilt,Air air,float4 body,float3 light,inout float3 thin,out float3 haze) {
     float along=dot(d,body.xyz), high=clamp(((sky.ground.w+h)*body.y+t*along)/(sky.ground.w+there),-1.,1.);
     float3 beam=skyBeam(through,smooth,there,high,body.w)*skyShade;
     Again a=againAt(there,high);
     float side=(along-tilt*high)/sqrt(max(1e-4,1.-high*high));
-    thin+=light*(air.molecules*phaseMolecules(along)*beam+againScattered(a,air,tilt,side));
+    thin+=light*(air.molecules*phaseMolecules(along)*beam+againScattered(a,air,tilt,side)*skyPass);
     haze=light*air.haze*beam;
 }
 // The place is `t` kilometres along the unit direction d from height h.
@@ -96,7 +98,7 @@ AirLight airLight(float h,float3 d,float t) {
     Air air=airAt(there);
     AirLight a;
     a.loss=air.loss;
-    a.thin=0;
+    a.thin=(air.molecules+air.haze)*skyGrey;
     a.moonHaze=0;
     airFrom(h,d,t,there,tilt,air,sky.sun,sky.sunLight.rgb,a.thin,a.haze);
     [branch] if(sky.moonLight.g>0.) airFrom(h,d,t,there,tilt,air,sky.moon,sky.moonLight.rgb,a.thin,a.moonHaze);

@@ -1,5 +1,5 @@
 // How the sun, the moon, the sky and the ground light a cloud, and the volumes that make it cheap.
-//   SKYLIGHT  csCloudSky     light from above and from below at eight heights, without clouds
+//   SKYLIGHT  csCloudSky     light from above and from below at eight heights
 //   DEPTHS    csCloudDepths  a block of the light volume: how deep a place lies in cloud toward the light and the sky
 //   SHADOW    csCloudShadow  what the clouds leave of the light, for the ground and the haze
 //   CLOUD_SHADE              cloudShade(), for passes that read it
@@ -56,6 +56,8 @@ CloudLook cloudLook(float c) {
     o.along=.5+.5*c;
     return o;
 }
+// How much of the light around a cloud comes from others in the sun, where half of the sky is covered, times four.
+static const float NEIGHBOURS=.12;
 float cloudSoft(float s,float w) { return .5*(s+sqrt(s*s+w*w)); }
 // Light that a place in a cloud sends toward the eye, for a unit of illuminance. `deep`: depth toward the light,
 // `all`: through the whole cloud on the same line, `slope`: how far the surface near by turns to the light, 1 for
@@ -76,8 +78,8 @@ float cloudGlow(CloudLook look,float deep,float all,float slope,float heap,float
     if(heap<1.) {
         // A sheet lets nothing out at its sides, so more light comes through.
         float s=max(.02,rise), w=all*s;
-        float many=4.13*w/(w+7.9)*cloudSoft(slope,4.8*s/sqrt(w+.3))*pow(1.-exp(-min(deep*s,20.)/.89),.41);
-        wide=near*(look.once+1.14*deep*look.twice)+many*lerp(.74,2.37,pow(look.along,1.5))/(4.*SKY_PI);
+        float many=4.42*w/(w+4.79)*cloudSoft(slope,s*(11.32*pow(w+.5,-.7)+.005))*(1.-.64*exp(-min(deep*s,20.)/.418));
+        wide=near*(look.once+1.15*deep*look.twice)+many*lerp(w/(w+8.05),1.005,pow(look.along,2.46))/(4.*SKY_PI);
     }
     return lerp(wide,lone,heap);
 }
@@ -109,20 +111,20 @@ float4 cloudDepths(Texture3D<float4> depths,float3 p) {
 // What the clouds leave of the light at a place, from the map of csCloudShadow. It looks along the light onto the level
 // lamp.shadow.w. Its width is a whole number of CLOUD_UNITs, the texels along a side a power of two. A texel: height in kilometres where the shadow begins, mean extinction from there on, optical depth of
 // all, share of the light that is left below.
-static const uint SHADOW_HEADER=4u; // Elements that the map begins with, for readers without a CloudLamp.
-#if defined(SHADOW) || defined(MARCH) || defined(WHOLE) || defined(CLOUD_SHADE)
+static const uint SHADOW_HEADER=6u; // Elements that the map begins with, for readers without a CloudLamp.
+#if defined(SKYLIGHT) || defined(SHADOW) || defined(MARCH) || defined(WHOLE) || defined(CLOUD_SHADE)
 #ifndef FOG_PASS
 #define FOG_PASS 1
 #endif
 #include "fog.slang"
 #endif
-#if defined(MARCH) || defined(WHOLE) || defined(CLOUD_SHADE)
+#if defined(SKYLIGHT) || defined(MARCH) || defined(WHOLE) || defined(CLOUD_SHADE)
 [[vk::binding(16,0)]] StructuredBuffer<uint2> cloudShadow : register(t11);
-float cloudShade(float3 p) {
+float cloudShade(float3 p,float outside) { // `outside`: what to say beyond the map, the mean of csCloudSky.
     float3 way=lamp.toLight.xyz/max(.03,lamp.toLight.y);
     float2 q=p.xz+way.xz*(lamp.shadow.w-p.y), off=abs(q-float2(sky.eye.x,sky.eye.z)*.001)/lamp.shadow.z;
     float edge=saturate(12.*(.485-max(off.x,off.y)));
-    if(edge<=0.) return 1.;
+    if(edge<=0.) return outside;
     // The texels stay in the air, and what leaves the map on one side comes in on the other.
     int n=int(lamp.part.y);
     float2 at=(q+cloudAnchor().xz+lamp.shadow.xy)/lamp.shadow.z*n-.5, low=floor(at), f=at-low;
@@ -130,7 +132,7 @@ float cloudShade(float3 p) {
     float4 s=lerp(lerp(fogUnpack(cloudShadow[SHADOW_HEADER+a.x+n*a.y]),fogUnpack(cloudShadow[SHADOW_HEADER+b.x+n*a.y]),f.x),
         lerp(fogUnpack(cloudShadow[SHADOW_HEADER+a.x+n*b.y]),fogUnpack(cloudShadow[SHADOW_HEADER+b.x+n*b.y]),f.x),f.y);
     float inside=p.y<s.x ? exp(-min(s.z,s.y*(s.x-p.y)*length(way))) : 1.;
-    return lerp(1.,max(s.w,inside),edge);
+    return lerp(outside,max(s.w,inside),edge);
 }
 #endif
 
@@ -143,13 +145,21 @@ float cloudDepthsWidth(float3 p) {
 
 #ifdef SKYLIGHT
 [[vk::binding(30,0)]] RWStructuredBuffer<float4> skylightOut : register(u0);
-// For each of eight heights the light from above, that from below over ground in the sun, and that over ground in the
-// shade of clouds. All are radiance at the three wavelengths.
+// For each of eight heights the light from above, then for each the light from below, under and between the clouds that
+// are there now. Then two values for the air under them: skyGrey with skyPass, and the mean share of the beam that
+// clouds leave. All light is radiance at the three wavelengths.
 [numthreads(8,1,1)]
 void csCloudSky(uint3 id:SV_DispatchThreadID) {
+    // What all clouds around let through: straight, and with what finds its way after many turns.
+    float open=0., pass=0.; uint side=uint(lamp.part.y)/32u;
+    float slant=max(.03,lamp.toLight.y);
+    [loop] for(uint i=0u;i<1024u;++i) {
+        float4 s=fogUnpack(cloudShadow[SHADOW_HEADER+(i&31u)*side+uint(lamp.part.y)*((i>>5)*side)]);
+        open+=s.w/1024.; pass+=1./(1.+s.z*slant/5.6)/1024.;
+    }
     float2 l=cloudLevels();
     float h=max(.0005,lerp(l.x,l.y,(id.x+.5)/8.));
-    float3 above=0, lit=0, dim=0; float sumUp=0, sumDown=0;
+    float3 above=0, below=0; float sumUp=0, sumDown=0;
     const int rays=48, steps=10;
     [loop] for(int n=0;n<rays;++n) {
         float y=1.-2.*(n+.5)/rays, a=2.39996323*n, s=sqrt(1.-y*y);
@@ -164,18 +174,20 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
         }
         if(y>0.) { above+=y*(light+nightAir(through,smooth,d,h)); sumUp+=y; } // Cosine weights: what crosses a level plane.
         else {
-            float3 even=0, beam=0;
-            if(ground>0.) {
-                even=left*sky.ground.rgb/SKY_PI*(sky.sunLight.rgb*againGround(sky.sun.y)+sky.moonLight.rgb*againGround(sky.moon.y));
-                beam=left*sky.ground.rgb/SKY_PI*(sky.sunLight.rgb*skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y)
-                    +sky.moonLight.rgb*skyBeam(through,smooth,0.,sky.moon.y,sky.moon.w)*max(0.,sky.moon.y));
-            }
-            lit-=y*(light+even+beam); dim-=y*(.5*light+.6*even); sumDown-=y;
+            if(ground>0.) light+=left*sky.ground.rgb/SKY_PI*(sky.sunLight.rgb*(againGround(sky.sun.y)+skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y))
+                +sky.moonLight.rgb*(againGround(sky.moon.y)+skyBeam(through,smooth,0.,sky.moon.y,sky.moon.w)*max(0.,sky.moon.y)));
+            below-=y*light; sumDown-=y;
         }
     }
-    skylightOut[id.x]=float4(above/sumUp,0);
-    skylightOut[8u+id.x]=float4(lit/sumDown,0);
-    skylightOut[16u+id.x]=float4(dim/sumDown,0);
+    // Other clouds in the light. None are beside a cloud in a clear sky, and a closed one is flat.
+    float3 white=NEIGHBOURS*open*(1.-open)*lamp.power.rgb*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w)/SKY_PI;
+    skylightOut[id.x]=float4(above/sumUp+white,0);
+    skylightOut[8u+id.x]=float4(below/sumDown*pass+white,0);
+    if(id.x!=7u) return;
+    // Light that has turned inside the clouds comes down evenly, and some of it up again from the ground.
+    float3 falls=lamp.power.rgb*skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)*max(0.,lamp.toLight.y)*max(0.,pass-open);
+    skylightOut[16]=float4(falls*(.5/SKY_PI)*(1.+sky.ground.rgb),pass);
+    skylightOut[17]=float4(open,0,0,0);
 }
 #endif
 
