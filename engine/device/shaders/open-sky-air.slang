@@ -27,8 +27,8 @@ void csThrough(uint3 id:SV_DispatchThreadID) {
     float3 depth=0;
     const int steps=40;
     [loop] for(int i=0;i<steps;++i) {
-        float a=float(i)/steps, b=float(i+1)/steps;
-        depth+=airAt(skyHeight(h,mu,end*.5*(a+b))).loss*(end/steps);
+        float a=float(i)/steps, b=float(i+1)/steps; // Finer where the beam arrives, because haze lies low.
+        depth+=airAt(skyHeight(h,mu,end*.5*(a*a+b*b))).loss*(end*(b*b-a*a));
     }
     throughOut.Store(id.xy,float4(exp(-depth),1));
 }
@@ -105,7 +105,8 @@ AirLight airLight(float h,float3 d,float t) {
 struct AirPhases { float sun, moon; };
 AirPhases airPhases(float3 d,float width) {
     AirPhases p;
-    p.sun=0, p.moon=0;
+    p.sun=0;
+    p.moon=0;
     float3 side=normalize(cross(d,abs(d.y)<.9 ? float3(0,1,0) : float3(1,0,0))), over=cross(side,d);
     [loop] for(int i=0;i<16;++i) {
         float2 at=((float2(i&3,i>>2)+.5)*.5-1.)*width;
@@ -234,7 +235,7 @@ void csView(uint3 id:SV_DispatchThreadID) {
     const int steps=32;
     [loop] for(int i=0;i<steps;++i) {
         float a=float(i)/steps, z=float(i+1)/steps;
-        if(start<=0.) a*=a, z*=z; // Finer near the eye.
+        if(start<=0.) { a*=a; z*=z; } // Finer near the eye.
         float from=lerp(start,end,a), to=lerp(start,end,z);
         AirLight air=airLight(h,d,.5*(from+to));
         float3 step=exp(-air.loss*(to-from)), weight=left*(1.-step)/max(1e-9,air.loss);

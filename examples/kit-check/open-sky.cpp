@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The open sky with everything else that a view can have, on both players (docs/open-sky.md). A shot is a line of
-// settings, such as `noon | sun=50 haze=2 frames=12`, and open-sky.mjs holds those that it measures.
+// settings, such as `noon | sun=50 visibility=20 frames=12`, and open-sky.mjs holds those that it measures.
 //   kit-check-open-sky <new folder> <file of shots> [--debug]
 #include <engine/device/pipeline.hpp>
 #include <engine/materials/environment.hpp>
@@ -159,7 +159,7 @@ struct Check {
             sky.moon = toward(now("moon", -30), now("moon-azimuth", 200));
             sky.sunlight = s("sunlight", 4);
             sky.moonlight = s("moonlight", 1);
-            sky.air.haze = now("haze", sky.air.haze);
+            sky.air.visibility = now("visibility", sky.air.visibility / 1000) * 1000;
             sky.air.density = s("density", 1);
             sky.air.ozone = s("ozone", 1);
             sky.time = now("time");

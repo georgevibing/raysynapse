@@ -5,18 +5,21 @@
 #include "types.slang"
 #include "constants.slang"
 #include "open-sky.slang"
+#include "open-sky-night.slang"
 #ifdef WEB
 [[vk::binding(1,1)]] SamplerState smooth;
 [[vk::binding(2,1)]] SamplerState around;
 [[vk::binding(3,1)]] Texture2D<float4> through;
 [[vk::binding(4,1)]] Texture2D<float4> view;
 [[vk::binding(5,1)]] Texture2D<float4> haze;
+[[vk::binding(6,1)]] Texture2D<float4> galaxy;
 #else
 SamplerState around : register(s0); // The wrap sampler of the scene repeats both ways. No row of the tables needs it.
 SamplerState smooth : register(s1);
 Texture2D<float4> through : register(t1);
 Texture2D<float4> view : register(t2);
 Texture2D<float4> haze : register(t3);
+Texture2D<float4> galaxy : register(t4);
 // SV_VertexID starts at 0 on Direct3D 12 whatever the first vertex is.
 struct Background { uint reversed; };
 ConstantBuffer<Background> background : register(b1);
@@ -49,19 +52,6 @@ SkyVarying vsOpenSky(uint id:SV_VertexID) {
     return o;
 }
 
-// The disc of the sun. It never gets smaller than a pixel. It gets fainter instead, so it does not flicker.
-float3 sunDisc(float3 d,float h,float pixel) {
-    float radius=max(sky.sun.w,.75*pixel);
-    float angle=2.*asin(min(1.,.5*length(d-sky.sun.xyz))); // Exact for small angles, where a cosine is not.
-    float edge=saturate((radius-angle)/max(.12*radius,.5*pixel));
-    if(edge<=0.) return 0;
-    float r=saturate(angle/radius);
-    float limb=1.-.6*(1.-sqrt(max(0.,1.-r*r))); // Its edge is darker than its middle. The mean over the disc is .8.
-    float3 bright=sky.sunLight.rgb*(sky.sunLight.w*limb*edge/(.8*SKY_PI*radius*radius));
-    float low=skyHorizon(h);
-    return bright*skyThrough(through,smooth,h,max(d.y,low+1e-4))*smoothstep(-.5*pixel,.5*pixel,d.y-low);
-}
-
 struct SkyResult {
     float4 hdr:SV_Target0;
     float4 motion:SV_Target1;
@@ -69,13 +59,15 @@ struct SkyResult {
 SkyResult psOpenSky(SkyVarying i) {
     float3 d=normalize(i.direction);
     float pixel=max(1e-6,max(length(ddx(d)),length(ddy(d))));
-    float h=clamp(sky.eye.w,.0005,sky.shell.x-.01);
+    float h=max(sky.eye.w,.0005);
     // The tables hold light that is exposed already.
-    float2 uv=viewPlace(d,h);
-    float3 light=view.SampleLevel(around,uv,0).rgb
-        +haze.SampleLevel(around,uv,0).rgb*phaseHaze(dot(d,sky.sun.xyz),sky.hazeLoss.w)
-        +sunDisc(d,h,pixel)*sky.clock.w;
-    light=max(0.,skyColour(light))*frame.reserved[1].w;
+    float3 light=skyLight(view,haze,around,d,h);
+    float3 behind=sunDisc(through,smooth,d,h,pixel)+moonDisc(through,smooth,d,h,pixel);
+    [branch] if(sky.stars[1].w>0.) {
+        behind+=nightAir(through,smooth,d,h);
+        if(dot(d,sky.moon.xyz)<cos(sky.moon.w)) behind+=milkyWay(galaxy,through,smooth,d,h); // The moon hides it.
+    }
+    light=skyColour(light+behind*sky.clock.w)*frame.reserved[1].w;
     SkyResult o;
     // The capture for a mirrored view keeps the distance in alpha. See transport.slang.
     o.hdr=float4(min(light,60000.),frame.occlusion.y==-2.?SKY_DEPTH:1.);

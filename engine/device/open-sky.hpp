@@ -33,9 +33,11 @@ struct alignas(16) SkyFrame {
     glm::vec4 clock;                                                     // Seconds, step, frame, exposure.
     glm::vec4 sun, sunLight, moon, moonLight;
     glm::vec4 molecules, haze, hazeLoss, ozone, ground, shell;
-    std::array<glm::vec4, 3> stars;
+    std::array<glm::vec4, 3> stars;  // w: a star of magnitude 0, the glow of the night, the milky way.
+    glm::vec4 droplets, layers;      // See open-sky.slang.
+    std::array<glm::vec4, 3> colour; // Rows from the three wavelengths to the colours of the scene.
 };
-static_assert(sizeof(SkyFrame) == 384);
+static_assert(sizeof(SkyFrame) == 464);
 
 // The part that follows from the sky alone.
 inline SkyFrame skyFrame(const render::OpenSky& s) {
@@ -43,24 +45,30 @@ inline SkyFrame skyFrame(const render::OpenSky& s) {
     const auto& a = s.air;
     const glm::vec3 sun = glm::normalize(s.sun), moon = glm::normalize(s.moon);
     f.sun = {sun, sky::sunRadius * s.sunSize};
-    f.sunLight = {s.sunColor * s.sunlight, 1};
+    f.sunLight = {glm::vec3(sky::sunWaves(s)), 1};
     f.moon = {moon, sky::moonRadius * s.moonSize};
-    f.moonLight = {sky::moonIlluminance(s), .5f - .5f * glm::dot(sun, moon)};
-    f.molecules = {glm::vec3(1000. * sky::airScatter * glm::dvec3(a.color) * double(a.density)), float(sky::airHeight / 1000)};
-    const glm::vec3 loss(float(1000 * sky::hazeLoss * a.haze));
-    f.haze = {loss * a.hazeColor, a.hazeHeight / 1000};
-    f.hazeLoss = {loss, a.hazeForward};
-    f.ozone = {glm::vec3(1000. * sky::ozoneLoss * double(a.ozone)), float(sky::ozoneHeight / 1000)};
-    f.ground = {a.ground, a.planetRadius / 1000};
-    f.shell = {a.thickness / 1000, float(sky::ozoneWidth / 1000), skyFarKm, 0};
+    f.moonLight = {glm::vec3(sky::moonIlluminance(s)), .5f - .5f * glm::dot(sun, moon)};
+    const auto air = sky::airNumbers(a);
+    f.molecules = {glm::vec3(air.molecules), float(air.column)};
+    f.haze = {glm::vec3(air.haze), float(air.hazeHeight)};
+    f.hazeLoss = {glm::vec3(air.hazeLoss), float(sky::hazeForward(air.shape))};
+    f.ozone = {glm::vec3(air.ozone), float(air.ozoneHeight)};
+    f.ground = {a.ground, float(air.radius)};
+    f.shell = {float(air.top), float(air.ozoneWidth), skyFarKm, 0};
+    f.droplets = glm::vec4(air.shape);
+    f.layers = glm::vec4(air.hazeTop, air.hazeEdge, air.hazeAbove, air.dust);
+    for (std::size_t i = 0; i < 3; ++i)
+        f.colour[i] = {glm::vec3(sky::skyRows[i]), 0};
     // Rows of the turn from the scene to the stars, whose z is the pole.
     const glm::vec3 pole = glm::normalize(s.pole);
     const glm::vec3 west = glm::normalize(glm::cross(std::abs(pole.y) < .999f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, -1), pole));
     const glm::vec3 south = glm::cross(pole, west); // Where the equator of the stars crosses the meridian.
     const float c = std::cos(s.starTurn), n = std::sin(s.starTurn);
-    f.stars[0] = {south * c + west * n, s.stars};
-    f.stars[1] = {south * n - west * c, s.stars};
-    f.stars[2] = {pole, s.stars};
+    // Nobody sees them while the sun is up, except from high above. Nothing of the night is drawn then.
+    const float dark = sun.y < -.035f ? s.sunlight : 0.f, faint = dark * s.stars;
+    f.stars[0] = {south * c + west * n, float(sky::starShare) * faint};
+    f.stars[1] = {south * n - west * c, float(sky::glowShare) * dark};
+    f.stars[2] = {pole, float(sky::galaxyShare) * faint};
     return f;
 }
 inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view, const FogBasis* previous, glm::uvec2 screen,
@@ -81,10 +89,16 @@ inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view,
     f.jitter = {jitter, lastJitter};
     f.clock = {s.time, step, float(frame % 65536), exposure};
 }
+inline constexpr glm::uvec2 skyGalaxySize{2048, 512};
+inline constexpr unsigned skyGalaxyStrip = 16, skyGalaxyStrips = 32; // Rows that one dispatch of 2 groups down works out.
+// How many stars to draw, the brightest first. Seven thousand is what an eye sees, twenty thousand a good camera.
+inline unsigned skyStarCount(const SkyFrame& f, render::SkyTier tier) {
+    return f.stars[0].w <= 0 || f.forward.w > 0 ? 0u : tier == render::SkyTier::low ? 8000u : tier == render::SkyTier::medium ? 20000u : 45000u;
+}
 // Whether the tables that belong to the air alone have to be worked out again.
 inline bool sameAir(const SkyFrame& a, const SkyFrame& b) {
     return a.molecules == b.molecules && a.haze == b.haze && a.hazeLoss == b.hazeLoss && a.ozone == b.ozone && a.ground == b.ground &&
-           glm::vec2(a.shell) == glm::vec2(b.shell);
+           glm::vec2(a.shell) == glm::vec2(b.shell) && a.droplets == b.droplets && a.layers == b.layers;
 }
 
 // Constants of open-sky-far.slang.
@@ -96,7 +110,7 @@ inline constexpr std::uint64_t airFarBytes = 8ull * (2 + airAcross * airAcross *
 inline AirFarFrame airFarFrame(const AirTable& table) { return {table.at[std::size_t(AirPart::far)], airAcross, airSlices, 0}; }
 
 // Sizes of the tables, as the shaders have them.
-inline constexpr glm::uvec2 skyThroughSize{256, 64}, skyAgainSize{32, 32}, skyViewSize{256, 144};
+inline constexpr glm::uvec2 skyThroughSize{256, 64}, skyAgainSize{32, 192}, skyViewSize{256, 144};
 inline constexpr unsigned skyCube = 128, skyCubeLevels = 6; // Edge of the whole sky and its levels, down to 4.
 inline constexpr unsigned skyTile = 128;                    // Texels along the side of a tile of the environment atlas.
 // Constants of open-sky-light.slang.
@@ -110,20 +124,21 @@ inline double skyGlow(const render::OpenSky& s, double h) {
     const auto& a = s.air;
     const auto ball = sky::skyBall(a);
     const glm::vec3 sun = glm::normalize(s.sun), moon = glm::normalize(s.moon);
-    const glm::dvec3 sunlight(s.sunColor * s.sunlight), moonlight(sky::moonIlluminance(s));
+    const auto air = sky::airNumbers(a);
+    const glm::dvec3 sunlight = sky::sunWaves(s), moonlight = sky::moonIlluminance(s);
     glm::dvec3 sum(0), left(1);
     constexpr int steps = 8;
+    h = std::min(h, ball.top - 1);
     double from = h;
     for (int i = 0; i < steps; ++i) {
         const double w = double(i + 1) / steps, to = h + (std::min(ball.top, h + 60) - h) * w * w, there = .5 * (from + to);
-        const auto loss = sky::airLoss(a, there);
-        const auto scatter = 1000. * sky::airScatter * glm::dvec3(a.color) * double(a.density) * std::exp(-there * 1000 / sky::airHeight);
-        sum += left * scatter * (to - from) *
-               (sunlight * sky::airBeam(a, there, sun.y, sky::sunRadius * s.sunSize) + moonlight * sky::airBeam(a, there, moon.y, sky::moonRadius * s.moonSize));
-        left *= glm::exp(-loss * (to - from));
+        const auto here = sky::airAt(air, there);
+        sum += left * here.molecules * (to - from) *
+               (sunlight * sky::airBeam(air, there, sun.y, sky::sunRadius * s.sunSize) + moonlight * sky::airBeam(air, there, moon.y, sky::moonRadius * s.moonSize));
+        left *= glm::exp(-here.loss * (to - from));
         from = to;
     }
-    return std::max(1e-30, glm::dot(sum, glm::dvec3(.2126, .7152, .0722)));
+    return std::max(1e-30, glm::dot(sum, glm::dvec3(.3548, .5837, .0616)));
 }
 
 // What the light of the sky depends on.
@@ -273,7 +288,10 @@ class SkyTrack {
   public:
     struct Step {
         SkyFrame frame{};
-        bool air = false;    // Work out the tables of the air.
+        bool air = false;    // Work out how much light the air lets through.
+        unsigned turns = 0;  // How often to work out repeated scattering, each from the last result.
+        // Strips of the milky way to draw, first and count. All of them in a first frame, else one in each.
+        unsigned strip = 0, strips = 0;
         bool drives = false; // This view renews the light.
         SkyShine shine{};
     };
@@ -288,11 +306,26 @@ class SkyTrack {
         const auto key = skyKey(s, camera.eye.y);
         out.frame = key.light;
         out.air = !tables || !sameAir(out.frame, air);
-        if (out.air)
+        if (out.air) {
+            // Weather moves a little in each frame, and the table follows it. Other air starts afresh.
+            const auto near = [](float a, float b) { return std::max(a, b) < 1.3f * std::min(a, b) + 1e-4f; };
+            const bool far = !tables || cut || !near(out.frame.hazeLoss.y, air.hazeLoss.y) || !near(out.frame.molecules.y, air.molecules.y) ||
+                             !near(out.frame.haze.w, air.haze.w);
+            out.turns = far ? 4 : 1;
+            owed = far ? 0 : 4;
             air = out.frame, tables = true;
+        } else if (owed) {
+            out.turns = 1, --owed;
+        }
+        if (drawn < skyGalaxyStrips && out.frame.stars[2].w > 0) {
+            out.strip = drawn;
+            out.strips = view.valid && !cut ? 1 : skyGalaxyStrips - drawn;
+            drawn += out.strips;
+        }
         const float seconds = view.valid && s.time > view.time && s.time - view.time < 1 ? s.time - view.time : 0.f;
         skyView(out.frame, s, basis, view.valid && !cut ? &view.basis : nullptr, screen, jitter, view.valid ? view.jitter : jitter, seconds,
                 view.frames, gain);
+        out.frame.shell.w = float(out.strip);
         out.drives = drives(slot);
         if (out.drives) {
             owner = slot, idle = 0;
@@ -307,6 +340,7 @@ class SkyTrack {
     // The programs or textures are new, or the sky was off.
     void forget() {
         tables = false;
+        owed = drawn = 0;
         pace.forget();
         for (auto& view : views)
             view.valid = false;
@@ -326,6 +360,7 @@ class SkyTrack {
     SkyFrame air{};
     std::size_t idle = 0;
     unsigned owner = 0;
+    unsigned owed = 0, drawn = 0; // Turns that are still to come, strips of the milky way that are done.
     bool tables = false;
 };
 } // namespace detail

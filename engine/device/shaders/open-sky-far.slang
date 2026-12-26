@@ -23,27 +23,16 @@ void csFar(uint3 id:SV_DispatchThreadID) {
     if(any(id.xy>=n)) return;
     float2 pixel=(float2(id.xy)+.5)/float(n)*sky.screen.xy;
     float3 ray=skyRay(pixel);
-    float stretch=length(ray), g=sky.hazeLoss.w, r=sky.ground.w;
+    float stretch=length(ray), h=max(.0005,sky.eye.w+.001*skyStart(pixel).y);
     float3 d=ray/stretch;
-    float h=clamp(sky.eye.w+.001*skyStart(pixel).y,.0005,sky.shell.x-.01);
-    float sunPhase=phaseMolecules(dot(d,sky.sun.xyz)), moonPhase=phaseMolecules(dot(d,sky.moon.xyz));
-    float sunHaze=phaseHaze(dot(d,sky.sun.xyz),g), moonHaze=phaseHaze(dot(d,sky.moon.xyz),g);
+    AirPhases phases=airPhases(d,length(sky.right.xyz)/float(n));
     float3 light=0, left=1.;
     float from=0.;
     const uint steps=2u;
     [loop] for(uint z=0u;z<slices*steps;++z) {
-        float w=float(z+1u)/float(slices*steps), to=w*w*sky.shell.z*stretch, t=.5*(from+to);
-        float there=skyHeight(h,d.y,t);
-        Air air=airAt(there);
-        float3 step=exp(-air.loss*(to-from)), weight=left*(1.-step)/max(1e-9,air.loss);
-        float sunTilt=clamp(((r+h)*sky.sun.y+t*dot(d,sky.sun.xyz))/(r+there),-1.,1.);
-        float moonTilt=clamp(((r+h)*sky.moon.y+t*dot(d,sky.moon.xyz))/(r+there),-1.,1.);
-        float3 sun=sky.sunLight.rgb*skyBeam(through,smooth,there,sunTilt,sky.sun.w);
-        float3 moon=sky.moonLight.rgb*skyBeam(through,smooth,there,moonTilt,sky.moon.w);
-        float3 all=(air.molecules+air.haze)*(sky.sunLight.rgb*againAt(there,sunTilt)+sky.moonLight.rgb*againAt(there,moonTilt));
-        light+=weight*(sun*(air.molecules*sunPhase+air.haze*sunHaze)+moon*(air.molecules*moonPhase+air.haze*moonHaze)+all);
-        left*=step;
+        float w=float(z+1u)/float(slices*steps), to=w*w*sky.shell.z*stretch;
+        airOnward(h,d,phases,from,to,light,left);
         from=to;
-        if(z%steps==steps-1u) airOut[at+2u+id.x+n*(id.y+n*(z/steps))]=airPack(skyColour(light)*sky.clock.w,left);
+        if(z%steps==steps-1u) airOut[at+2u+id.x+n*(id.y+n*(z/steps))]=airPack(skyColour(light)*sky.clock.w,skyTint(left));
     }
 }

@@ -83,7 +83,7 @@ float moonGround(float3 n,int octaves) {
         float3 p=moonPoint(s.x,s.y), east=normalize(float3(p.z,0,-p.x)), away=n-p;
         float far=length(away)*180./SKY_PI, turn=atan2(dot(away,cross(p,east)),dot(away,east));
         float ray=.5+.5*nightNoise(float3(cos(turn),sin(turn),i)*4.5);
-        light+=.34*(smoothstep(s.w,0.,far)*smoothstep(.35,.9,ray)+smoothstep(2.4*s.z,s.z,far))*(1.-.5*smoothstep(s.z,0.,far));
+        light+=.34*((1.-smoothstep(0.,s.w,far))*smoothstep(.35,.9,ray)+1.-smoothstep(s.z,2.4*s.z,far))*(.5+.5*smoothstep(0.,s.z,far));
     }
     return light;
 }
@@ -95,7 +95,7 @@ float moonHeight(float3 n) { // Craters of four sizes.
             float3 c=i+float3(j&1,(j>>1)&1,j>>2);
             float3 r=.5+.5*float3(nightNoise(c*.73+.37),nightNoise(c*.61+9.1),nightNoise(c*.83+5.7));
             float q=length(p-c-.5*r)/(.2+.35*r.x);
-            sum+=(smoothstep(1.4,1.,q)-1.7*smoothstep(1.,.55,q))/size*step(.45,r.y);
+            sum+=(1.7*smoothstep(.55,1.,q)-smoothstep(1.,1.4,q)-.7)/size*step(.45,r.y);
         }
         size*=2.1;
     }
@@ -239,12 +239,14 @@ float starSpot(float2 away) { return exp(-dot(away,away)/(2.*.7*.7))/(2.*SKY_PI*
 
 #ifdef GALAXY_PASS
 #include "types.slang"
+static const uint GALAXY_STRIP=16u;
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2D<float4> galaxyOut : register(u0);
 // Looks through a disc of stars from the place of the sun, 8 kiloparsec from its middle. Dust lies in a thinner sheet,
 // in arms and clouds, and most of the dark lanes are near. That is what gives the band its shape.
 [numthreads(8,8,1)]
 void csGalaxy(uint3 id:SV_DispatchThreadID) {
     uint2 size; galaxyOut.GetDimensions(size.x,size.y);
+    id.y+=uint(sky.shell.w)*GALAXY_STRIP; // A few rows in a frame, so that nothing stalls.
     if(any(id.xy>=size)) return;
     float2 uv=(id.xy+.5)/size;
     float l=(.5-uv.x)*2.*SKY_PI, k=1.-2.*uv.y, b=sign(k)*k*k*GALAXY_HIGH;
@@ -266,7 +268,7 @@ void csGalaxy(uint3 id:SV_DispatchThreadID) {
         left*=step;
         from=to;
     }
-    light*=.62*smoothstep(1.,.7,abs(k)); // Fades before the picture ends.
+    light*=.62*(1.-smoothstep(.7,1.,abs(k))); // Fades before the picture ends.
     galaxyOut.Store(id.xy,float4(sqrt(light),1));
 }
 #endif

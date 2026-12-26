@@ -24,7 +24,8 @@ struct SkyFrame {
     float4 hazeLoss;  // Extinction at the sea, per kilometre. w: how strongly it scatters forward, the mean cosine.
     float4 ozone;     // Absorption at its densest, per kilometre. w: height of that place.
     float4 ground;    // Share of light that the ground returns. w: radius of the planet.
-    float4 shell;     // Thickness of the air, half the thickness of the ozone, kilometres of the distance grid, unused.
+    float4 shell;     // Thickness of the air, half the thickness of the ozone, kilometres of the distance grid, strip of the
+                      // milky way in work.
     float4 stars[3];  // Rows that turn a direction to that of the star map. w: light of a star of magnitude 0, radiance
                       // of the glow of the night overhead, radiance of the brightest parts of the milky way.
     float4 droplets;  // How haze scatters: forwardness of its wide lobe and of its narrow one, how much the narrow one
@@ -96,10 +97,6 @@ float phaseMolecules(float c) { return 3./(16.*SKY_PI)*(1.+c*c); }
 float phaseWide(float c,float g) {
     float k=max(1e-6,1.+g*g-2.*g*c);
     return (1.-g*g)/(4.*SKY_PI*k*sqrt(k));
-}
-float phaseHaze(float c,float g) {
-    float k=1.+g*g-2.*g*c;
-    return 3.*(1.-g*g)*(1.+c*c)/(8.*SKY_PI*(2.+g*g)*k*sqrt(max(1e-6,k)));
 }
 // Haze of real droplets: a wide lobe and the narrow one of Draine that makes the glow around the sun. The CPU works
 // out the four numbers from the size of the droplets. Evaluate it at every pixel. No small table can hold it.
