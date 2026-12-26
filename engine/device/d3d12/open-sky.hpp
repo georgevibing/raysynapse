@@ -229,7 +229,7 @@ class OpenSkyPass {
         }
         if (now.strips) {
             if (!galaxy) { // It gets dark for the first time. No list has used these two tables yet.
-                galaxy = texture(context, detail::skyGalaxySize, 1, 1, L"Milky way");
+                galaxy = texture(context, detail::skyGalaxySize, 1, 1, L"Milky way", DXGI_FORMAT_R8G8B8A8_UNORM);
                 auto& gpu = *context.gpu.Get();
                 gpu.CreateUnorderedAccessView(galaxy.Get(), nullptr, nullptr, heap.cpu(GALAXY * PER_TABLE + SRVS));
                 gpu.CreateShaderResourceView(galaxy.Get(), nullptr, heap.cpu(NIGHT * PER_TABLE + 3));
@@ -581,10 +581,10 @@ class OpenSkyPass {
         desc.Buffer = {0, count, stride, 0, D3D12_BUFFER_UAV_FLAG_NONE};
         gpu.CreateUnorderedAccessView(&r, nullptr, &desc, heap.cpu(at * PER_TABLE + SRVS));
     }
-    Resource texture(Context& context, glm::uvec2 size, UINT levels, UINT layers, const wchar_t* name) {
+    Resource texture(Context& context, glm::uvec2 size, UINT levels, UINT layers, const wchar_t* name, DXGI_FORMAT format = HDR_FORMAT) {
         for (UINT level = 0; level < levels; ++level)
-            bytes += 8ull * std::max(1u, size.x >> level) * std::max(1u, size.y >> level) * layers;
-        return context.create(imageDesc(size.x, size.y, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UINT16(levels), UINT16(layers)),
+            bytes += (format == HDR_FORMAT ? 8ull : 4ull) * std::max(1u, size.x >> level) * std::max(1u, size.y >> level) * layers;
+        return context.create(imageDesc(size.x, size.y, format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UINT16(levels), UINT16(layers)),
                               READS, D3D12_HEAP_TYPE_DEFAULT, name);
     }
     void barrier(ID3D12Resource& r, UINT part, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
