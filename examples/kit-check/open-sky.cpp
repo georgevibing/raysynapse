@@ -192,6 +192,7 @@ struct Check {
             sky.air.visibility = now("visibility", sky.air.visibility / 1000) * 1000;
             sky.air.density = s("density", 1);
             sky.air.ozone = s("ozone", 1);
+            sky.air.highDust = s("dust", 1);
             sky.time = now("time");
             sky.driftX = double(s("wind")) * sky.time + s("drift");
             sky.stars = s("stars", 1);
