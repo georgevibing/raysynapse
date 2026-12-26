@@ -2,7 +2,9 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.10...HEAD)
+## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.11...HEAD)
+
+## [0.1.0-alpha.11](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.11) · 2026-12-26
 
 ### Added
 
@@ -24,8 +26,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
-- Games with many compressed textures start sooner on Windows. The [UASTC textures](docs/loading.md) are prepared on several cores.
-- A [view](docs/display.md) without shadows, such as a map in the corner, costs the processor less, and leaves the shadows of the other views alone.
+- Games with many compressed textures start sooner on Windows. The [UASTC textures](docs/loading.md) are prepared on several cores: 42 ms for 24 megapixels where it took 294, on a processor with 24 threads.
+- A [view](docs/display.md) without shadows, such as a map in the corner, costs the processor less, and leaves the shadows of the other views alone. A changed [cutaway](docs/cutaways.md) no longer draws the shadows of an object with its own shader again.
 - Models that get the same image with [`Stage::retexture`](docs/stage.md#change-a-texture-while-the-game-runs), or `setTexture` in TypeScript, share it in memory. Forty walls of one stone used to fill the 512 MB that a stage has for textures.
 - **TypeScript games look different.** The exposure adapts to bright and dark places, and from `medium` up light bounces off walls and floors, as in the C++ starter. To keep the old picture give `createRenderer` `pipeline: { diffuseGrid: false }` and `effects: { exposure: { mode: 'manual' } }`. A game that sets `lighting.exposure` keeps its fixed exposure.
 - The notes for agents in a new C++ game are half as long. The formats of answers and state files have [a page of their own](docs/agent-json.md).

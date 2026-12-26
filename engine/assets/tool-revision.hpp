@@ -3,5 +3,5 @@
 #include <string_view>
 
 namespace engine::assets {
-inline constexpr std::string_view kToolRevision = "raysynapse 0.1.0-alpha.10";
+inline constexpr std::string_view kToolRevision = "raysynapse 0.1.0-alpha.11";
 } // namespace engine::assets
