@@ -79,7 +79,7 @@ A `weather::Front` moves the border of two weathers over the land.
 
 ### Wet and snowy surfaces
 
-Every opaque material takes part. Rough stone gets dark, a film fills its pits, hollows become puddles with rings where drops land, and water runs down walls. Snow lies on what faces up. `fx.groundWater` holds what the ground remembers, so you can have a wet street after the rain.
+Every opaque material takes part. Rough stone gets dark, a film fills its pits, hollows on level ground become puddles with rings where drops land, and water runs off slopes and down walls. Snow lies on what faces up. `fx.groundWater` holds what the ground remembers, so you can have a wet street after the rain.
 
 Switch it off for somebody indoors and for water with `stage::Look::weathers = false`, or `DrawStyle::weathers` in your own policy. A surface shader that defines `OWN_WEATHER` is left alone and can call `groundCover` itself.
 
@@ -118,7 +118,7 @@ Most of a wet street is its [reflections](reflections.md). Leave `Quality::scree
 - **Snow has no depth.** It colours and smooths the surface, ends in a line at its edges and leaves no tracks. Paint those with [painted pictures](painted-pictures.md).
 - **No drops on the lens, no sounds and no presets.** They belong to your game.
 - **Glass, hair and eyes stay dry.**
-- **A bare lawn turns into a pond.** Puddles know the slope of the ground and not what grows there. Draw blades of grass over it, or set `weathers = false` for that ground.
+- **Grass is told by its colour.** Rough green ground carries no water. A dry, brown lawn gets puddles like bare earth. Set `weathers = false` for it, or lower `puddles`.
 - **Photometric raster only.** `Quality::atmosphere` and `Quality::tracing` are refused by name.
 - **Both devices draw the same.** `pipeline.weatherState()` says how many drops there are, how far one sees, and in `reason` why something is missing.
 

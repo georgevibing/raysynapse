@@ -33,6 +33,15 @@ float groundNoise(float2 p) { // Smooth, in [0, 1].
     float4 v=float4(((h^(h>>15u))*0x2c1b3c6du)>>16u)*(1./65535.);
     return lerp(lerp(v.x,v.y,s.x),lerp(v.z,v.w,s.x),s.y);
 }
+// The same with its slope toward x and y, and the height in z.
+float3 groundHills(float2 p) {
+    float2 cell=floor(p), f=p-cell, s=f*f*(3.-2.*f), d=6.*f*(1.-f);
+    uint2 q=uint2(int2(cell));
+    uint x0=q.x*0x9e3779b9u, x1=x0+0x9e3779b9u, y0=q.y*0x85ebca6bu, y1=y0+0x85ebca6bu;
+    uint4 h=uint4(x0^y0,x1^y0,x0^y1,x1^y1);
+    float4 v=float4(((h^(h>>15u))*0x2c1b3c6du)>>16u)*(1./65535.);
+    return float3(d*float2(lerp(v.y-v.x,v.w-v.z,s.y),lerp(v.z-v.x,v.w-v.y,s.x)),lerp(lerp(v.x,v.y,s.x),lerp(v.z,v.w,s.x),s.y));
+}
 // Random heights in [0, 1] that change over .2, .8, 1.6 and .4 metres. They repeat after 25.6 metres. `slope` is how
 // much the first changes in a metre.
 float4 groundTexel(uint tile,uint2 at) {
@@ -106,16 +115,18 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
             takes=lerp(saturate(faces+.9*runs*step(1e-4,g.rain+g.wetness)),1.,smoothstep(.3,.7,face.y));
         }
         float wet=saturate(g.wetness*1.35-.35*(.5*fine+.5*middle)*(1.-g.wetness))*open*takes;
+        // Water drips from leaves and sinks in between blades of grass: what is rough and green carries none.
+        float plants=smoothstep(1.08,1.3,c.base.g/max(.004,max(c.base.r,c.base.b)))*saturate(4.*c.rough-2.);
         // Pores fill with water, which swallows light. Metal and smooth paint have none.
         float porous=saturate((c.rough-.5)*2.5)*(1.-c.metal);
-        c.base*=lerp(1.,.42+.2*(1.-porous),wet*porous);
+        c.base*=lerp(1.,.42+.2*(1.-porous)+.3*plants,wet*porous);
         // Then a film closes over them and shines, first in the pits. It dries before the dark goes. It is deep and smooth
         // where the ground lies low, and stones that stand out of it break what it mirrors.
-        float film=saturate(4.*(1.6*wet-.45-.5*middle-.25*fine-.45*height));
+        float film=saturate(4.*(1.6*wet-.45-.5*middle-.25*fine-.45*height))*(1.-.85*plants);
         float stands=smoothstep(.32,.68,.4*grain.z+.3*middle+.18*grain.w+.12*fine+.15*(height-.5));
         c.rough=lerp(c.rough,min(c.rough,.1+.26*stands),film);
         c.normal=normalize(lerp(c.normal,face,(.8-.55*stands)*film));
-        float level=smoothstep(.985,.9985,face.y);
+        float level=smoothstep(.9975,.9997,face.y)*(1.-plants); // It runs off a slope of 2 to 7 in 100.
         [branch] if(g.puddles>0. && level>0.) {
             // Hollows of a few metres with ragged edges, and the pits of the material itself.
             float hollow=.52*groundNoise(p.xz*.37+float2(3.1,7.7))+.3*middle+.1*fine+.08*height;
@@ -143,7 +154,11 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
         float thick=saturate(fallen*(60.-20.*g.melting)-patch*(1.-saturate(fallen*25.))*1.1);
         float lies=smoothstep(.0,.35,thick)*smoothstep(.5,.78,face.y+.25*(patch-.5)*(1.-face.y)*4.+.04*(normal.y-face.y))*saturate(open*12.-.4);
         float3 white=lerp(float3(.89,.9,.91),float3(.62,.64,.66),.7*g.melting);
-        float2 soft=-bend*(.02*(1.-smoothstep(.02,.12,pixel)));
+        // Wind heaps it up by some centimetres over a few metres. Less light reaches the hollows.
+        float3 wide=groundHills(p.xz*float2(.38,.52)+float2(5.3,1.9)), fresh=groundHills(p.xz*1.3+3.7);
+        float deep=saturate(fallen*12.)*(1.-smoothstep(.3,1.5,pixel));
+        white*=lerp(1.,.86+.1*wide.z+.04*fresh.z,deep);
+        float2 soft=-bend*(.02*(1.-smoothstep(.02,.12,pixel)))-(wide.xy*float2(.046,.062)+fresh.xy*.026)*deep;
         float3 bed=normalize(lerp(face,float3(0,1,0),.35)+float3(soft.x,0.,soft.y));
         c.base=lerp(c.base,white,lies);
         c.metal*=1.-lies;
