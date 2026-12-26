@@ -47,7 +47,7 @@ So a frame takes 4 to 10% less time in the town, 6 to 33% less on the scan and 3
 
 **The limit.** In a browser virtual geometry should take less time on the graphics card than detail levels on every path of the town and the scan. That is **missed on two of six**, by 28% in the street and by 22% along the wall of the town. The frames above do not change that, because the limit is for the card.
 
-**Hidden objects save more than we said.** With detail levels the test takes 2.92, 3.09 and 2.29 ms to 1.34, 2.15 and 1.01 in the town, which is 54, 30 and 56% less. The old clock said 13 to 30%. On the scan it saves 43, 19 and 50%. Beside virtual geometry it changes nothing, within 0.02 ms on all six paths. What [resting it there](#rest-the-test-for-hidden-objects-beside-virtual-geometry) saved was not measured again.
+**Hidden objects save more than we said.** With detail levels the test takes 2.92, 3.09 and 2.29 ms to 1.34, 2.15 and 1.01 in the town, which is 54, 30 and 56% less. The old clock said 13 to 30%. On the scan it saves 43, 19 and 50%. The rows without the test differ by up to 0.14 ms between the two passes. Beside virtual geometry it changes nothing, within 0.02 ms on all six paths. What [resting it there](#rest-the-test-for-hidden-objects-beside-virtual-geometry) saved was not measured again.
 
 **The other side.** Detail levels are closer to every triangle over the roofs of the scan. There they change 0.438% of the blocks and virtual geometry 0.591%. [On the other five paths](engineering/dense-scenes.md#where-we-stand) virtual geometry is closer.
 
