@@ -83,7 +83,7 @@ class WeatherPass {
         const BlendComponent dims{.operation = BlendOperation::Add, .srcFactor = BlendFactor::One, .dstFactor = BlendFactor::OneMinusSrcAlpha};
         const BlendState blend{.color = dims, .alpha = dims};
         colors[0].blend = &blend;
-        const FragmentState far{.module = load("weather-sky-ps"), .entryPoint = "psFogSky", .targetCount = 2, .targets = colors.data()};
+        const FragmentState horizon{.module = load("weather-sky-ps"), .entryPoint = "psFogSky", .targetCount = 2, .targets = colors.data()};
         const DepthStencilState equal{.format = DEPTH, .depthWriteEnabled = false, .depthCompare = CompareFunction::Equal};
         const PipelineLayoutDescriptor whole{.bindGroupLayoutCount = 1, .bindGroupLayouts = &scene};
         const RenderPipelineDescriptor veil{.label = "Weather before the sky",
@@ -92,7 +92,7 @@ class WeatherPass {
                                             .primitive = {.topology = PrimitiveTopology::TriangleList},
                                             .depthStencil = &equal,
                                             .multisample = {.count = samples},
-                                            .fragment = &far};
+                                            .fragment = &horizon};
         sky = gpu.CreateRenderPipeline(&veil);
         views.resize(SLOTS);
         page = make(BufferUsage::Uniform | BufferUsage::CopyDst, sizeof(gpu::detail::PageFrame), "Shelter constants");

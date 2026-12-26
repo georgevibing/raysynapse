@@ -57,11 +57,18 @@ function(engine_shader output directory name source entry stage)
         set_property(GLOBAL PROPERTY "ENGINE_BAKED_${file}" "${name};${source};${entry};${stage};${ARGN}")
         set_property(GLOBAL PROPERTY "ENGINE_BAKED_DEPS_${file}" "${ENGINE_SHADER_DEPENDS}")
     endif()
+    # Rain, snow and wet ground. On Windows they are a variant of every camera pixel program, of grid and baked ones too.
+    # The browser leaves the same code out with a pipeline constant.
+    if(NOT EMSCRIPTEN AND entry STREQUAL "psScene" AND "-DPHOTOMETRIC=1" IN_LIST ARGN AND NOT "-DRAY=1" IN_LIST ARGN AND
+       NOT "-DATMOSPHERE=1" IN_LIST ARGN AND NOT "-DWEATHER=1" IN_LIST ARGN)
+        set_property(GLOBAL PROPERTY "ENGINE_WEATHER_${file}" "${name};${source};${entry};${stage};${ARGN}")
+        set_property(GLOBAL PROPERTY "ENGINE_WEATHER_DEPS_${file}" "${ENGINE_SHADER_DEPENDS}")
+    endif()
     # On Windows a stock camera with shadow pages has a second program for frames where only the
     # sun casts a shadow. The browser leaves the same code out with a pipeline constant.
     if(NOT EMSCRIPTEN AND entry STREQUAL "psScene" AND "-DCENTER_PAGES=1" IN_LIST ARGN)
         set(extra ${ARGN})
-        list(FILTER extra INCLUDE REGEX "^-D(MATERIAL|LOBES|SAMPLE_CUTOUTS|BARE_CAMERA|SURFACE_ONLY)=1$")
+        list(FILTER extra INCLUDE REGEX "^-D(MATERIAL|LOBES|SAMPLE_CUTOUTS|BARE_CAMERA|SURFACE_ONLY|WEATHER)=1$")
         if(NOT extra)
             engine_shader(bare "${directory}" "bare-${name}" "${source}" "${entry}" "${stage}" ${ARGN} -DBARE_CAMERA=1)
             list(APPEND file "${bare}")

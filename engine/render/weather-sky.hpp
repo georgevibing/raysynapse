@@ -2,8 +2,8 @@
 
 // The sky that a weather needs, and what a weather and its sky say against each other. See docs/weather.md.
 
-#include "engine/render/open-sky.hpp"
-#include "engine/render/weather-state.hpp"
+#include "open-sky.hpp"
+#include "weather-state.hpp"
 
 namespace engine::render {
 

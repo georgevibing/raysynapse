@@ -60,7 +60,9 @@ struct Drop {
 };
 
 #if defined(DROPS_COMPUTE)
+#ifndef VEIL_LIGHT
 [[vk::binding(21,0)]] RWStructuredBuffer<Drop> dropsOut : register(u0);
+#endif
 [[vk::binding(22,0)]] StructuredBuffer<float4> behind : register(t9);
 
 float3 dropRandom(uint a,uint b) {
@@ -114,7 +116,7 @@ void csVeil(uint3 id:SV_DispatchThreadID) {
     open*=clamp(1.+1.6*drops.clock.y*gust.x,.3,1.9);
     veilOut.Store(id,float4(min(light*drops.clock.z,60000.),open));
 }
-#endif
+#else
 
 static const float SPLASH_LIFE=.2; // Seconds. A site rests for as long, so that splashes do not beat in time.
 
@@ -235,6 +237,7 @@ void csDrops(uint3 id:SV_DispatchThreadID) {
     dropsOut[id.x]=drop;
 }
 
+#endif
 #elif defined(DROPS_BEHIND)
 [[vk::binding(23,0)]] Texture2D<float4> scenePicture : register(t10);
 [[vk::binding(21,0)]] RWStructuredBuffer<float4> behindOut : register(u0);
@@ -249,7 +252,7 @@ void csBehind(uint3 id:SV_DispatchThreadID) {
         float2 o=(float2(i%8u,i/8u)-3.5)*.42;
         float2 uv=(float2(id.xy)+.5+o)/float2(DROP_ACROSS,DROP_DOWN);
         if(any(uv<=0.) || any(uv>=1.)) continue;
-        float3 c=scenePicture.Load(int3(uv*drops.screen.xy,0)).rgb;
+        float3 c=scenePicture.Load(int3(int2(uv*drops.screen.xy),0)).rgb;
         float w=exp(-.35*dot(o,o))/(1.+.5*max(c.r,max(c.g,c.b)));
         sum+=c*w;
         weight+=w;
@@ -294,7 +297,7 @@ float dropShape(float2 place,float wide,float run) {
     return r*r*saturate(1.-along*along);
 }
 float4 psDrop(DropVertex i):SV_Target0 {
-    float behind=scenePicture.Load(int3(i.position.xy,0)).w;
+    float behind=scenePicture.Load(int3(int2(i.position.xy),0)).w;
     float clear=behind>0.?saturate(8.*(behind-i.shape.w)):1.;
     if(clear<=0.) discard;
     float hides=0.;
@@ -336,7 +339,7 @@ float4 vsVeil(uint id:SV_VertexID):SV_Position {
     return float4(uv*float2(2,-2)+float2(-1,1),0,1);
 }
 float4 psVeil(float4 position:SV_Position):SV_Target0 {
-    float behind=scenePicture.Load(int3(position.xy,0)).w;
+    float behind=scenePicture.Load(int3(int2(position.xy),0)).w;
     float2 uv=position.xy*drops.screen.zw;
     float3 ray;
     float stretch=veilRay(uv,ray), reach=behind>0.?behind*stretch:1e9;
