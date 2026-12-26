@@ -110,7 +110,6 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
         if(t>=span.y || left<.01 || used>=steps) break;
         // Come close to the surface and begin right on it, so that rays beside each other see the same depth.
         float2 before=0; bool inside=false, near=body>0; // The last place outside and how far the surface was from it.
-        int looks=0;
         [loop] for(int i=0;i<160;++i) {
             if(t>=span.y || used>=steps) break;
             ++used;
@@ -118,16 +117,23 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             if(!near) {
                 float reach=cloudReach(p);
                 if(reach>.5*ds) { t+=reach; continue; }
-                near=true; before=0; looks=0;
+                near=true; before=0;
             }
             CloudHere here=cloudAt(p,max(coarse*t,.012)); // The finest billows cost most and hardly move the front.
             if(here.loss>.02) {
                 inside=true;
-                if(before.y>0. && here.gap<0.) t=lerp(before.x,t,before.y/(before.y-here.gap));
+                // Close in on the front with all its detail. A straight line between the two places would paint rings.
+                float2 a=before, b=float2(t,min(here.gap,-.0005));
+                if(a.y>0.) [loop] for(int k=0;k<3;++k) {
+                    float m=lerp(a.x,b.x,clamp(a.y/(a.y-b.y),.15,.85));
+                    here=cloudAt(cloudOn(h,eye,d,m),max(foot*m,.001));
+                    if(here.loss>.02) b=float2(m,min(here.gap,-.0005)); else a=float2(m,max(here.gap,.0005));
+                }
+                t=b.x;
                 break;
             }
-            before=float2(t,here.gap); t+=max(ds*(1.+.1*looks),.8*here.gap); // Longer while it only grazes one.
-            ++looks; near=here.gap<.3;
+            before=float2(t,here.gap); t+=max(.7*ds,.8*here.gap);
+            near=here.gap<.3;
         }
         if(!inside) break;
         [loop] for(int i=0;i<48;++i) {
@@ -148,16 +154,16 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             if(since<.08 && weights>w) { light+=w*source; flash+=w*flare; continue; }
             since=0.;
             float deep=0., at=0., fine=0., middle=0.;
-            // Each is twice as long as the last, and all together reach past a texel of the light volume.
-            float size=max(max(live<4 ? .016 : .012,.35*foot*s),cloudDepthsWidth(q)*(live<4 ? .17 : .08));
+            // The first is short enough for a billow, and all together reach past a texel of the light volume.
+            float size=max(max(.012,.35*foot*s),.08*cloudDepthsWidth(q)), long=size, grows=live<4 ? 3. : 2.;
             [loop] for(int k=0;k<live;++k) { // Sections toward the light, each longer than the last.
-                float long=size*(k==0 ? 1. : k==1 ? 2. : k==2 ? 4. : 8.);
                 float3 a=q+lamp.toLight.xyz*(at+.5*long);
                 CloudHere there=cloudAt(a,max(coarse*s,max(.012,.5*long)));
                 deep+=there.loss*CLOUD_TURNED*long; at+=long;
                 // The way out of the cloud gets longer or shorter toward the light: that is how its surface stands.
                 middle=clamp((there.gap-here.gap)/(at-.5*long),-1.,1.);
                 if(k<2) fine=middle;
+                long*=grows;
             }
             // Light wanders some 200 metres inside a cloud, so what is smaller shades softly and only a whole cloud has a
             // dark side. A ball turns the same at all three distances.
