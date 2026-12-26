@@ -11,11 +11,16 @@ float surfaceRelief(float3 base,float3 tint,float2 uv) {
 }
 // `face` is the normal without bumps on the side that is seen. `pixel` is how many metres a pixel covers there.
 void weatherSurface(inout Surface s,inout Instance a,float3 p,float3 face,float2 uv,float3 tint,float pixel) {
-    float open=1.;
-    [branch] if(airHas(AIR_SHELTER)) open=shelterOpen(shelterRead(airPart(AIR_SHELTER)),p+face*.15,.1);
-    GroundCover c=groundCover(groundRead(airPart(AIR_GROUND)),s.base.rgb,s.rough,s.metal,s.n,face,p,
+    float open=1., below=1e3;
+    GroundState g=groundRead(airPart(AIR_GROUND));
+    [branch] if(airHas(AIR_SHELTER)) {
+        Shelter map=shelterRead(airPart(AIR_SHELTER));
+        open=shelterOpen(map,p+face*.15,.1,face);
+        if(g.snow>0. && abs(face.y)<.5 && pixel<.02) below=shelterEdge(map,p,face);
+    }
+    GroundCover c=groundCover(g,s.base.rgb,s.rough,s.metal,s.n,face,p,
                               surfaceRelief(s.base.rgb,tint,uv),pixel,open,
-                              unit(unit(frame.eyeTime.xyz-p)+unit(frame.direction.xyz)));
+                              unit(unit(frame.eyeTime.xyz-p)+unit(frame.direction.xyz)),below);
     s.base.rgb=c.base;
     s.rough=c.rough;
     s.metal=c.metal;

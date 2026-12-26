@@ -46,6 +46,7 @@ class WeatherPass {
             kinds.veil = programs.kind({constant(0), picture(3), data(5), data(12), constant(20), data(22), shells});
         }
         programs.add(runs.pack, "Shelter", load("weather-shelter"), kinds.pack, "csShelter");
+        programs.add(runs.squares, "Squares of shelter", load("weather-squares"), kinds.pack, "csSquares");
         programs.add(runs.behind, "Light behind drops", load("weather-behind"), kinds.behind, "csBehind");
         programs.add(runs.drops, "Drops", load(pages ? "weather-drops-pages" : "weather-drops"), kinds.drops, "csDrops");
         programs.add(runs.veil, "Light of distant drops", load(pages ? "weather-veil-pages" : "weather-veil"), kinds.veil, "csVeil");
@@ -132,24 +133,33 @@ class WeatherPass {
         pack.SetPipeline(runs.pack);
         pack.SetBindGroup(0, programs.group(kinds.pack, {{.binding = 3, .textureView = depth}, place(21, view.heights)}));
         pack.DispatchWorkgroups(detail::shelterAcross / 32, detail::shelterAcross / 8, 1);
+        pack.SetPipeline(runs.squares);
+        pack.DispatchWorkgroups(detail::shelterAcross / detail::shelterSquare / 16, detail::shelterAcross / detail::shelterSquare / 8, 1);
         pack.End();
         view.generation = plan.generation;
         ++changes;
     }
     // Into the air of the view, where every program of the camera reads them.
-    void share(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot, const wgpu::Buffer& air, const gpu::detail::AirTable& table,
+    void share(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot, const AirVolume& volume, const gpu::detail::AirTable& table,
                const gpu::detail::WeatherWork& work, const wgpu::Buffer& around, std::uint64_t aroundAt) {
         using gpu::detail::AirPart;
+        const auto& air = volume.buffer();
         const auto shelterAt = table.at[unsigned(AirPart::shelter)], groundAt = table.at[unsigned(AirPart::ground)], mediumAt = table.at[unsigned(AirPart::weather)];
-        if (groundAt)
+        if (groundAt) {
             queue.WriteBuffer(air, 8ull * groundAt, work.header.data(), sizeof(work.header));
+            if (tiled != volume.moves()) {
+                const auto& tile = gpu::detail::groundTile();
+                queue.WriteBuffer(air, 8ull * groundAt + sizeof(work.header), tile.data(), 4 * tile.size());
+                tiled = volume.moves();
+            }
+        }
         if (mediumAt) {
             queue.WriteBuffer(air, 8ull * mediumAt, &work.medium, sizeof(work.medium));
             if (around) // The light from everywhere, which the open sky knows on the graphics card alone.
                 encoder.CopyBufferToBuffer(around, aroundAt, air, 8ull * mediumAt, 12);
         }
         // The heights stay in the buffer from frame to frame, unless another view or a new buffer took their place.
-        const Held now{air.Get(), slot, shelterAt, views.at(slot).generation};
+        const Held now{volume.moves(), slot, views.at(slot).generation};
         if (!shelterAt || held == now)
             return;
         encoder.CopyBufferToBuffer(views[slot].heights, 0, air, 8ull * shelterAt, gpu::detail::shelterBytes);
@@ -247,10 +257,7 @@ class WeatherPass {
         unsigned generation = 0;
     };
     struct Held {
-        const void* air = nullptr;
-        unsigned slot = 0;
-        std::uint32_t at = 0;
-        unsigned generation = 0;
+        unsigned moves = 0, slot = 0, generation = 0;
         bool operator==(const Held&) const = default;
     };
     Device gpu;
@@ -259,7 +266,7 @@ class WeatherPass {
         ComputeKind pack, behind, drops, veil;
     } kinds;
     struct {
-        wgpu::ComputePipeline pack, behind, drops, veil;
+        wgpu::ComputePipeline pack, squares, behind, drops, veil;
     } runs;
     wgpu::BindGroupLayout shown;
     wgpu::RenderPipeline paint, veil, sky;
@@ -269,6 +276,7 @@ class WeatherPass {
     std::array<wgpu::Buffer, 3> turns;
     std::vector<View> views;
     Held held;
+    unsigned tiled = 0;
     std::uint64_t bytes = 0;
     unsigned now = 0, changes = 0;
     bool paged = false;

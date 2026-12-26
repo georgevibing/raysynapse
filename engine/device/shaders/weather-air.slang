@@ -43,8 +43,9 @@ float weatherFall(float2 takes,float t) {
 // starts at height y and rises by `slope` in each metre.
 float4 weatherDepths(WeatherAirFrame w,float y,float slope,float from,float to) {
     float a=y+slope*from, b=y+slope*to, run=to-from;
-    float low=weatherLow((a-w.more.x)*w.more.y,(b-w.more.x)*w.more.y)*run;
-    float fog=w.layer.x>0.?w.layer.x*run*weatherLayer((a-w.layer.y)*w.layer.z,(b-w.layer.y)*w.layer.z):0.;
+    float low=0., fog=0.;
+    [branch] if(w.layer.w+w.dust.w>0.) low=weatherLow((a-w.more.x)*w.more.y,(b-w.more.x)*w.more.y)*run;
+    [branch] if(w.layer.x>0.) fog=w.layer.x*run*weatherLayer((a-w.layer.y)*w.layer.z,(b-w.layer.y)*w.layer.z);
     // It rains below the clouds.
     float cross=abs(slope)>1e-6?(w.more.z-y)/slope:((y<w.more.z)==(slope>=0.)?1e9:-1e9);
     float2 wet=slope>=0.?float2(from,min(to,cross)):float2(max(from,cross),to);

@@ -170,9 +170,10 @@ inline constexpr std::array<DropLevel, dropLevels> dropBoxes{{{3, 4000, {.35f, .
                                                               {8, 10000, {1.4f, 1.9f, 3.8f, 5}}}};
 // Beyond them the picture draws what falls in shells around the camera, each for all between two of these distances.
 // From the last one on the air holds it. VEIL_EDGE.
-inline constexpr std::array veilEdges{4.4f, 7.f, 11.f, 18.f, 30.f, 50.f};
+inline constexpr std::array veilEdges{4.4f, 9.5f, 21.f, 50.f};
+inline constexpr std::array veilContrast{1.f, .85f, .55f}; // Streaks give way to an even veil.
 inline constexpr unsigned veilShells = unsigned(veilEdges.size()) - 1;
-inline constexpr unsigned veilAcross = 96, veilDown = 54; // Cells of their light.
+inline constexpr unsigned veilAcross = 64, veilDown = 36; // Cells of their light.
 inline constexpr double veilRows = 4096;                  // After which they count from zero again.
 // What the shells of a view remember: rows that went by, a direction across the fall and the last speed of the camera.
 struct VeilTrack {
@@ -204,11 +205,13 @@ struct alignas(16) DropFrame {
     std::array<glm::vec4, 2 * dropLevels> levels; // Metres of the box, drops in it, the first one, 0. Then its fades.
     glm::vec4 axis;                // Unit way of what falls as the camera sees it, both moving. w: rows of the shells that went by.
     glm::vec4 side;                // Unit axis across it. w: columns around.
-    glm::vec4 shells;              // Metres of a row, half the way while the shutter is open, 0, drops in a cubic metre.
+    glm::vec4 shells;              // Metres of a row, half the way while the shutter is open, one over eye.w, 0.
+    std::array<glm::vec4, 2 * veilShells> cells; // For each shell: columns, the first one, their width in metres, radius in metres.
+                                   // Then extinction times its depth, share of cells with a drop, 1 for few large flakes, contrast.
     std::array<glm::vec4, 4> around; // Light from all around as a mean and one slope for each axis.
     glm::vec4 ambient;             // Light that comes from everywhere alike, exposed. w: scale that exposes `around`.
 };
-static_assert(sizeof(DropFrame) == 416);
+static_assert(sizeof(DropFrame) == 512);
 
 struct DropPlan {
     DropFrame frame{};
@@ -270,7 +273,14 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
     plan.veil.rows = rows - veilRows * std::floor(rows / veilRows);
     f.axis = {axis, float(plan.veil.rows)};
     f.side = {plan.veil.side, float(columns)};
-    f.shells = {row, .5f * run, 0, float(real)};
+    f.shells = {row, .5f * run, 1 / f.eye.w, 0};
+    for (unsigned i = 0; i < veilShells; ++i) {
+        const float depth = veilEdges[i + 1] - veilEdges[i], radius = std::sqrt(veilEdges[i] * veilEdges[i + 1]);
+        const bool large = snow > .5 && i < 2;
+        const float count = float(columns) * (large ? .25f * float(i + 1) : 1.f), width = 6.2831853f * radius / count;
+        f.cells[2 * i] = {count, std::floor(.137f * float(i) * count), width, radius};
+        f.cells[2 * i + 1] = {(n.rain + n.snow) * depth, 1 - std::exp(-float(real) * depth * width * row), large ? 1.f : 0.f, veilContrast[i]};
+    }
     const auto splashes = look.splashes ? unsigned(splashCount * look.detail * std::min(1., std::sqrt(rain / 40))) : 0u;
     f.splash = {float(splashes), float(plan.count), splashSquare, 0};
     plan.count += dropGroups(splashes);
@@ -283,7 +293,8 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
 
 inline constexpr unsigned shelterAcross = 768;
 inline constexpr float shelterWidth = 96, shelterStep = 8, shelterAbove = 400, shelterBelow = 112;
-inline constexpr std::uint64_t shelterBytes = 64 + 2ull * shelterAcross * shelterAcross;
+inline constexpr unsigned shelterSquare = 8; // Texels along a square of the coarse map behind it.
+inline constexpr std::uint64_t shelterBytes = 64 + 2ull * shelterAcross * shelterAcross + 4ull * (shelterAcross / shelterSquare) * (shelterAcross / shelterSquare);
 
 // How far what falls moves sideways for each metre of fall. Streets and walls slow the wind, and drops of all speeds
 // fall, so a map leans less than the streaks of a storm do.
@@ -332,9 +343,34 @@ inline std::array<std::uint32_t, 16> shelterHeader(const ShelterView& v) {
 }
 
 // ---------------------------------------------------------------------------
-// The ground. Header of AIR_GROUND, which is all of that part. weather-ground.slang.
+// The ground. AIR_GROUND is a header and the tile of random heights. weather-ground.slang.
 
-inline constexpr std::uint64_t groundBytes = 64;
+inline constexpr unsigned groundAcross = 128; // Texels of .2 m.
+inline constexpr std::uint64_t groundBytes = 64 + 4ull * groundAcross * groundAcross;
+// Four layers of random heights in 8 bits each, smooth over 1, 4, 8 and 2 texels. All repeat with the tile.
+inline const std::vector<std::uint32_t>& groundTile() {
+    static const auto tile = [] {
+        std::vector<std::uint32_t> texels(groundAcross * groundAcross);
+        const auto corner = [](unsigned x, unsigned y, unsigned cells, unsigned layer) {
+            std::uint32_t h = (x % cells) * 0x9e3779b9u + (y % cells) * 0x85ebca6bu + layer * 0xc2b2ae35u;
+            h = (h ^ h >> 16) * 0x7feb352du;
+            h = (h ^ h >> 15) * 0x846ca68bu;
+            return double(h >> 16) / 65535;
+        };
+        constexpr std::array sizes{1u, 4u, 8u, 2u};
+        for (unsigned y = 0; y < groundAcross; ++y)
+            for (unsigned x = 0; x < groundAcross; ++x)
+                for (unsigned k = 0; k < sizes.size(); ++k) {
+                    const unsigned size = sizes[k], cells = groundAcross / size, i = x / size, j = y / size;
+                    const auto soft = [&](unsigned at) { const double f = double(at % size) / size; return f * f * (3 - 2 * f); };
+                    const double top = glm::mix(corner(i, j, cells, k), corner(i + 1, j, cells, k), soft(x));
+                    const double low = glm::mix(corner(i, j + 1, cells, k), corner(i + 1, j + 1, cells, k), soft(x));
+                    texels[x + groundAcross * y] |= std::uint32_t(std::lround(255 * glm::mix(top, low, soft(y)))) << 8 * k;
+                }
+        return texels;
+    }();
+    return tile;
+}
 inline std::array<std::uint32_t, 16> groundHeader(const render::GroundWater& g, const render::Weather& w, const render::WeatherNumbers& n, glm::vec2 lean) {
     const auto bits = [](float x) { return std::bit_cast<std::uint32_t>(x); };
     const auto dust = glm::uvec3(glm::round(w.dustColor * 255.f));
