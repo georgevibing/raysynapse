@@ -301,7 +301,7 @@ struct Check {
             same(name, {.setup = setup, .lamp = setup == paged || setup == pagedFour || setup == rich});
         same("apart", {.apart = true});
         same("apart-paged", {.setup = paged, .apart = true, .lamp = true});
-        same("late", {.setup = paged, .late = true, .lamp = true});
+        same("late", {.setup = paged, .lamp = true, .late = true});
         same("late-apart", {.apart = true, .late = true});
         same("shade", {.setup = paged, .lamp = true, .shade = true});
         same("blended", {.blended = true});
