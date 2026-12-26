@@ -19,9 +19,9 @@ enum class SkyTier { off, low, medium, high };
 struct SkyAir {
     float density = 1;            // Of the air itself, which makes the sky blue. 1 is the earth. [0, 20].
     glm::vec3 color{1};           // Scales what the air scatters, for the sky of another world. [0, 8] each.
-    // Metres at which a dark hill fades into the haze, as weather reports give it. 20 km is hazy, 50 km an ordinary clear
-    // day, 150 km mountain air after rain. [20, 1e7].
-    float visibility = 60000;
+    // Metres at which a dark hill fades into the haze, as weather reports give it. 20 km is hazy, 80 km a clear day
+    // after rain, 200 km the air of high mountains. [20, 1e7].
+    float visibility = 80000;
     float hazeHeight = 1200;      // Metres over which the haze thins to about a third. [10, 20000].
     float hazeTop = 0;            // Metres above the sea where the haze ends, as under a warm layer. 0: it never does. [0, 30000].
     float hazeSize = .4f;         // Micrometres across its droplets. .3 gives a wide glow around the sun, 1 a strong one, 10 is fog. [.05, 50].

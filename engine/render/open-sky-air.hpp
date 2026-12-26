@@ -13,9 +13,12 @@
 
 namespace engine::render::detail {
 inline constexpr double skyPi = std::numbers::pi;
-// Rows from the three wavelengths to linear sRGB. Fitted to 41 wavelengths over clean and hazy air and all heights of
+// Rows from the three wavelengths to linear sRGB, fitted to 41 wavelengths over clean and hazy air and all heights of
 // the sun. Sunlight has the luminance 1.
-inline constexpr glm::dvec3 skyRows[3]{{1.764135, -.728057, .075607}, {-.025007, 1.036933, -.040778}, {-.034611, -.042455, 1.034393}};
+inline constexpr glm::dvec3 skyMeter[3]{{1.764135, -.728057, .075607}, {-.025007, 1.036933, -.040778}, {-.034611, -.042455, 1.034393}};
+// The same as a camera set to daylight takes it, which is what the sky is drawn with. A white wall in the sun of noon
+// is white then, not yellow, and the sky is as blue as in a photograph. Bradford's adaptation from D55 to D65.
+inline constexpr glm::dvec3 skyRows[3]{{1.698578, -.757644, .064585}, {-.020529, 1.047863, -.044897}, {-.033281, -.036385, 1.227386}};
 inline constexpr glm::dvec3 skyLuma{.2126, .7152, .0722};
 // Lux of the sun above the air at its mean distance, and what one lux is beside it.
 inline constexpr double sunLux = 132600;
@@ -163,7 +166,9 @@ inline double moonPhase(double angle) {
     return std::pow(10., -.4 * (.026 * a + 4e-9 * a * a * a * a));
 }
 // Beside sunlight: a full moon above the air, and its colour at the three wavelengths. A star of magnitude 0, then for
-// each steradian the glow of the air at night overhead and the brightest parts of the milky way.
-inline constexpr double moonShare = .314 / sunLux, starShare = 2.54e-6 / sunLux, glowShare = 1.7e-4 / sunLux, galaxyShare = 6e-4 / sunLux;
-inline constexpr glm::dvec3 moonWaves{1.084, .971, .789};
+// each steradian the glow of the air at night overhead and the brightest parts of the milky way. Stars have a quarter
+// of their light and the milky way half of it: on a screen a point fills a pixel, which stands out more than it does
+// to an eye. A camera that looks for a minute shows four times as much.
+inline constexpr double moonShare = .314 / sunLux, starShare = .25 * 2.54e-6 / sunLux, glowShare = 1.7e-4 / sunLux, galaxyShare = .5 * 6e-4 / sunLux;
+inline constexpr glm::dvec3 moonWaves{1.06, .98, .85};
 } // namespace engine::render::detail
