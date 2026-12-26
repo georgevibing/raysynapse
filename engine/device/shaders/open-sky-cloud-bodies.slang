@@ -317,9 +317,10 @@ float cloudAnvils(float2 air) {
         float wide=lerp(.8,1.5,spread)*r+.32*max(0.,x);
         // Streaks run out from the core, longer and finer where the wind goes.
         float streak=cloudNoise.SampleLevel(wrap,float3(x/40.,y/(6.+.2*max(0.,x)),b.w*.137),0).g-.5;
-        float s=min((far-x)*.7,min(x+lerp(1.,1.9,spread)*r,(wide-abs(y))*.95))+streak*(1.4+.12*max(0.,x));
-        // Deep where the core feeds it, then a thin sheet that ends in a veil.
-        float deep=1.9*exp(-pow(max(0.,length(d)-.5*r)/(1.1*r),1.5))+.25+.55*(1.-saturate(x/max(1.,far)));
+        float fibre=cloudNoise.SampleLevel(wrap,float3(x/26.,y/(2.2+.07*max(0.,x)),b.w*.291),0).g-.5;
+        float s=min((far-x)*.7,min(x+lerp(1.,1.9,spread)*r,(wide-abs(y))*.95))+streak*(1.4+.12*max(0.,x))+fibre*(.7+.07*max(0.,x));
+        // The core opens into it like a funnel. Then a thin sheet that ends in a veil.
+        float deep=3.3*exp(-pow(max(0.,length(d)/r-.5),1.1))+.25+.45*(1.-saturate(x/max(1.,far)));
         float thick=s>0. ? deep*smoothstep(0.,.6*r+.08*max(0.,x),s)*(1.-smoothstep(.85,1.,a.w)) : s;
         most=max(most,thick);
     }
@@ -419,7 +420,9 @@ float cloudJoin(float a,float b,float k) { float h=max(0.,k-abs(a-b))/k; return 
 static const float CLOUD_LOBED=1.6; // Kilometres. Puffs larger than this have no larger lobes.
 float cloudCrest(float r) { return .35*min(r,CLOUD_LOBED); } // The highest lobe on a puff.
 float cloudLobes(float3 air,float r) {
-    return cloud.matter.w*min(r,CLOUD_LOBED)*cloudCrease(cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/4.8,1.).r-.5);
+    // The maps of a storm are too coarse for lobes below a kilometre: they would become pits and icicles. cloudAt has them.
+    float level=1.+2.*smoothstep(.7,1.5,r);
+    return cloud.matter.w*min(r,CLOUD_LOBED)*cloudCrease(cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/4.8,level).r-.5,8.);
 }
 // Distance to the heaps, how far the nearest has dissolved, and its radius. The sums do not depend on the order of the
 // list, which differs from group to group.
