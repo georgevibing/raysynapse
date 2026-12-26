@@ -190,7 +190,11 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             source=CLOUD_AUREOLE*beam*glow;
             behind=beam*beyond.w;
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
-            float3 even=lerp(skylightAt(8,up),skylightAt(0,up),around.z);
+            // What comes out below a closed layer comes from deep inside, so it is more than twice as bright overhead as
+            // near the horizon. Fitted to light traced through closed layers.
+            float4 sent=skylight[26]; float falls=lerp(max(.2,.55+.75*d.y),1.,around.z);
+            source=max(source,sent.rgb*(around.z*falls));
+            float3 even=lerp(skylightAt(8,up),skylightAt(0,up)*lerp(lerp(sent.w*falls,1.,around.z),1.,cloud.rain.w),around.z);
             // Under a low sun the horizon is far brighter on its side. That light comes in by what lies in its way on both
             // sides, and goes on forward.
             even+=around.z*skylightAt(18,up)*((around.y-own)/(own+around.y+11.8)+.5*c);

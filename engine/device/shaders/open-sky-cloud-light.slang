@@ -164,39 +164,42 @@ static const float CLOUDS_WHITE=.2; // Share of what clouds stop that lights the
 // For each of eight heights the light from above, then for each the light from below, under and between the clouds that
 // are there now. Then two values for what lies under and above them. Under: light that falls out of clouds, over pi, and
 // the share of the clear sky that is seen past them. Above: skyGrey, and the mean share of the beam that they leave. Then
-// for the eight heights how much more of the light from above comes from the side of sun or moon than from the other one.
+// for the eight heights how much more of the light from above comes from the side of sun or moon than from the other one, and
+// one value for the base of closed layers.
 // All light is radiance at the three wavelengths.
 // One group does it all. Each of 64 threads takes six directions of a height and a part of the map of shade, and the first
 // eight add up.
 groupshared float4 skyAbove[64], skyBelow[64]; // Light, and the sum of its weights.
-groupshared float3 skyLean[64];
+groupshared float3 skyLean[64], skyLand[64];
 groupshared float4 skyOpen[64];
+groupshared float skyBase[64];
 [numthreads(64,1,1)]
 void csCloudSky(uint member:SV_GroupIndex) {
     // What all clouds around let through: straight, and with what finds its way after many turns.
-    float open=0., pass=0., gaps=0., down=0.; uint side=uint(lamp.part.y)/32u, height=member&7u;
+    float open=0., pass=0., gaps=0., down=0., base=0.; uint side=uint(lamp.part.y)/32u, height=member&7u;
     float slant=max(.03,lamp.toLight.y);
     [loop] for(uint i=16u*member;i<16u*member+16u;++i) {
         float4 s=shadeLow(cloudShadow[CLOUD_HEADER+(i&31u)*side+uint(lamp.part.y)*((i>>5)*side)]);
         float thick=s.z*slant, holds=.72*pow(thick,.8);
         // Fitted to light traced through closed layers with depths from 10 to 300, under a sun 6 to 60 degrees high.
         open+=s.w/1024.; pass+=1./(1.+.5*holds)/1024.; gaps+=exp(-1.5*thick)/1024.;
+        // cloudOpen where a base is seen. Between two heights of the volume that is a little inside already.
+        float inside=.4/DEPTHS_HIGH*thick; base+=cloudOpen(thick-inside,inside)/1024.;
         down+=((1.+1.5*slant)+(1.-1.5*slant)*s.w)/(2.+holds)/1024.; // Of a beam, straight and turned.
     }
-    skyOpen[member]=float4(open,pass,gaps,down);
+    skyOpen[member]=float4(open,pass,gaps,down); skyBase[member]=base;
     float2 l=cloudLevels();
     float h=max(.0005,lerp(l.x,l.y,(height+.5)/8.));
     GroupMemoryBarrierWithGroupSync();
-    open=0.; pass=0.; gaps=0.; down=0.;
-    [loop] for(uint j=0u;j<64u;++j) { open+=skyOpen[j].x; pass+=skyOpen[j].y; gaps+=skyOpen[j].z; down+=skyOpen[j].w; }
+    open=0.; pass=0.; gaps=0.; down=0.; base=0.;
+    [loop] for(uint j=0u;j<64u;++j) { open+=skyOpen[j].x; pass+=skyOpen[j].y; gaps+=skyOpen[j].z; down+=skyOpen[j].w; base+=skyBase[j]; }
     float seen=lerp(min(gaps,pass),pass,cloud.rain.w); // Between heaps the sky itself is seen. A layer hides it.
     // On land under them: the beam in gaps, what the air above sends through them and light that has turned inside them and
     // comes down evenly. Land and clouds throw it back and forth, over snow most of it several times.
-    float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y), white=.21*CLOUD_AUREOLE*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
+    float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y), white=.21*CLOUD_AUREOLE*cloud.rain.w*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
     lit*=skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)/SKY_PI;
     float3 straight=landBeam()*open+landSky()*seen;
-    float3 falls=(straight+landSky()*(pass-seen)+SKY_PI*lit*max(0.,down-open))/(1.-min(.95,sky.ground.rgb*(1.-pass)));
-    float3 above=0, below=0, lean=0; float sumUp=0, sumDown=0; float2 across=lamp.toLight.xz/max(1e-4,length(lamp.toLight.xz));
+    float3 above=0, below=0, lean=0, land=0; float sumUp=0, sumDown=0; float2 across=lamp.toLight.xz/max(1e-4,length(lamp.toLight.xz));
     const int rays=48, steps=10, first=6*int(member>>3u);
     [loop] for(int n=first;n<first+6;++n) {
         float y=1.-2.*(n+.5)/rays, a=2.39996323*n, s=sqrt(1.-y*y);
@@ -215,20 +218,28 @@ void csCloudSky(uint member:SV_GroupIndex) {
         if(y>0.) { light+=nightAir(through,smooth,d,h); above+=w*light; lean+=2.*w*dot(d.xz,across)*light; sumUp+=w; }
         else {
             light*=pass;
-            if(ground>0.) light+=left*sky.ground.rgb/SKY_PI*falls;
+            if(ground>0.) land+=w*left;
             below+=w*light; sumDown+=w;
         }
     }
-    skyAbove[member]=float4(above,sumUp); skyBelow[member]=float4(below,sumDown); skyLean[member]=lean;
+    skyAbove[member]=float4(above,sumUp); skyBelow[member]=float4(below,sumDown); skyLean[member]=lean; skyLand[member]=land;
     GroupMemoryBarrierWithGroupSync();
     if(member>7u) return;
-    float4 up=0, low=0; lean=0;
-    [loop] for(uint k=member;k<64u;k+=8u) { up+=skyAbove[k]; low+=skyBelow[k]; lean+=skyLean[k]; }
+    // A layer hides the air below it, so only the sky above its top comes through.
+    float4 top=0; [loop] for(uint m=7u;m<64u;m+=8u) top+=skyAbove[m];
+    float3 blue=lerp(SKY_PI*top.rgb/top.w,landSky(),cloud.rain.w);
+    float3 falls=(straight+blue*(pass-seen)+SKY_PI*lit*max(0.,down-open))/(1.-min(.95,sky.ground.rgb*(1.-pass)));
+    float4 up=0, low=0; lean=0; land=0;
+    [loop] for(uint k=member;k<64u;k+=8u) { up+=skyAbove[k]; low+=skyBelow[k]; lean+=skyLean[k]; land+=skyLand[k]; }
+    low.rgb+=land*sky.ground.rgb/SKY_PI*falls;
     // White is what finds its way behind and between other clouds. None are there in a clear sky, and a closed one lets none in.
     skylightOut[member]=float4(up.rgb/up.w+white,0);
     skylightOut[8u+member]=float4(low.rgb/low.w+white,0);
     skylightOut[18u+member]=float4(lean/up.w,0);
     if(member!=7u) return;
+    // What comes through a closed layer, for each part of cloudOpen at its base: the beam that has turned in it, and the
+    // share of the sky.
+    skylightOut[26]=float4((1.-cloud.rain.w)*lit*max(0.,down-open),pass)/base;
     skylightOut[16]=float4((falls-straight)/SKY_PI,seen);
     skylightOut[17]=float4(lit*CLOUDS_WHITE*(1.-pass),open); // Their tops send light back up into the clear air.
 }
@@ -249,6 +260,16 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID) {
     [loop] for(int k=0;k<DEPTHS_HIGH;++k) {
         float d=cloudCoarse(base+float3(0,(k+.5)*tall,0))*CLOUD_TURNED*tall;
         down[k]=sum+.5*d; sum+=d;
+    }
+    float open[DEPTHS_HIGH]; [loop] for(int k=0;k<DEPTHS_HIGH;++k) open[k]=cloudOpen(sum-down[k],down[k]);
+    // Light that turns in a layer wanders as far to the sides as the layer is thick, so the columns around count too. The
+    // light in a heap is fitted with its own column.
+    float layer=.8*(1.-cloud.rain.w);
+    [branch] if(layer>.01) [loop] for(int j=0;j<4;++j) {
+        float3 side=base+min(1.,.5*(l.y-l.x))*float3(float(j&1)*float(j-2),0,float(1-(j&1))*float(j-1));
+        float there[DEPTHS_HIGH]; float whole=0.;
+        [loop] for(int k=0;k<DEPTHS_HIGH;++k) { float d=cloudCoarse(side+float3(0,(k+.5)*tall,0))*CLOUD_TURNED*tall; there[k]=whole+.5*d; whole+=d; }
+        [loop] for(int k=0;k<DEPTHS_HIGH;++k) open[k]+=.25*layer*(cloudOpen(whole-there[k],there[k])-cloudOpen(sum-down[k],down[k]));
     }
     float3 way=lamp.toLight.xyz;
     [loop] for(int k=0;k<DEPTHS_HIGH;++k) {
@@ -274,7 +295,7 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID) {
             if(y>l.y+.05 || other>12.) break;
             [branch] if(s>free.x) { float clear; other+=cloudCoarse(float3(p.x+way.x*s,y,p.z+way.z*s),clear)*CLOUD_TURNED*(b-a); free.x=s+.9*clear; }
         }
-        depthsOut.Store(int3(int2(lamp.block.xy)+int2(id.xy),k+level*DEPTHS_HIGH),float4(min(own,6e4),min(away,6e4),cloudOpen(sum-down[k],down[k]),exp(-other)));
+        depthsOut.Store(int3(int2(lamp.block.xy)+int2(id.xy),k+level*DEPTHS_HIGH),float4(min(own,6e4),min(away,6e4),open[k],exp(-other)));
     }
 }
 #endif
