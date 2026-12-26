@@ -9,7 +9,8 @@
 #include <string>
 
 namespace {
-using namespace engine::gpu;
+using namespace engine::render;
+namespace gpu = engine::gpu;
 int failures = 0;
 void expect(bool ok, const std::string& what) {
     if (!ok) {
@@ -53,7 +54,7 @@ void settings() {
     rejects("OpenSky::pole", [](auto& s) { s.pole = glm::vec3(0); });
     rejects("OpenSky::starTurn", [=](auto& s) { s.starTurn = inf; });
     rejects("OpenSky::time", [=](auto& s) { s.time = nan; });
-    rejects("OpenSky::wind", [](auto& s) { s.wind.y = 900; });
+    rejects("OpenSky::driftX", [](auto& s) { s.driftZ = 1e30; });
     rejects("SkyAir::density", [](auto& s) { s.air.density = -1; });
     rejects("SkyAir::color", [](auto& s) { s.air.color.z = 9; });
     rejects("SkyAir::haze ", [](auto& s) { s.air.haze = 1000; });
@@ -166,7 +167,7 @@ void light() {
 
 void packing() {
     OpenSky sky;
-    const auto f = detail::skyFrame(sky);
+    const auto f = gpu::detail::skyFrame(sky);
     near(f.molecules.z, 33.1e-3, 1e-7, "molecules per kilometre");
     near(f.haze.x, 3.996e-3, 1e-7, "haze per kilometre");
     near(f.haze.w, 1.2, 1e-6, "haze height in kilometres");
@@ -176,7 +177,7 @@ void packing() {
     // almanac puts it over Zurich on 26 December 2026 at 23 hours.
     const SkyPlace zurich{.latitude = 47.37, .longitude = 8.54};
     placeSky(sky, zurich, {2026, 12, 26, 23});
-    const auto g = detail::skyFrame(sky);
+    const auto g = gpu::detail::skyFrame(sky);
     for (std::size_t i = 0; i < 3; ++i)
         for (std::size_t j = 0; j < 3; ++j)
             near(glm::dot(glm::vec3(g.stars[i]), glm::vec3(g.stars[j])), i == j, 1e-5, "the turn of the stars is a rotation");
@@ -191,10 +192,10 @@ void packing() {
     const auto ball = detail::skyBall(sky.air);
     near(ball.height(.0005, 0, .01), .0005 + .01 * .01 / (2 * 6360), 1e-9, "height along a level ray");
     near(ball.toTop(0, 1), 100, 1e-9, "the end of the air");
-    detail::FogBasis view{{5, 1500, 7}, {0, 0, -1}, {1, 0, 0}, {0, 1, 0}, false};
+    gpu::detail::FogBasis view{{5, 1500, 7}, {0, 0, -1}, {1, 0, 0}, {0, 1, 0}, false};
     auto v = f;
     sky.air.seaLevel = 500;
-    detail::skyView(v, sky, view, nullptr, {640, 480}, {.25f, -.25f}, {0, 0}, .016f, 70000, 2);
+    gpu::detail::skyView(v, sky, view, nullptr, {640, 480}, {.25f, -.25f}, {0, 0}, .016f, 70000, 2);
     near(v.eye.w, 1, 1e-6, "height above the sea");
     expect(v.previousEye.w == 0 && glm::vec3(v.previousForward) == view.forward, "a first frame has no history");
     near(v.clock.z, 70000 % 65536, 0, "the frame number wraps");
