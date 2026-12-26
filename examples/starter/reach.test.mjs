@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { TIERS, pickQuality, qualityLabel, renderSize, startTier } from './template/host/web/support.js';
+import { TIERS, computer, pickQuality, qualityLabel, renderSize, startTier } from './template/host/web/support.js';
 
 const web = join(import.meta.dirname, 'template/host/web');
 const order = Object.keys(TIERS);
@@ -57,6 +57,10 @@ test('a size is always drawable, whatever the page reports', () => {
 });
 
 test('the starting preset follows what the device reports', () => {
+  // Brave answers with random numbers, so they say nothing about the computer.
+  const said = { deviceMemory: 0.5, hardwareConcurrency: 2 };
+  assert.equal(startTier({ limits: large, ...computer(said) }).tier, 'low');
+  assert.equal(startTier({ limits: large, ...computer({ ...said, brave: {} }) }).tier, 'high');
   assert.equal(startTier({ limits: large, cores: 8, memory: 8 }).tier, 'high');
   assert.equal(startTier({ limits: large }).tier, 'high'); // Safari and Firefox report no memory.
   assert.equal(startTier({ limits: baseline, cores: 8, memory: 8 }).tier, 'medium');

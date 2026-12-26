@@ -32,6 +32,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
+- **Fast computers no longer start at `low` in Brave.** The browser reports random memory and processor cores, against tracking, and automatic quality believed them. This goes for C++ games in the browser and for TypeScript.
 - Bounce light in the TypeScript package. `pipeline: { diffuseGrid: true }` stopped with `own is not a function`.
 - Automatic exposure in the TypeScript package never moved, because nothing told it how much time had passed.
 - The guides had wrong browser times for [virtual geometry](docs/virtual-geometry.md#cost) and [hidden objects](docs/culling.md#cost), because our clock counted waits of the browser. Virtual geometry takes longer on the graphics card than detail levels in some views there, and hidden objects save more than we said. [The new times](docs/progress.md#time-a-browser-without-its-waits).
