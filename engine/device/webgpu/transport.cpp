@@ -797,7 +797,7 @@ struct Pipeline::Impl final : MapScene {
                                quality.sceneSamples, quality.volumes);
             if (quality.openSky) {
                 const auto* local = quality.probeEnvironment;
-                openSky.create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, sceneLayout,
+                openSky.create(gpu, [this, directory = cfg.shaderDirectory](const char* name) { return shader(directory, name); }, sceneLayout,
                                spareCamera ? std::initializer_list<unsigned>{camera.samples, spareCamera->samples} : std::initializer_list<unsigned>{camera.samples},
                                local ? materials::ibl::tileSize(local->width, local->height) : detail::skyTile,
                                local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{}, quality.reversedDepth);

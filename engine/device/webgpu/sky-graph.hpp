@@ -12,50 +12,46 @@ namespace engine::webgpu {
 class SkyGraph {
   public:
     using Load = ComputePrograms::Load;
-    // `given`: the first items, which give() sets.
-    void create(const Device& device, const Load& load, std::span<const gpu::detail::SkyProgram> list, std::uint32_t given) {
-        using namespace gpu::detail;
+    // `given`: the first items, which give() sets. It keeps `from` until something wants the programs.
+    void create(const Device& device, Load from, std::span<const gpu::detail::SkyProgram> list, std::uint32_t given) {
         gpu = device;
+        load = std::move(from);
+        why.clear();
         programs = list;
         count = given;
         wanted = false;
-        code.clear();
         kinds.clear();
         runs.assign(list.size(), {});
         images.clear();
         bytes = 0;
         ready_ = false;
-        for (std::size_t i = 0; i < list.size(); ++i) {
-            std::vector<wgpu::BindGroupLayoutEntry> entries;
-            for (const auto& b : list[i].binds)
-                entries.push_back(entry(b));
-            const wgpu::BindGroupLayoutDescriptor shape{.entryCount = entries.size(), .entries = entries.data()};
-            ComputeKind kind;
-            kind.layout = gpu.CreateBindGroupLayout(&shape);
-            const wgpu::PipelineLayoutDescriptor desc{.bindGroupLayoutCount = 1, .bindGroupLayouts = &kind.layout};
-            kind.pipeline = gpu.CreatePipelineLayout(&desc);
-            kinds.push_back(kind);
-        }
-        for (std::size_t i = 0; i < list.size(); ++i)
-            code.push_back(load(list[i].name));
         wgpu::SamplerDescriptor desc{.magFilter = wgpu::FilterMode::Linear, .minFilter = wgpu::FilterMode::Linear, .mipmapFilter = wgpu::MipmapFilterMode::Linear};
         smooth = gpu.CreateSampler(&desc);
         desc.addressModeU = desc.addressModeV = desc.addressModeW = wgpu::AddressMode::Repeat;
         wrap = gpu.CreateSampler(&desc);
     }
-    // Has the programs compiled in the background, the first time that something needs them. Whether they are there.
-    [[nodiscard]] bool want() {
+    // Loads the programs and has them compiled in the background, the first time that something needs them. Whether they
+    // are there. `more` adds what else must be there with them.
+    template <class More>
+    [[nodiscard]] bool want(const More& more) {
         if (!wanted) {
             wanted = true;
             builder.begin(gpu, true);
-            for (std::size_t i = 0; i < programs.size(); ++i)
-                builder.add(runs[i], programs[i].name, code[i], kinds[i], programs[i].entry);
-            code.clear();
+            try {
+                for (std::size_t i = 0; i < programs.size(); ++i) {
+                    kinds.push_back(kind(programs[i]));
+                    builder.add(runs[i], programs[i].name, load(programs[i].name), kinds[i], programs[i].entry);
+                }
+                more(builder, load);
+            } catch (const std::exception& e) { // The sky goes on without them and says why.
+                why = e.what();
+            }
+            load = nullptr;
         }
-        return ready_ = ready_ || builder.arrived();
+        return ready_ = ready_ || (why.empty() && builder.arrived());
     }
     // Why they will never be ready. Empty while there is hope.
-    [[nodiscard]] std::string fault() const { return builder.fault(); }
+    [[nodiscard]] std::string fault() const { return why.empty() ? builder.fault() : why; }
     [[nodiscard]] std::uint64_t memory() const { return bytes; }
     [[nodiscard]] const wgpu::Buffer& buffer(std::uint32_t id) const { return images.at(id).buffer; }
     [[nodiscard]] const wgpu::TextureView& view(std::uint32_t id) const { return images.at(id).all; }
@@ -145,6 +141,17 @@ class SkyGraph {
     }
 
   private:
+    [[nodiscard]] ComputeKind kind(const gpu::detail::SkyProgram& program) const {
+        std::vector<wgpu::BindGroupLayoutEntry> entries;
+        for (const auto& b : program.binds)
+            entries.push_back(entry(b));
+        const wgpu::BindGroupLayoutDescriptor shape{.entryCount = entries.size(), .entries = entries.data()};
+        ComputeKind made;
+        made.layout = gpu.CreateBindGroupLayout(&shape);
+        const wgpu::PipelineLayoutDescriptor desc{.bindGroupLayoutCount = 1, .bindGroupLayouts = &made.layout};
+        made.pipeline = gpu.CreatePipelineLayout(&desc);
+        return made;
+    }
     struct Image {
         gpu::detail::SkyItem made;
         wgpu::Texture texture;
@@ -223,7 +230,8 @@ class SkyGraph {
     std::span<const gpu::detail::SkyProgram> programs;
     std::vector<ComputeKind> kinds;
     std::vector<wgpu::ComputePipeline> runs;
-    std::vector<wgpu::ShaderModule> code; // Until they are wanted.
+    Load load; // Until they are wanted.
+    std::string why;
     bool wanted = false;
     std::vector<Image> images;
     wgpu::Buffer constants;

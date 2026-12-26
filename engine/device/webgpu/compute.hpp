@@ -28,6 +28,7 @@ class ComputePrograms {
         gpu = device;
         coming = later ? std::make_shared<Coming>() : nullptr;
         places.clear();
+        draws.clear();
     }
     [[nodiscard]] ComputeKind kind(std::initializer_list<wgpu::BindGroupLayoutEntry> entries) const {
         ComputeKind made;
@@ -58,6 +59,22 @@ class ComputePrograms {
                                                coming->fault = name + ": " + std::string(std::string_view(why));
                                        });
     }
+    // The same for a program that draws.
+    void add(wgpu::RenderPipeline& to, const wgpu::RenderPipelineDescriptor& desc) {
+        if (!coming) {
+            to = gpu.CreateRenderPipeline(&desc);
+            return;
+        }
+        draws.push_back(&to);
+        coming->draws.emplace_back();
+        gpu.CreateRenderPipelineAsync(&desc, wgpu::CallbackMode::AllowSpontaneous,
+                                      [coming = coming, at = draws.size() - 1, name = std::string(std::string_view(desc.label))](
+                                          wgpu::CreatePipelineAsyncStatus, wgpu::RenderPipeline made, wgpu::StringView why) {
+                                          coming->draws[at] = std::move(made);
+                                          if (!coming->draws[at] && coming->fault.empty())
+                                              coming->fault = name + ": " + std::string(std::string_view(why));
+                                      });
+    }
     // Why one of them will never come. Empty while there is hope.
     [[nodiscard]] std::string fault() const { return coming ? coming->fault : std::string(); }
     [[nodiscard]] bool arrived() {
@@ -66,8 +83,13 @@ class ComputePrograms {
         for (const auto& program : coming->programs)
             if (!program)
                 return false;
+        for (const auto& draw : coming->draws)
+            if (!draw)
+                return false;
         for (std::size_t i = 0; i < places.size(); ++i)
             *places[i] = std::move(coming->programs[i]);
+        for (std::size_t i = 0; i < draws.size(); ++i)
+            *draws[i] = std::move(coming->draws[i]);
         coming = nullptr;
         return true;
     }
@@ -76,11 +98,13 @@ class ComputePrograms {
     // Programs that the browser still compiles, and where they go. It outlives this while one is on its way.
     struct Coming {
         std::vector<wgpu::ComputePipeline> programs;
+        std::vector<wgpu::RenderPipeline> draws;
         std::string fault;
     };
     Device gpu;
     std::shared_ptr<Coming> coming;
     std::vector<wgpu::ComputePipeline*> places;
+    std::vector<wgpu::RenderPipeline*> draws;
 };
 
 // Copy a T to room() in the encoder of a frame and call submitted() after its submission. Tag says what it was.

@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -49,13 +50,15 @@ class SkyGraph {
         if (stop)
             *stop = true; // The program that is being made ends, the rest is left.
     }
-    // Makes the programs in the background, the first time that something needs them. Whether they are there.
-    [[nodiscard]] bool want(Context& context) {
+    using More = std::function<void(ID3D12Device&, const std::filesystem::path&)>;
+    // Makes the programs in the background, the first time that something needs them. Whether they are there. `more` runs
+    // on that thread too, for what else must be there with them. It throws what goes wrong.
+    [[nodiscard]] bool want(Context& context, const More& more) {
         if (!runs.empty())
             return true;
         if (!stop) {
             stop = std::make_shared<std::atomic<bool>>(false);
-            coming = std::async(std::launch::async, compile, context.gpu, root, folder, programs, stop);
+            coming = std::async(std::launch::async, compile, context.gpu, root, folder, programs, stop, more);
         }
         if (!coming.valid() || coming.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return false;
@@ -352,7 +355,7 @@ class SkyGraph {
     };
     // On a thread of its own. The device may be used from every thread, and Windows keeps what the driver compiles.
     static Made compile(decltype(Context::gpu) device, ComPtr<ID3D12RootSignature> layout, std::filesystem::path directory,
-                        std::span<const detail::SkyProgram> list, std::shared_ptr<std::atomic<bool>> halt) {
+                        std::span<const detail::SkyProgram> list, std::shared_ptr<std::atomic<bool>> halt, More more) {
         Made made;
         try {
             for (const auto& program : list) {
@@ -369,6 +372,8 @@ class SkyGraph {
                 }
                 made.runs.push_back(std::move(run));
             }
+            if (made.why.empty() && !*halt)
+                more(*device.Get(), directory);
         } catch (const std::exception& e) {
             made.why = e.what();
         }
