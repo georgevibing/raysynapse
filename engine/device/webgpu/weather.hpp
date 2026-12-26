@@ -47,6 +47,7 @@ class WeatherPass {
         }
         programs.add(runs.pack, "Shelter", load("weather-shelter"), kinds.pack, "csShelter");
         programs.add(runs.squares, "Squares of shelter", load("weather-squares"), kinds.pack, "csSquares");
+        programs.add(runs.mask, "Mask of shelter", load("weather-mask"), kinds.pack, "csMask");
         programs.add(runs.behind, "Light behind drops", load("weather-behind"), kinds.behind, "csBehind");
         programs.add(runs.drops, "Drops", load(pages ? "weather-drops-pages" : "weather-drops"), kinds.drops, "csDrops");
         programs.add(runs.veil, "Light of distant drops", load(pages ? "weather-veil-pages" : "weather-veil"), kinds.veil, "csVeil");
@@ -134,6 +135,8 @@ class WeatherPass {
         pack.DispatchWorkgroups(detail::shelterAcross / 32, detail::shelterAcross / 8, 1);
         pack.SetPipeline(runs.squares);
         pack.DispatchWorkgroups(detail::shelterAcross / detail::shelterSquare / 16, detail::shelterAcross / detail::shelterSquare / 8, 1);
+        pack.SetPipeline(runs.mask);
+        pack.DispatchWorkgroups(detail::shelterAcross / 64, detail::shelterAcross / 8, 1);
         pack.End();
         view.generation = plan.generation;
         ++changes;
@@ -264,7 +267,7 @@ class WeatherPass {
         ComputeKind pack, behind, drops, veil;
     } kinds;
     struct {
-        wgpu::ComputePipeline pack, squares, behind, drops, veil;
+        wgpu::ComputePipeline pack, squares, mask, behind, drops, veil;
     } runs;
     wgpu::BindGroupLayout shown;
     wgpu::RenderPipeline paint, veil, sky;

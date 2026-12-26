@@ -294,7 +294,7 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
 inline constexpr unsigned shelterAcross = 768;
 inline constexpr float shelterWidth = 96, shelterStep = 8, shelterAbove = 400, shelterBelow = 112;
 inline constexpr unsigned shelterSquare = 8; // Texels along a square of the coarse map behind it.
-inline constexpr std::uint64_t shelterBytes = 64 + 2ull * shelterAcross * shelterAcross + 4ull * (shelterAcross / shelterSquare) * (shelterAcross / shelterSquare);
+inline constexpr std::uint64_t shelterBytes = 64 + 3ull * shelterAcross * shelterAcross + 4ull * (shelterAcross / shelterSquare) * (shelterAcross / shelterSquare);
 
 // How far what falls moves sideways for each metre of fall. Streets and walls slow the wind, and drops of all speeds
 // fall, so a map leans less than the streaks of a storm do.

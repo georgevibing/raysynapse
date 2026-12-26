@@ -50,6 +50,7 @@ class WeatherPass {
         };
         runs.pack = compute("shelter");
         runs.squares = compute("squares");
+        runs.mask = compute("mask");
         runs.behind = compute("behind");
         runs.drops = compute(pages ? "drops-pages" : "drops");
         runs.veil = compute(pages ? "veil-pages" : "veil", true);
@@ -166,6 +167,12 @@ class WeatherPass {
         list.Dispatch(detail::shelterAcross / 32, detail::shelterAcross / 8, 1);
         list.SetPipelineState(runs.squares.Get());
         list.Dispatch(detail::shelterAcross / detail::shelterSquare / 16, detail::shelterAcross / detail::shelterSquare / 8, 1);
+        D3D12_RESOURCE_BARRIER squared{};
+        squared.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        squared.UAV.pResource = &heights;
+        list.ResourceBarrier(1, &squared); // The mask reads the squares.
+        list.SetPipelineState(runs.mask.Get());
+        list.Dispatch(detail::shelterAcross / 64, detail::shelterAcross / 8, 1);
         // Buffers are back in the common state when the list ends, and go from there to any read by themselves.
         transition(list, heights, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SHARED);
         view.generation = plan.generation;
@@ -383,7 +390,7 @@ class WeatherPass {
     std::array<ComPtr<ID3D12RootSignature>, 2> roots; // The second one writes a texture.
     ComPtr<ID3D12RootSignature> shown;
     struct {
-        Pipeline pack, squares, behind, drops, veil;
+        Pipeline pack, squares, mask, behind, drops, veil;
     } runs;
     Pipeline paint, veil, sky;
     Descriptors targets;
