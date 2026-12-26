@@ -2,6 +2,37 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Rain, snow and wet ground around the player
+
+26 December 2026 · [Rain and snow on the player](rain-and-snow.md) · Chromium WebGPU · MacBook Air M5
+
+**Outcome.** A game gives the weather in units, such as millimetres of rain an hour and degrees, and gets drops, flakes, splashes, wet ground, puddles, snow that stays, haze and dry places below roofs. All of it follows from the state, the time and a seed, so a moment looks the same whether it was played or sought.
+
+**Checks.** `examples/kit-check/weather.mjs --check` compares pictures in a browser. All 14 points pass: drops fall in the open and none below a roof, puddles stand on level ground and none on a slope of 10 degrees, snow lies on a road and not on a wall, and dry weather changes no pixel. Rain shows 40 times less against the sky than against something dark. Light on level ground at noon has to stay within a third of a stop of what real days have:
+
+| Rain | Wanted | Found |
+|---|---:|---:|
+| 0.5 mm/h | 13,000 lx | 13,550 lx |
+| 2 mm/h | 9,000 lx | 8,770 lx |
+| 10 mm/h | 3,700 lx | 3,660 lx |
+| 40 mm/h | 1,300 lx | 1,285 lx |
+
+**Time on the graphics card** at 1920 × 1080 with the open sky at medium, on a street that fills the view. Each number is the middle of 7 turns with the same view on a dry day, with the middle half of them in brackets. Other programs were running, with a load of 4 to 16.
+
+| More than on a dry day | Damp | Rain, 10 mm/h | Downpour, 50 mm/h | Snow, 3 mm/h |
+|---|---:|---:|---:|---:|
+| Medium | 2.3 (−0.1 to 2.4) | 3.5 (2.6 to 3.9) | 4.6 (4.1 to 5.4) | 3.5 (3.1 to 3.7) |
+| Medium with screen reflections | 6.9 (5.3 to 7.0) | 12.6 (12.0 to 12.8) | 11.8 (11.4 to 12.0) | 4.6 (3.9 to 4.7) |
+| Low | 1.7 (1.1 to 2.2) | 2.5 (2.1 to 2.7) | 1.8 (0.2 to 2.5) | 2.7 (1.9 to 2.9) |
+
+With reflections, rain takes 9.8 ms at their low quality, 11.9 ms at medium and 13.9 ms at high. The drops of 10 mm/h took 0.35, 0.63, 0.90 and 1.43 ms in four runs, and those of 50 mm/h 0.77 and 1.10 ms. The aim of 0.6 ms at 10 mm/h is not proven. A dry day against a pipeline without weather gave 38.2 and 38.0 ms with a spread of 10 ms and more, which decides nothing. That a dry day is free rests on the code: such a frame has no pass for drops or shelter and uses the same camera programs.
+
+**What the pictures found.** Snow that hung over the edge of a roof gave blocks and spikes in four versions and was left out. Puddles stood on hills and lawns. Slopes and rough green ground now carry none.
+
+**Open.** White land looks a little blue in the shade. Low trees leave a pale patch of dry grass.
+
+**Not drawn.** Direct3D 12. Its C++ passed a syntax check here, and its shaders were not compiled.
+
 ## Keep glass and cloth under your own shader
 
 26 December 2026 · [Surface shaders](shaders.md#keep-glass-cloth-and-lacquer) · Chromium WebGPU · MacBook Air M5

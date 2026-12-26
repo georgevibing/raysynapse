@@ -400,7 +400,7 @@ struct Check {
         if (s("ao", 1))
             e.ambientOcclusion.enabled = true;
         if (s("mirrors", 1))
-            e.reflections = 1, e.screenReflections.thickness = s("thick", .3f);
+            e.reflections = 1, e.screenReflections.thickness = s("thick", .3f), e.screenReflections.quality = gpu::ReflectionQuality(int(s("mirror-quality", 1)));
         if (s("auto"))
             e.exposure = {.mode = gpu::ExposureMode::automatic, .compensation = s("compensation", render::weather::snowExposure(e.groundWater)), .seconds = step};
         e.finish.bloom = s("bloom", .15f);
