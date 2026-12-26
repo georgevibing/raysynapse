@@ -79,7 +79,7 @@ inline State overcast() {
 inline State sunShower() {
     State s;
     s.sky.sun = toward(25, 180);
-    s.sky.clouds.cover = .5f, s.sky.clouds.heaps = .4f, s.sky.clouds.thickness = 1500;
+    s.sky.clouds.cover = .5f, s.sky.clouds.heaps = .4f, s.sky.clouds.thickness = 1200;
     s.weather = {.temperature = 15, .humidity = .8f, .visibility = 40000, .precipitation = 5, .wind = {5, 2}};
     s.ground = {.wetness = 1, .puddles = .5f};
     s.stops = .8f;
