@@ -5,9 +5,10 @@
 // `make npm` compiles the module first. The result is out/npm/package, the folder that npm would
 // install, and out/npm/raysynapse-<version>-npm.tgz, the file that a release publishes unchanged.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { defaultBasisCacheDir } from '../../engine/assets/basis.mjs';
@@ -95,7 +96,7 @@ export function apiPage(dist) {
   const text = (file) => readFileSync(join(dist, file), 'utf8').replaceAll('\r\n', '\n').replace(/^import .*;\n/gm, '').replace(/^export (?:type )?[{*][^;]*;\n/gm, '').replace(/^ +#private;\n/gm, '').replace(/^ +private constructor\(\);\n/gm, '').trim();
   const parts = [
     ['Renderer', 'renderer.d.ts'], ['Check for WebGPU', 'support.d.ts'], ['Models, copies and lamps', 'objects.d.ts'], ['Fire, terrain and levels', 'scenery.d.ts'], ['Camera', 'camera.d.ts'], ['Follow, blend, cut and film', 'cameras.d.ts'], ['Sky', 'sky.d.ts'], ['Pictures', 'images.d.ts'], ['Shapes over the scene', 'debug.d.ts'], ['What the other parts draw there', 'sheet.d.ts'], ['Where the time of a frame goes', 'profiler.d.ts'],
-    ['Vectors and rotations', 'math.d.ts'], ['Errors', 'errors.d.ts'], ['Places', 'pose.d.ts'], ['Shared types', 'types.d.ts'], ['Reset options', 'options.d.ts'], ['Options and state', 'options.gen.d.ts'],
+    ['Vectors and rotations', 'math.d.ts'], ['Errors', 'errors.d.ts'], ['Places', 'pose.d.ts'], ['Pictures for your own surface shaders', 'surfaces.d.ts'], ['Shared types', 'types.d.ts'], ['Reset options', 'options.d.ts'], ['Options and state', 'options.gen.d.ts'],
     ['Sound, from raysynapse/sound', 'sound.d.ts'], ['Sound options and state', 'sound.gen.d.ts'],
     ['Input, from raysynapse/input', 'input.d.ts'], ['Input settings, controls and devices', 'input.gen.d.ts'],
     ['Saves and settings, from raysynapse/save', 'save.d.ts'],
@@ -111,11 +112,38 @@ export function apiPage(dist) {
     ...parts.map(([title, file]) => `## ${title}\n\n\`\`\`ts\n${text(file)}\n\`\`\``)].join('\n\n') + '\n';
 }
 
+/** What `npx raysynapse shaders` needs: the shaders of the engine that a surface is compiled into, how, and the scripts for it. */
+function writeCompiler(folder, built, base) {
+  const recipes = readFileSync(join(built, 'shader-recipes.txt'), 'utf8').replaceAll('\r\n', '\n'), names = readFileSync(join(built, 'shader-names.json'));
+  // Every source that a program starts from, and what it includes. Only the game has host-material.slang.
+  const sources = new Set(), sum = createHash('sha256'), add = (file) => {
+    if (sources.has(file)) return;
+    sources.add(file);
+    const text = readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n');
+    for (const [, name] of text.matchAll(/^[ \t]*#[ \t]*include[ \t]*"([^"]+)"/gm)) {
+      const near = [join(root, dirname(file), name), join(root, name)].find((path) => existsSync(path));
+      if (near) add(relative(root, near).replaceAll('\\', '/'));
+      else if (name !== 'host-material.slang') throw Error(`${file} includes ${name}, which is not there`);
+    }
+    sum.update(file + '\n' + text);
+    mkdirSync(dirname(join(folder, file)), { recursive: true });
+    writeFileSync(join(folder, file), text);
+  };
+  for (const line of recipes.split('\n').filter(Boolean)) { const [, , source, entry] = line.split('|'); if (entry) add(source); }
+  // A compiled surface shares its lines with base.json, so both have to come from the same build.
+  const text = readFileSync(base, 'utf8'), id = sum.update(recipes).update(names).update(text).digest('hex').slice(0, 16);
+  writeFileSync(base, JSON.stringify({ ...JSON.parse(text), id }));
+  writeFileSync(join(folder, 'recipes.txt'), recipes);
+  writeFileSync(join(folder, 'names.json'), names);
+  writeFileSync(join(folder, 'about.json'), JSON.stringify({ version, id }) + '\n');
+  for (const file of ['tools/toolchain.mjs', 'engine/device/plain-loops.mjs', 'packages/raysynapse/pack-shaders.mjs']) cpSync(join(root, file), join(folder, file.split('/').at(-1)));
+}
+
 const modules = ['raysynapse', 'raysynapse-sound', 'raysynapse-input', 'raysynapse-save', 'raysynapse-navigation', 'raysynapse-physics', 'raysynapse-animation', 'raysynapse-particles'].flatMap((name) => [name + '.js', name + '.wasm']);
 
 export async function assemble({ native = join(root, 'out/npm/native'), out = join(root, 'out/npm'), pack = true } = {}) {
   const built = join(native, 'package'), folder = join(out, 'package'), dist = join(folder, 'dist');
-  for (const file of [...modules, 'shaders/base.json'])
+  for (const file of [...modules, 'shaders/base.json', 'shader-recipes.txt', 'shader-names.json'])
     if (!existsSync(join(built, file))) throw Error(`${join(built, file)} is missing. Run make npm, which compiles it first`);
   for (const [file, text] of Object.entries(generate()))
     if (readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n') !== text) throw Error(`${file} is old. Run node packages/raysynapse/generate.mjs, review the change and compile again`);
@@ -130,6 +158,7 @@ export async function assemble({ native = join(root, 'out/npm/native'), out = jo
     throw Error('engine::stage::Full has a new name. Change it in src/native.ts too, or a full scene no longer reports the code "budget"');
   for (const file of [...modules, 'shaders']) cpSync(join(built, file), join(dist, file), { recursive: true });
   for (const file of ['README.md', 'NOTICES.md', 'AGENTS.md', 'cli', 'template']) cpSync(join(here, file), join(folder, file), { recursive: true });
+  writeCompiler(join(folder, 'cli/slang'), built, join(dist, 'shaders/base.json'));
   mkdirSync(join(folder, 'template/public'));
   cpSync(join(root, 'examples/starter/template/models/robot.glb'), join(folder, 'template/public/robot.glb'));
   cpSync(join(root, 'LICENSE'), join(folder, 'LICENSE'));

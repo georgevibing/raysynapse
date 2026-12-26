@@ -44,6 +44,12 @@ export const also = {
   'Load models and place copies': 'gltf glb fbx obj import asset',
   'Play sound': 'audio music effect volume',
   'Add fire, rain and sparks': 'particle smoke explosion weather snow magic',
+  'Write your own surface': 'custom shader material slang hlsl wgsl glsl effect',
+  'Compile and use it': 'custom shader material slang wgsl glsl compile',
+  'Look behind the surface': 'depth foam refraction haze',
+  'Move the surface': 'vertex waves wind flag grass sway wobble',
+  'Dissolve, scan and shimmer': 'burn appear disappear teleport hologram shield custom shader effect',
+  'Water that shows its ground': 'lake sea river pond waves shader',
   'Looks to start from': 'mood lighting sunset night fog snow time of day',
 };
 const bare = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

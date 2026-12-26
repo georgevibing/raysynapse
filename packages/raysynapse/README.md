@@ -30,6 +30,7 @@ renderer.start((seconds) => {
 npx raysynapse new my-game        # A small game to change: light, sky, trees, a hero, a camera and controls
 npx raysynapse docs glowing sign  # Guides, recipes and every setting of this version, offline
 npx raysynapse shot               # Plays the page without a window, takes pictures and names what is wrong
+npx raysynapse shaders            # Compiles your own surface shaders, such as water or a dissolve
 npx raysynapse init               # Tells the agents of a project about all this, in its AGENTS.md
 ```
 

@@ -78,7 +78,10 @@ void Scenery::layerMap(unsigned map, unsigned width, unsigned height, Address pi
 }
 void Scenery::wantLayers() {
     render::checkTerrainLayers(layerDraft);
-    layersWanted = true;
+    if (layersShader >= 0)
+        return;
+    layersShader = int(shaders.size());
+    shaders.emplace_back(gpu::terrainLayersShader);
 }
 unsigned Scenery::makeGround(const std::string& name, unsigned columns, unsigned rows, Address metres, Address codes, Address weights) {
     const auto count = std::size_t(columns) * rows;
@@ -98,7 +101,7 @@ unsigned Scenery::makeGround(const std::string& name, unsigned columns, unsigned
     if (!ground.layers.layers.empty()) {
         if (!ground.terrain->weighted())
             throw std::invalid_argument("Layers need weights: four bytes for each height, which say how much of each layer is there");
-        material.shader = 0;
+        material.shader = layersShader;
     }
     ground.model = std::make_unique<stage::TerrainModel>(stage, *ground.terrain, material, std::vector<render::Texture>{}, name);
     owner = ground.model->model().owner;
@@ -250,12 +253,11 @@ Address Scenery::sceneryRoot(const std::string& name) {
     return cameraRoot(name);
 }
 void Scenery::reserveScenery(gpu::Quality& quality) const {
-    if (layersWanted)
-        quality.shaders = {gpu::terrainLayersShader};
+    quality.shaders = shaders;
 }
 void Scenery::useScenery(const gpu::Quality& quality) {
     fireRoom = quality.volumes;
-    layersDrawn = !quality.shaders.empty();
+    layersDrawn = layersShader >= 0 && quality.shaders.size() > std::size_t(layersShader);
     for (auto& [id, ground] : grounds)
         ground.sent = false;
     burnt = false;

@@ -1,8 +1,8 @@
 // Host shader functions behind and behindAlong for kit-check --behind. behind.hpp has the same scene and lens.
-// parameters: x = what to show, y = how far to look aside or along, z = metres of an orthographic picture from top
-// to bottom or 0, w = 1 works the answer out from the known planes instead of asking for it.
+// parameters: x = what to show, y = how far to look aside or along, or the blur, z = metres of an orthographic picture from top
+// to bottom or 0, w > 0 works the answer out from the known planes instead of asking for it. 2 or -2: the camera leans.
 static const float3 EYE = float3(0, 2.4, 5), AHEAD = normalize(float3(0, -2.6, -6));
-static const float3 RIGHT = normalize(cross(AHEAD, float3(0, 1, 0))), UP = cross(RIGHT, AHEAD);
+static float3 RIGHT = normalize(cross(AHEAD, float3(0, 1, 0))), UP = cross(RIGHT, AHEAD);
 static const float HALF = tan(.4), ASPECT = 960. / 540.;
 static const float3 GROUND = float3(-.35, 1, 0), LOW = float3(0, -1.2, 0); // A beach that rises to the right.
 static const float WALL = -4;
@@ -51,6 +51,11 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
 float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit) {
     float4 p = i.parameters;
     bool worked = p.w > 0, empty = p.x == 5;
+    if (abs(p.w) > 1) {
+        float3 level = RIGHT;
+        RIGHT = cos(.3) * level + sin(.3) * UP;
+        UP = cos(.3) * UP - sin(.3) * level;
+    }
     float2 here = placeOf(i.position, p.z);
     if (p.x == 0) return behind().color;                      // As if nothing were here.
     if (p.x == 1 || p.x == 5) {                               // How far, and how deep.
@@ -78,6 +83,15 @@ float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit
         Behind b = worked ? work(i.position, moved, p.z, empty) : behindAlong(way, p.y);
         if (worked && reach == p.y) b.distance = reach + length(b.position - i.position - way * reach); // It ended before.
         return saturate(tell(b));
+    }
+    if (p.x == 11) {                                          // Blurred. One colour stays, and two mix evenly where they meet.
+        float2 apart = 2 * p.y, up = float2(0, .002);
+        if (!inside(here, here + 2 * apart) || !inside(here, here - 2 * apart)) return .4;
+        float3 own = work(i.position, here, p.z, empty).color, found = worked ? own : behind(0, p.y).color;
+        bool same = true, meet = any(work(i.position, here + up, p.z, empty).color != work(i.position, here - up, p.z, empty).color);
+        [unroll] for (int k = 0; k < 4; ++k)
+            same = same && all(work(i.position, here + 2 * apart * float2((k & 1) * 2 - 1, (k & 2) - 1), p.z, empty).color == own);
+        return same ? found : !meet ? .4 : worked || abs(found.r - .4) < .032 ? 1 : 0; // Half of each, within 8 in 100.
     }
     if (p.x == 7) return lit;
     if (p.x == 8) {                                           // The red post in front must not show.

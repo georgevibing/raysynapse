@@ -18,11 +18,13 @@ function(engine_shader output directory name source entry stage)
     file(GLOB deps CONFIGURE_DEPENDS "${folder}/*.slang" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shaders/*.slang"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../materials/*.slang")
     set(file "${directory}/${name}.${format}")
+    set(options -target "${format}" -matrix-layout-column-major -O2 ${flags} ${ARGN})
+    # A host can ask how a program is compiled, to compile the surface shaders of others the same way.
+    set_property(GLOBAL PROPERTY "ENGINE_RECIPE_${file}" "${name};${source};${entry};${stage};${options}")
     add_custom_command(OUTPUT "${file}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
         COMMAND "${SLANGC}" "${source}" -stage "${stage}" -entry "${entry}"
-            -I "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.."
-            -target "${format}" -matrix-layout-column-major -O2 ${flags} ${ARGN} -o "${file}"
+            -I "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ${options} -o "${file}"
         ${finish}
         DEPENDS ${deps} ${loops} ${ENGINE_SHADER_DEPENDS} VERBATIM)
     # Remember the exact camera recipe, including host shader includes. Only an

@@ -45,7 +45,7 @@ test('a picture is judged by its numbers', () => {
 test('the guides answer everyday questions with the right piece', () => {
   const pages = read(), titles = new Set(pages.flatMap(({ sections }) => sections.map(({ title }) => title)));
   for (const title of Object.keys(also)) assert.ok(titles.has(title), `No section is called ${title} any more`);
-  for (const [words, title] of [['glowing sign', 'Make signs, windows and screens glow'], ['wet street', 'Wet ground, puddles and mirrors'], ['enemy chases player', 'Find the way'], ['first person camera', "See through the player's eyes"], ['health bar', 'Put words, menus and labels over the picture'], ['collision with walls', 'Let things fall, collide and break'], ['save game', 'Save and keep settings'], ['instancing', 'Place many copies'], ['smoke', 'Add fire, rain and sparks'], ['sunset', 'Looks to start from'], ['load glb model', 'Load models and place copies']])
+  for (const [words, title] of [['glowing sign', 'Make signs, windows and screens glow'], ['wet street', 'Wet ground, puddles and mirrors'], ['enemy chases player', 'Find the way'], ['first person camera', "See through the player's eyes"], ['health bar', 'Put words, menus and labels over the picture'], ['collision with walls', 'Let things fall, collide and break'], ['save game', 'Save and keep settings'], ['instancing', 'Place many copies'], ['smoke', 'Add fire, rain and sparks'], ['sunset', 'Looks to start from'], ['load glb model', 'Load models and place copies'], ['water', 'Water that shows its ground'], ['dissolve', 'Dissolve, scan and shimmer'], ['custom shader', 'Write your own surface'], ['vertex displacement', 'Move the surface']])
     assert.equal(find(pages, words.split(' ')).pieces[0].title, title, words);
   assert.equal(find(pages, ['Exposure']).pieces[0].title, 'Exposure');
   assert.match(find(pages, ['renderer.addLight']).pieces[0].text, /^- `addLight\(/);
@@ -65,6 +65,29 @@ test('an answer is short, names its file and links to pages that exist', () => {
   assert.match(missing.text, /^FAILED: Nothing here is about zzyzx\.\nTo fix it: /);
   const map = new Set([...guides(dist).keys()]);
   for (const [name, text] of guides(dist)) for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) if (!/^(https:|#)/.test(target)) assert.ok(map.has(target.split('#')[0]), `${name} links to ${target}`);
+});
+
+test('a surface shader is read as the C++ build reads it', async () => {
+  const { gather, abilities, mixOf, surfaces, complaints, outputOf, readRecipes } = await part('shaders.mjs'), folder = join(root, 'own'), shader = (name, text) => { const file = join(folder, 'src', name); writeFileSync(file, text); return file; };
+  mkdirSync(join(folder, 'src/shared'), { recursive: true });
+  const both = 'void materialSurface(MaterialInput i, inout MaterialSurface s) {}\nfloat3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit) { return lit; }\n', of = (text) => abilities({ raw: text, strange: false });
+  assert.deepEqual(of(both), { discards: false, behind: false, vertex: false, lobes: false, pictures: 0 });
+  assert.equal(mixOf(of(`${both}// raysynapse: lobes\nvoid materialVertex(MaterialVertexInput i, inout MaterialVertex v) {}\nBehind x() { return behindAlong(1, 2); } void y() { discard; }`)), 'discards+behind+vertex+lobes');
+  assert.deepEqual([of(`${both}// discard here, behind(), materialVertex`), of(`${both}/* hostPicture1 */ hostPicture0`).pictures, of('left_behind(1)').behind], [of(both), 1, false]);
+  // An include counts, one that is not there could do anything, and a file without materialSurface is only for including.
+  shader('shared/hole.slang', 'void hole() { discard; }');
+  const hole = shader('hole.slang', `#include "shared/hole.slang"\n${both}`);
+  assert.deepEqual([gather(hole).files.length, abilities(gather(hole)).discards, abilities(gather(shader('odd.slang', `#include "engine/x.slang"\n${both}`))).discards], [2, true, true]);
+  const { all, others } = surfaces([join(folder, 'src')]);
+  assert.deepEqual([all.map(({ name }) => name), others.length], [['hole', 'odd'], 1]);
+  assert.throws(() => surfaces([shader('NightSky.slang', both)]), (error) => /cannot name/.test(error.message) && /night_sky\.slang/.test(error.fix));
+  assert.throws(() => surfaces([shader('half.slang', both.split('\n')[0])]), /half\.slang has no materialColor/);
+  assert.throws(() => surfaces([join(folder, 'src/shared/hole.slang')]), /has no materialSurface/), assert.throws(() => surfaces(['nowhere']), /does not exist/);
+  // Only the place in the file of the game helps.
+  const said = `error[E30015]: undefined identifier\n --> ${hole}:2:35\n  |\n2 | x\n  | ^^^^^ undefined identifier 'scale'.\n--'\nerror[E1]: later\n --> engine/device/shaders/material.slang:72:5\n  |\n--'\n`, [first, ...rest] = complaints(said, [hole]);
+  assert.match(first, /hole\.slang:2:35: undefined identifier 'scale'$/), assert.equal(rest.length, 0), assert.match(complaints(said, [])[1], /material\.slang:72: later/);
+  assert.deepEqual(readRecipes('|a.wgsl|x.slang|psScene|fragment|-DA=1 -I <own>\n|b.txt|A note\n').get(''), [{ file: 'a.wgsl', source: 'x.slang', entry: 'psScene', stage: 'fragment', options: ['-DA=1', '-I', '<own>'] }, { file: 'b.txt', mark: 'A note' }]);
+  assert.equal(outputOf(folder), join(folder, 'public/shaders.json')), writeFileSync(join(folder, 'index.html'), ''), assert.equal(outputOf(folder), join(folder, 'shaders.json'));
 });
 
 test('new makes a project, and leaves what is there', () => {

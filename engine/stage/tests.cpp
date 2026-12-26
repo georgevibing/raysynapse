@@ -263,6 +263,18 @@ void statics() {
     check(throws([&] { (void)stage.layers(planks[3], 1u << 16); }) && throws([&] { (void)stage.outline(planks[3], 8); }),
           "Refuse a layer or an outline that does not exist");
     check(stage.layers(planks[3], 1) && stage.outline(planks[3], 0) && stage.cutaway(planks[3], false) && !stage.cutaway({}, true) && !stage.layers({}, 1) && !stage.outline({}, 1), "Back to the defaults");
+
+    // One copy can have shader numbers of its own. The others keep those of the material.
+    check(stage.parameters(planks[3], glm::vec4(.5f, 6, 2, 0)) && !stage.parameters({}, std::nullopt), "Give a copy shader numbers");
+    for (const bool own : {true, false}) {
+        for (const auto id : view.frame()) {
+            render::DrawStyle style;
+            style.parameters = glm::vec4(9);
+            stage.policy().configure(id, {}, style);
+            check(style.parameters == (own && view.instance(id).world[3].x == 100 ? glm::vec4(.5f, 6, 2, 0) : glm::vec4(9)), "Shader numbers reach the draw of that copy alone");
+        }
+        check(stage.parameters(planks[3], std::nullopt), "Go back to those of the material");
+    }
     check(stage.move(planks[3], at(-50), stage::Motion::teleport), "Teleport");
     ids = view.frame();
     for (const auto id : ids)

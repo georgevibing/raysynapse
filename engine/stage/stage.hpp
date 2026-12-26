@@ -270,6 +270,7 @@ class Stage {
         bool visible = true;
         std::uint32_t layers = 1, outline = 0;
         bool cutaway = false, weathers = true;
+        std::optional<glm::vec4> parameters; // Without them it has those of its material.
     };
     struct Pose {
         animation::Player player;
@@ -299,6 +300,7 @@ class Stage {
         std::uint32_t on = 0;
         std::uint32_t layers = 1, outline = 0;
         bool cutaway = false, weathers = true;
+        std::optional<glm::vec4> parameters;
     };
 
     // Like game::World, issue one identity at construction. Zero is reserved for empty handles.
@@ -352,7 +354,10 @@ class Stage {
 
     // Note how large the images of a draw show in this view. Each draw takes its turn once in a few frames.
     void look(std::uint32_t id, const render::ErrorScale& scale, glm::vec3 eye, const render::Frustum& view) const {
-        if (images_.empty() || (id + images_.clock()) % detail::ImageLevels::ROUND || shows[id].model == none)
+        if (images_.empty())
+            return;
+        images_.looked();
+        if ((id + images_.clock()) % detail::ImageLevels::ROUND || shows[id].model == none)
             return;
         const auto& part = assets[shows[id].model].parts[shows[id].part];
         if (part.images.empty())
@@ -699,7 +704,7 @@ class Stage {
         shownDraws += on;
         shownDraws -= shown[id].on;
         shown[id] = {thing.look.tint, thing.look.opacity, thing.look.glow, on, thing.look.layers, thing.look.outline,
-                     thing.look.cutaway, thing.look.weathers};
+                     thing.look.cutaway, thing.look.weathers, thing.look.parameters};
     }
     void restyle(const Thing& thing) {
         for (std::size_t i = 0; i < thing.slots.size(); ++i)
@@ -1363,6 +1368,9 @@ class Stage {
                 thing.slots.push_back(takeSlot(*asset, part, thing.mirrored));
         }
         usedDraws += parts;
+        for (const auto& part : asset->parts)
+            for (const auto image : part.images)
+                images_.worn(image);
         if (slot == things.size())
             things.emplace_back();
         else
@@ -1540,6 +1548,16 @@ class Stage {
         if (!thing)
             return false;
         thing->look.weathers = takes;
+        restyle(*thing);
+        return true;
+    }
+    // The four numbers that a surface shader of yours reads, for this copy alone, such as how far it has dissolved.
+    // Every copy starts with Material::parameters, and std::nullopt goes back to them. See docs/shaders.md.
+    bool parameters(Object object, std::optional<glm::vec4> numbers) {
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        thing->look.parameters = numbers;
         restyle(*thing);
         return true;
     }
@@ -2255,6 +2273,8 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
     style.outline = look.outline;
     style.cutaway = look.cutaway;
     style.weathers = look.weathers;
+    if (look.parameters)
+        style.parameters = *look.parameters;
     if (look.opacity < 1) {
         style.cutoffScale *= look.opacity; // Match base alpha so a cutout keeps its mask.
         style.blend = true;

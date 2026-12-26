@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Pack the compiled shader programs of the npm package.
-//   node packages/raysynapse/pack-shaders.mjs <folder of lists> <output folder>
+//   node packages/raysynapse/pack-shaders.mjs <folder of lists> <output folder> <file for the names>
 // Each list names the programs of one group. The programs of a group share most of their text, so a
 // group stores every top-level declaration once, on a line of its own, and which programs use it. WGSL
 // takes declarations in any order. A group can also use lines of the base group, which the library
@@ -9,6 +9,9 @@
 // The compiler numbers names through a whole program, so the same function has other names in every
 // program. Here each function counts its own, which makes most declarations equal. Then every name
 // that the compiler made gets a short one, the same in all programs of the package.
+//
+// `npx raysynapse shaders` packs the surface shaders of a game the same way, with the same names, so that they share
+// their lines with the base group too. See cli/shaders.mjs.
 //
 // Nothing here is trusted: every program is taken out of its pack again and compared with its source.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -138,9 +141,9 @@ const made = /^[A-Za-z_]\w*(?:_|q)\d+$/, letters = 'abcdefghijklmnopqrstuvwxyzAB
 const kept = 'as asm do fn for get if let mod mut new nil of pub ref set std try use var'.split(' ');
 const nth = (i) => (i < 52 ? '' : nth(Math.floor(i / 52) - 1)) + letters[i % 52];
 
-/** One short name for each name that the compiler made. The most frequent ones in the first texts get the shortest. */
-export function shortNames(...texts) {
-  const counts = new Map(), taken = new Set(kept);
+/** One short name for each name that the compiler made. The most frequent ones in the first texts get the shortest. Names in `known` stay. */
+export function shortNames(texts, known = new Map()) {
+  const counts = new Map(), taken = new Set([...kept, ...known.values()]);
   texts.forEach((text, rank) => {
     for (const word of text.match(words) ?? []) {
       if (made.test(word)) {
@@ -150,9 +153,10 @@ export function shortNames(...texts) {
     }
   });
   const order = [...counts].sort(([, a], [, b]) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return b[i] - a[i]; return 0; });
-  const names = new Map();
+  const names = new Map(known);
   let next = 0;
   for (const [name] of order) {
+    if (known.has(name)) continue;
     let short;
     do short = nth(next++); while (taken.has(short));
     names.set(name, short);
@@ -211,7 +215,34 @@ export function sameAfterPacking(source, packed, names) {
   return sameProgram(source, mine) && own.length === theirs.length && own.every((one, i) => one === theirs[i]);
 }
 
-export function packShaders(lists, output) {
+/** One program as declarations for packPrograms, which mean the same as its text. A note beside a surface program is one line. */
+export function cutProgram(name, text) {
+  if (!name.endsWith('.wgsl')) return [name, [text.trim()]];
+  // The engine marks the first position that it finds, so there may be only one.
+  if (/@vertex\b/.test(text) && text.split('@builtin(position)').length > 2) throw Error(name + ' names @builtin(position) twice');
+  const tidied = tidy(text);
+  if (!sameProgram(text, tidied)) throw Error(name + ' is another program with tidy names');
+  return [name, declarations(tidied)];
+}
+/** packGroup with short names. Throws unless each program comes out as sameAfterPacking asks, and looks at a line that many programs share once. */
+export function packPrograms(programs, base, names) {
+  const back = new Map([...names].map(([long, short]) => [short, long])), plain = (line) => read(line).out.map(({ word, joined }) => (joined ? '+' : ' ') + word).join(''), done = new Map();
+  if (back.size !== names.size) throw Error('Two names became the same short one');
+  for (const [name, lines] of programs) if (!name.endsWith('.wgsl')) for (const line of lines) done.set(line, line); // A note is no code.
+  const write = (line) => {
+    if (!done.has(line)) {
+      const short = squeeze(rename(line, names));
+      if (plain(rename(short, back)) !== plain(line)) throw Error(`This line is another one after packing: ${line.slice(0, 200)}`);
+      done.set(line, short);
+    }
+    return done.get(line);
+  };
+  const packed = packGroup(programs, base, write), again = unpackGroup(packed, base);
+  programs.forEach(([name, lines], i) => { if (again[i][0] !== name || again[i][1].split('\n').sort().join('\n') !== lines.map(write).sort().join('\n')) throw Error(name + ' is another program after packing'); });
+  return packed;
+}
+
+export function packShaders(lists, output, namesFile) {
   const groups = new Map(readdirSync(lists).filter((name) => name.endsWith('.txt')).sort().map((name) =>
     [name.slice(0, -4), readFileSync(join(lists, name), 'utf8').split(/\r?\n/).filter(Boolean).map((path) => [basename(path), readFileSync(path, 'utf8')])]));
   if (!groups.has('base')) throw Error('The base group is missing from ' + lists);
@@ -222,20 +253,15 @@ export function packShaders(lists, output) {
     groups.set(part, some);
   }
   const order = ['base', ...[...groups.keys()].filter((name) => name !== 'base').sort()];
-  const cut = new Map(order.map((group) => [group, groups.get(group).map(([name, text]) => {
-    // The engine marks the first position that it finds, so there may be only one.
-    if (/@vertex\b/.test(text) && text.split('@builtin(position)').length > 2) throw Error(name + ' names @builtin(position) twice');
-    return [name, name.endsWith('.wgsl') ? declarations(tidy(text)) : [text.trim()]]; // A note beside a surface program is one line.
-  })]));
+  const cut = new Map(order.map((group) => [group, groups.get(group).map(([name, text]) => cutProgram(name, text))]));
   const unique = (some) => [...new Set(some.flatMap((group) => cut.get(group).flatMap(([, lines]) => lines)))].join('\n');
-  const names = shortNames(unique(['base']), unique(order));
+  const names = shortNames([unique(['base']), unique(order)]);
   rmSync(output, { recursive: true, force: true });
   mkdirSync(output, { recursive: true });
+  if (namesFile) writeFileSync(namesFile, JSON.stringify(Object.fromEntries(names)));
   let base = [];
   return order.map((group) => {
-    const packed = packGroup(cut.get(group), base, (line) => squeeze(rename(line, names)));
-    const again = unpackGroup(packed, base), sources = groups.get(group);
-    sources.forEach(([name, text], i) => { if (again[i][0] !== name || !(name.endsWith('.wgsl') ? sameAfterPacking(text, again[i][1], names) : text.trim() === again[i][1])) throw Error(name + ' is another program after packing'); });
+    const packed = packPrograms(cut.get(group), base, names), sources = groups.get(group);
     if (group === 'base') base = linesOf(packed);
     const json = JSON.stringify(packed);
     writeFileSync(join(output, group + '.json'), json);
@@ -244,11 +270,11 @@ export function packShaders(lists, output) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [lists, output, ...extra] = process.argv.slice(2);
+  const [lists, output, names, ...extra] = process.argv.slice(2);
   if (!lists || !output || extra.length) {
-    console.error('Usage: node packages/raysynapse/pack-shaders.mjs <folder of lists> <output folder>');
+    console.error('Usage: node packages/raysynapse/pack-shaders.mjs <folder of lists> <output folder> [file for the names]');
     process.exit(2);
   }
-  for (const row of packShaders(resolve(lists), resolve(output)))
+  for (const row of packShaders(resolve(lists), resolve(output), names && resolve(names)))
     console.log(`${row.group.padEnd(20)} ${String(row.programs).padStart(4)} programs ${String(row.source).padStart(9)} -> ${row.packed} bytes`);
 }

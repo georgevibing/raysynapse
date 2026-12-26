@@ -117,21 +117,29 @@ export class Build {
 
   /** A round bar along points: branches, cables, rails, pipes. One radius, or one for each point. */
   tube(points: readonly Three[], radius: number | readonly number[], paint: Paint, sides = 8): this {
-    const at = (i: number) => (typeof radius === 'number' ? radius : radius[i]!), first = this.#positions.length / 3;
+    const at = (i: number) => (typeof radius === 'number' ? radius : radius[i]!), first = this.#positions.length / 3, ends: Three[][] = [[], []], ways: Three[] = [];
     let side: Three = [1, 0, 0], along = 0;
     points.forEach((point, i) => {
       const way = unit(less(points[Math.min(points.length - 1, i + 1)]!, points[Math.max(0, i - 1)]!));
       if (!i && Math.abs(way[0]) > 0.9) side = [0, 0, 1];
       const up = unit(cross(way, side));
       side = unit(cross(up, way));
+      if (!i) ways[0] = [-way[0], -way[1], -way[2]];
+      ways[1] = way;
       if (i) along += Math.hypot(...less(point, points[i - 1]!));
       for (let j = 0; j <= sides; ++j) {
         const a = (j / sides) * Math.PI * 2, n = [0, 1, 2].map((k) => side[k]! * Math.cos(a) + up[k]! * Math.sin(a)) as unknown as Three;
-        this.#vertex([point[0] + n[0] * at(i), point[1] + n[1] * at(i), point[2] + n[2] * at(i)], n, j / sides, -along / this.tile, paint);
+        const corner: Three = [point[0] + n[0] * at(i), point[1] + n[1] * at(i), point[2] + n[2] * at(i)];
+        this.#vertex(corner, n, j / sides, -along / this.tile, paint);
+        if (j < sides && !i) ends[0]!.push(corner);
+        if (j < sides && i === points.length - 1) ends[1]!.push(corner);
       }
     });
-    for (let i = 0; i + 1 < points.length; ++i) for (let j = 0; j < sides; ++j) { const a = first + i * (sides + 1) + j; this.#quad(a, a + sides + 1, a + sides + 2, a + 1); }
-    for (const [i, turn] of [[0, false], [points.length - 1, true]] as const) for (let j = 1; j + 1 < sides; ++j) { const a = first + i * (sides + 1); this.#triangle(a, a + j, a + j + 1, turn); }
+    for (let i = 0; i + 1 < points.length; ++i) for (let j = 0; j < sides; ++j) { const a = first + i * (sides + 1) + j; this.#quad(a, a + 1, a + sides + 2, a + sides + 1); }
+    ends.forEach((ring, end) => {
+      const cap = ring.map((corner) => this.#vertex(corner, ways[end]!, 0, 0, paint));
+      for (let j = 1; j + 1 < sides; ++j) this.#triangle(cap[0]!, cap[j]!, cap[j + 1]!, end === 0);
+    });
     return this;
   }
 

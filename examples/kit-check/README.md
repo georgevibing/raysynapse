@@ -402,6 +402,7 @@ The folder for the pictures must be new. `PLAYWRIGHT_PATH` names Playwright when
 - close to a low sun, or on a walk from 1.2 to 8 m, more blocks differ than with simpler versions
 - the camera looks away and back, or the detail changes, and the body is not as it should be at once
 - a body with too little memory leaves something out
+- a model that streams is drawn before its images are there. They come last on purpose
 - on Windows a shadow from rays does not follow a new pose in the same frame, or no rays draw
 - on Windows the memory for the first pieces of a body comes in one frame, or a view waits longer for them after a cut
 - shape keys, a see-through body or missing matrices do not fall back to the same picture, or do not say why
@@ -469,13 +470,15 @@ A surface shader reads two pictures that arrive a piece in each frame, or works 
 
 `kit-check <new folder> --behind [--debug]` draws surfaces whose shader [looks behind them](../../docs/shaders.md#look-behind-the-surface) from [behind.hpp](behind.hpp). `node examples/kit-check/check.mjs --behind <folder>` compares the pairs. In the browser use `--behind --web <player folder> <new folder>`.
 
-A sheet of water lies over a beach and a wall whose planes are known. Its shader asks for the distance, the depth, the place and the colour behind each pixel, beside it and along a bent ray, or works them out from the planes. A sheet that only shows the colour behind it must leave the picture as it is without the sheet. The pairs cover one and four samples, native and 67% reconstruction, reversed depth, an orthographic camera, both fogs, fire under the water, shadow pages, occlusion and reflections, a render target, prepared profiles, a camera close to the water and one that moves. A post in front of the water may not show in it, two sheets and glass must show each other in the right order, and a shader that nothing uses must change no pixel. Pictures named `water` are there to look at.
+A sheet of water lies over a beach and a wall whose planes are known. Its shader asks for the distance, the depth, the place and the colour behind each pixel, beside it and along a bent ray, or works them out from the planes. A sheet that only shows the colour behind it must leave the picture as it is without the sheet. The pairs cover one and four samples, native and 67% reconstruction, reversed depth, an orthographic camera, both fogs, fire under the water, shadow pages, occlusion and reflections, a render target, prepared profiles, a camera close to the water and one that moves. A blur must lie in its place in pictures of 360, 540, 810 and 1080 lines. Rough glass is drawn at the same heights with the camera upright and on its head, and both must show the same picture. A post in front of the water may not show in it, two sheets and glass must show each other in the right order, and a shader that nothing uses must change no pixel. Pictures named `water` are there to look at.
 
 ## Lobes under a host shader
 
 `kit-check <new folder> --kept [--debug]` draws a row of glass, velvet, brushed metal, lacquer, wax, hair and an eye with the stock surface and with [host shaders that keep the lobes](../../docs/shaders.md#keep-glass-cloth-and-lacquer) from [kept.hpp](kept.hpp). `node examples/kit-check/check.mjs --kept <folder>` compares them. In the browser use `--kept --web <player folder> <new folder>`.
 
 The shaders change nothing, so the two pictures of a pair may differ by one step of 255, for rounding. One shader only passes the surface on. The other also moves its vertices and looks behind itself. The pairs cover one and four samples, native and 67% reconstruction, the sun map, shadow pages with a lamp, reversed depth, prepared materials, fog, screen reflections, a mirrored floor, ambient occlusion, contact shadows, light probes, reserved baked light, a render target, blended glass, maps that a browser cannot pack, and lobes switched off. Others change the row between two frames with `Pipeline::edit`: lobes that come and go, a shader that takes over, maps that no longer pack, a new image and a row of new objects. Each must be the same byte for byte as one from a new pipeline that saw only the result. Pictures named `look` have bands and bumps from the shader and are there to look at.
+
+A Windows computer without a graphics card can draw nine pairs of `--behind` and `--kept` with the processor. Build the target `kit-check-host-shaders`, then run `node examples/kit-check/host-shaders.mjs <build folder>/host-shaders-player/kit-check-host-shaders.exe <new folder>`. It draws them at 640 × 360, once with the debug layer and once without, and compares them by the rules of the whole check. Each picture with lobes has a process and 90 seconds of its own, so one that fails does not hide the next. CI does this and keeps the pictures in its artefact `windows-drawn`.
 
 ## Volumetric fog
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Find the compilers without a developer shell. Shared by ./dev, make start and
-// projects made from the starter. Only fetchSlang downloads anything, into out/.
+// projects made from the starter, and by npx raysynapse shaders. Only fetchSlang downloads anything, into out/ by default.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -16,6 +16,7 @@ export const SLANG = {
     'win32-x64': ['windows-x86_64.zip', '3866878c106ec82fae7cc2f5e000c588358c23f99f4a89032661085653ae2254'],
     'win32-arm64': ['windows-aarch64.zip', '801dd5fcd92fcd48e524632e3fc8c1eda7c9a29eb97c0d1634f52ce6a79c8ad1'],
     'linux-x64': ['linux-x86_64.tar.gz', '3fca796a0b71bee278f1cde48fd8fb4e3d18033dd62cd3e556a2661377dc5b47'],
+    'linux-arm64': ['linux-aarch64.tar.gz', 'd4512f1f9edf939980dd46dd42489aa60b7bce0bf8c93622922aab73108d06d3'],
     'darwin-arm64': ['macos-aarch64.zip', '43547fea11471b7982e2589d1c632b2f055f69416d049bc17c4202f5347d2f0c'],
     'darwin-x64': ['macos-x86_64.zip', '815504bdfe959ca0bda173df2f27bc9088d5377abe91d35da8ff920ddcb3aff4'],
   },
