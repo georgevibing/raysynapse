@@ -32,7 +32,7 @@ struct CloudSizes {
     [[nodiscard]] std::uint64_t bytes(bool storms) const {
         std::uint64_t noise = 0;
         for (std::uint64_t n = noiseSize; n > 0; n /= 2)
-            noise += n * n * n * 4;
+            noise += n * n * n * 2;
         return noise + std::uint64_t(columns) * std::uint64_t(columns) * std::uint64_t(layers(storms)) * 4 +
                std::uint64_t(across) * std::uint64_t(across) * 2 * 8 + std::uint64_t(high) * std::uint64_t(high) * 8;
     }
@@ -230,20 +230,22 @@ public:
     }
     [[nodiscard]] const CloudSizes& sizes() const { return z_; }
 
-    // The noise, all of it. Its levels must run one after the other.
+    // The noise, all of it. Its levels must run one after the other. The passes write into a buffer, one texel of two bytes
+    // after the other in rows of 256 bytes, and `tiles.size.w` rows in a slice. After each task it must be copied into
+    // `level` of the volume, from slice `tiles.size.z` on: 16 slices of the first level, or all of a smaller one.
     static void noise(std::vector<CloudTask>& out) {
         out.clear();
         constexpr int n = CloudSizes::noiseSize;
         for (int k = 0; k < 8; ++k) {
             CloudTask w;
-            w.groups = {unsigned(n) / 8, unsigned(n) / 8, unsigned(n) / 8 / 4};
+            w.groups = {unsigned(n) / 16, unsigned(n) / 8, unsigned(n) / 8 / 8};
             w.tiles.size = {0, 0, n / 8 * k, n};
             out.push_back(w);
         }
         for (int level = 1; level < CloudSizes::noiseLevels; ++level) {
             CloudTask w;
             w.pass = CloudStep::noiseLevel, w.level = level;
-            w.groups = glm::uvec3(unsigned(std::max(1, (n >> level) / 4)));
+            w.groups = {unsigned(std::max(1, (n >> level) / 16)), unsigned(std::max(1, (n >> level) / 4)), unsigned(std::max(1, (n >> level) / 4))};
             w.tiles.size = {0, 0, 0, n >> level};
             out.push_back(w);
         }
