@@ -698,7 +698,7 @@ void look() {
         Field{"saturation", [](SkyLook& l) -> float& { return l.saturation; }, 0, 3}, Field{"dusk", [](SkyLook& l) -> float& { return l.dusk; }, 0, 3},
         Field{"horizonGlow", [](SkyLook& l) -> float& { return l.horizonGlow; }, 0, 10}, Field{"nightColor", [](SkyLook& l) -> float& { return l.nightColor.x; }, 0, 8},
         Field{"nightColor", [](SkyLook& l) -> float& { return l.nightColor.z; }, 0, 8}, Field{"nightVision", [](SkyLook& l) -> float& { return l.nightVision; }, 0, 1},
-        Field{"nightLight", [](SkyLook& l) -> float& { return l.nightLight; }, 0, 10000}, Field{"galaxy", [](SkyLook& l) -> float& { return l.galaxy; }, 0, 10000},
+        Field{"nightLight", [](SkyLook& l) -> float& { return l.nightLight; }, 0, 1e6f}, Field{"galaxy", [](SkyLook& l) -> float& { return l.galaxy; }, 0, 10000},
         Field{"twinkle", [](SkyLook& l) -> float& { return l.twinkle; }, 0, 2}, Field{"airTint", [](SkyLook& l) -> float& { return l.airTint.y; }, 0, 8},
         Field{"airReach", [](SkyLook& l) -> float& { return l.airReach; }, .05f, 20}, Field{"cloudColor", [](SkyLook& l) -> float& { return l.cloudColor.y; }, 0, 8},
         Field{"cloudShade", [](SkyLook& l) -> float& { return l.cloudShade.z; }, 0, 8}, Field{"cloudContrast", [](SkyLook& l) -> float& { return l.cloudContrast; }, 0, 4},
