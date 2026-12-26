@@ -409,6 +409,14 @@ if(WIN32)
 endif()
 add_custom_target(engine-lobe-shaders DEPENDS ${lobePrograms})
 set_property(TARGET engine-lobe-shaders PROPERTY FILES "${lobePrograms}")
+# What a host surface shader reads of the solid scene behind it: the same copy and how far it lies. Staged by
+# engine_stage_material for a shader that calls behind or behindAlong.
+set(distance "${CMAKE_CURRENT_SOURCE_DIR}/shaders/behind-depth.slang")
+engine_shader(distancePS "${dir}" behind-depth-ps "${distance}" psBehind fragment)
+engine_shader(distanceMS "${dir}" behind-depth-ms-ps "${distance}" psBehind fragment -DMULTISAMPLED=1)
+set(behindPrograms "${mipVS}" "${mipPS}" "${copyPS}" "${copyMS}" "${distancePS}" "${distanceMS}")
+add_custom_target(engine-behind-shaders DEPENDS ${behindPrograms})
+set_property(TARGET engine-behind-shaders PROPERTY FILES "${behindPrograms}")
 # Scattering surfaces with their diffuse light apart, and its blur. Staged by engine_stage_scatter.
 set(scatter "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scatter.slang")
 set(scatterOptions ${lobeOptions} -DSCATTER=1)

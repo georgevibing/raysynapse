@@ -65,15 +65,18 @@ export function check(dir, kind = 'baked') {
     return images.get(name);
   };
   const failures = [];
-  for (const [a, b, most] of log.equal) {
+  for (const [a, b, most, edges = 0] of log.equal) {
+    // `edges` channels may stray further: the smoothed edges of a picture that was copied before it was finished.
     const [x, y] = [image(a), image(b)];
-    let worst = 0, lit = 0;
+    let worst = 0, lit = 0, strays = 0;
     for (let i = 0; i < x.length; ++i) {
-      worst = Math.max(worst, Math.abs(x[i] - y[i]));
+      const off = Math.abs(x[i] - y[i]);
+      worst = Math.max(worst, off);
+      if (off > most) ++strays;
       if (i % 4 === 1 && x[i] > 40) ++lit;
     }
     assert(lit > 50000, `${a}: only ${lit} lit pixels`);
-    if (worst > most) failures.push(`${a} and ${b} differ by ${worst} codes`);
+    if (strays > edges) failures.push(`${a} and ${b} differ by ${worst} codes, ${strays} channels by more than ${most}`);
   }
   for (const r of log.reads) {
     // A reference is another shot at the same place, one of its patches, or a sum of shares.
@@ -95,7 +98,7 @@ export function check(dir, kind = 'baked') {
   }
   for (const r of log.refusals)
     if (!r.message.includes(r.expected)) failures.push(`${r.case}: expected "${r.expected}", got "${r.message}"`);
-  if (kind !== 'panes' && kind !== 'sky') assert(log.refusals.length >= 6, 'refusals missing');
+  if (kind !== 'panes' && kind !== 'sky' && kind !== 'behind' && kind !== 'kept') assert(log.refusals.length >= 6, 'refusals missing');
   assert.equal(failures.length, 0, `\n${failures.join('\n')}`);
   console.log(`${kind}: ${log.reads.length} readings, ${log.equal.length} equal pairs and ${log.refusals.length} refusals passed`);
 }

@@ -280,6 +280,24 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
 #define VOLUME_FOG 1
 #include "fog.slang"
 #endif
+#if defined(BEHIND) || (defined(MATERIAL) && defined(LOBES))
+// The fog that psScene lays over a surface at the end, `path` metres from the eye: its light and what it lets through.
+float4 fogBefore(float2 pixel,float depth,float path) {
+    float4 before=float4(0,0,0,1);
+    if(frame.reserved[0].y==1.) return before;
+    if(frame.fog.w>0.) {
+        before.a=exp(-frame.fog.w*path);
+        before.rgb=frame.fog.rgb*frame.reserved[1].x*(1.-before.a);
+    }
+#ifdef VOLUME_FOG
+    [branch] if(frame.occlusion.y!=-2. && fogOn()) {
+        float4 volume=fogIntegrated(pixel,depth);
+        before=float4(before.rgb*volume.a+volume.rgb,before.a*volume.a);
+    }
+#endif
+    return before;
+}
+#endif
 #ifdef REFLECT
 // Pack octahedral directions at ten bits per axis and split the nine-bit
 // roughness and a layer bit over the two remaining half lanes. Use only finite, normal halves.
@@ -287,6 +305,9 @@ float surfaceBits(uint value) {
     return f16tof32(1024u+(value&16383u)+((value&16384u)<<1));
 }
 bool transmitting(Surface s) {
+#if defined(BEHIND) || defined(SEES_BEHIND)
+    return true; // The solid scene is in the picture without it, so what lies behind keeps its own light.
+#else
 #ifdef LOBES
     if(s.lobe.transmission>0) return true;
 #endif
@@ -294,6 +315,7 @@ bool transmitting(Surface s) {
     // of 255 in many blocks and interpolation rounds. It must not split a plane
     // into opaque and glass, or take the reflection traced for a pane before it.
     return s.base.a<1.-1.5/255.;
+#endif
 }
 float2 encodeSurface(float3 n,float rough,bool layer) {
     n/=max(1e-8,dot(abs(n),float3(1)));
@@ -354,7 +376,9 @@ float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float
 #endif
 // A single screen-space result across all photometric raster materials.
 [[vk::binding(14,0)]] Texture2D<float4> reflectionImage : register(t9,space1);
+#ifndef BEHIND // behind.slang has another image there.
 [[vk::binding(19,0)]] Texture2D<float4> reflectedMotion : register(t10,space1);
+#endif
 // DrawStyle::reflects.
 bool reflects(Instance a) { return a.emissive.w>=0.; }
 // The sign identifies the nearest layer. Fully answered mirrors carry
@@ -698,6 +722,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float depthSteep=fwidth(i.clip.z);
 #endif
     Instance a=instances[i.id];
+#if defined(MATERIAL) && defined(LOBES)
+    hostLobes(a);
+#endif
 #ifdef WEB
     if(!holds(PART_COATS)) a.detail.xyz=0.;
 #endif
@@ -741,6 +768,14 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     if(widened) s.base.a=tint.a;
 #endif
 #endif
+#ifdef BEHIND
+    // No copy of the scene stands behind the passes for reflections.
+    behindPlace=i.position;
+    behindFacing=unit(i.normal)*(front?1:-1);
+    behindPixel=cameraPixel;
+    behindAway=frame.occlusion.y<0. ? 0. : axialDepth;
+    behindFog=fogBefore(cameraPixel,axialDepth,parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz));
+#endif
 #ifdef MATERIAL
     hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,tint,front);
 #endif
@@ -776,6 +811,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // It keeps one surface for each pixel. A blended one counts from half opacity,
     // so what stands behind smoke or a pane is not replaced by a solid sheet.
     if(holds(PART_REFLECT) && frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && s.base.a<.5))) discard;
+#ifdef BEHIND
+    if(holds(PART_REFLECT) && frame.occlusion.y==-2. && a.surface.w<0.) discard; // It would hide what stands there.
+#endif
     [branch] if((holds(PART_SURFACE) && !holds(PART_LAYERS)) || (holds(PART_REFLECT) && frame.occlusion.y==-1.)) {
         Result surface;
         float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));
@@ -1159,7 +1197,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 bodySky=occluded,screenOpen=1.;
 #ifdef OCCLUSION_APPLY
     // The screen and the capsules can find the same contact. It darkens once.
-#ifdef LOBES
+#ifdef BEHIND
+    #define OWN_SHADE false // It draws after the copy of the solid scene, and the shade is that of what is behind it.
+#elif defined(LOBES)
     // Glass writes no depth, so the shade at its pixels belongs to what is behind it.
     #define OWN_SHADE (s.lobe.transmission<=0)
 #else
@@ -1378,6 +1418,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     lit=lit*frame.reserved[1].x+exposedBounce/max(s.base.rgb,1e-3);
 #endif
 #ifdef MATERIAL
+#ifdef LOBES
+    // What glass lets through belongs to `lit`. The fog in front of it comes later, for both.
+    [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter && frame.occlusion.y!=-2.) {
+        float4 before=fogBefore(cameraPixel,axialDepth,parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz));
+        float gain=frame.reserved[1].w;
+        light+=lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,cameraPixel,axialDepth,
+                                before.rgb*gain)/max(before.a*gain,1e-8);
+    }
+#endif
     float3 hosted=materialColor(hostInput(a,i.position,i.normal,i.uv,tint,front),hostView(s,a),v,light);
     [branch] if(holds(PART_LAYERS) && showingFaults()) faulty=faulty || faultyLight(hosted);
     light=max(hosted,0.);
@@ -1460,7 +1509,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef REFLECT
     if(holds(PART_REFLECT) && frame.occlusion.y==-2.) o.hdr.a=clamp(axialDepth,1e-4,65000.);
 #endif
-#ifdef LOBES
+#if defined(LOBES) && !defined(MATERIAL)
     // Add the copied opaque scene through the surface. It is exposed and fogged already, so
     // the fog in front of this surface, which `light` holds, is taken out of it.
     [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter && frame.occlusion.y!=-2.) {
@@ -1510,6 +1559,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // has just crossed the previous eye plane.
     if(currentReflection) {
         bool carried=false;
+#ifndef BEHIND
         [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=6. && mirrorRough(s)<.2 && !transmitting(s)) {
             float2 full=frame.screen.xy;
             float2 output=frame.finishBloom.w>=4. ? frame.reserved[2].zw : full;
@@ -1525,6 +1575,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
                 }
             }
         }
+#endif
         if(!carried) o.motion.xyz=float3(0.,0.,-2.);
     } else if(holds(PART_REFLECT) && frame.occlusion.y>=2.) o.motion.z=max(o.motion.z,-1.);
 #endif

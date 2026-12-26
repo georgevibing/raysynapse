@@ -280,9 +280,9 @@ function(_engine_shader_discards output source)
     endwhile()
 endfunction()
 
-# How many of Quality::hostPictures a host shader or a file it includes reads: 0, 1 or 2.
-function(_engine_shader_pictures output source)
-    set(count 0)
+# The text of a host shader and the files it includes, without comments. Configures again when one of them changes.
+function(_engine_shader_text output source)
+    set(all "")
     set(files "${source}")
     set(seen "")
     while(files)
@@ -294,11 +294,7 @@ function(_engine_shader_pictures output source)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
         file(READ "${file}" text)
         string(REGEX REPLACE "//[^\n]*" "" text "${text}")
-        if(text MATCHES "(^|[^A-Za-z0-9_])hostPicture1([^A-Za-z0-9_]|$)")
-            set(count 2)
-        elseif(count EQUAL 0 AND text MATCHES "(^|[^A-Za-z0-9_])hostPicture0([^A-Za-z0-9_]|$)")
-            set(count 1)
-        endif()
+        string(APPEND all "${text}\n")
         cmake_path(GET file PARENT_PATH folder)
         string(REGEX MATCHALL "#[ \t]*include[^\n]*" includes "${text}")
         foreach(include IN LISTS includes)
@@ -308,19 +304,42 @@ function(_engine_shader_pictures output source)
             list(APPEND files "${found}")
         endforeach()
     endwhile()
+    set(${output} "${all}" PARENT_SCOPE)
+endfunction()
+
+# How many of Quality::hostPictures a host shader or a file it includes reads: 0, 1 or 2.
+function(_engine_shader_pictures output source)
+    _engine_shader_text(text "${source}")
+    set(count 0)
+    if(text MATCHES "(^|[^A-Za-z0-9_])hostPicture1([^A-Za-z0-9_]|$)")
+        set(count 2)
+    elseif(text MATCHES "(^|[^A-Za-z0-9_])hostPicture0([^A-Za-z0-9_]|$)")
+        set(count 1)
+    endif()
     set(${output} ${count} PARENT_SCOPE)
+endfunction()
+
+# Whether a host shader or a file it includes calls behind or behindAlong. See docs/shaders.md.
+function(_engine_shader_behind output source)
+    _engine_shader_text(text "${source}")
+    if(text MATCHES "(^|[^A-Za-z0-9_])(behind|behindAlong)[ \t\r\n]*\\(")
+        set(${output} TRUE PARENT_SCOPE)
+    else()
+        set(${output} FALSE PARENT_SCOPE)
+    endif()
 endfunction()
 
 # Compile a host's surface shader for every pass that draws it. NAME goes into
 # Quality::shaders. FILTERS lists the PageFilter programs to build, soft by default.
 # SOURCE defines materialSurface and materialColor. VERTEX also compiles its
 # materialVertex into the camera, sun map and shadow page vertex programs. OCCLUSION also builds
-# the programs that Quality::ambientOcclusion draws with. See docs/shaders.md and
+# the programs that Quality::ambientOcclusion draws with. LOBES builds the programs that keep the glass, sheen,
+# coat and the other MaterialLobes of a material with this shader, for Quality::lobes. See docs/shaders.md and
 # docs/ambient-occlusion.md.
 function(engine_stage_material target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "VERTEX;OCCLUSION" "NAME;SOURCE" "FILTERS")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "VERTEX;OCCLUSION;LOBES" "NAME;SOURCE" "FILTERS")
     if(NOT arg_NAME MATCHES "^[a-z0-9_]+$" OR NOT arg_SOURCE OR arg_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard] [OCCLUSION])")
+        message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard] [OCCLUSION] [LOBES])")
     endif()
     if(arg_NAME STREQUAL "terrain_layers" AND NOT ENGINE_STAGING_TERRAIN_LAYERS)
         message(FATAL_ERROR "terrain_layers is the engine's terrain layer program. Stage it with "
@@ -344,8 +363,19 @@ function(engine_stage_material target)
     set(pages -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
     set(stem "material-${arg_NAME}")
     set(cut "")
+    _engine_shader_discards(discards "${arg_SOURCE}")
+    # A shader that looks behind its surface draws after the solid scene, so it cannot draw its depth first.
+    _engine_shader_behind(behind "${arg_SOURCE}")
+    if(behind)
+        set(discards TRUE)
+        file(CONFIGURE OUTPUT "${dir}/${stem}-behind.txt" CONTENT "This surface shader calls behind or behindAlong.\n")
+        list(APPEND cut "${dir}/${stem}-behind.txt")
+        engine_stage_shaders(${target} engine-behind-shaders)
+    elseif(NOT EMSCRIPTEN)
+        add_custom_target(${target}-${stem}-no-behind ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
+            "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-behind.txt" VERBATIM)
+    endif()
     if(NOT EMSCRIPTEN)
-        _engine_shader_discards(discards "${arg_SOURCE}")
         if(discards)
             # The Pipeline draws depth first where it finds this program. Remove one from an earlier build.
             add_custom_target(${target}-${stem}-no-depth ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
@@ -356,13 +386,15 @@ function(engine_stage_material target)
             list(APPEND options -DEARLY_DEPTH=1)
         endif()
         # The camera program up to the surface it finds, for Quality::screenReflections.
-        engine_shader(surface "${dir}" ${stem}-surface-ps "${shaders}/transport.slang" psScene fragment
-                      ${options} ${pages} -DSURFACE_ONLY=1)
+        set(record ${options} ${pages} -DSURFACE_ONLY=1)
+        if(behind)
+            list(APPEND record -DSEES_BEHIND=1)
+        endif()
+        engine_shader(surface "${dir}" ${stem}-surface-ps "${shaders}/transport.slang" psScene fragment ${record})
         list(APPEND cut "${surface}")
     else()
         # WGSL has no early depth test. This file tells the Pipeline that the shader cuts no holes, so
         # its solid surfaces can draw their depth first. The build empties the staged folder each time.
-        _engine_shader_discards(discards "${arg_SOURCE}")
         if(NOT discards)
             set(cut "${dir}/${stem}-solid.txt")
             file(CONFIGURE OUTPUT "${cut}" CONTENT "This surface shader never discards.\n")
@@ -370,6 +402,10 @@ function(engine_stage_material target)
     endif()
     # What the shader reads of Quality::hostPictures, so that the Pipeline can name a missing one.
     _engine_shader_pictures(pictures "${arg_SOURCE}")
+    if(pictures AND arg_LOBES)
+        message(FATAL_ERROR "${arg_NAME} reads hostPicture0 or hostPicture1, whose place the lobe maps take. Leave out "
+                            "LOBES, or give the material's own textures instead of host pictures")
+    endif()
     if(pictures)
         file(CONFIGURE OUTPUT "${dir}/${stem}-pictures.txt" CONTENT "@pictures@\n" @ONLY)
         list(APPEND cut "${dir}/${stem}-pictures.txt")
@@ -377,8 +413,12 @@ function(engine_stage_material target)
         add_custom_target(${target}-${stem}-no-pictures ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
             "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-pictures.txt" VERBATIM)
     endif()
+    set(camera ${options})
+    if(behind)
+        list(APPEND camera -DBEHIND=1)
+    endif()
     engine_shader(light "${dir}" ${stem}-light-ps "${shaders}/transport.slang" psLight fragment ${options})
-    _engine_material_camera(scene "${dir}" ${stem}-scene-ps "${shaders}/transport.slang" ${options})
+    _engine_material_camera(scene "${dir}" ${stem}-scene-ps "${shaders}/transport.slang" ${camera})
     engine_shader(page "${dir}" ${stem}-page-ps "${shaders}/shadow-pages.slang" psPage fragment
                   -DPAGE_CAST=1 -DMATERIAL=1 -I "${include}")
     set(files "${light}" "${scene}" "${page}" ${cut})
@@ -386,13 +426,13 @@ function(engine_stage_material target)
     foreach(filter IN LISTS arg_FILTERS)
         if(filter STREQUAL "soft")
             _engine_material_camera(ps "${dir}" ${stem}-center-pages-ps "${shaders}/transport.slang"
-                          ${options} ${pages})
+                          ${camera} ${pages})
         elseif(filter STREQUAL "compact")
             _engine_material_camera(ps "${dir}" ${stem}-compact-pages-ps "${shaders}/transport.slang"
-                          ${options} ${pages} -DPAGE_FILTER=1)
+                          ${camera} ${pages} -DPAGE_FILTER=1)
         elseif(filter STREQUAL "hard")
             _engine_material_camera(ps "${dir}" ${stem}-hard-pages-ps "${shaders}/transport.slang"
-                          ${options} ${pages} -DPAGE_FILTER=2)
+                          ${camera} ${pages} -DPAGE_FILTER=2)
         else()
             message(FATAL_ERROR "Unknown page filter ${filter}. Use soft, compact or hard")
         endif()
@@ -400,9 +440,37 @@ function(engine_stage_material target)
     endforeach()
     if(arg_OCCLUSION)
         _engine_material_camera(scene "${dir}" ${stem}-occlusion-scene-ps "${shaders}/transport.slang"
-                      ${options} -DOCCLUSION=1)
-        _engine_material_camera(center "${dir}" ${stem}-occlusion-center-pages-ps "${shaders}/transport.slang" ${options} ${pages} -DOCCLUSION=1)
+                      ${camera} -DOCCLUSION=1)
+        _engine_material_camera(center "${dir}" ${stem}-occlusion-center-pages-ps "${shaders}/transport.slang" ${camera} ${pages} -DOCCLUSION=1)
         list(APPEND files "${scene}" "${center}")
+    endif()
+    if(arg_LOBES)
+        # Lobes draw with the soft page filter alone. They always carry the occlusion term, as the stock ones do. They
+        # may discard, so they do not test their depth early. The browser has a set for each way to bind the maps.
+        set(lobes ${camera} -DLOBES=1 -DOCCLUSION=1)
+        list(REMOVE_ITEM lobes -DEARLY_DEPTH=1)
+        set(sets "lobes-")
+        if(EMSCRIPTEN)
+            list(APPEND sets "lobes-packed-")
+        endif()
+        foreach(prefix IN LISTS sets)
+            set(maps "")
+            if(EMSCRIPTEN)
+                set(maps -DLOBE_NO_COAT=1)
+                if(prefix STREQUAL "lobes-packed-")
+                    set(maps -DLOBE_PACKED=1)
+                endif()
+            endif()
+            engine_shader(scene "${dir}" ${stem}-${prefix}scene-ps "${shaders}/transport.slang" psScene fragment ${lobes} ${maps})
+            engine_shader(center "${dir}" ${stem}-${prefix}center-pages-ps "${shaders}/transport.slang" psScene fragment
+                          ${lobes} ${pages} ${maps})
+            list(APPEND files "${scene}" "${center}")
+        endforeach()
+    elseif(NOT EMSCRIPTEN)
+        # The Pipeline draws the lobes where it finds these programs. Remove those from an earlier build.
+        add_custom_target(${target}-${stem}-no-lobes ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
+            "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-lobes-scene-ps.dxil"
+            "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-lobes-center-pages-ps.dxil" VERBATIM)
     endif()
     add_custom_target(${target}-${stem} DEPENDS ${files})
     set_property(TARGET ${target}-${stem} PROPERTY FILES "${files}")

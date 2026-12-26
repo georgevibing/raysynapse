@@ -2,6 +2,43 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep glass and cloth under your own shader
+
+26 December 2026 · [Surface shaders](shaders.md#keep-glass-cloth-and-lacquer) · Chromium WebGPU · MacBook Air M5
+
+**Outcome.** A material can have its own shader and stay glass, velvet, brushed metal, lacquer, wax or hair. Before this a shader of its own took all of that away. The shader is staged with `LOBES`. It changes the surface that the glass or cloth starts from and gets the finished light, with what shows through, to change again.
+
+**Checks.** `kit-check --kept` draws twelve balls of such materials with the stock surface and with two shaders that change nothing. One of them also moves vertices and looks behind itself. 53 pairs of pictures agree within one step of 255, with no pixel left out. They cover one and four samples, both reconstructions, the sun map, shadow pages and a lamp, reversed depth, prepared materials, fog, screen reflections, a mirrored floor, occlusion, contact shadows, light probes, a render target, blended glass, maps that a browser cannot pack, lobes that come or go while the game runs, and bodies that shade. Another 18 pairs change the row with `Pipeline::edit` between two frames: lobes arrive or leave, a shader takes over, maps no longer pack, an image changes, or the row itself is new. Each is the same byte for byte as a picture from a new pipeline, shadows too. `--clusters` draws the same picture from pieces with such a shader and without it. All 346 programs that the same build had before are the same byte for byte.
+
+**What the pictures found.** Brushed metal came out too rough: the renderer stretched its highlight before the shader ran and again after it. It now does so once, for the roughness that the shader leaves. A stock ball that turned to glass while the game ran kept its old shadow in shadow pages. The page now draws again.
+
+**Size.** Four more programs for each shader in a browser, 218 KB compressed, and 258 KB more with light probes. A game that does not ask gets none.
+
+**Not drawn.** Direct3D 12. CI builds its C++ on Windows, and nothing was drawn there. The programs of such a shader compile to HLSL here and were not built in CI.
+
+## Look behind a surface
+
+26 December 2026 · [Surface shaders](shaders.md#look-behind-the-surface), [lake recipe](recipes/clear-water.md) · Chromium WebGPU · MacBook Air M5
+
+**Outcome.** A surface shader can ask for the colour, distance, depth and place of the solid scene behind it. A game can now have water that shows its ground and foams at the shore, heat haze and soft edges with a shader of its own. Before this only glass saw what lies behind it.
+
+**Checks.** `kit-check --behind` compares 91 pairs of pictures. In most of them one picture asks and the other works out the same answer from known planes, or has no surface there at all. They agree within the limits set beforehand: 1 to 4 steps of 255, and up to 1500 colour values at edges where four samples or frames are averaged. All 346 programs that the same build had before are the same byte for byte, so a game without such a shader draws and loads as it did. `--options` allows such a surface beside every option it tried, and `--clusters` draws the same picture through one.
+
+**Time on the graphics card** at 1920 × 1080 at High, with the lake of the recipe over about half of the picture. Other programs were running, so take these as a rough size.
+
+| Part | ms |
+|---|---:|
+| Copy of the scene | 0.17 to 0.36 |
+| Distances | 0.07 |
+| The lake, without looking behind it | 8.5 to 8.6 |
+| The lake as in the recipe | 9.4 to 11.3 |
+
+Most of the cost is the light on a large see-through surface, and not the look behind it.
+
+**What a look showed.** A first version shifted the picture by the depth at the pixel itself. Things under water then showed twice. The ray now follows the picture. Two later versions guessed what lies behind an object from its own side and left dark or pale columns above it. The third takes the surface beside the edge. Columns are left above things that stand in the water, clearly visible where a second thing stands close behind the first, and the picture smears along its lower edge. A fourth version took the length from the depth of the place beside the edge, a fifth took colour and depth from straight behind the pixel. Both were worse and are not in: the ground behind a tall thing lies metres further out, and deeper.
+
+**Not drawn.** Direct3D 12. CI builds its C++ on Windows, and nothing was drawn there. The programs of such a shader compile to HLSL here and were not built in CI.
+
 ## Make small changes to a scene cheap
 
 26 December 2026 · [`Pipeline::edit`](../engine/device/README.md#edit-a-scene-under-its-pipeline), used by every [stage](stage.md) · D3D12 and Chromium WebGPU · RTX 4090 at 960 × 540 · [How it works](engineering/how-it-works.md#load-and-spawn-models)

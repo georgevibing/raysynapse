@@ -109,6 +109,113 @@ void detection() {
     std::filesystem::remove_all(dir);
 }
 
+// A build that finds behind() in a shader leaves a mark beside its programs, and those surfaces draw late.
+void looking() {
+    const auto dir = std::filesystem::temp_directory_path() / "engine-looking-behind-tests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "material-water-behind.txt") << "";
+    gpu::Quality quality;
+    require(gpu::detail::seeingShaders(dir, quality).empty(), "no shaders look behind nothing");
+    quality.shaders = {"toon"};
+    require(gpu::detail::seeingShaders(dir, quality).empty(), "a shader without the mark costs nothing");
+    quality.shaders = {"toon", "water"};
+    const auto seeing = gpu::detail::seeingShaders(dir, quality);
+    require(seeing == std::vector<uint8_t>{0, 1}, "water looks behind, toon does not");
+    require(!gpu::detail::seesBehind(seeing, -1) && !gpu::detail::seesBehind(seeing, 0) &&
+                gpu::detail::seesBehind(seeing, 1) && !gpu::detail::seesBehind(seeing, 2),
+            "a stock surface and an unknown shader look behind nothing");
+    render::Scene scene;
+    scene.materials.resize(3);
+    scene.materials[1].shader = 0;
+    scene.materials[2].shader = 1;
+    scene.draws.resize(3);
+    for (unsigned i = 0; i < 3; ++i)
+        scene.draws[i].material = i;
+    const std::vector<unsigned> all{0, 1, 2}, others{0, 1};
+    require(gpu::detail::anySeeing(all, scene, seeing), "a view with water needs the copy");
+    require(!gpu::detail::anySeeing(others, scene, seeing), "a view without water needs none");
+    require(!gpu::detail::anySeeing({}, scene, seeing), "an empty view needs none");
+    require(!gpu::detail::anySeeing(all, scene, {}), "a game without such a shader needs none");
+    std::filesystem::remove_all(dir);
+}
+
+// Shaders staged with LOBES keep the lobes of their materials, through programs of their own.
+void keeping() {
+    const auto dir = std::filesystem::temp_directory_path() / "engine-kept-lobes-tests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+#ifdef __EMSCRIPTEN__
+    std::ofstream(dir / "material-frost-lobes-scene-ps.wgsl") << "";
+#else
+    std::ofstream(dir / "material-frost-lobes-scene-ps.dxil") << "";
+#endif
+    gpu::Quality quality{.photometric = true};
+    quality.shaders = {"toon", "frost"};
+    require(gpu::detail::lobedShaders(dir, quality).empty(), "without Quality::lobes no shader has any");
+    quality.lobes = true;
+    const auto hosts = gpu::detail::lobedShaders(dir, quality);
+    require(hosts == std::vector<uint8_t>{0, 1}, "frost keeps lobes, toon does not");
+    quality.shaders = {"toon"};
+    require(gpu::detail::lobedShaders(dir, quality).empty(), "a game whose shaders keep none pays nothing");
+
+    render::Scene scene;
+    scene.materials.resize(7);
+    for (unsigned i = 1; i < 7; ++i)
+        scene.materials[i].shader = std::array{-1, -1, 0, 0, 1, 1, 1}[i]; // Stock, toon, frost.
+    for (const unsigned i : {1u, 3u, 5u})
+        scene.materials[i].lobes.transmission = 1;
+    scene.materials[6].lobes.sheenColour = {.1f, .2f, .3f};
+    scene.materials[6].lobes.scatter = 1;
+    scene.materials[6].lobes.scatterDistance = {.01f, .02f, .03f};
+    scene.draws.resize(9);
+    std::vector<unsigned> ids;
+    for (unsigned i = 0; i < 9; ++i) {
+        scene.draws[i].material = std::array{0u, 1u, 2u, 3u, 4u, 5u, 6u, 6u, 5u}[i];
+        ids.push_back(i);
+    }
+    // Two shaders, so the stock lobe program is 2 and that of frost 4.
+    const gpu::detail::LobeRoute route{2, hosts};
+    const std::array programs{-1, 2, 0, 0, 1, 4, 4};
+    for (unsigned i = 0; i < 7; ++i)
+        require(route.program(scene.materials[i]) == programs[i], "each material draws with its program");
+    require(route.host(-1) == -1 && route.host(0) == 0 && route.host(2) == -1 && route.host(3) == 0 && route.host(4) == 1,
+            "a program knows its host shader");
+    require(!route.lobed(-1) && !route.lobed(1) && route.lobed(2) && route.lobed(4), "a program knows whether it has lobes");
+    const gpu::detail::LobeRoute off;
+    for (const auto& m : scene.materials)
+        require(off.program(m) == m.shader && !off.lobed(m.shader), "without lobes every shader draws alone");
+    std::vector<std::pair<int, size_t>> runs;
+    gpu::detail::splitShaders(ids, scene, true, route, [&](auto part, int program) { runs.push_back({program, part.size()}); });
+    require(runs == std::vector<std::pair<int, size_t>>{{-1, 1}, {2, 1}, {0, 2}, {1, 1}, {4, 4}}, "a pass splits where the program changes");
+    using gpu::detail::anyTransmissive, gpu::detail::anyScattering;
+    require(anyTransmissive(std::span(ids).subspan(1, 1), scene, route) && anyTransmissive(std::span(ids).subspan(5, 1), scene, route) &&
+                !anyTransmissive(std::span(ids).subspan(3, 1), scene, route), "glass that draws needs the copy, glass that toon hides does not");
+    require(!anyTransmissive(std::span(ids).subspan(5, 1), scene), "without a route a host shader shows no glass");
+    require(anyScattering(std::span(ids).subspan(6, 1), scene, route) && !anyScattering(std::span(ids).subspan(6, 1), scene),
+            "a host shader gets the softer edge but no blur");
+
+    // The lobes go behind the words that are there, once for each material, and each draw knows the place.
+    std::vector<uint32_t> words{1, 2, 3, 4, 5};
+    std::vector<render::Instance> instances(9);
+    for (auto& instance : instances)
+        instance.inverseTranspose = glm::mat3x4(7);
+    const auto keeps = [&](const Material& m) { return m.shader >= 0 && route.keeps(m.shader) && m.lobes.active(); };
+    const auto begin = gpu::detail::appendLobes(words, scene, instances, keeps);
+    require(begin == 5 && words.size() == 5 + 2 * 7, "seven words for each of the two materials");
+    const auto place = [&](unsigned id) { return instances[id].inverseTranspose[0][3]; };
+    require(place(5) == 5 && place(8) == 5 && place(6) == 12 && place(7) == 12, "draws of one material share them");
+    const auto packed = render::lobes::pack(scene.materials[6].lobes);
+    require(std::equal(packed.words.begin(), packed.words.end(), words.begin() + 12), "as the stock surface has them");
+    for (const unsigned id : {0u, 1u, 2u, 3u, 4u})
+        require(place(id) == glm::mat3x4(7)[0][3], "every other draw stays as it is");
+    require(words[0] == 1 && words[4] == 5, "the words before them stay");
+    require(gpu::detail::appendLobes(words, scene, instances, [](const Material&) { return false; }) == 0, "a view without any appends none");
+    words.resize(render::lights::MAX_BYTES / 4 - 3);
+    (void)throws<std::length_error>([&] { (void)gpu::detail::appendLobes(words, scene, instances, keeps); }, "too many words are refused");
+    std::filesystem::remove_all(dir);
+}
+
 // Records the classify inputs the way gpu::Pipeline does.
 struct Recorded : render::FramePacket<1> {
     gpu::detail::VertexMotion motion;
@@ -119,6 +226,37 @@ struct Recorded : render::FramePacket<1> {
         moves[id] = motion.update(id, material, style, restart, instances[id]);
     }
 };
+
+// Knows which materials keep their lobes, as the packet of gpu::Pipeline.
+struct Glassy : Recorded {
+    bool keeps = true;
+    [[nodiscard]] bool keepsLobes(const Material& m) const { return keeps && m.shader >= 0 && m.lobes.active(); }
+};
+
+// Clear glass casts no shadow. The shadow program of a host shader cannot know, so the renderer leaves it out.
+void clearing() {
+    render::MeshBuilder b;
+    const auto cube = b.geometry(render::box(1, 1, 1));
+    const auto put = [&](float transmission, float metallic, int shader) {
+        Material m{.name = "glass", .metallic = metallic, .shader = shader};
+        m.lobes.transmission = transmission;
+        (void)b.mesh(cube, b.material(m));
+    };
+    put(1, 0, 0);
+    put(.4f, 0, 0);
+    put(1, 1, 0);
+    put(1, 0, -1); // The programs of the stock surface see to it themselves.
+    auto scene = b.finish();
+    const render::ViewInput view{.camera = {{0, 0, 10}, {0, 0, -1}, 1, 1, .1f, 50}, .width = 64, .height = 64};
+    const render::ShadowView sun{glm::orthoRH_ZO(-7.f, 7.f, -7.f, 7.f, .1f, 50.f) *
+                                 glm::lookAtRH(glm::vec3(0, 0, 20), glm::vec3(0), glm::vec3(0, 1, 0))};
+    render::Renderer<1, Glassy> renderer(scene);
+    renderer.output().padding.assign(4, 0);
+    renderer.output().moves.assign(4, 0);
+    require(std::ranges::equal(renderer.prepare(view, {sun}).shadows[0], std::array{1u, 2u, 3u}), "clear glass of a host shader casts no shadow");
+    renderer.output().keeps = false;
+    require(renderer.prepare(view, {sun}).shadows[0].size() == 4, "without its lobes it is a solid surface");
+}
 
 // A thin plate whose world bounds start 0.1 m outside the right edge of the view and of the
 // sun's box, under a uniform scale of 0.1, 1 and 10 and a non-uniform one. A mesh-space reach
@@ -234,6 +372,9 @@ int main() {
     try {
         motion();
         detection();
+        looking();
+    keeping();
+    clearing();
         padding();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "vertex motion tests failed: %s\n", error.what());
