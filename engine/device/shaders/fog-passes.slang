@@ -35,7 +35,7 @@ struct FogSky {
 // over the target dims a sky picture there the same way.
 FogSky psFogSky(float4 position:SV_Position) {
     FogSky o;
-    float4 fog=fogIntegrated(position.xy,3.4e38);
+    float4 fog=airNear(position.xy,3.4e38);
     o.hdr=float4(fog.rgb*frame.reserved[1].w,1.-fog.a);
     o.motion=0;
     return o;
@@ -43,6 +43,7 @@ FogSky psFogSky(float4 position:SV_Position) {
 
 #else
 #define FOG_PASS 1
+#define AIR_DATA fogOut
 #include "fog.slang"
 #include "medium.slang"
 #include "emission.slang"
@@ -52,6 +53,7 @@ struct FogFrame {
     float4 previousEye, previousForward, previousRight, previousUp;
     float4 temporal, ambient, shapes;
     float4 volumes[16];
+    WeatherAirFrame weather;
 };
 [[vk::binding(13,0)]] ConstantBuffer<FogFrame> fog : register(b1);
 
@@ -82,53 +84,7 @@ float fogExtinction(float3 p) {
 }
 
 #include "air-light.slang"
-float3 fogLights(float3 p,float3 ray,float sigma,float g,float2 pixel,float viewDepth) {
-    uint count=lightSet[0];
-    if(count==0u) return 0;
-    uint stride=lightSet[1];
-    uint first=0u, end=(count+31u)>>5u;
-    uint tile=0u, depth=0u;
-    if(stride!=0u) {
-        uint2 size=uint2(lightSet[2],lightSet[3]);
-        uint2 coord=min(uint2(max(pixel,0.))>>uint2(lightSet[4]),size-1u);
-        tile=lightSet[6]+stride*(coord.x+coord.y*size.x);
-        uint span=lightSet[tile];
-        if(span==0xffffffffu) {
-            tile=0u;
-        } else {
-            float split=asfloat(lightSet[7]);
-            if(split>0. && viewDepth>=split) {
-                tile+=stride*(size.x*size.y+(lightSet[5]!=0u?256u:0u));
-                span=lightSet[tile];
-            }
-            first=span&255u;
-            end=(span>>8u)&255u;
-            if(lightSet[5]!=0u) {
-                uint bin=clamp(asuint(max(0.,viewDepth))>>20u,936u,1191u)-936u;
-                depth=lightSet[5]+bin*stride;
-                uint z=lightSet[depth];
-                first=max(first,z&255u);
-                end=min(end,(z>>8u)&255u);
-            }
-        }
-    }
-    float3 sum=0;
-    [loop] for(uint word=first;word<end;++word) {
-        uint bits=0xffffffffu;
-        if(tile!=0u) {
-            bits=lightSet[tile+1u+word];
-            if(depth!=0u) bits&=lightSet[depth+1u+word];
-        } else if(word+1u==end && (count&31u)!=0u) {
-            bits>>=31u-((count-1u)&31u);
-        }
-        [loop] while(bits!=0u) {
-            uint id=32u*word+uint(firstbitlow(bits));
-            bits&=bits-1u;
-            sum+=fogLight(id,p,ray,sigma,g);
-        }
-    }
-    return sum;
-}
+#include "air-lamps.slang"
 
 // A fixed rotation of the frame's jitter for each froxel, so neighbouring samples along a ray
 // do not all sit at the same place in their froxels.
@@ -181,17 +137,27 @@ bool reproject(float3 p,uint3 n,out float3 c) {
     return all(c>=0.) && all(c<=float3(n));
 }
 
+// What the clouds of the open sky leave of the sun. Their map lies in the volume before the froxels are lit.
+float fogClouds(float3 p) {
+    [branch] if(airHas(AIR_CLOUDS)) return cloudSun(p,airPart(AIR_CLOUDS));
+    return 1.;
+}
 // The lit medium at one point of a froxel, offset in froxel units from its corner: in-scattered
 // radiance per metre and extinction.
 float4 fogSample(uint3 id,float3 offset) {
     float depth;
     float3 p=froxelPosition(float3(id)+offset,depth);
     float3 ray=fog.depth.w>0. ? fog.forward.xyz : normalize(p-fog.eye.xyz);
-    float sigma=fogExtinction(p);
-    float3 source=0;
+    float own=fogExtinction(p), sigma=own, g=fog.albedo.w;
+    float3 albedo=fog.albedo.rgb, source=0;
+    [branch] if(fog.weather.more.w>0.) {
+        WeatherAir w=weatherAir(fog.weather,p,length(p-fog.eye.xyz));
+        sigma+=w.loss;
+        albedo=(albedo*own+w.scatter)/max(1e-9,sigma);
+        g=(g*own+w.g*w.loss)/max(1e-9,sigma);
+    }
     [branch] if(sigma>0.) {
-        float g=fog.albedo.w;
-        source=singleScatter(airSun()*fogSun(p),0.,sigma,1.,dot(ray,frame.direction.xyz),g);
+        source=singleScatter(airSun()*(fogSun(p)*fogClouds(p)),0.,sigma,1.,dot(ray,frame.direction.xyz),g);
         source+=fog.ambient.rgb*sigma; // Uniform radiance scattered by any phase function.
         float3 d=frame.pointPosition.xyz-p;
         [branch] if(any(frame.pointIntensity.rgb>0.) && dot(d,d)>0.) {
@@ -206,7 +172,7 @@ float4 fogSample(uint3 id,float3 offset) {
         float2 pixel=(float2(id.xy)+offset.xy)*fog.grid.w;
         if(frame.finishBloom.w>=4.) pixel+=frame.jitter.xy*frame.screen.xy;
         source+=fogLights(p,ray,sigma,g,pixel,depth);
-        source*=fog.albedo.rgb*frame.reserved[1].x;
+        source*=albedo*frame.reserved[1].x;
     }
     return float4(source,sigma);
 }

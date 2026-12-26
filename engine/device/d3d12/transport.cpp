@@ -1212,6 +1212,7 @@ struct Pipeline::Impl {
                                local ? materials::ibl::tileSize(local->width, local->height) : detail::skyTile,
                                local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{});
                 openSky.views(*context.gpu.Get(), heap);
+                readableDepth = true; // The clouds end at the surfaces.
             }
             if (const auto* program = quality.resolve) {
                 resolveTextures.reserve(program->textures.size());
@@ -2242,9 +2243,13 @@ struct Pipeline::Impl {
                                         packet.reconstructSpots, lobeProgram >= 0 && detail::anyHair(scene));
         if (opened) {
             const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
+            auto drawn = frame; // With the direction of depth that draws.
+            if (reverse)
+                detail::reverseDepth(drawn, packet.clipPlanes);
             openSky.plan(outputSlot, effects.openSky, packet.camera,
                          {.size = size, .jitter = glm::vec2(frame.jitter) * glm::vec2(size), .gain = frame.reserved[1].x,
-                          .dim = effects.environmentScale, .ambient = exposed.ambient, .fog = effects.fog.ambientScale, .cut = packet.effectCut});
+                          .dim = effects.environmentScale, .ambient = exposed.ambient, .fog = effects.fog.ambientScale, .cut = packet.effectCut,
+                          .depth = detail::cloudDepth(drawn.vp, packet.camera.eye, packet.camera.forward), .many = raster->profile.sceneSamples == 4});
             // The atlas holds light times a scale of its own.
             frame.reserved[0].w = effects.environmentScale / openSky.scale();
         }
@@ -2526,6 +2531,7 @@ struct Pipeline::Impl {
                 gas.pageAtlas = shadowDepth.Get();
                 gas.pages = shadowDepth->GetDesc().DepthOrArraySize;
             }
+            gas.clouds = opened ? openSky.shadow() : nullptr;
             gas.owner = &slot;
             gas.view = outputSlot;
             gas.flight = flightIndex;
@@ -2855,10 +2861,13 @@ struct Pipeline::Impl {
         if (fog.ready() && !fogged)
             fog.disable(outputSlot);
         const bool clear = opened && effects.measurement != Measurement::illuminance && effects.finish.debug != Finish::layers;
+        auto* const shade = opened ? openSky.shadow() : nullptr; // Of clouds on everything.
         if (states.fogVolume) {
             const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
-            const auto airs = detail::airTable(fogged ? fog.froxelBytes(size) : 0, {clear ? detail::airFarBytes : 0});
+            const auto airs = detail::airTable(fogged ? fog.froxelBytes(size) : 0, {clear ? detail::airFarBytes : 0, shade ? detail::cloudShadowBytes : 0});
             air.begin(context, list, airs, fogged, &slot);
+            if (shade)
+                list.CopyBufferRegion(&air.buffer(), 8ull * airs.at[std::size_t(detail::AirPart::clouds)], shade, 0, detail::cloudShadowBytes);
             air.open(list);
             if (fogged) {
                 const TimedPass pass(list, "Fog");
@@ -2909,9 +2918,9 @@ struct Pipeline::Impl {
         const bool pictured = (opened || (sky.ready() && !packet.camera.orthographic())) &&
                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         // `constants`: those of the view that the targets belong to.
-        const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants) {
+        const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants, bool mirrored) {
             if (opened) {
-                openSky.draw(list, constants, samples, reverse);
+                openSky.draw(context, list, constants, samples, reverse, mirrored);
                 rebind();
             } else {
                 sky.draw(list, active, MATERIAL, DRAW, reverse);
@@ -3034,7 +3043,7 @@ struct Pipeline::Impl {
                 capture(packet.mirrorDraws, true);
                 view(clusters::Lists::CAMERA);
                 if (pictured)
-                    drawSky(address + ReflectionPass::STRIDE);
+                    drawSky(address + ReflectionPass::STRIDE, true);
                 targetMirror.end(list);
                 viewport(list, packet.temporal.width, packet.temporal.height);
             }
@@ -3188,7 +3197,7 @@ struct Pipeline::Impl {
             splitDraw(thin.features, *states.thin, thin.foreground);
         }
         if (pictured)
-            drawSky(base);
+            drawSky(base, false);
         if (fogged) // The background has no surface to carry the fog in front of it.
             fog.background(list, DRAW, reverse);
         solids.end();
@@ -3208,6 +3217,15 @@ struct Pipeline::Impl {
             const auto first = rtv(HDR);
             list.OMSetRenderTargets(2, &first, TRUE, &z);
             list.SetGraphicsRootConstantBufferView(FRAME, base);
+        }
+        if (opened && pictured && openSky.marched()) { // Glass, blended surfaces and smoke come after it, in front of all clouds.
+            openSky.over(context, list,
+                         {offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), {rtv(HDR), rtv(MOTION)}, base,
+                          air.address(), samples, reverse}, &slot);
+            rebind();
+            const auto first = rtv(HDR);
+            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
+            list.OMSetRenderTargets(2, &first, TRUE, &z);
         }
         VolumePass::Scene behind;
         const auto drawGas = [&](std::size_t begin, std::size_t end) {

@@ -58,9 +58,9 @@ class FogPass {
             const BindGroupLayoutEntry compare{.binding = 9, .visibility = COMPUTE,
                                                .sampler = {.type = SamplerBindingType::Comparison}};
             injectLayout = make({constant(0), normals, readable(5), readable(7), atlas, compare, constant(13),
-                                 writable(15)});
+                                 writable(15), writable(19)});
         } else {
-            injectLayout = make({constant(0), normals, readable(5), constant(13), writable(15)});
+            injectLayout = make({constant(0), normals, readable(5), constant(13), writable(15), writable(19)});
         }
         temporalLayout = make({constant(13), readable(14), readable(16), writable(17)});
         integrateLayout = make({constant(13), readable(18), writable(19)});
@@ -118,6 +118,7 @@ class FogPass {
         std::uint32_t parts = 0; // Bits of those, AirTable::bits.
         wgpu::Buffer around;     // Takes the ambient light from 12 bytes of this buffer, unless empty.
         std::uint64_t aroundAt = 0;
+        gpu::detail::WeatherAirFrame weather{}; // Joins the fog where its last value is above zero.
     };
 
     // Of the froxels in the volume of a view, without the header.
@@ -129,7 +130,7 @@ class FogPass {
                 const render::Perspective& camera, glm::uvec2 size, const Inputs& in) {
         using namespace wgpu;
         auto& view = views.at(slot);
-        if (!fog.enabled()) {
+        if (!fog.enabled() && in.weather.more.w <= 0) {
             view.memory.valid = false;
             return;
         }
@@ -163,8 +164,9 @@ class FogPass {
             raw = gpu.CreateBuffer(&desc);
         }
         const bool history = !view.cut && view.stored;
-        const auto frame = gpu::detail::fogFrame(fog, grid, tile, size, camera, history ? &view.memory.basis : nullptr,
+        auto frame = gpu::detail::fogFrame(fog, grid, tile, size, camera, history ? &view.memory.basis : nullptr,
                                                  in.ambient, history ? in.gain / view.memory.gain : 1.f, view.frames, in.parts);
+        frame.weather = in.weather;
         // Every view writes the same constants and volume buffers. That is safe because the
         // Pipeline submits each view before it encodes the next, so a view's passes have read
         // them before the next write lands. Encoding several views into one submission would
@@ -174,7 +176,8 @@ class FogPass {
             encoder.CopyBufferToBuffer(in.around, in.aroundAt, constants, offsetof(gpu::detail::FogFrame, ambient), 12);
         const auto entry = [](unsigned id, const Buffer& b) { return BindGroupEntry{.binding = id, .buffer = b}; };
         std::vector<BindGroupEntry> entries{entry(0, in.frame), {.binding = 3, .textureView = in.normals},
-                                            entry(5, in.lights), entry(13, constants), entry(15, raw)};
+                                            entry(5, in.lights), entry(13, constants), entry(15, raw),
+                                            entry(19, in.volume)}; // For the shadow of clouds.
         if (paged) {
             entries.push_back(entry(7, in.pageTable));
             entries.push_back({.binding = 8, .textureView = in.pageAtlas});

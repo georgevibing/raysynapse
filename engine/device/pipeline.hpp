@@ -18,6 +18,8 @@
 #include "focus.hpp"
 #include "fog.hpp"
 #include "open-sky.hpp"
+#include "shelter.hpp"
+#include "weather.hpp"
 #include "pictures.hpp"
 #include "pose-need.hpp"
 #include "reflections.hpp"
@@ -114,15 +116,15 @@ struct TerrainPack;
 
 // Whether a draw can show a reflection of the picture. Unmapped roughness can round down by .001 in
 // encodeSurface. Programs, lobe maps and ORM can change it. No strand of hair is a mirror. Unlit
-// surfaces and those without DrawStyle::reflects show none.
+// surfaces and those without DrawStyle::reflects show none. In `wet` weather everything with DrawStyle::weathers can.
 inline bool canReflect(const render::Scene& scene, const render::Instance& instance, unsigned id, float limit,
-                       bool liveMaps = false) {
+                       bool liveMaps = false, bool wet = false) {
     if (instance.detail.w != 0 || instance.emissive.w < 0)
         return false;
     const auto& m = scene.materials[scene.draws[id].material];
     if (m.shader < 0 && m.lobes.hair > 0)
         return false;
-    return liveMaps || m.shader >= 0 || m.orm >= 0 || m.lobes.active() || instance.surface.x <= limit + .001f;
+    return liveMaps || (wet && render::detail::packedWeathers(instance.emissive.w)) || m.shader >= 0 || m.orm >= 0 || m.lobes.active() || instance.surface.x <= limit + .001f;
 }
 }
 // Name of the engine's terrain layer program in Quality::shaders. Stage it with
@@ -262,6 +264,10 @@ struct Quality {
     // Reserve a sky that is worked out from sun and air while the game runs, for Effects::openSky. Takes about
     // 9 MB. Requires photometric raster and engine_stage_open_sky. See docs/open-sky.md.
     bool openSky = false;
+    // Reserve rain, snow and wet ground for Effects::weather and Effects::groundWater. Takes about 9 MB when they are
+    // first used, and nothing is drawn while it is dry. Requires photometric raster, outputPass and engine_stage_weather.
+    // See docs/weather.md.
+    bool weather = false;
     const render::atmosphere::Atlas* atmosphere = nullptr; // Immutable upload, also borrowed only at setup.
 #ifdef ENGINE_STUDIO_BENCHMARK
     bool benchmark = false; // Opt in to per-pass timestamp queries in the test build.
@@ -516,6 +522,11 @@ struct Effects {
     // Lighting::direction and radiance and stands in for Quality::environment. Needs Quality::openSky. See
     // docs/open-sky.md.
     render::OpenSky openSky{};
+    // Rain, snow, dust, fog and wind around the camera, and what they left on the ground. Clear and dry by default. Fill
+    // both in from a render::Schedule or from your own numbers. Both need Quality::weather. See docs/weather.md.
+    render::Weather weather{};
+    render::GroundWater groundWater{};
+    WeatherLook weatherLook{};
     // Shape of the screen-space reflections. Needs Quality::screenReflections to change from the
     // defaults. See docs/reflections.md.
     ScreenReflections screenReflections{};
@@ -574,6 +585,9 @@ struct Effects {
         previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
         if (openSky.enabled() && previous.openSky.enabled())
             previous.openSky = openSky; // A day goes on smoothly. Pipeline looks for jumps of its light.
+        previous.weather = weather; // Drops draw over the finished picture, and the ground turns wet slowly.
+        previous.groundWater = groundWater;
+        previous.weatherLook = weatherLook;
         previous.screenReflections = screenReflections; // Reflections read history, they keep none.
         previous.outlines = outlines; // Drawn over the finished picture.
         previous.outlineMargin = outlineMargin;
@@ -590,6 +604,8 @@ struct Effects {
 namespace detail {
 // Whether two still views show the same. The clock of a clear sky changes nothing in it.
 inline bool sameStill(const Effects& was, Effects now) {
+    if (!now.groundWater.any()) // Drops draw over the picture later. Only puddles would show their time.
+        now.weather.seconds = was.weather.seconds, now.weather.drift = was.weather.drift, now.weather.driftAloft = was.weather.driftAloft;
     if (!now.openSky.enabled())
         return was == now;
     if (now.openSky.clouds.cover <= 0)
@@ -771,6 +787,8 @@ class Pipeline final {
     [[nodiscard]] const RayShadowState& rayShadows() const noexcept { return activeRays; }
     // What Effects::openSky did in the last submitted view: its tier, and the light it gave the scene.
     [[nodiscard]] const OpenSkyState& openSkyState() const noexcept { return activeSky; }
+    // What Effects::weather did in the last submitted view: its numbers, the drops and what is missing.
+    [[nodiscard]] const WeatherState& weatherState() const noexcept { return activeWeather; }
     // True when the last submitted view drew Effects::contactShadows. The shadow map alone draws elsewhere.
     [[nodiscard]] bool contactShadows() const noexcept { return activeContact; }
     // How many lamps had them in that view, at most ContactShadows::lamps.
@@ -1039,10 +1057,10 @@ class Pipeline final {
         // others only hide them.
         std::vector<unsigned> receivers, panes;
         bool captureFront() const { return !receivers.empty() || !panes.empty(); }
-        void collectReceivers(const render::Scene& scene, float limit, bool liveMaps) {
+        void collectReceivers(const render::Scene& scene, float limit, bool liveMaps, bool wet) {
             const auto collect = [&](std::vector<unsigned>& out, std::span<const unsigned> ids) {
                 for (const auto id : ids)
-                    if (detail::canReflect(scene, instances[id], id, limit, liveMaps))
+                    if (detail::canReflect(scene, instances[id], id, limit, liveMaps, wet))
                         out.push_back(id);
             };
             collect(receivers, opaque);
@@ -1117,6 +1135,7 @@ class Pipeline final {
         mutable hidden::Plan hidden; // It counts its draws while a backend records them.
         std::span<const uint32_t> shadowWords;
         std::span<const render::shadows::Update> changes;
+        detail::WeatherWork weather;
         unsigned firstDynamic = UINT32_MAX;
         render::BendProfile bend{};
         render::Perspective camera{}; // The view's camera, for passes that rebuild its rays.
@@ -1271,6 +1290,13 @@ class Pipeline final {
     bool activeContact = false;
     RayShadowState activeRays;
     OpenSkyState activeSky;
+    WeatherState activeWeather;
+    bool weatherReserved = false; // Quality::weather.
+    detail::WeatherTrack weatherTrack;
+    detail::ShelterPlan shelterPlan;
+    std::vector<detail::WeatherEye> weatherEyes; // The camera of the window and then of each target.
+    std::vector<glm::vec2> shelterLeans;         // The way of what last fell in it.
+    void prepareWeather(Packet& packet, const Effects& effects, unsigned target, glm::uvec2 size, bool cut);
     float skyEye = 0;       // Height of the camera that the sun and moon of the open sky are seen from.
     bool skyWindow = false; // It is that of the window.
     unsigned activeContactLamps = 0;
@@ -1466,6 +1492,11 @@ class Pipeline final {
             input.cut |= !bend->compatible(lastBend);
         }
         checkProfile(input, given, effects);
+        if (weatherReserved) {
+            weatherTrack.advance(effects.weather);
+            if (effects.openSky.enabled())
+                detail::weatherSky(effects.openSky, effects.weather);
+        }
         const Lighting lighting = skyLighting(given, effects, input.camera.eye.y, target);
         checkShaders(active.source());
         // The window keeps the store of bounce light. A view beside it reads the window's probes. A grid
@@ -1621,7 +1652,8 @@ class Pipeline final {
             output.receivers.clear();
             output.panes.clear();
             if (reflecting)
-                output.collectReceivers(active.source(), effects.screenReflections.maxRoughness, !mapState.empty());
+                output.collectReceivers(active.source(), effects.screenReflections.maxRoughness, !mapState.empty(),
+                                        weatherReserved && effects.groundWater.shines());
             if (output.collectMirror && output.captureFront())
                 prepareMirror(output, effects.screenReflections);
             active.output().volumes = volumePlan.capacity() ? &volumePlan : nullptr;
@@ -1646,6 +1678,8 @@ class Pipeline final {
                 active.output().layeredLamps = layeredLamps;
                 active.output().plainSpots = reconstructedList && shadowOptions.lights.empty() && !automaticPages;
             }
+            if (weatherReserved)
+                prepareWeather(active.output(), effects, target, {w, h}, hostCut);
             if (shadowSet) {
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
                 // Surfaces and fog read the sun from its pages. Only the gathered bounce needs the map.

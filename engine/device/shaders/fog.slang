@@ -12,6 +12,8 @@ static const uint AIR_FAR=0u;     // The clear air between the camera and a surf
 static const uint AIR_CLOUDS=1u;  // What clouds leave of the sun around the camera.
 static const uint AIR_SHELTER=2u; // Heights of what keeps rain and snow away from the ground around the camera.
 static const uint AIR_GROUND=3u;  // How wet the ground is, its puddles and its snow.
+static const uint AIR_WEATHER=4u; // Rain, snow, dust and a layer of fog in the air beyond the froxels.
+#include "weather-air.slang"
 
 float fogCoordinate(float depth,float k,float inverseLog) {
     return log(1.+max(0.,depth)/k)*inverseLog;
@@ -36,19 +38,53 @@ uint2 airPack(float3 light,float3 left) {
     return uint2(c.x|(c.y<<9)|(c.z<<18)|(uint(power+15.)<<27),t.x|(t.y<<11)|(t.z<<22));
 }
 
+// The map of what the clouds leave of the sun, AIR_CLOUDS. It looks along the light onto a level plane. Its header:
+//   0 middle of what it covers, x and z in metres of the scene   1 height of the plane there, 1/width in 1/metres
+//   2 metres toward x and z for each metre of height             3 texels along a side, height of the sea in metres
+//   4 share of the light outside of the map, 0                   5 metres to add to x and z before looking it up
+// It repeats, so its texels rest in the moving air while the camera goes on. A texel: kilometres above the sea where the
+// shadow begins, mean extinction from there on, all of it, what is left. The count of texels is a power of two.
+static const uint CLOUD_HEADER=6u;
+
 #ifndef FOG_PASS
 // The scene passes read the volume of the view being drawn. A pipeline without fog binds a
 // header that says off, so every photometric program can keep the same layout.
 [[vk::binding(12,0)]] StructuredBuffer<uint2> fogVolume : register(t8,space1);
 
+#define AIR_DATA fogVolume
 // Whether something in the air lies in front of surfaces.
-bool fogOn() { return (fogVolume[0].x&3u)!=0u; }
-bool airHas(uint part) { return ((fogVolume[0].x>>(part+1u))&1u)!=0u; }
+bool fogOn() { return (fogVolume[0].x&35u)!=0u; }
+#endif
+
+// A pass that has the volume, or the map of cloud shadow alone, under another name says so in AIR_DATA.
+#ifdef AIR_DATA
+bool airHas(uint part) { return ((AIR_DATA[0].x>>(part+1u))&1u)!=0u; }
 // Its first element. Ask airHas before.
 uint airPart(uint part) {
-    uint2 pair=fogVolume[4u+(part>>1u)];
+    uint2 pair=AIR_DATA[4u+(part>>1u)];
     return (part&1u)!=0u ? pair.y : pair.x;
 }
+// What the clouds leave of the sun at a place in metres of the scene. The map begins at element `at`.
+float cloudSun(float3 p,uint at) {
+    float2 middle=asfloat(AIR_DATA[at]), plane=asfloat(AIR_DATA[at+1u]), way=asfloat(AIR_DATA[at+2u]);
+    uint2 g=AIR_DATA[at+3u];
+    if(g.x==0u) return 1.;
+    float outside=asfloat(AIR_DATA[at+4u].x), n=float(g.x);
+    float2 q=p.xz+way*(plane.x-p.y), off=abs(q-middle)*plane.y;
+    float edge=saturate(12.*(.485-max(off.x,off.y))); // Fades to the mean at its border.
+    if(edge<=0.) return outside;
+    float2 xy=(q+asfloat(AIR_DATA[at+5u]))*plane.y*n-.5, f=frac(xy);
+    uint2 a=uint2(int2(floor(xy)))&(g.x-1u), b=(a+1u)&(g.x-1u);
+    uint from=at+CLOUD_HEADER;
+    float4 t=lerp(lerp(fogUnpack(AIR_DATA[from+a.x+g.x*a.y]),fogUnpack(AIR_DATA[from+b.x+g.x*a.y]),f.x),
+                  lerp(fogUnpack(AIR_DATA[from+a.x+g.x*b.y]),fogUnpack(AIR_DATA[from+b.x+g.x*b.y]),f.x),f.y);
+    float deep=t.x-.001*(p.y-asfloat(g.y)); // Kilometres below the top of the shadow.
+    float inside=deep>0. ? exp(-min(t.z,t.y*deep*sqrt(1.+dot(way,way)))) : 1.;
+    return lerp(outside,max(t.w,inside),edge);
+}
+#endif
+
+#ifndef FOG_PASS
 
 float4 fogTexel(uint2 xy,uint z,uint3 n) {
     return fogUnpack(fogVolume[FOG_HEADER+xy.x+n.x*(xy.y+n.y*z)]);
@@ -123,6 +159,62 @@ AirPath airClear(float2 pixel,float depth) {
     path.left=lerp(path.left,far.left,w);
     return path;
 }
+// Whether this program shows the weather in the air. The cameras of surfaces leave it out while there is none.
+bool airWeathers() {
+#ifdef TRANSPORT
+    if(!holds(PART_WEATHER)) return false;
+#endif
+    return (fogVolume[0].x&32u)!=0u;
+}
+// The weather in the air as far as `depth` metres of axial depth, from where the froxels end, AIR_WEATHER. The part is
+// gpu::detail::WeatherMediumFrame: light from everywhere, 1 for a parallel view, the eye, its axes, WeatherAirFrame.
+float4 airWord(uint at) { return float4(asfloat(fogVolume[at]),asfloat(fogVolume[at+1u])); }
+float airForward(float cosine,float g) { float k=1.+g*g-2.*g*cosine; return (1.-g*g)/(12.566370614*k*sqrt(k)); }
+AirPath airWeather(float2 pixel,float depth) {
+    uint at=airPart(AIR_WEATHER);
+    float4 ambient=airWord(at);
+    WeatherAirFrame w;
+    w.layer=airWord(at+10u); w.fall=airWord(at+12u); w.dust=airWord(at+14u); w.more=airWord(at+16u);
+    if(frame.finishBloom.w>=4.) pixel-=frame.jitter.xy*frame.screen.xy;
+    float2 ndc=pixel*frame.screen.zw*float2(2.,-2.)+float2(-1.,1.);
+    float3 across=airWord(at+6u).xyz*ndc.x+airWord(at+8u).xyz*ndc.y, eye=airWord(at+2u).xyz, ray=airWord(at+4u).xyz;
+    if(ambient.w>0.) eye+=across; else ray+=across;
+    float stretch=length(ray);
+    ray/=stretch;
+    float from=w.more.w*stretch, to=min(1e6,depth*stretch);
+    AirPath path;
+    path.light=0;
+    path.left=1.;
+    if(to<=from) return path;
+    float4 depths=weatherDepths(w,eye.y,ray.y,from,to);
+    float sum=dot(depths,float4(1.));
+    if(sum<=0.) return path;
+    float gone=sum<1e-3?sum:1.-exp(-sum), cosine=dot(ray,frame.direction.xyz);
+    float4 glow=float4(airForward(cosine,WEATHER_FORWARD.x),airForward(cosine,WEATHER_FORWARD.y),
+                       airForward(cosine,WEATHER_FORWARD.z),airForward(cosine,WEATHER_FORWARD.w));
+    // The first light layer is that of the air. See airSun.
+    float3 sun=(uint(max(frame.radiance.w-1.,0.))&1u)!=0u?float3(0.):frame.radiance.rgb;
+    [branch] if((fogVolume[0].x&4u)!=0u) sun*=cloudSun(eye+ray*min(to,from+150.),airPart(AIR_CLOUDS));
+    float4 even=depths/sum;
+    float3 white=1.-(1.-w.dust.rgb)*even.w;
+    path.light=(sun*dot(even,glow)+ambient.rgb)*white*(gone*frame.reserved[1].x);
+    path.left=1.-gone;
+    return path;
+}
+// Weather and fog as far as `depth`: light, and what is left of what is behind. Both lie low and near, so they dim the
+// light of the long way behind them and of clouds.
+float4 airNear(float2 pixel,float depth) {
+    float4 near=float4(0,0,0,1);
+    [branch] if(airWeathers()) {
+        AirPath weather=airWeather(pixel,depth);
+        near=float4(weather.light,weather.left.x);
+    }
+    [branch] if((fogVolume[0].x&1u)!=0u) { // Nearer yet.
+        float4 fog=fogIntegrated(pixel,depth);
+        near=float4(fog.rgb+fog.a*near.rgb,fog.a*near.a);
+    }
+    return near;
+}
 // Everything between the eye and a point at axial view depth `depth` metres seen through `pixel`.
 AirPath airPath(float2 pixel,float depth) {
     uint parts=fogVolume[0].x;
@@ -130,41 +222,17 @@ AirPath airPath(float2 pixel,float depth) {
     path.light=0;
     path.left=1.;
     [branch] if((parts&2u)!=0u) path=airClear(pixel,depth);
-    // Fog lies near the eye, so it dims the light of the long way behind it.
-    [branch] if((parts&1u)!=0u) {
-        float4 fog=fogIntegrated(pixel,depth);
-        path.light=fog.rgb+fog.a*path.light;
-        path.left*=fog.a;
+    [branch] if((parts&33u)!=0u) {
+        float4 near=airNear(pixel,depth);
+        path.light=near.rgb+near.a*path.light;
+        path.left*=near.a;
     }
     return path;
 }
 
-// What the clouds leave of the sun at a place, AIR_CLOUDS. A map of n x n texels that looks along the light onto the
-// level `y`. Its header: middle x and z in metres, 1/width in 1/metres, y, texels along a side, share of the sun
-// outside the map, then two unused words. A texel: share of the sun below the clouds, how many metres above
-// `y` the shadow begins and where it is complete, 0.
-float airCloudShadow(float3 p,float3 toLight) {
-    uint at=airPart(AIR_CLOUDS);
-    float4 h=float4(asfloat(fogVolume[at]),asfloat(fogVolume[at+1u]));
-    uint2 g=fogVolume[at+2u];
-    float n=float(g.x), outside=asfloat(g.y);
-    float2 q=p.xz+toLight.xz*((h.w-p.y)/max(.02,toLight.y));
-    float2 uv=(q-h.xy)*h.z+.5;
-    float edge=saturate(16.*(.5-max(abs(uv.x-.5),abs(uv.y-.5)))); // Fades to the mean at its border.
-    if(edge<=0.) return outside;
-    float2 xy=clamp(uv*n-.5,0.,n-1.);
-    uint2 a=uint2(xy);
-    uint2 b=min(a+1u,g.x-1u);
-    float2 f=xy-float2(a);
-    uint from=at+4u;
-    float4 t=lerp(lerp(fogUnpack(fogVolume[from+a.x+g.x*a.y]),fogUnpack(fogVolume[from+b.x+g.x*a.y]),f.x),
-                  lerp(fogUnpack(fogVolume[from+a.x+g.x*b.y]),fogUnpack(fogVolume[from+b.x+g.x*b.y]),f.x),f.y);
-    float inside=saturate((t.y+h.w-p.y)/max(1.,t.y-t.z));
-    return lerp(outside,lerp(1.,t.x,inside),edge);
-}
 // 1 where there are no clouds.
 float airSunShare(float3 p) {
-    [branch] if((fogVolume[0].x&4u)!=0u) return airCloudShadow(p,frame.direction.xyz);
+    [branch] if((fogVolume[0].x&4u)!=0u) return cloudSun(p,airPart(AIR_CLOUDS));
     return 1.;
 }
 #endif

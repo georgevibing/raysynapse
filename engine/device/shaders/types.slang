@@ -14,6 +14,7 @@ uint lightLayers(Instance a) { return uint(abs(a.emissive.w))&0xffffu; }
 bool cutsAway(Instance a) { return (uint(abs(a.emissive.w))&65536u)!=0u; }
 // Scene::deform has the draw: a skinned body or something else that changes its shape. The bit above that.
 bool bends(Instance a) { return (uint(abs(a.emissive.w))&131072u)!=0u; }
+bool weathers(Instance a) { return (uint(abs(a.emissive.w))&262144u)==0u; }
 // `word` is zero or one more than the layers the sun leaves out. See gpu::detail::layerWord.
 bool sunReaches(float word,Instance a) { return word<=1. || (lightLayers(a)&~(uint(word)-1u))!=0u; }
 #ifdef CLUSTERS // Read from buffers. The WGSL target takes every semantic for a vertex attribute.

@@ -127,7 +127,18 @@ inline double fogExtinction(const Fog& fog, glm::dvec3 p) {
     return sum;
 }
 
-// Constants of the fog passes for one view and frame. 512 bytes, as fog.slang lays them out.
+// What the weather puts into the air, per metre. Constants of weather-air.slang, filled in by weather.hpp. All zero is
+// dry and clear.
+struct alignas(16) WeatherAirFrame {
+    glm::vec4 layer{0}; // Extinction of the fog, y of its top, 1 / the metres over which it thins, extinction of haze.
+    glm::vec4 fall{0};  // Extinction of rain and of snow, then the metres from the eye between which it takes over from the streaks.
+    glm::vec4 dust{0};  // Share that dust scatters, extinction.
+    glm::vec4 more{0};  // y of the ground of haze and dust, 1 / their height, y from which it rains or snows, metres along the view before which the froxels hold all of this.
+    bool operator==(const WeatherAirFrame&) const = default;
+};
+static_assert(sizeof(WeatherAirFrame) == 64);
+
+// Constants of the fog passes for one view and frame. 576 bytes, as fog.slang lays them out.
 struct alignas(16) FogFrame {
     glm::vec4 grid;       // Froxels across, down and deep, then the tile in pixels.
     glm::vec4 depth;      // Pivot k, 1 / log(1 + D/k), D in metres, 1 for an orthographic view.
@@ -143,8 +154,9 @@ struct alignas(16) FogFrame {
     glm::vec4 ambient;    // Lighting::ambient plus the environment mean, in radiance, then the ratio of this gain to the history's.
     glm::vec4 shapes;     // Volume count, bit mask of spheres, frame index, AirTable::bits.
     std::array<glm::vec4, 2 * maxFogVolumes> volumes; // Centre and extinction, size and falloff.
+    WeatherAirFrame weather; // Read where its last value is above zero.
 };
-static_assert(sizeof(FogFrame) == 512);
+static_assert(sizeof(FogFrame) == 576);
 
 // Froxel counts for a view of width x height pixels.
 inline glm::uvec3 fogGrid(unsigned width, unsigned height, unsigned tile, unsigned slices) {
@@ -262,7 +274,8 @@ enum class AirPart : unsigned {
     clear,   // The air between the camera and a surface, for one view.
     clouds,  // What clouds leave of the sun around the camera.
     shelter, // Heights of what keeps rain and snow away from the ground around the camera.
-    ground   // How wet the ground is, its puddles and its snow.
+    ground,  // How wet the ground is, its puddles and its snow.
+    weather  // Rain, snow, dust and a layer of fog in the air beyond the froxels.
 };
 inline constexpr std::size_t airParts = 8; // Room in the header.
 // Where the parts lie in the volume of a view, in elements of 8 bytes.

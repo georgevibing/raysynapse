@@ -64,8 +64,9 @@ SkyResult psOpenSky(SkyVarying i) {
     float3 light=skyLight(view,haze,around,d,h);
     float3 behind=sunDisc(through,smooth,d,h,pixel)+moonDisc(through,smooth,d,h,pixel);
     [branch] if(sky.stars[1].w>0.) {
-        behind+=nightAir(through,smooth,d,h);
-        if(dot(d,sky.moon.xyz)<cos(sky.moon.w)) behind+=milkyWay(galaxy,through,smooth,d,h); // The moon hides it.
+        float3 clear=nightClear(through,smooth,d,h);
+        behind+=nightAir(clear,d,h);
+        if(dot(d,sky.moon.xyz)<cos(sky.moon.w)) behind+=milkyWay(galaxy,smooth,clear,d,h); // The moon hides it.
     }
     light=skyColour(light+behind*sky.clock.w)*frame.reserved[1].w;
     SkyResult o;

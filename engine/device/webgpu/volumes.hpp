@@ -75,10 +75,10 @@ class VolumePass {
                                              .texture = {.sampleType = TextureSampleType::Depth, .viewDimension = TextureViewDimension::e2DArray}};
             const BindGroupLayoutEntry compare{.binding = 9, .visibility = CS, .sampler = {.type = SamplerBindingType::Comparison}};
             lightLayout = make({constant(0, CS, false), picture(3, CS, false), data(5, CS), data(7, CS), atlas, compare, constant(13, CS),
-                                cells(14, CS), smooth(15, CS), data(16, CS), writes(17, HDR), writes(18, HDR)});
+                                cells(14, CS), smooth(15, CS), data(16, CS), writes(17, HDR), writes(18, HDR), data(19, CS)});
         } else {
             lightLayout = make({constant(0, CS, false), picture(3, CS, false), data(5, CS), constant(13, CS), cells(14, CS), smooth(15, CS),
-                                data(16, CS), writes(17, HDR), writes(18, HDR)});
+                                data(16, CS), writes(17, HDR), writes(18, HDR), data(19, CS)});
         }
         layerLayout = make({constant(13, FS), picture(14, FS, false, many)});
         sceneLayout = make({picture(14, FS, false, many)});
@@ -171,6 +171,7 @@ class VolumePass {
 
     struct Inputs {
         wgpu::Buffer frame, lights, pageTable;
+        wgpu::Buffer clouds; // What clouds leave of the sun, or empty.
         wgpu::TextureView sunMap, pageAtlas;
         wgpu::Sampler pageCompare;
     };
@@ -264,7 +265,8 @@ class VolumePass {
                                                       {.binding = 5, .buffer = in.lights}, view(13),
                                                       {.binding = 14, .textureView = s.gas[s.now].view}, {.binding = 15, .sampler = linear},
                                                       {.binding = 16, .buffer = s.flames}, {.binding = 17, .textureView = s.light[0].view},
-                                                      {.binding = 18, .textureView = s.light[1].view}};
+                                                      {.binding = 18, .textureView = s.light[1].view},
+                                                      {.binding = 19, .buffer = in.clouds ? in.clouds : noFog}};
             if (paged) {
                 entries.push_back({.binding = 7, .buffer = in.pageTable});
                 entries.push_back({.binding = 8, .textureView = in.pageAtlas});

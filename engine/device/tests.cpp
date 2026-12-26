@@ -619,12 +619,12 @@ void cameraVersions() {
     table[source + 4] = 1;
     table[source + 12 + 19] = table[source + 12 + stride + 19] = 1;
     const auto parts = [&](auto&& change, bool bodies = false, bool lamps = false, bool coats = false, bool fog = false,
-                           bool probes = false) {
+                           bool probes = false, bool weather = false) {
         auto frame = still;
         auto words = table;
         change(frame, words);
         const std::span<const uint32_t> pages = words;
-        return cameraParts(frame, &pages, bodies, lamps, coats, fog, probes);
+        return cameraParts(frame, &pages, bodies, lamps, coats, fog, probes, weather);
     };
     const auto one = [&](auto&& change) { return parts([&](Constants& f, std::vector<uint32_t>&) { change(f); }); };
     const auto listed = [&](auto&& change) { return parts([&](Constants&, std::vector<uint32_t>& w) { change(w); }); };
@@ -660,6 +660,9 @@ void cameraVersions() {
     require(parts([](auto&, auto&) {}, false, false, true) == PART_COATS, "A surface with a clear coat or grain");
     require(parts([](auto&, auto&) {}, false, false, false, true) == PART_EFFECTS, "Volumetric fog");
     require(parts([](auto&, auto&) {}, false, false, false, false, true) == PART_PROBES, "Probe light");
+    require(parts([](auto&, auto&) {}, false, false, false, false, false, true) == PART_WEATHER, "Wet or snowy ground");
+    require((PART_ALL & PART_WEATHER) == 0 && (surfaceParts(PART_WEATHER) & PART_WEATHER) && (layerParts(PART_WEATHER, 10) & PART_WEATHER),
+            "A dry frame never has the weather, and a wet one shows it in reflections and layers");
     require(one([](auto& f) { f.finishBloom.w = 4; }) == PART_DETAIL && one([](auto& f) { f.finishBloom.w = 3; }) == 0,
             "A view that rebuilds fine detail");
     for (float width : {1.f, -1.f, -2.f})
@@ -2852,12 +2855,14 @@ void cutaways() {
     for (const std::uint32_t layers : {0u, 1u, 0x8000u, 0xffffu})
         for (const bool reflects : {false, true})
             for (const bool cut : {false, true})
-                for (const bool bends : {false, true}) {
-                    const float word = render::detail::packLayers(layers, reflects, cut, bends);
-                    require((std::uint32_t(std::abs(word)) & 0xffff) == layers && (word > 0) == reflects &&
-                                render::detail::packedCutaway(word) == cut && render::detail::packedBends(word) == bends,
-                            "Layers, reflections and the marks do not disturb one another");
-                }
+                for (const bool bends : {false, true})
+                    for (const bool weathers : {false, true}) {
+                        const float word = render::detail::packLayers(layers, reflects, cut, bends, weathers);
+                        require((std::uint32_t(std::abs(word)) & 0xffff) == layers && (word > 0) == reflects &&
+                                    render::detail::packedCutaway(word) == cut && render::detail::packedBends(word) == bends &&
+                                    render::detail::packedWeathers(word) == weathers,
+                                "Layers, reflections and the marks do not disturb one another");
+                    }
     std::vector<render::Instance> instances(3);
     instances[1].surface.w = .5f;
     instances[2].emissive.w = render::detail::packLayers(1, true, true);

@@ -278,6 +278,7 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
 #if defined(PHOTOMETRIC) && !defined(ATMOSPHERE) && !defined(RAY)
 #define VOLUME_FOG 1
 #include "fog.slang"
+#include "weather-surface.slang"
 #endif
 #ifdef REFLECT
 // Pack octahedral directions at ten bits per axis and split the nine-bit
@@ -702,6 +703,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     // Estimate the triangle plane while derivatives are still uniform.
     float3 facePlane=cross(ddx(i.position),ddy(i.position));
+#ifdef VOLUME_FOG
+    float footprint=length(fwidth(i.position)); // Metres in a pixel, for the weather.
+#endif
     bool parallel=holds(PART_RARE) && parallelProjection();
     float3 v=unit(frame.eyeTime.xyz-i.position);
     float axialDepth=i.viewDepth;
@@ -755,6 +759,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // What is seen through anyway thins out evenly.
     [branch] if(a.surface.w<0) s.base.a*=1-cutawayAt(a,i.position);
     else if(cutawayHole(a,i.position,i.clip.xy,1./512.)) discard;
+#endif
+// A host shader that defines OWN_WEATHER calls groundCover itself, or leaves the weather out.
+#if defined(VOLUME_FOG) && !defined(OWN_WEATHER)
+#ifdef LOBES
+    [branch] if(holds(PART_WEATHER) && a.detail.w==0. && s.lobe.hair<=0. && s.lobe.iris<=0. && weathers(a) && airHas(AIR_GROUND))
+#else
+    [branch] if(holds(PART_WEATHER) && a.detail.w==0. && weathers(a) && airHas(AIR_GROUND))
+#endif
+        weatherSurface(s,a,i.position,unit(i.normal)*(front?1.:-1.),i.uv,tint.rgb*a.base.rgb,footprint);
 #endif
 #ifdef REFLECT
     bool currentReflection=false;

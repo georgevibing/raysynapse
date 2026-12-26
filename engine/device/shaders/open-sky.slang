@@ -24,8 +24,7 @@ struct SkyFrame {
     float4 hazeLoss;  // Extinction at the sea, per kilometre. w: how strongly it scatters forward, the mean cosine.
     float4 ozone;     // Absorption at its densest, per kilometre. w: height of that place.
     float4 ground;    // Share of light that the ground returns. w: radius of the planet.
-    float4 shell;     // Thickness of the air, half the thickness of the ozone, kilometres of the distance grid, strip of the
-                      // milky way in work.
+    float4 shell;     // Thickness of the air, half the thickness of the ozone, kilometres of the distance grid, unused.
     float4 stars[3];  // Rows that turn a direction to that of the star map. w: light of a star of magnitude 0, radiance
                       // of the glow of the night overhead, radiance of the brightest parts of the milky way.
     float4 droplets;  // How haze scatters: forwardness of its wide lobe and of its narrow one, how much the narrow one
@@ -33,6 +32,7 @@ struct SkyFrame {
     float4 layers;    // Kilometres where the haze ends, 1/depth of that edge, haze in the free air above as a share of
                       // that at the sea, scattering of the thin dust 20 km up per kilometre.
     float4 colour[3]; // Rows from light at the three wavelengths to the colours of the scene.
+    float4 work;      // Strip of the milky way that is drawn, first of the 4 parts of repeated scattering, how many.
 };
 // The programs of the camera have their own constants in the first group, so there the sky has the second.
 #ifdef SKY_SECOND
@@ -180,6 +180,18 @@ float3 skyRay(float2 pixel) {
 float3 skyStart(float2 pixel) {
     float2 ndc=float2(2.,-2.)*(pixel*sky.screen.zw)+float2(-1.,1.);
     return sky.forward.w>0. ? sky.right.xyz*ndc.x+sky.up.xyz*ndc.y : float3(0);
+}
+// The whole sky in one square, up in the middle and down at its corners. skyUnfold takes the middle of a texel.
+float2 skyFold(float3 d) {
+    float2 p=d.xz/(abs(d.x)+abs(d.y)+abs(d.z));
+    if(d.y<0.) p=(1.-abs(p.yx))*float2(p.x<0. ? -1. : 1.,p.y<0. ? -1. : 1.);
+    return .5*p+.5;
+}
+float3 skyUnfold(float2 uv) {
+    float2 p=2.*uv-1.;
+    float3 d=float3(p.x,1.-abs(p.x)-abs(p.y),p.y);
+    if(d.y<0.) d.xz=(1.-abs(p.yx))*float2(p.x<0. ? -1. : 1.,p.y<0. ? -1. : 1.);
+    return normalize(d);
 }
 // Light at the three wavelengths in the colours of the scene. Called once, where light leaves the passes of the sky.
 // The reddest light of a sunset lies outside of what red, green and blue can mix. It keeps its brightness and hue.
