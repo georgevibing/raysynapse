@@ -7,7 +7,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Added
 
 - [Commands for you and your AI agent](docs/agents.md) in the npm package. `npx raysynapse new` makes a small game that already looks good. `shot` plays a page without a window, takes pictures and names errors, things that float and pictures without contrast. `docs` searches the guides and every setting offline. `model` measures a model file, and `init` tells the agents of a project about all this.
-- [TypeScript recipes](docs/typescript-recipes.md), each one played by a test: glowing signs, wet streets, shapes, textures and sounds made in code, a first-person camera, picking and menus.
+- [TypeScript recipes](docs/typescript-recipes.md), each one played by a test: glowing signs, soft beams of light, wet streets, shapes, textures and sounds made in code, a first-person camera, picking and menus.
 - [Make it look good](docs/look.md), ten steps and eight looks from golden hour to fog. The starter of the npm package has them in `src/look.ts`.
 - `./dev check` and `./dev shot` say what a picture is like: `light` has its brightness in numbers and `hints` what looks wrong. See [command output](docs/agent-json.md).
 - [Ray-traced shadows](docs/ray-traced-shadows.md) for the sun and up to four lamps, on Windows with a card that can trace rays. They have the exact shape of what throws them, down to the holes in a leaf, and edges that grow softer with distance. `Quality::rayShadows` reserves them and `Effects::rayShadows` draws them. Everywhere else the same request draws the shadow maps, and `Pipeline::rayShadows()` says why.

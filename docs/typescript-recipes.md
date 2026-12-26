@@ -33,9 +33,9 @@ Every call, so that you need not read the files:
 | `.lathe([[radius, height], …], paint, sides = 24)` | A line turned around the vertical axis: pots, columns, domes, cones |
 | `.tube([[x, y, z], …], radius, paint, sides = 8)` | A bar along points. One radius, or one for each point |
 | `.blob(radius, paint, { rough = 0.2, seed = 0, detail = 14 })` | A stone, a bush, a cloud, a body. The radius is one number or three |
-| `.leaves(radius, count, size, paint, seed = 1)` | A crown of single leaves. Give the material `doubleSided` |
+| `.leaves(radius, count, size, paint, seed = 1)` | A crown of single leaves. Leave `doubleSided` off, both sides are there already |
 | `.sheet(columns, rows, (u, v) => [x, y, z], paint)` | Any surface: ground, water, cloth, sails |
-| `.card([a, b, c, d], normal, paint)` | One flat piece with four corners |
+| `.card([a, b, c, d], normal, paint)` | One flat piece with four corners and the light of `normal` on both sides |
 | `.at({ at, yaw, pitch, roll, scale }, () => …)` | Everything made inside stands there. Can be nested |
 | `.model(renderer, name, material?)` | The finished model, for `spawn` |
 | `hex('#b9ab94', times = 1)`, `mix(a, b, share)` | Linear colours |
@@ -87,6 +87,35 @@ neon.glow = [0.5, 0, 0.1]; // More light for this copy alone, for example while 
 ```
 
 For a picture on a screen use `unlit: true` and `setTexture` with an image, a canvas or a video.
+
+## Show the beam of a lamp
+
+For a lighthouse, a torch, a headlight or a stage. A cone looks solid, because its edge is as bright as its middle. This flat strip fades to every side and always turns towards the camera.
+
+```ts
+const lamp = { from: [0, 3, -1], to: [5, 0.4, 1], near: 0.12, far: 1.5, colour: [1, 0.8, 0.5], strength: 0.55 };
+const columns = 16, rows = 24, places = new Float32Array((columns + 1) * (rows + 1) * 3), colours: number[] = [], indices: number[] = [];
+for (let row = 0; row <= rows; ++row) for (let column = 0; column <= columns; ++column) {
+  const across = (column / columns) * 2 - 1, along = row / rows, here = row * (columns + 1) + column;
+  colours.push(...lamp.colour, lamp.strength * (1 - across ** 2) ** 2 * (1 - along) ** 1.5);
+  if (row < rows && column < columns) indices.push(here, here + 1, here + columns + 1, here + 1, here + columns + 2, here + columns + 1);
+}
+const aim = (): Float32Array => {
+  const { from, to, near, far } = lamp, eye = renderer.camera.position.toArray(), way = to.map((value, i) => value - from[i]!), look = eye.map((value, i) => value - from[i]!);
+  const side = [way[1]! * look[2]! - way[2]! * look[1]!, way[2]! * look[0]! - way[0]! * look[2]!, way[0]! * look[1]! - way[1]! * look[0]!], length = Math.hypot(...side) || 1;
+  for (let i = 0; i < places.length; ++i) {
+    const vertex = Math.floor(i / 3), along = Math.floor(vertex / (columns + 1)) / rows, across = ((vertex % (columns + 1)) / columns) * 2 - 1;
+    places[i] = from[i % 3]! + way[i % 3]! * along + (side[i % 3]! / length) * across * (near + (far - near) * along);
+  }
+  return places;
+};
+const beam = renderer.createMesh({ name: 'beam', positions: aim(), colours, indices, material: { unlit: true, blend: true, doubleSided: true } });
+renderer.spawn(beam, { pickable: false });
+renderer.addLight({ position: [0, 3, -1], direction: [5, -2.6, 2], intensity: [60, 48, 30], range: 12, outer: 0.28, inner: 0.1 });
+renderer.start(() => beam.reshape(aim())); // Change lamp.to to turn it.
+```
+
+Two or three beams at `strength` 0.3 to 0.6 look like light in haze. More looks like plastic. In [fog](fog.md) every lamp draws its own beam, at a higher cost.
 
 ## Wet ground, puddles and mirrors
 

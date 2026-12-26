@@ -31,7 +31,7 @@ It draws with WebGPU only. Every option is typed, and an error says what to chan
 | Path | What it holds |
 | --- | --- |
 | `docs/guide.md` | How to use every part, with code, and what each level draws |
-| `docs/recipes.md` | A table of every call that makes shapes and textures, then glowing signs, wet streets, first person, picking, sounds from code and more |
+| `docs/recipes.md` | A table of every call that makes shapes and textures, then glowing signs, soft beams, wet streets, first person, picking, sounds from code and more |
 | `docs/look.md` | How to make it look good, and which look to start from |
 | `docs/settings/*.md` | Every setting and method in one line each, with defaults. They say what `dist/*.d.ts` says in a third of the length |
 | `template/src/*.ts` | The starter. `scene.ts` and `main.ts` show how it goes together. You need not read `build.ts`, `textures.ts` and `sky.ts`: the recipes list their calls |

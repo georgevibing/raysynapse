@@ -156,11 +156,11 @@ export class Build {
     return this;
   }
 
-  /** Four corners with a normal of your choice, for leaves and grass. Give the material doubleSided. */
+  /** Four corners with a normal of your choice, for leaves and grass. Both sides are drawn and take the light of that normal. A `doubleSided` material would turn it around on the back, and half of the leaves would be black. */
   card(corners: readonly [Three, Three, Three, Three], normal: Three, paint: Paint | readonly [Three, Three, Three, Three]): this {
     const each = Array.isArray(paint) && Array.isArray(paint[0]) ? (paint as unknown as Three[]) : null;
     const [a, b, c, d] = corners.map((corner, i) => this.#vertex(corner, normal, i === 1 || i === 2 ? 1 : 0, i > 1 ? 1 : 0, each ? each[i]! : (paint as Paint)));
-    this.#quad(a!, b!, c!, d!);
+    this.#quad(a!, b!, c!, d!), this.#quad(a!, d!, c!, b!);
     return this;
   }
 
