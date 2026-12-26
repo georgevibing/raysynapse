@@ -169,8 +169,11 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             // dark side. A ball turns the same at all three distances.
             float3 inAir=q+cloudAnchor(); float wide=max(.3,2.*at);
             float slope=.45*fine+.35*middle+.2*clamp((cloudGap(inAir+lamp.toLight.xyz*wide)-cloudGap(inAir))/wide,-1.,1.);
-            float4 beyond=cloudDepths(depths,q+lamp.toLight.xyz*at), around=cloudDepths(depths,q);
-            float own=deep+beyond.x, all=max(own,beyond.x+beyond.y);
+            // The wide texels of far clouds would mix the dark inside into a surface that light grazes. What is seen
+            // faces the eye, so a place beside the light's way and nearer to the eye is out of the body.
+            float3 aside=1.6*max(0.,cloudDepthsWidth(q)-.375)*(c*lamp.toLight.xyz-d);
+            float4 beyond=cloudDepths(depths,q+lamp.toLight.xyz*at+aside), around=cloudDepths(depths,q);
+            float own=deep+beyond.x, all=max(own,around.x+around.y);
             float k=saturate((q.y-l.x)/(l.y-l.x));
             float tilt=clamp(((sky.ground.w+h)*lamp.toLight.y+s*c)/(sky.ground.w+q.y),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w)*beyond.w;
