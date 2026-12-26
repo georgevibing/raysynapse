@@ -270,14 +270,15 @@ CloudHere cloudAt(float3 p,float width) {
     float2 rough=cloudBillows(air,max(0.,log2(width/.0125)));
     float large=cloudCrease(rough.r-.5), curl=rough.g;
     if(push>.01 && gap>-.4-push) gap=cloudGap(air+push*cloudWaves(air));
-    if(vast>0.) { // Billows of 700 to 200 m carry the form. The smaller ones stand on their crests, and only where it boils.
+    if(vast>0.) { // Billows of 700 to 200 m carry the form. Heads of 400 to 100 m stand on them everywhere, the largest on their
+        // crests and where it boils. In the shade only the creases between heads show that there is a cloud.
         form=cloudCrease(cloudNoise.SampleLevel(wrap,float3(air.xz,rise)/(CLOUD_UNIT/9.),max(0.,log2(width/.0208))).r-.5,9.);
         gap-=.75*vast*cloud.matter.w*smoothstep(0.,.3,up)*saturate(1.-gap/.4)*form;
-        crest=lerp(1.,saturate(.5+2.5*form)*lerp(.45,1.,cloudBoils(air)),vast);
+        crest=lerp(1.,1.3*lerp(.65,1.,saturate(.5+2.5*form))*lerp(.75,1.,cloudBoils(air)),vast); large=lerp(large,cloudCrease(rough.r-.5,1.5),vast);
     }
     if(gap>CLOUD_FRINGE) { o.gap=min(gap,anvil); return o; }
     gap-=(2.*CLOUD_BILLOW*cloudUneven(up,inner,lerp(.8,.4,high.y))*cloud.matter.w+1.2*push)*crest*saturate(1.-gap/CLOUD_FRINGE)*large;
-    o.gap=gap;
+    o.gap=gap; o.fold=saturate(.5+2.*form+.8*large*crest);
     if(gap<CLOUD_DETAIL && vast<=0.) {
         // Turned against the maps and against each other, and still repeating after CLOUD_UNIT.
         float3 q=float3(.6*air.x-.8*air.z,.8*air.x+.6*air.z,rise);
@@ -291,9 +292,8 @@ CloudHere cloudAt(float3 p,float width) {
             lump+=.9*k*cloudCrease(m.r-.5)*saturate(1.+2.*lump); curl+=.4*k*(m.g-.5);
         }
         o.gap-=2.*CLOUD_DETAIL*uneven*(cloud.reach.w>0. ? slight : 1.)*saturate(1.-gap/.05)*crowd*lump;
-        o.fold+=.7*crowd*lump;
+        o.fold=saturate(o.fold+crowd*lump);
     }
-    o.fold=saturate(.5+1.4*o.fold);
     // Where a cloud grows, at its top, the edge is a surface. Its sides thin out in strands over some tens of metres.
     // Where it dissolves, and a little at its base, wisps reach far in, and each of them has an edge of its own.
     soft=lerp(soft,.6*stormy.y,vast);
