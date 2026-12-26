@@ -255,7 +255,7 @@ if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CH
 endif()
 
 # Rain, snow and wet ground in a street: kit-check-weather (weather.cpp), a small player of its own.
-if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
+if(COMMAND engine_stage_weather AND NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
     set(weatherFolder "${CMAKE_CURRENT_BINARY_DIR}/weather-player")
     add_executable(kit-check-weather weather.cpp)
     set_target_properties(kit-check-weather PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${weatherFolder}")
