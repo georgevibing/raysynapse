@@ -107,6 +107,18 @@ window.ready = (async () => {
             read.unmap();
             return [sent - start, Number(to - from) / 1e6];
         };
+        // Milliseconds from one frame to the next on the way there and back, as fast as they go with at most three on their
+        // way to the graphics card. Whatever is slowest, the script, the browser or the card, holds the others up.
+        window.denseFlow = async (shot, frames) => {
+            const waiting = [], start = performance.now();
+            for (let i = 0; i < 2 * frames; ++i) {
+                checked(mod._denseDraw(shot, i < frames ? i : 2 * frames - 1 - i, 0));
+                waiting.push(gpu.queue.onSubmittedWorkDone());
+                if (waiting.length === 3) await waiting.shift();
+            }
+            await Promise.all(waiting);
+            return (performance.now() - start) / (2 * frames);
+        };
         // What one compute pass of the renderer takes by itself, by its label. Null without such a pass.
         const inside = gpu.createQuerySet({type: 'timestamp', count: 2});
         const begin = GPUCommandEncoder.prototype.beginComputePass;

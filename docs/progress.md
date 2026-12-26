@@ -53,7 +53,7 @@ So a frame takes 4 to 10% less time in the town, 6 to 33% less on the scan and 3
 
 **Still from the old clock, not repeated yet.** The whole frames in Chromium of [sun shadows into the distance](#sun-shadows-into-the-distance), of [contact shadows from lamps](#contact-shadows-from-lamps) and of [a live view in the HUD](#show-a-live-view-in-the-hud), whose own script had the same fault. They compare a frame with nearly the same frame, so the wait is in both numbers. The rule that lets the test for hidden objects rest in a browser also came from the old clock. It was not tuned again.
 
-**Try it.** `dense-web.mjs --time`, once also with `--reverse`, as [described here](../examples/kit-check/reference/README.md#dense-scenes).
+**Try it.** `dense-web.mjs --time`, with `--flow` for the time from frame to frame and once also with `--reverse`, as [described here](../examples/kit-check/reference/README.md#dense-scenes).
 
 ## Release alpha 10
 
