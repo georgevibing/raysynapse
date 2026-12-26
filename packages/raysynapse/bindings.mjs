@@ -63,6 +63,7 @@ export const structs = [
   { name: 'SkyHighClouds', cpp: 'engine::render::SkyHighClouds', file: highClouds, lists: { trails: true } },
   { name: 'SkyTrail', cpp: 'engine::render::SkyTrail', file: highClouds },
   { name: 'SkyLook', cpp: 'engine::render::SkyLook', file: 'engine/render/sky-look.hpp' },
+  { name: 'LightningLook', cpp: 'engine::render::LightningLook', file: 'engine/render/lightning-look.hpp' },
   { name: 'Weather', cpp: 'engine::render::Weather', file: weather },
   { name: 'GroundWater', cpp: 'engine::render::GroundWater', file: weather },
   { name: 'WeatherLook', cpp: 'engine::gpu::WeatherLook', file: 'engine/device/weather.hpp' },
