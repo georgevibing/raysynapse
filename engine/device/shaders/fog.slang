@@ -12,6 +12,8 @@ static const uint AIR_FAR=0u;     // The clear air between the camera and a surf
 static const uint AIR_CLOUDS=1u;  // What clouds leave of the sun around the camera.
 static const uint AIR_SHELTER=2u; // Heights of what keeps rain and snow away from the ground around the camera.
 static const uint AIR_GROUND=3u;  // How wet the ground is, its puddles and its snow.
+static const uint AIR_WEATHER=4u; // Rain, snow, dust and a layer of fog in the air beyond the froxels.
+#include "weather-air.slang"
 
 float fogCoordinate(float depth,float k,float inverseLog) {
     return log(1.+max(0.,depth)/k)*inverseLog;
@@ -51,7 +53,7 @@ static const uint CLOUD_HEADER=6u;
 
 #define AIR_DATA fogVolume
 // Whether something in the air lies in front of surfaces.
-bool fogOn() { return (fogVolume[0].x&3u)!=0u; }
+bool fogOn() { return (fogVolume[0].x&35u)!=0u; }
 #endif
 
 // A pass that has the volume, or the map of cloud shadow alone, under another name says so in AIR_DATA.
@@ -157,6 +159,62 @@ AirPath airClear(float2 pixel,float depth) {
     path.left=lerp(path.left,far.left,w);
     return path;
 }
+// Whether this program shows the weather in the air. The cameras of surfaces leave it out while there is none.
+bool airWeathers() {
+#ifdef TRANSPORT
+    if(!holds(PART_WEATHER)) return false;
+#endif
+    return (fogVolume[0].x&32u)!=0u;
+}
+// The weather in the air as far as `depth` metres of axial depth, from where the froxels end, AIR_WEATHER. The part is
+// gpu::detail::WeatherMediumFrame: light from everywhere, 1 for a parallel view, the eye, its axes, WeatherAirFrame.
+float4 airWord(uint at) { return float4(asfloat(fogVolume[at]),asfloat(fogVolume[at+1u])); }
+float airForward(float cosine,float g) { float k=1.+g*g-2.*g*cosine; return (1.-g*g)/(12.566370614*k*sqrt(k)); }
+AirPath airWeather(float2 pixel,float depth) {
+    uint at=airPart(AIR_WEATHER);
+    float4 ambient=airWord(at);
+    WeatherAirFrame w;
+    w.layer=airWord(at+10u); w.fall=airWord(at+12u); w.dust=airWord(at+14u); w.more=airWord(at+16u);
+    if(frame.finishBloom.w>=4.) pixel-=frame.jitter.xy*frame.screen.xy;
+    float2 ndc=pixel*frame.screen.zw*float2(2.,-2.)+float2(-1.,1.);
+    float3 across=airWord(at+6u).xyz*ndc.x+airWord(at+8u).xyz*ndc.y, eye=airWord(at+2u).xyz, ray=airWord(at+4u).xyz;
+    if(ambient.w>0.) eye+=across; else ray+=across;
+    float stretch=length(ray);
+    ray/=stretch;
+    float from=w.more.w*stretch, to=min(1e6,depth*stretch);
+    AirPath path;
+    path.light=0;
+    path.left=1.;
+    if(to<=from) return path;
+    float4 depths=weatherDepths(w,eye.y,ray.y,from,to);
+    float sum=dot(depths,float4(1.));
+    if(sum<=0.) return path;
+    float gone=sum<1e-3?sum:1.-exp(-sum), cosine=dot(ray,frame.direction.xyz);
+    float4 glow=float4(airForward(cosine,WEATHER_FORWARD.x),airForward(cosine,WEATHER_FORWARD.y),
+                       airForward(cosine,WEATHER_FORWARD.z),airForward(cosine,WEATHER_FORWARD.w));
+    // The first light layer is that of the air. See airSun.
+    float3 sun=(uint(max(frame.radiance.w-1.,0.))&1u)!=0u?float3(0.):frame.radiance.rgb;
+    [branch] if((fogVolume[0].x&4u)!=0u) sun*=cloudSun(eye+ray*min(to,from+150.),airPart(AIR_CLOUDS));
+    float4 even=depths/sum;
+    float3 white=1.-(1.-w.dust.rgb)*even.w;
+    path.light=(sun*dot(even,glow)+ambient.rgb)*white*(gone*frame.reserved[1].x);
+    path.left=1.-gone;
+    return path;
+}
+// Weather and fog as far as `depth`: light, and what is left of what is behind. Both lie low and near, so they dim the
+// light of the long way behind them and of clouds.
+float4 airNear(float2 pixel,float depth) {
+    float4 near=float4(0,0,0,1);
+    [branch] if(airWeathers()) {
+        AirPath weather=airWeather(pixel,depth);
+        near=float4(weather.light,weather.left.x);
+    }
+    [branch] if((fogVolume[0].x&1u)!=0u) { // Nearer yet.
+        float4 fog=fogIntegrated(pixel,depth);
+        near=float4(fog.rgb+fog.a*near.rgb,fog.a*near.a);
+    }
+    return near;
+}
 // Everything between the eye and a point at axial view depth `depth` metres seen through `pixel`.
 AirPath airPath(float2 pixel,float depth) {
     uint parts=fogVolume[0].x;
@@ -164,11 +222,10 @@ AirPath airPath(float2 pixel,float depth) {
     path.light=0;
     path.left=1.;
     [branch] if((parts&2u)!=0u) path=airClear(pixel,depth);
-    // Fog lies near the eye, so it dims the light of the long way behind it.
-    [branch] if((parts&1u)!=0u) {
-        float4 fog=fogIntegrated(pixel,depth);
-        path.light=fog.rgb+fog.a*path.light;
-        path.left*=fog.a;
+    [branch] if((parts&33u)!=0u) {
+        float4 near=airNear(pixel,depth);
+        path.light=near.rgb+near.a*path.light;
+        path.left*=near.a;
     }
     return path;
 }

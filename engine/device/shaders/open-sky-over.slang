@@ -57,11 +57,11 @@ float4 cloudsOver(float2 uv,float far) {
     float share=saturate(1.02-1.02*exp(-max(0.,far-p.y)/max(.01,p.x-p.y)));
     return float4(c.rgb*share,lerp(1.,c.a,share));
 }
-// Fog lies in front of the clouds, and it is in the picture already.
+// Weather and fog lie in front of the clouds, and they are in the picture already.
 float4 cloudsBehindFog(float4 c,float2 pixel,float depth) {
-    [branch] if((fogVolume[0].x&1u)!=0u) {
-        float4 fog=fogIntegrated(pixel,depth);
-        c.rgb=c.rgb*fog.a+fog.rgb*(1.-c.a);
+    [branch] if((fogVolume[0].x&33u)!=0u) {
+        float4 near=airNear(pixel,depth);
+        c.rgb=c.rgb*near.a+near.rgb*(1.-c.a);
     }
     return float4(min(c.rgb*frame.reserved[1].w,60000.),c.a);
 }
