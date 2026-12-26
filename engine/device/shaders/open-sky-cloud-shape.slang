@@ -117,7 +117,7 @@ float cloudStormGap(float3 air) {
         float3 place=cloudStormPlace(i);
         float2 at=(air.xz-place.xy)/place.z, out_=max(0.,abs(at)-.49)*place.z;
         float away=length(out_);
-        if(away>0.) { gap=min(gap,away+.05); continue; }
+        if(away>0.) { gap=min(gap,away+.25); continue; } // Near zero the billows would make cloud of the border.
         gap=min(gap,cloudHeld(.5*(at+.5+float2(i&1,i>>1)),air.y,int(cloud.eye.w),1.));
     }
     return gap;
@@ -192,7 +192,7 @@ float cloudReach(float3 p) {
     float3 air=p+cloudAnchor();
     float4 high=cloudHighAt(air.xz);
     float r=max(max(cloud.reach.x-air.y,air.y-cloud.reach.y),high.z);
-    float pushed=2.5*cloudPushes(air.y)+(cloud.sheet.x>0. ? .03 : 0.), next, sure=cloud.sheet.x>0. ? .75 : .9; int box=cloudBox(air.xz,next); // The top of a sheet falls steeply at its edge.
+    float pushed=cloudPushes(air.y)+(cloud.sheet.x>0. ? .03 : 0.)+(cloud.reach.w>0. ? .05 : 0.), next, sure=cloud.sheet.x>0. ? .75 : .9; int box=cloudBox(air.xz,next); // The top of a sheet falls steeply at its edge.
     // The widest box knows the longest distances. The others only help where it says that something is near.
     [loop] for(int i=2;i>=0;--i) {
         if(i<box || (i<2 && r>=.7*cloud.near[i].w)) break;

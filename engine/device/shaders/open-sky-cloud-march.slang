@@ -66,7 +66,8 @@ float3 skylightAt(uint row,float k) {
 }
 // The place t kilometres along a ray, and how long a step is there.
 float3 cloudOn(float h,float2 eye,float3 d,float t) { return float3(eye.x+d.x*t,skyHeight(h,d.y,t),eye.y+d.z*t); }
-float cloudStride(float t) { return (.003+.0037*t)*lamp.march.y; }
+// It is made for a view 60 degrees high. A longer lens shows smaller things.
+float cloudStride(float t) { return (.003+.0037*clamp(length(sky.up.xyz)/.577,.25,1.)*t)*lamp.march.y; }
 struct CloudRay {
     float3 light; // Exposed, in the colours of the scene, with the air that lies before the cloud.
     float left;   // Share of what is behind.
@@ -191,7 +192,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             float k=saturate((q.y-l.x)/(l.y-l.x));
             float tilt=clamp(((sky.ground.w+h)*lamp.toLight.y+s*c)/(sky.ground.w+q.y),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,q.y,tilt,lamp.toLight.w);
-            source=beam*cloudGlow(look,own,all,slope,abs(tilt),beyond.w);
+            source=CLOUD_AUREOLE*beam*cloudGlow(look,own,all,slope,abs(tilt),beyond.w);
             behind=beam*beyond.w;
             // Droplets take nothing away, so even light stays even, in a crease as on a billow.
             source+=lerp(skylightAt(1,k),skylightAt(0,k),around.z);
