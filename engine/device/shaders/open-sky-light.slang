@@ -107,17 +107,18 @@ void csTile(uint3 id:SV_DispatchThreadID) {
     if(tile==0u) light=whole.SampleLevel(smooth,n,max(0.,.5*log2(footprint/texel))).rgb;
     else {
         float weights=0.;
-        const uint taps=matte ? 64u : 40u;
+        const uint taps=matte ? 128u : 40u;
         [loop] for(uint k=0u;k<taps;++k) {
             float z=(float(k)+.5)/float(taps), turn=2.39996322973*float(k);
             float c=matte ? sqrt(1.-z) : (1.-z*(1.+a2))/(1.-z*(1.-a2));
             if(c<=0.) continue;
             float across=sqrt(max(0.,1.-c*c)), term=(1.-c)+a2*(1.+c);
-            float room=(matte ? SKY_PI/c : SKY_PI*term*term/a2)/float(taps);
+            float room=(matte ? SKY_PI/max(.7,c) : SKY_PI*term*term/a2)/float(taps);
             float weight=matte ? 1. : smithMasking(c,a2);
             float3 d=x*(across*cos(turn))+y*(across*sin(turn))+n*c;
-            // Half a level wider than its share, so few directions leave no pattern.
-            float level=clamp(.5*log2(max(footprint,room)/texel)+.5,0.,WHOLE_LEVELS-1.);
+            // Half a level wider than its share, so few directions leave no pattern. Matte faces have many, and would get
+            // light of what lies behind them.
+            float level=clamp(.5*log2(max(footprint,room)/texel)+(matte ? 0. : .5),0.,WHOLE_LEVELS-1.);
             light+=weight*whole.SampleLevel(smooth,d,level).rgb;
             weights+=weight;
         }

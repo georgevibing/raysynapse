@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Rain, snow and wet ground in a street, on both players (docs/weather.md). A shot is a line of settings, such as
 // `rain | rain=10 wind=3 wet=1 frames=24`, and weather.mjs holds those that it measures.
-//   kit-check-weather <new folder> <file of shots> [--debug]
+//   kit-check-weather <new folder> <file of shots> [--debug] [--software]
 #include <engine/device/pipeline.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
@@ -163,7 +163,7 @@ Texel soil(float u, float v) {
 
 struct Check {
     fs::path shaders;
-    bool debug = false;
+    bool debug = false, software = false;
     render::Scene scene;
     std::vector<render::lights::Light> lamps;
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -171,7 +171,7 @@ struct Check {
     unsigned width = 1280, height = 720;
     unsigned lift = 0; // The draw of a platform that moves.
 
-    explicit Check(fs::path programs, bool debugLayer) : shaders(std::move(programs)), debug(debugLayer) { build(); }
+    explicit Check(fs::path programs, bool debugLayer, bool processor = false) : shaders(std::move(programs)), debug(debugLayer), software(processor) { build(); }
 
     void build() {
         render::MeshBuilder b;
@@ -330,7 +330,7 @@ struct Check {
         q.outputPass = q.bloomPyramid = true;
         if (s("cascades", 3))
             q.sunCascades = unsigned(s("cascades", 3)), q.sunDistance = 90, q.pageSize = 1024;
-        pipeline = std::make_unique<gpu::Pipeline>(scene, gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#view", .debug = debug, .repeatable = true}, q);
+        pipeline = std::make_unique<gpu::Pipeline>(scene, gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#view", .debug = debug, .softwareAdapter = software, .repeatable = true}, q);
         made = wanted;
     }
 
@@ -436,13 +436,14 @@ EMSCRIPTEN_KEEPALIVE const char* weatherSaid() { return check ? check->said.c_st
 int main() {}
 #else
 int main(int argc, char** argv) try {
-    const std::vector<std::string> args(argv + 1, argv + argc);
-    if (args.size() < 2)
-        throw std::runtime_error("Usage: kit-check-weather <new folder> <file of shots> [--debug]");
+    std::vector<std::string> args(argv + 1, argv + argc);
+    const bool debug = std::erase(args, "--debug") > 0, software = std::erase(args, "--software") > 0;
+    if (args.size() != 2)
+        throw std::runtime_error("Usage: kit-check-weather <new folder> <file of shots> [--debug] [--software]");
     const fs::path out(args[0]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh folder");
-    Check check(fs::absolute(argv[0]).parent_path() / "shaders", args.back() == "--debug");
+    Check check(fs::absolute(argv[0]).parent_path() / "shaders", debug, software);
     std::ifstream file(args[1]);
     std::ofstream states(out / "states.txt");
     for (std::string line; std::getline(file, line);) {
@@ -453,6 +454,9 @@ int main(int argc, char** argv) try {
         name.erase(name.find_last_not_of(' ') + 1);
         const Settings settings(line.substr(bar + 1));
         const int frames = int(settings("frames", 24));
+        do // What draws clouds is made in the background.
+            check.draw(settings, 0);
+        while (check.pipeline->openSkyState().cloudsComing);
         for (int k = 0; k < frames; ++k)
             check.draw(settings, k);
         check.pipeline->capture(out / (name + ".png"));
