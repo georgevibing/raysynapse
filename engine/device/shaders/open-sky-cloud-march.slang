@@ -1,6 +1,7 @@
 // Draws the clouds of the open sky.
 //   COVER    csCloudCover    farthest surface that each traced pixel may show
 //   MARCH    csCloudMarch    light and what is left of the light behind, one ray for many pixels
+//   SHAFTS   csCloudShafts   what the shade of clouds changes in the sky behind them, in gaps and shafts
 //   WHOLE    csCloudWhole    the same for every direction, for mirrors, light and small devices
 //   REBUILD  csCloudRebuild  puts these rays into a picture that lasts
 // Light is exposed in all results. See docs/open-sky.md.
@@ -34,7 +35,7 @@ void csCloudCover(uint3 id:SV_DispatchThreadID) {
 }
 #endif
 
-#if defined(MARCH) || defined(WHOLE)
+#if defined(MARCH) || defined(WHOLE) || defined(SHAFTS)
 [[vk::binding(11,0)]] Texture3D<float4> depths : register(t6);
 [[vk::binding(14,0)]] StructuredBuffer<float4> skylight : register(t9);
 
@@ -65,6 +66,32 @@ struct CloudRay {
     float place, first; // Kilometres to the middle of what is seen, and to the first of it, 1e4 without a cloud.
     float flash;  // Light of a lightning that gives one thousand lux at one kilometre.
 };
+// Light of the air from the eye to `end` kilometres under and between the clouds. `less`: 1 for what they change in it.
+// The sum follows shade and sky light in proportion, so a part needs one step of the air and many looks at the shade.
+float3 airUnder(float h,float2 eye,float3 d,float end,float less,inout float3 open) {
+    AirPhases p; p.sun=phaseHaze(dot(d,sky.sun.xyz)); p.moon=phaseHaze(dot(d,sky.moon.xyz));
+    float2 l=cloudLevels(); float3 air=0;
+    const int parts=8, looks=4;
+    [loop] for(int i=0;i<parts;++i) {
+        float a=float(i)/parts, b=float(i+1)/parts; a*=a*end; b*=b*end;
+        float shade=0.;
+        [loop] for(int k=0;k<looks;++k) {
+            float s=lerp(a,b,(k+.5)/looks), up=skyHeight(h,d.y,s);
+            shade+=cloudShade(float3(eye.x+d.x*s,up,eye.y+d.z*s),lerp(1.,skylight[17].x,1.-smoothstep(l.x,l.y,up)))/looks;
+        }
+        float under=1.-smoothstep(l.x,l.y,skyHeight(h,d.y,.5*(a+b)));
+        skyShade=shade-less; skyPass=lerp(1.,skylight[16].w,under)-less; skyGrey=skylight[16].rgb*under;
+        airOnward(h,d,p,a,b,air,open);
+    }
+    return air;
+}
+// The sky is drawn without the shade of clouds. This is what they change in it along a ray, exposed: less than zero in
+// a shaft of shade. Gaps between clouds get it, and nothing in front of land, whose air knows the shade already.
+float3 cloudShafts(float h,float2 eye,float3 d,float end) {
+    if(end<=0. || skyGround(h,d.y)>0.) return 0;
+    float3 open=1., c=airUnder(h,eye,d,end,1.,open);
+    return sky.clock.w*float3(dot(sky.colour[0].rgb,c),dot(sky.colour[1].rgb,c),dot(sky.colour[2].rgb,c));
+}
 // What the ray along d meets between span.x and span.y, for an eye at height h above the sea and at `eye` in kilometres.
 // `foot`: width of what the ray stands for at one kilometre.
 CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps) {
@@ -146,17 +173,8 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
     o.first=first; o.flash=flash;
     o.place=weights>0. ? places/weights : min(span.x,range);
     if(weights>0.) {
-        // The air before the cloud, from the same sum as that of the sky and of surfaces. Clouds shade it.
-        AirPhases p; p.sun=phaseHaze(dot(d,sky.sun.xyz)); p.moon=phaseHaze(dot(d,sky.moon.xyz));
-        float3 air=0, open=1.; const int parts=8;
-        [loop] for(int i=0;i<parts;++i) {
-            float a=float(i)/parts, b=float(i+1)/parts; a*=a*o.place, b*=b*o.place;
-            float s=.5*(a+b);
-            float up=skyHeight(h,d.y,s), under=1.-smoothstep(l.x,l.y,up);
-            skyShade=cloudShade(float3(eye.x+d.x*s,up,eye.y+d.z*s),lerp(1.,skylight[17].x,under));
-            skyPass=lerp(1.,skylight[16].w,under); skyGrey=skylight[16].rgb*under;
-            airOnward(h,d,p,a,b,air,open);
-        }
+        // The air before the cloud, from the same sum as that of the sky and of surfaces.
+        float3 open=1., air=airUnder(h,eye,d,o.place,0.,open);
         light=light*open+air*(1.-o.left);
         o.flash*=open.g;
     }
@@ -194,6 +212,18 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
 }
 #endif
 
+#ifdef SHAFTS
+[[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> shaftsOut : register(u0);
+// One value for two traced rays along each axis. Everything in it is wide.
+[numthreads(8,8,1)]
+void csCloudShafts(uint3 id:SV_DispatchThreadID) {
+    float2 size=ceil(.5*lamp.trace.xy);
+    if(any(float2(id.xy)>=size)) return;
+    float3 d=normalize(skyRay((id.xy+.5)/size*sky.screen.xy)); float h=max(.0005,sky.eye.w);
+    shaftsOut.Store(id.xy,float4(cloudShafts(h,float2(sky.eye.x,sky.eye.z)*.001,d,min(cloudSpan(h,d.y).y,lamp.march.z)),0));
+}
+#endif
+
 #ifdef WHOLE
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> wholeOut : register(u0);
 // lamp.trace.xy: size of the map, see skyUnfold. lamp.part.x: first row in work.
@@ -205,6 +235,7 @@ void csCloudWhole(uint3 id:SV_DispatchThreadID) {
     float2 span=cloudSpan(h,d.y); span.y=min(span.y,lamp.march.z);
     if(span.y<=span.x) { wholeOut.Store(at,float4(0,0,0,1)); return; }
     CloudRay o=cloudTrace(h,float2(sky.eye.x,sky.eye.z)*.001,d,span,3.545/lamp.trace.x,min(48,int(lamp.march.x)));
+    if(o.left>0.) o.light+=o.left*cloudShafts(h,float2(sky.eye.x,sky.eye.z)*.001,d,span.y);
     wholeOut.Store(at,float4(o.light,o.left));
 }
 #endif

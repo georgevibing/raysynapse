@@ -8,7 +8,7 @@
 #define OPEN_SKY_CLOUD_LIGHT
 #include "open-sky.slang"
 #include "open-sky-cloud-shape.slang"
-#if defined(SKYLIGHT) || defined(MARCH) || defined(WHOLE)
+#if defined(SKYLIGHT) || defined(MARCH) || defined(WHOLE) || defined(SHAFTS)
 // The passes that light clouds read the tables of the clear air.
 [[vk::binding(12,0)]] Texture2D<float4> through : register(t7);
 [[vk::binding(13,0)]] Texture2D<float4> again : register(t8);
@@ -19,9 +19,9 @@
 // Mirrors gpu::detail::CloudLamp in engine/device/open-sky.hpp.
 struct CloudLamp {
     float4 toLight;   // Unit, toward the sun, or toward the moon while it gives more light. w: radius of its disc.
-    float4 power;     // Its illuminance above the air. w: 1 without what the light volume held before.
+    float4 power;     // Its illuminance above the air.
     float4 place[3];  // Light volume, one level each. xy: add to the air frame for the texels of the level. z: its width.
-    float4 block;     // First texel x and y of the block of columns in work, its place in the pile of this frame, its level.
+    float4 block;     // First texel x and y of the block of columns in work, then nothing, then its level.
     float4 shadow;    // Map of cloud shadow. xy: add to the air frame for its texels. z: its width. w: height of its plane.
     float4 part;      // First row of the map in work, texels across, x and z of the camera in the air frame.
     float4 march;     // Longest step count, factor on the length of a step, range in kilometres, live steps to the light.
@@ -111,13 +111,13 @@ float4 cloudDepths(Texture3D<float4> depths,float3 p) {
 // What the clouds leave of the light at a place, from the map of csCloudShadow. It looks along the light onto the level
 // lamp.shadow.w. Its width is a whole number of CLOUD_UNITs, the texels along a side a power of two. A texel: height in kilometres where the shadow begins, mean extinction from there on, optical depth of
 // all, share of the light that is left below.
-#if defined(SKYLIGHT) || defined(SHADOW) || defined(MARCH) || defined(WHOLE) || defined(CLOUD_SHADE)
+#if defined(SKYLIGHT) || defined(SHADOW) || defined(MARCH) || defined(WHOLE) || defined(SHAFTS) || defined(CLOUD_SHADE)
 #ifndef FOG_PASS
 #define FOG_PASS 1
 #endif
 #include "fog.slang"
 #endif
-#if defined(SKYLIGHT) || defined(MARCH) || defined(WHOLE) || defined(CLOUD_SHADE)
+#if defined(SKYLIGHT) || defined(MARCH) || defined(WHOLE) || defined(SHAFTS) || defined(CLOUD_SHADE)
 [[vk::binding(16,0)]] StructuredBuffer<uint2> cloudShadow : register(t11);
 float cloudShade(float3 p,float outside) { // `outside`: what to say beyond the map, the mean of csCloudSky.
     float3 way=lamp.toLight.xyz/max(.03,lamp.toLight.y);
@@ -191,7 +191,6 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
 #endif
 
 #ifdef DEPTHS
-[[vk::binding(11,0)]] Texture3D<float4> depths : register(t6);
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture3D<float4> depthsOut : register(u0);
 // One group makes a tile of columns of a block, from the lowest height to the highest.
 [numthreads(8,8,1)]
@@ -221,22 +220,15 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID) {
             own+=d*near; other+=d*(1.-near);
             away+=cloudCoarse(p-way*s)*CLOUD_TURNED*(b-a)*near;
         }
-        float share=exp(-other);
-        if(lamp.power.w>0.) { // Nothing to build on: go all the way now.
-            float far=0.; const int more=14;
-            [loop] for(int i=0;i<more;++i) {
-                float a=float(i)/more, b=float(i+1)/more; a=OWN_WINDOW+a*a*30., b=OWN_WINDOW+b*b*30.;
-                float s=.5*(a+b); float3 q=p+way*s; q.y+=s*s/(2.*sky.ground.w);
-                if(q.y>l.y+.05) break;
-                far+=cloudCoarse(q)*CLOUD_TURNED*(b-a);
-            }
-            share*=exp(-far);
-        } else {
-            float3 q=p+way*OWN_WINDOW; q.y+=OWN_WINDOW*OWN_WINDOW/(2.*sky.ground.w);
-            float2 off=abs(q.xz+cloudAnchor().xz-lamp.part.zw);
-            if(q.y<l.y+.05 && max(off.x,off.y)<.48*lamp.place[2].z) { float4 there=cloudDepths(depths,q); share*=there.w*exp(-there.x); }
+        // Then all the way out of the layer, or a low sun would shine through a cloud far off.
+        const int more=14;
+        [loop] for(int i=0;i<more;++i) {
+            float a=float(i)/more, b=float(i+1)/more; a=OWN_WINDOW+a*a*30., b=OWN_WINDOW+b*b*30.;
+            float s=.5*(a+b), y=p.y+way.y*s+s*s/(2.*sky.ground.w);
+            if(y>l.y+.05 || other>12.) break;
+            other+=cloudCoarse(float3(p.x+way.x*s,y,p.z+way.z*s))*CLOUD_TURNED*(b-a);
         }
-        depthsOut.Store(int3(id.xy,k+int(lamp.block.z)*DEPTHS_HIGH),float4(min(own,6e4),min(away,6e4),cloudOpen(sum-down[k],down[k]),share));
+        depthsOut.Store(int3(int2(lamp.block.xy)+int2(id.xy),k+level*DEPTHS_HIGH),float4(min(own,6e4),min(away,6e4),cloudOpen(sum-down[k],down[k]),exp(-other)));
     }
 }
 #endif

@@ -15,16 +15,9 @@ namespace engine::gpu::detail {
 // the other, so nothing moves in it when the camera does.
 struct CloudDepths {
     static constexpr unsigned wide = 128, high = 32, levels = 3; // Texels of a level. The levels stand on each other.
-    static constexpr unsigned side = 32, pile = 4;               // Texels along a block of columns, blocks that one image holds.
+    static constexpr unsigned side = 32;                         // Texels along a block of columns, the work of one pass.
     static constexpr unsigned across = wide / side, blocks = across * across * levels;
     static constexpr std::array<float, levels> widths{12, 48, 192}; // Kilometres.
-
-    // A pass writes a block into the image of side x side x (high * pile) texels, at layer high * place. Then it is
-    // copied to `to`. `block` belongs into CloudLamp::block, and the pass runs once for side x side x 1.
-    struct Block {
-        glm::vec4 block{0};
-        glm::uvec3 from{0}, to{0};
-    };
 
     // CloudLamp::place. `origin`: kilometres from the start of the world to the start of the air frame, x and z.
     static std::array<glm::vec4, levels> place(glm::dvec2 origin) {
@@ -35,27 +28,17 @@ struct CloudDepths {
         }
         return all;
     }
-    // The blocks of a frame, at most `pile` of them. They come in an order that jumps, so no edge travels through the
-    // sky. A turn takes blocks / count frames.
-    static std::vector<Block> due(unsigned frame, unsigned count = 1) {
-        std::vector<Block> some;
-        for (unsigned i = 0; i < std::min(count, pile); ++i)
-            some.push_back(at((frame * count + i) * 7 % blocks, i));
+    // CloudLamp::block for the passes of a frame, side x side x 1 each. They come in an order that jumps, so no edge
+    // travels through the sky. A turn takes blocks / count frames. The first frame and one after a cut want them all.
+    static std::vector<glm::vec4> due(unsigned frame, unsigned count = 1) {
+        std::vector<glm::vec4> some;
+        for (unsigned i = 0; i < std::min(count, blocks); ++i) {
+            const unsigned k = (frame * count + i) * 7 % blocks;
+            some.push_back({k % across * side, k / across % across * side, 0, k / (across * across)});
+        }
         return some;
     }
-    // All of them, for the first frame and after a cut. Run and copy them in groups of `pile`.
-    static std::vector<Block> everything() {
-        std::vector<Block> all;
-        for (unsigned i = 0; i < blocks; ++i)
-            all.push_back(at(i, i % pile));
-        return all;
-    }
-
-  private:
-    static Block at(unsigned index, unsigned place) {
-        const unsigned x = index % across * side, z = index / across % across * side, level = index / (across * across);
-        return {{x, z, place, level}, {0, 0, high * place}, {x, z, high * level}};
-    }
+    static std::vector<glm::vec4> everything() { return due(0, blocks); }
 };
 
 // How a tier draws clouds.
