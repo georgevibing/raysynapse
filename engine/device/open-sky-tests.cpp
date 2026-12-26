@@ -218,9 +218,13 @@ void air() {
         near(xyz.x / all, row.x, .006, "red of sunlight" + at);
         near(xyz.y / all, row.y, .006, "green of sunlight" + at);
     }
-    // A white wall in the sun of noon looks white, and in its shade blue.
-    const auto noon = skyColour(airBeam(a, .002, std::sin(50 / degrees), sunRadius));
-    expect(std::abs(noon.x / noon.y - 1) < .15 && std::abs(noon.z / noon.y - 1) < .05, "sunlight at noon is white");
+    // Sun and sky together on a white card that lies on the ground, with the sun at 45 degrees: measured in the player at
+    // the three wavelengths. It is as cool as in a photograph, and neither green nor magenta.
+    const auto card = skyColour({1.00931, 0.99897, 0.96296});
+    near(2 * card.y / (card.x + card.z), 1, .01, "a white card at noon is neither green nor magenta");
+    near(card.x / card.z, .92, .01, "a white card at noon is a little cool");
+    const auto noon = skyColour(airBeam(a, .002, std::sin(45 / degrees), sunRadius));
+    expect(noon.x > noon.y && noon.y > noon.z && noon.x / noon.z < 1.2, "sunlight at noon is a little warm");
     const auto white = skyColour(glm::dvec3(1));
     near(glm::dot(white, skyLuma), 1, 1e-3, "sunlight has the luminance 1");
     expect(glm::all(glm::greaterThanEqual(skyColour({1, .01, 0}), glm::dvec3(0))), "the reddest light has no negative colour");
