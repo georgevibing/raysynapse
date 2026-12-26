@@ -3,7 +3,7 @@
 // open-sky-bolts.slang.
 #include "../render/lightning.hpp"
 #include "open-sky.hpp"
-#include <utility>
+#include <tuple>
 #include <vector>
 
 namespace engine::gpu::detail {
@@ -89,17 +89,18 @@ inline constexpr double boltCandela = 3 * render::flashCandela / 4000.;
         const auto path = render::boltPath(s, f);
         for (const auto& p : path.pieces)
             put(p.from, p.to, s.look.width * (.2 + .8 * std::min(1.f, p.bright)), most * shine(p.after) * p.bright);
-        // The glow is narrow and bright and wide and faint. It follows the channel in longer pieces, and the wide one, which
-        // covers many pixels, in few. In the cloud there is none: the light of the cloud is the glow.
+        // The glow is narrow and wide. More light in the narrow part would make a tube of neon of it. It follows the
+        // channel in longer pieces, and the wide part, which covers many pixels, in few. In the cloud there is none: the
+        // light of the cloud is the glow.
         const float highest = f.kind == render::FlashKind::crawler ? s.top : s.base;
-        for (const auto& [wide, step] : {std::pair{120., 8uz}, std::pair{1400., 32uz}})
+        for (const auto& [wide, step, share] : {std::tuple{120., 8uz, .3}, std::tuple{1400., 32uz, 1.}})
             for (std::size_t i = 0; s.look.glow > 0 && i < path.pieces.size();) {
                 std::size_t last = i;
                 while (last + 1 < path.pieces.size() && last + 1 < i + step && path.pieces[last + 1].main && path.pieces[last + 1].from == path.pieces[last].to)
                     ++last;
                 const auto& p = path.pieces[i];
                 if (p.main && p.to.y < highest)
-                    put(p.from, path.pieces[last].to, -wide, s.look.glow * most * shine(p.after) * p.bright);
+                    put(p.from, path.pieces[last].to, -wide, share * s.look.glow * most * shine(p.after) * p.bright);
                 i = last + 1;
             }
     }
