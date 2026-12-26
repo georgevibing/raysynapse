@@ -52,8 +52,8 @@ struct alignas(16) CloudTiles {
 static_assert(sizeof(CloudTiles) == 256);
 
 enum class CloudStep { noise, noiseLevel, boxes, columns, high };
-// `groups` for dispatch. noiseLevel writes level `level` from the one before, near writes layers `tiles.size.z` times
-// the layers of a box and on, far writes layer tiles.size.z.
+// `groups` for dispatch. noiseLevel writes level `level` from the one before, boxes writes layers `tiles.size.z` times
+// the layers of a box and on, columns writes layer tiles.size.z.
 struct CloudTask {
     CloudStep pass = CloudStep::noise;
     int level = 0;

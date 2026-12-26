@@ -11,6 +11,7 @@ struct BoltCorner {
     float4 position:SV_Position;
     nointerpolation float4 ends:ENDS;   // Both ends in pixels.
     nointerpolation float4 light:LIGHT; // Radiance times pixels across. w: half of its width in pixels.
+    nointerpolation float far:SPACE;    // Kilometres to it.
 };
 static const float3 BOLT_COLOUR=float3(.86,1.,1.24); // At the three wavelengths of the sky.
 
@@ -22,14 +23,14 @@ float3 boltLeft(float3 to) {
 }
 // a, b: the ends in clip space. pixel: size of a pixel at one unit of depth. Vertices 0 to 5 make two triangles.
 BoltCorner boltCorner(BoltPiece piece,uint k,float4 a,float4 b,float2 screen,float pixel) {
-    BoltCorner o; o.position=float4(2,2,2,1); o.ends=0; o.light=0;
+    BoltCorner o; o.position=float4(2,2,2,1); o.ends=0; o.light=0; o.far=0;
     const float closest=.5;
     if(piece.to.w<=0. || (a.w<closest && b.w<closest)) return o;
     float whole=length(piece.to.xyz-piece.from.xyz);
     if(a.w<closest) { float t=(closest-a.w)/(b.w-a.w); a=lerp(a,b,t); whole*=1.-t; }
     else if(b.w<closest) { float t=(closest-b.w)/(a.w-b.w); b=lerp(b,a,t); whole*=1.-t; }
     float2 from=(a.xy/a.w*float2(.5,-.5)+.5)*screen, to=(b.xy/b.w*float2(.5,-.5)+.5)*screen;
-    float depth=.5*(a.w+b.w), metres=depth*pixel, blur=max(1.+.35*piece.from.w,.7*piece.from.w/metres), reach=blur+1.;
+    float depth=.5*(a.w+b.w), metres=depth*pixel, blur=max(1.,.5*piece.from.w/metres), reach=blur+1.;
     if(any(max(from,to)<-reach) || any(min(from,to)>screen+reach)) return o;
     float2 along=to-from; float size=length(along);
     along=size>1e-3 ? along/size : float2(1,0);
@@ -40,14 +41,20 @@ BoltCorner boltCorner(BoltPiece piece,uint k,float4 a,float4 b,float2 screen,flo
     o.ends=float4(from,to);
     // The light of this piece spread over the pixels that it covers.
     o.light=float4(BOLT_COLOUR*boltLeft(.5*(piece.from.xyz+piece.to.xyz))*(piece.to.w*whole/(metres*metres*max(size,1e-2))),blur);
+    o.far=.0005*length(piece.from.xyz+piece.to.xyz);
     return o;
 }
-// How bright it is at a place, in pixels. The sides end after `half` pixels, so a bright line stays as thin as a faint one.
+// How bright it is at a place, in pixels: a tent, whose samples add up to the same wherever the line lies between the
+// pixels. So the thinnest line is two pixels wide and does not flicker, and a bright one is no wider than a faint one.
 // Both ends fade over the same length, and two pieces that meet add up to one line.
 float boltShape(float2 at,float4 ends,float half) {
     float2 v=ends.zw-ends.xy, p=at-ends.xy; float size=max(1e-2,length(v)); v/=size;
     float s=dot(p,v), across=dot(p,float2(-v.y,v.x));
-    float side=saturate(1.-across*across/(half*half));
-    return side*side*(.9375/half)*max(0.,smoothstep(-half,half,s)-smoothstep(-half,half,s-size));
+    return max(0.,1.-abs(across)/half)/half*max(0.,smoothstep(-half,half,s)-smoothstep(-half,half,s-size));
+}
+// What clouds and rain leave of its light. clouds and places: the picture of the clouds of this view, and where they are,
+// as cloudsOver() reads them. far: kilometres to the bolt.
+float boltSeen(float4 clouds,float4 places,float far) {
+    return lerp(1.,clouds.a,saturate(1.02-1.02*exp(-max(0.,far-places.y)/max(.01,places.x-places.y))));
 }
 #endif

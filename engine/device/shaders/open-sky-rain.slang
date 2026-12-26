@@ -57,7 +57,15 @@ float3 rainPhase(Texture2D<float4> optics,SamplerState smooth,RainFrame rain,flo
     return lerp(phaseRain(optics,smooth,c),float3(phaseIce(c)),rain.lean.w);
 }
 #ifdef RAIN_TRACE
-// Rain along a ray from `from` to `to` kilometres, before the air between it and the eye. The program that asks for it
+// 0 to 1 for a pixel, unlike its neighbours, so that what few steps leave is fine grain and not a pattern: chance less the
+// mean of the four beside it, spread evenly again. The parts of the golden ratio fill the gaps from frame to frame.
+float rainStart(uint2 pixel,uint frame) {
+    int3 p=int3(pixel,5);
+    float a=rainDice(p)-.25*(rainDice(p+int3(1,0,0))+rainDice(p-int3(1,0,0))+rainDice(p+int3(0,1,0))+rainDice(p-int3(0,1,0)));
+    float b=min(abs(a),.8); b=b<.2 ? b : .5-(.8-b)*(.8-b)/1.2;
+    return frac(.5+(a<0. ? -b : b)+.61803399*(frame&1023u));
+}
+// Rain along a ray from `from` to `to` kilometres, before the air between it and the eye. dice: rainStart(). The program that asks for it
 // gives rainBeam(p), the light of the sun or moon that arrives at a place, and rainAround(p), the mean radiance there.
 struct RainRay { float3 light; float left, place, first; };
 RainRay rainTrace(RainFrame rain,float h,float2 eye,float3 d,float from,float to,float foot,float dice,float3 phase) {

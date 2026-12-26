@@ -48,6 +48,7 @@ void cover() {
     for (const float asked : {.3f, .6f, .85f})
         near(measured(day(asked, 0, 400)), asked, .08, "a layer at a cover of " + std::to_string(asked));
     near(measured(day(1, 0, 450)), 1, .01, "overcast");
+    near(measured(day(1, 0, 200)), 1, .01, "a thin overcast");
     auto s = day(.3f);
     const double before = measured(s);
     s.clouds.seed = 8;
@@ -128,6 +129,22 @@ void storms() {
     for (int i = 0; i < 100; ++i)
         sum += rain.at(i * 700., 0).rain;
     expect(sum / 100 > 2 && sum / 100 <= 6, "it rains from a thick layer: " + std::to_string(sum / 100));
+}
+
+// A heap and a layer above it, with clear air between them.
+void layers() {
+    const SkyCloudField high(day(.8f, 1, 4000));
+    int apart = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const auto here = high.at(i % 64 * 700. - 22000, i / 64 * 700. - 22000);
+        if (here.clearTo <= here.clearFrom)
+            continue;
+        ++apart;
+        expect(here.clearFrom > here.base && here.clearTo < here.top, "clear air lies between two clouds");
+        expect(!here.holds((here.clearFrom + here.clearTo) / 2) && here.holds((here.base + here.clearFrom) / 2) && here.holds((here.clearTo + here.top) / 2), "and is not in them");
+    }
+    expect(apart > 20, "a layer stands over some of the heaps");
+    expect(render::detail::cloudNumbers(day(.35f).clouds).sheet < .01, "a few scraps of a layer are left out");
 }
 
 void maps() {
@@ -225,6 +242,7 @@ int main() {
     moving();
     life();
     storms();
+    layers();
     maps();
     tiles();
     if (failures)

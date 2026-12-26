@@ -163,6 +163,26 @@ One triangle covers the screen on the far plane, after the opaque draws. Its dep
 
 **Storage.** Texels share one exponent between three colours, nine bits each, in four bytes. That holds the sun and the night in one picture. A picture of 4096 × 2048 with all its levels takes 43 MiB.
 
+## A sky with weather
+
+[Guide](../open-sky.md) · [Test log](../progress.md)
+
+**Everything follows from numbers.** The sky, its light, its shadows and its lightning are functions of `render::OpenSky`, a seed and the time. A replay and a network game agree without saved state.
+
+**Nothing that draws surfaces gets a new input.** Every photometric program already reads the fog buffer, the environment atlas and the four light values of the probes. The open sky writes into those three: the air between the camera and surfaces out to 200 km, a map of the shadow of clouds, and the light of the sky with its clouds. Glass, hair, terrain and your own shaders follow by themselves.
+
+**Air.** Light is worked out at 610, 540 and 450 nm and turned into the colours of the scene once, at the end. One small table holds how much of a beam reaches a height, a second one light that the air scatters more than once, and a third one the whole sky from the camera. The first two are made again only when the air changes. Haze is set by how far one can see.
+
+**Low clouds.** Maps around the camera say how far the next cloud is, so a ray crosses empty air in a few steps. Inside a cloud it takes short ones. Each cloud grows and dissolves by itself. A volume around the camera holds how much light reaches each place in the clouds. The picture is traced at a part of the pixels and completed from the frames before, moved by the drift.
+
+**High clouds.** Ice and small lumps are thin, so each layer is one sheet with a map of its thickness. Two maps that slide over each other change its form. Light passes through a sheet with the phase function of what it is made of. One table holds those of ice, of droplets of several sizes and of rain, computed ahead from the optics of spheres and prisms. Rings, bows and the glory come from it.
+
+**Rain below clouds.** The map of clouds also says how much falls from each. A ray asks for the cloud that a drop left on its way down, so curtains lean with the wind. Drops dry up on the way, which gives the ragged ends of rain that never lands. Rays start at places that differ like fine grain, so that a few steps leave no pattern.
+
+**Lightning.** Time is cut into cells of two seconds with at most one flash in each. Several storms take turns through the cells. The path of a bolt is broken in the middle again and again, with branches that lose their light on the way. It is drawn as lines two pixels wide or more whose light stays the same at every distance. The march writes how a cloud answers a flash apart from the rest, and the picture multiplies that by the strength of this very frame. So clouds light up in time and nothing of it stays in the history.
+
+**Dusk.** Layers above the camera are lit by a sun that has set there later. With the bend of light in the air, a layer 6.5 km above the camera loses the direct sun when it stands about 3.6 degrees below the horizon, and one at 8 km at about 3.9. Haze near the ground takes it sooner. After that, red light still comes from the arch over the horizon. Half of the rays that gather light from all sides go to that arch.
+
 ## Distance fog and a flashlight
 
 Guide: [Distance fog and a flashlight](../forward.md).
