@@ -1,0 +1,54 @@
+# Draws the open sky with Direct3D 12 alone, for the branch that builds it. Goes when the branch lands: ci.yml does the same.
+name: Sky on Windows
+
+on:
+  push:
+    branches:
+      - living-sky
+
+permissions:
+  contents: read
+
+jobs:
+  draw:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288
+        with:
+          version: 12.29.0
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: out/tools/basis-1.50.0.2
+          key: basis-${{ runner.os }}-${{ hashFiles('engine/assets/basis.mjs') }}
+      - name: Build
+        shell: bash
+        run: |
+          node engine/assets/basis.mjs --fetch
+          export RAYSYNAPSE_BASIS_DIR="$(node -p 'process.cwd().replaceAll("\\", "/")')/out/tools/basis-1.50.0.2"
+          pnpm install --frozen-lockfile --ignore-scripts
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+            import { activate, fetchSlang } from "./tools/toolchain.mjs";
+            await fetchSlang(process.env);
+            const env = await activate(process.env);
+            for (const step of [["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", "out/kit-check", "--target", "kit-check-open-sky", "kit-check-weather"]])
+              if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
+          '
+      - name: Draw
+        shell: bash
+        run: node examples/kit-check/open-sky.mjs --windows out/kit-check out/drawn/sky
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: windows-drawn
+          path: out/drawn
+          if-no-files-found: ignore

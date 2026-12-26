@@ -258,8 +258,9 @@ class OpenSkyPass {
         const auto& clouds = work.clouds;
         graph.give(gpu::detail::CLOUD_AGAIN, again[newest]);
         graph.begin(queue, clouds.items, clouds.list);
-        if (clouds.on) {
+        if (clouds.on)
             queue.WriteBuffer(overs, 0, &clouds.over, sizeof(clouds.over));
+        if (!clouds.list.before.empty()) { // The maps are made before there is anything to show.
             pass.End();
             graph.run(encoder, clouds.list.before, "Clouds and their light");
             pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Light of the open sky"});

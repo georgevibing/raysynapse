@@ -38,7 +38,8 @@ float groundNoise(float2 p) { // Smooth, in [0, 1].
 float4 groundTexel(uint tile,uint2 at) {
     uint i=at.x+128u*at.y;
     uint2 pair=SHELTER_MAP[tile+(i>>1u)];
-    return unpackUnorm4x8ToFloat((i&1u)!=0u?pair.y:pair.x);
+    // By hand, since the unpacking built into HLSL needs shader model 6.6.
+    return float4((uint4((i&1u)!=0u?pair.y:pair.x)>>uint4(0u,8u,16u,24u))&255u)/255.;
 }
 float4 groundGrain(uint tile,float2 p,out float2 slope) {
     p*=5.;
