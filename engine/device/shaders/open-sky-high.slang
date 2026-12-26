@@ -73,18 +73,18 @@ struct HighSeen {
 };
 HighSeen highNothing() { HighSeen s; s.light=0; s.left=1.; s.sharp=1.; s.far=1e6; return s; }
 
-// Light that a layer returns. deep: its optical depth along the ray. thick: straight down. sunny: cosine of the sun
-// to its normal, negative when the sun shines on the side that the camera does not see.
-float3 highLit(float deep,float thick,float mu,float3 sun,float3 around,float phase,float stays) {
-    float reach=1./sqrt(mu*mu+.02), toSun=thick*reach*(1.-stays), k=deep*(1.-stays);
-    float gone=1.-exp(-k);
-    // Once: along the ray the sun has crossed all of the layer at one end and nothing at the other.
-    float once=gone/max(1e-4,k)*(1.-exp(-toSun))/max(1e-4,toSun);
-    once=lerp(once,(1.-exp(-k-toSun))/max(1e-4,k+toSun),.5);
-    // More often: what went in and did not leave after one turn, spread over all directions.
-    float x=thick*reach, often=1.-(1.+x)*exp(-x), a=abs(mu);
-    float glow=4.91*thick/(thick+3.53)*(1.-.81*exp(-thick*.31))*(1.-.5*thick/(thick+4.42))*a*(1.+2.*a)/3.*often;
-    return sun*(phase*deep*once+glow*gone/(4.*SKY_PI))+around*gone;
+// Light of the sun that a layer spreads by scattering it more than once, for each unit of light on a face across the sun.
+// thick: optical depth straight down. toSun: cosine of the sun to the layer. face: the same to the side of a lump.
+// same: the camera sees the side that the sun shines on. It never returns more than came in.
+float highSpread(float thick,float toSun,float face,bool same) {
+    float x=.5*thick/max(.12,toSun), often=1.-(1.+x)*exp(-x), back=.08*thick/(1.+.08*thick);
+    return face/SKY_PI*(same ? back : 1.-back)*often;
+}
+// Light that was scattered once. seen, lit: optical depths along the ray and toward the sun.
+float highOnce(float seen,float lit,bool same) {
+    if(same) return seen*(1.-exp(-seen-lit))/max(1e-4,seen+lit);
+    float d=lit-seen;
+    return seen*(abs(d)<.01 ? exp(-seen) : (exp(-seen)-exp(-lit))/d);
 }
 
 #ifdef HIGH_READ
@@ -123,15 +123,20 @@ HighSeen highIce(float3 d,float pixel) {
     float4 dust=highAirRead(highAir,around,uv,3);
     float c=dot(d,sky.sun.xyz);
     s.left=exp(-deep*(1.-ICE_STAYS)); s.sharp=exp(-deep);
-    s.light=highLit(deep,thick,sun.a,sun.rgb,all.rgb,phaseIce(c),ICE_STAYS)+(1.-s.left)*(air.rgb+dust.rgb*phaseHaze(c,sky.hazeLoss.w));
+    // Between trails the sun shines under and through the layer, so a low sun meets less of it than its angle says.
+    float toSun=abs(sun.a), k=deep*(1.-ICE_STAYS), lit=thick*(1.-ICE_STAYS)/sqrt(toSun*toSun+.02);
+    bool same=sun.a*mu<0.;
+    s.light=sun.rgb*(phaseIce(c)/(1.-ICE_STAYS)*highOnce(k,lit,same)+highSpread(thick,toSun,max(.1,toSun),same))+(1.-s.left)*(all.rgb+air.rgb+dust.rgb*phaseHaze(c,sky.hazeLoss.w));
     s.far=far;
     return s;
 }
 
-// Half the thickness of the middle layer at a place of its map, as a share of the most.
+// Half the thickness of the middle layer at a place of its map, as a share of the most. Where a field of clouds ends its
+// lumps are smaller.
 float highLump(float4 cells,float share) {
-    float v=lerp(cells.r,cells.g,high.middleLook.y)*(.35+1.05*cells.a);
-    return share>0. ? saturate((v-.75*(1.-share))*1.5) : 0.;
+    float edge=saturate(1.6-2.*share), v=lerp(lerp(cells.r,cells.a*.8,edge),lerp(cells.g,cells.g*(.4+cells.a),edge),high.middleLook.y);
+    v=max(0.,v-.42*(1.-share));
+    return v*2.3/(1.+1.3*v); // Never flat on top, or a lump would have no shade.
 }
 // The middle layer: lumps of droplets in cells and rows, or an even grey veil.
 HighSeen highMiddle(float3 d,float pixel) {
@@ -142,44 +147,43 @@ HighSeen highMiddle(float3 d,float pixel) {
     float mu=skyTilt(h,d.y,far,middle), slope=max(.03,abs(mu)), foot=far*pixel/sqrt(slope);
     float2 place=sky.eye.xz*.001-high.middleWind.xy;
     float4 there=wide.SampleLevel(wrap,(place+d.xz*far)/HIGH_WIDE+.37,log2(max(1.,foot*(512./HIGH_WIDE))));
+    float share=highShare(there.g,high.middle.w), veil=high.middleLook.w*(.6+.8*there.g);
+    if(share<=0. && veil<=0.) return s;
     float2 uv=highPlace(d,h,middle);
     float4 sun=highAirRead(highAir,around,uv,0), all=highAirRead(highAir,around,uv,1), air=highAirRead(highAir,around,uv,2);
     float4 dust=highAirRead(highAir,around,uv,3);
-    float c=dot(d,sky.sun.xyz), up=sun.a>=0. ? 1. : -1., toSun=max(.12,abs(sun.a));
-    float scale=HIGH_CELLS*high.middleLook.x/.5, loss=high.middle.z/deepness; // Extinction per kilometre.
-    float share=highShare(there.g,high.middle.w);
-    float veil=high.middleLook.w*(.6+.8*there.g)/deepness, left=1., open=1.;
-    float phase=phaseDrops(c), spread=.5+.5*c; spread*=spread;
-    float3 light=0;
-    if(share>0. || veil>0.) {
-        const int steps=8;
-        float cell=high.middleLook.x, stride=deepness/slope/steps;
-        float2 aside=(there.ba-.5)*3.*cell, middlePlace=highTurned(place+d.xz*far+aside,high.middleWind.zw)/scale;
-        float2 along=highTurned(d.xz,high.middleWind.zw)/scale;
-        float level=log2(max(1.,(foot+.7*min(stride,2.*cell))*(1024./scale)));
+    float c=dot(d,sky.sun.xyz), toSun=max(.05,abs(sun.a)), up=sun.a>=0. ? 1. : -1.;
+    float deep=veil/slope, whole=veil, face=toSun;
+    if(share>0.) {
+        const int steps=5;
+        // A low ray passes many lumps. The nearest hide the rest, so it looks no farther than two of them.
+        float cell=high.middleLook.x, scale=HIGH_CELLS*cell/.5, through=min(deepness/slope,2.2*cell);
+        float2 at=highTurned(place+d.xz*far+(there.ba-.5)*3.*cell,high.middleWind.zw)/scale;
+        float2 along=highTurned(d.xz,high.middleWind.zw)/scale*(.5*through);
+        float level=log2(max(1.,(foot+.55*through/steps)*(1024./scale)));
         // The finest detail is the same for all of the ray. Repeated at each step it would draw stripes.
-        float fine=cells.SampleLevel(wrap,middlePlace,log2(max(1.,foot*(1024./scale)))).b;
-        // How much of the layer stands between here and the sun beside what is right above or below.
-        float2 toward=highTurned(normalize(sky.sun.xz+1e-5),high.middleWind.zw)/scale*up;
-        float other=highLump(cells.SampleLevel(wrap,middlePlace+toward*min(.6*deepness/toSun,.45*cell),level+.7),share);
+        float fine=cells.SampleLevel(wrap,at,log2(max(1.,foot*(1024./scale)))).b;
+        float most=0., sum=0.;
         [unroll] for(int i=0;i<steps;++i) {
-            float k=(i+.5)/steps*2.-1., y=mu>0. ? k : -k;   // -1 at the bottom of the layer, 1 at its top.
-            float own=highLump(cells.SampleLevel(wrap,middlePlace+along*(k*.5*deepness/slope),level),share);
-            own=saturate(own-(1.-own)*.75*fine*saturate(1.5-own*1.2)+.05);
-            // Flatter below and rounder above, with soft edges wider than a step, so that no step shows.
-            float reach=y>0. ? own : .8*own, inside=smoothstep(-.42,.42,reach-abs(y))*smoothstep(0.,.3,own);
-            float here=loss*inside*(.1+2.1*own)+veil;
-            float whole=(loss*(own*own+other*other)*1.1+veil)*deepness;
-            float above=(whole*.5*(1.-up*y)+loss*deepness*max(0.,other-own+.04)*2.5)/toSun, total=max(above,whole/toSun);
-            float glow=4.91*total/(total+3.53)*(1.-.81*exp(-above*.617))*max(0.,1.-above/(total+4.42))*toSun*(1.+2.*toSun)/3.;
-            float form=lerp(1.9*total/(total+10.),1.9,spread);
-            float3 source=sun.rgb*(phase*exp(-.5*above)+glow*form/(4.*SKY_PI))+all.rgb;
-            float step=exp(-here*stride*.5);
-            light+=left*(1.-step)*source; left*=step; open*=step*step;
+            float k=(i+.5)/steps*2.-1., y=mu>0. ? k : -k;  // -1 at the bottom of the layer, 1 at its top.
+            float own=highLump(cells.SampleLevel(wrap,at+along*k,level),share);
+            own=saturate(own-(1.-own)*(.8*fine-.14));      // Eats the rims and leaves the middle whole.
+            // Flatter below and rounder above, with soft edges wider than a step.
+            float here=own*own*smoothstep(-.42,.42,(y>0. ? own : .8*own)-abs(y));
+            sum+=here; most=max(most,own);
         }
+        deep+=2.6*high.middle.z/slope*sum/steps; whole+=high.middle.z*most*most;
+        // The side of the lump that is turned to the sun, by how much thicker the layer is a little closer to it.
+        float reach=min(.6*deepness/toSun,.4*cell);
+        float other=highLump(cells.SampleLevel(wrap,at+highTurned(normalize(sky.sun.xz+1e-5),high.middleWind.zw)*(reach/scale),level+.5),share);
+        float lean=(most-saturate(other-(1.-other)*(.8*fine-.14)))*.9*deepness/reach;
+        face=clamp((toSun+lean)/sqrt(1.+lean*lean),.02,1.);
     }
-    s.left=left; s.sharp=open; s.far=far;
-    s.light=light+(1.-left)*(air.rgb+dust.rgb*phaseHaze(c,sky.hazeLoss.w));
+    bool same=sun.a*mu<0.;
+    float k=.5*deep, gone=1.-exp(-k);
+    s.left=1.-gone; s.sharp=exp(-deep); s.far=far;
+    s.light=sun.rgb*(phaseDrops(c)*highOnce(k,.5*whole/max(.12,face),same)+gone*highSpread(whole,toSun,face,same))
+        +gone*(all.rgb+air.rgb+dust.rgb*phaseHaze(c,sky.hazeLoss.w));
     return s;
 }
 // All layers that lie behind one another along a ray.

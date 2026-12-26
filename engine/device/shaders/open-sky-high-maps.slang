@@ -200,13 +200,12 @@ void csHighCells(uint3 id:SV_DispatchThreadID) {
     const int N=32; // Cells along one side of the map.
     float2 bend=float2(waves(u*6.,6,61u,t*.5,3),waves(u*6.,6,62u,t*.5,3));
     float2 rough=float2(waves(u*90.,90,63u,t*2.,3),waves(u*90.,90,64u,t*2.,3));
-    // Cells: air rises in the middle of each and sinks in the lanes between. Their size differs from patch to patch.
+    // Cells: air rises in the middle of each and sinks in the lanes between. Twice, large and half as large.
     float2 p=u*N+bend*.9+rough*.22;
-    float mix=smoothstep(-.25,.35,wave(u*6.,6,72u,t*.5));
     float3 c=nearest(p,N,65u,t,.44), d=nearest(u*(2*N)+bend*1.8+rough*.35,2*N,66u,t*1.5,.45);
     float2 lane=saturate((float2(c.y,d.y)-float2(c.x,d.x))*float2(1.3,1.5)), near=float2(c.x,d.x);
-    float2 dome=saturate(1.05-1.1*near*near-.4*near)*sqrt(lane)*(.55+.75*float2(c.z,d.z)*float2(c.z,d.z));
-    float cell=lerp(dome.x*(.78+.4*dome.y),max(dome.y*.8,dome.x*.55),mix);
+    float2 dome=saturate(1.05-1.1*near*near-.4*near)*sqrt(lane)*(.5+.8*float2(c.z,d.z)*float2(c.z,d.z));
+    float cell=dome.x*(.72+.5*dome.y);
     // Rows: waves that run through the layer, with forks where they meet, broken along their crests.
     float phase=u.x*24.+bend.x*1.15+.35*wave(u*13.,13,67u,t)+rough.x*.10;
     float crest=.5+.5*cos(2.*SKY_PI*phase);
@@ -215,9 +214,7 @@ void csHighCells(uint3 id:SV_DispatchThreadID) {
     float row=pow(crest,1.3)*(.55+.45*beads*smoothstep(-.4,.4,wave(u*7.,7,69u,t)));
     // Small lumps, which eat the edges and leave the middle whole.
     float lumps=.5+.62*waves(u*96.+rough*.5,96,70u,t*3.,5);
-    float2 body=float2(cell,row);
-    float thin=saturate(.5+.6*waves(u*5.+bend*.2,5,71u,t*.5,4)); // Patches of the layer that thin out.
-    cellsOut.Store(at,float4(body,saturate(lumps),thin));
+    cellsOut.Store(at,float4(cell,row,saturate(lumps),dome.y));
 }
 #endif
 
