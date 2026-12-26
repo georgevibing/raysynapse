@@ -30,7 +30,7 @@ int main() {
     check(weather::inspect(rain, glm::vec3(.05f), glm::vec3(.6f)).empty(), "Rain under a dull light set by hand");
     // What a game states stays.
     auto mine = own;
-    mine.clouds.cover = .3f, mine.clouds.wind = {1, 1}, mine.air.ground = glm::vec3(.4f), mine.driftX = 5;
+    mine.clouds.cover = .3f, mine.clouds.wind = {1, 1}, mine.air.ground = glm::vec3(.4f), mine.air.hazeSlope = 1, mine.driftX = 5;
     const auto kept = weatherSky(mine, rain, {.snowWater = 50});
     mine.clouds.rain = 10; // All that is added: the clouds of the game carry the rain.
     check(kept == mine, "It overwrites what the game states");
@@ -48,6 +48,9 @@ int main() {
     const auto white = weatherSky(own, snow, {.snowWater = 20}), some = weatherSky(own, snow, {.snowWater = 1});
     check(white.clouds.snow == 1 && white.air.ground.y > .75f && some.air.ground.y > .2f && some.air.ground.y < .5f, "Snow on the land");
     check(weather::snowExposure({}) == 0 && weather::snowExposure({.snowWater = 30}) > 1.2f, "Snow opens the exposure up");
+    // Damp air is whiter than dry air.
+    const float dry = weatherSky(own, {.humidity = .6f}).air.hazeSlope, damp = weatherSky(own, {.humidity = .85f}).air.hazeSlope, full = weatherSky(own, {.humidity = 1}).air.hazeSlope;
+    check(dry == SkyAir{}.hazeSlope && damp < dry && full < damp && full >= .5f, "The haze of damp air");
     // Lightning brings a storm: over the place in rain, far away without.
     const auto far1 = weatherSky(own, {.flashRate = 4}, {}, {1000, 0}).clouds.storms[0];
     check(far1.radius > 0 && far1.flashes == 4 && std::hypot(far1.x - 1000, far1.z) > far1.radius, "Lightning far away");

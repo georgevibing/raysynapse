@@ -48,6 +48,8 @@ namespace engine::render {
     }
     if (ground.snowWater > 0 && sky.air.ground == SkyAir{}.ground)
         sky.air.ground = glm::mix(sky.air.ground, glm::vec3(.82f, .825f, .83f), float(1 - std::exp(-ground.snowWater / 4)));
+    // The droplets of haze swell in damp air. Larger ones take red as well as blue, so the distance turns from blue to white.
+    fill(sky.air.hazeSlope, SkyAir{}.hazeSlope, float(weather::detail::mixed(SkyAir{}.hazeSlope, .5, weather::detail::ease(.7, .95, w.humidity))));
     if (sky.time == 0)
         sky.time = w.seconds;
     if (sky.driftX == 0 && sky.driftZ == 0 && w.carried)
