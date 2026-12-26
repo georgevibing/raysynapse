@@ -58,9 +58,9 @@ class FogPass {
             const BindGroupLayoutEntry compare{.binding = 9, .visibility = COMPUTE,
                                                .sampler = {.type = SamplerBindingType::Comparison}};
             injectLayout = make({constant(0), normals, readable(5), readable(7), atlas, compare, constant(13),
-                                 writable(15)});
+                                 writable(15), writable(19)});
         } else {
-            injectLayout = make({constant(0), normals, readable(5), constant(13), writable(15)});
+            injectLayout = make({constant(0), normals, readable(5), constant(13), writable(15), writable(19)});
         }
         temporalLayout = make({constant(13), readable(14), readable(16), writable(17)});
         integrateLayout = make({constant(13), readable(18), writable(19)});
@@ -174,7 +174,8 @@ class FogPass {
             encoder.CopyBufferToBuffer(in.around, in.aroundAt, constants, offsetof(gpu::detail::FogFrame, ambient), 12);
         const auto entry = [](unsigned id, const Buffer& b) { return BindGroupEntry{.binding = id, .buffer = b}; };
         std::vector<BindGroupEntry> entries{entry(0, in.frame), {.binding = 3, .textureView = in.normals},
-                                            entry(5, in.lights), entry(13, constants), entry(15, raw)};
+                                            entry(5, in.lights), entry(13, constants), entry(15, raw),
+                                            entry(19, in.volume)}; // For the shadow of clouds.
         if (paged) {
             entries.push_back(entry(7, in.pageTable));
             entries.push_back({.binding = 8, .textureView = in.pageAtlas});

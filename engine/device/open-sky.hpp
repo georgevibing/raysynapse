@@ -1,6 +1,7 @@
 #pragma once
 // The device side of render::OpenSky: what Pipeline reports and the constants both devices upload. GPU-free, so the
 // portable tests check them. See docs/open-sky.md.
+#include "cloud-work.hpp"
 #include "fog.hpp"
 #include "../render/open-sky.hpp"
 #include <algorithm>
@@ -17,6 +18,7 @@ struct OpenSkyState {
     render::SkyLight light{};  // What Lighting::direction and radiance were set to.
     float lightAge = 0;        // Frames since the light from the sky was last complete.
     std::uint64_t bytes = 0;   // Graphics memory of the sky.
+    bool cloudsComing = false; // Clouds are wanted, and what draws them is still being made.
 };
 
 namespace detail {
@@ -147,9 +149,10 @@ struct SkyKey {
     SkyFrame light{}; // Without the camera.
     float height = 0; // Of the view that the light belongs to, in kilometres.
     double glow = 0;
+    bool clouds = false; // They change all the time.
     // A few metres up or down change nothing that shows.
     [[nodiscard]] bool same(const SkyKey& o) const {
-        return sameAir(light, o.light) && light.sun == o.light.sun && light.sunLight == o.light.sunLight && light.moon == o.light.moon &&
+        return !clouds && !o.clouds && sameAir(light, o.light) && light.sun == o.light.sun && light.sunLight == o.light.sunLight && light.moon == o.light.moon &&
                light.moonLight == o.light.moonLight && std::abs(height - o.height) <= .02f * o.height + .005f;
     }
     // Too much for one frame to be the day going on.
@@ -161,7 +164,7 @@ struct SkyKey {
 };
 inline SkyKey skyKey(const render::OpenSky& s, float y) {
     const double h = sky::skyHeight(s.air, y);
-    return {skyFrame(s), float(h), skyGlow(s, h)};
+    return {skyFrame(s), float(h), skyGlow(s, h), s.clouds.cover > 0};
 }
 
 // One frame of work on the light of the sky. Three atlases take turns: surfaces see a blend of the older and the
@@ -375,10 +378,14 @@ struct SkyWork {
         glm::vec3 ambient{0};    // Lighting::ambient, which fog and smoke scatter too.
         float fog = 1;           // Fog::ambientScale.
         bool cut = false;
+        glm::vec4 depth{0}; // See cloudDepth.
+        bool many = false;  // The depth of the scene has four samples.
+        bool ready = false; // The programs of the clouds are there.
     };
     static constexpr unsigned STEPS = skyTiles + 1;
     SkyTrack track;
     SkyTrack::Step now;
+    CloudWork clouds;
     std::array<SkyLightStep, STEPS> light{};
     unsigned tile = skyTile; // Texels along a tile of the atlas.
     unsigned stars = 0;
@@ -393,6 +400,8 @@ struct SkyWork {
         else if (now.shine.blend)
             stored = now.shine.scale;
         light = skyLightSteps(now.shine, tile, stored, in.dim, in.ambient, in.fog);
+        clouds.plan(slot, sky, now.frame, {in.size, in.gain, in.depth, in.many, in.cut, now.drives, in.ready});
+        light.back().tile.w = clouds.inWhole;
     }
 };
 } // namespace detail

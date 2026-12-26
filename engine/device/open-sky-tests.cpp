@@ -384,6 +384,91 @@ void track() {
         drove += alone.step(3, sky, camera, {64, 64}, {0, 0}, 1, false).drives;
     expect(drove > 20, "without a window a target lights the scene");
 }
+
+// The passes of the clouds: every list must be one that both devices can run.
+void clouds() {
+    using namespace gpu::detail;
+    namespace render = engine::render;
+    render::OpenSky sky;
+    sky.tier = render::SkyTier::medium;
+    render::Perspective camera;
+    camera.eye = {0, 2, 0};
+    SkyWork work;
+    work.track = SkyTrack(3);
+    work.clouds = CloudWork(3);
+    const auto step = [&](unsigned slot, glm::uvec2 size, bool cut = false, bool ready = true) {
+        sky.time += 1 / 60.;
+        sky.driftX += .2;
+        SkyWork::Inputs in{.size = size, .cut = cut};
+        in.ready = ready;
+        work.plan(slot, sky, camera, in);
+        const auto fault = skyListFault(work.clouds.list, gpu::detail::clouds::programs, work.clouds.items, CLOUD_GIVEN);
+        expect(fault.empty(), "list of cloud passes: " + fault);
+    };
+    const auto memory = [&] {
+        std::uint64_t sum = 0;
+        for (const auto& item : work.clouds.items)
+            sum += item.bytes();
+        return sum;
+    };
+    step(0, {1920, 1080});
+    expect(work.clouds.list.empty() && !memory(), "a clear sky costs nothing for clouds");
+    sky.clouds.cover = .4f;
+    step(0, {1920, 1080}, false, false);
+    expect(!work.clouds.on && !memory(), "clouds wait for their programs");
+    unsigned most = 0;
+    for (int i = 0; i < 70; ++i) {
+        step(0, {1920, 1080}, i == 40);
+        expect(work.clouds.on && work.clouds.marched, "clouds of the window");
+        if (i > 0 && i != 40)
+            most = std::max(most, unsigned(work.clouds.list.before.size()));
+        if (i % 3 == 0)
+            step(1, {512, 512});
+    }
+    expect(most <= 3, "a small share of the maps in each frame");
+    expect(memory() < 110u << 20, "memory at 1080p");
+    const auto before = memory();
+    work.clouds.release(1);
+    expect(memory() < before, "a target gives its memory back");
+    step(2, {128, 128});
+    expect(work.clouds.on && !work.clouds.marched, "a small target shows the whole sky");
+    for (const auto tier : {render::SkyTier::low, render::SkyTier::high, render::SkyTier::medium}) {
+        sky.tier = tier;
+        for (int i = 0; i < 20; ++i)
+            step(0, {1280, 720});
+        expect(work.clouds.marched == (tier != render::SkyTier::low), "the low tier has no picture of its own");
+        expect(memory() < (tier == render::SkyTier::low ? 45u : tier == render::SkyTier::medium ? 110u : 220u) << 20, "memory of a tier");
+    }
+    // Both pictures of the whole sky together show it once.
+    for (int i = 0; i < 40; ++i) {
+        step(0, {1280, 720});
+        const auto w = work.clouds.over.whole;
+        near(w.x + w.y, 1, 1e-5, "shares of the whole sky");
+        near(w.y, w.z, 1e-5, "its light and what it leaves fade together");
+    }
+    sky.clouds.cover = 0;
+    for (int i = 0; i < 200; ++i)
+        step(0, {1280, 720});
+    expect(!work.clouds.on && !memory(), "the memory of clouds that are long gone comes back");
+    sky.clouds.cover = 1;
+    step(0, {1280, 720});
+    expect(work.clouds.on && memory() > 0, "clouds come again");
+
+    // The conversion of depth, for both directions of it.
+    const auto vp = glm::perspectiveRH_ZO(1.f, 1.5f, .1f, 5000.f) * glm::lookAt(glm::vec3(3, 4, 5), glm::vec3(2, 4, -5), glm::vec3(0, 1, 0));
+    const auto forward = glm::normalize(glm::vec3(-1, 0, -10));
+    auto turned = vp;
+    for (int i = 0; i < 4; ++i)
+        turned[i].z = vp[i].w - vp[i].z;
+    for (const auto& m : {vp, turned}) {
+        const auto k = cloudDepth(m, {3, 4, 5}, forward);
+        for (const float d : {.5f, 20.f, 900.f}) {
+            const auto c = m * glm::vec4(glm::vec3(3, 4, 5) + d * forward, 1);
+            const float z = c.z / c.w;
+            near((k.y - z * k.w) / (z * k.z - k.x), d, .02 * d, "metres from depth");
+        }
+    }
+}
 } // namespace
 
 int main() {
@@ -394,6 +479,7 @@ int main() {
     packing();
     slices();
     track();
+    clouds();
     if (!failures)
         std::puts("open-sky: ok");
     return failures != 0;
