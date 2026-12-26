@@ -350,23 +350,23 @@ void cloudIce(float3 air,float width,inout CloudSeen o) {
 
 // Extinction without detail, for the maps of light and shadow. The mean is that of cloudAt with a width of 100 m.
 // `clear`: kilometres around the place without any, for callers who can leave out looks.
-// A beam finds gaps that the mean closes, so in the map of shade a cloud ends farther inside. Then as much of the light of
-// the sun reaches the land as along rays through all detail.
+// A beam finds gaps between billows that the mean closes, so in the map of shade a heap ends farther inside. Then as much
+// of the light of the sun reaches the land as along rays through all detail. A layer keeps its whole thickness.
 #ifdef SHADOW
-static const float CLOUD_EDGE=.014;
+float cloudEdge() { return lerp(.069,.014,cloud.rain.w); }
 #else
-static const float CLOUD_EDGE=.069;
+float cloudEdge() { return .069; }
 #endif
 float cloudCoarse(float3 p,out float clear) {
     clear=0.;
     if(p.y<cloud.reach.x || p.y>cloud.reach.y) return 0.;
     float3 air=p+cloudAnchor();
     float2 stormy=cloudStormy(air); float vast=saturate(2.*stormy.x-1.);
-    float gap=cloudGap(air)-.04*vast, ice=0.; // The billows of a storm make it larger.
+    float gap=cloudGap(air)-.04*vast, edge=cloudEdge(), ice=0.; // The billows of a storm make it larger.
     if(cloud.reach.w>0. && air.y>cloud.reach.w-CLOUD_ANVIL) { float thick=cloudHighAt(air.xz).x; ice=lerp(.75,1.,smoothstep(.7,1.6,thick))*cloud.rain.y*smoothstep(0.,.9,thick)*saturate(-cloudAnvil(air,thick)/.35); }
-    if(gap>CLOUD_EDGE) { if(cloud.reach.w<=0. || air.y<cloud.reach.w-CLOUD_ANVIL-1.) clear=min(gap-CLOUD_EDGE,.95); return ice; }
+    if(gap>edge) { if(cloud.reach.w<=0. || air.y<cloud.reach.w-CLOUD_ANVIL-1.) clear=min(gap-edge,.95); return ice; }
     float4 column=cloudFarAt(air.xz);
-    return max(ice,cloudDense(max(0.,air.y-column.x),lerp(column.w,.6*stormy.y,vast))*saturate((CLOUD_EDGE-gap)/.2));
+    return max(ice,cloudDense(max(0.,air.y-column.x),lerp(column.w,.6*stormy.y,vast))*saturate((edge-gap)/.2));
 }
 float cloudCoarse(float3 p) { float clear; return cloudCoarse(p,clear); }
 // Falling water at a place of the scene, millimetres an hour, and the height of the base above it.
