@@ -190,7 +190,7 @@ bool airWeathers() {
 // The weather in the air as far as `depth` metres of axial depth, from where the froxels end, AIR_WEATHER. The part is
 // gpu::detail::WeatherMediumFrame: light from everywhere, 1 for a parallel view, the eye, its axes, WeatherAirFrame.
 float4 airWord(uint at) { return float4(asfloat(fogVolume[at]),asfloat(fogVolume[at+1u])); }
-float airForward(float cosine,float g) { float k=1.+g*g-2.*g*cosine; return (1.-g*g)/(12.566370614*k*sqrt(k)); }
+float4 airForward(float cosine,float4 g) { float4 k=1.+g*g-2.*g*cosine; return (1.-g*g)/(12.566370614*k*sqrt(k)); }
 AirPath airWeather(float2 pixel,float depth) {
     uint at=airPart(AIR_WEATHER);
     float4 ambient=airWord(at);
@@ -211,8 +211,7 @@ AirPath airWeather(float2 pixel,float depth) {
     float sum=dot(depths,float4(1.));
     if(sum<=0.) return path;
     float gone=sum<1e-3?sum:1.-exp(-sum), cosine=dot(ray,frame.direction.xyz);
-    float4 glow=float4(airForward(cosine,WEATHER_FORWARD.x),airForward(cosine,WEATHER_FORWARD.y),
-                       airForward(cosine,WEATHER_FORWARD.z),airForward(cosine,WEATHER_FORWARD.w));
+    float4 glow=airForward(cosine,WEATHER_FORWARD);
     // The first light layer is that of the air. See airSun.
     float3 sun=(uint(max(frame.radiance.w-1.,0.))&1u)!=0u?float3(0.):frame.radiance.rgb;
     [branch] if((fogVolume[0].x&4u)!=0u) sun*=cloudSun(eye+ray*min(to,from+150.),airPart(AIR_CLOUDS));

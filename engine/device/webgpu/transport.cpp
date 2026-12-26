@@ -2517,7 +2517,7 @@ fn gone(p: vec3<f32>) -> f32 {
             auto work = packet.weather;
             work.medium.air.more.w = fogged ? effects.fog.distance : 0.f;
             work.medium.ambient += glm::vec4(exposed.ambient + (hasEnvironment ? fogSky * effects.environmentScale : glm::vec3(0)), 0);
-            falling.share(queue, encoder, outputSlot, air.buffer(), airs, work, opened ? openSky.shares() : wgpu::Buffer{}, webgpu::OpenSkyPass::EVERYWHERE);
+            falling.share(queue, encoder, outputSlot, air, airs, work, opened ? openSky.shares() : wgpu::Buffer{}, webgpu::OpenSkyPass::EVERYWHERE);
         }
         if (fog.ready()) {
             webgpu::FogPass::Inputs in{.frame = frame, .lights = localData, .pageTable = pageTable,
@@ -2771,6 +2771,8 @@ fn gone(p: vec3<f32>) -> f32 {
                                                  {packet.temporal.width, packet.temporal.height,
                                                   viewWidth, viewHeight});
             c.march.w = float(webgpu::ReflectionPass::levels(viewWidth, viewHeight));
+            if (wetted)
+                c.march.y = -c.march.y;
             c.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
             c.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
             if (packet.mirror.index != UINT32_MAX)

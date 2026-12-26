@@ -20,7 +20,7 @@ function(engine_stage_shaders target shaders)
         list(APPEND files ${extra})
     endif()
     foreach(file IN LISTS files)
-        foreach(kind IN ITEMS GRID BAKED)
+        foreach(kind IN ITEMS GRID BAKED WEATHER)
             get_property(recipe GLOBAL PROPERTY "ENGINE_${kind}_${file}")
             get_property(prebuilt GLOBAL PROPERTY "ENGINE_${kind}_PREBUILT_${file}")
             if(recipe OR prebuilt)
@@ -92,7 +92,7 @@ function(engine_stage_photometric target)
 endfunction()
 
 # Stock SDK cameras are precompiled. Source builds and application materials
-# use the original camera's Slang flags and include dependencies. KIND is GRID or BAKED.
+# use the original camera's Slang flags and include dependencies. KIND is GRID, BAKED or WEATHER.
 function(_engine_camera_variants kind group prefix define)
     set(cameras ${ARGN})
     list(REMOVE_DUPLICATES cameras)
@@ -174,9 +174,25 @@ function(engine_stage_open_sky target)
 endfunction()
 
 # Rain, snow, wet and snowy ground. Pair with Quality::weather, Quality::outputPass and the photometric programs. See
-# docs/weather.md.
+# docs/weather.md. On Windows it builds one more variant of each camera program that the target stages, before or after it.
 function(engine_stage_weather target)
+    get_target_property(staged ${target} ENGINE_STAGED_WEATHER)
+    if(staged)
+        return()
+    endif()
+    set_property(TARGET ${target} PROPERTY ENGINE_STAGED_WEATHER TRUE)
     _engine_stage_folder(${target} engine-weather-shaders)
+    if(NOT EMSCRIPTEN)
+        cmake_language(EVAL CODE "cmake_language(DEFER CALL _engine_weather_cameras [[${target}]])")
+    endif()
+endfunction()
+function(_engine_weather_cameras target)
+    get_target_property(cameras ${target} ENGINE_WEATHER_CAMERAS)
+    if(NOT cameras)
+        message(FATAL_ERROR "engine_stage_weather(${target}) needs photometric lighting. Stage engine_stage_photometric(${target})")
+    endif()
+    _engine_camera_variants(WEATHER ${target}-weather-cameras weather- -DWEATHER=1 ${cameras})
+    engine_stage_shaders(${target} ${target}-weather-cameras)
 endfunction()
 
 # Screen-space reflections. Pair with Quality::screenReflections and engine_stage_photometric.

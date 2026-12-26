@@ -19,6 +19,8 @@ class AirVolume {
     [[nodiscard]] std::uint64_t bytes() const { return volume ? volume.GetSize() : 0; }
     // Whether the view being recorded has anything in it.
     [[nodiscard]] bool lit() const { return shows; }
+    // Counts how often the parts moved. While it stays, a part that nobody writes keeps what it holds.
+    [[nodiscard]] unsigned moves() const { return moved; }
 
     // Before the passes that write a view. Returns true when the buffer was replaced, and the scene's bind groups
     // must be made again before they are used.
@@ -27,6 +29,10 @@ class AirVolume {
         if (replaced) {
             volume.Destroy();
             volume = make(table.bytes);
+        }
+        if (on && (replaced || table != last)) {
+            last = table;
+            ++moved;
         }
         // Also once after the last part went off. The fog then writes the words of its froxels over the first eight.
         if (on || was) {
@@ -43,6 +49,8 @@ class AirVolume {
     }
     Device gpu;
     wgpu::Buffer volume;
+    gpu::detail::AirTable last;
+    unsigned moved = 0;
     bool shows = false;
 };
 

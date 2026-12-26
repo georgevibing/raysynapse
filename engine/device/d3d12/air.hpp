@@ -23,6 +23,8 @@ class AirVolume {
     // What the programs of the camera read.
     [[nodiscard]] GpuAddress address() const { return (shows ? volume : off)->GetGPUVirtualAddress(); }
     [[nodiscard]] UINT64 bytes() const { return volume ? volume->GetDesc().Width : 0; }
+    // Counts how often the parts moved. While it stays, a part that nobody writes keeps what it holds.
+    [[nodiscard]] unsigned moves() const { return moved; }
 
     // Before the passes that write a view, unless nothing is on. The volume then takes copies. `owner`: the command
     // slot, whose upload is free again.
@@ -30,11 +32,16 @@ class AirVolume {
         shows = froxels || table.bits;
         if (!shows)
             return;
-        if (!volume || volume->GetDesc().Width < table.bytes) {
+        const bool replaced = !volume || volume->GetDesc().Width < table.bytes;
+        if (replaced) {
             if (volume)
                 context.drain();
             volume = context.buffer(table.bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Air",
                                     D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        }
+        if (replaced || table != last) {
+            last = table;
+            ++moved;
         }
         const auto header = detail::airHeader(table);
         auto& upload = uploads[owner];
@@ -61,6 +68,8 @@ class AirVolume {
   private:
     Resource off, volume;
     std::unordered_map<const void*, Resource> uploads;
+    detail::AirTable last;
+    unsigned moved = 0;
     bool shows = false;
 };
 

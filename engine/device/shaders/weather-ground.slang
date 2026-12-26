@@ -1,14 +1,15 @@
 #ifndef WEATHER_GROUND
 #define WEATHER_GROUND
 // What rain, snow and dust do to a surface. Stock materials call groundCover, and an own shader can. It reads part
-// AIR_GROUND of the fog volume, 8 elements. Matches engine/device/weather.hpp:
+// AIR_GROUND of the fog volume. Matches engine/device/weather.hpp:
 //   0 wetness, puddles   1 metres of snow, dust   2 rain in millimetres an hour, seconds wrapped at 60
 //   3 wind over the ground in metres a second, toward x and z   4 metres toward x and z for each metre of fall
 //   5 colour of dust, 8 bits each, and how far the snow is melting, 0 to 1
+//   8 on: a tile of 128 x 128 random heights, two texels to an element. See groundGrain.
 #include "weather-wind.slang"
 #include "weather-shelter.slang"
 
-struct GroundState { float wetness, puddles, snow, dust, rain, seconds; float2 wind, lean; float3 dustColor; float melting; };
+struct GroundState { float wetness, puddles, snow, dust, rain, seconds; float2 wind, lean; float3 dustColor; float melting; uint tile; };
 GroundState groundRead(uint at) {
     GroundState g;
     float4 a=float4(asfloat(SHELTER_MAP[at]),asfloat(SHELTER_MAP[at+1u]));
@@ -20,6 +21,7 @@ GroundState groundRead(uint at) {
     uint2 c=SHELTER_MAP[at+5u];
     g.dustColor=float3(c.x&255u,(c.x>>8u)&255u,(c.x>>16u)&255u)/255.;
     g.melting=asfloat(c.y);
+    g.tile=at+8u;
     return g;
 }
 
@@ -27,8 +29,24 @@ float groundNoise(float2 p) { // Smooth, in [0, 1].
     float2 cell=floor(p), f=p-cell, s=f*f*(3.-2.*f);
     uint2 q=uint2(int2(cell));
     uint x0=q.x*0x9e3779b9u, x1=x0+0x9e3779b9u, y0=q.y*0x85ebca6bu, y1=y0+0x85ebca6bu;
-    float4 h=float4(uint4(windMix(x0+y0),windMix(x1+y0),windMix(x0+y1),windMix(x1+y1))&0xffffu)*(1./65535.);
-    return lerp(lerp(h.x,h.y,s.x),lerp(h.z,h.w,s.x),s.y);
+    uint4 h=uint4(x0^y0,x1^y0,x0^y1,x1^y1);
+    float4 v=float4(((h^(h>>15u))*0x2c1b3c6du)>>16u)*(1./65535.);
+    return lerp(lerp(v.x,v.y,s.x),lerp(v.z,v.w,s.x),s.y);
+}
+// Random heights in [0, 1] that change over .2, .8, 1.6 and .4 metres. They repeat after 25.6 metres. `slope` is how
+// much the first changes in a metre.
+float4 groundTexel(uint tile,uint2 at) {
+    uint i=at.x+128u*at.y;
+    uint2 pair=SHELTER_MAP[tile+(i>>1u)];
+    return unpackUnorm4x8ToFloat((i&1u)!=0u?pair.y:pair.x);
+}
+float4 groundGrain(uint tile,float2 p,out float2 slope) {
+    p*=5.;
+    float2 cell=floor(p), f=p-cell, s=f*f*(3.-2.*f), d=30.*f*(1.-f);
+    uint2 a=uint2(int2(cell))&127u, b=(a+1u)&127u;
+    float4 m=groundTexel(tile,a), n=groundTexel(tile,uint2(b.x,a.y)), o=groundTexel(tile,uint2(a.x,b.y)), q=groundTexel(tile,b);
+    slope=d*float2(lerp(n.x-m.x,q.x-o.x,s.y),lerp(o.x-m.x,q.x-n.x,s.x));
+    return lerp(lerp(m,n,s.x),lerp(o,q,s.x),s.y);
 }
 
 // The slope of the water where drops have just hit it. `rate` is the rain in mm/h.
@@ -61,28 +79,33 @@ struct GroundCover {
 };
 // `face` is the normal without the bumps, `height` the height within the material in [0, 1] or .5, `pixel` the metres
 // that a pixel covers there, `open` the share that rain and snow reach. `halfway` is the unit way between those to the eye
-// and to the sun, for crystals in the snow that shine, or 0. All of it leaves the surface as it was in dry weather.
-GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3 normal,float3 face,float3 p,float height,float pixel,float open,float3 halfway=0.) {
+// and to the sun, for crystals in the snow that shine, or 0. `below` is how many metres the place lies below the edge of a
+// top that snow lies on. See shelterEdge. All of it leaves the surface as it was in dry weather.
+GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3 normal,float3 face,float3 p,float height,float pixel,float open,float3 halfway=0.,float below=1e3) {
     GroundCover c;
     c.base=base; c.rough=rough; c.metal=metal; c.normal=normal; c.water=c.snow=0.;
-    float3 up=normalize(float3(-g.lean.x,1.,-g.lean.y));
-    float faces=saturate(dot(face,up)*1.25+.06), level=smoothstep(.985,.9985,face.y);
     [branch] if(g.dust>0.) {
         float lies=saturate(1.5*g.dust-.5+.7*height)*smoothstep(.35,.85,face.y)*g.dust;
         c.base=lerp(c.base,.55*g.dustColor,lies);
         c.rough=lerp(c.rough,.92,lies);
         c.metal*=1.-lies;
     }
+    if(open<=0. || g.wetness+g.puddles+g.snow<=0.) return c;
+    bool floors=face.y>.6;
+    float along=0.;
+    if(!floors) along=dot(p.xz,normalize(float2(-face.z,face.x)+1e-4));
+    float2 bend;
+    float4 grain=groundGrain(g.tile,floors?p.xz:float2(along,p.y),bend);
+    float fine=grain.x, middle=grain.y;
     [branch] if(g.wetness+g.puddles>0.) {
-        float broad=groundNoise(p.xz*.37+float2(3.1,7.7)), middle=groundNoise(p.xz*1.27), fine=groundNoise(p.xz*5.1+p.y*3.);
         // Walls take the rain that is blown against them and what runs down from above, in streaks.
-        float runs=0.;
-        if(face.y<.9) {
-            float along=dot(p.xz,normalize(float2(-face.z,face.x)+1e-4));
-            runs=groundNoise(float2(along*2.3,p.y*.21))*groundNoise(float2(along*11.,p.y*.5+(g.rain>0.?g.seconds*.5:0.)));
+        float takes=1.;
+        [branch] if(face.y<.7) {
+            float runs=groundNoise(float2(along*2.3,p.y*.21))*groundNoise(float2(along*11.,p.y*.5+(g.rain>0.?g.seconds*.5:0.)));
+            float faces=saturate(dot(face,normalize(float3(-g.lean.x,1.,-g.lean.y)))*1.25+.06);
+            takes=lerp(saturate(faces+.9*runs*step(1e-4,g.rain+g.wetness)),1.,smoothstep(.3,.7,face.y));
         }
-        float wet=saturate(g.wetness*1.35-.35*(.5*fine+.5*middle)*(1.-g.wetness)-.0)*open;
-        wet*=lerp(saturate(faces+.9*runs*step(1e-4,g.rain+g.wetness)),1.,smoothstep(.3,.7,face.y));
+        float wet=saturate(g.wetness*1.35-.35*(.5*fine+.5*middle)*(1.-g.wetness))*open*takes;
         // Pores fill with water, which swallows light. Metal and smooth paint have none.
         float porous=saturate((c.rough-.5)*2.5)*(1.-c.metal);
         c.base*=lerp(1.,.42+.2*(1.-porous),wet*porous);
@@ -91,9 +114,10 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
         float film=saturate(4.*(1.6*wet-.45-.5*middle-.25*fine-.45*height));
         c.rough=lerp(c.rough,min(c.rough,.19),film);
         c.normal=normalize(lerp(c.normal,face,.55*film));
+        float level=smoothstep(.985,.9985,face.y);
         [branch] if(g.puddles>0. && level>0.) {
             // Hollows of a few metres with ragged edges, and the pits of the material itself.
-            float hollow=.52*broad+.3*middle+.1*fine+.08*height;
+            float hollow=.52*groundNoise(p.xz*.37+float2(3.1,7.7))+.3*middle+.1*fine+.08*height;
             float deep=(.62*g.puddles-hollow+.05)*8.;
             float water=saturate(deep)*level*open*saturate(4.*g.puddles);
             float2 slope=0;
@@ -111,14 +135,20 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
         }
     }
     [branch] if(g.snow>0.) {
-        float patch=groundNoise(p.xz*1.1+31.)*.5+groundNoise(p.xz*6.3)*.3+.2*height;
+        float patch=.5*middle+.3*fine+.2*height;
         // A dusting gathers in the pits and on the lee, two centimetres close.
         float thick=saturate(g.snow*(60.-20.*g.melting)-patch*(1.-saturate(g.snow*25.))*1.1);
         float lies=smoothstep(.0,.35,thick)*smoothstep(.5,.78,face.y+.25*(patch-.5)*(1.-face.y)*4.+.04*(normal.y-face.y))*saturate(open*1.3-.3*patch);
-        float3 white=lerp(float3(.86,.885,.92),float3(.62,.64,.68),.7*g.melting);
-        float2 q=p.xz*9.;
-        float2 soft=float2(groundNoise(q)-groundNoise(q+float2(.7,0.)),groundNoise(q)-groundNoise(q+float2(0.,.7)))*.16*(1.-smoothstep(.02,.12,pixel));
+        float3 white=lerp(float3(.88,.9,.93),float3(.62,.64,.68),.7*g.melting);
+        float2 soft=-bend*(.02*(1.-smoothstep(.02,.12,pixel)));
         float3 bed=normalize(lerp(face,float3(0,1,0),.35)+float3(soft.x,0.,soft.y));
+        // It hangs over an edge a little, round and uneven.
+        float hangs=min(.07,.35*g.snow)*(.45+1.1*grain.w);
+        [branch] if(below<hangs) {
+            float t=below/hangs;
+            lies=max(lies,smoothstep(1.,.7,t)*saturate(open*2.));
+            bed=normalize(face*(.35+.65*t)+float3(0.,1.-t*t,0.));
+        }
         c.base=lerp(c.base,white,lies);
         c.metal*=1.-lies;
         c.rough=lerp(c.rough,lerp(.85,.45,g.melting),lies);

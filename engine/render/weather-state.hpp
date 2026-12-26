@@ -251,7 +251,7 @@ struct Flake {
     // Rain needs cloud, and much rain a tall one. The base is where rising air reaches its dew point.
     n.clouds.base = float(std::clamp(125 * (double(w.temperature) - n.dewPoint), 60., 4000.));
     if (w.precipitation > 0) {
-        n.clouds.cover = float(detail::mixed(.7, .95, detail::ease(0, 10, w.precipitation)));
+        n.clouds.cover = float(detail::mixed(.8, 1, detail::ease(0, 4, w.precipitation)));
         n.clouds.thickness = float(detail::mixed(1200, 9000, detail::ease(0, 30, w.precipitation)));
     }
     return n;
