@@ -243,6 +243,9 @@ struct CloudReader {
         }
         if (cloud.map.w > 0)
             c = mix(c, cloud.rain.z * std::log(1 - .75f * asked(air).x) / std::log(.25f), cloud.map.w);
+        for (std::size_t i = 0; cloud.reach.w > 0 && i < 4; ++i) // Air sinks around a storm.
+            if (const auto& a = cloud.storms[2 * i]; a.z > 0)
+                c *= mix(1, ease(2, 5, glm::length(air - glm::vec2(a)) / a.z), .9f * ease(0, .2f, a.w) * (1 - ease(.8f, 1, a.w)));
         return c;
     }
     [[nodiscard]] float floorAt(glm::vec2 air) const { return .08f * (field(air, 3, 50) - .5f); }
