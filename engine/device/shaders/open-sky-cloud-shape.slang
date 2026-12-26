@@ -216,22 +216,22 @@ CloudHere cloudAt(float3 p,float width) {
     CloudHere o; o.loss=0; o.inside=0; o.kind=1; o.rain=0; o.gap=1.; o.fold=.5;
     if(p.y<cloud.reach.x || p.y>cloud.reach.y) return o;
     float3 air=p+cloudAnchor();
-    float gap=cloudGap(air), push=cloudPushes(air.y);
+    float gap=cloudGap(air), push=cloudPushes(air.y), anvil=1e3;
     float4 high=0;
     o.gap=gap;
-    if(cloud.reach.w>0. && air.y>cloud.reach.w-3.) {
+    if(cloud.reach.w>0.) {
         high=cloudHighAt(air.xz);
-        float anvil=cloudAnvil(air,high.x);
+        anvil=cloudAnvil(air,high.x); o.gap=min(gap,anvil); // A ray outside must know of it, or it jumps across the thin end.
         if(anvil<0.) { // Ice: thin, smooth, drawn out along the wind.
             float2 along=float2(dot(air.xz,cloud.wind.xy)/9.+.35*(air.y-cloud.reach.w),dot(air.xz,float2(-cloud.wind.y,cloud.wind.x))/1.6);
             float fibre=cloudNoise.SampleLevel(wrap,float3(along,air.y/2.4),max(0.,log2(width/.0125))).r;
             o.loss=cloud.rain.y*smoothstep(0.,.9,high.x)*saturate(-anvil/.35)*lerp(1.,saturate(2.*fibre-.2),.85*saturate(1.6-high.x));
-            o.kind=0.; o.inside=saturate(-anvil/.25); o.gap=min(gap,anvil);
+            o.kind=0.; o.inside=saturate(-anvil/.25);
         }
     }
     if(gap>CLOUD_FRINGE+push) return o;
     float4 column=cloudFarAt(air.xz);
-    high=cloudHighAt(air.xz);
+    if(cloud.reach.w<=0.) high=cloudHighAt(air.xz);
     float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, inner=smoothstep(0.,.05,-column.z), uneven=cloudUneven(up,inner,lerp(.35,.1,high.y))*cloud.matter.w; // A layer has lumps below.
     // Billows on billows: the small ones stand on the large ones and hardly in the creases between them. Less of all
     // away from the body, or bits would float beside it.
@@ -241,7 +241,7 @@ CloudHere cloudAt(float3 p,float width) {
         float3 wave=cloudBillows(air+float3(.31,.47,.13),2.5).rgb; // Smooth, or it would fold the surface into pits.
         gap=cloudGap(air+3.*push*float3(wave.r,.6*(wave.r-wave.b),wave.b))-1.2*push*cloudCrease(rough.a)*saturate(1.+2.*large);
     }
-    if(gap>CLOUD_FRINGE) { o.gap=min(o.gap,gap); return o; }
+    if(gap>CLOUD_FRINGE) { o.gap=min(gap,anvil); return o; }
     gap-=2.*CLOUD_BILLOW*cloudUneven(up,inner,lerp(.8,.4,high.y))*cloud.matter.w*saturate(1.-gap/CLOUD_FRINGE)*large;
     o.gap=gap;
     if(gap<CLOUD_DETAIL) {
@@ -267,7 +267,7 @@ CloudHere cloudAt(float3 p,float width) {
     float body=saturate(.25-gap/.14), thin=saturate((body-curl*.95)/.3);
     float loss=cloudDense(up,soft)*lerp(dense,thin,torn);
     if(loss>o.loss) { o.loss=loss; o.kind=high.y; }
-    o.inside=max(o.inside,saturate(-gap/.25)); o.rain=high.w;
+    o.inside=max(o.inside,saturate(-gap/.25)); o.rain=high.w; o.gap=min(o.gap,anvil);
     return o;
 }
 // Extinction without detail, for the maps of light and shadow. The mean is that of cloudAt with a width of 100 m.
