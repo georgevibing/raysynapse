@@ -92,7 +92,7 @@ const auto now = skies::blend(skies::fairWeather(), skies::downpour(), t); // t 
 skies::show(now, fx, render::SkyTier::medium, seconds);
 ```
 
-Clouds close before the rain starts and open after it has stopped. `show` also sets how far automatic exposure may go, so that a night stays dark and snow white. It makes nights 3000 times brighter than real ones: beside a real night, any lamp of your game would blind the camera.
+Clouds close before the rain starts and open after it has stopped. `show` also sets how far automatic exposure may go, so that a night stays dark and snow white. The starter's `low` level has no automatic exposure, so turn on `autoExposure` in its line of [raster.hpp](../examples/starter/template/raster.hpp) too. It makes nights 3000 times brighter than real ones: beside a real night, any lamp of your game would blind the camera.
 
 ### Go from one sky to another
 
