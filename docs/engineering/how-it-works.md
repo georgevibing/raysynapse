@@ -173,6 +173,8 @@ One triangle covers the screen on the far plane, after the opaque draws. Its dep
 
 **Air.** Light is worked out at 610, 540 and 450 nm and turned into the colours of the scene once, at the end. One small table holds how much of a beam reaches a height, a second one light that the air scatters more than once, and a third one the whole sky from the camera. The first two are made again only when the air changes. Haze is set by how far one can see.
 
+**Scaled pictures.** The sky moves as the camera turns, so the [temporal resolve](../../engine/device/shaders/temporal.slang) follows it like a surface. That costs most where nothing can be gained. Where all nine pixels around one are sky and differ by 1% at most, it takes the picture of this frame and reads no history. A wire thinner than a pixel is the exception: where history still holds one, it is read as before. Games without an open sky get programs without this test.
+
 **Low clouds.** Maps around the camera say how far the next cloud is, so a ray crosses empty air in a few steps. Inside a cloud it takes short ones. Each cloud grows and dissolves by itself. A volume around the camera holds how much light reaches each place in the clouds. The picture is traced at a part of the pixels and completed from the frames before, moved by the drift.
 
 **High clouds.** Ice and small lumps are thin, so each layer is one sheet with a map of its thickness. Two maps that slide over each other change its form. Light passes through a sheet with the phase function of what it is made of. One table holds those of ice, of droplets of several sizes and of rain, computed ahead from the optics of spheres and prisms. Rings, bows and the glory come from it.
