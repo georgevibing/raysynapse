@@ -584,6 +584,35 @@ void clouds() {
         expect(work.clouds.on && work.clouds.own && work.clouds.high == CLOUD_NOTHING, "low clouds alone");
     }
     expect(most <= 16, "a small share of the maps in each frame: " + std::to_string(most));
+    // Lightning reaches the constants of the march, the picture and the list of lines, and is gone after a second.
+    {
+        const auto calm = sky;
+        sky.clouds.storms[2] = {.x = 3000, .z = -20000, .radius = 5000, .flashes = 10};
+        sky.lightning.bolts = 1;
+        const auto storm = render::skyStorm(sky, 2);
+        const auto first = render::flashes(storm, 0, 600).at(0);
+        sky.time = first.start + .05;
+        step(0, {1920, 1080});
+        const auto lamp = [&] {
+            for (const auto& p : work.clouds.list.after)
+                if (p.program == CLOUD_MARCH) {
+                    CloudLamp l;
+                    std::memcpy(&l, work.clouds.list.constants.data() + p.uses[6].id, sizeof(l));
+                    return l;
+                }
+            return CloudLamp{};
+        };
+        expect(!work.clouds.bolts.empty() && work.clouds.bolts.size() <= boltMost, "a bolt has lines");
+        expect(lamp().flash[0].w > 0 && lamp().flash[4].w > 0 && work.clouds.over.flash.g > 0, "and lights clouds");
+        sky.time = first.start + 1.2;
+        step(0, {1920, 1080});
+        if (render::flashLights(storm, sky.time).intensity <= 0)
+            expect(work.clouds.bolts.empty() && lamp().flash[0].w == 0 && work.clouds.over.flash == glm::vec4(0), "nothing is left of it");
+        sky = calm;
+        step(0, {1920, 1080});
+        expect(work.clouds.bolts.empty() && work.clouds.over.flash == glm::vec4(0), "no storm, no lightning");
+    }
+
     const auto before = memory();
     work.clouds.release(1);
     expect(memory() < before, "a target gives its memory back");
@@ -698,7 +727,7 @@ void look() {
         Field{"saturation", [](SkyLook& l) -> float& { return l.saturation; }, 0, 3}, Field{"dusk", [](SkyLook& l) -> float& { return l.dusk; }, 0, 3},
         Field{"horizonGlow", [](SkyLook& l) -> float& { return l.horizonGlow; }, 0, 10}, Field{"nightColor", [](SkyLook& l) -> float& { return l.nightColor.x; }, 0, 8},
         Field{"nightColor", [](SkyLook& l) -> float& { return l.nightColor.z; }, 0, 8}, Field{"nightVision", [](SkyLook& l) -> float& { return l.nightVision; }, 0, 1},
-        Field{"nightLight", [](SkyLook& l) -> float& { return l.nightLight; }, 0, 10000}, Field{"galaxy", [](SkyLook& l) -> float& { return l.galaxy; }, 0, 10000},
+        Field{"nightLight", [](SkyLook& l) -> float& { return l.nightLight; }, 0, 1e6f}, Field{"galaxy", [](SkyLook& l) -> float& { return l.galaxy; }, 0, 10000},
         Field{"twinkle", [](SkyLook& l) -> float& { return l.twinkle; }, 0, 2}, Field{"airTint", [](SkyLook& l) -> float& { return l.airTint.y; }, 0, 8},
         Field{"airReach", [](SkyLook& l) -> float& { return l.airReach; }, .05f, 20}, Field{"cloudColor", [](SkyLook& l) -> float& { return l.cloudColor.y; }, 0, 8},
         Field{"cloudShade", [](SkyLook& l) -> float& { return l.cloudShade.z; }, 0, 8}, Field{"cloudContrast", [](SkyLook& l) -> float& { return l.cloudContrast; }, 0, 4},

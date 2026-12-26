@@ -293,12 +293,12 @@ struct BoltPath {
 
     if (f.kind == FlashKind::crawler) {
         // Two long arms that go apart, and one or two shorter ones between them.
-        const float far = std::max(1500.f, std::min(9000.f, 1.6f * s.radius)) * between(.6, 1);
+        const float longest = std::max(1500.f, std::min(9000.f, 1.6f * s.radius)) * between(.6, 1);
         const int arms = 2 + int(dice() * 2.4);
         Line whole;
         for (int i = 0; i < arms; ++i) {
             begin(std::uint32_t(i) + 1);
-            const float angle = level + (i == 0 ? 0 : above ? between(-1.2, 1.2) : i == 1 ? between(2.2, 4) : between(.7, 5.6)), length = far * (i == 0 ? 1.f : i == 1 ? between(.45, .9) : between(.2, .5));
+            const float angle = level + (i == 0 ? 0 : above ? between(-1.2, 1.2) : i == 1 ? between(2.2, 4) : between(.7, 5.6)), length = longest * (i == 0 ? 1.f : i == 1 ? between(.45, .9) : between(.2, .5));
             auto arm = broken(middle, middle + length * glm::vec3(std::cos(angle), 0, std::sin(angle)), 45, .3f, .06f);
             for (auto& p : arm)
                 p.y += detail::crawlHeight(s, {p.x, p.z}) - f.height;

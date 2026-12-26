@@ -429,7 +429,8 @@ inline Packed pack(const MaterialLobes& l, unsigned profile = 0) {
 }
 
 // Instance lanes the stock programs never read: the affine column and the projective row
-// of the normal transform. Host shaders own the column, so a host shader cannot use lobes.
+// of the normal transform. Host shaders own the column for their parameters, so the lobes of a material
+// with a host shader travel beside the lights. See gpu::detail::appendLobes.
 template <class Matrix> void store(const Packed& p, Matrix& inverseTranspose) {
     for (int i = 0; i < 4; ++i)
         inverseTranspose[3][i] = std::bit_cast<float>(p.words[size_t(i)]);

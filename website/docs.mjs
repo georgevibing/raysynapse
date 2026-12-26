@@ -15,6 +15,7 @@ const sources = [
   ["Start", "", "starter", "Make a game", "examples/starter/README.md", "Create a project, play it, change it and share it."],
   ["Start", "", "agents", "Build with an AI agent", "docs/agents.md", "Let an agent build, run, check and fix the game."],
   ["Start", "", "typescript", "Use it from TypeScript", "docs/typescript.md", "Draw in the browser from TypeScript or JavaScript."],
+  ["Start", "", "look", "Make it look good", "docs/look.md", "Ten steps to a picture worth looking at, and eight looks to start from."],
   ["Start", "", "fit", "Is it right for your game?", "docs/fit.md", "What it does well, what it leaves to you and its limits."],
   ["Start", "", "game-api", "Choose a rendering path", "docs/game-api.md", "Four ways to call the renderer and what happens each frame."],
   ["Start", "Add it to your engine", "distribution", "Install with vcpkg or Conan", "docs/distribution.md", "Add the C++ library to a project you already have."],
@@ -129,6 +130,8 @@ const sources = [
   ["Features", "Game kit", "pipeline-cache", "Faster starts on Windows", "docs/pipeline-cache.md", "Cache compiled pipelines between runs."],
 
   ["Reference", "", "api", "API reference", "docs/api/index.md", "Every public type and function, made from the headers."],
+  ["Reference", "", "agent-json", "Command output", "docs/agent-json.md", "What each command answers in JSON, input scripts and state files."],
+  ["Reference", "", "typescript-recipes", "TypeScript recipes", "docs/typescript-recipes.md", "Short answers with code, from glowing signs to a first-person camera."],
   ["Reference", "", "typescript-api", "TypeScript API", "docs/typescript-api.md", "Every type and option of the npm package."],
   ["Reference", "", "recipes", "Recipes", "docs/recipes/index.md", "Short tasks with code that compiles."],
   ["Reference", "", "errors", "Error codes", "docs/errors.md", "Every error the tools report, with its fix."],
@@ -723,31 +726,42 @@ export function writeLlmsArtifacts(output, gameFrames = new Map(), rev = builtRe
   }
   writeFileSync(output + "/llms-full.txt", fullParts.join("\n") + "\n");
 
+  // llms-typescript.txt: all that somebody needs for a first game in TypeScript, in one short file.
+  const short = ["docs/typescript.md", "docs/typescript-recipes.md", "docs/look.md"];
+  writeFileSync(output + "/llms-typescript.txt", short.map(file => rewriteMarkdownLinks(readFileSync(file, "utf8"), href => {
+    const target = makeMarkdownHrefRewriter(file, "", gameFrames, rev)(href);
+    return /^(?:https?:|#|mailto:)/.test(target) ? target : new URL(target, site).href;
+  }).trimEnd()).join("\n\n---\n\n") + "\n");
+
   // llms.txt: llmstxt.org layout (title, one-paragraph summary, core sections, and ## Optional for records).
   const llms = [
     "# RaySynapse",
     "",
-    "> RaySynapse is a C++23 real-time 3D game renderer shipping the same C++ code, glTF models and Slang shaders on Windows Direct3D 12 and browser WebGPU (WebGPU-only). Every guide is served as plain Markdown (`index.md`) beside its HTML page; load `llms-full.txt` for the complete API digest and compiled starter recipes in one file.",
+    "> RaySynapse draws real-time 3D games: in the browser with WebGPU, and on Windows with Direct3D 12. Use it from TypeScript with the npm package `raysynapse`, or from C++23 to ship one game to both. Every guide has a Markdown copy: put `index.md` behind its address.",
     "",
-    "## Full reference",
-    "- [Complete API digest and recipes](llms-full.txt): All header-generated API module digests and compiled starter recipes concatenated into one file.",
+    "Good to know before you write code: lengths are metres, angles radians, colours linear light and +Y is up. Browsers draw with WebGPU only. Names change between alpha versions, so read the guide of the installed version. An npm install brings its own notes in `node_modules/raysynapse/AGENTS.md`, and a C++ game has them in its own `AGENTS.md`.",
     "",
-    "## API digest",
-    "- [API digest index](docs/api/index.md): Module table, CMake targets, units and lookup commands.",
+    "## Start here",
+    "- [A game in TypeScript, in one file](llms-typescript.txt): The guide, recipes with code and how to make it look good. Read this first for a browser game.",
+    "- [Make it look good](docs/look/index.md): Ten steps and eight looks. For both languages.",
+    "- [Make a game in C++](docs/starter/index.md): The starter for Windows and the browser.",
+    "- [Build with an AI agent](docs/agents/index.md): The commands that build, play, look and check.",
+    "- [Complete C++ API digest and recipes](llms-full.txt): Very large. Every C++ module and compiled recipe in one file.",
   ];
+  const cpp = ["", "## API digest", "- [API digest index](docs/api/index.md): Module table, CMake targets, units and lookup commands."];
   for (const f of apiFiles) {
     const id = f.slice(0, -3);
     const md = readFileSync("docs/api/" + f, "utf8");
     const heading = /^#\s+(.+)$/m.exec(md)?.[1]?.trim() ?? id;
-    llms.push(`- [${heading}](docs/api/${f}): Public C++23 API digest for \`${id}\`.`);
+    cpp.push(`- [${heading}](docs/api/${f}): Public C++23 API digest for \`${id}\`.`);
   }
-  llms.push("", "## Starter recipes", "- [Starter recipes index](docs/recipes/index.md): Complete list of compiled starter recipes.");
+  cpp.push("", "## Starter recipes", "- [Starter recipes index](docs/recipes/index.md): Complete list of compiled starter recipes.");
   for (const f of recipeFiles) {
     const id = f.slice(0, -3);
     const md = readFileSync("docs/recipes/" + f, "utf8");
     const heading = /^#\s+(.+)$/m.exec(md)?.[1]?.trim() ?? id;
     const desc = firstSummaryLine(md, heading);
-    llms.push(`- [${heading}](docs/recipes/${f}): ${desc}`);
+    cpp.push(`- [${heading}](docs/recipes/${f}): ${desc}`);
   }
   const guidesList = [];
   const optionalList = [];
@@ -762,7 +776,7 @@ export function writeLlmsArtifacts(output, gameFrames = new Map(), rev = builtRe
     else guidesList.push(entry);
   }
   llms.push("", "## Guides", ...guidesList);
-  llms.push("", "## Reference", ...referenceList);
+  llms.push("", "## Reference", ...referenceList, ...cpp);
   llms.push("", "## Optional", ...optionalList);
   writeFileSync(output + "/llms.txt", llms.join("\n") + "\n");
 }
@@ -790,6 +804,7 @@ export function validateLlmsSite(output) {
   if (!existsSync(llmsPath)) return ["Missing llms.txt"];
   if (!existsSync(fullPath)) errors.push("Missing llms-full.txt");
   const llms = readFileSync(llmsPath, "utf8");
+  if (llms.indexOf("](llms-typescript.txt)") > llms.indexOf("## API digest")) errors.push("llms.txt has to start with the first steps");
   if (!/^# RaySynapse\b/m.test(llms)) errors.push("llms.txt missing '# RaySynapse' title");
   if (!/^> /m.test(llms)) errors.push("llms.txt missing blockquote summary");
   if (!/^## Optional\b/m.test(llms)) errors.push("llms.txt missing '## Optional' section");

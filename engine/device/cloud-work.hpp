@@ -3,6 +3,7 @@
 // sky-graph.hpp. Low clouds are open-sky-cloud-*.slang and high ones open-sky-high-*.slang. GPU-free. See docs/open-sky.md.
 
 #include "fog.hpp"
+#include "open-sky-bolt.hpp"
 #include "open-sky-cloud-light.hpp"
 #include "open-sky-clouds.hpp"
 #include "open-sky-high.hpp"
@@ -44,8 +45,10 @@ struct CloudOver {
     glm::vec4 moved{0}; // Kilometres that the clouds have moved since the last frame, x and z.
     glm::vec4 flash{0}; // Light of lightning now, exposed.
     glm::vec4 used{0};  // Texels that belong to this view: of the high clouds, of the shafts of light.
+    glm::vec4 rays{0};  // Places that keep a ray, across and down, and how many pixels one spans.
+    glm::vec4 spot{0};  // From a point of the view to where the rays of this frame hold their distances.
 };
-static_assert(sizeof(CloudOver) == 80);
+static_assert(sizeof(CloudOver) == 112);
 
 // The head of the map of cloud shadow but for what the pass adds. See CLOUD_HEADER in fog.slang.
 struct CloudHead {
@@ -78,12 +81,15 @@ enum CloudItem : std::uint32_t {
     CLOUD_NOISE, CLOUD_NOISE_WORK, CLOUD_NEAR, CLOUD_FAR, CLOUD_HIGH, CLOUD_MAP, CLOUD_DEPTHS, CLOUD_SKYLIGHT, CLOUD_SHADOW,
     CLOUD_WHOLE, CLOUD_STRIP = CLOUD_WHOLE + 3,
     HIGH_SEED, HIGH_HAIR, HIGH_STRANDS, HIGH_FIBRES, HIGH_CELLS, HIGH_WIDE, HIGH_OPTICS, HIGH_AIR, HIGH_SKY,
-    CLOUD_COVER, CLOUD_TRACE, CLOUD_PLACES, CLOUD_SHAFTS,
-    CLOUD_VIEWS // Four for each view: the picture in two copies, then its distances.
+    CLOUD_COVER, CLOUD_SHAFTS, CLOUD_AROUND,
+    CLOUD_VIEWS
 };
+// What each view keeps from frame to frame: its rays, now and in the last frame, then what was traced last and where the
+// clouds in it are.
+enum CloudOwn : std::uint32_t { CLOUD_RAYS, CLOUD_TRACE = 2, CLOUD_PLACES, CLOUD_SPOTS, CLOUD_OWN };
 enum CloudPass : std::uint32_t {
     CLOUD_MAKE_NOISE, CLOUD_NOISE_LEVEL, CLOUD_MAKE_NEAR, CLOUD_MAKE_FAR, CLOUD_MAKE_HIGH, CLOUD_MAKE_DEPTHS, CLOUD_MAKE_SHADOW,
-    CLOUD_MAKE_SKYLIGHT, CLOUD_SHADOW_HEAD, CLOUD_MAKE_WHOLE, CLOUD_MAKE_COVER, CLOUD_COVER_MANY, CLOUD_MARCH, CLOUD_MAKE_SHAFTS, CLOUD_REBUILD,
+    CLOUD_MAKE_SKYLIGHT, CLOUD_SHADOW_HEAD, CLOUD_MAKE_WHOLE, CLOUD_MAKE_COVER, CLOUD_COVER_MANY, CLOUD_MARCH, CLOUD_MAKE_SHAFTS, CLOUD_MAKE_AROUND, CLOUD_REBUILD,
     HIGH_MAKE_SEED, HIGH_MAKE_HAIR, HIGH_MAKE_STRANDS, HIGH_MAKE_FIBRES, HIGH_MAKE_CELLS, HIGH_MAKE_WIDE, HIGH_MAKE_LEVEL, HIGH_MAKE_AIR,
     HIGH_PICTURE, HIGH_WHOLE, HIGH_SHADOW,
     CLOUD_PASSES
@@ -115,8 +121,9 @@ inline constexpr std::array coverMany{SKY, LAMP, SkyBinding{12, many, 7}, out(fl
 inline constexpr std::array march{SKY, CLOUD, SMOOTH, WRAP, NOISE, BOXES, COLUMNS, KINDS, LAMP, DEPTHS, THROUGH, AGAIN, SKYLIGHT,
                                   SkyBinding{15, exact, 10}, SHADE, BOWS, RAIN, out(flat, half4), out(flat, half4, 31, 1)};
 inline constexpr std::array shafts{SKY, CLOUD, SMOOTH, LAMP, THROUGH, AGAIN, SKYLIGHT, SHADE, out(flat, half4)};
-inline constexpr std::array rebuild{SKY, CLOUD, SMOOTH, LAMP, SkyBinding{11, reads, 6}, SkyBinding{12, reads, 7}, SkyBinding{13, reads, 8},
-                                    SkyBinding{14, reads, 9}, out(flat, half4), out(flat, half4, 31, 1)};
+inline constexpr std::array around{SKY, CLOUD, LAMP, SkyBinding{11, reads, 6}, SkyBinding{12, reads, 7}, out(flat, half4), out(flat, bits4, 31, 1)};
+inline constexpr std::array rebuild{SKY, CLOUD, LAMP, SkyBinding{11, reads, 6}, SkyBinding{12, reads, 7}, SkyBinding{13, bits, 8},
+                                    SkyBinding{14, bits, 9}, SkyBinding{15, reads, 10}, out(flat, bits2)};
 // The maps of the high clouds, then what draws them.
 inline constexpr SkyBinding TURN{2, wrap, 1}, MADE{8, writes, 0, flat, byte4}, FIRST{3, reads, 0}, SECOND{4, reads, 1};
 inline constexpr std::array alone{CLOUD, TURN, MADE};
@@ -143,6 +150,7 @@ inline constexpr std::array<SkyProgram, CLOUD_PASSES> programs{{
     {"open-sky-cloud-cover-many", "csCloudCover", coverMany},
     {"open-sky-cloud-march", "csCloudMarch", march},
     {"open-sky-cloud-shafts", "csCloudShafts", shafts},
+    {"open-sky-cloud-around", "csCloudAround", around},
     {"open-sky-cloud-rebuild", "csCloudRebuild", rebuild},
     {"open-sky-high-seed", "csHighSeed", alone},
     {"open-sky-high-hair", "csHighStrands", fromOne},
@@ -163,7 +171,7 @@ inline CloudTier cloudTier(render::SkyTier tier) {
         return {2, 1, {200, .8f, 150, 4}, 8, 2};
     if (tier == render::SkyTier::low) // Only for a camera above the clouds: see `own`.
         return {8, 4, {160, 1.6f, 90, 3}, 8, 1};
-    return {4, 2, {160, 1.3f, 90, 3}, 8, 1};
+    return {4, 1, {160, 1.3f, 90, 3}, 16, 1, 2};
 }
 // Clouds that appear in play gain their density in such steps that their opacity grows evenly. `share`: 0 to 1.
 inline float cloudGrown(float share, float steps) { return share >= 1 ? 1.f : std::exp2(steps * (share - 1)); }
@@ -192,14 +200,16 @@ class CloudWork {
     bool marched = false; // One of them has the low clouds, which lie over surfaces too.
     std::uint32_t picture = CLOUD_NOTHING, distances = CLOUD_NOTHING; // Of those.
     std::uint32_t high = CLOUD_NOTHING, shafts = CLOUD_NOTHING;       // What the sky itself reads: high clouds, shafts of light.
+    std::vector<BoltPiece> bolts;                                     // Lightning over the clouds of the view. Empty most of the time.
 
-    explicit CloudWork(unsigned slots = 1) : items(CLOUD_VIEWS + 4 * slots), views(slots) {
+    explicit CloudWork(unsigned slots = 1) : items(CLOUD_VIEWS + CLOUD_OWN * slots), views(slots) {
         for (std::uint32_t i = 0; i < CLOUD_GIVEN; ++i)
             items[i].name = "Sky";
     }
 
     void plan(unsigned slot, const render::OpenSky& s, const SkyFrame& frame, const Inputs& in) {
         list.clear();
+        bolts.clear();
         on = own = marched = false;
         inWhole = 0;
         picture = distances = high = shafts = CLOUD_NOTHING;
@@ -266,6 +276,10 @@ class CloudWork {
                 low.grown = highGrown = 1;
         }
         coming = (wantsLow && !low.whole()) || (wantsHigh && !bake.ready());
+        // One storm flashes at a time.
+        flash = {};
+        for (std::size_t i = 0; i < s.clouds.storms.size() && wantsLow && flash.color == glm::vec4(0); ++i)
+            flash = flashPlaces(render::skyStorm(s, i), s.time, s.air.seaLevel);
         const bool lows = wantsLow && low.begun, highs = wantsHigh && bake.ready();
         if (!lows && !highs)
             return;
@@ -299,7 +313,8 @@ class CloudWork {
         const auto share = [&](unsigned i, float t) { return t * in.gain / gains[i]; };
         const float t = newer == older ? 1.f : float(row) / SHARES;
         whole = {CLOUD_WHOLE + older, CLOUD_WHOLE + newer};
-        over = {in.depth, {share(older, 1 - t), share(newer, t), t, 0}, {cloud.drift.x, cloud.drift.y, 0, 0}, {}, {}};
+        over = {in.depth, {share(older, 1 - t), share(newer, t), t, 0}, {cloud.drift.x, cloud.drift.y, 0, 0}};
+        over.flash = glm::vec4(flashSeen(flash, frame, s.air), 0);
         inWhole = in.gain / gains[newer];
 
         // The low tier shows the whole sky from below. From above the clouds hide the ground, which that picture cannot.
@@ -316,11 +331,13 @@ class CloudWork {
         }
         if (lows)
             march(slot, s, with, in, in.cut || began != low.begun);
+        for (std::size_t i = 0; i < s.clouds.storms.size() && marched && bolts.empty() && flash.color != glm::vec4(0); ++i)
+            bolts = boltPieces(render::skyStorm(s, i), s.time, glm::dvec3(frame.eye));
     }
     void release(unsigned slot) {
         views.at(slot) = {};
-        for (unsigned i = 0; i < 4; ++i)
-            items[CLOUD_VIEWS + 4 * slot + i].size = {};
+        for (unsigned i = 0; i < CLOUD_OWN; ++i)
+            items[CLOUD_VIEWS + CLOUD_OWN * slot + i].size = {};
     }
     // The clouds are gone, or the programs or the images are new.
     void forget() {
@@ -382,6 +399,7 @@ class CloudWork {
         lamp.shadow = {glm::vec2(origin - WRAP * glm::floor(origin / WRAP)), WRAP, s.clouds.height / 1000};
         lamp.part = {0, cloudShadowSide, cloud.eye.x, cloud.eye.y};
         lamp.depth = in.depth;
+        lamp.flash = flash.places;
     }
     // High clouds as far as they have appeared.
     HighFrame thin(const render::OpenSky& s, const SkyFrame& frame) const {
@@ -620,24 +638,24 @@ class CloudWork {
         auto& view = views[slot];
         const auto tier = cloudTier(s.tier);
         const auto part = [&](unsigned by) { return (in.size + by - 1u) / by; };
-        const glm::uvec2 traces = part(tier.ratio), pixels = part(tier.rebuilt), wide = (traces + 1u) / 2u;
-        const std::uint32_t base = CLOUD_VIEWS + 4 * slot;
-        for (unsigned i = 0; i < 4; ++i) {
-            const SkyItem wants{i < 2 ? "Clouds of a view" : "Distances of clouds", SkyShape::flat, SkyFormat::half4, {pixels, 1}};
+        const glm::uvec2 traces = part(tier.ratio), kept = tier.places(in.size), wide = (traces + 1u) / 2u;
+        const std::uint32_t base = CLOUD_VIEWS + CLOUD_OWN * slot, trace = base + CLOUD_TRACE, places = base + CLOUD_PLACES, spots = base + CLOUD_SPOTS;
+        for (unsigned i = 0; i < CLOUD_OWN; ++i) {
+            const SkyItem wants = i < CLOUD_TRACE ? SkyItem{"Clouds of a view", SkyShape::flat, SkyFormat::bits2, {kept, 1}}
+                                                  : SkyItem{"Rays through clouds", SkyShape::flat, SkyFormat::half4, {traces, 1}};
             if (!items[base + i].same(wants)) {
                 items[base + i] = wants;
                 fresh = true;
             }
         }
         grow(CLOUD_COVER, "Farthest surface", SkyFormat::single, traces);
-        grow(CLOUD_TRACE, "Rays through clouds", SkyFormat::half4, traces);
-        grow(CLOUD_PLACES, "Distances of those", SkyFormat::half4, traces);
         grow(CLOUD_SHAFTS, "Shafts of light", SkyFormat::half4, wide);
+        grow(CLOUD_AROUND, "Neighbours of rays", SkyFormat::bits4, traces);
         if (fresh)
             view.rays = 0;
         auto l = lamp;
         l.trace = {traces, cloudRay(tier, view.frames)};
-        l.rebuilt = {pixels, tier.rebuilt, view.rays > 0 ? tier.kept : 0.f};
+        l.rebuilt = {kept, tier.rebuilt, view.rays > 0 ? tier.kept : 0.f};
         l.march = tier.march;
         const auto light = list.add(l);
         const std::uint32_t now = view.frames & 1, last = 1 - now;
@@ -647,10 +665,13 @@ class CloudWork {
         shafts = CLOUD_SHAFTS, over.used.z = float(wide.x), over.used.w = float(wide.y);
         list.after.push_back(SkyList::pass(in.many ? CLOUD_COVER_MANY : CLOUD_MAKE_COVER, {{with.sky}, {light}, {CLOUD_DEPTH}, {CLOUD_COVER}}, traced));
         list.after.push_back(SkyList::pass(CLOUD_MARCH, {{with.sky}, {with.shape}, {CLOUD_NOISE}, {CLOUD_NEAR}, {CLOUD_FAR}, {CLOUD_HIGH}, {light}, {CLOUD_DEPTHS}, {CLOUD_THROUGH},
-                                                         {CLOUD_AGAIN}, {CLOUD_SKYLIGHT}, {CLOUD_COVER}, {CLOUD_SHADOW}, {HIGH_OPTICS}, {with.rain}, {CLOUD_TRACE}, {CLOUD_PLACES}}, traced));
-        list.after.push_back(SkyList::pass(CLOUD_REBUILD, {{with.sky}, {with.shape}, {light}, {CLOUD_TRACE}, {CLOUD_PLACES}, {base + last}, {base + 2 + last}, {base + now},
-                                                           {base + 2 + now}}, {(pixels + 7u) / 8u, 1}));
-        picture = base + now, distances = base + 2 + now;
+                                                         {CLOUD_AGAIN}, {CLOUD_SKYLIGHT}, {CLOUD_COVER}, {CLOUD_SHADOW}, {HIGH_OPTICS}, {with.rain}, {trace}, {places}}, traced));
+        list.after.push_back(SkyList::pass(CLOUD_MAKE_AROUND, {{with.sky}, {with.shape}, {light}, {trace}, {places}, {spots}, {CLOUD_AROUND}}, traced));
+        list.after.push_back(SkyList::pass(CLOUD_REBUILD, {{with.sky}, {with.shape}, {light}, {trace}, {places}, {base + last}, {CLOUD_AROUND}, {spots}, {base + now}},
+                                           {(kept + 7u) / 8u, 1}));
+        picture = base + now, distances = spots;
+        over.rays = {kept, glm::vec2(in.size) / glm::vec2(kept)};
+        over.spot = {(.5f - glm::vec2(l.trace.z, l.trace.w)) / glm::vec2(traces), 0, 0};
         marched = true;
         ++view.frames;
         ++view.rays;
@@ -663,6 +684,7 @@ class CloudWork {
     std::vector<CloudTask> tasks;
     CloudFrame cloud;
     CloudLamp lamp;
+    FlashPlaces flash; // Lightning at this moment.
     render::SkyClouds before{};
     glm::dvec2 centre{0}, moved{0}; // Metres: the camera of the window, and how far the air had moved then.
     struct Seen {

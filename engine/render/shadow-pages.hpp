@@ -269,6 +269,7 @@ struct Stamp {
     uint32_t material, firstIndex, indexCount;
     int albedo;
     bool doubleSided;
+    bool clear; // Glass that casts no shadow, see lobes::shadowStrength.
     uint64_t revision;
     // A host shader can cut coverage from anything it reads. Zero for the stock surface.
     int shader;
@@ -614,7 +615,8 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
         const bool dynamic = state.dynamic || i >= scene.deform.firstDraw;
         const auto host = [&](const glm::vec4& value) { return m.shader >= 0 ? value : glm::vec4(0); };
         const detail::Stamp stamp{inst.world,   inst.base.a, inst.surface.w, d.material,    d.firstIndex,
-                                  d.indexCount, m.albedo,    m.doubleSided,  state.revision,
+                                  d.indexCount, m.albedo,    m.doubleSided,
+                                  lobes::shadowStrength(m.lobes.transmission, inst.surface.y) == 0, state.revision,
                                   m.shader,     host(inst.inverseTranspose[3]), host(inst.base),
                                   host(inst.emissive), host(inst.surface), host(inst.detail),
                                   m.shader >= 0 ? m.normal : 0, m.shader >= 0 ? m.orm : 0,

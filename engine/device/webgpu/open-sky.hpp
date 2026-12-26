@@ -20,9 +20,9 @@ class OpenSkyPass {
     using Load = ComputePrograms::Load;
 
     // `side`: texels along a tile of the atlas. `local`: the lower half of an atlas with a second one from
-    // Quality::probeEnvironment, or empty.
+    // Quality::probeEnvironment, or empty. `backwards`: the scene has reversed depth.
     void create(const Device& device, const Load& load, const wgpu::BindGroupLayout& scene, std::initializer_list<unsigned> samples,
-                unsigned side, std::span<const std::uint16_t> local) {
+                unsigned side, std::span<const std::uint16_t> local, bool backwards) {
         using namespace wgpu;
         gpu = device;
         work.tile = tile = side;
@@ -165,13 +165,19 @@ class OpenSkyPass {
         const DepthStencilState surfaces{.format = DEPTH, .depthWriteEnabled = false, .depthCompare = CompareFunction::NotEqual};
         for (const unsigned count : samples) {
             const bool many = count == 4;
-            const std::array layers{constant(0, false, FS), filter(1, FS), picture(2, TextureViewDimension::e2D, FS), picture(3, TextureViewDimension::e2D, FS),
-                                    exact(4, many), constant(5, false, FS)};
+            // The whole sky is a picture, and the clouds of a view are packed rays.
+            std::array layers{constant(0, false, FS), filter(1, FS), picture(2, TextureViewDimension::e2D, FS), picture(3, TextureViewDimension::e2D, FS),
+                              exact(4, many), constant(5, false, FS)};
             const BindGroupLayoutDescriptor inputs{.entryCount = layers.size(), .entries = layers.data()};
             cover[many] = gpu.CreateBindGroupLayout(&inputs);
-            const std::array both{scene, cover[many]};
-            const PipelineLayoutDescriptor joined{.bindGroupLayoutCount = both.size(), .bindGroupLayouts = both.data()};
-            draws.layout = gpu.CreatePipelineLayout(&joined);
+            layers[2].texture.sampleType = TextureSampleType::Uint;
+            rays[many] = gpu.CreateBindGroupLayout(&inputs);
+            const auto with = [&](const wgpu::BindGroupLayout& second) {
+                const std::array both{scene, second};
+                const PipelineLayoutDescriptor joined{.bindGroupLayoutCount = both.size(), .bindGroupLayouts = both.data()};
+                return gpu.CreatePipelineLayout(&joined);
+            };
+            draws.layout = with(cover[many]);
             draws.multisample.count = count;
             const auto lay = [&](const char* label, const char* file, const char* entry, const DepthStencilState& where, bool moves) {
                 colors[1].writeMask = moves ? ColorWriteMask::All : ColorWriteMask::None;
@@ -182,8 +188,30 @@ class OpenSkyPass {
                 return gpu.CreateRenderPipeline(&draws);
             };
             wholes[many] = lay("Clouds of the whole sky", "open-sky-over-whole", "psCloudsWhole", equal, false);
+            draws.layout = with(rays[many]);
             planes[many] = lay("Clouds", "open-sky-over-plane", "psCloudsPlane", equal, true);
             nears[many] = lay("Clouds before surfaces", many ? "open-sky-over-near-many" : "open-sky-over-near", "psCloudsNear", surfaces, false);
+        }
+        // Lightning over the clouds: lines of light, tested against the scene.
+        const std::array lines{constant(0, false, BOTH), filter(1, FS), BindGroupLayoutEntry{.binding = 2, .visibility = FS, .texture = {.sampleType = TextureSampleType::Uint}},
+                               picture(3, TextureViewDimension::e2D, FS), BindGroupLayoutEntry{.binding = 4, .visibility = ShaderStage::Vertex, .buffer = {.type = BufferBindingType::ReadOnlyStorage}},
+                               constant(5, false, FS)};
+        const BindGroupLayoutDescriptor shines{.entryCount = lines.size(), .entries = lines.data()};
+        channels = gpu.CreateBindGroupLayout(&shines);
+        const std::array lit{scene, channels};
+        const PipelineLayoutDescriptor joined{.bindGroupLayoutCount = lit.size(), .bindGroupLayouts = lit.data()};
+        colors[0].blend = &adds;
+        colors[1].writeMask = ColorWriteMask::None;
+        const FragmentState shine{.module = load("open-sky-bolts-ps"), .entryPoint = "psOpenBolts", .targetCount = colors.size(), .targets = colors.data()};
+        const DepthStencilState tested{.format = DEPTH, .depthWriteEnabled = false, .depthCompare = backwards ? CompareFunction::GreaterEqual : CompareFunction::LessEqual};
+        draws.label = "Lightning";
+        draws.layout = gpu.CreatePipelineLayout(&joined);
+        draws.vertex = {.module = load("open-sky-bolts-vs"), .entryPoint = "vsOpenBolts"};
+        draws.fragment = &shine;
+        draws.depthStencil = &tested;
+        for (const unsigned count : samples) {
+            draws.multisample.count = count;
+            flashes[count == 4] = gpu.CreateRenderPipeline(&draws);
         }
         noDepth[0] = flat(1);
         noDepth[1] = flat(4);
@@ -330,7 +358,7 @@ class OpenSkyPass {
         }
         if (clouds.on && !own) {
             pass.SetPipeline(wholes[samples == 4]);
-            pass.SetBindGroup(1, layer(samples, graph.view(clouds.whole[0]), graph.view(clouds.whole[1]), noDepth[samples == 4]));
+            pass.SetBindGroup(1, layer(cover[samples == 4], graph.view(clouds.whole[0]), graph.view(clouds.whole[1]), noDepth[samples == 4]));
             pass.Draw(3, 1, reversed ? 3 : 0);
         }
     }
@@ -347,10 +375,25 @@ class OpenSkyPass {
         auto pass = beginPass(encoder, desc);
         pass.SetViewport(0, 0, float(size.x), float(size.y), 0, 1);
         pass.SetBindGroup(0, scene);
-        pass.SetBindGroup(1, layer(samples, graph.view(clouds.picture), graph.view(clouds.distances), depth));
+        pass.SetBindGroup(1, layer(rays[samples == 4], graph.view(clouds.picture), graph.view(clouds.distances), depth));
         for (const auto* program : {&planes, &nears}) {
             pass.SetPipeline((*program)[samples == 4]);
             pass.Draw(3, 1, reversed ? 3 : 0);
+        }
+        if (!clouds.bolts.empty()) {
+            const auto held = std::as_bytes(std::span(clouds.bolts));
+            if (!pieces) {
+                const wgpu::BufferDescriptor all{.label = "Lightning", .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, .size = gpu::detail::boltMost * sizeof(gpu::detail::BoltPiece)};
+                pieces = gpu.CreateBuffer(&all);
+                bytes += all.size;
+            }
+            gpu.GetQueue().WriteBuffer(pieces, 0, held.data(), held.size());
+            const std::array bound{place(0, frames), wgpu::BindGroupEntry{.binding = 1, .sampler = smooth}, place(2, graph.view(clouds.picture)), place(3, graph.view(clouds.distances)),
+                                   place(4, pieces), place(5, overs)};
+            const wgpu::BindGroupDescriptor lit{.label = "Lightning", .layout = channels, .entryCount = bound.size(), .entries = bound.data()};
+            pass.SetPipeline(flashes[samples == 4]);
+            pass.SetBindGroup(1, gpu.CreateBindGroup(&lit));
+            pass.Draw(6, unsigned(clouds.bolts.size()));
         }
         pass.End();
     }
@@ -361,9 +404,9 @@ class OpenSkyPass {
                                            .format = DEPTH, .sampleCount = samples};
         return gpu.CreateTexture(&desc).CreateView();
     }
-    wgpu::BindGroup layer(unsigned samples, const wgpu::TextureView& a, const wgpu::TextureView& b, const wgpu::TextureView& depth) const {
+    wgpu::BindGroup layer(const wgpu::BindGroupLayout& layout, const wgpu::TextureView& a, const wgpu::TextureView& b, const wgpu::TextureView& depth) const {
         const std::array bound{place(0, frames), wgpu::BindGroupEntry{.binding = 1, .sampler = smooth}, place(2, a), place(3, b), place(4, depth), place(5, overs)};
-        const wgpu::BindGroupDescriptor desc{.label = "Clouds", .layout = cover[samples == 4], .entryCount = bound.size(), .entries = bound.data()};
+        const wgpu::BindGroupDescriptor desc{.label = "Clouds", .layout = layout, .entryCount = bound.size(), .entries = bound.data()};
         return gpu.CreateBindGroup(&desc);
     }
     // What the picture reads: with these high clouds and shafts of light.
@@ -394,8 +437,10 @@ class OpenSkyPass {
     struct {
         wgpu::ComputePipeline through, again, view, galaxy, air, whole, smaller, tile, table, lobes, blend, shine;
     } runs;
-    std::array<wgpu::RenderPipeline, 2> paints, stars, wholes, planes, nears; // For 1 and 4 samples.
-    std::array<wgpu::BindGroupLayout, 2> cover;
+    std::array<wgpu::RenderPipeline, 2> paints, stars, wholes, planes, nears, flashes; // For 1 and 4 samples.
+    wgpu::BindGroupLayout channels;
+    wgpu::Buffer pieces; // Of a bolt. Made with the first one.
+    std::array<wgpu::BindGroupLayout, 2> cover, rays;
     std::array<wgpu::TextureView, 2> noDepth;
     SkyGraph graph; // The clouds.
     wgpu::BindGroupLayout maps;

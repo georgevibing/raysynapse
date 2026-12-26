@@ -10,6 +10,7 @@
 #endif
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
+#include "land.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -51,11 +52,11 @@ struct Settings {
 
 // What the pipeline is built with. Everything else changes from frame to frame.
 constexpr std::array reserved{"width", "height", "samples", "reversed", "scale", "fog", "volumes", "ao", "contact", "probes", "mirrors", "planes",
-                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines", "yard", "cloth"};
+                              "lobes", "cutouts", "joint", "motion", "patches", "cascades", "output", "baked", "nosky", "plain", "rare", "alternate", "pages", "targets", "outlines", "yard", "cloth", "seeing", "mountains"};
 
 struct Check {
     fs::path shaders;
-    bool debug = false, software = false, trace = false;
+    bool debug = false, software = false, trace = false, landed = false;
     render::Scene scene;
     materials::Environment light = materials::bakeEnvironment(64, 32, std::vector<glm::vec3>(64 * 32, {.42f, .48f, .58f}), 32, 64);
     gpu::ReflectionPlane floor{{0, .06f, 6}, {0, 1, 0}, {1, 0, 0}, {5, 5}, .5f};
@@ -64,7 +65,7 @@ struct Check {
     unsigned width = 960, height = 540;
     std::string said;
 
-    bool yard = false, cloth = false;
+    bool yard = false, cloth = false, seeing = false;
 
     explicit Check(fs::path programs, bool debugLayer = false, bool processor = false, bool traced = false)
         : shaders(std::move(programs)), debug(debugLayer), software(processor), trace(traced) { build(); }
@@ -93,6 +94,14 @@ struct Check {
         const auto cube = b.geometry(render::box(1, 1, 1));
         const auto peak = b.geometry(render::cone(1, 1, 7));
         const auto lying = glm::rotate(glm::mat4(1), -glm::half_pi<float>(), {1, 0, 0});
+        if (landed) { // `mountains=1`: mountains around a lake instead of the balls on a plain.
+            const auto soil = b.material({.name = "Land", .roughness = 1});
+            (void)b.mesh(land::ground(), soil);
+            (void)b.mesh(land::spruces(), soil);
+            (void)b.mesh(flat, wet, at({0, land::lake, 0}, {3e4f, 1, 3e4f}) * lying);
+            scene = b.finish();
+            return;
+        }
         if (yard) { // Land, a wall and a ceiling of one white, and a mirror on the land. A narrow tower keeps the sun off the middle.
             const auto even = b.material({.name = "Even", .base = {.8f, .8f, .8f, 1}, .roughness = 1});
             (void)b.mesh(flat, even, at({0, 0, 0}, {4e5f, 1, 4e5f}) * lying);
@@ -117,6 +126,14 @@ struct Check {
             (void)b.mesh(peak, dark, at({side - .045f * away, .05f * away, -away}, {.05f * away, .1f * away, .05f * away}));
             (void)b.mesh(peak, snow, at({side + .045f * away, .05f * away, -away}, {.05f * away, .1f * away, .05f * away}));
         }
+        if (seeing) { // A sheet that shows what is behind it, so nothing of it may be seen, and a pool.
+            render::Material sheet{.name = "Sheet", .base = {1, 1, 1, 1}, .roughness = 1};
+            sheet.doubleSided = true, sheet.shader = 0;
+            auto pool = sheet;
+            pool.name = "Pool", pool.parameters = {9, 0, 0, 0};
+            (void)b.mesh(flat, b.material(sheet), at({0, 3, 3}, {7, 5, 1}));
+            (void)b.mesh(flat, b.material(pool), at({6, .5f, 4}, {4, 1, 4}) * lying);
+        }
         // A wall and a roof, for shade that only the sky lights.
         (void)b.mesh(cube, white, at({-9, 1.5f, -2}, {.2f, 3, 6}));
         (void)b.mesh(cube, white, at({-7.5f, 3, -2}, {3, .2f, 6}));
@@ -130,8 +147,8 @@ struct Check {
         if (pipeline && wanted == made)
             return;
         pipeline.reset(); // One pipeline per window.
-        if (yard != (s("yard") != 0) || cloth != (s("cloth") != 0)) {
-            yard = s("yard") != 0, cloth = s("cloth") != 0;
+        if (yard != (s("yard") != 0) || cloth != (s("cloth") != 0) || seeing != (s("seeing") != 0) || landed != (s("mountains") != 0)) {
+            yard = s("yard") != 0, cloth = s("cloth") != 0, seeing = s("seeing") != 0, landed = s("mountains") != 0;
             build();
         }
         width = unsigned(s("width", 960)), height = unsigned(s("height", 540));
@@ -154,9 +171,11 @@ struct Check {
             q.reflectionPlanes = {&floor, 1};
         q.outputPass = s("output");
         if (s("cascades", 3))
-            q.sunCascades = unsigned(s("cascades", 3)), q.sunDistance = 60, q.pageSize = 1024;
+            q.sunCascades = unsigned(s("cascades", 3)), q.sunDistance = landed ? 900.f : 60.f, q.pageSize = 1024;
         if (s("baked"))
             q.environment = &light;
+        if (seeing)
+            q.shaders = {"behind"};
         q.sampleCutouts = s("cutouts");
         q.jointFiltering = s("joint");
         q.differentialMotion = s("motion");
@@ -207,7 +226,8 @@ struct Check {
             low.size = now("cloud-size", low.size), low.groups = now("groups", low.groups), low.streets = now("streets", low.streets);
             low.rain = now("cloud-rain"), low.seed = unsigned(s("seed", 7));
             if (s("storm"))
-                low.storms[0] = {.x = now("storm-x", 0), .z = now("storm-z", -20000), .radius = now("storm", 0), .age = now("storm-age", .5f)};
+                low.storms[0] = {.x = now("storm-x", 0), .z = now("storm-z", -20000), .radius = now("storm", 0), .age = now("storm-age", .5f), .flashes = s("flashes")};
+            sky.lightning.bolts = s("bolts", sky.lightning.bolts), sky.lightning.crawlers = s("crawlers", sky.lightning.crawlers);
             auto& high = sky.highClouds;
             high.cirrus = now("cirrus"), high.ripples = now("ripples"), high.veil = now("veil"), high.crystals = now("crystals", high.crystals);
             sky.air.visibility = now("visibility", sky.air.visibility / 1000) * 1000;
@@ -217,9 +237,13 @@ struct Check {
             sky.air.ozone = s("ozone", 1);
             sky.air.highDust = s("dust", 1);
             sky.time = now("time");
+            if (s.has("flash")) // So many seconds after lightning number `flash-number` began.
+                if (const auto all = render::flashes(render::skyStorm(sky, 0), 0, 3600); !all.empty())
+                    sky.time = all[std::min(all.size() - 1, std::size_t(s("flash-number")))].start + now("flash");
             sky.driftX = double(s("wind")) * sky.time + s("drift");
             sky.stars = s("stars", 1);
             sky.starTurn = now("star-turn");
+            sky.pole = toward(s("pole", 45), s("pole-azimuth"));
             const auto color = [&](const std::string& name) { return glm::vec3(now((name + "-red").c_str(), 1), now((name + "-green").c_str(), 1), now((name + "-blue").c_str(), 1)); };
             sky.moonColor = color("moon");
             auto& look = sky.look;

@@ -2,11 +2,12 @@
 //   node --test packages/raysynapse/types.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { after } from 'node:test';
 import { api, apiPage, compile } from './build.mjs';
+import { recipes } from './recipes.mjs';
 
 const root = resolve(import.meta.dirname, '../..'), folder = mkdtempSync(join(tmpdir(), 'raysynapse-types-')), dist = join(folder, 'dist');
 after(() => rmSync(folder, { recursive: true, force: true }));
@@ -44,6 +45,18 @@ test('the code of the guide and the package page compiles', () => {
     writeFileSync(file, [...readFileSync(join(root, guide), 'utf8').replaceAll('\r\n', '\n').matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]).join('\n'));
     assert.equal(check([file]), '', guide);
   }
+});
+
+test('the starter and every recipe compile', () => {
+  const starter = join(import.meta.dirname, 'template/src'), own = join(folder, 'recipes');
+  cpSync(starter, own, { recursive: true });
+  const files = recipes().map(({ title, code }, i) => {
+    const file = join(own, `recipe-${i}-${title.replace(/\W+/g, '-')}.ts`);
+    writeFileSync(file, `import type { Renderer } from 'raysynapse';\ndeclare const renderer: Renderer, canvas: HTMLCanvasElement;\n${code}`);
+    return file;
+  });
+  assert.ok(files.length > 8);
+  assert.equal(check([join(own, 'main.ts'), ...files]), '');
 });
 
 test('mistakes are errors in the editor', () => {

@@ -4,6 +4,20 @@
   "title": "RaySynapse starter CLI JSON output",
   "description": "Machine-readable output schema for every ./dev --json command and state snapshot.",
   "$defs": {
+    "light": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mean", "dark", "middle", "bright", "black", "white", "colour"],
+      "properties": {
+        "mean": { "type": "number", "minimum": 0 },
+        "dark": { "type": "number", "minimum": 0 },
+        "middle": { "type": "number", "minimum": 0 },
+        "bright": { "type": "number", "minimum": 0 },
+        "black": { "type": "number", "minimum": 0 },
+        "white": { "type": "number", "minimum": 0 },
+        "colour": { "type": "number", "minimum": 0 }
+      }
+    },
     "problem": {
       "type": "object",
       "additionalProperties": false,
@@ -57,6 +71,8 @@
         "adapter": { "type": "string" },
         "softwareAdapter": { "type": "boolean" },
         "screenshot": { "type": ["string", "null"] },
+        "light": { "$ref": "#/$defs/light" },
+        "hints": { "type": "array", "items": { "type": "string" } },
         "state": { "type": ["string", "null"] },
         "durationMs": { "type": "number", "minimum": 0 },
         "dropped": { "type": "integer", "minimum": 0 },
@@ -136,6 +152,8 @@
               "name": { "type": "string", "minLength": 1 },
               "frame": { "type": "integer", "minimum": 1 },
               "screenshot": { "type": "string" },
+              "light": { "$ref": "#/$defs/light" },
+              "hints": { "type": "array", "items": { "type": "string" } },
               "state": { "type": "string" },
               "game": { "type": "object" }
             }

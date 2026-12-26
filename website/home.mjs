@@ -123,11 +123,11 @@ ${draws.map(([term,body,guide],i) => `<div data-reveal style="--i:${i}"><dt clas
 
 <section class="agents" id="agents" aria-labelledby="agent">
 <div class="say" data-reveal><h2 id="agent" class="display">Made for agents.</h2>
-<p>Give the project to Claude Code, Codex or Cursor. It can build the game, run it, look at the frame and fix what it broke.</p>
+<p>Say what you want to play. Claude Code, Codex or Cursor builds it, plays it, looks at the picture and fixes what is wrong.</p>
 <ul>
-<li>Every command answers in JSON.</li>
-<li>Every error has a code and a fix.</li>
-<li>${recipes} recipes that compile. The whole API in one file.</li>
+<li>One command plays the game and takes pictures.</li>
+<li>Every error names its fix. Dull pictures get a hint too.</li>
+<li>Guides, ${recipes} recipes and the whole API, offline.</li>
 </ul>
 <div class="actions"><a class="btn" href="docs/agents/">Build with an agent</a><a class="more" href="llms.txt">llms.txt</a></div></div>
 <figure class="term" aria-label="An agent checks a game on both players" data-reveal="type">

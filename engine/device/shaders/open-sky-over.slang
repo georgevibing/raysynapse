@@ -11,12 +11,20 @@
 
 #ifdef WEB
 [[vk::binding(1,1)]] SamplerState smooth;
+#ifdef WHOLE
 [[vk::binding(2,1)]] Texture2D<float4> clouds;
+#else
+[[vk::binding(2,1)]] Texture2D<uint2> clouds;
+#endif
 [[vk::binding(3,1)]] Texture2D<float4> places;
 [[vk::binding(5,1)]] ConstantBuffer<CloudOver> over;
 #else
 SamplerState smooth : register(s1);
+#ifdef WHOLE
 Texture2D<float4> clouds : register(t1);
+#else
+Texture2D<uint2> clouds : register(t1);
+#endif
 Texture2D<float4> places : register(t2);
 ConstantBuffer<CloudOver> over : register(b3);
 #endif
@@ -42,9 +50,10 @@ CloudResult psCloudsWhole(SkyVarying i) {
     return o;
 }
 #else
+#include "open-sky-cloud-rays.slang"
 // The clouds between the eye and something `far` kilometres away along the ray: light, and what is left behind them.
 float4 cloudsOver(float2 uv,float far) {
-    float4 c=clouds.SampleLevel(smooth,uv,0), p=places.SampleLevel(smooth,uv,0);
+    float4 c=cloudMix(clouds,uv,over.rays.xy,over.rays.zw), p=places.SampleLevel(smooth,uv+over.spot.xy,0);
     c.rgb+=p.z*over.flash.rgb;
     if(far>=1e5 || c.a>=1.) return c;
     // Thinned evenly from the first cloud on, so that the mean place is right.
@@ -63,7 +72,7 @@ float4 cloudsBehindFog(float4 c,float2 pixel,float depth) {
 CloudResult psCloudsPlane(SkyVarying i) {
     float2 uv=(i.position.xy-sky.jitter.xy)*sky.screen.zw;
     float4 c=cloudsOver(uv,1e6);
-    float place=c.a<.98 ? places.SampleLevel(smooth,uv,0).x : 1e4;
+    float place=c.a<.98 ? places.SampleLevel(smooth,uv+over.spot.xy,0).x : 1e4;
     CloudResult o;
     o.hdr=cloudsBehindFog(c,i.position.xy,3.4e38);
     float3 d=normalize(i.direction);

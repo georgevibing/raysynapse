@@ -72,6 +72,9 @@ test('the library knows every part of the base programs and asks for it when a s
   assert.deepEqual(groupsFor({ ...usual, virtualGeometry: 256, occlusionCulling: true, shadowPages: 0 }, false), ['base', 'plain'], 'both need shadow pages');
   for (const temporalScale of ['off', 'native']) assert.deepEqual(groupsFor({ ...usual, temporalScale, sceneSamples: 4 }, false), ['base', 'samples']);
   assert.deepEqual(groupsFor({ ...usual, lobes: true, diffuseGrid: true, pageFilter: 'hard' }, false), ['base', 'lobes', 'filters', 'probes', 'grid-base', 'grid-lobes', 'grid-filters']);
+  // Every setting at once asks for every kind of group. Each needs a file.
+  const all = { ...usual, lobes: true, scatterBlur: true, ambientOcclusion: true, contactShadows: true, pageFilter: 'hard', directionalRefinement: true, sampleCutouts: true, differentialMotion: true, jointFiltering: true, screenReflections: true, fogTile: 8, outlineSamples: 1, debugDraw: true, volumes: 1, occlusionCulling: true, virtualGeometry: 256, indirectSurfaces: 1, diffuseGrid: true };
+  assert.deepEqual(groupsFor(all, true, true).filter((group) => !addresses[group]), [], 'groups without a file');
 });
 
 test('a declaration ends where WGSL ends it', () => {
