@@ -37,13 +37,13 @@ inline State finished(State s) {
 
 inline State clearDay() {
     State s;
-    s.sky.sun = toward(48, 60);
+    s.sky.sun = toward(48, 115);
     s.stops = .8f;
     return finished(s);
 }
 inline State fairWeather() {
     State s;
-    s.sky.sun = toward(42, 60);
+    s.sky.sun = toward(42, 110);
     s.sky.clouds.cover = .32f, s.sky.clouds.thickness = 700;
     s.sky.highClouds.cirrus = .15f;
     s.weather = {.temperature = 21, .wind = {4, 1}};
@@ -52,7 +52,7 @@ inline State fairWeather() {
 }
 inline State towers() {
     State s;
-    s.sky.sun = toward(33, 70);
+    s.sky.sun = toward(33, 105);
     s.sky.clouds.cover = .35f, s.sky.clouds.thickness = 5000, s.sky.clouds.size = .8f, s.sky.clouds.groups = .85f;
     s.weather = {.temperature = 26, .humidity = .65f, .visibility = 50000, .wind = {4, 2}};
     s.stops = 1;
@@ -75,12 +75,14 @@ inline State overcast() {
     s.stops = 1;
     return finished(s);
 }
-inline State drizzle() {
+// Look away from the sun for the rainbow.
+inline State sunShower() {
     State s;
-    s.sky.sun = toward(30, 60);
-    s.weather = {.temperature = 11, .humidity = .95f, .visibility = 6000, .precipitation = .6f, .wind = {2.5f, 1}, .gustiness = .15f};
-    s.ground = {.wetness = 1, .puddles = .65f};
-    s.stops = .9f;
+    s.sky.sun = toward(25, 180);
+    s.sky.clouds.cover = .5f, s.sky.clouds.heaps = .4f, s.sky.clouds.thickness = 1500;
+    s.weather = {.temperature = 15, .humidity = .8f, .visibility = 40000, .precipitation = 5, .wind = {5, 2}};
+    s.ground = {.wetness = 1, .puddles = .5f};
+    s.stops = .8f;
     return finished(s);
 }
 inline State downpour() {
@@ -172,7 +174,7 @@ struct Named {
     State (*make)();
 };
 inline constexpr std::array<Named, 15> all{{{"clear day", clearDay}, {"fair weather", fairWeather}, {"towers", towers}, {"broken evening", brokenEvening},
-    {"overcast", overcast}, {"drizzle", drizzle}, {"downpour", downpour}, {"thunderstorm", thunderstorm}, {"snowfall", snowfall}, {"blizzard", blizzard},
+    {"overcast", overcast}, {"sun shower", sunShower}, {"downpour", downpour}, {"thunderstorm", thunderstorm}, {"snowfall", snowfall}, {"blizzard", blizzard},
     {"mist at dawn", [] { return mistAtDawn(); }}, {"dust", dust}, {"deep blue night", deepBlueNight}, {"moonlit clouds", moonlitClouds},
     {"high clouds at sunset", highCloudsAtSunset}}};
 

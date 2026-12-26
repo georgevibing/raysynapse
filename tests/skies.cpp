@@ -23,8 +23,8 @@ int main() {
         if (!good)
             std::fprintf(stderr, "FAILED: %s\n", what.c_str()), ++failures;
     };
-    // Tells what is wrong with a state, in one line. Rain needs clouds above it at every step of a change.
-    const auto wrong = [](const skies::State& s) -> std::string {
+    // Tells what is wrong with a state, in one line. Rain needs `closed` of clouds above it at every step of a change.
+    const auto wrong = [](const skies::State& s, float closed) -> std::string {
         try {
             render::validateOpenSky(s.sky);
             render::weather::validate(s.weather);
@@ -35,14 +35,14 @@ int main() {
         if (!std::isfinite(s.stops) || std::abs(s.stops) > 4)
             return "its exposure is out of reach";
         const bool storm = s.sky.clouds.storms[0].radius > 0;
-        return s.weather.precipitation > 0 && s.sky.clouds.cover < .5f && !storm ? "the sun shines through its rain" : "";
+        return s.weather.precipitation > 0 && s.sky.clouds.cover < closed && !storm ? "the sun shines through its rain" : "";
     };
     std::set<std::string> names;
     for (const auto& n : skies::all) {
         const auto s = n.make();
         const std::string name = n.name;
         check(names.insert(name).second, "two skies are called " + name);
-        check(wrong(s).empty(), name + ": " + wrong(s));
+        check(wrong(s, .45f).empty(), name + ": " + wrong(s, .45f));
         auto sky = s.sky;
         sky.tier = render::SkyTier::medium;
         for (const auto& note : render::weather::inspect(s.weather, sky))
@@ -70,8 +70,13 @@ int main() {
             const auto first = skies::blend(a, b, 0), last = skies::blend(a, b, 1);
             check(first.sky == a.sky && first.stops == a.stops && first.weather.precipitation == a.weather.precipitation, way + ": starts elsewhere");
             check(last.sky == b.sky && last.stops == b.stops && last.weather.precipitation == b.weather.precipitation, way + ": ends elsewhere");
+            // Most of the clouds that this rain falls from are there before its first drop. A sun shower has few.
+            float closed = 1;
+            for (const auto* s : {&a, &b})
+                if (s->weather.precipitation > 0)
+                    closed = std::min(closed, .7f * s->sky.clouds.cover);
             for (int k = 1; k < 40; ++k)
-                if (const auto what = wrong(skies::blend(a, b, float(k) / 40)); !what.empty()) {
+                if (const auto what = wrong(skies::blend(a, b, float(k) / 40), closed); !what.empty()) {
                     check(false, way + " at " + std::to_string(k) + "/40: " + what);
                     break;
                 }
