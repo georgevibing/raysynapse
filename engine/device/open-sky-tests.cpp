@@ -837,6 +837,14 @@ void blending() {
     near(half.moonlight, 10, 1e-4, "faint light by ratio");
     near(half.look.nightLight, 4, 1e-4, "the glow too");
     near(half.look.airReach, 1.6, 1e-5, "reach by the air that counts");
+    // A new field needs a line in sky-blend.hpp, or it jumps. Then write its new size here.
+    expect(sizeof(OpenSky) == 760 && sizeof(SkyAir) == 80 && sizeof(SkyClouds) == 232 && sizeof(SkyStorm) == 40 && sizeof(SkyHighClouds) == 168 &&
+           sizeof(SkyLook) == 96 && sizeof(LightningLook) == 72, "blend knows every field of a sky");
+    auto wild = a, still = a;
+    wild.lightning = {.color = {3, 1, 1}, .strength = 3, .bolts = .75f, .width = 4, .duration = 2, .flicker = true}, still.lightning.flicker = false;
+    const auto flash = blend(still, wild, .5f).lightning;
+    expect(flash.color.x == 2 && flash.strength == 2 && flash.bolts == .5f && flash.width == 2 && flash.duration == 1.5f, "lightning goes along");
+    expect(!flash.flicker && blend(wild, wild, .5f).lightning.flicker, "and flickers on the way only when both skies do");
     near(half.clouds.rain, 4, 1e-4, "the root of rain");
     near(std::sin(half.starTurn), 0, 1e-6, "the stars turn the shorter way");
     near(altitude(half.sun), 5, 1e-3, "the sun goes along the arc");
