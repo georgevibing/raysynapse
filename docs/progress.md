@@ -2,6 +2,42 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Release alpha 10
+
+26 December 2026 · Adoption P0.1 · [v0.1.0-alpha.10](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.10) · [Release checklist](releases.md#maintain-a-release)
+
+| Check on the release commit `f10fe12` | Result |
+| --- | --- |
+| The C++ core, all Node tests, the examples, lint and boundary on a MacBook Air M5 | Pass |
+| The unpacked source archive: the portable suite and the installed SDK | 94 tests pass, and separate projects build against the SDK |
+| `packaging/candidate.mjs` on macOS | All 15 steps pass, vcpkg and Conan, with the new modules |
+| `packaging/candidate.mjs` on Windows | All 19 steps pass, vcpkg and Conan, with the new modules and the device. The first draw reached an RTX 4090 |
+| The site and its tests | Pass |
+| The packaged viewer in Chromium on the M5, and without WebGPU | Opens a model. Explains itself before the download |
+| The npm file: installed, compiled and bundled, and 59 browser tests | Pass. CI on Linux built the same file to the byte |
+| The TypeScript example with that file in Chromium and in Playwright's WebKit | Plays without an error, with crates, balls and shadows |
+| CI on the branch and on the tag | Pass. The parked software WebGPU job fails on the branch as before |
+| The six published files, downloaded again | Match `SHA256SUMS.txt` |
+
+**The first release commit did not install on Windows.** On `5b3a14f` the command `vcpkg install raysynapse[navigation]` stopped there. vcpkg also builds for debugging, where MSVC warns of unreachable code, and the module treats warnings as errors. CI had built it on Windows for release only. The search now has two `else` branches, CI builds the game modules for debugging too, and `f10fe12` has both. Between the two commits only `search.cpp` differs in the SDK archive and only the pathfinding module in the npm file. The kit-check, the two games, the packaged viewer and the example in WebKit ran on `5b3a14f`. The SDK and npm files were tested on `5265acd`, which made the same bytes: the last commit only gives a CI job more time.
+
+**Two builds of the npm file can differ in one place.** One CI run gave 15 other characters in `gltf.js`. The importer reaches `png.js` by the name `pngjs` and by its path. The bundler marks it as a strict module only by the path, and whichever import it reads first decides. Both files do the same. The release has the one that the tests ran with.
+
+**Kit-check in Chromium on the M5.** All 24 modes ran and 20 pass. The other four end as `main` did on the same computer before the TypeScript work.
+
+- `--lobes` needs reference pictures from Windows. 422 of 452 pictures are the same to the byte as before. The other 30 use probe light and differ between two runs of one build.
+- `--occlusion` has no new failure.
+- `--reflections` misses the same 11 checks as alphas 8 and 9.
+- `--fog` misses `pan`, `target` and `resize`, and on this card also the brightness of a `halo`, by 10.15% where 10% is allowed.
+
+**Kit-check on Direct3D 12 with the debug layer**, on an RTX 4090. All 24 modes were drawn without a message from it. 21 pass. `--fog`, `--occlusion` and `--reflections` have the misses of 24 December, before alpha 9, and no new one. `--dense-light --debug` stops with "invalid stof argument", in alpha 9 too: the test player reads its arguments wrong in that order. It ran with them the other way round, and `main` has the fix.
+
+**Two games on Windows, played by a script without a window.** Physics Yard drew 900 frames and Toy Town 1,100, and both closed without a message from the debug layer. Toy Town shows fine saw teeth along the shadow at the edge of the right lawn. The cause is not known.
+
+**The vcpkg port has `input`, `navigation`, `physics`, `save` and `shaping` from this version on.** `physics` and `shaping` download Jolt Physics, HarfBuzz and SheenBidi at the hash that the engine pins and compile them in.
+
+**Not tried.** Safari itself, a phone, a real gamepad, and a person at the keyboard on Windows.
+
 ## Bring the rest of C++ to TypeScript
 
 25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run
