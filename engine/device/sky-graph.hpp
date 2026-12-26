@@ -72,8 +72,9 @@ struct SkyUse {
 };
 struct SkyPass {
     static constexpr std::uint32_t COPY = ~0u; // Copies the first item into the second one, `groups` texels to `origin`.
+    static constexpr std::uint32_t FILL = ~1u; // Fills an item with what fill() has put between the constants.
     std::uint32_t program = 0, count = 0;
-    std::array<SkyUse, 16> uses{}; // In the order of the program's bindings. A sampler has none.
+    std::array<SkyUse, 20> uses{}; // In the order of the program's bindings. A sampler has none.
     glm::uvec3 groups{1}, origin{0};
 };
 
@@ -95,6 +96,19 @@ struct SkyList {
         constants.resize(at + (sizeof(T) + 255) / 256 * 256);
         std::memcpy(constants.data() + at, &block, sizeof(T));
         return std::uint32_t(at);
+    }
+    // Bytes that one row of an image takes between the constants, for either device.
+    static constexpr std::uint32_t row(unsigned width, SkyFormat format) { return (width * skyTexelBytes(format) + 255) / 256 * 256; }
+    // Fills level 0 of a flat image. `texels`: its rows without gaps.
+    SkyPass fill(std::uint32_t id, const SkyItem& item, std::span<const std::byte> texels) {
+        const std::size_t line = item.size.x * skyTexelBytes(item.format), step = row(item.size.x, item.format);
+        if (item.shape != SkyShape::flat || texels.size() != line * item.size.y)
+            throw std::logic_error("An image of the sky does not fit what it is filled with");
+        const auto at = (constants.size() + 511) / 512 * 512;
+        constants.resize(at + step * item.size.y);
+        for (std::size_t y = 0; y < item.size.y; ++y)
+            std::memcpy(constants.data() + at + y * step, texels.data() + y * line, line);
+        return pass(SkyPass::FILL, {{std::uint32_t(at)}, {id, 0}}, item.size);
     }
     static SkyPass pass(std::uint32_t program, std::initializer_list<SkyUse> uses, glm::uvec3 groups) {
         SkyPass p;
@@ -131,6 +145,13 @@ inline std::string skyListFault(const SkyList& list, std::span<const SkyProgram>
                 if (!from.wanted() || !to.wanted() || from.format != to.format || glm::any(glm::greaterThan(pass.groups, from.size)) ||
                     glm::any(glm::greaterThan(pass.origin + pass.groups, to.size)))
                     return std::string("copy to ") + to.name;
+                continue;
+            }
+            if (pass.program == SkyPass::FILL) {
+                const auto& to = items[pass.uses[1].id];
+                if (pass.uses[1].id < given || !to.wanted() || to.shape != SkyShape::flat || pass.groups != to.size || pass.uses[0].id % 512 ||
+                    pass.uses[0].id + std::size_t(SkyList::row(to.size.x, to.format)) * to.size.y > list.constants.size())
+                    return std::string("filling of ") + to.name;
                 continue;
             }
             if (pass.program >= programs.size())

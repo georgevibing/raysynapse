@@ -315,11 +315,13 @@ float highShade(float2 place,float height,float width) {
 
 // The picture of the layers, light and what is left of the light behind, is half as large as the view. Read it in the
 // sky with uv=(pixel-sky.jitter.xy)/size of the view. Sharper than a plain read, and never beyond what is around.
-float4 highRead(Texture2D<float4> picture,SamplerState smooth,float2 uv) {
+// `used`: texels of the picture that belong to the view. The rest is from a larger one.
+float4 highRead(Texture2D<float4> picture,SamplerState smooth,float2 uv,float2 used) {
     float2 size; picture.GetDimensions(size.x,size.y);
-    float2 p=uv*size, i=floor(p-.5)+.5, f=p-i;
+    if(size.x<=1.) return 0.; // There are no high clouds.
+    float2 p=clamp(uv*used,.5,used-.5), i=floor(p-.5)+.5, f=p-i;
     float2 a=f*(-.5+f*(1.-.5*f)), b=1.+f*f*(-2.5+1.5*f), c=f*(.5+f*(2.-1.5*f)), e=f*f*(-.5+.5*f), m=b+c;
-    float2 at=(i+c/m)/size, low=(i-1.)/size, top=(i+2.)/size;
+    float2 at=clamp(i+c/m,.5,used-.5)/size, low=max(i-1.,.5)/size, top=min(i+2.,used-.5)/size;
     float4 v=picture.SampleLevel(smooth,at,0), sum=v*(m.x*m.y); float all=m.x*m.y;
     sum+=picture.SampleLevel(smooth,float2(low.x,at.y),0)*(a.x*m.y); all+=a.x*m.y;
     sum+=picture.SampleLevel(smooth,float2(top.x,at.y),0)*(e.x*m.y); all+=e.x*m.y;

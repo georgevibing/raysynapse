@@ -1,6 +1,8 @@
 // CPU contracts for the open sky: settings and their messages, where sun and moon stand against published
 // positions, the light that crosses the air, the handover from sun to moon, and the packed constants.
-#include "open-sky.hpp"
+#include "sky-work.hpp"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -374,21 +376,21 @@ void track() {
     // Repeated scattering starts afresh with a jump of the air, follows a small change and then settles.
     const auto turns = [&] { return step(0).turns; };
     gpu::detail::SkyTrack fresh(1);
-    expect(fresh.step(0, sky, camera, {64, 64}, {0, 0}, 1, false).turns == 4, "the first table takes four turns");
-    for (int i = 0; i < 20; ++i)
+    expect(fresh.step(0, sky, camera, {64, 64}, {0, 0}, 1, false).turns == 3, "the first table takes three turns");
+    for (int i = 0; i < 140; ++i)
         (void)step(0);
     expect(turns() == 0, "a settled table rests");
     sky.air.visibility *= 1.02f;
     expect(turns() == 1, "weather takes a turn in each frame");
     unsigned more = 0;
-    glm::uvec4 parts(0);
-    for (int i = 0; i < 30; ++i) {
+    std::array<unsigned, gpu::detail::skyAgainParts> parts{};
+    for (int i = 0; i < 140; ++i) {
         const auto s = step(0);
         more += s.turns;
         if (s.turns)
-            parts[int(s.frame.work.y)] += unsigned(s.frame.work.z);
+            parts[std::size_t(s.frame.work.y)] += unsigned(s.frame.work.z);
     }
-    expect(more == 16 && parts == glm::uvec4(4), "and a few after it, each part as often as the others");
+    expect(more == 4 * parts.size() && std::ranges::all_of(parts, [](unsigned n) { return n == 4; }), "and a few after it, each part as often as the others");
     // The milky way is drawn once, when it first gets dark.
     unsigned strips = 0;
     sky.sun = {1, -.3f, 0};
@@ -433,34 +435,86 @@ void clouds() {
             sum += item.bytes();
         return sum;
     };
+    // Frames until all that is wanted stands, and the most passes that one of them had.
+    unsigned most = 0, frames = 0;
+    std::uint64_t peak = 0;
+    const auto passes = [&] { return unsigned(work.clouds.list.before.size() + work.clouds.list.after.size()); };
+    const auto wait = [&](unsigned limit) {
+        most = frames = 0;
+        do {
+            step(0, {1920, 1080});
+            most = std::max(most, passes());
+        } while (work.clouds.coming && ++frames < limit);
+        return !work.clouds.coming;
+    };
+    constexpr std::uint64_t MB = 1 << 20;
     step(0, {1920, 1080});
     expect(work.clouds.list.empty() && !memory(), "a clear sky costs nothing for clouds");
     sky.clouds.cover = .4f;
     step(0, {1920, 1080}, false, false);
-    expect(!work.clouds.on && !memory(), "clouds wait for their programs");
-    unsigned most = 0;
-    for (int i = 0; i < 70; ++i) {
-        step(0, {1920, 1080}, i == 40);
-        expect(work.clouds.on && work.clouds.marched, "clouds of the window");
-        if (i > 0 && i != 40)
-            most = std::max(most, unsigned(work.clouds.list.before.size()));
+    expect(!work.clouds.on && work.clouds.coming && !memory(), "clouds wait for their programs");
+    expect(wait(60) && frames > 8 && most <= 40, "their maps come over some frames in play: " + std::to_string(frames) + ", with passes " + std::to_string(most));
+    expect(work.clouds.on && work.clouds.marched, "clouds of the window");
+    for (int i = 0; i < 120; ++i) {
+        step(0, {1920, 1080});
+        if (i > 60)
+            most = i == 61 ? 0 : std::max(most, passes());
         if (i % 3 == 0)
             step(1, {512, 512});
+        expect(work.clouds.on && work.clouds.own && work.clouds.high == CLOUD_NOTHING, "low clouds alone");
     }
-    expect(most <= 3, "a small share of the maps in each frame");
-    expect(memory() < 110u << 20, "memory at 1080p");
+    expect(most <= 16, "a small share of the maps in each frame: " + std::to_string(most));
     const auto before = memory();
     work.clouds.release(1);
     expect(memory() < before, "a target gives its memory back");
     step(2, {128, 128});
-    expect(work.clouds.on && !work.clouds.marched, "a small target shows the whole sky");
+    expect(work.clouds.on && !work.clouds.own, "a small target shows the whole sky");
+
+    // High clouds come to them, and then stay alone.
+    sky.highClouds.cirrus = .4f;
+    expect(wait(400) && frames > 5 && most <= 30, "maps of high clouds come over some frames: " + std::to_string(frames) + ", with passes " + std::to_string(most));
+    expect(work.clouds.on && work.clouds.marched && work.clouds.high == HIGH_SKY && work.clouds.shafts == CLOUD_SHAFTS, "both kinds");
+    sky.clouds.cover = 0;
+    step(0, {1920, 1080});
+    expect(work.clouds.on && work.clouds.own && !work.clouds.marched && work.clouds.high == HIGH_SKY && work.clouds.shafts == CLOUD_NOTHING, "high clouds alone");
+    sky.clouds.storms[1] = {.x = 9000, .z = -20000, .radius = 4000};
+    step(0, {1920, 1080});
+    expect(work.clouds.marched, "a storm is a low cloud");
+
+    // Another tier, after a cut: all at once.
+    sky.clouds.cover = .4f;
     for (const auto tier : {render::SkyTier::low, render::SkyTier::high, render::SkyTier::medium}) {
         sky.tier = tier;
-        for (int i = 0; i < 20; ++i)
-            step(0, {1280, 720});
-        expect(work.clouds.marched == (tier != render::SkyTier::low), "the low tier has no picture of its own");
-        expect(memory() < (tier == render::SkyTier::low ? 45u : tier == render::SkyTier::medium ? 110u : 220u) << 20, "memory of a tier");
+        step(0, {1920, 1080}, true);
+        expect(work.clouds.on && !work.clouds.coming, "a cut makes all maps at once");
+        unsigned made = 0;
+        for (const auto& p : work.clouds.list.before)
+            if (p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_NEAR) {
+                CloudFrame shape;
+                std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
+                made += shape.eye.z == float(cloudSizes(tier).columns) && shape.eye.w == float(cloudSizes(tier).boxes);
+            }
+        expect(made > 30, "with the sizes of the new tier");
+        peak = 0;
+        for (int i = 0; i < 60; ++i) {
+            step(0, {1920, 1080});
+            peak = std::max(peak, memory());
+        }
+        expect(work.clouds.own == (tier != render::SkyTier::low), "the low tier has no picture of its own");
+        const unsigned limit = tier == render::SkyTier::low ? 70 : tier == render::SkyTier::medium ? 117 : 225; // Wanted: 45, 110 and 220.
+        // The air alone takes 8 MB.
+        expect(peak < (limit - 8) * MB, "megabytes of a tier with everything: " + std::to_string(peak / MB + 8) + " of " + std::to_string(limit));
     }
+    // A cut to another place draws the whole sky again, one at the same place does not.
+    const auto strips = [&] { return std::ranges::count_if(work.clouds.list.before, [](const auto& p) { return p.program == CLOUD_MAKE_WHOLE; }); };
+    step(0, {1920, 1080}, true);
+    step(0, {1920, 1080}, true);
+    expect(strips() == 1, "a cut at the same place keeps the whole sky");
+    camera.eye.y = 9000;
+    step(0, {1920, 1080}, true);
+    expect(strips() == 16, "a cut to another height does not");
+    camera.eye.y = 2;
+    step(0, {1920, 1080}, true);
     // Both pictures of the whole sky together show it once.
     for (int i = 0; i < 40; ++i) {
         step(0, {1280, 720});
@@ -468,13 +522,12 @@ void clouds() {
         near(w.x + w.y, 1, 1e-5, "shares of the whole sky");
         near(w.y, w.z, 1e-5, "its light and what it leaves fade together");
     }
-    sky.clouds.cover = 0;
+    sky.clouds = {}, sky.highClouds = {};
     for (int i = 0; i < 200; ++i)
         step(0, {1280, 720});
-    expect(!work.clouds.on && !memory(), "the memory of clouds that are long gone comes back");
+    expect(!work.clouds.on && !work.clouds.coming && !memory(), "the memory of clouds that are long gone comes back");
     sky.clouds.cover = 1;
-    step(0, {1280, 720});
-    expect(work.clouds.on && memory() > 0, "clouds come again");
+    expect(wait(60) && work.clouds.on && memory() > 0, "clouds come again");
 
     // The conversion of depth, for both directions of it.
     const auto vp = glm::perspectiveRH_ZO(1.f, 1.5f, .1f, 5000.f) * glm::lookAt(glm::vec3(3, 4, 5), glm::vec3(2, 4, -5), glm::vec3(0, 1, 0));

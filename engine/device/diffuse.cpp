@@ -577,7 +577,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
                 std::array<Word, sizeof(heaven.air) / 4> air;
                 std::memcpy(air.data(), &heaven.air, sizeof(heaven.air));
                 std::ranges::for_each(air, mix);
-                if (heaven.clouds.cover > 0) // They move all the time.
+                if (heaven.clouds.any() || heaven.highClouds.any()) // They move all the time.
                     mix(fieldUpdate);
             }
             for (unsigned i = 0; i < words[start + 7]; ++i)

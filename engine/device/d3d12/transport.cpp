@@ -3768,6 +3768,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     volumeStorage = impl_->volumes.ready() ? impl_->volumes.bytes() : 0;
     activeSky.bytes = impl_->openSky.memory();
     activeSky.lightAge = float(impl_->openSky.age());
+    activeSky.cloudsComing = activeSky.asked != render::SkyTier::off && impl_->openSky.waits();
     activeDiffuseBytes = impl_->diffuse.bytes() + impl_->lastPointBytes;
     return true;
 }

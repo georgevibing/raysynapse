@@ -608,7 +608,7 @@ inline bool sameStill(const Effects& was, Effects now) {
         now.weather.seconds = was.weather.seconds, now.weather.drift = was.weather.drift, now.weather.driftAloft = was.weather.driftAloft;
     if (!now.openSky.enabled())
         return was == now;
-    if (now.openSky.clouds.cover <= 0)
+    if (!now.openSky.clouds.any() && !now.openSky.highClouds.any())
         now.openSky.time = was.openSky.time;
     return was == now;
 }

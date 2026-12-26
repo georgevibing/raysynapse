@@ -30,18 +30,22 @@ void csFar(uint3 id:SV_DispatchThreadID) {
     float3 light=0, left=1.;
     float from=0.;
     const uint steps=2u;
-    // Haze in the shadow of clouds still has the light of the sky.
+    // Clouds shade the air, dim the light of the sky below them and let some through instead.
     bool cloudy=airHas(AIR_CLOUDS); uint clouds=cloudy ? airPart(AIR_CLOUDS) : 0u;
+    float pass=1.; float3 grey=0; float2 levels=0;
+    if(cloudy) {
+        pass=asfloat(airOut[clouds+4u].y); levels=asfloat(airOut[clouds+8u]);
+        grey=float3(asfloat(airOut[clouds+6u]),asfloat(airOut[clouds+7u].x));
+    }
     float3 start=sky.eye.xyz+skyStart(pixel);
     [loop] for(uint z=0u;z<slices*steps;++z) {
         float w=float(z+1u)/float(slices*steps), to=w*w*sky.shell.z*stretch;
-        float3 before=light;
-        airOnward(h,d,phases,from,to,light,left);
         if(cloudy) {
-            float middle=.5*(from+to);
-            float3 p=start+d*(1000.*middle); p.y=start.y+1000.*(skyHeight(h,d.y,middle)-h);
-            light=before+(light-before)*lerp(.3,1.,cloudSun(p,clouds));
+            float middle=.5*(from+to), up=skyHeight(h,d.y,middle), under=1.-smoothstep(levels.x,levels.y,up);
+            float3 p=start+d*(1000.*middle); p.y=start.y+1000.*(up-h);
+            skyShade=cloudSun(p,clouds); skyPass=lerp(1.,pass,under); skyGrey=grey*under;
         }
+        airOnward(h,d,phases,from,to,light,left);
         from=to;
         if(z%steps==steps-1u) airOut[at+2u+id.x+n*(id.y+n*(z/steps))]=airPack(skyColour(light)*sky.clock.w,skyTint(left));
     }

@@ -1,7 +1,6 @@
 #pragma once
 // The device side of render::OpenSky: what Pipeline reports and the constants both devices upload. GPU-free, so the
 // portable tests check them. See docs/open-sky.md.
-#include "cloud-work.hpp"
 #include "fog.hpp"
 #include "../render/open-sky.hpp"
 #include <algorithm>
@@ -25,7 +24,7 @@ namespace detail {
 namespace sky = render::detail;
 inline constexpr double skyHour = 3600; // The clock of the shaders starts again after so many seconds.
 inline constexpr float skyFarKm = 200; // How far the air between camera and surfaces is worked out, at least.
-inline constexpr unsigned skyAgainParts = 4; // Of the heights in the table of repeated scattering.
+inline constexpr unsigned skyAgainParts = 32; // One for each height in the table of repeated scattering.
 // Constants of the open-sky shaders for one view and frame, as open-sky.slang lays them out.
 struct alignas(16) SkyFrame {
     glm::vec4 eye;                                                       // Metres. w: kilometres above the sea.
@@ -168,7 +167,7 @@ struct SkyKey {
 };
 inline SkyKey skyKey(const render::OpenSky& s, float y) {
     const double h = sky::skyHeight(s.air, y);
-    return {skyFrame(s), float(h), skyGlow(s, h), s.clouds.cover > 0};
+    return {skyFrame(s), float(h), skyGlow(s, h), s.clouds.any() || s.highClouds.any()};
 }
 
 // One frame of work on the light of the sky. Three atlases take turns: surfaces see a blend of the older and the
@@ -315,12 +314,13 @@ class SkyTrack {
         out.frame = key.light;
         out.air = !tables || !sameAir(out.frame, air);
         if (out.air) {
-            // Weather moves a little in each frame, and the table follows it a part at a time. Other air starts afresh.
+            // Weather moves a little in each frame, and the table follows it a part at a time. Other air starts afresh:
+            // three turns at once come within a few percent, and the parts of the next frames do the rest.
             const auto alike = [](float a, float b) { return std::max(a, b) < 1.3f * std::min(a, b) + 1e-4f; };
             const bool jump = !tables || cut || !alike(out.frame.hazeLoss.y, air.hazeLoss.y) || !alike(out.frame.molecules.y, air.molecules.y) ||
                               !alike(out.frame.haze.w, air.haze.w);
-            out.turns = jump ? 4 : 1;
-            owed = jump ? 0 : 4 * skyAgainParts;
+            out.turns = jump ? 3 : 1;
+            owed = (jump ? 2 : 4) * skyAgainParts;
             air = out.frame, tables = true;
         } else if (owed) {
             out.turns = 1, --owed;
@@ -375,42 +375,6 @@ class SkyTrack {
     unsigned owner = 0;
     unsigned owed = 0, part = 0, drawn = 0; // Turns that are still to come, the part in turn, strips of the milky way that are done.
     bool tables = false;
-};
-
-// What the pass of a backend knows about the view that it records.
-struct SkyWork {
-    struct Inputs {
-        glm::uvec2 size{0};
-        glm::vec2 jitter{0};     // Pixels.
-        float gain = 1, dim = 1; // Pre-exposure, Effects::environmentScale.
-        glm::vec3 ambient{0};    // Lighting::ambient, which fog and smoke scatter too.
-        float fog = 1;           // Fog::ambientScale.
-        bool cut = false;
-        glm::vec4 depth{0}; // See cloudDepth.
-        bool many = false;  // The depth of the scene has four samples.
-        bool ready = false; // The programs of the clouds are there.
-    };
-    static constexpr unsigned STEPS = skyTiles + 1;
-    SkyTrack track;
-    SkyTrack::Step now;
-    CloudWork clouds;
-    std::array<SkyLightStep, STEPS> light{};
-    unsigned tile = skyTile; // Texels along a tile of the atlas.
-    unsigned stars = 0;
-    float stored = 1;   // The atlas that surfaces read holds light times this.
-    bool fixed = false; // The other half of that atlas came from the game, so it stays 1.
-
-    void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, const Inputs& in) {
-        now = track.step(slot, sky, camera, in.size, in.jitter, in.gain, in.cut);
-        stars = skyStarCount(now.frame, sky.tier);
-        if (fixed)
-            stored = 1;
-        else if (now.shine.blend)
-            stored = now.shine.scale;
-        light = skyLightSteps(now.shine, tile, stored, in.dim, in.ambient, in.fog);
-        clouds.plan(slot, sky, now.frame, {in.size, in.gain, in.depth, in.many, in.cut, now.drives, in.ready});
-        light.back().tile.w = clouds.inWhole;
-    }
 };
 } // namespace detail
 } // namespace engine::gpu
