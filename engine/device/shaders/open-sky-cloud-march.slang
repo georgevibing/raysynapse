@@ -120,7 +120,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             if(t>=span.y) break;
             ++used;
             // Late steps grow, so that nobody runs out of them before the end of the way.
-            float ds=cloudStride(t), least=.7*ds*exp2(max(0.,used-.6*steps)/(.12*steps)); float3 p=cloudOn(h,eye,d,t);
+            float ds=cloudStride(t), least=.7*(ds+(.003+.0037*t)*lamp.march.y*(exp2(max(0.,used-.6*steps)/(.1*steps))-1.)); float3 p=cloudOn(h,eye,d,t);
             if(!near) {
                 float reach=cloudReach(p);
                 if(reach>.5*ds) { before=float2(t,reach); t+=max(reach,least); continue; }
@@ -132,7 +132,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
                 // Close in on the front with all its detail. A straight line between the two places would paint rings.
                 float2 a=before, b=float2(t,min(here.gap,-.0005));
                 // A long step may have gone through the front and into something behind it.
-                int parts=a.y>0. ? min(8,int(ceil((t-a.x)/(1.2*ds)))) : 1; float part=(t-a.x)/parts;
+                int parts=a.y>0. ? min(16,int(ceil((t-a.x)/(1.2*ds)))) : 1; float part=(t-a.x)/parts;
                 [loop] for(int k=1;k<parts;++k) {
                     float m=b.x-part*(parts-k); CloudHere there=cloudAt(cloudOn(h,eye,d,m),max(coarse*m,.012));
                     if(there.loss>.02) { b=float2(m,min(there.gap,-.0005)); break; }
