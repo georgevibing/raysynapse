@@ -26,7 +26,7 @@ renderer.start((seconds) => {
 });
 ```
 
-Lengths are in metres, angles in radians and colours in linear light. +Y is up. The picture follows the size of the canvas in CSS. [The example](../examples/typescript/README.md) is a small game. [Every type](typescript-api.md) is also in your editor, with its comment and default.
+Lengths are in metres, angles in radians and colours in linear light. +Y is up. The picture follows the size of the canvas in CSS. `npx raysynapse new my-game` makes a small game to change, with light, sky, trees, a hero and controls. The [recipes](typescript-recipes.md) answer what games need next, and [Make it look good](look.md) helps with the picture. [The example](../examples/typescript/README.md) shows sound and physics too. [Every type](typescript-api.md) is also in your editor, with its comment and default.
 
 ### Load models and place copies
 
@@ -60,6 +60,8 @@ renderer.setQuality('medium');
 ```
 
 The options are those of C++, so [the feature guides](features.md) hold here too: `Effects::fog` there is `renderer.effects.fog` here. `low`, `medium` and `high` are the levels of the [C++ starter](../examples/starter/README.md). `'auto'`, the default, picks one for the device and goes lower when frames take too long.
+
+The picture [adapts](exposure.md) to dark and bright places, and from `medium` up light [bounces](indirect-light.md) off walls and floors. `effects.exposure.compensation` makes it brighter or darker, in steps of a camera. For a fixed exposure set `effects.exposure.mode` to `'manual'` and `lighting.exposure`. `pipeline: { diffuseGrid: false }` in `createRenderer` leaves the bounce light out.
 
 ### Follow, blend and film
 
@@ -311,6 +313,16 @@ renderer.effects.finish.layer = 'roughness'; // One part of the picture alone. '
 ### Help players without WebGPU
 
 `checkSupport` downloads nothing large. Show `support.title` and `support.steps`, which say what the player can do.
+
+### Look at it without a window
+
+```sh
+npx raysynapse shot start hold:w:2 walked top   # Plays the page, takes three pictures and says what is wrong
+npx raysynapse docs wet street                  # Searches the guides and settings of your version, offline
+npx raysynapse model robot.glb                  # Size, clips, joints and materials, with a picture
+```
+
+`shot` starts the page of the folder you are in, or an address. Time moves only with its steps, so each run is the same. It finds errors, things that float or sink, lost contrast and burnt whites, and `--profile` lists the slowest passes. [Agents](agents.md) work with it, and so can your tests: the exit code is not 0 when something failed.
 
 ### Set up your bundler
 

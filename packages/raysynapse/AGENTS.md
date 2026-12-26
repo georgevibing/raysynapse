@@ -1,0 +1,39 @@
+# RaySynapse for AI agents
+
+You are reading the notes of the installed version. The package is young and changes often, so trust these files over what you remember.
+It draws with WebGPU only. Every option is typed, and an error says what to change.
+
+## Work in this loop
+
+1. `npx raysynapse new my-game` writes a small game that already looks good: light, sky, ground, trees, a hero, a camera and controls. In a project with a `package.json` use `new .`. Change it instead of starting from nothing.
+2. Read `docs/look.md` once before you design a scene. It is one page.
+3. Ask before you guess: `npx raysynapse docs <words>`, for example `docs glowing sign`, `docs Exposure` or `docs renderer.addLight`. It prints a short answer with code. Without words it lists everything.
+4. `npx raysynapse shot start hold:w:2 walked corner` plays the page without a window and takes pictures. It prints errors with your file and line, the size and place of everything, and what floats, sinks or is too dark. You need no browser tools of your own.
+5. Look at the pictures. Name the worst thing, fix it, take the same picture again. Do this at least twice before you call it done.
+
+`npx raysynapse model <file>` says how large a model is, which clips it has and shows it. `npx raysynapse help` lists every step, such as `press:space`, `drag:200,0`, `until:code` and `eval:code`. In `eval` and `until` the name `renderer` is there.
+
+## What you cannot guess
+
+- **Units.** Metres, seconds, radians. +Y is up. A model faces +Z, and a camera at rest looks to -Z.
+- **Colours are linear light.** `[0.5, 0.5, 0.5]` looks brighter than `#808080`. `base`, `tint` and vertex colours stop at 1. For something that shines set `emissive` in the material or `glow` on a copy, up to thousands.
+- **Set fields directly.** `renderer.effects.fog.extinction = 0.01` counts from the next frame. There is no `update()` to call.
+- **`renderer.start(callback)` draws by itself** after your callback. Do not call `render` too.
+- **The level changes what draws.** `quality: 'auto'` picks `low`, `medium` or `high`, and may go down on a slow device. Bounce light draws from `medium`, mirrors on flat ground at `high`. Use `quality: 'high'` while you compare pictures.
+- **The exposure adapts** and evens out brightness, at every level. To make the whole picture brighter use `effects.exposure.compensation`, in steps of the camera dial. More lamps only change the balance.
+- **`setSky`, `load`, `setTexture` and the `create…` functions return promises.** Load at the start, not in the frame.
+- **Physics, sound, input, animation graphs, particles, pathfinding and saves** are separate imports, such as `raysynapse/physics`. Use them before you write your own.
+- **Not in this package:** shaders of your own, WebGL, water with waves and a second view. Words and menus are HTML over the canvas.
+
+## Files
+
+| Path | What it holds |
+| --- | --- |
+| `docs/guide.md` | How to use every part, with code |
+| `docs/recipes.md` | Glowing signs, wet streets, first person, picking, sounds from code and more |
+| `docs/look.md` | How to make it look good, and which look to start from |
+| `docs/settings/*.md` | Every setting and method in one line each, with defaults. Search them, do not read them whole |
+| `template/src/*.ts` | The starter. `build.ts`, `textures.ts` and `sky.ts` make shapes, materials and skies in code |
+| `dist/*.d.ts` | The full types |
+
+`npx raysynapse init` adds a pointer to these notes to the `AGENTS.md` of a project.
