@@ -11,7 +11,7 @@ struct BoltCorner {
     float4 position:SV_Position;
     nointerpolation float4 ends:ENDS;   // Both ends in pixels.
     nointerpolation float4 light:LIGHT; // Radiance times pixels across. w: half of its width in pixels.
-    nointerpolation float far:FAR;      // Kilometres to it.
+    nointerpolation float far:SPACE;    // Kilometres to it.
 };
 static const float3 BOLT_COLOUR=float3(.86,1.,1.24); // At the three wavelengths of the sky.
 
