@@ -397,6 +397,7 @@ class RayScene {
     }
     // The card has too little memory for a view: the maps draw for a few seconds.
     void pause() { rest = PAUSE; }
+    [[nodiscard]] bool resting() const { return rest > 0; }
     // The animated vertices changed, whether or not this view traces.
     void posed() {
         for (auto& mesh : meshes)

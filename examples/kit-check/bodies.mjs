@@ -166,7 +166,8 @@ export function check(dir) {
       if (name[0] !== 'e' && pixels(name, `${name}-levels`).most) failures.push(`${name} is not the picture of the simpler versions`);
       return;
     }
-    if (technique !== 'clusters' || reason || !draws || missing || full) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+    // In `rays-shadow` the body is out of view.
+    if (technique !== 'clusters' || reason || !draws !== (name === 'rays-shadow') || missing || full) failures.push(`${name}: ${JSON.stringify(states[name])}`);
   };
   for (const name of ['rest', 'sharp', 'moving', 'cpu', 'star', 'star-cpu']) {
     whole(name);
@@ -200,6 +201,8 @@ export function check(dir) {
     // Clusters still draw the trunk beside the one with shape keys.
     if (name === 'shapes' ? wide.most > 3 : apart.most) failures.push(`${name} is not the picture without clusters: ${apart.over} pixels up to ${apart.most} codes`);
   }
+  for (const name of browser ? [] : ['rays', 'rays-leap', 'rays-shadow']) for (const kind of ['', '-levels', '-full'])
+    if (states[name + kind].rays) failures.push(`${name + kind} has no traced shadows: ${states[name + kind].rays}`);
   if (states.stream?.waiting) failures.push(`stream: ${states.stream.waiting} pieces never came`);
   if (browser) { // What it does not draw costs nothing.
     console.log(`programs         ${made.near} with clusters, ${made.default} by default, ${made['default-levels']} without. ${states.near.used} bytes of a body, ${states.beside.used} and ${states['default-beside'].used} beside a still model`);

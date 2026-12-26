@@ -1301,7 +1301,8 @@ class Pipeline final {
     std::vector<CullingView> cullingViews; // The window and then each target.
     const char* cullingWaits(); // Why its programs cannot draw yet, or what memory it waits for, or null.
     void prepareHidden(Packet&, const Effects&);
-    void preparePose(Packet&, const Effects&);
+    void preparePose(Packet&, const Lighting&, const Effects&);
+    bool raysReady() const; // Whether the next view may trace shadows: the card can, and has the memory.
     std::span<const unsigned> cullingCounts(unsigned slot) const; // See hidden::Count.
     std::uint64_t cullingBytes() const;
     clusters::PageWatch geometryPages;
@@ -1609,7 +1610,7 @@ class Pipeline final {
                     prepareGeometryPages(output);
             }
             if (skinningSetup)
-                preparePose(output, effects);
+                preparePose(output, lighting, effects);
             render::Zone recording("Record commands");
             const bool submitted = submit(packet, lighting, effects, stats);
             recording.end();

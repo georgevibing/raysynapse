@@ -54,6 +54,8 @@ struct Look {
     bool gone = false;  // The camera looks the other way.
     bool mirror = false, glass = false; // The ground reflects. A half-clear sheet stands before the body.
     unsigned samples = 1; // Quality::sceneSamples.
+    // Shadows from rays. The body takes another pose in the last frame alone. The camera sees only its shadow.
+    bool rays = false, leaps = false, shadow = false;
     bool streams = false; // Clusters come from files while it draws. The shot ends when all are there.
 };
 struct Shot {
@@ -122,6 +124,10 @@ struct Check {
         add("mirror", {.error = 1, .moves = true, .mirror = true}, true);
         add("glass", {.error = 1, .moves = true, .glass = true}, true);
         add("samples", {.error = 1, .moves = true, .temporal = false, .samples = 4}, true);
+        // Rays meet every triangle of a body, whatever the camera and the shadow maps draw.
+        add("rays", {.error = 1, .moves = true, .rays = true}, true);
+        add("rays-leap", {.error = 1, .temporal = false, .rays = true, .leaps = true}, true);
+        add("rays-shadow", {.error = 1, .temporal = false, .low = true, .rays = true, .leaps = true, .shadow = true}, true);
 #ifndef __EMSCRIPTEN__ // The page has no files beside it.
         // From an empty store, so that the pool grows in the middle of a frame.
         add("stream", {.second = "stump", .error = 1, .temporal = false, .streams = true}, true);
@@ -200,6 +206,7 @@ struct Check {
         q.sunCascades = 3, q.pageSize = 512, q.sunDistance = 40;
         q.virtualGeometry = shot.draws == Draws::clusters ? look.most : 0;
         q.sceneSamples = look.samples;
+        q.rayShadows = look.rays;
         static const gpu::ReflectionPlane ground{{0, 0, 0}, {0, 1, 0}, {1, 0, 0}, {12, 12}, .5f};
         if (look.mirror)
             q.screenReflections = true, q.reflectionPlanes = {&ground, 1};
@@ -227,7 +234,7 @@ struct Check {
             begin(shot);
         if (look.trick == Trick::late)
             remember();
-        (void)place->update(look.moves ? 1 / 60.f : 0.f);
+        (void)place->update(look.moves ? 1 / 60.f : look.leaps && drawn + 1 == FRAMES ? .4f : 0.f);
         if (look.steps && shot.draws != Draws::triangles)
             place->detail(look.error * std::array{3.f, 1.f, .3f, 3.f, 1.f}[std::size_t(drawn / 5)]);
         (void)place->sync(*pipeline);
@@ -241,11 +248,14 @@ struct Check {
         e.indirect = e.bounceRadius = 0;
         e.reflections = look.mirror ? 1.f : 0.f;
         e.samples = 1;
+        e.rayShadows.enabled = look.rays;
         const glm::vec3 aim(0, look.close && std::string_view(look.model) == "trunk" ? 1.5f : 1.f, 0), eye = aim + glm::normalize(glm::vec3(.25f, look.close ? .1f : .22f, 1)) * look.distance;
         render::ViewInput view{.camera = {eye, glm::normalize(aim - eye), look.close ? .7f : 1.1f, float(width) / height, .05f, 200},
                                .width = width, .height = height, .time = 2,
                                .sampling = look.temporal ? render::Sampling::temporal : render::Sampling::single};
         view.cut = drawn == 0;
+        if (look.shadow) // It falls to the left, and the body stands behind the right edge of the picture.
+            view.camera.eye = {-3.6f, 2.2f, 1.2f}, view.camera.forward = glm::normalize(glm::vec3(-.25f, -1, -1.2f));
         if (look.gone || (look.away && drawn >= 8 && drawn < 22))
             view.camera.forward = -view.camera.forward;
         if (look.trick == Trick::none)
@@ -256,7 +266,10 @@ struct Check {
         std::ostringstream text;
         text << R"({"technique":")" << (s.technique == gpu::GeometryTechnique::clusters ? "clusters" : s.technique == gpu::GeometryTechnique::levels ? "levels" : "off")
              << R"(","reason":")" << s.reason << R"(","draws":)" << s.draws << R"(,"triangles":)" << s.triangles
-             << R"(,"used":)" << s.used << R"(,"missing":)" << s.missing << R"(,"waiting":)" << s.waiting << R"(,"coarser":)" << s.coarser << R"(,"full":)" << (s.full ? "true" : "false") << '}';
+             << R"(,"used":)" << s.used << R"(,"missing":)" << s.missing << R"(,"waiting":)" << s.waiting << R"(,"coarser":)" << s.coarser << R"(,"full":)" << (s.full ? "true" : "false");
+        if (look.rays)
+            text << R"(,"rays":")" << (pipeline->rayShadows().drawn ? "" : pipeline->rayShadows().reason) << '"';
+        text << '}';
         shot.state = text.str();
         if (look.streams && s.waiting && drawn + 1 == FRAMES) {
             if (++waited > 12000)
@@ -297,6 +310,7 @@ struct Cost {
     float distance = 3;
     static constexpr float STREET = 60; // Where the first row stands in the world.
     float turned = 0; // The camera, away from the bodies, in radians.
+    bool rays = false; // For the shadows.
 
     Cost(fs::path programs, fs::path floor, fs::path town, int many, float away) : shaders(std::move(programs)), plate(std::move(floor)), world(std::move(town)), count(many), distance(away) {}
     void spawn(const fs::path& body) {
@@ -349,6 +363,7 @@ struct Cost {
         q.sunCascades = 4, q.pageSize = 1024, q.sunDistance = 80;
         q.virtualGeometry = draws == Draws::levels || draws == Draws::triangles ? 0 : world.empty() ? 256 : 1024;
         q.occlusionCulling = true;
+        q.rayShadows = rays;
         q.skinning = place->skinning();
 #ifdef ENGINE_STUDIO_BENCHMARK
         q.benchmark = true;
@@ -367,6 +382,7 @@ struct Cost {
         e.extent = 80;
         e.indirect = e.bounceRadius = e.reflections = 0;
         e.samples = 1;
+        e.rayShadows.enabled = rays;
         const float street = world.empty() ? 0 : STREET;
         const glm::vec3 eye(0, 1.7f, street + distance), aim(0, .9f, street - .5f * float((count - 1) / 6));
         const glm::vec3 ahead = glm::mat3(glm::rotate(glm::mat4(1), turned, {0, 1, 0})) * glm::normalize(aim - eye);
@@ -387,6 +403,8 @@ struct Cost {
         const auto s = pipeline->virtualGeometry();
         std::ostringstream text;
         text << seen << " in view, " << s.draws << " bodies' parts from clusters, " << s.reason << (s.reason.empty() ? "" : ", ") << s.triangles << " triangles with nothing left out, " << s.waiting << " waiting" << (s.full ? ", FULL" : "");
+        if (rays)
+            text << ", " << (pipeline->rayShadows().drawn ? "rays, " + std::to_string(pipeline->rayShadows().bytes >> 20) + " MiB of trees" : pipeline->rayShadows().reason);
         return text.str();
     }
 };
@@ -508,10 +526,13 @@ int main(int argc, char** argv) try {
         struct Way {
             Draws draws;
             std::string name, rig;
+            bool rays = false;
         };
         std::vector<Way> ways;
         if (world.empty())
             ways = {{Draws::triangles, "triangles", rigs[0]}, {Draws::levels, "levels", rigs[0]}, {Draws::clusters, "clusters", rigs[0]}, {Draws::rule, "rule", rigs[0]}};
+        if (some.contains("-rays")) // Only when --ways names them.
+            ways.insert(ways.end(), {{Draws::levels, "levels-rays", rigs[0], true}, {Draws::clusters, "clusters-rays", rigs[0], true}});
         else
             for (const auto& file : rigs)
                 ways.push_back({Draws::rule, fs::path(file).stem().string(), file});
@@ -521,7 +542,8 @@ int main(int argc, char** argv) try {
         costcheck::Busy busy;
         std::cout << std::fixed << std::setprecision(2);
         for (int half = 0; half < 2; ++half, std::ranges::reverse(ways)) // The other way round, so that no way always comes first.
-            for (const auto& [draws, name, file] : ways) {
+            for (const auto& [draws, name, file, rays] : ways) {
+                cost.rays = rays;
                 cost.open(draws, file);
                 std::vector<double> whole, light, scene, sent;
                 for (int i = world.empty() ? -20 : -60; i < 60; ++i) {

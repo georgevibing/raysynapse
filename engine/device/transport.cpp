@@ -464,7 +464,7 @@ void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
 
 // Everything that reads the posed vertices of this frame. Whatever comes from clusters does not: those pose their own
 // corners. Nor do contact shadows, light points, fog, body shade and the blur of skin, which read depth or joints.
-void Pipeline::preparePose(Packet& packet, const Effects& effects) {
+void Pipeline::preparePose(Packet& packet, const Lighting& light, const Effects& effects) {
     const auto& scene = renderer.source();
     // Rays meet the whole mesh. The views of one window frame share the pose of the first, which cannot know the others.
     packet.pose.all = packet.target != UINT32_MAX || tracing() || automaticPages || effects.diffuseLight == DiffuseLight::enhanced ||
@@ -490,6 +490,15 @@ void Pipeline::preparePose(Packet& packet, const Effects& effects) {
         for (const auto& page : packet.changes)
             for (const auto* ids : {&page.draws, &page.movers})
                 add(*ids, page.ranges.empty() ? chosen : page.ranges);
+    // Traced shadows meet every triangle of a body, wherever it stands. One whose clusters stream keeps its map.
+    const auto& rays = effects.rayShadows;
+    if (rays.enabled && raysReady() && !effects.jointFiltering && !packet.shadowWords.empty() &&
+        (glm::any(glm::greaterThan(light.radiance, glm::vec3(0))) || (rays.lamps > 0 && detail::contactPages(packet.shadowWords))))
+        for (auto id = scene.deform.firstDraw; id < packet.casters.size(); ++id) {
+            const auto mesh = packet.store && !packet.choices.empty() ? packet.choices[id].mesh : render::clusters::NONE;
+            if (packet.casters[id].visible && packet.casters[id].castsShadow && (mesh == render::clusters::NONE || scene.clusters.meshes[mesh]->away.empty()))
+                poseNeed.add(scene, id, scene.draws[id]);
+        }
     poseNeed.end(packet.pose);
 }
 

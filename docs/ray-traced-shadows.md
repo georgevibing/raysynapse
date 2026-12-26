@@ -49,7 +49,7 @@ Every lamp with a [shadow map](display.md#cast-spotlight-shadows-in-every-view) 
 
 About 0.4 ms at 1920 × 1080 on an RTX 4090 for the sun in a street of 2,700 detailed objects. Four lamps take 0.4 to 1 ms, and lamps that reach little of the view cost less. A frame grows by less than that, because the picture no longer filters the maps. [Measured beside Unreal](progress.md#ray-traced-shadows).
 
-The trees take about 30 bytes for each triangle of the different meshes. Copies of a mesh share one. The passes take 12 bytes for each pixel. Every animated body has a tree of its own that follows its pose, so crowds pay for each body.
+The trees take about 30 bytes for each triangle of the different meshes. Copies of a mesh share one. The passes take 12 bytes for each pixel. Every animated body has a tree of its own that follows its pose, with all of its triangles, however small it is in the picture. A moving body of 210,000 triangles takes [0.15 to 0.17 ms and 12.5 MiB](progress.md#draw-animated-models-from-clusters) on an RTX 4090. While a crowd of them is near, set `effects.rayShadows.enabled = false;` and the maps draw.
 
 ## Limits
 
