@@ -4,7 +4,10 @@
 //   csView     the whole sky from the camera: molecules and repeated scattering apart from the haze, whose
 //              bright forward lobe the picture adds at every pixel
 //   csLobes    the mean light of the sky and its slope along each axis, for whatever is lit by it
+// After Hillaire, A Scalable and Production Ready Sky and Atmosphere Rendering Technique (2020), with the air of the
+// standard atmosphere, three wavelengths, and scattering that is followed to the end and remembers where it came from.
 #include "open-sky.slang"
+#include "open-sky-night.slang"
 #include "types.slang"
 
 [[vk::binding(1,0)]] SamplerState smooth : register(s0);
@@ -31,82 +34,227 @@ void csThrough(uint3 id:SV_DispatchThreadID) {
 }
 #endif
 
-float3 againAt(float h,float mu) {
-    return again.SampleLevel(smooth,insideTexels(float2(.5+.5*sign(mu)*sqrt(abs(mu)),sqrt(saturate(h/sky.shell.x))),float2(32,32)),0).rgb;
+// Light that was scattered before, at a height and for a height of the sun, where the beam above the air is 1. Four
+// blocks of 32x32: the logarithm of its mean over all directions; how far it leans upward and then toward the sun, as
+// shares of that mean, where 1 is a beam; and how far it gathers along those axes. The alpha of the first three rows is
+// the light that the sky sends to the ground at the three wavelengths, also as a logarithm.
+static const float AGAIN_SIZE=32., AGAIN_BLOCKS=6.;
+struct Again { float3 mean, up, side, upUp, sideSide, upSide; };
+float againColumn(float mu) { return (.5+.5*sign(mu)*sqrt(min(1.,abs(mu)*(mu<0. ? 2.5 : 1.))))*(AGAIN_SIZE-1.)+.5; }
+Again againAt(float h,float mu) {
+    float2 at=float2(againColumn(mu),sqrt(saturate(h/sky.shell.x))*(AGAIN_SIZE-1.)+.5)/float2(AGAIN_SIZE,AGAIN_BLOCKS*AGAIN_SIZE);
+    Again a;
+    a.mean=exp2(again.SampleLevel(smooth,at,0).rgb);
+    a.up=again.SampleLevel(smooth,at+float2(0,1./AGAIN_BLOCKS),0).rgb;
+    a.side=again.SampleLevel(smooth,at+float2(0,2./AGAIN_BLOCKS),0).rgb;
+    a.upUp=again.SampleLevel(smooth,at+float2(0,3./AGAIN_BLOCKS),0).rgb;
+    a.sideSide=again.SampleLevel(smooth,at+float2(0,4./AGAIN_BLOCKS),0).rgb;
+    a.upSide=again.SampleLevel(smooth,at+float2(0,5./AGAIN_BLOCKS),0).rgb;
+    return a;
+}
+// Light of the sky on level ground at the sea. pi times its mean radiance.
+float3 againGround(float mu) {
+    float x=againColumn(mu)/AGAIN_SIZE, y=AGAIN_BLOCKS*AGAIN_SIZE;
+    return exp2(float3(again.SampleLevel(smooth,float2(x,.5/y),0).a,again.SampleLevel(smooth,float2(x,1.5/y),0).a,
+        again.SampleLevel(smooth,float2(x,2.5/y),0).a));
+}
+// What air scatters of it into a ray, per kilometre. Haze sends light on almost the way it came, so where it came from
+// matters: most from the side of the sun, and more from the horizon than from above. The lean fits a lobe to that, and
+// the shape corrects its next order. `up` and `side`: cosines of the ray to the two axes.
+float3 againScattered(Again a,Air air,float up,float side) {
+    float g=sky.hazeLoss.w;
+    float3 toward=a.up*up+a.side*side, lean=min(.98,sqrt(a.up*a.up+a.side*a.side));
+    float3 k=max(1e-3,1.+g*g*lean*lean-2.*g*toward);
+    float3 shape=7.5*(a.sideSide*side*side+a.upUp*up*up+2.*a.upSide*up*side-(a.sideSide+a.upUp)*(1.-up*up-side*side));
+    float3 lobe=(1.-g*g*lean*lean)/(k*sqrt(k))+g*g*(shape-2.5*(3.*toward*toward-lean*lean));
+    return a.mean*(air.molecules*(1.+.1*shape)+air.haze*max(.05,lobe));
+}
+
+// Light that joins a ray at one place on its way to the eye, per kilometre. The light of the haze still lacks
+// phaseHaze() for the body that it comes from.
+struct AirLight {
+    float3 thin;     // From the molecules, and what was scattered before.
+    float3 haze;     // From the sun by the haze.
+    float3 moonHaze; // From the moon by the haze.
+    float3 loss;     // Extinction per kilometre.
+};
+void airFrom(float h,float3 d,float t,float there,float tilt,Air air,float4 body,float3 light,inout float3 thin,out float3 haze) {
+    float along=dot(d,body.xyz), high=clamp(((sky.ground.w+h)*body.y+t*along)/(sky.ground.w+there),-1.,1.);
+    float3 beam=skyBeam(through,smooth,there,high,body.w);
+    Again a=againAt(there,high);
+    float side=(along-tilt*high)/sqrt(max(1e-4,1.-high*high));
+    thin+=light*(air.molecules*phaseMolecules(along)*beam+againScattered(a,air,tilt,side));
+    haze=light*air.haze*beam;
+}
+// The place is `t` kilometres along the unit direction d from height h.
+AirLight airLight(float h,float3 d,float t) {
+    float there=max(0.,skyHeight(h,d.y,t)), tilt=skyTilt(h,d.y,t,there);
+    Air air=airAt(there);
+    AirLight a;
+    a.loss=air.loss;
+    a.thin=0;
+    a.moonHaze=0;
+    airFrom(h,d,t,there,tilt,air,sky.sun,sky.sunLight.rgb,a.thin,a.haze);
+    [branch] if(sky.moonLight.g>0.) airFrom(h,d,t,there,tilt,air,sky.moon,sky.moonLight.rgb,a.thin,a.moonHaze);
+    return a;
+}
+
+// How much haze and molecules scatter toward the eye from sun and moon, for a ray and the neighbours up to `width`
+// radians away. The glow of haze around the sun is narrower than a cell of a coarse grid, which would miss it or
+// hold too much of it.
+struct AirPhases { float sun, moon; };
+AirPhases airPhases(float3 d,float width) {
+    AirPhases p;
+    p.sun=0, p.moon=0;
+    float3 side=normalize(cross(d,abs(d.y)<.9 ? float3(0,1,0) : float3(1,0,0))), over=cross(side,d);
+    [loop] for(int i=0;i<16;++i) {
+        float2 at=((float2(i&3,i>>2)+.5)*.5-1.)*width;
+        float3 e=normalize(d+side*at.x+over*at.y);
+        p.sun+=phaseHaze(dot(e,sky.sun.xyz))/16.;
+        p.moon+=phaseHaze(dot(e,sky.moon.xyz))/16.;
+    }
+    return p;
+}
+// Goes on along the unit direction d from height h, from one distance in kilometres to the next. `light` is what the
+// air there sends to the eye and `left` what it leaves of the light behind it, both at the three wavelengths. Start
+// with 0 and 1. The far air of surfaces and the sky come from the same sum, so they meet at the horizon.
+void airOnward(float h,float3 d,AirPhases p,float from,float to,inout float3 light,inout float3 left) {
+    AirLight air=airLight(h,d,.5*(from+to));
+    float3 step=exp(-air.loss*(to-from)), weight=left*(1.-step)/max(1e-9,air.loss);
+    light+=weight*(air.thin+air.haze*p.sun+air.moonHaze*p.moon);
+    left*=step;
 }
 
 #ifdef AGAIN
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2D<float4> againOut : register(u0);
+// Light that reaches height h from direction d under a sun of 1. `share` grows by the share of light that would come
+// back from everything that d shows if the light were even.
+float3 againRay(float h,float3 d,float3 toSun,float phase,inout float3 share) {
+    float ground=skyGround(h,d.y), end=ground>0. ? ground : skyTop(h,d.y), r=sky.ground.w;
+    float along=dot(d,toSun);
+    bool known=again.Load(int3(0,int(AGAIN_SIZE),0)).a>0.;
+    float3 light=0, left=1.;
+    const int steps=20;
+    [loop] for(int i=0;i<steps;++i) {
+        float a=float(i)/steps, b=float(i+1)/steps;
+        float from=a*a*end, to=b*b*end, t=.5*(from+to), there=max(0.,skyHeight(h,d.y,t));
+        Air air=airAt(there);
+        float3 step=exp(-air.loss*(to-from)), weight=left*(1.-step)/max(1e-9,air.loss);
+        float high=clamp(((r+h)*toSun.y+t*along)/(r+there),-1.,1.), tilt=skyTilt(h,d.y,t,there);
+        float3 beam=skyBeam(through,smooth,there,high,.00465), more=0;
+        if(known) {
+            Again q=againAt(there,high);
+            float side=(along-tilt*high)/sqrt(max(1e-4,1.-high*high));
+            more=againScattered(q,air,tilt,side);
+        }
+        light+=weight*(beam*(air.molecules*phaseMolecules(along)+air.haze*phase)+more);
+        share+=weight*(air.molecules+air.haze);
+        left*=step;
+    }
+    if(ground>0.) {
+        float high=clamp(((r+h)*toSun.y+ground*along)/r,-1.,1.);
+        float3 falls=skyBeam(through,smooth,0.,high,.00465)*max(0.,high);
+        if(known) falls+=againGround(high);
+        light+=left*sky.ground.rgb/SKY_PI*falls;
+        share+=left*sky.ground.rgb;
+    }
+    return light;
+}
+// Begins with a guess, then every pass brings the table closer to where one more scattering changes nothing. Bind the
+// table of the last pass as `again`, or one filled with zero. Four passes after a jump of the air are plenty.
 [numthreads(8,8,1)]
 void csAgain(uint3 id:SV_DispatchThreadID) {
-    float2 uv=float2(id.xy)/31.;
-    if(any(id.xy>=32u)) return;
-    float k=2.*uv.x-1., mu=sign(k)*k*k, h=max(.0005,uv.y*uv.y*sky.shell.x*.9999);
+    if(any(id.xy>=uint2(AGAIN_SIZE))) return;
+    float2 uv=float2(id.xy)/(AGAIN_SIZE-1.);
+    float k=2.*uv.x-1., mu=k*abs(k)*(k<0. ? .4 : 1.), h=max(.0005,uv.y*uv.y*sky.shell.x*.9999), g=sky.hazeLoss.w;
     float3 toSun=float3(sqrt(saturate(1.-mu*mu)),mu,0);
-    float3 light=0, share=0;
-    const int rays=64, steps=20;
+    const int rays=64;
+    // So few directions miss the narrow glow of the haze or hit it twice. Scaled to keep its light.
+    float all=0.;
+    [loop] for(int n=0;n<rays;++n) {
+        float y=1.-2.*(n+.5)/rays, w=2.39996323*n;
+        all+=phaseWide(dot(float3(sqrt(1.-y*y)*cos(w),y,0),toSun),g);
+    }
+    all*=4.*SKY_PI/rays;
+    float3 mean=0, up=0, side=0, upUp=0, sideSide=0, upSide=0, share=0;
     [loop] for(int n=0;n<rays;++n) {
         float y=1.-2.*(n+.5)/rays, w=2.39996323*n, s=sqrt(1.-y*y);
         float3 d=float3(s*cos(w),y,s*sin(w));
-        float ground=skyGround(h,d.y), end=ground>0. ? ground : skyTop(h,d.y);
-        float3 left=1.;
-        [loop] for(int i=0;i<steps;++i) {
-            float a=float(i)/steps, b=float(i+1)/steps;
-            float from=a*a*end, to=b*b*end, t=.5*(from+to), there=skyHeight(h,d.y,t);
-            Air air=airAt(there);
-            float3 scatter=air.molecules+air.haze, step=exp(-air.loss*(to-from));
-            float tilt=clamp(((sky.ground.w+h)*mu+t*dot(d,toSun))/(sky.ground.w+there),-1.,1.);
-            float3 weight=left*(1.-step)/max(1e-9,air.loss);
-            light+=weight*scatter*skyBeam(through,smooth,there,tilt,.00465)/(4.*SKY_PI);
-            share+=weight*scatter;
-            left*=step;
-        }
-        if(ground>0.) {
-            float tilt=clamp(((sky.ground.w+h)*mu+ground*dot(d,toSun))/sky.ground.w,-1.,1.);
-            light+=left*sky.ground.rgb/SKY_PI*skyBeam(through,smooth,0.,tilt,.00465)*max(0.,tilt);
-        }
+        float3 light=againRay(h,d,toSun,phaseWide(dot(d,toSun),g)/all,share);
+        mean+=light; up+=light*d.y; side+=light*d.x;
+        upUp+=light*d.y*d.y; sideSide+=light*d.x*d.x; upSide+=light*d.x*d.y;
     }
-    light/=rays; share/=rays;
-    againOut.Store(id.xy,float4(light/max(1e-3,1.-share),1));
+    float3 whole=1./max(1e-30,mean);
+    upUp=upUp*whole-1./3.; sideSide=sideSide*whole-1./3.; upSide*=whole;
+    mean/=rays; up/=rays; side/=rays; share/=rays;
+    up=clamp(up/max(1e-30,mean),-1.,1.);
+    side=clamp(side/max(1e-30,mean),-1.,1.);
+    bool known=again.Load(int3(0,int(AGAIN_SIZE),0)).a>0.;
+    if(known) {
+        // Steps a little beyond, which settles soonest where the ground is white or the haze thick.
+        float3 last=exp2(again.Load(int3(id.xy,0)).rgb);
+        mean=max(.25*last,last+(mean-last)/max(.3,1.-.5*share));
+    } else mean/=max(.05,1.-share);
+    float falls=0.;
+    if(id.y<3u) {
+        // Directions that favour the zenith as level ground does.
+        float3 sum=0, unused=0;
+        [loop] for(int n=0;n<rays;++n) {
+            float y=sqrt(1.-(n+.5)/rays), w=2.39996323*n, s=sqrt(1.-y*y);
+            float3 d=float3(s*cos(w),y,s*sin(w));
+            sum+=againRay(.0005,d,toSun,phaseWide(dot(d,toSun),g),unused);
+        }
+        falls=log2(max(1e-18,sum[id.y]*SKY_PI/rays));
+    }
+    againOut.Store(id.xy,float4(log2(max(1e-18,mean)),falls));
+    againOut.Store(id.xy+uint2(0,uint(AGAIN_SIZE)),float4(up,1));
+    againOut.Store(id.xy+uint2(0,uint(2.*AGAIN_SIZE)),float4(side,1));
+    againOut.Store(id.xy+uint2(0,uint(3.*AGAIN_SIZE)),float4(upUp,1));
+    againOut.Store(id.xy+uint2(0,uint(4.*AGAIN_SIZE)),float4(sideSide,1));
+    againOut.Store(id.xy+uint2(0,uint(5.*AGAIN_SIZE)),float4(upSide,1));
 }
 #endif
 
-#if defined(VIEW)
-// Light scattered toward height h along the unit direction d, up to `end` kilometres. `haze` still lacks its phase
-// for the sun, `hazeMoon` for the moon.
-void airGathered(float h,float3 d,float end,int steps,out float3 thin,out float3 haze,out float3 left) {
-    thin=0, haze=0, left=1.;
-    float sunPhase=phaseMolecules(dot(d,sky.sun.xyz)), moonPhase=phaseMolecules(dot(d,sky.moon.xyz));
-    float moonHaze=phaseHaze(dot(d,sky.moon.xyz),sky.hazeLoss.w);
-    [loop] for(int i=0;i<steps;++i) {
-        float a=float(i)/steps, b=float(i+1)/steps;
-        float from=a*a*end, to=b*b*end, t=.5*(from+to), there=skyHeight(h,d.y,t);
-        Air air=airAt(there);
-        float3 step=exp(-air.loss*(to-from)), weight=left*(1.-step)/max(1e-9,air.loss);
-        float r=sky.ground.w;
-        float sunTilt=clamp(((r+h)*sky.sun.y+t*dot(d,sky.sun.xyz))/(r+there),-1.,1.);
-        float moonTilt=clamp(((r+h)*sky.moon.y+t*dot(d,sky.moon.xyz))/(r+there),-1.,1.);
-        float3 sun=sky.sunLight.rgb*skyBeam(through,smooth,there,sunTilt,sky.sun.w);
-        float3 moon=sky.moonLight.rgb*skyBeam(through,smooth,there,moonTilt,sky.moon.w);
-        float3 all=(air.molecules+air.haze)*(sky.sunLight.rgb*againAt(there,sunTilt)+sky.moonLight.rgb*againAt(there,moonTilt));
-        thin+=weight*(air.molecules*(sunPhase*sun+moonPhase*moon)+air.haze*moonHaze*moon+all);
-        haze+=weight*air.haze*sun;
-        left*=step;
-    }
-}
+#ifdef VIEW
 [[vk::binding(8,0)]] [format("rgba16f")] WTexture2D<float4> viewOut : register(u0);
 [[vk::binding(9,0)]] [format("rgba16f")] WTexture2D<float4> hazeOut : register(u1);
 [numthreads(8,8,1)]
 void csView(uint3 id:SV_DispatchThreadID) {
-    uint2 size=uint2(256,144);
-    if(any(id.xy>=size)) return;
-    float h=clamp(sky.eye.w,.0005,sky.shell.x-.01);
-    float3 d=viewRay(float2((id.x+.5)/size.x,float(id.y)/(size.y-1)),h);
-    float ground=skyGround(h,d.y), end=ground>0. ? ground : skyTop(h,d.y);
-    float3 thin, haze, left;
-    airGathered(h,d,end,40,thin,haze,left);
-    viewOut.Store(id.xy,float4(thin*sky.clock.w,1));
-    hazeOut.Store(id.xy,float4(haze*sky.clock.w,1));
+    if(any(float2(id.xy)>=SKY_VIEW)) return;
+    float h=max(sky.eye.w,.0005), r=sky.ground.w;
+    bool ground;
+    float3 d=viewRay(id.xy,h,ground);
+    float b=(r+h)*d.y, c=h*(2.*r+h);
+    float start=0., end=ground ? c/(-b+sqrt(max(0.,b*b-c))) : skyTop(h,d.y);
+    if(h>sky.shell.x) { // From outside. The ring of air ends where the picture ends.
+        float over=(h-sky.shell.x)*(2.*r+h+sky.shell.x);
+        start=over/(-b+sqrt(max(0.,b*b-over)));
+    }
+    float3 thin=0, haze=0, moonHaze=0, left=1.;
+    const int steps=32;
+    [loop] for(int i=0;i<steps;++i) {
+        float a=float(i)/steps, z=float(i+1)/steps;
+        if(start<=0.) a*=a, z*=z; // Finer near the eye.
+        float from=lerp(start,end,a), to=lerp(start,end,z);
+        AirLight air=airLight(h,d,.5*(from+to));
+        float3 step=exp(-air.loss*(to-from)), weight=left*(1.-step)/max(1e-9,air.loss);
+        thin+=weight*air.thin;
+        haze+=weight*air.haze;
+        moonHaze+=weight*air.moonHaze;
+        left*=step;
+    }
+    if(ground) {
+        // The bare planet, wherever nothing of the scene covers it.
+        float high=clamp(((r+h)*sky.sun.y+end*dot(d,sky.sun.xyz))/r,-1.,1.);
+        float3 falls=sky.sunLight.rgb*(skyBeam(through,smooth,0.,high,sky.sun.w)*max(0.,high)+againGround(high));
+        if(sky.moonLight.g>0.) {
+            high=clamp(((r+h)*sky.moon.y+end*dot(d,sky.moon.xyz))/r,-1.,1.);
+            falls+=sky.moonLight.rgb*(skyBeam(through,smooth,0.,high,sky.moon.w)*max(0.,high)+againGround(high));
+        }
+        thin+=left*sky.ground.rgb/SKY_PI*falls;
+    }
+    viewOut.Store(id.xy,float4(thin,moonHaze.r)*sky.clock.w);
+    hazeOut.Store(id.xy,float4(haze,moonHaze.b)*sky.clock.w);
 }
 #endif
 
@@ -114,24 +262,28 @@ void csView(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(5,0)]] Texture2D<float4> view : register(t2);
 [[vk::binding(6,0)]] Texture2D<float4> haze : register(t3);
 [[vk::binding(8,0)]] RWStructuredBuffer<float4> lobesOut : register(u0);
-// One group. 512 directions, the lower half of the sphere showing the lit ground.
+// One group. 512 directions, the lower half of the sphere showing the lit ground. Neither sun nor moon is in it.
 [numthreads(1,1,1)]
 void csLobes() {
-    float h=clamp(sky.eye.w,.0005,sky.shell.x-.01);
+    float h=max(sky.eye.w,.0005);
     float3 mean=0, x=0, y=0, z=0;
     const int rays=512;
     [loop] for(int n=0;n<rays;++n) {
         float up=1.-2.*(n+.5)/rays, w=2.39996323*n, s=sqrt(1.-up*up);
         float3 d=float3(s*cos(w),up,s*sin(w));
         float2 uv=viewPlace(d,h);
-        float3 light=view.SampleLevel(around,uv,0).rgb+haze.SampleLevel(around,uv,0).rgb*phaseHaze(dot(d,sky.sun.xyz),sky.hazeLoss.w);
-        light/=sky.clock.w;
+        float4 a=view.SampleLevel(around,uv,0), b=haze.SampleLevel(around,uv,0);
+        // So few directions want the smooth lobe. It holds as much light.
+        float3 light=(a.rgb+b.rgb*phaseWide(dot(d,sky.sun.xyz),sky.hazeLoss.w)
+            +viewMoon(a.a,b.a)*phaseWide(dot(d,sky.moon.xyz),sky.hazeLoss.w))/sky.clock.w+nightAir(through,smooth,d,h);
         mean+=light; x+=light*d.x; y+=light*d.y; z+=light*d.z;
     }
     // As detail::environmentLobes: irradiance over pi, as a mean and a slope for each axis.
-    lobesOut[0]=float4(mean/rays,0);
-    lobesOut[1]=float4(2.*x/rays,0);
-    lobesOut[2]=float4(2.*y/rays,0);
-    lobesOut[3]=float4(2.*z/rays,0);
+    mean/=rays; x*=2./rays; y*=2./rays; z*=2./rays;
+    lobesOut[0]=float4(skyColour(mean),0);
+    float3 m[3]={sky.colour[0].rgb,sky.colour[1].rgb,sky.colour[2].rgb};
+    lobesOut[1]=float4(dot(m[0],x),dot(m[1],x),dot(m[2],x),0);
+    lobesOut[2]=float4(dot(m[0],y),dot(m[1],y),dot(m[2],y),0);
+    lobesOut[3]=float4(dot(m[0],z),dot(m[1],z),dot(m[2],z),0);
 }
 #endif
