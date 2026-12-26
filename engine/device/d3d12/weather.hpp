@@ -226,10 +226,10 @@ class WeatherPass {
         if (!falling) {
             falling = work(context, UINT64(detail::dropBytes) * detail::dropCapacity, L"Drops");
             behind = work(context, 16ull * detail::behindAcross * detail::behindDown, L"Light behind drops");
-            own = context.buffer(sizeof(detail::DropFrame), COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Drop constants under a sky");
+            own = context.buffer(sizeof(detail::DropFrame) + CONSTANT_REACH, COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Drop constants under a sky");
             shine = context.create(imageDesc(detail::veilAcross, detail::veilDown, HDR_FORMAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, 1, UINT16(detail::veilShells)),
                                    PIXEL, D3D12_HEAP_TYPE_DEFAULT, L"Light of distant drops");
-            bytes += falling->GetDesc().Width + behind->GetDesc().Width + sizeof(detail::DropFrame) + 8ull * detail::veilAcross * detail::veilDown * detail::veilShells;
+            bytes += falling->GetDesc().Width + behind->GetDesc().Width + sizeof(detail::DropFrame) + CONSTANT_REACH + 8ull * detail::veilAcross * detail::veilDown * detail::veilShells;
         }
         auto& now = turn(context, owner);
         GpuAddress frame = now.put(DROPS, &plan.frame, sizeof(plan.frame));
@@ -368,8 +368,8 @@ class WeatherPass {
         auto& out = turns[owner];
         if (!out.upload) {
             out.heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, PLACES);
-            out.upload = context.buffer(UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Weather constants");
-            bytes += UPLOAD;
+            out.upload = context.buffer(UPLOAD + CONSTANT_REACH, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Weather constants");
+            bytes += UPLOAD + CONSTANT_REACH;
         }
         return out;
     }

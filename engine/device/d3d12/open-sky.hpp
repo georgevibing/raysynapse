@@ -175,7 +175,7 @@ class OpenSkyPass {
         const auto& shine = now.shine;
         auto& upload = uploads[owner];
         if (!upload)
-            upload = context.buffer(OVER + STEP, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Sky constants");
+            upload = context.buffer(OVER + STEP + CONSTANT_REACH, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Sky constants");
         {
             const Mapping mapped(*upload.Get());
             std::memcpy(mapped.data(), &now.frame, sizeof(now.frame));
@@ -302,7 +302,7 @@ class OpenSkyPass {
     void farAir(Context& context, List& list, ID3D12Resource& air, const detail::AirTable& table, const void* owner) {
         auto& upload = farUploads[owner];
         if (!upload)
-            upload = context.buffer(sizeof(detail::AirFarFrame), D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Far air constants");
+            upload = context.buffer(sizeof(detail::AirFarFrame) + CONSTANT_REACH, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Far air constants");
         {
             const auto frame = detail::airFarFrame(table);
             const Mapping mapped(*upload.Get());

@@ -102,8 +102,8 @@ class SkyGraph {
         }
         if (list.constants.empty())
             return;
-        if (!now->constants || now->constants->GetDesc().Width < list.constants.size())
-            now->constants = context.buffer(std::max<UINT64>(4096, 2 * list.constants.size()), D3D12_RESOURCE_STATE_GENERIC_READ,
+        if (!now->constants || now->constants->GetDesc().Width < list.constants.size() + CONSTANT_REACH)
+            now->constants = context.buffer(std::max<UINT64>(4096, 2 * list.constants.size()) + CONSTANT_REACH, D3D12_RESOURCE_STATE_GENERIC_READ,
                                             D3D12_HEAP_TYPE_UPLOAD, L"Sky pass constants");
         const Mapping mapped(*now->constants.Get());
         std::memcpy(mapped.data(), list.constants.data(), list.constants.size());
