@@ -2,8 +2,12 @@
 // The open sky with everything else that a view can have, on both players (docs/open-sky.md). A shot is a line of
 // settings, such as `noon | sun=50 visibility=20 frames=12`, and open-sky.mjs holds those that it measures.
 //   kit-check-open-sky <new folder> <file of shots> [--debug]
+// It also builds with an engine that has no open sky yet. `node open-sky.mjs --off` compares the two.
 #include <engine/device/pipeline.hpp>
 #include <engine/materials/environment.hpp>
+#if __has_include(<engine/render/open-sky.hpp>)
+#define KIT_CHECK_OPEN_SKY 1
+#endif
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 #include <algorithm>
@@ -110,7 +114,10 @@ struct Check {
             return;
         pipeline.reset(); // One pipeline per window.
         width = unsigned(s("width", 960)), height = unsigned(s("height", 540));
-        gpu::Quality q{.photometric = true, .openSky = !s("nosky")};
+        gpu::Quality q{.photometric = true};
+#ifdef KIT_CHECK_OPEN_SKY
+        q.openSky = !s("nosky");
+#endif
         q.sceneSamples = unsigned(s("samples", 1));
         q.reversedDepth = s("reversed");
         q.lobes = s("lobes", 1) != 0;
@@ -165,6 +172,7 @@ struct Check {
         e.extent = 60;
         e.continuousLighting = s("smooth");
         e.environmentScale = s("env", 1);
+#ifdef KIT_CHECK_OPEN_SKY
         auto& sky = e.openSky;
         if (!s("nosky")) {
             sky.tier = render::SkyTier(int(s("tier", 2)));
@@ -179,6 +187,7 @@ struct Check {
             sky.time = now("time");
             sky.driftX = s("wind") * sky.time;
         }
+#endif
         if (s("fog"))
             e.fog.extinction = s("fog-density", .02f), e.fog.distance = s("fog-distance", 80);
         if (s("ao"))
@@ -216,12 +225,16 @@ struct Check {
             pipeline->setVolumes({&v, 1}, 1 / 60.);
         }
         pipeline->draw(view, l, e);
+#ifdef KIT_CHECK_OPEN_SKY
         const auto& state = pipeline->openSkyState();
         std::ostringstream text;
         text << R"({"tier":)" << int(state.tier) << R"(,"reason":")" << state.reason << R"(","sun":[)" << state.light.direction.x << ',' << state.light.direction.y << ',' << state.light.direction.z
              << R"(],"light":[)" << state.light.radiance.x << ',' << state.light.radiance.y << ',' << state.light.radiance.z << R"(],"moon":)" << (state.light.moon ? "true" : "false")
              << R"(,"age":)" << state.lightAge << R"(,"bytes":)" << state.bytes << '}';
         said = text.str();
+#else
+        said = "{}";
+#endif
     }
 };
 } // namespace
