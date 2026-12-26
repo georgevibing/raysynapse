@@ -136,7 +136,7 @@ struct ObjectInfo {
 struct PartInfo {
     std::uint32_t parts = 0;     // Of the model.
     std::uint32_t triangles = 0; // At its finest.
-    std::uint32_t drawn = 0;     // In the last frame, with the level below. The same as triangles for an animated copy.
+    std::uint32_t drawn = 0;     // In the last frame of the window, with the level below. As triangles for an animated copy.
     std::uint32_t level = 0, levels = 0; // 0 is the finest. How many simpler versions there are.
     bool clusters = false;       // Virtual geometry chooses its triangles by itself.
     const render::Material* material = nullptr;
@@ -172,6 +172,7 @@ class Policy {
     mutable render::ErrorScale scale;
     mutable glm::vec3 eye{0};
     mutable render::Frustum frustum{glm::mat4(1)};
+    mutable unsigned picture = 0;
     const Stage* stage;
 };
 
@@ -341,7 +342,12 @@ class Stage {
     };
     std::vector<Shows> shows;
     mutable detail::ImageLevels images_; // The policy notes what the views need.
+    // The version each scene draw had last in the window. A render target has a memory of its own from the first time it
+    // draws, so a model that it shows from far away stays as it is in the window. Shadow pages use neither, whichever
+    // picture draws first: each measures by its own texels and remembers nothing.
     mutable std::vector<std::uint8_t> drawn;
+    mutable std::vector<std::vector<std::uint8_t>> drawnBeside; // By FrameView::picture - 1. Empty before it draws.
+    mutable unsigned besideSet = 0;                             // The FrameView::pictureSet they belong to.
     mutable std::uint32_t simplified = 0;
     float detailError = 1;
 
@@ -404,7 +410,7 @@ class Stage {
     }
 
     // The simpler version a draw can use while its error stays below detailError pixels, or null.
-    const render::MeshLevel* simpler(std::uint32_t id, const render::ErrorScale& scale) const {
+    const render::MeshLevel* simpler(std::uint32_t id, const render::ErrorScale& scale, unsigned picture) const {
         const auto& source = sources[id];
         if (source.model == none || detailError <= 0)
             return nullptr;
@@ -422,10 +428,11 @@ class Stage {
         while (best < part.simpler.size() && fits(best, detailError))
             ++best;
         // Refine at once. Coarsen a little later, so a small move back and forth changes nothing.
-        std::size_t level = std::min<std::size_t>(drawn[id], best);
+        auto& last = (picture ? drawnBeside[picture - 1] : drawn)[id];
+        std::size_t level = std::min<std::size_t>(last, best);
         while (level < best && fits(level, .75 * detailError))
             ++level;
-        drawn[id] = std::uint8_t(level);
+        last = std::uint8_t(level);
         return level ? &part.simpler[level - 1] : nullptr;
     }
     // What devices have not been told yet.
@@ -553,7 +560,22 @@ class Stage {
         sources.resize(count);
         shows.resize(count);
         drawn.resize(count);
+        for (auto& beside : drawnBeside)
+            if (!beside.empty())
+                beside.resize(count);
         grown = true;
+    }
+    void keepVersion(std::uint32_t from, std::uint32_t to) {
+        drawn[to] = drawn[from];
+        for (auto& beside : drawnBeside)
+            if (!beside.empty())
+                beside[to] = beside[from];
+    }
+    void forgetVersion(std::uint32_t id) {
+        drawn[id] = 0;
+        for (auto& beside : drawnBeside)
+            if (!beside.empty())
+                beside[id] = 0;
     }
     void clearDraws(Range r) {
         for (auto id = r.first; id < r.first + r.count; ++id) {
@@ -601,7 +623,7 @@ class Stage {
             shown[id + by] = shown[id];
             shows[id + by] = shows[id];
             sources[id + by] = sources[id];
-            drawn[id + by] = drawn[id];
+            keepVersion(id, id + by);
             stamps[id + by] = ++stamp;
         }
         for (auto id = old; id < old + by; ++id) {
@@ -609,7 +631,7 @@ class Stage {
             shown[id] = {};
             shows[id] = {};
             sources[id] = {};
-            drawn[id] = 0;
+            forgetVersion(id);
         }
         for (const auto id : posed)
             things[id].pose->draws.first += by;
@@ -731,7 +753,7 @@ class Stage {
                 scene_.draws[id] = {0, part.material, firstIndex, part.indexCount, part.minimum, part.maximum};
                 sources[id] = {std::uint32_t(&asset - assets.data()), std::uint32_t(&part - asset.parts.data()), mirrored};
                 shows[id] = {sources[id].model, sources[id].part};
-                drawn[id] = 0;
+                forgetVersion(id);
                 spare.push_back(id);
             }
             chunks.push_back(chunk);
@@ -1295,7 +1317,7 @@ class Stage {
                 shows[pose->draws.first + i] = {model.slot, i};
                 if (!part.simpler.empty() || part.clusters != render::clusters::NONE || part.shaped)
                     sources[pose->draws.first + i] = {model.slot, i, thing.mirrored, pose.get(), pose->indices.first};
-                drawn[pose->draws.first + i] = 0;
+                forgetVersion(pose->draws.first + i);
             }
             if (gpu_) {
                 std::ranges::copy(asset->rig->vertices, scene_.vertices.begin() + pose->vertices.first);
@@ -2221,7 +2243,7 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
                                                   : 0;
     style.levels = part.simpler;
     style.levelShift = shift;
-    if (const auto* level = simplifies ? stage->simpler(id, scale) : nullptr) {
+    if (const auto* level = simplifies ? stage->simpler(id, scale, picture) : nullptr) {
         style.firstIndex = level->firstIndex + shift;
         style.indexCount = level->indexCount;
         ++stage->simplified;
@@ -2231,6 +2253,14 @@ inline void Policy::begin(const render::FrameView& frame, const render::Frustum&
     scale = render::ErrorScale(frame.viewProjection, glm::vec2(frame.screen));
     eye = glm::vec3(frame.eyeTime);
     frustum = view;
+    picture = frame.picture;
+    auto& beside = stage->drawnBeside;
+    if (std::exchange(stage->besideSet, frame.pictureSet) != frame.pictureSet)
+        beside.clear(); // Those targets are gone. A new one in the same place starts without what they drew.
+    if (beside.size() < picture)
+        beside.resize(picture);
+    if (picture)
+        beside[picture - 1].resize(stage->scene_.draws.size());
     stage->simplified = 0;
 }
 inline std::uint64_t Policy::history(const render::Scene& scene, unsigned id) const {

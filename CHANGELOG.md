@@ -69,6 +69,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Fixed
 
 - A renderer that closes in a browser gives its graphics memory back at once. A game that starts its renderer again for every level could fill the graphics card before the browser cleaned up. The same goes for what a larger window or a scene that grows replaces.
+- A monitor or a rear mirror no longer changes the detail in the main picture. Each [render target](docs/display.md) now remembers for itself which [simpler versions](docs/lod.md) it drew last.
 
 ## [0.1.0-alpha.9](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.9) · 2026-12-25
 

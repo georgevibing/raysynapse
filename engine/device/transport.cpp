@@ -915,6 +915,7 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     configureTargets(list);
     targets.swap(specs);
     views.swap(next);
+    ++targetSet;
     batch.configure(targets.size());
 }
 

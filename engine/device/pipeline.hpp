@@ -1359,6 +1359,7 @@ class Pipeline final {
         bool& flag;
     };
     std::vector<RenderTarget> targets;
+    unsigned targetSet = 0; // How often they changed. A policy forgets the targets of an earlier set.
     std::vector<std::unique_ptr<View>> views;
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
@@ -1531,6 +1532,8 @@ class Pipeline final {
         const auto& packet = [&]() -> decltype(auto) {
             const Preparing guard(preparing);
             const render::Zone choosing("Choose what to draw");
+            output.view.picture = target == UINT32_MAX ? 0 : target + 1;
+            output.view.pictureSet = targetSet;
             return active.prepare(input, {sun}, std::forward<Policy>(policy));
         }();
         output.accumulate = integrate && output.unchangedSurfaces;

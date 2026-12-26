@@ -55,6 +55,10 @@ struct FrameView {
     Sampling sampling = Sampling::single;
     bool reset = true;
     bool recovering = false; // Stratified sampling while a restarted view rebuilds support.
+    // Which picture of a device this is: 0 is the window, 1 + i render target i. What a policy remembers of one, for
+    // example the version of a model that it drew last, must not reach another. `pictureSet` rises when the device gets
+    // other targets, whose memory starts empty. Leave both at 0 if you fill this yourself and draw one picture.
+    unsigned picture = 0, pictureSet = 0;
 };
 
 struct ShadowView {

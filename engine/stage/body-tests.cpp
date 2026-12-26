@@ -390,6 +390,25 @@ void drawn(const std::filesystem::path& dir, stage::Skin skin) {
     // A static model pushes the animated ones to later places. They keep their
     // versions.
     const auto before = triangles(-8);
+    // Between two versions a picture keeps the one it had. The window came from near and a render target from far.
+    const auto shown = [&](unsigned picture, float eye) {
+        render::Renderer<1> view(stage.scene());
+        view.output().view.picture = picture;
+        const auto& packet = view.prepare({{{0, 1, eye}, {0, 0, -1}, glm::half_pi<float>(), 1, .1f, 5000}, 1000, 1000}, {}, stage.policy());
+        std::uint32_t count = 0;
+        for (unsigned id = 0; id < packet.instances.size(); ++id)
+            if (packet.instances[id].world[3].z == -8 && stage.scene().draws[id].indexCount > 3)
+                count += (packet.ranges.empty() ? stage.scene().draws : packet.ranges)[id].indexCount / 3;
+        return count;
+    };
+    std::uint32_t window = 0, target = 0;
+    float eye = -5;
+    for (; window == target && eye < 60; eye += .25f) {
+        (void)shown(0, -6), (void)shown(1, 2000);
+        window = shown(0, eye), target = shown(1, eye);
+    }
+    eye -= .25f;
+    check(window > target && shown(0, eye) == window && shown(1, eye) == target, "The window and a render target remember for themselves");
     render::Scene box;
     box.nodes.push_back({"box"});
     box.materials.emplace_back();
@@ -399,6 +418,8 @@ void drawn(const std::filesystem::path& dir, stage::Skin skin) {
     box.indices = {0, 1, 2};
     box.draws.push_back({0, 0, 0, 3, {0, 0, 0}, {1, 1, 0}});
     (void)stage.spawn(stage.load(std::move(box), "box"), at(-3));
+    check(shown(0, eye) == window && shown(1, eye) == target, "In every picture they keep the version they had");
+    (void)shown(0, -6);
     renderer.emplace(stage.scene());
     check(frame() > 0 && triangles(-8) == before, "They keep their versions");
     // A mirrored copy winds its versions the other way too.
