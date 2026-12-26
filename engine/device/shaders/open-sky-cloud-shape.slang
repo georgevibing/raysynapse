@@ -29,7 +29,7 @@ struct CloudFrame {
     float4 farPlace;  // xy: add for the finer far map. z: its width. w: texels along a side.
     float4 farWide;   // The same for the wider one.
     float4 highPlace; // The same for cloudHigh.
-    float4 reach;     // xy: no cloud below or above. z: unused. w: top of the anvils, 0 for none.
+    float4 reach;     // xy: no cloud below or above. z: the same for all but storms. w: top of the anvils, 0 for none.
     float4 heaps;     // x: how many there are, not a share. y: base. z: thickness of the tallest. w: height of a cloud over its width.
     float4 habit;     // x: gathering in groups. y: in streets. z: power of the sizes, more small ones above 1. w: sideways lean of a tower.
     float4 sizes;     // Share of the clouds of the four sizes of cell: 0.6, 1.2, 2.4 and 4.8 km.
@@ -190,6 +190,7 @@ float cloudReach(float3 p) {
         // A heap beside a sheet has the lower base.
         float base=cloud.heaps.x>0. ? min(f.x,cloud.heaps.y-.04) : f.x;
         float way=length(float2(max(0.,f.z-cloud.farWide.z/cloud.farWide.w),max(0.,.9*(base-air.y))))-CLOUD_FRINGE;
+        way=max(way,air.y-cloud.reach.z); // Above them all only a storm is in the way.
         r=max(r,min(way,cloudStormGap(air)*.9-CLOUD_FRINGE-.1));
     }
     if(cloud.reach.w>0.) { // Above the tallest heap and sheet there are storms only.
@@ -262,9 +263,9 @@ float cloudCoarse(float3 p) {
     float3 air=p+cloudAnchor();
     float gap=cloudGap(air), ice=0.;
     if(cloud.reach.w>0. && air.y>cloud.reach.w-3.) { float thick=cloudHighAt(air.xz).x; ice=.8*cloud.rain.y*smoothstep(0.,.9,thick)*saturate(-cloudAnvil(air,thick)/.35); }
-    if(gap>.08) return ice;
+    if(gap>.06) return ice;
     float4 column=cloudFarAt(air.xz);
-    return max(ice,cloudDense(max(0.,air.y-column.x),column.w)*saturate(.4-gap/.2));
+    return max(ice,cloudDense(max(0.,air.y-column.x),column.w)*saturate(.3-gap/.2));
 }
 // Falling water at a place of the scene, millimetres an hour, and the height of the base above it.
 float cloudRain(float2 place) { return cloudHighAt(place+cloud.place.xy).w; }

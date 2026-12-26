@@ -131,6 +131,22 @@ void storms() {
     expect(sum / 100 > 2 && sum / 100 <= 6, "it rains from a thick layer: " + std::to_string(sum / 100));
 }
 
+// A heap and a layer above it, with clear air between them.
+void layers() {
+    const SkyCloudField high(day(.8f, 1, 4000));
+    int apart = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const auto here = high.at(i % 64 * 700. - 22000, i / 64 * 700. - 22000);
+        if (here.clearTo <= here.clearFrom)
+            continue;
+        ++apart;
+        expect(here.clearFrom > here.base && here.clearTo < here.top, "clear air lies between two clouds");
+        expect(!here.holds((here.clearFrom + here.clearTo) / 2) && here.holds((here.base + here.clearFrom) / 2) && here.holds((here.clearTo + here.top) / 2), "and is not in them");
+    }
+    expect(apart > 20, "a layer stands over some of the heaps");
+    expect(render::detail::cloudNumbers(day(.35f).clouds).sheet < .01, "a few scraps of a layer are left out");
+}
+
 void maps() {
     const std::vector<std::uint8_t> half{0, 0, 255, 255};
     const render::SkyCoverMap map{.cover = half, .across = 4, .down = 1, .x = -20000, .z = -20000, .width = 40000};
@@ -226,6 +242,7 @@ int main() {
     moving();
     life();
     storms();
+    layers();
     maps();
     tiles();
     if (failures)
