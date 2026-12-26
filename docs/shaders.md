@@ -73,7 +73,7 @@ With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set
 
 ### Look behind the surface
 
-Ask for what stands behind a pixel, for water that gets darker with depth, foam, heat haze, a force field or a soft edge. Call either function.
+Ask what stands behind a pixel, for water that gets darker with depth, foam, heat haze, a force field or a soft edge.
 
 ```hlsl
 float3 materialColor(MaterialInput i, MaterialSurface s, float3 view, float3 lit) {
@@ -98,7 +98,7 @@ Both work in `materialSurface` too, so foam takes light and shadow like any colo
 
 ### Keep glass, cloth and lacquer
 
-Add `LOBES` for a material that also has [lobes](surfaces.md#glass-cloth-and-brushed-metal), such as frosted glass or worn velvet.
+Add `LOBES` for a material that also has [lobes](surfaces.md#glass-cloth-and-brushed-metal), such as frosted glass.
 
 ```cmake
 engine_stage_lobes(my_player)
@@ -148,7 +148,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 
 - **Programs.** Every shader adds GPU programs. A save can exceed two seconds. A browser game waits only for the shaders that its scene shows at the start. If a new model needs another too soon, the page can stand still for two seconds, so keep one model with it in the scene.
 - **Later visits.** If no material changes its `shader`, `blend` or `doubleSided` in play, set `Quality::fixedMaterials`. The browser then compiles and stores only what the scene draws. [Measurements](progress.md#start-a-later-visit-sooner).
-- **Looking behind.** A view that shows such a surface copies its solid scene once. [Glass](surfaces.md#glass-cloth-and-brushed-metal) shares the copy. It takes about 15 bytes a pixel, 30 MB at 1920 × 1080. Other views copy nothing. `behindAlong` reads some 20 pixels, `behind` far fewer. [Measurements](progress.md#look-behind-a-surface).
+- **Looking behind.** A view that shows such a surface copies its solid scene once. [Glass](surfaces.md#glass-cloth-and-brushed-metal) shares the copy. It takes 30 MB at 1920 × 1080. `behindAlong` reads some 20 pixels, `behind` far fewer. [Measurements](progress.md#look-behind-a-surface).
 - **Lobes.** With `LOBES` a browser loads about 0.2 MB more for each shader, and as much again with light probes.
 - **Holes.** The GPU skips the hidden parts of a surface before your shader runs, unless its file or one it includes says `discard`. To keep this, cut holes with `s.alpha` and set `cutoff` on the material. In the browser this covers materials without a `cutoff`, on Apple and NVIDIA GPUs, and on Apple GPUs only shaders without a vertex function. [Measurements](progress.md#skip-hidden-surfaces-with-your-own-shaders).
 - **Shadow pages.** Cached shadow pages redraw when the parameters, material factors or map indices change. Maps replaced with `setMaterialMaps` redraw them too.
@@ -160,7 +160,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 - **Unsupported combinations.** The Pipeline rejects `Quality::shaders` together with ray tracing, the sky atmosphere, sample-rate cutouts, joint filtering or the experimental lighting options. `Quality::computeBend` cannot be combined with a moving shader. The message names the conflict.
 - **16 shaders.** Names take lowercase letters, digits and underscores, up to 32 characters. `Quality::lobes` takes one of the 16.
 - **Reserved name.** `terrain_layers` is the engine's [terrain layer program](terrain.md#layers). `engine_stage_material` refuses it. Stage it with `engine_stage_terrain_layers`.
-- **Lobes.** Without `LOBES` your shader draws alone, without the glass or sheen of its material. With it, [skin](skin.md) gets the softer edge and never the blur, and an [iris](eyes.md) keeps its own colour. Such a shader cannot read `Quality::hostPictures`.
+- **Lobes.** Without `LOBES` your shader draws alone, without the glass or sheen of its material. With it, [skin](skin.md) gets the softer edge and never the blur, an [iris](eyes.md) keeps its own colour, and a [coat with its own roughness](surfaces.md#car-paint-and-lacquer) keeps its own smooth surface, whatever normal your shader sets. Such a shader cannot read `Quality::hostPictures`.
 - **Only the solid scene lies behind.** `behind` finds solid surfaces and the fire behind them, not glass, smoke in front or other blended surfaces. A blended surface and glass find a solid one that looks behind itself. Two solid ones do not find each other.
 - **What the picture does not show is a guess.** Behind an object and past the edge of the picture the colour comes from beside it. Water can show a darker or paler column above a stone or a post that stands in it, and smears along the lower edge of the picture. Fewer `metres` keep the smear short.
 - **Mirrored views.** In a [flat mirror](reflections.md) a solid surface draws as if nothing lay behind it, and a blended one is left out.

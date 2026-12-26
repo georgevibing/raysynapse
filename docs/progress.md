@@ -14,7 +14,7 @@
 
 **Size.** Four more programs for each shader in a browser, 218 KB compressed, and 258 KB more with light probes. A game that does not ask gets none.
 
-**Not run.** Direct3D 12. Its programs compile to HLSL here, and its C++ was not compiled on this machine.
+**Not drawn.** Direct3D 12. CI builds its C++ on Windows, and nothing was drawn there. The programs of such a shader compile to HLSL here and were not built in CI.
 
 ## Look behind a surface
 
@@ -37,7 +37,7 @@ Most of the cost is the light on a large see-through surface, and not the look b
 
 **What a look showed.** A first version shifted the picture by the depth at the pixel itself. Things under water then showed twice. The ray now follows the picture. Two later versions guessed what lies behind an object from its own side and left dark or pale columns above it. The third takes the surface beside the edge. Columns are left above things that stand in the water, clearly visible where a second thing stands close behind the first, and the picture smears along its lower edge. A fourth version took the length from the depth of the place beside the edge, a fifth took colour and depth from straight behind the pixel. Both were worse and are not in: the ground behind a tall thing lies metres further out, and deeper.
 
-**Not run.** Direct3D 12. Its programs compile to HLSL here and were read, and its C++ was not compiled on this machine.
+**Not drawn.** Direct3D 12. CI builds its C++ on Windows, and nothing was drawn there. The programs of such a shader compile to HLSL here and were not built in CI.
 
 ## Make small changes to a scene cheap
 
