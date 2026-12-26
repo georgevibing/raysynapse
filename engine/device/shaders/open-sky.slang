@@ -24,7 +24,12 @@ struct SkyFrame {
     float4 shell;     // Thickness of the air, half the thickness of the ozone, kilometres of the distance grid, unused.
     float4 stars[3];  // Rows that turn a direction to that of the star map. w: stars, glow of the night, milky way.
 };
+// The programs of the camera have their own constants in the first group, so there the sky has the second.
+#ifdef SKY_SECOND
+[[vk::binding(0,1)]] ConstantBuffer<SkyFrame> sky : register(b2);
+#else
 [[vk::binding(0,0)]] ConstantBuffer<SkyFrame> sky : register(b0);
+#endif
 
 static const float SKY_PI=3.14159265359;
 
@@ -111,9 +116,17 @@ float3 viewRay(float2 uv,float h) {
     float around=(uv.x-.5)*2.*SKY_PI;
     return float3(sin(from)*cos(around),cos(from),sin(from)*sin(around));
 }
-// Direction through a pixel, not normalized: its part along `forward` is one.
+// Direction through a pixel, not normalized: its part along `forward` is one. Pixel p of a jittered picture shows
+// skyRay(p-sky.jitter.xy). In a parallel view every ray has the same direction and starts at skyStart.
 float3 skyRay(float2 pixel) {
     float2 ndc=float2(2.,-2.)*(pixel*sky.screen.zw)+float2(-1.,1.);
-    return sky.forward.xyz+sky.right.xyz*ndc.x+sky.up.xyz*ndc.y;
+    return sky.forward.w>0. ? sky.forward.xyz : sky.forward.xyz+sky.right.xyz*ndc.x+sky.up.xyz*ndc.y;
 }
+// Where that ray starts, in metres from the camera.
+float3 skyStart(float2 pixel) {
+    float2 ndc=float2(2.,-2.)*(pixel*sky.screen.zw)+float2(-1.,1.);
+    return sky.forward.w>0. ? sky.right.xyz*ndc.x+sky.up.xyz*ndc.y : float3(0);
+}
+// Light as the tables hold it, in the colours of the scene. Called once, where light leaves the passes of the sky.
+float3 skyColour(float3 light) { return light; }
 #endif
