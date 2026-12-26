@@ -61,11 +61,12 @@ CloudLook cloudLook(float c) {
 // straight on and below zero for the far side, `rise`: sine of the height of the light. The first part has turned once or
 // twice. The second one has turned many times and has nearly lost where it came from: it fades slowly inside and is
 // brighter around the light. Fitted to paths of light traced at 29000 places in heaps and sheets of every kind.
-float cloudGlow(CloudLook look,float deep,float all,float slope,float rise) {
+// `share`: what other clouds leave of the beam. Light that has turned many times finds a way around them.
+float cloudGlow(CloudLook look,float deep,float all,float slope,float rise,float share) {
     all=max(all,deep);
     float near=exp(-deep)*(look.once+1.52*deep*look.twice);
     float many=.945/(4.*SKY_PI)*all/(all+3.76)*exp(.375*slope-.0859*deep)*(1.+1.08*look.along*look.along)*pow(max(rise,.04),.204);
-    return near+many;
+    return near*share+many*pow(max(share,1e-6),.2);
 }
 // Share of the light from above in what reaches a place from above and from below.
 float cloudOpen(float up,float down) { return (down+5.9)/(up+down+11.8); }

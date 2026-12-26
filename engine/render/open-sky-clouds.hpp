@@ -169,13 +169,13 @@ inline CloudFrame cloudState(const OpenSky& s, glm::dvec2 eye, const SkyCoverMap
         low = std::min(low, base), top = std::max(top, anvil + 1.7);
     if (low > 1e2)
         low = base; // No clouds at all.
-    f.reach = {low - (wet ? .6 : .25), top, plain, stormy ? anvil : 0};
+    f.reach = {low - (stormy ? wet ? .8 : .5 : wet ? .6 : .25), top, plain, stormy ? anvil : 0}; // Room for scraps, and for the shelf of a storm.
     f.heaps = {heaps, base, tall, n.aspect};
     f.habit = {c.groups, c.streets, n.skew, c.shear};
     f.sizes = {n.sizes[0], n.sizes[1], n.sizes[2], n.sizes[3]};
     f.sheet = {sheet, n.sheetBase, n.sheetThick, c.rolls};
     f.weave = {.06, c.ragged, wet ? .6 : 0, n.level};
-    f.matter = {90 * c.density, .15, .015, 1};
+    f.matter = {120 * c.density, .15, .004, 1};
     f.rain = {c.rain, 14 * c.density, n.full, c.heaps};
     if (mapped)
         f.map = {-(glm::dvec2(map->x, map->z) / 1000. + place), map->width / 1000, std::min(1.f, map->weight)};
@@ -254,6 +254,24 @@ struct CloudReader {
         return c;
     }
     [[nodiscard]] float floorAt(glm::vec2 air) const { return .08f * (field(air, 3, 50) - .5f); }
+    // How much higher than the bases of other clouds the ragged base of a storm hangs: cloudStormFloor.
+    [[nodiscard]] float stormFloor(glm::vec2 air) const {
+        float shift = 0;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const auto& a = cloud.storms[2 * i];
+            if (a.z <= 0)
+                continue;
+            const glm::vec2 d = (air - glm::vec2(a)) / a.z;
+            const float q = glm::length(d);
+            if (q > 2.6f)
+                continue;
+            const float ahead = glm::dot(d, wind()) / std::max(.01f, q), out = q + .35f * (field(air, 2.4f, 53) - .5f), band = (out - 1.15f) / .2f;
+            const float shelf = .45f * ease(.35f, .85f, ahead) * std::exp(-band * band) * (cloud.storms[2 * i + 1].z > 0 ? 1.f : .3f);
+            const float rags = .35f * (field(air, 1.2f, 54) - .5f) + .2f * (field(air, .48f, 55) - .5f);
+            shift += (.55f * ease(.75f, 1.7f, out) + rags - shelf) * (1 - ease(2, 2.6f, q));
+        }
+        return shift;
+    }
 
     void puff(Column& o, glm::vec2 air, glm::vec2 foot, float low, float z, float r, float soft, bool stands, float tail = 0) const {
         if (r < .015f)
@@ -273,27 +291,60 @@ struct CloudReader {
         o.top = std::max(o.top, top), o.base = std::min(o.base, base);
         o.solid = std::max(o.solid, share(2 * half / .18f) * (1 - .7f * ease(.45f, 1, soft)));
     }
-    void heap(Column& o, glm::vec2 air, int level, glm::ivec2 cell) const {
+    // The cloud of a cell. Its radius is 0 where there is none.
+    struct Heap { glm::vec2 centre{0}; float radius = 0, high = 0, fall = 0, part = 0; std::uint32_t life = 1, since = 0, salt = 0; glm::ivec2 whole{0}; };
+    [[nodiscard]] Heap heapOf(int level, glm::ivec2 cell) const {
         const float size = cloudCells[std::size_t(level)];
-        const auto w = whole(cell, size);
-        const auto v = dice(w, std::uint32_t(level));
-        const auto life = std::uint32_t((1000.f + 900.f * rand(v).x) * (1.f + .35f * float(level))), t = std::uint32_t(cloud.unit.z) + (v.y >> 4u) % life;
-        const std::uint32_t since = t % life, salt = 16u + std::uint32_t(level) + (t / life) * 64u;
-        const float part = cloud.place.z, age = (float(since) + part) / float(life);
-        const auto a = rand(dice(w, salt));
-        const glm::vec2 centre = (glm::vec2(cell) + .5f + (glm::vec2(a) - .5f) * .8f) * size;
-        const float grown = share((crowd(centre) * cloud.sizes[level] - a.z) / .15f);
+        Heap h;
+        h.whole = whole(cell, size);
+        const auto v = dice(h.whole, std::uint32_t(level));
+        h.life = std::uint32_t((1000.f + 900.f * rand(v).x) * (1.f + .35f * float(level)));
+        const std::uint32_t t = std::uint32_t(cloud.unit.z) + (v.y >> 4u) % h.life;
+        h.since = t % h.life, h.salt = 16u + std::uint32_t(level) + (t / h.life) * 64u, h.part = cloud.place.z;
+        const float age = (float(h.since) + h.part) / float(h.life);
+        const auto a = rand(dice(h.whole, h.salt));
+        h.centre = (glm::vec2(cell) + .5f + (glm::vec2(a) - .5f) * .8f) * size;
+        const float grown = share((crowd(h.centre) * cloud.sizes[level] - a.z) / .15f);
         if (grown <= .01f)
-            return;
-        const auto b = rand(dice(w, salt + 32u));
+            return h;
+        const auto b = rand(dice(h.whole, h.salt + 32u));
         const float up = ease(0, .3f, age), late = ease(.62f, 1, age);
         const float r = size * mix(.2f, .45f, std::pow(b.x, cloud.habit.z)) * std::sqrt(grown), little = 1 - ease(.1f, .6f, r);
         const float most = 2 * r * cloud.heaps.w * mix(.6f, 1.5f, b.y) * mix(1, .45f, little);
-        const float high = cloud.heaps.z * (1 - std::exp(-1.2f * most / cloud.heaps.z)) * mix(.35f, 1, up) * std::sqrt(grown);
-        const float fall = std::max(late, .75f * little * b.z);
+        h.high = cloud.heaps.z * (1 - std::exp(-1.2f * most / cloud.heaps.z)) * mix(.35f, 1, up) * std::sqrt(grown);
+        h.fall = std::max(late, .75f * little * b.z);
         const float radius = r * mix(.65f, 1, up) * (1 - .3f * late) * ease(0, .06f, age) * (1 - ease(.94f, 1, age));
-        if (radius <= .02f || glm::length(air - centre) > 3 * radius + cloud.habit.w * high)
+        h.radius = radius <= .02f ? 0 : radius;
+        return h;
+    }
+    // Whether no cloud comes closer than `margin` to a square of air. Says no when it is not sure.
+    [[nodiscard]] bool clear(glm::vec2 corner, float width, float margin) const {
+        if (cloud.sheet.x > .001f || cloud.map.w > 0)
+            return false;
+        const auto away = [&](glm::vec2 at) { return glm::length(glm::max(glm::vec2(0), glm::max(corner - at, at - corner - width))); };
+        for (std::size_t i = 0; i < 4; ++i)
+            if (const auto& a = cloud.storms[2 * i]; a.z > 0 && away(glm::vec2(a)) < 2.6f * a.z + cloud.habit.w * cloud.storms[2 * i + 1].x + margin)
+                return false;
+        if (cloud.heaps.x <= 0)
+            return true;
+        for (int level = 0; level < 4; ++level) {
+            const float size = cloudCells[std::size_t(level)], reach = 1.3f * size + cloud.habit.w * cloud.heaps.z + margin; // No cloud of this size reaches farther.
+            const glm::ivec2 from(glm::floor((corner - reach) / size)), to(glm::floor((corner + width + reach) / size));
+            for (int z = from.y; z <= to.y; ++z)
+                for (int x = from.x; x <= to.x; ++x)
+                    if (const auto h = heapOf(level, {x, z}); h.radius > 0 && away(h.centre) < 2.4f * h.radius + cloud.habit.w * h.high + margin)
+                        return false;
+        }
+        return true;
+    }
+    void heap(Column& o, glm::vec2 air, int level, glm::ivec2 cell) const {
+        const auto h = heapOf(level, cell);
+        if (h.radius <= 0 || glm::length(air - h.centre) > 3 * h.radius + cloud.habit.w * h.high)
             return;
+        const glm::ivec2 w = h.whole;
+        const glm::vec2 centre = h.centre;
+        const float radius = h.radius, high = h.high, fall = h.fall, part = h.part;
+        const std::uint32_t life = h.life, since = h.since, salt = h.salt;
         const float low = cloud.heaps.y + floorAt(centre);
         const auto aged = [&](glm::vec2 off) { return share(fall + cloud.weave.y * .6f * ease(-.2f, .9f, glm::dot(off, wind()) / radius)); };
         const auto c0 = rand(dice(w, salt + 33u));
@@ -441,6 +492,12 @@ struct CloudReader {
             }
         for (int i = 0; i < 4; ++i)
             storm(o, air, i);
+        if (const float shift = stormFloor(air); shift != 0 && o.solid > 0) { // Under a storm the base is not flat.
+            const bool flat = o.base < cloud.heaps.y + .05f;
+            o.base = flat ? cloud.heaps.y + shift : std::max(o.base, cloud.heaps.y + shift);
+            if (o.top <= o.base)
+                o = {};
+        }
         glm::vec2 clear{0};
         const auto s = sheet(air);
         if (s.y > 0) {
