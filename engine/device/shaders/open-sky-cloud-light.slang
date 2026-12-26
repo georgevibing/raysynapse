@@ -56,35 +56,19 @@ CloudLook cloudLook(float c) {
     o.along=.5+.5*c;
     return o;
 }
-// How much of the light around a cloud comes from others in the sun, where half of the sky is covered, times four.
-static const float NEIGHBOURS=.12;
-float cloudSoft(float s,float w) { return .5*(s+sqrt(s*s+w*w)); }
 // Light that a place in a cloud sends toward the eye, for a unit of illuminance. `deep`: depth toward the light,
 // `all`: through the whole cloud on the same line, `slope`: how far the surface near by turns to the light, 1 for
-// straight on and below zero for the far side, `heap`: 1 for a lone cloud, 0 for a wide sheet, `rise`: sine of the
-// height of the light. Fitted to photons traced through balls and sheets from very thin to very thick, seen from
-// every side. Light that has turned many times leaves a thick cloud as from a matt surface with a soft edge to its
-// night side, and a thin one from everywhere.
-float cloudGlow(CloudLook look,float deep,float all,float slope,float heap,float rise) {
+// straight on and below zero for the far side, `rise`: sine of the height of the light. The first part has turned once or
+// twice. The second one has turned many times and has nearly lost where it came from: it fades slowly inside and is
+// brighter around the light. Fitted to paths of light traced at 29000 places in heaps and sheets of every kind.
+float cloudGlow(CloudLook look,float deep,float all,float slope,float rise) {
     all=max(all,deep);
-    // Something else of the cloud stands in the light: it comes on long ways only.
-    float over=max(0.,deep-5./max(slope,.04));
-    slope=lerp(min(slope,-.3),slope,exp(-over/8.));
-    float near=exp(-deep), lone=0., wide=0.;
-    if(heap>0.) {
-        float many=6.68*all/(all+6.77)*cloudSoft(slope,6.2*pow(all+.5,-.97)+.042)*(1.-exp(-deep/.586));
-        lone=near*(look.once+.2*deep*look.twice)+many*lerp(.9*all/(all+9.),1.78,pow(look.along,4.2))/(4.*SKY_PI);
-    }
-    if(heap<1.) {
-        // A sheet lets nothing out at its sides, so more light comes through.
-        float s=max(.02,rise), w=all*s;
-        float many=4.42*w/(w+4.79)*cloudSoft(slope,s*(11.32*pow(w+.5,-.7)+.005))*(1.-.64*exp(-min(deep*s,20.)/.418));
-        wide=near*(look.once+1.15*deep*look.twice)+many*lerp(w/(w+8.05),1.005,pow(look.along,2.46))/(4.*SKY_PI);
-    }
-    return lerp(wide,lone,heap);
+    float near=exp(-deep)*(look.once+1.52*deep*look.twice);
+    float many=.945/(4.*SKY_PI)*all/(all+3.76)*exp(.375*slope-.0859*deep)*(1.+1.08*look.along*look.along)*pow(max(rise,.04),.204);
+    return near+many;
 }
 // Share of the light from above in what reaches a place from above and from below.
-float cloudOpen(float up,float down) { return (down+2.8)/(up+down+5.6); }
+float cloudOpen(float up,float down) { return (down+5.9)/(up+down+11.8); }
 
 // The light volume: x own depth toward the light, y own depth away from it, z cloudOpen, w what other clouds leave.
 float3 depthsPlace(float3 air,int level,out float edge) {
@@ -143,10 +127,11 @@ float cloudDepthsWidth(float3 p) {
 }
 
 #ifdef SKYLIGHT
+static const float CLOUDS_WHITE=.4; // Share of what clouds stop that lights the clear air above and beside them.
 [[vk::binding(30,0)]] RWStructuredBuffer<float4> skylightOut : register(u0);
 // For each of eight heights the light from above, then for each the light from below, under and between the clouds that
-// are there now. Then two values for the air under them: skyGrey with skyPass, and the mean share of the beam that
-// clouds leave. All light is radiance at the three wavelengths.
+// are there now. Then two values for the air: skyGrey with skyPass under them, and skyGrey above them with the mean
+// share of the beam that they leave. All light is radiance at the three wavelengths.
 [numthreads(8,1,1)]
 void csCloudSky(uint3 id:SV_DispatchThreadID) {
     // What all clouds around let through: straight, and with what finds its way after many turns.
@@ -178,15 +163,16 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
             below-=y*light; sumDown-=y;
         }
     }
-    // Other clouds in the light. None are beside a cloud in a clear sky, and a closed one is flat.
-    float3 white=NEIGHBOURS*open*(1.-open)*lamp.power.rgb*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w)/SKY_PI;
+    // What finds its way behind and between other clouds. None are there in a clear sky, and a closed one lets none in.
+    float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y);
+    float3 white=.21*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
     skylightOut[id.x]=float4(above/sumUp+white,0);
     skylightOut[8u+id.x]=float4(below/sumDown*pass+white,0);
     if(id.x!=7u) return;
     // Light that has turned inside the clouds comes down evenly, and some of it up again from the ground.
-    float3 falls=lamp.power.rgb*skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)*max(0.,lamp.toLight.y)*max(0.,pass-open);
-    skylightOut[16]=float4(falls*(.5/SKY_PI)*(1.+sky.ground.rgb),pass);
-    skylightOut[17]=float4(open,0,0,0);
+    lit*=skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)*(.5/SKY_PI);
+    skylightOut[16]=float4(lit*max(0.,pass-open)*(1.+sky.ground.rgb),pass);
+    skylightOut[17]=float4(lit*CLOUDS_WHITE*(1.-pass),open); // Their tops send light back up into the clear air.
 }
 #endif
 
