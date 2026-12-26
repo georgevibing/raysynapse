@@ -1,7 +1,8 @@
 import { fail } from './errors.js';
 import { components } from './math.js';
 import type { Native } from './native.js';
-import type { Vec3 } from './types.js';
+import type { GroundWater, OpenSky, Weather } from './options.gen.js';
+import type { Input, Vec3 } from './types.js';
 import { download } from './wasm.js';
 
 /** Colours of a clear sky, in linear light. */
@@ -19,6 +20,13 @@ export interface SkyPlace {
 }
 /** Universal time, not that of a time zone. An `hour` of 25.5 is half past one on the next day. */
 export interface SkyTime { readonly year: number; readonly month: number; readonly day: number; readonly hour: number }
+/** A sky with its weather for {@link Renderer.blendSky}. What you leave out has its default. */
+export interface SkyMood {
+  readonly sky?: Input<OpenSky>;
+  readonly weather?: Input<Weather>;
+  /** Of ground that has had this weather for a while. */
+  readonly ground?: Input<GroundWater>;
+}
 /** How a sky is used. */
 export interface SkyOptions {
   /** Draw it behind the scene. False keeps only its light and shows `lighting.clear`. True by default. */

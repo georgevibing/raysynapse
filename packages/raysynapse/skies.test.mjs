@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
-const { show, skies, toward } = await import('./template/src/skies.ts');
+const { blend, show, skies, toward } = await import('./template/src/skies.ts');
 const source = readFileSync(join(resolve(import.meta.dirname, '../..'), 'examples/starter/template/skies.hpp'), 'utf8').replaceAll('\r\n', '\n').replace(/\/\/.*/g, '');
 
 /** The lines of one C++ function as JavaScript. They only set fields. */
@@ -38,4 +38,20 @@ test('a sky replaces the one before it, and only a night is lifted', () => {
   show(renderer, skies.deepBlueNight, 'high');
   const times = 2 ** 11.5;
   assert.deepEqual([sky.tier, sky.moonlight, sky.stars, sky.look.nightLight, renderer.effects.exposure.compensation], ['high', times, 6 * times, 3 * times, 0]);
+});
+
+test('clouds close before it rains and open after the rain has stopped, as in skies.hpp', () => {
+  const smooth = (x) => x * x * (3 - 2 * x), early = smooth(0.5 / 0.6), late = smooth(0.1 / 0.6), calls = [];
+  const renderer = { effects: { exposure: {}, openSky: { sun: [0, 1, 0], moonlight: 1, stars: 1, look: { nightLight: 1 } } }, blendSky: (...given) => calls.push(given) };
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-12, `${a} and ${b}`);
+  for (const [from, to, sky, weather] of [['fairWeather', 'downpour', early, late], ['downpour', 'fairWeather', late, early], ['fairWeather', 'towers', 0.5, 0.5]]) {
+    blend(renderer, skies[from], skies[to], 0.5);
+    const [a, b, ...shares] = calls.pop();
+    assert.deepEqual([a, b], [skies[from], skies[to]]);
+    near(shares[0], sky);
+    near(shares[1], weather);
+    near(renderer.effects.exposure.compensation, skies[from].stops + (skies[to].stops - skies[from].stops) * sky);
+  }
+  // The two numbers that say when: skies.hpp has them as well.
+  assert.match(source, /part\(0, 1\) : part\(0, \.6f\), late = before == after \? early : part\(\.4f, 1\)/);
 });

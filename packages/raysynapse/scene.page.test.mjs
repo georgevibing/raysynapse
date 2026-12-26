@@ -129,6 +129,34 @@ for (const name of without ? ['no graphics card'] : ['chromium']) describe(name,
     assert.ok(got.kept > 3, `a dry floor is brighter than a soaked one by ${got.kept}`), assert.ok(got.white > 15, `snow is brighter by ${got.white}`);
     assert.match(got.wrong, /^option: settleGround/), assert.deepEqual(got.errors, []);
   });
+  test('one sky with its weather becomes another', async () => {
+    const got = await run(async () => {
+      const { renderer, errors } = await open({ pipeline: { openSky: true, weather: true } }), { effects } = renderer, out = {};
+      const fair = { sky: { sun: [0.6, 0.6, 0], clouds: { cover: 0.3 } } }, wet = { sky: { sun: [0, 0.6, 0.6] }, weather: { temperature: 9, precipitation: 20 }, ground: { wetness: 1, puddles: 0.5 } };
+      effects.openSky.tier = 'low', renderer.skyFollowsWeather = true;
+      renderer.start((seconds) => { effects.weather.seconds = effects.openSky.time += seconds; });
+      await renderer.ready;
+      const at = (...shares) => {
+        effects.openSky.time = effects.weather.seconds = 7;
+        renderer.blendSky(fair, wet, ...shares);
+        const { openSky: { sun, clouds, tier, time }, weather: { precipitation, seconds }, groundWater: { wetness, puddles } } = effects;
+        return { up: [...sun], cover: clouds.cover, precipitation, wetness, puddles, kept: [tier, time, seconds] };
+      };
+      out.first = at(0), out.half = at(0.5), out.clouds = at(0.9, 0.1), out.last = at(1), out.follows = renderer.skyFollowsWeather;
+      await wait(700), out.drops = renderer.stats.weather.drops, out.said = renderer.inspectWeather();
+      out.wrong = await refusal(() => { renderer.blendSky(fair, wet, 1.2); }), out.errors = errors;
+      await renderer.dispose();
+      return out;
+    });
+    console.log('blend', JSON.stringify(got));
+    const { first, half, clouds, last } = got;
+    near(first.cover, 0.3, 1e-6), assert.deepEqual([first.precipitation, first.wetness, last.precipitation, last.wetness, last.puddles], [0, 0, 20, 1, 0.5]);
+    assert.ok(last.cover > 0.9, `rain closes the clouds, and ${last.cover} of the sky has one`); // The weather asked for them.
+    assert.ok(half.cover > first.cover && half.cover < last.cover && half.precipitation > 0 && half.precipitation < 20 && half.up[0] > 0.3 && half.up[2] > 0.3, JSON.stringify(half));
+    assert.ok(clouds.cover > half.cover && clouds.precipitation < half.precipitation, 'the clouds can go ahead of the rain');
+    for (const { kept } of [first, half, clouds, last]) assert.deepEqual(kept, ['low', 7, 7]);
+    assert.ok(got.drops > 1000 && !got.follows), assert.deepEqual([got.said, got.errors], [[], []]), assert.match(got.wrong, /^option: blendSky/);
+  });
   test('particles, debug shapes and picture layers draw, and a ray passes what is not pickable', async () => {
     const got = await run(async () => {
       const { renderer, errors, floor } = await open({ lighting: { radiance: [0.02, 0.02, 0.03], clear: [0, 0, 0, 1] }, effects: { environmentScale: 0.02 } }), { createParticles } = await import('./lib/particles.js'), particles = await createParticles(renderer);

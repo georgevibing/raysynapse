@@ -1,15 +1,12 @@
 // Fifteen skies with their weather, ready to use and yours to change: the same as in the C++ starter.
 //   show(renderer, skies.fairWeather);
+//   blend(renderer, skies.fairWeather, skies.downpour, t); // In each frame, with t from 0 to 1 over some minutes.
 //   // Clouds, rain and lightning stand still without this in the loop:
 //   renderer.effects.openSky.time = renderer.effects.weather.seconds = clock += seconds;
 // Lengths are metres, rain is millimetres an hour, wind is metres a second toward world X and Z.
-import type { GroundWater, Input, OpenSky, Renderer, SkyLook, SkyTier, Weather } from 'raysynapse';
+import type { Input, Renderer, SkyLook, SkyMood, SkyTier } from 'raysynapse';
 
-export interface Sky {
-  readonly sky: Input<OpenSky>;
-  readonly weather?: Input<Weather>;
-  /** Of ground that has had this weather for a while. */
-  readonly ground?: Input<GroundWater>;
+export interface Sky extends SkyMood {
   /** For automatic exposure, in photographic stops: +1 is twice as bright. It keeps snow white, which a meter takes for grey. */
   readonly stops?: number;
   /** The meter goes no farther than this EV100, so that a night stays dark. */
@@ -17,6 +14,8 @@ export interface Sky {
 }
 
 const { PI, asin, cos, exp, hypot, max, min, sin } = Math;
+/** From 0 to 1 without a jerk at either end. */
+const smooth = (x: number): number => { const at = min(1, max(0, x)); return at * at * (3 - 2 * at); };
 /** Degrees above the horizon, and around from -Z toward +X. */
 export const toward = (height: number, around: number): [number, number, number] => {
   const up = height * PI / 180, turn = around * PI / 180;
@@ -123,20 +122,33 @@ export const skies = {
   },
 } satisfies Record<string, Sky>;
 
+// A real night is a million times darker than a day, and any lamp of your game would outshine it. This makes it 3000 times
+// brighter, more and more while the sun goes from 4 to 14 degrees below the horizon.
+function finish({ effects: { exposure, openSky } }: Renderer, stops: number, darkest: number): void {
+  [exposure.compensation, exposure.minimum] = [stops, darkest];
+  const [x, y, z] = openSky.sun, part = smooth((-asin(y / hypot(x, y, z)) * 180 / PI - 4) / 10), times = 2 ** (11.5 * part);
+  openSky.moonlight *= times;
+  openSky.stars *= times;
+  openSky.look.nightLight *= times;
+}
+
 /** Change to a sky while the game runs. */
 export function show(renderer: Renderer, { sky, weather = {}, ground = {}, stops = 0, darkest = -6 }: Sky, tier: SkyTier = 'medium'): void {
   const { effects } = renderer, { time } = effects.openSky, { seconds } = effects.weather;
   effects.openSky = { ...sky, tier, time };
   effects.weather = { ...weather, seconds };
   effects.groundWater = ground;
-  effects.exposure.compensation = stops;
-  effects.exposure.minimum = darkest;
   renderer.skyFollowsWeather = true; // Adds the clouds that rain and snow need.
-  // A real night is a million times darker than a day, and any lamp of your game would outshine it. This makes it 3000 times
-  // brighter, more and more while the sun goes from 4 to 14 degrees below the horizon.
-  const { openSky } = effects, [x, y, z] = openSky.sun;
-  const part = min(1, max(0, (-asin(y / hypot(x, y, z)) * 180 / PI - 4) / 10)), times = 2 ** (11.5 * part * part * (3 - 2 * part));
-  openSky.moonlight *= times;
-  openSky.stars *= times;
-  openSky.look.nightLight *= times;
+  finish(renderer, stops, darkest);
+}
+
+/** Go from one sky to another. Call it in each frame of the change, with `t` from 0 to 1 over some minutes. */
+export function blend(renderer: Renderer, from: Sky, to: Sky, t: number, tier: SkyTier = 'medium'): void {
+  // Clouds close before it rains and open after the rain has stopped.
+  const before = from.weather?.precipitation ?? 0, after = to.weather?.precipitation ?? 0, same = before === after;
+  const early = smooth(same ? t : t / 0.6), late = smooth(same ? t : (t - 0.4) / 0.6), rises = after > before, sky = rises ? early : late;
+  const mix = (a: number, b: number): number => a + (b - a) * sky;
+  renderer.effects.openSky.tier = tier;
+  renderer.blendSky(from, to, sky, rises ? late : early);
+  finish(renderer, mix(from.stops ?? 0, to.stops ?? 0), mix(from.darkest ?? -6, to.darkest ?? -6));
 }

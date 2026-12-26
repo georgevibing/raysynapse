@@ -16,6 +16,7 @@
 #include <engine/materials/sky.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
+#include <engine/render/sky-blend.hpp>
 #include <engine/render/weather-sky.hpp>
 #include <engine/stage/stage.hpp>
 
@@ -245,6 +246,15 @@ class Renderer : public package::Scenery {
     void followWeather(bool on) { follows = on; }
     [[nodiscard]] render::OpenSky skyOfWeather() const { return follows ? render::weatherSky(effects.openSky, effects.weather, effects.groundWater) : effects.openSky; }
     void settleGround(double seconds, float pace) { effects.groundWater = render::weather::settle(effects.groundWater, effects.weather, seconds, {.pace = pace}); }
+    // Two skies with their weather, to go from the first to the second. Each keeps the clouds that its weather needs.
+    void keepSky(unsigned slot) { moods.at(slot) = {render::weatherSky(effects.openSky, effects.weather, effects.groundWater), effects.weather, effects.groundWater}; }
+    void blendSky(float sky, float weather) {
+        const auto& [a, b] = moods;
+        effects.openSky = render::blend(a.sky, b.sky, sky);
+        effects.weather = render::weather::blend(a.weather, b.weather, weather);
+        effects.groundWater = {std::lerp(a.ground.wetness, b.ground.wetness, weather), std::lerp(a.ground.puddles, b.ground.puddles, weather),
+                               std::lerp(a.ground.snowWater, b.ground.snowWater, weather), std::lerp(a.ground.dustCover, b.ground.dustCover, weather)};
+    }
     // What in the weather and its sky does not go together, one line each.
     std::string inspectWeather() const {
         std::string lines;
@@ -856,6 +866,12 @@ class Renderer : public package::Scenery {
     std::optional<render::DebugDraw::Step> debugStepping;
     bool lightsChanged = false, surfacesChanged = false, shaded = false, follows = false;
     float shadeDistance = 0;
+    struct Mood {
+        render::OpenSky sky;
+        render::Weather weather;
+        render::GroundWater ground;
+    };
+    std::array<Mood, 2> moods;
     struct {
         stage::Stats stage;
         stage::ImageState images;
@@ -913,7 +929,7 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)
         METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(firesToReserve) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
         METHOD(addPicture) METHOD(paint)
-        METHOD(placeSky) METHOD(followWeather) METHOD(settleGround) METHOD(inspectWeather)
+        METHOD(placeSky) METHOD(followWeather) METHOD(settleGround) METHOD(inspectWeather) METHOD(keepSky) METHOD(blendSky)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
         METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(triangles) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
         METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(weathers) METHOD(opacity) METHOD(parameters) METHOD(pickable)

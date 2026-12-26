@@ -26,6 +26,8 @@ export interface NativeRenderer {
   followWeather(on: boolean): void;
   settleGround(seconds: number, pace: number): void;
   inspectWeather(): string;
+  keepSky(slot: number): void;
+  blendSky(sky: number, weather: number): void;
   setSky(width: number, height: number, pixels: number, turn: number, visible: boolean): void;
   setSkyFile(data: number, bytes: number, name: string, turn: number, visible: boolean): void;
   clearSky(): void;

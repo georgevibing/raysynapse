@@ -15,7 +15,7 @@ import { forget, register } from './registry.js';
 import { draftGround, Fires, Level as SceneLevel, Terrain, type Fire, type FireOptions, type LevelOptions, type TerrainOptions } from './scenery.js';
 import { groupsFor } from './shaders.js';
 import { fetchSurfaces, type PaintedPart, type PaintedPicture } from './surfaces.js';
-import { applySky, type SkyOptions, type SkyPlace, type SkySource, type SkyTime } from './sky.js';
+import { applySky, type SkyMood, type SkyOptions, type SkyPlace, type SkySource, type SkyTime } from './sky.js';
 import { takeDevice, type Started, type Support } from './support.js';
 import type { Device, Input, Level, Vec3, Vector2Tuple, Vector3Tuple } from './types.js';
 import { download } from './wasm.js';
@@ -651,6 +651,24 @@ export class Renderer {
   settleGround(seconds: number, pace = 1): void {
     if (!(seconds >= 0 && pace >= 0)) fail('option', 'settleGround takes seconds and a pace from 0');
     this.#native.run('settleGround', seconds, pace);
+  }
+  /**
+   * Put `effects.openSky`, `weather` and `groundWater` between two skies. `share` goes from 0, the first one, to 1. Call it in
+   * each frame of the change, with a `weatherShare` of its own when clouds should close before it rains. Clocks and `tier` stay
+   * as they are, and `skyFollowsWeather` goes off, since each sky brings the clouds of its weather.
+   */
+  blendSky(from: SkyMood, to: SkyMood, share: number, weatherShare = share): void {
+    this.#alive();
+    for (const value of [share, weatherShare]) if (!(value >= 0 && value <= 1)) fail('option', 'blendSky takes shares from 0 to 1');
+    const { effects } = this, { tier, time, driftX, driftZ } = effects.openSky, { seconds } = effects.weather;
+    [from, to].forEach(({ sky = {}, weather = {}, ground = {} }, slot) => {
+      effects.openSky = { ...sky, tier, time, driftX, driftZ };
+      effects.weather = { ...weather, seconds };
+      effects.groundWater = ground;
+      this.#native.run('keepSky', slot);
+    });
+    this.#native.run('blendSky', share, weatherShare);
+    this.skyFollowsWeather = false;
   }
   /** What in `effects.weather` and its sky does not go together, in plain words. An empty list is good. */
   inspectWeather(): readonly string[] { return this.#native.run('inspectWeather').split('\n').filter(Boolean); }
