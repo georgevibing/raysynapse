@@ -146,8 +146,9 @@ float cloudRisen(float y) { return y-cloud.drift.z; }
 // The large billows, 400, 200 and 100 m across. They grow with the height above the base.
 float cloudBillows(float3 air,float level) { return cloudNoise.SampleLevel(wrap,float3(air.xz,cloudRisen(air.y))/1.6,level).b-.5; }
 // A base is flat: the air condenses at one height. Billows begin above it.
-// `least`: what is left of them on it.
-float cloudUneven(float up,float least) { return lerp(least,1.,smoothstep(0.,.2,up)); }
+// `inner`: 0 at the rim of a cloud, which is as rough at its base as above, and 1 under its body. `least`: what is
+// left of the billows there.
+float cloudUneven(float up,float inner,float least) { return lerp(1.,least,inner*(1.-smoothstep(.02,.14,up))); }
 
 // Distance to the clouds from a column of the far map.
 float cloudColumn(float y,float4 f) {
@@ -203,7 +204,7 @@ float cloudReach(float3 p) {
 }
 
 float cloudDense(float up,float soft) {
-    return cloud.matter.x*lerp(1.,.3,smoothstep(.45,1.,soft))*lerp(.35,1.,pow(saturate(up/cloud.matter.y),2./3.));
+    return cloud.matter.x*lerp(1.,.3,smoothstep(.45,1.,soft))*(.35+.65*pow(min(up/cloud.matter.y,10.),2./3.));
 }
 // `width`: size of a pixel or a step there. Detail finer than that is left out without changing the size of the cloud.
 CloudHere cloudAt(float3 p,float width) {
@@ -226,12 +227,12 @@ CloudHere cloudAt(float3 p,float width) {
     if(gap>CLOUD_FRINGE) return o;
     float4 column=cloudFarAt(air.xz);
     high=cloudHighAt(air.xz);
-    float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, uneven=cloudUneven(up,.1)*cloud.matter.w;
+    float up=max(0.,air.y-column.x), rise=cloudRisen(air.y), soft=column.w, inner=smoothstep(0.,.05,-column.z), uneven=cloudUneven(up,inner,lerp(.35,.1,high.y))*cloud.matter.w; // A layer has lumps below.
     // Billows on billows: the small ones stand on the large ones and hardly in the creases between them. Less of all
     // away from the body, or bits would float beside it.
     float large=cloudBillows(air,max(0.,log2(width/.0125))), curl=.5;
     o.fold=large;
-    gap-=2.*CLOUD_BILLOW*cloudUneven(up,.4)*cloud.matter.w*saturate(1.-gap/CLOUD_FRINGE)*large;
+    gap-=2.*CLOUD_BILLOW*cloudUneven(up,inner,lerp(.8,.4,high.y))*cloud.matter.w*saturate(1.-gap/CLOUD_FRINGE)*large;
     o.gap=gap;
     if(gap<CLOUD_DETAIL) {
         // Turned against the maps and against each other, and still repeating after CLOUD_UNIT.
@@ -242,16 +243,18 @@ CloudHere cloudAt(float3 p,float width) {
         if(width<.012) {
             float3 s=float3(5.*air.x+12.*air.z,5.*air.z-12.*air.x,13.*rise)/13.;
             float4 m=cloudNoise.SampleLevel(wrap,s/(24./13./20.),max(0.,log2(width/.00072)));
-            float k=.35*(1.-smoothstep(.006,.012,width));
-            lump+=k*(m.b-.5)*saturate(1.+2.*lump); curl+=k*(m.r-.5);
+            float k=1.-smoothstep(.006,.012,width);
+            lump+=.9*k*(m.b-.5)*saturate(1.+2.*lump); curl+=.4*k*(m.r-.5);
         }
         o.gap-=2.*CLOUD_DETAIL*uneven*saturate(1.-gap/.05)*crowd*lump;
         o.fold+=.7*crowd*lump;
     }
     o.fold=saturate(.5+1.4*o.fold);
-    float torn=saturate(1.3*soft+.65*(1.-smoothstep(0.,.14,up)));
+    // Where a cloud grows its edge is a surface. Where it dissolves, and a little at its base, wisps reach far in, and
+    // each of them has an edge of its own.
+    float torn=saturate(1.3*soft+.35*(1.-smoothstep(0.,.08,up))*inner);
     float dense=saturate(-o.gap/(cloud.matter.z+width));
-    float body=saturate(.25-gap/.14), thin=saturate((body-curl*.95)/(1.001-curl*.95));
+    float body=saturate(.25-gap/.14), thin=saturate((body-curl*.95)/.3);
     float loss=cloudDense(up,soft)*lerp(dense,thin,torn);
     if(loss>o.loss) { o.loss=loss; o.kind=high.y; }
     o.inside=max(o.inside,saturate(-gap/.25)); o.rain=high.w;

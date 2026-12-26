@@ -175,7 +175,7 @@ inline CloudFrame cloudState(const OpenSky& s, glm::dvec2 eye, const SkyCoverMap
     f.sizes = {n.sizes[0], n.sizes[1], n.sizes[2], n.sizes[3]};
     f.sheet = {sheet, n.sheetBase, n.sheetThick, c.rolls};
     f.weave = {.06, c.ragged, wet ? .6 : 0, n.level};
-    f.matter = {90 * c.density, .15, .015, 1};
+    f.matter = {120 * c.density, .15, .004, 1};
     f.rain = {c.rain, 14 * c.density, n.full, c.heaps};
     if (mapped)
         f.map = {-(glm::dvec2(map->x, map->z) / 1000. + place), map->width / 1000, std::min(1.f, map->weight)};
