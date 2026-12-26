@@ -149,7 +149,7 @@ The sky draws rain in the distance. [Weather](weather.md) adds rain, snow, fog a
 | `medium` | Worked out for each view, at a quarter of its pixels across and down | TBD | TBD |
 | `high` | More pixels, more steps, finer light. For a fast graphics card | TBD | TBD |
 
-A clear sky costs the air alone: TBD ms and TBD MB. Clouds take memory when you first ask for them. They are made over some frames without a stop, and `openSkyState().cloudsComing` is true until they show. A storm needs a larger map than fair weather. The first frame after a [camera cut](cameras.md) does more work than the next.
+A clear sky costs the air alone: TBD ms and TBD MB. Clouds take memory when you first ask for them. They are made over some frames without a stop, and `openSkyState().cloudsComing` is true until they show. Until then the sky is clear, and then they grow in over about a second. To start under clouds, keep drawing behind your loading screen while `cloudsComing` is true. Then set `ViewInput::cut` for the first frame that players see, and the clouds stand at once. A storm needs a larger map than fair weather. The first frame after a [camera cut](cameras.md) does more work than the next.
 
 On the processor the sky takes TBD ms a frame. Reading `openSkyState().bytes` tells the memory of your own setup.
 

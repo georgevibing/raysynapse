@@ -5,7 +5,9 @@
 //     the first player draws it twice. Probes gather in the order that the card finishes, so a few pixels differ by one code
 //     from run to run. Such a picture may differ as much from the engine before. For the second player build this kit check
 //     with -DRAYSYNAPSE_ROOT=<folder of the other engine>
-//   node open-sky.mjs --web <player> <new folder> <name>...   draws some shots of the lists below
+//   node open-sky.mjs --web <player> <new folder> <name>...
+//     draws some shots of the lists below, each in a page of its own. Only such a picture compares with one from Windows: the
+//     rays through clouds take turns, which are counted from the first frame of the player that has clouds
 //   node open-sky.mjs --light <player> [<name>...]
 //     measures the light of the sky on white land, a wall, a ceiling and in a mirror against the sky that a camera sees there
 //   node open-sky.mjs --deck <player>
@@ -292,9 +294,8 @@ else if (way === '--web' && rest.length > 2) {
   const [player, out, ...names] = rest;
   mkdirSync(out);
   const all = { ...off, ...Object.fromEntries(Object.entries({ ...windows, ...cards }).map(([name, [settings]]) => [name, settings])) };
-  await visit(player, async (page) => {
-    for (const name of names) console.log(name, JSON.stringify((await shoot(page, all[name], join(out, `${name}.png`))).state));
-  });
+  for (const name of names)
+    await visit(player, async (page) => console.log(name, JSON.stringify((await shoot(page, all[name], join(out, `${name}.png`))).state)));
 } else {
   console.error('Usage: node open-sky.mjs --off <player> <player of the engine before> <new folder> | --web <player> <new folder> <name>... | --light <player> [<name>...] | --deck <player> | --windows <folder of the players> <new folder> [<name>...]');
   process.exitCode = 2;
