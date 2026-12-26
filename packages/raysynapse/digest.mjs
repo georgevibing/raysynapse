@@ -9,7 +9,7 @@ export const pages = [
   ['renderer', 'Renderer, support and errors', 'raysynapse', ['renderer', 'support', 'errors', 'options'], ['Budget', 'LightGrid', 'ViewSettings', 'Output', 'Quality']],
   ['objects', 'Models, copies, lamps and materials', 'raysynapse', ['objects', 'images', 'surfaces', 'pose', 'math'], ['LightSettings', 'Material', 'MaterialLobes', 'IndirectSurface', 'ReflectionPlane']],
   ['light', 'Sun, sky, exposure, fog and shadows', 'raysynapse', ['sky'], ['Lighting', 'Exposure', 'Fog', 'FogVolume', 'ContactShadows', 'AmbientOcclusion', 'BodyShade']],
-  ['weather', 'Open sky, clouds, weather and wet ground', 'raysynapse', [], ['OpenSky', 'SkyAir', 'SkyClouds', 'SkyStorm', 'SkyHighClouds', 'SkyTrail', 'SkyLook', 'LightningLook', 'Weather', 'GroundWater', 'WeatherLook']],
+  ['weather', 'Open sky, clouds, weather and wet ground', 'raysynapse', [], ['OpenSky', 'SkyAir', 'SkyClouds', 'SkyStorm', 'SkyHighClouds', 'SkyTrail', 'SkyLook', 'LightningLook', 'Weather', 'GroundWater', 'WeatherLook', 'OpenSkyState', 'SkyLight', 'WeatherState', 'WeatherNumbers', 'WeatherClouds']],
   ['effects', 'Effects and the finished picture', 'raysynapse', [], ['Effects', 'Finish', 'Outline', 'Cutaway', 'ScreenReflections']],
   ['cameras', 'Cameras and film shots', 'raysynapse', ['camera', 'cameras'], ['Lens', 'CameraState', 'Body', 'Orbit', 'Offer', 'Comfort', 'CameraKey', 'FilmShot']],
   ['scenery', 'Fire, terrain and levels', 'raysynapse', ['scenery'], ['Volume', 'VolumeSource', 'VolumeSolid', 'VolumeMover', 'FlameLook', 'SmokeLook', 'VolumeSparks', 'Heights', 'TerrainSettings', 'TerrainCost']],

@@ -2538,29 +2538,29 @@ export interface SkyLook {
      */
     airReach: number;
     /**
-     * Scales the light of clouds where sun or moon reach them. [0, 8] each.
+     * Scales the light of sun and moon in all clouds, and with it rings and dogs in ice. [0, 8] each.
      * @defaultValue [1, 1, 1]
      */
     get cloudColor(): Vector3Tuple;
     set cloudColor(value: Vec3);
     /**
-     * Scales the light of the sky in them, which colours their dark side. [0, 8] each.
+     * Scales the light of sky and land in them, which colours their dark side. [0, 8] each.
      * @defaultValue [1, 1, 1]
      */
     get cloudShade(): Vector3Tuple;
     set cloudShade(value: Vec3);
     /**
-     * How much darker the shaded side is than the lit one. 0 is flat. [0, 4].
+     * How much darker the shaded side is than the lit one. 0 is flat. Ice has no sides. [0, 4].
      * @defaultValue 1
      */
     cloudContrast: number;
     /**
-     * Brightness of the rim of a cloud in front of the sun or the moon. [0, 10].
+     * Brightness of the rims of low clouds near the sun or the moon. For high ones see halo. [0, 10].
      * @defaultValue 1
      */
     silver: number;
     /**
-     * Brightness of rings, dogs and pillars in ice, and of coloured rings in droplets. [0, 10].
+     * Brightness of rings and dogs in ice, and of coloured rings in droplets. [0, 10].
      * @defaultValue 1
      */
     halo: number;
