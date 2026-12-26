@@ -162,9 +162,12 @@ float3 againRay(float h,float3 d,float3 toSun,float phase,inout float3 share) {
     return light;
 }
 groupshared float3 againLight[64], againShare[64], againFalls[64];
-float3 againWay(float n) { // 64 directions of half a sphere.
-    float y=1.-(n+.5)/32., w=SKY_PI*frac(.61803399*n), s=sqrt(1.-y*y);
-    return float3(s*cos(w),y,s*sin(w));
+// Directions of half a sphere, dense around the horizon that is seen from height h. After sunset the light comes from a
+// thin strip there, which even ones miss. w: share of the sphere that this one stands for.
+float4 againWay(float n,float h) {
+    float t=(n+.5)/32.-1., low=skyHorizon(h), side=t<0. ? 1.+low : 1.-low;
+    float y=low+side*t*(.15+.85*abs(t)), w=SKY_PI*frac(.61803399*n), s=sqrt(max(0.,1.-y*y));
+    return float4(s*cos(w),y,s*sin(w),side*(.15+1.7*abs(t))/64.);
 }
 // Begins with a guess, then every pass brings the table closer to where one more scattering changes nothing. Bind the
 // table of the last pass as `again`, or one filled with zero. Four passes after a jump of the air are plenty.
@@ -177,14 +180,17 @@ void csAgain(uint3 place:SV_GroupID,uint n:SV_GroupIndex) {
     uint part=place.y/8u, first=uint(sky.work.y);
     bool keep=part<first || part>=first+uint(sky.work.z);
     float2 uv=float2(place.xy)/(AGAIN_SIZE-1.);
-    float k=2.*uv.x-1., mu=k*abs(k)*(k<0. ? .4 : 1.), g=sky.hazeLoss.w;
+    float k=2.*uv.x-1., mu=k*abs(k)*(k<0. ? .4 : 1.), g=sky.hazeLoss.w, h=max(.0005,uv.y*uv.y*sky.shell.x*.9999);
     float3 toSun=float3(sqrt(saturate(1.-mu*mu)),mu,0), light=0, share=0, falls=0;
     [branch] if(!keep) {
         // So few directions miss the narrow glow of the haze or hit it twice. Scaled to keep its light.
         float all=0.;
-        [loop] for(uint i=0u;i<64u;++i) all+=phaseWide(dot(againWay(i),toSun),g)*(SKY_PI/16.);
-        float3 d=againWay(n);
-        light=againRay(max(.0005,uv.y*uv.y*sky.shell.x*.9999),d,toSun,phaseWide(dot(d,toSun),g)/all,share);
+        [loop] for(uint i=0u;i<64u;++i) {
+            float4 way=againWay(i,h);
+            all+=phaseWide(dot(way.xyz,toSun),g)*4.*SKY_PI*way.w;
+        }
+        float3 d=againWay(n,h).xyz;
+        light=againRay(h,d,toSun,phaseWide(dot(d,toSun),g)/all,share);
         [branch] if(place.y<3u) { // Directions that favour the zenith as level ground does.
             float y=sqrt(1.-(n+.5)/64.), w=SKY_PI*frac(.61803399*n), s=sqrt(1.-y*y);
             float3 unused=0;
@@ -205,18 +211,18 @@ void csAgain(uint3 place:SV_GroupID,uint n:SV_GroupIndex) {
     share=0;
     falls=0;
     [loop] for(uint i=0u;i<64u;++i) {
-        float3 d=againWay(i);
-        mean+=againLight[i];
-        share+=againShare[i]/64.;
+        float4 d=againWay(i,h);
+        float3 part=againLight[i]*d.w;
+        mean+=part;
+        share+=againShare[i]*d.w;
         falls+=againFalls[i]*(SKY_PI/64.);
-        sum+=againLight[i]*(n==1u ? d.y : n==2u ? d.x : n==3u ? d.y*d.y : n==4u ? d.x*d.x : d.x*d.y);
+        sum+=part*(n==1u ? d.y : n==2u ? d.x : n==3u ? d.y*d.y : n==4u ? d.x*d.x : d.x*d.y);
     }
     if(n>0u) { // Lean and shape.
         sum/=max(1e-30,mean);
         againOut.Store(at,float4(n<3u ? clamp(sum,-1.,1.) : n<5u ? sum-1./3. : sum,1));
         return;
     }
-    mean/=64.;
     if(again.Load(int3(0,int(AGAIN_SIZE),0)).a>0.) {
         // Steps a little beyond, which settles soonest where the ground is white or the haze thick.
         float3 before=exp2(last.rgb);
