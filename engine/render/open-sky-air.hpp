@@ -8,6 +8,7 @@
 // within what an eye can tell. Red, green and blue used as wavelengths do not, and turn dusk purple.
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -20,13 +21,19 @@ inline constexpr glm::dvec3 skyMeter[3]{{1.764135, -.728057, .075607}, {-.025007
 // is white then, not yellow, and the sky is as blue as in a photograph. Bradford's adaptation from D55 to D65.
 inline constexpr glm::dvec3 skyRows[3]{{1.698578, -.757644, .064585}, {-.020529, 1.047863, -.044897}, {-.033281, -.036385, 1.227386}};
 inline constexpr glm::dvec3 skyLuma{.2126, .7152, .0722};
+using SkyRows = std::array<glm::dvec3, 3>;
+inline constexpr SkyRows skyPlain{skyRows[0], skyRows[1], skyRows[2]};
+// What an eye makes of faint light. Its rods see no colour. They take this much of each wavelength, within four
+// percent for every sky, and blue counts for them where red does not. What they see looks blue, by as much as in
+// Jensen and others, Night Rendering (2000), who measured x and y of a quarter each. Sunlight keeps its luminance.
+inline constexpr glm::dvec3 nightEye{0, .59, .41}, nightBlue{.7062, .9899, 1.9657};
 // Lux of the sun above the air at its mean distance, and what one lux is beside it.
 inline constexpr double sunLux = 132600;
 
 // The colour of light in the scene. The reddest light of a sunset lies outside of what red, green and blue can mix. It
 // keeps its brightness and its hue. Mirrors skyColour in open-sky.slang.
-inline glm::dvec3 skyColour(glm::dvec3 light) {
-    const glm::dvec3 c{glm::dot(skyRows[0], light), glm::dot(skyRows[1], light), glm::dot(skyRows[2], light)};
+inline glm::dvec3 skyColour(glm::dvec3 light, const SkyRows& rows = skyPlain) {
+    const glm::dvec3 c{glm::dot(rows[0], light), glm::dot(rows[1], light), glm::dot(rows[2], light)};
     const double y = std::max(0., glm::dot(c, skyLuma)), low = std::min(c.x, std::min(c.y, c.z));
     return low < 0 ? glm::max(glm::dvec3(0), y + (c - y) * (y / std::max(1e-30, y - low))) : c;
 }
@@ -35,6 +42,11 @@ inline glm::dvec3 skyWaves(glm::dvec3 colour) {
     // GLM takes columns.
     const auto rows = glm::transpose(glm::dmat3(skyRows[0], skyRows[1], skyRows[2]));
     return glm::max(glm::dvec3(0), glm::inverse(rows) * colour);
+}
+// The same as a scale for light at the three wavelengths. A white one changes no bit.
+inline glm::dvec3 tintWaves(glm::vec3 colour) {
+    const auto white = skyColour(glm::dvec3(1));
+    return skyWaves(glm::dvec3(colour) * white) / skyWaves(white);
 }
 
 // How haze scatters: the forwardness of its wide lobe and of its narrow one, how much the narrow one sends back, and

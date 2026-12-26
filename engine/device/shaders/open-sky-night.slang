@@ -171,7 +171,8 @@ float3 nightAir(float3 clear,float3 d,float h) {
     // horizon, and the glow keeps its colour.
     float3 left=skyGround(h,d.y)>0. ? float3(h>85. ? 1. : 0.) : .25+.75*sqrt(lerp(clear,clear.ggg,.75));
     float faint=d.y<skyHorizon(h) && h<85. ? .15 : 0.;
-    return sky.stars[1].w*float3(.9,1.,.92)*(path*left+faint);
+    float3 light=sky.stars[1].w*float3(.9,1.,.92)*(path*left+faint);
+    return sky.glow.x!=0. ? light*skyBand(h,d) : light; // A neutral look changes no bit.
 }
 float3 nightAir(Texture2D<float4> through,SamplerState smooth,float3 d,float h) {
     return sky.stars[1].w>0. ? nightAir(nightClear(through,smooth,d,h),d,h) : float3(0);
@@ -252,6 +253,7 @@ Star starAt(uint n,Texture2D<float4> through,SamplerState smooth,float h) {
     float way=1./max(.08,d.y), much=min(.55,.06*pow(way,1.4)), turn=sky.clock.x*(9.+7.*b.y)+a.w*40.;
     float3 shift=saturate(.12*(way-2.))*float3(0,1.3,2.6);
     float3 blink=1.+much*(.6*sin(turn+shift)+.4*sin(2.17*turn+1.7*shift+a.z*9.));
+    if(sky.glow.y!=1.) blink=1.+(blink-1.)*sky.glow.y;
     float low=skyHorizon(h);
     s.light=0;
     if(d.y>low) s.light=sky.stars[0].w*exp2(-1.3287713*s.magnitude)*color*blink*skyThrough(through,smooth,h,max(d.y,low+1e-4));

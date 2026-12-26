@@ -72,13 +72,15 @@ SkyResult psOpenSky(SkyVarying i) {
     float4 veil=highRead(highSky,smooth,uv,over.used.xy);
     // The tables hold light that is exposed already.
     float3 light=skyLight(view,haze,around,d,h);
-    float3 behind=sunDisc(through,smooth,d,h,pixel)+moonDisc(through,smooth,d,h,pixel);
+    float3 discs=sunDisc(through,smooth,d,h,pixel)+moonDisc(through,smooth,d,h,pixel), behind=0;
     [branch] if(sky.stars[1].w>0.) {
         float3 clear=nightClear(through,smooth,d,h);
         light+=nightAir(clear,d,h)*sky.clock.w;
-        if(dot(d,sky.moon.xyz)<cos(sky.moon.w)) behind+=milkyWay(galaxy,smooth,clear,d,h); // The moon hides it.
+        if(dot(d,sky.moon.xyz)<cos(sky.moon.w)) behind=milkyWay(galaxy,smooth,clear,d,h); // The moon hides it.
     }
-    light=skyColour(light*(1.-veil.a)+behind*(sky.clock.w*highSharp(1.-veil.a))+veil.rgb);
+    float3 own=0;
+    [branch] if(sky.own[0].w>0.) { own=skyOwn(discs*(sky.clock.w*highSharp(1.-veil.a))); discs=0; } // They keep their colour at night.
+    light=skyColour(light*(1.-veil.a)+(discs+behind)*(sky.clock.w*highSharp(1.-veil.a))+veil.rgb)+own;
     float2 size; shafts.GetDimensions(size.x,size.y);
     if(size.x>1.) light=max(0.,light+shafts.SampleLevel(smooth,clamp(uv*over.used.zw,.5,over.used.zw-.5)/size,0).rgb);
     light*=frame.reserved[1].w;

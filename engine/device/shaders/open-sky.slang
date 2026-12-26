@@ -33,6 +33,15 @@ struct SkyFrame {
                       // that at the sea, scattering of the thin dust 20 km up per kilometre.
     float4 colour[3]; // Rows from light at the three wavelengths to the colours of the scene.
     float4 work;      // Strip of the milky way that is drawn, first row of repeated scattering that is due, how many.
+    // The taste of a game, render::SkyLook. Neutral values change no bit. All colours in here scale light at the three
+    // wavelengths, before skyColour.
+    float4 own[3];     // As colour, for what keeps its colour at night: discs, stars, lightning. See skyOwn. w of the first:
+                       // 1 if they differ from colour.
+    float4 airTint;    // Scale of the light of the air before surfaces and clouds, less 1. See skyVeil. w: how much of that air counts.
+    float4 glow;       // How much more the air shines along the horizon, less 1. See skyBand. Then how much stars flicker.
+    float4 cloudColor; // Scale of the light of clouds that comes straight from sun or moon. w: contrast of their shade.
+    float4 cloudShade; // Scale of the light of the sky in them. w: brightness of their rim before the sun.
+    float4 optics;     // Brightness of rings around sun and moon, of the rainbow.
 };
 // The programs of the camera have their own constants in the first group, so there the sky has the second.
 #ifdef SKY_SECOND
@@ -199,6 +208,23 @@ float3 skyColour(float3 light) {
     float3 c=float3(dot(sky.colour[0].rgb,light),dot(sky.colour[1].rgb,light),dot(sky.colour[2].rgb,light));
     float y=max(0.,dot(c,float3(.2126,.7152,.0722))), low=min(c.x,min(c.y,c.z));
     return low<0. ? max(0.,y+(c-y)*(y/max(1e-30,y-low))) : c;
+}
+// The same for what keeps its colour at night, when the light of the sky takes another.
+float3 skyOwn(float3 light) {
+    float3 c=float3(dot(sky.own[0].rgb,light),dot(sky.own[1].rgb,light),dot(sky.own[2].rgb,light));
+    float y=max(0.,dot(c,float3(.2126,.7152,.0722))), low=min(c.x,min(c.y,c.z));
+    return low<0. ? max(0.,y+(c-y)*(y/max(1e-30,y-low))) : c;
+}
+// SkyLook::horizonGlow for the light of the air along a direction seen from height h, in a band of some ten degrees.
+float skyBand(float h,float3 d) {
+    float up=7.*(d.y-skyHorizon(h));
+    return 1.+sky.glow.x/(1.+up*up);
+}
+// SkyLook::airTint for the light of the air before a surface or a cloud. `left`: what that air leaves of the light
+// behind it. Where next to nothing is left a surface looks like the sky beside it, so there the scale goes away.
+float3 skyVeil(float left) {
+    float gone=1.-saturate(left);
+    return 1.+sky.airTint.rgb*(1.-gone*gone*gone*gone);
 }
 // What air leaves of the light of a surface, for each colour of the scene. Right for white and grey ones.
 float3 skyTint(float3 left) {

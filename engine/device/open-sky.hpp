@@ -40,11 +40,18 @@ struct alignas(16) SkyFrame {
     glm::vec4 droplets, layers;      // See open-sky.slang.
     std::array<glm::vec4, 3> colour; // Rows from the three wavelengths to the colours of the scene.
     glm::vec4 work;                  // Strip of the milky way, first part of repeated scattering, how many of them.
+    // render::SkyLook. All colours in here are scales for light at the three wavelengths.
+    std::array<glm::vec4, 3> own;    // As colour, for what keeps its colour at night. w of the first: 1 if they differ.
+    glm::vec4 airTint;               // Less 1. w: 1 / airReach.
+    glm::vec4 glow;                  // horizonGlow less 1, twinkle.
+    glm::vec4 cloudColor;            // w: cloudContrast.
+    glm::vec4 cloudShade;            // w: silver.
+    glm::vec4 optics;                // halo, rainbow.
 };
-static_assert(sizeof(SkyFrame) == 480);
+static_assert(sizeof(SkyFrame) == 608);
 
-// The part that follows from the sky alone.
-inline SkyFrame skyFrame(const render::OpenSky& s) {
+// The part that follows from the sky alone, for an eye at a height in kilometres above the sea.
+inline SkyFrame skyFrame(const render::OpenSky& s, double h = 0) {
     SkyFrame f{};
     const auto& a = s.air;
     const glm::vec3 sun = glm::normalize(s.sun), moon = glm::normalize(s.moon);
@@ -61,9 +68,17 @@ inline SkyFrame skyFrame(const render::OpenSky& s) {
     f.shell = {float(air.top), float(air.ozoneWidth), skyFarKm, 0};
     f.droplets = glm::vec4(air.shape);
     f.layers = glm::vec4(air.hazeTop, air.hazeEdge, air.hazeAbove, air.dust);
+    const auto rows = sky::skyColours(s, h);
     for (std::size_t i = 0; i < 3; ++i)
-        f.colour[i] = {glm::vec3(sky::skyRows[i]), 0};
+        f.colour[i] = {glm::vec3(rows.sky[i]), 0}, f.own[i] = {glm::vec3(rows.own[i]), 0};
+    f.own[0].w = rows.sky != rows.own;
     f.work = {0, 0, skyAgainParts, 0};
+    const auto& look = s.look;
+    f.airTint = {glm::vec3(sky::tintWaves(look.airTint) - 1.), 1 / look.airReach};
+    f.glow = {look.horizonGlow - 1, look.twinkle, 0, 0};
+    f.cloudColor = {glm::vec3(sky::tintWaves(look.cloudColor)), look.cloudContrast};
+    f.cloudShade = {glm::vec3(sky::tintWaves(look.cloudShade)), look.silver};
+    f.optics = {look.halo, look.rainbow, 0, 0};
     // Rows of the turn from the scene to the stars, whose z is the pole.
     const glm::vec3 pole = glm::normalize(s.pole);
     const glm::vec3 west = glm::normalize(glm::cross(std::abs(pole.y) < .999f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, -1), pole));
@@ -72,8 +87,8 @@ inline SkyFrame skyFrame(const render::OpenSky& s) {
     // Nobody sees them while the sun is up, except from high above. Nothing of the night is drawn then.
     const float dark = sun.y < -.035f ? s.sunlight : 0.f, faint = dark * s.stars;
     f.stars[0] = {south * c + west * n, float(sky::starShare) * faint};
-    f.stars[1] = {south * n - west * c, float(sky::glowShare) * dark};
-    f.stars[2] = {pole, float(sky::galaxyShare) * faint};
+    f.stars[1] = {south * n - west * c, float(sky::glowShare) * dark * (1 + (look.nightLight - 1) * float(rows.night))};
+    f.stars[2] = {pole, float(sky::galaxyShare) * faint * look.galaxy};
     return f;
 }
 inline void skyView(SkyFrame& f, const render::OpenSky& s, const FogBasis& view, const FogBasis* previous, glm::uvec2 screen,
@@ -147,6 +162,11 @@ inline double skyGlow(const render::OpenSky& s, double h) {
     return std::max(1e-30, glm::dot(sum, glm::dvec3(.3548, .5837, .0616)));
 }
 
+// Whether both make the same colours and the same glow of light that has not changed.
+inline bool sameLook(const SkyFrame& a, const SkyFrame& b) {
+    return a.colour == b.colour && a.own == b.own && a.glow == b.glow && a.stars[1].w == b.stars[1].w;
+}
+
 // What the light of the sky depends on.
 struct SkyKey {
     SkyFrame light{}; // Without the camera.
@@ -155,7 +175,7 @@ struct SkyKey {
     bool clouds = false; // They change all the time.
     // A few metres up or down change nothing that shows.
     [[nodiscard]] bool same(const SkyKey& o) const {
-        return !clouds && !o.clouds && sameAir(light, o.light) && light.sun == o.light.sun && light.sunLight == o.light.sunLight && light.moon == o.light.moon &&
+        return !clouds && !o.clouds && sameAir(light, o.light) && sameLook(light, o.light) && light.sun == o.light.sun && light.sunLight == o.light.sunLight && light.moon == o.light.moon &&
                light.moonLight == o.light.moonLight && std::abs(height - o.height) <= .02f * o.height + .005f;
     }
     // Too much for one frame to be the day going on.
@@ -167,7 +187,7 @@ struct SkyKey {
 };
 inline SkyKey skyKey(const render::OpenSky& s, float y) {
     const double h = sky::skyHeight(s.air, y);
-    return {skyFrame(s), float(h), skyGlow(s, h), s.clouds.any() || s.highClouds.any()};
+    return {skyFrame(s, h), float(h), skyGlow(s, h), s.clouds.any() || s.highClouds.any()};
 }
 
 // One frame of work on the light of the sky. Three atlases take turns: surfaces see a blend of the older and the

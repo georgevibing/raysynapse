@@ -157,6 +157,7 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
             float u=float(i)/steps, v=float(i+1)/steps;
             airOnward(h,d,p,u*u*end,v*v*end,light,left);
         }
+        light*=skyBand(h,d);
         if(y>0.) { above+=y*(light+nightAir(through,smooth,d,h)); sumUp+=y; } // Cosine weights: what crosses a level plane.
         else {
             if(ground>0.) light+=left*sky.ground.rgb/SKY_PI*(sky.sunLight.rgb*(againGround(sky.sun.y)+skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y))
