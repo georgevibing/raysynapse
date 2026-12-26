@@ -137,9 +137,11 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
     }
     [branch] if(g.snow>0.) {
         float patch=.5*middle+.3*fine+.2*height;
-        // A dusting gathers in the pits and on the lee, two centimetres close.
-        float thick=saturate(g.snow*(60.-20.*g.melting)-patch*(1.-saturate(g.snow*25.))*1.1);
-        float lies=smoothstep(.0,.35,thick)*smoothstep(.5,.78,face.y+.25*(patch-.5)*(1.-face.y)*4.+.04*(normal.y-face.y))*saturate(open*1.3-.3*patch);
+        // A dusting gathers in the pits and on the lee, two centimetres close. Under something less has fallen, but a little
+        // of deep snow still covers a sill.
+        float fallen=g.snow*open*open;
+        float thick=saturate(fallen*(60.-20.*g.melting)-patch*(1.-saturate(fallen*25.))*1.1);
+        float lies=smoothstep(.0,.35,thick)*smoothstep(.5,.78,face.y+.25*(patch-.5)*(1.-face.y)*4.+.04*(normal.y-face.y))*saturate(open*12.-.4);
         float3 white=lerp(float3(.88,.9,.93),float3(.62,.64,.68),.7*g.melting);
         float2 soft=-bend*(.02*(1.-smoothstep(.02,.12,pixel)));
         float3 bed=normalize(lerp(face,float3(0,1,0),.35)+float3(soft.x,0.,soft.y));
