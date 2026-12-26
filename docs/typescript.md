@@ -93,7 +93,7 @@ renderer.start((seconds) => {
 console.log(renderer.inspectWeather()); // What does not go together, in plain words.
 ```
 
-[A sky with weather](open-sky.md) and [Rain, snow and wet ground](rain-and-snow.md) explain the fields. `object.weathers = false` keeps somebody indoors dry. Keys over time and moving fronts are C++ only. Change the numbers yourself instead.
+[A sky with weather](open-sky.md) and [Rain, snow and wet ground](rain-and-snow.md) explain the fields. A game from `npx raysynapse new` has fifteen finished skies in `src/skies.ts`: `show(renderer, skies.thunderstorm)`. `object.weathers = false` keeps somebody indoors dry. Keys over time and moving fronts are C++ only. Change the numbers yourself instead.
 
 ### Follow, blend and film
 

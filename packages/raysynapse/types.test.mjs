@@ -56,7 +56,7 @@ test('the starter and every recipe compile', () => {
     return file;
   });
   assert.ok(files.length > 8);
-  assert.equal(check([join(own, 'main.ts'), ...files]), '');
+  assert.equal(check([join(own, 'main.ts'), join(own, 'skies.ts'), ...files]), '');
 });
 
 test('mistakes are errors in the editor', () => {
