@@ -57,7 +57,7 @@ export async function buildScene(renderer: Renderer): Promise<Scene> {
   const rock = stone();
   for (const kind of [0, 1, 2]) {
     const one = await dress(new Build(1.5).blob([0.7, 0.45 + kind * 0.12, 0.55], (_, y) => mix(hex('#8d8a84'), hex('#66703c'), (y - 0.18) * 3), { rough: 0.32, seed: kind * 7 + 2, detail: 18 }).model(renderer, `stone ${kind}`), rock);
-    for (const { x, z, yaw, size } of scatter({ count: 16, radius: 30, gap: 2.2, seed: 20 + kind, keep: (x, z) => Math.hypot(x, z) > 4 && path(x, z) > 1.7 })) solid.push(put(one, x, z, yaw, size * (0.5 + kind * 0.35), 0.08));
+    for (const { x, z, yaw, size } of scatter({ count: 16, radius: 30, gap: 2.2, seed: 20 + kind, keep: (x, z) => Math.hypot(x, z) > 4 && path(x, z) > 1.7 })) solid.push(put(one, x, z, yaw, size * (0.5 + kind * 0.35), 0.05 * size));
   }
 
   // Lanterns along the path. The glass glows by itself, and a lamp lights the ground around it.

@@ -53,16 +53,20 @@
     // How far each thing is from what lies under it. Only what the camera is near, and never the ground itself.
     const gaps = new Map(), sunk = new Map(), add = (map, name, entry) => { if (!map.has(name)) map.set(name, []); map.get(name).push(entry); };
     const wide = (box) => Math.max(box.size[0], box.size[2]);
+    // Two trees on the same ground with one crown in the other. Not a mistake, unless one stands in the middle of the other.
+    const beside = (a, b) => b && wide(b) < 25 && Math.abs(a.low[1] - b.low[1]) < 0.5 * a.size[1] && Math.hypot(a.middle[0] - b.middle[0], a.middle[2] - b.middle[2]) > 0.15 * wide(b);
     for (const { object, name, box } of near.slice(0, 400)) {
       if (wide(box) > 25 || !object.pickable || object.opacity < 1) continue;
       const [x, , z] = box.middle, start = box.low[1] + box.size[1] / 2;
       object.pickable = false;
-      const hit = renderer.raycast([x, start, z], [0, -1, 0], 500);
+      const down = (y) => renderer.raycast([x, y, z], [0, -1, 0], 500), top = down(box.high[1]);
+      // From the middle, so that what lies inside of a thing does not count. From the top to find what is nearly buried: stones may lie half in the ground.
+      const buried = top && top.position[1] > box.low[1] + box.size[1] * 0.75 && wide(boxOf(top.object) ?? box) >= 25, hit = buried ? top : down(start);
       object.pickable = true;
       if (!hit) continue;
       const gap = box.low[1] - hit.position[1], entry = { gap: number(gap), at: list(box.middle), above: hit.object.model.name };
       if (gap > Math.max(0.03, object.model.animated ? 0.12 : 0.03)) add(gaps, name, entry);
-      else if (gap < -0.35 * box.size[1] && box.size[1] > 0.1) add(sunk, name, { ...entry, gap: number(-gap) });
+      else if (gap < -0.35 * box.size[1] && box.size[1] > 0.1 && !beside(box, boxOf(hit.object))) add(sunk, name, { ...entry, gap: number(-gap) });
     }
     const total = new Map();
     for (const { name } of things) total.set(name, (total.get(name) ?? 0) + 1);
