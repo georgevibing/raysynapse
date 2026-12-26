@@ -7,6 +7,7 @@
 #include <engine/materials/environment.hpp>
 #if __has_include(<engine/render/open-sky.hpp>)
 #define KIT_CHECK_OPEN_SKY 1
+#include <engine/render/lightning.hpp>
 #endif
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
