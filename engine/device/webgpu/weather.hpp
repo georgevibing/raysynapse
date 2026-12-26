@@ -170,7 +170,7 @@ class WeatherPass {
         if (!falling) {
             falling = make(BufferUsage::Storage, detail::dropBytes * detail::dropCapacity, "Drops");
             behind = make(BufferUsage::Storage, 16ull * detail::behindAcross * detail::behindDown, "Light behind drops");
-            const Extent3D cells{detail::veilAcross, detail::veilDown, unsigned(detail::weatherShells.size())};
+            const Extent3D cells{detail::veilAcross, detail::veilDown, detail::veilShells};
             const TextureDescriptor glow{.label = "Light of distant drops", .usage = TextureUsage::StorageBinding | TextureUsage::TextureBinding, .size = cells, .format = HDR};
             const TextureViewDescriptor all{.dimension = TextureViewDimension::e2DArray};
             shine = gpu.CreateTexture(&glow).CreateView(&all);
@@ -204,7 +204,7 @@ class WeatherPass {
                                                                 place(12, heights), place(20, frame), place(22, behind), glows})
                                    : programs.group(kinds.veil, {place(0, in.frame), normals, place(5, in.lights), place(12, heights), place(20, frame),
                                                                  place(22, behind), glows}));
-        work.DispatchWorkgroups((detail::veilAcross + 7) / 8, (detail::veilDown + 7) / 8, unsigned(detail::weatherShells.size()));
+        work.DispatchWorkgroups((detail::veilAcross + 7) / 8, (detail::veilDown + 7) / 8, detail::veilShells);
         work.End();
         const std::array entries{place(20, frame), place(21, falling), seen, glows, BindGroupEntry{.binding = 25, .sampler = smooth}};
         const BindGroupDescriptor inputs{.layout = shown, .entryCount = entries.size(), .entries = entries.data()};

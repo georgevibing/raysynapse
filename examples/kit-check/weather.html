@@ -26,6 +26,19 @@ window.ready = (async () => {
         if (!drawn || window.errors.length) throw Error(window.errors.splice(0).join('\n') || window.said());
         return JSON.parse(window.said());
     };
+    // Milliseconds of a frame while the graphics card has no pause, over `count` frames from `frame` on.
+    window.race = async (settings, frame, count) => {
+        const some = 4;
+        await gpu.queue.onSubmittedWorkDone();
+        const from = performance.now(), waiting = [];
+        for (let k = 0; k < count; ++k) {
+            if (!mod.ccall('drawWeather', 'number', ['string', 'number'], [settings, frame + k])) throw Error(window.said());
+            waiting.push(gpu.queue.onSubmittedWorkDone());
+            if (waiting.length > some) await waiting.shift();
+        }
+        await Promise.all(waiting);
+        return (performance.now() - from) / count;
+    };
     if (timed) {
         const MOST = 512;
         const stamps = gpu.createQuerySet({type: 'timestamp', count: MOST});

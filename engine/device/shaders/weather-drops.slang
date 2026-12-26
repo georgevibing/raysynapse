@@ -26,18 +26,18 @@ struct DropFrame {
     float4 levels[2*DROP_LEVELS]; // Metres of the box, drops in it, the first one, 0. Then the metres at which they come and go.
     float4 axis;            // Unit way of what falls as the camera sees it, both moving. w: rows of the shells that went by.
     float4 side;            // Unit axis across it. w: columns around.
-    float4 shells;          // Metres of a row, half the way while the shutter is open, 1 where the froxels hold the lamps, drops in a cubic metre.
+    float4 shells;          // Metres of a row, half the way while the shutter is open, 0, drops in a cubic metre.
     float4 around[4];       // Light from all around as a mean and one slope for each axis.
     float4 ambient;         // Light that comes from everywhere alike, exposed. w: scale that exposes `around`.
 };
 [[vk::binding(20,0)]] ConstantBuffer<DropFrame> drops : register(b2);
 
 // Behind the drops that are followed lie five shells around the line along which things fall. Each stands for all that
-// falls between two distances. A share of that shows as streaks in cells that slide along the shell, and the rest is
-// even: it belongs to the weather in the air. See detail::weatherShells.
+// falls between two distances: streaks in cells that slide along the shell, which run together with the distance. See
+// detail::weatherShells.
 static const uint VEIL_SHELLS=5u, VEIL_ACROSS=96u, VEIL_DOWN=54u;
 static const float VEIL_EDGE[6]={4.4,7.,11.,18.,30.,50.};
-static const float VEIL_SHARE[5]={1.,.9,.75,.55,.35};
+static const float VEIL_CONTRAST[5]={1.,.95,.8,.6,.4};
 float veilRadius(uint i) { return sqrt(VEIL_EDGE[i]*VEIL_EDGE[i+1u]); }
 // The way through a place in the picture. Its length for each metre along the view, then the unit way.
 float veilRay(float2 uv,out float3 ray) {
@@ -86,7 +86,7 @@ float3 dropLight(float3 p,float3 seen,bool flake) {
     // A drop gathers the light of nearly the whole half of the world behind it, a flake that of all around it.
     if(flake) light=.225*(around+dropAround(-way))+.45*dropAround(float3(0,1,0));
     else light=.47*(around+dropAround(way));
-    light+=dropLights(p,way,uv*drops.screen.xy,seen.z,flake?.5:.75,1.);
+    light+=dropLights(p,way,uv*drops.screen.xy,seen.z,flake?.5:.75);
     return min(light*drops.clock.z,60000.);
 }
 #ifdef VEIL_LIGHT
@@ -103,11 +103,9 @@ void csVeil(uint3 id:SV_DispatchThreadID) {
     if(flake) light=.225*(around+dropAround(-ray))+.45*dropAround(float3(0,1,0));
     else light=.47*(around+dropAround(ray));
     float open=0.;
-    // The froxels light the rest of the drops too. Without them these take the light of the lamps for all.
-    float lamps=drops.shells.z>0.?1.:1./VEIL_SHARE[id.z];
     [unroll] for(uint k=0u;k<2u;++k) {
         float3 p=drops.eye.xyz+ray*(away+(k==0u?-.45:.45)*half);
-        light+=.5*dropLights(p,ray,uv*drops.screen.xy,dot(p-drops.eye.xyz,drops.forward.xyz),flake?.5:.75,lamps);
+        light+=.5*dropLights(p,ray,uv*drops.screen.xy,dot(p-drops.eye.xyz,drops.forward.xyz),flake?.5:.75);
         open+=.5*dropOpen(p);
     }
     // Gusts carry more of it here and less there.
@@ -360,7 +358,7 @@ float4 psVeil(float4 position:SV_Position):SV_Target0 {
         uint more=windMix(h);
         float there=lerp(VEIL_EDGE[i],VEIL_EDGE[i+1u],float(more&255u)*(1./255.))/out1, clear=saturate(2.*(reach-there)+.5);
         if(clear<=0.) continue;
-        float thick=loss*(VEIL_EDGE[i+1u]-VEIL_EDGE[i])/out1*VEIL_SHARE[i];
+        float thick=loss*(VEIL_EDGE[i+1u]-VEIL_EDGE[i])/out1;
         float busy=1.-exp(-drops.shells.w*(VEIL_EDGE[i+1u]-VEIL_EDGE[i])*column*row);
         float wide=min(max(size*(.6+.8*r.y),.7*pixel),.22*column), half=min(run*(flake?1.:.6+.8*float((more>>8u)&255u)*(1./255.)),.5*row-wide);
         float2 place=float2((a-first-.5-.5*(r.x-.5))*column,(v-cell-.5)*row-(r.y-.5)*(row-2.*(half+wide)));
@@ -368,7 +366,7 @@ float4 psVeil(float4 position:SV_Position):SV_Target0 {
         float covers=busy*wide*(1.4222*half+.916*wide)/(column*row);
         float shape=float((more>>16u)&1023u)*(1./1023.)<busy?dropShape(place,wide,half)*strength/max(1e-4,covers):0.;
         float4 lit=veilLight.SampleLevel(linearClamp,float3(uv,float(i)),0.);
-        float hides=min(.8,thick*lerp(1.,shape,sharp)*lit.a)*clear;
+        float hides=min(.8,thick*lerp(1.,shape,sharp*VEIL_CONTRAST[i])*lit.a)*clear;
         light+=left*hides*lit.rgb;
         left*=1.-hides;
     }

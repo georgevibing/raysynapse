@@ -31,7 +31,7 @@ void csShelter(uint3 id:SV_DispatchThreadID) {
 float dropOpen(float3 p);
 float3 dropGround(float2 xz);
 float3 dropAround(float3 n);
-float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g,float lamps);
+float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g);
 #endif
 #include "weather-drops.slang"
 #ifdef DROPS_COMPUTE
@@ -49,7 +49,7 @@ float3 dropAround(float3 n) {
     return max(0.,drops.around[0].rgb+drops.around[1].rgb*n.x+drops.around[2].rgb*n.y+drops.around[3].rgb*n.z)*drops.ambient.w+drops.ambient.rgb;
 }
 // Sun and lamps on their way through a drop toward the eye.
-float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g,float lamps) {
+float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g) {
     float3 sun=airSun(), sum=0.;
     [branch] if(any(sun>0.)) sum=singleScatter(sun*fogSun(p),0.,1.,1.,dot(way,frame.direction.xyz),g);
     float3 d=frame.pointPosition.xyz-p;
@@ -61,7 +61,7 @@ float3 dropLights(float3 p,float3 way,float2 pixel,float z,float g,float lamps) 
         sum+=singleScatter(frame.pointIntensity.rgb*shadow/max(.05,dot(d,d)),0.,1.,1.,dot(way,normalize(d)),g);
     }
     // The lists follow the picture of the scene, which can be smaller than what is shown.
-    sum+=lamps*fogLights(p,way,1.,g,pixel*drops.screen.zw*frame.screen.xy,z);
+    sum+=fogLights(p,way,1.,g,pixel*drops.screen.zw*frame.screen.xy,z);
     return sum*frame.reserved[1].x;
 }
 #endif

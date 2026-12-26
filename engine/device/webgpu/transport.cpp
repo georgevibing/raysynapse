@@ -3057,7 +3057,6 @@ fn gone(p: vec3<f32>) -> f32 {
             auto plan = packet.weather.drops;
             const float gain = uniforms.reserved[1].x;
             plan.frame.ambient = {exposed.ambient * gain, gain * (opened ? uniforms.reserved[0].w : effects.environmentScale)};
-            plan.frame.shells.z = fogged ? 1.f : 0.f;
             for (unsigned i = 0; hasEnvironment && i < 4; ++i)
                 plan.frame.around[i] = {skyAround[i], 0};
             webgpu::WeatherPass::Lights in{.frame = frame, .lights = localData, .pageTable = pageTable, .normals = sun.normals.view, .pageCompare = pageCompare};

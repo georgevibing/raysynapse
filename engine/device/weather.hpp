@@ -71,7 +71,7 @@ struct WeatherTrack {
 // The air
 
 // Metres from the eye over which streaks give way to rain in the air.
-inline constexpr glm::vec2 streaksEnd{5, 54};
+inline constexpr glm::vec2 streaksEnd{47, 53};
 // Visibility down to which the air of an open sky holds the haze itself. Its slices are too coarse for more.
 inline constexpr float skyVisibility = 6000;
 
@@ -166,12 +166,10 @@ struct DropLevel {
 };
 inline constexpr std::array<DropLevel, dropLevels> dropBoxes{{{3, 4000, {.35f, .6f, 1.4f, 1.9f}},
                                                               {8, 10000, {1.4f, 1.9f, 3.8f, 5}}}};
-// Beyond them the picture draws what falls in shells around the camera, each for all between two distances. `share` of it
-// shows as streaks and the air holds the rest, evenly. VEIL_EDGE and VEIL_SHARE.
-struct WeatherShell {
-    float from, to, share;
-};
-inline constexpr std::array<WeatherShell, 5> weatherShells{{{4.4f, 7, 1}, {7, 11, .9f}, {11, 18, .75f}, {18, 30, .55f}, {30, 50, .35f}}};
+// Beyond them the picture draws what falls in shells around the camera, each for all between two of these distances.
+// From the last one on the air holds it. VEIL_EDGE.
+inline constexpr std::array veilEdges{4.4f, 7.f, 11.f, 18.f, 30.f, 50.f};
+inline constexpr unsigned veilShells = unsigned(veilEdges.size()) - 1;
 inline constexpr unsigned veilAcross = 96, veilDown = 54; // Cells of their light.
 inline constexpr double veilRows = 4096;                  // After which they count from zero again.
 // What the shells of a view remember: rows that went by, a direction across the fall and the last speed of the camera.
@@ -204,7 +202,7 @@ struct alignas(16) DropFrame {
     std::array<glm::vec4, 2 * dropLevels> levels; // Metres of the box, drops in it, the first one, 0. Then its fades.
     glm::vec4 axis;                // Unit way of what falls as the camera sees it, both moving. w: rows of the shells that went by.
     glm::vec4 side;                // Unit axis across it. w: columns around.
-    glm::vec4 shells;              // Metres of a row, half the way while the shutter is open, 1 where the froxels hold the lamps, drops in a cubic metre.
+    glm::vec4 shells;              // Metres of a row, half the way while the shutter is open, 0, drops in a cubic metre.
     std::array<glm::vec4, 4> around; // Light from all around as a mean and one slope for each axis.
     glm::vec4 ambient;             // Light that comes from everywhere alike, exposed. w: scale that exposes `around`.
 };

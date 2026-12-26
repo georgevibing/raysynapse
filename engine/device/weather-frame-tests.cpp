@@ -120,19 +120,14 @@ void drops() {
 }
 // Near drops, shells and the air hold all of the rain together, and none of it twice.
 void veil() {
-    double last = weather::windTile; // Drops that are followed end where the first shell begins.
-    last = .5 * (detail::dropBoxes.back().fades.z + detail::dropBoxes.back().fades.w);
-    double sum = last;
-    for (const auto& shell : detail::weatherShells) {
-        near(shell.from, last, .01, "shells meet");
-        sum += shell.share * (shell.to - shell.from);
-        last = shell.to;
-    }
+    // Drops that are followed end where the first shell begins.
+    near(.5 * (detail::dropBoxes.back().fades.z + detail::dropBoxes.back().fades.w), detail::veilEdges.front(), .01, "drops and shells meet");
+    const double sum = detail::veilEdges.back();
     const Weather w{.precipitation = 10};
     const auto n = weather::derive(w);
     const auto f = detail::weatherAir(w, n, true, nullptr);
     for (const double far : {60., 200., 1000.})
-        near(detail::weatherDepths(f, 2, 0, 0, far).y / n.rain + sum, far, .5, "rain as far as " + std::to_string(far));
+        near(detail::weatherDepths(f, 2, 0, 0, far).y / n.rain + sum, far, .1, "rain as far as " + std::to_string(far));
     // A moment looks alike whether it was played or sought, and a camera that runs tilts the streaks.
     const Perspective camera{.eye = {0, 2, 0}, .forward = {0, 0, -1}, .fovY = 1, .aspect = 1.5f, .nearClip = .1f, .farClip = 500};
     Weather at{.precipitation = 10, .wind = {3, 1}, .seconds = 100};
