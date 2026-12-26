@@ -298,16 +298,18 @@ float4 psDrop(DropVertex i):SV_Target0 {
     if(clear<=0.) discard;
     float hides=0.;
     [branch] if((i.kind&0x10000u)!=0u) {
-        // A handful of droplets on their way up and down again.
+        // A handful of droplets on their way up and down again, over a breath of spray.
         float t=i.shape.z, wide=max(.0016,.8*drops.eye.w*i.shape.w), part=saturate(.0016/wide);
         // First a thin crown opens.
         float2 crown=float2(.007+.25*t,.004+.35*t*saturate(1.-t*12.)), at=float2(abs(i.place.x),i.place.y);
         float2 rim=saturate((crown+wide-at)/(2.*wide));
         hides+=.35*saturate(1.-t*13.)*rim.x*rim.y*saturate(at.y/wide+1.)*(.4+.6*saturate(at.x/crown.x));
+        float2 spray=float2(i.place.x,i.place.y-.012)/(.012+.35*t);
+        hides+=.1*saturate(1.-dot(spray,spray))*saturate(1.-t*9.);
         [loop] for(uint k=0u;k<7u;++k) {
             uint h=windMix((i.kind&0xffffu)*16u+k);
             float2 v=float2((float(h&255u)*(1./255.)-.5)*.7,.3+float((h>>8u)&255u)*(.75/255.));
-            float2 p=float2(v.x*t,v.y*t-4.9*t*t), step0=float2(v.x,v.y-9.8*t)*(.5*drops.forward.w), d=i.place-p;
+            float2 p=float2(v.x*t,v.y*t-4.9*t*t), step0=float2(v.x,v.y-9.8*t)*(.2*drops.forward.w), d=i.place-p;
             if(p.y<0.) continue;
             d-=step0*clamp(dot(d,step0)/max(1e-9,dot(step0,step0)),-1.,1.);
             float r=saturate(1.-dot(d,d)/(wide*wide));
@@ -339,15 +341,14 @@ float4 psVeil(float4 position:SV_Position):SV_Target0 {
     float stretch=veilRay(uv,ray), reach=behind>0.?behind*stretch:1e9;
     float up=dot(ray,drops.axis.xyz), out1=sqrt(max(1e-4,1.-up*up));
     float around=atan2(dot(ray,cross(drops.axis.xyz,drops.side.xyz)),dot(ray,drops.side.xyz))*(.5/3.14159265)+.5;
-    // Where columns run together there is nothing to tell apart.
-    float columns=drops.side.w, sharp=saturate(.5*(6.2831853*out1*stretch/(columns*drops.eye.w)-1.5));
     bool flake=drops.snow.y>.5;
     float loss=drops.rain.x+drops.snow.x, size=flake?.5*drops.snow.z:.0008, row=drops.shells.x, run=drops.shells.y;
     float3 light=0;
     float left=1.;
     [loop] for(uint i=0u;i<VEIL_SHELLS;++i) {
         if(VEIL_EDGE[i]/out1>reach+1.) break;
-        float radius=veilRadius(i), column=6.2831853*radius/columns, pixel=drops.eye.w*radius/(out1*stretch);
+        // Flakes nearby are few and large.
+        float columns=drops.side.w*(flake && i<2u?.25*float(i+1u):1.), radius=veilRadius(i), column=6.2831853*radius/columns, pixel=drops.eye.w*radius/(out1*stretch);
         float a=(around+float(i)*.137)*columns, first=floor(a);
         uint own=windMix((uint(int(first))%uint(columns))*0x9e3779b9u+i*0x85ebca6bu+0x51u);
         // Each column falls at its own speed, in steps that come round when the rows are counted from zero again.
@@ -358,15 +359,19 @@ float4 psVeil(float4 position:SV_Position):SV_Target0 {
         uint more=windMix(h);
         float there=lerp(VEIL_EDGE[i],VEIL_EDGE[i+1u],float(more&255u)*(1./255.))/out1, clear=saturate(2.*(reach-there)+.5);
         if(clear<=0.) continue;
-        float thick=loss*(VEIL_EDGE[i+1u]-VEIL_EDGE[i])/out1;
+        // Where columns run together there is nothing to tell apart.
+        float sharp=VEIL_CONTRAST[i]*saturate(.5*(column/pixel-1.5)), thick=loss*(VEIL_EDGE[i+1u]-VEIL_EDGE[i])/out1;
         float busy=1.-exp(-drops.shells.w*(VEIL_EDGE[i+1u]-VEIL_EDGE[i])*column*row);
-        float wide=min(max(size*(.6+.8*r.y),.7*pixel),.22*column), half=min(run*(flake?1.:.6+.8*float((more>>8u)&255u)*(1./255.)),.5*row-wide);
-        float2 place=float2((a-first-.5-.5*(r.x-.5))*column,(v-cell-.5)*row-(r.y-.5)*(row-2.*(half+wide)));
+        float wide=min(max(size*(flake?.5+1.3*r.y*r.y:.6+.8*r.y),.7*pixel),.22*column), half=min(run*(flake?1.:.6+.8*float((more>>8u)&255u)*(1./255.)),.5*row-wide);
+        if(flake && i<2u) wide=clamp((.6+.6*r.y)*sqrt(1.36*thick*column*row),wide,.3*column);
+        float2 place=float2((a-first-.5)*column-(r.x-.5)*(column-2.*wide),(v-cell-.5)*row-(r.y-.5)*(row-2.*(half+wide)));
         float strength=flake?.6+.8*r.z:.25+3.*r.z*r.z*r.z;
-        float covers=busy*wide*(1.4222*half+.916*wide)/(column*row);
+        // One can hide no more than all. What it cannot stand for is spread evenly.
+        float covers=busy*wide*(1.4222*half+.916*wide)/(column*row), most=thick*strength/max(1e-4,covers);
+        sharp*=min(1.,.8/max(1e-4,most));
         float shape=float((more>>16u)&1023u)*(1./1023.)<busy?dropShape(place,wide,half)*strength/max(1e-4,covers):0.;
         float4 lit=veilLight.SampleLevel(linearClamp,float3(uv,float(i)),0.);
-        float hides=min(.8,thick*lerp(1.,shape,sharp*VEIL_CONTRAST[i])*lit.a)*clear;
+        float hides=min(.8,thick*lerp(1.,shape,sharp)*lit.a)*clear;
         light+=left*hides*lit.rgb;
         left*=1.-hides;
     }

@@ -18,7 +18,7 @@ namespace engine::gpu {
 struct WeatherLook {
     float brightness = 1;  // Light of drops and flakes near the camera. 1 is real. [0, 16].
     float veil = 3;        // How much more rain shows, near and far, than it does to the eye. 1 is real rain, which is faint up to 20 mm/h. Films use large drops, as 3 does. Snow needs none. [0, 16].
-    float shutter = .025f; // Seconds that a drop leaves its streak. Longer draws longer and fainter ones. [0.0005, 0.1].
+    float shutter = .025f; // Seconds that a drop leaves its streak. Longer draws longer and fainter ones. Flakes take .4 of it. [0.0005, 0.1].
     float detail = 1;      // Share of the near drops that are drawn. Fewer stand for more each. 0 leaves rain to the air alone. [0, 1].
     bool splashes = true;  // Where drops land.
     bool operator==(const WeatherLook&) const = default;
@@ -228,8 +228,9 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
     f.eye = {now.eye, 2 * half.y / float(pixels.y)};
     f.right = {now.right / half.x, half.x};
     f.up = {now.up / half.y, half.y};
-    f.forward = {now.forward, look.shutter};
-    f.pastEye = {was.eye, moved ? float(std::min(4., look.shutter / step)) : 0.f};
+    const float shutter = look.shutter * (1 - .6f * n.snowFraction);
+    f.forward = {now.forward, shutter};
+    f.pastEye = {was.eye, moved ? float(std::min(4., shutter / step)) : 0.f};
     f.pastRight = {glm::normalize(was.right), 0};
     f.pastUp = {glm::normalize(was.up), 0};
     f.pastForward = {was.forward, 0};
@@ -262,7 +263,7 @@ inline DropPlan dropPlan(const render::Weather& w, const render::WeatherNumbers&
     if (glm::dot(side, side) < .01f)
         side = glm::cross(axis, std::abs(axis.z) < .9f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0));
     plan.veil.side = glm::normalize(side);
-    const float run = speed * look.shutter, row = snow > .5 ? std::max(.1f, 2 * run + 6 * f.snow.z) : std::max(.1f, 2.4f * run);
+    const float run = speed * shutter, row = snow > .5 ? std::max(.1f, 2 * run + 6 * f.snow.z) : std::max(.1f, 2.4f * run);
     const double rows = veil && last ? veil->rows + speed * step / row : speed * w.seconds / row;
     plan.veil.rows = rows - veilRows * std::floor(rows / veilRows);
     f.axis = {axis, float(plan.veil.rows)};

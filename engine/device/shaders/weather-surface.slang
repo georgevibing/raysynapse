@@ -14,7 +14,8 @@ void weatherSurface(inout Surface s,inout Instance a,float3 p,float3 face,float2
     float open=1.;
     [branch] if(airHas(AIR_SHELTER)) open=shelterOpen(shelterRead(airPart(AIR_SHELTER)),p+face*.15,.1);
     GroundCover c=groundCover(groundRead(airPart(AIR_GROUND)),s.base.rgb,s.rough,s.metal,s.n,face,p,
-                              surfaceRelief(s.base.rgb,tint,uv),pixel,open);
+                              surfaceRelief(s.base.rgb,tint,uv),pixel,open,
+                              unit(unit(frame.eyeTime.xyz-p)+unit(frame.direction.xyz)));
     s.base.rgb=c.base;
     s.rough=c.rough;
     s.metal=c.metal;

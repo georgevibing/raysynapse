@@ -60,8 +60,9 @@ struct GroundCover {
     float snow;  // Share of snow.
 };
 // `face` is the normal without the bumps, `height` the height within the material in [0, 1] or .5, `pixel` the metres
-// that a pixel covers there, `open` the share that rain and snow reach. All of it leaves the surface as it was in dry weather.
-GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3 normal,float3 face,float3 p,float height,float pixel,float open) {
+// that a pixel covers there, `open` the share that rain and snow reach. `halfway` is the unit way between those to the eye
+// and to the sun, for crystals in the snow that shine, or 0. All of it leaves the surface as it was in dry weather.
+GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3 normal,float3 face,float3 p,float height,float pixel,float open,float3 halfway=0.) {
     GroundCover c;
     c.base=base; c.rough=rough; c.metal=metal; c.normal=normal; c.water=c.snow=0.;
     float3 up=normalize(float3(-g.lean.x,1.,-g.lean.y));
@@ -124,16 +125,14 @@ GroundCover groundCover(GroundState g,float3 base,float rough,float metal,float3
         c.normal=normalize(lerp(c.normal,bed,lies));
         c.water*=1.-lies;
         c.snow=lies;
-        // Here and there a crystal faces the light like a small mirror. A cell holds about one pixel at any distance.
-        [branch] if(lies>.5 && pixel<.02 && g.melting<.8) {
-            float size=exp2(ceil(log2(max(.0008,pixel))));
+        // Crystals lie every way. The few that mirror the sun into the eye sparkle, others with each step. A pixel
+        // holds one to four cells at any distance.
+        [branch] if(lies>.5 && pixel<.02 && g.melting<.8 && halfway.y>.3) {
+            float size=exp2(floor(log2(max(.0006,.7*pixel))));
             float2 cell=floor(p.xz/size);
             uint h=windMix(uint(int(cell.x))*0x9e3779b9u+uint(int(cell.y))*0x85ebca6bu+uint(int(log2(size)+40.)));
-            if((h&255u)<6u) {
-                float a=float((h>>8u)&255u)*(6.2831853/255.), r=float(h>>16u)*(.75/65535.);
-                c.normal=normalize(c.normal+r*float3(cos(a),0.,sin(a)));
-                c.rough=.16;
-            }
+            float a=float(h&0xffffu)*(6.2831853/65535.), y=float(h>>16u)*(1./65535.), r=sqrt(1.-y*y);
+            if(dot(float3(r*cos(a),y,r*sin(a)),halfway)>.998) { c.normal=halfway; c.rough=.3; }
         }
     }
     return c;
