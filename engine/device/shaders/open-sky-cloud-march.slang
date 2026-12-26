@@ -95,13 +95,13 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
         return;
     }
     float c=dot(d,lamp.toLight.xyz);
-    float peak=cloudPeak(c), wide=cloudWide(c);
+    CloudLook look=cloudLook(c);
     float foot=length(sky.up.xyz)*2.*sky.screen.w*lamp.rebuilt.z*sky.screen.x*sky.screen.z; // Width of a rebuilt pixel at one kilometre.
     float2 l=cloudLevels();
     uint2 grainAt=uint2(pixel);
     float grain=cloudGrain(grainAt,0.);
     float left=1., t=span.x, first=-1., weights=0., places=0., glow=0.;
-    float3 light=0; float shareBelow=0.;
+    float3 light=0, behind=0;
     int steps=int(lamp.march.x), live=int(lamp.march.w);
     [loop] for(int i=0;i<steps;++i) {
         if(t>=span.y || left<.01) break;
@@ -115,7 +115,7 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
         there=skyHeight(h,d.y,s);
         p=float3(sky.eye.x*.001+d.x*s,there,sky.eye.z*.001+d.z*s);
         CloudHere here=cloudAt(p,max(foot*s,.001));
-        float loss=here.loss*smoothstep(range,.8*range,s);
+        float loss=here.loss*CLOUD_TURNED*smoothstep(range,.8*range,s);
         if(loss>.01) {
             float opaque=1.-exp(-loss*ds);
             // Light comes from the front of a thick step. Stand where it does.
@@ -127,15 +127,15 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
             [loop] for(int k=0;k<live;++k) { // Sections toward the light, each longer than the last.
                 float long=size*(k==0 ? 1. : k==1 ? 2.5 : k==2 ? 5. : 9.);
                 float3 a=q+lamp.toLight.xyz*(at+.5*long);
-                deep+=cloudAt(a,max(foot*s,.5*long)).loss*long; at+=long;
+                deep+=cloudAt(a,max(foot*s,.5*long)).loss*CLOUD_TURNED*long; at+=long;
             }
             float4 beyond=cloudDepths(depths,q+lamp.toLight.xyz*at), around=cloudDepths(depths,q);
             float own=deep+beyond.x, all=max(own,beyond.x+beyond.y);
             float k=saturate((there-l.x)/(l.y-l.x));
             float tilt=clamp(((sky.ground.w+h)*lamp.toLight.y+s*c)/(sky.ground.w+there),-1.,1.);
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,there,tilt,lamp.toLight.w)*beyond.w;
-            float spread=cloudFluence(own,all,here.kind,abs(tilt))*cloudLeaving(all,c)/(4.*SKY_PI);
-            float3 source=beam*((peak+wide)*exp(-.5*own)+spread);
+            float3 source=beam*cloudGlow(look,own,all,here.kind,abs(tilt));
+            behind=beam;
             source+=lerp(lerp(skylightAt(2,k),skylightAt(1,k),beyond.w),skylightAt(0,k),around.z);
             light+=left*opaque*source;
             float w=left*opaque; weights+=w; places+=w*s;
@@ -145,6 +145,7 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
     }
     // A ray that ran out of light early lets nothing through.
     left=left<.01 ? 0. : (left-.01)/.99;
+    light+=behind*cloudPeak(c)*left*(1.-left);
     float place=weights>0. ? places/weights : span.x;
     if(weights>0.) {
         float3 air, open; airBefore(h,d,place,air,open);

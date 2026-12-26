@@ -12,10 +12,10 @@
 struct CloudLamp {
     float4 toLight;   // Unit, toward the sun, or toward the moon while it gives more light. w: radius of its disc.
     float4 power;     // Its illuminance above the air. w: 1 without what the light volume held before.
-    float4 place[3];  // Light volume, one level each: middle x and z in the frame of the drifting air, width, 0.
+    float4 place[3];  // Light volume, one level each. xy: add to the air frame for the texels of the level. z: its width.
     float4 block;     // First texel x, y, z of the block that this frame renews. w: its level.
     float4 shadow;    // Map of cloud shadow: middle x and z of the scene, width, height of its plane.
-    float4 part;      // First row of the map that this frame renews, texels across, 0, 0.
+    float4 part;      // First row of the map that this frame renews, texels across, x and z of the camera in the air frame.
     float4 march;     // Longest step count, factor on the length of a step, range in kilometres, live steps to the light.
     float4 trace;     // Traced pixels across and down, place of the sample in its pixel.
     float4 rebuilt;   // Rebuilt pixels across and down, share of the picture that a rebuilt pixel is wide, 0.
@@ -27,49 +27,63 @@ struct CloudLamp {
 static const int DEPTHS_WIDE=128, DEPTHS_HIGH=32, DEPTHS_LEVELS=3, DEPTHS_BLOCK=32;
 static const float OWN_WINDOW=1.6; // Cloud farther than this along the light shades as another cloud does.
 
-// Scattering of droplets 20 micrometres wide, per steradian: a narrow peak and a wide part, after Jendersie and
-// d'Eon, "An approximate Mie scattering function for fog and cloud rendering", 2023. c is 1 looking at the light.
+// Half of what droplets scatter goes on within two degrees, as if nothing had happened. So only the other half counts
+// as loss, for the light on its way in and for the picture behind on its way out. All depths here leave it out.
+static const float CLOUD_TURNED=.498;
+// The narrow half, seen around the light through thin cloud. c is 1 looking at the light. Per steradian.
 float cloudPeak(float c) {
-    const float g=.97;
+    const float g=.98;
     float k=1.+g*g-2.*g*c;
-    return .502*(1.-g*g)/(4.*SKY_PI*k*sqrt(k));
+    return (1.-g*g)/(4.*SKY_PI*k*sqrt(k));
 }
-float cloudWide(float c) {
-    const float g=.5938, a=27.1;
-    float k=1.+g*g-2.*g*c;
-    return .498*(1.-g*g)/(4.*SKY_PI*k*sqrt(k))*(1.+a*c*c)/(1.+a*(1.+2.*g*g)/3.);
+// What a view direction fixes: the other half for droplets 20 micrometres wide, after Jendersie and d'Eon, "An
+// approximate Mie scattering function for fog and cloud rendering", 2023, then the same after a second turn.
+struct CloudLook { float once, twice, along; };
+CloudLook cloudLook(float c) {
+    const float g=.5938, a=27.1, q=.584;
+    float k=1.+g*g-2.*g*c, m=1.+q*q-2.*q*c;
+    CloudLook o;
+    o.once=(1.-g*g)/(4.*SKY_PI*k*sqrt(k))*(1.+a*c*c)/(1.+a*(1.+2.*g*g)/3.);
+    o.twice=(1.-q*q)/(4.*SKY_PI*m*sqrt(m));
+    o.along=.5+.5*c;
+    return o;
 }
-// Light that has scattered many times, as fluence for a unit of illuminance. `deep`: optical depth toward the light,
+// Light that a place in a cloud sends toward the eye, for a unit of illuminance. `deep`: depth toward the light,
 // `all`: through the whole cloud on the same line, `heap`: 1 for a lone cloud, 0 for a wide sheet, `slope`: sine of
-// the height of the light. Fitted to traced photons: light builds up over the first depths, which darkens edges, and
-// falls in a straight line to the far side, which darkens bases.
-float cloudFluence(float deep,float all,float heap,float slope) {
+// the height of the light. Fitted to photons traced through balls and sheets from very thin to very thick, seen from
+// every side. Light that has turned many times builds up over the first depths, which darkens edges, and falls to the
+// far side, which darkens bases.
+float cloudGlow(CloudLook look,float deep,float all,float heap,float slope) {
     all=max(all,deep);
-    float lone=2.94*all/(all+2.45)*(1.-.95*exp(-deep/1.78))*pow(max(0.,1.-deep/(all+4.17)),1.63);
-    // A sheet takes light over its area, so a low sun lights it less.
-    float s=max(.02,slope), v=deep*s, w=all*s;
-    float wide=1.70*s*(1.+1.9*s)*w/(w+3.53)*(1.-.81*exp(-v/1.62))*max(0.,1.-v/(w+4.42));
+    float lone=0., wide=0., near=exp(-deep);
+    if(heap>0.) {
+        float many=8.5*all/(all+1.87)*sqrt(1.-exp(-deep/2.6))*pow(max(0.,1.-deep/(all+13.7)),4.);
+        float side=.55*all/(all+6.5);
+        lone=near*(look.once+.38*deep*look.twice)+many*lerp(side,.98,pow(look.along,4.6))/(4.*SKY_PI);
+    }
+    if(heap<1.) {
+        // A sheet takes light over its area, so a low sun lights it less.
+        float s=max(.02,slope), v=deep*s, w=all*s;
+        float many=1.41*s*(1.+.85*s)*w/(w+2.08)*pow(1.-exp(-v/1.72),.445)*max(0.,1.-v/(w+1.51));
+        float side=2.93*w/(w+2.8);
+        wide=near*(look.once+1.4*deep*look.twice)+many*lerp(side,4.4,pow(look.along,1.7))/(4.*SKY_PI);
+    }
     return lerp(wide,lone,heap);
 }
-// How bright that light leaves toward the eye, against an even glow.
-float cloudLeaving(float all,float c) {
-    float f=.5+.5*c;
-    return 1.9*lerp(all/(all+10.),1.,f*f);
-}
 // Share of the light from above in what reaches a place from above and from below.
-float cloudOpen(float up,float down) { return (down+4.4)/(up+down+8.8); }
+float cloudOpen(float up,float down) { return (down+2.8)/(up+down+5.6); }
 
 // The light volume: x own depth toward the light, y own depth away from it, z cloudOpen, w what other clouds leave.
-float3 depthsPlace(float3 q,int level,out float edge) {
+float3 depthsPlace(float3 air,int level,out float edge) {
     float wide=lamp.place[level].z;
-    float2 off=abs(q.xz-lamp.place[level].xy)/wide;
+    float2 off=abs(air.xz-lamp.part.zw)/wide;
     edge=saturate((.485-max(off.x,off.y))*12.);
     float2 l=cloudLevels();
-    float k=clamp((q.y+cloudAnchor().y-l.x)/(l.y-l.x)*DEPTHS_HIGH,.5,DEPTHS_HIGH-.5);
-    return float3(q.xz/wide,(k+level*DEPTHS_HIGH)/(DEPTHS_HIGH*DEPTHS_LEVELS));
+    float k=clamp((air.y-l.x)/(l.y-l.x)*DEPTHS_HIGH,.5,DEPTHS_HIGH-.5);
+    return float3((air.xz+lamp.place[level].xy)/wide,(k+level*DEPTHS_HIGH)/(DEPTHS_HIGH*DEPTHS_LEVELS));
 }
 float4 cloudDepths(Texture3D<float4> depths,float3 p) {
-    float3 q=p-cloudAnchor();
+    float3 q=p+cloudAnchor();
     float4 sum=0; float left=1.;
     [loop] for(int k=0;k<DEPTHS_LEVELS;++k) {
         float edge; float3 at=depthsPlace(q,k,edge);
@@ -88,7 +102,7 @@ float cloudShade(Texture2D<float4> shadow,float3 p) {
     float edge=saturate(12.*(.5-max(abs(uv.x),abs(uv.y))));
     if(edge<=0.) return 1.;
     float4 s=shadow.SampleLevel(wrap,uv+.5,0);
-    float inside=p.y<s.x ? exp(-.5*min(s.z,s.y*(s.x-p.y)*length(way))) : 1.;
+    float inside=p.y<s.x ? exp(-min(s.z,s.y*(s.x-p.y)*length(way))) : 1.;
     return lerp(1.,max(s.w,inside),edge);
 }
 
@@ -149,13 +163,13 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
 void csCloudDepths(uint3 id:SV_DispatchThreadID) {
     int level=int(lamp.block.w); float4 grid=lamp.place[level];
     float voxel=grid.z/DEPTHS_WIDE; float2 l=cloudLevels(); float tall=(l.y-l.x)/DEPTHS_HIGH;
-    // The texel holds the place nearest to the middle of the level that falls on it.
-    float2 cell=lamp.block.xy+id.xy+.5, middle=grid.xy/voxel;
-    cell+=DEPTHS_WIDE*round((middle-cell)/DEPTHS_WIDE);
-    float3 base=float3(cell.x*voxel,0,cell.y*voxel)+cloudAnchor(); base.y=l.x;
+    // The texel holds the place nearest to the camera that falls on it.
+    float2 air=(lamp.block.xy+id.xy+.5)*voxel-grid.xy;
+    air+=grid.z*round((lamp.part.zw-air)/grid.z);
+    float3 base=float3(air.x,0,air.y)-cloudAnchor(); base.y=l.x;
     float down[DEPTHS_HIGH]; float sum=0.;
     [loop] for(int k=0;k<DEPTHS_HIGH;++k) {
-        float d=cloudCoarse(base+float3(0,(k+.5)*tall,0))*tall;
+        float d=cloudCoarse(base+float3(0,(k+.5)*tall,0))*CLOUD_TURNED*tall;
         down[k]=sum+.5*d; sum+=d;
     }
     float3 way=lamp.toLight.xyz;
@@ -168,24 +182,24 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID) {
             float a=float(i)/steps, b=float(i+1)/steps; a*=a*OWN_WINDOW, b*=b*OWN_WINDOW;
             float s=.5*(a+b), near=smoothstep(OWN_WINDOW,.5*OWN_WINDOW,s);
             float rise=s*s/(2.*sky.ground.w);
-            float d=cloudCoarse(p+way*s+float3(0,rise,0))*(b-a);
+            float d=cloudCoarse(p+way*s+float3(0,rise,0))*CLOUD_TURNED*(b-a);
             own+=d*near; other+=d*(1.-near);
-            away+=cloudCoarse(p-way*s)*(b-a)*near;
+            away+=cloudCoarse(p-way*s)*CLOUD_TURNED*(b-a)*near;
         }
-        float share=exp(-.5*other);
+        float share=exp(-other);
         if(lamp.power.w>0.) { // Nothing to build on: go all the way now.
             float far=0.; const int more=14;
             [loop] for(int i=0;i<more;++i) {
                 float a=float(i)/more, b=float(i+1)/more; a=OWN_WINDOW+a*a*30., b=OWN_WINDOW+b*b*30.;
                 float s=.5*(a+b); float3 q=p+way*s; q.y+=s*s/(2.*sky.ground.w);
                 if(q.y>l.y+.05) break;
-                far+=cloudCoarse(q)*(b-a);
+                far+=cloudCoarse(q)*CLOUD_TURNED*(b-a);
             }
-            share*=exp(-.5*far);
+            share*=exp(-far);
         } else {
             float3 q=p+way*OWN_WINDOW; q.y+=OWN_WINDOW*OWN_WINDOW/(2.*sky.ground.w);
-            float2 off=abs(q.xz-cloudAnchor().xz-lamp.place[2].xy);
-            if(q.y<l.y+.05 && max(off.x,off.y)<.48*lamp.place[2].z) { float4 there=cloudDepths(depths,q); share*=there.w*exp(-.5*there.x); }
+            float2 off=abs(q.xz+cloudAnchor().xz-lamp.part.zw);
+            if(q.y<l.y+.05 && max(off.x,off.y)<.48*lamp.place[2].z) { float4 there=cloudDepths(depths,q); share*=there.w*exp(-there.x); }
         }
         depthsOut.Store(int3(id.xy,k),float4(min(own,6e4),min(away,6e4),cloudOpen(sum-down[k],down[k]),share));
     }
@@ -207,10 +221,10 @@ void csCloudShadow(uint3 id:SV_DispatchThreadID) {
     [loop] for(int i=0;i<steps;++i) {
         float y=l.y-(i+.5)*dy;
         float3 p=float3(q.x,y,q.y); p.xz+=way.xz*(y-lamp.shadow.w);
-        float d=cloudCoarse(p)*longer;
-        first+=d*y; second+=exp(-.5*sum)*(1.-exp(-.5*d))*y; sum+=d;
+        float d=cloudCoarse(p)*CLOUD_TURNED*longer;
+        first+=d*y; second+=exp(-sum)*(1.-exp(-d))*y; sum+=d;
     }
-    float left=exp(-.5*sum), mean=sum>0. ? second/max(1e-5,1.-left) : l.x;
+    float left=exp(-sum), mean=sum>0. ? second/max(1e-5,1.-left) : l.x;
     float middle=sum>0. ? first/sum : l.x;
     // Light fades over the way from twice the distance to the mean place where it is lost.
     float top=min(l.y,mean+max(.03,mean-middle+.03));
