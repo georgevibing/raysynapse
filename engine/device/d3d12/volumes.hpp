@@ -314,7 +314,7 @@ class VolumePass {
     }
 
     // Takes the light from everywhere from 12 bytes of a buffer, a copy source. After step() and before shine().
-    void around(Context& context, List& list, const detail::VolumeFrame& frame, const Inputs& in, ID3D12Resource& light, UINT64 at) {
+    void around(Context& context, List& list, const detail::VolumeFrame& frame, const Inputs& in, ID3D12Resource& everywhere, UINT64 at) {
         auto& from = *uploads.at(in.owner).Get();
         const auto base = from.GetGPUVirtualAddress();
         if (!views || views->GetDesc().Width < frame.jobs.size() * VIEW) {
@@ -327,7 +327,7 @@ class VolumePass {
         flush(list);
         for (std::size_t j = 0; j < frame.jobs.size(); ++j) {
             list.CopyBufferRegion(views.Get(), j * VIEW, &from, addresses[j].view - base, sizeof(detail::VolumeView));
-            list.CopyBufferRegion(views.Get(), j * VIEW + offsetof(detail::VolumeView, ambient), &light, at, 12);
+            list.CopyBufferRegion(views.Get(), j * VIEW + offsetof(detail::VolumeView, ambient), &everywhere, at, 12);
             addresses[j].view = views->GetGPUVirtualAddress() + j * VIEW;
         }
         barrier(views.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);

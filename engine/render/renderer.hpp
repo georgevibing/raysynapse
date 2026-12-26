@@ -65,6 +65,9 @@ struct DrawStyle {
     // Opens where it hides one of gpu::Effects::cutaways from the camera, such as a roof above a hero. Its
     // shadow and its reflection stay whole. Keep it set: a change draws its shadows again.
     bool cutaway = false;
+    // Rain wets it and snow lies on it where gpu::Effects::weather says so and nothing keeps them off. Clear it for
+    // what the weather never reaches, such as somebody indoors, and for water. See docs/weather.md.
+    bool weathers = true;
     // This draw moves, turns or changes its shape while the rest of the place stands still. With
     // Quality::movingShadows its shadow is drawn again without the place around it. Skinned draws and
     // those whose shader moves their vertices count as moving without it. Leave it set while the draw
@@ -131,14 +134,17 @@ struct ScenePolicy {
 namespace detail {
 // What the programs read beside a draw's emission. The size holds its light layers and a value below
 // zero keeps out reflections of the picture. No layer at all is a half, so that the sign survives. The bit
-// above the layers marks DrawStyle::cutaway and the next one a draw that changes its shape, such as a skinned body.
-[[nodiscard]] inline float packLayers(std::uint32_t layers, bool reflects, bool cutaway = false, bool bends = false) {
+// above the layers marks DrawStyle::cutaway, the next one a draw that changes its shape, such as a skinned body, and
+// the third one a draw that rain and snow leave alone.
+[[nodiscard]] inline float packLayers(std::uint32_t layers, bool reflects, bool cutaway = false, bool bends = false,
+                                      bool weathers = true) {
     const float size = (layers ? float(layers) : .5f) + (cutaway ? float(lights::LAYERS + 1) : 0.f) +
-                       (bends ? 2 * float(lights::LAYERS + 1) : 0.f);
+                       (bends ? 2 * float(lights::LAYERS + 1) : 0.f) + (weathers ? 0.f : 4 * float(lights::LAYERS + 1));
     return reflects ? size : -size;
 }
 [[nodiscard]] inline bool packedCutaway(float word) { return std::uint32_t(std::abs(word)) & (lights::LAYERS + 1); }
 [[nodiscard]] inline bool packedBends(float word) { return std::uint32_t(std::abs(word)) & (2 * (lights::LAYERS + 1)); }
+[[nodiscard]] inline bool packedWeathers(float word) { return !(std::uint32_t(std::abs(word)) & (4 * (lights::LAYERS + 1))); }
 
 inline void validate(const ViewInput& input) {
     if (!input.width || !input.height || !input.period || !(input.jitterScale > 0 && input.jitterScale <= 1) ||
@@ -506,7 +512,7 @@ class Renderer {
             if (style.outline > OUTLINES)
                 throw std::invalid_argument("DrawStyle::outline of " + m.name + " must be 0 to 7");
             const auto emission = glm::vec4(style.emissive, detail::packLayers(style.layers, style.reflects, style.cutaway,
-                                                                                  id >= scene.deform.firstDraw));
+                                                                                  id >= scene.deform.firstDraw, style.weathers));
             auto surface = m.surfaceFactors();
             surface.w *= style.cutoffScale;
             // Below zero no sample is cut. It tells the reflection passes that the surface blends.
