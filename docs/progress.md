@@ -2,6 +2,25 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Do no work that a view does not show
+
+26 December 2026 · [Sun shadows](sun-shadows.md), [Loading](loading.md#limits), [Cutaways](cutaways.md) · Direct3D 12 · RTX 4090, processor with 24 threads
+
+**Outcome.** Three things take less time, and no picture changes. A view with `Effects::shadows` off no longer looks at every object that could cast one. The UASTC textures of a new `Pipeline` are transcoded on up to 16 threads. A changed `DrawStyle::cutaway` or `DrawStyle::layers` no longer draws the shadows of an object with a surface shader again.
+
+**Time.**
+
+| What | Before | After |
+|---|---:|---:|
+| 24 megapixels from UASTC to BC7 | 294 ms | 42 ms |
+| Processor, a small target without shadows in a scene of about 5,400 objects, five views | 2.1 to 2.5 ms | 1.2 to 1.6 ms |
+
+**Checks.** `kit-check --views` has a new setup in which a window with cascades stands beside a target without shadows, 126 pictures in all. `--marks` covers the cutaways, 108 pictures. Every picture is the same byte for byte before and after, except in the two setups with light probes. There 35 pictures differ by one step of 255 in at most 489 pixels. Two runs of the unchanged version differ in 35 pictures too, by the same step in at most 168 pixels. The unit tests compare the table of a view without shadows with the one that a full build writes, follow a caster that moves while nobody looks, and take textures in any order, with little room and with a broken one among them.
+
+**Looked at and left.** The pass over all casters takes 0.12 µs for each object, half a millisecond for 4,096. It could be quicker, but it is subtle and the graphics card set the pace wherever it was measured.
+
+**Not drawn.** The browser. Two of the three changes are in code that both backends share, and their unit tests run without a device. Transcoding in a browser stays as it was.
+
 ## Write surface shaders in TypeScript
 
 26 December 2026 · [Surface shaders](shaders.md#use-it-in-typescript), [recipes](typescript-recipes.md#water-that-shows-its-ground) · Chromium WebGPU · MacBook Air M5 · [How it works](engineering/how-it-works.md#your-own-shaders)

@@ -3,10 +3,16 @@
 
 #include <algorithm>
 #include <bit>
+#include <condition_variable>
 #include <cstring>
+#include <exception>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #ifdef ENGINE_BASIS_TRANSCODER
 #include <basisu_transcoder.h>
@@ -185,6 +191,117 @@ ResolvedTexture resolveTexture(const Texture& source, CompressionSupport support
                                 render::formatName(source.format) +
                                 ": rebuild with ENGINE_BASIS_TRANSCODER=ON");
 #endif
+}
+
+struct TexturesAhead::State {
+    enum class Step : std::uint8_t { open, claimed, ready, taken };
+    struct Slot {
+        Step step = Step::taken;
+        ResolvedTexture result;
+        std::exception_ptr error;
+    };
+    std::span<const Texture> textures;
+    CompressionSupport support;
+    std::string_view path;
+    std::size_t limit = 0;
+
+    std::mutex mutex;
+    std::condition_variable room, done; // For the threads and for take().
+    std::vector<Slot> slots;            // Only of what the threads may take is one open.
+    std::size_t next = 0, held = 0;     // held: bytes of what they claimed and nobody took yet.
+    bool stop = false;
+    std::vector<std::thread> threads;
+
+    // No format it turns into is larger than four times its blocks. Close enough for a limit.
+    [[nodiscard]] std::size_t size(std::size_t i) const {
+        return textures[i].bytes.size() * ((support.bc || support.astc) && !support.forceUncompressed ? 1 : 4);
+    }
+    void work() {
+        std::unique_lock lock(mutex);
+        for (;;) {
+            room.wait(lock, [&] {
+                while (next < slots.size() && slots[next].step != Step::open)
+                    ++next;
+                return stop || next == slots.size() || !held || held + size(next) <= limit;
+            });
+            if (stop || next == slots.size())
+                return;
+            const auto i = next++;
+            slots[i].step = Step::claimed;
+            held += size(i);
+            lock.unlock();
+            ResolvedTexture result;
+            std::exception_ptr error;
+            try {
+                result = resolveTexture(textures[i], support, path);
+            } catch (...) {
+                error = std::current_exception();
+            }
+            lock.lock();
+            slots[i].result = std::move(result), slots[i].error = error, slots[i].step = Step::ready;
+            done.notify_all();
+        }
+    }
+};
+
+TexturesAhead::TexturesAhead(std::span<const Texture> textures, CompressionSupport support, std::string_view path,
+                             std::size_t waiting)
+    : state(std::make_unique<State>()) {
+    auto& s = *state;
+    s.textures = textures, s.support = support, s.path = path, s.limit = waiting;
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    const auto universal = std::size_t(std::ranges::count_if(textures, [](const auto& t) { return render::isUniversalFormat(t.format); }));
+    const auto count = (std::min)({universal, std::size_t((std::max)(std::thread::hardware_concurrency(), 1u) - 1), std::size_t(16)});
+    if (universal < 2 || !count)
+        return;
+    s.slots.resize(textures.size());
+    for (std::size_t i = 0; i < textures.size(); ++i)
+        if (render::isUniversalFormat(textures[i].format))
+            s.slots[i].step = State::Step::open;
+    s.threads.reserve(count); // So that only the system can refuse one.
+    try {
+        for (std::size_t i = 0; i < count; ++i)
+            s.threads.emplace_back([&s] { s.work(); });
+    } catch (const std::system_error&) {
+        // The system gives no more. Those that run are enough, and take() does what none of them began.
+    }
+#endif
+}
+
+TexturesAhead::~TexturesAhead() {
+    {
+        const std::lock_guard lock(state->mutex);
+        state->stop = true;
+    }
+    state->room.notify_all();
+    for (auto& thread : state->threads)
+        thread.join();
+}
+
+ResolvedTexture TexturesAhead::take(std::size_t index) {
+    using Step = State::Step;
+    auto& s = *state;
+    if (index >= s.textures.size())
+        throw std::out_of_range("Texture");
+    if (index < s.slots.size()) {
+        std::unique_lock lock(s.mutex);
+        auto& slot = s.slots[index];
+        if (slot.step == Step::open) // Nobody has begun. The caller does it, and need not wait for room.
+            slot.step = Step::taken;
+        else if (slot.step != Step::taken) {
+            s.done.wait(lock, [&] { return slot.step == Step::ready; });
+            slot.step = Step::taken;
+            s.held -= s.size(index);
+            auto result = std::move(slot.result);
+            const auto error = std::exchange(slot.error, nullptr);
+            lock.unlock();
+            s.room.notify_all();
+            if (error)
+                std::rethrow_exception(error);
+            return result;
+        }
+    }
+    return resolveTexture(s.textures[index], s.support, s.path);
 }
 } // namespace engine::gpu::detail
 

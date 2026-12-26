@@ -21,8 +21,9 @@ using bakedcheck::width, bakedcheck::height;
 using gpu::Hud;
 
 // starter is what the starter's High level asks for, with pages for the window's cascades alone.
-enum class Setup { plain, cascades, looks, bounce, grid, starter };
-inline constexpr const char* setups[]{"plain", "cascades", "looks", "bounce", "grid", "starter"};
+// unshadowed is cascades with a target that turns its own shadows off.
+enum class Setup { plain, cascades, looks, bounce, grid, starter, unshadowed };
+inline constexpr const char* setups[]{"plain", "cascades", "looks", "bounce", "grid", "starter", "unshadowed"};
 enum class Role { alone, beside, swapped };
 inline constexpr const char* roles[]{"alone", "beside", "swapped"};
 
@@ -148,6 +149,7 @@ inline View standView(Setup setup, unsigned frame, unsigned w, unsigned h) {
         v.effects.indirect = 1, v.effects.diffuseLight = gpu::DiffuseLight::probes;
     if (setup == Setup::grid)
         v.effects.indirect = 1, v.effects.diffuseLight = gpu::DiffuseLight::shared;
+    v.effects.shadows = setup != Setup::unshadowed;
     return v;
 }
 
@@ -159,7 +161,7 @@ struct Session {
     static gpu::Quality quality(Setup setup, const World& world) {
         gpu::Quality q{.photometric = true};
         q.skinning = world.stage.skinning();
-        if (setup == Setup::cascades)
+        if (setup == Setup::cascades || setup == Setup::unshadowed)
             q.shadowPages = 10, q.pageSize = 1024, q.movingShadows = true, q.sceneSamples = 4;
         if (setup == Setup::looks)
             q.outputPass = q.bloomPyramid = q.ambientOcclusion = q.screenReflections = true, q.fogTile = 16, q.outlineSamples = 4;
@@ -188,7 +190,7 @@ struct Session {
              .outer = .7f, .inner = .4f},
             {.position = stand + glm::vec3(1.2f, 1.9f, 1.4f), .range = 5, .intensity = {2, 3, 5}}};
         pipeline->setLights(lamps);
-        if (which == Setup::cascades) {
+        if (which == Setup::cascades || which == Setup::unshadowed) {
             pipeline->setShadowPages({.lights = {0}, .divisions = 1});
             pipeline->setSunCascades(3, 24);
         }

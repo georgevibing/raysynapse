@@ -21,7 +21,7 @@ Then say what may open. With [Stage](stage.md):
 stage.cutaway(roof, true); // Once, when the roof is placed.
 ```
 
-Without Stage, set `style.cutaway = true` for its draws in the `configure` of your draw policy. Leave the mark in place: each change of it draws the shadows of that object again.
+Without Stage, set `style.cutaway = true` for its draws in the `configure` of your draw policy.
 
 ### Choose what opens
 

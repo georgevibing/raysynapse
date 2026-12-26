@@ -457,6 +457,7 @@ class Set {
     void select(const Perspective& camera, glm::vec3 toSun, float distance, Readers readers,
                 std::span<const detail::Projection> faces);
     void schedule(bool cache, bool all, bool keep);
+    void header(uint32_t divisions, float bias, size_t sources);
 
   public:
     // `keepStill` asks for a second layer for each page, and for the steps of Still. A page in which only
@@ -500,6 +501,10 @@ class Set {
                std::span<const lights::Light> sources, glm::vec3 toSun, glm::vec3 point, glm::vec3 focus,
                float extent, const FrameView& view, const Perspective* camera = nullptr, uint32_t viewId = 0,
                Readers readers = Readers::anywhere);
+    // In place of build() for a view that shows no shadow: a table without any source and nothing to draw. It
+    // does not look at the casters. What changed meanwhile is found by the next build(), which compares with
+    // the last one, and pages that are still right are not drawn again.
+    void rest(uint32_t count, uint32_t pageSize, std::span<const lights::Light> sources);
 };
 namespace detail {
 inline bool finite(glm::vec3 v) {
@@ -618,7 +623,8 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
                                   d.indexCount, m.albedo,    m.doubleSided,
                                   lobes::shadowStrength(m.lobes.transmission, inst.surface.y) == 0, state.revision,
                                   m.shader,     host(inst.inverseTranspose[3]), host(inst.base),
-                                  host(inst.emissive), host(inst.surface), host(inst.detail),
+                                  // Its fourth number holds light layers and cutaways, which no shadow reads.
+                                  host({glm::vec3(inst.emissive), 0}), host(inst.surface), host(inst.detail),
                                   m.shader >= 0 ? m.normal : 0, m.shader >= 0 ? m.orm : 0,
                                   levelled ? 0 : state.firstIndex, levelled ? 0 : state.indexCount,
                                   levelled ? state.levels.data() : nullptr,
@@ -996,6 +1002,30 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
     info.bytes = uint32_t(table.size() * 4);
 }
 
+inline void Set::header(uint32_t divisions, float bias, size_t sources) {
+    table.assign(detail::HEADER + sources, 0);
+    table[0] = size;
+    table[1] = divisions;
+    table[2] = std::bit_cast<uint32_t>(bias);
+    table[3] = size - 2 * GUARD;
+    table[6] = uint32_t(sources);
+    table[7] = detail::FACE + (divisions == 1 ? 0 : divisions * divisions);
+}
+
+inline void Set::rest(uint32_t count, uint32_t pageSize, std::span<const lights::Light> sources) {
+    const Options none;
+    validate(count, pageSize, none);
+    lights::validate(sources);
+    if (size != pageSize || count != slots.size())
+        reset();
+    size = pageSize;
+    slots.resize(count);
+    info = {};
+    pending.clear();
+    changes.clear();
+    header(none.divisions, none.bias, sources.size());
+}
+
 inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options, const Scene& scene,
                        std::span<const Instance> instances, std::span<const State> states,
                        std::span<const lights::Light> sources, glm::vec3 toSun, glm::vec3 point,
@@ -1037,13 +1067,7 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
     pending.clear();
     changes.clear();
     selection = {};
-    table.assign(HEADER + sources.size(), 0);
-    table[0] = size;
-    table[1] = divisions;
-    table[2] = std::bit_cast<uint32_t>(options.bias);
-    table[3] = size - 2 * GUARD;
-    table[6] = uint32_t(sources.size());
-    table[7] = FACE + (divisions == 1 ? 0 : divisions * divisions);
+    header(divisions, options.bias, sources.size());
     if (options.directional) {
         if (!finite(toSun) || !(glm::length(toSun) > 1.e-6f) || !finite(focus) ||
             !(extent >= .001f && std::isfinite(extent)))
