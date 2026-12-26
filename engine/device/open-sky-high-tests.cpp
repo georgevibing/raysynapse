@@ -182,8 +182,13 @@ void rain() {
     r.humidity = 0;
     expect(std::isfinite(gpu::rainFrame(r, 0, {}).lean.z), "no division by nothing");
     const auto a = gpu::rainFrame(r, 1e9, {1e9, -1e9}), b = gpu::rainFrame(r, 1e9 + 1, {1e9 + 10, -1e9});
-    expect(a.streaks.x >= 0 && a.streaks.x <= 64 && a.streaks.y >= 0 && a.streaks.y <= 64, "drift within one repeat");
-    expect(std::abs(b.streaks.x - a.streaks.x - .01f) < 1e-4f && std::abs(b.streaks.z - a.streaks.z - .001f) < 1e-4f, "small steps after years");
+    expect(a.streaks.x >= 0 && a.streaks.x <= 2048 && a.streaks.y >= 0 && a.streaks.y <= 2048, "drift within one repeat");
+    // The shader looks at the noise at these scales, and it repeats after 256 cells.
+    for (double scale : {1., .125, 4., .5})
+        expect(std::fmod(scale * gpu::rainRepeats, 256) == 0, "no jump where the drift wraps");
+    expect(std::abs(b.streaks.x - a.streaks.x - .01f) < 3e-4f && std::abs(b.streaks.z - a.streaks.z - .001f) < 3e-4f, "small steps after years");
+    r.any = false;
+    expect(gpu::rainFrame(r, 0, {}).streaks.w == 0, "off when nothing falls");
 }
 } // namespace
 

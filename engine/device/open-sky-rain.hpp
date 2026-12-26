@@ -9,7 +9,7 @@ struct RainFrame { // Mirrors RainFrame in open-sky-rain.slang.
     glm::vec4 lean{0}, streaks{0};
 };
 static_assert(sizeof(RainFrame) == 32);
-inline constexpr double rainRepeats = 64; // Kilometres.
+inline constexpr double rainRepeats = 2048; // Kilometres.
 
 // What it looks like from far away, in the units of a weather report.
 struct RainFall {
@@ -19,6 +19,7 @@ struct RainFall {
     float speed = 6.5f;     // Metres a second that it falls: rain 4 to 9, snow about 1.
     float humidity = .85f;  // Of the air below the clouds. In dry air rain ends before it reaches the ground. [0, 1].
     float snow = 0;         // Share of it that is snow.
+    bool any = true;        // Something falls somewhere. The shaders skip all of it otherwise.
 };
 // seconds: time of the sky. drift: metres that the clouds have moved.
 [[nodiscard]] inline RainFrame rainFrame(const RainFall& r, double seconds, glm::dvec2 drift) {
@@ -30,7 +31,7 @@ struct RainFall {
     const double humidity = std::clamp(double(r.humidity), .05, 1.), dries = (1 - humidity) / humidity;
     const auto wrap = [](double v) { return float(v - rainRepeats * std::floor(v / rainRepeats)); };
     f.lean = {glm::vec2(behind), float(dries), std::clamp(r.snow, 0.f, 1.f)};
-    f.streaks = {wrap(drift.x / 1000), wrap(drift.y / 1000), wrap(seconds * speed / 1000), 1};
+    f.streaks = {wrap(drift.x / 1000), wrap(drift.y / 1000), wrap(seconds * speed / 1000), r.any ? 1.f : 0.f};
     return f;
 }
 } // namespace engine::gpu::detail
