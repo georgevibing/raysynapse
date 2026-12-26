@@ -222,7 +222,8 @@ struct ReflectionConstants {
     glm::vec4 eye{0};      // xyz previous eye in metres, w 1 / previous pre-exposure.
     glm::vec4 forward{0};  // xyz previous forward, w frame index for the step dither.
     glm::vec4 limits{0};   // x strength (0 = no source), y max distance m, z thickness m, w max roughness.
-    glm::vec4 march{0};    // x steps, y refinements, z edge fade, w pyramid levels.
+    glm::vec4 march{0};    // x steps, y refinements, negative while water lies on surfaces, z edge fade,
+                           // w pyramid levels.
     glm::vec4 currentEye{0};     // w 1 for an orthographic camera.
     glm::vec4 currentForward{0};
     glm::uvec4 viewport{0}; // xy active scene dimensions, zw output dimensions.
@@ -295,7 +296,8 @@ inline ReflectionHit reflectionMarch(glm::vec3 origin, glm::vec3 direction, cons
     const float pixels = std::max(std::abs(delta.x), std::abs(delta.y)) * sEnd;
     if (!(pixels >= 1) || !(sEnd > 0))
         return none;
-    const auto steps = unsigned(c.march.x), refinements = unsigned(c.march.y);
+    const auto steps = std::min(unsigned(c.march.x), unsigned(std::ceil(pixels))), // Never two in one pixel.
+               refinements = unsigned(std::abs(c.march.y));
     // Start a pixel and a half out so the ray leaves the texel it starts in.
     const float s0 = std::min(sEnd, 1.5f / pixels * sEnd);
     const float stride = (sEnd - s0) / float(steps);
