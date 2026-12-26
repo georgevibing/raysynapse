@@ -294,6 +294,9 @@ int main(int argc, char** argv) try {
         try {
             const Settings settings(line.substr(bar + 1));
             const int frames = int(settings("frames", 24));
+            do // What draws clouds is made in the background.
+                check.draw(settings, 0);
+            while (check.pipeline->openSkyState().cloudsComing);
             for (int k = 0; k < frames; ++k)
                 check.draw(settings, k);
             check.pipeline->capture(out / (name + ".png"));

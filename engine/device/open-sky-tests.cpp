@@ -428,6 +428,12 @@ void clouds() {
         work.plan(slot, sky, camera, in);
         const auto fault = skyListFault(work.clouds.list, gpu::detail::clouds::programs, work.clouds.items, CLOUD_GIVEN);
         expect(fault.empty(), "list of cloud passes: " + fault);
+        for (const auto& p : work.clouds.list.before)
+            if (p.program == CLOUD_MAKE_NEAR || p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_HIGH) {
+                CloudFrame shape;
+                std::memcpy(&shape, work.clouds.list.constants.data() + p.uses[0].id, sizeof(shape));
+                expect(shape.matter.x == 90, "maps hold clouds that have grown, also while they grow");
+            }
     };
     const auto memory = [&] {
         std::uint64_t sum = 0;

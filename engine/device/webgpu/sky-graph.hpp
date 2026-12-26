@@ -18,7 +18,8 @@ class SkyGraph {
         gpu = device;
         programs = list;
         count = given;
-        builder.begin(device, true);
+        wanted = false;
+        code.clear();
         kinds.clear();
         runs.assign(list.size(), {});
         images.clear();
@@ -36,13 +37,23 @@ class SkyGraph {
             kinds.push_back(kind);
         }
         for (std::size_t i = 0; i < list.size(); ++i)
-            builder.add(runs[i], list[i].name, load(list[i].name), kinds[i], list[i].entry);
+            code.push_back(load(list[i].name));
         wgpu::SamplerDescriptor desc{.magFilter = wgpu::FilterMode::Linear, .minFilter = wgpu::FilterMode::Linear, .mipmapFilter = wgpu::MipmapFilterMode::Linear};
         smooth = gpu.CreateSampler(&desc);
         desc.addressModeU = desc.addressModeV = desc.addressModeW = wgpu::AddressMode::Repeat;
         wrap = gpu.CreateSampler(&desc);
     }
-    [[nodiscard]] bool ready() { return ready_ = ready_ || (count && builder.arrived()); }
+    // Has the programs compiled in the background, the first time that something needs them. Whether they are there.
+    [[nodiscard]] bool want() {
+        if (!wanted) {
+            wanted = true;
+            builder.begin(gpu, true);
+            for (std::size_t i = 0; i < programs.size(); ++i)
+                builder.add(runs[i], programs[i].name, code[i], kinds[i], programs[i].entry);
+            code.clear();
+        }
+        return ready_ = ready_ || builder.arrived();
+    }
     // Why they will never be ready. Empty while there is hope.
     [[nodiscard]] std::string fault() const { return builder.fault(); }
     [[nodiscard]] std::uint64_t memory() const { return bytes; }
@@ -195,6 +206,8 @@ class SkyGraph {
     std::span<const gpu::detail::SkyProgram> programs;
     std::vector<ComputeKind> kinds;
     std::vector<wgpu::ComputePipeline> runs;
+    std::vector<wgpu::ShaderModule> code; // Until they are wanted.
+    bool wanted = false;
     std::vector<Image> images;
     wgpu::Buffer constants;
     wgpu::Sampler smooth, wrap;

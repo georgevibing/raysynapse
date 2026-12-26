@@ -1291,6 +1291,7 @@ void Pipeline::checkShaders(const render::Scene& scene) const {
 
 Lighting Pipeline::skyLighting(const Lighting& given, const Effects& effects, float eye, unsigned target) {
     activeSky.asked = activeSky.tier = effects.openSky.tier;
+    activeSky.reason.clear();
     if (!effects.openSky.enabled()) {
         activeSky.light = {};
         return given;
