@@ -294,12 +294,17 @@ CloudHere cloudAt(float3 p,float width) {
         o.fold+=.7*crowd*lump;
     }
     o.fold=saturate(.5+1.4*o.fold);
-    // Where a cloud grows its edge is a surface. Where it dissolves, and a little at its base, wisps reach far in, and
-    // each of them has an edge of its own.
+    // Where a cloud grows, at its top, the edge is a surface. Its sides thin out in strands over some tens of metres.
+    // Where it dissolves, and a little at its base, wisps reach far in, and each of them has an edge of its own.
     soft=lerp(soft,.6*stormy.y,vast);
     float torn=saturate(1.3*soft+.35*(1.-smoothstep(0.,.08,up))*inner);
-    float dense=saturate(-o.gap/(cloud.matter.z+width));
-    float body=saturate(.25-gap/.14), thin=saturate((body-curl*.95)/.3);
+    float grows=lerp(smoothstep(.45,.8,up/max(.1,column.y-column.x))*(1.-smoothstep(.1,.5,soft)),1.-stormy.y,vast), thins=.08*(1.-grows)*smoothstep(0.,.06,air.y-column.x);
+    float shed=soft*high.y; // Layers shed no shreds.
+    float reaches=.14*(lerp(.25,.5,shed)-curl*lerp(.95,1.35,shed)); // How far outside wisps begin.
+    float thin=saturate((reaches-gap)/(.14*.3));
+    o.gap-=thins*(.3-curl); // Mostly inward, so a cloud keeps its size.
+    float dense=saturate(-o.gap/(cloud.matter.z+width+thins));
+    o.gap=lerp(o.gap,min(o.gap,gap-reaches),torn); // The march goes by it, so it is the way to the first thin cloud.
     float loss=cloudDense(up,soft)*lerp(dense,thin,torn);
     if(loss>o.loss) { o.loss=loss; o.kind=high.y; }
     o.inside=max(o.inside,saturate(-gap/.25)); o.rain=high.w; o.gap=min(o.gap,anvil);
@@ -312,9 +317,9 @@ float cloudCoarse(float3 p) {
     float2 stormy=cloudStormy(air); float vast=saturate(2.*stormy.x-1.);
     float gap=cloudGap(air)-.04*vast, ice=0.; // The billows of a storm make it larger.
     if(cloud.reach.w>0. && air.y>cloud.reach.w-CLOUD_ANVIL) { float thick=cloudHighAt(air.xz).x; ice=lerp(.75,1.,smoothstep(.7,1.6,thick))*cloud.rain.y*smoothstep(0.,.9,thick)*saturate(-cloudAnvil(air,thick)/.35); }
-    if(gap>.076) return ice;
+    if(gap>.069) return ice;
     float4 column=cloudFarAt(air.xz);
-    return max(ice,cloudDense(max(0.,air.y-column.x),lerp(column.w,.6*stormy.y,vast))*saturate(.38-gap/.2));
+    return max(ice,cloudDense(max(0.,air.y-column.x),lerp(column.w,.6*stormy.y,vast))*saturate(.345-gap/.2));
 }
 // Falling water at a place of the scene, millimetres an hour, and the height of the base above it.
 float cloudRain(float2 place) { return cloudHighAt(place+cloud.place.xy).w; }
