@@ -142,9 +142,9 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
         }
     }
     // Rays of a group wait for each other. So there is one loop and one look at the clouds in it, and every ray does
-    // with it what it needs next: a jump, a step toward a cloud, its front, a step inside, or a look toward the light.
-    const int JUMP=0, NEAR=1, FRONT=2, INSIDE=3, SUN=4;
-    int state=JUMP, k=0;
+    // with it what it needs next: a step toward a cloud, its front, a step inside, or a look toward the light.
+    const int OUTSIDE=0, FRONT=1, INSIDE=2, SUN=3;
+    int state=OUTSIDE, k=0;
     float2 before=0, inner=0; // The last place outside and how far the surface was from it, and the first inside.
     float3 q=0; float s=0., w=0., gapAt=0., rawAt=0., deep=0., at=0., fine=0., middle=0., longer=0.;
     const float grows=live<4 ? 3. : 2.;
@@ -161,15 +161,11 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             s=t;
             if(state==FRONT) { s=lerp(before.x,inner.x,clamp(before.y/(before.y-inner.y),.15,.85)); width=max(foot*s,.001); }
             else if(state==INSIDE) { ds=min(cloudStride(t)*(2.-left),span.y-t); s=t+min(.5*ds,.025); width=max(foot*s,.001)/max(left,.2); }
-            else if(state==NEAR) ++used; // A jump is always safe, so only looks close to a cloud count.
             p=cloudOn(h,eye,d,s);
         }
         float3 air=p+anchor;
-        CloudNearby about=cloudNearby(air,s,way,state==JUMP); float gap=about.gap;
-        if(state==JUMP) {
-            if(about.reach>max(.5*ds,.05)) { before=float2(t,about.reach); t+=max(about.reach,least); } else state=NEAR;
-            continue;
-        }
+        CloudNearby about=cloudNearby(air,s,way,state==OUTSIDE); float gap=about.gap;
+        if(state==OUTSIDE && about.reach>max(.5*ds,.05)) { before=float2(t,about.reach); t+=max(about.reach,least); continue; }
         if(state==SUN && k==live) {
             state=INSIDE;
             // Light wanders some 200 metres inside a cloud, so what is smaller shades softly and only a whole cloud has a
@@ -201,13 +197,13 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
             if(state!=SUN && s<way.ice.x) here.gap=min(here.gap,max(.01,way.ice.x-s)); // No step across a thin end.
             else if(state==SUN || s<way.ice.y) cloudIce(air,width,here);
         }
-        if(state==NEAR) {
+        if(state==OUTSIDE) {
             if(here.loss>.02) {
                 inner=float2(t,min(here.gap,-.0005)); k=0;
                 state=before.y>0. ? FRONT : INSIDE;
             } else {
+                if(.8*here.gap<ds) ++used; // Only looks that hold a ray up count.
                 before=float2(t,here.gap); t+=max(least,.8*here.gap);
-                if(here.gap>=min(.3,.96*cloud.near[0].w)) state=JUMP;
             }
         } else if(state==FRONT) {
             // Close in on the front with all its detail. A straight line between the two places would paint rings.
@@ -216,7 +212,7 @@ CloudRay cloudTrace(float h,float2 eye,float3 d,float2 span,float foot,int steps
         } else if(state==INSIDE) {
             float loss=here.loss*CLOUD_TURNED*smoothstep(range,.8*range,s);
             t+=ds;
-            if(loss<=.01) { if(here.gap>ds) { state=NEAR; before=0; } continue; }
+            if(loss<=.01) { if(here.gap>ds) { state=OUTSIDE; before=0; } continue; }
             float opaque=1.-exp(-loss*ds);
             if(weights<=0.) first=s;
             w=left*opaque; weights+=w; places+=w*s;
@@ -286,6 +282,10 @@ void cloudsBeyond(inout CloudRay o,float h,float2 eye,float3 d,float reach) {
 }
 #endif
 
+// Which frame a ray is of, in the last lane of tracePlaces. 0 stands for land in front of all clouds. A frame may leave out
+// rays: what the last ray there found stays, and only a ray of this frame counts as new.
+float cloudStamp() { return 1.+float(uint(sky.clock.z)&63u); }
+
 #ifdef MARCH
 [[vk::binding(15,0)]] Texture2D<float> cover : register(t10);
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> traceOut : register(u0);
@@ -325,8 +325,8 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
     bool closes=reach>.8*lamp.march.z && far*stretch>lamp.march.z;
     if((span.y<=span.x || far*stretch<span.x) && wet.y<=wet.x && !closes) {
         traceOut.Store(id.xy,float4(0,0,0,1));
-        // The last lane says that nothing is known here, or that there is no cloud to know.
-        tracePlacesOut.Store(id.xy,float4(lamp.march.z,1e4,0,span.y>span.x ? 0. : 1.));
+        // The last lane says that nothing is known here, or when a ray found no cloud.
+        tracePlacesOut.Store(id.xy,float4(lamp.march.z,1e4,0,span.y>span.x ? 0. : cloudStamp()));
         return;
     }
     // Width of a rebuilt pixel at one kilometre.
@@ -339,7 +339,7 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint membe
     CloudRay o=cloudTrace(h,eye,d,span,foot,int(lamp.march.x),falls);
     if(closes) cloudsBeyond(o,h,eye,d,reach);
     traceOut.Store(id.xy,float4(o.light,o.left));
-    tracePlacesOut.Store(id.xy,float4(o.place,o.first,min(o.flash,6e4),1));
+    tracePlacesOut.Store(id.xy,float4(o.place,o.first,min(o.flash,6e4),cloudStamp()));
 }
 #endif
 
@@ -426,7 +426,7 @@ void csCloudRebuild(uint3 id:SV_DispatchThreadID) {
     if(place.w<=0.) { raysOut.Store(id.xy,uint2(0,4095u)); return; } // Behind land. Nothing here is ever shown.
     // Did a ray of this frame go through this very place?
     float2 beside=(float2(middle)-at)*lamp.rebuilt.xy/lamp.trace.xy;
-    bool hit=all(abs(beside)<=.5) && tracePlaces.Load(nearest).w>0.;
+    bool hit=all(abs(beside)<=.5) && tracePlaces.Load(nearest).w==cloudStamp();
     // The same piece of air in the last picture.
     float3 ray=skyRay(uv*sky.screen.xy); ray/=length(ray);
     float3 moved=(sky.eye.xyz-sky.previousEye.xyz)*.001-cloudDrift(0.), v=moved+ray*place.x;
