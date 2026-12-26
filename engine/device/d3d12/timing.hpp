@@ -62,6 +62,7 @@ class PassTimer {
 
   private:
     friend class TimedPass;
+    friend class MarkedPart;
     static constexpr UINT QUERIES = 2 * PASSES;
     struct Slot {
         std::vector<const char*> names; // Literals.
@@ -179,5 +180,28 @@ class [[nodiscard]] TimedPass {
     List* list;
     ID3D12QueryHeap* queries = nullptr;
     UINT query = 0, marked = PassMarks::PASSES;
+};
+
+// Tells a lost device how far it came within a pass. Nobody else hears of it, and without Config::markPasses it does nothing.
+class [[nodiscard]] MarkedPart {
+  public:
+    explicit MarkedPart(List& target) : list(target) {}
+    ~MarkedPart() { end(); }
+    MarkedPart(const MarkedPart&) = delete;
+    MarkedPart& operator=(const MarkedPart&) = delete;
+    void next(const char* name) { // A literal.
+        end();
+        if (PassTimer::marks)
+            marked = PassTimer::marks->begin(list, name);
+    }
+    void end() {
+        if (PassTimer::marks && marked != PassMarks::PASSES)
+            PassTimer::marks->end(list, marked);
+        marked = PassMarks::PASSES;
+    }
+
+  private:
+    List& list;
+    UINT marked = PassMarks::PASSES;
 };
 } // namespace engine::gpu::d3d12

@@ -362,6 +362,8 @@ int main(int argc, char** argv) try {
         } catch (const std::exception& e) {
             ++failed;
             std::cerr << name << ": " << e.what() << '\n';
+            if (const auto* const lost = dynamic_cast<const gpu::DeviceLost*>(&e); lost && lost->report().memory.empty())
+                std::cerr << "Windows knows of no address that a shader used wrongly.\n";
             check.forget();
         }
     }

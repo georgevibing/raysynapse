@@ -147,7 +147,8 @@ std::optional<gpu::LostDevice> Context::lost() const {
         collect(fault.pHeadExistingAllocationNode, "");
         collect(fault.pHeadRecentFreedAllocationNode, " (no longer there)");
         if (about.memory.empty())
-            about.memory.push_back(std::format("nothing at 0x{:X}", fault.PageFaultVA));
+            about.memory.push_back("nothing");
+        about.memory.push_back(std::format("0x{:X}", fault.PageFaultVA));
     }
     return about;
 }

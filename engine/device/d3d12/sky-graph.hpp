@@ -110,6 +110,7 @@ class SkyGraph {
         if (passes.empty())
             return;
         const TimedPass timed(list, label);
+        MarkedPart part(list);
         auto& gpu = *context.gpu.Get();
         ID3D12DescriptorHeap* heaps[] = {now->heap.get()};
         list.SetDescriptorHeaps(1, heaps);
@@ -161,6 +162,8 @@ class SkyGraph {
             // Tiles that one program writes in turns never touch each other. Another program waits for them.
             const bool same = pass.program == before;
             before = pass.program;
+            if (!same)
+                part.next(program.name);
             detail::skyUses(program, pass, [&](const detail::SkyBinding& bind, const detail::SkyUse& use) {
                 if (bind.kind == detail::SkyBind::constants) {
                     list.SetComputeRootConstantBufferView(bind.slot, constants + use.id);
