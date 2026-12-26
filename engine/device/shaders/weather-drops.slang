@@ -6,6 +6,7 @@
 //   vsVeil, psVeil  draw what falls farther away, where there are too many drops to follow each
 // A drop belongs to a stream: drops of one size that fall one above the other through a box that repeats. Everything is a
 // function of time, so nothing is stored, and the drops stay where they are in the world while the camera moves.
+#include "rows.slang"
 #include "weather-wind.slang"
 
 #define DROP_LEVELS 2
@@ -23,11 +24,11 @@ struct DropFrame {
     float4 rain;            // Extinction per metre, share of the drops, one over the slope of their sizes in metres, 0.
     float4 snow;            // Extinction per metre, share of the flakes, metres across, metres a second.
     float4 splash;          // Splashes, the first one, metres of their square, 1 with a map of shelter.
-    float4 levels[2*DROP_LEVELS]; // Metres of the box, drops in it, the first one, 0. Then the metres at which they come and go.
+    Rows<2*DROP_LEVELS> levels; // Metres of the box, drops in it, the first one, 0. Then the metres at which they come and go.
     float4 axis;            // Unit way of what falls as the camera sees it, both moving. w: rows of the shells that went by.
     float4 side;            // Unit axis across it. w: columns around.
     float4 shells;          // Metres of a row, half the way while the shutter is open, one over DropFrame::eye.w, 0.
-    float4 cells[6];        // For each shell: columns, the first one, their width in metres, radius in metres. Then extinction
+    Rows<6> cells;          // For each shell: columns, the first one, their width in metres, radius in metres. Then extinction
                             // times its depth, share of cells with a drop, 1 for few large flakes, contrast.
     float4 around[4];       // Light from all around as a mean and one slope for each axis.
     float4 ambient;         // Light that comes from everywhere alike, exposed. w: scale that exposes `around`.

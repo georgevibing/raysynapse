@@ -47,8 +47,8 @@ const windows = {
   many: [`${solid} sun=35 clouds=.4 tier=2 samples=4 temporal=0 reversed=1 frames=3`, 'checked'],
   partners: [`${solid} sun=20 clouds=.4 cirrus=.4 tier=2 fog=1 volumes=1 probes=1 mirrors=1 ao=1 contact=1 scale=67 bloom=.3 frames=4`, 'checked'],
 };
-// For a real card, by name only. WARP of the runner took minutes for the program that has lobes and shadow pages, drew glass
-// white and cloth grey and lost the device after it (26 December 2026). An RTX 4090 draws the same files right in a second.
+// For a real card, by name only. WARP of the runner takes minutes for the program that has lobes and shadow pages and
+// draws glass black or white and cloth grey (26 December 2026). An RTX 4090 draws the same files right in a second.
 const cards = {
   clear: [`${small} sun=35 frames=3`, 'checked'], 'glass-alone': [`${small} nosky=1 baked=1 frames=3`, 'checked'],
   'cloth-alone': [`${small} nosky=1 baked=1 cloth=1 frames=3`, 'checked'],

@@ -24,7 +24,7 @@ struct HighFrame {
     float4 sheetsZ;
     float4 body;      // Toward the sun, or toward the moon once the sun no longer reaches the layers. w: 1 for the sun.
     float4 power;     // Its light above the air. w: degrees of azimuth from it to its dogs, negative without.
-    float4 lines[8];  // Trails of aircraft, two each: xz of the new and of the old end (km); half width (km) at both, optical depth at both.
+    Rows<8> lines;    // Trails of aircraft, two each: xz of the new and of the old end (km); half width (km) at both, optical depth at both.
     float4 bake;      // Corner of the part of a map that is made now (texels), its size, a number that makes another sky.
 };
 

@@ -5,7 +5,7 @@
 
 struct CloudTiles {
     int4 size;        // x: texels along the side of a tile. y: number of tiles. z: first layer or level. w: texels of the map.
-    float4 tiles[15]; // xy: first texel. zw: its corner in the air frame.
+    Rows<15> tiles;   // xy: first texel. zw: its corner in the air frame.
 };
 [[vk::binding(9,0)]] ConstantBuffer<CloudTiles> tiles : register(b2);
 

@@ -20,7 +20,7 @@
 struct CloudLamp {
     float4 toLight;   // Unit, toward the sun, or toward the moon while it gives more light. w: radius of its disc.
     float4 power;     // Its illuminance above the air.
-    float4 place[3];  // Light volume, one level each. xy: add to the air frame for the texels of the level. z: its width.
+    Rows<3> place;    // Light volume, one level each. xy: add to the air frame for the texels of the level. z: its width.
     float4 block;     // First texel x and y of the block of columns in work, then nothing, then its level.
     float4 shadow;    // Map of cloud shadow. xy: add to the air frame for its texels. z: its width. w: height of its plane.
     float4 part;      // First row of the map in work, texels across, x and z of the camera in the air frame.
@@ -28,7 +28,7 @@ struct CloudLamp {
     float4 trace;     // Traced pixels across and down, place of the sample in its pixel.
     float4 rebuilt;   // Rebuilt pixels across and down, pixels of the view that one is wide, rays that history holds or 0 for none.
     float4 depth;     // Turns the depth buffer into metres along the axis, as volume-draw.slang.
-    float4 flash[6];  // Stretches of lightning, kilometres. Mirrors gpu::detail::FlashPlaces. All w are 0 without any.
+    Rows<6> flash;    // Stretches of lightning, kilometres. Mirrors gpu::detail::FlashPlaces. All w are 0 without any.
 };
 [[vk::binding(10,0)]] ConstantBuffer<CloudLamp> lamp : register(b2);
 
@@ -78,7 +78,7 @@ bool flashes() { return lamp.flash[0].w+lamp.flash[4].w>0.; }
 // What a place on a cloud sends toward the eye of the light of a flash of one unit. fold: as CloudHere. What lies between
 // the place and the channel holds it back, so folds and layers in front stay dark, and thin places glow.
 float cloudFlash(float3 q,float fold) {
-    FlashFall f=flashFall(q,lamp.flash,.02);
+    FlashFall f=flashFall(q,lamp.flash.row,.02);
     const int steps=6; float far=min(f.away,4.), deep=0.;
     [loop] for(int i=0;i<steps;++i) {
         float a=float(i)/steps, b=float(i+1)/steps; a*=a*far; b*=b*far;
