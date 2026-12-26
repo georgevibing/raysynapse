@@ -20,6 +20,7 @@
 #include <engine/render/camera-shots.hpp>
 #include <engine/render/debug-draw.hpp>
 #include <engine/render/frame.hpp>
+#include <engine/render/lightning-look.hpp>
 #include <engine/render/lights.hpp>
 #include <engine/render/lobes.hpp>
 #include <engine/render/material.hpp>
@@ -364,7 +365,7 @@ static_assert(kindOf<decltype(engine::gpu::FogVolume::size)>() == Kind::vec3);
 static_assert(kindOf<decltype(engine::gpu::FogVolume::extinction)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::FogVolume::falloff)>() == Kind::f32);
 
-static_assert(complete<engine::render::OpenSky>({PACKAGE_FIELD(engine::render::OpenSky, tier), PACKAGE_FIELD(engine::render::OpenSky, sun), PACKAGE_FIELD(engine::render::OpenSky, sunlight), PACKAGE_FIELD(engine::render::OpenSky, sunColor), PACKAGE_FIELD(engine::render::OpenSky, moon), PACKAGE_FIELD(engine::render::OpenSky, moonlight), PACKAGE_FIELD(engine::render::OpenSky, moonColor), PACKAGE_FIELD(engine::render::OpenSky, sunSize), PACKAGE_FIELD(engine::render::OpenSky, moonSize), PACKAGE_FIELD(engine::render::OpenSky, stars), PACKAGE_FIELD(engine::render::OpenSky, pole), PACKAGE_FIELD(engine::render::OpenSky, starTurn), PACKAGE_FIELD(engine::render::OpenSky, time), PACKAGE_FIELD(engine::render::OpenSky, driftX), PACKAGE_FIELD(engine::render::OpenSky, driftZ), PACKAGE_FIELD(engine::render::OpenSky, air), PACKAGE_FIELD(engine::render::OpenSky, clouds), PACKAGE_FIELD(engine::render::OpenSky, highClouds), PACKAGE_FIELD(engine::render::OpenSky, look)}),
+static_assert(complete<engine::render::OpenSky>({PACKAGE_FIELD(engine::render::OpenSky, tier), PACKAGE_FIELD(engine::render::OpenSky, sun), PACKAGE_FIELD(engine::render::OpenSky, sunlight), PACKAGE_FIELD(engine::render::OpenSky, sunColor), PACKAGE_FIELD(engine::render::OpenSky, moon), PACKAGE_FIELD(engine::render::OpenSky, moonlight), PACKAGE_FIELD(engine::render::OpenSky, moonColor), PACKAGE_FIELD(engine::render::OpenSky, sunSize), PACKAGE_FIELD(engine::render::OpenSky, moonSize), PACKAGE_FIELD(engine::render::OpenSky, stars), PACKAGE_FIELD(engine::render::OpenSky, pole), PACKAGE_FIELD(engine::render::OpenSky, starTurn), PACKAGE_FIELD(engine::render::OpenSky, time), PACKAGE_FIELD(engine::render::OpenSky, driftX), PACKAGE_FIELD(engine::render::OpenSky, driftZ), PACKAGE_FIELD(engine::render::OpenSky, air), PACKAGE_FIELD(engine::render::OpenSky, clouds), PACKAGE_FIELD(engine::render::OpenSky, highClouds), PACKAGE_FIELD(engine::render::OpenSky, look), PACKAGE_FIELD(engine::render::OpenSky, lightning)}),
               "packages/raysynapse/generate.mjs missed a field of engine::render::OpenSky");
 static_assert(kindOf<decltype(engine::render::OpenSky::tier)>() == Kind::enum_);
 static_assert(kindOf<decltype(engine::render::OpenSky::sun)>() == Kind::vec3);
@@ -389,6 +390,8 @@ static_assert(kindOf<decltype(engine::render::OpenSky::highClouds)>() == Kind::s
 static_assert(std::is_same_v<decltype(engine::render::OpenSky::highClouds), engine::render::SkyHighClouds>);
 static_assert(kindOf<decltype(engine::render::OpenSky::look)>() == Kind::struct_);
 static_assert(std::is_same_v<decltype(engine::render::OpenSky::look), engine::render::SkyLook>);
+static_assert(kindOf<decltype(engine::render::OpenSky::lightning)>() == Kind::struct_);
+static_assert(std::is_same_v<decltype(engine::render::OpenSky::lightning), engine::render::LightningLook>);
 
 static_assert(complete<engine::render::SkyAir>({PACKAGE_FIELD(engine::render::SkyAir, density), PACKAGE_FIELD(engine::render::SkyAir, color), PACKAGE_FIELD(engine::render::SkyAir, visibility), PACKAGE_FIELD(engine::render::SkyAir, hazeHeight), PACKAGE_FIELD(engine::render::SkyAir, hazeTop), PACKAGE_FIELD(engine::render::SkyAir, hazeSize), PACKAGE_FIELD(engine::render::SkyAir, hazeSlope), PACKAGE_FIELD(engine::render::SkyAir, hazeColor), PACKAGE_FIELD(engine::render::SkyAir, highDust), PACKAGE_FIELD(engine::render::SkyAir, ozone), PACKAGE_FIELD(engine::render::SkyAir, ground), PACKAGE_FIELD(engine::render::SkyAir, seaLevel), PACKAGE_FIELD(engine::render::SkyAir, planetRadius), PACKAGE_FIELD(engine::render::SkyAir, thickness)}),
               "packages/raysynapse/generate.mjs missed a field of engine::render::SkyAir");
@@ -484,6 +487,25 @@ static_assert(kindOf<decltype(engine::render::SkyLook::cloudContrast)>() == Kind
 static_assert(kindOf<decltype(engine::render::SkyLook::silver)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::render::SkyLook::halo)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::render::SkyLook::rainbow)>() == Kind::f32);
+
+static_assert(complete<engine::render::LightningLook>({PACKAGE_FIELD(engine::render::LightningLook, color), PACKAGE_FIELD(engine::render::LightningLook, strength), PACKAGE_FIELD(engine::render::LightningLook, bolts), PACKAGE_FIELD(engine::render::LightningLook, crawlers), PACKAGE_FIELD(engine::render::LightningLook, forks), PACKAGE_FIELD(engine::render::LightningLook, line), PACKAGE_FIELD(engine::render::LightningLook, width), PACKAGE_FIELD(engine::render::LightningLook, glow), PACKAGE_FIELD(engine::render::LightningLook, branches), PACKAGE_FIELD(engine::render::LightningLook, reach), PACKAGE_FIELD(engine::render::LightningLook, crooked), PACKAGE_FIELD(engine::render::LightningLook, clouds), PACKAGE_FIELD(engine::render::LightningLook, rain), PACKAGE_FIELD(engine::render::LightningLook, ground), PACKAGE_FIELD(engine::render::LightningLook, duration), PACKAGE_FIELD(engine::render::LightningLook, flicker)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::render::LightningLook");
+static_assert(kindOf<decltype(engine::render::LightningLook::color)>() == Kind::vec3);
+static_assert(kindOf<decltype(engine::render::LightningLook::strength)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::bolts)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::crawlers)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::forks)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::line)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::width)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::glow)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::branches)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::reach)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::crooked)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::clouds)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::rain)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::ground)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::duration)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::render::LightningLook::flicker)>() == Kind::bool_);
 
 static_assert(complete<engine::render::Weather>({PACKAGE_FIELD(engine::render::Weather, temperature), PACKAGE_FIELD(engine::render::Weather, humidity), PACKAGE_FIELD(engine::render::Weather, visibility), PACKAGE_FIELD(engine::render::Weather, fog), PACKAGE_FIELD(engine::render::Weather, fogTop), PACKAGE_FIELD(engine::render::Weather, fogFalloff), PACKAGE_FIELD(engine::render::Weather, dust), PACKAGE_FIELD(engine::render::Weather, dustColor), PACKAGE_FIELD(engine::render::Weather, precipitation), PACKAGE_FIELD(engine::render::Weather, snowFraction), PACKAGE_FIELD(engine::render::Weather, wind), PACKAGE_FIELD(engine::render::Weather, gustiness), PACKAGE_FIELD(engine::render::Weather, groundRoughness), PACKAGE_FIELD(engine::render::Weather, windAloft), PACKAGE_FIELD(engine::render::Weather, flashRate), PACKAGE_FIELD(engine::render::Weather, seconds), PACKAGE_FIELD(engine::render::Weather, drift), PACKAGE_FIELD(engine::render::Weather, driftAloft), PACKAGE_FIELD(engine::render::Weather, carried)}),
               "packages/raysynapse/generate.mjs missed a field of engine::render::Weather");
@@ -1068,13 +1090,14 @@ inline constexpr std::uint32_t layout[]{
     sizeof(engine::gpu::ContactShadows), std::uint32_t(offsetof(engine::gpu::ContactShadows, enabled)), std::uint32_t(offsetof(engine::gpu::ContactShadows, strength)), std::uint32_t(offsetof(engine::gpu::ContactShadows, thickness)), std::uint32_t(offsetof(engine::gpu::ContactShadows, lamps)),
     sizeof(engine::gpu::Fog), std::uint32_t(offsetof(engine::gpu::Fog, extinction)), std::uint32_t(offsetof(engine::gpu::Fog, albedo)), std::uint32_t(offsetof(engine::gpu::Fog, anisotropy)), std::uint32_t(offsetof(engine::gpu::Fog, layerExtinction)), std::uint32_t(offsetof(engine::gpu::Fog, layerHeight)), std::uint32_t(offsetof(engine::gpu::Fog, layerFalloff)), std::uint32_t(offsetof(engine::gpu::Fog, distance)), std::uint32_t(offsetof(engine::gpu::Fog, ambientScale)), std::uint32_t(offsetof(engine::gpu::Fog, volumes)), std::uint32_t(offsetof(engine::gpu::Fog, volumeCount)), std::uint32_t(decltype(engine::gpu::Fog::volumes){}.size()),
     sizeof(engine::gpu::FogVolume), std::uint32_t(offsetof(engine::gpu::FogVolume, shape)), std::uint32_t(offsetof(engine::gpu::FogVolume, center)), std::uint32_t(offsetof(engine::gpu::FogVolume, size)), std::uint32_t(offsetof(engine::gpu::FogVolume, extinction)), std::uint32_t(offsetof(engine::gpu::FogVolume, falloff)),
-    sizeof(engine::render::OpenSky), std::uint32_t(offsetof(engine::render::OpenSky, tier)), std::uint32_t(offsetof(engine::render::OpenSky, sun)), std::uint32_t(offsetof(engine::render::OpenSky, sunlight)), std::uint32_t(offsetof(engine::render::OpenSky, sunColor)), std::uint32_t(offsetof(engine::render::OpenSky, moon)), std::uint32_t(offsetof(engine::render::OpenSky, moonlight)), std::uint32_t(offsetof(engine::render::OpenSky, moonColor)), std::uint32_t(offsetof(engine::render::OpenSky, sunSize)), std::uint32_t(offsetof(engine::render::OpenSky, moonSize)), std::uint32_t(offsetof(engine::render::OpenSky, stars)), std::uint32_t(offsetof(engine::render::OpenSky, pole)), std::uint32_t(offsetof(engine::render::OpenSky, starTurn)), std::uint32_t(offsetof(engine::render::OpenSky, time)), std::uint32_t(offsetof(engine::render::OpenSky, driftX)), std::uint32_t(offsetof(engine::render::OpenSky, driftZ)), std::uint32_t(offsetof(engine::render::OpenSky, air)), std::uint32_t(offsetof(engine::render::OpenSky, clouds)), std::uint32_t(offsetof(engine::render::OpenSky, highClouds)), std::uint32_t(offsetof(engine::render::OpenSky, look)),
+    sizeof(engine::render::OpenSky), std::uint32_t(offsetof(engine::render::OpenSky, tier)), std::uint32_t(offsetof(engine::render::OpenSky, sun)), std::uint32_t(offsetof(engine::render::OpenSky, sunlight)), std::uint32_t(offsetof(engine::render::OpenSky, sunColor)), std::uint32_t(offsetof(engine::render::OpenSky, moon)), std::uint32_t(offsetof(engine::render::OpenSky, moonlight)), std::uint32_t(offsetof(engine::render::OpenSky, moonColor)), std::uint32_t(offsetof(engine::render::OpenSky, sunSize)), std::uint32_t(offsetof(engine::render::OpenSky, moonSize)), std::uint32_t(offsetof(engine::render::OpenSky, stars)), std::uint32_t(offsetof(engine::render::OpenSky, pole)), std::uint32_t(offsetof(engine::render::OpenSky, starTurn)), std::uint32_t(offsetof(engine::render::OpenSky, time)), std::uint32_t(offsetof(engine::render::OpenSky, driftX)), std::uint32_t(offsetof(engine::render::OpenSky, driftZ)), std::uint32_t(offsetof(engine::render::OpenSky, air)), std::uint32_t(offsetof(engine::render::OpenSky, clouds)), std::uint32_t(offsetof(engine::render::OpenSky, highClouds)), std::uint32_t(offsetof(engine::render::OpenSky, look)), std::uint32_t(offsetof(engine::render::OpenSky, lightning)),
     sizeof(engine::render::SkyAir), std::uint32_t(offsetof(engine::render::SkyAir, density)), std::uint32_t(offsetof(engine::render::SkyAir, color)), std::uint32_t(offsetof(engine::render::SkyAir, visibility)), std::uint32_t(offsetof(engine::render::SkyAir, hazeHeight)), std::uint32_t(offsetof(engine::render::SkyAir, hazeTop)), std::uint32_t(offsetof(engine::render::SkyAir, hazeSize)), std::uint32_t(offsetof(engine::render::SkyAir, hazeSlope)), std::uint32_t(offsetof(engine::render::SkyAir, hazeColor)), std::uint32_t(offsetof(engine::render::SkyAir, highDust)), std::uint32_t(offsetof(engine::render::SkyAir, ozone)), std::uint32_t(offsetof(engine::render::SkyAir, ground)), std::uint32_t(offsetof(engine::render::SkyAir, seaLevel)), std::uint32_t(offsetof(engine::render::SkyAir, planetRadius)), std::uint32_t(offsetof(engine::render::SkyAir, thickness)),
     sizeof(engine::render::SkyClouds), std::uint32_t(offsetof(engine::render::SkyClouds, cover)), std::uint32_t(offsetof(engine::render::SkyClouds, heaps)), std::uint32_t(offsetof(engine::render::SkyClouds, height)), std::uint32_t(offsetof(engine::render::SkyClouds, thickness)), std::uint32_t(offsetof(engine::render::SkyClouds, density)), std::uint32_t(offsetof(engine::render::SkyClouds, size)), std::uint32_t(offsetof(engine::render::SkyClouds, groups)), std::uint32_t(offsetof(engine::render::SkyClouds, streets)), std::uint32_t(offsetof(engine::render::SkyClouds, rolls)), std::uint32_t(offsetof(engine::render::SkyClouds, ragged)), std::uint32_t(offsetof(engine::render::SkyClouds, shear)), std::uint32_t(offsetof(engine::render::SkyClouds, rain)), std::uint32_t(offsetof(engine::render::SkyClouds, snow)), std::uint32_t(offsetof(engine::render::SkyClouds, wind)), std::uint32_t(offsetof(engine::render::SkyClouds, ceiling)), std::uint32_t(offsetof(engine::render::SkyClouds, seed)), std::uint32_t(offsetof(engine::render::SkyClouds, storms)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::render::SkyClouds::storms){}.size()),
     sizeof(engine::render::SkyStorm), std::uint32_t(offsetof(engine::render::SkyStorm, x)), std::uint32_t(offsetof(engine::render::SkyStorm, z)), std::uint32_t(offsetof(engine::render::SkyStorm, radius)), std::uint32_t(offsetof(engine::render::SkyStorm, age)), std::uint32_t(offsetof(engine::render::SkyStorm, anvil)), std::uint32_t(offsetof(engine::render::SkyStorm, rain)), std::uint32_t(offsetof(engine::render::SkyStorm, flashes)),
     sizeof(engine::render::SkyHighClouds), std::uint32_t(offsetof(engine::render::SkyHighClouds, cirrus)), std::uint32_t(offsetof(engine::render::SkyHighClouds, cirrusHeight)), std::uint32_t(offsetof(engine::render::SkyHighClouds, cirrusThickness)), std::uint32_t(offsetof(engine::render::SkyHighClouds, cirrusDensity)), std::uint32_t(offsetof(engine::render::SkyHighClouds, veil)), std::uint32_t(offsetof(engine::render::SkyHighClouds, crystals)), std::uint32_t(offsetof(engine::render::SkyHighClouds, ripples)), std::uint32_t(offsetof(engine::render::SkyHighClouds, ripplesHeight)), std::uint32_t(offsetof(engine::render::SkyHighClouds, ripplesThickness)), std::uint32_t(offsetof(engine::render::SkyHighClouds, ripplesDensity)), std::uint32_t(offsetof(engine::render::SkyHighClouds, ripplesSize)), std::uint32_t(offsetof(engine::render::SkyHighClouds, rows)), std::uint32_t(offsetof(engine::render::SkyHighClouds, sheet)), std::uint32_t(offsetof(engine::render::SkyHighClouds, droplets)), std::uint32_t(offsetof(engine::render::SkyHighClouds, trails)), std::uint32_t(0xffffffff), std::uint32_t(decltype(engine::render::SkyHighClouds::trails){}.size()), std::uint32_t(offsetof(engine::render::SkyHighClouds, trailLength)), std::uint32_t(offsetof(engine::render::SkyHighClouds, tufts)), std::uint32_t(offsetof(engine::render::SkyHighClouds, direction)), std::uint32_t(offsetof(engine::render::SkyHighClouds, seed)),
     sizeof(engine::render::SkyTrail), std::uint32_t(offsetof(engine::render::SkyTrail, from)), std::uint32_t(offsetof(engine::render::SkyTrail, to)), std::uint32_t(offsetof(engine::render::SkyTrail, age)), std::uint32_t(offsetof(engine::render::SkyTrail, density)),
     sizeof(engine::render::SkyLook), std::uint32_t(offsetof(engine::render::SkyLook, saturation)), std::uint32_t(offsetof(engine::render::SkyLook, dusk)), std::uint32_t(offsetof(engine::render::SkyLook, horizonGlow)), std::uint32_t(offsetof(engine::render::SkyLook, nightColor)), std::uint32_t(offsetof(engine::render::SkyLook, nightVision)), std::uint32_t(offsetof(engine::render::SkyLook, nightLight)), std::uint32_t(offsetof(engine::render::SkyLook, galaxy)), std::uint32_t(offsetof(engine::render::SkyLook, twinkle)), std::uint32_t(offsetof(engine::render::SkyLook, airTint)), std::uint32_t(offsetof(engine::render::SkyLook, airReach)), std::uint32_t(offsetof(engine::render::SkyLook, cloudColor)), std::uint32_t(offsetof(engine::render::SkyLook, cloudShade)), std::uint32_t(offsetof(engine::render::SkyLook, cloudContrast)), std::uint32_t(offsetof(engine::render::SkyLook, silver)), std::uint32_t(offsetof(engine::render::SkyLook, halo)), std::uint32_t(offsetof(engine::render::SkyLook, rainbow)),
+    sizeof(engine::render::LightningLook), std::uint32_t(offsetof(engine::render::LightningLook, color)), std::uint32_t(offsetof(engine::render::LightningLook, strength)), std::uint32_t(offsetof(engine::render::LightningLook, bolts)), std::uint32_t(offsetof(engine::render::LightningLook, crawlers)), std::uint32_t(offsetof(engine::render::LightningLook, forks)), std::uint32_t(offsetof(engine::render::LightningLook, line)), std::uint32_t(offsetof(engine::render::LightningLook, width)), std::uint32_t(offsetof(engine::render::LightningLook, glow)), std::uint32_t(offsetof(engine::render::LightningLook, branches)), std::uint32_t(offsetof(engine::render::LightningLook, reach)), std::uint32_t(offsetof(engine::render::LightningLook, crooked)), std::uint32_t(offsetof(engine::render::LightningLook, clouds)), std::uint32_t(offsetof(engine::render::LightningLook, rain)), std::uint32_t(offsetof(engine::render::LightningLook, ground)), std::uint32_t(offsetof(engine::render::LightningLook, duration)), std::uint32_t(offsetof(engine::render::LightningLook, flicker)),
     sizeof(engine::render::Weather), std::uint32_t(offsetof(engine::render::Weather, temperature)), std::uint32_t(offsetof(engine::render::Weather, humidity)), std::uint32_t(offsetof(engine::render::Weather, visibility)), std::uint32_t(offsetof(engine::render::Weather, fog)), std::uint32_t(offsetof(engine::render::Weather, fogTop)), std::uint32_t(offsetof(engine::render::Weather, fogFalloff)), std::uint32_t(offsetof(engine::render::Weather, dust)), std::uint32_t(offsetof(engine::render::Weather, dustColor)), std::uint32_t(offsetof(engine::render::Weather, precipitation)), std::uint32_t(offsetof(engine::render::Weather, snowFraction)), std::uint32_t(offsetof(engine::render::Weather, wind)), std::uint32_t(offsetof(engine::render::Weather, gustiness)), std::uint32_t(offsetof(engine::render::Weather, groundRoughness)), std::uint32_t(offsetof(engine::render::Weather, windAloft)), std::uint32_t(offsetof(engine::render::Weather, flashRate)), std::uint32_t(offsetof(engine::render::Weather, seconds)), std::uint32_t(offsetof(engine::render::Weather, drift)), std::uint32_t(offsetof(engine::render::Weather, driftAloft)), std::uint32_t(offsetof(engine::render::Weather, carried)),
     sizeof(engine::render::GroundWater), std::uint32_t(offsetof(engine::render::GroundWater, wetness)), std::uint32_t(offsetof(engine::render::GroundWater, puddles)), std::uint32_t(offsetof(engine::render::GroundWater, snowWater)), std::uint32_t(offsetof(engine::render::GroundWater, dustCover)),
     sizeof(engine::gpu::WeatherLook), std::uint32_t(offsetof(engine::gpu::WeatherLook, brightness)), std::uint32_t(offsetof(engine::gpu::WeatherLook, veil)), std::uint32_t(offsetof(engine::gpu::WeatherLook, shutter)), std::uint32_t(offsetof(engine::gpu::WeatherLook, detail)), std::uint32_t(offsetof(engine::gpu::WeatherLook, splashes)),
@@ -1205,226 +1228,230 @@ inline const void* defaults(unsigned index) {
         return &value;
     }
     case 17: {
-        static const engine::render::Weather value{};
+        static const engine::render::LightningLook value{};
         return &value;
     }
     case 18: {
-        static const engine::render::GroundWater value{};
+        static const engine::render::Weather value{};
         return &value;
     }
     case 19: {
-        static const engine::gpu::WeatherLook value{};
+        static const engine::render::GroundWater value{};
         return &value;
     }
     case 20: {
-        static const engine::gpu::ScreenReflections value{};
+        static const engine::gpu::WeatherLook value{};
         return &value;
     }
     case 21: {
-        static const engine::gpu::ReflectionPlane value{};
+        static const engine::gpu::ScreenReflections value{};
         return &value;
     }
     case 22: {
-        static const engine::gpu::Lighting value{};
+        static const engine::gpu::ReflectionPlane value{};
         return &value;
     }
     case 23: {
-        static const engine::render::ViewInput value{};
+        static const engine::gpu::Lighting value{};
         return &value;
     }
     case 24: {
-        static const engine::gpu::Output value{};
+        static const engine::render::ViewInput value{};
         return &value;
     }
     case 25: {
-        static const engine::render::shade::Options value{};
+        static const engine::gpu::Output value{};
         return &value;
     }
     case 26: {
-        static const engine::render::lights::Options value{};
+        static const engine::render::shade::Options value{};
         return &value;
     }
     case 27: {
-        static const engine::render::lights::Light value{};
+        static const engine::render::lights::Options value{};
         return &value;
     }
     case 28: {
-        static const engine::gpu::IndirectSurface value{};
+        static const engine::render::lights::Light value{};
         return &value;
     }
     case 29: {
-        static const engine::render::Material value{};
+        static const engine::gpu::IndirectSurface value{};
         return &value;
     }
     case 30: {
-        static const engine::render::MaterialLobes value{};
+        static const engine::render::Material value{};
         return &value;
     }
     case 31: {
-        static const engine::stage::Budget value{};
+        static const engine::render::MaterialLobes value{};
         return &value;
     }
     case 32: {
-        static const engine::camera::Lens value{};
+        static const engine::stage::Budget value{};
         return &value;
     }
     case 33: {
-        static const engine::camera::State value{};
+        static const engine::camera::Lens value{};
         return &value;
     }
     case 34: {
-        static const engine::camera::Body value{};
+        static const engine::camera::State value{};
         return &value;
     }
     case 35: {
-        static const engine::camera::Orbit value{};
+        static const engine::camera::Body value{};
         return &value;
     }
     case 36: {
-        static const engine::camera::Offer value{};
+        static const engine::camera::Orbit value{};
         return &value;
     }
     case 37: {
-        static const engine::camera::Comfort value{};
+        static const engine::camera::Offer value{};
         return &value;
     }
     case 38: {
-        static const engine::camera::Key value{};
+        static const engine::camera::Comfort value{};
         return &value;
     }
     case 39: {
-        static const engine::camera::Shot value{};
+        static const engine::camera::Key value{};
         return &value;
     }
     case 40: {
-        static const engine::gpu::Volume value{};
+        static const engine::camera::Shot value{};
         return &value;
     }
     case 41: {
-        static const engine::gpu::VolumeSource value{};
+        static const engine::gpu::Volume value{};
         return &value;
     }
     case 42: {
-        static const engine::gpu::VolumeSolid value{};
+        static const engine::gpu::VolumeSource value{};
         return &value;
     }
     case 43: {
-        static const engine::gpu::VolumeMover value{};
+        static const engine::gpu::VolumeSolid value{};
         return &value;
     }
     case 44: {
-        static const engine::gpu::FlameLook value{};
+        static const engine::gpu::VolumeMover value{};
         return &value;
     }
     case 45: {
-        static const engine::gpu::SmokeLook value{};
+        static const engine::gpu::FlameLook value{};
         return &value;
     }
     case 46: {
-        static const engine::gpu::VolumeSparks value{};
+        static const engine::gpu::SmokeLook value{};
         return &value;
     }
     case 47: {
-        static const engine::gpu::VolumeState value{};
+        static const engine::gpu::VolumeSparks value{};
         return &value;
     }
     case 48: {
-        static const engine::render::Heights value{};
+        static const engine::gpu::VolumeState value{};
         return &value;
     }
     case 49: {
-        static const engine::render::TerrainSettings value{};
+        static const engine::render::Heights value{};
         return &value;
     }
     case 50: {
-        static const engine::render::TerrainCost value{};
+        static const engine::render::TerrainSettings value{};
         return &value;
     }
     case 51: {
-        static const engine::render::DebugStyle value{};
+        static const engine::render::TerrainCost value{};
         return &value;
     }
     case 52: {
-        static const engine::render::DebugDrawStats value{};
+        static const engine::render::DebugStyle value{};
         return &value;
     }
     case 53: {
-        static const engine::stage::Stats value{};
+        static const engine::render::DebugDrawStats value{};
         return &value;
     }
     case 54: {
-        static const engine::render::lights::Stats value{};
+        static const engine::stage::Stats value{};
         return &value;
     }
     case 55: {
-        static const engine::render::shadows::Stats value{};
+        static const engine::render::lights::Stats value{};
         return &value;
     }
     case 56: {
-        static const engine::render::shade::Stats value{};
+        static const engine::render::shadows::Stats value{};
         return &value;
     }
     case 57: {
-        static const engine::gpu::TemporalState value{};
+        static const engine::render::shade::Stats value{};
         return &value;
     }
     case 58: {
-        static const engine::gpu::ReflectionState value{};
+        static const engine::gpu::TemporalState value{};
         return &value;
     }
     case 59: {
-        static const engine::gpu::OpenSkyState value{};
+        static const engine::gpu::ReflectionState value{};
         return &value;
     }
     case 60: {
-        static const engine::render::SkyLight value{};
+        static const engine::gpu::OpenSkyState value{};
         return &value;
     }
     case 61: {
-        static const engine::gpu::WeatherState value{};
+        static const engine::render::SkyLight value{};
         return &value;
     }
     case 62: {
-        static const engine::render::WeatherNumbers value{};
+        static const engine::gpu::WeatherState value{};
         return &value;
     }
     case 63: {
-        static const engine::render::WeatherClouds value{};
+        static const engine::render::WeatherNumbers value{};
         return &value;
     }
     case 64: {
-        static const engine::gpu::OutlineState value{};
+        static const engine::render::WeatherClouds value{};
         return &value;
     }
     case 65: {
-        static const engine::gpu::GeometryState value{};
+        static const engine::gpu::OutlineState value{};
         return &value;
     }
     case 66: {
-        static const engine::gpu::CullingState value{};
+        static const engine::gpu::GeometryState value{};
         return &value;
     }
     case 67: {
-        static const engine::stage::ImageState value{};
+        static const engine::gpu::CullingState value{};
         return &value;
     }
     case 68: {
-        static const engine::gpu::LightPointState value{};
+        static const engine::stage::ImageState value{};
         return &value;
     }
     case 69: {
-        static const engine::gpu::OutputState value{};
+        static const engine::gpu::LightPointState value{};
         return &value;
     }
     case 70: {
-        static const engine::gpu::ExposureReading value{};
+        static const engine::gpu::OutputState value{};
         return &value;
     }
     case 71: {
-        static const engine::gpu::RasterStorage value{};
+        static const engine::gpu::ExposureReading value{};
         return &value;
     }
     case 72: {
+        static const engine::gpu::RasterStorage value{};
+        return &value;
+    }
+    case 73: {
         static const engine::gpu::TextureStats value{};
         return &value;
     }
