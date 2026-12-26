@@ -144,6 +144,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `bool scatterBlur = false` — Reserve the blur of light under surfaces with MaterialLobes::scatter, for Effects::scatterBlur. Requires lobes and engine_stage_scatter. A view that draws such a surface takes 33 bytes a pixel, or 69 with four sceneSamples.
 - `bool ambientOcclusion = false` — Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, its compute programs and 6 bytes a pixel of the largest view, or 12 for each view that works at every pixel (Pipeline::lightPoints). Requires photometric raster and engine_stage_ambient_occlusion.
 - `bool contactShadows = false` — Reserve contact shadows for Effects::contactShadows: readable camera depth, two compute programs and 4 bytes a pixel of the largest view, or 8 with lamps. Requires photometric raster and engine_stage_contact_shadows.
+- `bool rayShadows = false` — Reserve ray-traced shadows for Effects::rayShadows.
 - `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
 - `unsigned fogSlices = 64`
 - `unsigned volumes = 0` — Live fire and smoke for Pipeline::setVolumes: how many at once, zero for none, at most 16, and the cells that each may have, 4096 to 16777216. Requires photometric raster and engine_stage_volumes.
@@ -222,6 +223,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `Exposure exposure{}` — Manual by default. Automatic needs Quality::outputPass.
 - `AmbientOcclusion ambientOcclusion{}` — Off by default. Needs Quality::ambientOcclusion.
 - `ContactShadows contactShadows{}` — Fine shadows of the sun and of lamps where things touch. Off by default. Needs Quality::contactShadows.
+- `RayShadows rayShadows{}` — Shadows from rays where the card can trace. Off by default. Needs Quality::rayShadows.
 - `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `std::array<Outline, maxOutlines> outlines{}` — Lines around chosen draws, also through what hides them. Needs Quality::outlineSamples.
@@ -306,6 +308,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `bool diffuseLimited() const noexcept` — True when the last submitted view used a reduced region or incomplete geometry.
 - `FocusTechnique focusBlur() const noexcept` — Which filter drew Finish::defocus in the last submitted view.
 - `LightPointState lightPoints() const noexcept` — What the last submitted view worked out at light points and not at every pixel.
+- `const RayShadowState& rayShadows() const noexcept` — Whether rays drew the shadows of the last submitted view with Effects::rayShadows, and why not.
 - `bool contactShadows() const noexcept` — True when the last submitted view drew Effects::contactShadows.
 - `unsigned contactLamps() const noexcept` — How many lamps had them in that view, at most ContactShadows::lamps.
 - `bool occlusionTraced() const noexcept` — True when the last submitted view ran OcclusionQuality::traced and not its fallback.

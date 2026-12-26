@@ -1,6 +1,7 @@
 #pragma once
 #include "ambient-occlusion.hpp"
 #include "contact-shadows.hpp"
+#include "ray-shadows.hpp"
 #include "clusters.hpp"
 #include "diffuse-set.hpp"
 #include "hidden.hpp"
@@ -319,6 +320,9 @@ struct Quality {
     // 4 bytes a pixel of the largest view, or 8 with lamps. The depth of a view then draws before its colour. Requires
     // photometric raster and engine_stage_contact_shadows. See docs/contact-shadows.md.
     bool contactShadows = false;
+    // Reserve ray-traced shadows for Effects::rayShadows. A card that cannot trace, and every browser, draws
+    // the shadow maps and contact shadows instead. See docs/ray-traced-shadows.md.
+    bool rayShadows = false;
     // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
     // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
     unsigned fogTile = 0;
@@ -383,6 +387,7 @@ struct Quality {
 struct BenchmarkSample {
     double lightMs, sceneMs, resolveMs, gpuMs;
     uint64_t videoBytes;
+    double shadeMs = 0; // The part of sceneMs that contact shadows or ray-traced shadows take, with the trees of the rays.
 };
 #endif
 
@@ -499,6 +504,8 @@ struct Effects {
     // Fine shadows of the sun and of lamps where things touch. Off by default. Needs Quality::contactShadows. See
     // docs/contact-shadows.md.
     ContactShadows contactShadows{};
+    // Shadows from rays where the card can trace. Off by default. Needs Quality::rayShadows. See docs/ray-traced-shadows.md.
+    RayShadows rayShadows{};
     // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
     Fog fog{};
     // Shape of the screen-space reflections. Needs Quality::screenReflections to change from the
@@ -722,7 +729,7 @@ class Pipeline final {
     // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
     [[nodiscard]] ShadowTechnique shadowTechnique() const noexcept {
-        return tracing() ? ShadowTechnique::rayTraced : ShadowTechnique::raster;
+        return tracing() || activeRays.drawn ? ShadowTechnique::rayTraced : ShadowTechnique::raster;
     }
     // Last submitted view. Working bytes include the share of the existing light buffer, the light
     // points and the peak acceleration payload, excluding driver alignment and shader binaries.
@@ -733,6 +740,8 @@ class Pipeline final {
     [[nodiscard]] FocusTechnique focusBlur() const noexcept { return activeFocus; }
     // What the last submitted view worked out at light points and not at every pixel.
     [[nodiscard]] LightPointState lightPoints() const noexcept { return activePoints; }
+    // Whether rays drew the shadows of the last submitted view with Effects::rayShadows, and why not.
+    [[nodiscard]] const RayShadowState& rayShadows() const noexcept { return activeRays; }
     // True when the last submitted view drew Effects::contactShadows. The shadow map alone draws elsewhere.
     [[nodiscard]] bool contactShadows() const noexcept { return activeContact; }
     // How many lamps had them in that view, at most ContactShadows::lamps.
@@ -1228,6 +1237,7 @@ class Pipeline final {
     FocusTechnique activeFocus = FocusTechnique::none;
     LightPointState activePoints;
     bool activeContact = false;
+    RayShadowState activeRays;
     unsigned activeContactLamps = 0;
     ScatterMode activeScatter = ScatterMode::none;
     PictureLayer activeLayer = PictureLayer::finished;

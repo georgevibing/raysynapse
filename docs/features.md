@@ -37,6 +37,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Blur what a lens leaves out of focus](game-optics.md) | Yes | Yes | All, with a lens stop | `Quality::focusBlur` | About 7 bytes a pixel and no time until a camera has a stop. A simpler filter draws without it. |
 | [Sharpen a soft picture](finish.md#sharpen-the-picture) | Yes | Yes | Opt-in | See guide | Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there. |
 | [Outline objects, also behind walls](outlines.md) | Yes | Yes | Opt-in | `Quality::outlineSamples`, `Effects::outlines`, `Effects::outlineMargin` | Draws the outlined objects once more, then three short passes over the part of the picture that holds them. Seven looks a frame. See-through surfaces hide nothing. Read outlineState. |
+| [Trace shadows with rays](ray-traced-shadows.md) | Rays, or shadow maps with contact shadows | Shadow maps with contact shadows | High | `Quality::rayShadows`, `Effects::rayShadows` | The sun and up to four lamps with a shadow map. About 30 bytes a triangle of the different meshes and 12 a pixel. Read rayShadows(). |
 | [See under roofs](cutaways.md) | Yes | Yes | Opt-in | `Effects::cutaways` | A soft hole in marked objects around up to four places. No memory. Shadows and mirrors keep the whole roof. DrawStyle::cutaway marks what may open. |
 | [Smooth motion while walking](lighting-motion.md) | Yes | Yes | All | `Effects::feedback` | Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet. |
 | [Fill air with light](fog.md) | Yes | Yes | Opt-in | `Quality::fogTile`, `Quality::fogSlices`, `Effects::fog` | Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans. |
@@ -172,6 +173,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::scatterBlur` | Requires `Quality::lobes`. Reserve lobes, which draw the surface itself | — |
 | `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter` |
 | `Quality::contactShadows` | Reserve the shade and stage engine_stage_contact_shadows | — |
+| `Quality::rayShadows` | Reserve the rays and stage engine_stage_ray_shadows | — |
 | `Quality::fogTile` | Reserve the fog grid | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
 | `Quality::fogSlices` | Depth samples in that grid | — |
 | `Quality::volumes` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::materialMaps` |
@@ -232,6 +234,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::exposure` | Requires `Quality::outputPass`. Stage output or use manual exposure | `Effects::measurement` |
 | `Effects::ambientOcclusion` | Requires `Quality::ambientOcclusion`. Reserve the field or disable occlusion | — |
 | `Effects::contactShadows` | Requires `Quality::contactShadows`. Reserve the shade or disable contact shadows | — |
+| `Effects::rayShadows` | Requires `Quality::rayShadows`. Reserve the rays or disable them | — |
 | `Effects::fog` | Requires `Quality::fogTile`. Reserve the grid or disable fog | — |
 | `Effects::screenReflections` | Requires `Quality::screenReflections`. Reserve reflection history or use default settings | — |
 | `Effects::disableLobes` | Requires `Quality::lobes`. Leave disableLobes false on a plain pipeline | — |

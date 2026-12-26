@@ -28,6 +28,7 @@ const sources = [
   ["Features", "", "choose", "Turn features on", "docs/choose.md", "The lines to change for each quality tier and option."],
   ["Features", "Light", "sun-shadows", "Sun shadows", "docs/sun-shadows.md", "Soft shadows from the sun across a whole level."],
   ["Features", "Light", "contact-shadows", "Contact shadows", "docs/contact-shadows.md", "Fine shadows of the sun and of lamps where things touch."],
+  ["Features", "Light", "ray-traced-shadows", "Ray-traced shadows", "docs/ray-traced-shadows.md", "Exact shadows, on cards that can trace rays."],
   ["Features", "Light", "many-lights", "Many lights", "docs/many-lights.md", "Hundreds of lamps in one scene."],
   ["Features", "Light", "forward", "Distance fog and a flashlight", "docs/forward.md", "Fade the distance and carry a light."],
   ["Features", "Light", "sky", "A picture as the sky", "docs/sky.md", "Clouds, stars or a painted dusk behind the level."],

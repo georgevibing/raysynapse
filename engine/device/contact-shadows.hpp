@@ -119,6 +119,8 @@ struct ContactLamp {
     glm::vec3 position{};
     float radius = 0;    // Of its bulb.
     glm::ivec4 area{};   // The pixels its light can reach: the first and the end.
+    float range = 0;     // Where its light ends, or 0.
+    glm::vec4 cone{0, 0, 0, -1}; // Its axis, and the cosine of the angle where the light of a spot ends.
 };
 struct ContactLamps {
     std::array<ContactLamp, contactSlots> lamps{};
@@ -150,7 +152,8 @@ inline ContactLamps contactLamps(std::span<const std::uint32_t> lights, std::spa
             continue;
         const auto at = [&](std::size_t word) { return std::bit_cast<float>(lights[HEADER + id * LIGHT + word]); };
         Candidate c{{unsigned(id), 1, {at(0), at(1), at(2)}, std::sqrt(at(7)), {0, 0, int(width), int(height)}}};
-        const float range = std::sqrt(at(3));
+        const float range = c.lamp.range = std::sqrt(at(3));
+        c.lamp.cone = {at(8), at(9), at(10), at(11)};
         // Which share of its light the view can hold: 1 with the lamp inside, 0 where its range ends.
         float share = 1;
         if (range > 0) {

@@ -5,15 +5,31 @@ from conan import ConanFile
 from conan.errors import ConanInvalidConfiguration
 from conan.tools.build import check_min_cppstd
 from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
-from conan.tools.files import copy
+from conan.tools.files import copy, get
 
 
-MODULES = ("assets", "animation", "materials", "text", "sound", "editor", "device")
+MODULES = ("assets", "animation", "materials", "text", "shaping", "sound", "input", "save", "navigation", "physics",
+           "editor", "device")
+
+# The sources that physics and shaping compile in, at the release and hash of engine/physics/jolt.cmake and
+# engine/text/harfbuzz.cmake.
+BUNDLED = {
+    "physics": {
+        "jolt": ("https://codeload.github.com/jrouwe/JoltPhysics/tar.gz/refs/tags/v5.7.0", "jolt.tar.gz",
+                 "9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc"),
+    },
+    "shaping": {
+        "harfbuzz": ("https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz", "harfbuzz.tar.xz",
+                     "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"),
+        "sheenbidi": ("https://codeload.github.com/Tehreer/SheenBidi/tar.gz/refs/tags/v3.1.0", "sheenbidi.tar.gz",
+                      "623545ee563622f60e87a8bdb9c4ae708d979416dcaad10d497ac06c5cd5dac1"),
+    },
+}
 
 
 class RaySynapse(ConanFile):
     name = "raysynapse"
-    version = "0.1.0-alpha.9"
+    version = "0.1.0-alpha.10"
     license = "MIT"
     url = "https://github.com/georgevibing/raysynapse"
     description = "C++23 rendering core with optional static libraries for games and tools"
@@ -54,6 +70,8 @@ class RaySynapse(ConanFile):
             raise ConanInvalidConfiguration("device requires Windows D3D12 or Emscripten WebGPU")
         if self.options.material_json and not self.options.materials:
             raise ConanInvalidConfiguration("material_json requires materials=True")
+        if self.options.shaping and not self.options.text:
+            raise ConanInvalidConfiguration("shaping requires text=True")
 
     def layout(self):
         self.folders.root = "../.."
@@ -72,9 +90,18 @@ class RaySynapse(ConanFile):
         if self.options.text:
             include = self.dependencies["stb"].cpp_info.includedirs[0]
             tc.variables["STB_TRUETYPE_INCLUDE_DIR"] = Path(include).as_posix()
+        for name in self._bundled():
+            tc.variables[f"FETCHCONTENT_SOURCE_DIR_{name.upper()}"] = (Path(self.build_folder) / "bundled" / name).as_posix()
         tc.generate()
 
+    def _bundled(self):
+        return {name: file for module, files in BUNDLED.items() if self.options.get_safe(module)
+                for name, file in files.items()}
+
     def build(self):
+        for name, (url, filename, sha256) in self._bundled().items():
+            get(self, url, filename=filename, sha256=sha256, strip_root=True,
+                destination=str(Path(self.build_folder) / "bundled" / name))
         cmake = CMake(self)
         cmake.configure()
         cmake.build()
@@ -83,9 +110,9 @@ class RaySynapse(ConanFile):
         CMake(self).install()
         for name in ("LICENSE", "NOTICES.md"):
             copy(self, name, src=self.source_folder, dst=str(Path(self.package_folder) / "licenses"))
-        if self.options.sound:
-            copy(self, "LICENSE.txt", src=str(Path(self.source_folder) / "engine/sound/third-party"),
-                 dst=str(Path(self.package_folder) / "licenses/sound"))
+        # The licence of each library that a module compiles in.
+        copy(self, "*.txt", src=str(Path(self.package_folder) / "share/raysynapse/licenses"),
+             dst=str(Path(self.package_folder) / "licenses"))
 
     def package_info(self):
         # Use the SDK's exported targets, component checks and shader staging helpers.

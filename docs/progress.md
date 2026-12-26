@@ -26,6 +26,176 @@ A driver of 210,000 triangles in a town of 1.6 billion, whole frame on the graph
 
 **Open.** Faces with shape keys keep all their triangles. Nothing skips a hidden character yet. Unreal has not been measured on the same scene, and nobody has watched the change between pieces and simpler versions at normal speed. Each copy of such a model keeps about 48 MB in main memory.
 
+## Time a browser without its waits
+
+26 December 2026 · [Virtual geometry](virtual-geometry.md) and [hidden objects](culling.md) · Chromium WebGPU · 1920 × 1080 · RTX 4090
+
+**Outcome.** The times of the graphics card for the dense scenes in a browser were too high, and most of all those of detail levels. With the right clock virtual geometry takes 0.22 and 0.37 ms more than detail levels along the wall and in the street of the town. It still wins over the roofs and on the whole scan. A player gets more frames with it on all six of these paths, and fewer in an open field. The default stays as it is.
+
+**What was wrong.** `kit-check` stamped the start and the end of a frame in submissions of their own. A browser goes on recording a frame after the script is done with it, for up to a millisecond. The card waited for that between the first stamp and the frame, and the wait counted. The way of drawing with more commands lost most. That is detail levels, with several hundred draws where clusters need some fifty. With enough work queued ahead of a frame the wait was gone, and what was left came close to the sum of the passes. Both stamps now lie in the submissions of the frame, where `indirect-cost.mjs` always had them. Direct3D 12 has both in the command list of the frame, so its times were right.
+
+**The new rows.** Median of the path on the graphics card in ms at High. The renderer did not change, only the clock. Each number stands for one pass in each order of the kinds, no more than 0.03 apart, at 2,745 MHz or more. The old numbers are those of [the day before](#rest-the-test-for-hidden-objects-beside-virtual-geometry). Both ways have the test for hidden objects.
+
+| | Detail levels, old | Detail levels, new | Virtual geometry, old | Virtual geometry, new |
+|---|---:|---:|---:|---:|
+| Town, street | 2.38 | **1.34** | 2.21 | 1.71 |
+| Town, roofs | 3.05 | 2.15 | 2.55 | **2.05** |
+| Town, close | 1.74 | **1.01** | 1.85 | 1.23 |
+| Scan, street | 3.71 | 2.87 | 3.16 | **2.28** |
+| Scan, roofs | 4.81 | 3.87 | 2.91 | **2.45** |
+| Scan, close | 2.69 | 2.08 | 2.30 | **1.82** |
+| Open field, street | 1.56 | **1.05** | | 1.23 |
+| Open field, roofs | 1.65 | **1.17** | | 1.77 |
+| Open field, close | 1.18 | **0.93** | | 1.14 |
+| Grove, street | 4.43 | 3.66 | | **3.44** |
+| Grove, roofs | 4.33 | **3.50** | | 3.53 |
+| Grove, close | 3.88 | 3.21 | | **3.12** |
+
+The new rows of the grove are one pass each, because another program used the card. The old ones of the open field and the grove are from [24 December](#skip-objects-behind-others).
+
+**What a player gets.** Milliseconds from one frame to the next at full load, with at most three frames on their way, one pass in each order:
+
+| | Detail levels | Virtual geometry |
+|---|---:|---:|
+| Town, street | 2.92, 2.73 | **2.55, 2.68** |
+| Town, roofs | 2.88, 2.73 | **2.51, 2.52** |
+| Town, close | 2.37, 2.40 | **2.30, 2.30** |
+| Scan, street | 3.28, 3.25 | **2.79, 2.70** |
+| Scan, roofs | 4.13, 4.11 | **2.79, 2.71** |
+| Scan, close | 2.42, 2.47 | **2.32, 2.27** |
+| Open field, street | **1.58, 1.58** | 1.61, 1.64 |
+| Open field, roofs | **1.66, 1.68** | 2.03, 1.98 |
+| Open field, close | **1.44, 1.45** | 1.52, 1.54 |
+
+So a frame takes 4 to 10% less time in the town, 6 to 33% less on the scan and 3 to 20% more in the open field. In the town the script and the browser hold a fast card back, and they have less to do with clusters. A slower card may hold them back instead, and then its own time decides. No such card has been measured.
+
+**The limit.** In a browser virtual geometry should take less time on the graphics card than detail levels on every path of the town and the scan. That is **missed on two of six**, by 28% in the street and by 22% along the wall of the town. The frames above do not change that, because the limit is for the card.
+
+**Hidden objects save more than we said.** With detail levels the test takes 2.92, 3.09 and 2.29 ms to 1.34, 2.15 and 1.01 in the town, which is 54, 30 and 56% less. The old clock said 13 to 30%. On the scan it saves 43, 19 and 50%. The rows without the test differ by up to 0.14 ms between the two passes. Beside virtual geometry it changes nothing, within 0.02 ms on all six paths. What [resting it there](#rest-the-test-for-hidden-objects-beside-virtual-geometry) saved was not measured again.
+
+**The other side.** Detail levels are closer to every triangle over the roofs of the scan. There they change 0.438% of the blocks and virtual geometry 0.591%. [On the other five paths](engineering/dense-scenes.md#where-we-stand) virtual geometry is closer.
+
+**A live view in the HUD, again.** The script of [that test](#show-a-live-view-in-the-hud) had the same fault. `check.mjs --views --cost` on a free card, ms on the graphics card, the fastest tenth and the median of 720 frames:
+
+| Chromium | No target | Declared, not drawn | Drawn |
+|---|---:|---:|---:|
+| A sun map | 0.16, 0.38 | 0.17, 0.32 | 0.40, 0.54 |
+| Exposure, fog, occlusion and reflections | 1.48, 1.72 | 1.45, 1.68 | 1.91, 2.21 |
+| The starter's High | 2.01, 2.53 | 2.03, 2.51 | 2.53, 3.06 |
+
+A target that is not drawn costs nothing here either. A drawn one goes to the card in a submission of its own, so its rows may still hold a wait between the two.
+
+**Still from the old clock, not repeated yet.** The whole frames in Chromium of [sun shadows into the distance](#sun-shadows-into-the-distance) and of [contact shadows from lamps](#contact-shadows-from-lamps). They compare a frame with nearly the same frame, so the wait is in both numbers. The rule that lets the test for hidden objects rest in a browser also came from the old clock. It was not tuned again.
+
+**Try it.** `dense-web.mjs --time`, with `--flow` for the time from frame to frame and once also with `--reverse`, as [described here](../examples/kit-check/reference/README.md#dense-scenes).
+
+## Release alpha 10
+
+26 December 2026 · Adoption P0.1 · [v0.1.0-alpha.10](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.10) · [Release checklist](releases.md#maintain-a-release)
+
+| Check on the release commit `f10fe12` | Result |
+| --- | --- |
+| The C++ core, all Node tests, the examples, lint and boundary on a MacBook Air M5 | Pass |
+| The unpacked source archive: the portable suite and the installed SDK | 94 tests pass, and separate projects build against the SDK |
+| `packaging/candidate.mjs` on macOS | All 15 steps pass, vcpkg and Conan, with the new modules |
+| `packaging/candidate.mjs` on Windows | All 19 steps pass, vcpkg and Conan, with the new modules and the device. The first draw reached an RTX 4090 |
+| The site and its tests | Pass |
+| The packaged viewer in Chromium on the M5, and without WebGPU | Opens a model. Explains itself before the download |
+| The npm file: installed, compiled and bundled, and 59 browser tests | Pass. CI on Linux built the same file to the byte |
+| The TypeScript example with that file in Chromium and in Playwright's WebKit | Plays without an error, with crates, balls and shadows |
+| CI on the branch and on the tag | Pass. The parked software WebGPU job fails on the branch as before |
+| The six published files, downloaded again | Match `SHA256SUMS.txt` |
+
+**The first release commit did not install on Windows.** On `5b3a14f` the command `vcpkg install raysynapse[navigation]` stopped there. vcpkg also builds for debugging, where MSVC warns of unreachable code, and the module treats warnings as errors. CI had built it on Windows for release only. The search now has two `else` branches, CI builds the game modules for debugging too, and `f10fe12` has both. Between the two commits only `search.cpp` differs in the SDK archive and only the pathfinding module in the npm file. The kit-check, the two games, the packaged viewer and the example in WebKit ran on `5b3a14f`. The SDK and npm files were tested on `5265acd`, which made the same bytes: the last commit only gives a CI job more time.
+
+**Two builds of the npm file can differ in one place.** One CI run gave 15 other characters in `gltf.js`. The importer reaches `png.js` by the name `pngjs` and by its path. The bundler marks it as a strict module only by the path, and whichever import it reads first decides. Both files do the same. The release has the one that the tests ran with.
+
+**Kit-check in Chromium on the M5.** All 24 modes ran and 20 pass. The other four end as `main` did on the same computer before the TypeScript work.
+
+- `--lobes` needs reference pictures from Windows. 422 of 452 pictures are the same to the byte as before. The other 30 use probe light and differ between two runs of one build.
+- `--occlusion` has no new failure.
+- `--reflections` misses the same 11 checks as alphas 8 and 9.
+- `--fog` misses `pan`, `target` and `resize`, and on this card also the brightness of a `halo`, by 10.15% where 10% is allowed.
+
+**Kit-check on Direct3D 12 with the debug layer**, on an RTX 4090. All 24 modes were drawn without a message from it. 21 pass. `--fog`, `--occlusion` and `--reflections` have the misses of 24 December, before alpha 9, and no new one. `--dense-light --debug` stops with "invalid stof argument", in alpha 9 too: the test player reads its arguments wrong in that order. It ran with them the other way round, and `main` has the fix.
+
+**Two games on Windows, played by a script without a window.** Physics Yard drew 900 frames and Toy Town 1,100, and both closed without a message from the debug layer. Toy Town shows fine saw teeth along the shadow at the edge of the right lawn. The cause is not known.
+
+**The vcpkg port has `input`, `navigation`, `physics`, `save` and `shaping` from this version on.** `physics` and `shaping` download Jolt Physics, HarfBuzz and SheenBidi at the hash that the engine pins and compile them in.
+
+**Not tried.** Safari itself, a phone, a real gamepad, and a person at the keyboard on Windows.
+
+## Ray-traced shadows
+
+26 December 2026 · [Ray-traced shadows](ray-traced-shadows.md), `Quality::rayShadows` · RTX 4090, Direct3D 12 · [Plan and limits](engineering/shadows.md#ray-traced-shadows)
+
+**Outcome.** On a card that can trace, the sun and up to four lamps throw shadows with the exact shape of what stands in the light. Beside a reference with 256 rays for every pixel they leave less than a fiftieth of the wrong pixels that the maps leave with contact shadows. They take less time than Unreal Engine 5.9 needs for its own shadows in all six views. Two of our own time limits were missed. Every other card and every browser draws as before.
+
+**Beside 256 rays**, the scanned town, 20 frames of each path. Pixels off by more than 12 of 255:
+
+| Path | Maps and contact shadows, lighter | Darker | Mean | Rays, lighter | Darker | Mean |
+|---|---|---|---|---|---|---|
+| Day, close | 0.025% | 0.233% | 0.141 | 0.001% | 0.000% | 0.016 |
+| Day, street | 0.068% | 0.485% | 0.305 | 0.004% | 0.001% | 0.041 |
+| Day, roofs | 0.064% | 0.726% | 0.632 | 0.001% | 0.000% | 0.058 |
+| Night, close | 0.102% | 1.436% | 0.758 | 0.011% | 0.002% | 0.032 |
+| Night, street | 0.043% | 0.884% | 0.677 | 0.006% | 0.002% | 0.032 |
+| Night, roofs | 0.000% | 0.006% | 0.027 | 0.000% | 0.000% | 0.002 |
+
+**Time** at 1920 × 1080, in milliseconds for all shadows of a frame. Ours has the tree over all objects and leaves out the maps, which still draw for glass and hair. Unreal traces six lamps at night and ours four.
+
+| Path | Ours | Unreal, rays | Unreal, maps | Limit we had set |
+|---|---|---|---|---|
+| Day, street | 0.36 | 0.79 | 0.74 | 0.58 |
+| Day, roofs | 0.35 | 0.71 | 0.65 | 0.57 |
+| Day, close | 0.27 | 0.72 | 0.76 | 0.55 |
+| Night, street | 1.04 | 2.63 | 1.40 | 0.52, missed |
+| Night, roofs | 0.43 | 0.76 | 0.70 | 0.51 |
+| Night, close | 0.84 | 2.80 | 1.27 | 0.44, missed |
+
+One lamp alone takes 0.23 to 0.39 ms. Each view was timed twice, and the larger median counts. One round of the night close up in an earlier run read 2.27 ms. The five rounds after it read 0.82 to 0.84. The limits came from runs of Unreal that traced nothing and were [read too low](engineering/shadows.md#ray-traced-shadows). They were not moved. Against Unreal read right, ours is faster in every view.
+
+**Checks**
+
+| Check | Result |
+|---|---|
+| Memory | 27.4 bytes for each of 1,987,764 different triangles, 54 MB. The limit was 64 |
+| `--rays`: boxes, a card with holes, a body that bends, a lamp, four samples, glass, a mirror, a mirrored copy, a lamp that reaches the floor, an object that comes in or changes its shape during play, compared with rays that the processor sends | 1,457 readings pass, with the debug layer |
+| The same with one fix after the other taken out again | The pictures of glass, the mirror, the outline with four samples, the mirrored copy, the lamp at the floor and a body that an edit reshapes fail, as they should |
+| No memory for the trees, forced | Rays step back, the frames go on, and `reason` says why |
+| No memory for the view, forced once in the starter | The maps and contact shadows draw at frames 30 and 290 with the reason, and the rays are back at frame 420 |
+| No memory to pack the trees, forced | All 1,457 readings pass with the larger trees |
+| Two frames of a still view | The same, byte for byte |
+| Off, and never asked for | The pictures of the maps, byte for byte |
+| Chromium | The same requests draw the maps, byte for byte, and `Pipeline::rayShadows()` gives the reason |
+| The starter and Hills at High, frames 3, 12, 60 and 240 | Rays draw from the third frame on or before. At Medium the maps draw |
+
+**In motion, beside Unreal.** Three times a reviewer who did not know which film was whose looked at two seconds of each path, drawn by the maps, by the rays and by Unreal 5.9 with its rays. The first two reviews found hard blocks near lamps and light in the joints of a wall, and both were corrected. The third looked at the version before the last corrections:
+
+| Path | Order |
+|---|---|
+| Night, close and street | Rays and Unreal level, the maps clearly behind |
+| Night, roofs | All level. Most of it is black |
+| Day, roofs | Rays, the maps, Unreal, whose sunlit pots throw no shadow there |
+| Day, close | Unreal by a little, rays and maps level |
+| Day, street | Unreal, the maps, rays, all close |
+
+**One limit was missed.** Nothing should flicker that Unreal does not show as strongly. At the far end of the street by day, dots of light one to three pixels wide change from frame to frame on a wall that the sun nearly runs along. The reviewer called them borderline. The maps show steady stripes there and Unreal neither. They are [parked](roadmap.md#parked-issues), with the one attempt that changed nothing.
+
+**Found on the way**
+
+- The range of a lamp never reached the pass, so pixels that a lamp cannot light sent rays too. The street at night then took a quarter less.
+- The filter first widened hard edges by a pixel and drew a light rim at night. It now leaves an edge that is sharp as it is.
+- Clear glass would have thrown a black shadow, and a host shader that cuts holes the shadow of a whole body. Glass throws none now, and the maps hold the other.
+- Flat triangles near the edge of light showed as hard dark blocks on the arch and on stones close to a lamp. A ray may now leave its own body again within a pixel of depth. [How that works](engineering/how-it-works.md#ray-traced-shadows) and [what else was tried](engineering/shadows.md#tried-and-left-out).
+- Every new game stopped its first check on a note of the debug layer, about the state in which one buffer was made. There are no notes now.
+- A scene too large for the card had no limit. The trees now take at most half of the memory that is free, and otherwise the maps draw.
+- An independent reading of the code found nine defects that no picture had shown. Glass, a mirror and the outline of a body with four samples asked the rays, which had not looked from there, and a lamp left them black. Memory that ran out during a frame would have stopped the pipeline. A body that was animated while the scene grew broke a rule of the interface, without a visible effect here. A tree over all objects could have pointed at memory that something else had taken. That did not happen in a test.
+- The new test for a lamp that reaches the floor found a tenth. Points of the lamp below the floor counted as dark and left a pattern of black dots. A ray now goes to the point across.
+- A second reading, of those corrections, found three more. Too little memory for a larger window threw an error in every frame instead of drawing the maps. Too little to pack the trees turned the rays off, though they need no packing. A body whose vertices a game rewrites with `Pipeline::edit` kept its old shadow until its next pose.
+
+**Not tried.** Another make of card, a laptop, and a crowd in which every body has a tree of its own.
+
 ## Physics that keeps its time on a busy computer
 
 26 December 2026 · [Physics](physics.md#cost), `physics::Settings::urgent` · Ryzen desktop with 12 cores and Windows 11 · MSVC
@@ -939,6 +1109,8 @@ One browser that picks its own level played the whole film at 59.9 frames a seco
 
 25 December 2026 · [Hidden objects](culling.md) and [virtual geometry](virtual-geometry.md) · Chromium WebGPU · 1920 × 1080 · RTX 4090
 
+**The browser times below are too high.** The clock counted waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
+
 **Outcome.** In a browser the dense town takes 0.2 to 0.5 ms less with both features on, which is how a new game has them. The test for hidden objects ran in every frame beside virtual geometry and cost more than it saved. It now rests where it saves too little.
 
 **What was wrong.** Virtual geometry leaves out hidden pieces by itself. What is left for the other test are the simple objects, here 1.4 million triangles. The code took the test for free there, because the depth pyramid exists anyway. That holds on Direct3D 12, where the test saves 0.05 to 0.09 ms. A browser pays for every indirect draw of the second round, even for an empty one. Nobody had timed the two together in a browser.
@@ -1622,6 +1794,8 @@ Other programs used the card on that day. A row counts only if none of them, apa
 
 24 December 2026 · [Hidden objects](culling.md), `Quality::occlusionCulling`, on by default with shadow pages · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scenes](engineering/dense-scenes.md#the-scene)
 
+**The browser times below are too high.** The clock counted waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
+
 **Outcome.** An object that stands behind others costs no triangles in the picture of the camera, in every scene and without a setting. On Windows the dense town with detail levels takes about half the time on the graphics card in the street and along the wall, and a third less over the roofs. In a browser it takes 13 to 30% less. Every compared picture is the same byte for byte.
 
 Median of the path (95th percentile), whole frame on the graphics card with detail levels, ms:
@@ -1667,6 +1841,8 @@ The open field has the ground of the town with 400 vases on it, so that nothing 
 ## Draw scanned models and forests from clusters
 
 24 December 2026 · [Virtual geometry](virtual-geometry.md), `Quality::virtualGeometry`, on by default · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scene and the other engines](engineering/dense-scenes.md)
+
+**The browser times below are too high.** The clock counted waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
 
 **Outcome.** Static models with 10,000 triangles or more draw from clusters without a setting, and so do plants that a shader moves in the wind. A town of 1.6 billion triangles from scanned models takes about 2 ms a frame on the graphics card. Detail levels take 4.6 and Unreal Engine 5.9 with Nanite 2.0 to 2.2. Where clusters cannot run, detail levels draw and the state says why.
 
@@ -1790,6 +1966,8 @@ Detail levels make crowns thinner in the distance, and clusters keep them as ful
 | Chromium, a sun map | 0.18 to 0.47 | 0.18 | 0.18 | 0.24 to 0.45 |
 | Chromium, exposure, fog, occlusion and reflections | 2.23 to 2.99 | 2.16 to 2.64 | 2.15 to 2.57 | 2.43 to 2.78 |
 | Chromium, the starter's High | 3.43 to 4.43 | 3.55 to 3.74 | 3.57 to 3.66 | 3.64 to 3.95 |
+
+The Chromium rows also hold waits of the browser. [The right ones](#time-a-browser-without-its-waits), 26 December.
 
 The card was shared, so the Chromium rows show no more than that a window without a target costs what it did. On a quiet card one round on Direct3D 12 gave medians of 0.18, 1.64 and 1.84 ms without a target, and 0.24, 1.71 and 1.98 ms with one.
 

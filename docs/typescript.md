@@ -330,11 +330,11 @@ With a content security policy allow `'wasm-unsafe-eval'` for scripts, `blob:` f
 In a checkout with [Emscripten 7.0.5, Slang, CMake and Ninja](build.md), run `make setup` once, then
 
 ```sh
-make npm            # Writes out/npm/raysynapse-0.1.0-alpha.9-npm.tgz
+make npm            # Writes out/npm/raysynapse-0.1.0-alpha.10-npm.tgz
 ./dev typescript    # Builds and plays the example with it
 ```
 
-and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.9-npm.tgz`.
+and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.10-npm.tgz`.
 
 ## Cost
 

@@ -462,6 +462,11 @@ jobs:
             --downloads-root="$RUNNER_TEMP/downloads" --x-install-root="$RUNNER_TEMP/installed" \
             --x-buildtrees-root="$RUNNER_TEMP/buildtrees" --x-packages-root="$RUNNER_TEMP/packages"
           grep -rq "RaySynapse_SDK_VERSION \"$version\"" "$RUNNER_TEMP/installed"
+          # The game modules, with the libraries that physics and shaping compile in.
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "raysynapse[sound,input,save,navigation,physics,text,shaping]" --overlay-ports="$RUNNER_TEMP/ports" \
+            --downloads-root="$RUNNER_TEMP/downloads" --x-install-root="$RUNNER_TEMP/modules" \
+            --x-buildtrees-root="$RUNNER_TEMP/buildtrees" --x-packages-root="$RUNNER_TEMP/packages"
+          test -f "$RUNNER_TEMP"/modules/*/share/raysynapse/licenses/physics.txt
 
       - name: Build and consume the Conan recipe
         shell: bash
@@ -472,6 +477,8 @@ jobs:
           conan profile detect
           cd "$RUNNER_TEMP/sdk"
           conan create packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing
+          modules=(); for name in sound input save navigation physics text shaping; do modules+=(-o "raysynapse/*:$name=True"); done
+          conan create packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing "${modules[@]}"
 
   sound-browser:
     name: Sound in a browser

@@ -96,6 +96,7 @@ engine_stage_outlines(kit-check) # kit-check --marks: outlines around chosen dra
 engine_stage_reflections(kit-check) # kit-check --reflections: screen-space reflections.
 engine_stage_ambient_occlusion(kit-check) # The occlusion check.
 engine_stage_contact_shadows(kit-check) # kit-check --dense-contact.
+engine_stage_ray_shadows(kit-check) # kit-check --dense-rays.
 engine_stage_bend(kit-check) # The occlusion check bends a stalk with Quality::computeBend.
 engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
 engine_stage_lobes(kit-check) # The material lobe check (--lobes).

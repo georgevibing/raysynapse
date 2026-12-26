@@ -40,6 +40,19 @@ export async function capture(serve, player, out, kind = 'baked') {
   }
 }
 
+// Single readings at the edge of a shadow may stray by chance. Together they must not lean to either side.
+export function checkEdges(dir, kind) {
+  const log = JSON.parse(readFileSync(join(dir, `${kind}.json`), 'utf8')), images = {}, errors = {};
+  const image = (name) => images[name] ??= PNG.sync.read(readFileSync(join(dir, `${name}.png`))).data;
+  for (const r of log.reads)
+    if (r.note === 'edge of a shadow') (errors[r.shot] ??= []).push(sample(image(r.shot), r.at) / sample(image(r.of), r.at) - r.value);
+  for (const [shot, list] of Object.entries(errors)) {
+    const mean = list.reduce((sum, e) => sum + e, 0) / list.length;
+    console.log(`${shot}: ${list.length} readings at edges, ${(100 * mean).toFixed(2)}% of the light too much on average`);
+    assert(Math.abs(mean) <= 0.02, `${shot}: the edges of shadows are ${mean > 0 ? 'too light' : 'too dark'}`);
+  }
+}
+
 export function check(dir, kind = 'baked') {
   const log = JSON.parse(readFileSync(join(dir, `${kind}.json`), 'utf8'));
   const images = new Map();

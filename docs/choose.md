@@ -4,7 +4,7 @@ Medium and High already give you sun cascades, [contact shadows](contact-shadows
 
 ## Change one setting
 
-In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev check --all --json` and choose High on the quality menu or press F8 on Windows. The last row of `levels` is High: `{2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320}`. The `.15f` is the local bloom setting. With the default pyramid the player uses `pyramidBloom = .06f` instead. Keep the closing brace of the surrounding array. For your own loop, `q` is `engine::gpu::Quality` before construction and `fx` is `engine::gpu::Effects` passed to draw. Stage the Pipeline and photometric programs first. Use one view with a stable ID for temporal effects.
+In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev check --all --json` and choose High on the quality menu or press F8 on Windows. The last row of `levels` is High: `{2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320, true}`. The `.15f` is the local bloom setting. With the default pyramid the player uses `pyramidBloom = .06f` instead. Keep the closing brace of the surrounding array. For your own loop, `q` is `engine::gpu::Quality` before construction and `fx` is `engine::gpu::Effects` passed to draw. Stage the Pipeline and photometric programs first. Use one view with a stable ID for temporal effects.
 
 ### [Fog](fog.md)
 
