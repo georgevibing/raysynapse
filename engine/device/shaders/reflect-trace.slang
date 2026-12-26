@@ -266,8 +266,8 @@ void reflectClassifyCS(uint3 id:SV_DispatchThreadID,uint lane:SV_GroupIndex) {
 }
 
 // Wet ground fills the view, so there one pixel of each 2x2 traces, another one with each frame, and the others take
-// what the rays around them found. Pixels as smooth as a puddle, or on another surface than that one, trace their own.
-// The rays of a group are packed into its first lanes: lanes that only wait cost as much as those that march.
+// what the rays around them found. Pixels as smooth as a puddle, or on another surface than that one, trace their own,
+// and at high quality all do. The rays of a group are packed into its first lanes.
 groupshared float4 sharedPlane[64]; // xyz normal, w distance along the view.
 groupshared float4 sharedPlace[64]; // xyz place, w roughness.
 groupshared uint order[64];
@@ -306,8 +306,9 @@ void reflectTraceCS(uint3 group:SV_GroupID,uint3 local:SV_GroupThreadID,uint lan
     float radius=.5*r.rough*r.rough*min(reflection.viewport.x,reflection.viewport.y)/32.;
     float distance=dot(r.origin-reflection.currentEye.xyz,reflection.currentForward.xyz);
     static const uint SPARSE=0xffffffffu;
-    if(r.trace && reflection.march.y<0. && r.rough>=.12) key=SPARSE;
-    else if(r.trace && r.rough>=.2 && radius>=4.) {
+    // Far water at high quality shares like rough ground. Its ripples are smaller than a pixel there.
+    if(r.trace && reflection.march.y<0. && reflection.march.x<=32. && r.rough>=.12) key=SPARSE;
+    else if(r.trace && (r.rough>=.2 ? radius>=4. : reflectFilm(r.rough) && distance>8.)) {
         uint3 normal=uint3(round((r.n+1.)*31.));
         key=1u+normal.x+(normal.y<<6)+(normal.z<<12)+(uint(r.rough*16.)<<18)+
             (uint(clamp(log2(max(.001,distance))*32.+384.,0.,1023.))<<22);

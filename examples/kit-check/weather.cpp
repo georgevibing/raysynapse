@@ -323,6 +323,11 @@ struct Check {
         // Away from the street: road that lies level, and road that falls by 10 degrees, where no puddle stays.
         (void)sheet(road, {24, .5f, 20}, {6, 0, 0}, {0, 0, -6}, 4);
         (void)sheet(road, {32, .5f, 20}, {5.909f, 1.042f, 0}, {0, 0, -6}, 4);
+        // A dry polished floor and a duller one, with something bright to mirror. No weather may change them.
+        for (const float x : {52.f, 55.f})
+            (void)sheet(b.material({.name = "Polished", .base = {.12f, .12f, .13f, 1}, .roughness = x < 54 ? .06f : .25f}), {x, .5f, 20}, {3, 0, 0}, {0, 0, -8}, 4);
+        for (int i = 0; i < 6; ++i)
+            (void)block(i % 2 ? lit : brick, {52.7f + .92f * float(i), 1.25f, 12.6f}, {.5f, 1.5f, .3f});
         // A white card and the same as ground that takes the weather, to measure the light and what falls on it.
         for (const char* name : {"Card", "White ground"})
             (void)sheet(b.material({.name = name, .base = {.8f, .8f, .8f, 1}, .roughness = 1}), {name[0] == 'C' ? 40.f : 44.f, .5f, 20}, {4, 0, 0}, {0, 0, -4}, 4);
