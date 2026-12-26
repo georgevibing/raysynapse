@@ -105,7 +105,7 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
     for (let calm = 0, since = Date.now(), failed = 0; calm < 3; await new Promise((done) => setTimeout(done, 80))) {
       state = await inside('state', quality).catch(() => null); // Null while the page loads.
       calm = state && !state.busy ? calm + 1 : 0;
-      if (Date.now() - since > (state?.renderer ? left() - 5000 : Math.min(20000, left() - 5000))) break;
+      if (left() < Math.min(10000, timeout * 250) || (!state?.renderer && Date.now() - since > 20000)) break;
       // A page that failed does not get further by waiting.
       if (page.wrong.length && Date.now() - (failed ||= Date.now()) > 3000) break;
     }
@@ -117,12 +117,13 @@ export async function shoot({ target = '.', steps, out = 'out/shots', width = 12
       report.notes.push(`No renderer started.${state?.canvas ? '' : ' The page has no canvas.'}${state?.text ? ` The page says: ${state.text.replace(/\s+/g, ' ')}` : ''}`);
       return report;
     }
-    // An error that stopped the page before its first frame. More pictures of nothing would only hide it.
-    if (state.busy && page.wrong.length) {
+    // Nothing was drawn yet, because of an error or because it takes long. More pictures of nothing would only hide it.
+    if (state.busy && (page.wrong.length || !state.begun)) {
       const data = await page.picture();
       writeFileSync(join(folder, 'page.png'), marked(data));
       report.pictures.push({ name: 'page', file: join(folder, 'page.png') });
-      report.notes.push('The page stopped before its first frame, so no step was played');
+      report.notes.push(page.wrong.length ? 'The page stopped before its first frame, so no step was played'
+        : `Still loading after ${Math.round((Date.now() - started) / 1000)} s, so no step was played. Give it more time with --timeout ${timeout * 2}`);
       return report;
     }
     if (state.busy) report.notes.push('Something was still loading when the pictures were taken');

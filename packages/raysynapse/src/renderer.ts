@@ -230,7 +230,7 @@ export class Renderer {
     remove(id: number): void; unload(model: Model, id: number): void; forget(models: readonly Model[]): void;
     /** For cli/page.js: whether something is still on its way to the picture, a place to look from that the game does not know of, frames that
      *  only play, and one level instead of 'auto', so that a busy computer changes no picture. */
-    busy(): boolean; look(from: Look | null): void; rest(on: boolean): void; steady(level: Level | null): void;
+    busy(): boolean; begun(): boolean; look(from: Look | null): void; rest(on: boolean): void; steady(level: Level | null): void;
   };
 
   readonly #native: Native;
@@ -293,6 +293,7 @@ export class Renderer {
         this._inside.forget([model]);
       },
       forget: (models) => { for (const [key, object] of this.#objects) if (models.includes(object.model)) this.#objects.delete(key); },
+      begun: () => this.#started,
       busy: () => !this.#started || this.#preparing || this.#loading > 0 || !!this.#missing().length || (this.stats.images?.waiting ?? 0) > 0,
       look: (from) => { this.camera._look = from; this.camera.cut(); },
       rest: (on) => { this.#rests = on; },

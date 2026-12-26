@@ -38,7 +38,9 @@ async function play(name, code, steps, more = {}) {
     return /^\/[a-z]+$/.test(path) ? { text: stripTypeScriptTypes(readFileSync(join(src, path + '.ts'), 'utf8')), type: 'text/javascript' } : null;
   });
   try {
-    return await shoot({ target: server.url, steps, out: join(out, name.replace(/\W+/g, '-').toLowerCase()), width: 960, height: 540, timeout: 50, warm: 20, ...more });
+    const report = await shoot({ target: server.url, steps, out: join(out, name.replace(/\W+/g, '-').toLowerCase()), width: 960, height: 540, timeout: 90, warm: 20, ...more });
+    assert.ok(report.scene, [...report.errors, ...report.notes].join('\n'));
+    return report;
   } finally {
     await server.close();
   }

@@ -138,7 +138,7 @@
     state: (level) => {
       const renderer = main();
       if (renderer && !steady) steady = true, renderer._inside.steady(level);
-      return { canvas: !!document.querySelector('canvas'), renderer: !!renderer, busy: renderer ? renderer._inside.busy() : true, text: document.body?.innerText.trim().slice(0, 400) ?? '' };
+      return { canvas: !!document.querySelector('canvas'), renderer: !!renderer, busy: renderer ? renderer._inside.busy() : true, begun: !!renderer?._inside.begun(), text: document.body?.innerText.trim().slice(0, 400) ?? '' };
     },
     /** From now on time moves only with `step`. */
     hold() { if (!held) { at = now(); held = true; } },
