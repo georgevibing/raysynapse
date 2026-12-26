@@ -465,9 +465,9 @@ struct Schedule {
     [[nodiscard]] Weather at(double seconds) const {
         validate();
         detail::check(detail::between(seconds, -1e9, 1e9), "weather::Schedule::at needs seconds within 1000000000 of zero");
-        glm::dvec2 near(0), aloft(0);
+        glm::dvec2 low(0), aloft(0);
         const auto carry = [&](const Weather& from, const Weather& to, double length, double u) {
-            near += carriedBetween(from.wind, to.wind, length, u);
+            low += carriedBetween(from.wind, to.wind, length, u);
             aloft += carriedBetween(windAloft(from), windAloft(to), length, u);
         };
         std::size_t i = 0;
@@ -484,10 +484,10 @@ struct Schedule {
             w = blend(from.weather, to.weather, t);
             w.windAloft = glm::mix(windAloft(from.weather), windAloft(to.weather), t); // As it was added up.
         } else {
-            near += glm::dvec2(w.wind) * since;
+            low += glm::dvec2(w.wind) * since;
             aloft += glm::dvec2(windAloft(w)) * since;
         }
-        w.seconds = seconds, w.drift = near, w.driftAloft = aloft, w.carried = true;
+        w.seconds = seconds, w.drift = low, w.driftAloft = aloft, w.carried = true;
         return w;
     }
     // What the ground remembers at a time, when it was `start` at the first key. Between two keys that differ it

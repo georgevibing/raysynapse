@@ -1191,8 +1191,8 @@ struct Pipeline::Impl {
             sky.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.sceneSamples, *quality.sky);
             sky.views(*context.gpu.Get(), heap);
         }
-        if (const auto* air = quality.atmosphere) {
-            atmosphere = uploadAtlas(context, air->width, air->height, air->rgba16f);
+        if (const auto* scattered = quality.atmosphere) {
+            atmosphere = uploadAtlas(context, scattered->width, scattered->height, scattered->rgba16f);
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, heap.cpu(firstMaterial - 1));
         }
         if (quality.photometric) {

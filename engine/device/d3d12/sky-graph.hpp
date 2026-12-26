@@ -194,7 +194,7 @@ class SkyGraph {
         if (item.shape == detail::SkyShape::numbers) {
             desc.Format = DXGI_FORMAT_UNKNOWN;
             desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-            desc.Buffer = {0, item.size.x / bind.stride, bind.stride, D3D12_BUFFER_SRV_FLAG_NONE};
+            desc.Buffer = {0, item.size.x / std::max<UINT>(1, bind.stride), bind.stride, D3D12_BUFFER_SRV_FLAG_NONE};
         } else {
             desc.Format = format(item.format);
             if (item.shape == detail::SkyShape::volume) {
@@ -217,7 +217,7 @@ class SkyGraph {
         if (item.shape == detail::SkyShape::numbers) {
             desc.Format = DXGI_FORMAT_UNKNOWN;
             desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-            desc.Buffer = {0, item.size.x / bind.stride, bind.stride, 0, D3D12_BUFFER_UAV_FLAG_NONE};
+            desc.Buffer = {0, item.size.x / std::max<UINT>(1, bind.stride), bind.stride, 0, D3D12_BUFFER_UAV_FLAG_NONE};
         } else {
             desc.Format = format(item.format);
             if (item.shape == detail::SkyShape::volume) {
