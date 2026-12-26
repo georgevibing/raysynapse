@@ -11,6 +11,8 @@ namespace engine::render {
 // when lightning is asked for, white land when snow lies. It fills in only what `sky` leaves at its default, so what a
 // game states itself stays. Keep your own sky and give the result to Effects::openSky each frame:
 //   effects.openSky = weatherSky(mySky, weather, ground);
+// A game that sets SkyClouds::cover keeps its clouds as they are and they carry the rain. With a cover of .5 that is a
+// shower with the sun out.
 // `place` is where on the map, in world X and Z, this weather is. A storm stands over it, or some kilometres away when it
 // does not rain there.
 [[nodiscard]] inline OpenSky weatherSky(OpenSky sky, const Weather& w, const GroundWater& ground = {}, glm::dvec2 place = glm::dvec2(0)) {
@@ -25,7 +27,10 @@ namespace engine::render {
     const bool open = !c.any(), falls = w.precipitation > 0;
     if (c.wind == plain.wind && n.windAloft != glm::vec2(0))
         c.wind = n.windAloft;
-    if (falls && open) {
+    if (falls && c.cover > 0) {
+        fill(c.rain, plain.rain, w.precipitation);
+        fill(c.snow, plain.snow, n.snowFraction);
+    } else if (falls && open) {
         // Rain comes from a closed layer. Its base is even, and its water shows below it.
         c.cover = n.clouds.cover;
         fill(c.heaps, plain.heaps, 0.f);
@@ -63,7 +68,10 @@ namespace weather {
 [[nodiscard]] inline std::vector<std::string> inspect(const Weather& w, const OpenSky& sky) {
     if (!sky.enabled() || std::ranges::any_of(sky.clouds.storms, [](const SkyStorm& s) { return s.radius > 0; }))
         return inspect(w);
-    const WeatherClouds clouds{sky.clouds.cover, sky.clouds.height - sky.air.seaLevel, sky.clouds.thickness};
+    WeatherClouds clouds{sky.clouds.cover, sky.clouds.height - sky.air.seaLevel, sky.clouds.thickness};
+    const bool shower = sky.clouds.cover > 0 && sky.clouds.rain > 0; // The gaps are wanted: these clouds carry the rain.
+    if (shower)
+        clouds.cover = std::max(.5f, clouds.cover);
     auto notes = inspect(w, &clouds);
     if (w.precipitation > 0 && clouds.cover < .5f)
         notes.push_back("The sun shines through that rain or snow and casts hard shadows. Give Effects::openSky the result of weatherSky");

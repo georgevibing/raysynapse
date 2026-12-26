@@ -43,6 +43,15 @@ pipeline.draw(view, light, fx);
 
 Below about one degree the same line snows. Set `snowFraction` to 0 or 1 to decide it yourself.
 
+For a shower with the sun out, set a cover of your own before you call `weatherSky`. Your clouds then keep their shape and gaps, and carry the rain.
+
+```cpp
+fx.openSky.clouds.cover = .5f;
+fx.openSky.clouds.heaps = .4f; // Partly a layer, which rains more than single clouds.
+```
+
+Look away from the sun for the rainbow. It shows best while the sun is lower than 42 degrees and the clouds are no thicker than the default 1200 metres.
+
 ### Choose the weather
 
 | For | Set in `fx.weather` |

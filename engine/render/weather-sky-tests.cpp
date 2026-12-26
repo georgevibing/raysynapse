@@ -32,7 +32,15 @@ int main() {
     auto mine = own;
     mine.clouds.cover = .3f, mine.clouds.wind = {1, 1}, mine.air.ground = glm::vec3(.4f), mine.driftX = 5;
     const auto kept = weatherSky(mine, rain, {.snowWater = 50});
+    mine.clouds.rain = 10; // All that is added: the clouds of the game carry the rain.
     check(kept == mine, "It overwrites what the game states");
+    // A shower with the sun out is wanted, so nothing speaks against it. Rain that no cloud carries still does.
+    auto shower = own;
+    shower.clouds.cover = .4f;
+    const Weather brief{.temperature = 15, .humidity = .8f, .precipitation = 5};
+    check(says(weather::inspect(brief, shower), "hard shadows"), "Rain that falls from no cloud");
+    check(weatherSky(shower, brief).clouds.cover == .4f && weather::inspect(brief, weatherSky(shower, brief)).empty(), "A shower from a broken sky");
+    check(weatherSky(shower, {.temperature = -4, .precipitation = 1}).clouds.snow == 1, "Snow from a broken sky");
     // Twice is the same as once.
     check(weatherSky(closed, rain) == closed, "A second pass changes the sky again");
     // Snow lies: the land is white, and little snow less so.
