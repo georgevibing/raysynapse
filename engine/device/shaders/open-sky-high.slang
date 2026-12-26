@@ -128,7 +128,7 @@ HighSeen highNothing() { HighSeen s; s.light=0; s.left=1.; s.sharp=1.; s.far=1e6
 // thick: optical depth straight down. toSun: cosine of the sun to the layer. face: the same to the side of a lump.
 // same: the camera sees the side that the sun shines on. It never returns more than came in.
 float highSpread(float thick,float toSun,float face,bool same) {
-    float x=.5*thick/max(.12,toSun), often=1.-(1.+x)*exp(-x), back=.08*thick/(1.+.08*thick);
+    float x=.5*thick/max(.12,toSun), often=1.-(1.+x)*exp(-x), back=.113*thick/(1.+.113*thick);
     return face/SKY_PI*(same ? back : 1.-back)*often;
 }
 // Light that was scattered once. seen, lit: optical depths along the ray and toward the sun.
@@ -244,8 +244,10 @@ HighDrops highMiddleAt(HighRay r) {
     o.mu=skyTilt(r.h,r.d.y,o.far,middle); o.slope=max(.03,abs(o.mu));
     float across=o.far*r.pixel, foot=across/sqrt(o.slope); float2 place=r.from-high.middleWind.xy;
     float4 there=wide.SampleLevel(wrap,(place-high.change.zw+r.d.xz*o.far)/HIGH_WIDE+.37,log2(max(1.,2.*across*(512./HIGH_WIDE))));
-    // Parts of a field are thicker and greyer than others, over some kilometres.
-    float share=highShare(there.g,high.middle.w), full=high.middle.z*(.35+1.3*there.b);
+    // Within a field, patches of a few kilometres are denser, thicker and greyer than others. Far away, where single
+    // lumps are too small to see, they are what is left of its texture. They also fray its end.
+    float2 patch=wide.SampleLevel(wrap,(place-high.change.zw+r.d.xz*o.far)/(.25*HIGH_WIDE)+.71,log2(max(1.,2.*across*(2048./HIGH_WIDE)))).rg-.5;
+    float share=highShare(there.g+.34*patch.g,high.middle.w), full=high.middle.z*exp2(2.6*patch.r+1.6*(there.b-.5));
     o.whole=high.middleLook.w*(.6+.8*there.g); o.deep=o.whole/o.slope;
     [branch] if(share>0.) {
         const int steps=5;
@@ -254,7 +256,7 @@ HighDrops highMiddleAt(HighRay r) {
         float cell=high.middleLook.x, scale=HIGH_CELLS*cell/.5, through=min(deepness/o.slope,2.2*cell);
         float2 at=highTurned(place+r.d.xz*o.far+(there.ba-.5)*3.*cell,high.middleWind.zw)/scale;
         float2 along=highTurned(r.d.xz,high.middleWind.zw)/scale*(.5*through);
-        float level=log2(max(1.,(foot+.55*through/steps)*(size.x/scale)));
+        float level=log2(max(1.,(foot+.9*through/steps)*(size.x/scale)));
         // The finest detail is the same for all of the ray. Repeated at each step it would draw stripes.
         float fine=.8*cells.SampleLevel(wrap,at,log2(max(1.,foot*(size.x/scale)))).b-.14;
         float most=0., sum=0.;
