@@ -1,0 +1,400 @@
+// CPU contracts for the open sky: settings and their messages, where sun and moon stand against published
+// positions, the light that crosses the air, the handover from sun to moon, and the packed constants.
+#include "open-sky.hpp"
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using namespace engine::render;
+namespace gpu = engine::gpu;
+int failures = 0;
+void expect(bool ok, const std::string& what) {
+    if (!ok) {
+        std::fprintf(stderr, "open-sky: FAILED %s\n", what.c_str());
+        ++failures;
+    }
+}
+void near(double value, double wanted, double error, const std::string& what) {
+    expect(std::abs(value - wanted) <= error, what + ": " + std::to_string(value) + ", not " + std::to_string(wanted));
+}
+constexpr double degrees = 180 / detail::skyPi;
+double altitude(glm::vec3 d) { return std::asin(double(d.y)) * degrees; }
+double compass(glm::vec3 d) { return std::fmod(std::atan2(double(d.x), double(-d.z)) * degrees + 360, 360.); } // From north over east.
+
+void settings() {
+    validateOpenSky({});
+    expect(!OpenSky{}.enabled(), "the default sky is off");
+    const auto rejects = [](const char* field, const std::function<void(OpenSky&)>& set) {
+        OpenSky sky;
+        set(sky);
+        expect(!(sky == OpenSky{}), std::string("a change of ") + field + " is seen");
+        try {
+            validateOpenSky(sky);
+        } catch (const std::invalid_argument& e) {
+            expect(std::string(e.what()).starts_with(field), std::string("the message names ") + field);
+            return;
+        }
+        expect(false, std::string("rejects ") + field);
+    };
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    rejects("OpenSky::tier", [](auto& s) { s.tier = SkyTier(7); });
+    rejects("OpenSky::sun ", [](auto& s) { s.sun = glm::vec3(0); });
+    rejects("OpenSky::sun ", [=](auto& s) { s.sun.x = nan; });
+    rejects("OpenSky::sunlight", [](auto& s) { s.sunlight = -1; });
+    rejects("OpenSky::sunColor", [=](auto& s) { s.sunColor.y = nan; });
+    rejects("OpenSky::moon ", [=](auto& s) { s.moon.z = inf; });
+    rejects("OpenSky::moonlight", [=](auto& s) { s.moonlight = inf; });
+    rejects("OpenSky::sunSize", [](auto& s) { s.sunSize = 0; });
+    rejects("OpenSky::moonSize", [](auto& s) { s.moonSize = 90; });
+    rejects("OpenSky::stars", [](auto& s) { s.stars = -1; });
+    rejects("OpenSky::pole", [](auto& s) { s.pole = glm::vec3(0); });
+    rejects("OpenSky::starTurn", [=](auto& s) { s.starTurn = inf; });
+    rejects("OpenSky::time", [=](auto& s) { s.time = nan; });
+    rejects("OpenSky::driftX", [](auto& s) { s.driftZ = 1e30; });
+    rejects("SkyAir::density", [](auto& s) { s.air.density = -1; });
+    rejects("SkyAir::color", [](auto& s) { s.air.color.z = 9; });
+    rejects("SkyAir::visibility", [](auto& s) { s.air.visibility = 0; });
+    rejects("SkyAir::hazeTop", [](auto& s) { s.air.hazeTop = -1; });
+    rejects("SkyAir::hazeSize", [](auto& s) { s.air.hazeSize = 0; });
+    rejects("SkyAir::hazeSlope", [](auto& s) { s.air.hazeSlope = 5; });
+    rejects("SkyAir::highDust", [](auto& s) { s.air.highDust = -1; });
+    rejects("SkyAir::hazeHeight", [](auto& s) { s.air.hazeHeight = 0; });
+    rejects("SkyAir::hazeColor", [](auto& s) { s.air.hazeColor.x = 2; });
+    rejects("SkyAir::ozone", [](auto& s) { s.air.ozone = -1; });
+    rejects("SkyAir::ground", [](auto& s) { s.air.ground.x = 1.5f; });
+    rejects("SkyAir::seaLevel", [=](auto& s) { s.air.seaLevel = inf; });
+    rejects("SkyAir::planetRadius", [](auto& s) { s.air.planetRadius = 10; });
+    rejects("SkyAir::thickness", [](auto& s) { s.air.thickness = 10; });
+    rejects("SkyClouds::cover", [](auto& s) { s.clouds.cover = 2; });
+    rejects("SkyClouds::height", [](auto& s) { s.clouds.height = 0; });
+    rejects("SkyClouds::thickness", [](auto& s) { s.clouds.thickness = 0; });
+    rejects("SkyClouds::density", [](auto& s) { s.clouds.density = 11; });
+}
+
+void positions() {
+    // The worked example of Reda and Andreas, Solar Position Algorithm for Solar Radiation Applications (NREL, 2008):
+    // 17 October 2003, 12:30:30 at seven hours before universal time. Zenith angle 50.11162, azimuth 194.34024 degrees.
+    // Its air is thinner, which moves the sun by 0.004 degrees.
+    const auto nrel = placeSky({.latitude = 39.742476, .longitude = -105.1786}, {.year = 2003, .month = 10, .day = 17, .hour = 19 + 30.5 / 60});
+    near(altitude(nrel.sun), 90 - 50.11162, .02, "height of the sun after NREL");
+    near(compass(nrel.sun), 194.34024, .02, "compass direction of the sun after NREL");
+    // Meeus, Astronomical Algorithms, example 25.a: 13 October 1992, 0 hours. Right ascension 198.38083, declination
+    // -7.78507 degrees. From the place below it the sun is at the zenith.
+    const auto below = [](double ascension, double declination, SkyTime time) {
+        const auto at = placeSky({.latitude = 90, .longitude = 0}, time); // At the pole the spring point is all that turns.
+        return placeSky({.latitude = declination, .longitude = ascension - double(at.starTurn) * degrees}, time);
+    };
+    expect(altitude(below(198.38083, -7.78507, {1992, 10, 13, 0}).sun) > 89.97, "the sun after Meeus 25.a");
+    // Example 47.a: 12 April 1992, 0 hours. The moon at 134.688470, 13.768368 degrees.
+    const auto moon = below(134.688470, 13.768368, {1992, 4, 12, 0});
+    expect(altitude(moon.moon) > 89.6, "the moon after Meeus 47.a: " + std::to_string(altitude(moon.moon)));
+    // Example 48.a: the lit share of its disc then is 0.6786.
+    near(moon.moonLit, .6786, .005, "the lit share of the moon after Meeus 48.a");
+    // Example 12.a: sidereal time of Greenwich on 10 April 1987, 0 hours: 13h 10m 46.3668s.
+    near(placeSky({.latitude = 0, .longitude = 0}, {1987, 4, 10, 0}).starTurn * degrees, 15 * (13 + 10 / 60. + 46.3668 / 3600), .002,
+         "sidereal time after Meeus 12.a");
+    // The pole star's place, and a scene that is turned.
+    const auto turned = placeSky({.latitude = 47, .longitude = 8, .north = {1, 0, 0}}, {});
+    near(altitude(turned.pole), 47, 1e-3, "the pole stands as high as the latitude");
+    near(turned.pole.x, std::cos(47 / degrees), 1e-5, "the pole stands in the north of the scene");
+    const auto plain = placeSky({}, {});
+    near(turned.sun.x, -plain.sun.z, 1e-5, "north turns the sun with it");
+    near(turned.sun.z, plain.sun.x, 1e-5, "and east stays to its right");
+    // An hour over the end of a day is an hour of the next one.
+    const auto late = placeSky({}, {2026, 12, 31, 25}), next = placeSky({}, {2027, 1, 1, 1});
+    expect(glm::length(late.sun - next.sun) < 1e-6f, "hours run over the end of the year");
+    // Nothing jumps through a whole day, also not where the bend of light ends below the horizon.
+    glm::vec3 lastSun{}, lastMoon{};
+    for (int i = 0; i <= 1440; ++i) {
+        const auto b = placeSky({}, {2026, 12, 26, i / 60.});
+        near(glm::length(b.sun), 1, 1e-5, "a unit direction");
+        if (i)
+            expect(glm::length(b.sun - lastSun) < .008f && glm::length(b.moon - lastMoon) < .008f, "a minute moves the sky by a quarter of a degree");
+        lastSun = b.sun, lastMoon = b.moon;
+    }
+    for (const SkyTime wrong : {SkyTime{2026, 13, 1, 0}, SkyTime{2026, 1, 0, 0}, SkyTime{2026, 1, 1, NAN}})
+        try {
+            (void)placeSky({}, wrong);
+            expect(false, "rejects a wrong date");
+        } catch (const std::invalid_argument& e) {
+            expect(std::string(e.what()).starts_with("SkyTime::"), "the message names SkyTime");
+        }
+}
+
+void light() {
+    OpenSky sky;
+    sky.sun = {0, 1, 0};
+    const auto noon = openSkyLight(sky, 0);
+    expect(!noon.moon && noon.direction == glm::vec3(0, 1, 0), "the sun lights the day");
+    // Optical depth straight up at 540 nm: molecules .1046, haze (3/80-.0116)*1.2*1.024, its share above .032*1.024,
+    // dust .0048, ozone .0249. Green sees hardly anything else.
+    near(noon.radiance.y / sky.sunlight, std::exp(-(12.287e-3 * 8.515 + (.0259 * 1.2 + .004 * 8) * 1.024 + .0006 * 8 + 1.661e-3 * 15)), .025,
+         "light of the zenith sun");
+    const auto above = openSkyLight(sky, 9000).radiance;
+    expect(noon.radiance.z / above.z < noon.radiance.y / above.y && noon.radiance.y / above.y < noon.radiance.x / above.x, "the air takes blue first");
+    expect(above.x > noon.radiance.x && above.z > noon.radiance.z, "there is more light above");
+    // The day ends without a step, the moon follows out of darkness, and the light never comes from both.
+    sky.moon = {.3f, .9f, 0};
+    glm::vec3 last{0};
+    bool moon = false;
+    float darkest = 1e9f, latest = 0;
+    for (int i = 0; i <= 4000; ++i) {
+        const double a = (30 - i * .015) / degrees;
+        sky.sun = {float(std::cos(a)), float(std::sin(a)), 0};
+        const auto l = openSkyLight(sky, 2);
+        if (i)
+            expect(glm::length(l.radiance - last) < .01f * sky.sunlight, "no step in the light at " + std::to_string(a * degrees));
+        if (l.moon && !moon)
+            darkest = std::max(l.radiance.x, last.x);
+        expect(!(moon && !l.moon), "the sun does not come back");
+        moon = l.moon, last = l.radiance;
+        latest = l.radiance.x;
+    }
+    expect(moon && darkest < 1e-3f, "the moon takes over in the dark");
+    expect(latest > 0 && latest < 1e-5f * sky.sunlight, "and is as faint as on earth");
+    sky.moonlight = 1000;
+    near(openSkyLight(sky, 2).radiance.x / latest, 1000, 1, "moonlight raises it");
+    sky.sun = {0, -1, 0}, sky.moon = {0, -1, .1f};
+    expect(openSkyLight(sky, 0).radiance == glm::vec3(0), "nothing shines through the ground");
+    near(detail::moonPhase(0), 1, 1e-6, "a full moon");
+    near(detail::moonPhase(detail::skyPi / 2), .091, .003, "a half moon gives a tenth");
+    for (const float y : {-500.f, 0.f, 15000.f, 99999.f, 5e5f})
+        for (const float up : {-1.f, -.01f, 0.f, .01f, 1.f}) {
+            sky.sun = {.3f, up, .2f};
+            const auto l = openSkyLight(sky, y);
+            expect(std::isfinite(l.radiance.x + l.radiance.y + l.radiance.z) && glm::all(glm::greaterThanEqual(l.radiance, glm::vec3(0))),
+                   "a finite light at any height");
+        }
+}
+
+// The air against measured and published numbers. The haze of the table has an optical depth of .1 at 550 nm.
+void air() {
+    using namespace detail;
+    // The standard atmosphere of 1976, as shares of the density at the sea.
+    for (const auto [height, share] : {std::pair{0., 1.}, {5., .601}, {10., .338}, {20., .0726}, {30., .0150}, {40., .00326}, {60., 2.53e-4}, {80., 1.51e-5}})
+        near(airDensity(height) / share, 1, .055, "air at " + std::to_string(height) + " km");
+    double column = 0;
+    for (int i = 0; i < 10000; ++i)
+        column += airDensity(.01 * i + .005) * .01;
+    near(column, 8.515, .002, "the column of air");
+    AirNumbers a;
+    a.hazeLoss = .1 / 1.2 * hazeWaves(1.3);
+    a.haze = .92 * a.hazeLoss;
+    // Sunlight at the sea by the height of the sun: thousands of lux facing it and its colour, from 41 wavelengths.
+    struct { double height, lux, x, y; } const table[]{{60, 102.6, .338, .347}, {30, 85.3, .349, .358}, {15, 57.3, .373, .379}, {8, 29.6, .414, .405}, {4, 9.0, .479, .426}, {2, 1.66, .545, .420}};
+    for (const auto& row : table) {
+        const auto light = airBeam(a, .002, std::sin(row.height / degrees), sunRadius);
+        const glm::dvec3 c{glm::dot(skyMeter[0], light), glm::dot(skyMeter[1], light), glm::dot(skyMeter[2], light)};
+        const glm::dvec3 xyz{glm::dot(glm::dvec3(.4124, .3576, .1805), c), glm::dot(skyLuma, c), glm::dot(glm::dvec3(.0193, .1192, .9505), c)};
+        const double all = xyz.x + xyz.y + xyz.z;
+        const auto at = " with the sun at " + std::to_string(int(row.height)) + " degrees";
+        near(xyz.y * sunLux / 1000 / row.lux, 1, .05, "sunlight" + at);
+        near(xyz.x / all, row.x, .006, "red of sunlight" + at);
+        near(xyz.y / all, row.y, .006, "green of sunlight" + at);
+    }
+    // A white wall in the sun of noon looks white, and in its shade blue.
+    const auto noon = skyColour(airBeam(a, .002, std::sin(50 / degrees), sunRadius));
+    expect(std::abs(noon.x / noon.y - 1) < .15 && std::abs(noon.z / noon.y - 1) < .05, "sunlight at noon is white");
+    const auto white = skyColour(glm::dvec3(1));
+    near(glm::dot(white, skyLuma), 1, 1e-3, "sunlight has the luminance 1");
+    expect(glm::all(glm::greaterThanEqual(skyColour({1, .01, 0}), glm::dvec3(0))), "the reddest light has no negative colour");
+    near(glm::length(skyColour(skyWaves({.4, .7, .9})) - glm::dvec3(.4, .7, .9)), 0, 1e-9, "colours go there and back");
+    // Three parts in a hundred are left after the distance of sight. The air takes .0116 of the depth of 3.
+    near(hazeLoss(20) + .0116, .15, 1e-9, "haze by visibility");
+    expect(hazeLoss(1e4) == 0, "no haze in the clearest air");
+    for (const double size : {.05, .1, .4, 1., 3., 10., 50.}) {
+        const auto s = hazeShape(size);
+        double sum = 0, forward = 0;
+        for (int i = 0; i < 200000; ++i) { // Finer straight on, where fog has its peak.
+            const double t = (i + .5) / 200000, angle = skyPi * t * t * t;
+            const double share = phaseHaze(std::cos(angle), s) * 2 * skyPi * std::sin(angle) * skyPi * 3 * t * t / 200000;
+            sum += share, forward += share * std::cos(angle);
+        }
+        near(sum, 1, 2e-3, "haze keeps the light, droplets of " + std::to_string(size));
+        near(forward, hazeForward(s), 2e-3, "how far it goes on, droplets of " + std::to_string(size));
+    }
+    near(skyLift(0) * 60, 29, .5, "the horizon is lifted by half a degree");
+    near(skyLift(10) * 60, 5.4, .2, "and ten degrees by five minutes");
+    near(skyLift(-.99999) / skyLift(-1.00001), 1, 5e-3, "without a step");
+    near(moonShare * sunLux, .314, 1e-9, "lux of the full moon");
+    expect(airThrough(a, 400, .5) == glm::dvec3(1), "nothing dims the sun in space");
+    expect(airThrough(a, 400, SkyBall{6360, 100}.horizon(400) + .004).x < .9, "but the ring of air does");
+}
+
+void packing() {
+    OpenSky sky;
+    const auto f = gpu::detail::skyFrame(sky);
+    near(f.molecules.z, 25.967e-3, 1e-5, "molecules per kilometre");
+    near(f.hazeLoss.y, .0259 * std::pow(540 / 550., -1.3), 1e-6, "haze per kilometre");
+    near(f.haze.y / f.hazeLoss.y, .94, 1e-6, "what it does not swallow");
+    expect(f.stars[0].w == 0 && gpu::detail::skyStarCount(f, SkyTier::high) == 0, "no stars by day");
+    sky.sun = {1, -.2f, 0};
+    const auto night = gpu::detail::skyFrame(sky);
+    near(night.stars[0].w * detail::sunLux / sky.sunlight, .25 * 2.54e-6, 1e-12, "a quarter of the lux of a star of magnitude 0");
+    expect(gpu::detail::skyStarCount(night, SkyTier::high) > gpu::detail::skyStarCount(night, SkyTier::low), "more stars for a fast card");
+    near(f.haze.w, 1.2, 1e-6, "haze height in kilometres");
+    near(f.ground.w, 6360, 1e-3, "radius in kilometres");
+    near(f.ozone.w, 25, 1e-6, "ozone height in kilometres");
+    // The rows turn a direction to the system of the stars: Sirius (101.287, -16.716 degrees) stands where the
+    // almanac puts it over Zurich on 26 December 2026 at 23 hours.
+    const SkyPlace zurich{.latitude = 47.37, .longitude = 8.54};
+    placeSky(sky, zurich, {2026, 12, 26, 23});
+    const auto g = gpu::detail::skyFrame(sky);
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            near(glm::dot(glm::vec3(g.stars[i]), glm::vec3(g.stars[j])), i == j, 1e-5, "the turn of the stars is a rotation");
+    const glm::dvec3 star{std::cos(-16.716 / degrees) * std::cos(101.287 / degrees), std::cos(-16.716 / degrees) * std::sin(101.287 / degrees),
+                          std::sin(-16.716 / degrees)};
+    const auto seen = glm::vec3(g.stars[0]) * float(star.x) + glm::vec3(g.stars[1]) * float(star.y) + glm::vec3(g.stars[2]) * float(star.z);
+    const double hour = double(sky.starTurn) * degrees - 101.287, lat = 47.37 / degrees, dec = -16.716 / degrees;
+    near(altitude(seen), std::asin(std::sin(lat) * std::sin(dec) + std::cos(lat) * std::cos(dec) * std::cos(hour / degrees)) * degrees, .01,
+         "height of Sirius");
+    near(seen.x, -std::cos(dec) * std::sin(hour / degrees), 1e-4, "Sirius moves from east to west");
+    // A place centimetres above the sea keeps its height.
+    const auto ball = detail::skyBall(sky.air);
+    near(ball.height(.0005, 0, .01), .0005 + .01 * .01 / (2 * 6360), 1e-9, "height along a level ray");
+    near(ball.toTop(0, 1), 100, 1e-9, "the end of the air");
+    gpu::detail::FogBasis view{{5, 1500, 7}, {0, 0, -1}, {1, 0, 0}, {0, 1, 0}, false};
+    auto v = f;
+    sky.air.seaLevel = 500;
+    gpu::detail::skyView(v, sky, view, nullptr, {640, 480}, {.25f, -.25f}, {0, 0}, .016f, 70000, 2);
+    near(v.eye.w, 1, 1e-6, "height above the sea");
+    expect(v.previousEye.w == 0 && glm::vec3(v.previousForward) == view.forward, "a first frame has no history");
+    near(v.clock.z, 70000 % 65536, 0, "the frame number wraps");
+}
+
+// The light of the sky in slices: every tile once, no step in what surfaces see, and rest when nothing changes.
+void slices() {
+    using gpu::detail::SkyPace, gpu::detail::skyKey, gpu::detail::skySlices, gpu::detail::skyTiles;
+    OpenSky sky;
+    const auto turn = [&](double height) { sky.sun = {float(std::cos(height / degrees)), float(std::sin(height / degrees)), 0}; };
+    turn(40);
+    SkyPace pace;
+    // Follow the numbers through the three atlases: what a surface would see of light times exposure.
+    std::array<double, 3> atlas{};
+    std::array<unsigned, 3> tiles{};
+    unsigned work = 0;
+    double seen = 0;
+    const auto frame = [&](float gain, bool cut = false) {
+        const auto key = skyKey(sky, 2);
+        const auto s = pace.step(key, gain, cut);
+        if (s.whole)
+            atlas[s.next] = key.glow * gain, tiles[s.next] = 0;
+        expect(s.first == tiles[s.next] || !s.count, "tiles follow each other");
+        tiles[s.next] += s.count;
+        work += s.count + s.whole;
+        if (s.blend) {
+            expect((s.olderShare == 0 || tiles[s.older] == skyTiles) && tiles[s.newer] == skyTiles, "only complete atlases show");
+            seen = (atlas[s.older] * s.olderShare + atlas[s.newer] * s.newerShare) / s.scale;
+        }
+        return s;
+    };
+    const auto first = frame(2);
+    expect(first.whole && first.count == skyTiles && first.newerShare == 1 && first.scale == 2, "a first frame works out all");
+    work = 0;
+    for (int i = 0; i < 30; ++i)
+        expect(!frame(2).blend, "an unchanged sky rests");
+    expect(work == 0, "and costs nothing");
+    // A sun that sinks by a degree a second, seen with an exposure that follows it.
+    double before = seen;
+    for (int i = 0; i < 1500; ++i) {
+        turn(40 - i / 60.);
+        const auto s = frame(2 + .01f * float(i));
+        expect(s.count <= 2 && !(s.whole && s.count), "a frame has a small share of the work");
+        if (i > 0)
+            expect(std::abs(seen / before - 1) < .01, "no step in the light, frame " + std::to_string(i));
+        before = seen;
+    }
+    near(seen / skyKey(sky, 2).glow, 1, .02, "and it follows the sun");
+    for (unsigned i = 0; i < 3 * skySlices; ++i)
+        frame(17);
+    near(seen / skyKey(sky, 2).glow, 1, 1e-4, "it ends exact");
+    work = 0;
+    frame(17);
+    expect(work == 0, "and rests again");
+    turn(-10);
+    const auto jump = frame(17);
+    expect(jump.whole && jump.count == skyTiles, "a jump of the sun is there at once");
+    near(seen / skyKey(sky, 2).glow, 1, 1e-4, "with its light");
+    turn(-10.5);
+    expect(frame(17, true).count == skyTiles, "a cut to another light is there at once");
+    expect(frame(17, true).count == 0, "a cut in the same light needs no work");
+    // Fast days and wild exposures stay finite.
+    for (int i = 0; i < 4000; ++i) {
+        turn(i * 1.7);
+        const auto s = frame(std::pow(10.f, float(i % 17) - 8));
+        expect(std::isfinite(s.olderShare) && std::isfinite(s.newerShare) && s.scale > 0, "finite shares");
+    }
+}
+
+void track() {
+    gpu::detail::SkyTrack track(4);
+    OpenSky sky;
+    engine::render::Perspective camera;
+    const auto step = [&](unsigned slot) { return track.step(slot, sky, camera, {640, 360}, {0, 0}, 1, false); };
+    const auto one = step(0);
+    expect(one.air && one.drives && one.shine.count, "a first view works out everything");
+    expect(one.frame.previousEye.w == 0, "without a history");
+    const auto two = step(2);
+    expect(!two.air && !two.drives && !two.shine.blend, "a target reads the light of the window");
+    sky.time = .02f;
+    const auto three = step(0);
+    expect(three.frame.previousEye.w == 1 && three.frame.clock.z == 1, "the window has its own history");
+    near(three.frame.clock.y, .02, 1e-6, "and its own time step");
+    sky.time = 86400 * 60 + 7.25; // Two months later.
+    (void)step(0);
+    sky.time += 1. / 60;
+    const auto late = step(0);
+    near(late.frame.clock.x, 7.25 + 1. / 60, 1e-5, "the clock starts again each hour");
+    near(late.frame.clock.y, 1. / 60, 1e-6, "and no step is lost after months");
+    sky.air.visibility = 9000;
+    expect(step(2).air, "other air needs other tables");
+    expect(!step(0).air, "once");
+    // Repeated scattering starts afresh with a jump of the air, follows a small change and then settles.
+    const auto turns = [&] { return step(0).turns; };
+    gpu::detail::SkyTrack fresh(1);
+    expect(fresh.step(0, sky, camera, {64, 64}, {0, 0}, 1, false).turns == 4, "the first table takes four turns");
+    for (int i = 0; i < 8; ++i)
+        (void)step(0);
+    expect(turns() == 0, "a settled table rests");
+    sky.air.visibility *= 1.02f;
+    expect(turns() == 1, "weather takes a turn in each frame");
+    unsigned more = 0;
+    for (int i = 0; i < 12; ++i)
+        more += turns();
+    expect(more == 4, "and a few after it");
+    // The milky way is drawn once, when it first gets dark.
+    unsigned strips = 0;
+    sky.sun = {1, -.3f, 0};
+    for (int i = 0; i < 80; ++i) {
+        const auto s = step(0);
+        expect(s.strips <= 1 && s.strip + s.strips <= gpu::detail::skyGalaxyStrips, "one strip in a frame");
+        strips += s.strips;
+    }
+    expect(strips == gpu::detail::skyGalaxyStrips, "all of the milky way");
+    expect(gpu::detail::SkyTrack(1).step(0, sky, camera, {64, 64}, {0, 0}, 1, false).strips == gpu::detail::skyGalaxyStrips, "at once in a first frame");
+    sky.sun = {.45f, .8f, .4f};
+    gpu::detail::SkyTrack alone(4);
+    unsigned drove = 0;
+    for (int i = 0; i < 40; ++i)
+        drove += alone.step(3, sky, camera, {64, 64}, {0, 0}, 1, false).drives;
+    expect(drove > 20, "without a window a target lights the scene");
+}
+} // namespace
+
+int main() {
+    settings();
+    positions();
+    light();
+    air();
+    packing();
+    slices();
+    track();
+    if (!failures)
+        std::puts("open-sky: ok");
+    return failures != 0;
+}

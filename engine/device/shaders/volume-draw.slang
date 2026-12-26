@@ -188,8 +188,8 @@ Layer psMarch(float4 position:SV_Position) {
     Layer o;
     sum.rgb*=volume.time.z;
     [branch] if(volume.options.x>0. && weights>0.) {
-        float4 fog=fogIntegrated(pixel,weightedDepth/weights*unit/stretch);
-        sum.rgb=sum.rgb*fog.a+fog.rgb*(1.-sum.w);
+        AirPath air=airPath(pixel,weightedDepth/weights*unit/stretch);
+        sum.rgb=sum.rgb*air.left+air.light*(1.-sum.w);
     }
     o.light=float4(min(sum.rgb,60000.),sum.w<.006 ? 0. : sum.w);
     o.bend=float4(bend.x,-bend.y,0,0);
@@ -360,8 +360,8 @@ float4 psSpark(Streak i):SV_Target0 {
     cover*=lerp(1.,layerLight.Load(int3(tap,0)).w,.5);
     float4 light=i.light;
     [branch] if(volume.options.x>0.) {
-        float4 fog=fogIntegrated(i.position.xy,i.size.y);
-        light.rgb=light.rgb*fog.a+fog.rgb*light.w;
+        AirPath air=airPath(i.position.xy,i.size.y);
+        light.rgb=light.rgb*air.left+air.light*light.w;
     }
     return min(light*cover,float4(6e4,6e4,6e4,1));
 }

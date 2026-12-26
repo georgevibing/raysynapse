@@ -141,7 +141,7 @@ struct alignas(16) FogFrame {
     glm::vec4 previousEye, previousForward, previousRight, previousUp; // w of previousEye: 1 if valid.
     glm::vec4 temporal;   // Jitter in froxels xyz, weight of the history.
     glm::vec4 ambient;    // Lighting::ambient plus the environment mean, in radiance, then the ratio of this gain to the history's.
-    glm::vec4 shapes;     // Volume count, bit mask of spheres, frame index, unused.
+    glm::vec4 shapes;     // Volume count, bit mask of spheres, frame index, AirTable::bits.
     std::array<glm::vec4, 2 * maxFogVolumes> volumes; // Centre and extinction, size and falloff.
 };
 static_assert(sizeof(FogFrame) == 512);
@@ -184,7 +184,7 @@ inline constexpr float fogHistory = .9f;
 
 inline FogFrame fogFrame(const Fog& fog, glm::uvec3 grid, unsigned tile, glm::uvec2 screen,
                          const render::Perspective& camera, const FogBasis* previous, glm::vec3 ambient,
-                         float exposureRatio, std::uint64_t frame) {
+                         float exposureRatio, std::uint64_t frame, std::uint32_t air = 0) {
     FogFrame f{};
     const double range = fog.distance, k = range / fogPivot;
     const auto basis = fogBasis(camera);
@@ -212,7 +212,7 @@ inline FogFrame fogFrame(const Fog& fog, glm::uvec3 grid, unsigned tile, glm::uv
         f.volumes[2 * i] = {v.center, v.extinction};
         f.volumes[2 * i + 1] = {v.size, v.falloff};
     }
-    f.shapes = {float(fog.volumeCount), float(spheres), float(frame % 65536), 0};
+    f.shapes = {float(fog.volumeCount), float(spheres), float(frame % 65536), float(air)};
     return f;
 }
 
@@ -255,6 +255,42 @@ inline unsigned fogCut(const FogMemory& last, bool host, glm::uvec2 size, const 
 
 // Words the scene shaders read first in the integrated volume, as fog.slang lays them out.
 inline constexpr unsigned fogHeaderWords = 16;
+
+// What Quality::openSky puts behind the froxels of that volume, AIR_ in fog.slang. Every program of the camera reads
+// the volume already, so a new part needs no binding. A part that is missing costs one test of a bit.
+enum class AirPart : unsigned {
+    clear,   // The air between the camera and a surface, for one view.
+    clouds,  // What clouds leave of the sun around the camera.
+    shelter, // Heights of what keeps rain and snow away from the ground around the camera.
+    ground   // How wet the ground is, its puddles and its snow.
+};
+inline constexpr std::size_t airParts = 8; // Room in the header.
+// Where the parts lie in the volume of a view, in elements of 8 bytes.
+struct AirTable {
+    std::array<std::uint32_t, airParts> at{}; // 0 for a part that is missing.
+    std::uint32_t bits = 0;                   // Of the first word of the header, without that of the froxels.
+    std::uint64_t bytes = 0;                  // Of the whole volume with its header.
+};
+// `froxels` and `parts` in bytes, 0 for none.
+inline AirTable airTable(std::uint64_t froxels, const std::array<std::uint64_t, airParts>& parts) {
+    AirTable t;
+    std::uint64_t at = fogHeaderWords / 2 + (froxels + 7) / 8;
+    for (std::size_t i = 0; i < airParts; ++i) {
+        if (!parts[i])
+            continue;
+        t.at[i] = std::uint32_t(at);
+        t.bits |= 2u << i;
+        at += (parts[i] + 7) / 8;
+    }
+    t.bytes = 8 * at;
+    return t;
+}
+// What the volume starts with before any pass writes froxels.
+inline std::array<std::uint32_t, fogHeaderWords> airHeader(const AirTable& table) {
+    std::array<std::uint32_t, fogHeaderWords> words{table.bits};
+    std::ranges::copy(table.at, words.begin() + fogHeaderWords - airParts);
+    return words;
+}
 
 // The mean radiance of an environment over the whole sphere, from its irradiance tile. The mean
 // of irradiance / pi over all normals equals the mean radiance, so the fog scatters the sky as

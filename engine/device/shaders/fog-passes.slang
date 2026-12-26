@@ -276,11 +276,10 @@ void temporalFog(uint3 id:SV_DispatchThreadID) {
 void integrateFog(uint3 id:SV_DispatchThreadID) {
     uint3 n=uint3(fog.grid.xyz);
     if(all(id.xy==0u)) {
-        fogOut[0]=uint2(1u,n.x);
+        fogOut[0]=uint2(1u|uint(fog.shapes.w),n.x);
         fogOut[1]=uint2(n.y,n.z);
         fogOut[2]=uint2(asuint(fog.depth.x),asuint(fog.depth.y));
         fogOut[3]=uint2(asuint(fog.depth.z),uint(fog.grid.w));
-        [unroll] for(uint i=4u;i<FOG_HEADER;++i) fogOut[i]=0u;
     }
     if(any(id.xy>=n.xy)) return;
     float unused;

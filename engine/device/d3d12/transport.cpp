@@ -17,6 +17,8 @@
 #include "fog.hpp"
 #include "volumes.hpp"
 #include "sky.hpp"
+#include "air.hpp"
+#include "open-sky.hpp"
 #include "reflections.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
@@ -990,13 +992,14 @@ struct Pipeline::Impl {
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
     d3d12::OcclusionPass occlusion;
     bool readableDepth = false;
-    // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads fogOff
-    // when the pass is absent or the medium is empty.
+    // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads what the
+    // fog and the open sky put into `air`, or a header that says off.
+    d3d12::AirVolume air;
     d3d12::FogPass fog;
     d3d12::VolumePass volumes; // Quality::volumes.
     detail::VolumeFrame smoke; // What it does for the view being recorded.
     d3d12::SkyPass sky; // Quality::sky.
-    d3d12::Resource fogOff;
+    d3d12::OpenSkyPass openSky; // Quality::openSky.
     // A view owns its result across frames. Each camera program samples the same descriptor.
     d3d12::ReflectionPass reflect;
     struct WindowReflection {
@@ -1129,6 +1132,8 @@ struct Pipeline::Impl {
             sky.srv = firstMaterial;
             firstMaterial += d3d12::SkyPass::DESCRIPTORS;
         }
+        if (quality.openSky)
+            openSky.srv = firstMaterial++;
         for (size_t i = 0; i < quality.shaders.size(); ++i)
             if (quality.shaders[i] == terrainLayersShader) {
                 terrainHost = int(i);
@@ -1199,6 +1204,15 @@ struct Pipeline::Impl {
             const auto atlas = detail::environmentUpload(quality, stacked);
             environment = uploadAtlas(context, atlas.width, atlas.height, atlas.pixels);
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, heap.cpu(RESERVED));
+            if (quality.openSky) {
+                const auto* local = quality.probeEnvironment;
+                openSky.create(context, config.shaderDirectory,
+                               alternate ? std::initializer_list<unsigned>{quality.sceneSamples, alternate->profile.sceneSamples}
+                                         : std::initializer_list<unsigned>{quality.sceneSamples},
+                               local ? materials::ibl::tileSize(local->width, local->height) : detail::skyTile,
+                               local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{});
+                openSky.views(*context.gpu.Get(), heap);
+            }
             if (const auto* program = quality.resolve) {
                 resolveTextures.reserve(program->textures.size());
                 for (const auto& texture : program->textures) {
@@ -1303,7 +1317,7 @@ struct Pipeline::Impl {
         if (quality.debugDraw)
             debugShapes.create(context, config.shaderDirectory);
         if (primary.states.fogVolume)
-            fogOff = FogPass::offHeader(context);
+            air.create(context);
         if (quality.fogTile)
             fog.create(context, config.shaderDirectory, quality.shadowPages != 0, *primary.states.mesh.Get(),
                        quality.sceneSamples, quality.fogTile, quality.fogSlices);
@@ -1532,6 +1546,7 @@ struct Pipeline::Impl {
         if (shadowDepth)
             pageView(table, shadowDepth->GetDesc().DepthOrArraySize);
         sky.views(*context.gpu.Get(), table);
+        openSky.views(*context.gpu.Get(), table);
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
         resolveViews(table);
@@ -1939,6 +1954,8 @@ struct Pipeline::Impl {
                         occlusion.release(i);
                     if (fog.ready())
                         fog.release(i);
+                    if (openSky.ready())
+                        openSky.release(i);
                     scatter.release(i);
                 }
                 for (UINT i = 0; i < maxTargets; ++i)
@@ -2007,6 +2024,8 @@ struct Pipeline::Impl {
                 occlusion.release(i);
             if (fog.ready())
                 fog.release(i);
+            if (openSky.ready())
+                openSky.release(i);
             scatter.release(i);
         }
         v.targets = std::move(next);
@@ -2113,10 +2132,9 @@ struct Pipeline::Impl {
     }
 
     // Light and integrate the view's fog. Before the scene pass, with its heap bound.
-    D3D12_GPU_VIRTUAL_ADDRESS fogVolume(d3d12::List& list, const Packet& packet, const Effects& effects,
-                                        const Lighting& exposed, const detail::Constants& frame,
-                                        const d3d12::Descriptors& active, D3D12_GPU_VIRTUAL_ADDRESS base, UINT slot,
-                                        glm::uvec2 size, d3d12::TargetView* offscreen) {
+    void fogVolume(d3d12::List& list, const Packet& packet, const Effects& effects, const Lighting& exposed,
+                   const detail::Constants& frame, const d3d12::Descriptors& active, D3D12_GPU_VIRTUAL_ADDRESS base, UINT slot,
+                   glm::uvec2 size, d3d12::TargetView* offscreen, std::uint32_t parts) {
         using namespace d3d12;
         FogPass::Inputs in;
         in.frame = base;
@@ -2135,7 +2153,13 @@ struct Pipeline::Impl {
             in.ambient += fogSky * effects.environmentScale;
         in.gain = frame.reserved[1].x;
         in.cut = packet.effectCut;
-        return fog.record(context, list, slot, effects.fog, packet.camera, size, in);
+        in.volume = air.buffer().GetGPUVirtualAddress();
+        in.parts = parts;
+        if (effects.openSky.enabled() && openSky.ready()) {
+            in.around = &openSky.shares();
+            in.aroundAt = OpenSkyPass::FOG;
+        }
+        fog.record(context, list, slot, effects.fog, packet.camera, size, in);
     }
 
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats,
@@ -2212,9 +2236,18 @@ struct Pipeline::Impl {
             frame.bounce.w = -float(packet.patchOffset);
         if (packet.diffuseOffset)
             frame.bounce.w = -float(diffuseBegin / 4);
+        const bool opened = openSky.ready() && effects.openSky.enabled();
         if (localData)
-            detail::configurePhotometry(frame, effects, hasEnvironment, packet.hasLocalLights(),
+            detail::configurePhotometry(frame, effects, hasEnvironment || opened, packet.hasLocalLights(),
                                         packet.reconstructSpots, lobeProgram >= 0 && detail::anyHair(scene));
+        if (opened) {
+            const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
+            openSky.plan(outputSlot, effects.openSky, packet.camera,
+                         {.size = size, .jitter = glm::vec2(frame.jitter) * glm::vec2(size), .gain = frame.reserved[1].x,
+                          .dim = effects.environmentScale, .ambient = exposed.ambient, .fog = effects.fog.ambientScale, .cut = packet.effectCut});
+            // The atlas holds light times a scale of its own.
+            frame.reserved[0].w = effects.environmentScale / openSky.scale();
+        }
         if (packet.plainSpots)
             frame.reserved[0].x = 2;
         frame.radiance.w = detail::layerWord(lights, packet.layeredLamps);
@@ -2423,23 +2456,31 @@ struct Pipeline::Impl {
         // prefix too. Only a submitted set can be hidden, so it has no transfer.
         const auto* current = sets && !sets->hidden ? sets->budget.active() : nullptr;
         const auto& active = offscreen ? offscreen->heap : current ? current->heap : heap;
+        const UINT around = opened ? openSky.srv : RESERVED; // Where surfaces find the light from around them.
         auto* transfer = sets && sets->budget.pending() ? current->batch->list.Get() : nullptr;
 #ifdef ENGINE_STUDIO_BENCHMARK
         const auto& timer = offscreen ? targetTimer : timestamps[cursor];
         if (!transfer)
             timer.mark(list, StudioTimestamps::FRAME_START);
 #endif
+        if (opened)
+            openSky.encode(context, list, &slot);
         if (localData) {
             auto& stage = lightStage;
             const auto bytes = lightBytes;
             const Mapping mapped(*stage.Get());
             std::memcpy(mapped.data(), packet.lightWords.data(), bytes);
+            if (opened && packet.distantWord)
+                std::memcpy(mapped.data() + 4 * (packet.distantWord + packet.distantScale), &frame.reserved[0].w, sizeof(float));
             // Each list has a separate ExecuteCommandLists. This buffer decays
             // to COMMON between executions. The first copy promotes it to COPY_DEST.
             const auto prefix = packet.diffuseOffset ? sizeof(uint32_t) * packet.diffuseOffset : bytes;
             list.CopyBufferRegion(localData.Get(), 0, stage.Get(), 0, prefix);
             if (bytes > prefix)
                 list.CopyBufferRegion(localData.Get(), diffuseBegin, stage.Get(), prefix, bytes - prefix);
+            if (opened && packet.distantWord) // Before any pass reads the probes.
+                list.CopyBufferRegion(localData.Get(), diffuseBegin + 4ull * (packet.distantWord - packet.diffuseOffset),
+                                      &openSky.shares(), 0, 64);
             if (!packet.diffuseUpload.empty()) {
                 const auto size = packet.diffuseUpload.size_bytes();
                 std::memcpy(static_cast<std::byte*>(mapped.data()) + bytes, packet.diffuseUpload.data(), size);
@@ -2491,6 +2532,8 @@ struct Pipeline::Impl {
             {
                 const TimedPass pass(list, "Fire and smoke");
                 volumes.step(context, list, smoke, *packet.volumes, gas);
+                if (opened)
+                    volumes.around(context, list, smoke, gas, openSky.shares(), OpenSkyPass::EVERYWHERE);
             }
         }
         bool deformed = packet.bend.count != 0;
@@ -2577,7 +2620,7 @@ struct Pipeline::Impl {
         leave();
         if (localData) {
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
-            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(around));
         }
         // Any buffer serves while the field is off: the shader reads it only with a strength.
         D3D12_GPU_VIRTUAL_ADDRESS cameraField = 0;
@@ -2710,7 +2753,7 @@ struct Pipeline::Impl {
                 const auto select = [&](const d3d12::Descriptors& table) {
                     ID3D12DescriptorHeap* bindings[] = {table.get()};
                     list.SetDescriptorHeaps(1, bindings);
-                    list.SetGraphicsRootDescriptorTable(ATLAS, table.gpu(RESERVED));
+                    list.SetGraphicsRootDescriptorTable(ATLAS, table.gpu(around));
                     if (atmosphere)
                         list.SetGraphicsRootDescriptorTable(ATMOSPHERE, table.gpu(firstMaterial - 1));
                     if (colour)
@@ -2811,13 +2854,20 @@ struct Pipeline::Impl {
         }
         if (fog.ready() && !fogged)
             fog.disable(outputSlot);
-        D3D12_GPU_VIRTUAL_ADDRESS volume = 0;
+        const bool clear = opened && effects.measurement != Measurement::illuminance && effects.finish.debug != Finish::layers;
         if (states.fogVolume) {
-            const TimedPass pass(list, "Fog");
-            volume = fogged ? fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot,
-                                        {packet.temporal.width, packet.temporal.height}, offscreen)
-                            : fogOff->GetGPUVirtualAddress();
-            list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
+            const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
+            const auto airs = detail::airTable(fogged ? fog.froxelBytes(size) : 0, {clear ? detail::airFarBytes : 0});
+            air.begin(context, list, airs, fogged, &slot);
+            air.open(list);
+            if (fogged) {
+                const TimedPass pass(list, "Fog");
+                fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot, size, offscreen, airs.bits);
+            }
+            if (clear)
+                openSky.farAir(context, list, air.buffer(), airs, &slot);
+            air.close(list);
+            list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
         }
         bool reflectReady = false; // The reflections of this view are there to read.
         // Everything the scene programs read, after a pass with its own descriptors and signature.
@@ -2828,7 +2878,7 @@ struct Pipeline::Impl {
             list.SetGraphicsRootConstantBufferView(FRAME, base);
             list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
-            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(around));
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
             if (states.occlusionField)
                 list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
@@ -2844,7 +2894,7 @@ struct Pipeline::Impl {
                 list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
             }
             if (states.fogVolume)
-                list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
+                list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
             bindPictures(active);
             bindClusters();
             geometry.bind(list);
@@ -2854,8 +2904,19 @@ struct Pipeline::Impl {
             volumes.shine(context, list, smoke, gas);
             rebind();
         }
-        const bool pictured = sky.ready() && !packet.camera.orthographic() &&
+        if (clear) // The far air brought its own heap.
+            rebind();
+        const bool pictured = (opened || (sky.ready() && !packet.camera.orthographic())) &&
                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+        // `constants`: those of the view that the targets belong to.
+        const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants) {
+            if (opened) {
+                openSky.draw(list, constants, samples, reverse);
+                rebind();
+            } else {
+                sky.draw(list, active, MATERIAL, DRAW, reverse);
+            }
+        };
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
@@ -2867,7 +2928,7 @@ struct Pipeline::Impl {
         // Give the graphics root its tables again after a compute pass with a heap of its own.
         const auto restore = [&](bool reflections) {
             list.SetDescriptorHeaps(1, heaps);
-            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(around));
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
             if (atmosphere)
                 list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
@@ -2973,7 +3034,7 @@ struct Pipeline::Impl {
                 capture(packet.mirrorDraws, true);
                 view(clusters::Lists::CAMERA);
                 if (pictured)
-                    sky.draw(list, active, MATERIAL, DRAW, reverse);
+                    drawSky(address + ReflectionPass::STRIDE);
                 targetMirror.end(list);
                 viewport(list, packet.temporal.width, packet.temporal.height);
             }
@@ -3013,7 +3074,7 @@ struct Pipeline::Impl {
             follow.end();
             list.SetDescriptorHeaps(1, heaps);
             list.SetGraphicsRootConstantBufferView(FRAME, base);
-            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(around));
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
             list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
             if (packet.mirror.moving)
@@ -3127,7 +3188,7 @@ struct Pipeline::Impl {
             splitDraw(thin.features, *states.thin, thin.foreground);
         }
         if (pictured)
-            sky.draw(list, active, MATERIAL, DRAW, reverse);
+            drawSky(base);
         if (fogged) // The background has no surface to carry the fog in front of it.
             fog.background(list, DRAW, reverse);
         solids.end();
@@ -3162,7 +3223,7 @@ struct Pipeline::Impl {
         if (smoke.any()) {
             behind = {surface(*raster, HDR, offscreen).Get(),
                       offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), rtv(HDR),
-                      fogged ? volume : 0, {packet.temporal.width, packet.temporal.height}};
+                      air.lit() ? air.address() : 0, {packet.temporal.width, packet.temporal.height}};
             volumes.open(context, smoke, gas, behind);
             if (needColour && !held.empty()) {
                 // Fire behind glass must be in the picture that the glass bends.
@@ -3313,7 +3374,7 @@ struct Pipeline::Impl {
             list.SetGraphicsRootConstantBufferView(FRAME, base);
             list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
-            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(around));
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
             if (states.occlusionField)
                 list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
@@ -3323,7 +3384,7 @@ struct Pipeline::Impl {
                 list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
             }
             if (states.fogVolume)
-                list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
+                list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
             if (states.reflectTable) {
                 list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
                 list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, active.gpu(RESERVED));
@@ -3687,6 +3748,8 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     if (!impl_->smoke.jobs.empty())
         volumeLayer = impl_->smoke.layerScale;
     volumeStorage = impl_->volumes.ready() ? impl_->volumes.bytes() : 0;
+    activeSky.bytes = impl_->openSky.memory();
+    activeSky.lightAge = float(impl_->openSky.age());
     activeDiffuseBytes = impl_->diffuse.bytes() + impl_->lastPointBytes;
     return true;
 }
