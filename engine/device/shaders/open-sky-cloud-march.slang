@@ -35,6 +35,7 @@ void csCloudCover(uint3 id:SV_DispatchThreadID) {
 [[vk::binding(30,0)]] [format("rgba16f")] WTexture2D<float4> traceOut : register(u0);
 [[vk::binding(31,0)]] [format("rgba16f")] WTexture2D<float4> tracePlacesOut : register(u1);
 
+static const float CREASE=.4; // What a crease in thick cloud gets of the light from everywhere.
 // Kilometres along a ray where clouds can be, or an empty span.
 float2 cloudSpan(float h,float mu) {
     float2 l=cloudLevels();
@@ -121,7 +122,9 @@ void csCloudMarch(uint3 id:SV_DispatchThreadID) {
             float3 beam=lamp.power.rgb*skyBeam(through,smooth,there,tilt,lamp.toLight.w)*beyond.w;
             float3 source=beam*cloudGlow(look,own,all,slope,here.kind,abs(tilt));
             behind=beam;
-            source+=lerp(lerp(skylightAt(2,k),skylightAt(1,k),beyond.w),skylightAt(0,k),around.z);
+            // Sky and land light a cloud from everywhere, so only creases stay darker, where it is thick.
+            float seen=lerp(1.,lerp(CREASE,1.15,here.fold),saturate(all/12.));
+            source+=seen*lerp(lerp(skylightAt(2,k),skylightAt(1,k),beyond.w),skylightAt(0,k),around.z);
             light+=left*opaque*source;
             float w=left*opaque; weights+=w; places+=w*s;
             left*=1.-opaque;
