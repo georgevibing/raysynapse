@@ -109,7 +109,7 @@ A dry day draws nothing extra. A street in rain of 10 millimetres an hour that f
 
 The columns are the tier of the [sky](open-sky.md), with [reflections](reflections.md) at medium quality. The map of what is sheltered is too small to measure here. Without reflections damp ground takes about 1.5 ms, a downpour 4 ms and snow 3.5 ms. Low takes about 2 ms.
 
-Wet ground takes one ray for four pixels. Fine glitter on wet asphalt can flicker a little when nothing moves. `ReflectionQuality::high` traces every pixel there, for about 5 ms more.
+Keep reflections at `ReflectionQuality::medium` in wet weather. Wet ground then takes one ray for four pixels, and fine glitter on wet asphalt can flicker a little when nothing moves. `ReflectionQuality::high` traces every pixel there, for about 5 ms more and a difference that is hard to see. Choose it for stills and strong graphics cards.
 
 The first use takes about 7 MB of graphics memory. The map of what is sheltered is drawn again when something within 48 metres comes to rest or leaves, or when the camera has gone 8 metres, not every frame.
 

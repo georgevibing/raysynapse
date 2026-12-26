@@ -34,6 +34,8 @@ Four threads that share a ray draw the same picture and are slower, so that vers
 
 Nothing trails. In a still view the edges of what the asphalt mirrors flicker more, in clumps of three to four pixels where there was fine grain. A chosen pixel that stays the same (5.8) and smoothing the chosen pixels too (7.0) did not cure it. High quality keeps every ray for this reason.
 
+**Seen in motion.** The project owner compared medium with high on a phone without knowing which was which, a still wet street after rain and a car with lights at night, and called both pairs the same. Each side had 1280 × 720 pixels at 60 pictures a second. The copies ran for 5 of the 8 seconds at 44 Mbit/s, which keeps 80 to 90% of the fine flicker. A large screen was not tried.
+
 ## Rain, snow and wet ground around the player
 
 26 December 2026 · [Rain and snow on the player](rain-and-snow.md) · Chromium WebGPU · MacBook Air M5
