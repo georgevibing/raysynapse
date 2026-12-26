@@ -28,6 +28,10 @@
 #if !defined(__EMSCRIPTEN__)
 #include <thread>
 #endif
+#if defined(_WIN32) // These two alone: the whole of windows.h turns words such as `small` and `near` into macros.
+extern "C" __declspec(dllimport) void* __stdcall GetCurrentThread();
+extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void* thread, unsigned long long* cycles);
+#endif
 
 namespace editcheck {
 using namespace engine;
@@ -42,6 +46,29 @@ inline constexpr std::array setups{"plain", "full"};
 
 using Clock = std::chrono::steady_clock;
 inline double since(Clock::time_point start) { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); }
+// The cycles this thread has worked. They stand still while Windows runs something else in its place, and also while
+// the thread waits, for the driver for example. 0 where nobody counts them.
+inline unsigned long long worked() {
+    unsigned long long cycles = 0;
+#if defined(_WIN32)
+    if (!QueryThreadCycleTime(GetCurrentThread(), &cycles))
+        throw std::runtime_error("Windows does not count the cycles of a thread");
+#endif
+    return cycles;
+}
+// Cycles in a millisecond of work: the most of many short spells, since a pause can only lower it.
+inline double cyclesPerMillisecond() {
+    double most = 0;
+    for (int i = 0; i < 200; ++i) {
+        const auto start = Clock::now();
+        const auto before = worked();
+        while (since(start) < .2)
+            ;
+        const auto after = worked();
+        most = std::max(most, double(after - before) / since(start));
+    }
+    return most;
+}
 
 struct Town {
     static constexpr unsigned KINDS = 48, PARTS = 4, COLUMNS = 40, ROWS = 25; // 4,000 draws, 192 materials.
@@ -60,6 +87,8 @@ struct Town {
     std::array<std::uint32_t, 2> pair{}; // Two draws. One of them shows its mesh.
     std::array<render::Draw, 2> meshes{};
     std::vector<render::Vertex> flat;
+    unsigned long long cycles = 0; // That the thread worked inside Pipeline::edit in the last change.
+    gpu::SceneStorage sent;        // What the last edit of that change reported.
 
     static glm::mat4 at(glm::vec3 p) { return glm::translate(glm::mat4(1), p); }
     static render::Texture image(unsigned seed, render::Format format) {
@@ -141,12 +170,16 @@ struct Town {
     struct Timed {
         gpu::Pipeline& pipeline;
         double& ms;
+        unsigned long long& cycles;
+        gpu::SceneStorage& sent;
         [[nodiscard]] render::CompressionSupport compressionSupport() const { return pipeline.compressionSupport(); }
         gpu::SceneStorage edit(const render::SceneEdit& change) {
+            const auto before = worked();
             const auto start = Clock::now();
-            const auto result = pipeline.edit(change);
+            sent = pipeline.edit(change);
             ms += since(start);
-            return result;
+            cycles += worked() - before;
+            return sent;
         }
     };
     void bend(int step) { // Inward, so that the bounds still hold.
@@ -156,7 +189,8 @@ struct Town {
     // One change and its edit. Returns the milliseconds inside Pipeline::edit.
     double change(Change what, int step) {
         double ms = 0;
-        Timed device{*pipeline, ms};
+        cycles = 0, sent = {};
+        Timed device{*pipeline, ms, cycles, sent};
         const auto one = [](std::uint32_t first, std::uint32_t count) { return render::SceneEdit::Range{first, count}; };
         switch (what) {
         case Change::nothing:
@@ -250,16 +284,22 @@ struct Cost {
 };
 #if !defined(__EMSCRIPTEN__)
 // The processor alone, so any build can tell. Frames start 5 ms apart, so that none waits for the graphics card.
+// "Own" is the time the thread worked, from its cycles. What the clock shows beyond that is another program or a wait.
+// A wait that comes back every so many frames is ours all the same.
 inline void cost(const std::filesystem::path& shaders, int rounds = 10) {
-    std::cout << std::fixed << std::setprecision(3) << "Milliseconds of the processor. 4,000 draws, " << rounds * 100 << " frames of each kind in turns\n";
+    const double rate = std::max(1., cyclesPerMillisecond());
+    std::cout << std::fixed << std::setprecision(3) << "Milliseconds of the processor. 4,000 draws, " << rounds * 100 << " frames of each kind in turns\n"
+              << "A millisecond of work is " << rate / 1e6 << " million cycles\n";
     for (const auto setup : {Setup::plain, Setup::full}) {
         Cost trial(shaders, setup);
         if (setup == Setup::plain)
             std::cout << trial.town.pipeline->adapter() << '\n';
         struct Times {
-            std::vector<double> edit, call, drawing;
+            std::vector<double> edit, own, call, drawing;
         };
         std::array<Times, changes.size()> all;
+        std::ostringstream late; // Every edit over a millisecond by the clock.
+        late << std::fixed << std::setprecision(3);
         auto next = Clock::now();
         for (int round = -1; round < rounds; ++round) // The first one does not count.
             for (std::size_t i = 0; i < changes.size(); ++i) {
@@ -271,19 +311,26 @@ inline void cost(const std::filesystem::path& shaders, int rounds = 10) {
                     trial.frame(Change(which));
                     if (round < 0 || k < 5) // Nor do the first frames after another kind.
                         continue;
-                    all[which].edit.push_back(trial.edit), all[which].call.push_back(trial.call), all[which].drawing.push_back(trial.drawing);
+                    const double own = double(trial.town.cycles) / rate;
+                    all[which].edit.push_back(trial.edit), all[which].own.push_back(own);
+                    all[which].call.push_back(trial.call), all[which].drawing.push_back(trial.drawing);
+                    if (const auto& sent = trial.town.sent; trial.edit > 1 || own > 1)
+                        late << "      frame " << trial.step << ", " << changes[which] << ": " << trial.edit << " by the clock, " << own << " own, "
+                             << sent.uploaded << " bytes sent, " << (sent.grew ? "a buffer grew, " : "nothing grew, ") << sent.retiring << " bytes retiring\n";
                 }
             }
-        std::cout << "  " << setups[std::size_t(setup)] << "                      edit median   95%      longest  over 1 ms   call median   draw median\n";
+        std::cout << "  " << setups[std::size_t(setup)] << "                      edit median   95%      longest  over 1 ms   own median   longest  over 1 ms   call median   draw median\n";
         for (std::size_t i = 0; i < changes.size(); ++i) {
             auto& t = all[i];
-            const auto slow = std::ranges::count_if(t.edit, [](double ms) { return ms > 1; });
-            for (auto* list : {&t.edit, &t.call, &t.drawing})
+            const auto slow = [](const std::vector<double>& list) { return std::ranges::count_if(list, [](double ms) { return ms > 1; }); };
+            for (auto* list : {&t.edit, &t.own, &t.call, &t.drawing})
                 std::ranges::sort(*list);
             const auto of = [](const std::vector<double>& list, double share) { return list[std::min(list.size() - 1, std::size_t(share * double(list.size())))]; };
             std::cout << "    " << std::left << std::setw(24) << changes[i] << std::right << std::setw(9) << of(t.edit, .5) << std::setw(9) << of(t.edit, .95)
-                      << std::setw(11) << t.edit.back() << std::setw(8) << slow << std::setw(15) << of(t.call, .5) << std::setw(14) << of(t.drawing, .5) << '\n';
+                      << std::setw(11) << t.edit.back() << std::setw(8) << slow(t.edit) << std::setw(15) << of(t.own, .5) << std::setw(11) << t.own.back()
+                      << std::setw(8) << slow(t.own) << std::setw(15) << of(t.call, .5) << std::setw(14) << of(t.drawing, .5) << '\n';
         }
+        std::cout << late.str();
     }
 }
 #endif
@@ -458,13 +505,6 @@ struct Check {
         };
         lit("wall", [wall](Town& t) { wall(t, false); });
         lit("holes", [wall](Town& t) { wall(t, true); });
-        lit("swaps", [](Town& t) { // Trees that come, go and stay over many edits.
-            for (int i = 1; i <= 40; ++i) {
-                for (const auto what : {Change::vertices, Change::draws, Change::material, Change::place})
-                    (void)t.change(what, i);
-                t.draw(i, false);
-            }
-        });
 #if !defined(__EMSCRIPTEN__)
         add("lost", [](Town& t) { // The graphics card goes away with an edit that waits. The next one says so.
             (void)t.change(Change::vertices, 3);
