@@ -712,7 +712,7 @@ struct Pipeline::Impl final : MapScene {
             const auto* resolve = camera.samples == 4 ? "reflect-history-4" : "reflect-history";
             const auto* class4 = temporalMirror ? "reflect-classify-4-history" : "reflect-classify-4";
             reflect.create(gpu, shader(cfg.shaderDirectory, "reflect-first"), shader(cfg.shaderDirectory, "reflect-reduce"),
-                           shader(cfg.shaderDirectory, camera.samples == 4 ? four : "reflect-trace"),
+                           shader(cfg.shaderDirectory, ((quality.weather ? "weather-" : "") + std::string(camera.samples == 4 ? four : "reflect-trace")).c_str()),
                            shader(cfg.shaderDirectory, camera.samples == 4 ? class4 : "reflect-classify"),
                            shader(cfg.shaderDirectory, "reflect-reset"),
                            camera.samples, temporalMirror ? shader(cfg.shaderDirectory, resolve) : wgpu::ShaderModule{},

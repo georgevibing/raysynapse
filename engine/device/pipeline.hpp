@@ -264,7 +264,7 @@ struct Quality {
     // Reserve a sky that is worked out from sun and air while the game runs, for Effects::openSky. Takes about
     // 9 MB. Requires photometric raster and engine_stage_open_sky. See docs/open-sky.md.
     bool openSky = false;
-    // Reserve rain, snow and wet ground for Effects::weather and Effects::groundWater. Takes about 9 MB when they are
+    // Reserve rain, snow and wet ground for Effects::weather and Effects::groundWater. Takes about 7 MB when they are
     // first used, and nothing is drawn while it is dry. Requires photometric raster, outputPass and engine_stage_weather.
     // See docs/rain-and-snow.md.
     bool weather = false;

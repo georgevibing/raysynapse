@@ -70,7 +70,7 @@ class ReflectionPass {
     static constexpr UINT STRIDE = 256 + sizeof(detail::Constants);
 
     void create(Context& context, const std::filesystem::path& directory, UINT slots, UINT samples,
-                bool mirror, bool temporal) {
+                bool mirror, bool temporal, bool wet) {
         const std::array ranges{D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0},
                                 D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 1},
                                 D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 2},
@@ -96,7 +96,7 @@ class ReflectionPass {
         const std::array linear{sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
         traceRoot = signature(*context.gpu.Get(), args, linear);
         const auto* four = temporal ? "reflect-trace-4-history.dxil" : "reflect-trace-4.dxil";
-        const Shader cs(directory / (samples == 4 ? four : "reflect-trace.dxil"));
+        const Shader cs(directory / ((wet ? "weather-" : "") + std::string(samples == 4 ? four : "reflect-trace.dxil")));
         compute.pRootSignature = traceRoot.Get();
         compute.CS = cs.code();
         trace = build(context, compute, "Trace reflections");

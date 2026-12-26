@@ -139,6 +139,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `bool layers(Object object, std::uint32_t mask)` — Light layers it is in, one bit for each of 16. Throws std::invalid_argument for a higher bit.
 - `bool outline(Object object, std::uint32_t number)` — Which of gpu::Effects::outlines it shows, from 1 to 7. Throws std::invalid_argument for a higher number.
 - `bool cutaway(Object object, bool opens)` — Whether it opens where it hides one of gpu::Effects::cutaways from the camera, such as a roof above a hero.
+- `bool weathers(Object object, bool takes)` — Whether rain wets it and snow lies on it with gpu::Effects::weather. True by default.
 - `bool parameters(Object object, std::optional<glm::vec4> numbers)` — The four numbers that a surface shader of yours reads, for this copy alone, such as how far it has dissolved. Every copy starts with Material::parameters, and std::nullopt goes back to them.
 - `bool opacity(Object object, float value)` — 1 is solid and 0 is hidden.
 - `bool show(Object object, bool visible)`

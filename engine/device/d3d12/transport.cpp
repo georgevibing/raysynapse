@@ -1160,7 +1160,7 @@ struct Pipeline::Impl {
                       quality.reflectionTechnique == ReflectionTechnique::automatic;
             temporalMirror = mirrors && quality.temporalScale != TemporalScale::off;
             reflect.create(context, config.shaderDirectory, OutputPass::SLOTS, quality.sceneSamples, mirrors,
-                           temporalMirror);
+                           temporalMirror, quality.weather);
         }
         if (quality.sky) {
             sky.srv = firstMaterial;

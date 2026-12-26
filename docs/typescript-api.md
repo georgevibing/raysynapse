@@ -2149,6 +2149,9 @@ export interface OpenSky {
     /** Taste. The defaults are nature. */
     get look(): SkyLook;
     set look(value: Input<SkyLook>);
+    /** Of the storms in `clouds`. */
+    get lightning(): LightningLook;
+    set lightning(value: Input<LightningLook>);
 }
 /** What the air is made of. All lengths are metres. */
 export interface SkyAir {
@@ -2179,8 +2182,7 @@ export interface SkyAir {
      */
     hazeTop: number;
     /**
-     * Micrometres across its droplets. .3 gives a wide glow around the sun, 1 a strong one, 10 is fog.
-     * [.05, 50].
+     * Micrometres across its droplets. [.05, 50].
      * @defaultValue 0.4
      */
     hazeSize: number;
@@ -2509,7 +2511,7 @@ export interface SkyLook {
     nightVision: number;
     /**
      * Of the air itself, which glows faintly without a moon. For the moon see `OpenSky.moonlight`. [0,
-     * 10000].
+     * 1e6].
      * @defaultValue 1
      */
     nightLight: number;
@@ -2567,6 +2569,84 @@ export interface SkyLook {
      * @defaultValue 1
      */
     rainbow: number;
+}
+/** The defaults are what common flashes do in nature. */
+export interface LightningLook {
+    /**
+     * Times the blueish white of a real flash, linear sRGB. [0, 10] each.
+     * @defaultValue [1, 1, 1]
+     */
+    get color(): Vector3Tuple;
+    set color(value: Vec3);
+    /**
+     * Of all its light. Give players a way to lower it. 0: none at all. [0, 10].
+     * @defaultValue 1
+     */
+    strength: number;
+    /**
+     * What kinds there are.
+     * @defaultValue 0.25
+     */
+    bolts: number;
+    /**
+     * Share that runs along the underside of the cloud, for kilometres. [0, 1].
+     * @defaultValue 0.08
+     */
+    crawlers: number;
+    /**
+     * Share of the bolts that strikes in several places at once. [0, 1].
+     * @defaultValue 0.4
+     */
+    forks: number;
+    /**
+     * The channels.
+     * @defaultValue 1
+     */
+    line: number;
+    /**
+     * How thick they are. None is drawn thinner than two pixels. [.1, 100].
+     * @defaultValue 1
+     */
+    width: number;
+    /**
+     * Soft light around them in rain and haze. [0, 10].
+     * @defaultValue 1
+     */
+    glow: number;
+    /**
+     * How many. 0: bare channels. [0, 3].
+     * @defaultValue 1
+     */
+    branches: number;
+    /**
+     * How far branches go. [0, 3].
+     * @defaultValue 1
+     */
+    reach: number;
+    /**
+     * How sharply all of them bend. 0: straight. [0, 2].
+     * @defaultValue 1
+     */
+    crooked: number;
+    /**
+     * What the light falls on.
+     * @defaultValue 1
+     */
+    clouds: number;
+    /** @defaultValue 1 */
+    rain: number;
+    /** @defaultValue 1 */
+    ground: number;
+    /**
+     * Time.
+     * @defaultValue 1
+     */
+    duration: number;
+    /**
+     * Several strokes in one flash, up to ten a second, as real ones have. Warn players first.
+     * @defaultValue false
+     */
+    flicker: boolean;
 }
 /**
  * The air near the ground and what falls through it. The default is dry, still and clear, and
@@ -4391,6 +4471,7 @@ export interface Structs {
     SkyHighClouds: SkyHighClouds;
     SkyTrail: SkyTrail;
     SkyLook: SkyLook;
+    LightningLook: LightningLook;
     Weather: Weather;
     GroundWater: GroundWater;
     WeatherLook: WeatherLook;

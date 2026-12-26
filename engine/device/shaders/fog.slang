@@ -197,9 +197,14 @@ float4 airWord(uint at) { return float4(asfloat(fogVolume[at]),asfloat(fogVolume
 float4 airForward(float cosine,float4 g) { float4 k=1.+g*g-2.*g*cosine; return (1.-g*g)/(12.566370614*k*sqrt(k)); }
 AirPath airWeather(float2 pixel,float depth) {
     uint at=airPart(AIR_WEATHER);
-    float4 ambient=airWord(at);
+    AirPath path;
+    path.light=0;
+    path.left=1.;
     WeatherAirFrame w;
-    w.layer=airWord(at+10u); w.fall=airWord(at+12u); w.dust=airWord(at+14u); w.more=airWord(at+16u);
+    w.more=airWord(at+16u);
+    if(depth<=w.more.w) return path; // Nearer than where it begins, as most of a street is.
+    float4 ambient=airWord(at);
+    w.layer=airWord(at+10u); w.fall=airWord(at+12u); w.dust=airWord(at+14u);
     if(frame.finishBloom.w>=4.) pixel-=frame.jitter.xy*frame.screen.xy;
     float2 ndc=pixel*frame.screen.zw*float2(2.,-2.)+float2(-1.,1.);
     float3 across=airWord(at+6u).xyz*ndc.x+airWord(at+8u).xyz*ndc.y, eye=airWord(at+2u).xyz, ray=airWord(at+4u).xyz;
@@ -207,9 +212,6 @@ AirPath airWeather(float2 pixel,float depth) {
     float stretch=length(ray);
     ray/=stretch;
     float from=w.more.w*stretch, to=min(1e6,depth*stretch);
-    AirPath path;
-    path.light=0;
-    path.left=1.;
     if(to<=from) return path;
     float4 depths=weatherDepths(w,eye.y,ray.y,from,to);
     float sum=dot(depths,float4(1.));

@@ -47,7 +47,7 @@ void csMask(uint3 id:SV_DispatchThreadID) {
     float range=asfloat(packed[4].x), low=float(max(both&0xffffu,1u)-1u)/65534.+SHELTER_LEVEL/range;
     float above=(float(max(both>>16u,1u)-1u)/65534.-low)*range;
     if(above>0. && (both&0xffffu)!=0u) {
-        float reach=clamp(asfloat(packed[1].y)*float(SHELTER_ACROSS)*(.18+.09*above),1.,7.);
+        float reach=clamp(asfloat(packed[1].y)*float(SHELTER_ACROSS)*(.2+.12*above)*(1.+2.*length(asfloat(packed[2]))),1.,7.); // As in shelterOpen.
         mask=0u;
         [loop] for(uint k=0u;k<8u;++k) {
             uint open=0u;

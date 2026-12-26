@@ -14,6 +14,87 @@
 
 **Open.** Safari and Firefox were not tried with own shaders. On Windows only CI runs the command.
 
+## Fewer rays on wet ground
+
+26 December 2026 · [Rain and snow on the player](rain-and-snow.md#cost) · Chromium WebGPU · MacBook Air M5
+
+**Outcome.** On wet ground one pixel in each block of 2x2 traces its reflection, another one with each frame, and its neighbours take what the nearest rays found. Puddles still trace every pixel, and so does all wet ground at `ReflectionQuality::high`. The trace takes about half the time. The limits that were set beforehand, 3.5 ms at medium and 1.5 ms at low for all that reflections add, are both missed.
+
+**Time on the graphics card** at 1920 × 1080 with rain of 10 mm/h, more than on a dry street. Two runs or more each, in turns, with a load of 4 to 37.
+
+| | Before | One ray for four pixels | Four threads for each ray |
+|---|---:|---:|---:|
+| Trace at medium | 5.9 to 6.4 ms | 3.1 ms | 3.5 to 3.8 ms |
+| Trace at low | 4.0 to 5.5 ms | 2.4 to 2.9 ms | 3.3 to 3.6 ms |
+| All that reflections add, medium | 6.9 to 9.8 ms | 3.9 to 6.4 ms | not measured |
+| All that reflections add, low | 4.4 to 4.8 ms | 3.1 to 5.7 ms | not measured |
+
+High quality, which traces every pixel, takes 14.3 ms for the whole of the rain against 9.5 ms at medium. Side by side the step from medium to high was 6.7 ms (5.0 to 7.6).
+
+Four threads that share a ray draw the same picture and are slower, so that version was dropped. With no ray at all, reflections still add about 1.4 ms at medium and 2 ms at low. The likely cause is that every wet surface is drawn once more for them. That was not proven. It is [parked](roadmap.md#parked-issues).
+
+**In motion.** Six frames in a row at 1280 × 720, before and after. Each pair is the mean change from frame to frame on the ground and that of the liveliest 1 percent, in steps of 255.
+
+| | Before | After |
+|---|---:|---:|
+| Still street | 0.66 / 3.6 | 0.77 / 6.2 |
+| A car with lights drives up, at night | 0.88 / 6.6 | 0.99 / 9.0 |
+| Walking at 1.5 m/s | 4.18 / 27.6 | 4.05 / 25.8 |
+| Turning at 20 degrees a second | 7.32 / 57.4 | 7.11 / 56.2 |
+
+**In dry weather** the pictures of a street and of a polished floor are the same files as with the shader of `main`, at all three qualities, over eight frames.
+
+Nothing trails. In a still view the edges of what the asphalt mirrors flicker more, in clumps of three to four pixels where there was fine grain. A chosen pixel that stays the same (5.8) and smoothing the chosen pixels too (7.0) did not cure it. High quality keeps every ray for this reason.
+
+**Seen in motion.** The project owner compared medium with high on a phone without knowing which was which, a still wet street after rain and a car with lights at night, and called both pairs the same. Each side had 1280 × 720 pixels at 60 pictures a second. The copies ran for 5 of the 8 seconds at 44 Mbit/s, which keeps 80 to 90% of the fine flicker. A large screen was not tried.
+
+## Rain, snow and wet ground around the player
+
+26 December 2026 · [Rain and snow on the player](rain-and-snow.md) · Chromium WebGPU · MacBook Air M5
+
+**Outcome.** A game gives the weather in units, such as millimetres of rain an hour and degrees, and gets drops, flakes, splashes, wet ground, puddles, snow that stays, haze and dry places below roofs. All of it follows from the state, the time and a seed, so a moment looks the same whether it was played or sought.
+
+**Checks.** `examples/kit-check/weather.mjs --check` compares pictures in a browser. All 15 points pass: drops fall in the open and none below a roof, puddles stand on level ground and none on a slope of 10 degrees, snow lies on a road and not on a wall, and dry weather changes no pixel of a street or a polished floor. Rain shows 40 times less against the sky than against something dark. Light on level ground at noon has to stay within a third of a stop of what real days have:
+
+| Rain | Wanted | Found |
+|---|---:|---:|
+| 0.5 mm/h | 13,000 lx | 13,550 lx |
+| 2 mm/h | 9,000 lx | 8,770 lx |
+| 10 mm/h | 3,700 lx | 3,660 lx |
+| 40 mm/h | 1,300 lx | 1,285 lx |
+
+**Time on the graphics card** at 1920 × 1080 with the open sky at medium, on a street that fills the view. Each number is the middle of 7 turns with the same view on a dry day, with the middle half of them in brackets. Other programs were running, with a load of 4 to 16.
+
+| More than on a dry day | Damp | Rain, 10 mm/h | Downpour, 50 mm/h | Snow, 3 mm/h |
+|---|---:|---:|---:|---:|
+| Medium | 2.3 (−0.1 to 2.4) | 3.5 (2.6 to 3.9) | 4.6 (4.1 to 5.4) | 3.5 (3.1 to 3.7) |
+| Medium, a later run | 1.4 (−6.2 to 1.8) | 5.0 (3.9 to 5.1) | 3.8 (3.6 to 3.9) | 3.3 (2.6 to 3.3) |
+| Medium with screen reflections | 4.5 (3.5 to 5.2) | 9.5 (4.6 to 10.5) | 10.0 (8.8 to 10.0) | 4.1 (3.5 to 4.2) |
+| The same before [fewer rays](#fewer-rays-on-wet-ground) | 6.9 (5.3 to 7.0) | 12.6 (12.0 to 12.8) | 11.8 (11.4 to 12.0) | 4.6 (3.9 to 4.7) |
+| Low | 1.7 (1.1 to 2.2) | 2.5 (2.1 to 2.7) | 1.8 (0.2 to 2.5) | 2.7 (1.9 to 2.9) |
+
+**By part**, for rain of 10 mm/h without reflections. Each pair of frames differs in one part. The load was 4 to 9, and the first two rows at high were taken while something else held the graphics card.
+
+| | Medium | High |
+|---|---:|---:|
+| All of it | 4.6 (4.3 to 5.2) | 5.5 (2.9 to 5.9), later 5.3 (4.3 to 5.8) |
+| Air and the map of roofs | 2.1 (1.5 to 2.1), later 3.1 (2.2 to 3.7) | 3.9 (0.9 to 4.4), later 1.5 (−1.7 to 2.6) |
+| of which the haze of any fog as thin | 1.4 (0.2 to 2.9) | 0.6 (−2.6 to 0.8) |
+| of which the weather beside such a fog | 1.5 (0.5 to 1.9) | 1.8 (1.2 to 2.0) |
+| Drops | 1.2 (0.5 to 1.4) | 1.3 (−4.0 to 1.5) |
+| Splashes | 0.5 (−0.4 to 0.5) | 0.7 (0.0 to 0.8) |
+| Wet ground | 1.5 (1.0 to 1.7) | 1.0 (−0.5 to 2.0) |
+
+No part is clearly above 2 ms. The map of roofs costs nothing that can be measured. With reflections at medium quality, rain at high takes 10.0 and 9.5 ms, and without them 5.7 and 6.1 ms. Times of single passes do not answer this on this chip, since a pass also counts the time it waits for others.
+
+The drops of 10 mm/h took 0.35, 0.63, 0.90 and 1.43 ms in four runs, and those of 50 mm/h 0.77 and 1.10 ms. The aim of 0.6 ms at 10 mm/h is not proven. A dry day against a pipeline without weather gave 38.2 and 38.0 ms with a spread of 10 ms and more, which decides nothing. That a dry day is free rests on the code: such a frame has no pass for drops or shelter and uses the same camera programs.
+
+**What the pictures found.** Snow that hung over the edge of a roof gave blocks and spikes in four versions and was left out. Puddles stood on hills and lawns. Slopes and ground with the colour of leaves or straw now carry none. A meadow of straw looked like snow from a hill until then, since water on it mirrored the bright clouds.
+
+**Snow in the light.** Red against blue is 0.90 in the open sun and 0.34 to 0.37 in the shade of a street under a blue sky. Under a closed deck it is 0.76, which comes from the deck.
+
+**On Direct3D 12** a Windows runner drew a wet street in rain and a misty one on its processor, without a message of the debug layer. Against the browser 99.3% of the pixels of the wet street and 99.99% of the misty one agree within one step of 255. The largest differences are 22 and 26 steps, in single pixels at edges. Rain and snow below the open sky lost the device in the clouds, before anything of the weather ran. No graphics card has drawn it on Windows.
+
 ## Keep glass and cloth under your own shader
 
 26 December 2026 · [Surface shaders](shaders.md#keep-glass-cloth-and-lacquer) · Chromium WebGPU · MacBook Air M5
