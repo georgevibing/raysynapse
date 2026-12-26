@@ -82,7 +82,10 @@ SkyResult psOpenSky(SkyVarying i) {
     [branch] if(sky.own[0].w>0.) { own=skyOwn(discs*(sky.clock.w*highSharp(1.-veil.a))); discs=0; } // They keep their colour at night.
     light=skyColour(light*(1.-veil.a)+(discs+behind)*(sky.clock.w*highSharp(1.-veil.a))+veil.rgb)+own;
     float2 size; shafts.GetDimensions(size.x,size.y);
-    if(size.x>1.) light=max(0.,light+shafts.SampleLevel(smooth,clamp(uv*over.used.zw,.5,over.used.zw-.5)/size,0).rgb);
+    if(size.x>1.) {
+        float4 change=shafts.SampleLevel(smooth,clamp(uv*over.used.zw,.5,over.used.zw-.5)/size,0); // Shafts, or the shade on land.
+        light=max(0.,light*(1.+change.a)+change.rgb);
+    }
     light*=frame.reserved[1].w;
     SkyResult o;
     // The capture for a mirrored view keeps the distance in alpha. See transport.slang.

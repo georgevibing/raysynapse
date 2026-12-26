@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -411,6 +412,99 @@ void track() {
     expect(drove > 20, "without a window a target lights the scene");
 }
 
+// The maps of the low clouds lie around the camera in tiles. No cloud counts as made before every tile that a picture can
+// read holds the air of its place, at the height of the clouds.
+void cloudMaps() {
+    using namespace gpu::detail;
+    namespace render = engine::render;
+    struct Held {
+        glm::dvec2 place{1e30};
+        glm::vec2 rise{0};
+    };
+    for (const auto tier : {render::SkyTier::low, render::SkyTier::medium, render::SkyTier::high}) {
+        const auto called = std::string("tier ") + std::to_string(int(tier)) + ": ";
+        render::OpenSky sky;
+        sky.tier = tier;
+        sky.clouds.cover = 1;
+        render::Perspective camera;
+        camera.eye = {0, 1.7f, -60};
+        SkyWork work;
+        const auto sizes = cloudSizes(tier);
+        std::map<std::array<int, 4>, Held> tiles; // By item, layer and first texel.
+        std::array<glm::uvec3, 3> made{};
+        const auto step = [&](bool cut, bool ready = true) {
+            sky.time += 1 / 60., sky.driftX += .2, sky.driftZ -= .1;
+            SkyWork::Inputs in{.size = {640, 360}, .cut = cut};
+            in.ready = ready;
+            work.plan(0, sky, camera, in);
+            const auto& list = work.clouds.list;
+            for (const auto item : {CLOUD_NEAR, CLOUD_FAR, CLOUD_HIGH})
+                if (auto& size = made[item == CLOUD_NEAR ? 0 : item == CLOUD_FAR ? 1 : 2]; size != work.clouds.items[item].size) {
+                    size = work.clouds.items[item].size;
+                    std::erase_if(tiles, [&](const auto& held) { return held.first[0] == int(item); });
+                }
+            for (const auto& p : list.before)
+                if (p.program == CLOUD_MAKE_NEAR || p.program == CLOUD_MAKE_FAR || p.program == CLOUD_MAKE_HIGH) {
+                    CloudFrame shape;
+                    CloudTiles block;
+                    std::memcpy(&shape, list.constants.data() + p.uses[0].id, sizeof(shape));
+                    std::memcpy(&block, list.constants.data() + p.uses[3].id, sizeof(block));
+                    for (int i = 0; i < block.size.y; ++i) {
+                        const auto& t = block.tiles[std::size_t(i)];
+                        tiles[{int(p.uses[4].id), block.size.z, int(t.x), int(t.y)}] = {glm::dvec2(t.z, t.w) + glm::dvec2(glm::ivec2(shape.unit)) * render::detail::cloudUnit,
+                                                                                         {shape.nearRise.y, shape.nearRise.z}};
+                    }
+                }
+        };
+        // The share of the tiles that hold what belongs there.
+        const auto share = [&] {
+            const auto f = cloudFrame(sky, glm::dvec3(camera.eye), sizes, {sky.driftX, sky.driftZ});
+            const glm::dvec2 eye = glm::dvec2(f.eye) + glm::dvec2(glm::ivec2(f.unit)) * render::detail::cloudUnit;
+            int good = 0, all = 0;
+            const auto map = [&](std::uint32_t item, int layer, double wide, int texels, int side) {
+                const int n = texels / side;
+                const double across = wide / n;
+                for (int k = 0; k < n * n; ++k, ++all) {
+                    const glm::dvec2 t = glm::floor(eye / across + .5) - double(n / 2) + glm::dvec2(k % n, k / n), at = t - glm::floor(t / double(n)) * double(n);
+                    const auto held = tiles.find({int(item), layer, int(at.x) * side, int(at.y) * side});
+                    good += held != tiles.end() && glm::distance(held->second.place, t * across) < 1e-3 &&
+                            (item != CLOUD_NEAR || held->second.rise == glm::vec2(f.nearRise.y, f.nearRise.z));
+                }
+            };
+            for (int i = 0; i < sizes.boxes; ++i)
+                map(CLOUD_NEAR, i, sizes.box * double(1 << i), sizes.columns, 32);
+            map(CLOUD_FAR, 0, sizes.farWide, sizes.across, 64);
+            map(CLOUD_FAR, 1, sizes.farWider, sizes.across, 64);
+            map(CLOUD_HIGH, 0, sizes.highWide, sizes.high, 64);
+            return double(good) / all;
+        };
+        const auto wait = [&](const std::string& when) {
+            int frames = 0;
+            do
+                step(false);
+            while (work.clouds.coming && ++frames < 200);
+            expect(!work.clouds.coming && share() == 1, called + when + " every tile is there: " + std::to_string(share()) + " after " + std::to_string(frames) + " frames");
+        };
+        step(true, false); // The programs come later.
+        for (int i = 0; i < 20; ++i)
+            step(false, false);
+        wait("in play");
+        for (int i = 0; i < 300; ++i)
+            step(false);
+        expect(share() == 1, called + "and they stay");
+        sky.clouds.thickness = 3200;
+        for (int i = 0; i < 20; ++i)
+            step(false);
+        wait("when the clouds grow tall");
+        sky.clouds.cover = .5f;
+        camera.eye.x += 20000;
+        step(true);
+        expect(!work.clouds.coming && share() == 1, called + "at once behind a cut to a place 20 km away: " + std::to_string(share()));
+        camera.eye.z -= 20000;
+        wait("after 20 km without a cut");
+    }
+}
+
 // The passes of the clouds: every list must be one that both devices can run.
 void clouds() {
     using namespace gpu::detail;
@@ -547,8 +641,9 @@ void clouds() {
         sky.tier = tier, sky.highClouds = {};
         for (int i = 0; i < 20; ++i) {
             step(0, {1920, 1080});
-            expect(work.clouds.on && !work.clouds.coming, "a change of tier keeps the low clouds");
+            expect(work.clouds.on, "a change of tier keeps the low clouds");
         }
+        expect(!work.clouds.coming, "and its boxes follow soon");
     }
     expect(!work.clouds.own, "from below the low tier shows the whole sky");
     camera.eye.y = 3000;
@@ -804,6 +899,7 @@ int main() {
     packing();
     slices();
     track();
+    cloudMaps();
     clouds();
     if (!failures)
         std::puts("open-sky: ok");

@@ -274,10 +274,10 @@ class OpenSkyPass {
         const auto& clouds = work.clouds;
         graph.give(detail::CLOUD_AGAIN, again[newest].Get());
         graph.begin(context, clouds.items, clouds.list, clouds.on ? 4 : 0, owner); // Tables for the view, its mirrors and what lies over it.
-        if (clouds.on) {
+        if (!clouds.list.before.empty()) { // The maps are made before there is anything to show.
             graph.run(context, list, clouds.list.before, "Clouds and their light");
             with(false);
-        } else if (!clouds.items[detail::CLOUD_WHOLE].wanted()) {
+        } else if (!clouds.on && !clouds.items[detail::CLOUD_WHOLE].wanted()) {
             seen = {}; // No frame has read these for a long time.
         }
         constexpr UINT REST = detail::skyTiles;

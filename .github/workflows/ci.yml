@@ -291,7 +291,7 @@ jobs:
             for (const game of ["physics-yard", "toy-town"])
               for (const step of [["-S", `examples/${game}`, "-B", `out/${game}`, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", `out/${game}`]])
                 if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
-            for (const step of [["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", "out/kit-check", "--target", "kit-check-open-sky"]])
+            for (const step of [["-S", "examples/kit-check", "-B", "out/kit-check", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", "out/kit-check", "--target", "kit-check-open-sky", "kit-check-weather"]])
               if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
             for (const step of [["-S", "engine", "-B", "out/failures", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON", "-DENGINE_BUILD_DEVICE=ON"], ["--build", "out/failures", "--target", "engine-graphics-failure-tests"]])
               if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
@@ -313,7 +313,7 @@ jobs:
       - name: Draw the open sky with Direct3D 12
         if: matrix.player == 'windows'
         shell: bash
-        run: node examples/kit-check/open-sky.mjs --windows out/kit-check/open-sky-player/kit-check-open-sky.exe out/drawn/sky
+        run: node examples/kit-check/open-sky.mjs --windows out/kit-check out/drawn/sky
 
       - name: Keep the pictures of Windows
         if: always() && matrix.player == 'windows'

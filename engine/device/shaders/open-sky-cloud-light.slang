@@ -128,8 +128,17 @@ float cloudDepthsWidth(float3 p) {
     return lamp.place[k].z/DEPTHS_WIDE;
 }
 
+#if defined(SKYLIGHT) || defined(WHOLE) || defined(SHAFTS)
+// What falls on level land at the sea without clouds: straight from sun and moon, and from the air.
+float3 landBeam() {
+    return sky.sunLight.rgb*skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y)+sky.moonLight.rgb*skyBeam(through,smooth,0.,sky.moon.y,sky.moon.w)*max(0.,sky.moon.y);
+}
+float3 landSky() { return sky.sunLight.rgb*againGround(sky.sun.y)+sky.moonLight.rgb*againGround(sky.moon.y); }
+#endif
+
 #ifdef SKYLIGHT
-static const float CLOUDS_WHITE=.4; // Share of what clouds stop that lights the clear air above and beside them.
+static const float CLOUDS_EVEN=.5;  // Share of what they let through that comes down evenly.
+static const float CLOUDS_WHITE=.2; // Share of what clouds stop that lights the clear air above and beside them.
 [[vk::binding(30,0)]] RWStructuredBuffer<float4> skylightOut : register(u0);
 // For each of eight heights the light from above, then for each the light from below, under and between the clouds that
 // are there now. Then two values for the air: skyGrey with skyPass under them, and skyGrey above them with the mean
@@ -145,6 +154,12 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
     }
     float2 l=cloudLevels();
     float h=max(.0005,lerp(l.x,l.y,(id.x+.5)/8.));
+    // On land under them: the beam in gaps, what the air above sends through them and light that has turned inside them and
+    // comes down evenly. Land and clouds throw it back and forth, over snow most of it several times.
+    float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y), white=.21*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
+    lit*=skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)/SKY_PI;
+    float3 straight=landBeam()*open+landSky()*pass;
+    float3 falls=(straight+SKY_PI*CLOUDS_EVEN*lit*max(0.,pass-open))/(1.-min(.95,sky.ground.rgb*(1.-pass)));
     float3 above=0, below=0; float sumUp=0, sumDown=0;
     const int rays=48, steps=10;
     [loop] for(int n=0;n<rays;++n) {
@@ -161,20 +176,16 @@ void csCloudSky(uint3 id:SV_DispatchThreadID) {
         light*=skyBand(h,d);
         if(y>0.) { above+=y*(light+nightAir(through,smooth,d,h)); sumUp+=y; } // Cosine weights: what crosses a level plane.
         else {
-            if(ground>0.) light+=left*sky.ground.rgb/SKY_PI*(sky.sunLight.rgb*(againGround(sky.sun.y)+skyBeam(through,smooth,0.,sky.sun.y,sky.sun.w)*max(0.,sky.sun.y))
-                +sky.moonLight.rgb*(againGround(sky.moon.y)+skyBeam(through,smooth,0.,sky.moon.y,sky.moon.w)*max(0.,sky.moon.y)));
+            light*=pass;
+            if(ground>0.) light+=left*sky.ground.rgb/SKY_PI*falls;
             below-=y*light; sumDown-=y;
         }
     }
-    // What finds its way behind and between other clouds. None are there in a clear sky, and a closed one lets none in.
-    float3 lit=lamp.power.rgb*max(0.,lamp.toLight.y);
-    float3 white=.21*pass*(1.-pass)*lit*skyBeam(through,smooth,h,lamp.toLight.y,lamp.toLight.w);
+    // White is what finds its way behind and between other clouds. None are there in a clear sky, and a closed one lets none in.
     skylightOut[id.x]=float4(above/sumUp+white,0);
-    skylightOut[8u+id.x]=float4(below/sumDown*pass+white,0);
+    skylightOut[8u+id.x]=float4(below/sumDown+white,0);
     if(id.x!=7u) return;
-    // Light that has turned inside the clouds comes down evenly, and some of it up again from the ground.
-    lit*=skyBeam(through,smooth,l.y,lamp.toLight.y,lamp.toLight.w)*(.5/SKY_PI);
-    skylightOut[16]=float4(lit*max(0.,pass-open)*(1.+sky.ground.rgb),pass);
+    skylightOut[16]=float4((falls-straight)/SKY_PI,pass);
     skylightOut[17]=float4(lit*CLOUDS_WHITE*(1.-pass),open); // Their tops send light back up into the clear air.
 }
 #endif
@@ -202,7 +213,7 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID) {
         // Sections that grow with the distance.
         const int steps=9;
         [loop] for(int i=0;i<steps;++i) {
-            float a=float(i)/steps, b=float(i+1)/steps; a*=a*OWN_WINDOW, b*=b*OWN_WINDOW;
+            float a=float(i)/steps, b=float(i+1)/steps; a*=a*OWN_WINDOW; b*=b*OWN_WINDOW;
             float s=.5*(a+b), near=smoothstep(OWN_WINDOW,.5*OWN_WINDOW,s);
             float rise=s*s/(2.*sky.ground.w);
             float d=cloudCoarse(p+way*s+float3(0,rise,0))*CLOUD_TURNED*(b-a);
@@ -212,7 +223,7 @@ void csCloudDepths(uint3 id:SV_DispatchThreadID) {
         // Then all the way out of the layer, or a low sun would shine through a cloud far off.
         const int more=14;
         [loop] for(int i=0;i<more;++i) {
-            float a=float(i)/more, b=float(i+1)/more; a=OWN_WINDOW+a*a*30., b=OWN_WINDOW+b*b*30.;
+            float a=float(i)/more, b=float(i+1)/more; a=OWN_WINDOW+a*a*30.; b=OWN_WINDOW+b*b*30.;
             float s=.5*(a+b), y=p.y+way.y*s+s*s/(2.*sky.ground.w);
             if(y>l.y+.05 || other>12.) break;
             other+=cloudCoarse(float3(p.x+way.x*s,y,p.z+way.z*s))*CLOUD_TURNED*(b-a);
