@@ -434,7 +434,7 @@ class EffectContext {
         device.GetQueue().WriteBuffer(buffer.buffer, at, bytes.data(), bytes.size());
     }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
-    [[nodiscard]] static bool take(Buffer& buffer, std::span<std::byte> to) {
+    [[nodiscard]] static bool take(Buffer& buffer, std::span<std::byte> to, bool = false) {
         if (buffer.back->state != Return::here)
             return false;
         std::memcpy(to.data(), buffer.buffer.GetConstMappedRange(0, to.size()), to.size());

@@ -637,6 +637,11 @@ void returned() {
     }
     require(gpu.take(back.buffer(), room) && found == std::array{1u, 2u}, "The bytes of the frame");
     require(gpu.free(back.buffer()) && !gpu.take(back.buffer(), room) && !gpu.waits, "They come back once, and nobody waits");
+    found = {};
+    frame();
+    require(!gpu.take(back.buffer(), room, true), "Bytes of a frame that is not over");
+    gpu.next();
+    require(gpu.take(back.buffer(), room, true) && found == std::array{1u, 2u} && gpu.free(back.buffer()), "The bytes as soon as they are there");
     refused("Another buffer", [&] { (void)gpu.free(bits); });
 }
 

@@ -558,9 +558,9 @@ class EffectContext {
     }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
     // Not before the frame comes round again, so that every run is the same.
-    [[nodiscard]] bool take(Buffer& buffer, std::span<std::byte> to) {
+    [[nodiscard]] bool take(Buffer& buffer, std::span<std::byte> to, bool soon = false) {
         auto& [state, flight, serial] = *buffer.back;
-        if (state != Return::sent || flight != current || !context.finished(serial))
+        if (state != Return::sent || (flight != current && !soon) || !context.finished(serial))
             return false;
         const Mapping mapped(*buffer.resource.Get(), {0, to.size()});
         std::memcpy(to.data(), mapped.data(), to.size());

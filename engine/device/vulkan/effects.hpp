@@ -555,7 +555,7 @@ class EffectContext {
     }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
     // A frame begins after the last one of its view is over, so the speed of the graphics card does not matter.
-    [[nodiscard]] bool take(Buffer& buffer, std::span<std::byte> to) {
+    [[nodiscard]] bool take(Buffer& buffer, std::span<std::byte> to, bool = false) {
         auto& [state, serial] = *buffer.back;
         if (state != Return::sent || !context.finished(serial))
             return false;

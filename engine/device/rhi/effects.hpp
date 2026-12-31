@@ -204,9 +204,11 @@ concept EffectDevice =
         // For a buffer that was made `returned`: whether a copy may go there, and its bytes once the frame of that copy is
         // over. That is true once, and then the buffer is free again. A frame that is abandoned returns nothing. Nobody waits.
         // A view takes back what it copied itself. Vulkan then has it in the next frame of that view and Direct3D 12 when the
-        // same frame in flight comes round again, so that every run is the same. A browser cannot promise when.
+        // same frame in flight comes round again, so that every run is the same. A browser cannot promise when. With `soon`
+        // it comes when the graphics card is done, for an effect that says itself which answer a frame uses, or a report.
         { gpu.free(buffer) } -> std::same_as<bool>;
         { gpu.take(request.buffer, room) } -> std::same_as<bool>;
+        { gpu.take(request.buffer, room, true) } -> std::same_as<bool>;
         // What a table binds. Two of them are equal only while they name the same living resource.
         { gpu.source(image) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(buffer) } -> std::same_as<typename Gpu::Source>;

@@ -592,10 +592,11 @@ struct Recorded {
         world->require(world->items.at(buffer.id).back != Item::no, "Only a buffer that was made for it returns");
         return world->items.at(buffer.id).back == Item::free;
     }
-    bool take(Buffer& buffer, std::span<std::byte> to) {
+    // The card is done with a frame when the next one begins. Only `soon` shows that.
+    bool take(Buffer& buffer, std::span<std::byte> to, bool soon = false) {
         auto& item = world->items.at(buffer.id);
         world->require(item.back != Item::no && to.size() <= item.bytes, "Only a buffer that was made for it returns");
-        if (item.back != Item::sent || world->busy(item.used))
+        if (item.back != Item::sent || (soon ? item.used == world->frame : world->busy(item.used)))
             return false;
         item.back = Item::free;
         std::ranges::copy(std::span(item.constants).first(std::min(to.size(), item.constants.size())), to.begin());
