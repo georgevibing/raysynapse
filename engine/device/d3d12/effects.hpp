@@ -167,7 +167,9 @@ class EffectContext {
                 auto& resource = *(change.image    ? change.image->resource
                                    : change.buffer ? change.buffer->resource
                                                    : change.lent->source.resource).Get();
-                move(resource, native(change.from), native(change.to));
+                // Every buffer is back in the common state when its list ends. From there a read needs no barrier.
+                const bool common = change.buffer && change.from == rhi::State::none;
+                move(resource, common ? D3D12_RESOURCE_STATE_COMMON : native(change.from), native(change.to));
             }
             flush();
         }
@@ -385,7 +387,7 @@ class EffectContext {
             context.gpu->CreateShaderResourceView(image.resource.Get(), nullptr, scene.cpu(first + i));
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
-        return {context.buffer(desc.bytes, READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
+        return {context.buffer(desc.bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
                                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)};
     }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
