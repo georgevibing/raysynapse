@@ -297,6 +297,7 @@ struct Projection {
     glm::vec3 center{}; // Of a wide sun map, in metres.
 };
 
+// What the shadow of an object depends on. Compared for every object in every frame.
 struct Stamp {
     glm::mat4 world;
     float alpha, cutoff;
@@ -305,15 +306,33 @@ struct Stamp {
     bool doubleSided;
     bool clear; // Glass that casts no shadow, see lobes::shadowStrength.
     uint64_t revision;
-    // A host shader can cut coverage from anything it reads. Zero for the stock surface.
     int shader;
-    glm::vec4 parameters, base, emissive, surface, detail;
-    int normal, orm;
+    // A host shader can cut coverage from anything it reads. Nothing looks at these for the stock surface.
+    struct Host {
+        glm::vec4 parameters, base, emissive, surface, detail;
+        int normal, orm;
+        bool operator==(const Host&) const = default; // Nobody has checked them, and NaN equals nothing.
+    } host;
     uint32_t chosenIndex, chosenCount;
     const MeshLevel* levels;
     uint32_t levelCount, levelShift;
     float levelError;
-    bool operator==(const Stamp&) const = default;
+    bool operator==(const Stamp& other) const {
+        return samePlace(other) && alpha == other.alpha && cutoff == other.cutoff && material == other.material &&
+               albedo == other.albedo && doubleSided == other.doubleSided && clear == other.clear && shader == other.shader &&
+               (shader < 0 || host == other.host) && levels == other.levels && levelCount == other.levelCount &&
+               levelShift == other.levelShift && levelError == other.levelError && sameTriangles(other);
+    }
+    // By their bits, two numbers at a time. The schedule has refused a transform that is not finite, and 0 beside -0 only
+    // draws a page once more.
+    [[nodiscard]] bool samePlace(const Stamp& other) const {
+        using Bits = std::array<uint64_t, sizeof(world) / sizeof(uint64_t)>;
+        const auto a = std::bit_cast<Bits>(world), b = std::bit_cast<Bits>(other.world);
+        uint64_t changed = 0;
+        for (size_t i = 0; i < a.size(); ++i)
+            changed |= a[i] ^ b[i];
+        return !changed;
+    }
     [[nodiscard]] bool sameTriangles(const Stamp& other) const {
         return firstIndex == other.firstIndex && indexCount == other.indexCount && chosenIndex == other.chosenIndex &&
                chosenCount == other.chosenCount && revision == other.revision;
@@ -943,6 +962,17 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
     objects.resize(count);
     moverBits.assign(count / 64 + 1, 0);
     casterBits.assign(count / 64 + 1, 0);
+    const auto edit = [&](const Bounds& box, size_t id, bool dynamic, bool receiver, bool caster, bool added, bool moves,
+                          bool rests) {
+        auto& made = edits.emplace_back();
+        auto& [center, half] = made.bounds;
+        center.x = box.center.x, center.y = box.center.y, center.z = box.center.z;
+        half.x = box.half.x, half.y = box.half.y, half.z = box.half.z;
+        made.id = uint32_t(id), made.dynamic = dynamic, made.receiver = receiver, made.caster = caster;
+        made.added = added, made.moves = moves, made.rests = rests;
+        receiverEditCount += receiver;
+        staticReceiverEditCount += receiver && !dynamic;
+    };
     for (size_t i = 0; i < count; ++i) {
         const auto& d = scene.draws[i];
         const auto& inst = instances[i];
@@ -955,8 +985,10 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
             throw std::invalid_argument("Invalid shadow geometry or material");
         const bool levelled = !state.levels.empty();
         const auto& m = scene.materials[d.material];
-        auto box = worldBounds(d.minimum, d.maximum, inst.world);
-        box.half += state.padding;
+        const auto found = worldBounds(d.minimum, d.maximum, inst.world);
+        // Number by number, here and in the edits below. A box that is copied as a whole is read in larger pieces than it was
+        // just written, and the processor waits for that at every object.
+        Bounds box{{found.center.x, found.center.y, found.center.z}, found.half + state.padding};
         if (!detail::finite(box.center) || !detail::finite(box.half))
             throw std::invalid_argument("Non-finite shadow bounds");
         box.half += 32 * std::numeric_limits<float>::epsilon() * (glm::abs(box.center) + box.half + 1.f);
@@ -970,14 +1002,14 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
         const bool hadStamp = !fresh && (object.caster || !object.other);
         bool same = false;
         if (stamped) {
-            const auto host = [&](const glm::vec4& value) { return m.shader >= 0 ? value : glm::vec4(0); };
             const detail::Stamp stamp{inst.world,   inst.base.a, inst.surface.w, d.material,    d.firstIndex,
                                       d.indexCount, m.albedo,    m.doubleSided,
                                       lobes::shadowStrength(m.lobes.transmission, inst.surface.y) == 0, state.revision,
-                                      m.shader,     host(inst.inverseTranspose[3]), host(inst.base),
-                                      // Its fourth number holds light layers and cutaways, which no shadow reads.
-                                      host({glm::vec3(inst.emissive), 0}), host(inst.surface), host(inst.detail),
-                                      m.shader >= 0 ? m.normal : 0, m.shader >= 0 ? m.orm : 0,
+                                      m.shader,
+                                      // The fourth number of `emissive` holds light layers and cutaways, which no shadow reads.
+                                      m.shader < 0 ? detail::Stamp::Host{}
+                                                   : detail::Stamp::Host{inst.inverseTranspose[3], inst.base, {glm::vec3(inst.emissive), 0},
+                                                                         inst.surface, inst.detail, m.normal, m.orm},
                                       levelled ? 0 : state.firstIndex, levelled ? 0 : state.indexCount,
                                       levelled ? state.levels.data() : nullptr,
                                       levelled ? uint32_t(state.levels.size()) : 0, levelled ? state.levelShift : 0,
@@ -1018,24 +1050,11 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
             // A new revision with identical coverage needs one invalidation. Retain the
             // added record for tiled shadows and both sides of any receiver change.
             const bool repeated = caster && !updateReceiver && object.moves == moves && object.rests == rests;
-            if ((updateReceiver && object.receiver) || (updateCaster && object.caster && !repeated)) {
-                const bool rec = updateReceiver && object.receiver;
-                edits.push_back({object.bounds, uint32_t(i), object.dynamic, rec,
-                                 updateCaster && object.caster, false, object.moves, object.rests});
-                if (rec) {
-                    ++receiverEditCount;
-                    staticReceiverEditCount += size_t(!object.dynamic);
-                }
-            }
-            if ((updateReceiver && receiver) || (updateCaster && caster)) {
-                const bool rec = updateReceiver && receiver;
-                edits.push_back({box, uint32_t(i), dynamic, rec, updateCaster && caster, true,
-                                 moves, rests});
-                if (rec) {
-                    ++receiverEditCount;
-                    staticReceiverEditCount += size_t(!dynamic);
-                }
-            }
+            if ((updateReceiver && object.receiver) || (updateCaster && object.caster && !repeated))
+                edit(object.bounds, i, object.dynamic, updateReceiver && object.receiver, updateCaster && object.caster, false,
+                     object.moves, object.rests);
+            if ((updateReceiver && receiver) || (updateCaster && caster))
+                edit(box, i, dynamic, updateReceiver && receiver, updateCaster && caster, true, moves, rests);
         }
         object.bounds = box;
         object.receiver = receiver;

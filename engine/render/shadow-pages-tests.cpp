@@ -1635,6 +1635,51 @@ void fittedReaders() {
     std::cout << shaded << " shadows of " << looked << " lookups kept, " << drawn << " casters drawn instead of " << whole << '\n';
 }
 
+// Each thing that the shadow of an object depends on has to draw it again when it alone changes.
+void stamps() {
+    const engine::render::MeshLevel levels[2]{};
+    const auto changed = [&](auto change, int shader = 0) {
+        detail::Stamp before{};
+        before.world = glm::mat4(1), before.shader = shader;
+        auto after = before;
+        require(before == after, "An object that rests draws its shadow again");
+        change(after);
+        return !(before == after) && !(after == before);
+    };
+    detail::Stamp all{};
+    // Whoever adds a field adds its case below.
+    auto& [world, alpha, cutoff, material, firstIndex, indexCount, albedo, doubleSided, clear, revision, shader, host, chosenIndex,
+           chosenCount, chosenLevels, levelCount, levelShift, levelError] = all;
+    auto& [parameters, base, emissive, surface, tint, normal, orm] = host;
+    const auto after = [&](auto& field, auto value) { // The field at the same place of another stamp.
+        const auto at = reinterpret_cast<const char*>(&field) - reinterpret_cast<const char*>(&all);
+        return changed([&](detail::Stamp& stamp) { std::memcpy(reinterpret_cast<char*>(&stamp) + at, &value, sizeof(value)); });
+    };
+    for (int i = 0; i < 16; ++i)
+        require(after(world[i / 4][i % 4], 7.f), "A transform changed without its shadow");
+    require(after(alpha, .5f) && after(cutoff, .5f) && after(material, 1u) && after(firstIndex, 3u) && after(indexCount, 3u) &&
+                after(albedo, 1) && after(doubleSided, true) && after(clear, true) && after(revision, uint64_t(1) << 32) &&
+                after(shader, 1),
+            "A surface changed without its shadow");
+    require(after(chosenIndex, 3u) && after(chosenCount, 3u) && after(chosenLevels, &levels[1]) && after(levelCount, 1u) &&
+                after(levelShift, 3u) && after(levelError, .5f),
+            "Other triangles kept the old shadow");
+    for (auto* const vector : {&parameters, &base, &emissive, &surface, &tint})
+        for (int i = 0; i < 4; ++i) {
+            require(after((*vector)[i], .5f), "An input of a host shader changed without its shadow");
+            require(after((*vector)[i], std::numeric_limits<float>::quiet_NaN()), "NaN counts as an input that rests");
+        }
+    require(after(normal, 1) && after(orm, 1), "A map of a host shader changed without its shadow");
+    detail::Stamp none{};
+    none.host.base.x = std::numeric_limits<float>::quiet_NaN();
+    require(!(none == none), "NaN equals itself");
+    // The stock surface reads none of them.
+    require(!changed([](detail::Stamp& stamp) { stamp.host.base.x = 1; }, -1), "The stock surface looks at a host shader's inputs");
+    require(changed([](detail::Stamp& stamp) { stamp.shader = -1; }) &&
+                changed([](detail::Stamp& stamp) { stamp.shader = 0; }, -1),
+            "A host shader and the stock surface share a shadow");
+}
+
 void compactedReferences() {
     // Shared vertices, collisions, a dense block and a final incomplete block.
     Scene scene;
@@ -2756,6 +2801,7 @@ int main(int argc, char** argv) try {
     denseEquivalence();
     savedMoverViews();
     revisionChanges();
+    stamps();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
