@@ -59,8 +59,11 @@ struct Recorded {
         }
         // The processor did, or a list that was submitted.
         void keep() {
-            for (auto& part : parts)
+            for (auto& part : parts) {
                 part.kept = part.written;
+                if (part.state == rhi::State::arguments) // For the draws of that frame alone.
+                    part = {};
+            }
         }
     };
     static constexpr long never = -1000;
@@ -384,11 +387,11 @@ struct Recorded {
             return {&work.back().numbers};
         }
         void marked(const Image& image) { world.require(std::exchange(marking, 0) == image.id, "Marks ended twice"); }
-        // After the effect: everything rests again.
+        // After the effect: everything rests again, but for the counts of draws that the scene records later.
         void done() const {
             world.require(!open && loans.empty(), "An effect left a scope or a loan open");
             for (const auto& [id, item] : world.items)
-                world.require(!item.alive || item.rests(), "An effect left a resource in another state");
+                world.require(!item.alive || item.rests() || item.parts[0].state == rhi::State::arguments, "An effect left a resource in another state");
         }
 
       private:
@@ -635,7 +638,7 @@ struct Recorded {
         return {block.current};
     }
     Source part(Source whole, std::uint64_t at, std::uint64_t bytes) const {
-        world->require(at % 256 == 0 && bytes, "A part of a buffer is empty or starts between two steps");
+        world->require(at % 4 == 0 && bytes, "A part of a buffer is empty or starts between two steps");
         world->require(whole.id > 0 && whole.at + at + bytes <= world->items.at(whole.id).bytes, "A part reaches past its buffer");
         whole.at += at, whole.bytes = bytes;
         return whole;
@@ -676,6 +679,7 @@ struct Recorded {
         for (const auto& slot : kernel.slots)
             if (slot.resource()) {
                 world->require(slot.shape == source->shape, "A program reads an image of another shape");
+                world->require(source->at % 256 == 0, "A table binds a part that starts between two steps");
                 if (slot.access == rhi::BindingAccess::store)
                     world->require(source->id > 0 && world->items.at(source->id).stored && world->items.at(source->id).format == slot.format,
                                    "A program stores texels of another kind");

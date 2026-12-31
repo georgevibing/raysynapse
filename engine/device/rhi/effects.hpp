@@ -157,7 +157,8 @@ struct TableBudget {
 // program can read them. From `none` the next write replaces the whole content. From `write` to `write` a dispatch sees
 // what the dispatches before it wrote. A frame that reads what an earlier one left in a buffer and then writes there first
 // orders it from `read` to `read`, once: Direct3D 12 forgets the state of a buffer when its list ends. In `arguments` a
-// buffer that was made `indirect` gives a dispatch or a draw its counts, and no program can use it.
+// buffer that was made `indirect` gives a dispatch or a draw its counts, and no program can use it. A frame may leave it like
+// that for the draws of the scene. The next one then starts from `none`.
 enum class State : std::uint8_t { none, read, write, arguments };
 template<class Gpu>
 struct Change {

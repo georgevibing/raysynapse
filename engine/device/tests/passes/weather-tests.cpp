@@ -349,13 +349,15 @@ void constantParts() {
     check(gpu.fills == 2 * int(Recorded::flights), "a steady list bound its parts again");
     const auto refuse = [&](std::string_view reason, std::uint64_t at, std::uint64_t bytes) {
         try {
-            (void)gpu.part(gpu.source(out), at, bytes);
+            const auto some = gpu.part(gpu.source(out), at, bytes);
+            (void)tables.bind(gpu, 0, 0, kernel, {}, std::array{some, some});
         } catch (const std::logic_error& issue) {
             return check(issue.what() == reason, issue.what());
         }
         check(false, "a wrong part passed");
     };
-    refuse("A part of a buffer is empty or starts between two steps", 16, 16);
+    refuse("A part of a buffer is empty or starts between two steps", 2, 16);
+    refuse("A table binds a part that starts between two steps", 16, 16);
     refuse("A part of a buffer is empty or starts between two steps", 0, 0);
     refuse("A part reaches past its buffer", 0, 65);
 }
