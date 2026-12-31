@@ -49,7 +49,14 @@ struct World {
     void note(std::string_view what, const Trees::Mesh& mesh) {
         line += (line.empty() ? "" : " ") + std::string(what) + std::to_string(mesh.size / 3);
     }
-    std::string frame(bool posed = false, bool memoryLeft = true) {
+    std::string drops() {
+        std::string all;
+        for ([[maybe_unused]] const auto& lease : trees.dropped())
+            all += all.empty() ? "drop" : " drop";
+        return all;
+    }
+    // `sent`: its list is on its way. One that never ran shows in the next frame, or when the adapter says so.
+    std::string frame(bool posed = false, bool memoryLeft = true, bool sent = true) {
         line.clear();
         if (posed)
             trees.moved();
@@ -57,8 +64,8 @@ struct World {
         const auto kind = [&](unsigned id, const render::Material&, const render::Instance&) {
             return Caster{.holder = std::ranges::contains(maps, id) ? Holder::maps : Holder::rays};
         };
-        const auto fits = [](Trees::Mesh& mesh) { return mesh.size <= mesh.memory.room; };
-        const auto found = trees.find(scene, instances, casters, levels, kind, fits,
+        const auto measure = [](Trees::Mesh& mesh) { return mesh.size <= mesh.memory.room; };
+        const auto found = trees.find(scene, instances, casters, levels, kind, measure,
                                       [](unsigned, const Trees::Mesh&, Caster, const render::Instance&) {});
         missing = unsigned(found.missing);
         if (!memoryLeft)
@@ -73,8 +80,10 @@ struct World {
             }
         if (trees.late())
             trees.pose([&](const Trees::Mesh& mesh, bool follows) { note(follows ? "refit" : "again", mesh); });
-        for ([[maybe_unused]] const auto& lease : trees.dropped())
-            line += line.empty() ? "drop" : " drop";
+        if (const auto gone = drops(); !gone.empty())
+            line += (line.empty() ? "" : " ") + gone;
+        if (sent)
+            trees.sent();
         return line + (all && memoryLeft ? "" : line.empty() ? "wait" : " wait");
     }
     void edit(const render::SceneEdit& change) { trees.edited(change, scene.vertices.size(), scene.indices.size(), scene); }
@@ -125,8 +134,42 @@ void poses(bool again) {
     same(w.frame(), "again10", "A smaller version always has room");
     w.levels[0] = 0;
     same(w.frame(), "body60 drop", "A version without room gets new memory");
+}
+
+// A frame that is given up after it wrote its trees into a list.
+void lostFrames(bool again) {
+    auto w = cast(again);
+    w.casters[3].levels = w.simpler;
     w.trees.lost();
-    same(w.frame(), "build100 build40 body60 body50 drop drop drop drop", "A list that never ran");
+    same(w.frame(), "", "A list that ran is not lost");
+
+    const std::string first = again ? "again60 refit50" : "refit60 refit50", second = again ? "refit60 again50" : first;
+    same(w.frame(true, true, false), second, "A pose whose list never runs");
+    w.trees.lost();
+    same(w.frame(), first, "The trees stay, and follow the pose that they missed");
+    same(w.frame(), "", "Once");
+
+    w.levels[0] = 1;
+    same(w.frame(false, true, false), "again10", "Another version whose list never runs");
+    w.trees.lost();
+    same(w.frame(), "again10", "The tree still has the version from before, so it is built and does not follow");
+    same(w.frame(), "", "And stays");
+
+    w.levels[0] = 0;
+    same(w.frame(), "again60", "The whole body");
+
+    const render::SceneEdit::Range corners{30, 30}, triangles{0, 300};
+    w.edit({.vertices = {&corners, 1}});
+    same(w.frame(true, true, false), again ? "build40 again60 refit50 drop" : "build40 refit60 refit50 drop", "A new tree among old ones");
+    w.trees.lost();
+    same(w.frame(), again ? "build40 refit60 again50 drop" : "build40 refit60 refit50 drop", "Only the new one comes again");
+
+    // An edit between the lost list and the time when the adapter learns of it.
+    w.edit({.indices = {&triangles, 1}});
+    same(w.frame(false, true, false), "build100 drop", "A new tree");
+    w.edit({.indices = {&triangles, 1}});
+    w.trees.lost();
+    same(w.frame(), "build100 drop", "No tree goes twice");
 }
 
 void edits() {
@@ -156,9 +199,35 @@ void edits() {
     w.instances.pop_back(), w.casters.pop_back();
     w.scene.deform.firstDraw = 2;
     w.edit({});
-    same(w.frame(), "drop drop drop", "Trees that no draw has any more"); // The bodies have other numbers now.
+    same(w.drops(), "drop drop drop", "Trees that no draw has any more go without another view"); // The bodies have other numbers now.
+    same(w.frame(), "", "And only once");
     if (w.memory.use_count() != 2)
         throw std::runtime_error("A tree without a draw keeps its memory");
+}
+
+// Draws that take another mesh while no view asks for rays.
+void unused() {
+    auto w = cast(true);
+    const auto shared = w.scene.draws[0], single = w.scene.draws[2];
+    const render::SceneEdit::Range each[]{{0, 1}, {1, 1}, {2, 1}, {3, 1}};
+    const auto edit = [&](unsigned id) {
+        w.edit({.draws = {&each[id], 1}});
+        return w.drops();
+    };
+    same(edit(0), "", "A draw that shows what it did");
+    w.scene.draws[0] = single;
+    same(edit(0), "", "Another draw still has the shared mesh");
+    w.scene.draws[2] = shared;
+    same(edit(2), "", "The first draw has taken the mesh of this one");
+    w.scene.draws[1] = single;
+    same(edit(1), "", "And this one the shared mesh");
+    w.scene.draws[2] = single;
+    same(edit(2), "drop", "The last draw of the shared mesh");
+    w.scene.draws[3].indexCount = 0;
+    same(edit(3), "drop", "A body that is taken away");
+    same(w.frame(), "", "The others stay");
+    if (w.memory.use_count() != 3)
+        throw std::runtime_error("Wrong count of trees");
 }
 
 void share() {
@@ -184,7 +253,9 @@ void share() {
 
 int main() try {
     poses(true), poses(false);
+    lostFrames(true), lostFrames(false);
     edits();
+    unused();
     share();
     std::cout << "Ray trees: ok\n";
 } catch (const std::exception& error) {

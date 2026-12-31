@@ -15,6 +15,7 @@
 #include <array>
 #include <cstring>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -50,7 +51,7 @@ class RayScene {
     struct Batch {
         struct Part {
             unsigned mesh, version;
-            UINT64 offset;
+            Home loose{}; // Where its tree lay, once a list has packed it.
         };
         std::vector<Part> parts;
         Resource loose, sizes, back;
@@ -86,7 +87,7 @@ class RayScene {
     };
 
     Trees trees;
-    std::vector<Batch> batches;
+    std::vector<Batch> batches, packed; // `packed`: the open list copies their trees into smaller memory.
     std::vector<Old> old;
     std::vector<D3D12_RAYTRACING_INSTANCE_DESC> objects, held;
     std::vector<Cut> cuts, heldCuts;
@@ -103,10 +104,22 @@ class RayScene {
         if (memory)
             old.push_back({UNSENT, std::move(memory)});
     }
-    // The frames on their way still read them.
+    [[nodiscard]] bool holds(const Batch::Part& part) const { return trees.at(part.mesh).version == part.version; }
+    // The frames on their way still read them. A batch goes with the last of its trees, and does not wait to be packed.
     void retire() {
-        for (auto& one : trees.dropped())
+        auto gone = trees.dropped();
+        if (gone.empty())
+            return;
+        for (auto& one : gone)
             drop(std::move(one.memory));
+        for (auto batch = batches.begin(); batch != batches.end();) {
+            if (std::ranges::any_of(batch->parts, [&](const auto& part) { return holds(part); })) {
+                ++batch;
+                continue;
+            }
+            drop(std::move(batch->loose)), drop(std::move(batch->sizes)), drop(std::move(batch->back));
+            batch = batches.erase(batch);
+        }
     }
     // The count of vertices has to stay the same while a tree follows a pose, whatever else the scene takes in.
     D3D12_RAYTRACING_GEOMETRY_DESC shape(const Geometry& geometry, const Mesh& mesh, bool whole = false) const {
@@ -186,7 +199,7 @@ class RayScene {
             }
             UINT64 bytes = 0;
             for (std::size_t i = 0; i < plan.sizes.size(); ++i)
-                if (trees.at(batch.parts[i].mesh).version == batch.parts[i].version)
+                if (holds(batch.parts[i]))
                     bytes += aligned(plan.sizes[i]);
             try {
                 if (bytes)
@@ -253,10 +266,10 @@ class RayScene {
         if (plan.tight) {
             UINT64 at = plan.tight->GetGPUVirtualAddress();
             for (std::size_t i = 0; i < plan.sizes.size(); ++i) {
-                auto& mesh = trees.at(batch.parts[i].mesh);
-                if (mesh.version != batch.parts[i].version)
+                if (!holds(batch.parts[i]))
                     continue;
-                auto& home = mesh.memory;
+                auto& home = trees.at(batch.parts[i].mesh).memory;
+                batch.parts[i].loose = home;
                 list.CopyRaytracingAccelerationStructure(at, home.tree, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
                 home.tree = at, home.memory = plan.tight, home.bytes = aligned(plan.sizes[i]);
                 at += home.bytes;
@@ -264,7 +277,7 @@ class RayScene {
             order(list, plan.tight.Get());
             fresh = true;
         }
-        drop(std::move(batch.loose));
+        packed.push_back(std::move(batch));
     }
 
     void build(List& list, Lot& lot) {
@@ -283,7 +296,7 @@ class RayScene {
                 still ? lot.sizes->GetGPUVirtualAddress() + 8 * i : 0, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE};
             list.BuildRaytracingAccelerationStructure(&desc, still, still ? &ask : nullptr);
             home.memory = lot.loose, home.bytes = lot.places[i + 1] - lot.places[i];
-            batch.parts.push_back({lot.some[i], mesh.version, lot.places[i]});
+            batch.parts.push_back({lot.some[i], mesh.version});
         }
         order(list, lot.loose.Get());
         fresh = true;
@@ -358,12 +371,12 @@ class RayScene {
         if (wait.next())
             return {.full = true};
         holes = false;
-        const auto fits = [&](Mesh& mesh) {
+        const auto measure = [&](Mesh& mesh) {
             const auto info = need(context, geometry, mesh);
             mesh.memory.refit = staging(info);
             return info.ResultDataMaxSizeInBytes <= mesh.memory.bytes;
         };
-        const auto [mapped, missing, whole] = trees.find(scene, instances, casters, levels, kind, fits,
+        const auto [mapped, missing, whole] = trees.find(scene, instances, casters, levels, kind, measure,
             [&](unsigned id, const Mesh& mesh, passes::rays::Caster chosen, const render::Instance& inst) {
                 const bool cut = chosen.cut;
                 cuts.push_back(cut ? Cut{mesh.from, geometry.materialOffset[scene.draws[id].material], inst.surface.w / inst.base.a, id >= packed} : Cut{});
@@ -455,18 +468,30 @@ class RayScene {
         held = objects, heldCuts = cuts;
         wrote = true, fresh = false;
     }
-    // The list with update() never ran, and nothing is on its way any more. All trees come again, because an old one
-    // may have moved or followed a pose there.
+    // The list with update() never ran, and nothing is on its way any more. Its new trees are gone, and those that it
+    // copied are still where they were.
     void lost() {
         if (std::exchange(sent, true))
             return;
         trees.lost();
-        retire();
-        batches.clear(), old.clear(), held.clear(), heldCuts.clear();
+        for (auto& batch : packed | std::views::reverse) {
+            for (auto& part : batch.parts)
+                if (holds(part) && part.loose.memory)
+                    trees.at(part.mesh).memory = std::exchange(part.loose, {});
+            batches.insert(batches.begin(), std::move(batch));
+        }
+        packed.clear();
+        std::erase_if(batches, [](const Batch& batch) { return batch.serial == UNSENT; });
+        (void)trees.dropped();
+        old.clear(), held.clear(), heldCuts.clear();
         fresh = true, wrote = false;
     }
     void submitted(const Context& context, UINT64 serial) {
         sent = true;
+        trees.sent();
+        for (auto& batch : packed)
+            drop(std::move(batch.loose));
+        packed.clear();
         std::erase_if(old, [&](const Old& o) { return o.serial != UNSENT && context.finished(o.serial); });
         // Frames after this one may read the same objects, so the latest of them counts.
         if (!sheets.empty() && (!held.empty() || wrote))

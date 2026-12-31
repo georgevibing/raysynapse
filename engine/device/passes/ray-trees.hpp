@@ -57,34 +57,46 @@ class Trees {
     // Memory that no tree needs any more. Frames on their way may still read it.
     [[nodiscard]] std::vector<Memory> dropped() { return std::exchange(old, {}); }
 
-    // After every edit, with the size of the scene before it.
+    // After every edit, with the size of the scene before it. An adapter then takes dropped(), as no view with rays may follow.
     void edited(const render::SceneEdit& change, std::size_t vertices, std::size_t indices, const render::Scene& scene) {
         remap = true;
+        if (std::ranges::none_of(meshes, &Mesh::built))
+            return;
         const auto touches = [](std::span<const render::SceneEdit::Range> ranges, std::uint64_t first, std::uint64_t end) {
             return std::ranges::any_of(ranges, [&](const auto& r) { return r.first < end && std::uint64_t(r.first) + r.count > first; });
         };
         const bool moved = touches(change.vertices, 0, vertices), other = touches(change.indices, 0, indices);
-        if (!moved && !other && scene.vertices.size() >= vertices)
-            return;
-        for (auto& mesh : meshes) {
-            const bool shaped = moved && touches(change.vertices, mesh.low, std::uint64_t(mesh.high) + 1);
-            if (mesh.built && ((other && (touches(change.indices, mesh.first, std::uint64_t(mesh.first) + mesh.count) ||
-                                          touches(change.indices, mesh.from, std::uint64_t(mesh.from) + mesh.size))) ||
-                               (shaped && !mesh.body) || mesh.high >= scene.vertices.size()))
-                forget(mesh);
-            mesh.behind |= mesh.body && shaped;
-        }
+        if (moved || other || scene.vertices.size() < vertices)
+            for (auto& mesh : meshes) {
+                const bool shaped = moved && touches(change.vertices, mesh.low, std::uint64_t(mesh.high) + 1);
+                if (mesh.built && ((other && (touches(change.indices, mesh.first, std::uint64_t(mesh.first) + mesh.count) ||
+                                              touches(change.indices, mesh.from, std::uint64_t(mesh.from) + mesh.size))) ||
+                                   (shaped && !mesh.body) || mesh.high >= scene.vertices.size()))
+                    forget(mesh);
+                mesh.behind |= mesh.body && shaped;
+            }
+        if (leaves(change, scene))
+            follow(scene);
     }
     // The animated vertices changed, whether or not this view traces.
     void moved() {
         for (auto& mesh : meshes)
             mesh.behind |= mesh.body;
     }
-    // A list that wrote trees never ran.
+    // The list with everything that build() and pose() gave since the last call is on its way.
+    void sent() noexcept { open.clear(); }
+    // It never ran. The trees that it built from nothing are gone. The others are as they were, and have to follow again.
     void lost() {
-        for (auto& mesh : meshes)
-            if (mesh.built)
+        for (const auto& step : open) {
+            auto& mesh = meshes[step.mesh];
+            if (mesh.version != step.version)
+                continue;
+            if (step.first)
                 forget(mesh);
+            else
+                mesh.behind = true, mesh.renew |= step.renews;
+        }
+        open.clear();
     }
 
     // Before find(), in every view that asks for rays.
@@ -98,12 +110,13 @@ class Trees {
     // Every object that throws a shadow of rays, in the order of the draws. `levels` is Pipeline's choice for the animated
     // draws, see detail::rayDraw.
     //   kind(id, material, instance)          the Caster of a draw, which says who holds its shadow
-    //   fits(mesh)                            whether the memory of a body has room for the version that `from` tells now
+    //   measure(mesh)                         takes the measures of a body for the version that `from` tells now, which
+    //                                         pose() needs, and says whether the memory of its tree has room for it
     //   object(id, mesh, caster, instance)    writes it for the graphics card
-    template<class Kind, class Fits, class Object>
+    template<class Kind, class Measure, class Object>
     [[nodiscard]] Found find(const render::Scene& scene, std::span<const render::Instance> instances,
                              std::span<const render::shadows::State> casters, std::span<const std::uint8_t> levels, const Kind& kind,
-                             const Fits& fits, const Object& object) {
+                             const Measure& measure, const Object& object) {
         Found found;
         for (unsigned id = 0; id < meshOf.size(); ++id) {
             if (meshOf[id] == NONE || !casters[id].visible || !casters[id].castsShadow)
@@ -118,7 +131,7 @@ class Trees {
                 mesh.wanted = true;
                 if (mesh.body) {
                     bodies.push_back(meshOf[id]);
-                    take(mesh, detail::rayDraw(scene, casters[id], levels, id), fits);
+                    take(mesh, detail::rayDraw(scene, casters[id], levels, id), measure);
                 }
                 if (!mesh.built)
                     wanted.push_back(meshOf[id]), found.missing += mesh.size / 3, found.whole += mesh.count / 3;
@@ -151,8 +164,8 @@ class Trees {
     // The list builds this one.
     Mesh& build(unsigned i) {
         auto& mesh = meshes[i];
+        open.push_back({.mesh = i, .version = ++mesh.version, .first = true});
         mesh.built = true, mesh.behind = mesh.renew = false;
-        ++mesh.version;
         return mesh;
     }
 
@@ -168,6 +181,7 @@ class Trees {
         ++turn;
         for (std::size_t i = 0; i < bodies.size(); ++i) {
             auto& mesh = meshes[bodies[i]];
+            open.push_back({.mesh = bodies[i], .version = mesh.version, .renews = mesh.renew});
             write(mesh, !mesh.renew && !(again && i == turn % bodies.size()));
             mesh.behind = mesh.renew = false;
         }
@@ -175,11 +189,16 @@ class Trees {
 
   private:
     static constexpr std::uint64_t BODY = 1ull << 63;
+    struct Step { // What the open list does to a tree.
+        unsigned mesh = 0, version = 0;
+        bool first = false, renews = false;
+    };
 
     std::unordered_map<std::uint64_t, unsigned> known;
     std::vector<Mesh> meshes;
     std::vector<unsigned> spare, meshOf, wanted, bodies, owners;
     std::vector<Memory> old;
+    std::vector<Step> open;
     std::size_t turn = 0;
     bool again, remap = true;
 
@@ -191,17 +210,32 @@ class Trees {
         ++mesh.version;
     }
     // The version of a body that this frame traces.
-    template<class Fits>
-    void take(Mesh& mesh, const render::Draw& version, const Fits& fits) {
+    template<class Measure>
+    void take(Mesh& mesh, const render::Draw& version, const Measure& measure) {
         if (mesh.from == version.firstIndex && mesh.size == version.indexCount)
             return;
         mesh.from = version.firstIndex, mesh.size = version.indexCount;
         if (!mesh.built)
             return;
-        if (fits(mesh))
+        if (measure(mesh))
             mesh.renew = true;
         else // A version that is larger than its mesh.
             forget(mesh);
+    }
+    // Whether a tree has lost its last draw. It looks only at the draws of the edit, as follow() goes through all of them.
+    bool leaves(const render::SceneEdit& change, const render::Scene& scene) {
+        bool any = scene.draws.size() < meshOf.size();
+        for (const auto& range : change.draws)
+            for (std::uint64_t id = range.first, end = id + range.count; id < end && id < meshOf.size() && id < scene.draws.size(); ++id) {
+                if (meshOf[id] == NONE)
+                    continue;
+                auto& mesh = meshes[meshOf[id]];
+                if (mesh.first == scene.draws[id].firstIndex && mesh.count == scene.draws[id].indexCount)
+                    continue;
+                meshOf[id] = NONE; // Until follow() finds its new one.
+                any |= !--mesh.uses && mesh.built;
+            }
+        return any;
     }
     void follow(const render::Scene& scene) {
         for (auto& mesh : meshes)

@@ -183,7 +183,6 @@ struct RayScene::State {
     std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
     passes::rays::Builds plan;
     bool trace{}, full{}, encoded{};
-    bool sent = true; // Every list with builds has run.
     VkDeviceSize allocationLimit{}, budget{};
 
     [[nodiscard]] VkDeviceSize resident() const noexcept {
@@ -203,13 +202,16 @@ struct RayScene::State {
             throw OutOfMemory("Vulkan ray-query storage exceeds device budget");
     }
 
-    void begin() {
-        // A list that never ran has written no tree. A view that asks for rays has waited for the queue before it comes here,
-        // so nothing reads the memory that is let go.
-        if (!std::exchange(sent, true))
-            trees.lost();
+    // A view that asks for rays and an edit have waited for the queue, so nothing reads the memory that is let go. What
+    // submitted() has not seen until then never ran.
+    void settle() {
+        trees.lost();
         (void)trees.dropped();
         std::erase_if(batches, [](const auto& batch) { return batch.expired(); });
+    }
+
+    void begin() {
+        settle();
         commands.clear();
         ranges.clear();
         builds.clear();
@@ -238,7 +240,6 @@ struct RayScene::State {
         scratch = {};
         instances = {};
         full = false;
-        sent = true;
         plan = {};
         trace = encoded = false;
     }
@@ -405,14 +406,14 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
         }
         return chosen;
     };
-    const auto fits = [&](State::Trees::Mesh& mesh) {
+    const auto measure = [&](State::Trees::Mesh& mesh) {
         auto job = p.shape(mesh, from);
         job.measure(ctx);
         mesh.memory.refit = job.refit;
         mesh.memory.whole = job.scratch;
         return job.bytes <= mesh.memory.bytes;
     };
-    const auto found = p.trees.find(scene, instances, casters, levels, kind, fits,
+    const auto found = p.trees.find(scene, instances, casters, levels, kind, measure,
         [&](unsigned id, const State::Trees::Mesh& mesh, passes::rays::Caster chosen, const render::Instance& instance) {
             auto& object = p.visible.emplace_back();
             object = {};
@@ -447,7 +448,6 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
         }
     if (bytes)
         p.allocateMeshes(bytes);
-    p.sent = false; // Until the list with these builds is on its way.
     for (const auto& some : p.share)
         for (const auto i : some)
             p.trees.build(i);
@@ -471,7 +471,6 @@ RayScene::Look RayScene::prepare(const Geometry& geometry, std::span<const rende
         p.plan = passes::rays::Builds(p.builds.size(), false, passes::rays::Reader::none);
     }
     p.schedule();
-    p.sent = !p.plan.pending();
     return result;
 } catch (const OutOfMemory&) {
     state->clear();
@@ -606,7 +605,7 @@ void RayScene::submitted() noexcept {
         std::erase_if(p.shapes, [](const auto& job) {
             return !(job.flags & VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR);
         });
-    p.sent = true;
+    p.trees.sent();
     p.encoded = false;
     p.plan = {};
     p.commands.clear();
@@ -615,6 +614,7 @@ void RayScene::submitted() noexcept {
 
 void RayScene::edited(const render::SceneEdit& change, std::size_t vertices, std::size_t indices, const render::Scene& scene) {
     state->trees.edited(change, vertices, indices, scene);
+    state->settle();
 }
 void RayScene::posed() {
     state->trees.moved();
