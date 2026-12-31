@@ -305,7 +305,7 @@ struct TransportStates {
     std::optional<Sides> frontPoints; // Stock, uncoated, lit by the sun and the grid alone.
 #endif
     std::optional<Camera> records;     // The reflection pass: ends with the surface, before the light.
-    // None where a host brings its own. Shared with a raster that has as many samples.
+    // None for a field, which always shows its own. Shared with a raster that has as many samples.
     std::shared_ptr<passes::resolve::ResolvePass<EffectContext>> post;
     bool detailed = false; // It keeps finer detail beside the history.
     UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
@@ -929,7 +929,7 @@ struct TransportStates {
             }
         }
         twins.reset();
-        if (!quality.resolve && !quality.field.enabled()) {
+        if (!quality.field.enabled()) {
             detailed = quality.temporalScale != TemporalScale::off || (physical && quality.upscale);
             post = std::make_shared<passes::resolve::ResolvePass<EffectContext>>();
             post->create(shared, po::viewSlots,
@@ -4002,7 +4002,7 @@ struct Pipeline::Impl {
                 transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
             } else if (delivery.resolve == mx::Resolve::spatial) {
                 upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveFrame, resolved[0], linear, exposure);
-            } else if (states.post) {
+            } else if (po::resolve(bool(field), effects.resolve.enabled) == po::Resolve::stock) {
                 transition(list, feedback, READ, DRAWING);
                 auto in = lends(0, surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get());
                 EffectContext::Lent next{{}, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
