@@ -112,6 +112,14 @@
   "engine/device/d3d12/display.hpp": {
     "Display::acquire": "GetCurrentBackBufferIndex"
   },
+  "engine/device/d3d12/draws.hpp": {
+    "SceneRecorder::bind": "IASetIndexBuffer IASetVertexBuffers",
+    "SceneRecorder::draw": "DrawIndexedInstanced SetGraphicsRoot32BitConstant",
+    "SceneRecorder::flush": "ExecuteIndirect",
+    "SceneRecorder::gathered": "ExecuteIndirect",
+    "SceneRecorder::program": "SetPipelineState",
+    "SceneRecorder::table": "SetGraphicsRootDescriptorTable"
+  },
   "engine/device/d3d12/effects.hpp": {
     "EffectContext::Marks::number": "OMSetStencilRef",
     "EffectContext::Recorder::bind": "SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetGraphicsRootUnorderedAccessView SetPipelineState",
@@ -544,6 +552,13 @@
     "DiffusePass::uploadLights": "vkCmdCopyBuffer*3 vkCmdFillBuffer",
     "barrier": "vkCmdPipelineBarrier"
   },
+  "engine/device/vulkan/draws.hpp": {
+    "SceneRecorder::counted": "vkCmdDrawIndexedIndirect",
+    "SceneRecorder::draw": "vkCmdDrawIndexed",
+    "SceneRecorder::gathered": "vkCmdBindDescriptorSets vkCmdDrawIndexedIndirect",
+    "SceneRecorder::program": "pfn.setDepthWrite",
+    "SceneRecorder::triangles": "vkCmdBindIndexBuffer"
+  },
   "engine/device/vulkan/effects.hpp": {
     "EffectContext::Marks::number": "vkCmdSetStencilReference",
     "EffectContext::Recorder::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass",
@@ -930,6 +945,14 @@
     "Device::Impl::present": "CreateCommandEncoder CreateView",
     "Device::Impl::render": "CreateView",
     "Device::Impl::setTargets": "BeginRenderPass CreateCommandEncoder CreateTexture CreateView*2 End GetLimits"
+  },
+  "engine/device/webgpu/draws.hpp": {
+    "SceneRecorder::counted": "DrawIndexedIndirect SetVertexBuffer",
+    "SceneRecorder::draw": "DrawIndexed SetVertexBuffer",
+    "SceneRecorder::gathered": "DrawIndexedIndirect SetBindGroup SetIndexBuffer",
+    "SceneRecorder::group": "SetBindGroup",
+    "SceneRecorder::program": "SetPipeline",
+    "SceneRecorder::scene": "SetIndexBuffer SetVertexBuffer*2"
   },
   "engine/device/webgpu/effects.hpp": {
     "EffectContext::Buffer::~Buffer": "Destroy",

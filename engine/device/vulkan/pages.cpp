@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "pages.hpp"
 #include "clusters.hpp"
+#include "draws.hpp"
 #include "material.hpp"
 #include "page-order.hpp"
 #include "../passes/pages.hpp"
+#include "../passes/scene-draws.hpp"
 #include "../../render/encode.hpp"
 #include <exception>
 #include <semaphore>

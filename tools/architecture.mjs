@@ -58,6 +58,7 @@ const owners = new Map([
   ['engine/device/passes/temporal.hpp', 'Temporal history'],
   ['engine/device/passes/view-constants.hpp', 'Camera constants'],
   ['engine/device/passes/view-plan.hpp', 'Plan of a view'],
+  ['engine/device/passes/scene-draws.hpp', 'Scene draws'],
   ['engine/device/passes/output.hpp', 'Output'],
   ['engine/device/passes/bloom.hpp', 'Bloom'],
   ['engine/device/passes/light-points.hpp', 'PointPass'],

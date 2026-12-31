@@ -36,6 +36,16 @@
     ]
   },
   {
+    "name": "Scene draws",
+    "native": "How a pass binds a program, a material, the triangles and the object numbers, and which indirect draws go in one call.",
+    "owner": ["engine/device/rhi/draws.hpp", "engine/device/passes/scene-draws.hpp"],
+    "tests": ["engine/device/tests/passes/scene-draws-tests.cpp", "engine/device/d3d12/draws-tests.cpp", "engine/device/vulkan/draws-tests.cpp", "engine/device/webgpu/draws-tests.cpp"],
+    "review": "Another kind of draw, or a recorder that calls its API more often for the same list.",
+    "files": [
+      "d3d12/draws.hpp", "vulkan/draws.hpp", "webgpu/draws.hpp"
+    ]
+  },
+  {
     "name": "Forward display",
     "native": "Swapchains, surfaces and presentation are native. Target identity, view order and statistics are shared.",
     "owner": ["engine/device/passes/forward.hpp", "engine/device/passes/forward-draw.hpp", "engine/device/forward.cpp"],

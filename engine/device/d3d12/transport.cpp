@@ -12,6 +12,7 @@
 #include "../passes/temporal.hpp"
 #include "../passes/view-constants.hpp"
 #include "../passes/view-plan.hpp"
+#include "../passes/scene-draws.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/sky-picture.hpp"
 #include "../passes/fog-volume.hpp"
@@ -23,6 +24,7 @@
 #include "../../render/atmosphere.hpp"
 #include <cstring>
 #include "bend.hpp"
+#include "draws.hpp"
 #include "field.hpp"
 #include "skinning.hpp"
 #include "pipeline.hpp"

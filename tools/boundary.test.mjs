@@ -56,6 +56,8 @@ function violations(file, source) {
     : /(?:#\s*include\s*<([^>]+)>|["'\x60]([^"'\x60\n]+)["'\x60])/g;
   for (const match of code.matchAll(refs)) {
     const paths = cmake ? match[1].split(/[\s"';]+/) : [match[1] ?? match[2]];
+    // The headers that a test program finds first can be its own.
+    if (cmake && /^target_include_directories/i.test(match[0]) && /-tests$/.test(paths[0])) continue;
     for (const path of paths) {
       const plain = path.replaceAll("\\", "/").replace(/^\$\{CMAKE_CURRENT_SOURCE_DIR\}\//, "");
       const name = posix.normalize(plain.split(/[?#]/)[0]);
@@ -139,6 +141,7 @@ test("reject embedded content and reverse dependencies", () => {
     ["engine/CMakeLists.txt", "add_subdirectory(sample)"],
     ["engine/CMakeLists.txt", "add_subdirectory(../examples)"],
     ["engine/CMakeLists.txt", "target_link_libraries(engine-runtime PRIVATE engine-studio)"],
+    ["engine/CMakeLists.txt", "target_include_directories(engine-device BEFORE PRIVATE device/tests/stand-in)"],
     ["engine/device/pass.cpp", 'load("demo.stage");'],
     ["engine/render/runtime.hpp", "auto preset = fx::presets::woodFire();"],
     ["engine/render/fx.hpp", "struct Log {};"],
@@ -158,6 +161,7 @@ test("allow neutral primitives, opt-in samples and isolated test inputs", () => 
     ["engine/sample/main.cpp", 'load("studio.pack");'],
     ["engine/assets/compile.mjs", 'console.log(await compileScene(input, output));'],
     ["engine/CMakeLists.txt", "if(ENGINE_BUILD_SAMPLE)\n  add_subdirectory(sample)\nendif()"],
+    ["engine/CMakeLists.txt", "target_include_directories(engine-draws-tests BEFORE PRIVATE device/tests/stand-in)"],
     ["engine/render/fx.hpp", '#include "../render/scene.hpp"\nstruct Emitter {};'],
     ["engine/device/flow.slang", "float density = log(1.0);"],
     ["engine/editor/world.cpp", 'auto key = "scene";'],
