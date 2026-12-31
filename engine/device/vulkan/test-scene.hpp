@@ -10,12 +10,13 @@
 
 namespace engine::gpu::test {
 inline Config captureConfig(int argc, char** argv) {
-    const bool software = argc == 4 && std::string_view(argv[3]) == "--software";
-    if (argc != 3 && !software)
+    const std::string_view option = argc == 4 ? argv[3] : "";
+    const bool software = option == "--software", debug = option == "--debug"; // An error of the API stops it.
+    if (argc != 3 && !software && !debug)
         throw std::invalid_argument(
-            "Supply the staged shader directory, an output directory and optionally --software");
+            "Supply the staged shader directory, an output directory and optionally --software or --debug");
     std::filesystem::create_directories(argv[2]);
-    return {.width = 384, .height = 256, .shaderDirectory = argv[1], .softwareAdapter = software, .repeatable = true};
+    return {.width = 384, .height = 256, .shaderDirectory = argv[1], .debug = debug, .softwareAdapter = software, .repeatable = true};
 }
 
 inline render::Scene receiverAndBlocker() {
