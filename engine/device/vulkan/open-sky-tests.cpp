@@ -105,6 +105,10 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples, 
         sky.driftX += .5;
         draw("turn", false);
         view = fixed;
+        // Six kilometres back. A ray that grazes a torn cloud edge falls on one side of it or the other as the last bits of its
+        // way go, and each shader compiler rounds those differently. Nothing here or up to "odd" hangs on such a ray. See the
+        // test log, also for how to find another place.
+        sky.driftX -= 6000;
         draw("cut");
         for (const auto width : {255u, 256u, 257u}) {
             view.width = width;
