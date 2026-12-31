@@ -140,7 +140,7 @@ class HiddenObjects {
         gpu.write(eye.boxes.buffer(), 0, std::as_bytes(std::span(plan.boxes)));
         gpu.write(eye.guess.buffer(), 0, std::as_bytes(std::span(guess)));
         if (!eye.block)
-            eye.block = gpu.block({sizeof(hidden::Constants), LABEL});
+            eye.block = gpu.block({sizeof(hidden::Constants), "Hidden objects"});
         now = {&plan, view, unsigned(plan.boxes.size()), plan.words()};
         constants = {vp, {glm::vec2(pixels), reversed ? 1.f : 0.f, 0}, {now.tested, now.words, 0, 0}, seen.mips};
     }
