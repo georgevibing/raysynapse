@@ -58,6 +58,19 @@ struct Game {
             effects.resolve.parameters[0].x = .75f;
         pipeline->draw(view, light, effects);
     }
+    // Walks past the bar, up to the last frame, which the caller draws. In the middle the resolve of the game is on for
+    // three frames, or the history is cut in the same places.
+    void walk(bool own, bool cut) {
+        constexpr int frames = 12, on = 5, off = 8;
+        view.sampling = render::Sampling::temporal;
+        for (int i = 0; i < frames; ++i) {
+            view.camera.eye.x = .01f * float(i);
+            view.cut = i == 0 || (cut && (i == on || i == off));
+            resolve = own && i >= on && i < off;
+            if (i + 1 < frames)
+                draw();
+        }
+    }
     render::Scene scene;
     render::ViewInput view;
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -107,6 +120,10 @@ struct Play {
             game->shader = -1, game->resolve = true;
         } else if (name == "returned") {
             game->resolve = false;
+        } else if (name == "toggled") {
+            game->walk(true, false);
+        } else if (name == "cut" || name == "kept") {
+            game->walk(false, name == "cut");
         } else if (name == "missing") {
             change(file(stock), nullptr);
             begin();
@@ -151,8 +168,8 @@ struct Play {
         old.reset();
     }
 };
-constexpr const char* steps[]{"stock",   "hosted",   "surface", "vertex", "resolve", "returned", "missing", "restored",
-                              "damaged", "repaired", "direct",  "before", "during",  "swapped",  "back"};
+constexpr const char* steps[]{"stock",   "hosted",  "surface",  "vertex",  "resolve",  "returned", "toggled", "cut",  "kept",
+                              "missing", "restored", "damaged", "repaired", "direct", "before",   "during",  "swapped", "back"};
 bool refuses(std::string_view step) { return step == "missing" || step == "damaged"; }
 } // namespace
 

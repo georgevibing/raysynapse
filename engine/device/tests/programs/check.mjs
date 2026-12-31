@@ -15,8 +15,8 @@ import { parseArgs } from 'node:util';
 import { PNG } from 'pngjs';
 
 const width = 288, height = 192, program = 'physical-scene-ps';
-export const steps = ['stock', 'hosted', 'surface', 'vertex', 'resolve', 'returned', 'missing', 'restored', 'damaged', 'repaired',
-  'direct', 'before', 'during', 'swapped', 'back'];
+export const steps = ['stock', 'hosted', 'surface', 'vertex', 'resolve', 'returned', 'toggled', 'cut', 'kept', 'missing', 'restored',
+  'damaged', 'repaired', 'direct', 'before', 'during', 'swapped', 'back'];
 const refused = ['missing', 'damaged'];
 
 // Pixels with another colour, and their columns.
@@ -61,6 +61,8 @@ export function grade(results) {
   apart('vertex', 'surface');
   assert(apart('resolve', 'stock').left === width / 2, 'The resolve of the game did not keep to its half');
   equal('returned', 'stock', 'the stock programs draw again');
+  equal('toggled', 'cut', 'the history starts again where the resolve of the game is turned on and off');
+  apart('kept', 'cut', 1); // Otherwise the last frame would not show its history, and the line above would say nothing.
   equal('restored', 'stock', 'the missing program is back');
   equal('repaired', 'stock', 'the damaged program left nothing behind');
   equal('before', 'surface', 'the same program in a new game');
@@ -133,12 +135,12 @@ function example() {
   const stock = paint((x, y) => [x % 200, y, 40]);
   const inside = x => x > 40 && x < 90;
   const surface = paint((x, y) => inside(x) ? [9, 200, 9] : [x % 200, y, 40]), other = paint((x, y) => inside(x) ? [9, 9, 200] : [x % 200, y, 40]);
-  const pictures = { surface, before: surface, during: surface, back: surface, direct: other, swapped: other,
+  const pictures = { surface, before: surface, during: surface, back: surface, direct: other, swapped: other, kept: other,
     vertex: paint((x, y) => inside(x - 9) ? [70, 9, 9] : [x % 200, y, 40]), resolve: paint((x, y) => x < width / 2 ? [x % 200, y, 40] : [40, y, x % 200 + 1]) };
   return Object.fromEntries(steps.map(name => [name, refused.includes(name) ? { refused: `Missing ${program}.wgsl` } : { rgba: pictures[name] ?? stock }]));
 }
 function selfTest() {
-  assert.equal(grade(example()).length, 15);
+  assert.equal(grade(example()).length, 17);
   const code = { ...example(), damaged: { refused: 'Create pipeline failed (HRESULT 0x80070057)' } };
   assert.throws(() => grade(code), /does not name/);
   const wrong = [
@@ -147,6 +149,8 @@ function selfTest() {
     [r => { r.swapped = r.before; }, /swapped and direct differ/],
     [r => { r.repaired = r.surface; }, /repaired and stock differ/],
     [r => { r.returned = r.resolve; }, /returned and stock differ/],
+    [r => { r.toggled = r.resolve; }, /toggled and cut differ/],
+    [r => { r.kept = r.cut; }, /Only 0 pixels of kept/],
     [r => { r.vertex = r.stock; }, /Only 0 pixels of vertex/],
     [r => { r.back = { refused: 'Lost' }; }, /No picture for back/],
     [r => { delete r.back; }, /Missing steps/],
