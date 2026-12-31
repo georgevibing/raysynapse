@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "field.hpp"
 #include "../passes/field.hpp"
+#include "../passes/maps.hpp"
 #include "../passes/output.hpp"
-#include "layer-upload.hpp"
+#include "effects.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -20,16 +21,17 @@ constexpr auto fragment = VK_SHADER_STAGE_FRAGMENT_BIT;
 constexpr auto compute = VK_SHADER_STAGE_COMPUTE_BIT;
 constexpr auto record = sizeof(glm::vec4);
 
-Image resolveTexture(Context& ctx, const ResolveTexture& src) {
+Image resolveTexture(const Context& context, EffectContext& effects, const ResolveTexture& src) {
     if (!src.layers.empty()) {
         std::vector<const render::Texture*> maps;
         for (const auto& layer : src.layers)
             maps.push_back(&layer);
-        return layers::upload(ctx, support(ctx), maps, unsigned(maps.size()), "Vulkan custom resolve");
+        const passes::maps::Layered all(maps, unsigned(maps.size()), support(context), "Vulkan custom resolve");
+        return effects.picture(all.desc, all.texels);
     }
-    const VkExtent2D extent{src.width, src.height};
-    return src.rgba16f.empty() ? uploadedImage(ctx, extent, 1, output, std::as_bytes(src.rgba8))
-                               : uploadedImage(ctx, extent, 1, hdr, std::as_bytes(src.rgba16f));
+    const bool half = !src.rgba16f.empty();
+    const auto texels = half ? std::as_bytes(src.rgba16f) : std::as_bytes(src.rgba8);
+    return effects.picture({.size = {src.width, src.height}, .format = half ? rhi::Format::rgba16f : rhi::Format::rgba8, .label = "Picture of a resolve"}, {&texels, 1});
 }
 
 Sampler resolveSampler(Context& ctx, ResolveSampler mode) {
@@ -229,7 +231,7 @@ struct HostResolve::Simulation {
     }
 };
 
-HostResolve::HostResolve(Context& ctx, const Config& config, const Quality& quality) : context(ctx) {
+HostResolve::HostResolve(Context& ctx, EffectContext& effects, const Config& config, const Quality& quality) : context(ctx) {
     const auto d = ctx.device;
     const auto& limits = ctx.properties.limits;
     const auto* custom = quality.resolve;
@@ -254,7 +256,7 @@ HostResolve::HostResolve(Context& ctx, const Config& config, const Quality& qual
             throw std::invalid_argument("Custom resolve exceeds Vulkan image or sampler limits");
         for (unsigned i = 0; i < custom->textures.size(); ++i) {
             slots.push_back({firstMap + i, texture, fragment});
-            textures.push_back(resolveTexture(ctx, custom->textures[i]));
+            textures.push_back(resolveTexture(ctx, effects, custom->textures[i]));
         }
         for (unsigned i = 0; i < custom->samplers.size(); ++i) {
             slots.push_back({firstSampler + i, filter, fragment});

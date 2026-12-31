@@ -10,11 +10,12 @@ template<std::size_t> class Lease;
 }
 
 namespace engine::gpu::vk {
+class EffectContext;
 // Either a custom display resolve or a field with its own resolve. The host
 // supplies the program's resources once, then only per-frame input data.
 class HostResolve {
   public:
-    HostResolve(Context&, const Config&, const Quality&);
+    HostResolve(Context&, EffectContext&, const Config&, const Quality&);
     ~HostResolve();
     // Validate graph ordering and reserve an unused slot before any uploads.
     void preflight(const FieldFrame&);

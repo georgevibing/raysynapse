@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "clusters.hpp"
+#include "terrain.hpp"
 #include "../passes/cluster-walk.hpp"
 #include <algorithm>
 #include <bit>

@@ -243,6 +243,8 @@ if(BUILD_TESTING)
     add_executable(engine-upscale-policy-tests device/upscaling/plan.cpp device/upscaling/policy.cpp
                    device/tests/passes/upscale-policy-tests.cpp)
     target_link_libraries(engine-upscale-policy-tests PRIVATE engine::render)
+    add_executable(engine-terrain-layers-tests device/transcode.cpp device/tests/passes/terrain-layers-tests.cpp)
+    target_link_libraries(engine-terrain-layers-tests PRIVATE engine::render)
     add_executable(engine-visibility-schedule-tests device/tests/passes/visibility-tests.cpp)
     target_link_libraries(engine-visibility-schedule-tests PRIVATE engine::render)
     if(NOT EMSCRIPTEN) # It reads the sources of the adapters.
@@ -275,7 +277,7 @@ if(BUILD_TESTING)
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests
                           engine-output-schedule-tests engine-display-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
-                          engine-upscale-policy-tests)
+                          engine-terrain-layers-tests engine-upscale-policy-tests)
         target_compile_features(${test} PRIVATE cxx_std_23)
         if(EMSCRIPTEN)
             target_compile_options(${test} PRIVATE -fexceptions)

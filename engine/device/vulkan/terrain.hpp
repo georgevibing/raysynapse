@@ -1,46 +1,25 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "graphics.hpp"
-#include "../terrain-layers.hpp"
+#include "../passes/terrain-layers.hpp"
+#include "effects.hpp"
 
 namespace engine::gpu::vk {
 class Pictures;
 
-// Group 2 has terrain maps at 0..4 and, when requested, the host pictures
+// Group 2 has the layers of a terrain material at 0..4 and, when requested, the host pictures
 // at 5..6. Every material uses one layout even when both programs are visible.
-class TerrainLayers {
+class TerrainLayers : public passes::terrain::Layers<EffectContext> {
   public:
-    TerrainLayers(Context&, const Pictures*);
+    TerrainLayers(Context&, EffectContext&, const Pictures*);
     SetLayout layout;
-    [[nodiscard]] VkDescriptorSet set(unsigned material) const;
-    uint64_t place(unsigned material, unsigned slot, const detail::TerrainPack&);
-    uint64_t paint(unsigned slot, uint32_t column, uint32_t row, uint32_t columns, uint32_t rows,
-                   std::span<const uint8_t> rgba);
-    // Called after the previous submission fence and before the first caster.
-    [[nodiscard]] bool pending() const noexcept;
-    void upload(VkCommandBuffer);
-    void submitted();
+    [[nodiscard]] VkDescriptorSet set(unsigned material) const { return sets[slot(material)]; }
+    uint64_t place(EffectContext&, unsigned material, unsigned slot, const detail::TerrainPack&);
 
   private:
-    struct Stroke {
-        VkBufferImageCopy copy;
-        std::vector<uint8_t> data;
-    };
-    struct Layers {
-        unsigned material = UINT32_MAX;
-        std::array<Image, 3> arrays;
-        Image weights;
-        Buffer placement, transfer;
-        Pool pool;
-        VkDescriptorSet group{};
-        std::vector<Stroke> pending;
-    };
-    Context& context;
-    VkDescriptorSet pictures{};
-    render::CompressionSupport compression;
-    Layers defaults;
-    std::array<Layers, detail::maxTerrainMaterials> slots;
-    void bind(Layers&, const detail::TerrainPlacementData&);
+    VkDevice device;
+    Pool pool;
+    std::array<VkDescriptorSet, SLOTS> sets{};
+    void show(const EffectContext&, unsigned slot);
 };
 } // namespace engine::gpu::vk

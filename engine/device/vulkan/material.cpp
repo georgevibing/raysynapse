@@ -3,6 +3,7 @@
 #include "draws.hpp"
 #include "geometry.hpp"
 #include "lobes.hpp"
+#include "terrain.hpp"
 
 namespace engine::gpu::vk {
 Layout materialLayout(VkDevice device, VkDescriptorSetLayout frame, const Geometry& geometry) {

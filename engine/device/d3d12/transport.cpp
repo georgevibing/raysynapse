@@ -1444,8 +1444,8 @@ struct Pipeline::Impl {
                          .lobes = lobeMaps,
                          .writableVertices = quality.skinning && quality.skinning->output() == render::Skinning::Output::scene});
         if (terrainHost >= 0) {
-            terrainLayers.create(context, geometry.compression, terrainLayers.base);
-            terrainLayers.views(*context.gpu.Get(), heap);
+            terrainLayers.create(shared(), geometry.compression);
+            terrainLayers.views(*context.gpu.Get(), shared(), heap);
         }
         if (pictures)
             pictures.views(*context.gpu.Get(), heap);
@@ -1842,7 +1842,7 @@ struct Pipeline::Impl {
         if (colour)
             colour->views(context, table);
         if (terrainLayers)
-            terrainLayers.views(*context.gpu.Get(), table);
+            terrainLayers.views(*context.gpu.Get(), shared(), table);
         if (pictures)
             pictures.views(*context.gpu.Get(), table);
     }
@@ -3019,6 +3019,8 @@ struct Pipeline::Impl {
             views->failed = true; // Cleared once this view is submitted.
         if (pictures)
             pictures.record(context, list, slot.pictures);
+        if (terrainLayers)
+            terrainLayers.record(shared(), EffectContext::Recorder(list, shared()));
         // Hidden bindings stay charged as live. Resize refreshes their descriptor
         // prefix too. Only a submitted set can be hidden, so it has no transfer.
         const auto* current = sets && !sets->hidden ? sets->budget.active() : nullptr;
@@ -4231,6 +4233,7 @@ struct Pipeline::Impl {
             if (effectContext)
                 effectContext->submitted(slot.serial);
             pictures.submitted();
+            terrainLayers.submitted();
             if (feed)
                 picks.committed(outputSlot, flightIndex, *feed);
             if (field)
@@ -4678,11 +4681,11 @@ bool Pipeline::selectResidentMaps(bool enabled) {
 std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
     auto& impl = *impl_;
     impl.requireUsable();
-    const auto bytes = impl.terrainLayers.place(impl.context, material, slot, pack);
-    impl.terrainLayers.views(*impl.context.gpu.Get(), impl.heap);
+    const auto bytes = impl.terrainLayers.place(impl.shared(), material, slot, pack);
+    impl.terrainLayers.views(*impl.context.gpu.Get(), impl.shared(), impl.heap);
     if (impl.views)
         for (auto& target : impl.views->targets)
-            impl.terrainLayers.views(*impl.context.gpu.Get(), target.heap);
+            impl.terrainLayers.views(*impl.context.gpu.Get(), impl.shared(), target.heap);
     impl.context.diagnostics();
     return bytes;
 }
@@ -4692,7 +4695,7 @@ void Pipeline::paintPicture(unsigned picture, const PictureRect& where, std::spa
 std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
                                      std::uint32_t rows, std::span<const std::uint8_t> rgba) {
     impl_->requireUsable();
-    return impl_->terrainLayers.paint(impl_->context, slot, column, row, columns, rows, rgba);
+    return impl_->terrainLayers.paint(slot, {column, row, columns, rows}, rgba);
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return {&geometryCounts(slot), 1}; }

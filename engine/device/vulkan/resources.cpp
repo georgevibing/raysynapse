@@ -558,15 +558,16 @@ void transfer(Context& context, const Buffer& staging, std::span<const Image> im
 } // namespace
 
 Image uploadedImage(Context& context, VkExtent2D extent, uint32_t mips, uint32_t layers, VkFormat format,
-                    std::span<const std::span<const std::byte>> texels) {
+                    std::span<const std::span<const std::byte>> texels, const char* name) {
+    const auto refuse = [&](const char* why) { throw std::invalid_argument(std::string(why) + " of the Vulkan picture " + name); };
     const auto kind = known(format);
     if (kind == rhi::Format::none || !filterable(context, format))
-        throw std::invalid_argument("Unsupported format of a Vulkan picture");
+        refuse("Unsupported format");
     const auto& limits = context.properties.limits;
     if (!extent.width || !extent.height || !mips || (std::max)(extent.width, extent.height) > limits.maxImageDimension2D ||
         mips > uint32_t(std::bit_width((std::max)(extent.width, extent.height))) || texels.empty() ||
         texels.size() > layers || layers > limits.maxImageArrayLayers)
-        throw std::invalid_argument("Invalid extent of a Vulkan picture");
+        refuse("Invalid extent");
     std::vector<VkBufferImageCopy> regions;
     regions.reserve(size_t(mips) * layers);
     VkDeviceSize each = 0;
@@ -583,7 +584,7 @@ Image uploadedImage(Context& context, VkExtent2D extent, uint32_t mips, uint32_t
     Buffer staging(context, each * texels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     for (size_t i = 0; i < texels.size(); ++i) {
         if (texels[i].size() != each)
-            throw std::invalid_argument("A Vulkan picture needs all its texels and no more");
+            refuse("Too few or too many texels");
         staging.write(texels[i].data(), texels[i].size(), size_t(each * i));
     }
     Image out(context, extent, format, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,

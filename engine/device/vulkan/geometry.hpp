@@ -2,13 +2,13 @@
 #pragma once
 #include "graphics.hpp"
 #include "pictures.hpp"
-#include "terrain.hpp"
 #include "deform.hpp"
 #include "../transport.hpp"
 #include "../map-set.hpp"
 
 namespace engine::gpu::vk {
 class LobeMaps;
+class TerrainLayers;
 struct Geometry {
     Context& owner;
     detail::SkinUpload skin;

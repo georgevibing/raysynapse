@@ -1160,7 +1160,7 @@ struct Pipeline::Impl final : MapScene {
             const bool moves = detail::movesVertices(cfg.shaderDirectory, name);
             const bool terrain = name == terrainLayersShader;
             if (terrain) {
-                terrainLayers.create(gpu, queue, compressionSupport());
+                terrainLayers.create(shared(), gpu, compressionSupport());
                 terrainHost = int(hosts.size() - 1);
             }
             const auto layered = [&](const wgpu::BindGroupLayout& first) {
@@ -2899,6 +2899,8 @@ struct Pipeline::Impl final : MapScene {
         auto encoder = gpu.CreateCommandEncoder();
         if (effectContext)
             effectContext->open();
+        if (terrainLayers)
+            terrainLayers.record(shared(), EffectContext::Recorder(encoder));
         fo::Order<fo::webgpu> steps;
         // A view that has to wait shows nothing new, but what it renewed for later frames is noted as done:
         // the light of the sky, its clouds, the shelter from rain. So the graphics card gets that all the same.
@@ -3736,6 +3738,7 @@ struct Pipeline::Impl final : MapScene {
             effectContext->submitted();
             lightBuffer.submitted(*effectContext);
         }
+        terrainLayers.submitted();
         if (field.program.enabled()) {
             const auto admitted = field.schedule.submitted(fieldPlan);
             if (snapshot && admitted.tag)
@@ -4088,14 +4091,14 @@ bool Pipeline::selectResidentMaps(bool enabled) {
     return impl_->selectResident(enabled);
 }
 std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
-    return impl_->terrainLayers.place(material, slot, pack);
+    return impl_->terrainLayers.place(impl_->shared(), material, slot, pack);
 }
 void Pipeline::paintPicture(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride) {
     impl_->pictures.paint(picture, where, pixels, stride);
 }
 std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
                                      std::uint32_t rows, std::span<const std::uint8_t> rgba) {
-    return impl_->terrainLayers.paint(slot, column, row, columns, rows, rgba);
+    return impl_->terrainLayers.paint(slot, {column, row, columns, rows}, rgba);
 }
 void Pipeline::storeHud(const Hud& hud, std::span<const uint8_t> declared) {
     auto& impl = *impl_;

@@ -673,9 +673,9 @@ class EffectContext {
             context.gpu->CreateShaderResourceView(image.resource.Get(), nullptr, scene.cpu(first + i));
     }
     // Puts what a source reads into a heap of the caller. A source of nothing reads zeros.
-    void show(const Source& source, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
+    void show(const Source& source, D3D12_CPU_DESCRIPTOR_HANDLE at, rhi::Shape shape = rhi::Shape::flat) const {
         if (source.resource)
-            return read(*source.resource.Get(), source.format, rhi::Shape::flat, source.level, at);
+            return read(*source.resource.Get(), source.format, shape, source.level, at);
         D3D12_SHADER_RESOURCE_VIEW_DESC none{HDR_FORMAT, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, {}};
         none.Texture2D.MipLevels = 1;
         context.gpu->CreateShaderResourceView(nullptr, &none, at);

@@ -271,10 +271,7 @@
     "openCommands": "Reset*2"
   },
   "engine/device/d3d12/terrain-layers.hpp": {
-    "TerrainLayerSet::copy": "CopyTextureRegion GetCopyableFootprints GetDesc",
-    "TerrainLayerSet::paint": "CopyTextureRegion",
-    "TerrainLayerSet::placementBuffer": "CopyBufferRegion",
-    "TerrainLayerSet::views": "CreateShaderResourceView*3 GetDesc"
+    "TerrainLayerSet::views": "CreateShaderResourceView"
   },
   "engine/device/d3d12/timing.hpp": {
     "PassTimer::Submission::close": "ResolveQueryData",
@@ -541,10 +538,6 @@
     "HudPass::draw": "vkCmdBindDescriptorSets*2 vkCmdBindPipeline vkCmdDraw",
     "recordGlyphUpload": "vkCmdCopyBufferToImage vkCmdPipelineBarrier*2"
   },
-  "engine/device/vulkan/layer-upload.hpp": {
-    "transition": "vkCmdPipelineBarrier",
-    "upload": "vkCmdCopyBufferToImage"
-  },
   "engine/device/vulkan/lobes.cpp": {
     "CopySets::prepare": "vkUpdateDescriptorSets"
   },
@@ -692,8 +685,7 @@
     "StudioTimer::sample": "vkGetQueryPoolResults"
   },
   "engine/device/vulkan/terrain.cpp": {
-    "TerrainLayers::bind": "vkUpdateDescriptorSets",
-    "TerrainLayers::upload": "vkCmdCopyBufferToImage"
+    "TerrainLayers::TerrainLayers": "vkUpdateDescriptorSets"
   },
   "engine/device/vulkan/thin.cpp": {
     "ThinForeground::prepare": "vkUpdateDescriptorSets",
@@ -952,13 +944,8 @@
     "TemporalBuffers::destroy": "Destroy"
   },
   "engine/device/webgpu/terrain-layers.hpp": {
-    "TerrainLayerSet::bindings": "CreateBindGroup",
     "TerrainLayerSet::create": "CreateBindGroupLayout",
-    "TerrainLayerSet::paint": "WriteTexture",
-    "TerrainLayerSet::placementBuffer": "CreateBuffer WriteBuffer",
-    "TerrainLayerSet::texture": "CreateTexture CreateView",
-    "TerrainLayerSet::weightMap": "WriteTexture",
-    "TerrainLayerSet::write": "WriteTexture"
+    "TerrainLayerSet::show": "CreateBindGroup"
   },
   "engine/device/webgpu/timing.hpp": {
     "PassTimer": "HasFeature",

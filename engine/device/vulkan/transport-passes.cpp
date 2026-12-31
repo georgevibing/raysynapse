@@ -32,6 +32,7 @@
 #include "material.hpp"
 #include "lobes.hpp"
 #include "scatter.hpp"
+#include "terrain.hpp"
 #include "field.hpp"
 #include "../passes/visibility.hpp"
 #include "../fog.hpp"
@@ -1812,7 +1813,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (geometry.pictures)
         geometry.pictures->upload(p.context, cmd, flight);
     if (geometry.terrain)
-        geometry.terrain->upload(cmd);
+        geometry.terrain->record(p.shared(), EffectContext::Recorder(cmd));
     if (overlay)
         overlay->upload(cmd);
     if (custom) {

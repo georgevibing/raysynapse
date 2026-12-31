@@ -151,9 +151,10 @@ struct Image {
 [[nodiscard]] bool filterable(const Context&, VkFormat);
 
 // A picture, the coarsest level of each layer last. The last piece counts for the layers that have none.
-[[nodiscard]] Image uploadedImage(Context&, VkExtent2D, uint32_t mips, uint32_t layers, VkFormat, std::span<const std::span<const std::byte>>);
+[[nodiscard]] Image uploadedImage(Context&, VkExtent2D, uint32_t mips, uint32_t layers, VkFormat,
+                                  std::span<const std::span<const std::byte>>, const char* name);
 [[nodiscard]] inline Image uploadedImage(Context& context, VkExtent2D extent, uint32_t mips, VkFormat format, std::span<const std::byte> texels) {
-    return uploadedImage(context, extent, mips, 1, format, {&texels, 1});
+    return uploadedImage(context, extent, mips, 1, format, {&texels, 1}, "atlas or panorama");
 }
 
 // Fully uploaded in source order. Distinct optimal images can share an allocation,

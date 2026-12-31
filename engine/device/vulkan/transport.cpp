@@ -19,6 +19,7 @@
 #include "visibility.hpp"
 #include "thin.hpp"
 #include "lobes.hpp"
+#include "terrain.hpp"
 #include "field.hpp"
 #include "open-sky.hpp"
 #include "../../materials/sky.hpp"
@@ -195,9 +196,9 @@ struct Pipeline::Impl {
         if (!quality.hostPictures.empty())
             geometry->pictures = std::make_shared<vk::Pictures>(context, quality.hostPictures);
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end())
-            geometry->terrain = std::make_shared<vk::TerrainLayers>(context, geometry->pictures.get());
+            geometry->terrain = std::make_shared<vk::TerrainLayers>(context, effects, geometry->pictures.get());
         if (quality.resolve || quality.field.enabled()) {
-            extension = std::make_unique<vk::HostResolve>(context, config, quality);
+            extension = std::make_unique<vk::HostResolve>(context, effects, config, quality);
             quality.resolve = nullptr;
         }
         modes = hudModes(geometry->textures);
@@ -709,12 +710,12 @@ bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {
     });
 }
 std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
-    return impl_->watch.run([&] { return impl_->geometry->terrain->place(material, slot, pack); });
+    return impl_->watch.run([&] { return impl_->geometry->terrain->place(impl_->effects, material, slot, pack); });
 }
 std::uint64_t Pipeline::paintTerrain(unsigned slot, uint32_t x, uint32_t y, uint32_t widthInCells,
                                      uint32_t heightInCells, std::span<const uint8_t> pixels) {
     return impl_->watch.run(
-        [&] { return impl_->geometry->terrain->paint(slot, x, y, widthInCells, heightInCells, pixels); });
+        [&] { return impl_->geometry->terrain->paint(slot, {x, y, widthInCells, heightInCells}, pixels); });
 }
 void Pipeline::paintPicture(unsigned id, const PictureRect& r, std::span<const uint8_t> pixels,
                             unsigned stride) {

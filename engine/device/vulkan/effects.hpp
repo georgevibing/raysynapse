@@ -586,7 +586,7 @@ class EffectContext {
         return made;
     }
     [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::span<const std::byte>> texels) {
-        return {uploadedImage(context, {desc.size.width, desc.size.height}, desc.levels, desc.depth, native(desc.format), texels)};
+        return {uploadedImage(context, {desc.size.width, desc.size.height}, desc.levels, desc.depth, native(desc.format), texels, desc.label)};
     }
     [[nodiscard]] Target target(const Image& image, unsigned level = 0) const {
         return {image.pass, image.levels.empty() ? image.frame : image.frames.at(level), extent(image, level)};
