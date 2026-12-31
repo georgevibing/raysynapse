@@ -278,6 +278,26 @@ void sky() {
     require(std::ranges::contains(fires.at("sky-volume-light-pages").reads, -7) && fires.count("sky-volume-light-pages") == 1, "The shadow of the clouds");
 }
 
+// The light buffer grows or the pool of shadow pages gets another size, and no smoke is in sight after that.
+void lettingGo() {
+    Fires fires;
+    const std::array lamps{2u};
+    fires.add(1).lamps = lamps;
+    const auto check = [&](Recorded::Lent& loan, const char* message) {
+        const auto lit = [&](const Recorded::Source& from) {
+            loan.source.memory = from.memory;
+            fires.pass_time();
+            fires.view();
+            loan.source.memory.reset();
+        };
+        require(!test::comesBack(fires.gpu, lit, [] {}), "The test does not see who holds on to a loan");
+        require(test::comesBack(fires.gpu, lit, [&] { fires.pass.unbind(); }) && !fires.gpu.waits, message);
+    };
+    check(fires.loans.lights, "Smoke keeps the old light buffer");
+    check(fires.loans.lamps, "The lamps of a fire keep the old light buffer");
+    check(fires.loans.pageDepth, "Smoke keeps the old shadow pages");
+}
+
 // A pipeline without volumes makes nothing, and one without a fire records nothing.
 void off() {
     Pass none;
@@ -297,6 +317,7 @@ int main() {
         abandoned();
         views();
         sky();
+        lettingGo();
         off();
         std::puts("Cells, steps, light, refusals and lost frames of smoke passed");
         return 0;

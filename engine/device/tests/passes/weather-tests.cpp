@@ -585,15 +585,18 @@ void sharedFog() {
     check(window.draw(0, {32, 32}) == plain && window.gpu.waits == 1 && window.gpu.alive() == alive - 2 + 3, "a new size kept the old pair");
     check(window.draw(0, {128, 64}) == plain && window.gpu.waits == 2, "a larger view wrote beyond the samples");
     check(!window.gpu.kept(), "the fog of a render target keeps the samples that a larger view replaced");
-    // The light buffer grows while the fog is off.
-    FogView gone;
-    const auto lit = [&](const FogView::Recorded::Source& from) {
-        gone.loans.lights = {{.id = FogView::lights, .memory = from.memory}};
-        (void)gone.draw(0, size);
-        gone.loans.lights = {{FogView::lights}};
-    };
-    check(!engine::gpu::test::comesBack(gone.gpu, lit, [] {}), "the test does not see who holds on to a buffer");
-    check(engine::gpu::test::comesBack(gone.gpu, lit, [&] { gone.pass.unbind(); }) && !gone.gpu.waits, "the fog keeps the old light buffer");
+    // While the fog is off, the light buffer grows, the pool of shadow pages gets another size, or the air gives way.
+    FogView gone(true);
+    for (auto* const loan : {&gone.loans.lights, &gone.loans.pageDepth, &gone.loans.volume}) {
+        const auto lit = [&](const FogView::Recorded::Source& from) {
+            loan->source.memory = from.memory;
+            (void)gone.draw(0, size);
+            loan->source.memory.reset();
+        };
+        check(!engine::gpu::test::comesBack(gone.gpu, lit, [] {}), "the test does not see who holds on to a loan");
+        check(engine::gpu::test::comesBack(gone.gpu, lit, [&] { gone.pass.unbind(); }) && !gone.gpu.waits,
+              loan == &gone.loans.lights ? "the fog keeps the old light buffer" : loan == &gone.loans.pageDepth ? "the fog keeps the old shadow pages" : "the fog keeps the old air");
+    }
     // Off records nothing. The next frame starts again.
     fog::Pending off;
     const auto recorded = window.recorder.work.size();
