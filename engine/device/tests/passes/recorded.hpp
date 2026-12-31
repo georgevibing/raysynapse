@@ -894,7 +894,7 @@ struct Recorded {
         item.block = desc.constants;
         world->require(!desc.constants || !desc.written, "Constants that the processor writes every frame belong into a block");
         world->require(!desc.written || !desc.zeroed, "The processor writes the zeros of its own buffers");
-        world->require(!desc.returned || !(desc.written || desc.zeroed || desc.indirect || desc.numbers || desc.indices || desc.corners), "A buffer that returns is for that alone");
+        world->require(!desc.returned || !(desc.written || desc.zeroed || desc.indirect || desc.numbers || desc.indices || desc.corners || desc.constants), "A buffer that returns is for that alone");
         world->require(!desc.indices || !(desc.indirect || desc.numbers || desc.written), "What holds triangles for a draw holds nothing else");
         if (desc.returned)
             item.back = Item::free;

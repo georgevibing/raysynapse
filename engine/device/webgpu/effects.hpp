@@ -750,14 +750,21 @@ class EffectContext {
     }
     // Whether there is memory for what this makes. The answer comes later, also from a lost device, so nobody waits for ever.
     [[nodiscard]] std::shared_ptr<gpu::rhi::Fit> asks(auto make) const {
-        auto answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later);
-        device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
+        // It ends when `make` throws as well. Otherwise it would keep every later error of this kind to itself.
+        struct Scope {
+            const wgpu::Device& device;
+            std::shared_ptr<gpu::rhi::Fit> answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later);
+            explicit Scope(const wgpu::Device& of) : device(of) { device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory); }
+            Scope(const Scope&) = delete;
+            ~Scope() {
+                device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous, [to = answer](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView) {
+                    const bool fits = status == wgpu::PopErrorScopeStatus::Success && type == wgpu::ErrorType::NoError;
+                    *to = fits ? gpu::rhi::Fit::yes : gpu::rhi::Fit::no;
+                });
+            }
+        } const scope(device);
         make();
-        device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous, [answer](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView) {
-            const bool fits = status == wgpu::PopErrorScopeStatus::Success && type == wgpu::ErrorType::NoError;
-            *answer = fits ? gpu::rhi::Fit::yes : gpu::rhi::Fit::no;
-        });
-        return answer;
+        return scope.answer;
     }
     [[nodiscard]] Buffer make(const char* label, wgpu::BufferUsage usage, std::uint64_t bytes) const {
         const wgpu::BufferDescriptor desc{.label = label, .usage = usage, .size = bytes};
