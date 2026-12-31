@@ -28,7 +28,7 @@ foreach(module IN ITEMS assets animation stage materials editor text sound input
 endforeach()
 install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|(input|save)/web$|navigation/recast$" EXCLUDE
-        REGEX "device/(rhi|graph|passes|tests)(/|$)|device/pipeline-calls[.]hpp$" EXCLUDE
+        REGEX "device/(rhi|graph|passes|tests)(/|$)|device/(pipeline-calls|lobe-maps)[.]hpp$" EXCLUDE
         REGEX "device/(d3d12|webgpu|vulkan)/(effects|draws|clusters|scene-view|page-view|scene-programs|scene-table|pictures)[.]hpp$" EXCLUDE
         REGEX "device/(d3d12|vulkan)/(cull|lobes)[.]hpp$" EXCLUDE
         REGEX "device/webgpu/depth-shaders[.]hpp$" EXCLUDE

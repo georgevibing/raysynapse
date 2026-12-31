@@ -21,7 +21,6 @@ class SceneUpdate {
     std::vector<unsigned> dirtyMaterials;
     Geometry::Bindings nextOriginal;
     std::shared_ptr<LobeMaps> nextLobes;
-    std::vector<Geometry::LobeRow> nextLobeRows;
     Geometry::PendingBatch deferred;
     bool defer{}, waitRequired{}, moved{}, materialsGrew{}, lobesDirty{}, levelsOnly{},
         packedUploads{};

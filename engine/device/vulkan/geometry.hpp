@@ -33,13 +33,6 @@ struct Geometry {
         std::vector<VkDescriptorSet> sets;
     };
     Bindings original, edited;
-    struct LobeRow { // What a material binds for Quality::lobes.
-        std::array<int, render::MaterialLobes::mapCount> maps{};
-        bool active = false;
-        render::LobeMaps bound{};
-        bool operator==(const LobeRow&) const = default;
-    };
-    std::vector<LobeRow> lobeRows;
     struct PendingWrite {
         Stream stream{};
         size_t source{}, destination{}, bytes{};
@@ -56,7 +49,6 @@ struct Geometry {
     }
 
     Geometry(Context& context, render::Scene& scene, const Config& config, const Quality* quality = nullptr);
-    [[nodiscard]] static std::vector<LobeRow> lobesOf(const render::Scene& scene);
     void flush();
     void flushBatches(const PendingBatch* extra, Buffer* externalStaging = nullptr);
     [[nodiscard]] Buffer& buffer(Stream);

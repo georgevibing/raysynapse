@@ -100,17 +100,6 @@ Geometry::Geometry(Context& context, render::Scene& scene, const Config& config,
     original = bind(context, nullptr, config);
 }
 
-std::vector<Geometry::LobeRow> Geometry::lobesOf(const render::Scene& scene) {
-    const auto bound = render::boundLobeMaps(scene);
-    const auto plain = render::plainLobeMaps(scene);
-    std::vector<LobeRow> rows(bound.size());
-    for (size_t m = 0; m < rows.size(); ++m) {
-        const auto& lobes = scene.materials[m].lobes;
-        rows[m] = {lobes.maps(), lobes.active(), lobes.active() ? bound[m] : plain};
-    }
-    return rows;
-}
-
 void Geometry::flush() {
     flushBatches(nullptr, nullptr);
 }
@@ -348,17 +337,16 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
     for (size_t m = 0; m < nextMaps.size(); ++m)
         if (patch.dirty(m, old.maps, nextMaps[m]))
             dirtyMaterials.push_back(unsigned(m));
+    std::optional<detail::LobePlan> lobes;
     if (quality.lobes) {
-        nextLobeRows = Geometry::lobesOf(scene);
-        lobesDirty = !old.lobes || nextLobeRows != old.lobeRows || std::ranges::any_of(nextLobeRows, [&](const auto& row) {
-            return std::ranges::any_of(row.bound, [&](unsigned id) { return patch.replaced(id); });
-        });
+        lobes.emplace(scene);
+        lobesDirty = !old.lobes || *lobes != old.lobes->plan || lobes->reads([&](unsigned map) { return patch.replaced(map); });
     }
 
     if (editTextures)
         nextTextures = old.textures.edit(ctx, scene, config, edit.textures, storage.uploaded);
     if (lobesDirty)
-        nextLobes = std::make_shared<LobeMaps>(ctx, scene, textures(), config, old.lobes.get());
+        nextLobes = std::make_shared<LobeMaps>(ctx, scene, std::move(*lobes), textures(), config, old.lobes.get());
     if (materialsGrew)
         nextOriginal = old.bind(ctx, maps(), textures(), nullptr, config);
 
@@ -539,10 +527,8 @@ void SceneUpdate::commit(bool waited) {
         old.original = std::move(nextOriginal);
     else if (!dirtyMaterials.empty())
         old.updateBindings(context, old.original, dirtyMaterials);
-    if (lobesDirty) {
+    if (lobesDirty)
         old.lobes = std::move(nextLobes);
-        old.lobeRows = std::move(nextLobeRows);
-    }
     if (!levelsOnly) {
         old.skin.rebind();
         old.draws.assign(scene.draws.begin(), scene.draws.end());

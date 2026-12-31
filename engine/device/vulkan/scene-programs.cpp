@@ -272,7 +272,7 @@ void surface(rhi::Surface<SceneRecorder<>>& bound, const SceneLook& with, const 
     auto version = with.version;
     if (!collected)
         version.corners = Corners::list;
-    const auto& form = with.from->find(with.look, m, with.lobes, geometry.lobes && geometry.lobes->packed, version);
+    const auto& form = with.from->find(with.look, m, with.lobes, geometry.lobes && geometry.lobes->plan.packed, version);
     auto& [program, table] = bound;
     program.pipeline = form.get(m.doubleSided);
     program.layout = form.place.sets;

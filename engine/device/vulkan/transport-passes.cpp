@@ -606,7 +606,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         const bool setsDepth = depthPass && !quality.sampleCutouts && context.setDepthWrite;
         programs.add({all.begin(), later.begin()}, [&](const auto& entry) { return place(entry, setsDepth); });
         if (quality.fixedMaterials)
-            programs.warm(geometry.source, geometry.lobes && geometry.lobes->packed, quality.screenReflections);
+            programs.warm(geometry.source, geometry.lobes && geometry.lobes->plan.packed, quality.screenReflections);
         if (quality.sky)
             sky.create(shared(), {scenePass, sceneLayout, sceneBindings, samples}, *quality.sky);
         post.create(shared(), 1 + unsigned(maxTargets),
@@ -1302,7 +1302,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto prepared = passes::view::prepare(
         constants, packet, light, effects,
         {.scene = source, .state = known,
-         .surfaces = {geometry.lobes ? p.programs.shaders() : -1, p.lobedHosts, p.seeing, p.scatter.ready() && geometry.lobes && geometry.lobes->packed},
+         .surfaces = {geometry.lobes ? p.programs.shaders() : -1, p.lobedHosts, p.seeing, p.scatter.ready() && geometry.lobes && geometry.lobes->plan.packed},
          .lights = {.points = p.canPoint, .contacts = p.contacts.ready(unsigned(p.samples)), .occlusion = p.occlusion.ready()},
          // Decide at full capacity, so that a later edit of the scene cannot disable light points or contact shadows.
          .room = {p.bounce.ready() ? packet.pointsBegin() : render::lights::MAX_BYTES, mostLights, p.context.properties.limits.maxStorageBufferRange},

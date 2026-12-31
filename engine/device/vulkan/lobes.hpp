@@ -5,27 +5,23 @@
 #include "graphics.hpp"
 #include "../passes/scene-copy.hpp"
 #include "../passes/scene-table.hpp"
+#include "../lobe-maps.hpp"
 #include "../transport.hpp"
-#include <map>
-#include <tuple>
 
 namespace engine::gpu::vk {
 // Six textures fit beside the camera and material groups even with shadow
 // pages. Choose the shader variant for the whole scene at each edit.
 class LobeMaps {
   public:
-    LobeMaps(Context&, const render::Scene&, const TextureSet&, const Config&,
+    LobeMaps(Context&, const render::Scene&, detail::LobePlan, const TextureSet&, const Config&,
              const LobeMaps* previous = nullptr);
+    const detail::LobePlan plan;
     SetLayout layout;
     std::vector<VkDescriptorSet> sets;
-    bool packed = true, coatMapsLimited = false;
 
   private:
-    struct Pair {
-        VkImageView first{}, second{};
-        std::shared_ptr<const Image> image;
-    };
-    std::map<std::tuple<bool, int, int>, Pair> pairs;
+    using Shared = detail::LobeImages<VkImageView, std::shared_ptr<const Image>>;
+    Shared shared;
     Pool pool;
 };
 

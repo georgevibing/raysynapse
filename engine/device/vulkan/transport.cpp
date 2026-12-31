@@ -176,10 +176,8 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
         if (tracePrograms(quality, config.shaderDirectory))
             trace = vk::RayTransport::create(context, *geometry, quality);
         detail::resolveShadowFallback(quality, bool(trace));
-        if (quality.lobes) {
-            geometry->lobes = std::make_shared<vk::LobeMaps>(context, scene, geometry->textures, config);
-            geometry->lobeRows = vk::Geometry::lobesOf(scene);
-        }
+        if (quality.lobes)
+            geometry->lobes = std::make_shared<vk::LobeMaps>(context, scene, detail::LobePlan(scene), geometry->textures, config);
         if (!quality.hostPictures.empty())
             geometry->pictures = std::make_shared<vk::Pictures>(context, effects, quality.hostPictures);
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end())
@@ -227,7 +225,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
     const OutputState& outputState() const { return display; }
     bool traces() const { return bool(trace); }
     bool raysReady() const { return passes->raysReady(); }
-    bool coatMapsLimited() const noexcept { return geometry->lobes && geometry->lobes->coatMapsLimited; }
+    bool coatMapsLimited() const noexcept { return geometry->lobes && geometry->lobes->plan.coatsLimited; }
     const vk::OpenSkyPass* clouds() const { return passes->sky(); }
     const detail::ThinDraws& thinDraws() const { return thin.draws; }
     std::pair<std::uint64_t, bool> shownHistory() const { return passes->shownHistory(); }
