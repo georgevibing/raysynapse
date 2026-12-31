@@ -19,6 +19,7 @@
 #ifdef ENGINE_STUDIO_BENCHMARK
 #include "studio-timer.hpp"
 #endif
+#include "light-surfaces.hpp"
 #include "reflection.hpp"
 #include "thin.hpp"
 #include "material.hpp"
@@ -34,6 +35,7 @@
 #include "../passes/reflection.hpp"
 #include "../passes/temporal.hpp"
 #include "../passes/view-constants.hpp"
+#include "../passes/view-images.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/upscale.hpp"
@@ -80,17 +82,6 @@ void reactiveGas(VkCommandBuffer cmd, const detail::VolumeFrame& frame, VkExtent
                                  vkCmdClearAttachments(cmd, 1, &mask, 1, &area);
                              });
 }
-
-struct LightSurfaces {
-    Image a, b, depth;
-    Framebuffer frame;
-    LightSurfaces(Context& context, VkExtent2D extent, VkRenderPass pass, VkFormat depthType,
-                  VkSampleCountFlagBits samples, VkImageUsageFlags depthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
-        : a(context, extent, hdr, sampledTarget, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, samples),
-          b(context, extent, hdr, sampledTarget, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, samples),
-          depth(context, extent, depthType, depthUsage, VK_IMAGE_ASPECT_DEPTH_BIT, 1, 1, samples),
-          frame(framebuffer(context.device, pass, extent, std::array{a.view, b.view, depth.view})) {}
-};
 
 // Before a first resolve, the previous history still needs a defined sampled
 // layout. A monitor material can also be visible before its first renderTo().
@@ -261,11 +252,17 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         unsigned write = 0;
         passes::view::History last{false, false};
 
-        Camera(State& state, RenderTarget desc, bool display, VkDeviceSize perField = 0,
-               bool reserveMirror = false)
-            : shape(desc), scene(state.context, {desc.width, desc.height}, state.scenePass, state.depthType,
-                                 state.samples, state.depthUsage),
-              pendingField(perField) {
+        using Images = std::array<rhi::ImageDesc, passes::view::Picture::count>;
+        static LightSurfaces drawn(State& state, const Images& list) {
+            using passes::view::Picture;
+            return {state.context, {list[Picture::light], list[Picture::motion], list[Picture::depth]}, state.scenePass, state.depthType, state.depthUsage};
+        }
+
+        Camera(State& state, RenderTarget desc, bool display, const passes::view::Share& share)
+            : Camera(state, desc, display, share, passes::view::pictures({desc.width, desc.height}, unsigned(state.samples))) {}
+        Camera(State& state, RenderTarget desc, bool display, const passes::view::Share& share, const Images& list)
+            : shape(desc), scene(drawn(state, list)), pendingField(share.history) {
+            using passes::view::Picture;
             auto& ctx = state.context;
             const auto device = ctx.device;
             const auto extent = scene.a.extent;
@@ -276,11 +273,10 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
                 moving = framebuffer(device, state.apartPass, extent, std::array{scene.b.view, scene.depth.view});
             }
             const bool show = desc.material != UINT32_MAX;
-            color = Image(ctx, extent, output,
-                          display ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-                                  : sampledTarget | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                          VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, VK_SAMPLE_COUNT_1_BIT,
-                          show ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0);
+            color = drawnImage(ctx, list[Picture::shown], VK_FORMAT_UNDEFINED,
+                               display ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+                                       : sampledTarget | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                               show ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0);
             if (show) {
                 VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
                 info.image = color.image;
@@ -289,14 +285,14 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
                 info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
                 monitor = View::make(device, "create monitor view", vkCreateImageView, &info);
             }
-            for (auto& h : history)
-                h = Image(ctx, extent, hdr, sampledTarget | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+            for (unsigned i = 0; i < 2; ++i)
+                history[i] = drawnImage(ctx, list[Picture::history + i], VK_FORMAT_UNDEFINED, sampledTarget | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
             for (unsigned i = 0; i < 2; ++i)
                 frames[i] = framebuffer(device, display ? state.outputPass : state.feedPass, extent,
                                         std::array{color.view, history[i].view});
             overlayFrame = framebuffer(device, display ? state.windowOverlay : state.feedOverlay, extent, std::array{color.view});
             if (state.profile.screenReflections)
-                reflection = makeReflection(state, display || reserveMirror);
+                reflection = makeReflection(state, share.mirror);
         }
 
         std::unique_ptr<ReflectionPass::Camera> makeReflection(State& state, bool reserveMirror) const {
@@ -451,7 +447,9 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         windowClear = overlayPass(d, output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_SAMPLE_COUNT_1_BIT, true);
         if (!trace) {
             const VkExtent2D size{quality.shadowResolution, quality.shadowResolution};
-            sun = std::make_unique<LightSurfaces>(ctx, size, sunPass, sunDepth, VK_SAMPLE_COUNT_1_BIT);
+            using passes::view::Picture;
+            const auto list = passes::view::pictures({size.width, size.height}, 1); // Its light keeps the same three.
+            sun = std::make_unique<LightSurfaces>(ctx, std::array{list[Picture::light], list[Picture::motion], list[Picture::depth]}, sunPass, sunDepth);
         }
         numbers = drawNumbers(ctx, geometry.draws.size());
 
@@ -785,26 +783,21 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         return 2 * camera.pendingField + (sceneCopy.ready() && !camera.copy ? copyBytes(camera.scene.a.extent) : 0);
     }
 
-    struct Budget {
-        VkDeviceSize locks = 0;
-        bool mirror = false;
-    };
-    std::vector<Budget> detailBudget(std::span<const RenderTarget> targets, const ViewProfile& views) const {
-        auto available = passes::temporal::targetRoom(targets, unsigned(samples), views.screenReflections);
-        std::vector<Budget> result(targets.size());
-        if (reconstructs() && (temporalFallback || views.temporalScale != TemporalScale::off)) {
-            const auto shares = passes::temporal::shareTargets(targets, available, views.temporalHistory, detailLimit());
-            for (size_t i = 0; i < targets.size(); ++i)
-                result[i].locks = shares[i];
-        }
-        // Mirrors are optional. A view without room for all attachments,
-        // histories and mip levels still has its ordinary screen-space trace.
-        if (views.screenReflections && reflections) {
-            for (size_t i = 0; i < targets.size(); ++i)
-                result[i].mirror =
-                    passes::temporal::take(available, reflections->mirrorBytes(targets[i].width, targets[i].height));
-        }
-        return result;
+    // What the views ask for. An upscaled view goes back to its finer history, so its share is kept free for it.
+    passes::view::Room viewRoom(const ViewProfile& views) const {
+        return {.samples = unsigned(samples),
+                .reflections = views.screenReflections,
+                .mirrors = reflections && reflections->mirrors(),
+                .blends = reflections && reflections->blends(),
+                .finer = reconstructs() && (temporalFallback || views.temporalScale != TemporalScale::off),
+                .history = views.temporalHistory,
+                .limit = detailLimit()};
+    }
+    std::vector<passes::view::Share> shareViews(std::span<const RenderTarget> targets, const ViewProfile& views) const {
+        const auto room = viewRoom(views);
+        auto shares = passes::view::charge(targets, room);
+        passes::view::divide(targets, shares, room);
+        return shares;
     }
 
     uint64_t extraMemoryBytes(const Geometry& geometry) const noexcept {
@@ -920,20 +913,25 @@ void TransportPasses::resize(VkExtent2D extent) {
     if (p.window && p.window->shape == shape)
         return;
     p.fog.validate({extent.width, extent.height}, p.context.properties.limits.maxStorageBufferRange, "Vulkan");
-    p.context.wait();
-    auto next = std::make_unique<State::Camera>(p, shape, true);
-    if (p.window && p.window->high) {
-        next->high = std::make_unique<HdrOutput>(p.context, extent);
-        next->high->white = p.window->high->white;
-        next->high->headroom = p.window->high->headroom;
-    }
-    p.context.resize(extent.width, extent.height);
-    if (p.finishing && p.window)
-        p.finishing->forget(0);
-    passes::released(0, p.falling, p.fog, p.occlusion, p.farthest, p.hiding, p.sceneCopy, p.scatter, p.post, p.volumes);
-    // The window keeps its sky sequence across resizes. CloudWork resizes
-    // the per-view images and decides which histories can still contribute.
-    p.window = std::move(next);
+    const auto make = [&] {
+        p.context.wait(); // Whatever earlier frames gave back is free then.
+        auto next = std::make_unique<State::Camera>(p, shape, true, passes::view::windowMirror({extent.width, extent.height}, p.viewRoom(p.profile)));
+        if (p.window && p.window->high) {
+            next->high = std::make_unique<HdrOutput>(p.context, extent);
+            next->high->white = p.window->high->white;
+            next->high->headroom = p.window->high->headroom;
+        }
+        return next;
+    };
+    const auto settle = [&] { p.context.resize(extent.width, extent.height); };
+    const auto forget = [&] {
+        if (p.finishing && p.window)
+            p.finishing->forget(0);
+        // The window keeps its sky sequence across resizes. CloudWork resizes
+        // the per-view images and decides which histories can still contribute.
+        passes::released(0, p.falling, p.fog, p.occlusion, p.farthest, p.hiding, p.sceneCopy, p.scatter, p.post, p.volumes);
+    };
+    passes::view::replace(make, settle, forget, [&](std::unique_ptr<State::Camera> next) { p.window = std::move(next); });
 }
 
 void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Geometry& geometry) {
@@ -947,26 +945,31 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
         p.fog.validate({target.width, target.height}, p.context.properties.limits.maxStorageBufferRange, "Vulkan");
     if (std::ranges::equal(targets, p.feeds.cameras, {}, {}, &State::Camera::shape))
         return;
-    const auto budget = p.detailBudget(targets, p.profile);
-    p.context.wait();
-    State::Feeds next;
-    next.drawn.resize(targets.size());
-    for (size_t i = 0; i < targets.size(); ++i)
-        next.cameras.push_back(std::make_unique<State::Camera>(p, targets[i], false, budget[i].locks, budget[i].mirror));
-    next.monitors = next.bind(p.context, geometry);
-    if (!next.cameras.empty()) {
-        const auto cmd = p.context.begin();
-        for (const auto& camera : next.cameras)
-            clearSampled(cmd, camera->color, 1);
-        p.context.submit();
+    const auto shares = p.shareViews(targets, p.profile);
+    const auto make = [&] {
         p.context.wait();
-    }
-    for (unsigned i = 1; i <= p.feeds.cameras.size(); ++i) {
-        if (p.finishing)
-            p.finishing->forget(i);
-        passes::released(i, p.openSky, p.falling, p.fog, p.occlusion, p.lightPoints, p.contacts, p.outlines, p.farthest, p.hiding, p.sceneCopy, p.scatter, p.post, p.volumes);
-    }
-    p.feeds = std::move(next);
+        auto next = std::make_unique<State::Feeds>();
+        next->drawn.resize(targets.size());
+        for (size_t i = 0; i < targets.size(); ++i)
+            next->cameras.push_back(std::make_unique<State::Camera>(p, targets[i], false, shares[i]));
+        next->monitors = next->bind(p.context, geometry);
+        if (!next->cameras.empty()) {
+            const auto cmd = p.context.begin();
+            for (const auto& camera : next->cameras)
+                clearSampled(cmd, camera->color, 1);
+            p.context.submit();
+        }
+        return next;
+    };
+    const auto settle = [&] { p.context.wait(); };
+    const auto forget = [&] {
+        for (unsigned i = 1; i <= p.feeds.cameras.size(); ++i) {
+            if (p.finishing)
+                p.finishing->forget(i);
+            passes::released(i, p.openSky, p.falling, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.hiding, p.sceneCopy, p.scatter, p.post, p.volumes);
+        }
+    };
+    passes::view::replace(make, settle, forget, [&](std::unique_ptr<State::Feeds> next) { p.feeds = std::move(*next); });
 }
 
 void TransportPasses::configureViews(const ViewProfile& profile) {
@@ -978,7 +981,7 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
     std::vector<RenderTarget> shapes;
     for (const auto& camera : cameras)
         shapes.push_back(camera->shape);
-    const auto budget = p.detailBudget(shapes, profile);
+    const auto shares = p.shareViews(shapes, profile);
     const bool switched = profile.screenReflections != p.profile.screenReflections;
     std::unique_ptr<ReflectionPass::Camera> window;
     std::vector<std::unique_ptr<ReflectionPass::Camera>> feeds(cameras.size());
@@ -986,11 +989,11 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
         if (!p.reflections)
             throw std::invalid_argument("Vulkan reflection profile requires Quality::screenReflections");
         if (switched)
-            window = p.window->makeReflection(p, true);
+            window = p.window->makeReflection(p, passes::view::windowMirror({p.window->shape.width, p.window->shape.height}, p.viewRoom(profile)).mirror);
         for (size_t i = 0; i < cameras.size(); ++i) {
             const auto& current = cameras[i]->reflection;
-            if (!current || current->hasMirror() != budget[i].mirror)
-                feeds[i] = cameras[i]->makeReflection(p, budget[i].mirror);
+            if (!current || current->hasMirror() != bool(shares[i].mirror))
+                feeds[i] = cameras[i]->makeReflection(p, shares[i].mirror);
         }
     }
     if (p.reflections) {
@@ -1006,7 +1009,7 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
             cameras[i]->reflection = std::move(feeds[i]);
         // A profile change cuts history. Keep the last colour and monitors,
         // and commit the new reservations only after all reflections succeeded.
-        cameras[i]->pendingField = budget[i].locks;
+        cameras[i]->pendingField = shares[i].history;
         p.post.release(unsigned(i) + 1);
         cameras[i]->locks = {};
         cameras[i]->last.picture = false;
@@ -1028,9 +1031,7 @@ bool TransportPasses::prepareDetail(unsigned target) {
     if (hasDetail(slot))
         return true;
     const auto& shape = p.window->shape;
-    const auto bytes = window ? detail::temporalBytes(p.profile.temporalHistory, shape.width, shape.height,
-                                                      p.detailLimit(), passes::temporal::windowBudget)
-                              : detailShare(slot);
+    const auto bytes = window ? passes::view::windowHistory({shape.width, shape.height}, p.viewRoom(p.profile)) : detailShare(slot);
     if (!bytes)
         return false;
     try {

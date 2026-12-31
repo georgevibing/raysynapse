@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "reflection.hpp"
+#include "../passes/view-images.hpp"
 
 namespace engine::gpu::vk {
 
@@ -61,15 +62,10 @@ ReflectionPass::Camera::Camera(Context& ctx, EffectContext& effects, const Refle
     detail::requireBuffer(detail::reflectionTiles(size.width, size.height), ctx.properties.limits.maxStorageBufferRange,
                           "Vulkan reflection tiles");
     view = pass.trace.view(effects, {size.width, size.height});
-    if (!reserveMirror || !pass.mirrorBytes(size.width, size.height))
+    if (!reserveMirror)
         return;
     const auto wanted = detail::mirrorExtent(size.width, size.height);
-    const VkExtent2D extent{wanted.x, wanted.y};
-    constexpr auto attachments = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    radiance = Image(ctx, extent, hdr, attachments, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, pass.samples);
-    motion = Image(ctx, extent, hdr, attachments, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, pass.samples);
-    depth = Image(ctx, extent, pass.depthFormat, pass.depthUsage, VK_IMAGE_ASPECT_DEPTH_BIT, 1, 1, pass.samples);
-    frame = framebuffer(ctx.device, pass.scenePass, extent, std::array{radiance.view, motion.view, depth.view});
+    drawn.emplace(ctx, passes::view::mirrored({wanted.x, wanted.y}, unsigned(pass.samples)), pass.scenePass, pass.depthFormat, pass.depthUsage);
     pass.trace.addMirror(effects, view, {wanted.x, wanted.y});
 }
 
@@ -82,14 +78,14 @@ bool ReflectionPass::Camera::prepare(ReflectionPass& pass, const render::Perspec
     // The single-sample motion attachment transports a moving reflected
     // solid's velocity to its receiver. The virtual view itself writes it.
     const bool carry = attempt.active && plane.moving && hasMirror() && pass.samples == VK_SAMPLE_COUNT_1_BIT;
-    bindTexture(pass.device, sceneSet, 19, carry ? motion.view : pass.blank);
+    bindTexture(pass.device, sceneSet, 19, carry ? drawn->b.view : pass.blank);
     if (!attempt.active)
         return false;
     constants = attempt.constants(view.past, camera, effects.screenReflections, {viewport.width, viewport.height}, view.before.levels,
                                   accumulating, wet);
     planar = plane.index != UINT32_MAX;
     if (planar) {
-        if (plane.size.x > radiance.extent.width || plane.size.y > radiance.extent.height)
+        if (plane.size.x > drawn->a.extent.width || plane.size.y > drawn->a.extent.height)
             throw std::logic_error("Planar reflection exceeds Vulkan mirror reservation");
         const auto mirror = detail::mirrorConstants(scene, plane, view.past.source, cut);
         pass.mirrorFrame[flight].write(&mirror, sizeof(mirror));
@@ -108,7 +104,7 @@ void ReflectionPass::Camera::beginMirror(const ReflectionPass& pass, VkCommandBu
                                          const detail::Mirror& plane) const {
     // Clear the whole reserved area. Lower quality tiers or reconstruction
     // use only its top left, but the mip reductions still span the reservation.
-    beginPass(cmd, pass.scenePass, frame, radiance.extent, {}, true, pass.reversed ? 0.f : 1.f);
+    beginPass(cmd, pass.scenePass, drawn->frame, drawn->a.extent, {}, true, pass.reversed ? 0.f : 1.f);
     const VkViewport viewport{0, float(plane.size.y), float(plane.size.x), -float(plane.size.y), 0, 1};
     const VkRect2D bounds{{0, 0}, {plane.size.x, plane.size.y}};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
@@ -118,7 +114,7 @@ void ReflectionPass::Camera::beginMirror(const ReflectionPass& pass, VkCommandBu
 void ReflectionPass::Camera::encode(EffectContext& effects, const ReflectionPass& pass, VkCommandBuffer cmd, Trace::Loans loans,
                                     unsigned write) {
     if (planar)
-        loans.mirror = {{effects.source(radiance)}, {effects.source(motion)}, effects.source(pass.mirrorFrame[effects.flight()]), {}};
+        loans.mirror = {{effects.source(drawn->a)}, {effects.source(drawn->b)}, effects.source(pass.mirrorFrame[effects.flight()]), {}};
     EffectContext::Recorder recorder(cmd);
     pass.trace.record(effects, recorder, view, loans, constants, write);
 

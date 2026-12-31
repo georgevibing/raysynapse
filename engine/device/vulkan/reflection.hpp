@@ -4,6 +4,8 @@
 #include "../passes/reflection-trace.hpp"
 #include "../transport.hpp"
 #include "effects.hpp"
+#include "light-surfaces.hpp"
+#include <optional>
 
 namespace engine::gpu::vk {
 // The part of the reflections that draws with the programs of the scene. The front surfaces go into the ordinary scene
@@ -18,11 +20,13 @@ class ReflectionPass {
                    VkFormat depthType, VkImageUsageFlags depthUsage);
     std::array<VkDescriptorSet, flights> surfaceSets{}, mirrorSets{};
     [[nodiscard]] VkDeviceSize mirrorBytes(unsigned width, unsigned height) const noexcept;
+    [[nodiscard]] bool mirrors() const noexcept { return mirrored; }
+    [[nodiscard]] bool blends() const noexcept { return resolves; }
 
     class Camera {
       public:
         Camera(Context&, EffectContext&, const ReflectionPass&, VkExtent2D, bool reserveMirror);
-        [[nodiscard]] bool hasMirror() const noexcept { return radiance.view; }
+        [[nodiscard]] bool hasMirror() const noexcept { return bool(drawn); }
         bool prepare(ReflectionPass&, const render::Perspective&, const Effects&, detail::Constants&, bool cut, bool accumulating,
                      bool wet, VkExtent2D viewport, const detail::Mirror&, VkDescriptorSet sceneSet, unsigned flight);
         [[nodiscard]] EffectContext::Source reflected(const EffectContext& gpu) const { return gpu.source(view.result); }
@@ -35,8 +39,7 @@ class ReflectionPass {
       private:
         Trace::View view;
         // Of a mirrored camera. It is clipped to the selected plane. Reduced tiers can use a smaller viewport.
-        Image radiance, motion, depth;
-        Framebuffer frame;
+        std::optional<LightSurfaces> drawn;
         // Of the frame that is being recorded.
         passes::reflection::Trace attempt;
         detail::ReflectionConstants constants{};

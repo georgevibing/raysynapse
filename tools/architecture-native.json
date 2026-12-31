@@ -535,7 +535,7 @@
     "ThinGeometry::draw": "vkCmdBindIndexBuffer*2"
   },
   "engine/device/vulkan/transport-passes.cpp": {
-    "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
+    "TransportPasses::State::Camera::Camera": "ref.vkCreateImageView",
     "TransportPasses::State::State": "vkGetPhysicalDeviceFormatProperties",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
     "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*4 vkCmdEndRenderPass*7 vkCmdPipelineBarrier*5",

@@ -77,7 +77,7 @@ foreach(private IN ITEMS rhi graph passes tests
                          d3d12/reflections.hpp webgpu/reflections.hpp d3d12/targets.hpp webgpu/targets.hpp webgpu/next-window.hpp
                          vulkan/outline.hpp vulkan/page-marks.hpp vulkan/cloud-layer.hpp d3d12/ray-shadows.hpp vulkan/test-scene.hpp vulkan/test-sky.hpp
                          vulkan/hdr-tests.hpp vulkan/cluster-panel.hpp vulkan/reflection-scene.hpp
-                         vulkan/reflection.hpp d3d12/diffuse.hpp
+                         vulkan/light-surfaces.hpp vulkan/reflection.hpp d3d12/diffuse.hpp
                          d3d12/terrain-layers.hpp webgpu/terrain-layers.hpp vulkan/terrain.hpp)
     if(EXISTS "${device}/${private}")
         message(FATAL_ERROR "Private device input in the installed SDK: ${private}")
