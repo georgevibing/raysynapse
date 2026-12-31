@@ -75,7 +75,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
                ,uint sampleID:SV_SampleIndex
 #endif
 ) {
+#ifdef SAMPLE_CUTOUTS
+    float2 cameraPixel=floor(i.clip.xy)+.5; // Vulkan gives a program that runs per sample the place of the sample.
+#else
     float2 cameraPixel=i.clip.xy;
+#endif
 #ifdef PHOTOMETRIC
     bool faulty=false; // See showingFaults.
 #endif
