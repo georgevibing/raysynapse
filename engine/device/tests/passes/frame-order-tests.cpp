@@ -148,7 +148,7 @@ int main() try {
                          {fo::fog, "fog.encode("}, {fo::smokeLight, "volumes.shine("}, {fo::clusters, "picks.pick("},
                          {fo::visibility, "depthPass(true, true)"}, {fo::surfaces, "pass(\"Reflection surfaces\""},
                          {fo::reflections, "reflect.reflect("}, {fo::depth, "depthPass(true, atPoints.occlusion"},
-                         {fo::contacts, "contacts.encode("}, {fo::points, "lightPoints.record("},
+                         {fo::contacts, "contacts.record("}, {fo::points, "lightPoints.record("},
                          {fo::ambient, "cameraWork.sample(cameraInputs(), mx::Reader::ambient"}, {fo::opaque, "pass(split ? \"Opaque\""}});
     adapter<fo::vulkan>("vulkan/transport-passes.cpp",
                         {{fo::sky, "opened->encode(cmd)"}, {fo::lights, "p.diffuse->uploadLights(cmd)"}, {fo::smoke, "p.volumes->step("},
@@ -158,7 +158,7 @@ int main() try {
                          {fo::smokeLight, "p.volumes->shine("}, {fo::clusters, "picks->camera(cmd)"}, {fo::surfaces, "capture(packet.mirrorDraws)"},
                          {fo::reflections, "camera.reflection->encode("}, {fo::visibility, "drawDepth(false)"},
                          {fo::depth, "drawDepth(false)"}, {fo::points, "p.points.record("}, {fo::ambient, "camera.field.encode("},
-                         {fo::rays, "p.rays->encode(cmd)"}, {fo::contacts, "p.contacts->encode("}, {fo::opaque, "materialPass.opaque("}});
+                         {fo::rays, "p.rays->encode(cmd)"}, {fo::contacts, "p.contacts.record("}, {fo::opaque, "materialPass.opaque("}});
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
     return 1;
