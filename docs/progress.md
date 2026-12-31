@@ -22,6 +22,17 @@ On an RTX 4090 every picture that existed before is unchanged on Direct3D 12 and
 
 The [stand-in for a graphics card](../engine/device/tests/passes/recorded.hpp) runs an effect without a device. It refuses a missing order between dispatches, a read of something unwritten, and an image or a table that goes away while submitted work can use it.
 
+## Write contact shadows and the picture behind a scene once
+
+31 December 2026. Rendering. Two more parts are one source each for Direct3D 12, Vulkan and WebGPU, over the same [interface](../engine/device/rhi/effects.hpp) as bloom and light points: [contact shadows](../engine/device/passes/contact-shadows.hpp) and the [picture behind a scene](../engine/device/passes/sky-picture.hpp), a panorama or a plain atmosphere. No setting, state or picture changes.
+
+- **The air of a view.** Vulkan now plans fog, weather and smoke with the same [view plan](../engine/device/passes/view-plan.hpp) as the other two.
+- **What lies over a picture.** Outlines, debug shapes, the interface and the last pass of a game are recorded by one shared call. Each backend had walked through their order by itself.
+- **The end of a view.** One [list of effects](../engine/device/passes/submission.hpp) says what an accepted view hands on, what a lost one gives up and what a removed render target releases. Vulkan now also releases the tables of light points with their target.
+- **Contact shadows on Vulkan.** Each light waited for the one before it. They only have to wait for the clear, as on Direct3D 12.
+
+The image profiles gained contact shadows of a lamp, focus on a render target and in HDR, an outline on a target, hidden tiles beside clustered meshes, bodies bent by joints, and bounced light, contact and reflections in more combinations. On an RTX 4090 every native picture that existed before is unchanged.
+
 ## Report a refused culling test in the same view
 
 31 December 2026. Rendering. An independent review of the shared passes found two rules that did not hold in every case.
