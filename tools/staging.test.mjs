@@ -2,7 +2,7 @@
 // Which programs engine/device/stage.cmake builds for a game. No shader compiler is needed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { test } from 'node:test';
@@ -424,4 +424,56 @@ test('The check of the installed package asks for every stock effect', () => {
   const effects = [...read('stage.cmake').matchAll(/^function\(engine_stage_(\w+)/gm)].map(([, name]) => name);
   assert(effects.length > 30);
   assert.deepEqual(effects.filter(name => !own.includes(name) && !new RegExp(`^[ \\t]*engine_stage_${name}\\(`, 'm').test(asked)), []);
+});
+
+test('The check of the installed package finds a wrong program in a browser, plain or for the weather', { skip: !cmake && 'needs CMake' }, () => {
+  const folder = mkdtempSync(join(tmpdir(), 'raysynapse-installed-')).replaceAll('\\', '/');
+  const consumer = fileURLToPath(new URL('../engine/device/tests/installed', import.meta.url));
+  const list = file => readFileSync(join(folder, file), 'utf8').split(/\r?\n/).filter(Boolean);
+  try {
+    // A package whose programs hold their own path, and the staging calls of the consumer. Nothing is compiled.
+    configure(join(folder, 'source'), '-DBROWSER=ON');
+    const sdk = folder + '/sdk/engine/device', stock = sdk + '/programs', staged = folder + '/staged';
+    mkdirSync(folder + '/sdk/engine', { recursive: true });
+    renameSync(join(folder, 'source', 'package'), sdk);
+    cpSync(new URL('../engine/device/shaders', import.meta.url), sdk + '/shaders', { recursive: true });
+    const inside = readdirSync(stock, { recursive: true }).map(name => name.replaceAll('\\', '/')).filter(name => name.endsWith('.wgsl'));
+    for (const name of inside) writeFileSync(join(stock, name), name);
+    writeFileSync(folder + '/sdk/RaySynapseConfig.cmake', `set(RaySynapse_DATA_DIR "${folder}/sdk")\nset(EMSCRIPTEN 1)\nunset(WIN32)
+add_library(RaySynapse::device INTERFACE IMPORTED)\ninclude("${sdk}/stock.cmake")\n`);
+    const set = spawnSync('cmake', ['-S', consumer, '-B', join(folder, 'consumer'), `-DRaySynapse_DIR=${folder}/sdk`,
+      `-DSLANGC=${process.execPath}`, `-DENGINE_NODE=${process.execPath}`], { encoding: 'utf8' });
+    assert.equal(set.status, 0, set.stderr);
+    // As the build copies them: the plain programs first, then the variants under the same names.
+    const variants = list('consumer/variants.txt'), script = readFileSync(join(consumer, 'check.cmake'), 'utf8');
+    mkdirSync(staged);
+    for (const [, names] of script.matchAll(/foreach\(name IN ITEMS ([^)]*)\)/g))
+      for (const name of names.split(/\s+/).filter(name => /^(grid-)?(material|physical|atmosphere|diffuse)-/.test(name))) writeFileSync(join(staged, name + '.wgsl'), name);
+    const plain = inside.filter(name => !name.includes('/') && !/^(fsr31|upscale)-/.test(name));
+    for (const name of plain) writeFileSync(join(staged, name), name);
+    const taken = variants.filter(path => path.startsWith(stock + '/')).map(path => basename(path));
+    for (const name of taken) writeFileSync(join(staged, name), 'air/' + name);
+    assert(taken.length > 60 && plain.length > taken.length + 200, `${taken.length} variants and ${plain.length} programs`);
+    const cameras = /set\(cameras ([^)]*)\)/.exec(script)[1].split(/\s+/).map(name => name + '.wgsl');
+    const packed = [...inside.filter(name => /^(fsr31|upscale)-/.test(name)), ...cameras];
+    writeFileSync(join(folder, 'shaders.json'), JSON.stringify(Object.fromEntries(packed.map(name => [name, '']))));
+    const check = (chosen = 'consumer/variants.txt') => {
+      const run = spawnSync('cmake', [`-Dstock=${stock}`, `-Dstaged=${staged}`, `-Dvariants=${folder}/${chosen}`,
+        `-Dupscaling=${folder}/shaders.json`, '-Dformat=wgsl', '-P', join(consumer, 'check.cmake')], { encoding: 'utf8' });
+      return run.status === 0 ? 'passed' : run.stderr.replace(/\s+/g, ' ');
+    };
+    assert.equal(check(), 'passed');
+    const kept = plain.find(name => !taken.includes(name));
+    for (const [name, wrong, source] of [[kept, 'another byte', kept], [taken[0], 'another byte', 'air/' + taken[0]], [taken[0], taken[0], 'air/' + taken[0]]]) {
+      const right = readFileSync(join(staged, name));
+      writeFileSync(join(staged, name), wrong);
+      assert(check().includes(`Staged program differs from package: ${stock}/${source}`), `${name}: ${check()}`);
+      writeFileSync(join(staged, name), right);
+    }
+    writeFileSync(join(folder, 'fewer.txt'), variants.filter(path => basename(path) !== taken[0]).join('\n'));
+    assert(check('fewer.txt').includes('The staging chose no variant for sky and weather: ' + taken[0]));
+    assert.equal(check(), 'passed');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

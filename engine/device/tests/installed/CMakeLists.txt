@@ -64,6 +64,9 @@ endif()
 if(EMSCRIPTEN)
     set(folder "${CMAKE_CURRENT_BINARY_DIR}/staging-shaders")
     set(format wgsl)
+    # A variant for sky and weather takes the name of the plain program here. The staging chooses them after this file.
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/variants.txt"
+        CONTENT "$<JOIN:$<TARGET_PROPERTY:staging-weather-cameras,FILES>,\n>\n")
 else()
     set(folder "$<TARGET_FILE_DIR:staging>/shaders")
     if(RaySynapse_DEVICE_BACKEND STREQUAL "Vulkan")
@@ -74,4 +77,4 @@ else()
 endif()
 add_custom_target(check-shaders ALL DEPENDS staging
     COMMAND "${CMAKE_COMMAND}" "-Dstock=${RaySynapse_DATA_DIR}/engine/device/programs"
-            "-Dstaged=${folder}" "-Dupscaling=$<TARGET_FILE_DIR:staging>/upscaling/shaders.json" "-Dformat=${format}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check.cmake" VERBATIM)
+            "-Dstaged=${folder}" "-Dvariants=${CMAKE_CURRENT_BINARY_DIR}/variants.txt" "-Dupscaling=$<TARGET_FILE_DIR:staging>/upscaling/shaders.json" "-Dformat=${format}" -P "${CMAKE_CURRENT_SOURCE_DIR}/check.cmake" VERBATIM)
