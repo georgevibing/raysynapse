@@ -20,7 +20,7 @@ namespace engine::gpu::d3d12 {
 // Effects that are written once, on Direct3D 12. All of them share one descriptor heap. Constants are root constants,
 // and kernels with the same shape share a root signature.
 class EffectContext {
-    static constexpr UINT CAPACITY = 4096;
+    static constexpr UINT CAPACITY = 1 << 16; // The clouds of one view take up to 3100.
     static constexpr auto MARKS = DXGI_FORMAT_D24_UNORM_S8_UINT;
     static constexpr auto READABLE =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -507,6 +507,14 @@ class EffectContext {
         for (UINT i = 0; i < MAPS; ++i)
             context.gpu->CreateShaderResourceView(image.resource.Get(), nullptr, scene.cpu(first + i));
     }
+    // Puts what a source reads into a heap of the caller. A source of nothing reads zeros.
+    void show(const Source& source, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
+        if (source.resource)
+            return read(*source.resource.Get(), source.format, rhi::Shape::flat, source.level, at);
+        D3D12_SHADER_RESOURCE_VIEW_DESC none{HDR_FORMAT, D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, {}};
+        none.Texture2D.MipLevels = 1;
+        context.gpu->CreateShaderResourceView(nullptr, &none, at);
+    }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         return {context.buffer(desc.bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
                                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)};
@@ -546,7 +554,7 @@ class EffectContext {
         if (!patched)
             return {block.upload, DXGI_FORMAT_UNKNOWN, block.place};
         if (!block.copy)
-            block.copy = context.buffer(block.stride, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Patched constants of an effect");
+            block.copy = context.buffer(block.stride + CONSTANT_REACH, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Patched constants of an effect");
         return {block.copy};
     }
     [[nodiscard]] static Source part(Source whole, UINT64 at, UINT64) {

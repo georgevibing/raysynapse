@@ -21,6 +21,8 @@
 
 namespace engine::webgpu {
 
+class EffectContext;
+
 struct OpenSkyPart {
     using Load = ComputePrograms::Load;
     using Inputs = gpu::detail::SkyWork::Inputs;
@@ -30,7 +32,7 @@ struct OpenSkyPart {
 
     virtual ~OpenSkyPart() = default;
     virtual void abandon() noexcept = 0;
-    virtual void create(const Device& device, const Load& load, const wgpu::BindGroupLayout& scene, std::initializer_list<unsigned> samples,
+    virtual void create(const Device& device, EffectContext& effects, const Load& load, const wgpu::BindGroupLayout& scene, std::initializer_list<unsigned> samples,
                         unsigned side, std::span<const std::uint16_t> local, bool backwards) = 0;
     [[nodiscard]] virtual const wgpu::TextureView& atlas() const = 0;
     [[nodiscard]] virtual const wgpu::Buffer& shares() const = 0;

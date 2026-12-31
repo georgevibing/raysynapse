@@ -7,14 +7,17 @@
 
 #include "../hud.hpp"
 #include "../passes/sky.hpp"
+#include "../passes/sky-graph.hpp"
+#include "effects.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
-#include "sky-graph.hpp"
 #include "timing.hpp"
 #include <array>
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <functional>
+#include <future>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -30,9 +33,10 @@ class OpenSkyPass {
 
     // `side`: texels along a tile of the atlas. `local`: the lower half of an atlas with a second one from
     // Quality::probeEnvironment, or empty. `backwards`: the scene has reversed depth.
-    void create(Context& context, const std::filesystem::path& directory, std::initializer_list<unsigned> samples, unsigned side,
+    void create(Context& context, EffectContext& shared, const std::filesystem::path& directory, std::initializer_list<unsigned> samples, unsigned side,
                 std::span<const std::uint16_t> local, bool backwards) {
         auto& gpu = *context.gpu.Get();
+        effects = &shared;
         work.tile = tile = side;
         bytes = 0;
         // Programs that read the sky by direction have the sampler that turns around first. The others have it second.
@@ -117,21 +121,23 @@ class OpenSkyPass {
         // The clouds over all that, and lightning over them.
         auto air = descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 8);
         air.Descriptor.RegisterSpace = 1;
-        const D3D12_DESCRIPTOR_RANGE layers{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 5, 1, 0, 0}, held{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 1, 0, 0};
+        const D3D12_DESCRIPTOR_RANGE clouded{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 5, 1, 0, 0}, held{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 1, 0, 0};
         const std::array lays{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2),
-                              descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 3), table(layers), air},
+                              descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 3), table(clouded), air},
             casts{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), reversed, descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2),
                   descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 3), table(held), descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3)};
         overRoot = signature(gpu, lays, samplers(true));
         boltRoot = signature(gpu, casts, samplers(true));
         covers = std::make_shared<Covers>();
-        cover = [to = covers, over = overRoot, bolt = boltRoot, counts = std::vector<unsigned>(samples), backwards](ID3D12Device& device, const std::filesystem::path& folder) {
+        cover = [to = covers, over = overRoot, bolt = boltRoot, counts = std::vector<unsigned>(samples), folder = directory, backwards](ID3D12Device& device) {
             makeCovers(device, folder, *over.Get(), *bolt.Get(), counts, backwards, *to);
         };
-        graph.create(context, directory, detail::clouds::programs, detail::CLOUD_GIVEN);
-        graph.give(detail::CLOUD_THROUGH, through.Get());
-        graph.give(detail::CLOUD_VIEW, view.Get());
-        graph.give(detail::CLOUD_HAZE, haze.Get());
+        for (const auto& program : detail::clouds::programs) // A game that forgot to stage them hears it now, not with its first cloud.
+            if (std::string name = std::string(program.name) + ".dxil"; !std::filesystem::exists(directory / name))
+                throw std::runtime_error("Missing or invalid DXIL file: " + name);
+        graph.give(detail::CLOUD_THROUGH, {through});
+        graph.give(detail::CLOUD_VIEW, {view});
+        graph.give(detail::CLOUD_HAZE, {haze});
         work.clouds = detail::CloudWork(1 + unsigned(maxTargets));
         work.track = detail::SkyTrack(1 + unsigned(maxTargets));
         blank = first = true;
@@ -157,7 +163,7 @@ class OpenSkyPass {
     [[nodiscard]] detail::FlashHead strike() const { return detail::flashHead(work.clouds.lightning); }
     // The map of what the clouds leave of the sun, as fog.slang reads it, or nothing without clouds. Compute programs
     // and copies can read it after encode().
-    [[nodiscard]] ID3D12Resource* shadow() const { return work.clouds.on ? &graph.resource(detail::CLOUD_SHADOW) : nullptr; }
+    [[nodiscard]] ID3D12Resource* shadow() const { return work.clouds.on ? graph.buffer(detail::CLOUD_SHADOW).resource.Get() : nullptr; }
     // This view has clouds of its own, which over() draws after its surfaces.
     [[nodiscard]] bool marched() const { return work.clouds.marched; }
     [[nodiscard]] glm::vec2 carried() const { return work.clouds.carried(); }
@@ -166,7 +172,7 @@ class OpenSkyPass {
     // Clouds are wanted, and what draws them is still on its way.
     [[nodiscard]] bool waits() const { return work.waits(); }
     [[nodiscard]] bool arrives(unsigned slot) const { return work.clouds.arrives(slot); }
-    [[nodiscard]] std::string fault() const { return waits() ? graph.fault() : std::string(); }
+    [[nodiscard]] std::string fault() const { return !waits() ? std::string() : graph.fault().empty() ? why : graph.fault(); }
     [[nodiscard]] unsigned age() const { return work.track.age(); }
     using CloudInputs = upscaling::CloudInputs<ID3D12Resource*, GpuAddress>;
     [[nodiscard]] CloudInputs cloudInputs() const {
@@ -176,20 +182,20 @@ class OpenSkyPass {
         in.active = true; in.sky = frames; in.high = &c.highConstants; in.used = glm::vec2(c.over.used);
         const std::array<std::uint32_t, CloudInputs::count> ids{c.high, detail::HIGH_AIR, detail::HIGH_FIBRES,
             detail::HIGH_CELLS, detail::HIGH_WIDE, detail::HIGH_OPTICS};
-        for (unsigned i = 0; i != ids.size(); ++i) in.images[i] = &graph.resource(ids[i]);
+        for (unsigned i = 0; i != ids.size(); ++i) in.images[i] = graph.image(ids[i]).resource.Get();
         return in;
     }
     void release(unsigned slot) {
         work.release(slot);
+        graph.release(slot);
     }
 
     // What this frame of a view has to do. After it scale() is known, and encode() must follow.
     void plan(Context& context, unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
         before.work = work, before.galaxy = galaxy, before.size = galaxySize, before.newest = newest, before.blank = blank, before.first = first;
-        graph.next();
-        schedule.plan(work, slot, sky, camera, in, newest, blank, [&] {
-            return graph.want(context, cover);
-        });
+        graph.next(*effects);
+        current = slot;
+        schedule.plan(work, slot, sky, camera, in, newest, blank, [&] { return want(context); });
     }
 
     // The frame of plan() never reached the graphics card, and nothing is on its way any more. The sky goes on from the one before.
@@ -279,13 +285,17 @@ class OpenSkyPass {
         }
         newest = schedule.newest();
         const auto& clouds = work.clouds;
-        graph.give(detail::CLOUD_AGAIN, again[newest].Get());
-        graph.begin(context, clouds.items, clouds.list, clouds.on ? 5 : 0, owner); // Tables for the view, its mirrors, what lies over it and lightning.
+        graph.give(detail::CLOUD_AGAIN, {again[newest]});
+        graph.begin(*effects, current, clouds.items, clouds.list);
+        board = &boards[owner], drawn = 0;
+        if (clouds.on && !board->count())
+            board->create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, DRAWS * SRVS);
         if (!clouds.list.before.empty()) { // The maps are made before there is anything to show.
-            graph.run(context, list, clouds.list.before, "Clouds and their light");
+            EffectContext::Recorder recorder(list, *effects);
+            graph.run(*effects, recorder, clouds.list.before, "Clouds and their light");
             with(false);
         } else if (!clouds.on && !clouds.items[detail::CLOUD_WHOLE].wanted()) {
-            seen = {}; // No frame has read these for a long time.
+            followed = {}; // No frame has read these for a long time.
         }
         // Buffers are back in the common state at the start of each list.
         constexpr auto common = D3D12_RESOURCE_STATE_COMMON, compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -373,17 +383,16 @@ class OpenSkyPass {
     // After the opaque draws, with the targets of the scene set. `frame`: the constants of the scene. The caller binds
     // its own heap and root signature again. `plain`: a view that has no clouds of its own, such as the one in a mirror,
     // shows those of the whole sky.
-    void draw(Context& context, List& list, GpuAddress frame, unsigned samples, bool reversed, bool plain) {
+    void draw(List& list, GpuAddress frame, unsigned samples, bool reversed, bool plain) {
         const auto& clouds = work.clouds;
         const bool own = clouds.on && clouds.own && !plain;
-        ID3D12DescriptorHeap* heaps[] = {own ? graph.heap() : heap.get()};
+        ID3D12DescriptorHeap* heaps[] = {own ? board->get() : heap.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(pictureRoot.Get());
         list.SetGraphicsRootConstantBufferView(0, frame);
         list.SetGraphicsRoot32BitConstant(1, reversed, 0);
         list.SetGraphicsRootConstantBufferView(2, frames);
-        list.SetGraphicsRootDescriptorTable(3, own ? graph.seen(context, {detail::CLOUD_THROUGH, detail::CLOUD_VIEW, detail::CLOUD_HAZE, detail::CLOUD_GALAXY,
-                                                                          clouds.high, clouds.shafts})
+        list.SetGraphicsRootDescriptorTable(3, own ? seen({{through}, {view}, {haze}, {galaxy}, cloud(clouds.high), cloud(clouds.shafts)})
                                                    : heap.gpu((galaxy ? NIGHT : DAY) * PER_TABLE));
         list.SetGraphicsRootConstantBufferView(4, frames + OVER);
         list.SetPipelineState(paints[samples == 4].Get());
@@ -393,7 +402,7 @@ class OpenSkyPass {
             list.DrawInstanced(3, work.stars, 0, 0);
         }
         if (clouds.on && !own) {
-            layer(list, frame, 0, reversed, graph.seen(context, {clouds.whole[0], clouds.whole[1]}));
+            layer(list, frame, 0, reversed, seen({cloud(clouds.whole[0]), cloud(clouds.whole[1])}));
             list.SetPipelineState(covers->wholes[samples == 4].Get());
             list.DrawInstanced(3, 1, 0, 0);
         }
@@ -410,11 +419,8 @@ class OpenSkyPass {
     void over(Context& context, List& list, const Scene& scene, const void* owner) {
         const auto& clouds = work.clouds;
         const bool many = scene.samples == 4;
-        D3D12_SHADER_RESOURCE_VIEW_DESC z{DXGI_FORMAT_R32_FLOAT, many ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D,
-                                          D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, {}};
-        if (!many)
-            z.Texture2D.MipLevels = 1;
-        graph.give(detail::CLOUD_DEPTH, scene.depth, &z);
+        const auto z = EffectContext::depth(*scene.depth);
+        graph.give(detail::CLOUD_DEPTH, z);
         auto& surfaces = depths[owner];
         if (!surfaces.count())
             surfaces.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
@@ -423,15 +429,18 @@ class OpenSkyPass {
         context.gpu->CreateDepthStencilView(scene.depth, &dsv, surfaces.cpu(0));
         constexpr auto reads = READS | D3D12_RESOURCE_STATE_DEPTH_READ;
         transition(list, *scene.depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, reads);
-        graph.run(context, list, clouds.list.after, "Clouds");
+        {
+            EffectContext::Recorder recorder(list, *effects);
+            graph.run(*effects, recorder, clouds.list.after, "Clouds");
+        }
         const TimedPass pass(list, "Clouds over the view");
-        ID3D12DescriptorHeap* heaps[] = {graph.heap()};
+        ID3D12DescriptorHeap* heaps[] = {board->get()};
         list.SetDescriptorHeaps(1, heaps);
         const auto tested = surfaces.cpu(0);
         list.OMSetRenderTargets(UINT(scene.colors.size()), scene.colors.data(), FALSE, &tested);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         layer(list, scene.frame, scene.air, scene.reversed,
-              graph.seen(context, {clouds.picture[0], clouds.distances[0], detail::CLOUD_DEPTH, clouds.picture[1], clouds.distances[1]}));
+              seen({cloud(clouds.picture[0]), cloud(clouds.distances[0]), z, cloud(clouds.picture[1]), cloud(clouds.distances[1])}));
         for (const auto* program : {&covers->planes, &covers->nears}) {
             list.SetPipelineState((*program)[many].Get());
             list.DrawInstanced(3, 1, 0, 0);
@@ -453,7 +462,7 @@ class OpenSkyPass {
             list.SetGraphicsRoot32BitConstant(1, scene.reversed, 0);
             list.SetGraphicsRootConstantBufferView(2, frames);
             list.SetGraphicsRootConstantBufferView(3, frames + OVER);
-            list.SetGraphicsRootDescriptorTable(4, graph.seen(context, {clouds.picture[clouds.flashes], clouds.distances[clouds.flashes]}));
+            list.SetGraphicsRootDescriptorTable(4, seen({cloud(clouds.picture[clouds.flashes]), cloud(clouds.distances[clouds.flashes])}));
             list.SetGraphicsRootShaderResourceView(5, pieces->GetGPUVirtualAddress());
             list.DrawInstanced(6, UINT(clouds.bolts.size()), 0, 0);
         }
@@ -461,6 +470,34 @@ class OpenSkyPass {
     }
 
   private:
+    // The programs of the clouds and what draws them, made beside the frames the first time that something needs them.
+    [[nodiscard]] bool want(Context& context) {
+        if (cover)
+            coming = std::async(std::launch::async, [device = context.gpu, make = std::exchange(cover, nullptr)] {
+                try {
+                    make(*device.Get());
+                } catch (const std::exception& e) { // The sky goes on without them and says why.
+                    return std::string(e.what());
+                }
+                return std::string();
+            });
+        const bool made = graph.want(*effects);
+        if (coming.valid() && coming.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            why = coming.get();
+            context.diagnostics();
+        }
+        return made && !coming.valid() && why.empty();
+    }
+    [[nodiscard]] EffectContext::Source cloud(std::uint32_t id) const { return graph.source(*effects, id); }
+    // A table for a draw of this view: its first descriptors read these. No list that is on its way reads it.
+    [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE seen(std::initializer_list<EffectContext::Source> each) {
+        if (drawn == DRAWS)
+            throw std::logic_error("The sky has no room for another table of descriptors");
+        const UINT at = drawn++ * SRVS;
+        for (UINT i = 0; i < SRVS; ++i)
+            effects->show(i < each.size() ? each.begin()[i] : EffectContext::Source(), board->cpu(at + i));
+        return board->gpu(at);
+    }
     // Adds to what is there and leaves the motion alone.
     static void adding(D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
         desc.BlendState.IndependentBlendEnable = TRUE;
@@ -528,12 +565,13 @@ class OpenSkyPass {
                           WHOLES = 4, WHOLE = GALAXY + 1, SMALLER = WHOLE + 2 * WHOLES, TILE = SMALLER + detail::skyCubeLevels - 1, LOBES = TILE + 3,
                           BLEND = LOBES + 1, SHINE = BLEND + 9, DAY = SHINE + 1, NIGHT = DAY + 1, TABLES = NIGHT + 1;
     static constexpr UINT SRVS = 6, UAVS = 2, PER_TABLE = SRVS + UAVS;
+    static constexpr UINT DRAWS = 5; // Tables for the view, its mirrors, what lies over it and lightning.
     static constexpr UINT64 STEP = 256, STEPS = (sizeof(detail::SkyFrame) + 255) / 256 * 256, // Where the steps begin.
         OVER = STEPS + STEP * detail::SkyWork::STEPS;
 
     // Without `air` the programs that read it must not run.
     void layer(List& list, GpuAddress frame, GpuAddress air, bool reversed, D3D12_GPU_DESCRIPTOR_HANDLE pictures) const {
-        ID3D12DescriptorHeap* heaps[] = {graph.heap()};
+        ID3D12DescriptorHeap* heaps[] = {board->get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(overRoot.Get());
         list.SetGraphicsRootConstantBufferView(0, frame);
@@ -546,13 +584,13 @@ class OpenSkyPass {
     // The tables of the whole sky with each of the three pictures of the clouds, and the one before it, from which it takes over.
     // All three are made together, so no table that a frame may still read is written later.
     void follow(Context& context) {
-        const auto picture = [&](UINT i) { return &graph.resource(detail::CLOUD_WHOLE + i); };
-        if (seen[0].Get() == picture(0))
+        const auto picture = [&](UINT i) { return graph.image(detail::CLOUD_WHOLE + i).resource.Get(); };
+        if (followed[0].Get() == picture(0))
             return;
-        if (seen[0])
+        if (followed[0])
             context.drain();
         for (UINT i = 0; i < 3; ++i) {
-            seen[i] = picture(i);
+            followed[i] = picture(i);
             for (const UINT night : {0u, WHOLES}) {
                 context.gpu->CreateShaderResourceView(picture(i), nullptr, heap.cpu((WHOLE + night + 1 + i) * PER_TABLE + 3));
                 context.gpu->CreateShaderResourceView(picture((i + 2) % 3), nullptr, heap.cpu((WHOLE + night + 1 + i) * PER_TABLE + 4));
@@ -567,7 +605,6 @@ class OpenSkyPass {
         gpu.CreateShaderResourceView(galaxy.Get(), nullptr, heap.cpu(NIGHT * PER_TABLE + 3));
         for (UINT i = 0; i < WHOLES; ++i)
             gpu.CreateShaderResourceView(galaxy.Get(), nullptr, heap.cpu((WHOLE + WHOLES + i) * PER_TABLE + 5));
-        graph.give(detail::CLOUD_GALAXY, galaxy.Get());
     }
 
     // Nothing here is ever made again, so each table is written once. Only that of the far air follows its volume.
@@ -614,7 +651,7 @@ class OpenSkyPass {
             read(at, {view.Get(), haze.Get(), through.Get()});
             writeLevel(at, 0);
         }
-        seen = {};
+        followed = {};
         for (UINT level = 1; level < detail::skyCubeLevels; ++level) {
             readLevel(SMALLER + level - 1, level - 1);
             writeLevel(SMALLER + level - 1, level);
@@ -666,9 +703,15 @@ class OpenSkyPass {
     } runs;
     std::array<Pipeline, 2> paints, stars; // For 1 and 4 samples.
     std::shared_ptr<Covers> covers;
-    SkyGraph::More cover; // Makes them.
-    SkyGraph graph; // The clouds.
-    std::array<Resource, 3> seen; // Pictures of the clouds in the tables of the whole sky.
+    std::function<void(ID3D12Device&)> cover; // Makes them, once.
+    std::future<std::string> coming;          // Says what went wrong.
+    std::string why;                          // They never come.
+    EffectContext* effects = nullptr;
+    passes::sky::Graph<EffectContext> graph{detail::clouds::programs, detail::CLOUD_GIVEN};
+    std::unordered_map<const void*, Descriptors> boards; // What the draws of a command slot read.
+    Descriptors* board = nullptr;                        // The one that records.
+    UINT drawn = 0;                                       // Tables of it that have been used.
+    std::array<Resource, 3> followed; // Pictures of the clouds in the tables of the whole sky.
     std::unordered_map<const void*, Descriptors> depths;
     Descriptors heap;
     Resource through, view, haze, whole, shown, galaxy, lobes, distant;
@@ -682,7 +725,7 @@ class OpenSkyPass {
     passes::sky::Schedule schedule;
     GpuAddress frames = 0; // The constants of the view being recorded.
     std::uint64_t bytes = 0;
-    unsigned tile = 0, newest = 0;
+    unsigned tile = 0, newest = 0, current = 0; // The last one: the view of this frame.
     bool blank = false; // The atlases have no table yet.
     bool first = false; // Repeated scattering has never been worked out.
     struct {

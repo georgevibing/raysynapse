@@ -7,9 +7,11 @@
 #include "../upscaling/cloud-inputs.hpp"
 
 namespace engine::gpu::vk {
+class EffectContext;
+
 class OpenSkyPass {
   public:
-    OpenSkyPass(Context&, const Config&, const Quality&, VkRenderPass scenePass, VkDescriptorSetLayout scene);
+    OpenSkyPass(Context&, EffectContext&, const Config&, const Quality&, VkRenderPass scenePass, VkDescriptorSetLayout scene);
     ~OpenSkyPass();
     // Same device and sky, new raster attachments. Requires an idle queue.
     void retain(OpenSkyPass& previous) noexcept;

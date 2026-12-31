@@ -1481,7 +1481,7 @@ struct Pipeline::Impl {
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, heap.cpu(RESERVED));
             if (quality.openSky) {
                 const auto* local = quality.probeEnvironment;
-                openSky.create(context, config.shaderDirectory,
+                openSky.create(context, shared(), config.shaderDirectory,
                                alternate ? std::initializer_list<unsigned>{quality.sceneSamples, alternate->profile.sceneSamples}
                                          : std::initializer_list<unsigned>{quality.sceneSamples},
                                local ? materials::ibl::tileSize(local->width, local->height) : detail::skyTile,
@@ -3540,7 +3540,7 @@ struct Pipeline::Impl {
         // `constants`: those of the view that the targets belong to.
         const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants, bool mirrored) {
             if (opened) {
-                openSky.draw(context, list, constants, samples, reverse, mirrored);
+                openSky.draw(list, constants, samples, reverse, mirrored);
                 rebind();
             } else {
                 d3d12::EffectContext::Scene behind{list, DRAW, MATERIAL, active.gpu(skyMaps)};

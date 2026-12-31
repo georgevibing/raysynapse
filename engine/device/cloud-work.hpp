@@ -86,7 +86,7 @@ inline glm::vec4 cloudDepth(const glm::mat4& vp, glm::vec3 eye, glm::vec3 forwar
 
 // Images and buffers. The first ones belong to others.
 enum CloudItem : std::uint32_t {
-    CLOUD_THROUGH, CLOUD_AGAIN, CLOUD_VIEW, CLOUD_HAZE, CLOUD_GALAXY, CLOUD_DEPTH, CLOUD_GIVEN,
+    CLOUD_THROUGH, CLOUD_AGAIN, CLOUD_VIEW, CLOUD_HAZE, CLOUD_DEPTH, CLOUD_GIVEN,
     CLOUD_NOTHING = CLOUD_GIVEN, // One texel of zeros, for a picture that is not there.
     CLOUD_NOISE, CLOUD_NOISE_WORK, CLOUD_STORMS, CLOUD_STORMS_MORE, CLOUD_HIGH, CLOUD_MAP, CLOUD_SKYLIGHT, CLOUD_SHADOW,
     CLOUD_NEAR, CLOUD_FAR = CLOUD_NEAR + 2, CLOUD_DEPTHS = CLOUD_FAR + 2, // Two of each, see CloudWork::Maps.

@@ -233,7 +233,7 @@ if(BUILD_TESTING)
     add_executable(engine-field-schedule-tests device/passes/field.cpp device/graph/plan.cpp device/rhi/compute.cpp
                    device/tests/passes/field-tests.cpp)
     target_link_libraries(engine-field-schedule-tests PRIVATE engine::render)
-    foreach(family IN ITEMS sky volume weather mixed lighting rays transparency temporal reconstruction output view-plan scene-draws)
+    foreach(family IN ITEMS sky sky-graph volume weather mixed lighting rays transparency temporal reconstruction output view-plan scene-draws)
         add_executable(engine-${family}-schedule-tests device/tests/passes/${family}-tests.cpp)
         target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::render)
     endforeach()
@@ -271,7 +271,7 @@ if(BUILD_TESTING)
                           engine-rhi-storage-tests engine-rhi-recording-tests engine-rhi-address-tests engine-render-graph-tests engine-marker-tests
                           engine-focus-schedule-tests engine-field-schedule-tests engine-forward-schedule-tests
                           engine-particle-schedule-tests engine-stream-schedule-tests engine-visibility-schedule-tests
-                          engine-sky-schedule-tests engine-volume-schedule-tests engine-weather-schedule-tests
+                          engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-volume-schedule-tests engine-weather-schedule-tests
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests
                           engine-output-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 #include "cloud-layer.hpp"
-#include "sky-graph.hpp"
 
 namespace engine::gpu::vk {
 namespace {
@@ -139,12 +138,13 @@ CloudLayer::CloudLayer(Context& ctx, const Config& config, VkRenderPass scenePas
     : state(std::make_unique<State>(ctx, config, scenePass, scene, samples, reversed, sky, over, smooth)) {}
 CloudLayer::~CloudLayer() = default;
 
-void CloudLayer::prepare(const detail::CloudWork& clouds, const SkyGraph& graph, const Image& color,
-                         const Image& motion, const Image& depth) {
+void CloudLayer::prepare(const detail::CloudWork& clouds, const CloudGraph& graph, EffectContext& effects,
+                         const Image& color, const Image& motion, const Image& depth) {
     auto& p = *state;
+    const auto view = [&](uint32_t id) { return graph.source(effects, id).view; };
     const auto d = p.context.device;
-    bindTexture(d, p.sky.set, 2, graph.view(clouds.whole[0]));
-    bindTexture(d, p.sky.set, 3, graph.view(clouds.whole[1]));
+    bindTexture(d, p.sky.set, 2, view(clouds.whole[0]));
+    bindTexture(d, p.sky.set, 3, view(clouds.whole[1]));
     if (clouds.mayFlash && !p.pieces.buffer)
         p.pieces = Buffer(p.context, detail::boltMost * sizeof(detail::BoltPiece),
                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -152,8 +152,8 @@ void CloudLayer::prepare(const detail::CloudWork& clouds, const SkyGraph& graph,
         return;
     p.frame = framebuffer(d, p.overlay, color.extent, std::array{color.view, motion.view, depth.view});
     for (unsigned i = 0; i < 2; ++i) {
-        bindTexture(d, p.rays.set, 2 + i * 4, graph.view(clouds.picture[i]));
-        bindTexture(d, p.rays.set, 3 + i * 4, graph.view(clouds.distances[i]));
+        bindTexture(d, p.rays.set, 2 + i * 4, view(clouds.picture[i]));
+        bindTexture(d, p.rays.set, 3 + i * 4, view(clouds.distances[i]));
     }
     const VkDescriptorImageInfo info{VK_NULL_HANDLE, depth.view, readDepth};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -167,8 +167,8 @@ void CloudLayer::prepare(const detail::CloudWork& clouds, const SkyGraph& graph,
         const auto bytes = std::as_bytes(std::span(clouds.bolts));
         p.pieces.write(bytes.data(), bytes.size());
         bindBuffer(d, p.bolts.set, 4, storage, p.pieces);
-        bindTexture(d, p.bolts.set, 2, graph.view(clouds.picture[clouds.flashes]));
-        bindTexture(d, p.bolts.set, 3, graph.view(clouds.distances[clouds.flashes]));
+        bindTexture(d, p.bolts.set, 2, view(clouds.picture[clouds.flashes]));
+        bindTexture(d, p.bolts.set, 3, view(clouds.distances[clouds.flashes]));
     }
 }
 

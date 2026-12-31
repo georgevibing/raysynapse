@@ -71,6 +71,7 @@ const owners = new Map([
   ['engine/device/passes/fog-volume.hpp', 'Fog'],
   ['engine/device/passes/ambient-occlusion.hpp', 'Ambient occlusion'],
   ['engine/device/passes/weather.hpp', 'Weather'],
+  ['engine/device/passes/sky-graph.hpp', 'Sky passes'],
 ]);
 const device = 'engine/device/';
 const tests = /(?:^|\/)tests\/|(?:^|[./_-])tests?\.\w+$/;

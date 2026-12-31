@@ -5,11 +5,12 @@
 // docs/open-sky.md.
 
 #include "compute.hpp"
+#include "effects.hpp"
 #include "parts.hpp"
 #include "scene-pass.hpp"
-#include "sky-graph.hpp"
 #include "../hud.hpp"
 #include "../passes/sky.hpp"
+#include "../passes/sky-graph.hpp"
 #include "timing.hpp"
 #include <array>
 #include <vector>
@@ -20,10 +21,11 @@ class OpenSkyPass final : public OpenSkyPart {
   public:
     // `side`: texels along a tile of the atlas. `local`: the lower half of an atlas with a second one from
     // Quality::probeEnvironment, or empty. `backwards`: the scene has reversed depth.
-    void create(const Device& device, const Load& load, const wgpu::BindGroupLayout& scene, std::initializer_list<unsigned> samples,
+    void create(const Device& device, EffectContext& shared, const Load& load, const wgpu::BindGroupLayout& scene, std::initializer_list<unsigned> samples,
                 unsigned side, std::span<const std::uint16_t> local, bool backwards) override {
         using namespace wgpu;
         gpu = device;
+        effects = &shared;
         work.tile = tile = side;
         programs.begin(device, false);
         bytes = 0;
@@ -147,10 +149,10 @@ class OpenSkyPass final : public OpenSkyPart {
         noDepth[0] = flat(1);
         noDepth[1] = flat(4);
         layouts = scene, counts.assign(samples.begin(), samples.end()), reversed_ = backwards;
-        graph.create(device, load, gpu::detail::clouds::programs, gpu::detail::CLOUD_GIVEN);
-        graph.give(gpu::detail::CLOUD_THROUGH, through);
-        graph.give(gpu::detail::CLOUD_VIEW, view);
-        graph.give(gpu::detail::CLOUD_HAZE, haze);
+        graph.give(gpu::detail::CLOUD_THROUGH, {.view = through});
+        graph.give(gpu::detail::CLOUD_VIEW, {.view = view});
+        graph.give(gpu::detail::CLOUD_HAZE, {.view = haze});
+        later = load;
         work.clouds = gpu::detail::CloudWork(1 + unsigned(gpu::maxTargets));
         work.track = gpu::detail::SkyTrack(1 + unsigned(gpu::maxTargets));
         blank = true;
@@ -170,7 +172,7 @@ class OpenSkyPass final : public OpenSkyPart {
     // The channel of a bolt below the cloud.
     [[nodiscard]] gpu::detail::FlashHead strike() const override { return flashHead(work.clouds.lightning); }
     // The map of what the clouds leave of the sun, as fog.slang reads it, or nothing without clouds.
-    [[nodiscard]] wgpu::Buffer shadow() const override { return work.clouds.on ? graph.buffer(gpu::detail::CLOUD_SHADOW) : wgpu::Buffer{}; }
+    [[nodiscard]] wgpu::Buffer shadow() const override { return work.clouds.on ? graph.buffer(gpu::detail::CLOUD_SHADOW).buffer : wgpu::Buffer{}; }
     // This view has clouds of its own, which over() draws after its surfaces.
     [[nodiscard]] bool marched() const override { return work.clouds.marched; }
     [[nodiscard]] glm::vec2 carried() const override { return work.clouds.carried(); }
@@ -179,7 +181,7 @@ class OpenSkyPass final : public OpenSkyPart {
     // Clouds are wanted, and what draws them is still on its way.
     [[nodiscard]] bool waits() const override { return work.waits(); }
     [[nodiscard]] bool arrives(unsigned slot) const override { return recovery.arrives(slot) || work.clouds.arrives(slot); }
-    [[nodiscard]] std::string fault() const override { return waits() ? graph.fault() : std::string(); }
+    [[nodiscard]] std::string fault() const override { return !waits() ? std::string() : graph.fault().empty() ? overlay.fault() + why : graph.fault(); }
     [[nodiscard]] unsigned age() const override { return recovery.rebuild ? 0 : work.track.age(); }
     [[nodiscard]] CloudInputs cloudInputs() const override {
         const auto& c = work.clouds;
@@ -188,7 +190,7 @@ class OpenSkyPass final : public OpenSkyPart {
         in.active = true; in.sky = frames; in.high = &c.highConstants; in.used = glm::vec2(c.over.used);
         const std::array<std::uint32_t, CloudInputs::count> ids{c.high, gpu::detail::HIGH_AIR, gpu::detail::HIGH_FIBRES,
             gpu::detail::HIGH_CELLS, gpu::detail::HIGH_WIDE, gpu::detail::HIGH_OPTICS};
-        for (unsigned i = 0; i != ids.size(); ++i) in.images[i] = graph.view(ids[i]);
+        for (unsigned i = 0; i != ids.size(); ++i) in.images[i] = cloud(ids[i]);
         return in;
     }
     // No allocation on the exception path. The next view rebuilds the
@@ -196,13 +198,29 @@ class OpenSkyPass final : public OpenSkyPart {
     void abandon() noexcept override { recovery.abandon(); }
     void release(unsigned slot) override {
         work.release(slot);
+        graph.release(slot);
     }
 
     // What this frame of a view has to do. After it scale() is known, and encode() must follow.
     void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) override {
+        if (recovery.rebuild)
+            graph.lost();
+        else
+            graph.next(*effects);
+        current = slot;
         recovery.prepare(slot, work, in, newest, blank);
         schedule.plan(work, slot, sky, camera, in, newest, blank, [&] {
-            return graph.want([this](ComputePrograms& to, const Load& load) { covers(to, load); });
+            if (later) { // The browser compiles all of them beside the frames.
+                overlay.begin(gpu, true);
+                try {
+                    covers(overlay, later);
+                } catch (const std::exception& e) { // The sky goes on without them and says why.
+                    why = e.what();
+                }
+                later = nullptr;
+            }
+            const bool made = graph.want(*effects);
+            return made && why.empty() && overlay.arrived();
         });
     }
     // First in the frame of a view: whatever else reads the light of the sky comes after it.
@@ -243,8 +261,8 @@ class OpenSkyPass final : public OpenSkyPart {
         }
         newest = schedule.newest();
         const auto& clouds = work.clouds;
-        graph.give(gpu::detail::CLOUD_AGAIN, again[newest]);
-        graph.begin(queue, clouds.items, clouds.list);
+        graph.give(gpu::detail::CLOUD_AGAIN, {.view = again[newest]});
+        graph.begin(*effects, current, clouds.items, clouds.list);
         if (clouds.on)
             queue.WriteBuffer(overs, 0, &clouds.over, sizeof(clouds.over));
         if (clouds.mayFlash && !pieces) { // Before the first bolt, which must not wait.
@@ -254,7 +272,8 @@ class OpenSkyPass final : public OpenSkyPart {
         }
         if (!clouds.list.before.empty()) { // The maps are made before there is anything to show.
             pass.End();
-            graph.run(encoder, clouds.list.before, "Clouds and their light");
+            EffectContext::Recorder recorder(encoder);
+            graph.run(*effects, recorder, clouds.list.before, "Clouds and their light");
             pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Light of the open sky"});
         }
         std::array<std::byte, STRIDE * STEPS> blocks{};
@@ -278,8 +297,8 @@ class OpenSkyPass final : public OpenSkyPart {
             case Light::whole: {
                 const wgpu::BindGroupEntry rest{.binding = 6, .buffer = steps, .size = sizeof(gpu::detail::SkyLightStep)};
                 step(runs.whole, programs.group(kinds.whole, {place(0, frames), smoothly, turning, place(3, view), place(4, haze), place(5, through), rest,
-                                                              place(7, clouds.on ? graph.view(clouds.whole[1]) : none), place(8, levels[0]),
-                                                              place(9, clouds.on ? graph.view(clouds.whole[0]) : none), place(10, galaxy)}),
+                                                              place(7, clouds.on ? cloud(clouds.whole[1]) : none), place(8, levels[0]),
+                                                              place(9, clouds.on ? cloud(clouds.whole[0]) : none), place(10, galaxy)}),
                      op.snapshot, op.groups);
                 break;
             }
@@ -322,7 +341,7 @@ class OpenSkyPass final : public OpenSkyPart {
         const auto& clouds = work.clouds;
         const bool own = clouds.on && clouds.own && !plain;
         pass.SetPipeline(paints[samples == 4]);
-        pass.SetBindGroup(1, own ? seen(graph.view(clouds.high), graph.view(clouds.shafts)) : group);
+        pass.SetBindGroup(1, own ? seen(cloud(clouds.high), cloud(clouds.shafts)) : group);
         pass.Draw(3, 1, reversed ? 3 : 0);
         if (work.stars) {
             pass.SetPipeline(stars[samples == 4]);
@@ -330,7 +349,7 @@ class OpenSkyPass final : public OpenSkyPart {
         }
         if (clouds.on && !own) {
             pass.SetPipeline(wholes[samples == 4]);
-            pass.SetBindGroup(1, layer(cover[samples == 4], graph.view(clouds.whole[0]), graph.view(clouds.whole[1]), noDepth[samples == 4]));
+            pass.SetBindGroup(1, layer(cover[samples == 4], cloud(clouds.whole[0]), cloud(clouds.whole[1]), noDepth[samples == 4]));
             pass.Draw(3, 1, reversed ? 3 : 0);
         }
     }
@@ -338,8 +357,9 @@ class OpenSkyPass final : public OpenSkyPart {
     void over(const wgpu::CommandEncoder& encoder, const wgpu::BindGroup& scene, const wgpu::TextureView& colour, const wgpu::TextureView& motion,
               const wgpu::TextureView& depth, glm::uvec2 size, unsigned samples, bool reversed) override {
         const auto& clouds = work.clouds;
-        graph.give(gpu::detail::CLOUD_DEPTH, depth);
-        graph.run(encoder, clouds.list.after, "Clouds");
+        graph.give(gpu::detail::CLOUD_DEPTH, {.view = depth});
+        EffectContext::Recorder recorder(encoder);
+        graph.run(*effects, recorder, clouds.list.after, "Clouds");
         std::array colors{attachment(colour, true), attachment(motion, true)};
         const wgpu::RenderPassDepthStencilAttachment surfaces{.view = depth, .depthClearValue = 0, .depthReadOnly = true}; // The value is unused, but must be finite.
         const wgpu::RenderPassDescriptor desc{.label = "Clouds over the view", .colorAttachmentCount = colors.size(), .colorAttachments = colors.data(),
@@ -347,8 +367,8 @@ class OpenSkyPass final : public OpenSkyPart {
         auto pass = beginPass(encoder, desc);
         pass.SetViewport(0, 0, float(size.x), float(size.y), 0, 1);
         pass.SetBindGroup(0, scene);
-        const std::array next{place(6, graph.view(clouds.picture[1])), place(7, graph.view(clouds.distances[1]))};
-        pass.SetBindGroup(1, layer(rays[samples == 4], graph.view(clouds.picture[0]), graph.view(clouds.distances[0]), depth, next));
+        const std::array next{place(6, cloud(clouds.picture[1])), place(7, cloud(clouds.distances[1]))};
+        pass.SetBindGroup(1, layer(rays[samples == 4], cloud(clouds.picture[0]), cloud(clouds.distances[0]), depth, next));
         for (const auto* program : {&planes, &nears}) {
             pass.SetPipeline((*program)[samples == 4]);
             pass.Draw(3, 1, reversed ? 3 : 0);
@@ -356,7 +376,7 @@ class OpenSkyPass final : public OpenSkyPart {
         if (!clouds.bolts.empty()) {
             const auto held = std::as_bytes(std::span(clouds.bolts));
             gpu.GetQueue().WriteBuffer(pieces, 0, held.data(), held.size());
-            const std::array bound{place(0, frames), wgpu::BindGroupEntry{.binding = 1, .sampler = smooth}, place(2, graph.view(clouds.picture[clouds.flashes])), place(3, graph.view(clouds.distances[clouds.flashes])),
+            const std::array bound{place(0, frames), wgpu::BindGroupEntry{.binding = 1, .sampler = smooth}, place(2, cloud(clouds.picture[clouds.flashes])), place(3, cloud(clouds.distances[clouds.flashes])),
                                    place(4, pieces), place(5, overs)};
             const wgpu::BindGroupDescriptor lit{.label = "Lightning", .layout = channels, .entryCount = bound.size(), .entries = bound.data()};
             pass.SetPipeline(flashes[samples == 4]);
@@ -367,6 +387,7 @@ class OpenSkyPass final : public OpenSkyPart {
     }
 
   private:
+    [[nodiscard]] wgpu::TextureView cloud(std::uint32_t id) const { return graph.source(*effects, id).view; }
     static wgpu::BindGroupLayoutEntry constant(unsigned id, bool moves = false, wgpu::ShaderStage stage = wgpu::ShaderStage::Compute) {
         return wgpu::BindGroupLayoutEntry{.binding = id, .visibility = stage, .buffer = {.type = wgpu::BufferBindingType::Uniform, .hasDynamicOffset = moves}};
     }
@@ -483,7 +504,12 @@ class OpenSkyPass final : public OpenSkyPart {
     wgpu::Buffer pieces; // Of a bolt. Made with the first storm.
     std::array<wgpu::BindGroupLayout, 2> cover, rays;
     std::array<wgpu::TextureView, 2> noDepth;
-    SkyGraph graph; // The clouds.
+    EffectContext* effects = nullptr;
+    gpu::passes::sky::Graph<EffectContext> graph{gpu::detail::clouds::programs, gpu::detail::CLOUD_GIVEN};
+    ComputePrograms overlay; // What draws the clouds.
+    Load later;              // Until something wants those.
+    std::string why;         // They never come.
+    unsigned current = 0;    // The view of this frame.
     wgpu::BindGroupLayout maps;
     wgpu::BindGroup group; // What the picture reads without clouds.
     wgpu::Sampler smooth, around;

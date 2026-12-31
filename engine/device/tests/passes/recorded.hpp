@@ -42,6 +42,8 @@ struct Recorded {
         bool buffer = false;              // Not of a block.
         bool indirect = false;            // One that can hold the counts of a dispatch.
         long opened = never;              // The last frame that ordered this buffer.
+        long cleared = never;             // The last frame that cleared it, until something uses it. A clear does not open it.
+        [[nodiscard]] bool fresh(long frame) const { return used != frame || cleared == frame; }
         [[nodiscard]] std::span<Part> of(unsigned level) {
             return level == rhi::everyLevel ? std::span(parts) : std::span(parts).subspan(level, 1);
         }
@@ -242,7 +244,7 @@ struct Recorded {
             auto& item = world.items.at(own.id);
             world.require(!open, "A clear inside a scope");
             world.require(item.alive && item.zeroed && item.rests(), "A clear of what was not made for it");
-            item.write(true), item.used = world.frame;
+            item.write(true), item.used = item.cleared = world.frame;
             work.push_back({.kernel = "zero", .writes = {own.id}});
         }
         void copy(const Image& from, const Image& to, const rhi::Copy& box) {
@@ -262,7 +264,7 @@ struct Recorded {
             world.require(out.shape != rhi::Shape::layers, "Rows go into a flat image or a volume");
             settled(in, 0);
             into(out, box);
-            in.used = world.frame;
+            in.used = world.frame, in.cleared = never;
             work.push_back({.kernel = "fill", .reads = {from.id}, .writes = {to.id}});
         }
         void end() {
@@ -286,9 +288,9 @@ struct Recorded {
                 world.require(change.to != rhi::State::arguments || item.indirect, "Only a buffer that was made for it holds counts");
                 const bool opens = change.from == rhi::State::read && change.to == rhi::State::read;
                 if (item.buffer && opens)
-                    world.require(item.opened != world.frame && item.used != world.frame, "A frame opens a buffer once, before it uses it");
+                    world.require(item.opened != world.frame && item.fresh(world.frame), "A frame opens a buffer once, before it uses it");
                 else if (item.buffer)
-                    world.require(item.opened == world.frame || (change.from == rhi::State::none && item.used != world.frame),
+                    world.require(item.opened == world.frame || (change.from == rhi::State::none && item.fresh(world.frame)),
                                   "A frame writes on in a buffer that it did not open");
                 item.opened = world.frame;
                 for (auto& part : item.of(change.level)) {
@@ -455,7 +457,7 @@ struct Recorded {
                 ordered(part.dirty, writes, program);
                 part.written |= writes;
             }
-            item.used = world.frame;
+            item.used = world.frame, item.cleared = never;
         }
         World& world;
         int marking = 0; // The image of the open marks.

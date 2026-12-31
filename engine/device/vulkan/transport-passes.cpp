@@ -621,7 +621,7 @@ struct TransportPasses::State {
         if (quality.volumes)
             volumes = std::make_unique<VolumePass>(ctx, config, quality, pages, constants, sun->a);
         if (quality.openSky)
-            openSky = std::make_unique<OpenSkyPass>(ctx, config, quality, scenePass, sceneBindings);
+            openSky = std::make_unique<OpenSkyPass>(ctx, shared(), config, quality, scenePass, sceneBindings);
         if (quality.weather || quality.openSky) {
             if (quality.weather && pages && ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
                 throw std::invalid_argument("Vulkan paged weather needs five compute storage buffers");

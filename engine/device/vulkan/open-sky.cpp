@@ -2,7 +2,6 @@
 #include "open-sky.hpp"
 #include "../passes/sky.hpp"
 #include "cloud-layer.hpp"
-#include "sky-graph.hpp"
 #include "../../materials/environment.hpp"
 
 #include <algorithm>
@@ -143,6 +142,7 @@ Sampler longitude(VkDevice d) {
 
 struct OpenSkyPass::State {
     Context& context;
+    EffectContext& effects;
     Config config;
     VkRenderPass scenePass;
     VkDescriptorSetLayout scene;
@@ -167,7 +167,7 @@ struct OpenSkyPass::State {
     Layout layout;
     Program background, stars;
     std::array<VkDescriptorSet, 2> looks{};
-    std::unique_ptr<SkyGraph> graph;
+    std::unique_ptr<CloudGraph> graph;
     std::unique_ptr<CloudLayer> cover;
 
     Image image(glm::uvec2 size, VkFormat format = hdr, unsigned mips = 1, unsigned faces = 1) {
@@ -182,9 +182,9 @@ struct OpenSkyPass::State {
         return result;
     }
 
-    State(Context& ctx, const Config& cfg, const Quality& quality, VkRenderPass target,
+    State(Context& ctx, EffectContext& shared, const Config& cfg, const Quality& quality, VkRenderPass target,
           VkDescriptorSetLayout sceneBindings)
-        : context(ctx), config(cfg), scenePass(target), scene(sceneBindings),
+        : context(ctx), effects(shared), config(cfg), scenePass(target), scene(sceneBindings),
           samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
           reversed(quality.reversedDepth) {
         config.vulkanSurface = nullptr;
@@ -364,14 +364,18 @@ void OpenSkyPass::State::plan(unsigned slot, const render::OpenSky& sky, const r
         work.track.forget();
         work.clouds.forget();
         if (graph)
-            graph->abandoned();
-    }
+            graph->lost();
+    } else if (graph)
+        graph->next(effects);
     pending = true;
     if (!blank)
         local = {};
     schedule.plan(work, slot, sky, camera, inputs, newest, blank, [&] {
-        if (!graph)
-            graph = std::make_unique<SkyGraph>(context, config);
+        if (!graph) {
+            if (!context.features.shaderStorageImageExtendedFormats)
+                throw std::invalid_argument("Vulkan clouds need storage image extended formats");
+            graph = std::make_unique<CloudGraph>(detail::clouds::programs, detail::CLOUD_GIVEN);
+        }
         return true;
     });
     viewport = {inputs.size.x, inputs.size.y};
@@ -397,28 +401,25 @@ void OpenSkyPass::State::plan(unsigned slot, const render::OpenSky& sky, const r
     bindTexture(d, paint.sets[0], 4, again[next].view);
     bindTexture(d, far.sets[0], 4, again[next].view);
     if (graph) {
-        graph->give(detail::CLOUD_THROUGH, through.view);
-        graph->give(detail::CLOUD_VIEW, view.view);
-        graph->give(detail::CLOUD_HAZE, haze.view);
-        graph->give(detail::CLOUD_AGAIN, again[next].view);
-        graph->give(detail::CLOUD_GALAXY, skyMap);
-        graph->give(detail::CLOUD_DEPTH, depth.view);
-        graph->begin(clouds.items, clouds.list);
+        const std::array<const Image*, detail::CLOUD_GIVEN> given{&through, &again[next], &view, &haze, &depth};
+        for (unsigned i = 0; i < given.size(); ++i)
+            graph->give(i, effects.source(*given[i]));
+        graph->begin(effects, slot, clouds.items, clouds.list);
     }
     if (clouds.on) {
         if (!cover)
             cover = std::make_unique<CloudLayer>(context, config, scenePass, scene, samples, reversed, frames,
                                                  overs, smooth);
-        cover->prepare(clouds, *graph, color, motion, depth);
+        cover->prepare(clouds, *graph, effects, color, motion, depth);
     }
     for (unsigned i = 0; i < looks.size(); ++i) {
         const bool own = i && clouds.on && clouds.own;
         bindTexture(d, looks[i], 6, skyMap);
-        bindTexture(d, looks[i], 7, own ? graph->view(clouds.high) : none.view);
-        bindTexture(d, looks[i], 8, own ? graph->view(clouds.shafts) : none.view);
+        bindTexture(d, looks[i], 7, own ? graph->source(effects, clouds.high).view : none.view);
+        bindTexture(d, looks[i], 8, own ? graph->source(effects, clouds.shafts).view : none.view);
     }
-    bindTexture(d, sphere.sets[0], 7, clouds.on ? graph->view(clouds.whole[1]) : none.view);
-    bindTexture(d, sphere.sets[0], 9, clouds.on ? graph->view(clouds.whole[0]) : none.view);
+    bindTexture(d, sphere.sets[0], 7, clouds.on ? graph->source(effects, clouds.whole[1]).view : none.view);
+    bindTexture(d, sphere.sets[0], 9, clouds.on ? graph->source(effects, clouds.whole[0]).view : none.view);
     bindTexture(d, sphere.sets[0], 10, skyMap);
     for (const auto& op : schedule.lighting()) {
         if (op.pass == passes::sky::Light::tile)
@@ -466,8 +467,10 @@ void OpenSkyPass::State::encode(VkCommandBuffer cmd) {
             break;
         }
     }
-    if (graph)
-        graph->run(cmd, work.clouds.list.before);
+    if (graph) {
+        EffectContext::Recorder recorder(cmd);
+        graph->run(effects, recorder, work.clouds.list.before, "Clouds and their light");
+    }
     for (const auto& op : schedule.lighting()) {
         switch (op.pass) {
         case Light::table:
@@ -497,9 +500,9 @@ void OpenSkyPass::State::encode(VkCommandBuffer cmd) {
     }
 }
 
-OpenSkyPass::OpenSkyPass(Context& ctx, const Config& cfg, const Quality& quality, VkRenderPass target,
+OpenSkyPass::OpenSkyPass(Context& ctx, EffectContext& effects, const Config& cfg, const Quality& quality, VkRenderPass target,
                          VkDescriptorSetLayout scene)
-    : state(std::make_unique<State>(ctx, cfg, quality, target, scene)) {}
+    : state(std::make_unique<State>(ctx, effects, cfg, quality, target, scene)) {}
 OpenSkyPass::~OpenSkyPass() = default;
 
 void OpenSkyPass::retain(OpenSkyPass& previous) noexcept {
@@ -559,7 +562,8 @@ void OpenSkyPass::draw(VkCommandBuffer cmd, bool mirrored) const {
 
 void OpenSkyPass::over(VkCommandBuffer cmd, VkDescriptorSet scene) {
     auto& p = *state;
-    p.graph->run(cmd, p.work.clouds.list.after);
+    EffectContext::Recorder recorder(cmd);
+    p.graph->run(p.effects, recorder, p.work.clouds.list.after, "Clouds");
     p.cover->over(cmd, scene, p.viewport, unsigned(p.work.clouds.bolts.size()));
 }
 
@@ -567,12 +571,12 @@ void OpenSkyPass::submitted() noexcept {
     auto& p = *state;
     p.newest = p.next;
     p.pending = p.blank = p.galaxyNew = false;
-    if (p.graph)
-        p.graph->submitted();
 }
 
 void OpenSkyPass::release(unsigned slot) {
     state->work.release(slot);
+    if (state->graph)
+        state->graph->release(slot);
 }
 
 VkImageView OpenSkyPass::atlas() const {
@@ -612,7 +616,7 @@ OpenSkyPass::CloudInputs OpenSkyPass::cloudInputs() const {
     const std::array<uint32_t, CloudInputs::count> sources{
         c.high, detail::HIGH_AIR, detail::HIGH_FIBRES, detail::HIGH_CELLS, detail::HIGH_WIDE, detail::HIGH_OPTICS};
     for (unsigned i = 0; i != sources.size(); ++i)
-        in.images[i] = p.graph->view(sources[i]);
+        in.images[i] = p.graph->source(p.effects, sources[i]).view;
     return in;
 }
 
