@@ -355,13 +355,10 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
     const VkClearValue zero{};
     const auto& materials = geometry.current();
     DrawSources sources{.triangles = geometry.indices.buffer};
-    auto* const picks = taken ? taken->picks : nullptr;
-    if (picks)
-        picks->lend(sources);
-    p.batch.layers([&](size_t changeIndex, const auto& page, const auto& batch) {
+    if (taken)
+        taken->picks.lend(sources);
+    const auto layer = [&](size_t changeIndex, const auto& page, const auto& batch) {
         const auto slot = page.slot;
-        if (picks)
-            picks->shadow(cmd, changeIndex);
         VkImageLayout layout = read;
         const uint32_t offset = uint32_t(changeIndex * sizeof(detail::PageFrame));
         const auto draw = [&](size_t, const auto&, std::span<const unsigned> ids, bool clear) {
@@ -380,14 +377,14 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
                                     &p.sets[p.activeSlot], 1, &offset);
             const auto ranges =
                 page.ranges.empty() ? std::span<const render::Draw>(geometry.draws) : page.ranges;
-            if (picks)
+            if (taken)
                 taken->rounds.page(changeIndex, !clear);
             else if (p.groupCasters && !geometry.runs && !geometry.source.preserveOpaqueOrder)
                 ids = p.order.group(ids, ranges, geometry.source.materials, lobes);
             SceneRecorder<> to(geometry.owner, cmd, sources);
             passes::record(to, {.draws = ranges, .runs = geometry.runs, .gathered = taken ? &taken->gathered : nullptr}, ids,
                            [&](unsigned material, bool collected) {
-                return collected ? p.collected.surface(*picks, geometry, materials, material, {p.programs, lobes})
+                return collected ? p.collected.surface(taken->picks, geometry, materials, material, {p.programs, lobes})
                                  : surface(p.programs, p.layout, geometry, materials, material, lobes);
             });
             vkCmdEndRenderPass(cmd);
@@ -409,6 +406,10 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
         });
         if (layout != read)
             change(cmd, p.active, slot, 1, layout, read);
-    });
+    };
+    p.batch.turns(taken ? &taken->lists : nullptr, [&](unsigned turn) {
+        EffectContext::Recorder recorder(cmd);
+        taken->picks.pick(taken->effects, recorder, turn);
+    }, [&](const auto& pages) { pages.layers(layer); });
 }
 } // namespace engine::gpu::vk

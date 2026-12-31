@@ -99,7 +99,7 @@ class ClusterPass {
         plans.create(gpu, views, clusters::TURNS, planSlots, 0);
         writes.create(gpu, views, clusters::TURNS, indexSlots, 0);
     }
-    [[nodiscard]] bool ready() const { return walks.ready(); }
+    [[nodiscard]] bool ready() const { return writes.ready(); } // The last that add() makes.
     [[nodiscard]] rhi::Compiled state(const Gpu& gpu) const {
         auto all = rhi::Compiled::ready;
         for (const auto& program : programs)

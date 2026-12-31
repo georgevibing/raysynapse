@@ -10,6 +10,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <string>
@@ -26,10 +28,17 @@
 
 namespace {
 // `plain` spares the memory of acceleration structures, so that only what reads them is short. `room` lets every
-// allocation pass and says that nothing is free, on Direct3D 12.
-enum class Full { no, plain, all, room };
+// allocation pass and says that nothing is free, on Direct3D 12. `soon` lets `spare` more of them pass.
+enum class Full { no, plain, all, room, soon };
 std::atomic<Full> full = Full::no;
+std::atomic<int> spare = 0;
 std::atomic<unsigned> refusals = 0;
+bool refuses([[maybe_unused]] bool traced = false) {
+    const Full now = full;
+    if (!(now == Full::all || (now == Full::plain && !traced) || (now == Full::soon && spare-- <= 0)))
+        return false;
+    return ++refusals, true;
+}
 std::string step; // Names the place when the renderer throws.
 std::atomic<std::uint64_t> taken = 0; // Bytes of graphics memory that the renderer holds now.
 } // namespace
@@ -52,8 +61,8 @@ extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, cons
     for (auto* next = static_cast<const VkBaseInStructure*>(info->pNext); next; next = next->pNext)
         traced |= next->sType == VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
     const bool graphics = kinds.memoryTypes[info->memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-    if (graphics && (full == Full::all || (full == Full::plain && !traced)))
-        return ++refusals, VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    if (graphics && refuses(traced))
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     static const auto driver = reinterpret_cast<PFN_vkAllocateMemory>(vkGetDeviceProcAddr(device, "vkAllocateMemory"));
     const auto result = driver(device, info, callbacks, memory);
     if (graphics && result == VK_SUCCESS) {
@@ -110,8 +119,8 @@ constexpr GUID watched{0x6f1d3b52, 0x2c0e, 0x4d7a, {0x9b, 0x41, 0x5e, 0x0c, 0x77
 HRESULT STDMETHODCALLTYPE create(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags,
                                  const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear,
                                  REFIID type, void** result) {
-    if ((full == Full::all || full == Full::plain) && heap->Type == D3D12_HEAP_TYPE_DEFAULT)
-        return ++refusals, E_OUTOFMEMORY;
+    if (heap->Type == D3D12_HEAP_TYPE_DEFAULT && refuses())
+        return E_OUTOFMEMORY;
     const auto made = driver(device, heap, flags, desc, state, clear, type, result);
     if (SUCCEEDED(made) && result && *result && heap->Type == D3D12_HEAP_TYPE_DEFAULT) {
         auto* const watch = new Watch(device->GetResourceAllocationInfo(0, 1, desc).SizeInBytes);
@@ -221,6 +230,132 @@ void clusters(const gpu::Config& config) {
     starve("Clusters", Full::all, gpu::clusters::SHORT, [&] { return draw(1); }, [&] {
         const render::SceneEdit::Range panel{0, 1};
         pipeline.edit({.draws = {&panel, 1}});
+    });
+}
+
+// A wall of small panels, of which the first ones draw from clusters.
+struct Wall : render::ScenePolicy {
+    unsigned clustered = 0;
+    void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+        style.clusters = id < clustered ? 0u : render::clusters::NONE;
+        style.clusterError = 1;
+    }
+};
+// The card fills up before each buffer in turn: first those that a view needs to draw any clusters, then the longer ones for
+// more objects in play. What finds no room draws triangles, and in the end the picture is that of a card with enough memory.
+void parts(const gpu::Config& config, const std::filesystem::path& output) {
+    constexpr unsigned across = 100, all = across * across, few = 100; // The first lists have room for 4096.
+    auto scene = gpu::test::receiverAndBlocker();
+    for (auto& v : scene.vertices)
+        v.color = {0, 0, 1, 1}; // Clusters have other colours.
+    scene.materials = {{.name = "panel", .base = glm::vec4(1), .unlit = true}};
+    scene.nodes = std::vector(all, scene.nodes[1]);
+    scene.draws = std::vector(all, scene.draws[0]);
+    for (unsigned i = 0; i < all; ++i) {
+        auto& place = scene.nodes[i].local = glm::mat4(1);
+        place[0][0] = place[1][1] = .012f;
+        place[3] = {(float(i % across) - 49.5f) * .04f, (float(i / across) - 49.5f) * .028f, 0, 1};
+        scene.draws[i].node = i;
+    }
+    scene.updateWorld();
+    const auto play = [&](const char* name, const auto& run) {
+        step = std::string(name) + ", warm";
+        scene.clusters = {};
+        gpu::Pipeline pipeline(scene, config,
+                               {.shadowResolution = 128,
+                                .photometric = true,
+                                .shadowPages = 1,
+                                .pageSize = 256,
+                                .virtualGeometry = 8,
+                                .occlusionCulling = false,
+                                .sunCache = false});
+        pipeline.setSunCascades(1, 5);
+        const auto draw = [&](unsigned clustered) {
+            Wall wall;
+            wall.clustered = clustered;
+            pipeline.draw(gpu::test::camera(config), {.clear = {0, 0, 0, 1}}, {.feedback = 0, .reflections = 0}, wall);
+            return pipeline.virtualGeometry();
+        };
+        const auto edit = [&] {
+            const render::SceneEdit::Range panel{0, 1};
+            pipeline.edit({.draws = {&panel, 1}});
+        };
+        const auto picture = [&] {
+            const auto path = output / (std::string(name) + ".png");
+            pipeline.capture(path);
+            std::ifstream file(path, std::ios::binary);
+            std::string bytes{std::istreambuf_iterator<char>(file), {}};
+            require(!bytes.empty(), "Cannot read a picture");
+            return bytes;
+        };
+        for (unsigned i = 0; i < 4; ++i)
+            (void)draw(0);
+        edit();
+        (void)draw(0);
+        scene.clusters.meshes = {gpu::test::clusterPanel()};
+        scene.clusters.draws.assign(all, 0);
+        run(draw, edit, picture);
+        full = Full::no;
+    };
+    const auto whole = [](const gpu::GeometryState& g, unsigned draws) {
+        return g.technique == gpu::GeometryTechnique::clusters && g.draws == draws && g.reason.empty();
+    };
+    // Without the first buffers all draw their triangles. Without longer ones those do for which the lists have no room.
+    const auto less = [](const gpu::GeometryState& g, unsigned draws) {
+        return draws == few ? g.technique != gpu::GeometryTechnique::clusters && g.reason == gpu::clusters::SHORT
+                            : g.technique == gpu::GeometryTechnique::clusters && g.draws && g.draws < draws &&
+                                  g.reason.find("more draws with clusters") != std::string::npos;
+    };
+    std::array<std::string, 2> right; // With `few` and with `all`.
+    play("Clusters, enough memory", [&](const auto& draw, const auto&, const auto& picture) {
+        for (const unsigned draws : {few, all}) {
+            const auto g = draw(draws);
+            require(whole(g, draws), "Some panels do not draw from clusters. " + g.reason);
+            right[draws == all] = picture();
+        }
+        require(right[0] != right[1], "Clusters look like triangles");
+    });
+    play("Clusters, each buffer", [&](const auto& draw, const auto& edit, const auto& picture) {
+        std::array<unsigned, 2> times{};
+        for (const unsigned draws : {few, all}) {
+            const std::uint64_t before = taken;
+            for (unsigned turn = 0;; ++turn) { // Twice each, because the depth pyramid stays after a no to the rest.
+                step = "Clusters, " + std::to_string(draws) + " panels, room for " + std::to_string(turn / 2) + " more buffers";
+                require(turn < 64, "The clusters never have all of their buffers");
+                full = Full::no;
+                edit();
+                spare = int(turn / 2), full = Full::soon;
+                const unsigned asked = refusals;
+                auto g = draw(draws);
+                if (refusals == asked) {
+                    require(whole(g, draws), "Some panels do not draw from clusters. " + g.reason);
+                    break;
+                }
+                ++times[draws == all];
+                require(less(g, draws), "A full card has another result. " + std::to_string(g.draws) + " draws. " + g.reason);
+                const unsigned after = refusals;
+                for (unsigned i = 0; i < 4; ++i)
+                    g = draw(draws);
+                require(less(g, draws) && refusals == after, "A full card is asked in every frame, or draws something else. " + g.reason);
+                require(draws != few || std::uint64_t(taken) < before + (1 << 20), "Buffers of use only together stay without the rest");
+            }
+            require(picture() == right[draws == all], "The picture has changed after a full card");
+        }
+        std::printf("Clusters: %u times no to the first buffers, %u times to longer ones\n", times[0], times[1]);
+        require(times[0] >= 16 && times[1] >= 6, "Some buffers were never refused");
+    });
+    play("Clusters, after the rest", [&](const auto& draw, const auto&, const auto& picture) {
+        for (const unsigned draws : {few, all}) {
+            step = "Clusters, " + std::to_string(draws) + " panels, the rest";
+            spare = draws == few ? 4 : 1, full = Full::soon;
+            require(less(draw(draws), draws), "A full card has another result");
+            full = Full::no; // Nobody tells the renderer.
+            unsigned views = 1;
+            while (!whole(draw(draws), draws))
+                require(++views <= pause, "The clusters did not come back after the rest");
+            require(views == pause, "The clusters came back after " + std::to_string(views) + " views");
+            require(picture() == right[draws == all], "The picture has changed after the rest");
+        }
     });
 }
 
@@ -457,6 +592,7 @@ int main(int argc, char** argv) try {
     check([&] { pagePool(config); });
     check([&] { upscaler(config); });
     check([&] { clusters(config); });
+    check([&] { parts(config, argv[2]); });
     check([&] { culling(config); });
     check([&] { rays(config, "Trees of traced shadows", false, Full::all); });
 #ifdef ENGINE_VULKAN_MEMORY

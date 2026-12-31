@@ -1728,8 +1728,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         geometry.terrain->record(p.shared(), EffectContext::Recorder(cmd));
     if (overlay)
         overlay->upload(cmd);
-    if (pool)
-        pool->record(cmd);
+    if (pool) {
+        EffectContext::Recorder recorder(cmd);
+        pool->record(p.shared(), recorder, pool->store, p.shared().source(activeInstances));
+    }
     if (custom) {
         p.timing.pass("Field and resolve inputs");
         extension->encode(cmd);
@@ -1747,7 +1749,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                                 reuseEarlyDepth && (mixed.prepass || reuseOpaqueDepth)};
     passes::visibility::Rounds rounds(p.standing, picks ? &packet.picked : nullptr, *plan, geometry.draws.size(), recovery);
     const passes::GatheredDraws gathered{p.standing, unsigned(packet.picked.parts[gpu::clusters::PICTURE].bins.size()),
-                                         picks ? picks->argumentBytes() : 0, p.own, p.stand};
+                                         picks ? picks->args.bytes() : 0, p.own, p.stand};
     bool copied = false;
     DrawSources drawSources{.triangles = geometry.indices.buffer};
     if (test) {
@@ -1990,8 +1992,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 cmd = p.timing.split(middle);
                 geometry.bindMesh(cmd);
             } else {
-                const Pages::Clusters taken{picks, rounds, gathered};
-                p.pages->encode(cmd, frame, geometry, lobes, picks ? &taken : nullptr);
+                if (picks) {
+                    const Pages::Clusters taken{*picks, p.shared(), packet.picked, rounds, gathered};
+                    p.pages->encode(cmd, frame, geometry, lobes, &taken);
+                } else
+                    p.pages->encode(cmd, frame, geometry, lobes, nullptr);
                 rounds.leave();
             }
             break;
@@ -2051,10 +2056,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 p.studio->mark(cmd, StudioTimer::scene);
 #endif
             break;
-        case fo::clusters:
+        case fo::clusters: {
             p.timing.pass("Pick clusters");
-            picks->camera(cmd);
+            EffectContext::Recorder recorder(cmd);
+            picks->pick(p.shared(), recorder, gpu::clusters::PICTURE);
             break;
+        }
         case fo::surfaces: {
             const auto capture = [&](VkCommandBuffer, std::span<const unsigned> ids, mr::Capture) {
                 Recorder to(p.context, cmd, drawSources);
@@ -2118,7 +2125,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 p.farthest.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)});
             }, [&] {
                 p.timing.pass("Recover clusters");
-                picks->recover(cmd);
+                EffectContext::Recorder recorder(cmd);
+                picks->pickAgain(p.shared(), recorder);
             }, [&] {
                 p.timing.pass("Occlusion culling");
                 EffectContext::Recorder recorder(cmd);
@@ -2513,7 +2521,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
         passes::submitted(serial, upscale, p.trace, p.rays, overlay, fogWork, p.volumes, gasWork, custom ? extension : nullptr,
-                          opened, geometry.pictures, geometry.terrain, pool, camera.reflection);
+                          opened, geometry.pictures, geometry.terrain, camera.reflection);
+        if (pool)
+            pool->submitted(p.shared(), pool->store);
         if (!upscale && camera.upscale)
             camera.upscale->reset();
         camera.enlarged = upscale != nullptr;

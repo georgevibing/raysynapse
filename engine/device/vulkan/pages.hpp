@@ -13,6 +13,7 @@ namespace engine::gpu::vk {
 // Retain a layer per page across frames. The shared CPU scheduler selects
 // the changed layers and the static and moving caster lists for each.
 class ClusterPass;
+class EffectContext;
 class Pages {
     struct Worker;
 
@@ -29,7 +30,9 @@ class Pages {
     [[nodiscard]] bool changed() const;
     // For a view with clusters, borrowed for the call. It leaves the rounds at the last page.
     struct Clusters {
-        ClusterPass* picks;
+        ClusterPass& picks;
+        EffectContext& effects;
+        const clusters::Lists& lists;
         passes::visibility::Rounds& rounds;
         const passes::GatheredDraws& gathered;
     };

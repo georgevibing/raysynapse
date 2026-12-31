@@ -87,7 +87,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     const accept = render.slice(start, end);
     assert.match(render.slice(end), /p\.timing\.submitChecked\([^;]+, accepted, \[\] \{\}\);/);
     for (const statement of [
-      'p.effectContext->submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'camera.lastSerial = serial;', 'passes::submitted(serial, ', 'p.hudSerial = serial;',
+      'p.effectContext->submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'pool->submitted(p.shared(), pool->store);', 'camera.lastSerial = serial;', 'passes::submitted(serial, ', 'p.hudSerial = serial;',
       'p.mapping->submitted();', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
       'p.deformSerial = serial;', 'passes::deform::submitted(p.posing, view != 0, geometry.skin,',
     ]) {
@@ -96,7 +96,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     }
     // The effects of the view in one list, each once.
     handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlay', 'fogWork', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
-      'opened', 'geometry.pictures', 'geometry.terrain', 'pool', 'camera.reflection']);
+      'opened', 'geometry.pictures', 'geometry.terrain', 'camera.reflection']);
     assert.doesNotMatch(render, /\bpicks(?:->|\.)submitted\(/, 'The pool of the clusters tells its views itself');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.
     assert.ok(accept.indexOf('p.deformSerial = serial;') < accept.indexOf('passes::deform::submitted('),
@@ -109,6 +109,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
   assert.throws(() => check(vk.replace('passes::deform::submitted(p.posing, view != 0,', 'passes::deform::submitted(p.posing, true,')));
   assert.throws(() => check(vk.replace('p.deformSerial = serial;', '')));
   assert.throws(() => check(vk.replace('p.lightBuffer.submitted(p.shared());', '')));
+  assert.throws(() => check(vk.replace('pool->submitted(p.shared(), pool->store);', '')));
   assert.throws(() => check(vk.replace('p.volumes, gasWork,', 'p.volumes,')));
 });
 

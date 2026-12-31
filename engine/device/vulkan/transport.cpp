@@ -384,7 +384,7 @@ SceneStorage Pipeline::store(const render::SceneEdit& edit) try {
     if (summary.instancesGrew && impl_->pages)
         impl_->pages->rebind(*impl_->geometry);
     if (impl_->picks)
-        impl_->picks->edited();
+        impl_->picks->edited(impl_->farthest);
     impl_->hiding.wait.retry();
     if (!edit.levelsOnly)
         impl_->skins.edited();
@@ -504,7 +504,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     // Without photometric light no view has a policy, and none has a smaller scene to enlarge.
     const bool stockOnly = photometric && packet.upscalePrepared &&
                            (slot ? impl_->targetPolicies.at(slot - 1) : impl_->windowPolicy).stockOnly();
-    const bool feeds = packet.feed && !impl_->picks->rests();
+    const bool feeds = packet.feed;
     // prepareUpscale has settled which views keep the stock resolve. Those have no smaller scene to enlarge.
     const auto route = passes::temporal::route(
         packet.upscale.active, packet.upscalePrepared, stockOnly, [] { return false; },
@@ -565,22 +565,20 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     const glm::uvec2 pixels(packet.view.screen);
     if (hiding.ready())
         hiding.collect(shared, slot);
-    if (packet.hidden.active() && !(farthest.reserve(shared, slot, pixels) == rhi::Fit::yes &&
-                                    hiding.reserve(shared, slot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes))
+    const bool looks = (picks || packet.hidden.active()) && farthest.reserve(shared, slot, pixels) == rhi::Fit::yes;
+    if (packet.hidden.active() && !(looks && hiding.reserve(shared, slot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes))
         hiding.wait.refuse(packet.hidden); // Every object draws.
     pyramid::Seen seen;
-    if ((picks || packet.hidden.active()) && farthest.reserve(shared, slot, pixels) == rhi::Fit::yes)
-        seen = farthest.begin(shared, slot, pixels, reversedDepth, frame.vp, packet.view.reset);
+    if (picks || packet.hidden.active())
+        seen = farthest.begin(shared, slot, pixels, reversedDepth, frame.vp, packet.view.reset, looks);
     if (packet.hidden.active())
         hiding.begin(shared, slot, packet.hidden, frame.vp, pixels, reversedDepth, seen);
-    if (picks) {
-        const auto plain =
-            packet.picked.plain(packet.ranges.empty() ? g.draws : packet.ranges, packet.opaque);
-        picks->prepare(slot, packet.picked, g, frame.vp, plain, activeRaster.sceneSamples, reversedDepth, seen,
-                       farthest.texels(slot));
-    } else if (feeds) {
-        impl_->picks->feed();
-    }
+    if (picks)
+        picks->begin(shared, picks->store, farthest,
+                     {slot, packet.picked, frame.vp, pixels, activeRaster.sceneSamples, reversedDepth, seen,
+                      packet.picked.plain(packet.ranges.empty() ? g.draws : packet.ranges, packet.opaque), looks});
+    else if (feeds)
+        impl_->picks->feed(shared, impl_->picks->store, slot);
     impl_->passes->render(
         packet, frame, exposed, effects, g, slot, directView ? &impl_->hud : nullptr,
         impl_->quality.diffuseGrid ? diffuseEnd(diffuseMost) : render::lights::MAX_BYTES,
@@ -642,29 +640,34 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
                                     std::size_t objects, bool) {
     return impl_->watch.run([&]() -> const char* {
         auto& my = *impl_;
-        if (const auto* const wait = my.picks->reserve(pixels, detail, objects, geometryStale))
-            return wait;
-        my.farthest.retry();
-        return my.farthest.reserve(my.effects, slot, pixels) == rhi::Fit::yes ? nullptr : my.picks->refuse();
+        auto& picks = *my.picks;
+        const std::uint64_t limit = my.context.properties.limits.maxStorageBufferRange;
+        if (picks.store.treeBytes() > limit || 4ull * pyramid::Pyramid(pixels).texels > limit)
+            return "The cluster tree or depth pyramid exceeds the Vulkan buffer limit";
+        if (!picks.create())
+            return clusters::SHORT;
+        const auto fit = picks.reserve(my.effects, my.farthest, slot, picks.store, pixels, detail, objects);
+        geometryStale |= picks.widened();
+        return fit == rhi::Fit::yes ? nullptr : clusters::SHORT;
     });
 }
 bool Pipeline::geometryBegun() const {
-    return true;
+    return true; // Its buffers come together.
 }
 const clusters::Room& Pipeline::geometryRoom() const {
     return impl_->picks->room();
 }
 unsigned Pipeline::geometryHolds(std::size_t objects, unsigned share) {
-    return impl_->picks->holds(objects, share);
+    return impl_->picks->holds(impl_->effects, objects, share);
 }
 std::uint64_t Pipeline::geometryBytes() const {
     return impl_->picks->bytes() + impl_->farthest.bytes();
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const {
-    return impl_->watch.run([&]() -> const clusters::Counts& { return impl_->picks->counts(slot); });
+    return impl_->picks->last(slot);
 }
-std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned) const {
-    return impl_->picks->finished();
+std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const {
+    return impl_->picks->finished(slot);
 }
 const char* Pipeline::cullingWaits(unsigned) {
     auto& hiding = impl_->hiding;

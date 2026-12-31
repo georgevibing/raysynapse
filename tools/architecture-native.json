@@ -358,10 +358,6 @@
   "engine/device/vulkan/capture.cpp": {
     "capture": "vkCmdCopyImageToBuffer vkCmdPipelineBarrier*2"
   },
-  "engine/device/vulkan/clusters.cpp": {
-    "ClusterPass::State::run": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdCopyBuffer*4 vkCmdDispatchIndirect vkCmdFillBuffer",
-    "publish": "vkCmdPipelineBarrier"
-  },
   "engine/device/vulkan/context.cpp": {
     "Context::Monitor::read": "As EnumAdapters1 EnumOutputs GetDesc GetDesc1 IsCurrent Reset*3 ref.CreateDXGIFactory1",
     "Context::Monitor::~Monitor": "Reset*2",

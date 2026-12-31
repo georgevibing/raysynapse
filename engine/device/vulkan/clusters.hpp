@@ -6,53 +6,37 @@
 #include "geometry.hpp"
 #include "lobes.hpp"
 #include "material.hpp"
+#include "visibility.hpp"
+#include "../passes/clusters.hpp"
 #include "../passes/scene-draws.hpp"
-#include "../passes/visibility.hpp"
 #include "../pipeline.hpp"
 
 namespace engine::gpu::vk {
-// One set of lists serves all the turns in a submission. Each view retains
-// its own pose and counters between submissions.
-class ClusterPass {
-    struct State;
-    std::unique_ptr<State> state;
-    Context& context;
+// Quality::virtualGeometry on Vulkan. What picks the clusters of a frame: ../passes/clusters.hpp.
+class ClusterPass : public passes::selection::ClusterPass<EffectContext> {
+    friend class ClusterDraw;
+    const Context& context;
     EffectContext& effects;
     std::filesystem::path directory;
-    passes::visibility::MemoryWait memory; // For what a view cannot do without.
-    friend class ClusterDraw;
+    passes::visibility::MemoryWait programs; // They take memory of the card as well.
+    SetLayout layout;
+    Pool descriptors;
+    struct Corners {
+        VkDescriptorSet set{};
+        std::array<EffectContext::Source, 3> reads{};
+    };
+    std::array<Corners, EffectContext::flights> corners;
 
   public:
     static const char* obstacle(const Context&, const Quality&, const render::Scene&,
                                 const std::filesystem::path&);
-    ClusterPass(Context&, EffectContext&, const Config&, const Quality&);
-    ~ClusterPass();
+    ClusterPass(const Context&, EffectContext&, const Config&, const Quality&);
     clusters::Store store;
-    const char* reserve(glm::uvec2 pixels, uint64_t triangles, size_t objects, bool& widened);
-    // There is no memory for the depth pyramid. The reason, for the view.
-    const char* refuse() noexcept;
-    void edited() noexcept;
-    unsigned holds(size_t objects, unsigned share);
-    [[nodiscard]] const clusters::Room& room() const;
-    [[nodiscard]] uint64_t bytes() const;
-    [[nodiscard]] const clusters::Counts& counts(unsigned slot);
-    [[nodiscard]] std::span<const clusters::Counts> finished() const;
-
-    // Choose the pages of a frame that draws nothing from clusters. Then record() brings them in, as it does after prepare().
-    void feed();
-    void record(VkCommandBuffer);
-    // Without memory the pages that come stay with the store.
-    [[nodiscard]] bool rests() const noexcept { return memory.rests(); }
-    void prepare(unsigned view, const clusters::Lists&, const Geometry&, const glm::mat4& vp, uint64_t plain,
-                 unsigned samples, bool reversed, const pyramid::Seen&, const Buffer& pyramid);
-    void shadow(VkCommandBuffer, size_t change);
-    void camera(VkCommandBuffer);
+    // Makes the programs for the first view that needs them. False without memory for that. The views rest as in reserve().
+    [[nodiscard]] bool create();
+    void edited(DepthPyramid&);
     // The commands for the collected triangles, and the buffers that the draws read.
-    [[nodiscard]] uint64_t argumentBytes() const;
-    void lend(DrawSources&) const;
-    [[nodiscard]] bool again() const;
-    void recover(VkCommandBuffer); // With the pyramid of what the first round drew.
-    void submitted();
+    void lend(DrawSources&);
 };
 
 // The ordinary material still supplies set 1. Set 3 reads the collected

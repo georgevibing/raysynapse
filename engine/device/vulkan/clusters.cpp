@@ -1,318 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "clusters.hpp"
 #include "terrain.hpp"
-#include "../passes/cluster-pool.hpp"
-#include "../passes/cluster-walk.hpp"
 #include <algorithm>
-#include <bit>
-#include <stdexcept>
 
 namespace engine::gpu::vk {
 namespace {
-using namespace engine::gpu::clusters;
-constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-constexpr auto cs = VK_SHADER_STAGE_COMPUTE_BIT;
-constexpr auto vs = VK_SHADER_STAGE_VERTEX_BIT;
-constexpr auto input = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-constexpr auto from = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-constexpr auto to = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-constexpr auto uniformBuffer = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-constexpr auto local = Buffer::Placement::local;
-constexpr auto dispatchStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-constexpr auto transferStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-constexpr auto consumers = dispatchStage | transferStage | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
-                           VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
-constexpr auto shaderAccess = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
-constexpr auto reads = shaderAccess | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
-                       VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
-
-void publish(VkCommandBuffer cmd, bool readback = false) {
-    // All ten kernels share the counters and arguments. Indirect reads
-    // finish before the next dispatch changes its arguments in place.
-    VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    memory.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-    memory.dstAccessMask = reads | (readback ? VK_ACCESS_HOST_READ_BIT : 0);
-    vkCmdPipelineBarrier(cmd, consumers, consumers | (readback ? VK_PIPELINE_STAGE_HOST_BIT : 0), 0, 1, &memory,
-                         0, nullptr, 0, nullptr);
-}
-
-struct Groups {
-    SetLayout bindings;
-    Layout layout;
-    std::array<VkDescriptorSet, TURNS> sets{};
-    void create(VkDevice device, VkDescriptorPool pool, std::initializer_list<unsigned> slots) {
-        std::vector<Slot> fields{{0, uniform, cs}};
-        for (auto index : slots)
-            fields.push_back({index, storage, cs});
-        bindings = descriptorLayout(device, fields);
-        layout = pipelineLayout(device, {bindings});
-        for (auto& set : sets)
-            set = allocate(device, pool, bindings);
-    }
-};
-
-struct Turn {
-    Buffer frame;
-    std::vector<unsigned> counters;
-    VkDeviceSize first{}, seeds{}, bytes{};
-    Plan plan;
-};
-
-struct Eye {
-    glm::uvec2 pixels{};
-    Counts last{};
-    Second second;
-};
-
-void send(Buffer& buffer, const auto& values, size_t offset = 0) {
-    const auto bytes = std::as_bytes(std::span(values));
-    if (!bytes.empty())
-        buffer.write(bytes.data(), bytes.size(), offset);
-}
+std::uint64_t most(const Context& ctx) { return ctx.properties.limits.maxStorageBufferRange; }
 } // namespace
-
-struct ClusterPass::State {
-    Context& context;
-    EffectContext& effects;
-    Pool descriptors;
-    Groups walk, plans, write;
-    Program records, groups, later, step, plan, second, retry, bins, indices, draws;
-    SetLayout corners;
-    VkDescriptorSet set{};
-    passes::selection::ClusterPool<EffectContext> pool;
-    Buffer counters, args, items, drawn, triangles, waiting, result;
-    std::array<Turn, TURNS> turns;
-    std::array<Eye, maxTargets + 1> eyes;
-    Growth growth;
-    passes::visibility::MemoryWait poolWait, listWait; // For a longer pool and longer lists.
-    Room room{0};
-    unsigned wanted{}, slot{};
-    size_t crowd{};
-    VkDeviceSize askBytes{};
-    bool pending{}, both{}, looked{}, enlarged{};
-    unsigned recorded{};
-    Counts latest{};
-    std::vector<Counts> told; // Of the frames that finished since the last prepare().
-    const Buffer* farthest = nullptr; // The depth pyramid of the view, and how this frame finds it.
-    pyramid::Seen seen;
-    clusters::Constants all;
-    glm::vec4 screen{};
-    const Lists* lists{};
-
-    State(Context& ctx, EffectContext& shared, const std::filesystem::path& directory, const Store& store)
-        : context(ctx), effects(shared), descriptors(descriptorPool(ctx.device, 3 * TURNS + 1, {{uniform, 3 * TURNS}, {storage, 17 * TURNS + 3}})),
-          counters(ctx, 4ull * Room::counters() + store.mostAskBytes(), input | from | to, local),
-          args(ctx, 4ull * Room::arguments(), input | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, local),
-          result(ctx, sizeof(Counts) + store.mostAskBytes(), to) {
-        const auto d = ctx.device;
-        const auto limit = ctx.properties.limits.maxStorageBufferRange;
-        growth.most = std::min(growth.most, limit / 12u);
-        walk.create(d, descriptors, {1, 2, 3, 4, 5, 6, 7, 12});
-        plans.create(d, descriptors, {5, 8});
-        write.create(d, descriptors, {1, 2, 3, 5, 7, 9, 12});
-        const auto make = [&](const Groups& group, const char* name) {
-            return computePipeline(ctx, group.layout,
-                                   shader(d, directory / ("cluster-" + std::string(name) + ".spv")));
-        };
-        records = make(walk, "records");
-        groups = make(walk, "groups");
-        later = make(walk, "later");
-        step = make(plans, "step");
-        plan = make(plans, "plan");
-        second = make(plans, "again");
-        retry = make(plans, "retry");
-        bins = make(plans, "bins");
-        indices = make(write, "indices");
-        draws = make(plans, "draws");
-        corners = descriptorLayout(d, {{0, storage, vs}, {1, storage, vs}, {2, storage, vs}});
-        set = allocate(d, descriptors, corners);
-        for (unsigned i = 0; i < TURNS; ++i) {
-            auto& turn = turns[i];
-            turn.frame = Buffer(ctx, sizeof(all), uniformBuffer);
-            for (const auto& group : {walk.sets[i], plans.sets[i], write.sets[i]}) {
-                bindBuffer(d, group, 0, uniform, turn.frame);
-                bindBuffer(d, group, 5, storage, counters);
-            }
-            bindBuffer(d, plans.sets[i], 8, storage, args);
-        }
-    }
-
-    void collect(Store& store) {
-        if (!pending || !context.finished())
-            return;
-        auto& eye = eyes.at(slot);
-        result.read(&latest, sizeof(latest));
-        for (unsigned turn = 0; turn < TURNS; ++turn) {
-            if (!(recorded & (1u << turn)))
-                latest[turn] = {};
-            else
-                wanted = std::max(wanted, growth.saw(latest[turn], room, turn));
-        }
-        eye.last = latest;
-        if (askBytes) {
-            std::vector<unsigned> asks(size_t(askBytes / 4));
-            result.read(asks.data(), size_t(askBytes), sizeof(latest));
-            store.asked(asks, slot);
-        }
-        const uint64_t pixels = uint64_t(eye.pixels.x) * eye.pixels.y;
-        if (looked)
-            eye.second.saw(latest[PICTURE], pixels, eye.second.cuts());
-        else
-            eye.second.drew(latest[PICTURE], pixels, eye.second.cuts());
-        told.push_back(latest);
-        pending = false;
-    }
-
-    // All three lists or none, because they share `room`.
-    void widen(unsigned count) {
-        const Room next(count);
-        Buffer queue(context, uint64_t(ITEM_BYTES) * next.items(), input | to, local);
-        Buffer chosen(context, uint64_t(DRAWN_BYTES) * next.drawn, input, local);
-        Buffer corner(context, 12ull * next.triangles, input | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, local);
-        if (items.buffer)
-            context.wait();
-        items = std::move(queue);
-        drawn = std::move(chosen);
-        triangles = std::move(corner);
-        enlarged |= room.triangles != 0;
-        room = next;
-    }
-    // Longer lists are of use, not needed. Without memory for them clusters get coarser and the others rest.
-    void lengthen(unsigned count, bool asks) {
-        if (asks && count > room.triangles)
-            (void)listWait.reserve<OutOfMemory>([&] { widen(count); });
-    }
-    // Before a view chooses its clusters. It takes memory only where something is missing and waits for the queue only
-    // where a buffer that a frame may still read gives way. A frame that still runs is read in prepare().
-    [[nodiscard]] bool reserve(Store& store, glm::uvec2 pixels, uint64_t detail, size_t objects) {
-        collect(store);
-        screen = glm::vec4(glm::vec2(pixels), 0.f, 0.f);
-        pool.retry(); // After a no the caller rests.
-        if (pool.reserve(effects, store.treeBytes(), store.poolBytes()) != rhi::Fit::yes)
-            return false;
-        const auto count = std::min(
-            growth.most,
-            std::max(wanted, growth.before(room.triangles, std::max(crowd, objects), detail, pixels)));
-        if (!room.triangles)
-            widen(count);
-        else
-            lengthen(count, !listWait.rests());
-        wanted = 0;
-        crowd = 0;
-        return true;
-    }
-    // After the frame has waited for the queue.
-    void turn(Store& store) {
-        collect(store);
-        lengthen(std::exchange(wanted, 0), !listWait.next());
-        pool.turn(effects, store, !poolWait.next());
-        if (pool.isShort())
-            poolWait.refuse();
-    }
-    void begin(const Geometry&, const glm::mat4&, uint64_t, unsigned, Store&);
-    void run(VkCommandBuffer, unsigned turn, bool again = false);
-};
-
-void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, uint64_t plain, unsigned samples,
-                               Store& store) {
-    auto& eye = eyes.at(slot);
-    const auto pixels = glm::uvec2(screen);
-    if (seen.cut)
-        eye.second.forget();
-    eye.second.sees(plain, uint64_t(pixels.x) * pixels.y);
-    passes::visibility::views(all.views, vp, pixels, lists->changes, [&] { return lists->side; });
-    all.mips = seen.mips;
-    all.before = seen.before;
-    const auto d = context.device;
-    bindBuffer(d, set, 0, storage, drawn);
-    bindBuffer(d, set, 1, storage, pool.pages.buffer());
-    bindBuffer(d, set, 2, storage, pool.tree.buffer());
-    askBytes = store.askBytes();
-    if (askBytes)
-        store.looks();
-    recorded = 0;
-    VkDeviceSize total = 0;
-    for (unsigned i = 0; i < lists->turns(); ++i) {
-        auto& turn = turns[i];
-        const auto& part = lists->parts[i];
-        turn.plan = lists->plan(i, store, room, all.views, eye.last[i]);
-        if (i == PICTURE) {
-            wanted = std::max(wanted, turn.plan.triangles);
-            both = passes::selection::Walk<Program>::again(i, turn.plan.tries, true, part.hides,
-                                                           [&] { return eye.second.looks(store.streams()); });
-            looked = both && seen.fresh;
-            screen.w = looked ? 1.f : 0.f;
-        }
-        lists->start(turn.counters, i, turn.plan.error, seen.cut);
-        lists->describe(all, i, store, room, screen, samples, turn.plan.sure);
-        turn.frame.write(&all, offsetof(clusters::Constants, views) + part.views * sizeof(clusters::View));
-        turn.first = total;
-        turn.seeds = part.seeds.size() * sizeof(glm::uvec4);
-        turn.bytes = turn.counters.size() * sizeof(unsigned);
-        total += turn.seeds + turn.bytes;
-        for (auto group : {walk.sets[i], write.sets[i]}) {
-            bindBuffer(d, group, 1, storage, geometry.instances);
-            bindBuffer(d, group, 2, storage, pool.tree.buffer());
-            bindBuffer(d, group, 3, storage, pool.pages.buffer());
-            bindBuffer(d, group, 7, storage, drawn);
-            bindBuffer(d, group, 12, storage, args);
-        }
-        bindBuffer(d, walk.sets[i], 4, storage, *farthest);
-        bindBuffer(d, walk.sets[i], 6, storage, items);
-        bindBuffer(d, write.sets[i], 9, storage, triangles);
-    }
-    if (waiting.size < total)
-        waiting = Buffer(context, std::bit_ceil(total), from);
-    for (unsigned i = 0; i < lists->turns(); ++i) {
-        const auto& turn = turns[i];
-        send(waiting, lists->parts[i].seeds, size_t(turn.first));
-        send(waiting, turn.counters, size_t(turn.first + turn.seeds));
-    }
-}
-
-void ClusterPass::State::run(VkCommandBuffer cmd, unsigned turn, bool again) {
-    const auto& source = turns.at(turn);
-    const auto& part = lists->parts[turn];
-    publish(cmd);
-    if (!again) {
-        if (!recorded && askBytes)
-            vkCmdFillBuffer(cmd, counters.buffer, 4ull * Room::counters(), askBytes, 0);
-        const VkBufferCopy seeds{source.first, 0, source.seeds};
-        const VkBufferCopy reset{source.first + source.seeds, 0, source.bytes};
-        if (source.seeds)
-            vkCmdCopyBuffer(cmd, waiting.buffer, items.buffer, 1, &seeds);
-        vkCmdCopyBuffer(cmd, waiting.buffer, counters.buffer, 1, &reset);
-        publish(cmd);
-    }
-    const auto control = [&](const Program& program) {
-        dispatch(cmd, plans.layout, program, plans.sets[turn], 1, 1);
-        publish(cmd);
-    };
-    const auto choose = [&](const Program& program, passes::selection::Dispatch call) {
-        const auto& group = call.indices ? write : walk;
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, program);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, group.layout, 0, 1, &group.sets[turn], 0,
-                                nullptr);
-        vkCmdDispatchIndirect(cmd, args.buffer, call.arguments.offset);
-        publish(cmd);
-    };
-    passes::selection::Walk<Program>::record(turn, part.steps, source.plan.tries, again, args.size,
-                                              {second, retry, later, step, records, plan, groups, bins, indices, draws},
-                                              control, choose);
-    recorded |= 1u << turn;
-    if (turn == PICTURE && both && !again)
-        return;
-    const VkBufferCopy report{0, 4ull * BINS * turn, 4ull * BINS};
-    vkCmdCopyBuffer(cmd, counters.buffer, result.buffer, 1, &report);
-    if (turn == PICTURE) {
-        if (askBytes) {
-            const VkBufferCopy requests{4ull * Room::counters(), sizeof(Counts), askBytes};
-            vkCmdCopyBuffer(cmd, counters.buffer, result.buffer, 1, &requests);
-        }
-        publish(cmd, true);
-    }
-}
 
 const char* ClusterPass::obstacle(const Context& ctx, const Quality& quality, const render::Scene& scene,
                                   const std::filesystem::path& directory) {
@@ -322,135 +16,37 @@ const char* ClusterPass::obstacle(const Context& ctx, const Quality& quality, co
     if (limits.maxBoundDescriptorSets < 4 || limits.maxUniformBufferRange < sizeof(clusters::Constants) ||
         limits.maxPerStageDescriptorStorageBuffers < 8 || limits.maxDescriptorSetStorageBuffers < 8 ||
         limits.maxComputeWorkGroupCount[0] < 32768 || limits.maxComputeWorkGroupInvocations < 128 ||
-        limits.maxComputeWorkGroupSize[0] < 128 || limits.maxStorageBufferRange < 12ull * Room::LEAST)
+        limits.maxComputeWorkGroupSize[0] < 128 || most(ctx) < 12ull * clusters::Room::LEAST)
         return "This Vulkan device does not meet the cluster buffer or dispatch limits";
     return nullptr;
 }
-
-ClusterPass::ClusterPass(Context& ctx, EffectContext& shared, const Config& cfg, const Quality& quality)
+ClusterPass::ClusterPass(const Context& ctx, EffectContext& shared, const Config& cfg, const Quality& quality)
     : context(ctx), effects(shared), directory(cfg.shaderDirectory),
-      store(std::min<uint64_t>(uint64_t(quality.virtualGeometry) << 20,
-                               ctx.properties.limits.maxStorageBufferRange),
-            ENTRIES) {}
-ClusterPass::~ClusterPass() = default;
-
-const char* ClusterPass::reserve(glm::uvec2 pixels, uint64_t detail, size_t objects, bool& widened) {
-    const auto limit = context.properties.limits.maxStorageBufferRange;
-    if (store.treeBytes() > limit || 4ull * pyramid::Pyramid(pixels).texels > limit)
-        return "The cluster tree or depth pyramid exceeds the Vulkan buffer limit";
-    if (const auto* wait = memory.next(SHORT))
-        return wait;
-    bool fits = false;
-    if (memory.reserve<OutOfMemory>([&] {
-            if (!state)
-                state = std::make_unique<State>(context, effects, directory, store);
-            fits = state->reserve(store, pixels, detail, objects);
-        }) && !fits)
-        memory.refuse();
-    widened |= state && std::exchange(state->enlarged, false);
-    return fits ? nullptr : SHORT;
+      store(std::min(uint64_t(quality.virtualGeometry) << 20, most(ctx)), clusters::ENTRIES) {
+    open({.bytes = most(ctx), .paced = true}, 1 + unsigned(maxTargets));
+    constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    constexpr auto vs = VK_SHADER_STAGE_VERTEX_BIT;
+    layout = descriptorLayout(ctx.device, {{0, storage, vs}, {1, storage, vs}, {2, storage, vs}});
+    descriptors = descriptorPool(ctx.device, unsigned(corners.size()), {{storage, unsigned(3 * corners.size())}});
+    for (auto& each : corners)
+        each.set = allocate(ctx.device, descriptors, layout);
 }
-const char* ClusterPass::refuse() noexcept {
-    memory.refuse();
-    return SHORT;
+bool ClusterPass::create() {
+    return ready() || (!programs.next() && programs.reserve<OutOfMemory>([&] { add(effects, false); }));
 }
-void ClusterPass::edited() noexcept {
-    memory.retry();
-    if (state) {
-        state->poolWait.retry();
-        state->listWait.retry();
-    }
+void ClusterPass::edited(DepthPyramid& farthest) {
+    programs.retry();
+    retry(farthest);
 }
-unsigned ClusterPass::holds(size_t count, unsigned share) {
-    auto& p = *state;
-    if (count * share > p.room.queue)
-        p.crowd = std::max(count, p.crowd);
-    return p.room.queue;
-}
-const Room& ClusterPass::room() const {
-    static const Room empty(0);
-    return state ? state->room : empty;
-}
-uint64_t ClusterPass::bytes() const {
-    if (!state)
-        return 0;
-    const auto& p = *state;
-    uint64_t total = p.pool.tree.bytes();
-    for (const auto* buffer :
-         {&p.counters, &p.args, &p.items, &p.drawn, &p.triangles, &p.waiting, &p.result})
-        total += buffer->size;
-    for (const auto& turn : p.turns)
-        total += turn.frame.size;
-    return total;
-}
-const Counts& ClusterPass::counts(unsigned slot) {
-    static const Counts empty{};
-    if (!state || slot >= state->eyes.size())
-        return empty;
-    state->collect(store);
-    return state->eyes[slot].last;
-}
-std::span<const Counts> ClusterPass::finished() const {
-    return state ? std::span<const Counts>(state->told) : std::span<const Counts>();
-}
-void ClusterPass::feed() {
-    state->lists = nullptr; // Those of a frame that was lost are gone.
-    state->turn(store);
-}
-void ClusterPass::record(VkCommandBuffer cmd) {
-    memory.refuse(); // Unless this returns.
-    EffectContext::Recorder recorder(cmd);
-    state->pool.record(effects, recorder, store, state->lists);
-    memory.retry();
-}
-void ClusterPass::prepare(unsigned view, const Lists& lists, const Geometry& geometry, const glm::mat4& vp,
-                          uint64_t plain, unsigned samples, bool reverse, const pyramid::Seen& seen,
-                          const Buffer& pyramid) {
-    auto& p = *state;
-    memory.refuse(); // Unless this returns.
-    p.told.clear(); // Shadow pages have learned from these.
-    p.turn(store);
-    p.slot = view;
-    p.lists = &lists;
-    p.screen.z = reverse ? 1.f : 0.f;
-    p.seen = seen;
-    p.farthest = &pyramid;
-    p.begin(geometry, vp, plain, samples, store);
-    memory.retry();
-}
-void ClusterPass::shadow(VkCommandBuffer cmd, size_t change) {
-    auto& p = *state;
-    for (unsigned turn = SHADOWS; turn < p.lists->turns(); ++turn)
-        if (p.lists->changed(turn).data() == &p.lists->changes.at(change) && p.lists->parts[turn].active())
-            p.run(cmd, turn);
-}
-void ClusterPass::camera(VkCommandBuffer cmd) {
-    state->run(cmd, PICTURE);
-}
-uint64_t ClusterPass::argumentBytes() const {
-    return state->args.size;
-}
-void ClusterPass::lend(DrawSources& sources) const {
-    sources.collected = state->triangles.buffer;
-    sources.gathered = state->args.buffer;
-    sources.corners = state->set;
-}
-bool ClusterPass::again() const {
-    return state->both;
-}
-void ClusterPass::recover(VkCommandBuffer cmd) {
-    auto& p = *state;
-    p.run(cmd, PICTURE, true);
-}
-void ClusterPass::submitted() {
-    auto& p = *state;
-    p.pool.submitted(effects, store);
-    if (!p.lists)
-        return;
-    auto& eye = p.eyes[p.slot];
-    eye.pixels = glm::uvec2(p.screen);
-    p.pending = true;
-    p.lists = nullptr;
+void ClusterPass::lend(DrawSources& sources) {
+    sources.collected = indices.buffer().buffer;
+    sources.gathered = args.buffer().buffer;
+    auto& mine = corners[effects.flight()];
+    const std::array reads{effects.source(drawn.buffer()), effects.source(pool.pages.buffer()), effects.source(pool.tree.buffer())};
+    if (std::exchange(mine.reads, reads) != reads)
+        for (unsigned i = 0; i < reads.size(); ++i)
+            bindBuffer(context.device, mine.set, i, {reads[i].buffer, reads[i].offset, reads[i].bytes});
+    sources.corners = mine.set;
 }
 
 struct ClusterDraw::State {
@@ -557,7 +153,6 @@ void ClusterDraw::configure(Graphics profile, VkDescriptorSetLayout frame, const
 rhi::Surface<SceneRecorder<>> ClusterDraw::surface(ClusterPass& picks, const Geometry& geometry,
                                                    std::span<const VkDescriptorSet> materials, unsigned material,
                                                    const Selection& selection) {
-    auto& p = *picks.state;
     const auto& m = geometry.source.materials.at(material);
     const bool lobed = selection.lobes && selection.programs.usesLobes(m);
     const bool mapped = state->profile.scatterSurface || (lobed && selection.programs.lobeLayout);
@@ -565,7 +160,7 @@ rhi::Surface<SceneRecorder<>> ClusterDraw::surface(ClusterPass& picks, const Geo
                          : lobed                          ? State::independent
                                                           : State::ordinary;
     const VkPipeline program =
-        state->pipeline(p.context, picks.directory, geometry, p.corners, m.shader, m.doubleSided,
+        state->pipeline(picks.context, picks.directory, geometry, picks.layout, m.shader, m.doubleSided,
                         selection.layer && !state->profile.depthOnly, variant, selection.upscale);
     return {{program, state->layouts[mapped]},
             {.scene = selection.copy ? selection.copy->set(lobed && m.lobes.transmission > 0,

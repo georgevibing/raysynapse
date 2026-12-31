@@ -70,16 +70,6 @@
     ]
   },
   {
-    "name": "Clusters",
-    "native": "Indirect dispatch, storage limits and readback of the picked clusters are native.",
-    "owner": ["engine/device/passes/cluster-walk.hpp", "engine/device/passes/cluster-pool.hpp", "engine/device/passes/clusters.hpp"],
-    "tests": ["engine/device/clusters-tests.cpp", "engine/device/tests/passes/cluster-tests.cpp", "engine/device/vulkan/clusters-tests.cpp"],
-    "review": "A new step in the walk or another way to reserve its memory.",
-    "files": [
-      "vulkan/clusters.cpp"
-    ]
-  },
-  {
     "name": "Geometry, terrain and deformation",
     "native": "Upload memory, copy ranges and vertex buffer states are native.",
     "owner": ["engine/device/passes/stream.hpp", "engine/device/passes/deform.hpp", "engine/device/passes/terrain-layers.hpp"],
