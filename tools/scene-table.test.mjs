@@ -73,7 +73,7 @@ const given = {
     atmosphereAtlas: /^atmosphere\.view$/, fogVolume: /^(p\.)?air\.buffer\(\)$/, occlusionField: /^(noOcclusion|field \? \*field : p\.noOcclusion)$/,
     reflectionImage: /^((p\.)?emptyReflection\.view|blank|attempt\.active \? view\.result\.view : pass\.blank|travel\.at\(write\))$/,
     sceneColour: /^(emptyReflection\.view|picture\.colour\.view)$/,
-    reflectedMotion: /^((p\.)?emptyReflection\.view|blank|carry \? motion\.view : pass\.blank|picture\.distance\.view)$/,
+    reflectedMotion: /^((p\.)?emptyReflection\.view|blank|carry \? drawn->b\.view : pass\.blank|picture\.distance\.view)$/,
   },
   webgpu: {
     frame: /^(constants \? constants : frame|frame|matrices)$/, instances: /^instances$/, wrap: /^wrap$/, normalDepth: /^map\.normals\.view$/,

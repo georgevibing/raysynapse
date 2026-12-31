@@ -109,7 +109,7 @@ const Pipeline& ScenePrograms::layer(Context& context, const std::filesystem::pa
     const Pipeline* const full = set.fuller ? std::addressof(layer(context, directory, *set.fuller, side)) : nullptr;
     const Shader vertex(directory / (entry.vertex + ".dxil"));
     std::vector<D3D12_INPUT_ELEMENT_DESC> inputs;
-    const auto desc = describe(*mesh.Get(), entry, vertex, pixel.get(), side != 0, inputs);
+    const auto desc = describe(*root.Get(), entry, vertex, pixel.get(), side != 0, inputs);
     made = build(context, desc);
     if (!scaled.empty()) {
         upscaleCameras->remember(made, desc, directory / (scaled + ".dxil"));
@@ -120,7 +120,7 @@ const Pipeline& ScenePrograms::layer(Context& context, const std::filesystem::pa
 }
 
 void ScenePrograms::create(Context& context, const std::filesystem::path& directory, const ComPtr<ID3D12RootSignature>& signature, const pr::Settings& settings) {
-    mesh = signature;
+    root = signature;
     const auto& quality = settings.quality;
     const pr::Names names(settings);
     if (quality.photometric && quality.upscale && quality.sceneSamples == 1)
@@ -154,7 +154,7 @@ void ScenePrograms::create(Context& context, const std::filesystem::path& direct
         const auto pixel = scaled || program.pixel.empty() ? nullptr : load(program.pixel);
         auto& sides = program.version.corners == pr::Corners::list ? set.list : set.clusters;
         for (size_t side = 0; side < 2; ++side) {
-            const auto desc = describe(*mesh.Get(), program, *vertex, pixel.get(), side != 0, inputs);
+            const auto desc = describe(*root.Get(), program, *vertex, pixel.get(), side != 0, inputs);
             if (scaled)
                 upscaleCameras->remember(sides[side], desc, file(program.pixel));
             else

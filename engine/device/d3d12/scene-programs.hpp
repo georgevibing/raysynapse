@@ -28,7 +28,7 @@ class ScenePrograms {
     // The clusters of a set in colours, made now if this is their first draw. The set has a `later`.
     const Pipeline& layer(Context& context, const std::filesystem::path& directory, const Set& set, size_t side) const;
 
-    ComPtr<ID3D12RootSignature> mesh;
+    ComPtr<ID3D12RootSignature> root;
     std::shared_ptr<const passes::programs::Table<Set>> programs; // Shared with a raster that has as many samples.
     std::shared_ptr<UpscaleCameras> upscaleCameras;
 
