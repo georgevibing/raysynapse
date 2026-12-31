@@ -1719,7 +1719,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         switch (step) {
         case fo::lights: p.timing.pass("Light uploads"); break; // The copies have no pass of their own.
         case fo::air:
-            if (p.openSky || p.falling.ready())
+            if (airPlan.sharing())
                 p.timing.pass("Weather");
             break;
         case fo::visibility:

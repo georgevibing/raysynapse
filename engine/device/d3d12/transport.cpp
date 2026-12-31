@@ -1933,7 +1933,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         const passes::stream::Frame streams(skin, rows, geometry.draws.size(), geometry.vbv.SizeInBytes,
                                             rows.size_bytes(), skinning.count || packet.bend.count);
         slot.stageVertices(context, skin, streams.skin);
-        const passes::lighting::Bounce bounceWork(packet.diffuseCells, packet.diffuseField, packet.diffuseWide);
+        const passes::lighting::Bounce bounceWork(packet.diffuseCells, packet.diffuseField, packet.diffuseWide,
+                                                  D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION);
         // A view may be recorded several times before the window path advances,
         // so each flight stages its own table. slot.begin() waits for its last use.
         auto& pageStage = flight ? flight->shadows : shadowUpload[cursor];
@@ -2350,7 +2351,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             // FSR writes its picture only after the reflections have read the one before.
             return fsr ? EffectContext::Lent{{upPart->result()}, READABLE, READABLE} : picture(HISTORY0 + 1 - historyWrite, READ);
         };
-        // The steps of passes/scene-steps.hpp and passes/depth-steps.hpp record through this.
+        // The steps of passes/*-steps.hpp record through this.
         const auto at = [](const EffectContext::Source& block) { return block.resource->GetGPUVirtualAddress() + block.offset; };
         d3d12::SceneView sceneView(
             {list, drawSources, bindings, geometry}, {triangles, geometry.instanceRuns, tested, nullptr, &gathered},
@@ -2582,7 +2583,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             .pose = fo::Pose{posed, bending, [&]() -> const EffectContext::Lent& { return tail; },
                              [&] { return EffectContext::Lent{{geometry.vertices}, drawn, D3D12_RESOURCE_STATE_COPY_DEST}; }},
             .picture = {.view = rtv(HDR)},
-            .has = {.lights = bool(localData()), .bounce = technique != DiffuseTechnique::off, .pages = shadowDepth && !pageWork.empty(), .sun = !rays},
+            .has = {.lights = bool(localData()), .bounce = technique != DiffuseTechnique::off, .pages = !pageWork.empty(), .sun = !rays},
             .table = pageTable, .hits = &hits, .before = before, .after = after,
             .drawSky = [&](bool mirrored) { drawSky(mirrored ? at(reflectedCamera) : base, mirrored); },
             .strips = strips,

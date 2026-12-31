@@ -48,9 +48,7 @@ void smokeLight(View& view, Smoke& volumes, const Frame& frame) {
 // behind the grid that this solve used for a while.
 template<RunsEffects View, class Light, class Work>
 std::uint64_t bounce(View& view, Light& light, const Work& work, std::span<const typename View::Gpu::Source> rays = {}) {
-    const auto clouds = view.lent(Image::clouds);
-    const typename Light::Loans loans{.frame = view.frame(), .light = view.lent(Image::light, true),
-                                      .clouds = given(clouds) ? clouds.source : view.lent(Image::clearSky).source, .scene = rays};
+    const typename Light::Loans loans{.frame = view.frame(), .light = view.lent(Image::light, true), .clouds = cloudMap(view).source, .scene = rays};
     auto recorder = view.recorder();
     return light.record(view.gpu(), recorder, loans, work);
 }

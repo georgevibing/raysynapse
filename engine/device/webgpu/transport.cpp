@@ -2386,7 +2386,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             return {{fsr ? upPart->resultView() : past.texture ? past.view : noReflection.view}};
         };
         const EffectContext::Source cameraConstants{.buffer = frame};
-        // The steps of passes/scene-steps.hpp and passes/depth-steps.hpp record through this.
+        // The steps of passes/*-steps.hpp record through this.
         const auto gathered = gathering();
         SceneView sceneView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, showing.plan, nullptr, &gathered},
                             [&](const rhi::Opening& opening) -> ScenePlace {
@@ -2513,6 +2513,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         };
         auto maskPlan = passes::bridge::masks(fsr, needColour, opened && pictured && openSky->marched(), smoke.any(), reflections);
         const bool canDepth = mr::separateDepth(depths, inspect, effects.jointFiltering);
+        if (pageTable) // Its table also changes where no page is drawn.
+            writePages(packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w);
         fo::Body body{
             .now = prepared, .packet = packet, .effects = effects, .camera = mixed, .work = cameraWork, .parts = *this, .kept = *this,
             .sky = opened ? openSky.get() : nullptr, .rain = falling.get(), .picks = picking ? &picks : nullptr, .trace = &reflect,
@@ -2524,16 +2526,14 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             .pose = fo::Pose{posed, bending, [&]() -> const EffectContext::Lent& { return tail; },
                              [&] { return EffectContext::Lent{.source = {.buffer = vertices}}; }},
             .picture = {.view = images.hdr.view},
-            .has = {.lights = bool(localData()), .bounce = packet.diffuseOffset && !packet.diffuseReuse, .pages = bool(pageTable), .sun = true},
+            .has = {.lights = bool(localData()), .bounce = packet.diffuseOffset && !packet.diffuseReuse, .pages = !pageWork.empty(), .sun = true},
             .all = "Opaque and transparent", .before = before, .after = after,
             .drawSky = [&](bool mirrored) { drawSky(sceneView.pass(), mirrored); },
             .strips = strips,
             .pages = [&] {
                 // Shadow pages outlive this view, so they always use the original materials.
                 const FeedScope original(materials, display.monitor, ownFeed);
-                writePages(packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w);
-                if (!pageWork.empty())
-                    passes::scene::shadowPages(pageView, shaders, pageWork, picking ? &packet.picked : nullptr, &rounds);
+                passes::scene::shadowPages(pageView, shaders, pageWork, picking ? &packet.picked : nullptr, &rounds);
             },
             .above = [&](const EffectContext::Marks& marks, const EffectContext::Source& page, auto&& draw) {
                 marks.pass.SetBindGroup(0, depthGroup(page.buffer));

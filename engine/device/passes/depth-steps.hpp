@@ -70,11 +70,9 @@ template<RunsEffects View>
 void ambientOcclusion(View& view, mixed::Recording& work, occlusion::FieldPass<typename View::Gpu>& field, const detail::OcclusionFrame& lens,
                       std::span<const typename View::Gpu::Source> trees = {}) {
     const auto record = [&] {
-        // Rays take what the clouds leave of the sun. Without a sky the program does not look there, and any buffer serves.
-        auto clouds = view.lent(Image::clouds);
-        for (const auto other : {Image::clearSky, Image::light})
-            if (!given(clouds))
-                clouds = view.lent(other);
+        auto clouds = cloudMap(view);
+        if (!given(clouds)) // The program does not look there, and any buffer serves.
+            clouds = view.lent(Image::light);
         auto recorder = view.recorder();
         field.record(view.gpu(), recorder, view.slot(),
                      {.depth = view.lent(Image::depth), .motion = view.lent(Image::motion), .light = view.lent(Image::light), .clouds = clouds.source, .scene = trees}, lens);

@@ -332,6 +332,17 @@ void clears() {
     check(player.gpu.waits == 0, "The air waited for the graphics card");
 }
 
+// A view can end before the step of the air, and what it has recorded until then still runs.
+void ends() {
+    Player player;
+    player.views[0].now.misty = true;
+    (void)player.play();
+    player.views[0] = {};
+    (void)player.air.begin(player.gpu, airTable(0, {}), false);
+    player.sent();
+    check(steps(player.play()) == Names{"load"} && steps(player.play()).empty(), "The mist of an earlier view stayed in the air");
+}
+
 // The drops of a view, after record(). `lend` can change what the others lend for them.
 Recorded::Recorder pour(Player& player, unsigned index, unsigned turn, const DropPlan& plan, bool paged, bool sky, const auto& lend, rhi::Extent size = {64, 32}) {
     auto& gpu = player.gpu;
@@ -512,6 +523,7 @@ int main() {
         storm();
         turns();
         clears();
+        ends();
         drops();
         together();
         refusals();

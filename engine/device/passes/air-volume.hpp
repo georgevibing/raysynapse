@@ -38,7 +38,7 @@ class AirVolume {
             ++moved;
         }
         // Also once after the last part went off. The fog then writes the words of its froxels over the first eight.
-        if (std::exchange(marked, shows) || shows) {
+        if (marked || shows) {
             header = detail::airHeader(table);
             add(0, std::as_bytes(std::span(header)));
         }
@@ -58,6 +58,7 @@ class AirVolume {
             recorder.zero(volume);
         if (count)
             recorder.load(gpu, volume, std::span(pieces).first(count));
+        marked = shows; // Only now, because a view can end before this step.
         count = 0;
         sources = {}; // Another view may let go of them.
     }

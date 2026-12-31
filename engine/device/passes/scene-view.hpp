@@ -86,6 +86,12 @@ concept RunsEffects = rhi::EffectDevice<typename View::Gpu> && requires(View& vi
     { view.inputs() } -> std::same_as<mixed::Inputs>;                    // What the camera draws into now.
     { view.binding() } -> std::same_as<mixed::Binding>;                  // For contact shadows.
 };
+// The map of what clouds leave of the sun, or the one of a clear sky. Empty in a game whose programs know no clouds.
+template<RunsEffects View>
+[[nodiscard]] typename View::Gpu::Lent cloudMap(View& view) {
+    const auto clouds = view.lent(Image::clouds);
+    return given(clouds) ? clouds : view.lent(Image::clearSky);
+}
 
 // All of that but the recorder and the scene, for an adapter to inherit. The functions are those of the frame and outlive the view.
 template<class Context, class Attached, class Bound, class Images>

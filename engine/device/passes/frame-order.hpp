@@ -9,9 +9,10 @@
 #include <string_view>
 
 // The steps of one view, from the sky to the finished scene, and what must come before what. What a game has edited is
-// copied before the first one. record() walks them in the one order that all APIs share, and an adapter says what a step
-// is. A new step gets its name, its rules and its place in the order here first, then its case in every adapter. What makes
-// a picture of the scene, from the resolve to the last pass, has its order in output.hpp.
+// copied before the first one. Vulkan also records a field there, the other two after the last one. record() walks them in
+// the one order that all APIs share, and an adapter says what a step is. A new step gets its name, its rules and its place
+// in the order here first, then its case in every adapter. What makes a picture of the scene, from the resolve to the last
+// pass, has its order in output.hpp.
 namespace engine::gpu::passes::frame {
 
 enum class Step : std::uint8_t {
