@@ -3034,6 +3034,8 @@ struct Pipeline::Impl {
                      : separateResolve ? slot.begin(context, std::array{frame, post()}, streams.instances)
                                      : slot.begin(context, frame, streams.instances);
         unsent.list = &list;
+        if (effectContext)
+            effectContext->open();
         auto& flightImports = imports[outputSlot][flightIndex];
         flightImports.retire([&](auto fence) { return context.finished(fence); });
         passes::FrameImports::Recording recording{flightImports};

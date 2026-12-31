@@ -584,7 +584,7 @@ void asked() {
         require(gpu.retired.size() == 1, "Submitted work lost its buffer");
         gpu.next();
     }
-    require(gpu.retired.empty(), "Memory that nothing reads stayed");
+    require(!gpu.retired.size(), "Memory that nothing reads stayed");
 
     Recorded slowly;
     rhi::Asked<Recorded> late, other;
@@ -821,6 +821,22 @@ void pyramids() {
     const auto grown = farthest.bytes();
     require(grown == 4ull * pyramid::Pyramid(wide).texels / 8 * 12, "A window that grows has no room for its next size");
     require(frame(1, wide, second, false, false, true).first.cut && farthest.bytes() == grown && !gpu.waits, "A size that fits took more memory");
+
+    // The window grows on a card that is nearly full. The test for hidden objects asks in the same frame, waits, and gets the
+    // memory of the old pyramid.
+    vis::HiddenObjects<Recorded> hiding;
+    hiding.add(gpu, VIEWS, false);
+    gpu.next();
+    require(hiding.reserve(gpu, 1, 64, 2) == Fit::yes, "There is memory for the lists");
+    require(frame(1, wide, second, false, false, true).second.size(), "The pyramid is in use");
+    gpu.next();
+    constexpr glm::uvec2 larger{3840, 2160};
+    const auto most = 4ull * pyramid::Pyramid(larger).texels;
+    gpu.world->memory = gpu.bytes() + std::max(most, grown / 8 * 12) + 1024;
+    require(farthest.reserve(gpu, 1, larger) == Fit::yes && !gpu.waits && gpu.retired.size() == 1, "The larger pyramid has its memory");
+    require(hiding.reserve(gpu, 1, 1024, 32) == Fit::yes && gpu.waits == 1, "What the frame gave up before it recorded stayed in the way");
+    gpu.world->memory = UINT64_MAX;
+    gpu.waits = 0;
 
     // Four samples have a program of their own, which another view can ask for later.
     farthest.add(gpu, VIEWS, 4, true);

@@ -2900,6 +2900,8 @@ struct Pipeline::Impl final : MapScene {
         }
         webgpu::PassTimer::Submission timed(timing);
         auto encoder = gpu.CreateCommandEncoder();
+        if (effectContext)
+            effectContext->open();
         fo::Order<fo::webgpu> steps;
         // A view that has to wait shows nothing new, but what it renewed for later frames is noted as done:
         // the light of the sky, its clouds, the shelter from rain. So the graphics card gets that all the same.

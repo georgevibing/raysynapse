@@ -417,6 +417,8 @@ class EffectContext {
         collect();
         returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
     }
+    // When the list of the frame opens.
+    void open() { retired.open(); }
     // After the frame was sent.
     void submitted(std::uint64_t serial) {
         staging.submitted(serial), retired.submitted(serial);
@@ -590,7 +592,7 @@ class EffectContext {
         try {
             return {buffer(desc)};
         } catch (const OutOfMemory&) {
-            if (retired.empty())
+            if (!retired.size())
                 return {};
         }
         idle(); // Those still take memory.

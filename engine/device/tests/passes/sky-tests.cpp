@@ -291,6 +291,7 @@ void farPlane() {
     check(scene.draws.size() == 2 && scene.draws[0].reversed && !scene.draws[0].over && scene.draws[0].beside &&
               !scene.draws[1].reversed && scene.draws[1].over && !scene.draws[1].beside, "a backdrop is drawn as it was asked for");
     refused("a backdrop for other samples", [&] { single.draw(shown, false); });
+    gpu.next();
     gpu.idle();
     picture = {};
     refused("a picture that went away", [&] { scene.draw(shown, false); });
@@ -920,18 +921,27 @@ void retiring() {
     check(gpu.alive() == before && recorder.parts == std::vector<std::string>{"Draw", "Draw"}, "what nothing reads any more stayed");
     refused("a part outside of a scope", [&] { recorder.part("Alone"); }, "outside of a scope");
 
-    // A frame can still use what it gave up, and the next one cannot.
+    // A frame that records can still use what it gives up, and the next one cannot.
     const auto buffer = [&] { return gpu.buffer({.bytes = 16, .label = "Bytes", .zeroed = true}); };
     using Piece = engine::gpu::rhi::Piece<Recorded>;
     auto old = buffer();
     const auto from = gpu.source(old);
     recorder.zero(old);
     gpu.next();
-    gpu.retire(std::move(old));
     const auto grown = buffer(), late = buffer();
+    recorder.zero(grown);
+    gpu.retire(std::move(old));
     recorder.load(gpu, grown, std::array{Piece{.from = &from, .size = 16}});
     gpu.next();
-    refused("bytes that an earlier frame gave up", [&] { recorder.load(gpu, late, std::array{Piece{.from = &from, .size = 16}}); }, "earlier one gave up");
+    refused("bytes that an earlier frame gave up", [&] { recorder.load(gpu, late, std::array{Piece{.from = &from, .size = 16}}); }, "given up before it");
+    // What goes before the first command is gone for that frame too.
+    gpu.next();
+    auto other = buffer();
+    const auto early = gpu.source(other);
+    recorder.zero(other);
+    gpu.next();
+    gpu.retire(std::move(other));
+    refused("bytes that went before the frame recorded", [&] { recorder.load(gpu, late, std::array{Piece{.from = &early, .size = 16}}); }, "given up before it");
 }
 // The graphics card is some submissions behind, and looks at the memory of a frame when it gets there. Views count their frames
 // for themselves, so nothing here asks for such a number.
@@ -960,9 +970,12 @@ void pending() {
         queue.erase(queue.begin());
     };
     enum class End { sent, partly, lost }; // Only the first is reported.
-    const auto frame = [&](unsigned loads, unsigned bytes, unsigned gives, End end) {
+    const auto frame = [&](unsigned loads, unsigned bytes, unsigned gives, End end, bool early = false) {
         staging.begin(latest), retired.begin(latest);
         retired.free(finished);
+        if (early) // Before the list opens, so this frame must not use it.
+            retired.retire(std::exchange(held, std::make_shared<int>()), latest), retired.free(finished);
+        retired.open();
         Sent next{latest + 1, {}, {}};
         for (unsigned i = 0; i < loads; ++i) {
             const auto& memory = staging.take(bytes, finished, [&](std::uint64_t room) {
@@ -995,7 +1008,7 @@ void pending() {
     };
     // Two views with three frames in flight each.
     for (unsigned i = 0; i < 2000; ++i) {
-        frame(1 + random(2), 1 + random(64), random(3), std::array{End::sent, End::sent, End::partly, End::lost}[random(4)]);
+        frame(1 + random(2), 1 + random(64), random(3), std::array{End::sent, End::sent, End::partly, End::lost}[random(4)], random(2));
         while (queue.size() > random(7))
             run();
     }
@@ -1010,11 +1023,23 @@ void pending() {
         check(made == before, "A steady frame asks for memory again");
     };
     steady(End::sent), steady(End::partly), steady(End::lost);
+    // A few bytes leave the large part to those that need it.
+    const auto once = [&](unsigned bytes) {
+        return staging.take(bytes, finished, [&](std::uint64_t room) {
+            ++made;
+            return std::make_shared<std::vector<unsigned>>(room);
+        })->size();
+    };
+    staging.begin(latest);
+    check(once(4096) == 4096 && once(16) >= 16, "Too little memory");
+    staging.begin(latest);
+    const auto kept = made;
+    check(once(16) < 4096 && once(4096) == 4096 && made == kept, "A few bytes took the memory of a large load");
     const std::weak_ptr<int> last = held;
     frame(0, 0, 1, End::lost);
     check(!last.expired(), "A frame lost what it gave up while it was recorded");
     frame(0, 0, 0, End::lost);
-    check(last.expired() && retired.empty(), "A frame that was given up keeps its memory");
+    check(last.expired() && !retired.size(), "A frame that was given up keeps its memory");
 }
 // Programs compile one after the other beside the frames. A pipeline that goes away waits for the one that is being made.
 void worker() {

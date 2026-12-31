@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -13,27 +15,31 @@ namespace engine::gpu::rhi {
 template<class Thing>
 class Pending {
   public:
-    // Before a frame records. If the one before was given up, whatever went out of it is over with `latest`.
-    void begin(std::uint64_t latest) { settle(latest), recording = true; }
+    // Before anything of a frame. If the one before was given up, whatever went out of it is over with `latest`.
+    void begin(std::uint64_t latest) { settle(latest), recording = false; }
+    // The list of that frame opens.
+    void open() { recording = true; }
     // After it was sent.
     void submitted(std::uint64_t serial) { settle(serial), recording = false; }
-    // Something goes away. The frame that is being recorded may have used it, or else what was sent up to `latest`.
+    // Something goes away. A frame that is being recorded may have used it. Without one it goes with what was sent up to `latest`.
     void retire(Thing&& thing, std::uint64_t latest) { all.push_back({std::move(thing), latest, recording}); }
     // The frame that is being recorded uses this.
     Thing& use(Thing&& thing) { return all.emplace_back(Entry{std::move(thing), 0, true}).thing; }
-    // One that nothing uses any more, for that frame.
-    [[nodiscard]] Thing* again(auto&& finished, auto&& suits) {
+    // The smallest that nothing uses any more, for that frame. `size` is zero for one that does not suit.
+    [[nodiscard]] Thing* again(auto&& finished, auto&& size) {
+        Entry* best = nullptr;
         for (auto& each : all)
-            if (!each.recorded && finished(each.serial) && suits(std::as_const(each.thing))) {
-                each.recorded = true;
-                return &each.thing;
-            }
-        return nullptr;
+            if (!each.recorded && finished(each.serial) && size(each.thing) && (!best || size(each.thing) < size(best->thing)))
+                best = &each;
+        if (!best)
+            return nullptr;
+        best->recorded = true;
+        return &best->thing;
     }
     void free(auto&& finished) {
         std::erase_if(all, [&](const Entry& each) { return !each.recorded && finished(each.serial); });
     }
-    [[nodiscard]] bool empty() const { return all.empty(); }
+    [[nodiscard]] std::size_t size() const { return all.size(); }
 
   private:
     struct Entry {
@@ -58,7 +64,7 @@ class Staging {
     void submitted(std::uint64_t serial) { parts.submitted(serial); }
     // At least this many bytes. `make` returns new memory of a size.
     [[nodiscard]] Memory& take(std::uint64_t bytes, auto&& finished, auto&& make) {
-        if (auto* part = parts.again(finished, [&](const Part& each) { return each.bytes >= bytes; }))
+        if (auto* part = parts.again(finished, [&](const Part& each) { return each.bytes < bytes ? 0 : each.bytes; }))
             return part->memory;
         parts.free(finished); // All of it is too small.
         const auto room = std::bit_ceil(bytes);

@@ -336,8 +336,9 @@ concept EffectDevice =
         { gpu.picture(ImageDesc{}, bytes) } -> std::same_as<typename Gpu::Image>;
         { gpu.buffer(BufferDesc{}) } -> std::same_as<typename Gpu::Buffer>;
         // The same without an error when there is too little memory. Asked and `fits` of asked.hpp use these. `retire` takes
-        // what goes away, also images and blocks, and frees it when nothing reads it any more. The frame that is being recorded
-        // may have used it and still can. No later one can.
+        // what goes away, also images and blocks, and frees it when nothing reads it any more. Before the first command of a
+        // frame it is gone for that frame too, so that a request that waits finds its memory free. After it, that frame may
+        // have used it and still can. No later one can.
         { gpu.request(BufferDesc{}) } -> std::same_as<typename Gpu::Request>;
         { request.state() } -> std::same_as<Fit>;
         gpu.retire(std::move(request.buffer));

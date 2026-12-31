@@ -2,8 +2,10 @@
 #pragma once
 
 #include "../../rhi/effects.hpp"
+#include "../../rhi/pending.hpp"
 #include <array>
 #include <bit>
+#include <climits>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -45,7 +47,7 @@ struct Recorded {
         bool fed = false;                 // One that the processor writes.
         long wrote = never;               // The last frame in which it did.
         enum { no, free, recorded, sent } back = no; // Of one that returns.
-        long retired = never;             // The frame that gave it up. It can still use it, and no later one.
+        long until = LONG_MAX;            // The last frame that can use it, once it was given up.
         long opened = never;              // The last frame that ordered this buffer.
         long cleared = never;             // The last frame that cleared it, until something uses it. A clear does not open it.
         [[nodiscard]] bool fresh(long frame) const { return used != frame || cleared == frame; }
@@ -74,15 +76,17 @@ struct Recorded {
         long frame = 0, idle = never; // Work up to this frame is over.
         std::string fault;            // Of a destructor, which cannot throw.
         std::map<std::string, rhi::Compiled> later{}; // Programs that compile in the background, by file. A test says what comes of them.
+        bool recording = false;          // This frame has a command.
         std::uint64_t room = UINT64_MAX; // The largest request that there is memory for.
+        std::uint64_t memory = UINT64_MAX; // What everything together can take.
         bool slow = false;               // The answer comes a frame later, as in a browser.
         void require(bool ok, const char* message) const {
             if (!ok || !fault.empty())
                 throw std::logic_error(ok ? fault : message);
         }
-        void use(Item& item) const {
-            require(item.retired == never || item.retired == frame, "A frame uses what an earlier one gave up");
-            item.used = frame;
+        void use(Item& item) {
+            require(item.until >= frame, "A frame uses what was given up before it");
+            item.used = frame, recording = true;
         }
         [[nodiscard]] bool busy(long used) const { return used > idle && used + long(flights) > frame; }
         // The length of a piece for this buffer.
@@ -323,7 +327,7 @@ struct Recorded {
         }
         void begin(const char* name) {
             world.require(!open, "A scope opened inside another");
-            labels.emplace_back(name), open = true;
+            labels.emplace_back(name), open = world.recording = true;
         }
         void part(const char* name) {
             world.require(open && !marking, "A part outside of a scope");
@@ -336,7 +340,7 @@ struct Recorded {
             world.require(std::exchange(block.last, world.frame) != world.frame, "The graphics card writes a block twice in one frame");
             world.require(from.source.id < 0 && bytes && (at | offset | bytes) % 4 == 0 && at + bytes <= item.constants.size(),
                           "The graphics card writes outside of a block");
-            item.write(true);
+            item.write(true), world.recording = true;
             work.push_back({.kernel = "patch", .reads = {from.source.id}, .writes = {block.current}});
         }
         void zero(const Own& own) {
@@ -667,7 +671,10 @@ struct Recorded {
     }
     Request request(const rhi::BufferDesc& desc) {
         ++requests;
-        return {desc.bytes <= world->room ? buffer(desc) : Buffer(), world, world->frame};
+        const auto fits = [&] { return bytes() + desc.bytes <= world->memory; };
+        if (!fits() && retired.size()) // As the native ones do.
+            idle(), collect();
+        return {desc.bytes <= world->room && fits() ? buffer(desc) : Buffer(), world, world->frame};
     }
     void write(Buffer& buffer, std::uint64_t at, std::span<const std::byte> bytes) {
         auto& item = world->items.at(buffer.id);
@@ -718,8 +725,10 @@ struct Recorded {
     }
     void retire(Own&& old) {
         world->require(old.id, "Nothing was given up");
-        world->items.at(old.id).retired = world->frame;
-        retired.push_back(std::move(old));
+        world->items.at(old.id).until = world->recording ? world->frame : world->frame - 1;
+        if (world->recording)
+            retired.open();
+        retired.retire(std::move(old), std::uint64_t(world->frame - 1));
     }
     void retire(Block&& old) {
         for (auto& part : old.parts)
@@ -807,7 +816,7 @@ struct Recorded {
     [[nodiscard]] unsigned flight() const { return unsigned(world->frame % flights); }
     void idle() {
         ++waits;
-        world->idle = world->frame;
+        world->idle = world->frame - 1; // This frame is not on its way yet.
     }
     // Submit the frame and start the next one.
     void next() {
@@ -817,6 +826,7 @@ struct Recorded {
                 item.back = Item::sent;
             item.keep();
         }
+        retired.submitted(std::uint64_t(world->frame));
         turn();
     }
     // Give up its list, with all that the graphics card would have written.
@@ -827,7 +837,15 @@ struct Recorded {
             for (auto& part : item.parts)
                 part = {.written = part.kept, .kept = part.kept};
         }
+        if (world->idle == world->frame - 1) // After a wait nothing is left but this list, which never runs.
+            ++world->idle;
         turn();
+    }
+    [[nodiscard]] std::uint64_t bytes() const {
+        std::uint64_t all = 0;
+        for (const auto& [id, item] : world->items)
+            all += item.alive ? item.bytes : 0;
+        return all;
     }
     [[nodiscard]] long alive() const {
         return long(std::ranges::count_if(world->items, [](const auto& entry) { return entry.second.alive; }));
@@ -840,7 +858,7 @@ struct Recorded {
     std::vector<Early> loads;
     int turnsWaited = 0; // For them.
     std::shared_ptr<World> world = std::make_shared<World>();
-    std::vector<Own> retired;
+    rhi::Pending<Own> retired;
     int fills = 0, waits = 0, kernels = 0, requests = 0;
     int refuse = 0; // The first, second or a later buffer from now on finds no memory.
     bool full = false; // There is no room for tables.
@@ -849,11 +867,12 @@ struct Recorded {
   private:
     void turn() {
         world->require(true, "");
-        ++world->frame;
-        std::erase_if(retired, [&](const auto& old) {
-            const auto& item = world->items.at(old.id);
-            return !world->busy(std::max(item.used, item.retired));
-        });
+        retired.begin(std::uint64_t(world->frame));
+        ++world->frame, world->recording = false;
+        collect();
+    }
+    void collect() {
+        retired.free([&](std::uint64_t frame) { return !world->busy(long(frame)); });
     }
     int make(std::uint64_t bytes) {
         world->items[++world->made] = {.bytes = bytes};

@@ -1779,6 +1779,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         extension && extension->prepare(frame, light.ambient, effects.resolve, packet.field, camera.scene.a.view,
                                         camera.scene.b.view, camera.history[1 - camera.write].view, flightImports.field);
     auto cmd = flightPlan.waitedAll ? p.timing.begin() : p.timing.beginSlot(flight);
+    p.shared().open();
     fo::Order<fo::vulkan> steps;
     Pages::Recording pageRecording(p.context, picks || last ? nullptr : p.pages, constants, geometry, lobes);
 #ifdef ENGINE_STUDIO_BENCHMARK

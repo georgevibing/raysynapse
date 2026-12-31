@@ -296,9 +296,11 @@ class EffectContext {
         : device(owner), modules(std::move(source)), screens(std::move(drawn)) {}
     void begin(unsigned turn) {
         current = turn;
-        retired.clear(), recording = true;
+        retired.clear(), recording = false;
         returning([](const auto& back) { back->state = Return::free; }); // Its frame was abandoned.
     }
+    // When the encoder of the frame opens.
+    void open() { recording = true; }
     // After the frame was sent.
     void submitted() {
         retired.clear(), recording = false;

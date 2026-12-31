@@ -260,6 +260,7 @@ void outlineEffect() {
     const auto large = show(1, -1, 0);
     require(gpu.waits == 1 && gpu.alive() == alive && large[1].reads[1] != marked && outlines.bytes() == 640ull * 360 * (4 * 8 + 2 + 4),
             "Larger outlines did not replace the images");
+    gpu.next();
     gpu.idle();
     outlines.release(1);
     require(gpu.alive() == alive - 2 * int(Recorded::flights), "A released view kept its constants");
@@ -310,6 +311,7 @@ void bloomEffect() {
     (void)bloom.prepare(gpu, 1, picture, {1280, 720});
     require(gpu.fills == count + 1, "A known picture was bound again");
     // More pictures than a view reads in turn replace the oldest, and submitted work may still read its table.
+    gpu.next();
     (void)bloom.prepare(gpu, 1, {-3}, {1280, 720});
     (void)bloom.prepare(gpu, 1, {-4}, {1280, 720});
     require(gpu.fills == count + 3 && gpu.waits == 1, "A table was replaced while it could be read");

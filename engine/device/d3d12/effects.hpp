@@ -448,6 +448,8 @@ class EffectContext {
         collect();
         returning([](Return& back) { back.state = Return::free; }); // Its frame was abandoned.
     }
+    // When the list of the frame opens.
+    void open() { retired.open(); }
     // After the frame was sent.
     void submitted(UINT64 serial) {
         staging.submitted(serial), retired.submitted(serial);
@@ -585,7 +587,7 @@ class EffectContext {
         const auto of = kind(desc);
         const auto make = [&] { return context.tryBuffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags); };
         auto made = make();
-        if (!made && !retired.empty()) { // Those still take memory.
+        if (!made && retired.size()) { // Those still take memory.
             idle();
             collect();
             made = make();
