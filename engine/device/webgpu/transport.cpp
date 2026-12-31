@@ -1923,11 +1923,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             material.reversed = reverse;
             material.samples = camera.samples;
             states.opaque = pipelines(material, false, solid);
-            if (quality.layerInspection) {
-                auto count = material;
-                count.countLayers = true;
-                inspection = pipelines(count);
-            }
             // The stock depth programs serve lobed surfaces too: same vertices, same alpha test. Those of a host
             // shader have the depth program of that shader.
             auto after = material;
@@ -1935,6 +1930,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             states.front.emplace(versions(after));
             material.emitterPass = true;
             states.blended = pipelines(material, true, blended);
+            if (quality.layerInspection) {
+                auto count = material;
+                count.emitterPass = false;
+                count.countLayers = true;
+                inspection = pipelines(count);
+            }
         };
         otherLobes.resize(1 + quality.shaders.size());
         otherLobeLayers.resize(otherLobes.size());
