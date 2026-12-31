@@ -1752,7 +1752,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             if (p.studio)
                 p.studio->mark(cmd, StudioTimer::light);
 #endif
-            (void)passes::scene::pose(sceneView, p.skins, posing, lentTail(p.context, geometry, p.skins.direct()), p.bends, bending,
+            (void)passes::scene::pose(sceneView, p.skins, posing,
+                                      // A scene without skins has no such range, and asking for it is an error.
+                                      posing ? lentTail(p.context, geometry, p.skins.direct()) : EffectContext::Lent{}, p.bends, bending,
                                       lentVertices(p.context, geometry));
             geometry.bindMesh(cmd);
             break;
