@@ -157,8 +157,6 @@ class SmokePass {
         for (unsigned slot = 0; slot < volumes.size(); ++slot)
             drop(slot);
     }
-    // Whether step() has more to do than to write the constants of this view.
-    [[nodiscard]] bool advances() const { return !schedule.simulation().empty(); }
 
     // The steps of the gas and the lamps that follow it. After the lights are uploaded and before anything reads them.
     void step(Gpu& gpu, Recorder& recorder, unsigned view, const detail::VolumeFrame& frame, detail::VolumePlan& plan, const Loans& loans,

@@ -125,7 +125,7 @@ const fills = {
   INSTANCES: ['instances'], SUN: ['raster->srv + NORMALS'], LOCALS: [local], ATLAS: ['around'], PAGE_TABLE: [`${local} + render::lights::MAX_BYTES`],
   DEPTH_PAGES: ['RESERVED + 1'], ATMOSPHERE: ['firstMaterial - 1'], fogVolume: ['airAddress()'],
   occlusionField: ['(shown ? shown->resource : localData())->GetGPUVirtualAddress()', 'occlusion.field(outputSlot)->resource->GetGPUVirtualAddress()'],
-  reflectTable: ['RESERVED', 'reflectBase', 'raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2'], 'reflectTable + 1': ['RESERVED', 'secondTable()'],
+  reflectTable: ['RESERVED', 'reflectBase', 'behind.glass ? raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2 : reflectBase'], 'reflectTable + 1': ['RESERVED', 'secondTable()'],
 };
 function arguments_(text) {
   return [...text.matchAll(/\bbindings\.(?:view|table)\((?:states\.)?(\w+(?: \+ 1)?), ([^;]*)\);/g)]

@@ -45,6 +45,7 @@
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
 #include "../passes/depth-steps.hpp"
+#include "../passes/effect-steps.hpp"
 #include "../passes/front-steps.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/scene-steps.hpp"
@@ -1492,38 +1493,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         {foreground, drops, linear && p.finishing->defocused(), planned.linear});
     const bool fogged = airPlan.fogged;
     passes::fog::Pending fogWork; // An abandoned list drops it.
-    decltype(p.fog)::Loans fogLoans;
-    decltype(p.fog)::Work fogSteps{};
-    if (fogged) {
-        auto& effect = *p.effectContext;
-        fogLoans = {.frame = effect.source(p.constants[flight]), .lights = {effect.source(*lights)}, .normals = {effect.source(p.sun->a)},
-                    .volume = {effect.source(p.air.buffer()), true}};
-        if (p.pages) {
-            const auto [layers, serial] = p.pages->layers();
-            fogLoans.pageTable = effect.source(p.pages->table(flight)), fogLoans.pageDepth = {{.view = layers, .serial = serial}};
-        }
-        if (airPlan.clear)
-            fogLoans.sky = EffectContext::Lent{effect.source(*media.shares)}, fogLoans.skyAt = OpenSkyPass::FOG;
-        fogSteps = p.fog.prepare(effect, view, passes::view::fogOf(packet, effects, frame, airView), fogLoans, fogWork);
-    } else if (p.fog.ready())
-        p.fog.disable(view, fogWork);
     passes::view::smoke(p.smoke, packet, effects, frame, airView, unsigned(p.samples), "Vulkan ran out of memory for the volume cells or smoke layer",
                         [&] { return p.volumes.reserve(p.shared(), p.smoke, *packet.volumes, packet.lamps.size(),
                                                        {packet.temporal.width, packet.temporal.height}); });
-    const auto smokeLoans = [&] {
-        auto& effect = p.shared();
-        decltype(p.volumes)::Loans loans{.frame = effect.source(p.constants[flight]), .lights = {effect.source(*lights)},
-                                         .normals = {effect.source(p.sun->a)}, .lamps = {effect.source(*lights), true}};
-        if (p.pages) {
-            const auto [layers, serial] = p.pages->layers();
-            loans.pageTable = effect.source(p.pages->table(flight)), loans.pageDepth = {{.view = layers, .serial = serial}};
-        }
-        if (media.shadow)
-            loans.clouds = effect.source(*media.shadow);
-        if (media.shares)
-            loans.around = effect.part(effect.source(*media.shares), OpenSkyPass::EVERYWHERE, 12);
-        return loans;
-    };
     const bool smoke = p.smoke.any();
     const bool reflecting = prepared.reflection.active;
     if (camera.reflection)
@@ -1646,11 +1618,24 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     using Loan = passes::scene::Image;
     const auto lend = [&](Loan image, bool written) -> EffectContext::Lent {
         const auto& effect = *p.effectContext;
+        if (!p.pages && (image == Loan::pages || image == Loan::pageTable))
+            return {};
         switch (image) {
         case Loan::depth: return {effect.source(camera.scene.depth)};
         case Loan::colour: return {effect.source(camera.scene.a)};
         case Loan::motion: return {effect.source(camera.scene.b)};
         case Loan::light: return {effect.source(*lights), written};
+        case Loan::sunNormals: return {effect.source(p.sun->a)};
+        case Loan::pages: {
+            const auto [layers, serial] = p.pages->layers();
+            return {{.view = layers, .serial = serial}};
+        }
+        case Loan::pageTable: return {effect.source(p.pages->table(flight))};
+        case Loan::air: return {effect.source(p.air.buffer()), written};
+        case Loan::fogSamples: return {};
+        case Loan::sky: return {media.shares ? effect.source(*media.shares) : EffectContext::Source{}};
+        case Loan::clouds: return {media.shadow ? effect.source(*media.shadow) : EffectContext::Source{}};
+        case Loan::clearSky: return {p.clearSky.buffer ? effect.source(p.clearSky) : EffectContext::Source{}};
         case Loan::history: break;
         }
         // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
@@ -1717,22 +1702,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.timing.pass("Sky light");
             opened->encode(cmd);
             break;
-        case fo::lights: {
-            p.timing.pass("Light uploads");
-            auto& effect = p.shared();
-            EffectContext::Recorder recorder(cmd);
-            const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
-            p.lightBuffer.record(effect, recorder, packet, lights->size,
-                                 {.sky = media.shares ? &shares : nullptr, .skyScale = frame.reserved[0].w, .clouds = media.shadow && p.clearSky.buffer});
+        case fo::lights:
+            p.timing.pass("Light uploads"); // The copies have no pass of their own.
+            passes::scene::lights(sceneView, p.lightBuffer, packet, lights->size, frame.reserved[0].w);
             break;
-        }
         case fo::smoke:
-            if (!p.smoke.jobs.empty()) {
-                if (p.volumes.advances())
-                    p.timing.pass("Fire and smoke");
-                EffectContext::Recorder recorder(cmd);
-                p.volumes.step(p.shared(), recorder, view, p.smoke, *packet.volumes, smokeLoans(), gasWork);
-            }
+            passes::scene::smoke(sceneView, p.volumes, p.smoke, packet.volumes, gasWork);
             break;
         case fo::edits:
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -1811,15 +1786,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
 #endif
             }
             break;
-        case fo::bounce: {
-            p.timing.pass("Bounce light");
-            auto& effect = p.shared();
-            EffectContext::Recorder recorder(cmd);
-            p.bounce.record(effect, recorder, {.frame = effect.source(p.constants[flight]), .light = {effect.source(*lights), true},
-                                               .clouds = effect.source(media.shadow ? *media.shadow : p.clearSky)},
-                            passes::lighting::Bounce(packet.diffuseCells, packet.diffuseField, packet.diffuseWide));
+        case fo::bounce:
+            passes::scene::bounce(sceneView, p.bounce, bounceWork);
             break;
-        }
         case fo::pages:
             p.timing.pass("Shadow pages");
             if (const auto middle = pageRecording.commands()) {
@@ -1856,38 +1825,30 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                           });
                 if (airPlan.sharing()) {
                     const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
-                    const auto everywhere = effect.part(shares, OpenSkyPass::EVERYWHERE, 16);
+                    const auto everywhere = effect.part(shares, passes::sky::shares::everywhere, 16);
                     p.falling.share(effect, p.air, view, airView.table, airPlan.work, media.shares ? &everywhere : nullptr, roof);
                 }
                 p.air.record(effect, recorder);
             }
             break;
         case fo::fog:
-            if (fogged) {
-                p.timing.pass("Fog");
-                EffectContext::Recorder recorder(cmd);
-                p.fog.record(recorder, fogSteps, fogLoans);
-            }
+            if (fogged)
+                passes::scene::fog(sceneView, p.fog, passes::view::fogOf(packet, effects, frame, airView), airPlan.clear, fogWork);
+            else if (p.fog.ready())
+                p.fog.disable(view, fogWork);
             if (airPlan.clear)
                 opened->farAir(cmd, p.air.buffer(), airView.table);
             break;
         case fo::smokeLight:
-            if (smoke) {
-                p.timing.pass("Light on smoke");
-                EffectContext::Recorder recorder(cmd);
-                p.volumes.shine(p.shared(), recorder, view, p.smoke, smokeLoans());
-            }
+            passes::scene::smokeLight(sceneView, p.volumes, p.smoke);
 #ifdef ENGINE_STUDIO_BENCHMARK
             if (p.studio)
                 p.studio->mark(cmd, StudioTimer::scene);
 #endif
             break;
-        case fo::clusters: {
-            p.timing.pass("Pick clusters");
-            EffectContext::Recorder recorder(cmd);
-            picks->pick(p.shared(), recorder, gpu::clusters::PICTURE);
+        case fo::clusters:
+            passes::scene::clusters(sceneView, *picks);
             break;
-        }
         case fo::surfaces:
             // Where clusters look again, the first depth has gone before this. See fo::vulkanAgain.
             (void)passes::scene::surfaces(sceneView, shaders, solids, cameraWork, packet, opaque, ranges, p.receivers, rounds,
@@ -1961,14 +1922,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 [&] { p.fog.background({cmd}, p.reversed); }, [&] { p.falling.background({cmd}, p.reversed); });
             break;
         }
-        case fo::skin: {
-            passes::scene::skin(sceneView, shaders, p.late.skin, stats ? &stats->opaque : nullptr);
-            auto& effect = *p.effectContext;
-            EffectContext::Recorder recorder(cmd);
-            p.scatter.record(effect, recorder, view, packet.scatter, frame.vp, {viewport.width, viewport.height},
-                             {effect.source(camera.scene.b)}, camera.picture(p));
+        case fo::skin:
+            passes::scene::skin(sceneView, shaders, p.late.skin, stats ? &stats->opaque : nullptr, p.scatter, packet.scatter, frame.vp,
+                                {viewport.width, viewport.height}, camera.picture(p));
             break;
-        }
         case fo::snapshot:
             if (fsr)
                 sceneView.close();

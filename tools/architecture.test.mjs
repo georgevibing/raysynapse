@@ -517,9 +517,9 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    // The scene draws into the images that the pass owns, and the steps read them.
-    const reserves = source.indexOf('scatter.reserve('), draws = source.search(/passes::scene::skin\(|\.place = rhi::Place::skin/), records = source.indexOf('scatter.record(');
-    assert.ok(reserves > 0 && draws > reserves && records > draws, 'The shared pass records nothing in ' + file);
+    // The scene draws into the images that the pass owns, and one step does both.
+    const reserves = source.indexOf('scatter.reserve('), draws = source.search(/passes::scene::skin\([^;]*\bscatter, /);
+    assert.ok(reserves > 0 && draws > reserves, 'The shared pass records nothing in ' + file);
     if (file !== 'vulkan/transport-passes.cpp') // Its framebuffer holds them.
       assert.match(source, /scatter\.lit\(outputSlot\)[\s\S]*scatter\.pigment\(outputSlot\)/, 'The scene draws somewhere else in ' + file);
     changed.set(path, source + '\n' + legacy);
@@ -550,7 +550,7 @@ test('ARC-02/07: all three devices step, light and draw the smoke with the share
   }
   for (const file of ['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport-passes.cpp']) {
     const source = files.get('engine/device/' + file);
-    const calls = ['reserve', 'step', 'shine', 'draw'].map(name => source.search(new RegExp(`\\bvolumes\\.${name}\\(`)));
+    const calls = [/\bvolumes\.reserve\(/, /\bscene::smoke\(/, /\bscene::smokeLight\(/, /\bvolumes\.draw\(/].map(call => source.search(call));
     assert.ok(calls[0] > 0 && calls.every((at, i) => !i || at > calls[i - 1]), 'The shared pass misses a step in ' + file);
   }
   const refusal = 'step, light and draw the smoke with the shared pass';

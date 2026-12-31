@@ -14,6 +14,7 @@
 #include "../passes/view-images.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/depth-steps.hpp"
+#include "../passes/effect-steps.hpp"
 #include "../passes/front-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/scene-table.hpp"
@@ -1790,55 +1791,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         return &target;
     }
 
-    // Light and integrate the fog of a view. Takes the heap and the compute root signature.
-    void fogVolume(d3d12::List& list, const passes::fog::Wanted& wanted, const d3d12::Resource& frame, UINT slot, d3d12::TargetView* offscreen,
-                   bool skyLit, passes::fog::Pending& pending) {
-        using namespace d3d12;
-        using Lent = EffectContext::Lent;
-        const auto read = [](EffectContext::Source source) {
-            constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            return Lent{std::move(source), pixel, pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
-        };
-        const auto room = [&](UINT64 offset) {
-            constexpr auto open = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-            return Lent{{air.buffer().resource, DXGI_FORMAT_UNKNOWN, offset}, open, open};
-        };
-        decltype(fog)::Loans loans{.frame = {frame},
-                                   .lights = {{localData()}, EffectContext::RESTS, EffectContext::RESTS}, .normals = read({surface(*raster, NORMALS, offscreen)}),
-                                   .volume = room(0), .samples = room(detail::fogSampleOffset)};
-        if (shadowDepth) {
-            loans.pageTable = {localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES};
-            loans.pageDepth = read(EffectContext::depth(*shadowDepth.Get()));
-        }
-        if (skyLit) {
-            constexpr auto copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
-            loans.sky = Lent{{&openSky.shares()}, copy, copy};
-            loans.skyAt = OpenSkyPass::FOG;
-        }
-        EffectContext::Recorder recorder(list, *effectContext);
-        fog.record(recorder, fog.prepare(*effectContext, slot, wanted, loans, pending), loans);
-    }
-
-    // What the smoke reads of a view, and the lights that follow its flames.
-    auto lendSmoke(const d3d12::Resource& frame, d3d12::TargetView* offscreen, ID3D12Resource* clouds, bool skyLit) {
-        using namespace d3d12;
-        using Lent = EffectContext::Lent;
-        constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, all = pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        decltype(volumes)::Loans loans{.frame = {frame},
-                                       .lights = {{localData()}, EffectContext::RESTS, EffectContext::RESTS},
-                                       .normals = {{surface(*raster, NORMALS, offscreen)}, pixel, all},
-                                       .lamps = {{localData()}, EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS}};
-        if (shadowDepth) {
-            loans.pageTable = {localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES};
-            loans.pageDepth = {EffectContext::depth(*shadowDepth.Get()), pixel, all};
-        }
-        if (clouds)
-            loans.clouds = EffectContext::Source{clouds};
-        if (skyLit)
-            loans.around = EffectContext::Source{&openSky.shares(), DXGI_FORMAT_UNKNOWN, OpenSkyPass::EVERYWHERE};
-        return loans;
-    }
-
     // A frame until the graphics card has it. One that ends before, for example because there is no memory for something
     // that it needs, is given up: the next one can begin, and nothing counts on commands that never ran.
     struct Unsent {
@@ -2215,7 +2167,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             timer.mark(list, StudioTimestamps::FRAME_START);
 #endif
         ID3D12Resource* shade = nullptr; // Of clouds on everything.
-        decltype(volumes)::Loans smokeLoans;
         passes::volume::Pending gasWork;
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
@@ -2375,11 +2326,23 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             const auto picture = [&](UINT attachment, D3D12_RESOURCE_STATES rests) {
                 return EffectContext::Lent{{surface(*raster, attachment, offscreen)}, rests, READABLE};
             };
+            if (!shadowDepth && (image == Loan::pages || image == Loan::pageTable))
+                return {};
             switch (image) {
             case Loan::depth: return {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, compute};
             case Loan::colour: return picture(HDR, drawing ? DRAWING : READ);
             case Loan::motion: return picture(MOTION, drawing ? DRAWING : READ);
             case Loan::light: return {{localData()}, EffectContext::RESTS, written ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS};
+            case Loan::sunNormals: return picture(NORMALS, READ);
+            case Loan::pages: return {EffectContext::depth(*shadowDepth.Get()), READ, READABLE};
+            case Loan::pageTable: return {{localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES}, EffectContext::RESTS, EffectContext::RESTS};
+            case Loan::air: return {{air.buffer().resource}, written ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS,
+                                    written ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS};
+            case Loan::fogSamples: return {{air.buffer().resource, DXGI_FORMAT_UNKNOWN, detail::fogSampleOffset}, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
+            case Loan::sky: return opened ? EffectContext::Lent{{&openSky.shares()}, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE} : EffectContext::Lent{};
+            case Loan::clouds: return {{shade}, compute, compute};
+            case Loan::clearSky: return {{noClouds.resource}, compute, compute};
             case Loan::history: break;
             }
             // FSR writes its picture only after the reflections have read the one before.
@@ -2499,19 +2462,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     return false;
                 break;
             case fo::lights: {
-                using Source = d3d12::EffectContext::Source;
-                const Source shares = opened ? Source{&openSky.shares()} : Source{};
-                passes::lighting::LightBuffer<d3d12::EffectContext>::Extras extras{
-                    .sky = opened ? &shares : nullptr, .skyScale = frame.reserved[0].w, .clouds = shade != nullptr};
+                rhi::Piece<EffectContext> pages{};
                 if (shadowDepth) {
-                    extras.pages = {.at = render::lights::MAX_BYTES, .bytes = std::as_bytes(std::span(packet.shadowWords))};
+                    pages = {.at = render::lights::MAX_BYTES, .bytes = std::as_bytes(std::span(packet.shadowWords))};
                     const Mapping data(*pageStage.Get());
                     pageWork.constants<detail::PageFrame>(frame.temporal.z, frame.eyeTime.w, [&](size_t change, const detail::PageFrame& constant) {
                         std::memcpy(data.data() + change * sizeof(constant), &constant, sizeof(constant));
                     });
                 }
-                d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                lightBuffer.record(*effectContext, recorder, packet, pointsBegin, extras);
+                passes::scene::lights(sceneView, lightBuffer, packet, pointsBegin, frame.reserved[0].w, pages);
                 break;
             }
             case fo::smoke:
@@ -2519,11 +2478,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The graphics card has no memory left for more cells",
                                     [&] { return volumes.reserve(*effectContext, smoke, *packet.volumes, packet.lamps.size(),
                                                                  {packet.temporal.width, packet.temporal.height}); });
-                if (!smoke.jobs.empty()) {
-                    smokeLoans = lendSmoke(slot.upload, offscreen, shade, opened);
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    volumes.step(*effectContext, recorder, outputSlot, smoke, *packet.volumes, smokeLoans, gasWork);
-                }
+                passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
                 break;
             case fo::edits: // Copied before the view.
                 break;
@@ -2562,8 +2517,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             case fo::bounce: {
                 const auto& masks = technique == DiffuseTechnique::hardwareProbes ? packet.probeMasks : packet.masks;
-                snapshotBytes = diffuse.encode(list, *effectContext, localData(), slot.upload, cloudsOnBounce(), bounceWork,
-                                               technique, packet.diffuseReuse, masks, packet.instances, deformed, geometry);
+                std::array<EffectContext::Source, 3> rays;
+                if (diffuse.update(list, technique, packet.diffuseReuse, masks, packet.instances, deformed, geometry, rays))
+                    snapshotBytes = passes::scene::bounce(sceneView, bounce, bounceWork, std::span(rays).first(diffuse.usesHierarchy(technique) ? 3 : 0));
                 break;
             }
             case fo::pages: {
@@ -2586,7 +2542,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             case fo::air:
                 if (states.fogVolume) {
                     EffectContext::Recorder recorder(list, *effectContext);
-                    const EffectContext::Source light{opened ? &openSky.shares() : nullptr, DXGI_FORMAT_UNKNOWN, OpenSkyPass::EVERYWHERE};
+                    const EffectContext::Source light{opened ? &openSky.shares() : nullptr, DXGI_FORMAT_UNKNOWN, passes::sky::shares::everywhere};
                     if (air.begin(*effectContext, airs, fogged)) // A table would hold on to the old volume.
                         fog.unbind(), openSky.unbindAir(), falling.unbind(), volumes.unbind();
                     bindings.view(states.fogVolume, airAddress());
@@ -2614,9 +2570,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 if (fog.ready() && !fogged)
                     fog.disable(outputSlot, fogWork);
                 if (states.fogVolume) {
-                    if (fogged) {
-                        fogVolume(list, passes::view::fogOf(packet, effects, frame, airView), slot.upload, outputSlot, offscreen, airPlan.clear, fogWork);
-                    }
+                    if (fogged)
+                        passes::scene::fog(sceneView, fog, passes::view::fogOf(packet, effects, frame, airView), airPlan.clear, fogWork);
                     if (airPlan.clear)
                         openSky.farAir(list, *air.buffer().resource.Get(), airs);
                     if (fogged || airPlan.clear)
@@ -2624,19 +2579,14 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 }
                 break;
             case fo::smokeLight:
-                if (smoke.any()) {
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    volumes.shine(*effectContext, recorder, outputSlot, smoke, smokeLoans);
-                }
+                passes::scene::smokeLight(sceneView, volumes, smoke);
 #ifdef ENGINE_STUDIO_BENCHMARK
                 timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
                 break;
-            case fo::clusters: {
-                d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                picks.pick(*effectContext, recorder, clusters::PICTURE);
+            case fo::clusters:
+                passes::scene::clusters(sceneView, picks);
                 break;
-            }
             case fo::visibility:
                 passes::scene::visibleParts(sceneView, cameraWork, rounds, farthest, &picks, hiding, firstDepth);
                 break;
@@ -2763,16 +2713,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 sceneView.close();
                 break;
             }
-            case fo::skin: {
-                // With light points every one of these has written its depth first.
-                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats);
-                late.skin.clear();
-                EffectContext::Recorder recorder(list, *effectContext);
-                scatter.record(*effectContext, recorder, outputSlot, packet.scatter, frame.vp,
-                               {packet.temporal.width, packet.temporal.height},
-                               {{surface(*raster, MOTION, offscreen).Get()}, DRAWING, READABLE}, {.view = rtv(HDR)});
+            case fo::skin: // With light points every one of these has written its depth first.
+                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats, scatter, packet.scatter, frame.vp,
+                                    {packet.temporal.width, packet.temporal.height}, {.view = rtv(HDR)});
                 break;
-            }
             case fo::snapshot:
                 maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflecting,
                                                        packet.upscale.active == UpscaleActive::dlss));

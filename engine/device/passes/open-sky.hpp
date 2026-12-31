@@ -37,8 +37,6 @@ class OpenSky {
 
   public:
     using Inputs = detail::SkyWork::Inputs;
-    // Where shares() has the light from everywhere: in the unit of the scene, plain and for fog.
-    static constexpr unsigned EVERYWHERE = 64, FOG = 80;
 
     // What a frame starts from. An adapter may go back to it, or start again, after a frame that never ran. See lost().
     detail::SkyWork work;

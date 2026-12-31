@@ -183,13 +183,16 @@ void solid(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
                        [&](Draws run, const material::Program& shader) { shade(view, to, of, shader, run, of.ahead, counts); });
 }
 
-// Skin whose light scatters. It keeps that light apart, for the blur that follows.
-template<SceneView View>
-void skin(View& view, const Shaders& shaders, Draws ids, FrameStats::Pass* counts) {
+// Skin whose light scatters. It draws that light into images of its own, and `scatter` spreads it over the picture.
+template<SceneView View, class Scatter>
+    requires RunsEffects<View>
+void skin(View& view, const Shaders& shaders, Draws ids, FrameStats::Pass* counts, Scatter& scatter, std::span<const glm::vec3> profiles,
+          const glm::mat4& viewProjection, glm::uvec2 area, const typename View::Gpu::Target& picture) {
     constexpr rhi::Keep stays{.before = true};
     auto& to = view.open({.label = "Scattering surfaces", .place = rhi::Place::skin, .colour = stays, .depth = stays});
     shaders.runs(ids, [&](Draws run, const material::Program& shader) { draw(view, to, rhi::Look::skin, shader, run, counts); });
-    view.close();
+    auto recorder = view.recorder();
+    scatter.record(view.gpu(), recorder, view.slot(), profiles, viewProjection, area, view.lent(Image::motion), picture);
 }
 
 } // namespace engine::gpu::passes::scene

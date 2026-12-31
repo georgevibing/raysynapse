@@ -5,6 +5,11 @@
 
 namespace engine::gpu::passes::sky {
 
+// Where the light that an open sky gives to surfaces has the one from everywhere: in the unit of the scene, plain and for fog.
+namespace shares {
+inline constexpr unsigned everywhere = 64, fog = 80;
+}
+
 // What the open sky takes from a finished view. `frame` holds the depth direction that draws, since the clouds
 // compare themselves with that depth. `size` is the drawn part of the picture in pixels.
 // The settings are template arguments because a pass does not include the pipeline.

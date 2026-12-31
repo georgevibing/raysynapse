@@ -153,15 +153,12 @@ class DiffusePass {
         return probes ? DiffuseTechnique::hardwareProbes : DiffuseTechnique::rayTraced;
     }
 
-    // `clouds`: what they leave of the sun, or zeros, for programs with a prefix. Return the temporary bytes used by this
-    // solve. A reused field needs none.
-    template<class Bounce>
-    uint64_t encode(List& list, EffectContext& effects, const Resource& data, const Resource& frame, ID3D12Resource* clouds,
-                    const Bounce& work, DiffuseTechnique technique, bool reuse, std::span<const std::uint8_t> masks,
-                    std::span<const render::Instance> instances, bool deformed, const Geometry& geometry) {
-        std::array<EffectContext::Source, 3> scene;
-        const bool query = usesHierarchy(technique);
-        if (query) {
+    // Before passes::scene::bounce. Brings the hierarchy up to date for a technique that uses it, and `scene` takes what its
+    // rays read. False if the light of an earlier frame still holds, so that there is nothing to solve.
+    [[nodiscard]] bool update(List& list, DiffuseTechnique technique, bool reuse, std::span<const std::uint8_t> masks,
+                              std::span<const render::Instance> instances, bool deformed, const Geometry& geometry,
+                              std::array<EffectContext::Source, 3>& scene) {
+        if (usesHierarchy(technique)) {
             const TimedPass pass(list, "Bounce light");
             auto& h = *hierarchy;
             h.rays.setMasks(masks);
@@ -171,17 +168,12 @@ class DiffusePass {
             static_assert(sizeof(render::Vertex) == 64 && offsetof(render::Vertex, position) == 0);
             std::ranges::transform(contactScene(geometry), scene.begin(), [](const Resource& one) { return EffectContext::Source{one}; });
         }
-        if (reuse && technique == resident)
-            return 0;
-        EffectContext::Recorder recorder(list, effects);
-        return bounce.record(effects, recorder,
-                             {.frame = {frame}, .light = {{data}, EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS},
-                              .clouds = {clouds ? clouds : geometry.vertices.Get()}, .scene = std::span(scene).first(query ? 3 : 0)}, work);
+        return !reuse || technique != resident;
     }
 
     // Before the light buffer goes away, with no work on the graphics card.
     void unbind() { bounce.unbind(); } // The light buffer is another one now.
-    // A list with encode() never ran.
+    // A list with update() never ran.
     void lost() noexcept {
         if (hierarchy)
             hierarchy->rays.lost(), hierarchy->refit = true;

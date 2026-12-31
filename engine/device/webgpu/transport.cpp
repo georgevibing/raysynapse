@@ -34,6 +34,7 @@
 #include "next-window.hpp"
 #include "scene-programs.hpp"
 #include "../passes/depth-steps.hpp"
+#include "../passes/effect-steps.hpp"
 #include "../passes/front-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/capture-steps.hpp"
@@ -2366,7 +2367,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             return version ? *version : of.whole;
         };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
-        decltype(volumes)::Loans smokeLoans;
         const bool cloudy = opened && pictured && openSky->marched();
         bool solidStep = false; // The camera shades its solid surfaces. A mirrored view before that keeps the whole programs.
         bool split = false; // The solid surfaces have a pass of their own, because something reads or covers them.
@@ -2378,6 +2378,14 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case Loan::colour: return {{.view = images.hdr.view}};
             case Loan::motion: return {{.view = images.motion.view}};
             case Loan::light: return {{.buffer = localData()}};
+            case Loan::sunNormals: return {{.view = sun.normals.view}};
+            case Loan::pages: return {{.view = pageTable ? pageArray : wgpu::TextureView{}}};
+            case Loan::pageTable: return {{.buffer = pageTable}};
+            case Loan::air: return {{.buffer = air.buffer().buffer}};
+            case Loan::fogSamples: return {};
+            case Loan::sky: return {{.buffer = opened ? openSky->shares() : wgpu::Buffer{}}};
+            case Loan::clouds: return {{.buffer = shade}}; // The map goes away some time after the clouds.
+            case Loan::clearSky: return {{.buffer = noClouds}};
             case Loan::history: break;
             }
             const auto& past = images.history[1 - images.write];
@@ -2488,33 +2496,17 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 if (fsr && !upPart->take(openSky->cloudInputs()))
                     return false;
                 break;
-            case fo::lights: {
-                const webgpu::EffectContext::Source shares{.buffer = opened ? openSky->shares() : wgpu::Buffer{}};
-                webgpu::EffectContext::Recorder recorder(encoder);
-                lightBuffer.record(shared(), recorder, packet, pointsBegin,
-                                   {.sky = opened ? &shares : nullptr, .skyScale = uniforms.reserved[0].w, .clouds = noClouds && shade});
+            case fo::lights:
+                passes::scene::lights(sceneView, lightBuffer, packet, pointsBegin, uniforms.reserved[0].w);
                 if (noClouds)
                     cloudsOnBounce = shade ? shade : noClouds; // The map goes away some time after the clouds.
                 break;
-            }
             case fo::smoke:
                 // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
                 passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
                                     [&] { return volumes.reserve(shared(), smoke, *packet.volumes, packet.lamps.size(),
                                                                  {packet.temporal.width, packet.temporal.height}); });
-                if (!smoke.jobs.empty()) {
-                    using Source = webgpu::EffectContext::Source;
-                    smokeLoans = {.frame = {.buffer = frame}, .lights = {{.buffer = localData()}}, .normals = {{.view = sun.normals.view}},
-                                  .lamps = {{.buffer = localData()}}};
-                    if (pageTable)
-                        smokeLoans.pageTable = {.buffer = pageTable}, smokeLoans.pageDepth = {{.view = pageArray}};
-                    if (shade)
-                        smokeLoans.clouds = Source{.buffer = shade};
-                    if (opened)
-                        smokeLoans.around = Source{.buffer = openSky->shares(), .offset = webgpu::OpenSkyPart::EVERYWHERE};
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    volumes.step(shared(), recorder, outputSlot, smoke, *packet.volumes, smokeLoans, gasWork);
-                }
+                passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
                 break;
             case fo::pose:
                 if (posed || bending) {
@@ -2525,11 +2517,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                         bends.record(shared(), recorder, {.source = {.buffer = vertices}});
                 }
                 break;
-            case fo::bounce: {
-                webgpu::EffectContext::Recorder recorder(encoder);
-                snapshotBytes = bounce.record(*effectContext, recorder, {.frame = {.buffer = frame}, .light = {{.buffer = localData()}}, .clouds = {.buffer = cloudsOnBounce}}, bounceWork);
+            case fo::bounce:
+                snapshotBytes = passes::scene::bounce(sceneView, bounce, bounceWork);
                 break;
-            }
             case fo::pages: {
                 // Shadow pages outlive this view, so they always use the original materials.
                 const FeedScope original(materials, display.monitor, ownFeed);
@@ -2559,38 +2549,26 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                              {uniforms.temporal.z, uniforms.eyeTime.w}, std::cref(draws));
                     }
                     if (airPlan.sharing()) {
-                        const webgpu::EffectContext::Source light{.buffer = opened ? openSky->shares() : wgpu::Buffer{}, .offset = webgpu::OpenSkyPart::EVERYWHERE};
+                        const webgpu::EffectContext::Source light{.buffer = opened ? openSky->shares() : wgpu::Buffer{}, .offset = passes::sky::shares::everywhere};
                         falling->share(shared(), air, outputSlot, airs, airPlan.work, opened ? &light : nullptr, roof);
                     }
                     air.record(shared(), recorder);
                 }
                 break;
             case fo::fog:
-                if (fogged) {
-                    decltype(fog)::Loans loans{.frame = {.buffer = frame}, .lights = {{.buffer = localData()}}, .normals = {{.view = sun.normals.view}},
-                                               .volume = {{.buffer = air.buffer().buffer}}};
-                    if (pageTable)
-                        loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
-                    if (opened)
-                        loans.sky = webgpu::EffectContext::Lent{{.buffer = openSky->shares()}}, loans.skyAt = webgpu::OpenSkyPart::FOG;
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    fog.record(recorder, fog.prepare(*effectContext, outputSlot, passes::view::fogOf(packet, effects, uniforms, airView), loans, fogWork), loans);
-                } else if (fog.ready())
+                if (fogged)
+                    passes::scene::fog(sceneView, fog, passes::view::fogOf(packet, effects, uniforms, airView), airPlan.clear, fogWork);
+                else if (fog.ready())
                     fog.disable(outputSlot, fogWork);
                 if (airPlan.clear)
                     openSky->farAir(encoder, air.buffer().buffer, airs);
                 break;
             case fo::smokeLight:
-                if (smoke.any()) {
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    volumes.shine(shared(), recorder, outputSlot, smoke, smokeLoans);
-                }
+                passes::scene::smokeLight(sceneView, volumes, smoke);
                 break;
-            case fo::clusters: {
-                EffectContext::Recorder recorder(encoder);
-                picks.pick(shared(), recorder, clusters::PICTURE);
+            case fo::clusters:
+                passes::scene::clusters(sceneView, picks);
                 break;
-            }
             case fo::visibility:
                 passes::scene::visibleParts(sceneView, cameraWork, rounds, farthest, &picks, hiding, firstDepth);
                 break;
@@ -2674,16 +2652,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 }
                 break;
             }
-            case fo::skin: {
+            case fo::skin: // With light points every one of these has written its depth first.
                 scatter.reserve(shared(), outputSlot, {viewWidth, viewHeight});
-                // With light points every one of these has written its depth first.
-                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats);
-                late.skin.clear();
-                webgpu::EffectContext::Recorder recorder(encoder);
-                scatter.record(shared(), recorder, outputSlot, packet.scatter, uniforms.vp, {packet.temporal.width, packet.temporal.height},
-                               {{.view = images.motion.view}}, {.view = images.hdr.view});
+                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats, scatter, packet.scatter, uniforms.vp,
+                                    {packet.temporal.width, packet.temporal.height}, {.view = images.hdr.view});
                 break;
-            }
             case fo::snapshot:
                 maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflections));
                 maskPlan->begin(trace.usable, opened && pictured,
