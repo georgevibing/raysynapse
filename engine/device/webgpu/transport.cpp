@@ -1,43 +1,25 @@
-#include "../passes/depth-pyramid.hpp"
-#include "../passes/hidden-objects.hpp"
+#include "../passes/effect-set.hpp"
 #include "../passes/reflection.hpp"
 #include "../passes/submission.hpp"
 #include "../transport.hpp"
 #include "../passes/weather.hpp"
 #include "../passes/rays.hpp"
-#include "../passes/host-resolve.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
-#include "../passes/bend.hpp"
-#include "../passes/skinning.hpp"
 #include "../passes/page-steps.hpp"
-#include "../passes/contact-shadows.hpp"
-#include "../passes/diffuse-light.hpp"
-#include "../passes/light-buffer.hpp"
-#include "../passes/light-points.hpp"
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
 #include "../passes/view-constants.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
-#include "../passes/sky-picture.hpp"
-#include "../passes/ambient-occlusion.hpp"
-#include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
-#include "../passes/focus.hpp"
-#include "../passes/outline.hpp"
-#include "../passes/display.hpp"
 #include "../passes/output.hpp"
-#include "../passes/hud.hpp"
 #include "../passes/resolve.hpp"
-#include "../passes/scatter.hpp"
 #include "../passes/frame-order.hpp"
 #include "../lobe-packing.hpp"
 #include <map>
 #include <set>
-#include "../passes/visibility.hpp"
 #include "../passes/cluster-walk.hpp"
-#include "../passes/smoke.hpp"
 #include "map-scene.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
@@ -48,7 +30,6 @@
 #include "scene-view.hpp"
 #include "submission-check.hpp"
 #include "next-window.hpp"
-#include "../passes/debug-draw.hpp"
 #include "../passes/scene-steps.hpp"
 #include "parts.hpp"
 #include "upscale-part.hpp"
@@ -80,27 +61,21 @@ namespace tx = passes::transparency;
 namespace mr = passes::material;
 namespace po = passes::output;
 
-struct Pipeline::Impl final : MapScene {
+// The scene owns the device, so it comes before the effects and goes after them.
+struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext, webgpu::ClusterPass> {
     using MapScene::cameraPending;
     using MapScene::replace;
     using MapScene::selectResident;
     detail::SkinUpload skin;
-    gpu::passes::deform::BendPass<webgpu::EffectContext> bends;
-    passes::deform::Skins<webgpu::EffectContext> skins;
     webgpu::SubmissionCheck skinMemory;
     Image environment, atmosphere;
     wgpu::Buffer pageTable, pageMatrices;
-    li::BouncePass<webgpu::EffectContext> bounce;
     // What clouds leave of the sun, for the hits of rays. Null where the staged programs do not know clouds.
     wgpu::Buffer noClouds, cloudsOnBounce;
     // Quality::virtualGeometry: the meshes and the passes that pick from them.
     std::optional<clusters::Store> clusterStore;
     std::string clusterReason;
-    webgpu::ClusterPass picks;
     unsigned clusterChanges = 0; // Of the store, when the browser was asked last.
-    // The depth that both of them test against, and Quality::occlusionCulling.
-    passes::visibility::DepthPyramid<webgpu::EffectContext> farthest;
-    passes::visibility::HiddenObjects<webgpu::EffectContext> hiding;
     std::string cullingReason;
     std::array<bool, 2> depthSamples{}; // One sample and four.
     bool auxiliaryProbes = false, auxiliaryOcclusion = false, auxiliaryContacts = false;
@@ -133,8 +108,6 @@ struct Pipeline::Impl final : MapScene {
         openPicks();
         picks.add(shared(), later);
     }
-    // When to ask the browser again for what it has refused. It answers later, so each buffer remembers a no until then.
-    passes::visibility::MemoryWait hideWait;
     // What a view tested when culling had no memory for it, why, and whether the browser said no.
     struct Uncovered {
         const char* why = nullptr;
@@ -203,11 +176,8 @@ struct Pipeline::Impl final : MapScene {
         clustersReady = repeatable || (pyramidReady() && picks.state(shared()) == rhi::Compiled::ready && collectedReady());
         return clustersReady ? nullptr : "The browser is still compiling its shaders";
     }
-    passes::lighting::PointPass<webgpu::EffectContext> lightPoints;
-    mx::ContactPass<webgpu::EffectContext> contacts;
     mx::Sequence cameraOrder;
     unsigned diffuseDraws = 0; // Quality::diffuseDraws, or fewer where a buffer cannot hold them.
-    passes::lighting::LightBuffer<webgpu::EffectContext> lightBuffer;
     const wgpu::Buffer& localData() const { return lightBuffer.buffer().buffer; }
     // Room for what the largest view so far keeps there.
     void reserveLight(uint64_t bytes) {
@@ -258,7 +228,6 @@ struct Pipeline::Impl final : MapScene {
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
     // Quality::ambientOcclusion. Photometric scene groups bind a field at 13; the stock group
     // binds an empty buffer. sceneGeneration counts remakes of the stock group.
-    passes::occlusion::FieldPass<webgpu::EffectContext> occlusion;
     webgpu::SubmissionCheck occlusionMemory;
     struct FieldGroup {
         unsigned generation = 0;
@@ -392,7 +361,6 @@ struct Pipeline::Impl final : MapScene {
     LightPointState lastPoints;
     bool lastContact = false;
     unsigned lastContactLamps = 0;
-    passes::scatter::ScatterPass<webgpu::EffectContext> scatter; // Quality::scatterBlur.
     // What the scene draws for it: the picture, its motion, the light and the colour of the surface.
     static constexpr std::array scatterTargets{webgpu::HDR, webgpu::HDR, webgpu::HDR, wgpu::TextureFormat::RGBA8Unorm};
     Sides scattering;            // Lobed surfaces that keep their light apart. For packed maps only.
@@ -406,7 +374,6 @@ struct Pipeline::Impl final : MapScene {
     // Optional, created by the first nonempty setHud, render target set or present. A window frame and a present take turns
     // of their own.
     Hud hud; // Of the window's draw. A present brings its own.
-    po::HudPass<webgpu::EffectContext> hudPass;
     unsigned hudTurn = 0; // Of a present.
     void ensureHud() {
         if (!hudPass.ready())
@@ -448,22 +415,13 @@ struct Pipeline::Impl final : MapScene {
                                    return pipeline(program, over, false, later && !program.behind, nullptr, later);
                                });
     }
-    po::DisplayPass<webgpu::EffectContext> mapping; // Quality::outputPass: automatic exposure and the extended-range canvas.
-    passes::focus::FocusPass<webgpu::EffectContext> focus; // Quality::focusBlur.
-    po::OutlinePass<webgpu::EffectContext> outlines;
-    tx::SceneCopy<webgpu::EffectContext> sceneCopy; // Quality::lobes, or a host shader that looks behind its surface.
     webgpu::PassTimer timing{gpu};
     webgpu::Watch watch;
-    po::DebugPass<webgpu::EffectContext> debugShapes; // Quality::debugDraw.
     Sides outlined; // Stock draws with an outline.
     // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
     // binding 12: what the fog and the open sky put there, or a header that says off.
-    passes::weather::AirVolume<webgpu::EffectContext> air;
-    passes::fog::VolumePass<webgpu::EffectContext> fog;
     std::uint64_t storageLimit = 0; // Of one binding.
-    passes::volume::SmokePass<webgpu::EffectContext> volumes; // Quality::volumes.
     detail::VolumeFrame smoke;  // What it does for the view being recorded.
-    passes::sky::PicturePass<webgpu::EffectContext> sky; // Quality::sky or the atmosphere for FSR.
     std::unique_ptr<webgpu::OpenSkyPart> openSky; // Quality::openSky.
     std::unique_ptr<webgpu::WeatherPart> falling; // Quality::weather.
     std::array<glm::vec3, 4> skyAround{}; // Light from all around in Quality::environment, for drops.
@@ -478,8 +436,6 @@ struct Pipeline::Impl final : MapScene {
     bool hdrActive = false;
     unsigned checks = 0;
 
-    std::unique_ptr<passes::field::Simulation<webgpu::EffectContext>> field;
-    std::unique_ptr<passes::resolve::HostResolve<webgpu::EffectContext>> hosted; // Shows it, or is that of Quality::resolve.
     SubmissionCheck fieldSubmission;
 
     void makeField(FieldProgram program) {

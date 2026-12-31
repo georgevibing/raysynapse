@@ -11,12 +11,11 @@
 #include <type_traits>
 #include "ray-shadow-pass.hpp"
 #include "ray-transport.hpp"
-#include "skins.hpp"
+#include "scene-effects.hpp"
 #include "capture.hpp"
 #include "clusters.hpp"
 #include "effects.hpp"
 #include "pages.hpp"
-#include "visibility.hpp"
 #include "thin.hpp"
 #include "lobes.hpp"
 #include "terrain.hpp"
@@ -63,19 +62,12 @@ bool tracePrograms(const Quality& q, const std::filesystem::path& directory) {
 
 } // namespace
 
-struct Pipeline::Impl {
-    vk::Context context;
+struct Pipeline::Impl : vk::Card, vk::SceneEffects {
     render::Scene& scene;
     Config config;
     Quality quality;
     vk::ThinGeometry thin;
     std::string cullingFallback, clusterFallback;
-    vk::EffectContext effects{context, config.shaderDirectory}; // For what is written once for every graphics API.
-    vk::DepthPyramid farthest; // For clusters and hidden objects.
-    vk::HiddenObjects hiding;  // Quality::occlusionCulling.
-    vk::Bends bends;           // Quality::computeBend.
-    vk::Skins skins;           // Quality::skinning.
-    std::unique_ptr<vk::ClusterPass> picks;
     std::vector<uint8_t> moving;
     // The host may release its environment at constructor return. Keep the two
     // atlases available to build another raster profile or a replacement scene.
@@ -85,7 +77,6 @@ struct Pipeline::Impl {
     std::unique_ptr<vk::Geometry> geometry;
     std::unique_ptr<vk::RayTransport> trace;
     std::unique_ptr<vk::Pages> pages;
-    std::unique_ptr<vk::HostProgram> host; // Quality::resolve or Quality::field.
     std::unique_ptr<vk::TransportPasses> passes;
     Hud hud;
     std::uint64_t lastPicture = 0;
@@ -132,7 +123,7 @@ struct Pipeline::Impl {
     }
 
     Impl(render::Scene& source, const Config& cfg, const Quality& options)
-        : context(cfg, options.rayShadows || options.tracing != Tracing::raster), scene(source), config(cfg),
+        : Card(cfg, options.rayShadows || options.tracing != Tracing::raster), scene(source), config(cfg),
           quality(options), thin(context, scene, quality) {
         config.vulkanSurface = nullptr;
         if (quality.upscale) {
@@ -195,12 +186,13 @@ struct Pipeline::Impl {
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end())
             geometry->terrain = std::make_shared<vk::TerrainLayers>(context, effects, geometry->pictures.get(), config.forceUncompressedTextures);
         if (quality.resolve || quality.field.enabled()) {
-            host = std::make_unique<vk::HostProgram>(most, effects, quality);
+            field = vk::simulation(most, effects, quality.field);
+            hosted = vk::hostResolve(most, effects, quality);
             quality.resolve = nullptr;
         }
         if (quality.shadowPages)
             pages = std::make_unique<vk::Pages>(context, config, quality, *geometry);
-        passes = std::make_unique<vk::TransportPasses>(context, effects, farthest, hiding, bends, skins, config, quality, *geometry, thin, pages.get(),
+        passes = std::make_unique<vk::TransportPasses>(context, effects, *this, config, quality, *geometry, thin, pages.get(),
                                                        trace.get());
     }
 
@@ -243,7 +235,7 @@ struct Pipeline::Impl {
     auto& terrain() { return *geometry->terrain; }
     auto& hostPictures() { return *geometry->pictures; }
     auto& clusters() { return *picks; }
-    auto* fieldToRead() { return host ? host->field.get() : nullptr; }
+    auto* fieldToRead() { return field.get(); }
     void openFieldRead() {}
     void ensureHud() {} // The passes make it with their first HUD.
     bool configureViews(const ViewProfile& profile) {
@@ -273,7 +265,7 @@ struct Pipeline::Impl {
                 pages->rebind(*geometry);
             if (picks)
                 picks->edited(farthest);
-            hiding.wait.retry();
+            hideWait.retry();
             if (!change.levelsOnly)
                 skins.edited();
             update.storage.skinning = skins.reserved();
@@ -373,7 +365,7 @@ bool Pipeline::switchRaster(bool) { // Every try waits for the queue.
             q.shadowResolution = spareRaster->shadowResolution;
             q.sceneSamples = spareRaster->sceneSamples;
             q.alternateRaster = activeRaster;
-            auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->farthest, impl_->hiding, impl_->bends, impl_->skins, impl_->config, q, *impl_->geometry,
+            auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, *impl_, impl_->config, q, *impl_->geometry,
                                                               impl_->thin, impl_->pages.get());
             next->configureOutput(impl_->display);
             next->configureViews(activeViews);
@@ -429,9 +421,8 @@ bool Pipeline::mirrorAvailable(unsigned target) const noexcept {
 passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& light, const Effects& effects,
                                         unsigned slot, FrameStats::Totals* stats) try {
     impl_->watch.require();
-    auto* const host = impl_->host.get();
-    if (host && host->field)
-        host->field->prepare(impl_->effects, packet.field);
+    if (impl_->field)
+        impl_->field->prepare(impl_->effects, packet.field);
     auto& g = *impl_->geometry;
     const bool directView = packet.target == UINT32_MAX;
     const auto pose = impl_->passes->beginPose(packet.windowFrame, !directView, packet.view.reset, impl_->geometry->skin);
@@ -455,7 +446,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     const vk::UpscaleFrame scale{route == passes::mixed::Resolve::upscale, packet.upscalePhaseCount, packet.clipPlanes};
     const bool enlarged = route != passes::mixed::Resolve::stock;
     const bool hasExtension =
-        host && (!packet.field.inputs.empty() || packet.field.copy.tag || effects.resolve.enabled);
+        impl_->hosted && (!packet.field.inputs.empty() || packet.field.copy.tag || effects.resolve.enabled);
     const auto flightPlan = impl_->passes->beginFlight(
         g, {.view = slot,
             .directView = directView,
@@ -488,7 +479,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         impl_->bends.prepare(impl_->effects, slot, packet.bend, g.skin.offset(), g.vertices.size);
     if (const auto job = impl_->skins.profile(effects.packedMotion, effects.firstPackedDraw); job.count) {
         const auto offset = g.skin.offset();
-        const auto tail = vk::Skins::tail(impl_->effects, g.vertices, offset, g.skin.bindPose().size());
+        const auto tail = vk::tail(impl_->effects, g.vertices, offset, g.skin.bindPose().size());
         if (flightPlan.ownsDeform)
             (void)impl_->skins.prepare(impl_->effects, slot, {job, packet.pose, pose.reset, !directView, g.vertices.size - offset}, tail);
     }
@@ -504,7 +495,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         hiding.collect(shared, slot);
     const bool looks = (picks || packet.hidden.active()) && farthest.reserve(shared, slot, pixels) == rhi::Fit::yes;
     if (packet.hidden.active() && !(looks && hiding.reserve(shared, slot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes))
-        hiding.wait.refuse(packet.hidden); // Every object draws.
+        impl_->hideWait.refuse(packet.hidden); // Every object draws.
     pyramid::Seen seen;
     if (picks || packet.hidden.active())
         seen = farthest.begin(shared, slot, pixels, reversedDepth, frame.vp, packet.view.reset, looks);
@@ -519,7 +510,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     impl_->passes->render(
         packet, frame, exposed, effects, g, slot, directView ? &impl_->hud : nullptr,
         impl_->quality.diffuseGrid ? diffuseEnd(diffuseMost) : render::lights::MAX_BYTES,
-        host, picks || feeds ? impl_->picks.get() : nullptr, enlarged ? &scale : nullptr, stats, flightPlan);
+        picks || feeds ? impl_->picks.get() : nullptr, enlarged ? &scale : nullptr, stats, flightPlan);
     if (directView)
         impl_->lastPicture = impl_->passes->displaySerial();
     auto rays = impl_->passes->rayShadows();
@@ -593,7 +584,7 @@ bool Pipeline::geometryBegun() const {
 }
 const char* Pipeline::cullingWaits(unsigned) {
     auto& hiding = impl_->hiding;
-    if (const auto* const wait = hiding.ready() ? hiding.wait.next() : impl_->cullingFallback.c_str())
+    if (const auto* const wait = hiding.ready() ? impl_->hideWait.next() : impl_->cullingFallback.c_str())
         return wait;
     impl_->farthest.retry(), hiding.retry();
     return nullptr;

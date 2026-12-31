@@ -14,7 +14,9 @@ HdrOutput::HdrOutput(Context& ctx, VkExtent2D size) {
     over = framebuffer(device, overlay, size, std::array{color.view});
 }
 
-OutputPass::OutputPass(Context& ctx, EffectContext& shared, const Quality& quality) : context(ctx), effects(shared) {
+OutputPass::OutputPass(Context& ctx, EffectContext& shared, passes::output::DisplayPass<EffectContext>& mapping, passes::focus::FocusPass<EffectContext>& lens,
+                       const Quality& quality)
+    : context(ctx), effects(shared), display(mapping), focus(lens) {
     const auto d = ctx.device;
     // The meter uses a 16x16 group. Vulkan 1.1 guarantees only 128
     // invocations. Keep the manual display effects available there.

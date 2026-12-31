@@ -23,7 +23,7 @@ class DiffusePass {
         bool refit = false;
     };
     std::unique_ptr<Hierarchy> hierarchy;
-    passes::lighting::BouncePass<EffectContext> bounce;
+    passes::lighting::BouncePass<EffectContext>& bounce;
     bool stale = false, declined = false, declinedCompact = false, gap = false;
     DiffuseTechnique resident = DiffuseTechnique::off;
 
@@ -80,6 +80,7 @@ class DiffusePass {
     }
 
   public:
+    explicit DiffusePass(passes::lighting::BouncePass<EffectContext>& shared) : bounce(shared) {}
     [[nodiscard]] DiffuseTechnique active() const noexcept { return resident; }
     [[nodiscard]] bool hasField() const noexcept {
         return resident == DiffuseTechnique::probes || resident == DiffuseTechnique::hardwareProbes;

@@ -4,32 +4,17 @@
 #include "../transport.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
-#include "../passes/bend.hpp"
-#include "../passes/skinning.hpp"
+#include "../passes/effect-set.hpp"
 #include "../passes/page-steps.hpp"
-#include "../passes/contact-shadows.hpp"
-#include "../passes/depth-pyramid.hpp"
-#include "../passes/hidden-objects.hpp"
-#include "../passes/light-buffer.hpp"
-#include "../passes/light-points.hpp"
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
 #include "../passes/view-constants.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/sky.hpp"
-#include "../passes/sky-picture.hpp"
-#include "../passes/ambient-occlusion.hpp"
-#include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
-#include "../passes/focus.hpp"
 #include "../passes/resolve.hpp"
-#include "../passes/scatter.hpp"
-#include "../passes/outline.hpp"
-#include "../passes/display.hpp"
 #include "../passes/output.hpp"
-#include "../passes/hud.hpp"
-#include "../passes/host-resolve.hpp"
 #include "../passes/frame-order.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
@@ -44,16 +29,12 @@
 #include "diffuse.hpp"
 #include "slot.hpp"
 #include "overlay.hpp"
-#include "../passes/debug-draw.hpp"
 #include "open-sky.hpp"
 #include "reflections.hpp"
 #include "targets.hpp"
 #include "upscale-part.hpp"
 #include "upscale/transport-owner.hpp"
-#include "../passes/clusters.hpp"
-#include "../passes/visibility.hpp"
 #include "../passes/falling.hpp"
-#include "../passes/smoke.hpp"
 #include "ray-shadows.hpp"
 #include "page-view.hpp"
 #include "scene-view.hpp"
@@ -321,8 +302,15 @@ struct TransportStates : ScenePrograms {
 } // namespace
 } // namespace d3d12
 
-struct Pipeline::Impl {
-    d3d12::Context context;
+namespace d3d12 {
+// The effects live in the memory of the card. As the first base it comes before them and goes after them.
+struct Card {
+    Context context;
+    explicit Card(const Context::Choice& choice) : context(choice) {}
+};
+} // namespace d3d12
+
+struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     d3d12::Display display;
     d3d12::Descriptors rtvs, dsv, heap;
     d3d12::Geometry geometry;
@@ -396,35 +384,25 @@ struct Pipeline::Impl {
     }
 #endif
     d3d12::Resource environment, atmosphere;
-    passes::lighting::PointPass<d3d12::EffectContext> lightPoints;
     bool canPoint = false; // Quality::diffuseGrid or ambientOcclusion.
     LightPointState lastPoints;
-    mx::ContactPass<d3d12::EffectContext> contacts;
     bool canTouch = false; // Quality::contactShadows.
     mx::Sequence cameraOrder;
     bool lastContact = false;
     unsigned lastContactLamps = 0;
     d3d12::RayShadowPass rayShadows; // Quality::rayShadows, on a card that can trace.
     RayShadowState lastRays;
-    passes::scatter::ScatterPass<d3d12::EffectContext> scatter; // Quality::scatterBlur.
     d3d12::Descriptors apart; // Where the scene draws its two images.
     // Quality::virtualGeometry: the meshes, the passes that pick from them and the view that draws now.
     std::optional<clusters::Store> clusterStore;
     std::string clusterReason;
-    passes::selection::ClusterPass<d3d12::EffectContext> picks;
     clusters::Current standing;
-    // The depth that both of them test against, and Quality::occlusionCulling.
-    passes::visibility::DepthPyramid<d3d12::EffectContext> farthest;
-    passes::visibility::HiddenObjects<d3d12::EffectContext> hiding;
     d3d12::ComPtr<ID3D12CommandSignature> gatheredDraws; // The commands of both.
     std::string cullingReason;
-    // Culling asks for no memory in the frames after it found none, unless the scene changes. So do clusters by themselves.
-    passes::visibility::MemoryWait hideWait;
     std::vector<unsigned> own, stand;
     ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastDiffuseTail = 0;
     uint64_t lightPrefix = 0; // Point offset on a pipeline without a diffuse grid.
-    passes::lighting::LightBuffer<d3d12::EffectContext> lightBuffer;
     const d3d12::Resource& localData() const { return lightBuffer.buffer().resource; }
     // Room for what the largest view so far keeps there.
     void reserveLight(uint64_t bytes) {
@@ -444,8 +422,6 @@ struct Pipeline::Impl {
             return program && !(holes && states.masked) ? Status::ready : Status::missing;
         });
     }
-    std::unique_ptr<passes::field::Simulation<d3d12::EffectContext>> field; // Quality::field. Only the window has one.
-    std::unique_ptr<passes::resolve::HostResolve<d3d12::EffectContext>> hosted; // Shows it, or is that of Quality::resolve.
     bool submissionFailed = false;
     // The solid scene behind transmissive surfaces (Quality::lobes) and those of `seeing`, and the lobe program.
     std::unique_ptr<d3d12::SceneColour> colour;
@@ -468,14 +444,11 @@ struct Pipeline::Impl {
     UINT firstMaterial = d3d12::RESERVED;
     const render::Scene& scene;
     detail::SkinUpload skin;
-    passes::deform::BendPass<d3d12::EffectContext> bends;
-    passes::deform::Skins<d3d12::EffectContext> skins;
     std::unique_ptr<d3d12::Rays> rays;
-    d3d12::DiffusePass diffuse;
+    d3d12::DiffusePass diffuse{bounce};
     // Optional, created by the first nonempty setHud, render target set or present. A window frame and a present keep quads
     // of their own, since each has frames in flight of its own.
     Hud hud; // Of the window's draw. A present brings its own.
-    po::HudPass<d3d12::EffectContext> hudPass;
     void ensureHud() {
         if (!hudPass.ready())
             hudPass.create(shared(), 2);
@@ -494,26 +467,17 @@ struct Pipeline::Impl {
     std::string airName; // Before the name of a program that knows the air of an open sky or weather. Empty without either.
     std::optional<d3d12::EffectContext> effectContext; // For what is written once for every graphics API.
     d3d12::EffectContext& shared() { return effectContext ? *effectContext : effectContext.emplace(context, shaderDirectory); }
-    po::DisplayPass<d3d12::EffectContext> mapping; // Quality::outputPass: automatic exposure and HDR for the window.
     d3d12::Descriptors linearView; // Of the linear picture that the frame draws into.
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
     d3d12::AdaptiveResolve adaptive;
 #endif
-    passes::focus::FocusPass<d3d12::EffectContext> focus; // Quality::focusBlur.
-    passes::output::OutlinePass<d3d12::EffectContext> outlines;
-    po::DebugPass<d3d12::EffectContext> debugShapes; // Quality::debugDraw.
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
-    passes::occlusion::FieldPass<d3d12::EffectContext> occlusion;
     bool occlusionQueried = false; // Whether its program for hardware rays was looked for.
     bool readableDepth = false;
     // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads what the
     // fog and the open sky put into `air`, or a header that says off.
-    passes::weather::AirVolume<d3d12::EffectContext> air;
     d3d12::EffectContext::Buffer noClouds; // Zeros, for bounce light that knows clouds where there are none.
-    passes::fog::VolumePass<d3d12::EffectContext> fog;
-    passes::volume::SmokePass<d3d12::EffectContext> volumes; // Quality::volumes.
     detail::VolumeFrame smoke; // What it does for the view being recorded.
-    passes::sky::PicturePass<d3d12::EffectContext> sky; // Quality::sky or the atmosphere for FSR.
     UINT skyMaps = 0; // First of its descriptors in the heap of each view.
     d3d12::OpenSkyPass openSky; // Quality::openSky.
     passes::weather::Falling<d3d12::EffectContext> falling; // Quality::weather.
@@ -565,7 +529,7 @@ struct Pipeline::Impl {
 #endif
 
     Impl(render::Scene& scene, const Config& config, Quality& quality)
-        : context({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter, .follow = config.trackMemory,
+        : Card({.validate = config.debug, .validateShaders = config.debugShaders, .mark = config.markPasses, .software = config.softwareAdapter, .follow = config.trackMemory,
                    .preference = config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
                    .vendorUpscaling = &config.vendorUpscaling, .prepareVendors = quality.upscale.has_value(),
                    .startVendors = d3d12::PipelineVendors::start}),
@@ -785,7 +749,7 @@ struct Pipeline::Impl {
         rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
         if (colour) {
             const auto add = [&](UINT samples, bool reflections) {
-                colour->copy.add(shared(), po::viewSlots, samples, reflections, reflections, colour->seeing);
+                sceneCopy.add(shared(), po::viewSlots, samples, reflections, reflections, colour->seeing);
             };
             add(quality.sceneSamples, quality.lobes && quality.screenReflections);
             if (alternate && alternate->profile.sceneSamples != quality.sceneSamples)
@@ -1388,7 +1352,7 @@ struct Pipeline::Impl {
         if (openSky.ready())
             openSky.unbind(0);
         if (colour)
-            colour->copy.release(0);
+            sceneCopy.release(0);
     }
     // Asks for room for the depth pyramid of a view. What tests against it would hold on to a shorter one.
     template<class Ask>
@@ -1571,7 +1535,7 @@ struct Pipeline::Impl {
         if (!colour || !next)
             return;
         context.drain();
-        colour->copy.unbind();
+        sceneCopy.unbind();
         colour->picture = std::move(next);
         colour->views(context, heap);
         if (views)
@@ -1694,7 +1658,7 @@ struct Pipeline::Impl {
             passes::released(i, focus, occlusion, fog, volumes, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, picks);
             unbindResolve(i);
             if (colour)
-                colour->copy.release(i);
+                sceneCopy.release(i);
         }
         hudPass.forget();
     }
@@ -3083,7 +3047,7 @@ struct Pipeline::Impl {
                         lent.beside.view = fsr ? upPart->steps().resultView() : rtv(HISTORY0 + historyWrite);
                     }
                     EffectContext::Recorder recorder(list, *effectContext);
-                    colour->copy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
+                    sceneCopy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
                     transmissive.emplace(list, "Transmissive");
                     resumeCamera();
                 };

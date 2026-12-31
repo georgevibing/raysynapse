@@ -16,21 +16,17 @@ struct ViewState;
 
 namespace engine::gpu::vk {
 class Pages;
-struct HostProgram;
 class OpenSkyPass;
 struct ThinGeometry;
 class EffectContext;
-struct DepthPyramid;
-struct HiddenObjects;
-struct Bends;
-struct Skins;
+struct SceneEffects;
 class ClusterPass;
 class RayTransport;
 // One light map for the current submission. Each camera keeps a separate
 // pair of histories. Retire the flight before render starts its uploads.
 class TransportPasses {
   public:
-    TransportPasses(Context&, EffectContext&, DepthPyramid&, HiddenObjects&, Bends&, Skins&, const Config&, const Quality&, const Geometry&,
+    TransportPasses(Context&, EffectContext&, SceneEffects&, const Config&, const Quality&, const Geometry&,
                     ThinGeometry&, Pages* pages = nullptr, RayTransport* trace = nullptr);
     ~TransportPasses();
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -97,7 +93,7 @@ class TransportPasses {
                                                          const detail::SkinUpload&) noexcept;
     [[nodiscard]] FlightPlan beginFlight(const Geometry&, const FlightRequest&);
     void render(const detail::ViewPacket&, const detail::Constants&, const Lighting&, const Effects&, Geometry&,
-                unsigned view, const Hud*, std::uint64_t mostLights, HostProgram*, ClusterPass* pool,
+                unsigned view, const Hud*, std::uint64_t mostLights, ClusterPass* pool,
                 const UpscaleFrame*, FrameStats::Totals*, FlightPlan);
     void present(const Hud&, glm::vec4 clear, const Geometry&);
     [[nodiscard]] const Image& display() const;

@@ -22,7 +22,7 @@ struct HdrOutput {
 // framebuffers.
 class OutputPass {
   public:
-    OutputPass(Context&, EffectContext&, const Quality&);
+    OutputPass(Context&, EffectContext&, passes::output::DisplayPass<EffectContext>&, passes::focus::FocusPass<EffectContext>&, const Quality&);
     float begin(unsigned slot, float hostGain, bool cut, const Effects&);
     [[nodiscard]] std::optional<ExposureReading> reading(unsigned slot) { return display.latest(effects, slot); }
     void forget(unsigned slot);
@@ -53,8 +53,8 @@ class OutputPass {
     };
     Context& context;
     EffectContext& effects;
-    passes::output::DisplayPass<EffectContext> display;
-    passes::focus::FocusPass<EffectContext> focus;
+    passes::output::DisplayPass<EffectContext>& display;
+    passes::focus::FocusPass<EffectContext>& focus;
     bool blurred = false; // The view that is recorded now.
     Pass window, target, linear;
     Pass layered;

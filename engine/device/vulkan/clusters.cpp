@@ -34,7 +34,7 @@ ClusterPass::ClusterPass(const Context& ctx, EffectContext& shared, const Config
 bool ClusterPass::create() {
     return ready() || (!programs.next() && programs.reserve<OutOfMemory>([&] { add(effects, false); }));
 }
-void ClusterPass::edited(DepthPyramid& farthest) {
+void ClusterPass::edited(passes::visibility::DepthPyramid<EffectContext>& farthest) {
     programs.retry();
     retry(farthest);
 }

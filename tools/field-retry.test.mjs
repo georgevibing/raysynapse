@@ -50,7 +50,7 @@ test('A present without a view gives its HUD a turn first and hands it over last
   const presents = {
     'd3d12/transport.cpp': ['void presentTargets(', 'openCommands(context, slot)', '.begin(UINT(v.cursor))', 'hudPass.prepare(', 'hudPass.record(', 'context.submit(list)', 'passes::submitted(slot.serial, effectContext, hudPass);'],
     'd3d12/device.cpp': ['void present(', 'open(v, ', 'v.hud.prepare(', 'v.hud.record(', 'context.submit(list)', 'passes::submitted(v.slots[v.cursor].serial, v.effects, v.hud);'],
-    'vulkan/transport-passes.cpp': ['void TransportPasses::present(', 'p.context.wait()', 'effects.begin(0)', 'p.prepareHud(', 'p.hud.record(', 'submitChecked(', 'passes::submitted(serial, effects, '],
+    'vulkan/transport-passes.cpp': ['void TransportPasses::present(', 'p.context.wait()', 'effects.begin(0)', 'p.prepareHud(', 'p.hudPass.record(', 'submitChecked(', 'passes::submitted(serial, effects, '],
     'vulkan/device.cpp': ['void present(', 'context.wait()', 'effects.begin(0)', 'hud.prepare(', 'hud.record(', 'submit(window->color.image', 'passes::submitted(context.submittedSerial(), effects, hud);'],
     'webgpu/transport.cpp': ['void presentTargets(', 'begin(hudTurn)', 'prepareHud(1, ', 'hudPass.record(', 'ScenePass::submit(', 'passes::submitted(0, effectContext, hudPass);', 'hudTurn ^= 1u'],
     'webgpu/device.cpp': ['void present(', '.begin(v.turn)', 'v.hud.prepare(', 'v.hud.record(', 'send(encoder)', 'passes::submitted(0, v.effects, v.hud);', 'v.turn ^= 1u'],
@@ -119,14 +119,14 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     assert.match(render.slice(end), /p\.timing\.submitChecked\([^;]+, accepted, \[\] \{\}\);/);
     for (const statement of [
       'p.effectContext->submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'pool->submitted(p.shared(), pool->store);', 'camera.lastSerial = serial;', 'passes::submitted(serial, ',
-      'p.mapping->submitted();', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
+      'p.finishing->submitted();', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
       'p.deformSerial = serial;', 'passes::deform::submitted(p.posing, view != 0, geometry.skin,',
     ]) {
       assert.ok(accept.includes(statement), statement);
       assert.equal(render.split(statement).length, 2, `Duplicate publication of ${statement}`);
     }
     // The effects of the view in one list, each once.
-    handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlays.hud ? &p.hud : nullptr', 'fogWork', 'gasWork', 'field',
+    handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlays.hud ? &p.hudPass : nullptr', 'fogWork', 'gasWork', 'field',
       'opened', 'geometry.pictures', 'geometry.terrain', 'camera.reflection']);
     assert.doesNotMatch(render, /\bpicks(?:->|\.)submitted\(/, 'The pool of the clusters tells its views itself');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.

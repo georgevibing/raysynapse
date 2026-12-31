@@ -6,7 +6,7 @@
 #include "geometry.hpp"
 #include "lobes.hpp"
 #include "material.hpp"
-#include "visibility.hpp"
+#include "../passes/depth-pyramid.hpp"
 #include "../passes/clusters.hpp"
 #include "../passes/scene-draws.hpp"
 #include "../pipeline.hpp"
@@ -34,7 +34,7 @@ class ClusterPass : public passes::selection::ClusterPass<EffectContext> {
     clusters::Store store;
     // Makes the programs for the first view that needs them. False without memory for that. The views rest as in reserve().
     [[nodiscard]] bool create();
-    void edited(DepthPyramid&);
+    void edited(passes::visibility::DepthPyramid<EffectContext>&);
     // The commands for the collected triangles, and the buffers that the draws read.
     void lend(DrawSources&);
 };

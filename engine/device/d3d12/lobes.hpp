@@ -10,7 +10,6 @@ namespace engine::gpu::d3d12 {
 struct SceneColour {
     using Copy = passes::transparency::SceneCopy<EffectContext>;
     static constexpr UINT VIEWS = 2; // All levels of the picture, then its distance for a shader that looks behind.
-    Copy copy;
     Copy::Picture picture;
     UINT srv = 0;        // First shader-visible descriptor.
     bool seeing = false; // Some shader looks behind its surface.

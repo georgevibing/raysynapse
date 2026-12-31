@@ -278,6 +278,38 @@ test('ARC-02: a public call that every API answers alike has one body, which onl
   assert.deepEqual(changed('engine/device/view.cpp', text => '#include "pipeline-calls.hpp"\n' + text), ['engine/device/view.cpp includes']);
 });
 
+test('ARC-02: one set names every shared effect, all three devices hold it and none has a second copy', () => {
+  const home = 'engine/device/passes/effect-set.hpp';
+  const parts = new Map([...files.get(home).matchAll(/^template <[^\n]*struct (SceneEffects|ViewEffects) \{\n([^]*?)^\};/gm)].map(([, name, body]) => [name, body.trimEnd().split('\n')]));
+  assert.deepEqual([...parts.keys()], ['SceneEffects', 'ViewEffects']);
+  const members = [...parts.values()].flat().map(line => {
+    const member = /^    (?:std::unique_ptr<)?(?:passes::\w+::)?(\w+)(?:<Context>)?>? (\w+); +\/\/ [A-Z].*\.$/.exec(line);
+    assert.ok(member, 'One effect and one sentence in a line, no logic: ' + line);
+    return member.slice(1);
+  });
+  for (const name of ['picks', 'hiding', 'skins', 'field', 'contacts', 'fog', 'volumes', 'scatter', 'sceneCopy', 'mapping', 'focus', 'outlines', 'hudPass'])
+    assert.ok(members.some(member => member[1] === name), name);
+  const holders = [
+    ['d3d12/transport.cpp', /^struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> \{$/m],
+    ['webgpu/transport.cpp', /^struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext, webgpu::ClusterPass> \{$/m],
+    ['vulkan/transport.cpp', /^struct Pipeline::Impl : vk::Card, vk::SceneEffects \{$/m],
+    ['vulkan/scene-effects.hpp', /^struct SceneEffects : passes::SceneEffects<EffectContext, std::unique_ptr<ClusterPass>> \{\};$/m],
+    ['vulkan/transport-passes.cpp', /^struct TransportPasses::State : passes::ViewEffects<EffectContext> \{$/m],
+  ];
+  const types = members.map(([type]) => type).filter(type => !['Clusters', 'MemoryWait'].includes(type)).join('|');
+  const copy = new RegExp(`\\b(?:${types})<(?:\\w+::)*EffectContext>>? \\w+(?:;|\\{)`);
+  // Device and the BendPass of a game work without a Pipeline and own what they need.
+  const faults = all => [
+    ...holders.filter(([file, holds]) => !holds.test(all.get('engine/device/' + file))).map(([file]) => file + ' lacks the set'),
+    ...[...all].filter(([file, text]) => /^engine\/device\/(?:d3d12|vulkan|webgpu)\/(?!.*tests?\b|(?:bend|device)\.cpp$)[^]*\.[ch]pp$/.test(file) && copy.test(text)).map(([file]) => file + ' has a copy'),
+  ];
+  assert.deepEqual(faults(files), []);
+  const changed = (file, edit) => faults(new Map([...files, [file, edit(files.get(file))]]));
+  assert.deepEqual(changed('engine/device/webgpu/transport.cpp', text => text + '\n    passes::fog::VolumePass<webgpu::EffectContext> fog;\n'), ['engine/device/webgpu/transport.cpp has a copy']);
+  assert.deepEqual(changed('engine/device/vulkan/field.hpp', text => text + '\n    std::unique_ptr<passes::resolve::HostResolve<EffectContext>> own;\n'), ['engine/device/vulkan/field.hpp has a copy']);
+  assert.deepEqual(changed('engine/device/d3d12/transport.cpp', text => text.replace(', passes::EffectSet<d3d12::EffectContext>', '')), ['d3d12/transport.cpp lacks the set']);
+});
+
 test('ARC-05: each native file states its reason, its shared owner, its tests and when to look again', () => {
   const inspect = records => violations(files, exceptions, undefined, undefined, records).join('\n');
   const change = (index, edit) => groups.map((group, at) => at === index ? { ...group, ...edit } : group);
@@ -395,8 +427,6 @@ test('ARC-02/03/07: all three devices record the layered blur with the shared pa
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    const holder = files.get(path.replace('output.cpp', 'output.hpp'));
-    assert.match(holder, /\bpasses::focus::FocusPass<(?:\w+::)?EffectContext>\s+focus;/, 'Missing shared pass in ' + file);
     assert.match(source, /\bfocus\.record\(/, 'The shared pass records nothing in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
@@ -418,7 +448,6 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    assert.match(source, /\bpasses::scatter::ScatterPass<(?:\w+::)?EffectContext>\s+scatter;/, 'Missing shared pass in ' + file);
     // The scene draws into the images that the pass owns, and the steps read them.
     const reserves = source.indexOf('scatter.reserve('), lends = source.indexOf('scatter.pigment('), records = source.indexOf('scatter.record(');
     assert.ok(reserves > 0 && lends > reserves && records > lends, 'The shared pass records nothing in ' + file);
@@ -450,7 +479,6 @@ test('ARC-02/07: all three devices step, light and draw the smoke with the share
   }
   for (const file of ['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport-passes.cpp']) {
     const source = files.get('engine/device/' + file);
-    assert.match(source, /passes::volume::SmokePass<(?:\w+::)?EffectContext> volumes;/, 'Missing shared pass in ' + file);
     const calls = ['reserve', 'step', 'shine', 'draw'].map(name => source.search(new RegExp(`\\bvolumes\\.${name}\\(`)));
     assert.ok(calls[0] > 0 && calls.every((at, i) => !i || at > calls[i - 1]), 'The shared pass misses a step in ' + file);
   }
@@ -549,8 +577,6 @@ test('ARC-02/07: all three devices meter and show the picture with the shared pa
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    const holder = files.get(path.replace('output.cpp', 'output.hpp'));
-    assert.match(holder, new RegExp(`\\b(?:po|passes::output)::DisplayPass<(?:\\w+::)?EffectContext>\\s+${name};`), 'Missing shared pass in ' + file);
     // The resolve reads the exposure between the two.
     const opens = source.indexOf(`${name}.open(`), records = source.indexOf(`${name}.record(`);
     assert.ok(opens > 0 && records > opens, 'The shared pass records nothing in ' + file);
