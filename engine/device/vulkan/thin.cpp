@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "thin.hpp"
+#include "scene-table.hpp"
 #include "../passes/temporal.hpp"
 
 #include <algorithm>
@@ -29,28 +30,13 @@ ThinGeometry::ThinGeometry(Context& context, const render::Scene& source, const 
 }
 
 ThinForeground::ThinForeground(Context& ctx, VkDescriptorSetLayout sceneLayout, VkDescriptorSet sceneSet,
-                               std::span<const Slot> sceneSlots)
+                               const SceneTable& table)
     : constants(ctx, sizeof(detail::Constants), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) {
     const auto d = ctx.device;
-    const auto count = uint32_t(sceneSlots.size());
-    constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    descriptors = descriptorPool(d, 1,
-                                 {{uniform, 1},
-                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count},
-                                  {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, count},
-                                  {VK_DESCRIPTOR_TYPE_SAMPLER, count}});
+    descriptors = descriptorPool(d, {table}, 1);
     scene = allocate(d, descriptors, sceneLayout);
-    bindBuffer(d, scene, 0, uniform, constants);
-    for (const auto& slot : sceneSlots) {
-        if (!slot.binding)
-            continue;
-        VkCopyDescriptorSet item{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
-        item.srcSet = sceneSet;
-        item.dstSet = scene;
-        item.srcBinding = item.dstBinding = slot.binding;
-        item.descriptorCount = 1;
-        copies.push_back(item);
-    }
+    bindTo<Reads::frame>(d, scene, constants);
+    borrow(copies, table.without({Reads::frame}), scene, sceneSet);
 }
 
 void ThinForeground::prepare(VkDevice d, const detail::Constants& base, VkExtent2D display, bool split,

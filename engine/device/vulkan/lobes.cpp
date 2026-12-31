@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "lobes.hpp"
+#include "scene-table.hpp"
 #include "../lobe-packing.hpp"
 #include "../../render/bindings.hpp"
 
 namespace engine::gpu::vk {
 namespace {
 constexpr auto texture = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-constexpr auto filter = VK_DESCRIPTOR_TYPE_SAMPLER;
 constexpr auto fragment = VK_SHADER_STAGE_FRAGMENT_BIT;
 constexpr unsigned countMaps = 6;
 
@@ -120,12 +118,11 @@ LobeMaps::LobeMaps(Context& ctx, const render::Scene& scene, const TextureSet& t
     }
 }
 
-CopySets::CopySets(Context& ctx, VkDescriptorSetLayout layout, std::span<const Slot> slots, Picture made,
+CopySets::CopySets(Context& ctx, VkDescriptorSetLayout layout, const SceneTable& table, Picture made,
                    const std::array<Image, 2>* history)
     : picture(std::move(made)), device(ctx.device) {
     const bool seen = bool(picture.distance.view);
-    const unsigned count = (seen ? 2u : 1u) * (history ? 2u : 1u), copied = unsigned(slots.size()) * count;
-    pool = descriptorPool(device, count, {{uniform, count}, {texture, copied}, {storage, copied}, {filter, copied}});
+    pool = descriptorPool(device, {table}, (seen ? 2u : 1u) * (history ? 2u : 1u));
     if (history)
         travel = {(*history)[0].view, (*history)[1].view};
     // Bits select the two optional replacements. Keep distinct sets so an
@@ -135,18 +132,15 @@ CopySets::CopySets(Context& ctx, VkDescriptorSetLayout layout, std::span<const S
         if ((glass && !history) || (behind && !seen))
             continue;
         const auto group = sets[variant] = allocate(device, pool, layout);
-        bindTexture(device, group, 18, picture.colour.view);
-        if (behind)
-            bindTexture(device, group, 19, picture.distance.view);
-        for (const auto& slot : slots) {
-            if (slot.binding == 18 || (behind && slot.binding == 19) || (glass && slot.binding == 14))
-                continue;
-            VkCopyDescriptorSet c{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
-            c.dstSet = group;
-            c.srcBinding = c.dstBinding = slot.binding;
-            c.descriptorCount = 1;
-            copies.push_back(c);
+        bindTo<Reads::sceneColour>(device, group, picture.colour.view);
+        auto rest = table.without({Reads::sceneColour});
+        if (behind) {
+            bindTo<Reads::reflectedMotion>(device, group, picture.distance.view);
+            rest = rest.without({Reads::reflectedMotion});
         }
+        if (glass) // Each frame has another one.
+            rest = rest.without({Reads::reflectionImage});
+        borrow(copies, rest, group);
     }
 }
 
@@ -154,7 +148,7 @@ void CopySets::prepare(VkDescriptorSet scene, unsigned write, bool reflecting) {
     glassy = reflecting && travel[0];
     for (unsigned i = 2; glassy && i < sets.size(); ++i)
         if (sets[i])
-            bindTexture(device, sets[i], 14, travel.at(write));
+            bindTo<Reads::reflectionImage>(device, sets[i], travel.at(write));
     for (auto& c : copies)
         c.srcSet = scene;
     vkUpdateDescriptorSets(device, 0, nullptr, unsigned(copies.size()), copies.data());

@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 // passes/scene-table.hpp says where the programs of the scene find what they read. The compiler of the shaders and that of the
-// engine do not see each other, and a table with a wrong image of the right kind draws without a complaint. So the names of the
-// list are compared with the shaders here.
+// engine do not see each other, and a table with a wrong image of the right kind draws without a complaint. So the names are
+// compared here: those of the list with the shaders, and what each adapter binds with the names of the list.
 const read = path => readFileSync(new URL(`../engine/device/${path}`, import.meta.url), 'utf8').replaceAll('\r', '');
 const code = path => read(path).replace(/\/\/.*/g, '');
 
@@ -61,4 +61,48 @@ test('the shaders of the scene and the list name the same places', () => {
   for (const [a, b] of [['normalDepth', 'radianceMap'], ['lightSet', 'fogVolume'], ['irradianceAtlas', 'sceneColour'], ['shadowTable', 'occlusionField'],
     ['reflectionImage', 'reflectedMotion']])
     assert.ok(misplaced(swapped(rows, a, b), found).length >= 2, `${a} and ${b} cannot change places`);
+});
+
+// What the adapters give under each name. An expression that is new here has to be looked at: does the name still say what it is?
+const given = {
+  vulkan: {
+    frame: /^(constants\[k\]|constants|frame|page)$/, instances: /^(geometry\.instances|p\.extraInstances|instances)$/, wrap: /^wrap$/,
+    normalDepth: /^sun->a\.view$/, radianceMap: /^sun->b\.view$/, lightSet: /^p\.lightBuffer\.buffer\(\)$/,
+    irradianceAtlas: /^(environment\.view|opened \? opened->atlas\(\)\.view : p\.environment\.view)$/,
+    shadowTable: /^p\.tables\[flight\]$/, shadowAtlas: /^p\.array$/, shadowCompare: /^p\.compare$/, shadowNearest: /^p\.nearest$/,
+    atmosphereAtlas: /^atmosphere\.view$/, fogVolume: /^(p\.)?air\.buffer\(\)$/, occlusionField: /^(noOcclusion|field \? \*field : p\.noOcclusion)$/,
+    reflectionImage: /^((p\.)?emptyReflection\.view|blank|attempt\.active \? view\.result\.view : pass\.blank|travel\.at\(write\))$/,
+    sceneColour: /^(emptyReflection\.view|picture\.colour\.view)$/,
+    reflectedMotion: /^((p\.)?emptyReflection\.view|blank|carry \? motion\.view : pass\.blank|picture\.distance\.view)$/,
+  },
+};
+const files = {
+  vulkan: ['transport-passes', 'pages', 'page-marks', 'lobes', 'reflection', 'thin'].map(name => `vulkan/${name}.cpp`),
+};
+// Every bindTo<Reads::name>(…) with its last argument.
+function bound(text) {
+  return [...text.matchAll(/\bbindTo<Reads::(\w+)>\(/g)].map(({ 1: name, 0: start, index }) => {
+    let depth = 1, from = index + start.length, at = from;
+    for (; depth; ++at) {
+      if ('([{'.includes(text[at])) ++depth;
+      else if (')]}'.includes(text[at])) --depth;
+      else if (text[at] === ',' && depth === 1) from = at + 1;
+    }
+    return { name, value: text.slice(from, at - 1).replace(/\s+/g, ' ').trim() };
+  });
+}
+const wrong = (api, text) => bound(text).filter(({ name, value }) => !given[api][name].test(value)).map(({ name, value }) => `${name} takes ${value}`);
+
+test('each adapter binds under a name what the shaders call so', () => {
+  for (const [api, list] of Object.entries(files)) {
+    const text = list.map(code).join('\n'), names = new Set(bound(text).map(({ name }) => name));
+    assert.deepEqual(wrong(api, text), [], api);
+    assert.deepEqual(Object.keys(given[api]).filter(name => !names.has(name)), [], `${api} binds all of them`);
+    // By name alone. A number beside the list would be a second list.
+    assert.doesNotMatch(text, /\bbind(?:Buffer|Texture|Sampler)\([^;]*?(?:[sS]ets?(?:\[\w+\])?|group), \d+,/, api);
+    for (const [a, b] of [['normalDepth', 'radianceMap'], ['reflectionImage', 'reflectedMotion'], ['fogVolume', 'occlusionField'], ['shadowCompare', 'shadowNearest']]) {
+      const changed = text.replace(new RegExp(`bindTo<Reads::(${a}|${b})>`, 'g'), (_, name) => `bindTo<Reads::${name === a ? b : a}>`);
+      assert.ok(wrong(api, changed).length >= 2, `${api}: ${a} and ${b} cannot change places`);
+    }
+  }
 });

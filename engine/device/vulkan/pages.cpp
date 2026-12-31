@@ -4,6 +4,7 @@
 #include "draws.hpp"
 #include "material.hpp"
 #include "page-order.hpp"
+#include "scene-table.hpp"
 #include "../passes/page-steps.hpp"
 #include <exception>
 #include <optional>
@@ -221,22 +222,13 @@ struct Pages::State {
         compare = shadowFilter(device, true);
         nearest = shadowFilter(device, false);
         constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-        constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        constexpr auto filter = VK_DESCRIPTOR_TYPE_SAMPLER;
-        bindings =
-            descriptorLayout(device, {{0, uniform}, {1, storage}, {2, filter, VK_SHADER_STAGE_FRAGMENT_BIT}});
-        pool = descriptorPool(device, flights, {{uniform, flights}, {storage, flights}, {filter, flights}});
+        bindings = descriptorLayout(device, passes::scene::depthTable, uniform);
+        pool = descriptorPool(device, {passes::scene::depthTable}, flights, uniform);
         for (unsigned k = 0; k < flights; ++k) {
             sets[k] = allocate(device, pool, bindings);
-            const VkDescriptorBufferInfo range{matrices[k].buffer, 0, sizeof(detail::PageFrame)};
-            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet = sets[k];
-            write.descriptorCount = 1;
-            write.descriptorType = uniform;
-            write.pBufferInfo = &range;
-            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-            bindBuffer(device, sets[k], 1, storage, geometry.instances);
-            bindSampler(device, sets[k], 2, wrap);
+            bindBuffer(device, sets[k], passes::scene::row(Reads::frame).slot.number, {matrices[k].buffer, 0, sizeof(detail::PageFrame)}, uniform);
+            bindTo<Reads::instances>(device, sets[k], geometry.instances);
+            bindTo<Reads::wrap>(device, sets[k], wrap);
         }
         layout = materialLayout(device, bindings, geometry);
         MaterialShaders stages(ctx, config.shaderDirectory, quality);
@@ -263,10 +255,10 @@ Pages::Pages(Context& ctx, const Config& config, const Quality& quality, const G
 Pages::~Pages() = default;
 void Pages::bind(VkDescriptorSet set, unsigned flight) const {
     const auto& p = *state;
-    bindBuffer(p.device, set, 7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, p.tables[flight]);
-    bindTexture(p.device, set, 8, p.array);
-    bindSampler(p.device, set, 9, p.compare);
-    bindSampler(p.device, set, 10, p.nearest);
+    bindTo<Reads::shadowTable>(p.device, set, p.tables[flight]);
+    bindTo<Reads::shadowAtlas>(p.device, set, p.array);
+    bindTo<Reads::shadowCompare>(p.device, set, p.compare);
+    bindTo<Reads::shadowNearest>(p.device, set, p.nearest);
 }
 const Buffer& Pages::table(unsigned flight) const { return state->tables[flight]; }
 std::pair<VkImageView, std::uint64_t> Pages::layers() const { return {state->array, state->active.serial}; }
@@ -275,7 +267,7 @@ void Pages::rebind(const Geometry& geometry) noexcept {
 }
 void Pages::rebind(const Buffer& instances, unsigned flight) noexcept {
     const auto& p = *state;
-    bindBuffer(p.device, p.sets[flight], 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, instances);
+    bindTo<Reads::instances>(p.device, p.sets[flight], instances);
 }
 void Pages::prepare(std::span<const uint32_t> words, std::span<const render::shadows::Update> changes,
                     unsigned flight) {

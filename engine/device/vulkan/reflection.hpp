@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../passes/reflection-trace.hpp"
+#include "../passes/scene-table.hpp"
 #include "../transport.hpp"
 #include "effects.hpp"
 #include "light-surfaces.hpp"
@@ -16,7 +17,7 @@ class ReflectionPass {
     using Trace = passes::reflection::TracePass<EffectContext>;
     static constexpr unsigned flights = Context::maxFlights;
     ReflectionPass(Context&, EffectContext&, const Quality&, VkImageView empty, VkDescriptorSetLayout sceneBindings,
-                   std::span<const VkDescriptorSet, flights> scenes, std::span<const Slot> slots, VkRenderPass,
+                   std::span<const VkDescriptorSet, flights> scenes, const passes::scene::SceneTable&, VkRenderPass,
                    VkFormat depthType, VkImageUsageFlags depthUsage);
     std::array<VkDescriptorSet, flights> surfaceSets{}, mirrorSets{};
     [[nodiscard]] VkDeviceSize mirrorBytes(unsigned width, unsigned height) const noexcept;

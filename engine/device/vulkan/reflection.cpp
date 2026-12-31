@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include "reflection.hpp"
 #include "../passes/view-images.hpp"
+#include "scene-table.hpp"
 
 namespace engine::gpu::vk {
 
 ReflectionPass::ReflectionPass(Context& ctx, EffectContext& effects, const Quality& quality, VkImageView empty,
                                VkDescriptorSetLayout sceneBindings, std::span<const VkDescriptorSet, flights> scenes,
-                               std::span<const Slot> slots, VkRenderPass renderPass, VkFormat depthType,
+                               const SceneTable& table, VkRenderPass renderPass, VkFormat depthType,
                                VkImageUsageFlags usageFlags)
     : device(ctx.device), blank(empty), scenePass(renderPass), depthFormat(depthType),
       samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
@@ -15,30 +16,15 @@ ReflectionPass::ReflectionPass(Context& ctx, EffectContext& effects, const Quali
       // The FSR camera also resolves its virtual view before reducing
       // the mirror, even with no stock temporal scale selected.
       resolves(mirrored && (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value()))) {
-    constexpr auto texture = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     // Both captures use the camera shaders and scene bindings with their own
     // uniforms. Neither may sample the trace that will consume their outputs.
-    const unsigned setsPerFlight = mirrored ? 2 : 1;
-    const unsigned sets = setsPerFlight * flights;
-    const auto count = unsigned(slots.size()) * sets;
-    pool = descriptorPool(device, sets,
-                          {{uniform, sets}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, count}, {texture, count}, {VK_DESCRIPTOR_TYPE_SAMPLER, count}});
+    pool = descriptorPool(device, {table}, (mirrored ? 2 : 1) * flights);
     const auto capture = [&](unsigned flight, const Buffer& frame) {
         const auto set = allocate(device, pool, sceneBindings);
-        bindBuffer(device, set, 0, uniform, frame);
-        bindTexture(device, set, 14, blank);
-        bindTexture(device, set, 19, blank);
-        for (const auto& slot : slots) {
-            if (slot.binding == 0 || slot.binding == 14 || slot.binding == 19)
-                continue;
-            VkCopyDescriptorSet copy{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
-            copy.srcSet = scenes[flight];
-            copy.dstSet = set;
-            copy.srcBinding = copy.dstBinding = slot.binding;
-            copy.descriptorCount = 1;
-            copies[flight].push_back(copy);
-        }
+        bindTo<Reads::frame>(device, set, frame);
+        bindTo<Reads::reflectionImage>(device, set, blank);
+        bindTo<Reads::reflectedMotion>(device, set, blank);
+        borrow(copies[flight], table.without({Reads::frame, Reads::reflectionImage, Reads::reflectedMotion}), set, scenes[flight]);
         return set;
     };
     for (unsigned k = 0; k < flights; ++k) {
@@ -74,11 +60,11 @@ bool ReflectionPass::Camera::prepare(ReflectionPass& pass, const render::Perspec
                                      const detail::Mirror& plane, VkDescriptorSet sceneSet, unsigned flight) {
     const glm::uvec2 size{view.result.extent.width, view.result.extent.height};
     attempt = passes::reflection::prepare(view.past, detail::reflectionStrength(effects), camera, scene.reserved[1].x, size, cut, plane);
-    bindTexture(pass.device, sceneSet, 14, attempt.active ? view.result.view : pass.blank);
+    bindTo<Reads::reflectionImage>(pass.device, sceneSet, attempt.active ? view.result.view : pass.blank);
     // The single-sample motion attachment transports a moving reflected
     // solid's velocity to its receiver. The virtual view itself writes it.
     const bool carry = attempt.active && plane.moving && hasMirror() && pass.samples == VK_SAMPLE_COUNT_1_BIT;
-    bindTexture(pass.device, sceneSet, 19, carry ? drawn->b.view : pass.blank);
+    bindTo<Reads::reflectedMotion>(pass.device, sceneSet, carry ? drawn->b.view : pass.blank);
     if (!attempt.active)
         return false;
     constants = attempt.constants(view.past, camera, effects.screenReflections, {viewport.width, viewport.height}, view.before.levels,

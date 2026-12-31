@@ -16,6 +16,19 @@
 #include <vector>
 
 namespace engine::gpu::vk {
+[[nodiscard]] constexpr VkDescriptorType descriptorType(rhi::BindingAccess access) {
+    using enum rhi::BindingAccess;
+    switch (access) {
+    case uniform: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    case sample: return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    case store: return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    case rhi::BindingAccess::sampler: return VK_DESCRIPTOR_TYPE_SAMPLER;
+    case storageRead:
+    case storageWrite:
+    case storageReadWrite: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    }
+    throw std::invalid_argument("Unknown binding of an effect");
+}
 
 // Effects that are written once, on Vulkan. Tables that live together share a descriptor pool and one buffer for
 // their constants.
@@ -829,7 +842,7 @@ class EffectContext {
         made.sets.resize(budget.tables);
         std::vector<VkDescriptorPoolSize> sizes;
         for (const auto& slot : budget.slots) {
-            const auto kind = type(slot.access);
+            const auto kind = descriptorType(slot.access);
             auto known = std::ranges::find(sizes, kind, &VkDescriptorPoolSize::type);
             if (known == sizes.end())
                 known = sizes.insert(known, {kind, 0});
@@ -923,19 +936,6 @@ class EffectContext {
         return &staging.take(bytes, finished(), [&](VkDeviceSize room) { return Buffer(context, room, VK_BUFFER_USAGE_TRANSFER_SRC_BIT); });
     }
     void collect() { retired.free(finished()); }
-    [[nodiscard]] static VkDescriptorType type(rhi::BindingAccess access) {
-        using enum rhi::BindingAccess;
-        switch (access) {
-        case uniform: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        case sample: return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-        case store: return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        case rhi::BindingAccess::sampler: return VK_DESCRIPTOR_TYPE_SAMPLER;
-        case storageRead:
-        case storageWrite:
-        case storageReadWrite: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        }
-        throw std::invalid_argument("Unknown binding of an effect");
-    }
     struct Marking {
         VkFormat format{};
         Pass pass;
@@ -948,7 +948,7 @@ class EffectContext {
         made.constantBytes = desc.constantBytes;
         std::vector<Slot> slots;
         for (const auto& slot : desc.slots) {
-            slots.push_back({slot.number, type(slot.access), stage});
+            slots.push_back({slot.number, descriptorType(slot.access), stage});
             if (slot.access == rhi::BindingAccess::sampler)
                 made.samplers.push_back(slot.compare ? comparison() : sampler(desc, slot));
         }

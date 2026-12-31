@@ -21,6 +21,7 @@
 #endif
 #include "light-surfaces.hpp"
 #include "reflection.hpp"
+#include "scene-table.hpp"
 #include "thin.hpp"
 #include "material.hpp"
 #include "lobes.hpp"
@@ -62,11 +63,6 @@ namespace po = passes::output;
 namespace {
 constexpr VkImageUsageFlags sampledTarget = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-constexpr auto fragment = VK_SHADER_STAGE_FRAGMENT_BIT;
-constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-constexpr auto texture = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-constexpr auto filter = VK_DESCRIPTOR_TYPE_SAMPLER;
 
 // Every mask writer clamps reactivity to 0.9 and transparency to 1.
 // Set that maximum while the mask is attached. Later MAX blending cannot
@@ -174,7 +170,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
     SetLayout sunBindings, sceneBindings;
     Layout sunLayout, sceneLayout, lobeLayout;
     std::vector<uint8_t> seeing, lobedHosts;
-    std::vector<Slot> copiedSlots; // Of the scene set, for a view with that copy.
+    SceneTable table; // What the scene sets hold.
     [[nodiscard]] std::uint64_t copyBytes(VkExtent2D size) const { return sceneCopy.bytes({size.width, size.height}, !seeing.empty()); }
     Pass skinPass; // Where the scene draws for it.
     ScatterMode scattering = ScatterMode::none;
@@ -453,11 +449,8 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         }
         numbers = drawNumbers(ctx, geometry.draws.size());
 
-        std::vector<Slot> sunSlots{{0, uniform}, {1, storage}, {2, filter, fragment}};
-        auto sceneSlots = sunSlots;
-        sceneSlots.reserve(16);
-        if (!trace)
-            sceneSlots.insert(sceneSlots.end(), {{3, texture, fragment}, {4, texture, fragment}});
+        const auto sunTable = passes::scene::sunTable(quality);
+        table = passes::scene::cameraTable(quality, trace != nullptr, !seeing.empty());
         temporalFallback = lit && quality.upscale.has_value();
         if (ctx.features.fragmentStoresAndAtomics &&
             (temporalFallback || profile.temporalScale != TemporalScale::off)) {
@@ -470,7 +463,6 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             const auto atlas = detail::environmentUpload(quality, stacked);
             environment =
                 uploadedImage(ctx, {atlas.width, atlas.height}, 1, hdr, std::as_bytes(atlas.pixels));
-            sceneSlots.insert(sceneSlots.end(), {{5, storage, fragment}, {6, texture, fragment}});
             if (quality.ambientOcclusion || quality.lobes) {
                 if (pages && !quality.atmosphere &&
                     ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
@@ -481,82 +473,61 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
                 constexpr std::array<uint32_t, 16> zeros{};
                 noOcclusion = Buffer(ctx, sizeof(zeros), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
                 noOcclusion.write(zeros.data(), sizeof(zeros));
-                sceneSlots.push_back({13, storage, fragment});
             }
-            if (pages)
-                sceneSlots.insert(sceneSlots.end(), {{7, storage, fragment},
-                                                     {8, texture, fragment},
-                                                     {9, filter, fragment},
-                                                     {10, filter, fragment}});
             if (const auto* data = quality.atmosphere) {
                 atmosphere = uploadedImage(ctx, {data->width, data->height}, 1, hdr,
                                            std::as_bytes(std::span(data->rgba16f)));
-                sunSlots.push_back({11, texture, fragment});
-                sceneSlots.push_back({11, texture, fragment});
             } else if (!trace) {
                 air.create(shared());
                 constexpr std::array<std::byte, 8> black{};
                 emptyReflection = uploadedImage(ctx, {1, 1}, 1, hdr, black);
-                sceneSlots.insert(
-                    sceneSlots.end(),
-                    {{12, storage, fragment}, {14, texture, fragment}, {19, texture, fragment}});
             }
         }
-        if (copies)
-            sceneSlots.push_back({18, texture, fragment});
         // Storage and sampled descriptors across all three fragment sets
         // count towards the device limits, even when a shader ignores some.
-        unsigned storageCount = geometry.terrain ? 1u : 0u;
-        unsigned imageCount = 3u + std::max(quality.lobes ? 6u : 0u,
-                                            (geometry.terrain ? 4u : 0u) + (geometry.pictures ? 2u : 0u));
-        for (const auto& slot : sceneSlots) {
-            storageCount += slot.type == storage;
-            imageCount += slot.type == texture;
-        }
+        const unsigned storageCount = table.count(rhi::BindingAccess::storageRead) + (geometry.terrain ? 1u : 0u);
+        const unsigned imageCount = table.count(rhi::BindingAccess::sample) + 3u +
+                                    std::max(quality.lobes ? 6u : 0u, (geometry.terrain ? 4u : 0u) + (geometry.pictures ? 2u : 0u));
         if (storageCount > ctx.properties.limits.maxPerStageDescriptorStorageBuffers ||
             imageCount > ctx.properties.limits.maxPerStageDescriptorSampledImages)
             throw std::invalid_argument(
                 "Vulkan camera materials exceed the device fragment descriptor limits");
-        sunBindings = descriptorLayout(d, sunSlots);
-        sceneBindings = descriptorLayout(d, sceneSlots);
+        sunBindings = descriptorLayout(d, sunTable);
+        sceneBindings = descriptorLayout(d, table);
         sunLayout = materialLayout(d, sunBindings, geometry);
         sceneLayout = trace ? pipelineLayout(d, {sceneBindings, geometry.materials, trace->layout()})
                             : materialLayout(d, sceneBindings, geometry);
         if (quality.lobes)
             lobeLayout = pipelineLayout(d, {sceneBindings, geometry.materials, geometry.lobes->layout});
-        pool = descriptorPool(d, 2 * flights,
-                              {{uniform, 2 * flights},
-                               {texture, 8 * flights},
-                               {filter, 4 * flights},
-                               {storage, 6 * flights}});
+        pool = descriptorPool(d, {sunTable, table}, flights);
         for (unsigned k = 0; k < flights; ++k) {
             lightSets[k] = allocate(d, pool, sunBindings);
             sceneSets[k] = allocate(d, pool, sceneBindings);
             for (auto set : {lightSets[k], sceneSets[k]}) {
-                bindBuffer(d, set, 0, uniform, constants[k]);
-                bindBuffer(d, set, 1, storage, geometry.instances);
-                bindSampler(d, set, 2, wrap);
+                bindTo<Reads::frame>(d, set, constants[k]);
+                bindTo<Reads::instances>(d, set, geometry.instances);
+                bindTo<Reads::wrap>(d, set, wrap);
             }
             if (sun) {
-                bindTexture(d, sceneSets[k], 3, sun->a.view);
-                bindTexture(d, sceneSets[k], 4, sun->b.view);
+                bindTo<Reads::normalDepth>(d, sceneSets[k], sun->a.view);
+                bindTo<Reads::radianceMap>(d, sceneSets[k], sun->b.view);
             }
             if (lit)
-                bindTexture(d, sceneSets[k], 6, environment.view);
+                bindTo<Reads::irradianceAtlas>(d, sceneSets[k], environment.view);
             if (pages)
                 pages->bind(sceneSets[k], k);
             if (atmosphere.view) {
-                bindTexture(d, lightSets[k], 11, atmosphere.view);
-                bindTexture(d, sceneSets[k], 11, atmosphere.view);
+                bindTo<Reads::atmosphereAtlas>(d, lightSets[k], atmosphere.view);
+                bindTo<Reads::atmosphereAtlas>(d, sceneSets[k], atmosphere.view);
             } else if (lit && !trace) {
-                bindBuffer(d, sceneSets[k], 12, storage, air.buffer());
+                bindTo<Reads::fogVolume>(d, sceneSets[k], air.buffer());
                 boundAir[k] = air.buffer().serial;
-                bindTexture(d, sceneSets[k], 14, emptyReflection.view);
-                bindTexture(d, sceneSets[k], 19, emptyReflection.view);
+                bindTo<Reads::reflectionImage>(d, sceneSets[k], emptyReflection.view);
+                bindTo<Reads::reflectedMotion>(d, sceneSets[k], emptyReflection.view);
                 if (copies)
-                    bindTexture(d, sceneSets[k], 18, emptyReflection.view);
+                    bindTo<Reads::sceneColour>(d, sceneSets[k], emptyReflection.view);
                 if (quality.lobes && !occlusion.ready())
-                    bindBuffer(d, sceneSets[k], 13, storage, noOcclusion);
+                    bindTo<Reads::occlusionField>(d, sceneSets[k], noOcclusion);
             }
         }
         if (quality.debugDraw)
@@ -569,9 +540,8 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
                                                        VkSampleCountFlagBits(quality.outlineSamples), true);
         }
         if (thin.enabled && quality.upscale)
-            support.foreground = std::make_unique<ThinForeground>(ctx, sceneBindings, sceneSets[0], sceneSlots);
+            support.foreground = std::make_unique<ThinForeground>(ctx, sceneBindings, sceneSets[0], table);
         if (copies) {
-            copiedSlots = sceneSlots;
             sceneCopy.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples), quality.lobes && quality.screenReflections,
                      false, !seeing.empty());
         }
@@ -608,7 +578,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
                        quality.weather ? "weather-" : airPrefix, pages != nullptr, quality.fogTile, quality.fogSlices);
         if (quality.screenReflections)
             reflections = std::make_unique<ReflectionPass>(ctx, shared(), quality, emptyReflection.view, sceneBindings, sceneSets,
-                                                           sceneSlots, scenePass, depthType, depthUsage);
+                                                           table, scenePass, depthType, depthUsage);
         if (quality.outputPass)
             finishing = std::make_unique<OutputPass>(ctx, shared(), mapping, focus, quality);
     }
@@ -998,8 +968,8 @@ void TransportPasses::configureViews(const ViewProfile& profile) {
     }
     if (p.reflections) {
         for (unsigned k = 0; k < State::flights; ++k) {
-            bindTexture(p.context.device, p.sceneSets[k], 14, p.emptyReflection.view);
-            bindTexture(p.context.device, p.sceneSets[k], 19, p.emptyReflection.view);
+            bindTo<Reads::reflectionImage>(p.context.device, p.sceneSets[k], p.emptyReflection.view);
+            bindTo<Reads::reflectedMotion>(p.context.device, p.sceneSets[k], p.emptyReflection.view);
         }
     }
     if (switched)
@@ -1229,20 +1199,9 @@ void TransportPasses::edit(Geometry& geometry, const SceneEditSummary& summary,
         p.rays->edited();
     if (summary.instancesGrew) {
         p.extraInstances = {};
-        const VkDescriptorBufferInfo instances{geometry.instances.buffer, 0, geometry.instances.size};
-        std::array<VkWriteDescriptorSet, State::flights * 2> sets{};
-        for (unsigned k = 0; k < State::flights; ++k) {
-            auto& lightWrite = sets[k * 2];
-            lightWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            lightWrite.dstSet = p.lightSets[k];
-            lightWrite.dstBinding = 1;
-            lightWrite.descriptorCount = 1;
-            lightWrite.descriptorType = storage;
-            lightWrite.pBufferInfo = &instances;
-            sets[k * 2 + 1] = lightWrite;
-            sets[k * 2 + 1].dstSet = p.sceneSets[k];
-        }
-        vkUpdateDescriptorSets(p.context.device, uint32_t(sets.size()), sets.data(), 0, nullptr);
+        for (const auto* sets : {&p.lightSets, &p.sceneSets})
+            for (const auto set : *sets)
+                bindTo<Reads::instances>(p.context.device, set, geometry.instances);
         if (p.pages)
             for (unsigned k = 0; k < State::flights; ++k)
                 p.pages->rebind(geometry.instances, k);
@@ -1385,8 +1344,8 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
         if (flight && p.extraInstances.size < geometry.instances.size) {
             p.extraInstances =
                 Buffer(p.context, geometry.instances.size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            bindBuffer(p.context.device, p.lightSets[flight], 1, storage, p.extraInstances);
-            bindBuffer(p.context.device, p.sceneSets[flight], 1, storage, p.extraInstances);
+            bindTo<Reads::instances>(p.context.device, p.lightSets[flight], p.extraInstances);
+            bindTo<Reads::instances>(p.context.device, p.sceneSets[flight], p.extraInstances);
             if (p.pages)
                 p.pages->rebind(p.extraInstances, flight);
             grewInstances = true;
@@ -1405,8 +1364,8 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
         p.context.wait();
         if (grewInstances) {
             p.extraInstances = {};
-            bindBuffer(p.context.device, p.lightSets[flight], 1, storage, geometry.instances);
-            bindBuffer(p.context.device, p.sceneSets[flight], 1, storage, geometry.instances);
+            bindTo<Reads::instances>(p.context.device, p.lightSets[flight], geometry.instances);
+            bindTo<Reads::instances>(p.context.device, p.sceneSets[flight], geometry.instances);
             if (p.pages)
                 p.pages->rebind(geometry.instances, flight);
         }
@@ -1479,7 +1438,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                  opened->strike()};
     }
     if (p.openSky)
-        bindTexture(p.context.device, sceneSet, 6, opened ? opened->atlas().view : p.environment.view);
+        bindTo<Reads::irradianceAtlas>(p.context.device, sceneSet, opened ? opened->atlas().view : p.environment.view);
     const bool pictured = passes::sky::pictured({.opened = opened != nullptr, .panorama = p.sky.isPanorama(),
                                                  .atmosphere = p.sky.isAtmosphere(), .fsr = fsr},
                                                 packet.camera, effects);
@@ -1506,7 +1465,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     // scene pyramid. Keep it once requested, including across material edits.
     if (copy && !camera.copy) {
         const auto [w, h] = camera.scene.a.extent;
-        camera.copy = std::make_unique<CopySets>(p.context, p.sceneBindings, p.copiedSlots,
+        camera.copy = std::make_unique<CopySets>(p.context, p.sceneBindings, p.table,
                                                  p.sceneCopy.picture(p.shared(), {w, h}, !p.seeing.empty()),
                                                  p.sceneCopy.pairs() ? &camera.history : nullptr);
     }
@@ -1557,7 +1516,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         // Lamps that come one by one must not take another buffer each time.
         p.lightBuffer.reserve(p.shared(), std::max(required, std::bit_ceil(passes::lighting::Upload(packet).prefixBytes())));
         if (const auto serial = p.lightBuffer.buffer().serial; std::exchange(p.boundLights[flight], serial) != serial)
-            bindBuffer(p.context.device, sceneSet, 5, storage, p.lightBuffer.buffer());
+            bindTo<Reads::lightSet>(p.context.device, sceneSet, p.lightBuffer.buffer());
     }
     const auto* const lights = &p.lightBuffer.buffer();
     if (pointBytes && pointsBegin + pointBytes > lights->size)
@@ -1566,7 +1525,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (p.occlusion.ready()) {
         frame.occlusion = p.occlusion.prepare(*p.effectContext, view, passes::view::seen(packet, camera.last), occlude, occluder, pointsBegin);
         const Buffer* const field = p.occlusion.field(view);
-        bindBuffer(p.context.device, sceneSet, 13, storage, field ? *field : p.noOcclusion);
+        bindTo<Reads::occlusionField>(p.context.device, sceneSet, field ? *field : p.noOcclusion);
         if (p.occlusion.running())
             lens = p.occlusion.pending().lens(frame, p.reversed, packet.lampMoved, pointsBegin, lights->size);
     }
@@ -1593,7 +1552,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             throw std::invalid_argument("Vulkan sky, weather and fog exceed maxStorageBufferRange. Increase fogTile or reduce fogSlices.");
         p.air.begin(p.shared(), airView.table, airPlan.fogged);
         if (const auto serial = p.air.buffer().serial; std::exchange(p.boundAir[flight], serial) != serial)
-            bindBuffer(p.context.device, sceneSet, 12, storage, p.air.buffer());
+            bindTo<Reads::fogVolume>(p.context.device, sceneSet, p.air.buffer());
     }
     const bool drops = airPlan.work.drops.count;
     if (airPlan.work.shelter)

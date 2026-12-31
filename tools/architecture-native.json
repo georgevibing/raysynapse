@@ -423,7 +423,7 @@
     "Pages::Layers::close": "vkCmdEndRenderPass",
     "Pages::Layers::copy": "vkCmdCopyImage",
     "Pages::Layers::open": "vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdSetScissor vkCmdSetViewport",
-    "Pages::State::State": "ref.vkCreateImageView*2 vkUpdateDescriptorSets",
+    "Pages::State::State": "ref.vkCreateImageView*2",
     "Pages::Worker::Slot": "ref.vkDestroyCommandPool",
     "Pages::Worker::reserve": "ref.vkCreateCommandPool vkAllocateCommandBuffers",
     "Pages::Worker::run": "vkBeginCommandBuffer vkEndCommandBuffer vkResetCommandPool",
@@ -537,7 +537,6 @@
   "engine/device/vulkan/transport-passes.cpp": {
     "TransportPasses::State::Camera::Camera": "ref.vkCreateImageView",
     "TransportPasses::State::State": "vkGetPhysicalDeviceFormatProperties",
-    "TransportPasses::edit": "vkUpdateDescriptorSets",
     "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*4 vkCmdEndRenderPass*7 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"

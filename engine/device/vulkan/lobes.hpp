@@ -4,6 +4,7 @@
 #include "effects.hpp"
 #include "graphics.hpp"
 #include "../passes/scene-copy.hpp"
+#include "../passes/scene-table.hpp"
 #include "../transport.hpp"
 #include <map>
 #include <tuple>
@@ -34,7 +35,7 @@ class CopySets {
   public:
     using Picture = passes::transparency::SceneCopy<EffectContext>::Picture;
     // `history` keeps the copied motion. Without it glass takes the motion that the scene has bound.
-    CopySets(Context&, VkDescriptorSetLayout, std::span<const Slot> sceneSlots, Picture, const std::array<Image, 2>* history);
+    CopySets(Context&, VkDescriptorSetLayout, const passes::scene::SceneTable&, Picture, const std::array<Image, 2>* history);
     // Before the view records. `scene` is its set of this frame, and `write` the image of its history that the resolve writes.
     void prepare(VkDescriptorSet scene, unsigned write, bool reflecting);
     [[nodiscard]] VkDescriptorSet set(bool glass, bool behind) const;

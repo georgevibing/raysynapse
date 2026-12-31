@@ -4,6 +4,10 @@
 #include "geometry.hpp"
 #include "material.hpp"
 
+namespace engine::gpu::passes::scene {
+class SceneTable;
+}
+
 namespace engine::gpu::vk {
 // Split only camera indices. Keep the original material table, object
 // numbers, posed vertices, shadow casters and reflection captures.
@@ -40,7 +44,7 @@ class ThinForeground {
     Buffer constants;
     VkDescriptorSet scene{};
     ThinForeground(Context&, VkDescriptorSetLayout sceneLayout, VkDescriptorSet sceneSet,
-                   std::span<const Slot> sceneSlots);
+                   const passes::scene::SceneTable&);
     void prepare(VkDevice, const detail::Constants&, VkExtent2D display, bool split, VkDescriptorSet sceneSet);
 };
 
