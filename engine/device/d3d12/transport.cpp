@@ -2413,7 +2413,6 @@ struct Pipeline::Impl {
         if (bent)
             throw std::logic_error("Pipeline render targets require Quality::computeBend = false");
         auto next = std::make_unique<d3d12::TargetSet>();
-        ensureHud();
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (timestamps[0].queries)
             targetTimer.create(context);
@@ -2459,6 +2458,7 @@ struct Pipeline::Impl {
             throw std::length_error("Too many materials for this number of pipeline render targets");
         const auto samples = primary.profile.sceneSamples;
         const auto bytes = checkTargetMemory(context, list, samples, profile.screenReflections, passes::temporal::targetBudget);
+        ensureHud(); // It shows them. A set that the checks refuse leaves nothing behind.
         if (sceneUsesColour()) {
             unsigned maxW = 0, maxH = 0;
             for (const auto& shape : list) {
@@ -2529,6 +2529,7 @@ struct Pipeline::Impl {
         // Validation failures record nothing, so the caller can correct the input and retry.
         validateLighting({.clear = clear});
         auto& v = ensureViews();
+        ensureHud();
         detail::checkHud(overlay.quads(), geometry.formats(), v.drawn);
         checkDisplay();
         v.failed = true;
