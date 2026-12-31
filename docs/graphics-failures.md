@@ -44,7 +44,7 @@ Use `config.markPasses = true` to keep up to 256 named passes from a submission.
 
 Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and errors go to the renderer log. Errors also surface as exceptions at a command or fence boundary. The optional `config.debugShaders` requests GPU-assisted validation and enables debug. Install the validation layer and check the log for actual coverage. If instance creation fails, check the layer and extensions or turn validation off.
 
-The [capture API](../engine/device/capture-tool.hpp) detects an existing RenderDoc session. Start the player under RenderDoc before calling `captureFrames`. Check `captureTool()` for `CaptureTool::renderDoc` first. Use `beginCapture` and `endCapture` around an offscreen workload.
+To [record a frame](frame-capture.md), start the player from RenderDoc.
 
 ### Try it
 
@@ -56,7 +56,7 @@ Every frame throws now, and so do changes such as `setTargets`. Destroy the old 
 
 ### Go on after a frame without memory
 
-When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again with the next frame. As soon as there is room, the picture is the one that it would have been.
+When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again with the next frame. As soon as there is room, the picture is the one that it would have been. `Pipeline::resize` throws there too. The old size stays, so go on drawing or ask again.
 
 ### Resize without memory in a browser
 

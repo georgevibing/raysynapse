@@ -2,6 +2,88 @@
 
 RaySynapse renders caller-owned scenes through a portable C++23 interface. A stock effect has one owner for its rendering decisions. Each backend translates those decisions to its graphics API. A developer adding another instance of an existing technique should be able to change the effect and its tests without rewriting three command sequences.
 
+## How a frame is drawn
+
+A game calls `Pipeline::draw`. The call passes four places:
+
+1. **Prepare.** [view.cpp](engine/device/view.cpp) checks the request, picks the techniques that the device can run, and makes a packet with the draws and lights of the view.
+2. **Plan.** [One function](engine/device/passes/view-plan.hpp) decides what the view needs and finishes its constants, before the first command.
+3. **Record.** The steps run in [one order](engine/device/passes/frame-order.hpp). A step without work records nothing.
+4. **Accept.** [transport.cpp](engine/device/transport.cpp) hands the commands to the queue. Only a view that was submitted becomes the past of the next one.
+
+These are the steps. The file of a step holds what it does on every API.
+
+| Steps, in their order | What they make | Where they are written |
+|---|---|---|
+| `sky`, `lights`, `smoke` | The light of the sky and its clouds, the list of lamps, and fire that moves on and sets its lamps | [open-sky.hpp](engine/device/passes/open-sky.hpp), [light-buffer.hpp](engine/device/passes/light-buffer.hpp), [smoke.hpp](engine/device/passes/smoke.hpp) |
+| `edits`, `pose`, `trees` | Changed vertices, skinned and bent ones, and the trees for rays over them | [scene-data.hpp](engine/device/passes/scene-data.hpp), [skinning.hpp](engine/device/passes/skinning.hpp) and [bend.hpp](engine/device/passes/bend.hpp), [ray-trees.hpp](engine/device/passes/ray-trees.hpp) |
+| `bounce` | Light that comes off surfaces | [diffuse-light.hpp](engine/device/passes/diffuse-light.hpp) |
+| `pages`, `sun` | Shadow maps, and what the sun sees with the light that leaves from there | [page-steps.hpp](engine/device/passes/page-steps.hpp), [scene-steps.hpp](engine/device/passes/scene-steps.hpp) |
+| `air`, `fog`, `smokeLight` | Mist and what keeps rain away, fog, and the light on smoke | [air-volume.hpp](engine/device/passes/air-volume.hpp) and [falling.hpp](engine/device/passes/falling.hpp), [fog-volume.hpp](engine/device/passes/fog-volume.hpp), [smoke.hpp](engine/device/passes/smoke.hpp) |
+| `clusters`, `visibility` | The pieces of virtual geometry that the camera needs, a first depth, and what it hides | [clusters.hpp](engine/device/passes/clusters.hpp), [visibility.hpp](engine/device/passes/visibility.hpp) with [depth-pyramid.hpp](engine/device/passes/depth-pyramid.hpp) and [hidden-objects.hpp](engine/device/passes/hidden-objects.hpp) |
+| `surfaces`, `reflections` | The mirrored view and the surfaces that reflect, then the trace from them | [material.hpp](engine/device/passes/material.hpp), [reflection-trace.hpp](engine/device/passes/reflection-trace.hpp) |
+| `depth` | The depth of the camera, where no step has left a whole one | [material.hpp](engine/device/passes/material.hpp) |
+| `contacts`, `rays`, `points`, `ambient` | Contact shadows, traced shadows, light at fewer points than pixels, and occlusion | [contact-shadows.hpp](engine/device/passes/contact-shadows.hpp), [rays.hpp](engine/device/passes/rays.hpp), [light-points.hpp](engine/device/passes/light-points.hpp), [ambient-occlusion.hpp](engine/device/passes/ambient-occlusion.hpp) |
+| `opaque`, `skin` | The solid surfaces and the sky behind them, then the light that spreads in skin | [material.hpp](engine/device/passes/material.hpp), [scatter.hpp](engine/device/passes/scatter.hpp) |
+| `snapshot`, `clouds`, `front`, `masks` | Clouds, glass, blended surfaces and smoke from far to near. Around them, what an upscaler has to know | [upscale.hpp](engine/device/passes/upscale.hpp), [open-sky.hpp](engine/device/passes/open-sky.hpp), [transparency.hpp](engine/device/passes/transparency.hpp) with [smoke-layer.hpp](engine/device/passes/smoke-layer.hpp) |
+| `nextAmbient` | Occlusion for the next view, where this one could not have its own | [ambient-occlusion.hpp](engine/device/passes/ambient-occlusion.hpp) |
+
+On Vulkan `surfaces` and `reflections` usually come before `visibility`. The comments in the order say why.
+
+The scene is finished then, and [output.hpp](engine/device/passes/output.hpp) has the order of what makes a picture of it:
+
+1. The [resolve](engine/device/passes/resolve.hpp), the [resolve of a host](engine/device/passes/host-resolve.hpp) or an [upscaler](engine/device/passes/upscale.hpp) joins the scene with the frames before it.
+2. Thin parts, [drops of rain](engine/device/passes/falling.hpp) and the [blur of a lens](engine/device/passes/focus.hpp) follow.
+3. The [display](engine/device/passes/display.hpp) step sets the exposure, adds [bloom](engine/device/passes/bloom.hpp) and maps the colours.
+4. [Outlines](engine/device/passes/outline.hpp), [debug shapes](engine/device/passes/debug-draw.hpp), the [HUD](engine/device/passes/hud.hpp) and the [last pass](engine/device/last-pass.hpp) of the game go on top.
+
+**What an adapter answers.** Shared code asks an adapter about its device, and the adapter carries out what was decided:
+
+- **Facts.** Its limits, its free memory and the programs that are ready.
+- **Objects.** Images, buffers, programs and the layouts that bind them, made from shared lists.
+- **Commands.** One case for each step in [D3D12](engine/device/d3d12/transport.cpp), [Vulkan](engine/device/vulkan/transport-passes.cpp) and [WebGPU](engine/device/webgpu/transport.cpp). Most cases lend the images of the view and call the shared step.
+- **Order on the graphics card.** Barriers, the queue, frames in flight, a lost device and the window.
+
+The technique, the order and the fallback belong in shared code. [What an adapter still records](#what-an-adapter-still-records) lists the commands that an adapter writes itself.
+
+## How the scene is drawn
+
+Several steps above draw the surfaces of the scene. They share the parts below. Each part answers one question, and an adapter adds only what its API has to say about it.
+
+| Question | Where it is answered | What an adapter adds |
+|---|---|---|
+| Which images does the view draw into? | [view-images.hpp](engine/device/passes/view-images.hpp) | How large its driver makes an image, and how much memory is free |
+| Which programs are there, and with which fixed state? | [scene-programs.hpp](engine/device/passes/scene-programs.hpp), with the rules in [scene-programs.cpp](engine/device/scene-programs.cpp) | One object of its API for each entry |
+| What do these programs read? | [scene-table.hpp](engine/device/passes/scene-table.hpp) | A layout made from the list, and a resource bound to each name |
+| What draws where? | [scene-steps.hpp](engine/device/passes/scene-steps.hpp), and [page-steps.hpp](engine/device/passes/page-steps.hpp) for shadow pages, outlined shapes and what keeps rain away | A `SceneView` for [D3D12](engine/device/d3d12/scene-view.hpp), [Vulkan](engine/device/vulkan/scene-view.hpp) or [WebGPU](engine/device/webgpu/scene-view.hpp), which opens a pass and finds the programs |
+| Which draws become one command? | [scene-draws.hpp](engine/device/passes/scene-draws.hpp) | A `SceneRecorder`, in the shape of [draws.hpp](engine/device/rhi/draws.hpp) |
+
+Three words connect them. They are listed in [scene.hpp](engine/device/rhi/scene.hpp).
+
+- A **look** is what a step wants of a surface: its depth alone, its light, its light behind a depth that is there already, or its shape in a shadow page. Each look has programs of its own for every shader.
+- A **place** is where a step draws: the camera, the mirrored view, the reflective shadow map, a layer of the shadow pages. An adapter knows the images and constants of a place by its name.
+- An **opening** says how a pass at a place starts and ends: what it clears, what it goes on with and what a later step still reads.
+
+So a step opens a place, splits its draws by shader where an API needs that, and draws each run with a look. The view hands it the program and the table for each material. The table holds all that the material reads, also the layers of a terrain and the pictures of a game, so no step binds anything beside the recorder. When a program is missing, for example while a browser compiles it, the step leaves its draws out. A look can have several versions, such as a shorter program for a frame without reflections. The view picks one, and the step does not know.
+
+**Where the APIs differ, the difference has a name.** `Traits` in the list of programs says, for example, that an API draws the depth inside the pass of the camera. Shared code asks for the trait and never for the API. Direct3D 12 keeps an order of its own for the arguments of its root signature, because that order is chosen for speed. Vulkan and the browser follow the numbers of the list. A program there has room for six maps of a material with clear coat, sheen or another lobe, so [lobe-maps.hpp](engine/device/lobe-maps.hpp) plans which maps share an image.
+
+**Images change in one order.** On Direct3D 12 and Vulkan `replace` makes the full new set, waits for the frames in flight, lets the passes forget the old set and takes the new one. A device that refuses a part leaves the view as it was. A browser learns only later whether it had the memory, so it keeps its own steps. Before anything is made, `charge` refuses render targets that need more than 768 MiB, and `divide` shares what is left among finer histories and mirrors.
+
+A forward `Device` has a [body of its own](engine/device/passes/forward-device.hpp): checks, culling, the pass, the HUD and what counts as shown. Its draws go through the same loop. The public calls that every API answers alike stand in [pipeline-calls.hpp](engine/device/pipeline-calls.hpp).
+
+The effects around the draws have a [set](engine/device/passes/effect-set.hpp) with a line for each. Those of the scene live as long as the pipeline, and those of a view belong to a raster profile. A [plan](engine/device/passes/effect-plan.hpp) decides which of them a pipeline has and why one is left out. An adapter reports facts about its device and creates what the plan names.
+
+### Add to the scene
+
+- **A surface.** A game brings [shaders of its own](docs/shaders.md) and changes nothing here. A new look for every surface gets a name in [scene.hpp](engine/device/rhi/scene.hpp), then its files and state in [scene-programs.cpp](engine/device/scene-programs.cpp), then the step that asks for it.
+- **A program.** Add its entry to the list in [scene-programs.cpp](engine/device/scene-programs.cpp) and its file to the build. Every adapter makes it from there. If one API needs another file or state, give that a trait with a name and a reason.
+- **A resource.** Add a row to [scene-table.hpp](engine/device/passes/scene-table.hpp), declare it in the shader under the same name and bind it by that name in each adapter. The [check](tools/scene-table.test.mjs) compares the list with the shaders and with what each adapter binds.
+- **An image of a view.** Describe it in [view-images.cpp](engine/device/view-images.cpp), where it also counts for the budget. Each adapter then makes it with the others.
+- **A step.** Give it a name, its rules and its place in [frame-order.hpp](engine/device/passes/frame-order.hpp). Write it over a `SceneView`, and test it with the [stand-in](engine/device/tests/passes/recorded-scene.hpp), which keeps every pass and refuses a program of another shader.
+- **An effect.** Write it over the [effect interface](engine/device/rhi/effects.hpp) and add its line to the [set](engine/device/passes/effect-set.hpp). If more than its own setting decides whether it exists, the [plan](engine/device/effect-plan.cpp) says so.
+- **An API.** It needs an `EffectContext`, a `SceneRecorder` and a `SceneView`. Their shapes are the concepts `EffectDevice`, `DrawRecorder` and `SceneView`, so the compiler names what is missing. It makes its programs, layouts and images from the three lists, gives its traits, takes its place in the rules of the frame order, and answers what [pipeline-calls.hpp](engine/device/pipeline-calls.hpp) and [forward-device.hpp](engine/device/passes/forward-device.hpp) ask at their top. Its device, memory, queue and window are its own work.
+
 ## Find the owner
 
 Start with the entry point the caller already uses. Follow the table from top to bottom. A lower layer cannot import a higher layer's policy. The rules below apply to all code. One exception is registered: `LastPass::Frame` lends native handles to the host. See the [device guide](engine/device/README.md) for the public API.
@@ -13,22 +95,21 @@ Every effect has one owner in [`engine/device/passes/`](engine/device/passes). T
 | Application | Game, examples or tool outside `engine/` | Owns loop, window, authored content, gameplay, art direction, custom passes and requested quality. |
 | Frame preparation | `engine/render/`, especially `renderer.hpp`, `frame.hpp` and `encode.hpp` | The GLM-only `engine::render` target prepares validated draw data. No device, shader compiler, game or optional-module dependency. |
 | Public device API | [Device](engine/device/device.hpp), [Pipeline](engine/device/pipeline.hpp) and [LastPass](engine/device/last-pass.hpp) in the `engine::gpu` namespace | `Device` accepts a prepared forward packet. `Pipeline` prepares a richer view. Preserve these entry points and the `engine::device` CMake target. |
-| Rendering policy | [View preparation](engine/device/view.cpp), [shared transport](engine/device/transport.cpp), the [order of the steps of a view](engine/device/passes/frame-order.hpp), [upscaling choice](engine/device/upscaling/plan.hpp) and [policy](engine/device/upscaling/policy.cpp), and the [pass owners](engine/device/passes) | Own capability-based choice, fallback, pass count, ordering constraints, data layout and the feature's observable result. |
+| Rendering policy | [View preparation](engine/device/view.cpp), [shared transport](engine/device/transport.cpp), the [plan of a view](engine/device/passes/view-plan.hpp) and the [order of its steps](engine/device/passes/frame-order.hpp), [upscaling choice](engine/device/upscaling/plan.hpp) and [policy](engine/device/upscaling/policy.cpp), and the [pass owners](engine/device/passes) | Own capability-based choice, fallback, pass count, ordering constraints, data layout and the feature's observable result. |
 | Render graph | [Batch and plan](engine/device/graph/plan.hpp) and [compiler](engine/device/graph/plan.cpp) | Validates resource uses, dependencies, order, lifetime and declared external effects. Persistent fields compile through it, and the [camera](engine/device/passes/mixed.hpp) declares its depth and colour with the same types. An effect that is written once orders its own steps, and its test can compare them with a plan, as that of the [focus blur](engine/device/tests/graph/focus.cpp) does. Such an effect can say [what it takes from the frame](engine/device/passes/outside.hpp) in the types of the graph. A simple forward path can record directly with equivalent boundary validation. |
 | Render hardware interface (RHI) | [Storage](engine/device/rhi/storage.hpp), [draws](engine/device/rhi/graphics.hpp), [dispatch](engine/device/rhi/compute.hpp), [imports](engine/device/rhi/imports.hpp) and [flight](engine/device/rhi/flight.hpp) | Resource access, bindings, commands and completion that the passes and the graph describe. No scene types, material policy or feature settings. The standalone draw below uses it as an effect does. The renderer keeps the device and allocators of each adapter. |
 | Effect interface | [Effects](engine/device/rhi/effects.hpp) and one `EffectContext` for [D3D12](engine/device/d3d12/effects.hpp), [Vulkan](engine/device/vulkan/effects.hpp) and [WebGPU](engine/device/webgpu/effects.hpp) | Programs, images, buffers, binding tables, order and dispatches for effects that are written once. An effect is a template over it, so a call costs nothing extra in a frame. Most effects are written this way, from [bloom](engine/device/passes/bloom.hpp) to [smoke](engine/device/passes/smoke.hpp): a file in [passes](engine/device/passes) with `rhi::EffectDevice` needs no code of its own in an adapter. The [list below](#what-an-adapter-still-records) names what an adapter records itself. |
-| Scene draws | [Loop](engine/device/passes/scene-draws.hpp), the [shape of a recorder](engine/device/rhi/draws.hpp) and one `SceneRecorder` for [D3D12](engine/device/d3d12/draws.hpp), [Vulkan](engine/device/vulkan/draws.hpp) and [WebGPU](engine/device/webgpu/draws.hpp) | A pass names its draws and says which program and table a material uses. One loop records them. The recorder of each API tracks what is bound and writes the commands. |
+| Scene | The [steps](engine/device/passes/scene-steps.hpp) that draw it, its [programs](engine/device/passes/scene-programs.hpp), [what they read](engine/device/passes/scene-table.hpp), the [images of a view](engine/device/passes/view-images.hpp), and the [loop over the draws](engine/device/passes/scene-draws.hpp) with one `SceneRecorder` for [D3D12](engine/device/d3d12/draws.hpp), [Vulkan](engine/device/vulkan/draws.hpp) and [WebGPU](engine/device/webgpu/draws.hpp) | Each of these stands once. An adapter turns the lists into objects of its API and the draws into commands. [How the scene is drawn](#how-the-scene-is-drawn) follows them in order. |
 | Hardware implementation | `engine/device/d3d12/`, `webgpu/` and `vulkan/` | Concrete native resources, descriptors, command encoders, synchronization, device loss, surface integration and bounded interop. |
 | Shaders and packaging | `engine/device/shaders/`, `compile.cmake`, `stage.cmake` and `engine/cmake/install.cmake` | One authoritative recipe per program. Track selected programs and exported headers independently of tests, documentation and development tools. |
 
 ### What an adapter still records
 
-- **Draws of the scene.** These are the steps `surfaces`, `opaque` and `front` of the [frame order](engine/device/passes/frame-order.hpp). There are three reasons. Direct3D 12 sets root arguments and flags for each draw. Vulkan draws in subpasses and loads its own depth. A browser picks the variant of a program while it draws. What these steps draw, and in which order, is shared in [material.hpp](engine/device/passes/material.hpp) and [transparency.hpp](engine/device/passes/transparency.hpp). The forward `Device` draws its scene from [one plan](engine/device/passes/forward-draw.hpp) in the same way.
-- **Draws of shadow pages.** They use the programs and tables of the scene. One [batch](engine/device/passes/pages.hpp) says which pages a frame draws.
-- **The frame around the shared steps.** Each adapter prepares a view, creates the programs for a quality, keeps the images of a view within their budget, binds the resources that scene shaders read, and runs the steps in the shared order. Much of this is the same logic in each of them.
-- **Ray tracing.** Direct3D 12 and Vulkan build and trace their own trees, also for ray-traced shadows. Technique, quality and order are shared in [rays.hpp](engine/device/passes/rays.hpp).
-- **The upscalers of NVIDIA and AMD.** Their libraries take native objects of Direct3D 12. The [steps around them](engine/device/passes/upscale.hpp) are shared.
-- **Memory and presenting.** This covers the first content and the edits of meshes and pictures, captures, and the pictures of a window.
+- **Passes of the camera.** These are the steps `surfaces`, `depth`, `opaque`, `skin` and `front` of the [frame order](engine/device/passes/frame-order.hpp). Each adapter still says which passes it opens for them, and with which look its draws go in. Vulkan loads its own depth. On a device without `independentBlend` it draws blended surfaces and the motion behind small lamps in passes of their own. A browser picks the version of a program while it draws. What these steps draw, and in which order, is shared in [material.hpp](engine/device/passes/material.hpp) and [transparency.hpp](engine/device/passes/transparency.hpp).
+- **The frame around the shared steps.** Each adapter creates the programs for a quality, binds the resources that scene shaders read, and runs the steps in the shared order. What a view needs is decided before its first command by [one function](engine/device/passes/view-plan.hpp). An adapter answers for its memory, its programs and its limits, and copies the finished constants to its buffer.
+- **Ray tracing.** Direct3D 12 and Vulkan build and trace their own trees, also for ray-traced shadows. Technique, quality and order are shared in [rays.hpp](engine/device/passes/rays.hpp), and which trees a view builds, updates or drops in [ray-trees.hpp](engine/device/passes/ray-trees.hpp).
+- **Upscalers.** The libraries of NVIDIA and AMD take native objects of Direct3D 12. The [steps around them](engine/device/passes/upscale.hpp) are shared, and so are the [programs of FSR 3.1](engine/device/passes/fsr31.hpp). For its images, their budget and a change of size a browser uses [upscale-view.hpp](engine/device/passes/upscale-view.hpp). Direct3D 12 and Vulkan each have their own.
+- **Memory and presenting.** This covers buffers and pictures on the graphics card, reading them back, and the images of a window. What an edit of the scene changes and which rows it writes is shared in [scene-data.hpp](engine/device/passes/scene-data.hpp), and [picture-file.cpp](engine/device/picture-file.cpp) writes the files of a capture.
 - **Small steps that lend images.** A few lines give a shared step the images that it draws into, and take them back.
 - **Culling of instances for a host.** [visibility.hpp](engine/device/d3d12/visibility.hpp) is a public helper with one copy in C++. A browser has [one in JavaScript](engine/device/webgpu/visibility.mjs), and Vulkan has none.
 

@@ -10,6 +10,12 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - On Direct3D 12 [`ParticleBatch`](docs/particle-batch.md) is part of `engine::device`. Link that library if you used the header alone. An unresolved symbol of the class means that it is missing. New collision rules and moving poses go to the graphics card with the next `run`.
 - On Vulkan [virtual geometry](docs/virtual-geometry.md), [rain and snow](docs/rain-and-snow.md) and [debug shapes](docs/debug-draw.md) no longer make a view wait for all other views. A [pixel shader of your own](docs/fields.md) no longer does either, and it takes 16-bit images with several levels.
 - On Vulkan a crowd that can grow keeps room for more [skinned characters](docs/skinning.md), as on Direct3D 12 and WebGPU. A new one joins without a wait for earlier frames. This takes up to twice the memory of the skinning buffers.
+- `setOutput`, `setTargets`, `setMaterialMaps`, `setTerrainLayers`, `paintTerrainLayers` and `paint` throw at once on every graphics API when the [pipeline can draw no more](docs/graphics-failures.md#go-on-after-a-failure). Some of them passed on Direct3D 12 or in a browser, and the next draw failed. Vulkan and the browser say `Enable a field program before polling a field copy` when a game polls a copy without a field program, and Vulkan names the three settings that a scene edit needs.
+- Pictures that Vulkan saves are PNG files of about a tenth of the size. Those of Direct3D 12 are about four times larger than before. The pixels are the same. A [recording](docs/frame-capture.md) that you ask for while RenderDoc records is refused on Direct3D 12 too.
+- On Vulkan [virtual geometry](docs/virtual-geometry.md) names the same reason as in a browser when a device has too few resources for it.
+- On Vulkan a still view builds nothing for [ray-traced shadows](docs/ray-traced-shadows.md), and a scene edit drops only the ray trees that it touches. Every frame updated all visible bodies before.
+- The memory report of Direct3D 12 names the images of a view as a browser does, for example `Camera light` and `Picture history`.
+- `ParticleInput` and `ParticleFlow` of the native [particle batches](docs/particle-batch.md) are names of types that Direct3D 12 and Vulkan share now. Code that uses them stays as it is. If you declared one of them ahead as a `struct`, include `d3d12/particles.hpp` or `vulkan/particles.hpp` instead, because that declaration no longer compiles.
 
 ### Fixed
 
@@ -20,6 +26,11 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - Too little memory for the layer of smoke stopped the frame on Direct3D 12 and broke it in a browser. The fire now has fewer cells or is left out, and `VolumeState::reason` says so.
 - In a browser without memory for a larger window, the window stayed empty. It [goes on with the scene of the earlier size](docs/graphics-failures.md#resize-without-memory-in-a-browser) now, scaled, and `OutputState::imagesReason` says why.
 - On Vulkan the [picture layer](docs/picture-layers.md) `clusters` showed every mesh in grey. It has a colour for each cluster now, as on the other two.
+- Direct3D 12 [keeps the window drawing](docs/graphics-failures.md#go-on-after-a-frame-without-memory) at its old size when the graphics card has no memory for the new one. While the size changes, both sets of images exist: about 79 MiB more at 1920 x 1080, about 200 with four samples, plus reflections. The window of a forward `Device` does the same.
+- A game can start with an empty scene and add its [first mesh](docs/meshes.md) with `Pipeline::edit`. Direct3D 12 stopped with `Invalid material bindings` and a browser with `Invalid instance buffer extent` when the pipeline was made. Vulkan already drew it. `Tracing::required` still needs geometry at the start and says so.
+- On Direct3D 12 a HUD that finds no memory no longer costs the forward `Device`. The recorded views stay, and the next `present()` shows them.
+- On Direct3D 12 the software adapter could crash when a game destroyed its pipeline after a [lost device](docs/graphics-failures.md#go-on-after-a-failure).
+- On Vulkan a scene edit with two kinds of [baked light](docs/baked-light.md) at once is refused before it uploads a picture. The last scene stayed before too, but the pictures were uploaded for nothing.
 - `--debug` on Vulkan stopped at the first frame on a computer where another product had left a broken layer entry. That is a warning now.
 
 ## [0.1.0-alpha.14](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14) · 2026-12-30
