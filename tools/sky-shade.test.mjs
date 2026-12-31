@@ -86,15 +86,15 @@ test('a negative sky estimate survives packing and never enters colour feedback'
 test('adaptive display is an opt-in with private scratch per eligible D3D12 view', () => {
   const read = path => readFileSync(new URL('../' + path, folder), 'utf8');
   assert.match(read('CMakeLists.txt'), /option\(RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE "[^"]+" OFF\)/);
-  const out = read('d3d12/output.hpp');
+  const out = read('d3d12/adaptive-resolve.hpp');
   assert.match(out, /boundedRoot && count >= 50 && count <= 65535/);
   assert.match(out, /4 \* \(count \+ 65 \* \(count \/ 50\)\)/);
   assert.match(out, /tileLists\.at\(slot\)\.Reset\(\)/);
   assert.match(out, /list\.Dispatch\(x \* y \/ 50, 1, 1\)/);
   const host = read('d3d12/transport.cpp');
-  assert.match(host, /mapping\.acceptsTiles\(viewWidth, viewHeight\) && packet\.recoverEdges/);
+  assert.match(host, /adaptive\.acceptsTiles\(viewWidth, viewHeight\) && packet\.recoverEdges/);
   assert.match(host, /revisit && passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\) && frame\.temporal\.x > 0/);
-  assert.ok(host.indexOf('bounded = mapping.revisit(') < host.indexOf('track.generation(outputSlot), bounded)'));
+  assert.ok(host.indexOf('if (adaptive.revisit(') < host.indexOf('mapping.record('));
   const shader = read('shaders/adaptive-resolve.slang');
   assert.doesNotMatch(shader, /RWTexture|RayQuery/);
   assert.match(shader, /uint k=n\/50/);
@@ -136,8 +136,8 @@ test('padded tiles fit two 16-bit counters and disjoint sample ranges even with 
 
 test('fixed width ballots keep ties in raster order and separate confidence from the address', () => {
   const read = path => readFileSync(new URL('../' + path, folder), 'utf8');
-  assert.match(read('d3d12/output.hpp'), /lanes.WaveOps && lanes.WaveLaneCountMin == 32 &&\s+lanes.WaveLaneCountMax == 32/);
-  assert.match(read('d3d12/output.hpp'), /fixed32 \? "adaptive-selectWave.dxil" : "adaptive-selectTiles.dxil"/);
+  assert.match(read('d3d12/adaptive-resolve.hpp'), /lanes.WaveOps && lanes.WaveLaneCountMin == 32 &&\s+lanes.WaveLaneCountMax == 32/);
+  assert.match(read('d3d12/adaptive-resolve.hpp'), /fixed32 \? "adaptive-selectWave.dxil" : "adaptive-selectTiles.dxil"/);
   assert.match(read('shaders/output.slang'), /address&=0xfffffu/);
   assert.match(read('shaders/adaptive-resolve.slang'), /WaveActiveBallot\(j<n && key==cut\)/);
   for (const n of [50, 511, 512, 513, 8160, 32400, 65535]) {

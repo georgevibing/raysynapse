@@ -21,6 +21,8 @@ struct Constants;
 
 namespace engine::gpu::passes::output {
 
+inline constexpr unsigned viewSlots = 1 + unsigned(maxTargets); // The window, then each render target.
+
 // A window can change encoding while the same pipeline still renders SDR
 // targets. Only window frames count towards automatic display reevaluation.
 [[nodiscard]] inline bool checkDisplay(Hdr mode, bool window, unsigned& checks, bool lost = false) noexcept {
@@ -191,14 +193,9 @@ struct Mapping {
                                              float scale, std::uint64_t number, bool depthInAlpha = false) const;
 };
 
-// A meter invocation covers 2x2 pixels in a 16x16 group. Preserve the
-// existing padded encoders' empty edge group at exact multiples of 32.
-enum class MeterEdge { tight, padded };
-[[nodiscard]] inline rhi::Extent meter(rhi::Extent view, MeterEdge edge) {
-    const auto groups = [edge](unsigned pixels) {
-        return pixels / 32 + unsigned(edge == MeterEdge::padded || pixels % 32);
-    };
-    return {groups(view.width), groups(view.height)};
+// A meter invocation covers 2x2 pixels in a 16x16 group.
+[[nodiscard]] constexpr rhi::Extent meter(rhi::Extent view) {
+    return {(view.width + 31) / 32, (view.height + 31) / 32};
 }
 
 // These operations only blend into the displayed colour. They never write
@@ -213,8 +210,9 @@ class Overlays {
             throw std::invalid_argument("Invalid output view slot");
     }
 
+    // On Vulkan, where the resolve and the quads can share a render pass. A picture for the display has one of its own.
     [[nodiscard]] bool separate(bool foreground, bool linear) const {
-        return outline || debug || (foreground && !linear) || last;
+        return outline || debug || last || (linear ? hud : foreground);
     }
     template<class Marks, class Shapes, class Quads, class Host>
     void record(Marks&& marks, Shapes&& shapes, Quads&& quads, Host&& host) const {

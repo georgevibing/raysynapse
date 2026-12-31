@@ -68,7 +68,7 @@ win('    d3d12::Context context;', '    d3d12::Context context;\n    d3d12::Reso
 const pre = '        list.SetPipelineState(linear ? states.resolveLinear.Get() : states.resolve.Get());\n' +
             '        list.SetGraphicsRootConstantBufferView(0, resolveBase);';
 win(pre, pre + `
-        const auto probe = kit_record::prefix(packet, frame, finalPass, viewWidth, viewHeight,
+        const auto probe = kit_record::prefix(packet, frame, linear ? mapping.settings(outputSlot) : detail::OutputFrame{}, viewWidth, viewHeight,
                                               raster->profile.sceneSamples, linear);
         if (!observations) {
             observations = context.buffer(${allocation}, D3D12_RESOURCE_STATE_COMMON,
@@ -124,7 +124,7 @@ web('                                            sampler(4));\n            }',
 web('bind(3, v.history[1 - i].view), bind(4, clamp), extra...);',
     'bind(3, v.history[1 - i].view), bind(4, clamp), bind(8, observations), extra...);');
 web('        ScenePass::submit(encoder);\n        timed.sent();\n        field.read = fieldRead;',
-    `        const auto probe = kit_record::prefix(packet, uniforms, finalPass, viewWidth, viewHeight,
+    `        const auto probe = kit_record::prefix(packet, uniforms, linear ? mapping.settings(outputSlot) : detail::OutputFrame{}, viewWidth, viewHeight,
                                               camera.samples, linear);
         wgpu::Buffer inputCopy${foreground ? ', layerCopy' : ''};
         if (probe.header.isChart()) {

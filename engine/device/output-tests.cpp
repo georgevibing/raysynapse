@@ -200,7 +200,7 @@ void tracking() {
         // Manual views always store the host exposure, whatever readings exist.
         expect(track.begin(1, .5f, true, false) == .5f, "manual frame uses the host exposure");
         expect(track.historyScale(1, .5f) == 1, "no history scale before a frame");
-        track.read(1, track.generation(1), {0, .1f, 0, 1});
+        track.read(1, {0, .1f, 0, 1});
         expect(track.begin(1, .5f, false, false) == .5f, "manual ignores readings");
     }
     {
@@ -211,10 +211,10 @@ void tracking() {
         for (std::uint64_t n = 1; n <= 12; ++n) {
             const auto reading = [&](std::uint64_t f) { return Reading{0, 1.f / float(f + 1), 0, f}; };
             a.push_back(early.begin(1, 1, n == 1, true));
-            early.read(1, early.generation(1), reading(n)); // Arrives at once.
+            early.read(1, reading(n)); // Arrives at once.
             b.push_back(late.begin(1, 1, n == 1, true));
             if (n > 2)
-                late.read(1, late.generation(1), reading(n - 2)); // Arrives two frames late.
+                late.read(1, reading(n - 2)); // Arrives two frames late.
         }
         expect(a == b, "pre-exposure does not depend on reading arrival within the latency");
         for (std::uint64_t n = 1; n <= 12; ++n)
@@ -224,14 +224,14 @@ void tracking() {
         detail::OutputTrack track(3);
         for (int n = 0; n < 6; ++n)
             (void)track.begin(1, 1, n == 0, true);
-        track.read(1, track.generation(1), {0, .25f, 0, 2});
+        track.read(1, {0, .25f, 0, 2});
         expect(track.begin(1, 1, false, true) == .25f, "a missing reading falls back to the newest older one");
         (void)track.begin(1, 1, true, true); // Frame 8 cuts.
         for (int n = 0; n < 3; ++n)
             expect(track.begin(1, .5f, false, true) == .5f, "readings before a cut are ignored");
-        track.read(1, track.generation(1), {0, .2f, 0, 8});
+        track.read(1, {0, .2f, 0, 8});
         expect(track.begin(1, .5f, false, true) == .2f, "the reading of the cut frame is used");
-        track.read(1, track.generation(1), {0, .3f, 0, 99});
+        track.read(1, {0, .3f, 0, 99});
         expect(track.latest(1)->gain == .2f, "a reading of a frame not drawn yet is dropped");
     }
     {
@@ -242,17 +242,17 @@ void tracking() {
         expect(track.historyScale(0, .4f) == 1, "switching on HDR in manual keeps the history scale at 1");
     }
     {
-        // A slot given to another view drops readings still on their way.
+        // A slot given to another view starts again.
         detail::OutputTrack track(3);
-        const auto old = track.generation(2);
+        const auto old = track.views[2].generation;
         for (int n = 0; n < 40; ++n)
             (void)track.begin(2, 1, n == 0, true);
+        track.read(2, {9, .001f, 9, 40});
         track.forget(2);
-        expect(track.generation(2) != old, "forget starts a new generation");
+        expect(track.views[2].generation != old, "forget starts a new generation");
         (void)track.begin(2, 1, true, true);
-        track.read(2, old, {9, .001f, 9, 1});
         expect(!track.latest(2), "a reading of the replaced view is dropped");
-        track.read(2, track.generation(2), {-3, 16, -3, 1});
+        track.read(2, {-3, 16, -3, 1});
         expect(track.latest(2) && track.latest(2)->metered == -3, "a reading of the new view is kept");
     }
     float state[8]{1.5f, .25f, 1.f, 1.f, 0, 0, 0, 0};

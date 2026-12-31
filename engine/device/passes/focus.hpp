@@ -25,10 +25,6 @@ enum class Texture : unsigned {
 enum class Kernel : unsigned { half, level, tiles, spread, gather, composite };
 
 inline constexpr unsigned textureCount = unsigned(Texture::count);
-inline constexpr graph::State colour{graph::Stage::attachment, graph::Access::color, graph::Layout::color};
-[[nodiscard]] constexpr graph::State sampled(graph::Stage stage) {
-    return {stage, graph::Access::sample, graph::Layout::sampled};
-}
 // In the order of Texture.
 inline constexpr std::array outside{
     Outside{"Focus picture", sampled(graph::Stage::compute), colour, true},

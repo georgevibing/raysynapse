@@ -432,9 +432,8 @@ void mapping() {
     detail::revealLayer(input, request);
     const po::Mapping inspect(request, 1, true, false, true);
     require(!inspect.linear(true) && !inspect.pyramid && !inspect.defocused, "Picture inspection must bypass finishing");
-    require(po::meter({32, 63}, po::MeterEdge::tight) == rhi::Extent{1, 2} &&
-                po::meter({32, 63}, po::MeterEdge::padded) == rhi::Extent{2, 2},
-            "Existing exposure dispatch footprint changed");
+    require(po::meter({32, 63}) == rhi::Extent{1, 2} && po::meter({1, 33}) == rhi::Extent{1, 2},
+            "The meter misses pixels or runs empty groups");
 }
 
 // Another program can stand in for the display program only while the finish is a curve for each pixel.
@@ -549,7 +548,9 @@ void composition() {
         panel(0, false, false, true, false), host(0, false, false, false, true);
     require(order(window) == "odhl" && order(target) == "od" && order(panel) == "h" && order(host) == "l" &&
                 host.separate(false, false) &&
-                !panel.separate(true, true) && panel.separate(true, false),
+                // The quads share the pass of the resolve, but not that of the display.
+                !panel.separate(false, false) && panel.separate(true, false) && panel.separate(false, true) &&
+                panel.separate(true, true) && !target.last && !po::Overlays(0, false, false, false, false).separate(true, true),
             "Wrong window, target or foreground composition");
     rejects([] { (void)po::Overlays(maxTargets + 1, false, false, false, false); });
     unsigned recorded = 0, closed = 0, submitted = 0;

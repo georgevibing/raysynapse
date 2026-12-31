@@ -3,11 +3,9 @@
 
 #include "effects.hpp"
 #include "graphics.hpp"
+#include "../passes/display.hpp"
+#include "../passes/focus.hpp"
 #include "../transport.hpp"
-
-namespace engine::gpu::rhi {
-template<std::size_t> class Lease;
-}
 
 namespace engine::gpu::vk {
 // Window-only display resources. Render targets keep their SDR format
@@ -20,39 +18,48 @@ struct HdrOutput {
     HdrOutput(Context&, VkExtent2D);
 };
 
-// A view resolves to linear colour only while it needs a display effect.
-// Its exposure and history scale persist across changes to those effects.
+// What Vulkan adds to the display and the focus blur that all three graphics APIs share: render passes with their
+// framebuffers, and the resolve into a linear picture beside the history.
 class OutputPass {
   public:
-    OutputPass(Context&, const Config&, const Quality&, VkDescriptorSetLayout resolveBindings, bool temporal,
-               EffectContext* shared); // For Quality::bloomPyramid and Quality::focusBlur, or null.
-    ~OutputPass();
+    OutputPass(Context&, EffectContext&, const Config&, const Quality&, VkDescriptorSetLayout resolveBindings, bool temporal);
     float begin(unsigned slot, float hostGain, bool cut, const Effects&);
-    std::optional<ExposureReading> reading(unsigned slot);
+    [[nodiscard]] std::optional<ExposureReading> reading(unsigned slot) { return display.latest(effects, slot); }
     void forget(unsigned slot);
-    void retainWindow(OutputPass& previous);
-    [[nodiscard]] VkRenderPass hudPass() const;
-    void enableHdr(const std::filesystem::path&, VkRenderPass);
+    void retainWindow(OutputPass& previous) { display.follow(effects, previous.display); }
+    void enableHdr() { display.enableHdr(effects); }
     bool prepare(unsigned slot, const Effects&, detail::Constants&, const Image& color,
                  const std::array<Image, 2>& history, bool drops, const HdrOutput*);
+    // After `prepare`.
+    [[nodiscard]] const Image& picture(unsigned slot) const { return display.picture(slot); }
+    [[nodiscard]] bool defocused() const { return blurred; }
     // Prepare the optional linear foreground target before recording. It
     // is composited after resolve and before the meter and lens effects.
     [[nodiscard]] VkFramebuffer foreground(unsigned slot, VkRenderPass);
-    [[nodiscard]] VkRenderPass linearPass() const;
+    [[nodiscard]] VkRenderPass linearPass() const { return linear; }
     [[nodiscard]] VkDescriptorSet beginLinear(VkCommandBuffer, unsigned slot, unsigned write);
     void resolve(VkCommandBuffer, unsigned slot, unsigned write, VkDescriptorSet source);
-    void submitted(unsigned slot, uint64_t serial);
+    void defocus(VkCommandBuffer, unsigned slot, unsigned write, const Finish&, const Image& feedback);
+    void map(VkCommandBuffer, unsigned slot, const HdrOutput*);
+    void submitted() { display.submitted(); }
 
   private:
-    friend class TransportPasses;
-    struct Linear {
-        const Image* image = nullptr;
-        bool focus = false;
+    struct View {
+        std::array<Framebuffer, 2> histories;
+        Framebuffer shown, foreground;
     };
-    [[nodiscard]] Linear prepared(unsigned slot) const;
-    void defocus(VkCommandBuffer, unsigned slot, unsigned write, const Finish&, const Image& feedback);
-    void map(VkCommandBuffer, unsigned slot, const HdrOutput*); // Leaves the display pass open for the caller's HUD.
-    struct State;
-    std::unique_ptr<State> state;
+    Context& context;
+    EffectContext& effects;
+    passes::output::DisplayPass<EffectContext> display;
+    passes::focus::FocusPass<EffectContext> focus;
+    bool blurred = false; // The view that is recorded now.
+    Pass window, target, linear;
+    Pass layered; // Lays the blur over the picture.
+    SetLayout exposure;
+    Layout layout;
+    Program program; // The resolve.
+    Pool pool;
+    std::array<VkDescriptorSet, passes::output::viewSlots> exposures{}; // Of each view, for the resolve.
+    std::array<std::optional<View>, passes::output::viewSlots> views;
 };
 } // namespace engine::gpu::vk

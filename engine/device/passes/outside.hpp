@@ -12,5 +12,9 @@ struct Outside {
     graph::State first, last;
     bool written = false;
 };
+inline constexpr graph::State colour{graph::Stage::attachment, graph::Access::color, graph::Layout::color};
+[[nodiscard]] constexpr graph::State sampled(graph::Stage stage) {
+    return {stage, graph::Access::sample, graph::Layout::sampled};
+}
 
 } // namespace engine::gpu::passes

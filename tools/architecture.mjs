@@ -64,6 +64,7 @@ const owners = new Map([
   ['engine/device/passes/view-plan.hpp', 'Plan of a view'],
   ['engine/device/passes/scene-draws.hpp', 'Scene draws'],
   ['engine/device/passes/output.hpp', 'Output'],
+  ['engine/device/passes/display.hpp', 'Output'],
   ['engine/device/passes/bloom.hpp', 'Bloom'],
   ['engine/device/passes/light-points.hpp', 'PointPass'],
   ['engine/device/passes/contact-shadows.hpp', 'Contact shadows'],
@@ -354,6 +355,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
         report('ARC-02', file, 'publish camera results only in the common submission path');
       if (/\bfocus-(?:half|level|tiles|spread|gather|ps)\b/.test(code))
         report('ARC-02', file, 'record the layered blur with the shared focus pass');
+      if (/\boutput-(?:meter|adapt)\b/.test(code))
+        report('ARC-02', file, 'meter the picture with the shared display pass');
       continue;
     }
     let body = code;

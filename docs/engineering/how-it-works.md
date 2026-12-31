@@ -436,6 +436,8 @@ The rates `brighter` and `darker` are rates in 1/s, not speeds in EV/s, so a big
 
 **Bloom while adapting.** Bloom follows the displayed gain one frame late. At the strongest bloom the halo differs from a fixed exposure at the same gain by 0.14 codes RMS and 2 codes at most in kit-check, where extracting at the pre-exposure differed by 0.53 and 8.
 
+**Recording.** The [shared pass](../../engine/device/passes/display.hpp) meters, adapts, runs the bloom pyramid and draws the display on all three devices. The camera resolves into the picture that the pass owns, or lends its new history, and lends the image to show it in. All views share the histogram, which the adaptation clears for the next view, and one buffer with a state for each. The reading comes back in a buffer of its own, which the pass takes when the graphics card is done with it. On Vulkan the HUD has a render pass of its own after a display pass.
+
 ## Bloom and colour
 
 Guide: [Grade a frame and inspect highlights](../finish.md). See also the [acceptance tests](../qualification.md#image-checks), [choosing the pyramid's strength](measurements.md#finish-89) and the [finish probe](finish-oracle.md#schema-3-the-bloom-pyramid).

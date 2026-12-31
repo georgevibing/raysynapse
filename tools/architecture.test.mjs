@@ -328,7 +328,8 @@ test('ARC-02/03/07: all three devices record the layered blur with the shared pa
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    assert.match(source, /\bpasses::focus::FocusPass<(?:\w+::)?EffectContext>\s+focus;/, 'Missing shared pass in ' + file);
+    const holder = files.get(path.replace('output.cpp', 'output.hpp'));
+    assert.match(holder, /\bpasses::focus::FocusPass<(?:\w+::)?EffectContext>\s+focus;/, 'Missing shared pass in ' + file);
     assert.match(source, /\bfocus\.record\(/, 'The shared pass records nothing in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
@@ -337,6 +338,32 @@ test('ARC-02/03/07: all three devices record the layered blur with the shared pa
   const problems = violations(changed);
   for (const path of expected)
     assert.ok(problems.some(reason => reason.includes(path) && reason.includes('layered blur')));
+});
+
+test('ARC-02/07: all three devices meter and show the picture with the shared pass', () => {
+  assert.ok(files.has('engine/device/tests/passes/display-tests.cpp'));
+  const changed = new Map(files);
+  const expected = [];
+  for (const [file, name, legacy] of [
+    ['d3d12/transport.cpp', 'mapping', 'const Shader meter(directory / "output-meter.dxil");'],
+    ['webgpu/transport.cpp', 'mapping', 'const auto adapt = shader(directory, "output-adapt");'],
+    ['vulkan/output.cpp', 'display', 'const auto meter = load("output-meter");'],
+  ]) {
+    const path = 'engine/device/' + file;
+    const source = files.get(path);
+    const holder = files.get(path.replace('output.cpp', 'output.hpp'));
+    assert.match(holder, new RegExp(`\\b(?:po|passes::output)::DisplayPass<(?:\\w+::)?EffectContext>\\s+${name};`), 'Missing shared pass in ' + file);
+    // The resolve reads the exposure between the two.
+    const opens = source.indexOf(`${name}.open(`), records = source.indexOf(`${name}.record(`);
+    assert.ok(opens > 0 && records > opens, 'The shared pass records nothing in ' + file);
+    changed.set(path, source + '\n' + legacy);
+    expected.push(path);
+  }
+  const refusal = 'meter the picture with the shared display pass';
+  assert.ok(!violations(files).some(reason => reason.includes(refusal)));
+  const problems = violations(changed);
+  for (const path of expected)
+    assert.ok(problems.some(reason => reason.includes(path) && reason.includes(refusal)));
 });
 
 test('ARC-06/07: gather reads every level and the spread map at its declared register', () => {

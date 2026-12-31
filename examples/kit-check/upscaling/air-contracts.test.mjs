@@ -32,7 +32,7 @@ function rainWeb(text) {
   assert.ok(text.includes('upPart->encode(encoder'));
   assert.ok(text.includes(call));
   assert.ok(text.indexOf('upPart->encode(encoder') < text.indexOf(call));
-  assert.ok(text.indexOf(call) < text.indexOf('mapping.encode(queue, encoder, finalPass'));
+  assert.ok(text.indexOf(call) < text.indexOf('mapping.record(*effectContext, recorder, outputSlot'));
 }
 function rainNative(text) {
   assert.match(text, /auto& feedback = \*feedbackImage\(\);/);

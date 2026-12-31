@@ -210,7 +210,7 @@ void publication() {
               "Early exposure publication");
         frame.submitted(track);
     }
-    track.read(0, track.generation(0), {.gain = 6, .frame = 1});
+    track.read(0, {.gain = 6, .frame = 1});
     const auto control = track;
     {
         ExposureFrame prefix;
@@ -231,7 +231,7 @@ void publication() {
     frame.begin(track, 1, 7, true, false);
     track.forget(1);
     frame.submitted(track);
-    check(track.views[1].frames == 0 && track.generation(1) == 1, "Retired generation published");
+    check(track.views[1].frames == 0 && track.views[1].generation == 1, "Retired generation published");
     check(frame.begin(track, 0, 5, true, false) == 5 && frame.frames() == 5, "Manual exposure");
     frame.submitted(track);
     check(track.views[0].cut == 5 && track.views[0].frames == 5 && track.views[0].used == 5, "Submitted cut");

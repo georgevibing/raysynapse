@@ -10,7 +10,7 @@ const temporal = readFileSync(new URL('../passes/temporal.hpp', import.meta.url)
 const policy = readFileSync(new URL('../upscaling/policy.cpp', import.meta.url), 'utf8');
 const pipeline = ['../pipeline.hpp', '../view.cpp'].map(name => readFileSync(new URL(name, import.meta.url), 'utf8')).join('\n');
 const focus = readFileSync(new URL('../passes/focus.hpp', import.meta.url), 'utf8');
-const output = readFileSync(new URL('./output.hpp', import.meta.url), 'utf8');
+const display = readFileSync(new URL('../passes/display.hpp', import.meta.url), 'utf8');
 const record = source.slice(source.indexOf('bool record(const Packet&'), source.indexOf('\nPipeline::Pipeline('));
 const prepare = source.slice(source.indexOf('upscaling::Choice Pipeline::prepareUpscale('), source.indexOf('bool Pipeline::switchRaster('));
 
@@ -132,10 +132,11 @@ test('native linear finishing borrows the previous GPU exposure without a new st
     assert.match(bridge, /table\(finishSources\), descriptor\(D3D12_ROOT_PARAMETER_TYPE_SRV, 4\)/);
     assert.match(body(bridge, 'void finish(List& list, const Descriptors&'),
         /if \(linear\)\s*list.SetGraphicsRootShaderResourceView\(3, exposure\);/);
-    assert.match(record, /upPart->encode\([^;]+linear \? mapping.stateFor\(list, outputSlot\) : 0\);/);
-    assert.match(record, /upPart->spatial\([^;]+linear \? mapping.stateFor\(list, outputSlot\) : 0\);/);
-    assert.match(body(output, 'D3D12_GPU_VIRTUAL_ADDRESS stateFor('),
-        /move\(list, \*states.Get\(\), statesState, readable\);\s*return states->GetGPUVirtualAddress\(\) \+ UINT64\(slot\) \* STRIDE;/);
+    assert.match(record, /D3D12_GPU_VIRTUAL_ADDRESS gain = 0;[^\n]*\s*if \(delivery\.linear\) \{\s*EffectContext::Recorder recorder\(list, \*effectContext\);\s*mapping\.open\(recorder, outputSlot\);\s*const auto exposure = mapping\.state\(\*effectContext, outputSlot\);\s*gain = exposure\.resource->GetGPUVirtualAddress\(\) \+ exposure\.offset;/);
+    assert.match(record, /upPart->encode\([^;]+linear, flightIndex, gain\);/);
+    assert.match(record, /upPart->spatial\([^;]+linear, gain\);/);
+    assert.match(body(display, 'Source state(const Gpu& gpu, unsigned slot) const'),
+        /return gpu\.part\(gpu\.source\(states\), std::uint64_t\(slot\) \* stateBytes, readingBytes\);/);
     // The only buffer of a view holds the constants of the cloud comparison (shared with AMD).
     assert.equal(bridge.match(/[\w>-]+ = context->(?:tryBuffer|buffer)\(\w+/g), null);
     const cloudMask = readFileSync(new URL('./upscale/cloud-mask.hpp', import.meta.url), 'utf8');

@@ -139,8 +139,7 @@ struct BridgePrograms final : UpscalePart::Programs {
         UpscaleAsync::addCompute(async, composeProgram, "Upscale compose", load("upscale-compose"), composeKind, "main");
         UpscaleAsync::addCompute(async, snapshotProgram, "Upscale composite snapshot", load("upscale-snapshot"), composeKind, "snapshot");
         const auto vertex = load("upscale-bridge-vs");
-        // Compatible with OutputPass::viewState: the preceding GPU adaptation,
-        // borrowed per view. Direct display never reads exposure storage.
+        // The transport binds the exposure of the view here, as for its own resolve. Direct display never reads it.
         const wgpu::BindGroupLayoutEntry state{.binding = 0, .visibility = ps,
             .buffer = {.type = wgpu::BufferBindingType::ReadOnlyStorage}};
         const wgpu::BindGroupLayoutDescriptor stateShape{.entryCount = 1, .entries = &state};

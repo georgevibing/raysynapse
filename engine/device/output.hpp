@@ -114,13 +114,12 @@ inline double evOf(double gain) {
     return -std::log2(gain * 1.2);
 }
 
-// Constants of the output pass. All three adapters send the whole struct. On Direct3D 12 it takes 28 of the 64 words of
-// a root signature. A change of its size or order also changes these mirrors:
+// Constants of the output pass. A change of its size or order also changes these mirrors:
 // - shaders/output.slang
 // - examples/kit-check/record: `fixedBytes` in format.mjs, `Prefix` in observe.hpp and the table in the kit-check README
 // - examples/model-viewer/finish-probe: `frameData` in pyramid/native.cpp and the uniform buffer in pyramid.mjs
 // Room for an option without a larger struct: bits 1 to 31 of frame.w are free. The shader and `revisit` in
-// d3d12/output.hpp still compare the whole word with zero, so mask bit 0 there first.
+// d3d12/adaptive-resolve.hpp still compare the whole word with zero, so mask bit 0 there first.
 struct alignas(16) OutputFrame {
     glm::vec4 exposure; // x pre-exposure gain, y automatic, z cut, w seconds
     glm::vec4 adapt;    // x brighter, y darker, z compensation, w EV100 to start from without votes
@@ -145,7 +144,7 @@ struct OutputTrack {
     struct View {
         float used = 0;                 // Pre-exposure of the previous frame.
         std::uint64_t frames = 0, cut = 0;
-        std::uint32_t generation = 0;   // Bumped by forget. Readings of an older one are dropped.
+        std::uint32_t generation = 0;   // Bumped by forget. A frame that began before it publishes nothing.
         bool hasReading = false;
         ExposureReading latest{};
         std::array<ExposureReading, window> recent{}; // By frame % window.
@@ -183,16 +182,10 @@ struct OutputTrack {
         v.used = pre;
         return scale;
     }
-    [[nodiscard]] std::uint32_t generation(unsigned slot) const { return views.at(slot).generation; }
-    // The frame whose reading the next begin() of an automatic view wants, 0 if none.
-    [[nodiscard]] std::uint64_t wanted(unsigned slot) const {
-        const auto& v = views.at(slot);
-        return v.frames + 1 > latency ? v.frames + 1 - latency : 0;
-    }
-    // A reading from the GPU, stamped with the generation that recorded it.
-    void read(unsigned slot, std::uint32_t generation, const ExposureReading& reading) {
+    // A reading from the GPU, of a frame that was submitted.
+    void read(unsigned slot, const ExposureReading& reading) {
         auto& v = views.at(slot);
-        if (generation != v.generation || reading.frame == 0 || reading.frame > v.frames)
+        if (reading.frame == 0 || reading.frame > v.frames)
             return;
         v.recent[reading.frame % window] = reading;
         if (!v.hasReading || reading.frame > v.latest.frame) {
@@ -204,7 +197,7 @@ struct OutputTrack {
         const auto& v = views.at(slot);
         return v.hasReading ? std::optional(v.latest) : std::nullopt;
     }
-    // The slot shows another view from now on. Readings still on their way are dropped.
+    // The slot shows another view from now on. The owner drops the readings that are still on their way.
     void forget(unsigned slot) {
         auto& v = views.at(slot);
         const auto next = v.generation + 1;

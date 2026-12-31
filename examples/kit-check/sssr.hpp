@@ -270,7 +270,7 @@ class View {
 };
 
 class Views {
-    std::array<std::unique_ptr<View>, d3d::OutputPass::SLOTS> views;
+    std::array<std::unique_ptr<View>, engine::gpu::passes::output::viewSlots> views;
 
   public:
     View& begin(d3d::Context& owner, d3d::List& list, const std::filesystem::path& dir, UINT slot, bool cut,

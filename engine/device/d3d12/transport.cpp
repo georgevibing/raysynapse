@@ -22,12 +22,16 @@
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/focus.hpp"
 #include "../passes/outline.hpp"
+#include "../passes/display.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
 #include "../passes/frame-order.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
 #include <cstring>
+#ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
+#include "adaptive-resolve.hpp"
+#endif
 #include "bend.hpp"
 #include "draws.hpp"
 #include "field.hpp"
@@ -40,7 +44,6 @@
 #include "overlay.hpp"
 #include "outline.hpp"
 #include "debug-draw.hpp"
-#include "output.hpp"
 #include "volumes.hpp"
 #include "air.hpp"
 #include "open-sky.hpp"
@@ -1219,16 +1222,18 @@ struct Pipeline::Impl {
     passes::deform::Frame posing;
     std::filesystem::path shaderDirectory;
     std::string airName; // Before the name of a program that knows the air of an open sky or weather. Empty without either.
-    // Quality::outputPass: automatic exposure and HDR for the window.
     std::optional<d3d12::EffectContext> effectContext; // For what is written once for every graphics API.
     d3d12::EffectContext& shared() { return effectContext ? *effectContext : effectContext.emplace(context, shaderDirectory); }
-    d3d12::OutputPass mapping;
-    std::array<std::array<passes::FrameImports, d3d12::FRAME_COUNT>, d3d12::OutputPass::SLOTS> imports;
+    po::DisplayPass<d3d12::EffectContext> mapping; // Quality::outputPass: automatic exposure and HDR for the window.
+    d3d12::Descriptors linearView; // Of the linear picture that the frame draws into.
+#ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
+    d3d12::AdaptiveResolve adaptive;
+#endif
+    std::array<std::array<passes::FrameImports, d3d12::FRAME_COUNT>, po::viewSlots> imports;
     passes::focus::FocusPass<d3d12::EffectContext> focus; // Quality::focusBlur.
     passes::output::OutlinePass<d3d12::EffectContext> outlines;
     d3d12::OutlineMarks outlineMarks;
     d3d12::DebugPass debugShapes;
-    detail::OutputTrack track{d3d12::OutputPass::SLOTS};
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
     passes::occlusion::FieldPass<d3d12::EffectContext> occlusion;
     bool occlusionQueried = false; // Whether its program for hardware rays was looked for.
@@ -1358,13 +1363,13 @@ struct Pipeline::Impl {
         if (const auto* obstacle = detail::cullingObstacle(quality, scene, config.shaderDirectory))
             cullingReason = obstacle;
         else {
-            hiding.add(shared(), d3d12::OutputPass::SLOTS, false);
+            hiding.add(shared(), po::viewSlots, false);
             hidingDraws = d3d12::indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
         }
         if (picks.ready() || hiding.ready()) {
-            farthest.add(shared(), d3d12::OutputPass::SLOTS, 1, false);
+            farthest.add(shared(), po::viewSlots, 1, false);
             if (quality.sceneSamples == 4 || (!quality.upscale && quality.alternateRaster && quality.alternateRaster->sceneSamples == 4))
-                farthest.add(shared(), d3d12::OutputPass::SLOTS, 4, false);
+                farthest.add(shared(), po::viewSlots, 4, false);
             readableDepth = true;
         }
         primary.states.create(context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value());
@@ -1539,7 +1544,7 @@ struct Pipeline::Impl {
         rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
         if (colour) {
             const auto add = [&](UINT samples, bool reflections) {
-                colour->copy.add(shared(), OutputPass::SLOTS, samples, reflections, reflections, colour->seeing);
+                colour->copy.add(shared(), po::viewSlots, samples, reflections, reflections, colour->seeing);
             };
             add(quality.sceneSamples, quality.lobes && quality.screenReflections);
             if (alternate && alternate->profile.sceneSamples != quality.sceneSamples)
@@ -1570,7 +1575,7 @@ struct Pipeline::Impl {
                 lightTargets(*alternate);
         }
         if (quality.ambientOcclusion) {
-            occlusion.create(shared(), d3d12::OutputPass::SLOTS, quality.sceneSamples, quality.diffuseGrid, d3d12::airPrefix(quality), true);
+            occlusion.create(shared(), po::viewSlots, quality.sceneSamples, quality.diffuseGrid, d3d12::airPrefix(quality), true);
             readableDepth = true;
         }
         if (quality.volumes) {
@@ -1582,12 +1587,19 @@ struct Pipeline::Impl {
         if (primary.states.historyState)
             noDetail = historyPair(16);
         resize(config.width, config.height);
-        if (quality.outputPass)
-            mapping.create(context, config.shaderDirectory, quality.bloomPyramid ? &shared() : nullptr, quality.openSky ? "open-sky-output-ps.dxil" : "output-ps.dxil");
+        if (quality.outputPass) {
+            mapping.create(shared(), po::viewSlots, quality.openSky ? "open-sky-output-ps" : "output-ps", quality.bloomPyramid);
+            mapping.enableHdr(shared());
+            linearView.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
+#ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
+            if (!quality.openSky)
+                adaptive.create(context, config.shaderDirectory);
+#endif
+        }
         if (quality.focusBlur)
-            focus.create(shared(), d3d12::OutputPass::SLOTS);
+            focus.create(shared(), po::viewSlots);
         if (quality.outlineSamples) {
-            outlines.create(shared(), d3d12::OutputPass::SLOTS, quality.outlineSamples);
+            outlines.create(shared(), po::viewSlots, quality.outlineSamples);
             outlineMarks.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
         }
         if (quality.debugDraw)
@@ -1595,7 +1607,7 @@ struct Pipeline::Impl {
         if (primary.states.fogVolume)
             air.create(context);
         if (quality.fogTile)
-            fog.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, d3d12::OutputPass::SLOTS, d3d12::airPrefix(quality),
+            fog.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, po::viewSlots, d3d12::airPrefix(quality),
                        quality.shadowPages != 0, quality.fogTile, quality.fogSlices);
         if (quality.weather) {
             if (quality.environment)
@@ -2286,7 +2298,7 @@ struct Pipeline::Impl {
                     next->deferred.reset();
                 }
                 if (farthest.ready())
-                    farthest.add(shared(), d3d12::OutputPass::SLOTS, next->profile.sceneSamples, false);
+                    farthest.add(shared(), po::viewSlots, next->profile.sceneSamples, false);
                 context.diagnostics();
                 next->window = std::move(images);
                 windowViews(*next);
@@ -2442,9 +2454,13 @@ struct Pipeline::Impl {
     }
 
     void releaseTargets() {
-        for (UINT i = 1; i < d3d12::OutputPass::SLOTS; ++i) {
-            track.forget(i);
-            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines);
+        for (UINT i = 1; i < po::viewSlots; ++i) {
+            if (mapping.ready())
+                mapping.forget(*effectContext, i);
+#ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
+            adaptive.release(i);
+#endif
+            passes::released(i, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines);
             if (colour)
                 colour->copy.release(i);
         }
@@ -2692,8 +2708,6 @@ struct Pipeline::Impl {
             context.drain(); // Frames on their way may read what this one replaced.
         } catch (const std::exception&) { // It has stopped, and the next call says so. A mistake is in the log.
         }
-        if (mapping.ready())
-            mapping.abandon();
         if (overlay)
             overlay->pass.lost();
         passes::lost(rays, diffuse, rayShadows.scene, volumes, falling);
@@ -2737,7 +2751,7 @@ struct Pipeline::Impl {
                                     focus.ready());
         const po::Overlays overlays(outputSlot, packet.outline.active(), packet.debug.active(),
                                     overlay && !overlay->quads.empty(), effects.lastPass != nullptr);
-        const bool automatic = finishing.automatic, pyramid = finishing.pyramid;
+        const bool automatic = finishing.automatic;
         const bool defocused = finishing.defocused, raining = finishing.rain;
         auto* const upscale = packet.upscalePrepared && outputSlot < upscales.size() ? &upscales[outputSlot] : nullptr;
         if (upscale) { upscale->lastVendorError = UpscaleReason::none; upscale->lastVendorDetail.clear(); }
@@ -2752,7 +2766,7 @@ struct Pipeline::Impl {
             if (fsr && states.upscaleCameras->waiting()) return false;
         }
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
-        const bool revisit = mapping.acceptsTiles(viewWidth, viewHeight) && packet.recoverEdges && !detailPair.enhanced &&
+        const bool revisit = adaptive.acceptsTiles(viewWidth, viewHeight) && packet.recoverEdges && !detailPair.enhanced &&
                              raster->profile.sceneSamples == 1 && packet.temporal.width < viewWidth &&
                              packet.temporal.height < viewHeight && !fsr && !spatial && !field &&
                              finishing.plain() &&
@@ -2773,24 +2787,16 @@ struct Pipeline::Impl {
         if (needColour)
             growColour(viewWidth, viewHeight);
         Lighting exposed = lights;
-        D3D12_CPU_DESCRIPTOR_HANDLE linearTarget{};
-        passes::temporal::ExposureFrame exposure;
         Unsent unsent{*this, outputSlot};
         unsent.upscale = upPart;
         if (mapping.ready()) {
             // Every frame of the view, so the history scale stays current across paths. The reading
-            // this frame stores must be here, so scripted runs repeat their pixels.
+            // this frame stores must be here, so scripted runs repeat their pixels. The same frame in flight made it.
+            static_assert(detail::OutputTrack::latency == FRAME_COUNT);
             if (automatic)
-                mapping.await(context, outputSlot, track.wanted(outputSlot));
-            mapping.poll(context, [&](UINT at, std::uint32_t generation, const ExposureReading& reading) {
-                track.read(at, generation, reading);
-            });
-            exposed.exposure = exposure.begin(track, outputSlot, lights.exposure, packet.hostCut, automatic);
+                context.wait(slot.serial);
+            exposed.exposure = mapping.begin(*effectContext, outputSlot, lights.exposure, packet.hostCut, automatic);
         }
-        if (linear)
-            linearTarget = mapping.prepare(context, outputSlot, viewWidth, viewHeight);
-        if (linear && pyramid)
-            mapping.prepareBloom(context, outputSlot);
         const auto feedbackImage = [&] {
             return mx::feedback(mx::resolve(fsr, spatial),
                                 [&] { return surface(*raster, HISTORY0 + historyWrite, offscreen).Get(); },
@@ -2820,11 +2826,17 @@ struct Pipeline::Impl {
                          passes::sky::inputs(frame, exposed, effects, packet.camera, size, packet.effectCut, raster->profile.sceneSamples));
             frame.reserved[0].w = passes::sky::atlasScale(effects, openSky.scale());
         }
-        detail::OutputFrame finalPass{};
+        ID3D12Resource* linearImage = nullptr;
+        const auto linearTarget = linear ? linearView.cpu(0) : D3D12_CPU_DESCRIPTOR_HANDLE{};
         if (linear) {
-            finalPass = finishing.frame(frame, exposure.pre, exposure.scale, packet.hostCut, outputSlot,
-                                        {viewWidth, viewHeight}, finishing.hdr ? state.peak / state.paperWhite : 1.f,
-                                        hdrScale(), exposure.frames());
+            mapping.prepare(*effectContext, outputSlot, finishing, frame, {viewWidth, viewHeight},
+                            finishing.hdr ? state.peak / state.paperWhite : 1.f, hdrScale());
+            linearImage = mapping.picture(outputSlot).resource.Get();
+            context.gpu->CreateRenderTargetView(linearImage, nullptr, linearTarget);
+#ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
+            if (revisit)
+                adaptive.prepare(context, outputSlot, viewWidth, viewHeight, *linearImage);
+#endif
         }
         // Reject CPU tail revisions and unsupported packing before recording.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
@@ -2902,9 +2914,9 @@ struct Pipeline::Impl {
         const bool tracing = lastRays.drawn;
         const bool contact = passes::rays::contact(touching.any(), lastRays);
         if (points && !lightPoints.ready(samples))
-            lightPoints.add(shared(), d3d12::OutputPass::SLOTS, samples, probeLight, occlusion.ready());
+            lightPoints.add(shared(), po::viewSlots, samples, probeLight, occlusion.ready());
         if (contact && !contacts.ready(samples))
-            contacts.add(shared(), d3d12::OutputPass::SLOTS, samples);
+            contacts.add(shared(), po::viewSlots, samples);
         if (const auto bytes = lightPlan.bytes(packet, contact, bounceWork))
             reserveLight(bytes);
         if (contact)
@@ -4045,13 +4057,18 @@ struct Pipeline::Impl {
             {reinterpret_cast<std::uintptr_t>(&target), {viewWidth, viewHeight},
              std::uint32_t(finishing.hdr ? HDR_FORMAT : OUTPUT_FORMAT), finishing.hdr, finishing.hdr ? hdrScale() : 0.f},
             delivery.presents(), delivery.bind(reinterpret_cast<std::uintptr_t>(&feedback)),
-            linear ? reinterpret_cast<std::uintptr_t>(&mapping.image(outputSlot)) : 0,
-            {thinOverlay,
-             raining, defocused, delivery.linear});
+            reinterpret_cast<std::uintptr_t>(linearImage), {thinOverlay, raining, defocused, delivery.linear});
         transition(list, target, idle, DRAWING);
         const auto shown = offscreen ? offscreen->rtvs.cpu(TargetView::COLOR) : rtvs.cpu(index);
-        if (delivery.linear)
-            transition(list, mapping.image(outputSlot), READ, DRAWING);
+        constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; // As images of the effects rest.
+        D3D12_GPU_VIRTUAL_ADDRESS gain = 0; // Of the exposure that the resolve reads.
+        if (delivery.linear) {
+            EffectContext::Recorder recorder(list, *effectContext);
+            mapping.open(recorder, outputSlot);
+            const auto exposure = mapping.state(*effectContext, outputSlot);
+            gain = exposure.resource->GetGPUVirtualAddress() + exposure.offset;
+            transition(list, *linearImage, READABLE, DRAWING);
+        }
         const D3D12_CPU_DESCRIPTOR_HANDLE resolved[]{delivery.linear ? linearTarget : shown, rtv(HISTORY0 + historyWrite)};
         passes::temporal::Sample currentSample;
         if (delivery.resolve == mx::Resolve::upscale) {
@@ -4060,14 +4077,12 @@ struct Pipeline::Impl {
                                                           packet.view.eyeTime.w, frame.reserved[1].x);
             const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
                 packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
-            unsent.upscaleTicket = upPart->encode(list, c, resolveBase, resolved[0], linear, flightIndex,
-                linear ? mapping.stateFor(list, outputSlot) : 0);
+            unsent.upscaleTicket = upPart->encode(list, c, resolveBase, resolved[0], linear, flightIndex, gain);
             // The bridge keeps its result in compute-read state between frames. Existing
             // depth consumers below enter and leave pixel-read state.
             transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
         } else if (delivery.resolve == mx::Resolve::spatial) {
-            upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveBase, resolved[0], linear,
-                linear ? mapping.stateFor(list, outputSlot) : 0);
+            upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveBase, resolved[0], linear, gain);
         } else {
             TimedPass resolving(list, "Temporal resolve");
             transition(list, feedback, READ, DRAWING);
@@ -4083,7 +4098,7 @@ struct Pipeline::Impl {
             else if (atmosphere)
                 list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
             if (linear)
-                list.SetGraphicsRootShaderResourceView(states.linearState, mapping.stateFor(list, outputSlot));
+                list.SetGraphicsRootShaderResourceView(states.linearState, gain);
             if (states.historyState) {
                 const auto& fields = detailPair.bytes ? detailPair.data : noDetail.data;
                 auto& destination = *fields[historyWrite].Get();
@@ -4149,24 +4164,26 @@ struct Pipeline::Impl {
         };
         const auto drawFocus = [&] {
             const auto& lens = effects.finish;
-            constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
             d3d12::EffectContext::Recorder recorder(list, *effectContext);
             focus.record(*effectContext, recorder, outputSlot, historyWrite,
                          detail::focusFrame(viewWidth, viewHeight, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
-                         {{&mapping.image(outputSlot)}, DRAWING, READABLE}, {{&feedback}, READ, READABLE}, {.view = linearTarget});
+                         {{linearImage}, DRAWING, READABLE}, {{&feedback}, READ, READABLE}, {.view = linearTarget});
         };
         composition.record(drawForeground, drawDrops, drawFocus, [&] {
-            bool bounded = false;
+            transition(list, *linearImage, DRAWING, READABLE);
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
             if (revisit && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) && frame.temporal.x > 0) {
                 list.SetDescriptorHeaps(1, heaps);
-                bounded = mapping.revisit(list, finalPass, base, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite),
-                                          active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2),
-                                          {surface(*raster, HDR, offscreen).Get(), surface(*raster, MOTION, offscreen).Get(),
-                                           surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get(), &feedback});
+                const auto& settings = mapping.settings(outputSlot);
+                if (adaptive.revisit(list, settings, base, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite),
+                                     active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2),
+                                     {surface(*raster, HDR, offscreen).Get(), surface(*raster, MOTION, offscreen).Get(),
+                                      surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get(), &feedback}))
+                    return adaptive.show(list, settings, shown);
             }
 #endif
-            mapping.record(list, finalPass, shown, finishing.hdr, track.generation(outputSlot), bounded);
+            EffectContext::Recorder recorder(list, *effectContext);
+            mapping.record(*effectContext, recorder, outputSlot, {.view = shown});
         });
         overlays.record(
             [&] {
@@ -4232,7 +4249,7 @@ struct Pipeline::Impl {
             if (occlusion.ready())
                 occlusion.submitted(outputSlot, occluder);
             if (foregroundDrawn) upscale->foreground->lastUse = slot.serial;
-            exposure.submitted(track);
+            mapping.submitted();
             if (unsent.upscaleTicket.value) {
                 upPart->submitted(unsent.upscaleTicket, slot.serial);
                 unsent.upscaleTicket = {};
@@ -4258,16 +4275,12 @@ struct Pipeline::Impl {
             lastRays.triangles = rayShadows.scene.triangles(), lastRays.bytes = rayShadows.scene.bytes();
             if (sets)
                 sets->budget.submitted(cursor);
-            if (linear)
-                mapping.submitted(slot.serial);
         } catch (...) {
             // A failed Signal may follow ExecuteCommandLists. Never recycle
             // this generation through an older fence after that point.
             if (sets)
                 sets->budget.fail();
             submissionFailed = true;
-            if (linear)
-                mapping.abandon();
             throw;
         }
         if (preparedTrace)
@@ -4831,11 +4844,7 @@ void Pipeline::requireHistory() const {
 }
 std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
     auto& impl = *impl_;
-    if (impl.mapping.ready())
-        impl.mapping.poll(impl.context, [&](UINT at, std::uint32_t generation, const ExposureReading& r) {
-            impl.track.read(at, generation, r);
-        });
-    return impl.track.latest(slot);
+    return impl.mapping.ready() ? impl.mapping.latest(*impl.effectContext, slot) : std::nullopt;
 }
 void Pipeline::resize(unsigned w, unsigned h) {
     impl_->resize(w, h);

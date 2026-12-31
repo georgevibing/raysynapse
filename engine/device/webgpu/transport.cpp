@@ -23,6 +23,7 @@
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/focus.hpp"
 #include "../passes/outline.hpp"
+#include "../passes/display.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
 #include "../passes/frame-order.hpp"
@@ -42,7 +43,6 @@
 #include "skinning.hpp"
 #include "overlay.hpp"
 #include "debug-draw.hpp"
-#include "output.hpp"
 #include "volumes.hpp"
 #include "air.hpp"
 #include "parts.hpp"
@@ -106,7 +106,7 @@ struct Pipeline::Impl final : MapScene {
         if (!farthest.ready())
             for (const unsigned samples : {1u, 4u})
                 if (depthSamples[samples == 4])
-                    farthest.add(shared(), webgpu::OutputPass::SLOTS, samples, later);
+                    farthest.add(shared(), po::viewSlots, samples, later);
     }
     // Called before activating another prepared raster profile. The optional
     // path starts with programs for the active sample count alone; an off edit
@@ -114,11 +114,11 @@ struct Pipeline::Impl final : MapScene {
     bool prepareRasterAuxiliary(unsigned samples) {
         depthSamples[samples == 4] = true;
         if (farthest.ready())
-            farthest.add(shared(), webgpu::OutputPass::SLOTS, samples, !repeatable);
+            farthest.add(shared(), po::viewSlots, samples, !repeatable);
         if ((auxiliaryProbes || auxiliaryOcclusion) && !lightPoints.ready(samples))
-            lightPoints.add(shared(), webgpu::OutputPass::SLOTS, samples, auxiliaryProbes, auxiliaryOcclusion);
+            lightPoints.add(shared(), po::viewSlots, samples, auxiliaryProbes, auxiliaryOcclusion);
         if (auxiliaryContacts && !contacts.ready(samples))
-            contacts.add(shared(), webgpu::OutputPass::SLOTS, samples);
+            contacts.add(shared(), po::viewSlots, samples);
         return !farthest.ready() || farthest.state(shared(), samples) == rhi::Compiled::ready;
     }
     // Whether the pyramid has its programs for the samples of the camera.
@@ -138,8 +138,8 @@ struct Pipeline::Impl final : MapScene {
         unsigned words = 0;
         bool refused = false;
     };
-    std::array<Uncovered, webgpu::OutputPass::SLOTS> uncovered; // The window, then each render target.
-    std::array<bool, webgpu::OutputPass::SLOTS> flat{};         // Views without a depth pyramid for clusters, after a no.
+    std::array<Uncovered, po::viewSlots> uncovered; // The window, then each render target.
+    std::array<bool, po::viewSlots> flat{};         // Views without a depth pyramid for clusters, after a no.
     void askCulling() {
         farthest.retry(), hiding.retry(), hideWait.retry();
         for (auto& view : uncovered)
@@ -186,7 +186,7 @@ struct Pipeline::Impl final : MapScene {
             return;
         const auto all = clusters::crowd(scene, *clusterStore);
         const auto view = detail::temporalViewport(scale, window.x, window.y);
-        picks.open(gpu), farthest.open(webgpu::OutputPass::SLOTS);
+        picks.open(gpu), farthest.open(po::viewSlots);
         retryClusters();
         const auto depth = answer(farthest.reserve(shared(), 0, {view.width, view.height}));
         (void)picks.reserve(*clusterStore, all.detail, all.objects, {view.width, view.height}, depth);
@@ -270,7 +270,7 @@ struct Pipeline::Impl final : MapScene {
         wgpu::Buffer field;
         wgpu::BindGroup group;
     };
-    std::array<std::array<FieldGroup, 2>, webgpu::OutputPass::SLOTS> fieldGroups; // For both fields of each view.
+    std::array<std::array<FieldGroup, 2>, po::viewSlots> fieldGroups; // For both fields of each view.
     wgpu::Buffer noOcclusion;
     bool occlusionLayout = false; // The scene layout declares the field.
     unsigned sceneGeneration = 0;
@@ -448,10 +448,9 @@ struct Pipeline::Impl final : MapScene {
     passes::deform::Frame posing;
     bool mapsEnabled = false, bent = false;
     std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
-    // Quality::outputPass: automatic exposure and the extended-range canvas.
     std::optional<webgpu::EffectContext> effectContext; // For what is written once for every graphics API.
     // The set of constants that each view writes next. The last submission may still read the other.
-    std::array<unsigned, webgpu::OutputPass::SLOTS> effectTurns{};
+    std::array<unsigned, po::viewSlots> effectTurns{};
     webgpu::EffectContext& shared() {
         return effectContext ? *effectContext
                              : effectContext.emplace(gpu, [this](const char* file) {
@@ -461,7 +460,10 @@ struct Pipeline::Impl final : MapScene {
                                    return pipeline(program, over, false, later, nullptr, later);
                                });
     }
-    webgpu::OutputPass mapping;
+    po::DisplayPass<webgpu::EffectContext> mapping; // Quality::outputPass: automatic exposure and the extended-range canvas.
+    // A resolve into a linear picture reads the exposure of its view as a second group.
+    wgpu::BindGroupLayout exposureLayout;
+    std::array<wgpu::BindGroup, po::viewSlots> exposures;
     passes::focus::FocusPass<webgpu::EffectContext> focus; // Quality::focusBlur.
     po::OutlinePass<webgpu::EffectContext> outlines;
     tx::SceneCopy<webgpu::EffectContext> sceneCopy; // Quality::lobes, or a host shader that looks behind its surface.
@@ -469,7 +471,6 @@ struct Pipeline::Impl final : MapScene {
     webgpu::Watch watch;
     webgpu::DebugPass debugShapes;
     Sides outlined; // Stock draws with an outline.
-    detail::OutputTrack track{webgpu::OutputPass::SLOTS};
     // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
     // binding 12: what the fog and the open sky put there, or a header that says off.
     webgpu::AirVolume air;
@@ -796,7 +797,7 @@ struct Pipeline::Impl final : MapScene {
             cullingReason = hides;
         } else {
             createFarthest(!cfg.repeatable);
-            hiding.add(shared(), webgpu::OutputPass::SLOTS, !cfg.repeatable);
+            hiding.add(shared(), po::viewSlots, !cfg.repeatable);
         }
         if (thin.prepare(scene, quality)) {
             std::vector<render::ThinFeature> packed;
@@ -887,17 +888,17 @@ struct Pipeline::Impl final : MapScene {
             if (quality.diffuseGrid || quality.ambientOcclusion)
                 for (const auto samples : {camera.samples, !quality.upscale && spareCamera ? spareCamera->samples : camera.samples})
                     if (!lightPoints.ready(samples))
-                        lightPoints.add(shared(), webgpu::OutputPass::SLOTS, samples, quality.diffuseGrid, quality.ambientOcclusion);
+                        lightPoints.add(shared(), po::viewSlots, samples, quality.diffuseGrid, quality.ambientOcclusion);
             if (quality.contactShadows)
                 for (const auto samples : {camera.samples, !quality.upscale && spareCamera ? spareCamera->samples : camera.samples})
                     if (!contacts.ready(samples))
-                        contacts.add(shared(), webgpu::OutputPass::SLOTS, samples);
+                        contacts.add(shared(), po::viewSlots, samples);
             if (quality.ambientOcclusion || quality.lobes) { // The lobed programs always declare the field.
                 noOcclusion = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No occlusion");
                 occlusionLayout = true;
             }
             if (quality.ambientOcclusion)
-                occlusion.create(shared(), webgpu::OutputPass::SLOTS, quality.sceneSamples, quality.diffuseGrid, "", false);
+                occlusion.create(shared(), po::viewSlots, quality.sceneSamples, quality.diffuseGrid, "", false);
             hasEnvironment = quality.environment != nullptr;
             if (quality.environment && (quality.fogTile || quality.volumes))
                 fogSky = detail::environmentMean(*quality.environment);
@@ -932,7 +933,7 @@ struct Pipeline::Impl final : MapScene {
                 if (gpu.GetLimits(&limits) != wgpu::Status::Success)
                     throw std::runtime_error("WebGPU device limits unavailable for Quality::fogTile");
                 storageLimit = std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize);
-                fog.create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, webgpu::OutputPass::SLOTS, "", quality.shadowPages != 0,
+                fog.create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, po::viewSlots, "", quality.shadowPages != 0,
                            quality.fogTile, quality.fogSlices);
             }
             if (quality.volumes)
@@ -1235,16 +1236,21 @@ struct Pipeline::Impl final : MapScene {
             createLobes(quality, vs, outputs, used);
         if (quality.lobes || !seeing.empty())
             prepare([&](Camera& view) {
-                sceneCopy.add(shared(), webgpu::OutputPass::SLOTS, view.samples, quality.lobes && quality.screenReflections, false,
+                sceneCopy.add(shared(), po::viewSlots, view.samples, quality.lobes && quality.screenReflections, false,
                               !seeing.empty());
             });
-        if (quality.outputPass) // Before the resolve pipelines, which take its state layout.
-            mapping.create(gpu, shader(cfg.shaderDirectory, "output-meter"), shader(cfg.shaderDirectory, "output-adapt"),
-                           shader(cfg.shaderDirectory, "output-vs"), shader(cfg.shaderDirectory, quality.openSky ? "open-sky-output-ps" : "output-ps"));
-        if (quality.bloomPyramid)
-            mapping.createBloom(shared());
+        if (quality.outputPass) { // Before the resolve pipelines, which take the layout.
+            mapping.create(shared(), po::viewSlots, quality.openSky ? "open-sky-output-ps" : "output-ps", quality.bloomPyramid);
+            exposureLayout = layout({storage(0, FRAGMENT)});
+            for (unsigned i = 0; i < po::viewSlots; ++i) {
+                const auto state = mapping.state(shared(), i);
+                auto entry = bind(0, state.buffer);
+                entry.offset = state.offset, entry.size = state.bytes;
+                exposures[i] = group(exposureLayout, {entry});
+            }
+        }
         if (quality.focusBlur)
-            focus.create(shared(), webgpu::OutputPass::SLOTS);
+            focus.create(shared(), po::viewSlots);
         constexpr std::array targets{OUTPUT, HDR};
         const auto resolve = load("resolve-vs");
         profile = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
@@ -1312,11 +1318,11 @@ struct Pipeline::Impl final : MapScene {
                                   "vsResolve", "psResolve", true});
             if (quality.outputPass) {
                 static constexpr std::array linearTargets{HDR, HDR};
-                view.postLinear = pipeline({pipelineLayout({view.postLayout, mapping.viewStateLayout()}), resolve,
+                view.postLinear = pipeline({pipelineLayout({view.postLayout, exposureLayout}), resolve,
                                             post(true), linearTargets, "vsResolve", "psResolve", true});
                 static constexpr std::array keptTargets{wgpu::TextureFormat::Undefined, HDR};
                 if (!atmosphere.view && !field.program.enabled())
-                    view.postKept = pipeline({pipelineLayout({view.postLayout, mapping.viewStateLayout()}), resolve,
+                    view.postKept = pipeline({pipelineLayout({view.postLayout, exposureLayout}), resolve,
                                               post(true), keptTargets, "vsResolve", "psResolve", true});
             }
         });
@@ -1333,7 +1339,7 @@ struct Pipeline::Impl final : MapScene {
                               {"rgba16float extended sRGB (1 = system SDR white)", "bgra8unorm sRGB"});
         if (next.hdr != hdrSurface) {
             if (next.hdr) {
-                mapping.enableHdr();
+                mapping.enableHdr(shared());
                 if (overlay)
                     overlay->pass.enableHdr();
             }
@@ -1516,7 +1522,7 @@ struct Pipeline::Impl final : MapScene {
         bindPages();
         const auto vs = shader(cfg.shaderDirectory, "page-vs"), ps = shader(cfg.shaderDirectory, "page-ps");
         outlined = pipelines(outlineProgram(pageLayout, vs, ps, samples));
-        outlines.create(shared(), webgpu::OutputPass::SLOTS, samples);
+        outlines.create(shared(), po::viewSlots, samples);
     }
     // The browser still compiles what an outline needs, so a frame shows without outlines and the page goes on. A refused
     // program is not on its way. It reports itself when it draws.
@@ -2434,9 +2440,10 @@ struct Pipeline::Impl final : MapScene {
     }
 
     void acceptTargets(DisplayTargets& next, bool replacement) {
-        for (unsigned i = 1; i < webgpu::OutputPass::SLOTS; ++i) {
-            track.forget(i);
-            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, sceneCopy);
+        for (unsigned i = 1; i < po::viewSlots; ++i) {
+            if (mapping.ready())
+                mapping.forget(*effectContext, i);
+            passes::released(i, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest, hiding, sceneCopy);
         }
         std::swap(display, next);
         // A new scene-image generation never inherits another generation's history.
@@ -2687,7 +2694,6 @@ struct Pipeline::Impl final : MapScene {
                                     focus.ready());
         const po::Overlays overlays(outputSlot, packet.outline.active() && !outlinesComing(), packet.debug.active(),
                                     overlay && !overlay->quads.empty(), effects.lastPass != nullptr);
-        const bool automatic = finishing.automatic, pyramid = finishing.pyramid;
         const bool defocused = finishing.defocused, raining = finishing.rain;
         const bool linear = finishing.linear(mapping.ready());
         auto* const upscale = packet.upscalePrepared && outputSlot < upscales.size() ? &upscales[outputSlot] : nullptr;
@@ -2705,19 +2711,8 @@ struct Pipeline::Impl final : MapScene {
         const unsigned viewWidth = target ? target->shape.width : size.width;
         const unsigned viewHeight = target ? target->shape.height : size.height;
         Lighting exposed = lights;
-        wgpu::TextureView linearTarget;
-        passes::temporal::ExposureFrame exposure;
-        struct PendingReadback {
-            webgpu::OutputPass& pass;
-            ~PendingReadback() { pass.abandon(); }
-        } readback{mapping};
-        if (mapping.ready()) {
-            // Every frame of the view, so the history scale stays current across paths.
-            mapping.poll([&](unsigned at, std::uint32_t generation, const ExposureReading& reading) {
-                track.read(at, generation, reading);
-            });
-            exposed.exposure = exposure.begin(track, outputSlot, lights.exposure, packet.hostCut, automatic);
-        }
+        if (mapping.ready()) // Every frame of the view, so the history scale stays current across paths.
+            exposed.exposure = mapping.begin(*effectContext, outputSlot, lights.exposure, packet.hostCut, finishing.automatic);
         const bool opened = openSky && effects.openSky.enabled();
         const passes::view::History last{.drawn = !target || display.rendered[packet.target]};
         auto uniforms = detail::viewConstants(packet, exposed, effects,
@@ -2776,21 +2771,17 @@ struct Pipeline::Impl final : MapScene {
         const auto contactPlan = contact ? lightPlan.contact(uniforms, packet, effects, reverse) : detail::ContactPlan{};
         lastContact = contact;
         lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
-        detail::OutputFrame finalPass{};
         // The history holds the picture already unless a display effect, the sky, a caller's program or
         // thin draws over it change what is shown.
         const bool thinOverlay = po::foreground(!thin.features.empty(), packet.temporal.scale != TemporalScale::off, fsr);
         const bool kept = !fsr && !spatial && linear && !raining && !defocused && !atmosphere.view &&
                           !field.program.enabled() && !useCustom && !thinOverlay && detail::showsHistory(uniforms);
-        if (linear) {
-            if (!kept)
-                linearTarget = mapping.prepare(outputSlot, viewWidth, viewHeight);
-            mapping.read(queue, outputSlot, kept ? images.history[images.write].view : linearTarget, viewWidth, viewHeight,
-                         pyramid);
-            finalPass = finishing.frame(uniforms, exposure.pre, exposure.scale, packet.hostCut, outputSlot,
-                                        {viewWidth, viewHeight}, finishing.hdr ? state.peak / state.paperWhite : 1.f,
-                                        1.f, exposure.frames(), kept);
-        }
+        if (linear)
+            mapping.prepare(*effectContext, outputSlot, finishing, uniforms, {viewWidth, viewHeight},
+                            finishing.hdr ? state.peak / state.paperWhite : 1.f, 1.f,
+                            kept ? std::optional(webgpu::EffectContext::Source{.view = images.history[images.write].view}) : std::nullopt);
+        const auto* const linearImage = linear && !kept ? &mapping.picture(outputSlot) : nullptr;
+        const auto linearTarget = linearImage ? linearImage->view : wgpu::TextureView{};
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
         if (occlusion.ready()) {
             occlusionMemory.check("Failed to allocate ambient occlusion buffers. Recreate the pipeline");
@@ -3581,7 +3572,7 @@ struct Pipeline::Impl final : MapScene {
         const po::Composition composition(
             {outputImage, {viewWidth, viewHeight}, std::uint32_t(finishing.hdr ? HDR : OUTPUT), finishing.hdr},
             delivery.presents(), delivery.bind(imageId(feedbackTexture)),
-            linearTarget ? imageId(mapping.image(outputSlot, linearTarget)) : 0,
+            linearImage ? imageId(linearImage->texture) : 0,
             {thinOverlay, raining, defocused, delivery.linear, kept});
         std::shared_ptr<passes::FrameImports> imports;
         if (field.program.enabled())
@@ -3598,6 +3589,10 @@ struct Pipeline::Impl final : MapScene {
         const auto& bindings = resolvePlan == po::Resolve::field ? field.resolve[images.write][fieldPlan.result].group
                                : useCustom             ? extension.groups[images.write]
                                                        : images.resolve[images.write];
+        if (linear) {
+            webgpu::EffectContext::Recorder recorder(encoder);
+            mapping.open(recorder, outputSlot);
+        }
         passes::temporal::Sample currentSample;
         if (delivery.resolve == mx::Resolve::upscale) {
             const auto render = packet.upscale.render;
@@ -3606,17 +3601,17 @@ struct Pipeline::Impl final : MapScene {
             const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
                 packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
             upscaleSubmission.ticket = upPart->encode(encoder, c, linear ? linearTarget : output, linear, images.write,
-                                                      linear ? mapping.viewState(outputSlot) : wgpu::BindGroup{});
+                                                      linear ? exposures[outputSlot] : wgpu::BindGroup{});
         } else if (delivery.resolve == mx::Resolve::spatial) {
             (void)upPart->spatial(encoder, packet.upscale.render, packet.upscale.output,
                                   linear ? linearTarget : output, linear, images.write,
-                                  linear ? mapping.viewState(outputSlot) : wgpu::BindGroup{});
+                                  linear ? exposures[outputSlot] : wgpu::BindGroup{});
         } else pass("Temporal resolve", bindings, delivery.linear ? linearTarget : output,
              images.history[images.write].view, {},
              [&](auto& cmds) {
                  cmds.SetPipeline(useCustom ? extension.post : kept ? camera.postKept : linear ? camera.postLinear : camera.post);
                  if (linear)
-                     cmds.SetBindGroup(1, mapping.viewState(outputSlot));
+                     cmds.SetBindGroup(1, exposures[outputSlot]);
                  cmds.Draw(3);
              },
              {0, 0, 0, 0});
@@ -3662,7 +3657,8 @@ struct Pipeline::Impl final : MapScene {
                          {{.view = linearTarget}}, {{.view = feedback}}, {.view = linearTarget});
         };
         composition.record(drawForeground, drawDrops, drawFocus, [&] {
-            mapping.encode(queue, encoder, finalPass, output, finishing.hdr, track.generation(outputSlot));
+            webgpu::EffectContext::Recorder recorder(encoder);
+            mapping.record(*effectContext, recorder, outputSlot, {.view = output, .keeps = false});
         });
         overlays.record(
             [&] {
@@ -3730,7 +3726,7 @@ struct Pipeline::Impl final : MapScene {
             // Every full submission publishes a new history, including
             // manual exposure and offscreen views without any effects.
             historySubmission.submit(gpu, send);
-        exposure.submitted(track);
+        mapping.submitted();
         if (upscaleSubmission.ticket.value) {
             upPart->submitted(upscaleSubmission.ticket);
             upscaleSubmission.ticket = {};
@@ -3744,8 +3740,6 @@ struct Pipeline::Impl final : MapScene {
             if (snapshot && admitted.tag)
                 snapshot->submitted(admitted);
         }
-        if (linear)
-            mapping.submitted();
         if (picking)
             picks.submitted();
         submission.submitted();
@@ -4191,10 +4185,7 @@ void Pipeline::requireHistory() const {
 }
 std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
     auto& impl = *impl_;
-    impl.mapping.poll([&](unsigned at, std::uint32_t generation, const ExposureReading& r) {
-        impl.track.read(at, generation, r);
-    });
-    return impl.track.latest(slot);
+    return impl.mapping.ready() ? impl.mapping.latest(*impl.effectContext, slot) : std::nullopt;
 }
 void Pipeline::resize(unsigned w, unsigned h) {
     impl_->resize(w, h);

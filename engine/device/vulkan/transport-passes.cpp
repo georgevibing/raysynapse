@@ -388,7 +388,7 @@ struct TransportPasses::State {
     DepthPyramid& farthest; // Of the pipeline, for clusters and hidden objects.
     HiddenObjects& hiding;  // Of the pipeline, for Quality::occlusionCulling.
     std::unique_ptr<OutputPass> mapping;
-    std::unique_ptr<HudPass> hud, mappedHud, overlayHud;
+    std::unique_ptr<HudPass> hud, overlayHud;
 
     State(Context& ctx, EffectContext& effects, DepthPyramid& depths, HiddenObjects& hidden, const Config& config, const Quality& quality,
           const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
@@ -637,8 +637,7 @@ struct TransportPasses::State {
             reflections = std::make_unique<ReflectionPass>(ctx, shared(), quality, emptyReflection.view, sceneBindings, sceneSets,
                                                            sceneSlots, scenePass, depthType, depthUsage);
         if (quality.outputPass)
-            mapping = std::make_unique<OutputPass>(ctx, config, quality, resolveBindings, reconstructs(),
-                                                   quality.bloomPyramid || quality.focusBlur ? &shared() : nullptr);
+            mapping = std::make_unique<OutputPass>(ctx, shared(), config, quality, resolveBindings, reconstructs());
     }
 
     void programs(const Quality& quality, const Geometry& geometry) {
@@ -879,8 +878,7 @@ struct TransportPasses::State {
         local[flight].write(words.data(), words.size_bytes());
     }
 
-    HudPass* prepareHud(const Hud& overlay, const Geometry& geometry, bool linear = false,
-                        bool shapes = false) {
+    HudPass* prepareHud(const Hud& overlay, const Geometry& geometry, bool shapes = false) {
         if (const auto& high = window->high) {
             auto& pass = shapes ? window->hdrOverlay : window->hdrHud;
             if (!pass)
@@ -889,15 +887,10 @@ struct TransportPasses::State {
             pass->prepare(overlay, window->color.extent, feeds.sources, feeds.drawn, high->white, true);
             return pass.get();
         }
-        auto& pass = shapes ? overlayHud : linear ? mappedHud : hud;
-        if (!pass) {
-            const auto target = shapes   ? VkRenderPass(windowOverlay)
-                                : linear ? mapping->hudPass()
-                                         : VkRenderPass(outputPass);
-            const bool dualPass = !linear && !shapes;
-            pass = std::make_unique<HudPass>(context, directory, geometry.textures, target,
-                                             dualPass && !split, dualPass && split ? 1 : 0);
-        }
+        auto& pass = shapes ? overlayHud : hud;
+        if (!pass)
+            pass = std::make_unique<HudPass>(context, directory, geometry.textures, shapes ? windowOverlay : outputPass,
+                                             !shapes && !split, !shapes && split ? 1 : 0);
         pass->prepare(overlay, window->color.extent, feeds.sources, feeds.drawn, 0.f, true);
         return pass.get();
     }
@@ -967,7 +960,7 @@ void TransportPasses::configureOutput(const OutputState& display) {
         throw std::invalid_argument("Vulkan HDR requires Quality::outputPass");
     if (!window.high) {
         auto next = std::make_unique<HdrOutput>(p.context, window.color.extent);
-        p.mapping->enableHdr(p.directory, next->pass);
+        p.mapping->enableHdr();
         if (p.debug)
             p.debug->enableHdr(p.context, p.directory, next->overlay);
         if (p.outlines.ready())
@@ -1700,11 +1693,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto& picture = view ? camera.color : display();
     const auto destination = imageId(picture);
     const auto planned = mixed.output(destination); // Known at preflight, before recording the scene.
-    const auto intermediate = linear ? p.mapping->prepared(view) : OutputPass::Linear{};
     const po::Composition composition(
         {destination, {extent.width, extent.height}, std::uint32_t(picture.format), high != nullptr, white},
-        planned.presents(), planned.bind(imageId(feedback)), linear ? imageId(*intermediate.image) : 0,
-        {foreground, drops, intermediate.focus, planned.linear});
+        planned.presents(), planned.bind(imageId(feedback)), linear ? imageId(p.mapping->picture(view)) : 0,
+        {foreground, drops, linear && p.mapping->defocused(), planned.linear});
     const bool fogged = airPlan.fogged;
     if (fogged && !p.weather && p.fogAir.size < airView.table.bytes) {
         p.context.wait();
@@ -1761,9 +1753,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool last = overlays.last;
     // The host gets one colour target, including when ordinary resolve
     // writes a second attachment for history.
-    if (last && !high && !p.windowOverlay)
-        p.windowOverlay = overlayPass(p.context.device, output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     const bool shapes = overlays.separate(foreground, linear);
+    if (shapes && !high && !p.windowOverlay)
+        p.windowOverlay = overlayPass(p.context.device, output, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     const VkFramebuffer mapped = drops                  ? p.mapping->foreground(view, p.weather->overlay())
                                  : foreground && linear ? p.mapping->foreground(view, p.support.linearPass)
                                                         : VK_NULL_HANDLE;
@@ -1771,7 +1763,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (shapes && !high && !camera.overlayFrame)
         camera.overlayFrame =
             framebuffer(p.context.device, overlayTarget, extent, std::array{camera.color.view});
-    auto* overlay = overlays.hud ? p.prepareHud(*hud, geometry, linear, shapes) : nullptr;
+    auto* overlay = overlays.hud ? p.prepareHud(*hud, geometry, shapes) : nullptr;
     p.constants[flight].write(&frame, sizeof(frame));
     const auto shadeThin = foreground && fsr ? p.support.foreground.get() : nullptr;
     if (shadeThin)
@@ -2424,12 +2416,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     };
     const auto drawDrops = [&] { p.weather->drops(cmd, mapped); };
     const auto drawFocus = [&] { p.mapping->defocus(cmd, view, camera.write, effects.finish, feedback); };
-    composition.record(drawForeground, drawDrops, drawFocus, [&] {
-        p.mapping->map(cmd, view, high);
-        if (shapes)
-            vkCmdEndRenderPass(cmd);
-    });
-    bool overlaid = true; // The pass of what lies over the picture is open.
+    composition.record(drawForeground, drawDrops, drawFocus, [&] { p.mapping->map(cmd, view, high); });
+    bool overlaid = !linear; // The pass of what lies over the picture is open.
     if (shapes) {
         // Sample distance from the finished resolve while blending only
         // into display colour so history stays clean.
@@ -2521,7 +2509,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (p.weather && p.weather->activeWeather() && packet.weather.shelter != nullptr)
             p.weatherSerial = serial;
         if (p.mapping)
-            p.mapping->submitted(view, serial); // Manual views count even without a linear pass.
+            p.mapping->submitted(); // Manual views count even without a linear pass.
         if (p.occlusion.ready())
             p.occlusion.submitted(view, occluder);
         if (geometry.deformation && geometry.deformation->active())

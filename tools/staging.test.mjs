@@ -264,8 +264,9 @@ for (const [backend, ext, options] of [
       assert(made.size > 400, `${made.size} programs`);
       const parts = literals(backend, ext);
       assert.deepEqual([...made].filter(name => !spells(parts, name)).sort(), [], 'built, staged and never loaded');
-      // A game compiles its own resolve and field.
-      const named = [...parts].filter(name => /^[a-z][\w-]*-(ps|vs)$/.test(name) && !/^(custom-resolve|field-resolve)4?-ps$/.test(name));
+      // A game compiles its own resolve and field. Only Direct3D 12 copies the motion into an image of another size.
+      const named = [...parts].filter(name => /^[a-z][\w-]*-(ps|vs)$/.test(name) && !/^(custom-resolve|field-resolve)4?-ps$/.test(name) &&
+        (backend === 'd3d12' || !/^lobes-motion(-ms)?-ps$/.test(name)));
       assert(named.length > 20, `${named.length} names`);
       assert.deepEqual(named.filter(name => ![...made].some(program => program.endsWith(name))).sort(), [], 'loaded and never built');
       if (backend === 'webgpu') { // The packer and the player each name the programs that every upscaling group holds.

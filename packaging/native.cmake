@@ -73,7 +73,7 @@ foreach(private IN ITEMS rhi graph passes tests
                          d3d12/open-sky.hpp webgpu/open-sky.hpp d3d12/volumes.hpp webgpu/volumes.hpp
                          d3d12/weather.hpp webgpu/weather.hpp d3d12/fog.hpp webgpu/fog.hpp
                          d3d12/contact-shadows.hpp webgpu/contact-shadows.hpp vulkan/depth-pass.hpp
-                         d3d12/output.hpp webgpu/output.hpp d3d12/bloom.hpp webgpu/bloom.hpp
+                         d3d12/output.hpp webgpu/output.hpp d3d12/adaptive-resolve.hpp d3d12/bloom.hpp webgpu/bloom.hpp
                          d3d12/sky.hpp webgpu/sky.hpp d3d12/pictures.hpp
                          d3d12/reflections.hpp webgpu/reflections.hpp d3d12/targets.hpp webgpu/targets.hpp
                          vulkan/outline.hpp vulkan/cloud-layer.hpp d3d12/ray-shadows.hpp vulkan/test-scene.hpp vulkan/test-sky.hpp

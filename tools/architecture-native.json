@@ -166,19 +166,6 @@
     "OpenSkyPass::over": "CreateDepthStencilView DrawInstanced*2 GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstant SetGraphicsRootConstantBufferView*3 SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState*2",
     "OpenSkyPass::views": "CreateShaderResourceView"
   },
-  "engine/device/d3d12/output.hpp": {
-    "OutputPass::create": "CheckFeatureSupport",
-    "OutputPass::imageBytes": "GetDesc*2 GetResourceAllocationInfo*2",
-    "OutputPass::noGlow": "CreateShaderResourceView Reset",
-    "OutputPass::prepare": "CreateRenderTargetView CreateShaderResourceView GetDesc",
-    "OutputPass::prepareBloom": "CreateShaderResourceView GetDesc",
-    "OutputPass::record": "CopyBufferRegion Dispatch*2 DrawInstanced GetGPUVirtualAddress*4 IASetPrimitiveTopology OMSetRenderTargets SetComputeRoot32BitConstants SetComputeRootDescriptorTable SetComputeRootSignature SetComputeRootUnorderedAccessView*2 SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable*2 SetGraphicsRootShaderResourceView*2 SetGraphicsRootSignature SetPipelineState*4",
-    "OutputPass::release": "Reset*2",
-    "OutputPass::revisit": "Dispatch*3 GetGPUVirtualAddress SetComputeRootConstantBufferView SetComputeRootDescriptorTable*2 SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState*3",
-    "OutputPass::stateFor": "GetGPUVirtualAddress",
-    "OutputPass::uavBarrier": "ResourceBarrier",
-    "OutputPass::zero": "CopyBufferRegion*2"
-  },
   "engine/device/d3d12/overlay.hpp": {
     "HudPass::copyGlyphs": "CopyTextureRegion CreateShaderResourceView",
     "HudPass::draw": "DrawInstanced IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstant*2 SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
@@ -317,7 +304,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*19 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*7 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*10 SetGraphicsRootDescriptorTable*17 SetGraphicsRootShaderResourceView*16 SetGraphicsRootSignature*4 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 CreateRenderTargetView DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*7 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*10 SetGraphicsRootDescriptorTable*17 SetGraphicsRootShaderResourceView*16 SetGraphicsRootSignature*4 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reserveLight": "CopyBufferRegion GetDesc",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
@@ -583,9 +570,7 @@
     "OutlineMarks::bind": "vkCmdBindDescriptorSets"
   },
   "engine/device/vulkan/output.cpp": {
-    "OutputPass::map": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
-    "OutputPass::resolve": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass",
-    "orderCompute": "vkCmdPipelineBarrier"
+    "OutputPass::resolve": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass"
   },
   "engine/device/vulkan/pages.cpp": {
     "Pages::State::State": "ref.vkCreateImageView*2 vkUpdateDescriptorSets",
@@ -737,7 +722,7 @@
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
     "TransportPasses::present": "vkCmdEndRenderPass vkCmdNextSubpass",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*6 vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass*11 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*6 vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass*10 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },
@@ -903,16 +888,6 @@
     "OpenSkyPass::layer": "CreateBindGroup",
     "OpenSkyPass::over": "CreateBindGroup Draw*2 End GetQueue SetBindGroup*3 SetPipeline*2 SetViewport WriteBuffer",
     "OpenSkyPass::seen": "CreateBindGroup"
-  },
-  "engine/device/webgpu/output.hpp": {
-    "OutputPass::create": "CreateBindGroupLayout*2 CreateBuffer*3 CreateComputePipeline*2 CreatePipelineLayout CreateTexture CreateView",
-    "OutputPass::encode": "CopyBufferToBuffer DispatchWorkgroups*2 Draw End*2 SetBindGroup*3 SetPipeline*3 WriteBuffer",
-    "OutputPass::group": "CreateBindGroup",
-    "OutputPass::prepare": "CreateTexture CreateView GetHeight GetWidth",
-    "OutputPass::release": "Destroy",
-    "OutputPass::show": "CreateRenderPipeline",
-    "OutputPass::submitted": "GetConstMappedRange GetMapState MapAsync Unmap",
-    "OutputPass::take": "CreateBuffer"
   },
   "engine/device/webgpu/overlay.hpp": {
     "HudPass::bytes": "GetHeight GetSize GetWidth",
@@ -1120,5 +1095,13 @@
     "WeatherPass::shade": "DispatchWorkgroups End SetBindGroup SetPipeline WriteBuffer",
     "WeatherPass::share": "CopyBufferToBuffer*2 WriteBuffer*3",
     "WeatherPass::shelter": "CreateTexture CreateView DispatchWorkgroups End*2 SetBindGroup SetPipeline*3 WriteBuffer*2"
+  },
+  "engine/device/d3d12/adaptive-resolve.hpp": {
+    "AdaptiveResolve::create": "CheckFeatureSupport",
+    "AdaptiveResolve::prepare": "CreateShaderResourceView",
+    "AdaptiveResolve::release": "Reset*2",
+    "AdaptiveResolve::revisit": "Dispatch*3 GetGPUVirtualAddress SetComputeRootConstantBufferView SetComputeRootDescriptorTable*2 SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState*3",
+    "AdaptiveResolve::show": "DrawInstanced GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
+    "AdaptiveResolve::written": "ResourceBarrier"
   }
 }

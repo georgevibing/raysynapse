@@ -216,7 +216,8 @@ if(BUILD_TESTING)
     add_executable(engine-rhi-storage-tests device/tests/rhi/storage-tests.cpp)
     add_executable(engine-rhi-recording-tests device/tests/rhi/recording-tests.cpp)
     add_executable(engine-rhi-address-tests device/tests/rhi/address-tests.cpp)
-    add_executable(engine-render-graph-tests device/graph/plan.cpp device/tests/graph/tests.cpp device/tests/graph/focus.cpp)
+    add_executable(engine-render-graph-tests device/graph/plan.cpp device/output.cpp device/tests/graph/tests.cpp device/tests/graph/focus.cpp
+                   device/tests/graph/display.cpp)
     target_link_libraries(engine-render-graph-tests PRIVATE engine::render)
     target_compile_definitions(engine-rhi-recording-tests PRIVATE RHI_TEST_FAILURES=1)
     add_executable(engine-forward-schedule-tests device/tests/passes/forward-tests.cpp)
@@ -231,11 +232,12 @@ if(BUILD_TESTING)
     add_executable(engine-field-schedule-tests device/passes/field.cpp device/graph/plan.cpp device/rhi/compute.cpp
                    device/tests/passes/field-tests.cpp)
     target_link_libraries(engine-field-schedule-tests PRIVATE engine::render)
-    foreach(family IN ITEMS sky sky-graph open-sky tables volume weather mixed lighting rays transparency temporal reconstruction output focus view-plan scene-draws)
+    foreach(family IN ITEMS sky sky-graph open-sky tables volume weather mixed lighting rays transparency temporal reconstruction output display focus view-plan scene-draws)
         add_executable(engine-${family}-schedule-tests device/tests/passes/${family}-tests.cpp)
         target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::render)
     endforeach()
     target_sources(engine-output-schedule-tests PRIVATE device/output.cpp)
+    target_sources(engine-display-schedule-tests PRIVATE device/output.cpp)
     target_sources(engine-temporal-schedule-tests PRIVATE device/temporal.cpp)
     target_sources(engine-reconstruction-schedule-tests PRIVATE device/upscaling/plan.cpp)
     add_executable(engine-upscale-policy-tests device/upscaling/plan.cpp device/upscaling/policy.cpp
@@ -272,7 +274,7 @@ if(BUILD_TESTING)
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-weather-schedule-tests
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests
-                          engine-output-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
+                          engine-output-schedule-tests engine-display-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests
                           engine-upscale-policy-tests)
         target_compile_features(${test} PRIVATE cxx_std_23)
         if(EMSCRIPTEN)
