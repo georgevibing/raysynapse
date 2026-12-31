@@ -29,9 +29,23 @@ function body(source, signature) {
   assert.fail(`Unclosed ${signature}`);
 }
 
-test('only an upscaling resolve restores the descriptor heap it replaced', () => {
-  const tail = transport.slice(transport.indexOf('transition(list, feedback, DRAWING, READ);'));
-  assert.match(tail, /if\s*\(fsr\s*\|\|\s*spatial\)\s*list\.SetDescriptorHeaps\(1, heaps\);/);
+test('whatever draws surfaces behind the resolve says that its bindings are gone', () => {
+  // The resolve of an upscaler or a vendor binds a heap and a root signature of its own, and does not note that where
+  // the bindings of the scene look for it. draws-tests.cpp has the calls that follow.
+  const check = text => {
+    const tail = text.slice(text.indexOf('const auto drawResolve = [&] {'));
+    const binds = [...tail.matchAll(/bindings\.bind\(/g)];
+    assert.equal(binds.length, 2, 'The thin foreground and the outlines');
+    for (const { index } of binds) {
+      const before = tail.slice(0, index), told = before.lastIndexOf('bindings.lost();');
+      assert.ok(told > before.lastIndexOf('[&]'), 'The pass itself has to say so');
+      assert.doesNotMatch(before.slice(told), /\.record\(|upPart->/, 'Nothing else may bind in between');
+    }
+    assert.match(text, /unsent\.vendorSubmitted = true;(?:\s*\/\/[^\n]*)*\s*bindings\.lost\(\);/, 'A vendor leaves a list without bindings');
+  };
+  check(transport);
+  for (const { index } of transport.matchAll(/bindings\.lost\(\);/g))
+    assert.throws(() => check(transport.slice(0, index) + transport.slice(index + 'bindings.lost();'.length)));
 });
 
 test('a window raster switch waits for window users, not unrelated target submissions', () => {
