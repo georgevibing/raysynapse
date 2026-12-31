@@ -1,5 +1,5 @@
 add_library(engine-device STATIC lighting.cpp forward.cpp indirect.cpp diffuse.cpp transport.cpp scene-programs.cpp view.cpp output.cpp temporal.cpp view-images.cpp transcode.cpp
-    rhi/compute.cpp graph/plan.cpp passes/field.cpp passes/scene-data.cpp passes/stream.cpp) effect-plan.cpp
+    rhi/compute.cpp graph/plan.cpp passes/field.cpp passes/scene-data.cpp passes/stream.cpp effect-plan.cpp)
 add_library(engine::device ALIAS engine-device)
 target_link_libraries(engine-device PUBLIC engine::render)
 option(RAYSYNAPSE_EXPERIMENTAL_SUN_FILTER "Test a smaller sunlight footprint on temporally reconstructed grid views" OFF)
