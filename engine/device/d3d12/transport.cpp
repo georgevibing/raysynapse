@@ -4070,55 +4070,57 @@ struct Pipeline::Impl {
         }
         const D3D12_CPU_DESCRIPTOR_HANDLE resolved[]{delivery.linear ? linearTarget : shown, rtv(HISTORY0 + historyWrite)};
         passes::temporal::Sample currentSample;
-        if (delivery.resolve == mx::Resolve::upscale) {
-            const auto render = packet.upscale.render;
-            currentSample = passes::temporal::Sample::from(glm::vec2(packet.view.jitter), render.width, render.height,
-                                                          packet.view.eyeTime.w, frame.reserved[1].x);
-            const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
-                packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
-            unsent.upscaleTicket = upPart->encode(list, c, resolveBase, resolved[0], linear, flightIndex, gain);
-            // The bridge keeps its result in compute-read state between frames. Existing
-            // depth consumers below enter and leave pixel-read state.
-            transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
-        } else if (delivery.resolve == mx::Resolve::spatial) {
-            upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveBase, resolved[0], linear, gain);
-        } else {
-            TimedPass resolving(list, "Temporal resolve");
-            transition(list, feedback, READ, DRAWING);
-            list.OMSetRenderTargets(2, resolved, FALSE, nullptr);
-            list.SetGraphicsRootSignature(linear ? states.screenLinear.Get() : states.screen.Get());
-            list.SetPipelineState(linear ? states.resolveLinear.Get() : states.resolve.Get());
-            list.SetGraphicsRootConstantBufferView(0, resolveBase);
-            list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));
-            if (field)
-                field->bind(list, plan);
-            else if (!resolveTextures.empty())
-                list.SetGraphicsRootDescriptorTable(2, active.gpu(firstResolve()));
-            else if (atmosphere)
-                list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
-            if (linear)
-                list.SetGraphicsRootShaderResourceView(states.linearState, gain);
-            if (states.historyState) {
-                const auto& fields = detailPair.bytes ? detailPair.data : noDetail.data;
-                auto& destination = *fields[historyWrite].Get();
-                // The read buffer promotes implicitly. The write buffer returns to
-                // common before it can become the next frame's read buffer.
-                transition(list, destination, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                list.SetGraphicsRootShaderResourceView(states.historyState,
-                                                       fields[1 - historyWrite]->GetGPUVirtualAddress());
-                list.SetGraphicsRootUnorderedAccessView(states.historyState + 1, destination.GetGPUVirtualAddress());
+        const auto drawResolve = [&] {
+            if (delivery.resolve == mx::Resolve::upscale) {
+                const auto render = packet.upscale.render;
+                currentSample = passes::temporal::Sample::from(glm::vec2(packet.view.jitter), render.width, render.height,
+                                                              packet.view.eyeTime.w, frame.reserved[1].x);
+                const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
+                    packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
+                unsent.upscaleTicket = upPart->encode(list, c, resolveBase, resolved[0], linear, flightIndex, gain);
+                // The bridge keeps its result in compute-read state between frames. Existing
+                // depth consumers below enter and leave pixel-read state.
+                transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
+            } else if (delivery.resolve == mx::Resolve::spatial) {
+                upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveBase, resolved[0], linear, gain);
+            } else {
+                TimedPass resolving(list, "Temporal resolve");
+                transition(list, feedback, READ, DRAWING);
+                list.OMSetRenderTargets(2, resolved, FALSE, nullptr);
+                list.SetGraphicsRootSignature(linear ? states.screenLinear.Get() : states.screen.Get());
+                list.SetPipelineState(linear ? states.resolveLinear.Get() : states.resolve.Get());
+                list.SetGraphicsRootConstantBufferView(0, resolveBase);
+                list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));
+                if (field)
+                    field->bind(list, plan);
+                else if (!resolveTextures.empty())
+                    list.SetGraphicsRootDescriptorTable(2, active.gpu(firstResolve()));
+                else if (atmosphere)
+                    list.SetGraphicsRootDescriptorTable(2, active.gpu(firstMaterial - 1));
+                if (linear)
+                    list.SetGraphicsRootShaderResourceView(states.linearState, gain);
+                if (states.historyState) {
+                    const auto& fields = detailPair.bytes ? detailPair.data : noDetail.data;
+                    auto& destination = *fields[historyWrite].Get();
+                    // The read buffer promotes implicitly. The write buffer returns to
+                    // common before it can become the next frame's read buffer.
+                    transition(list, destination, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    list.SetGraphicsRootShaderResourceView(states.historyState,
+                                                           fields[1 - historyWrite]->GetGPUVirtualAddress());
+                    list.SetGraphicsRootUnorderedAccessView(states.historyState + 1, destination.GetGPUVirtualAddress());
+                }
+                list.DrawInstanced(3, 1, 0, 0);
+                resolving.end();
+                if (states.historyState)
+                    transition(list, *(detailPair.bytes ? detailPair : noDetail).data[historyWrite].Get(),
+                               D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+                if (field)
+                    field->snapshot(list, plan);
+                transition(list, feedback, DRAWING, READ);
             }
-            list.DrawInstanced(3, 1, 0, 0);
-            resolving.end();
-            if (states.historyState)
-                transition(list, *(detailPair.bytes ? detailPair : noDetail).data[historyWrite].Get(),
-                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
-            if (field)
-                field->snapshot(list, plan);
-            transition(list, feedback, DRAWING, READ);
-        }
-        if (fsr || spatial)
-            list.SetDescriptorHeaps(1, heaps);
+            if (fsr || spatial)
+                list.SetDescriptorHeaps(1, heaps);
+        };
         const auto drawForeground = [&] {
             // The camera sources are dead. Reuse the full allocation for
             // the unjittered foreground and its independent depth/motion.
@@ -4168,7 +4170,7 @@ struct Pipeline::Impl {
                          detail::focusFrame(viewWidth, viewHeight, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
                          {{linearImage}, DRAWING, READABLE}, {{&feedback}, READ, READABLE}, {.view = linearTarget});
         };
-        composition.record(drawForeground, drawDrops, drawFocus, [&] {
+        composition.record(drawResolve, drawForeground, drawDrops, drawFocus, [&] {
             transition(list, *linearImage, DRAWING, READABLE);
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
             if (revisit && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) && frame.temporal.x > 0) {

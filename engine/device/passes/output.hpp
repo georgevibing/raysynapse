@@ -123,7 +123,7 @@ void borrowedPass(Draw&& draw, End&& end) {
     return thin && (temporal || upscaled);
 }
 
-// Resolve produces feedback before any foreground colour is added.
+// The resolve produces feedback before any foreground colour is added.
 // Mapping normally reads a distinct linear picture. A backend can read
 // feedback directly only if nothing must be composited into that picture.
 class Composition {
@@ -143,8 +143,9 @@ class Composition {
             throw std::invalid_argument("Missing or overlapping output picture, feedback or linear attachment");
     }
 
-    template<class Thin, class Drops, class Focus, class Map>
-    void record(Thin&& thin, Drops&& drops, Focus&& blur, Map&& map) const {
+    template<class Scene, class Thin, class Drops, class Focus, class Map>
+    void record(Scene&& resolve, Thin&& thin, Drops&& drops, Focus&& blur, Map&& map) const {
+        resolve();
         if (order.foreground)
             thin();
         if (order.rain)

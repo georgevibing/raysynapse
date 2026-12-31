@@ -2419,50 +2419,52 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (p.studio)
         p.studio->mark(cmd, StudioTimer::resolve);
 #endif
-    if (fsr) {
-        p.timing.pass("FSR 3.1");
-        upscale->encode(cmd, *scale, frame, packet.camera, p.reversed, packet.view.reset || !camera.last.color());
-    }
-    if (upscale)
-        p.timing.pass(fsr ? render::ProfileName("Upscale finish") : render::ProfileName("Spatial upscale"));
-    else if (linear)
-        p.timing.pass("Resolve and output");
-    else if (temporal)
-        p.timing.pass("Temporal resolve");
-    else
-        p.timing.pass("Resolve");
-    if (temporal && camera.last.color()) {
-        // A queue fence protects descriptor reuse. Make the previous resolve's
-        // storage writes visible to this resolve as it exchanges the two fields.
-        VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        memory.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        memory.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &memory, 0, nullptr, 0, nullptr);
-    }
     const auto delivery = cameraWork.output(cameraInputs(), destination);
-    if (delivery.linear && delivery.resolve != mx::Resolve::stock) {
-        upscale->finish(cmd, p.mapping->beginLinear(cmd, view, camera.write));
-        vkCmdEndRenderPass(cmd);
-    } else if (delivery.linear)
-        p.mapping->resolve(cmd, view, camera.write, camera.sets[flight][camera.write]);
-    else {
-        beginPass(cmd, delivery.presents() ? p.outputPass : p.feedPass, camera.frames[camera.write], extent, {}, true, -1.f);
-        if (delivery.resolve != mx::Resolve::stock)
-            upscale->finish(cmd);
-        else if (custom)
-            extension->draw(cmd);
-        else {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.resolve);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.resolveLayout, 0, 1,
-                                    &camera.sets[flight][camera.write], 0, nullptr);
-            vkCmdDraw(cmd, 3, 1, 0, 0);
+    const auto drawResolve = [&] {
+        if (fsr) {
+            p.timing.pass("FSR 3.1");
+            upscale->encode(cmd, *scale, frame, packet.camera, p.reversed, packet.view.reset || !camera.last.color());
         }
-        if (p.split)
-            vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-    }
-    if (!linear && shapes)
-        vkCmdEndRenderPass(cmd);
+        if (upscale)
+            p.timing.pass(fsr ? render::ProfileName("Upscale finish") : render::ProfileName("Spatial upscale"));
+        else if (linear)
+            p.timing.pass("Resolve and output");
+        else if (temporal)
+            p.timing.pass("Temporal resolve");
+        else
+            p.timing.pass("Resolve");
+        if (temporal && camera.last.color()) {
+            // A queue fence protects descriptor reuse. Make the previous resolve's
+            // storage writes visible to this resolve as it exchanges the two fields.
+            VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            memory.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            memory.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &memory, 0, nullptr, 0, nullptr);
+        }
+        if (delivery.linear && delivery.resolve != mx::Resolve::stock) {
+            upscale->finish(cmd, p.mapping->beginLinear(cmd, view, camera.write));
+            vkCmdEndRenderPass(cmd);
+        } else if (delivery.linear)
+            p.mapping->resolve(cmd, view, camera.write, camera.sets[flight][camera.write]);
+        else {
+            beginPass(cmd, delivery.presents() ? p.outputPass : p.feedPass, camera.frames[camera.write], extent, {}, true, -1.f);
+            if (delivery.resolve != mx::Resolve::stock)
+                upscale->finish(cmd);
+            else if (custom)
+                extension->draw(cmd);
+            else {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.resolve);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.resolveLayout, 0, 1,
+                                        &camera.sets[flight][camera.write], 0, nullptr);
+                vkCmdDraw(cmd, 3, 1, 0, 0);
+            }
+            if (p.split)
+                vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+        }
+        if (!linear && shapes)
+            vkCmdEndRenderPass(cmd);
+    };
     const auto drawForeground = [&] {
         // Reuse the two camera attachments at display size. The other
         // resolve set now reads the opaque history written just above.
@@ -2483,7 +2485,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     };
     const auto drawDrops = [&] { p.weather->drops(cmd, mapped); };
     const auto drawFocus = [&] { p.mapping->defocus(cmd, view, camera.write, effects.finish, feedback); };
-    composition.record(drawForeground, drawDrops, drawFocus, [&] { p.mapping->map(cmd, view, high); });
+    composition.record(drawResolve, drawForeground, drawDrops, drawFocus, [&] { p.mapping->map(cmd, view, high); });
     bool overlaid = !linear; // The pass of what lies over the picture is open.
     if (shapes) {
         // Sample distance from the finished resolve while blending only

@@ -3628,27 +3628,29 @@ struct Pipeline::Impl final : MapScene {
             mapping.open(recorder, outputSlot);
         }
         passes::temporal::Sample currentSample;
-        if (delivery.resolve == mx::Resolve::upscale) {
-            const auto render = packet.upscale.render;
-            currentSample = passes::temporal::Sample::from(glm::vec2(packet.view.jitter), render.width, render.height,
-                                                          packet.view.eyeTime.w, uniforms.reserved[1].x);
-            const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
-                packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
-            upscaleSubmission.ticket = upPart->encode(encoder, c, linear ? linearTarget : output, linear, images.write,
-                                                      linear ? exposures[outputSlot] : wgpu::BindGroup{});
-        } else if (delivery.resolve == mx::Resolve::spatial) {
-            (void)upPart->spatial(encoder, packet.upscale.render, packet.upscale.output,
-                                  linear ? linearTarget : output, linear, images.write,
-                                  linear ? exposures[outputSlot] : wgpu::BindGroup{});
-        } else pass("Temporal resolve", bindings, delivery.linear ? linearTarget : output,
-             images.history[images.write].view, {},
-             [&](auto& cmds) {
-                 cmds.SetPipeline(useCustom ? extension.post : kept ? camera.postKept : linear ? camera.postLinear : camera.post);
-                 if (linear)
-                     cmds.SetBindGroup(1, exposures[outputSlot]);
-                 cmds.Draw(3);
-             },
-             {0, 0, 0, 0});
+        const auto drawResolve = [&] {
+            if (delivery.resolve == mx::Resolve::upscale) {
+                const auto render = packet.upscale.render;
+                currentSample = passes::temporal::Sample::from(glm::vec2(packet.view.jitter), render.width, render.height,
+                                                              packet.view.eyeTime.w, uniforms.reserved[1].x);
+                const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
+                    packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
+                upscaleSubmission.ticket = upPart->encode(encoder, c, linear ? linearTarget : output, linear, images.write,
+                                                          linear ? exposures[outputSlot] : wgpu::BindGroup{});
+            } else if (delivery.resolve == mx::Resolve::spatial) {
+                (void)upPart->spatial(encoder, packet.upscale.render, packet.upscale.output,
+                                      linear ? linearTarget : output, linear, images.write,
+                                      linear ? exposures[outputSlot] : wgpu::BindGroup{});
+            } else pass("Temporal resolve", bindings, delivery.linear ? linearTarget : output,
+                 images.history[images.write].view, {},
+                 [&](auto& cmds) {
+                     cmds.SetPipeline(useCustom ? extension.post : kept ? camera.postKept : linear ? camera.postLinear : camera.post);
+                     if (linear)
+                         cmds.SetBindGroup(1, exposures[outputSlot]);
+                     cmds.Draw(3);
+                 },
+                 {0, 0, 0, 0});
+        };
         const auto drawForeground = [&] {
             // Recycle the now unused camera attachments at full output size.
             auto foregroundShading = shading;
@@ -3690,7 +3692,7 @@ struct Pipeline::Impl final : MapScene {
                          detail::focusFrame(viewWidth, viewHeight, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
                          {{.view = linearTarget}}, {{.view = feedback}}, {.view = linearTarget});
         };
-        composition.record(drawForeground, drawDrops, drawFocus, [&] {
+        composition.record(drawResolve, drawForeground, drawDrops, drawFocus, [&] {
             webgpu::EffectContext::Recorder recorder(encoder);
             mapping.record(*effectContext, recorder, outputSlot, {.view = output, .keeps = false});
         });
