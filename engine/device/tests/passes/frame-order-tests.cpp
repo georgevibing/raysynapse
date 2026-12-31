@@ -155,7 +155,7 @@ int main() try {
                          {fo::bounce, "p.diffuse->encode(cmd"}, {fo::edits, "geometry.copyEdits("}, {fo::pose, "geometry.use(cmd)"},
                          {fo::trees, "p.trace->encode(cmd)"}, {fo::trees, "p.rays->build(cmd)"}, {fo::pages, "p.pages->encode("},
                          {fo::sun, "beginPass(cmd, p.sunPass"}, {fo::air, "p.weather->encode("}, {fo::fog, "p.fog.record("},
-                         {fo::smokeLight, "p.volumes->shine("}, {fo::clusters, "picks->camera(cmd)"}, {fo::surfaces, "capture(packet.mirrorDraws)"},
+                         {fo::smokeLight, "p.volumes->shine("}, {fo::clusters, "picks->camera(cmd)"}, {fo::surfaces, "materialPass.capture("},
                          {fo::reflections, "camera.reflection->encode("}, {fo::visibility, "drawDepth(false)"},
                          {fo::depth, "drawDepth(false)"}, {fo::points, "p.points.record("}, {fo::ambient, "cameraWork.sample(cameraInputs(), mx::Reader::ambient"},
                          {fo::rays, "p.rays->encode(cmd)"}, {fo::contacts, "p.contacts.record("}, {fo::opaque, "materialPass.opaque("}});

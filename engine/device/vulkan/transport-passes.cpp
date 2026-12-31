@@ -217,6 +217,7 @@ struct TransportPasses::State {
     passes::lighting::PointPass<EffectContext> points;
     bool canPoint = false; // Quality::diffuseGrid or ambientOcclusion.
     detail::PointDepthCoverage depthCoverage;
+    detail::ReceiverDraws receivers; // Of the capture for reflections.
     LightPointState lastPoints{};
     uint64_t lastPointBytes = 0;
     std::unique_ptr<DebugPass> debug;
@@ -2024,7 +2025,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     };
     if (reflecting) {
         steps(fo::surfaces);
-        const auto capture = [&](std::span<const unsigned> ids) {
+        const auto capture = [&](VkCommandBuffer, std::span<const unsigned> ids, mr::Capture) {
             Recorder to(p.context, cmd, drawSources);
             detail::drawOpaque(
                 ids, cutOut, fsr ? p.scaled->solids : p.solids, p.cutouts,
@@ -2033,36 +2034,33 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 },
                 effects.jointFiltering ? &p.integrated.value() : nullptr);
         };
-        const auto endCapture = [&] {
-            if (p.split) {
-                vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-                vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-            }
-            vkCmdEndRenderPass(cmd);
-        };
-        if (packet.mirror.index != UINT32_MAX) {
-            p.timing.pass("Mirrored view");
-            camera.reflection->beginMirror(*p.reflections, cmd, packet.mirror);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1,
-                                    &p.reflections->mirrorSets[flight], 0, nullptr);
-            capture(packet.mirrorDraws);
-            drawSky(true);
-            endCapture();
-        }
-        // The mirror has an independent draw list. Only the main camera's
-        // opaque list has representatives of the collected clusters. The
-        // object test of this view has not run yet.
-        rounds.camera(gpu::clusters::Current::Rounds::first);
-        rounds.untested();
-        p.timing.pass("Reflection surfaces");
-        beginPass(cmd, p.scenePass, camera.scene.frame, viewport, {}, true, p.reversed ? 0.f : 1.f);
-        if (packet.captureFront()) {
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1,
-                                    &p.reflections->surfaceSets[flight], 0, nullptr);
-            capture(packet.opaque);
-            capture(packet.panes);
-        }
-        endCapture();
+        // The first depth of this view follows and replaces that of the capture, which counts for nothing here.
+        (void)materialPass.capture(packet, opaque, ranges, p.receivers, rounds, {},
+            [&](mr::Target target, const auto& emit, const auto&) {
+                if (target == mr::Target::mirror) {
+                    p.timing.pass("Mirrored view");
+                    camera.reflection->beginMirror(*p.reflections, cmd, packet.mirror);
+                } else {
+                    p.timing.pass("Reflection surfaces");
+                    beginPass(cmd, p.scenePass, camera.scene.frame, viewport, {}, true, p.reversed ? 0.f : 1.f);
+                }
+                emit(cmd);
+                if (p.split) {
+                    vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+                    vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+                }
+                vkCmdEndRenderPass(cmd);
+            },
+            [&](VkCommandBuffer, mr::Target target) {
+                const bool mirror = target == mr::Target::mirror;
+                if (!mirror) { // Neither the second round of the clusters nor the object test of this view has run yet.
+                    rounds.camera(gpu::clusters::Current::Rounds::first);
+                    rounds.untested();
+                }
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1,
+                                        &(mirror ? p.reflections->mirrorSets : p.reflections->surfaceSets)[flight], 0, nullptr);
+            },
+            [](VkCommandBuffer, auto, auto) {}, capture, [&](VkCommandBuffer) { drawSky(true); });
         p.timing.pass("Trace reflections");
         steps(fo::reflections);
         camera.reflection->encode(*p.reflections, cmd, camera.write, viewport);
