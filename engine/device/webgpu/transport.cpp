@@ -3428,25 +3428,23 @@ struct Pipeline::Impl final : MapScene {
             outputImage = imageId(target->texture);
             output = target->view;
         } else {
+            // A frame that has the canvas must draw on it, or the browser shows it empty. So whatever can be refused comes first.
+            const bool scaled = canvas.width != size.width || canvas.height != size.height;
+            const auto* const picture = scaled ? earlierPicture(finishing.hdr) : nullptr;
+            if (scaled && !picture) {
+                display.recorded = 0;
+                return sendUnseen();
+            }
             const auto surfaceImage = acquire();
             if (!surfaceImage) {
                 display.recorded = 0;
                 return sendUnseen();
             }
             canvasView = surfaceImage.CreateView();
-            outputImage = imageId(surfaceImage);
-            output = canvasView;
-            if (canvas.width != size.width || canvas.height != size.height) {
-                const auto* const picture = earlierPicture(finishing.hdr);
-                if (!picture) {
-                    display.recorded = 0;
-                    return sendUnseen();
-                }
-                outputImage = imageId(picture->texture);
-                output = picture->view;
-            } else if (earlier.picture().texture) {
+            outputImage = imageId(scaled ? picture->texture : surfaceImage);
+            output = scaled ? picture->view : canvasView;
+            if (!scaled && earlier.picture().texture)
                 earlier.release(gpu);
-            }
         }
         const auto resolved = cameraInputs();
         const auto delivery = cameraWork.output(resolved, outputImage);

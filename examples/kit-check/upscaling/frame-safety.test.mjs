@@ -19,22 +19,22 @@ function body(source, signature) {
 }
 function safeAcquisition(record) {
   const acquire = record.indexOf('const auto surfaceImage = acquire()');
-  const use = record.indexOf('output = surfaceImage.CreateView()', acquire);
+  const use = record.indexOf('canvasView = surfaceImage.CreateView()', acquire);
   assert.ok(acquire >= 0 && use > acquire);
   assert.ok(record.lastIndexOf('cameraPending()') < acquire);
   assert.ok(record.lastIndexOf('status().spatialReady') < acquire);
-  assert.doesNotMatch(record.slice(use), /return false/);
+  assert.doesNotMatch(record.slice(use), /return (?:false|sendUnseen)/);
 }
 test('browser holds acquire the canvas only after every refusal point', () => {
   const record = body(clean(read('webgpu/transport.cpp')), 'bool record(');
   safeAcquisition(record);
-  assert.throws(() => safeAcquisition(record.replace('output = surfaceImage.CreateView()',
-    'output = surfaceImage.CreateView(); if (cameraPending()) return false')), /cameraPending|return false/);
+  assert.throws(() => safeAcquisition(record.replace('canvasView = surfaceImage.CreateView()',
+    'canvasView = surfaceImage.CreateView(); if (cameraPending()) return false')), /cameraPending|return false/);
 });
 // What a frame renews for later ones, such as the light of the sky, is noted as done while it is recorded.
 // A frame that waits for its programs has to hand that work over, or a sky that stands still stays dark.
 function keepsWork(record) {
-  const begun = record.indexOf('auto encoder = gpu.CreateCommandEncoder()'), shown = record.indexOf('output = surfaceImage.CreateView()', begun);
+  const begun = record.indexOf('auto encoder = gpu.CreateCommandEncoder()'), shown = record.indexOf('canvasView = surfaceImage.CreateView()', begun);
   assert.ok(begun >= 0 && shown > begun);
   const recording = record.slice(begun, shown), given = body(recording, 'const auto sendUnseen = [&]');
   assert.match(given, /encoder\.Finish\(\)[\s\S]*queue\.Submit\(1, &begun\)[\s\S]*return false;/);
