@@ -380,10 +380,22 @@ void checkDepthPoints(const gpu::Config& config, const fs::path& output, unsigne
                     ", hidden=" + std::to_string(state.hidden) +
                     ", triangles=" + std::to_string(state.triangles) + ", reason=" + state.reason + ")");
         };
+        // A browser reads the counts when it has time, on a busy computer many frames later. The other APIs get none more.
+        const auto awaitCounts = [&] {
+#ifdef __EMSCRIPTEN__
+            const auto arrived = [&] {
+                const auto state = pipeline.occlusionCulling();
+                return state.tested == 64 && state.hidden == 32;
+            };
+            for (unsigned i = 0; enabled && !arrived() && i < 600; ++i)
+                step(false);
+#endif
+        };
         Shots shots;
         step(false);
         for (unsigned i = 0; i < 4; ++i)
             step(false);
+        awaitCounts();
         shots.warm = step(true);
         verifyCulling("warm");
         auto& wall = scene.nodes[0];
@@ -395,6 +407,7 @@ void checkDepthPoints(const gpu::Config& config, const fs::path& output, unsigne
         // cycles plus flight retirement so hold and clear both run awake with 32 hidden.
         for (unsigned i = 0; i < 2 * gpu::hidden::REST + 4; ++i)
             step(false);
+        awaitCounts();
         shots.hold = step(true);
         verifyCulling("hold");
         wall.visible = false;
