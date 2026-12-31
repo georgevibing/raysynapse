@@ -500,7 +500,7 @@ class EffectContext {
         if (desc.shape == rhi::Shape::volume)
             shape.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
         return {context.create(shape, READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label)), desc.levels,
-                desc.shape == rhi::Shape::layers ? desc.depth : 1};
+                desc.shape == rhi::Shape::volume ? 1 : desc.depth};
     }
     [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
         return {uploadLevels(context, desc.size.width, desc.size.height, desc.levels, native(desc.format), texels, desc.label)};
@@ -721,7 +721,7 @@ class EffectContext {
         context.gpu->CreateUnorderedAccessView(&image, nullptr, &view, at);
     }
     void read(ID3D12Resource& image, DXGI_FORMAT format, rhi::Shape shape, UINT level, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
-        if (format == DXGI_FORMAT_UNKNOWN && level == rhi::everyLevel && shape != rhi::Shape::layers)
+        if (format == DXGI_FORMAT_UNKNOWN && level == rhi::everyLevel && (shape == rhi::Shape::flat || shape == rhi::Shape::volume))
             return context.gpu->CreateShaderResourceView(&image, nullptr, at);
         const UINT first = level == rhi::everyLevel ? 0 : level, levels = level == rhi::everyLevel ? UINT(-1) : 1;
         D3D12_SHADER_RESOURCE_VIEW_DESC view{};
@@ -729,6 +729,9 @@ class EffectContext {
         view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         if (image.GetDesc().SampleDesc.Count > 1) {
             view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
+        } else if (shape == rhi::Shape::cube) {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+            view.TextureCube = {first, levels, 0};
         } else if (shape == rhi::Shape::layers) {
             view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
             view.Texture2DArray = {first, levels, 0, UINT(-1), 0, 0};
@@ -780,7 +783,7 @@ class EffectContext {
         using enum rhi::BindingAccess;
         Shape next{.words = desc.constantBytes / 4, .edge = desc.edge, .filter = desc.filter};
         for (const auto& slot : desc.slots) // Without what the programs alone depend on.
-            next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .space = slot.space, .compare = slot.compare, .block = slot.block, .repeats = slot.repeats});
+            next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .space = slot.space, .compare = slot.compare, .block = slot.block, .repeats = slot.repeats, .across = slot.across});
         for (const auto& known : shapes)
             if (known.slots == next.slots && known.words == next.words && known.edge == next.edge && known.filter == next.filter)
                 return known.root;
@@ -805,9 +808,11 @@ class EffectContext {
             } else if (slot.compare) {
                 samplers.push_back(d3d12::sampler(place, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP));
                 samplers.back().ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-            } else if (access == rhi::BindingAccess::sampler)
+            } else if (access == rhi::BindingAccess::sampler) {
                 samplers.push_back(d3d12::sampler(place, filter, slot.repeats ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : address));
-            else
+                if (slot.across)
+                    samplers.back().AddressV = samplers.back().AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            } else
                 constants.Constants = {place, 0, next.words};
         }
         std::vector<D3D12_ROOT_PARAMETER> parameters;

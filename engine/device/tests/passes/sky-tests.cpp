@@ -357,6 +357,48 @@ void ownShapes() {
     refused("a flat image with layers", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Flat", .depth = 2}); }, "layers or slices");
     refused("draws into a volume", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Drawn", .drawn = true, .shape = Shape::volume, .depth = 2}); }, "layers or slices");
 }
+// The levels of a cube are written as layers, and then a program reads it by direction.
+void cubes() {
+    using engine::gpu::rhi::Shape;
+    using engine::gpu::rhi::Slot;
+    using engine::gpu::test::Recorded;
+    using enum engine::gpu::rhi::BindingAccess;
+    using State = engine::gpu::rhi::State;
+    using Change = engine::gpu::rhi::Change<Recorded>;
+    Recorded gpu;
+    constexpr auto half = engine::gpu::rhi::Format::rgba16f;
+    constexpr Slot in{.number = 0, .access = sample, .shape = Shape::layers}, out{.number = 1, .access = store, .format = half, .shape = Shape::layers};
+    constexpr std::array first{out}, wrong{Slot{.number = 0, .access = store, .format = half, .shape = Shape::cube}},
+        still{Slot{.number = 0, .access = sampler, .across = true}};
+    constexpr std::array next{in, out};
+    constexpr std::array last{Slot{.number = 0, .access = sample, .shape = Shape::cube}, Slot{.number = 1, .access = storageWrite},
+                              Slot{.number = 2, .access = sampler, .repeats = true, .across = true}};
+    const auto fill = gpu.kernel({"fill", "cs", "Fill", first}), halve = gpu.kernel({"halve", "cs", "Halve", next}), read = gpu.kernel({"read", "cs", "Read", last});
+    const auto sky = gpu.image({.size = {8, 8}, .format = half, .label = "Sky", .levels = 2, .shape = Shape::cube, .depth = 6});
+    const auto sum = gpu.buffer({64, "Sum"});
+    check(gpu.world->items.at(sky.id).bytes == 8ull * 6 * (8 * 8 + 4 * 4), "a cube keeps its sides in each level");
+    auto tables = gpu.tables({4, next});
+    gpu.fill(tables, 0, fill, std::array{gpu.source(sky, 0)});
+    gpu.fill(tables, 1, halve, std::array{gpu.source(sky, 0), gpu.source(sky, 1)});
+    gpu.fill(tables, 2, read, std::array{gpu.source(sky), gpu.source(sum)});
+    Recorded::Recorder recorder(gpu);
+    recorder.begin("Cube");
+    recorder.order(std::array{Change{.image = &sky, .from = State::none, .to = State::write, .level = 0}});
+    recorder.dispatch(fill, tables, 0, {1, 1, 6});
+    recorder.order(std::array{Change{.image = &sky, .from = State::write, .to = State::read, .level = 0},
+                              Change{.image = &sky, .from = State::none, .to = State::write, .level = 1}});
+    recorder.dispatch(halve, tables, 1, {1, 1, 6});
+    recorder.order(std::array{Change{.image = &sky, .from = State::write, .to = State::read, .level = 1}, Change{nullptr, &sum, State::none, State::write}});
+    recorder.dispatch(read, tables, 2, {1, 1, 1});
+    recorder.order(std::array{Change{nullptr, &sum, State::write, State::read}});
+    recorder.end();
+    recorder.done();
+    refused("one level where a program reads by direction", [&] { gpu.fill(tables, 3, read, std::array{gpu.source(sky, 0), gpu.source(sum)}); }, "another shape");
+    refused("a whole cube where a program reads layers", [&] { gpu.fill(tables, 3, halve, std::array{gpu.source(sky), gpu.source(sky, 1)}); }, "another shape");
+    refused("a program that stores into a whole cube", [&] { (void)gpu.kernel({"wrong", "cs", "Wrong", wrong}); }, "one level of a cube");
+    refused("a sampler that goes across and does not repeat", [&] { (void)gpu.kernel({"still", "cs", "Still", still}); }, "repeats does so across");
+    refused("a cube with five sides", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Five", .shape = Shape::cube, .depth = 5}); }, "six equal sides");
+}
 // Each level of a volume comes from the one before, and then a program reads all of them.
 void levels() {
     using engine::gpu::rhi::Shape;
@@ -723,6 +765,7 @@ int main() {
         farPlane();
         behindTheScene();
         ownShapes();
+        cubes();
         levels();
         zeros();
         copies();

@@ -49,7 +49,7 @@ enum class Plane : std::uint8_t { depth, stencil };
 enum class Edge : std::uint8_t { clamp, mirror };
 enum class Filter : std::uint8_t { linear, nearest };
 enum class Texel : std::uint8_t { filtered, exact, depth, integer }; // A sampler must not blend exact values. It compares a depth.
-enum class Shape : std::uint8_t { flat, layers, volume };
+enum class Shape : std::uint8_t { flat, layers, volume, cube }; // The last one is read by direction, over all of its levels.
 
 // The number of a binding on Vulkan and in a browser, and its register on Direct3D: b, t, u or s by its access.
 struct Slot {
@@ -64,6 +64,7 @@ struct Slot {
     bool compare = false;          // Of a sampler: blends whether the program's depth is at least that of each texel, and clamps.
     bool block = false;            // Of constants that the table binds like a buffer: a block, or those of the scene.
     bool repeats = false;          // Of a sampler: goes on from the opposite side, whatever edge the program names.
+    bool across = false;           // With it: only to the left and right, as a map of all directions does.
     bool operator==(const Slot&) const = default;
 
     // Other constants and the sampler come with the table and the program.
@@ -96,8 +97,8 @@ struct ImageDesc {
     unsigned levels = 1; // Each half as large. Layers all have them, and a volume loses slices as well.
     bool drawn = false; // Draws write it, not programs that store. A depth and stencil image always is.
     unsigned samples = 1; // Of a depth and stencil image.
-    Shape shape = Shape::flat; // Only programs that store write the other shapes.
-    unsigned depth = 1;        // Their layers or slices.
+    Shape shape = Shape::flat; // Only programs that store write the other shapes. One level of a cube is six layers.
+    unsigned depth = 1;        // Their layers or slices. Six of a cube.
     bool zeroed = false;       // Holds zeros after `zero`. Otherwise nobody knows what is in it.
     bool copied = false;       // Gives texels to a copy, or takes them.
     bool stored = true;        // Programs may store into it. Otherwise copies alone fill it.

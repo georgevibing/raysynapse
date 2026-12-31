@@ -33,8 +33,8 @@ class EffectContext {
         VkRenderPass pass{};
         Framebuffer frame;
         std::array<View, 2> planes;
-        View array; // Of an image with a single layer, whose own view is flat.
-        std::vector<View> levels; // Of an image with several.
+        View array; // Of an image with a single layer, whose own view is flat, and of a cube.
+        std::vector<View> levels; // Of an image with several, and of a cube.
         std::vector<Framebuffer> frames; // Likewise, for draws.
         // A level with a second target. A camera has two that take turns, such as those of its history. Another one takes the
         // place of the older, whose framebuffer stays until submitted work is over.
@@ -419,28 +419,30 @@ class EffectContext {
             made.frame = framebuffer(context.device, pass, size, std::array{made.view});
             return made;
         }
-        const bool volume = desc.shape == rhi::Shape::volume;
+        const bool volume = desc.shape == rhi::Shape::volume, cube = desc.shape == rhi::Shape::cube;
         const VkImageUsageFlags written = (desc.drawn    ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
                                            : desc.stored ? VK_IMAGE_USAGE_STORAGE_BIT
                                                          : 0) |
                                           (desc.zeroed || desc.copied ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0) |
                                           (desc.copied ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
         Image made{vk::Image(context, size, native(desc.format), written | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
-                             desc.levels, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, 0, volume ? desc.depth : 0)};
+                             desc.levels, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0,
+                             volume ? desc.depth : 0)};
         made.volume = volume;
-        const auto part = [&](std::uint32_t first, std::uint32_t count) {
+        const auto part = [&](std::uint32_t first, std::uint32_t count, bool faces = false) {
             VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             info.image = made.image;
-            info.viewType = volume                             ? VK_IMAGE_VIEW_TYPE_3D
-                            : desc.shape == rhi::Shape::layers ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
-                                                               : VK_IMAGE_VIEW_TYPE_2D;
+            info.viewType = volume                                     ? VK_IMAGE_VIEW_TYPE_3D
+                            : faces                                    ? VK_IMAGE_VIEW_TYPE_CUBE
+                            : cube || desc.shape == rhi::Shape::layers ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                                                       : VK_IMAGE_VIEW_TYPE_2D;
             info.format = made.format;
             info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, first, count, 0, VK_REMAINING_ARRAY_LAYERS};
             return View::make(context.device, "Create a Vulkan view of an effect", vkCreateImageView, &info);
         };
-        if (desc.shape == rhi::Shape::layers && desc.depth == 1)
-            made.array = part(0, desc.levels);
-        for (unsigned level = 0; desc.levels > 1 && level < desc.levels; ++level)
+        if (cube || (desc.shape == rhi::Shape::layers && desc.depth == 1))
+            made.array = part(0, desc.levels, cube);
+        for (unsigned level = 0; (desc.levels > 1 || cube) && level < desc.levels; ++level)
             made.levels.push_back(part(level, 1));
         if (!desc.drawn)
             return made;
@@ -687,7 +689,7 @@ class EffectContext {
             if (slot.compare)
                 made.compare = comparison();
             else if (slot.access == rhi::BindingAccess::sampler)
-                (slot.repeats ? made.repeating : made.sampler) = sampler(desc, slot.repeats);
+                (slot.repeats ? made.repeating : made.sampler) = sampler(desc, slot.repeats, slot.across);
         }
         made.bindings = descriptorLayout(context.device, slots);
         made.layout = pipelineLayout(context.device, {made.bindings});
@@ -739,12 +741,18 @@ class EffectContext {
         known.pass = Pass::make(context.device, "Create Vulkan marking pass", vkCreateRenderPass, &info);
         return known;
     }
-    [[nodiscard]] Sampler sampler(const auto& desc, bool repeats) const {
+    [[nodiscard]] Sampler sampler(const auto& desc, bool repeats, bool across) const {
         const auto address = repeats ? VK_SAMPLER_ADDRESS_MODE_REPEAT : desc.edge == rhi::Edge::mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        if (desc.filter == rhi::Filter::linear)
+        if (desc.filter == rhi::Filter::linear && !across)
             return vk::sampler(context.device, address);
         VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-        info.addressModeU = info.addressModeV = info.addressModeW = address;
+        info.addressModeU = address;
+        info.addressModeV = info.addressModeW = across ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : address;
+        if (desc.filter == rhi::Filter::linear) {
+            info.magFilter = info.minFilter = VK_FILTER_LINEAR;
+            info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+            info.maxLod = VK_LOD_CLAMP_NONE;
+        }
         return Sampler::make(context.device, "Create Vulkan effect sampler", vkCreateSampler, &info);
     }
     [[nodiscard]] Sampler comparison() const {

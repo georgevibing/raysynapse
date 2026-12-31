@@ -498,6 +498,8 @@ struct Recorded {
             depth |= slot.texel == rhi::Texel::depth, compare |= slot.compare;
             world->require(!(slot.compare || slot.repeats) || slot.access == rhi::BindingAccess::sampler, "Only a sampler compares or repeats");
             world->require(!(slot.compare && slot.repeats), "A sampler that compares ends at the edge");
+            world->require(!slot.across || slot.repeats, "Only a sampler that repeats does so across");
+            world->require(slot.shape != rhi::Shape::cube || slot.access == rhi::BindingAccess::sample, "A program stores into one level of a cube");
         }
         world->require(depth == compare, "A depth and the sampler that compares it belong together");
         world->require(desc.later || !desc.apart, "A program that nobody waits for has to say so");
@@ -523,6 +525,7 @@ struct Recorded {
         world->require(marks || desc.samples == 1, "Only a depth and stencil image has several samples");
         const bool flat = desc.shape == rhi::Shape::flat;
         world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
+        world->require(desc.shape != rhi::Shape::cube || (desc.depth == 6 && desc.size.width == desc.size.height), "A cube has six equal sides");
         world->require(!(desc.zeroed || desc.copied) || !(marks || desc.drawn), "Only an image that programs store into starts as zeros or is copied");
         world->require(marks || desc.drawn || (desc.stored ? desc.format != rhi::Format::rg8 : desc.copied), "Nothing can write such an image");
         const bool volume = desc.shape == rhi::Shape::volume;
@@ -648,7 +651,8 @@ struct Recorded {
     Source source(const Image& image, unsigned level) const {
         const auto& item = world->items.at(image.id);
         world->require(level < item.parts.size(), "A source names a level that is not there");
-        return {.id = image.id, .shape = item.shape, .texel = texel(item.format), .level = level};
+        const auto shape = item.shape == rhi::Shape::cube ? rhi::Shape::layers : item.shape;
+        return {.id = image.id, .shape = shape, .texel = texel(item.format), .level = level};
     }
     Source source(const Image& image, rhi::Plane plane) const {
         const auto& item = world->items.at(image.id);

@@ -14,15 +14,17 @@
 
 namespace engine::webgpu {
 
-[[nodiscard]] inline wgpu::Sampler sampler(const wgpu::Device& device, gpu::rhi::Edge edge, gpu::rhi::Filter filter, bool repeats = false) {
+[[nodiscard]] inline wgpu::Sampler sampler(const wgpu::Device& device, gpu::rhi::Edge edge, gpu::rhi::Filter filter, bool repeats = false,
+                                           bool across = false) {
     const auto blend = filter == gpu::rhi::Filter::linear ? wgpu::FilterMode::Linear : wgpu::FilterMode::Nearest;
     const auto levels = filter == gpu::rhi::Filter::linear ? wgpu::MipmapFilterMode::Linear : wgpu::MipmapFilterMode::Nearest;
     const auto address = repeats                             ? wgpu::AddressMode::Repeat
                          : edge == gpu::rhi::Edge::mirror ? wgpu::AddressMode::MirrorRepeat
                                                            : wgpu::AddressMode::ClampToEdge;
+    const auto other = across ? wgpu::AddressMode::ClampToEdge : address;
     const wgpu::SamplerDescriptor desc{.addressModeU = address,
-                                       .addressModeV = address,
-                                       .addressModeW = address,
+                                       .addressModeV = other,
+                                       .addressModeW = other,
                                        .magFilter = blend,
                                        .minFilter = blend,
                                        .mipmapFilter = levels};
@@ -59,7 +61,7 @@ class EffectContext {
         wgpu::Texture texture;
         wgpu::TextureView view;
         std::array<wgpu::TextureView, 2> planes; // Of a depth and stencil image.
-        std::vector<wgpu::TextureView> levels;   // Of an image with several.
+        std::vector<wgpu::TextureView> levels;   // Of an image with several, and of a cube.
         Image() = default;
         Image(Image&& other) noexcept { swap(other); }
         Image& operator=(Image&& other) noexcept {
@@ -337,11 +339,12 @@ class EffectContext {
                                            .mipLevelCount = wanted.levels,
                                            .sampleCount = wanted.samples};
         const wgpu::TextureViewDescriptor whole{.dimension = dimension(wanted.shape)};
+        const auto each = wanted.shape == gpu::rhi::Shape::cube ? wgpu::TextureViewDimension::e2DArray : whole.dimension;
         Image made;
         made.texture = device.CreateTexture(&desc);
         made.view = made.texture.CreateView(&whole);
-        for (unsigned level = 0; wanted.levels > 1 && level < wanted.levels; ++level) {
-            const wgpu::TextureViewDescriptor one{.dimension = whole.dimension, .baseMipLevel = level, .mipLevelCount = 1};
+        for (unsigned level = 0; (wanted.levels > 1 || each != whole.dimension) && level < wanted.levels; ++level) {
+            const wgpu::TextureViewDescriptor one{.dimension = each, .baseMipLevel = level, .mipLevelCount = 1};
             made.levels.push_back(made.texture.CreateView(&one));
         }
         for (const auto aspect : {wgpu::TextureAspect::DepthOnly, wgpu::TextureAspect::StencilOnly})
@@ -569,7 +572,7 @@ class EffectContext {
             } else if (slot.access == gpu::rhi::BindingAccess::sampler) {
                 entry.sampler = {.type = desc.filter == gpu::rhi::Filter::linear ? SamplerBindingType::Filtering
                                                                                  : SamplerBindingType::NonFiltering};
-                (slot.repeats ? made.repeating : made.sampler) = webgpu::sampler(device, desc.edge, desc.filter, slot.repeats);
+                (slot.repeats ? made.repeating : made.sampler) = webgpu::sampler(device, desc.edge, desc.filter, slot.repeats, slot.across);
             } else
                 entry.buffer = {.type = slot.access == storageRead ? BufferBindingType::ReadOnlyStorage : BufferBindingType::Storage};
             entries.push_back(entry);
@@ -587,6 +590,7 @@ class EffectContext {
     [[nodiscard]] static wgpu::TextureViewDimension dimension(gpu::rhi::Shape shape) {
         return shape == gpu::rhi::Shape::volume   ? wgpu::TextureViewDimension::e3D
                : shape == gpu::rhi::Shape::layers ? wgpu::TextureViewDimension::e2DArray
+               : shape == gpu::rhi::Shape::cube   ? wgpu::TextureViewDimension::Cube
                                                   : wgpu::TextureViewDimension::e2D;
     }
     [[nodiscard]] static wgpu::TextureFormat native(gpu::rhi::Format format) {
