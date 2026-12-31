@@ -36,6 +36,7 @@
 #include "../passes/depth-steps.hpp"
 #include "../passes/effect-steps.hpp"
 #include "../passes/front-steps.hpp"
+#include "../passes/picture-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/world-steps.hpp"
 #include "../passes/capture-steps.hpp"
@@ -2768,85 +2769,55 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             webgpu::EffectContext::Recorder recorder(encoder);
             field->record(shared(), recorder);
         }
-        namespace rs = passes::resolve;
-        const auto into = kept ? rs::Into::history : linear ? rs::Into::linear : rs::Into::display;
-        const auto exposure = linear ? mapping.state(*effectContext, outputSlot) : webgpu::EffectContext::Source{};
-        const auto lends = [&](unsigned constants, const wgpu::TextureView& picture) {
-            return rs::ResolvePass<webgpu::EffectContext>::Inputs{
-                .frame = {.buffer = images.frames[constants]}, .scene = {images.hdr.view}, .motion = {images.motion.view},
-                .picture = {picture}, .atmosphere = {atmosphere.view}, .exposure = exposure};
-        };
-        if (linear) {
-            webgpu::EffectContext::Recorder recorder(encoder);
-            mapping.open(recorder, outputSlot);
-        }
+        const auto finished = linear ? linearTarget : output; // Where the scene is resolved.
+        const auto constants = [&](unsigned turn) { return EffectContext::Source{.buffer = images.frames[turn]}; };
+        const auto detail = [&](unsigned turn) { return EffectContext::Source{.buffer = (images.temporal.bytes ? images.temporal.fields : noDetail)[turn]}; };
         passes::temporal::Sample currentSample;
-        const auto drawResolve = [&] {
-            if (delivery.resolve == mx::Resolve::upscale) {
-                const auto render = packet.upscale.render;
-                currentSample = passes::temporal::Sample::from(glm::vec2(packet.view.jitter), render.width, render.height,
-                                                              packet.view.eyeTime.w, uniforms.reserved[1].x);
-                const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
-                    packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
-                upscaleSubmission.ticket = upPart->encode(encoder, c, linear ? linearTarget : output, linear, resolveFrame, exposure);
-            } else if (delivery.resolve == mx::Resolve::spatial) {
-                upPart->spatial(encoder, packet.upscale.render, packet.upscale.output,
-                                      linear ? linearTarget : output, linear, resolveFrame, exposure);
-            } else if (resolvePlan == po::Resolve::stock) {
-                const auto& detail = images.temporal.bytes ? images.temporal.fields : noDetail;
-                auto in = lends(images.write, images.history[1 - images.write].view);
-                in.prior.buffer = detail[1 - images.write];
-                const webgpu::EffectContext::Lent next{{.buffer = detail[images.write]}};
-                webgpu::EffectContext::Recorder recorder(encoder);
-                camera.post.record(*effectContext, recorder, outputSlot, images.write, into, in, reconstruction ? &next : nullptr,
-                                   {.view = delivery.linear ? linearTarget : output, .keeps = false, .second = images.history[images.write].view},
-                                   {viewWidth, viewHeight});
-            } else {
-                webgpu::EffectContext::Recorder recorder(encoder);
-                hosted->record(*effectContext, recorder, images.write,
-                               po::resolveFrame(uniforms, exposed.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{}),
-                               {{images.hdr.view}, {images.motion.view}, {images.history[1 - images.write].view}}, field.get(),
-                               {.view = output, .keeps = false, .second = images.history[images.write].view}, {viewWidth, viewHeight});
-            }
-        };
-        const auto drawForeground = [&] {
-            // Recycle the now unused camera attachments at full output size.
-            bindings = shading;
-            if (fsr) {
-                beginUpscaleCamera(false); // The unjittered foreground uses its ordinary camera program.
-                auto& cached = upscale->foregroundShading[1 - images.write][readIndex];
-                if (!cached.group || cached.generation != sceneGeneration || cached.field.Get() != readField.Get())
-                    cached = {sceneGeneration, readField, shadingGroup(sun, readField, {}, {}, images.frames[1 - images.write])};
-                bindings = cached.group;
-            }
-            passes::scene::foreground(sceneView, thin, opaqueStats, strips);
-            webgpu::EffectContext::Recorder recorder(encoder);
-            camera.post.foreground(*effectContext, recorder, outputSlot, images.write, into, lends(1 - images.write, feedback),
-                                   {.view = linear ? linearTarget : output}, {viewWidth, viewHeight});
-        };
-        const auto drawDrops = [&] {
-            webgpu::WeatherPart::Shared::Loans loans{.frame = {.buffer = frame}, .lights = {.buffer = localData()}, .air = {.buffer = air.buffer().buffer},
-                                                     .normals = {{.view = sun.normals.view}}};
-            if (pageTable)
-                loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
-            if (opened)
-                loans.sky = webgpu::EffectContext::Lent{{.buffer = openSky->shares()}};
-            webgpu::EffectContext::Recorder recorder(encoder);
-            falling->drops(shared(), recorder, outputSlot, images.write, airPlan.work.drops, loans, {{.view = feedback}}, {.view = linearTarget},
-                           {unsigned(viewWidth), unsigned(viewHeight)});
-        };
-        const auto drawFocus = [&] {
-            const auto& lens = effects.finish;
+        if (defocused)
             focus.prepare(shared(), outputSlot, {viewWidth, viewHeight});
-            webgpu::EffectContext::Recorder recorder(encoder);
-            focus.record(shared(), recorder, outputSlot, images.write,
-                         detail::focusFrame(viewWidth, viewHeight, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
-                         {{.view = linearTarget}}, {{.view = feedback}}, {.view = linearTarget});
-        };
-        composition.record(drawResolve, drawForeground, drawDrops, drawFocus, [&] {
-            webgpu::EffectContext::Recorder recorder(encoder);
-            mapping.record(*effectContext, recorder, outputSlot, {.view = output, .keeps = false});
-        });
+        po::picture(
+            sceneView,
+            po::Screen{
+                .steps = composition,
+                .way = {.turn = images.write, .size = {unsigned(viewWidth), unsigned(viewHeight)}, .resolve = delivery.resolve,
+                        .into = kept ? passes::resolve::Into::history : linear ? passes::resolve::Into::linear : passes::resolve::Into::display,
+                        .hosted = resolvePlan != po::Resolve::stock, .linear = linear, .detail = reconstruction},
+                .parts = *this, .kept = *this, .stock = &camera.post, .rain = falling.get(), .drops = airPlan.work.drops, .lens = effects.finish,
+                .resolved = EffectContext::Target{.view = finished, .keeps = false, .second = images.history[images.write].view},
+                .over = EffectContext::Target{.view = finished},
+                .mapped = EffectContext::Target{.view = output, .keeps = false},
+                .linear = EffectContext::Lent{{.view = linearTarget}},
+                .result = EffectContext::Lent{{.view = feedback}},
+                .frame = constants(images.write), .foreground = constants(1 - images.write),
+                .atmosphere = EffectContext::Source{atmosphere.view}, .prior = detail(1 - images.write),
+                .next = EffectContext::Lent{detail(images.write)},
+                .turn = [](po::Turn) {},
+                .upscale = [&](const EffectContext::Source& exposure) {
+                    if (delivery.resolve == mx::Resolve::spatial)
+                        return void(upPart->spatial(encoder, packet.upscale.render, packet.upscale.output, finished, linear, resolveFrame, exposure));
+                    const auto render = packet.upscale.render;
+                    currentSample = passes::temporal::Sample::from(glm::vec2(packet.view.jitter), render.width, render.height,
+                                                                  packet.view.eyeTime.w, uniforms.reserved[1].x);
+                    const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
+                        packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
+                    upscaleSubmission.ticket = upPart->encode(encoder, c, finished, linear, resolveFrame, exposure);
+                },
+                .thin = [&] {
+                    // Recycle the now unused camera attachments at full output size.
+                    bindings = shading;
+                    if (fsr) {
+                        beginUpscaleCamera(false); // The unjittered foreground uses its ordinary camera program.
+                        auto& cached = upscale->foregroundShading[1 - images.write][readIndex];
+                        if (!cached.group || cached.generation != sceneGeneration || cached.field.Get() != readField.Get())
+                            cached = {sceneGeneration, readField, shadingGroup(sun, readField, {}, {}, images.frames[1 - images.write])};
+                        bindings = cached.group;
+                    }
+                    passes::scene::foreground(sceneView, thin, opaqueStats, strips);
+                },
+                .told = [&] {
+                    return po::resolveFrame(uniforms, exposed.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{});
+                },
+                .own = [] { return false; }});
         // The quads and panels of the game have the size of the canvas.
         const auto reach = [&] {
             if (canvasView && output.Get() != canvasView.Get()) {

@@ -14,6 +14,7 @@ const pipeline = ['../pipeline.hpp', '../view.cpp'].map(name => readFileSync(new
 const focus = readFileSync(new URL('../passes/focus.hpp', import.meta.url), 'utf8');
 const shared = readFileSync(new URL('../passes/resolve.hpp', import.meta.url), 'utf8');
 const display = readFileSync(new URL('../passes/display.hpp', import.meta.url), 'utf8');
+const way = readFileSync(new URL('../passes/picture-steps.hpp', import.meta.url), 'utf8');
 const record = source.slice(source.indexOf('bool record(const Packet&'), source.indexOf('\nPipeline::Pipeline('));
 const prepare = source.slice(source.indexOf('upscaling::Choice Pipeline::prepareUpscale('), source.indexOf('bool Pipeline::switchRaster('));
 
@@ -30,21 +31,22 @@ function body(text, signature) {
 }
 
 function depthConsumers(text) {
-    assert.match(text, /focus\.record\([^;]+\{\{&feedback\}, READ, READABLE\}/);
+    // picture-steps-tests.cpp has what drops and the lens read, and in which order.
+    assert.match(text, /const EffectContext::Lent result\{\{&feedback\}, READ, READABLE\};/);
+    assert.match(text, /\.result = result,/);
     assert.match(text, /auto& feedback = \*feedbackImage\(\);/);
     const select = body(text, 'const auto feedbackImage =');
     assert.match(select, /mx::feedback\(mx::resolve\(fsr, spatial\)/);
     assert.match(select, /HISTORY0 \+ historyWrite[\s\S]*, HDR,[\s\S]*return upPart->result\(\);/);
     assert.match(text, /delivery\.bind\(reinterpret_cast<std::uintptr_t>\(&feedback\)\)/);
-    const encoded = text.indexOf('unsent.upscaleTicket = upPart->encode(');
+    const shows = text.indexOf('po::picture('), encoded = text.indexOf('unsent.upscaleTicket = upPart->encode(');
     const readable = text.indexOf('transition(list, feedback, READABLE, READ);');
     const restored = text.indexOf('transition(list, feedback, READ, READABLE);');
-    assert.ok(encoded >= 0 && encoded < readable && readable < restored, 'sharp result must enter and leave pixel-read state');
-    for (const consumer of ['falling.drops(', 'focus.record(', 'outlines.record(', 'debugShapes.record(']) {
+    assert.ok(shows >= 0 && shows < encoded && encoded < readable && readable < restored, 'sharp result must enter and leave pixel-read state');
+    for (const consumer of ['outlines.record(', 'debugShapes.record(']) {
         const at = text.indexOf(consumer);
         assert.ok(readable < at && at < restored, `${consumer} must be inside the sharp depth state bracket`);
     }
-    assert.ok(text.indexOf('mapping.record(') < text.indexOf('outlines.record('), 'outlines must follow output mapping');
     assert.ok(text.indexOf('debugShapes.record(') < text.indexOf('hudPass.record('), 'HUD must follow debug drawing');
 }
 
@@ -74,11 +76,10 @@ function foreground(text) {
     assert.match(text, /upscaleForeground \? slot.begin\(context, std::array\{frame, foreground\(\)\}, streams\.instances\)/);
     assert.match(text, /const auto instances = base \+ \(upscaleForeground \? 2 : 1\) \* sizeof\(frame\);/);
     // Its picture is the sharp result, or the history that the resolve has written.
-    assert.match(text, /states\.post->foreground\([^;]+lends\(fsr \? sizeof\(frame\) : 0, &feedback\), \{\.view = resolved\[0\]\}/);
-    const start = text.indexOf('passes::scene::foreground(sceneView,'), end = text.indexOf('const auto drawDrops', start);
-    assert.ok(start >= 0 && end > start, 'the foreground pass must be present before drops');
-    const composite = text.slice(start, end);
-    assert.match(composite, /^passes::scene::foreground\(sceneView, thin, opaqueStats, strips\);[\s\S]*states\.post->foreground\(/);
+    assert.match(text, /\.foreground = EffectContext::Source\{\.resource = slot\.upload, \.offset = fsr \? sizeof\(frame\) : 0\},/);
+    const start = text.indexOf('.thin = [&] {'), end = text.indexOf('.told = ', start);
+    assert.ok(start >= 0 && end > start, 'the scene must draw the foreground when the picture asks for it');
+    assert.match(text.slice(start, end), /passes::scene::foreground\(sceneView, thin, opaqueStats, strips\);\s*\},\s*$/);
     const steps = readFileSync(new URL('../passes/front-steps.hpp', import.meta.url), 'utf8');
     assert.match(steps, /rhi::Look::thin, parts, list, strips\);\s*view\.close\(\);/, 'the scene must finish the foreground before it is laid over the picture');
     assert.match(text, /opening\.place == capture\)[^;]*;\s*else[^\n]*\s*made\.constants = fsr \? base \+ sizeof\(frame\) : base, made\.size = \{viewWidth, viewHeight\};/, 'with an upscaler the draws must read the private foreground block');
@@ -139,7 +140,7 @@ test('native linear finishing borrows the previous GPU exposure without a new st
     assert.match(part, /case Resource::exposure: return at\.lent\(one, exposure, use\);/);
     assert.match(steps, /default: return \{from, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON\};/);
     assert.match(part, /if \(linear && exposure == Source\{\}\)\s*throw/);
-    assert.match(record, /if \(delivery\.linear\) \{\s*EffectContext::Recorder recorder\(list, \*effectContext\);\s*mapping\.open\(recorder, outputSlot\);\s*exposure = mapping\.state\(\*effectContext, outputSlot\);/);
+    assert.match(way, /parts\.mapping\.open\(recorder, slot\);\s*exposure = on\.parts\.mapping\.state\(gpu, slot\);/);
     assert.match(record, /upPart->encode\([^;]+linear, exposure\);/);
     assert.match(record, /upPart->spatial\([^;]+linear, exposure\);/);
     assert.match(body(display, 'Source state(const Gpu& gpu, unsigned slot) const'),
@@ -157,11 +158,10 @@ function finishBeforeDrops(text, drawing, shared = part) {
     assert.match(whole, /const auto ticket = encode\(to, frame, camera\);\s*try \{\s*around\.finish\(to, frame, into, linear, exposure\);/,
         'native encode must finish immediately after FSR');
     assert.doesNotMatch(encode + body(whole, 'std::uint64_t encode('), /CopyResource|tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared|\.create\s*\(/);
-    const encodeAt = drawing.indexOf('unsent.upscaleTicket = upPart->encode(');
-    const resolveAt = drawing.indexOf('states.post->record(');
-    const dropsAt = drawing.search(/falling\.drops\(\*effectContext, recorder, outputSlot, historyWrite, airPlan\.work\.drops, loans, \{\{&feedback\}, READ, READABLE\},\s*\{\.view = linearTarget\},/);
-    assert.ok(encodeAt > 0 && resolveAt > encodeAt && dropsAt > resolveAt && dropsAt < drawing.indexOf('focus.record(') && dropsAt < drawing.indexOf('mapping.record('),
-        'FSR finish must be encoded before drops on linearTarget, matching temporal resolve');
+    // The upscaler draws where the resolve does, and drops fall into the same picture. picture-steps-tests.cpp has their order.
+    assert.match(drawing, /const auto picture = delivery\.linear \? linearTarget : shown,/);
+    assert.match(drawing, /\.resolved = EffectContext::Target\{\.view = picture, [^}]*\},\s*\.over = EffectContext::Target\{\.view = picture\},/);
+    assert.match(drawing, /unsent\.upscaleTicket = upPart->encode\(list, c, resolveFrame, picture, linear, exposure\);/);
     assert.doesNotMatch(drawing, /upPart->finish\(/, 'finish must stay inside encode, not run after drops');
 }
 
@@ -171,5 +171,5 @@ test('native FSR encodes finish before drops on linearTarget, matching temporal 
     assert.throws(() => finishBeforeDrops(bridge, record, part.replace(
         'around.finish(to, frame, into, linear, exposure);', '')), /immediately after FSR/);
     assert.throws(() => finishBeforeDrops(bridge, record.replace(
-        /(falling\.drops\(\*effectContext, recorder, outputSlot, historyWrite, airPlan\.work\.drops, loans, \{\{&feedback\}, READ, READABLE\},\s*)\{\.view = linearTarget\}/, '$1{.view = rtv(HDR)}')));
+        '.over = EffectContext::Target{.view = picture}', '.over = EffectContext::Target{.view = rtv(HDR)}')));
 });

@@ -12,6 +12,7 @@ const native = clean(read('engine/device/d3d12/transport.cpp'));
 const vulkan = clean(read('engine/device/vulkan/transport.cpp'));
 const shared = clean(read('engine/device/transport.cpp'));
 const temporal = clean(read('engine/device/passes/temporal.hpp'));
+const steps = clean(read('engine/device/passes/picture-steps.hpp'));
 const cmake = read('engine/device/stage.cmake').replace(/#[^\n]*/g, '');
 const compilation = read('engine/device/compile.cmake').replace(/#[^\n]*/g, '');
 function between(text, start, end) {
@@ -24,35 +25,44 @@ function cmakeBody(text, name) {
   assert.ok(body, `Missing CMake function ${name}`);
   return body[1];
 }
+// The picture that a resolve or an upscaler has made is there before the drops, and shown after them.
+function rainOver(text) {
+  const order = ['on.upscale(', 'on.thin()', 'on.rain->drops(gpu, recorder, slot, way.turn, on.drops, loans, on.result, on.over, way.size);', 'parts.mapping.record('];
+  const found = order.map(step => text.indexOf(step));
+  assert.ok(found.every((at, i) => at > (i ? found[i - 1] : 0)), 'The way to the screen has another order');
+}
 function rainWeb(text) {
-  const call = 'falling->drops(shared(), recorder, outputSlot, images.write, airPlan.work.drops, loans, {{.view = feedback}}, {.view = linearTarget},';
+  const call = '.rain = falling.get(), .drops = airPlan.work.drops,';
   const selected = between(text, 'const auto [feedback, feedbackTexture]', '});');
   assert.match(selected, /mx::feedback\(\s*mx::resolve\(fsr, spatial\),/);
   assert.match(selected, /std::pair\{upPart->resultView\(\), upPart->resultTexture\(\)\}/);
   assert.ok(text.includes('upPart->encode(encoder'));
   assert.ok(text.includes(call));
-  assert.ok(text.indexOf('upPart->encode(encoder') < text.indexOf(call));
-  assert.ok(text.indexOf(call) < text.indexOf('mapping.record(*effectContext, recorder, outputSlot'));
+  assert.ok(text.includes('.result = EffectContext::Lent{{.view = feedback}}'));
+  assert.match(text, /const auto finished = linear \? linearTarget : output;[^]*\.over = EffectContext::Target\{\.view = finished\}/);
 }
 function rainNative(text) {
   assert.match(text, /auto& feedback = \*feedbackImage\(\);/);
   assert.match(text, /mx::feedback\(mx::resolve\(fsr, spatial\),[^]*?return upPart->result\(\);/);
   const before = 'transition(list, feedback, READABLE, READ);';
-  const call = text.match(/falling\.drops\(\*effectContext, recorder, outputSlot, historyWrite, airPlan\.work\.drops, loans, \{\{&feedback\}, READ, READABLE\},\s*\{\.view = linearTarget\},/)?.[0];
-  assert.ok(call, 'drops read the result and draw into the linear picture');
+  const call = '.rain = &falling, .drops = airPlan.work.drops,';
+  assert.ok(text.includes(call) && text.includes('const EffectContext::Lent result{{&feedback}, READ, READABLE};') && text.includes('.result = result,'),
+    'drops read the result');
   const after = 'transition(list, feedback, READ, READABLE);';
   // One pair for all readers of the result. A second pair inside it would name a wrong state.
   assert.equal(text.split(before).length, 2);
   assert.equal(text.split(after).length, 2);
-  assert.ok(text.indexOf(before) < text.indexOf(call) && text.indexOf(call) < text.indexOf(after));
+  const shows = text.indexOf('po::picture(');
+  assert.ok(shows > 0 && shows < text.indexOf(before) && text.indexOf(before) < text.indexOf(after));
   assert.match(text, /READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE/);
 }
 test('rain consumes the sharp RGB/depth result before output mapping on both backends', () => {
-  rainWeb(web); rainNative(native);
+  rainWeb(web); rainNative(native); rainOver(steps);
+  assert.throws(() => rainOver(steps.replace('on.result, on.over, way.size);', 'on.linear, on.over, way.size);')));
   assert.throws(() => rainWeb(web.replace('std::pair{upPart->resultView()', 'std::pair{images.history[images.write].view')));
   const leave = 'transition(list, feedback, READ, READABLE);';
   assert.throws(() => rainNative(native.replace(leave, '')));
-  assert.throws(() => rainNative(native.replace('falling.drops(', `${leave} falling.drops(`)));
+  assert.throws(() => rainNative(native.replace('po::picture(', `${leave} po::picture(`)));
 });
 
 function stockFeedback(text, rules = temporal, adapters = [web, native, vulkan]) {

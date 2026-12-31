@@ -16,6 +16,7 @@
 #include "../passes/depth-steps.hpp"
 #include "../passes/effect-steps.hpp"
 #include "../passes/front-steps.hpp"
+#include "../passes/picture-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/world-steps.hpp"
 #include "../passes/scene-table.hpp"
@@ -2866,112 +2867,77 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             reinterpret_cast<std::uintptr_t>(linearImage), {thinOverlay, raining, defocused, delivery.linear});
         transition(list, target, idle, DRAWING);
         const auto shown = offscreen ? offscreen->rtvs.cpu(TargetView::COLOR) : rtvs.cpu(index);
-        EffectContext::Source exposure; // That the resolve reads.
-        if (delivery.linear) {
-            EffectContext::Recorder recorder(list, *effectContext);
-            mapping.open(recorder, outputSlot);
-            exposure = mapping.state(*effectContext, outputSlot);
-            transition(list, *linearImage, READABLE, DRAWING);
-        }
-        const D3D12_CPU_DESCRIPTOR_HANDLE resolved[]{delivery.linear ? linearTarget : shown, rtv(HISTORY0 + historyWrite)};
-        namespace rs = passes::resolve;
-        const auto into = delivery.linear ? rs::Into::linear : rs::Into::display;
-        const auto lends = [&](UINT64 constants, ID3D12Resource* picture) {
-            return rs::ResolvePass<EffectContext>::Inputs{
-                .frame = {.resource = slot.upload, .offset = constants}, .scene = {surface(*raster, HDR, offscreen)},
-                .motion = {surface(*raster, MOTION, offscreen)}, .picture = {picture}, .atmosphere = {atmosphere}, .exposure = exposure};
-        };
+        const auto resolving = po::resolve(bool(field), effects.resolve.enabled);
+        const auto picture = delivery.linear ? linearTarget : shown, past = rtv(HISTORY0 + historyWrite);
+        const EffectContext::Lent result{{&feedback}, READ, READABLE};
+        // The buffer that is read promotes implicitly. The other one returns to common before it can become that of the next frame.
+        const auto detail = [&](UINT of) -> EffectContext::Source { return {states.detailed ? (detailPair.bytes ? detailPair : noDetail).data[of].Get() : nullptr}; };
         passes::temporal::Sample currentSample;
-        const auto drawResolve = [&] {
-            if (delivery.resolve == mx::Resolve::upscale) {
-                const auto render = packet.upscale.render;
-                currentSample = passes::temporal::Sample::from(glm::vec2(packet.view.jitter), render.width, render.height,
-                                                              packet.view.eyeTime.w, frame.reserved[1].x);
-                const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
-                    packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
-                unsent.upscaleTicket = upPart->encode(list, c, resolveFrame, resolved[0], linear, exposure);
-                // The result rests readable for every stage between frames. Existing
-                // depth consumers below enter and leave pixel-read state.
-                transition(list, feedback, READABLE, READ);
-            } else if (delivery.resolve == mx::Resolve::spatial) {
-                upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveFrame, resolved[0], linear, exposure);
-            } else if (po::resolve(bool(field), effects.resolve.enabled) == po::Resolve::stock) {
-                transition(list, feedback, READ, DRAWING);
-                auto in = lends(0, surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get());
-                EffectContext::Lent next{{}, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
-                if (states.detailed) {
-                    // The buffer that is read promotes implicitly. The other one returns to common before it can become that of
-                    // the next frame.
-                    const auto& fields = (detailPair.bytes ? detailPair : noDetail).data;
-                    in.prior.resource = fields[1 - historyWrite], next.source.resource = fields[historyWrite];
-                }
-                EffectContext::Recorder recorder(list, *effectContext);
-                states.post->record(*effectContext, recorder, outputSlot, historyWrite, into, in, states.detailed ? &next : nullptr,
-                                    {.view = resolved[0], .second = resolved[1]}, {viewWidth, viewHeight});
-                transition(list, feedback, DRAWING, READ);
-            } else {
-                transition(list, feedback, READ, DRAWING);
-                EffectContext::Recorder recorder(list, *effectContext);
-                hosted->record(*effectContext, recorder, historyWrite,
-                               po::resolveFrame(frame, lights.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{}),
-                               {{surface(primary, HDR, nullptr)}, {surface(primary, MOTION, nullptr)}, {surface(primary, HISTORY0 + 1 - historyWrite, nullptr)}},
-                               field.get(), {.view = resolved[0], .second = resolved[1]}, {viewWidth, viewHeight});
-                transition(list, feedback, DRAWING, READ);
-            }
-        };
-        const auto drawForeground = [&] {
-            // The camera sources are dead. Reuse the full allocation for
-            // the unjittered foreground and its independent depth/motion.
-            bindings.lost(); // To the resolve of a vendor.
-            mirrorMoves = false;
-            if (states.reflectTable)
-                bindings.table(states.reflectTable + 1, secondTable());
-            if (fsr && states.upscaleCameras)
-                states.upscaleCameras->begin(false);
-            passes::scene::foreground(sceneView, thin, opaqueStats, strips);
-            EffectContext::Recorder recorder(list, *effectContext);
-            states.post->foreground(*effectContext, recorder, outputSlot, historyWrite, into,
-                                    lends(fsr ? sizeof(frame) : 0, &feedback), {.view = resolved[0]},
-                                    {viewWidth, viewHeight});
-        };
-        const auto drawDrops = [&] {
-            constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
-            decltype(falling)::Loans loans{.frame = {slot.upload}, .lights = {localData()}, .air = {air.buffer().resource},
-                                           .normals = {{surface(*raster, NORMALS, offscreen)}, pixel, pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE}};
-            if (shadowDepth) {
-                loans.pageTable = {localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES};
-                loans.pageDepth = {EffectContext::depth(*shadowDepth.Get()), pixel, pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
-            }
-            if (opened)
-                loans.sky = EffectContext::Lent{{&openSky.shares()}, copy, copy};
-            EffectContext::Recorder recorder(list, *effectContext);
-            falling.drops(*effectContext, recorder, outputSlot, historyWrite, airPlan.work.drops, loans, {{&feedback}, READ, READABLE},
-                          {.view = linearTarget}, {viewWidth, viewHeight});
-        };
-        const auto drawFocus = [&] {
-            const auto& lens = effects.finish;
-            d3d12::EffectContext::Recorder recorder(list, *effectContext);
-            focus.record(*effectContext, recorder, outputSlot, historyWrite,
-                         detail::focusFrame(viewWidth, viewHeight, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
-                         {{linearImage}, DRAWING, READABLE}, {{&feedback}, READ, READABLE}, {.view = linearTarget});
-        };
-        composition.record(drawResolve, drawForeground, drawDrops, drawFocus, [&] {
-            transition(list, *linearImage, DRAWING, READABLE);
+        po::picture(
+            sceneView,
+            po::Screen{
+                .steps = composition,
+                .way = {.turn = historyWrite, .size = {viewWidth, viewHeight}, .resolve = delivery.resolve,
+                        .into = delivery.linear ? passes::resolve::Into::linear : passes::resolve::Into::display, .hosted = resolving != po::Resolve::stock,
+                        .linear = delivery.linear, .detail = states.detailed},
+                .parts = *this, .kept = *this, .stock = states.post.get(), .rain = &falling, .drops = airPlan.work.drops, .lens = effects.finish,
+                .resolved = EffectContext::Target{.view = picture, .second = past},
+                .over = EffectContext::Target{.view = picture},
+                .mapped = EffectContext::Target{.view = shown},
+                .linear = EffectContext::Lent{{linearImage}, DRAWING, READABLE},
+                .result = result,
+                .frame = EffectContext::Source{.resource = slot.upload},
+                .foreground = EffectContext::Source{.resource = slot.upload, .offset = fsr ? sizeof(frame) : 0},
+                .atmosphere = EffectContext::Source{atmosphere},
+                .prior = detail(1 - historyWrite),
+                .next = EffectContext::Lent{detail(historyWrite), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS},
+                .turn = [&](po::Turn to) {
+                    const bool linear = to == po::Turn::drawLinear || to == po::Turn::readLinear, draws = to == po::Turn::drawLinear || to == po::Turn::drawHistory;
+                    const auto rests = linear ? READABLE : READ;
+                    transition(list, linear ? *linearImage : feedback, draws ? rests : DRAWING, draws ? DRAWING : rests);
+                },
+                .upscale = [&](const EffectContext::Source& exposure) {
+                    if (delivery.resolve == mx::Resolve::spatial)
+                        return upPart->spatial(list, packet.upscale.render, packet.upscale.output, resolveFrame, picture, linear, exposure);
+                    const auto render = packet.upscale.render;
+                    currentSample = passes::temporal::Sample::from(glm::vec2(packet.view.jitter), render.width, render.height,
+                                                                  packet.view.eyeTime.w, frame.reserved[1].x);
+                    const auto c = passes::temporal::camera(currentSample, upscale->sample, packet.clipPlanes,
+                        packet.camera.halfExtent(), packet.upscalePhaseCount, reverse, packet.view.reset);
+                    unsent.upscaleTicket = upPart->encode(list, c, resolveFrame, picture, linear, exposure);
+                    // The result rests readable for every stage between frames. Existing
+                    // depth consumers below enter and leave pixel-read state.
+                    transition(list, feedback, READABLE, READ);
+                },
+                .thin = [&] {
+                    // The camera sources are dead. Reuse the full allocation for
+                    // the unjittered foreground and its independent depth/motion.
+                    bindings.lost(); // To the resolve of a vendor.
+                    mirrorMoves = false;
+                    if (states.reflectTable)
+                        bindings.table(states.reflectTable + 1, secondTable());
+                    if (fsr && states.upscaleCameras)
+                        states.upscaleCameras->begin(false);
+                    passes::scene::foreground(sceneView, thin, opaqueStats, strips);
+                },
+                .told = [&] {
+                    return po::resolveFrame(frame, lights.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{});
+                },
+                .own = [&] {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
-            if (revisit && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) && frame.temporal.x > 0) {
-                ID3D12DescriptorHeap* const heaps[] = {active.get()};
-                list.SetDescriptorHeaps(1, heaps);
-                const auto& settings = mapping.settings(outputSlot);
-                if (adaptive.revisit(list, settings, base, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite),
-                                     active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2),
-                                     {surface(*raster, HDR, offscreen).Get(), surface(*raster, MOTION, offscreen).Get(),
-                                      surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get(), &feedback}))
-                    return adaptive.show(list, settings, shown);
-            }
+                if (revisit && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) && frame.temporal.x > 0) {
+                    ID3D12DescriptorHeap* const heaps[] = {active.get()};
+                    list.SetDescriptorHeaps(1, heaps);
+                    const auto& settings = mapping.settings(outputSlot);
+                    if (adaptive.revisit(list, settings, base, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite),
+                                         active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2),
+                                         {surface(*raster, HDR, offscreen).Get(), surface(*raster, MOTION, offscreen).Get(),
+                                          surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get(), &feedback}))
+                        return adaptive.show(list, settings, shown), true;
+                }
 #endif
-            EffectContext::Recorder recorder(list, *effectContext);
-            mapping.record(*effectContext, recorder, outputSlot, {.view = shown});
-        });
+                    return false;
+                }});
         overlays.record(
             [&] {
                 d3d12::EffectContext::Recorder recorder(list, *effectContext);

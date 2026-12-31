@@ -33,17 +33,15 @@ class OutputPass {
     // After `prepare`.
     [[nodiscard]] const Image& picture(unsigned slot) const { return display.picture(slot); }
     [[nodiscard]] bool defocused() const { return blurred; }
-    // What lies over the linear picture, before the meter and the lens read it. The first one is for a pass of the caller,
-    // which has to be ready before the frame records.
-    [[nodiscard]] VkFramebuffer foreground(unsigned slot, VkRenderPass);
-    [[nodiscard]] EffectContext::Target over(unsigned slot) { return {layered, foreground(slot, layered)}; }
-    // The linear picture beside the history that this frame writes. `open` comes before the resolve that draws into them.
-    void open(VkCommandBuffer, unsigned slot);
+    // For what lies over the linear picture before the meter and the lens read it. Ask for it before the frame records.
+    [[nodiscard]] EffectContext::Target over(unsigned slot);
+    // The linear picture beside the history that this frame writes.
     [[nodiscard]] EffectContext::Target both(unsigned slot, unsigned write) const { return {linear, views.at(slot)->histories[write]}; }
     [[nodiscard]] EffectContext::Target alone(unsigned slot) const { return effects.target(display.picture(slot)); } // Without a history.
-    [[nodiscard]] EffectContext::Source state(unsigned slot) const { return display.state(effects, slot); }
-    void defocus(VkCommandBuffer, unsigned slot, unsigned write, const Finish&, const Image& feedback);
-    void map(VkCommandBuffer, unsigned slot, const HdrOutput*);
+    // For the display effects: all of the shown picture.
+    [[nodiscard]] EffectContext::Target all(unsigned slot, const HdrOutput* high) const {
+        return high ? EffectContext::Target{high->pass, high->frame} : EffectContext::Target{slot ? target : window, views.at(slot)->shown};
+    }
     void submitted() { display.submitted(); }
 
   private:

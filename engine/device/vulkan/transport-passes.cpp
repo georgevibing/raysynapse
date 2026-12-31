@@ -48,6 +48,7 @@
 #include "../passes/effect-steps.hpp"
 #include "../passes/front-steps.hpp"
 #include "../passes/page-steps.hpp"
+#include "../passes/picture-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/world-steps.hpp"
 #include "../passes/capture-steps.hpp"
@@ -998,7 +999,7 @@ passes::upscale::Status TransportPasses::prepareUpscale(unsigned slot, upscaling
         p.upscaling.fsr.create(p.shared(), tier);
     p.upscaling.ready = true, p.upscaling.sharpens |= fsr;
     const UpscaleLoans::Camera images{camera.scene.a, camera.scene.b, camera.scene.depth, camera.color, slot ? sampled : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
-    camera.upscale = std::make_unique<UpscalePart>(effect, p.upscaling, UpscaleLoans(p.context, effect, images, p.masks), true);
+    camera.upscale = std::make_unique<UpscalePart>(effect, p.upscaling, UpscaleLoans(p.context, effect, images, p.masks, p.timing), true);
     camera.upscale->use(scene);
     if (fsr)
         camera.upscale->prepare(render, displaySize, snapshot), camera.upscale->progress(budgetBytes);
@@ -1539,12 +1540,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (overlays.hud)
         p.prepareHud(*hud, geometry);
     const bool last = overlays.last;
-    const VkRenderPass overLinear = drops ? p.shared().over(hdr) : VK_NULL_HANDLE;
-    const VkFramebuffer mapped = drops ? p.finishing->foreground(view, overLinear) : VK_NULL_HANDLE;
     // What lies over the finished picture. The host's pass gets it alone, without the history beside it.
     const EffectContext::Target shown{high ? high->overlay : view ? p.feedOverlay : p.windowOverlay,
                                       high ? high->over : camera.overlayFrame},
-        resolved = foreground && linear ? p.finishing->over(view) : shown; // For the foreground, which the meter and the lens read.
+        over = linear && (foreground || drops || p.finishing->defocused()) ? p.finishing->over(view) : shown; // For what the meter and the lens see.
     p.constants[flight].write(&frame, sizeof(frame));
     const auto shadeThin = foreground && fsr ? p.thinForeground.get() : nullptr;
     if (shadeThin)
@@ -1998,104 +1997,61 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.studio->mark(cmd, StudioTimer::resolve);
 #endif
     const auto delivery = cameraWork.output(cameraInputs(), destination);
-    namespace rs = passes::resolve;
-    const auto into = delivery.linear ? rs::Into::linear : rs::Into::display;
-    const auto lends = [&](const Buffer& numbers, const Image& picture) {
-        const auto& effect = *p.effectContext;
-        rs::ResolvePass<EffectContext>::Inputs in{.frame = effect.source(numbers), .scene = effect.source(camera.scene.a),
-                                                  .motion = effect.source(camera.scene.b), .picture = effect.source(picture)};
-        if (p.atmosphere.view)
-            in.atmosphere = effect.source(p.atmosphere);
-        if (delivery.linear)
-            in.exposure = p.finishing->state(view);
-        return in;
+    const auto detail = [&](unsigned turn) {
+        return p.reconstructs() ? p.shared().source((camera.locks.bytes() ? camera.locks : p.fallbackLocks).fields[turn]) : EffectContext::Source{};
     };
     passes::temporal::Sample sample; // Of this frame, for the next one.
-    if (delivery.linear)
-        p.finishing->open(cmd, view);
-    const auto drawResolve = [&] {
-        if (fsr) {
-            p.timing.pass("FSR 3.1");
-            sample = passes::temporal::Sample::from(glm::vec2(frame.jitter), viewport.width, viewport.height, frame.eyeTime.w, frame.reserved[1].x);
-            const bool cut = !previous || packet.view.reset || !camera.last.color() || sample.seconds < camera.upscaled->seconds;
-            sharpened.ticket = upscale->encode(cmd, cameraConstants, passes::temporal::camera(sample, cut ? sample : *camera.upscaled, scale->clipPlanes,
-                                                                                      packet.camera.halfExtent(), scale->phase, p.reversed, cut));
-        }
-        if (upscale)
-            p.timing.pass(fsr ? render::ProfileName("Upscale finish") : render::ProfileName("Spatial upscale"));
-        else if (linear)
-            p.timing.pass("Resolve and output");
-        else if (temporal)
-            p.timing.pass("Temporal resolve");
-        else
-            p.timing.pass("Resolve");
-        if (temporal && camera.last.color()) {
-            // A queue fence protects descriptor reuse. Make the previous resolve's
-            // storage writes visible to this resolve as it exchanges the two fields.
-            VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            memory.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            memory.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &memory, 0, nullptr, 0, nullptr);
-        }
-        if (upscale) {
-            const auto ending = delivery.linear ? p.finishing->alone(view) : upscale->around.at.screen();
-            const auto exposure = delivery.linear ? p.finishing->state(view) : EffectContext::Source{};
-            if (fsr)
-                upscale->around.finish(cmd, cameraConstants, ending, delivery.linear, exposure);
-            else
-                upscale->around.spatial(cmd, cameraConstants, scale->render, {extent.width, extent.height}, ending, delivery.linear, exposure);
-            if (camera.filled[camera.write] || (copy && camera.copy->paired()))
-                clearSampled(cmd, camera.history[camera.write], 0);
-            return;
-        }
-        const EffectContext::Target resolving = delivery.linear
-                                                    ? p.finishing->both(view, camera.write)
-                                                    : EffectContext::Target{delivery.presents() ? p.outputPass : p.feedPass, camera.frames[camera.write]};
-        if (delivery.resolve == mx::Resolve::stock && !custom) {
-            auto in = lends(p.constants[flight], camera.history[1 - camera.write]);
-            EffectContext::Lent next;
-            if (p.reconstructs()) {
-                const auto& pair = camera.locks.bytes() ? camera.locks : p.fallbackLocks;
-                in.prior = p.effectContext->source(pair.fields[1 - camera.write]);
-                next.source = p.effectContext->source(pair.fields[camera.write]);
-            }
-            EffectContext::Recorder recorder(cmd);
-            p.post.record(*p.effectContext, recorder, view, camera.write, into, in, p.reconstructs() ? &next : nullptr, resolving,
-                          {extent.width, extent.height});
-        } else {
-            const auto& effect = p.shared();
-            EffectContext::Recorder recorder(cmd);
-            p.kept.hosted->record(p.shared(), recorder, camera.write,
-                                 po::resolveFrame(frame, light.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{}),
-                                 {effect.source(camera.scene.a), effect.source(camera.scene.b), effect.source(camera.history[1 - camera.write])},
-                                 field, resolving, {extent.width, extent.height});
-        }
-    };
-    const auto drawForeground = [&] {
-        // Reuse the two camera attachments at display size.
-        passes::scene::foreground(sceneView, p.thin.draws, stats ? &stats->opaque : nullptr, strips);
-        p.timing.pass("Depth-tested foreground");
-        EffectContext::Recorder recorder(cmd);
-        p.post.foreground(*p.effectContext, recorder, view, camera.write, into,
-                          lends(shadeThin ? shadeThin->constants : p.constants[flight], feedback), resolved, {extent.width, extent.height});
-    };
-    const auto drawDrops = [&] {
-        auto& effect = p.shared();
-        decltype(p.falling)::Loans loans{.frame = effect.source(p.constants[flight]), .lights = effect.source(*lights),
-                                         .air = effect.source(p.air.buffer()), .normals = {effect.source(p.sun->a)}};
-        if (p.pages) {
-            const auto [layers, serial] = p.pages->layers();
-            loans.pageTable = effect.source(p.pages->table(flight)), loans.pageDepth = {{.view = layers, .serial = serial}};
-        }
-        if (media.shares)
-            loans.sky = EffectContext::Lent{effect.source(*media.shares)};
-        EffectContext::Recorder recorder(cmd);
-        p.falling.drops(effect, recorder, view, camera.write, airPlan.work.drops, loans, {effect.source(feedback)}, {overLinear, mapped, extent},
-                        {extent.width, extent.height});
-    };
-    const auto drawFocus = [&] { p.finishing->defocus(cmd, view, camera.write, effects.finish, feedback); };
-    composition.record(drawResolve, drawForeground, drawDrops, drawFocus, [&] { p.finishing->map(cmd, view, high); });
+    po::picture(
+        sceneView,
+        po::Screen{
+            .steps = composition,
+            .way = {.turn = camera.write, .size = {extent.width, extent.height}, .resolve = delivery.resolve,
+                    .into = delivery.linear ? passes::resolve::Into::linear : passes::resolve::Into::display, .hosted = custom, .linear = delivery.linear,
+                    .detail = p.reconstructs()},
+            .parts = p, .kept = p.kept, .stock = &p.post, .rain = &p.falling, .drops = airPlan.work.drops, .lens = effects.finish,
+            .resolved = delivery.linear ? p.finishing->both(view, camera.write)
+                                        : EffectContext::Target{delivery.presents() ? p.outputPass : p.feedPass, camera.frames[camera.write]},
+            .over = over,
+            .mapped = delivery.linear ? p.finishing->all(view, high) : EffectContext::Target{},
+            .linear = EffectContext::Lent{delivery.linear ? p.shared().source(p.finishing->picture(view)) : EffectContext::Source{}},
+            .result = EffectContext::Lent{p.shared().source(feedback)},
+            .frame = cameraConstants,
+            .foreground = shadeThin ? p.shared().source(shadeThin->constants) : cameraConstants,
+            .atmosphere = p.atmosphere.view ? p.shared().source(p.atmosphere) : EffectContext::Source{},
+            .prior = detail(1 - camera.write),
+            .next = EffectContext::Lent{detail(camera.write)},
+            .turn = [&](po::Turn to) {
+                if (to != po::Turn::drawHistory || !temporal || !camera.last.color())
+                    return; // The render passes turn the pictures.
+                // A queue fence protects descriptor reuse. Make the previous resolve's
+                // storage writes visible to this resolve as it exchanges the two fields.
+                VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                memory.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+                memory.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &memory, 0, nullptr, 0, nullptr);
+            },
+            .upscale = [&](const EffectContext::Source& exposure) {
+                const auto ending = delivery.linear ? p.finishing->alone(view) : upscale->around.at.screen();
+                if (fsr) {
+                    sample = passes::temporal::Sample::from(glm::vec2(frame.jitter), viewport.width, viewport.height, frame.eyeTime.w, frame.reserved[1].x);
+                    const bool cut = !previous || packet.view.reset || !camera.last.color() || sample.seconds < camera.upscaled->seconds;
+                    sharpened.ticket = upscale->encode(cmd, cameraConstants, passes::temporal::camera(sample, cut ? sample : *camera.upscaled, scale->clipPlanes,
+                                                                                              packet.camera.halfExtent(), scale->phase, p.reversed, cut));
+                    upscale->around.finish(cmd, cameraConstants, ending, delivery.linear, exposure);
+                } else
+                    upscale->around.spatial(cmd, cameraConstants, scale->render, {extent.width, extent.height}, ending, delivery.linear, exposure);
+                if (camera.filled[camera.write] || (copy && camera.copy->paired()))
+                    clearSampled(cmd, camera.history[camera.write], 0);
+            },
+            .thin = [&] {
+                // Reuse the two camera attachments at display size.
+                passes::scene::foreground(sceneView, p.thin.draws, stats ? &stats->opaque : nullptr, strips);
+            },
+            .told = [&] {
+                return po::resolveFrame(frame, light.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{});
+            },
+            .own = [] { return false; }});
     // The outlines have passes of their own. The rest shares one, and only blends into the display, so the history stays clean.
     if (overlays.outline) {
         p.timing.pass("Outlines");

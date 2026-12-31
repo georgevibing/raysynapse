@@ -55,6 +55,7 @@ struct OpenSkyPart {
 
 struct WeatherPart {
     using Shared = gpu::passes::weather::Falling<EffectContext>;
+    using Loans = Shared::Loans;
     using Volume = gpu::passes::weather::AirVolume<EffectContext>;
     using Draws = std::function<void(const EffectContext::Marks&, const EffectContext::Source&)>;
 
@@ -67,7 +68,7 @@ struct WeatherPart {
     virtual void share(EffectContext& effects, Volume& air, unsigned slot, const gpu::detail::AirTable& table, const gpu::detail::WeatherWork& now,
                        const EffectContext::Source* sky, Shared::Mapped roof) = 0;
     virtual void drops(EffectContext& effects, EffectContext::Recorder& recorder, unsigned slot, unsigned turn, const gpu::detail::DropPlan& plan,
-                       const Shared::Loans& loans, const EffectContext::Lent& scene, const EffectContext::Target& target, gpu::rhi::Extent size) = 0;
+                       const Loans& loans, const EffectContext::Lent& scene, const EffectContext::Target& target, gpu::rhi::Extent size) = 0;
     virtual void background(EffectContext::Scene scene, bool reversed) const = 0;
     virtual void release(unsigned slot) = 0;
 };

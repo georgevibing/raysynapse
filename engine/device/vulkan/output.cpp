@@ -68,30 +68,10 @@ bool OutputPass::prepare(unsigned slot, const Effects& settings, detail::Constan
     return true;
 }
 
-VkFramebuffer OutputPass::foreground(unsigned slot, VkRenderPass pass) {
+EffectContext::Target OutputPass::over(unsigned slot) {
     auto& frame = views.at(slot)->foreground;
     if (!frame)
-        frame = framebuffer(context.device, pass, picture(slot).extent, std::array{picture(slot).view});
-    return frame;
-}
-
-void OutputPass::open(VkCommandBuffer cmd, unsigned slot) {
-    EffectContext::Recorder recorder(cmd);
-    display.open(recorder, slot);
-}
-
-void OutputPass::defocus(VkCommandBuffer cmd, unsigned slot, unsigned write, const Finish& lens, const Image& feedback) {
-    const auto& sharp = picture(slot);
-    EffectContext::Recorder recorder(cmd);
-    focus.record(effects, recorder, slot, write,
-                 detail::focusFrame(sharp.extent.width, sharp.extent.height, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
-                 {effects.source(sharp)}, {effects.source(feedback)}, over(slot));
-}
-
-void OutputPass::map(VkCommandBuffer cmd, unsigned slot, const HdrOutput* high) {
-    EffectContext::Recorder recorder(cmd);
-    const EffectContext::Target shown{high ? high->pass : slot ? target : window,
-                                      high ? high->frame : views.at(slot)->shown};
-    display.record(effects, recorder, slot, shown);
+        frame = framebuffer(context.device, layered, picture(slot).extent, std::array{picture(slot).view});
+    return {layered, frame};
 }
 } // namespace engine::gpu::vk

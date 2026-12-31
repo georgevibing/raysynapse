@@ -96,7 +96,7 @@ void checkOverlapPair(const Clock& clock, gpu::Pipeline& pipeline, render::Scene
     auto expectedFeed = expectedMain;
     expectedFeed.pixels = offscreen.width * offscreen.height;
     const std::initializer_list<std::string_view> expectedPasses{"Reflective shadow map", "Opaque",
-                                                                 "Transparent", "Resolve"};
+                                                                 "Transparent", "Temporal resolve"};
     const auto pair = [&](unsigned tick) {
         scene.nodes[1].local[3].x = .4f + .03f * float(tick);
         scene.updateWorld();
@@ -193,7 +193,7 @@ int main(int argc, char** argv) try {
         if (stats != expected)
             throw std::runtime_error("Incorrect Vulkan direct camera counts");
     };
-    check(clock, pipeline.adapter(), direct, {"Reflective shadow map", "Opaque", "Transparent", "Resolve"},
+    check(clock, pipeline.adapter(), direct, {"Reflective shadow map", "Opaque", "Transparent", "Temporal resolve"},
           true);
     const gpu::RenderTarget feed{config.width, config.height};
     pipeline.setTargets({&feed, 1});
@@ -204,7 +204,7 @@ int main(int argc, char** argv) try {
             throw std::runtime_error("Incorrect Vulkan target camera counts");
     };
     check(clock, pipeline.adapter(), compose,
-          {"Reflective shadow map", "Opaque", "Transparent", "Resolve", "Clear"}, true);
+          {"Reflective shadow map", "Opaque", "Transparent", "Temporal resolve", "Clear"}, true);
     checkOverlapPair(clock, pipeline, scene, config, view, effects, expected);
     std::printf("Forward, camera, composition and overlapped pair counters passed. %s\n",
                 clock.supported ? "Pass timestamps recorded." : "GPU clock unavailable. CPU counters only.");

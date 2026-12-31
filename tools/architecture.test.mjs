@@ -496,10 +496,11 @@ test('ARC-02/03/07: all three devices record the layered blur with the shared pa
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    assert.match(source, /\bfocus\.record\(/, 'The shared pass records nothing in ' + file);
+    assert.match(source, /\bfocus\.prepare\(/, 'The shared pass has no memory in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
+  assert.match(files.get('engine/device/passes/picture-steps.hpp'), /\bfocus\.record\(/, 'The way to the screen leaves out the lens');
   assert.ok(!violations(files).some(reason => reason.includes('layered blur')));
   const problems = violations(changed);
   for (const path of expected)
@@ -572,12 +573,14 @@ test('ARC-02/07: all three devices resolve the camera with the shared pass', () 
     const path = 'engine/device/' + file;
     const source = files.get(path);
     assert.match(source, holder, 'Missing shared pass in ' + file);
-    // A thin foreground goes over the resolved picture, after the scene has drawn it.
-    const resolves = source.search(/\bpost(?:\.|->)record\(/), draws = resolves + source.slice(resolves).search(/\bscene::foreground\(/), lays = source.search(/\bpost(?:\.|->)foreground\(/);
-    assert.ok(resolves > 0 && draws > resolves && lays > draws, 'The shared pass records nothing in ' + file);
+    assert.match(source, /po::picture\([^]*\.stock = &?(?:\w+\.)?post\b[^]*\.thin = \[&\] \{[^]*?scene::foreground\(/, 'The shared pass records nothing in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
+  // A thin foreground goes over the resolved picture, after the scene has drawn it.
+  const way = files.get('engine/device/passes/picture-steps.hpp');
+  const resolves = way.indexOf('stock->record('), draws = way.indexOf('on.thin()'), lays = way.indexOf('stock->foreground(');
+  assert.ok(resolves > 0 && draws > resolves && lays > draws, 'The way to the screen has another order');
   const refusal = 'resolve the camera and lay its thin foreground';
   assert.ok(!violations(files).some(reason => reason.includes(refusal)));
   const problems = violations(changed);
@@ -643,16 +646,19 @@ test('ARC-02/07: all three devices meter and show the picture with the shared pa
   assert.ok(files.has('engine/device/tests/passes/display-tests.cpp'));
   const changed = new Map(files);
   const expected = [];
-  for (const [file, name, legacy] of [
-    ['d3d12/transport.cpp', 'mapping', 'const Shader meter(directory / "output-meter.dxil");'],
-    ['webgpu/transport.cpp', 'mapping', 'const auto adapt = shader(directory, "output-adapt");'],
-    ['vulkan/output.cpp', 'display', 'const auto meter = load("output-meter");'],
+  // The resolve reads the exposure between the two.
+  const way = files.get('engine/device/passes/picture-steps.hpp');
+  const opens = way.indexOf('mapping.open('), resolves = way.indexOf('stock->record('), records = way.indexOf('mapping.record(');
+  assert.ok(opens > 0 && resolves > opens && records > resolves, 'The way to the screen has another order');
+  for (const file of ['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport-passes.cpp'])
+    assert.match(files.get('engine/device/' + file), /\bpo::picture\(\s*sceneView,/, 'The shared pass records nothing in ' + file);
+  for (const [file, legacy] of [
+    ['d3d12/transport.cpp', 'const Shader meter(directory / "output-meter.dxil");'],
+    ['webgpu/transport.cpp', 'const auto adapt = shader(directory, "output-adapt");'],
+    ['vulkan/output.cpp', 'const auto meter = load("output-meter");'],
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    // The resolve reads the exposure between the two.
-    const opens = source.indexOf(`${name}.open(`), records = source.indexOf(`${name}.record(`);
-    assert.ok(opens > 0 && records > opens, 'The shared pass records nothing in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }

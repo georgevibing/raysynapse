@@ -33,7 +33,7 @@ test('whatever draws surfaces behind the resolve says that its bindings are gone
   // The resolve of an upscaler or a vendor binds a heap and a root signature of its own, and does not note that where
   // the bindings of the scene look for it. draws-tests.cpp has the calls that follow.
   const check = text => {
-    const tail = text.slice(text.indexOf('const auto drawResolve = [&] {'));
+    const tail = text.slice(text.indexOf('po::picture('));
     const binds = [...tail.matchAll(/bindings\.bind\(|sceneView\.open\(|scene::foreground\(/g)];
     assert.equal(binds.length, 2, 'The thin foreground and the outlines');
     for (const { index } of binds) {
@@ -132,7 +132,8 @@ test('ordinary targets defer their budgeted pair until a temporal view while pro
   assert.match(prepare, /view\.prepareDetail\(passes::temporal::pairBytes\(shares\[target\],[^;]+historyPair\(bytes, true\)/);
   assert.match(body(transport, 'std::uint64_t Pipeline::targetStorage('), /targets\[index\]\.residentBytes\(\)/);
   assert.match(body(transport, 'bool configureViews('), /target\.temporal = std::move\(made\.targets\[i\]\.temporal\)/);
-  assert.match(transport, /const auto& fields = \(detailPair\.bytes \? detailPair : noDetail\)\.data;\s*in\.prior\.resource = fields\[1 - historyWrite\], next\.source\.resource = fields\[historyWrite\];/);
+  assert.match(transport, /const auto detail = [^;]*\(detailPair\.bytes \? detailPair : noDetail\)\.data\[of\]\.Get\(\)/);
+  assert.match(transport, /\.prior = detail\(1 - historyWrite\),\s*\.next = EffectContext::Lent\{detail\(historyWrite\), /);
 });
 
 test('spatial binding refusal retries on an edit while idle off frames skip preparation', () => {

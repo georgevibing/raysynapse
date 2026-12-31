@@ -36,12 +36,12 @@ struct UpscaleLoans {
         VkImageLayout rest; // Of that image.
     };
 
-    UpscaleLoans(Context& owner, EffectContext& shared, const Camera& camera, VkRenderPass marking)
-        : context(&owner), effects(&shared), masks(marking), scene{camera.color.view, camera.motion.view, camera.depth.view},
+    UpscaleLoans(Context& owner, EffectContext& shared, const Camera& camera, VkRenderPass marking, PassTimer& timer)
+        : context(&owner), effects(&shared), timing(&timer), masks(marking), scene{camera.color.view, camera.motion.view, camera.depth.view},
           shows(colorPass(owner.device, VK_FORMAT_UNDEFINED, camera.rest, camera.shown.format)),
           shown(framebuffer(owner.device, shows, camera.shown.extent, std::array{camera.shown.view})) {}
 
-    [[nodiscard]] EffectContext::Recorder recorder(VkCommandBuffer list) const { return EffectContext::Recorder(list); }
+    [[nodiscard]] EffectContext::Recorder recorder(VkCommandBuffer list) const { return EffectContext::Recorder(list, timing); }
     [[nodiscard]] Lent lent(passes::upscale::Resource, const EffectContext::Source& from, graph::State) const { return {from}; }
     [[nodiscard]] Lent lent(const EffectContext::Image& image, graph::State use) const {
         const bool stores = use.access == graph::Access::storageWrite;
@@ -68,6 +68,7 @@ struct UpscaleLoans {
 
     Context* context;
     EffectContext* effects;
+    PassTimer* timing;
     VkRenderPass masks;
     Framebuffer blended; // The camera with its mask, for that pass.
 

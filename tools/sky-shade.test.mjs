@@ -94,7 +94,8 @@ test('adaptive display is an opt-in with private scratch per eligible D3D12 view
   const host = read('d3d12/transport.cpp');
   assert.match(host, /adaptive\.acceptsTiles\(viewWidth, viewHeight\) && packet\.recoverEdges/);
   assert.match(host, /revisit && passes::temporal::Feedback::recoversEdges\(frame\.finishBloom\.w\) && frame\.temporal\.x > 0/);
-  assert.ok(host.indexOf('if (adaptive.revisit(') < host.indexOf('mapping.record('));
+  // Instead of the display program that all graphics APIs share.
+  assert.match(host, /\.own = \[&\] \{\s*#ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE\s[^#]*if \(adaptive\.revisit\([^#]*#endif\s*return false;/);
   const shader = read('shaders/adaptive-resolve.slang');
   assert.doesNotMatch(shader, /RWTexture|RayQuery/);
   assert.match(shader, /uint k=n\/50/);

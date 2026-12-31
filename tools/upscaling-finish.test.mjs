@@ -299,16 +299,12 @@ function webFinishOrder(shared, web, bridge, view = viewPart) {
   assert.match(input, /else if \(localBloom && effects\.finish\.coverageBloom\)/, 'coverage bloom keeps its stock fallback');
 
   assert.match(web, /v\.hdr = viewImage\(list\[Picture::light\]\);/, 'camera colour attachment keeps unchanged usage');
-  const encodeCall = 'upPart->encode(encoder, c, linear ? linearTarget : output, linear, resolveFrame,';
-  const resolveCall = '{.view = delivery.linear ? linearTarget : output, .keeps = false, .second = images.history[images.write].view},';
-  assert.match(web.slice(web.indexOf('camera.post.record(')), /^camera\.post\.record\([^;]*\{\.view = delivery\.linear \? linearTarget : output, /);
-  const dropsCall = 'falling->drops(shared(), recorder, outputSlot, images.write, airPlan.work.drops, loans, {{.view = feedback}}, {.view = linearTarget},';
-  const encodeAt = web.indexOf(encodeCall), resolveAt = web.indexOf(resolveCall), dropsAt = web.indexOf(dropsCall);
-  assert.ok(encodeAt > 0 && resolveAt > encodeAt && dropsAt > resolveAt && dropsAt < web.indexOf('mapping.record('),
-    'FSR finish must be encoded before drops on linearTarget, matching temporal resolve');
-  assert.match(web, /upPart->encode\(encoder, c, linear \? linearTarget : output, linear, resolveFrame, exposure\);/);
-  assert.match(web, /upPart->spatial\(encoder, packet\.upscale\.render, packet\.upscale\.output,\s*linear \? linearTarget : output, linear, resolveFrame, exposure\);/);
-  assert.match(web, /const auto exposure = linear \? mapping\.state\(\*effectContext, outputSlot\) : webgpu::EffectContext::Source\{\};/);
+  // The upscaler draws where the resolve does, and drops fall into the same picture. picture-steps-tests.cpp has their order.
+  assert.match(web, /const auto finished = linear \? linearTarget : output;/, 'the display effects read linearTarget');
+  assert.match(web, /\.resolved = EffectContext::Target\{\.view = finished, \.keeps = false, \.second = images\.history\[images\.write\]\.view\},\s*\.over = EffectContext::Target\{\.view = finished\},/,
+    'drops fall into linearTarget');
+  assert.match(web, /upPart->encode\(encoder, c, finished, linear, resolveFrame, exposure\);/);
+  assert.match(web, /upPart->spatial\(encoder, packet\.upscale\.render, packet\.upscale\.output, finished, linear, resolveFrame, exposure\)/);
   assert.doesNotMatch(web, /upPart->finish\(/, 'finish must stay inside encode, not run after drops');
 
   assert.match(view, /case Resource::exposure: return at\.lent\(one, exposure, use\);/);
@@ -323,10 +319,10 @@ function webFinishOrder(shared, web, bridge, view = viewPart) {
 test('WebGPU FSR encodes finish before drops on linearTarget, matching temporal resolve', () => {
   webFinishOrder(sharedTransport, webTransport, webBridge);
   assert.throws(() => webFinishOrder(sharedTransport,
-    webTransport.replace('delivery.linear ? linearTarget : output', 'delivery.linear ? output : linearTarget'),
+    webTransport.replace('finished = linear ? linearTarget : output', 'finished = linear ? output : linearTarget'),
     webBridge), /linearTarget/);
   assert.throws(() => webFinishOrder(sharedTransport,
-    webTransport.replace('loans, {{.view = feedback}}, {.view = linearTarget},', 'loans, {{.view = feedback}}, {.view = images.hdr.view},'), webBridge), /linearTarget/);
+    webTransport.replace('.over = EffectContext::Target{.view = finished}', '.over = EffectContext::Target{.view = images.hdr.view}'), webBridge), /linearTarget/);
   assert.throws(() => webFinishOrder(sharedTransport, webTransport, webBridge,
     viewPart.replace('around.finish(to, frame, into, linear, exposure);', '')), /immediately after FSR/);
   assert.throws(() => webFinishOrder(sharedTransport, webTransport, webBridge,

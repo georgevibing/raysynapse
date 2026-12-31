@@ -167,8 +167,8 @@
   {
     "name": "Exposure, display and overlays",
     "native": "Swapchain formats and HDR colour spaces are native. On Vulkan a camera also has render passes and framebuffers around the display, and Direct3D 12 can build an adaptive resolve that is off.",
-    "owner": ["engine/device/passes/output.hpp", "engine/device/passes/display.hpp", "engine/device/passes/hud.hpp", "engine/device/passes/debug-draw.hpp", "engine/device/hud.hpp", "engine/device/last-pass.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/output-tests.cpp", "engine/device/hud-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/vulkan/debug-tests.cpp"],
+    "owner": ["engine/device/passes/output.hpp", "engine/device/passes/picture-steps.hpp", "engine/device/passes/display.hpp", "engine/device/passes/hud.hpp", "engine/device/passes/debug-draw.hpp", "engine/device/hud.hpp", "engine/device/last-pass.hpp"],
+    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/picture-steps-tests.cpp", "engine/device/tests/passes/display-tests.cpp", "engine/device/output-tests.cpp", "engine/device/hud-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/vulkan/debug-tests.cpp"],
     "review": "A new display format, overlay or field in the callback for a host.",
     "files": [
       "d3d12/adaptive-resolve.hpp", "d3d12/overlay.hpp"
