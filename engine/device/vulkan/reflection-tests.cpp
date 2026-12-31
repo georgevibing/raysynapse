@@ -185,8 +185,8 @@ void wetHistory(const gpu::Config& config, const fs::path& output) {
 }
 
 // A mirror in the floor, drawn from clusters, behind a low wall. The eye rises over the wall between two frames. The first
-// one that shows the mirror has to show the marker in it.
-void appears(const gpu::Config& config, const fs::path& output) {
+// one that shows the mirror has to show the marker in it. Without `mirror` nothing reflects, and the wall alone decides.
+void appears(const gpu::Config& config, const fs::path& output, bool mirror) {
     auto scene = gpu::test::markerOverFloor();
     const glm::vec3 middle{-.52f, -.55f, .35f};
     constexpr float half = .3f;
@@ -211,13 +211,13 @@ void appears(const gpu::Config& config, const fs::path& output) {
                             .pageSize = 256,
                             .virtualGeometry = 8,
                             .occlusionCulling = false,
-                            .screenReflections = true,
+                            .screenReflections = mirror,
                             .sunCache = false,
-                            .reflectionPlanes = {&floor, 1}});
+                            .reflectionPlanes = {&floor, mirror ? 1u : 0u}});
     pipeline.setSunCascades(1, 5);
     auto view = gpu::test::camera(config);
     const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
-    gpu::Effects effects{.indirect = 0, .feedback = 0, .reflections = 1, .shadows = false};
+    gpu::Effects effects{.indirect = 0, .feedback = 0, .reflections = mirror ? 1.f : 0.f, .shadows = false};
     effects.screenReflections.quality = gpu::ReflectionQuality::high;
     struct Tile : engine::render::ScenePolicy {
         void configure(unsigned id, const engine::render::Material&, engine::render::DrawStyle& style) const {
@@ -233,16 +233,25 @@ void appears(const gpu::Config& config, const fs::path& output) {
         const auto state = pipeline.reflectionState();
         const auto g = pipeline.virtualGeometry();
         std::printf("Mirror of clusters %s: %s, %u draws, %u clusters\n", name, gpu::reflectionName(state.technique), g.draws, g.clusters);
-        if (state.technique != Technique::planar || g.technique != gpu::GeometryTechnique::clusters || g.draws != 1 ||
+        if (state.technique != (mirror ? Technique::planar : Technique::off) || g.technique != gpu::GeometryTechnique::clusters || g.draws != 1 ||
             (frames > 1 && g.clusters != shown))
             throw std::runtime_error(std::string("Unexpected mirror of clusters ") + name + " " + g.reason + g.error);
         pipeline.capture(output / ("reflection-clusters-" + std::string(name) + ".png"));
     };
-    draw("behind", 8, 0);
-    view.camera.eye = {0, 1, 3};
-    view.camera.forward = glm::normalize(middle - view.camera.eye);
-    draw("appear", 1, 1);
-    draw("stay", 8, 1);
+#ifdef ENGINE_VULKAN
+    // With Quality::screenReflections Vulkan never tests clusters against the depth of a view, so it also draws those that
+    // the wall hides. Its capture comes before that depth and would miss them in the first frame that shows them.
+    const unsigned hidden = mirror ? 1 : 0;
+#else
+    const unsigned hidden = 0;
+#endif
+    draw(mirror ? "behind" : "covered", 8, hidden);
+    if (mirror) {
+        view.camera.eye = {0, 1, 3};
+        view.camera.forward = glm::normalize(middle - view.camera.eye);
+        draw("appear", 1, 1);
+        draw("stay", 8, 1);
+    }
     gpu::clusters::Second::rest = usual;
 }
 } // namespace
@@ -254,7 +263,8 @@ int main(int argc, char** argv) try {
         retry(config, argv[2], samples);
     }
     wetHistory(config, argv[2]);
-    appears(config, argv[2]);
+    appears(config, argv[2], false);
+    appears(config, argv[2], true);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "Screen reflections: %s\n", e.what());

@@ -1408,6 +1408,17 @@ function reflections(load) {
   for (const name of ['mirror', 'screen', 'dry']) checkMirror(load('reflection-wet-history-' + name), -1, -1);
   if (!compare(load('reflection-wet-history-screen'), load('reflection-wet-history-dry'), 255))
     throw new Error('Wet and dry reflections with history are identical');
+  // The camera looks at the middle of a mirror drawn from clusters, where the marker shows.
+  for (const name of ['appear', 'stay']) {
+    const { path, width, height, data } = load('reflection-clusters-' + name);
+    let lit = 0;
+    for (let y = height / 2 - 8; y < height / 2 + 8; ++y)
+      for (let x = width / 2 - 8; x < width / 2 + 8; ++x) {
+        const i = 4 * (y * width + x);
+        if (data[i] > 80 && data[i + 1] < 5 && data[i + 2] < 5) ++lit;
+      }
+    if (lit < 200) throw new Error(`${path} does not show the marker in the mirror, ${lit} lit pixels of 256`);
+  }
 }
 
 function upscalePlanar(load) {
