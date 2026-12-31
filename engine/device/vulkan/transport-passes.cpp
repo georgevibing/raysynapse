@@ -2011,6 +2011,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         return in;
     };
     passes::temporal::Sample sample; // Of this frame, for the next one.
+    if (delivery.linear)
+        p.finishing->open(cmd, view);
     const auto drawResolve = [&] {
         if (fsr) {
             p.timing.pass("FSR 3.1");
@@ -2036,8 +2038,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &memory, 0, nullptr, 0, nullptr);
         }
-        if (delivery.linear)
-            p.finishing->open(cmd, view);
         if (upscale) {
             const auto ending = delivery.linear ? p.finishing->alone(view) : upscale->around.at.screen();
             const auto exposure = delivery.linear ? p.finishing->state(view) : EffectContext::Source{};
