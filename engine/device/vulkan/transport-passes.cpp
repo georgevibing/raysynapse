@@ -1351,7 +1351,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
     };
     const bool needsFullWait = studioBench || !geometry.skin.ranges().empty() || req.hasTrace ||
                                (p.rays && p.rays->ready() && req.rayShadowsEnabled) ||
-                               req.enlarged || (p.falling.ready() && req.hasDrops) || req.hasDebug ||
+                               req.enlarged || (p.falling.ready() && req.hasDrops) ||
                                req.hasExtension || req.hasLastPass ||
                                (geometry.pictures && geometry.pictures->needsInit());
     if (needsFullWait) {

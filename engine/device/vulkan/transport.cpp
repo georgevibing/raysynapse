@@ -508,7 +508,6 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
             .enlarged = enlarged,
             .hasDrops = packet.weather.drops.count != 0,
             .hasShelter = packet.weather.shelter != nullptr,
-            .hasDebug = packet.debug.active(),
             .hasExtension = hasExtension,
             .hasLastPass = directView && effects.lastPass != nullptr,
             .openSkyEnabled = effects.openSky.enabled(),
