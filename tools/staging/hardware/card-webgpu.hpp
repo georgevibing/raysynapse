@@ -8,7 +8,7 @@ struct Card : private engine::webgpu::ScenePass {
     using Gpu = engine::webgpu::EffectContext;
     Card() : ScenePass(nothing(), "#surface", 16),
              gpu(ScenePass::gpu, [this](const char* file) { return shader("/shaders", file); },
-                 [this](const engine::webgpu::Program& program, bool over, bool later) { return pipeline(program, over, false, later, nullptr, later); }) {
+                 [this](const engine::webgpu::Program& program, bool later) { return pipeline(program, later, nullptr, later); }) {
         wgpu::AdapterInfo info;
         if (ScenePass::gpu.GetAdapterInfo(&info) != wgpu::Status::Success)
             throw std::runtime_error("WebGPU adapter information unavailable");

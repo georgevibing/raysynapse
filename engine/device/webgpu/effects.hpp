@@ -43,7 +43,7 @@ class EffectContext {
     static constexpr unsigned flights = 2;
     using Modules = std::function<wgpu::ShaderModule(const char* file)>;
     // With `later` the program compiles in the background, otherwise when it first draws. It says itself whether it is `behind`.
-    using Screens = std::function<Prepared(const Program&, bool over, bool later)>;
+    using Screens = std::function<Prepared(const Program&, bool later)>;
     struct Kernel {
         // The browser fills it later, and may do so after the kernel is gone.
         struct Program {
@@ -403,16 +403,18 @@ class EffectContext {
     [[nodiscard]] Kernel screen(const gpu::rhi::ScreenDesc& desc) {
         auto [made, shape] = layout(desc, desc.corners ? BOTH : FRAGMENT);
         const bool two = desc.second != gpu::rhi::Format::none;
-        const std::array formats{desc.target == gpu::rhi::Format::none ? wgpu::TextureFormat::Undefined : native(desc.target),
-                                 two ? native(desc.second) : wgpu::TextureFormat::Undefined};
+        std::vector formats{desc.target == gpu::rhi::Format::none ? wgpu::TextureFormat::Undefined : native(desc.target)};
+        if (two)
+            formats.push_back(native(desc.second));
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
-        Program program{shape, vs, ps, std::span(formats).first(two ? 2 : 1), desc.vertexEntry, desc.pixelEntry, true};
+        Program program{shape, vs, ps, std::move(formats), desc.vertexEntry, desc.pixelEntry, true};
         using enum gpu::rhi::Blend;
+        program.transparent = desc.blend != none && desc.blend != light;
         program.layer = desc.blend == layer, program.stack = desc.blend == stack;
         program.most = desc.blend == most, program.light = desc.blend == light, program.through = desc.blend == through;
         program.strip = desc.strip, program.behind = desc.behind;
         program.samples = desc.samples; // A target says whether its pass clears, so `clears` and `keeps` need nothing here.
-        made.drawn = screens(program, desc.blend != none && desc.blend != light, desc.later);
+        made.drawn = screens(program, desc.later);
         made.later = desc.later;
         return std::move(made);
     }

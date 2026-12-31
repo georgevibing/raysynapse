@@ -49,7 +49,7 @@ struct SurfaceMaterial {
     bool doubleSided;
     wgpu::BindGroup lobes; // Quality::lobes: packed or independent maps, group 2.
 };
-struct Recipe;
+struct Program;
 // A render pipeline the browser compiles in the background, so the page keeps running and
 // several compile at once. Reading one that is not ready compiles it at that moment, which
 // holds the page until it is done. ScenePass::compiling() counts those still on their way.
@@ -100,7 +100,7 @@ class Prepared {
         std::vector<std::function<void()>> then; // Programs that wait for this one: its twin, or the next version.
         bool done = false;                       // The browser answered.
         std::string refused;                     // Why the driver takes no such program, once it said so.
-        std::shared_ptr<const Recipe> recipe;    // How it was made, for ScenePass::layered.
+        std::shared_ptr<const Program> recipe;   // How it was made, for ScenePass::layered.
         std::map<unsigned, std::shared_ptr<Prepared>> layers; // By their parts.
         std::shared_ptr<Prepared> upscale; // Optional camera-only mip bias; absent unless explicitly prepared.
         std::weak_ptr<Doze> doze; // That holds this, and the ScenePass holds that.
@@ -210,22 +210,16 @@ class Versions {
 };
 using render::MaterialMaps;
 
-struct DepthBias {
-    int32_t constant = 0;
-    float slopeScale = 0, clamp = 0;
-};
-
 // Empty color formats select a depth-only pass. A blended pass composites
 // into the first attachment and preserves all secondary attachments.
+// It owns its parts, because it may compile later or in another version.
 struct Program {
-    const wgpu::PipelineLayout& layout;
-    const wgpu::ShaderModule& vertex;
-    const wgpu::ShaderModule& fragment;
-    std::span<const wgpu::TextureFormat> colors;
-    const char* vs = "vsMain";
-    const char* ps = "psMain";
+    wgpu::PipelineLayout layout;
+    wgpu::ShaderModule vertex, fragment;
+    std::vector<wgpu::TextureFormat> colors;
+    std::string vs = "vsMain", ps = "psMain";
     bool fullscreen = false;
-    DepthBias bias{};
+    bool transparent = false, bothSides = false; // Set by ScenePass::pipelines and its kin.
     bool invalidateMotion = false;
     unsigned samples = 1;
     bool reversed = false;
@@ -248,6 +242,10 @@ struct Program {
     bool stack = false;      // As `layer`, and the target adds up the alpha.
     bool through = false;    // Of a blended one: its alpha is what it leaves of both, and a second target adds up.
     bool behind = false;     // Compiles after the programs of the first picture. Whoever draws with it asks first whether it is there.
+    // Whether it shades surfaces for the camera. The reflection pass records them for itself.
+    [[nodiscard]] bool camera() const {
+        return ps == "psScene" && !countLayers && (parts == ~0u || !(parts & gpu::detail::PART_SURFACE));
+    }
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);
@@ -385,8 +383,7 @@ class ScenePass {
     // `after` starts the compiler only when that program is ready. The browser then finds the shared
     // shader in its cache. Without `counted` it starts when nothing that counts is on its way, one at a time.
     // Without `begin` it starts at Prepared::want().
-    Prepared pipeline(const Program& program, bool blend = false, bool bothSides = false, bool counted = true,
-                      const Prepared* after = nullptr, bool begin = true) const;
+    Prepared pipeline(const Program& program, bool counted = true, const Prepared* after = nullptr, bool begin = true) const;
     using Counted = std::array<bool, 2>; // One-sided and two-sided.
     Sides pipelines(const Program& program, bool blend = false, Counted counted = {true, true}, const Prepared* after = nullptr) const;
     // Another version of a program that can already draw, for the given sides. compiling() leaves it out.
@@ -536,7 +533,7 @@ class ScenePass {
     const Prepared* startCamera(const std::shared_ptr<Prepared::State>& state, bool urgent) const;
     const Prepared& cameraProgram(const Prepared& program) const;
     void compileNow(const Prepared& program) const;
-    Prepared single(const Program& program, bool blend, bool bothSides, bool counted, const Prepared* after, bool begin) const;
+    Prepared single(const Program& program, bool counted, const Prepared* after, bool begin) const;
     std::shared_ptr<unsigned> pending = std::make_shared<unsigned>(0);
     std::vector<Prepared>* rasterPrograms = nullptr; // Constructor scope only; no borrowed caller data.
     std::shared_ptr<Refusals> refusals = std::make_shared<Refusals>();

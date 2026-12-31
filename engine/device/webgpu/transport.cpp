@@ -363,7 +363,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     bool lastContact = false;
     unsigned lastContactLamps = 0;
     // What the scene draws for it: the picture, its motion, the light and the colour of the surface.
-    static constexpr std::array scatterTargets{webgpu::HDR, webgpu::HDR, webgpu::HDR, wgpu::TextureFormat::RGBA8Unorm};
+    static inline const std::vector scatterTargets{webgpu::HDR, webgpu::HDR, webgpu::HDR, wgpu::TextureFormat::RGBA8Unorm};
     Sides scattering;            // Lobed surfaces that keep their light apart. For packed maps only.
     std::optional<Versions> scatteringFront; // The same without what a frame does not use.
     ScatterMode lastScatter = ScatterMode::none;
@@ -412,8 +412,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                    // The programs for an upscaled camera load as a group of their own.
                                    const std::string_view name = file;
                                    return shader(name.starts_with("upscale-") || name.starts_with("fsr31-") ? shaderDirectory / "upscaling" : shaderDirectory, file);
-                               }, [this](const Program& program, bool over, bool later) {
-                                   return pipeline(program, over, false, later && !program.behind, nullptr, later);
+                               }, [this](const Program& program, bool later) {
+                                   return pipeline(program, later && !program.behind, nullptr, later);
                                });
     }
     webgpu::PassTimer timing{gpu};
@@ -676,7 +676,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 name.insert(0, quality.atmosphere ? "atmosphere-" : "physical-");
             return cameraPixel ? scenePixel(quality, std::move(name)) : shader(shaderDirectory, name.c_str());
         };
-        constexpr std::array outputs{HDR, HDR};
+        const std::vector outputs{HDR, HDR};
         lightStates = pipelines({pipelineLayout({lightLayout, materialLayout}), load("light-vs"),
                                  load("light-ps"), outputs, "vsLight", "psLight"});
         const auto shaders = pipelineLayout({sceneLayout, materialLayout});
@@ -697,8 +697,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         program.samples = camera.samples;
         reverse = quality.reversedDepth;
         onlyCounted = quality.fixedMaterials;
+        repeatable = cfg.repeatable;
         program.reversed = reverse;
-        // The program borrows its parts, so each version keeps its own.
         // The draws of the scene say which programs the first frame can need. The others compile afterwards.
         // A triangle with its corners in one point shows nothing. A stage holds such draws for later
         // models. A scene with no other draws says nothing about what will come, so every program counts.
@@ -720,23 +720,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         };
         // A program with the same shaders waits for this one, so that the browser compiles them once.
         const auto lead = [](const Sides& sides, Counted counted) { return &sides[counted[0] ? 0 : 1]; };
-        // Without `counted` there is no whole program. See Versions::ready.
-        const auto versions = [&](const Program& of, std::optional<Counted> counted, const Prepared* after = nullptr) {
-            return Versions([this, counted, after, layout = of.layout, vertex = of.vertex, pixel = of.fragment, samples = of.samples,
-                             reversed = of.reversed, afterDepth = of.afterDepth, baked = of.bakedLight](unsigned parts, Versions::Drawn drawn) {
-                static constexpr std::array colours{HDR, HDR};
-                Program version{layout, vertex, pixel, colours, "vsScene", "psScene"};
-                version.samples = samples;
-                version.reversed = reversed;
-                version.afterDepth = afterDepth;
-                version.bakedLight = baked;
-                if (parts != detail::PART_ALL)
-                    version.parts = parts;
-                else if (counted) // Asked for by the constructor alone, so `after` is alive.
-                    return pipelines(version, false, *counted, after);
-                return spare(version, drawn);
-            }, cfg.repeatable, counted.has_value());
-        };
         const auto prepare = [&](auto create) {
             create(camera);
             if (spareCamera) {
@@ -762,7 +745,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const std::string_view vendor(info.vendor);
         tiled = vendor == "apple";
         measured = tiled || vendor == "nvidia";
-        repeatable = cfg.repeatable;
         wgpu::ShaderModule depthPixel;
         // Light points need the depth first on every GPU. So does the reflection pass, which draws only
         // the surfaces that can reflect behind it. So do clusters, which may come with a later model, and
@@ -1887,8 +1869,21 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         boundLobes = std::move(wanted);
     }
 
+    // `whole` in the versions that leave out what a frame does not use. The browser compiles them when a frame asks for them.
+    // Without `counted` there is no whole program to stand in. See Versions::ready.
+    Versions versions(const Program& whole, std::optional<Counted> counted = {}, const Prepared* after = nullptr) const {
+        return Versions([this, whole, counted, after](unsigned parts, Versions::Drawn drawn) {
+            auto version = whole;
+            if (parts != detail::PART_ALL)
+                version.parts = parts;
+            else if (counted) // Asked for by the constructor alone, so `after` is alive.
+                return pipelines(version, false, *counted, after);
+            return spare(version, drawn);
+        }, repeatable, counted.has_value());
+    }
+
     template <class Used>
-    void createLobes(const Quality& quality, const wgpu::ShaderModule& vs, std::span<const wgpu::TextureFormat> outputs, Used&& used) {
+    void createLobes(const Quality& quality, const wgpu::ShaderModule& vs, const std::vector<wgpu::TextureFormat>& outputs, Used&& used) {
         // Reserve both paths up front. Both bind six maps. Count the copy in group 0 too: with shadow pages these are 16, all
         // that a browser gives a stage. So a camera program has no room for another texture. tools/sky-bindings.test.mjs counts.
         lobeLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3), sampled(4), sampled(5)});
@@ -1908,24 +1903,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                         std::to_string(limits.maxStorageBuffersPerShaderStage) + " and " +
                                         std::to_string(limits.maxBindGroups));
         const std::string pass = quality.shadowPages ? detail::pageProgram(quality) : "scene";
-        // A program without the parts that a frame does not use, for surfaces whose depth went first. The
-        // browser compiles it when a frame asks for it. The whole program draws until then.
-        const auto behindDepth = [&](const Program& of, bool shades) {
-            return Versions([this, shades, layout = of.layout, vertex = of.vertex, pixel = of.fragment,
-                             samples = of.samples, reversed = of.reversed, baked = of.bakedLight](unsigned parts, Versions::Drawn drawn) {
-                static constexpr std::array two{HDR, HDR};
-                const std::span<const wgpu::TextureFormat> colours =
-                    shades ? std::span<const wgpu::TextureFormat>(two) : scatterTargets;
-                Program version{layout, vertex, pixel, colours, "vsScene", "psScene"};
-                version.samples = samples;
-                version.reversed = reversed;
-                version.bakedLight = baked;
-                version.afterDepth = shades;
-                if (parts != detail::PART_ALL)
-                    version.parts = parts;
-                return spare(version, drawn);
-            }, repeatable, false);
-        };
         // Its sun map and shadow page programs thin out the shadow of a transmissive surface.
         lobeProgram = int(hosts.size());
         auto& set = hosts.emplace_back();
@@ -1953,7 +1930,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }
             // The stock depth programs serve lobed surfaces too: same vertices, same alpha test. Those of a host
             // shader have the depth program of that shader.
-            states.front.emplace(behindDepth(material, true));
+            auto after = material;
+            after.afterDepth = true;
+            states.front.emplace(versions(after));
             material.emitterPass = true;
             states.blended = pipelines(material, true, blended);
         };
@@ -1985,7 +1964,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             apart.reversed = reverse;
             apart.samples = camera.samples;
             scattering = pipelines(apart);
-            scatteringFront.emplace(behindDepth(apart, false));
+            scatteringFront.emplace(versions(apart));
             scatter.create(shared(), po::viewSlots, camera.samples);
         }
         bindLobes();

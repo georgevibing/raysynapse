@@ -45,29 +45,24 @@ test('only optional blended camera pipelines add max-combined masks and retain o
   assert.match(source, /transparent && program\.upscaleBlend && i == 2\)\s+colors\[i\]\.blend = &masks/);
   assert.match(source, /else if \(transparent && i != 0\)\s+colors\[i\]\.writeMask = ColorWriteMask::None/);
   assert.match(source, /held\.modules\[recipe\.transparent \? 1 : 0\]/, 'opaque and blend modules never share an output layout');
-  assert.match(source, /pipeline\(biasedRecipe\.program\(recipe\.parts\), recipe\.transparent/);
+  assert.match(source, /pipeline\(biasedRecipe, false\)/);
   const staging = read('engine/device/compile.cmake');
   assert.match(staging, /entry STREQUAL "psScene" AND NOT "-DSCATTER=1" IN_LIST ARGN/);
   assert.match(staging, /_engine_camera_profile\(UPSCALE_BLEND upscale-camera-blend- -DUPSCALE_CAMERA=1 -DUPSCALE_BLEND=1\)/);
   assert.match(read('engine/device/stage.cmake'), /_engine_camera_variants\(UPSCALE_BLEND \$\{blendGroup\} \$\{blended\}\)/);
 });
 
-test('a browser program that compiles later keeps every setting of Program', () => {
-  const settings = read('engine/device/webgpu/scene-pass.hpp').match(/struct Program \{([\s\S]*?)\n\};/)[1]
-    .split('\n').map(line => line.match(/(\w+)(?: = [^;]+|\{\})?;/)?.[1]).filter(Boolean);
-  assert.ok(settings.length > 20 && settings.includes('layer') && settings.includes('bias'), settings.join(' '));
+test('a browser program that compiles later owns its parts', () => {
   const check = source => {
-    const recipe = source.match(/struct Recipe \{([\s\S]*?)\n\};/)[1];
-    const back = recipe.match(/return \{([\s\S]*?)\};/)[1].split(',').map(value => value.trim().replace('.c_str()', ''));
-    // `with` stands for `parts`, which a camera program chooses when it starts.
-    assert.deepEqual(back.map(name => name === 'with' ? 'parts' : name), settings);
-    for (const name of settings)
-      assert.match(recipe, new RegExp(`\\b${name}\\(of\\.${name}\\b`), `Recipe forgets ${name}`);
+    const parts = source.match(/struct Program \{([\s\S]*?)\n\};/)[1].split('\n')
+      .filter(line => /;/.test(line) && !/^\s*(\/\/|return|\[\[)/.test(line)).map(line => line.replace(/\/\/.*/, ''));
+    assert.ok(parts.length > 20 && parts.some(line => line.includes('fragment')), parts.join(' '));
+    for (const line of parts) assert.doesNotMatch(line, /[&*]|span|string_view/, 'Program borrows a part');
   };
-  const source = read('engine/device/webgpu/scene-pass.cpp');
+  const source = read('engine/device/webgpu/scene-pass.hpp');
   check(source);
-  assert.throws(() => check(source.replace(', layer(of.layer)', '')), /Recipe forgets layer/);
-  assert.throws(() => check(source.replace(`, ${settings.at(-1)}};`, '};')), assert.AssertionError);
+  assert.throws(() => check(source.replace('wgpu::PipelineLayout layout;', 'const wgpu::PipelineLayout& layout;')), /borrows/);
+  assert.throws(() => check(source.replace('std::string vs = "vsMain"', 'const char* vs = "vsMain"')), /borrows/);
 });
 
 test('main upscaling preserves receiver motion without changing traced glass or virtual-camera history', () => {

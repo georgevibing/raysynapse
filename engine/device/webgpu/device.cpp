@@ -55,8 +55,7 @@ struct ForwardAdapter : MapScene {
         resources = group(frameLayout, {bind(0, frame), bind(1, instances), bind(2, wrap)});
         const auto vs = shader(shaderDirectory, "forward-vs"), ps = shader(shaderDirectory, "forward-ps");
         sceneLayout = pipelineLayout({frameLayout, materialLayout});
-        constexpr std::array targets{OUTPUT};
-        const Program program{sceneLayout, vs, ps, targets};
+        const Program program{sceneLayout, vs, ps, {OUTPUT}};
         opaque = pipelines(program);
         transparent = pipelines(program, true);
         bound = render::bindMaterials(scene);
@@ -67,7 +66,7 @@ struct ForwardAdapter : MapScene {
 
     [[nodiscard]] Gpu effects() {
         return Gpu(gpu, [this](const char* file) { return shader(shaderDirectory, file); },
-                   [this](const Program& program, bool over, bool later) { return pipeline(program, over, false, later, nullptr, later); });
+                   [this](const Program& program, bool later) { return pipeline(program, later, nullptr, later); });
     }
     [[nodiscard]] bool culls(std::size_t draws) const { return CullPass::available(gpu, draws); }
     [[nodiscard]] static std::uint64_t id(const auto& native) { return reinterpret_cast<std::uintptr_t>(native.Get()); }
