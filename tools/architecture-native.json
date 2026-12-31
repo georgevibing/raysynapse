@@ -135,6 +135,11 @@
   "engine/device/d3d12/overlay.hpp": {
     "UploadRing::allocate": "GetGPUVirtualAddress Map"
   },
+  "engine/device/d3d12/page-view.hpp": {
+    "PageView::copy": "CopyTextureRegion",
+    "PageView::open": "ClearDepthStencilView OMSetRenderTargets",
+    "PageView::turn": "ResourceBarrier"
+  },
   "engine/device/d3d12/particles.cpp": {
     "ParticleBatch::State::readable": "As*2 GetDesc GetDevice GetHeapProperties",
     "ParticleBatch::State::send": "Close Reset*2",
@@ -217,7 +222,6 @@
     "Pipeline::Impl::colorViews": "CreateRenderTargetView CreateShaderResourceView",
     "Pipeline::Impl::configureTargets": "CreateShaderResourceView",
     "Pipeline::Impl::configureViews": "GetResourceAllocationInfo",
-    "Pipeline::Impl::copyPages": "CopyTextureRegion ResourceBarrier",
     "Pipeline::Impl::edit": "CreateShaderResourceView",
     "Pipeline::Impl::giveUp": "Close",
     "Pipeline::Impl::historyPair": "GetDesc GetResourceAllocationInfo",
@@ -229,7 +233,7 @@
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*7 SetDescriptorHeaps",
+    "Pipeline::Impl::record": "ClearDepthStencilView*2 ClearRenderTargetView*3 CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*6 SetDescriptorHeaps",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::restoreStock": "CreateRenderTargetView",

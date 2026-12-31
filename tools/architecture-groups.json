@@ -87,7 +87,7 @@
     "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/page-steps-tests.cpp", "engine/device/vulkan/page-tests.cpp"],
     "review": "A new page format or page order.",
     "files": [
-      "vulkan/pages.cpp"
+      "vulkan/pages.cpp", "d3d12/page-view.hpp"
     ]
   },
   {

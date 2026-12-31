@@ -29,7 +29,7 @@ endforeach()
 install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|(input|save)/web$|navigation/recast$" EXCLUDE
         REGEX "device/(rhi|graph|passes|tests)(/|$)|device/pipeline-calls[.]hpp$" EXCLUDE
-        REGEX "device/(d3d12|webgpu|vulkan)/(effects|draws|clusters|scene-view)[.]hpp$" EXCLUDE
+        REGEX "device/(d3d12|webgpu|vulkan)/(effects|draws|clusters|scene-view|page-view)[.]hpp$" EXCLUDE
         REGEX "device/(d3d12|vulkan)/(cull|lobes)[.]hpp$" EXCLUDE
         REGEX "device/webgpu/depth-shaders[.]hpp$" EXCLUDE
         REGEX "device/vulkan/(field|output|raster-switch|ray-shadow-pass|skins|visibility)[.]hpp$" EXCLUDE

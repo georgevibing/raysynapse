@@ -7,7 +7,7 @@
 #include "../passes/deform.hpp"
 #include "../passes/bend.hpp"
 #include "../passes/skinning.hpp"
-#include "../passes/pages.hpp"
+#include "../passes/page-steps.hpp"
 #include "../passes/contact-shadows.hpp"
 #include "../passes/depth-pyramid.hpp"
 #include "../passes/hidden-objects.hpp"
@@ -57,6 +57,7 @@
 #include "../passes/falling.hpp"
 #include "../passes/smoke.hpp"
 #include "ray-shadows.hpp"
+#include "page-view.hpp"
 #include "scene-view.hpp"
 #include "lobes.hpp"
 #include "pictures.hpp"
@@ -1568,42 +1569,7 @@ struct Pipeline::Impl {
         context.diagnostics();
         return true;
     }
-    // Between the page array, ready to draw, and the layers that hold what stands still.
-    std::vector<D3D12_RESOURCE_BARRIER> pageBarriers;
-    void copyPages(ID3D12GraphicsCommandList& list, const passes::pages::Batch& updates) {
-        constexpr auto DRAWN = D3D12_RESOURCE_STATE_DEPTH_WRITE, FROM = D3D12_RESOURCE_STATE_COPY_SOURCE,
-                       INTO = D3D12_RESOURCE_STATE_COPY_DEST;
-        const auto turn = [&](bool back) {
-            pageBarriers.clear();
-            const auto add = [&](ID3D12Resource* resource, UINT layer, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
-                D3D12_RESOURCE_BARRIER barrier{};
-                barrier.Transition = {resource, layer, back ? after : before, back ? before : after};
-                pageBarriers.push_back(barrier);
-            };
-            updates.copies([&](unsigned layer, bool save) {
-                add(shadowDepth.Get(), layer, DRAWN, save ? FROM : INTO);
-                if (save)
-                    add(shadowStill.Get(), layer, FROM, INTO);
-            });
-            if (!pageBarriers.empty())
-                list.ResourceBarrier(UINT(pageBarriers.size()), pageBarriers.data());
-            return !pageBarriers.empty();
-        };
-        if (!turn(false))
-            return;
-        updates.copies([&](unsigned slot, bool save) {
-            const auto layer = [&](const d3d12::Resource& pages) {
-                D3D12_TEXTURE_COPY_LOCATION at{};
-                at.pResource = pages.Get();
-                at.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-                at.SubresourceIndex = slot;
-                return at;
-            };
-            const auto from = layer(save ? shadowDepth : shadowStill), to = layer(save ? shadowStill : shadowDepth);
-            list.CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
-        });
-        turn(true);
-    }
+    std::vector<D3D12_RESOURCE_BARRIER> pageBarriers; // Memory for d3d12::PageView.
     d3d12::Resource pageUpload() {
         return context.buffer(pageCapacity * sizeof(detail::PageFrame),
                               D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"Shadow updates");
@@ -3050,14 +3016,14 @@ struct Pipeline::Impl {
         };
         // `plain`: shadows and the shapes of outlines read nothing beside the maps of a material.
         const auto drawWith = [&](std::span<const unsigned> ids, const TransportStates::Sides& pipelines, FrameStats::Pass* counts,
-                                  std::span<const render::Draw> ranges, d3d12::DrawWords words, bool plain) {
+                                  d3d12::DrawWords words, bool plain) {
             const auto beside = plain ? D3D12_GPU_DESCRIPTOR_HANDLE{} : bindings.beside();
             Recorder to(list, drawSources, bindings.carried);
-            passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, counts, &gathered}, ids,
+            passes::record(to, {triangles, geometry.instanceRuns, tested, counts, &gathered}, ids,
                            [&](unsigned material, bool collected, auto& bound) { fill(pipelines, material, collected, bound, beside, words, plain); });
         };
         const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr, d3d12::DrawWords words = {}) {
-            drawWith(ids, pipelines, counts, {}, words, false);
+            drawWith(ids, pipelines, counts, words, false);
         };
         const bool custom = !states.hosts.empty();
         const auto meshBinding = [&] {
@@ -3258,6 +3224,35 @@ struct Pipeline::Impl {
             });
         static_assert(passes::scene::SceneView<decltype(sceneView)>);
         const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
+        [[maybe_unused]] const detail::Holes casterHoles(packet.instances);
+        const auto pageView = [&] {
+            return d3d12::PageView(
+                {list, drawSources, bindings, geometry, shadowDepth.Get(), shadowStill.Get(), dsv, 2, shadowDepth ? pageStage->GetGPUVirtualAddress() : 0, pageBarriers},
+                {triangles, geometry.instanceRuns, nullptr, nullptr, &gathered},
+                [&]([[maybe_unused]] rhi::Look look, const mr::Program& program) -> const TransportStates::Sides* {
+#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
+                    if (look == rhi::Look::solidPage)
+                        return &*states.solidCaster;
+#endif
+                    return program.shader < 0 ? &states.caster : &states.hosts[size_t(program.shader)].caster;
+                },
+                [&](const TransportStates::Sides& programs, unsigned material, bool collected, auto& bound) { fill(programs, material, collected, bound, {}, {}, true); },
+                [&]([[maybe_unused]] const mr::Program& program, [[maybe_unused]] std::span<const unsigned> run) -> const detail::Holes* {
+#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
+                    // Stock psPage only discards below the resolved alpha cutoff. Check every instance before material
+                    // batching, including overrides on shared meshes. Cluster draws use their own vertex program. Keep
+                    // their usual caster.
+                    if (program.shader < 0 && states.solidCaster && solidPageInputs && !standing.any() &&
+                        std::ranges::all_of(run, [&](unsigned id) { return packet.instances[id].base.a >= 0; }))
+                        return &casterHoles;
+#endif
+                    return nullptr;
+                },
+                [&](unsigned turn) {
+                    EffectContext::Recorder recorder(list, *effectContext);
+                    picks.pick(*effectContext, recorder, turn);
+                });
+        };
         const auto recordStep = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
@@ -3335,48 +3330,17 @@ struct Pipeline::Impl {
                 break;
             }
             case fo::pages: {
-                const auto matrices = pageStage->GetGPUVirtualAddress();
                 // Pages outlive this view. Cut masks with the original maps so a
                 // monitor feed bound for one target never reaches the shared pool.
                 bindings.tables(offscreen ? heap : active);
                 const auto side = packet.shadowWords.front();
                 viewport(list, side, side);
                 transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-                const auto render = [&](size_t change, const render::shadows::Update& update,
-                                        std::span<const unsigned> casting, bool clear) {
-                    const TimedPass pass(list, "Shadow page");
-                    rounds.page(change, !clear);
-                    const auto layer = dsv.cpu(2 + update.slot);
-                    list.OMSetRenderTargets(0, nullptr, FALSE, &layer);
-                    if (clear)
-                        list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
-                    bindings.bind(matrices + change * sizeof(detail::PageFrame), geometry);
-                    detail::splitShaders(casting, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-                        // Stock psPage only discards below the resolved alpha cutoff. Check every
-                        // instance before material batching, including overrides on shared meshes.
-                        // Cluster draws use their own vertex program. Keep their usual caster.
-                        if (shader < 0 && states.solidCaster && solidPageInputs && !standing.any() &&
-                            std::ranges::all_of(ids, [&](unsigned id) { return packet.instances[id].base.a >= 0; })) {
-                            detail::drawOpaque(ids, detail::Holes(packet.instances), states.caster, {}, [&](auto part, const auto& chosen) {
-                                drawWith(part, chosen, nullptr, update.ranges, {}, true);
-                            }, nullptr, &*states.solidCaster);
-                            return;
-                        }
-#endif
-                        drawWith(ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr,
-                                 update.ranges, {}, true);
-                    });
-                };
-                pageWork.turns(picking ? &packet.picked : nullptr, [&](unsigned turn) {
-                    d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                    picks.pick(*effectContext, recorder, turn);
-                }, [&](const auto& pages) {
-                    pages.record(render, [&](const auto& batch) { copyPages(list, batch); });
-                });
+                auto layers = pageView();
+                static_assert(passes::scene::DrawsPages<decltype(layers)> && passes::scene::KnowsHoles<decltype(layers)>);
+                passes::scene::shadowPages(layers, shaders, pageWork, picking ? &packet.picked : nullptr, &rounds);
                 transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
                 bindings.tables(active);
-                rounds.leave();
                 break;
             }
             case fo::sun:
@@ -3398,9 +3362,9 @@ struct Pipeline::Impl {
                                             [&](auto&, const EffectContext::Source& page) {
                                                 bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
                                                 rounds.leave();
-                                                detail::splitShaders(above->draws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                                                    drawWith(ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr, above->ranges, {}, true);
-                                                });
+                                                auto casters = pageView();
+                                                Recorder to(list, drawSources, bindings.carried);
+                                                passes::scene::casters(casters, to, shaders, above->draws, above->ranges);
                                             });
                     if (airPlan.sharing())
                         falling.share(*effectContext, air, outputSlot, airs, airPlan.work, opened ? &light : nullptr, roof);
@@ -4020,7 +3984,7 @@ struct Pipeline::Impl {
                     [&](auto&, auto shapes) {
                         // Lobes change nothing in a shape, so their draws keep the stock program.
                         detail::splitShaders(shapes, scene, custom,
-                                             [&](auto ids, int shader) { drawWith(ids, outlineMarks.program(shader), nullptr, {}, {}, true); });
+                                             [&](auto ids, int shader) { drawWith(ids, outlineMarks.program(shader), nullptr, {}, true); });
                     });
             },
             [&] {
