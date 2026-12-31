@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/pages.hpp"
+#include "../../passes/diffuse-light.hpp"
 #include "../../passes/lighting.hpp"
 #include "../../passes/light-points.hpp"
 #include "../../passes/ambient-occlusion.hpp"
@@ -132,6 +133,87 @@ void diffuse() {
     const auto refill = detail::probeSchedule(1, 0, false, false, reset.refill);
     li::Bounce(65, refill.passes, false).record(kernels, false, run);
     require(calls == "CPCPCPCP", "Camera cut refill");
+}
+
+void bounceEffect() {
+    using test::Recorded;
+    Recorded gpu;
+    passes::lighting::BouncePass<Recorded> bounce;
+    require(!bounce.ready(), "Bounce light exists before it was asked for");
+    bounce.create(gpu, "sky-", true);
+    require(bounce.ready() && gpu.kernels == 1, "Asking for bounce light makes more than its largest program");
+    bounce.add(gpu, false), bounce.add(gpu, false);
+    require(gpu.kernels == 6, "The surface grid asked for other programs");
+    bounce.add(gpu, true), bounce.add(gpu, true);
+    require(gpu.kernels == 7, "The probes asked for other programs");
+
+    enum Loan { frame = -1, light = -2, clouds = -3, trees = -4, vertices = -5, indices = -6, grown = -7 };
+    constexpr std::array<Recorded::Source, 3> scene{{{trees}, {vertices}, {indices}}};
+    std::uint64_t used = 0;
+    const auto draw = [&](const li::Bounce& work, bool hardware = false, int buffer = light) {
+        Recorded::Recorder recorder(gpu);
+        used = bounce.record(gpu, recorder, {{frame}, {{buffer}, true}, {clouds}, std::span(scene).first(hardware ? 3 : 0)}, work);
+        recorder.done();
+        return recorder.work;
+    };
+    const auto names = [](const auto& work) {
+        std::string all;
+        for (const auto& step : work)
+            all += (all.empty() ? "" : " ") + step.kernel;
+        return all;
+    };
+    const auto uses = [](const auto& step, const std::vector<int>& reads) { return step.reads == reads && step.writes == std::vector<int>{light}; };
+    // The stand-in refuses a step that does not wait for the one before it. Only a step with rays reads the clouds.
+    const auto grid = draw({65, 0, false});
+    require(names(grid) == "sky-diffuse-seed diffuse-step diffuse-return diffuse-step diffuse-return diffuse-filter" && !used, "Wrong order of the surface grid");
+    require(uses(grid[0], {frame, light, clouds}) && uses(grid[1], {frame, light}) && uses(grid[5], {frame, light}), "A step of the grid uses something else");
+    require(grid[0].groups == rhi::Groups{2, 1, 1} && grid[5].groups == rhi::Groups{2, 1, 1}, "The grid is not covered");
+    const auto broad = draw({65, 0, true});
+    require(broad[0].kernel == "sky-diffuse-wide" && broad[0].groups == rhi::Groups{65, 1, 1} && broad.size() == 6, "A dense scene needs a group for each cell");
+    const auto field = draw({65, 2, false});
+    require(names(field) == "diffuse-snapshot sky-diffuse-field diffuse-snapshot sky-diffuse-field" && used == detail::probeSnapshotBytes(65), "Wrong order of the probes");
+    require(uses(field[0], {frame, light}) && uses(field[1], {frame, light, clouds}), "A step of the probes uses something else");
+    require(draw({0, 0, false}).empty() && !used, "A scene without cells still costs something");
+
+    // Hardware rays replace the steps with rays, and nothing else.
+    bounce.addTraced(gpu, false), bounce.addTraced(gpu, false);
+    require(gpu.kernels == 8, "Hardware rays of the grid asked for other programs");
+    const auto traced = draw({65, 0, true}, true);
+    require(names(traced) == "sky-diffuse-trace diffuse-step diffuse-return diffuse-step diffuse-return diffuse-filter" && traced[0].groups == rhi::Groups{2, 1, 1} &&
+                uses(traced[0], {frame, light, clouds, trees, vertices, indices}), "Hardware rays start another grid");
+    bounce.addTraced(gpu, true);
+    require(names(draw({65, 1, false}, true)) == "diffuse-snapshot sky-diffuse-field-trace", "Hardware rays start other probes");
+
+    // A steady scene binds nothing again. A light buffer that grew is bound before it is read.
+    for (unsigned i = 0; i < 2 * Recorded::flights; ++i)
+        gpu.next(), (void)draw({65, 1, false});
+    const int steady = gpu.fills;
+    for (unsigned i = 0; i < Recorded::flights; ++i)
+        gpu.next(), (void)draw({65, 1, false});
+    require(gpu.fills == steady && !gpu.waits, "A steady solve binds again or waits");
+    gpu.next();
+    require(draw({65, 1, false}, false, grown)[1].writes == std::vector<int>{grown} && gpu.fills == steady + 2, "The probes go to the old light buffer");
+    gpu.idle();
+    bounce.release();
+    gpu.next();
+    require(draw({65, 1, false}).size() == 2 && gpu.fills == steady + 4, "A released solve kept its tables");
+    gpu.next(), (void)draw({65, 1, false}, true);
+    const int hardware = gpu.fills;
+    gpu.idle();
+    bounce.releaseScene();
+    for (unsigned i = 0; i < Recorded::flights; ++i)
+        gpu.next();
+    (void)draw({65, 1, false}, true);
+    require(gpu.fills == hardware + 1, "A scene that went away is still bound, or took the other tables with it");
+
+    // Programs that know no clouds have no place for them.
+    passes::lighting::BouncePass<Recorded> plain;
+    plain.create(gpu, "", false);
+    plain.add(gpu, true);
+    Recorded::Recorder recorder(gpu);
+    (void)plain.record(gpu, recorder, {{frame}, {{light}, true}}, {65, 1, false});
+    recorder.done();
+    require(names(recorder.work) == "diffuse-snapshot diffuse-field" && uses(recorder.work[1], {frame, light}), "Clouds went to a program without them");
 }
 
 void uploads() {
@@ -573,6 +655,7 @@ void pointEffect() {
 int main() try {
     pages();
     diffuse();
+    bounceEffect();
     uploads();
     depthCoverage();
     lightPoints();

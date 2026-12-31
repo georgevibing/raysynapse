@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../passes/diffuse-light.hpp"
 #include "../pipeline.hpp"
-#include "pipeline.hpp"
+#include "effects.hpp"
 #include "rays.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -22,8 +23,7 @@ class DiffusePass {
         bool refit = false;
     };
     std::unique_ptr<Hierarchy> hierarchy;
-    ComPtr<ID3D12RootSignature> root, fieldRoot;
-    Pipeline seed, wide, trace, step, back, filter, snapshot, snapshotTrace, field, fieldTrace;
+    passes::lighting::BouncePass<EffectContext> bounce;
     bool stale = false, declined = false, declinedCompact = false, gap = false;
     DiffuseTechnique resident = DiffuseTechnique::off;
 
@@ -110,6 +110,7 @@ class DiffusePass {
         gap |= !covered(change.vertices, vertices, scene.vertices.size()) ||
                !covered(change.indices, indices, scene.indices.size());
         stale = bool(hierarchy);
+        bounce.releaseScene(); // The geometry keeps what submitted frames read.
         declined = declinedCompact = false;
         resident = DiffuseTechnique::off;
     }
@@ -117,42 +118,14 @@ class DiffusePass {
     // Lazy setup before opening the command list. Missing shader files remain
     // actionable packaging errors, distinct from an unsupported device or scene.
     // `air`: the prefix of the programs that know the clouds of an open sky, or empty.
-    DiffuseTechnique prepare(Context& context, const std::filesystem::path& dir, const std::string& air, const Geometry& geometry,
+    DiffuseTechnique prepare(Context& context, EffectContext& effects, const std::string& air, const Geometry& geometry,
                              const render::Scene& scene, unsigned firstDynamic, DiffuseLight request,
                              bool probeQuery = false, std::span<const detail::ProbeRange> ranges = {}) {
-        const auto makeRoot = [&](bool direct) {
-            const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0),
-                                    descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
-                                    descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 0),  // TLAS
-                                    descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 1),  // Cloud shadow
-                                    descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 2),  // Vertices
-                                    descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3)}; // Indices
-            const auto used = direct ? params.size() : (air.empty() ? 3u : 4u);
-            return signature(*context.gpu.Get(), std::span(params).first(used), {});
-        };
-        if (!root)
-            root = makeRoot(false);
-        const auto load = [&](Pipeline& program, const std::string& file, ID3D12RootSignature* layout = nullptr) {
-            if (program)
-                return;
-            const Shader shader(dir / file);
-            D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
-            desc.pRootSignature = layout ? layout : root.Get();
-            desc.CS = shader.code();
-            program = build(context, desc, "Create diffuse compute pipeline");
-        };
-        load(field, air + "diffuse-field.dxil");
+        if (!bounce.ready())
+            bounce.create(effects, air, !air.empty());
         const bool probes = request == DiffuseLight::probes;
-        if (probes)
-            load(snapshot, "diffuse-snapshot.dxil");
+        bounce.add(effects, probes);
         const auto fallback = probes ? DiffuseTechnique::probes : DiffuseTechnique::surface;
-        if (!probes) {
-            load(filter, "diffuse-filter.dxil");
-            load(step, "diffuse-step.dxil");
-            load(back, "diffuse-return.dxil");
-            load(seed, air + "diffuse-seed.dxil");
-            load(wide, air + "diffuse-wide.dxil");
-        }
         auto& rejected = ranges.empty() ? declined : declinedCompact;
         if (!(probes ? probeQuery : request == DiffuseLight::enhanced) || !context.raytracing || rejected || gap)
             return fallback;
@@ -164,6 +137,7 @@ class DiffusePass {
         if (stale || (hierarchy && !probes && !hierarchy->ranges.empty())) {
             context.wait(std::ranges::max(hierarchy->serials));
             hierarchy.reset();
+            bounce.releaseScene();
             stale = false;
         }
         if (!hierarchy) {
@@ -173,67 +147,39 @@ class DiffusePass {
                 return fallback;
             }
         }
-        if (probes) {
-            if (!fieldRoot)
-                fieldRoot = makeRoot(true);
-            // A snapshot uses only the first two slots, but its PSO must
-            // match the root signature bound for the following dispatch.
-            load(snapshotTrace, "diffuse-snapshot.dxil", fieldRoot.Get());
-            load(fieldTrace, air + "diffuse-field-trace.dxil", fieldRoot.Get());
-        } else
-            load(trace, air + "diffuse-trace.dxil");
+        bounce.addTraced(effects, probes);
         context.wait(hierarchy->serials[hierarchy->cursor]);
         return probes ? DiffuseTechnique::hardwareProbes : DiffuseTechnique::rayTraced;
     }
 
-    // `clouds`: what they leave of the sun, or zeros, for programs with a prefix. Else 0.
-    // Return the temporary bytes used by this solve. A reused field needs none.
+    // `clouds`: what they leave of the sun, or zeros, for programs with a prefix. Return the temporary bytes used by this
+    // solve. A reused field needs none.
     template<class Bounce>
-    uint64_t encode(List& list, ID3D12Resource& data, GpuAddress frame, GpuAddress clouds, const Bounce& work,
-                    DiffuseTechnique technique, bool reuse, std::span<const std::uint8_t> masks,
+    uint64_t encode(List& list, EffectContext& effects, const Resource& data, const Resource& frame, ID3D12Resource* clouds,
+                    const Bounce& work, DiffuseTechnique technique, bool reuse, std::span<const std::uint8_t> masks,
                     std::span<const render::Instance> instances, bool deformed, const Geometry& geometry) {
+        std::array<EffectContext::Source, 3> scene;
         const bool query = usesHierarchy(technique);
         if (query) {
+            const TimedPass pass(list, "Bounce light");
             auto& h = *hierarchy;
             h.rays.setMasks(masks);
             // Even unchanged bounds can contain different triangles or masks.
             if (h.rays.update(list, instances, *h.staging[h.cursor].Get(), deformed || h.refit))
                 reuse = false;
+            static_assert(sizeof(render::Vertex) == 64 && offsetof(render::Vertex, position) == 0);
+            std::ranges::transform(contactScene(geometry), scene.begin(), [](const Resource& one) { return EffectContext::Source{one}; });
         }
         if (reuse && technique == resident)
             return 0;
-
-        constexpr auto read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        constexpr auto write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        transition(list, data, read, write);
-        const bool direct = technique == DiffuseTechnique::hardwareProbes;
-        list.SetComputeRootSignature(direct ? fieldRoot.Get() : root.Get());
-        list.SetComputeRootConstantBufferView(0, frame);
-        list.SetComputeRootUnorderedAccessView(1, data.GetGPUVirtualAddress());
-        if (query)
-            list.SetComputeRootShaderResourceView(2, hierarchy->rays.address());
-        if (clouds)
-            list.SetComputeRootShaderResourceView(3, clouds);
-        if (direct) {
-            static_assert(sizeof(render::Vertex) == 64 && offsetof(render::Vertex, position) == 0);
-            list.SetComputeRootShaderResourceView(4, geometry.vbv.BufferLocation);
-            list.SetComputeRootShaderResourceView(5, hierarchy->rays.indexAddress(geometry));
-        }
-        const std::array kernels{query ? trace.Get() : seed.Get(), step.Get(), back.Get(), filter.Get(), wide.Get(),
-                                 query ? fieldTrace.Get() : field.Get(), direct ? snapshotTrace.Get() : snapshot.Get()};
-        D3D12_RESOURCE_BARRIER barrier{};
-        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-        barrier.UAV.pResource = &data;
-        const auto bytes = work.traced(query).record(kernels, false, [&](auto* program, unsigned groups, bool after) {
-            if (after)
-                list.ResourceBarrier(1, &barrier);
-            list.SetPipelineState(program);
-            list.Dispatch(groups, 1, 1);
-        });
-        transition(list, data, write, read);
-        return bytes;
+        EffectContext::Recorder recorder(list, effects);
+        return bounce.record(effects, recorder,
+                             {.frame = {frame}, .light = {{data}, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS},
+                              .clouds = {clouds ? clouds : geometry.vertices.Get()}, .scene = std::span(scene).first(query ? 3 : 0)}, work);
     }
 
+    // Before the light buffer goes away, with no work on the graphics card.
+    void release() { bounce.release(); }
     // A list with encode() never ran.
     void lost() noexcept {
         if (hierarchy)

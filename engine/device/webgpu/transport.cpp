@@ -9,6 +9,7 @@
 #include "../passes/deform.hpp"
 #include "../passes/pages.hpp"
 #include "../passes/contact-shadows.hpp"
+#include "../passes/diffuse-light.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
@@ -85,34 +86,9 @@ struct Pipeline::Impl final : MapScene {
     webgpu::SkinPass skins;
     Image environment, atmosphere;
     wgpu::Buffer localData, pageTable, pageMatrices;
-    struct DiffuseKernel {
-        wgpu::ComputePipeline program;
-        wgpu::BindGroup bindings;
-    };
-    std::array<DiffuseKernel, li::count> diffuseKernels;
+    li::BouncePass<webgpu::EffectContext> bounce;
     // What clouds leave of the sun, for the hits of rays. Null where the staged programs do not know clouds.
     wgpu::Buffer noClouds, cloudsOnBounce;
-    void prepareDiffusePrograms() {
-        for (unsigned index = 0; index < diffuseKernels.size(); ++index) {
-            auto& kernel = diffuseKernels[index];
-            const auto& program = li::programs[index];
-            const auto module = shader(shaderDirectory, program.name);
-            const wgpu::ComputePipelineDescriptor desc{.compute = {.module = module, .entryPoint = program.entry}};
-            kernel.program = gpu.CreateComputePipeline(&desc);
-        }
-        if (names(shaderDirectory, "diffuse-field", "@binding(2)")) // The map of cloud shadow. The npm package shortens its name.
-            cloudsOnBounce = noClouds = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No clouds");
-        bindDiffuse();
-    }
-    void bindDiffuse() {
-        for (unsigned index = 0; index < diffuseKernels.size(); ++index) {
-            auto& kernel = diffuseKernels[index];
-            const auto layout = kernel.program.GetBindGroupLayout(0);
-            const bool lit = cloudsOnBounce && li::programs[index].clouds; // These let rays hit something.
-            kernel.bindings = lit ? group(layout, {bind(0, frame), bind(1, localData), bind(2, cloudsOnBounce)})
-                                  : group(layout, {bind(0, frame), bind(1, localData)});
-        }
-    }
     // Quality::virtualGeometry: the meshes and the passes that pick from them.
     std::optional<clusters::Store> clusterStore;
     std::string clusterReason;
@@ -241,8 +217,6 @@ struct Pipeline::Impl final : MapScene {
         ScenePass::submit(encoder);
         gpu.replace(localData, grown);
         bindScene();
-        if (diffuseKernels[0].program)
-            bindDiffuse();
     }
     // Whether these programs can draw such surfaces now. Starts the compiler for one that was not asked for.
     bool available(const Sides& programs, Versions::Drawn drawn) const {
@@ -271,15 +245,6 @@ struct Pipeline::Impl final : MapScene {
             if (cut || !host.depth)
                 return Status::missing;
             return available(*host.depth, {!material.doubleSided, material.doubleSided}) ? Status::ready : Status::pending;
-        });
-    }
-    uint64_t solveDiffuse(const wgpu::CommandEncoder& encoder, const li::Bounce& work, bool reuse) {
-        return work.record(diffuseKernels, reuse, [&](const DiffuseKernel& kernel, unsigned groups, bool) {
-            auto pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = "Bounce light"});
-            pass.SetPipeline(kernel.program);
-            pass.SetBindGroup(0, kernel.bindings);
-            pass.DispatchWorkgroups(groups);
-            pass.End();
         });
     }
     std::vector<wgpu::TextureView> pageLayers;
@@ -906,8 +871,12 @@ struct Pipeline::Impl final : MapScene {
             localData = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
                                quality.diffuseGrid ? triangleBegin + detail::DiffuseReservation{}.bytes() : render::lights::MAX_BYTES,
                                nullptr, "Lights and bounce light");
-            if (quality.diffuseGrid)
-                prepareDiffusePrograms();
+            if (quality.diffuseGrid) {
+                if (names(shaderDirectory, "diffuse-field", "@binding(2)")) // The map of cloud shadow. The npm package shortens its name.
+                    cloudsOnBounce = noClouds = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No clouds");
+                bounce.create(shared(), "", bool(noClouds));
+                bounce.add(shared(), false), bounce.add(shared(), true);
+            }
             auxiliaryProbes = quality.diffuseGrid;
             auxiliaryOcclusion = quality.ambientOcclusion;
             auxiliaryContacts = quality.contactShadows;
@@ -2987,11 +2956,7 @@ struct Pipeline::Impl final : MapScene {
                 const std::uint32_t flags = packet.lightWords[word] | packet.bounceClouds;
                 queue.WriteBuffer(localData, at, &flags, sizeof(flags));
             }
-            // The map goes away some time after the clouds.
-            if (const auto& now = shade ? shade : noClouds; cloudsOnBounce.Get() != now.Get()) {
-                cloudsOnBounce = now;
-                bindDiffuse();
-            }
+            cloudsOnBounce = shade ? shade : noClouds; // The map goes away some time after the clouds.
         }
         // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
         passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
@@ -3009,7 +2974,11 @@ struct Pipeline::Impl final : MapScene {
                 volumes.around(encoder, smoke, openSky->shares(), webgpu::OpenSkyPart::EVERYWHERE);
         }
         steps(fo::bounce);
-        const auto snapshotBytes = solveDiffuse(encoder, bounceWork, !packet.diffuseOffset || packet.diffuseReuse);
+        std::uint64_t snapshotBytes = 0;
+        if (packet.diffuseOffset && !packet.diffuseReuse) {
+            webgpu::EffectContext::Recorder recorder(encoder);
+            snapshotBytes = bounce.record(*effectContext, recorder, {.frame = {.buffer = frame}, .light = {{.buffer = localData}}, .clouds = {.buffer = cloudsOnBounce}}, bounceWork);
+        }
         steps(fo::pose);
         if (skinning.count) {
             if (poseOwner)

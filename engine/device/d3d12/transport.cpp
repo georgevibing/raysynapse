@@ -1148,6 +1148,7 @@ struct Pipeline::Impl {
         const auto list = context.commandList(*allocator.Get());
         list->CopyBufferRegion(grown.Get(), 0, localData.Get(), 0, kept); // The probes stay.
         context.wait(context.submit(*list.Get()));
+        diffuse.release();
         localData = std::move(grown);
     }
     detail::PointDepthCoverage depthCoverage;
@@ -1520,7 +1521,7 @@ struct Pipeline::Impl {
                 readableDepth = true;
             }
             if (quality.diffuseGrid && (quality.temporalScale != TemporalScale::off || quality.upscale))
-                (void)diffuse.prepare(context, shaderDirectory, airName, geometry, scene, skin.firstDraw(), DiffuseLight::shared);
+                (void)diffuse.prepare(context, shared(), airName, geometry, scene, skin.firstDraw(), DiffuseLight::shared);
         }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
@@ -2955,7 +2956,7 @@ struct Pipeline::Impl {
         // consume an upload slot or report a new tracing preference for a skipped dispatch.
         const bool reuseField = packet.diffuseField && packet.diffuseReuse && diffuse.hasField();
         const auto technique = packet.diffuseOffset && !reuseField
-                                   ? diffuse.prepare(context, shaderDirectory, airName, geometry, scene, skin.firstDraw(),
+                                   ? diffuse.prepare(context, shared(), airName, geometry, scene, skin.firstDraw(),
                                                      effects.diffuseLight, !packet.probeMasks.empty(), packet.probeRanges)
                                    : DiffuseTechnique::off;
         bool queryContact = false;
@@ -3162,10 +3163,9 @@ struct Pipeline::Impl {
         auto* const cloudsOnBounce = airName.empty() ? nullptr : shade ? shade : air.none();
         uint64_t snapshotBytes = 0;
         if (technique != DiffuseTechnique::off) {
-            const TimedPass pass(list, "Bounce light");
             steps(fo::bounce);
             const auto& masks = technique == DiffuseTechnique::hardwareProbes ? packet.probeMasks : packet.masks;
-            snapshotBytes = diffuse.encode(list, *localData.Get(), base, cloudsOnBounce ? cloudsOnBounce->GetGPUVirtualAddress() : 0, bounceWork,
+            snapshotBytes = diffuse.encode(list, *effectContext, localData, slot.upload, cloudsOnBounce, bounceWork,
                                            technique, packet.diffuseReuse, masks, packet.instances, deformed, geometry);
         }
         ID3D12DescriptorHeap* heaps[] = {active.get()};

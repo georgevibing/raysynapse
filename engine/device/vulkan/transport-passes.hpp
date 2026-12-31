@@ -3,7 +3,6 @@
 
 #include "geometry.hpp"
 #include "upscale-part.hpp"
-#include "diffuse.hpp"
 #include "volumes.hpp"
 #include "../debug-draw.hpp"
 #include <functional>
@@ -26,6 +25,7 @@ class EffectContext;
 struct DepthPyramid;
 class ClusterPass;
 class RayTransport;
+struct DiffuseWork;
 // One light map for the current submission. Each camera keeps a separate
 // pair of histories. Retire the flight before render starts its uploads.
 class TransportPasses {

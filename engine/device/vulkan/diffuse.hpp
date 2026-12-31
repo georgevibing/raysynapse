@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../passes/diffuse-light.hpp"
+#include "effects.hpp"
 #include "graphics.hpp"
 
 namespace engine::gpu::vk {
@@ -26,8 +28,7 @@ struct DiffuseWork {
 
 class DiffusePass {
   public:
-    DiffusePass(Context&, const Config&, std::span<const Buffer, Context::maxFlights> constants,
-                std::string_view airPrefix = {});
+    DiffusePass(Context&, EffectContext&, const std::string& airPrefix);
     // Raster and shadow profile changes keep the same scene and shared CPU cache.
     void retain(const DiffusePass& previous) noexcept { live = previous.live; }
     // `required` holds the last step of the probes too. See passes::view::Lights::bytes.
@@ -38,7 +39,7 @@ class DiffusePass {
     void reserve(Context&, VkDeviceSize bytes);
     // A volume can update a lamp after upload, before the probes sample it.
     void uploadLights(VkCommandBuffer) const;
-    void encode(VkCommandBuffer, const DiffuseWork&) const;
+    void encode(EffectContext&, VkCommandBuffer, const Buffer& frame, const DiffuseWork&);
     void submitted() noexcept {
         if (next != live) {
             retained[activeSlot] = std::move(live);
@@ -55,19 +56,15 @@ class DiffusePass {
     }
 
   private:
-    SetLayout bindings;
-    Layout layout;
-    std::array<Program, 7> kernels;
+    passes::lighting::BouncePass<EffectContext> bounce;
     std::array<Buffer, Context::maxFlights> uploads;
     Buffer clearSky;
-    const Buffer* shares{};
+    const Buffer *shares{}, *shade{};
     VkDeviceSize distant{};
     std::shared_ptr<Buffer> live, next, longer;
     std::array<std::shared_ptr<Buffer>, Context::maxFlights> retained;
     std::array<VkBufferCopy, 3> copies{};
     unsigned regions = 0;
     unsigned activeSlot = 0;
-    Pool pool;
-    std::array<VkDescriptorSet, Context::maxFlights> sets{};
 };
 } // namespace engine::gpu::vk

@@ -7,9 +7,7 @@
 namespace engine::gpu::vk {
 namespace li = passes::lighting;
 namespace {
-constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-constexpr auto compute = VK_SHADER_STAGE_COMPUTE_BIT;
 constexpr auto transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
 constexpr auto shaders = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
 constexpr auto shaderAccess = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
@@ -21,30 +19,15 @@ void barrier(VkCommandBuffer cmd, VkPipelineStageFlags src, VkAccessFlags writes
 }
 } // namespace
 
-DiffusePass::DiffusePass(Context& ctx, const Config& config,
-                         std::span<const Buffer, Context::maxFlights> constants, std::string_view airPrefix) {
-    const auto d = ctx.device;
-    const Slot slots[]{{0, uniform, compute}, {1, storage, compute}, {2, storage, compute}};
-    bindings = descriptorLayout(d, std::span(slots).first(airPrefix.empty() ? 2 : 3));
-    if (!airPrefix.empty()) {
+DiffusePass::DiffusePass(Context& ctx, EffectContext& effects, const std::string& airPrefix) {
+    const bool clouds = !airPrefix.empty();
+    if (clouds) {
         constexpr std::array<uint32_t, 16> empty{};
         clearSky = Buffer(ctx, sizeof(empty), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         clearSky.write(empty.data(), sizeof(empty));
     }
-    layout = pipelineLayout(d, {bindings});
-    static_assert(std::tuple_size_v<decltype(kernels)> == li::count);
-    for (unsigned i = 0; i < li::count; ++i) {
-        const auto& program = li::programs[i];
-        const auto prefix = program.clouds ? airPrefix : std::string_view{};
-        const auto path = config.shaderDirectory / (std::string(prefix) + program.name + ".spv");
-        kernels[i] = computePipeline(ctx, layout, shader(d, path));
-    }
-    constexpr unsigned flights = Context::maxFlights;
-    pool = descriptorPool(d, flights, {{uniform, flights}, {storage, 2 * flights}});
-    for (unsigned k = 0; k < flights; ++k) {
-        sets[k] = allocate(d, pool, bindings);
-        bindBuffer(d, sets[k], 0, uniform, constants[k]);
-    }
+    bounce.create(effects, airPrefix, clouds);
+    bounce.add(effects, false), bounce.add(effects, true);
 }
 
 namespace {
@@ -107,10 +90,7 @@ const Buffer& DiffusePass::prepare(Context& ctx, const DiffuseWork& work, std::s
             shares = skyShares;
         }
     }
-    const auto set = sets[flight];
-    if (clearSky.buffer)
-        bindBuffer(ctx.device, set, 2, storage, cloudShadow ? *cloudShadow : clearSky);
-    bindBuffer(ctx.device, set, 1, storage, *next);
+    shade = cloudShadow ? cloudShadow : &clearSky;
     bindBuffer(ctx.device, scene, 5, storage, *next);
     return *next;
 }
@@ -139,11 +119,11 @@ void DiffusePass::uploadLights(VkCommandBuffer cmd) const {
     barrier(cmd, transfer, VK_ACCESS_TRANSFER_WRITE_BIT, shaders, shaderAccess);
 }
 
-void DiffusePass::encode(VkCommandBuffer cmd, const DiffuseWork& work) const {
-    const li::Bounce bounce(work.cells, work.rounds, work.wide);
-    bounce.record(kernels, !work.offset || work.reuse, [&](const Program& program, unsigned groups, bool) {
-        dispatch(cmd, layout, program, sets[activeSlot], groups, 1);
-        barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, shaders, shaderAccess);
-    });
+void DiffusePass::encode(EffectContext& effects, VkCommandBuffer cmd, const Buffer& frame, const DiffuseWork& work) {
+    if (!work.offset || work.reuse)
+        return;
+    EffectContext::Recorder recorder(cmd);
+    bounce.record(effects, recorder, {.frame = effects.source(frame), .light = {effects.source(*next), true}, .clouds = effects.source(*shade)},
+                  li::Bounce(work.cells, work.rounds, work.wide));
 }
 } // namespace engine::gpu::vk

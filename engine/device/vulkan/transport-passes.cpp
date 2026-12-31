@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "transport-passes.hpp"
+#include "diffuse.hpp"
 #include "debug-draw.hpp"
 #include "weather-pass.hpp"
 #include "../passes/contact-shadows.hpp"
@@ -614,7 +615,7 @@ struct TransportPasses::State {
             scatter = std::make_unique<ScatterPass>(ctx, config, quality, depthType);
         programs(quality, geometry);
         if (quality.diffuseGrid && !trace)
-            diffuse = std::make_unique<DiffusePass>(ctx, config, constants, airPrefix);
+            diffuse = std::make_unique<DiffusePass>(ctx, shared(), airPrefix);
         if (quality.environment && (quality.volumes || quality.weather || quality.fogTile)) {
             distant = detail::environmentMean(*quality.environment);
             around = detail::environmentLobes(*quality.environment);
@@ -1833,7 +1834,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (advance)
             p.timing.pass("Bounce light");
         steps(fo::bounce);
-        p.diffuse->encode(cmd, bounce);
+        p.diffuse->encode(*p.effectContext, cmd, p.constants[flight], bounce);
     }
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)

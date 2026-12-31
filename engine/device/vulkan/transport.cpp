@@ -6,6 +6,7 @@
 #include "../passes/temporal.hpp"
 #include "../passes/view-constants.hpp"
 #include "transport-passes.hpp"
+#include "diffuse.hpp"
 #include "device-watch.hpp"
 #include "raster-switch.hpp"
 #include <type_traits>

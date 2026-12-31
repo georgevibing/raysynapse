@@ -85,8 +85,7 @@
     "Device::Impl::submit": "GetGPUVirtualAddress Reset*2"
   },
   "engine/device/d3d12/diffuse.hpp": {
-    "DiffusePass::createHierarchy": "QueryVideoMemoryInfo",
-    "DiffusePass::encode": "Dispatch GetGPUVirtualAddress ResourceBarrier SetComputeRootConstantBufferView SetComputeRootShaderResourceView*4 SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState"
+    "DiffusePass::createHierarchy": "QueryVideoMemoryInfo"
   },
   "engine/device/d3d12/display.cpp": {
     "Display::create": "As Attach*2 CreateSwapChainForHwnd Detach MakeWindowAssociation",
@@ -332,7 +331,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*22 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*13 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*21 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*13 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reserveLight": "CopyBufferRegion GetDesc",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
@@ -1056,7 +1055,6 @@
   "engine/device/webgpu/transport.cpp": {
     "Pipeline::Impl::Impl": "CreateSampler*3 GetAdapterInfo GetLimits*2",
     "Pipeline::Impl::allocatePages": "CreateView*2",
-    "Pipeline::Impl::bindDiffuse": "GetBindGroupLayout",
     "Pipeline::Impl::bindPictures": "SetBindGroup",
     "Pipeline::Impl::buildTargets": "CreateCommandEncoder CreateTexture CreateView*2 End Finish",
     "Pipeline::Impl::configureTargets": "GetLimits",
@@ -1065,7 +1063,6 @@
     "Pipeline::Impl::fillViewImages": "GetHeight GetSampleCount GetWidth",
     "Pipeline::Impl::layered": "SetBindGroup",
     "Pipeline::Impl::makeField": "CreateComputePipeline GetSize*3",
-    "Pipeline::Impl::prepareDiffusePrograms": "CreateComputePipeline",
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
@@ -1076,7 +1073,6 @@
     "Pipeline::Impl::resolveSampler": "CreateSampler",
     "Pipeline::Impl::restoreStock": "PopErrorScope PushErrorScope",
     "Pipeline::Impl::retireUpscaleBytes": "OnSubmittedWorkDone",
-    "Pipeline::Impl::solveDiffuse": "DispatchWorkgroups End SetBindGroup SetPipeline",
     "Pipeline::Impl::stockBytes": "GetHeight GetWidth",
     "Pipeline::Impl::updatePages": "CopyTextureToTexture End SetBindGroup SetViewport WriteBuffer*2",
     "Pipeline::Impl::uploadAtlas": "WriteTexture",
