@@ -211,7 +211,8 @@ class View {
             const auto& info = step.program();
             const auto& kernel = programs[step.pass];
             auto& own = tables[unsigned(step.pass)];
-            std::array<Source, std::tuple_size_v<decltype(detail::Slots::all)>> sources{constants};
+            std::array<Source, std::tuple_size_v<decltype(detail::Slots::all)>> sources{};
+            sources[0] = constants;
             unsigned count = 1;
             order.next();
             for (const auto& binding : info.bindings) {

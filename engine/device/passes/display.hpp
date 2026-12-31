@@ -174,7 +174,8 @@ class DisplayPass {
         const auto bind = [&](const Step& step, const typename Gpu::Kernel& kernel) {
             const std::array<Source, unsigned(Resource::count)> all{view.source, gpu.source(histogram), gpu.source(states),
                                                                     view.glow};
-            std::array<Source, 1 + unsigned(Resource::count)> sources{constants};
+            std::array<Source, 1 + unsigned(Resource::count)> sources{};
+            sources[0] = constants;
             std::ranges::transform(step.bound, sources.begin() + 1, [&](Resource one) { return all[unsigned(one)]; });
             return tables.bind(gpu, slot, unsigned(step.program), kernel, {}, std::span(sources).first(1 + step.bound.size()));
         };

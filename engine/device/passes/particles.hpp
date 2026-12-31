@@ -172,8 +172,9 @@ class Batch {
                 order(write, write);
             const auto& kernel = work.interaction ? kernels.back() : kernels[unsigned(work.command.pass)];
             if (const auto place = work.snapshot + (work.interaction ? fx::SNAPSHOTS : 0); std::exchange(bound, place) != place) {
-                std::array<Source, std::size(SLOTS)> sources{gpu.part(numbers, work.snapshot * sizeof(Row), sizeof(fx::Frame)), air,
-                                                             gpu.source(particles), gpu.source(keys), gpu.source(counts)};
+                std::array<Source, std::size(SLOTS)> sources{};
+                sources[0] = gpu.part(numbers, work.snapshot * sizeof(Row), sizeof(fx::Frame)), sources[1] = air;
+                sources[2] = gpu.source(particles), sources[3] = gpu.source(keys), sources[4] = gpu.source(counts);
                 if (work.interaction)
                     sources[PLAIN] = gpu.part(gpu.source(rules), 0, plan.records.size() * sizeof(fx::Vec4)), sources[PLAIN + 1] = gpu.source(hits);
                 table = tables.bind(gpu, 0, place, kernel, {}, std::span(sources).first(work.interaction ? sources.size() : PLAIN));

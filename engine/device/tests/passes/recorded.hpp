@@ -219,6 +219,8 @@ struct Recorded {
         std::optional<unsigned> from{};         // Likewise.
         std::optional<rhi::CoverDesc> cover{}; // Of one that draws in a scene. Its slots and the samples of that are above.
     };
+    // An array of these starts empty and is filled then. Given only its first elements, GCC 15.2 leaves the others without
+    // their defaults, and freeing such a memory ends the program.
     struct Source {
         int id = 0;
         rhi::Shape shape = rhi::Shape::flat;
