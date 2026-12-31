@@ -71,6 +71,10 @@ class EffectContext {
                 buffer.Destroy();
         }
     };
+    struct Block {
+        Buffer buffer;
+        std::vector<std::byte> sent; // What it holds, unless the graphics card wrote a part.
+    };
     struct Source {
         wgpu::TextureView view;
         wgpu::Buffer buffer;
@@ -113,6 +117,9 @@ class EffectContext {
     class Recorder {
       public:
         explicit Recorder(const wgpu::CommandEncoder& commands) : encoder(commands) {}
+        void patch(const Block& block, std::uint64_t at, const Lent& from, std::uint64_t offset, std::uint64_t bytes) {
+            encoder.CopyBufferToBuffer(from.source.buffer, offset, block.buffer.buffer, at, bytes);
+        }
         void begin(const char* label) {
             pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = label});
             program = nullptr;
@@ -246,6 +253,20 @@ class EffectContext {
     [[nodiscard]] Buffer buffer(const gpu::rhi::BufferDesc& desc) {
         return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, desc.bytes);
     }
+    [[nodiscard]] Block block(const gpu::rhi::BufferDesc& desc) {
+        return {make(desc.label, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, desc.bytes), {}};
+    }
+    [[nodiscard]] Source write(Block& block, std::span<const std::byte> bytes, bool patched) {
+        if (bytes.size() > block.buffer.buffer.GetSize())
+            throw std::invalid_argument("The constants do not fit their block");
+        if (!std::ranges::equal(block.sent, bytes)) {
+            device.GetQueue().WriteBuffer(block.buffer.buffer, 0, bytes.data(), bytes.size());
+            block.sent.assign(bytes.begin(), bytes.end());
+        }
+        if (patched)
+            block.sent.clear();
+        return {.buffer = block.buffer.buffer};
+    }
     [[nodiscard]] Source source(const Image& image) const { return {.view = image.view}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {.buffer = buffer.buffer}; }
     [[nodiscard]] Tables tables(const gpu::rhi::TableBudget& budget) {
@@ -269,7 +290,9 @@ class EffectContext {
         std::vector<wgpu::BindGroupEntry> entries;
         auto source = sources.begin();
         for (const auto& slot : kernel.slots) {
-            if (slot.access == uniform) {
+            if (slot.block)
+                entries.push_back(bind(slot.number, (source++)->buffer));
+            else if (slot.access == uniform) {
                 auto slice = bind(slot.number, tables.constants.buffer);
                 slice.offset = std::uint64_t(index) * STRIDE;
                 slice.size = kernel.constantBytes;

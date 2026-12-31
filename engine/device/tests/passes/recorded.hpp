@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../../rhi/effects.hpp"
+#include <array>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -22,6 +23,7 @@ struct Recorded {
         bool alive = true;
         long used = never;
         std::uint64_t bytes = 0;
+        std::vector<std::byte> constants; // Of a block.
     };
     static constexpr long never = -1000;
     struct World {
@@ -66,6 +68,12 @@ struct Recorded {
     };
     struct Buffer : Own {
         using Own::Own;
+    };
+    // One buffer for each frame in flight.
+    struct Block {
+        std::array<Buffer, flights> parts;
+        int current = 0;      // The one that was written last.
+        bool patched = false; // That one waits for the graphics card.
     };
     struct Kernel {
         std::string file;
@@ -146,6 +154,15 @@ struct Recorded {
             world.require(!open, "A scope opened inside another");
             labels.emplace_back(name), open = true;
         }
+        void patch(Block& block, std::uint64_t at, const Lent& from, std::uint64_t offset, std::uint64_t bytes) {
+            auto& item = world.items.at(block.current);
+            world.require(!open, "A copy inside a scope");
+            world.require(std::exchange(block.patched, false), "The graphics card writes constants that nothing kept for it");
+            world.require(from.source.id < 0 && bytes && (at | offset | bytes) % 4 == 0 && at + bytes <= item.constants.size(),
+                          "The graphics card writes outside of a block");
+            item.written = true;
+            work.push_back({.kernel = "patch", .reads = {from.source.id}, .writes = {block.current}});
+        }
         void end() {
             world.require(open, "A scope ended twice");
             open = false;
@@ -180,7 +197,7 @@ struct Recorded {
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Groups groups) {
             auto& table = tables.tables.at(index);
             world.require(open && groups.x && groups.y && groups.z, "A dispatch outside a scope or without groups");
-            world.require(same(table.slots, kernel.slots), "A dispatch used a table of another kernel");
+            world.require(table.slots == kernel.slots, "A dispatch used a table of another kernel");
             world.require(table.constants.size() == kernel.constantBytes, "A dispatch without its constants");
             Work next{.kernel = kernel.file, .constants = table.constants, .groups = groups};
             auto id = table.bound.begin();
@@ -188,12 +205,14 @@ struct Recorded {
                 if (!slot.resource())
                     continue;
                 using enum rhi::BindingAccess;
-                const bool reads = slot.access == sample || slot.access == storageRead || slot.access == storageReadWrite;
-                const bool writes = slot.access != sample && slot.access != storageRead;
+                const bool reads = slot.block || slot.access == sample || slot.access == storageRead || slot.access == storageReadWrite;
+                const bool writes = !slot.block && slot.access != sample && slot.access != storageRead;
                 if (reads)
                     next.reads.push_back(*id);
                 if (writes)
                     next.writes.push_back(*id);
+                if (slot.block && *id > 0)
+                    next.constants = world.items.at(*id).constants;
                 use(*id++, reads, writes);
             }
             table.used = world.frame;
@@ -207,12 +226,6 @@ struct Recorded {
         }
 
       private:
-        [[nodiscard]] static bool same(std::span<const rhi::Slot> a, std::span<const rhi::Slot> b) {
-            return std::ranges::equal(a, b, [](const rhi::Slot& x, const rhi::Slot& y) {
-                return x.number == y.number && x.access == y.access && x.place == y.place && x.format == y.format &&
-                       x.texel == y.texel && x.multisampled == y.multisampled;
-            });
-        }
         void use(int id, bool reads, bool writes) {
             if (id < 0) { // Another part of the renderer orders what it only lends for reading.
                 const auto loan = loans.find(id);
@@ -254,6 +267,22 @@ struct Recorded {
     }
     // Graphics cards do not all clear a new buffer, so it holds nothing yet.
     Buffer buffer(const rhi::BufferDesc& desc) { return {make(desc.bytes), {}, world}; }
+    Block block(const rhi::BufferDesc& desc) {
+        Block made;
+        for (auto& part : made.parts)
+            part = buffer(desc);
+        return made;
+    }
+    Source write(Block& block, std::span<const std::byte> bytes, bool patched) {
+        auto& item = world->items.at(block.current = block.parts[flight()].id);
+        world->require(!world->busy(item.used) || (item.written && !patched && std::ranges::equal(item.constants, bytes)),
+                       "Constants changed while submitted work could read them");
+        world->require(bytes.size() <= item.bytes, "The constants do not fit their block");
+        item.constants.assign(bytes.begin(), bytes.end());
+        block.patched = patched;
+        item.written = !patched;
+        return {block.current};
+    }
     Source source(const Own& own) const { return {own.id}; }
     Tables tables(const rhi::TableBudget& budget) {
         return {std::vector<Tables::Table>(budget.tables), rhi::resources(budget.slots), budget.constantBytes};

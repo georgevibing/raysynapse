@@ -62,6 +62,11 @@ class EffectContext {
     struct Buffer {
         Resource resource;
     };
+    // The graphics card cannot write where the processor does, so a patched block gets a copy.
+    struct Block {
+        Resource upload, copy;
+        UINT64 stride = 0, place = 0; // Of the frame that was written last.
+    };
     // Held, so that the address of a freed resource is never mistaken for its replacement.
     struct Source {
         Resource resource;
@@ -136,6 +141,13 @@ class EffectContext {
       public:
         // Sets its own descriptor heap and compute root signature. The caller sets its own again afterwards.
         Recorder(List& commands, const EffectContext& effects) : list(commands), heap(*effects.heap) {}
+        void patch(const Block& block, UINT64 at, const Lent& from, UINT64 offset, UINT64 bytes) {
+            auto& copy = *block.copy.Get();
+            transition(list, copy, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+            list.CopyBufferRegion(&copy, 0, block.upload.Get(), block.place, block.stride);
+            list.CopyBufferRegion(&copy, at, from.source.resource.Get(), from.source.offset + offset, bytes);
+            transition(list, copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        }
         void begin(const char* label) {
             pass.emplace(list, label);
             ID3D12DescriptorHeap* heaps[] = {heap.views.get()};
@@ -176,7 +188,9 @@ class EffectContext {
                 list.SetComputeRootDescriptorTable(parameter++, heap.views.gpu(tables.first + index * tables.width));
             const auto* address = tables.addresses.data() + std::size_t(index) * tables.roots;
             for (const auto& slot : kernel.slots)
-                if (slot.access == rhi::BindingAccess::storageRead)
+                if (slot.block)
+                    list.SetComputeRootConstantBufferView(parameter++, *address++);
+                else if (slot.access == rhi::BindingAccess::storageRead)
                     list.SetComputeRootShaderResourceView(parameter++, *address++);
                 else if (stored(slot.access))
                     list.SetComputeRootUnorderedAccessView(parameter++, *address++);
@@ -223,7 +237,7 @@ class EffectContext {
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
         Kernel made{.root = shape(desc), .slots{desc.slots.begin(), desc.slots.end()}, .words = desc.constantBytes / 4};
         for (const auto& slot : desc.slots)
-            made.views += viewed(slot.access), made.buffers += addressed(slot.access);
+            made.views += viewed(slot.access), made.buffers += addressed(slot);
         const Shader code(directory / (std::string(desc.file) + ".dxil"));
         D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
         compute.pRootSignature = made.root.Get();
@@ -270,12 +284,31 @@ class EffectContext {
         return {context.buffer(desc.bytes, READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
                                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)};
     }
+    [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
+        Block made{.stride = (desc.bytes + 255) & ~UINT64(255)};
+        made.upload = context.buffer(flights * made.stride, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, wide(desc.label));
+        return made;
+    }
+    [[nodiscard]] Source write(Block& block, std::span<const std::byte> bytes, bool patched) {
+        if (bytes.size() > block.stride)
+            throw std::invalid_argument("The constants do not fit their block");
+        block.place = current * block.stride;
+        {
+            const Mapping mapped(*block.upload.Get());
+            std::memcpy(mapped.data() + block.place, bytes.data(), bytes.size());
+        }
+        if (!patched)
+            return {block.upload, DXGI_FORMAT_UNKNOWN, block.place};
+        if (!block.copy)
+            block.copy = context.buffer(block.stride, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Patched constants of an effect");
+        return {block.copy};
+    }
     [[nodiscard]] Source source(const Image& image) const { return {image.resource}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {buffer.resource}; }
     [[nodiscard]] Tables tables(const rhi::TableBudget& budget) {
         Tables made;
         for (const auto& slot : budget.slots)
-            made.width += viewed(slot.access), made.roots += addressed(slot.access);
+            made.width += viewed(slot.access), made.roots += addressed(slot);
         made.words = budget.constantBytes / 4;
         made.constants.resize(std::size_t(budget.tables) * made.words);
         made.addresses.resize(std::size_t(budget.tables) * made.roots);
@@ -297,7 +330,7 @@ class EffectContext {
             if (!slot.resource())
                 continue;
             auto& resource = *source->resource.Get();
-            if (addressed(slot.access))
+            if (addressed(slot))
                 *address++ = resource.GetGPUVirtualAddress() + source->offset;
             else if (slot.access == rhi::BindingAccess::store)
                 context.gpu->CreateUnorderedAccessView(&resource, nullptr, nullptr, heap->views.cpu(view++));
@@ -322,8 +355,8 @@ class EffectContext {
     [[nodiscard]] static bool stored(rhi::BindingAccess access) {
         return access == rhi::BindingAccess::storageWrite || access == rhi::BindingAccess::storageReadWrite;
     }
-    [[nodiscard]] static bool addressed(rhi::BindingAccess access) {
-        return access == rhi::BindingAccess::storageRead || stored(access);
+    [[nodiscard]] static bool addressed(const rhi::Slot& slot) {
+        return slot.block || slot.access == rhi::BindingAccess::storageRead || stored(slot.access);
     }
     [[nodiscard]] static std::wstring wide(std::string_view name) { return {name.begin(), name.end()}; }
     void read(ID3D12Resource& image, DXGI_FORMAT format, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
@@ -352,7 +385,7 @@ class EffectContext {
         throw std::invalid_argument("Unknown image format of an effect");
     }
     struct Shape {
-        std::vector<std::pair<rhi::BindingAccess, UINT>> slots;
+        std::vector<rhi::Slot> slots;
         UINT words;
         rhi::Edge edge;
         rhi::Filter filter;
@@ -361,8 +394,8 @@ class EffectContext {
     ComPtr<ID3D12RootSignature> shape(const rhi::KernelDesc& desc) {
         using enum rhi::BindingAccess;
         Shape next{.words = desc.constantBytes / 4, .edge = desc.edge, .filter = desc.filter};
-        for (const auto& slot : desc.slots)
-            next.slots.emplace_back(slot.access, slot.place);
+        for (const auto& slot : desc.slots) // Without what the programs alone depend on.
+            next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .block = slot.block});
         for (const auto& known : shapes)
             if (known.slots == next.slots && known.words == next.words && known.edge == next.edge && known.filter == next.filter)
                 return known.root;
@@ -374,12 +407,15 @@ class EffectContext {
         constants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         const auto address = desc.edge == rhi::Edge::mirror ? D3D12_TEXTURE_ADDRESS_MODE_MIRROR : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
         const auto filter = desc.filter == rhi::Filter::nearest ? D3D12_FILTER_MIN_MAG_MIP_POINT : D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-        for (const auto& [access, place] : next.slots) {
+        for (const auto& slot : next.slots) {
+            const auto [access, place] = std::pair(slot.access, slot.place);
             if (viewed(access))
                 views.push_back({access == store ? D3D12_DESCRIPTOR_RANGE_TYPE_UAV : D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, place, 0,
                                  UINT(views.size())});
-            else if (addressed(access))
-                buffers.push_back(descriptor(stored(access) ? D3D12_ROOT_PARAMETER_TYPE_UAV : D3D12_ROOT_PARAMETER_TYPE_SRV, place));
+            else if (addressed(slot))
+                buffers.push_back(descriptor(slot.block       ? D3D12_ROOT_PARAMETER_TYPE_CBV
+                                             : stored(access) ? D3D12_ROOT_PARAMETER_TYPE_UAV
+                                                              : D3D12_ROOT_PARAMETER_TYPE_SRV, place));
             else if (access == rhi::BindingAccess::sampler)
                 samplers.push_back(d3d12::sampler(place, filter, address));
             else

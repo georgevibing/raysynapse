@@ -2,6 +2,7 @@
 #include "../../passes/fog.hpp"
 #include "../../passes/weather.hpp"
 #include "../../pipeline.hpp"
+#include "recorded.hpp"
 
 #include <cstdio>
 
@@ -313,6 +314,68 @@ void abandonedAtmosphere() {
     check(sky.invalidations == 1 && shelter.invalidations == 2, "wrong weather cache invalidated");
 }
 
+// Two steps read one block of constants, larger than a table holds. The graphics card alone knows a part of them.
+void sharedConstants() {
+    using engine::gpu::test::Recorded;
+    namespace rhi = engine::gpu::rhi;
+    using enum rhi::BindingAccess;
+    constexpr std::array slots{rhi::Slot{.number = 0, .access = uniform, .block = true}, rhi::Slot{1, storageWrite}};
+    static_assert(rhi::resources(slots) == 2);
+    struct Values {
+        std::array<float, 100> all;
+    };
+    const Recorded::Lent sky{{-1}};
+    // The frames of one view. A fault leaves out one step.
+    const auto run = [&](unsigned frames, bool patched, bool patch, bool wait) {
+        Recorded gpu;
+        const auto bytes = [](const auto& value) { return std::as_bytes(std::span(&value, 1)); };
+        auto block = gpu.block({sizeof(Values), "Values"});
+        auto out = gpu.buffer({64, "Out"});
+        const auto kernel = gpu.kernel({"both", "both", "Both", slots});
+        rhi::LiveTables<Recorded> tables;
+        tables.create(gpu, 1, 2, slots, 0);
+        Recorded::Recorder recorder(gpu);
+        for (unsigned frame = 0; frame < frames; ++frame) {
+            const std::array sources{gpu.write(block, bytes(Values{{float(frame)}}), patched), gpu.source(out)};
+            const std::array index{tables.bind(gpu, 0, 0, kernel, {}, sources), tables.bind(gpu, 0, 1, kernel, {}, sources)};
+            if (patch)
+                recorder.patch(block, 16, sky, 80, 12);
+            recorder.begin("Both");
+            const rhi::Change<Recorded> open[]{{.buffer = &out, .from = rhi::State::none, .to = rhi::State::write}},
+                again[]{{.buffer = &out, .from = rhi::State::write, .to = rhi::State::write}},
+                close[]{{.buffer = &out, .from = rhi::State::write, .to = rhi::State::read}};
+            recorder.order(open);
+            recorder.dispatch(kernel, tables.tables, index[0], {1});
+            recorder.order(again);
+            recorder.dispatch(kernel, tables.tables, index[1], {1});
+            recorder.order(close);
+            recorder.end();
+            recorder.done();
+            const auto& work = recorder.work;
+            check(work.size() == (frame + 1) * (patch ? 3u : 2u), "the steps of a frame");
+            for (unsigned k = 1; k <= 2; ++k)
+                check(work[work.size() - k].block<Values>().all[0] == float(frame), "a step read the constants of another frame");
+            if (wait)
+                gpu.next();
+        }
+        check(gpu.fills == int(2 * std::min(frames, Recorded::flights)), "a steady view bound its constants again");
+        gpu.idle();
+    };
+    run(7, false, false, true);
+    run(7, true, true, true);
+    const auto refuse = [&](std::string_view reason, auto... how) {
+        try {
+            run(how...);
+        } catch (const std::logic_error& issue) {
+            return check(issue.what() == reason, issue.what());
+        }
+        check(false, "a wrong use of shared constants passed");
+    };
+    refuse("A dispatch reads what nothing wrote", 1u, true, false, true);
+    refuse("The graphics card writes constants that nothing kept for it", 1u, false, true, true);
+    refuse("Constants changed while submitted work could read them", 2u, false, false, false);
+}
+
 } // namespace
 
 // Fog and smoke without a weather plan, as Vulkan has them, scatter the same light as the plan's own.
@@ -326,6 +389,7 @@ void aroundLight() {
 int main() {
     try {
         aroundLight();
+        sharedConstants();
         history();
         abandonedFog();
         abandonedAtmosphere();

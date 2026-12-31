@@ -28,10 +28,12 @@ struct Slot {
     Format format = Format::none; // Of an image that the program writes.
     Texel texel = Texel::filtered; // Of an image that it samples.
     bool multisampled = false;     // Likewise.
+    bool block = false;            // Of constants that the table binds like a buffer: a block, or those of the scene.
+    bool operator==(const Slot&) const = default;
 
-    // Constants and the sampler come with the table and the program.
+    // Other constants and the sampler come with the table and the program.
     [[nodiscard]] constexpr bool resource() const {
-        return access != BindingAccess::uniform && access != BindingAccess::sampler;
+        return access == BindingAccess::uniform ? block : access != BindingAccess::sampler;
     }
 };
 [[nodiscard]] constexpr unsigned resources(std::span<const Slot> slots) {
@@ -43,7 +45,7 @@ struct Slot {
 struct KernelDesc {
     const char *file, *entry, *label;
     std::span<const Slot> slots;
-    unsigned constantBytes = 0; // Of the uniform slot. A multiple of four.
+    unsigned constantBytes = 0; // Of the uniform slot that is no block. A multiple of four.
     Edge edge = Edge::clamp;    // Of the sampler, as is the filter.
     Filter filter = Filter::linear;
 };
@@ -89,13 +91,14 @@ concept EffectDevice =
     std::default_initializable<typename Gpu::Kernel> && std::movable<typename Gpu::Kernel> &&
     std::movable<typename Gpu::Image> && std::movable<typename Gpu::Buffer> &&
     std::regular<typename Gpu::Source> && std::default_initializable<typename Gpu::Tables> &&
-    std::movable<typename Gpu::Tables> &&
+    std::movable<typename Gpu::Tables> && std::default_initializable<typename Gpu::Block> &&
+    std::movable<typename Gpu::Block> &&
     requires(Gpu& gpu, typename Gpu::Recorder& recorder, typename Gpu::Tables& tables,
              const typename Gpu::Kernel& kernel, const typename Gpu::Image& image, const typename Gpu::Buffer& buffer,
              const typename Gpu::Lent& lent, std::span<const typename Gpu::Source> bound,
              std::span<const Change<Gpu>> changes, std::span<const typename Gpu::Lent* const> loans,
              std::span<const std::byte> bytes, const char* label, const typename Gpu::SceneLayout& layout,
-             typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop) {
+             typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop, typename Gpu::Block& block) {
         { gpu.kernel(KernelDesc{}) } -> std::same_as<typename Gpu::Kernel>;
         { gpu.image(ImageDesc{}) } -> std::same_as<typename Gpu::Image>;
         // An image that holds these texels for good, its finest level first.
@@ -109,12 +112,19 @@ concept EffectDevice =
         gpu.fill(tables, 0u, kernel, bound);
         // The same holds for the constants. A browser orders these writes by itself.
         gpu.constants(tables, 0u, bytes);
+        // Constants that several steps read, or more than 256 bytes. Each frame in flight has its own. `write` returns what
+        // a table of this frame binds. With `patched` the graphics card then writes a part of them.
+        { gpu.block(BufferDesc{}) } -> std::same_as<typename Gpu::Block>;
+        { gpu.write(block, bytes, true) } -> std::same_as<typename Gpu::Source>;
         // How many frames the graphics card may still read, and which of them this one is.
         { std::integral_constant<unsigned, Gpu::flights>{} };
         { gpu.flight() } -> std::same_as<unsigned>;
         // Wait until submitted work reads nothing that this device made. A browser tracks that by itself.
         gpu.idle();
 
+        // Outside of a scope: bytes of a lent buffer that rests ready for copies go over this part of a block. Name the
+        // place in the block, the buffer, the place there and how many bytes, all in steps of four.
+        recorder.patch(block, 0u, lent, 0u, 0u);
         recorder.begin(label);
         recorder.order(changes);
         // What another part of the renderer owns. It says how the resource rests and what the effect does with it.

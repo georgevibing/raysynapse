@@ -25,6 +25,10 @@ class EffectContext {
     };
     using Image = vk::Image;
     using Buffer = vk::Buffer;
+    struct Block {
+        Buffer buffer;
+        VkDeviceSize stride = 0, place = 0; // Of the frame that was written last.
+    };
     // An image as compute and fragment programs read it, or a buffer. A freed handle can come back for another resource,
     // so the number of the resource belongs to it.
     struct Source {
@@ -76,6 +80,15 @@ class EffectContext {
     class Recorder {
       public:
         explicit Recorder(VkCommandBuffer commands) : cmd(commands) {}
+        void patch(const Block& block, VkDeviceSize at, const Lent& from, VkDeviceSize offset, VkDeviceSize bytes) {
+            const VkBufferCopy region{from.source.offset + offset, block.place + at, bytes};
+            vkCmdCopyBuffer(cmd, from.source.buffer, block.buffer.buffer, 1, &region);
+            VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            ready.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &ready, 0, nullptr,
+                                 0, nullptr);
+        }
         void begin(const char*) {}
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes)
@@ -209,6 +222,18 @@ class EffectContext {
         return Buffer(context, desc.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                       Buffer::Placement::local);
     }
+    [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
+        const auto step = (std::max)(VkDeviceSize(1), context.properties.limits.minUniformBufferOffsetAlignment);
+        const auto stride = (desc.bytes + step - 1) / step * step;
+        return {Buffer(context, flights * stride, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT), stride};
+    }
+    [[nodiscard]] Source write(Block& block, std::span<const std::byte> bytes, bool) {
+        if (bytes.size() > block.stride)
+            throw std::invalid_argument("The constants do not fit their block");
+        block.place = current * block.stride;
+        block.buffer.write(bytes.data(), bytes.size(), std::size_t(block.place));
+        return {.buffer = block.buffer.buffer, .offset = block.place, .bytes = block.stride, .serial = block.buffer.serial};
+    }
     [[nodiscard]] Source source(const Image& image) const { return {.view = image.view, .serial = image.serial}; }
     [[nodiscard]] Source source(const Buffer& buffer) const {
         return {.buffer = buffer.buffer, .bytes = buffer.size, .serial = buffer.serial};
@@ -242,7 +267,10 @@ class EffectContext {
             set = allocate(d, tables.pool, kernel.bindings);
         auto source = sources.begin();
         for (const auto& slot : kernel.slots) {
-            if (slot.access == uniform)
+            if (slot.block) {
+                bindBuffer(d, set, slot.number, {source->buffer, source->offset, source->bytes}, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+                ++source;
+            } else if (slot.access == uniform)
                 bindBuffer(d, set, slot.number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, tables.constants, index * tables.stride,
                            kernel.constantBytes);
             else if (slot.access == rhi::BindingAccess::sampler)

@@ -64,7 +64,8 @@ inline Pool descriptorPool(VkDevice d, uint32_t sets, std::initializer_list<VkDe
 VkDescriptorSet allocate(VkDevice, VkDescriptorPool, VkDescriptorSetLayout);
 void bindBuffer(VkDevice, VkDescriptorSet, uint32_t binding, VkDescriptorType, const Buffer&,
                 VkDeviceSize offset = 0, VkDeviceSize bytes = VK_WHOLE_SIZE);
-void bindBuffer(VkDevice, VkDescriptorSet, uint32_t binding, const VkDescriptorBufferInfo& storage);
+void bindBuffer(VkDevice, VkDescriptorSet, uint32_t binding, const VkDescriptorBufferInfo&,
+                VkDescriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
 void bindTexture(VkDevice, VkDescriptorSet, uint32_t binding, VkImageView);
 void bindStorageImage(VkDevice, VkDescriptorSet, uint32_t binding, VkImageView);
 void bindSampler(VkDevice, VkDescriptorSet, uint32_t binding, VkSampler);
