@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
-import { checkHdr, compareHdr } from './vulkan-hdr.mjs';
+import { blendInCodes, checkHdr, compareHdr, half } from './vulkan-hdr.mjs';
 
 function checkPixel(image, x, y, expected, label, limit = 2) {
   const index = 4 * (y * image.width + x);
@@ -1542,7 +1542,7 @@ function upscaleDisplay(load) {
   }
 }
 
-function outline(load) {
+function outline(load, browser) {
   let single;
   for (const samples of [1, 4]) {
     const get = name => load(`outline-${samples}-${name}`);
@@ -1587,8 +1587,14 @@ function outline(load) {
     // A red wire of half a pixel at x=160 stands in front of a blue card from (128,88) to (256,168). It is drawn after
     // the resolve, or into the linear picture of an HDR display, and the line of the card covers it.
     for (const display of ['wire-', 'wire-hdr-']) {
-      const lined = get(display + 'on'), bare = get(display + 'off');
-      toggled([lined, bare, get(display + 'again')], [130, 90, 254, 166], 40);
+      const lined = get(display + 'on'), bare = get(display + 'off'), again = get(display + 'again');
+      toggled([lined, bare, again], [130, 90, 254, 166], 40);
+      const card = [...bare.data.subarray(4 * (128 * bare.width + 200)).subarray(0, 3)].map(code => code / 255);
+      checkPixel(lined, 200, 128, [...half(card, [0, 1, 0], browser || display === 'wire-'), 255], 'half fill');
+      if (display === 'wire-hdr-') for (const image of [lined, again]) image.blends = (x, y) => {
+        const at = 4 * (y * bare.width + x), under = [...bare.data.subarray(at, at + 3)].map(code => code / 255);
+        return [under, x >= 128 && x < 256 && y >= 88 && y < 168 ? [0, 1, 0] : [1, 1, 0]]; // The fill, then the line.
+      };
       for (const y of [60, 85, 171]) {
         const [r, g, b] = bare.data.subarray(4 * (y * bare.width + 160));
         if (r < 100 || g || b) throw new Error(`${bare.path} no red wire at (160,${y}): ${r},${g},${b}`);
@@ -2202,7 +2208,7 @@ function sky(load) {
   compare(day, get('air-restored'), 0);
 }
 
-function outputPass(load) {
+function outputPass(load, browser) {
   const panels = [1, 4].map(samples => {
     const panel = name => load(`panel-${samples}-${name}`, 288, 192);
     const bare = panel('bare'), reference = panel('reference');
@@ -2254,7 +2260,7 @@ function outputPass(load) {
   if (sharpened < 80) throw new Error(`${sharp.path} sharpening changed only ${sharpened} pixels`);
   if (glow < 150) throw new Error(`${bloom.path} pyramid glow reached only ${glow} background pixels`);
   if (spread < 100) throw new Error(`${focus.path} defocused foreground spread over only ${spread} pixels`);
-  checkHdr(load, compare, checkPixel, edge, layers, toggled);
+  checkHdr(load, compare, checkPixel, edge, layers, toggled, browser);
 }
 
 function deformation(load) {
@@ -2374,7 +2380,7 @@ function studio(folder, load) {
   }
 }
 
-function check(folder) {
+function check(folder, browser = false) {
   const images = new Map();
   function load(name, width = 384, height = 256) {
     const path = join(folder, name + '.png');
@@ -2395,7 +2401,7 @@ function check(folder) {
   if (existsSync(join(folder, 'order-zero-copies.png'))) order(folder, load);
   if (existsSync(join(folder, 'upscale-forward-off.png'))) upscaling(folder, load);
   if (existsSync(join(folder, 'upscale-effects-forward-ambient-off.png'))) upscaleEffects(load);
-  if (existsSync(join(folder, 'outline-1-off.png'))) outline(load);
+  if (existsSync(join(folder, 'outline-1-off.png'))) outline(load, browser);
   if (existsSync(join(folder, 'upscale-display-forward-sharp.png'))) upscaleDisplay(load);
   if (existsSync(join(folder, 'baked-off.png')))
     baked(load, existsSync(join(folder, 'baked-compact-off.png')));
@@ -2447,7 +2453,7 @@ function check(folder) {
   if (existsSync(join(folder, 'open-sky-1-off.png')))
     openSky(load, false, existsSync(join(folder, 'open-sky-1-refine.png')));
   if (existsSync(join(folder, 'clear-sky-1-off.png'))) openSky(load, true);
-  if (existsSync(join(folder, 'output-manual.png'))) outputPass(load);
+  if (existsSync(join(folder, 'output-manual.png'))) outputPass(load, browser);
   if (existsSync(join(folder, 'deform-reference.png'))) deformation(load);
   if (existsSync(join(folder, 'occlusion-ambient-off.png'))) occlusion(load);
   if (existsSync(join(folder, 'debug-off.png'))) debugShapes(load);
@@ -2457,17 +2463,22 @@ function check(folder) {
 }
 
 try {
-  const [candidate, reference, extra] = process.argv.slice(2);
+  const paths = process.argv.slice(2), browser = paths.at(-1) === '--browser' && Boolean(paths.pop());
+  const [candidate, reference, extra] = paths;
   if (!candidate || extra || (reference && resolve(candidate) === resolve(reference)))
-    throw new Error('Use node tests/vulkan-images.mjs <vulkan-folder> [d3d12-folder] with separate captures');
-  const actual = check(candidate);
+    throw new Error('Use node tests/vulkan-images.mjs <vulkan-folder> [d3d12-folder] with separate captures.\n' +
+      'With --browser at the end the first folder holds the pictures of a browser');
+  const actual = check(candidate, browser);
   if (reference) {
     const expected = check(reference);
     if (expected.size !== actual.size || [...actual.keys()].some(name => !expected.has(name)))
       throw new Error('Match the captured tests and ENGINE_MATERIAL_MAPS in the two builds');
-    compareHdr(actual, expected);
+    compareHdr(actual, expected, browser);
     let worst = 0;
-    for (const [name, image] of actual) worst = Math.max(worst, compare(image, expected.get(name), 2));
+    for (const [name, image] of actual) {
+      const native = expected.get(name);
+      worst = Math.max(worst, compare(image, browser && native.blends ? blendInCodes(native) : native, 2));
+    }
     console.log(`Compared all RGBA channels in ${actual.size} image pairs. Maximum difference ${worst}/255.`);
   }
 } catch (error) {

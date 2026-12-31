@@ -186,7 +186,7 @@ try {
     save();
   }
   assert.deepEqual(proof(), evidence.inputs, 'Player changed during capture');
-  const check = spawnSync(process.execPath, [join(import.meta.dirname, 'vulkan-images.mjs'), web, vk], {encoding: 'utf8'});
+  const check = spawnSync(process.execPath, [join(import.meta.dirname, 'vulkan-images.mjs'), web, vk, '--browser'], {encoding: 'utf8'});
   writeFileSync(join(out, 'images.log'), check.stdout + check.stderr);
   if (check.error) throw check.error;
   assert.equal(check.status, 0, check.stdout + check.stderr);

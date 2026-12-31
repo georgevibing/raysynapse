@@ -43,7 +43,7 @@ The browser maps display value 1 to its own SDR white, so there `paperWhite` cha
 
 - **Captures.** `Pipeline::capture("frame.png")` on an HDR surface saves an SDR rendition: paper white becomes display white and brighter light clips. Use a `.pfm` path for the raw linear scRGB floats.
 - **Render targets stay 8-bit.** Their pictures use the SDR curve, and a monitor in the scene shows them at paper white.
-- **The HUD composites at paper white.** On D3D12 it blends in linear light, so the soft edges of text are slightly lighter than in SDR. In the browser it blends as in SDR.
+- **The HUD, outlines and debug lines composite at paper white.** On Windows and with Vulkan they blend in linear light, so soft edges are slightly lighter than in SDR and a half transparent tint is clearly lighter. In the browser they blend as in SDR.
 
 ## Cost
 

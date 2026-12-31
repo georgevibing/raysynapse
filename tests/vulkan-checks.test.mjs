@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {FailedCheck, runChecks} from './vulkan-checks.mjs';
-import {compareHdr} from './vulkan-hdr.mjs';
+import {blendInCodes, compareHdr, half} from './vulkan-hdr.mjs';
 
 const pass = name => ({name, check: () => 'ok'});
 function fail(name, step, status = 1, signal = null) {
@@ -84,4 +84,24 @@ test('raw HDR maps of two APIs part by one half-float step, and after the focus 
   assert.throws(() => differ(focus, 1, NaN), /more than 2 FP16 steps/);
   differ(scene, 5000, 1);
   assert.throws(() => differ(scene, 1, 2), /output-hdr-scene scRGB at RGB index 0 differed by more than 1 FP16 step/);
+});
+
+test('a browser blends over the codes of its HDR canvas, and its raw map parts by one step of a code', () => {
+  const blue = [0, 0, 1], green = [0, 1, 0];
+  assert.deepEqual(half(blue, green, true), [0, 128, 128]);
+  assert.deepEqual(half(blue, green, false), [0, 188, 188]);
+  const native = {width: 2, height: 1, data: Uint8Array.of(0, 188, 188, 255, 0, 188, 188, 255), white: 2,
+    scRGB: Float32Array.of(0, 1, 1, .5, .5, .5), blends: x => x === 0 && [blue, green]};
+  assert.deepEqual([...blendInCodes(native).data], [0, 128, 127, 255, 0, 188, 188, 255]);
+  const code = v => 1.055 * v ** (1 / 2.4) - .055, linear = v => ((v + .055) / 1.055) ** 2.4;
+  const step = 2 ** -11, held = Math.round(code(.25) / step) * step; // From a half to 1.
+  const differ = (at, steps) => {
+    const scRGB = native.scRGB.slice();
+    scRGB[at] = 2 * linear(held + steps * step);
+    compareHdr(new Map([['output-hdr-scene', {scRGB, white: 2}]]), new Map([['output-hdr-scene', native]]), true);
+  };
+  for (const steps of [-1, 0, 1]) differ(4, steps);
+  differ(1, 100); // Blended, so the PNG compares it.
+  for (const steps of [-2, 2, NaN])
+    assert.throws(() => differ(4, steps), /output-hdr-scene canvas code at RGB index 4 differed by more than 1 FP16 step/);
 });

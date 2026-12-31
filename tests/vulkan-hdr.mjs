@@ -3,8 +3,8 @@
 // bottom row first. The corresponding PNG clips at the chosen paper white.
 import { readFileSync } from 'node:fs';
 
-const encode = value => Math.round(255 * Math.min(1, value <= .0031308
-  ? 12.92 * value : 1.055 * value ** (1 / 2.4) - .055));
+const curve = value => value <= .0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - .055;
+const encode = value => Math.round(255 * Math.min(1, curve(value)));
 const decode = value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
 
 function linear(image, scale) {
@@ -30,10 +30,30 @@ function linear(image, scale) {
     }
   }
   image.scRGB = result;
+  image.white = scale;
   return result;
 }
 
-export function checkHdr(load, compare, checkPixel, edge, layers, toggled) {
+// A native HDR window blends in linear light. The canvas of a browser holds sRGB codes and blends those, as in SDR, so a
+// half transparent colour looks darker there. See the HUD in docs/hdr-display.md. `image.blends(x, y)` names the codes
+// from 0 to 1 below and above such a colour as [under, over]. This turns the native picture into the one of a browser.
+export function blendInCodes(image) {
+  const data = Uint8Array.from(image.data);
+  for (let i = 0; i < data.length; i += 4) {
+    const layers = image.blends(i / 4 % image.width, Math.floor(i / 4 / image.width));
+    if (!layers) continue;
+    const [under, over] = layers, share = c => Math.abs(decode(over[c]) - decode(under[c]));
+    const c = [0, 1, 2].reduce((most, next) => share(next) > share(most) ? next : most);
+    const alpha = (decode(data[i + c] / 255) - decode(under[c])) / (decode(over[c]) - decode(under[c]));
+    for (let k = 0; k < 3; ++k) data[i + k] = Math.round(255 * (under[k] + alpha * (over[k] - under[k])));
+  }
+  return {...image, data};
+}
+// What half of `over` leaves on `under`, in codes from 0 to 255.
+export const half = (under, over, browser) => under.map((code, i) => browser
+  ? Math.round(255 * (code + over[i]) / 2) : encode((decode(code) + decode(over[i])) / 2));
+
+export function checkHdr(load, compare, checkPixel, edge, layers, toggled, browser) {
   const get = name => load('output-hdr-' + name, 288, 192);
   const scene = get('scene'), resized = load('output-hdr-resized', 253, 171);
   for (const name of ['fallback', 'off']) compare(edge, get(name), 0);
@@ -72,8 +92,10 @@ export function checkHdr(load, compare, checkPixel, edge, layers, toggled) {
     checkPixel(image, 16, 16, [156, 156, 156, 255], 'retained SDR target', 1);
     checkPixel(image, 96, 52, [...[2.8, .8, .3].map(n => encode(n / (1 + n))), 255], 'SDR target card', 1);
   }
-  const blend = [.8, .1, .2].map((c, i) => encode(.5 * (decode(c) + decode(clear[i]))));
-  checkPixel(hud, 184, 96, [...blend, 255], 'linear HUD blend', 1);
+  const tint = [.8, .1, .2];
+  checkPixel(hud, 184, 96, [...half(clear, tint, browser), 255], browser ? 'HUD blend in codes' : 'linear HUD blend', 1);
+  for (const image of [hud, bright, get('kept')])
+    image.blends = (x, y) => x >= 168 && x < 216 && y >= 80 && y < 128 && [clear, tint];
   console.log('Checked five raw scRGB maps, paper white, HDR clipping and the SDR feed');
 }
 
@@ -81,20 +103,36 @@ export function checkHdr(load, compare, checkPixel, edge, layers, toggled) {
 // by more. Measured on 31 December 2026 on an RTX 4090, Vulkan against Direct3D 12: 7 of 165,888 values differ, 6 by one
 // step and 1 by two. The scene without the blur, its resized copy and both pictures with an interface are equal in every
 // value, so the difference comes from the programs of the blur. Which of their operations rounds it is not known.
-// These limits are for native APIs. The canvas of a browser holds sRGB-encoded half floats, so there the scene differs in
-// all 165,888 values without the blur, by at most 2.94 steps, and in 165,884 with it, by at most 3.03. In the codes of
-// that canvas 5,006 and 4,516 values differ, each by one.
+// These limits are for native APIs. The canvas of a browser holds sRGB codes as half floats, so its values are compared
+// as such codes, and each may part by one step. Colours that were blended there are compared in the PNG alone.
 const focused = {steps: 2, most: 16};
 
-export function compareHdr(actual, expected) {
+const step = value => 2 ** Math.max(-24, Math.floor(Math.log2(value)) - 10);
+function compareCodes(name, image, native) {
+  for (let i = 0; i < native.scRGB.length; ++i) {
+    // The first row of a raw map is the bottom row of the picture.
+    const pixel = Math.floor(i / 3), row = Math.floor(pixel / native.width);
+    if (native.blends?.(pixel % native.width, native.height - 1 - row)) continue;
+    const [a, b] = [image, native].map(({scRGB, white}) => curve(scRGB[i] / white));
+    const unit = step(Math.max(a, b));
+    if (!(Math.abs(Math.round(a / unit) - Math.round(b / unit)) <= 1))
+      throw new Error(`${name} canvas code at RGB index ${i} differed by more than 1 FP16 step`);
+  }
+}
+
+export function compareHdr(actual, expected, browser = false) {
   for (const [name, image] of actual) {
     if (!image.scRGB) continue;
-    const reference = expected.get(name).scRGB;
+    const native = expected.get(name), reference = native.scRGB;
+    if (browser) {
+      compareCodes(name, image, native);
+      continue;
+    }
     const {steps, most} = name === 'output-hdr-focus' ? focused : {steps: 1, most: Infinity};
     let differ = 0;
     for (let i = 0; i < reference.length; ++i) {
       if (image.scRGB[i] === reference[i]) continue;
-      const unit = 2 ** Math.max(-24, Math.floor(Math.log2(Math.max(reference[i], image.scRGB[i]))) - 10);
+      const unit = step(Math.max(reference[i], image.scRGB[i]));
       if (!(Math.abs(image.scRGB[i] - reference[i]) <= steps * unit))
         throw new Error(`${name} scRGB at RGB index ${i} differed by more than ${steps} FP16 step${steps > 1 ? 's' : ''}`);
       if (++differ > most) throw new Error(`${name} scRGB differed in more than ${most} values`);

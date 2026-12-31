@@ -110,7 +110,7 @@ function main() {
         run(output, 'webgpu-' + name, process.execPath, [tool('webgpu-profile.mjs'), page, name, folder]);
         // The first folder is Vulkan's, whose pictures the line above compares with Direct3D 12.
         lines.push('WebGPU and Vulkan. ' + run(output, 'check-webgpu-' + name, process.execPath,
-          [tool('vulkan-images.mjs'), folder, captures[0]]).split('\n').at(-1));
+          [tool('vulkan-images.mjs'), folder, captures[0], '--browser']).split('\n').at(-1));
       }
       return lines.join('\n');
     }});
