@@ -3,6 +3,7 @@
 
 #include "scene-view.hpp"
 #include "sky.hpp"
+#include <span>
 
 // The steps of frame-order.hpp that light the air and the surfaces before the scene draws. Each of them is an effect and what
 // it reads of the view.
@@ -46,6 +47,17 @@ void smokeLight(View& view, Smoke& volumes, const Frame& frame) {
     const auto loans = smokeLoans<typename Smoke::Loans>(view);
     auto recorder = view.recorder();
     volumes.shine(view.gpu(), recorder, view.slot(), frame, loans);
+}
+
+// The light that surfaces pass on to each other. `rays` are the three buffers of hardware rays, or nothing. Returns the bytes
+// behind the grid that this solve used for a while.
+template<RunsEffects View, class Light, class Work>
+std::uint64_t bounce(View& view, Light& light, const Work& work, std::span<const typename View::Gpu::Source> rays = {}) {
+    const auto clouds = view.lent(Image::clouds);
+    const typename Light::Loans loans{.frame = view.frame(), .light = view.lent(Image::light, true),
+                                      .clouds = given(clouds) ? clouds.source : view.lent(Image::clearSky).source, .scene = rays};
+    auto recorder = view.recorder();
+    return light.record(view.gpu(), recorder, loans, work);
 }
 
 } // namespace engine::gpu::passes::scene

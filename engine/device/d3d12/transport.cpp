@@ -2543,8 +2543,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             case fo::bounce: {
                 const auto& masks = technique == DiffuseTechnique::hardwareProbes ? packet.probeMasks : packet.masks;
-                snapshotBytes = diffuse.encode(list, *effectContext, localData(), slot.upload, cloudsOnBounce(), bounceWork,
-                                               technique, packet.diffuseReuse, masks, packet.instances, deformed, geometry);
+                std::array<EffectContext::Source, 3> rays;
+                if (diffuse.update(list, technique, packet.diffuseReuse, masks, packet.instances, deformed, geometry, rays))
+                    snapshotBytes = passes::scene::bounce(sceneView, bounce, bounceWork, std::span(rays).first(diffuse.usesHierarchy(technique) ? 3 : 0));
                 break;
             }
             case fo::pages: {

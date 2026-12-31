@@ -2,6 +2,7 @@
 #include "../../passes/effect-steps.hpp"
 #include "../../passes/light-buffer.hpp"
 #include "../../passes/smoke.hpp"
+#include "../../passes/diffuse-light.hpp"
 #include "recorded.hpp"
 #include <algorithm>
 #include <iostream>
@@ -119,11 +120,32 @@ void smoke() {
             }
         });
 }
+
+void bounce() {
+    struct Light {
+        using Loans = passes::lighting::BouncePass<Recorded>::Loans;
+        Image clouds;
+        std::size_t rays;
+        std::uint64_t record(Recorded&, Recorded::Recorder&, const Loans& loans, int work) const {
+            require(loans.frame.id == -100 && is(loans.light.source, Image::light) && loans.light.written, "Bounce light goes to another place");
+            require(is(loans.clouds, clouds) && loans.scene.size() == rays, "Bounce light has other clouds, or another scene");
+            return 10ull * unsigned(work);
+        }
+    };
+    TestView view;
+    Light plain{Image::clouds, 0}, traced{Image::clearSky, 3};
+    require(steps::bounce(view, plain, 3) == 30, "The solve does not say what it used");
+    view.absent = {Image::clouds};
+    const std::array<Recorded::Source, 3> rays{};
+    steps::bounce(view, traced, 3, rays);
+    require(view.recorders == 2, "One recorder for each solve");
+}
 } // namespace
 
 int main() try {
     lights();
     smoke();
+    bounce();
     std::cout << "Effect step tests passed\n";
     return 0;
 } catch (const std::exception& issue) {

@@ -1817,15 +1817,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
 #endif
             }
             break;
-        case fo::bounce: {
-            p.timing.pass("Bounce light");
-            auto& effect = p.shared();
-            EffectContext::Recorder recorder(cmd);
-            p.bounce.record(effect, recorder, {.frame = effect.source(p.constants[flight]), .light = {effect.source(*lights), true},
-                                               .clouds = effect.source(media.shadow ? *media.shadow : p.clearSky)},
-                            passes::lighting::Bounce(packet.diffuseCells, packet.diffuseField, packet.diffuseWide));
+        case fo::bounce:
+            passes::scene::bounce(sceneView, p.bounce, bounceWork);
             break;
-        }
         case fo::pages:
             p.timing.pass("Shadow pages");
             if (const auto middle = pageRecording.commands()) {

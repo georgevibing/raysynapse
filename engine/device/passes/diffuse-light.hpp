@@ -33,7 +33,7 @@ class BouncePass {
     struct Loans {
         Bound frame; // The constants of the view.
         typename Gpu::Lent light;
-        Bound clouds{};                 // For programs that know them. With hardware rays any buffer, if they do not.
+        Bound clouds{};                 // For programs that know them.
         std::span<const Bound> scene{}; // For hardware rays, three buffers. Otherwise the triangles in the light buffer.
     };
 
@@ -75,6 +75,8 @@ class BouncePass {
         std::array<Bound, 6> bound{};
         bound[0] = in.frame, bound[1] = in.light.source, bound[2] = in.clouds;
         std::ranges::copy(in.scene, bound.begin() + 3);
+        if (hardware && bound[2] == Bound{})
+            bound[2] = in.scene[1]; // Their table has a place for the clouds, also for programs that do not know them.
         unsigned plain = 0, rays = 0;
         bool begun = false;
         const typename Gpu::Lent* const loans[]{&in.light};

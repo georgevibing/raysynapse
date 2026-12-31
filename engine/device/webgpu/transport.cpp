@@ -2528,11 +2528,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                         bends.record(shared(), recorder, {.source = {.buffer = vertices}});
                 }
                 break;
-            case fo::bounce: {
-                webgpu::EffectContext::Recorder recorder(encoder);
-                snapshotBytes = bounce.record(*effectContext, recorder, {.frame = {.buffer = frame}, .light = {{.buffer = localData()}}, .clouds = {.buffer = cloudsOnBounce}}, bounceWork);
+            case fo::bounce:
+                snapshotBytes = passes::scene::bounce(sceneView, bounce, bounceWork);
                 break;
-            }
             case fo::pages: {
                 // Shadow pages outlive this view, so they always use the original materials.
                 const FeedScope original(materials, display.monitor, ownFeed);

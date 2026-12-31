@@ -216,6 +216,12 @@ void bounceEffect() {
     (void)plain.record(gpu, recorder, {{frame}, {{light}, true}}, {65, 1, false});
     recorder.done();
     require(names(recorder.work) == "diffuse-snapshot diffuse-field" && uses(recorder.work[1], {frame, light}), "Clouds went to a program without them");
+    plain.addTraced(gpu, true);
+    gpu.next();
+    Recorded::Recorder rays(gpu);
+    (void)plain.record(gpu, rays, {{frame}, {{light}, true}, {}, scene}, {65, 1, false});
+    rays.done();
+    require(uses(rays.work[1], {frame, light, vertices, trees, vertices, indices}), "The table of hardware rays has an empty place");
 }
 
 void uploads() {
