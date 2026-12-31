@@ -2107,8 +2107,13 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         auto* const feed = picking ? packet.store : packet.feed;
         bool culling = packet.hidden.active();
         pyramid::Seen seen;
-        if (feed || hiding.ready() || poseOwner || overlays.hud || overlays.debug)
+        const bool gas = packet.volumes && !packet.volumes->empty();
+        if (feed || hiding.ready() || poseOwner || overlays.hud || overlays.debug || opened || gas)
             context.wait(slot.serial);
+        if (opened)
+            openSky.prepare(*effectContext);
+        passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The graphics card has no memory left for more cells",
+                            [&] { return volumes.reserve(*effectContext, smoke, *packet.volumes, packet.lamps.size(), pixels); });
         if (overlays.hud)
             hudPass.prepare(shared(), 0, hud, {width, height}, finishing.hdr, hdrScale(), geometry.formats(), [&](auto key) { return hudSource(key); });
         if (overlays.debug)
@@ -2478,10 +2483,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             }
             case fo::smoke:
-                // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
-                passes::view::smoke(smoke, packet, effects, frame, airView, samples, "The graphics card has no memory left for more cells",
-                                    [&] { return volumes.reserve(*effectContext, smoke, *packet.volumes, packet.lamps.size(),
-                                                                 {packet.temporal.width, packet.temporal.height}); });
                 passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
                 break;
             case fo::pose:

@@ -64,7 +64,7 @@ class OpenSkyPass final : public OpenSkyPart {
     void lost() noexcept override { recovery.abandon(); }
     void release(unsigned slot) override { tables.release(slot); }
 
-    // What this frame of a view has to do. After it scale() is known, and encode() must follow.
+    // What this frame of a view has to do. After it scale() is known, and prepare() and record() must follow.
     void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) override {
         if (recovery.rebuild)
             tables.lost();
@@ -74,8 +74,9 @@ class OpenSkyPass final : public OpenSkyPart {
         tables.plan(slot, sky, camera, in, [&] { return tables.want(*effects); });
     }
     // First in the frame of a view: whatever else reads the light of the sky comes after it.
-    void encode(EffectContext& shared, EffectContext::Recorder& recorder) override { tables.encode(shared, recorder); }
-    // The clear air of the view that encode() started, behind the froxels of `air`.
+    void prepare(EffectContext& shared) override { tables.prepare(shared); }
+    void record(EffectContext& shared, EffectContext::Recorder& recorder) override { tables.record(shared, recorder); }
+    // The clear air of the view that record() started, behind the froxels of `air`.
     void farAir(EffectContext& shared, EffectContext::Recorder& recorder, const EffectContext::Lent& air, const gpu::detail::AirTable& table) override {
         tables.farAir(shared, recorder, air, table);
     }

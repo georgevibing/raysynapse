@@ -41,7 +41,7 @@ struct Named {
 };
 struct Sky {
     std::vector<detail::AirTable> tables{};
-    void encode(Recorded&, Recorded::Recorder& recorder) { recorder.begin("Open sky"), recorder.end(); }
+    void record(Recorded&, Recorded::Recorder& recorder) { recorder.begin("Open sky"), recorder.end(); }
     void farAir(Recorded&, Recorded::Recorder& recorder, const Recorded::Lent& volume, const detail::AirTable& table) {
         require(volume.written && volume.source.id == RecordedView::source(air).id, "The far air goes into another buffer");
         recorder.begin("Far air"), recorder.end();

@@ -19,7 +19,7 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
     void plan(unsigned slot, const render::OpenSky&, const render::Perspective&, detail::SkyWork::Inputs,
               const vk::Image& colour, const vk::Image& motion, const vk::Image& depth);
     // As passes::sky::OpenSky, after which any stage can read the tables and the light.
-    void encode(EffectContext&, EffectContext::Recorder&);
+    void record(EffectContext&, EffectContext::Recorder&);
     void farAir(EffectContext&, EffectContext::Recorder&, const EffectContext::Lent& air, const detail::AirTable&);
     // Bind scene set 0 before drawing the sky, including in the mirror.
     void draw(VkCommandBuffer, bool mirrored = false);

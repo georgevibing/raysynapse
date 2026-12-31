@@ -39,9 +39,9 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
         if (ready())
             gpu.CreateShaderResourceView(atlas().resource.Get(), nullptr, table.cpu(srv));
     }
-    // A copy source after encode().
+    // A copy source after record().
     [[nodiscard]] ID3D12Resource& shares() const { return *Shared::shares().resource.Get(); }
-    // Compute programs and copies can read it after encode().
+    // Compute programs and copies can read it after record().
     [[nodiscard]] ID3D12Resource* shadow() const {
         const auto* map = Shared::shadow();
         return map ? map->resource.Get() : nullptr;
@@ -54,7 +54,7 @@ class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
         return in;
     }
 
-    // What this frame of a view has to do. After it scale() is known, and encode() must follow.
+    // What this frame of a view has to do. After it scale() is known, and prepare() and record() must follow.
     void plan(unsigned slot, const render::OpenSky& sky, const render::Perspective& camera, Inputs in) {
         kept = work;
         next(*effects);

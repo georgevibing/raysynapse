@@ -117,8 +117,8 @@ void OpenSkyPass::plan(unsigned slot, const render::OpenSky& sky, const render::
         frame = framebuffer(context.device, overlay, color.extent, std::array{color.view, motion.view, surfaces.view});
 }
 
-void OpenSkyPass::encode(EffectContext& gpu, EffectContext::Recorder& recorder) {
-    record(gpu, recorder);
+void OpenSkyPass::record(EffectContext& gpu, EffectContext::Recorder& recorder) {
+    Shared::record(gpu, recorder);
     share(recorder.commands());
 }
 

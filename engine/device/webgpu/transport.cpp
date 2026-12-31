@@ -2301,6 +2301,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         std::uint64_t snapshotBytes = 0;
         if (air.ready() && air.begin(shared(), airs, fogged))
             bindScene(); // The volume grew.
+        if (opened)
+            openSky->prepare(shared());
+        passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
+                            [&] { return volumes.reserve(shared(), smoke, *packet.volumes, packet.lamps.size(), viewSize); });
         // A target with a material shows the original ones and never samples its own attachment.
         const bool ownFeed = target && target->shape.material == UINT32_MAX;
         const FeedScope feeds(materials, display.monitor, ownFeed);
@@ -2499,10 +2503,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     cloudsOnBounce = shade ? shade : noClouds; // The map goes away some time after the clouds.
                 break;
             case fo::smoke:
-                // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
-                passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
-                                    [&] { return volumes.reserve(shared(), smoke, *packet.volumes, packet.lamps.size(),
-                                                                 {packet.temporal.width, packet.temporal.height}); });
                 passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
                 break;
             case fo::pose:

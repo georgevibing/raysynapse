@@ -261,8 +261,6 @@ class OpenSky {
             light(gpu, recorder, op);
         recorder.end();
     }
-    // Both, for an API that can still make what is missing while a frame records.
-    void encode(Gpu& gpu, Recorder& recorder) { prepare(gpu), record(gpu, recorder); }
     // The clear air of the view that record() drew last, behind the froxels of `air`. That buffer rests as this writes it, so the
     // adapter orders this with the work around it.
     void farAir(Gpu& gpu, Recorder& recorder, const typename Gpu::Lent& air, const detail::AirTable& table) {

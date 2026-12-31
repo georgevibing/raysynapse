@@ -19,7 +19,7 @@ namespace engine::gpu::passes::scene {
 template<RunsEffects View, class Sky>
 void sky(View& view, Sky& sky) {
     auto recorder = view.recorder();
-    sky.encode(view.gpu(), recorder);
+    sky.record(view.gpu(), recorder);
 }
 // The clear air of this view behind the froxels of its fog, in the volume that both share.
 template<RunsEffects View, class Sky>
