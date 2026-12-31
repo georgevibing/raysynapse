@@ -161,9 +161,11 @@ struct ForwardAdapter {
     bool resize(unsigned w, unsigned h, const glm::vec4& hint) {
         if (w == width && h == height)
             return false;
+        checkExtent(w, h);
+        auto next = depthImage(w, h, L"View depth"); // Before the display changes: a refused size leaves both images in use.
         const D3D12_CLEAR_VALUE preferred{OUTPUT_FORMAT, {{hint.x, hint.y, hint.z, hint.w}}};
-        display.resize(context, rtvs, w, h, &preferred);
-        depth = depthImage(w, h, L"View depth");
+        display.resize(context, rtvs, w, h, &preferred); // Waits for the frames that read the old depth.
+        depth = std::move(next);
         context.gpu->CreateDepthStencilView(depth.Get(), nullptr, dsv.cpu(0));
         width = w;
         height = h;

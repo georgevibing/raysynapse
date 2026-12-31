@@ -1251,6 +1251,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
         target_link_libraries(engine-fault-tests PRIVATE engine::device user32)
         engine_stage_pipeline(engine-fault-tests)
         engine_stage_shaders(engine-fault-tests engine-photometric-shaders)
+        engine_stage_shaders(engine-fault-tests engine-forward-shaders)
         engine_stage_hud(engine-fault-tests)
         engine_stage_output(engine-fault-tests)
         engine_stage_upscaling(engine-fault-tests)

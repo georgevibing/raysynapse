@@ -93,6 +93,15 @@ gpu::Quality lasting() {
     return quality;
 }
 
+Picture bytesOf(const fs::path& path) { // And removes the capture.
+    std::ifstream in(path, std::ios::binary);
+    Picture bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    in.close();
+    fs::remove(path);
+    require(!bytes.empty(), "The capture is empty");
+    return bytes;
+}
+
 struct Game {
     explicit Game(const Lab& owner, gpu::Quality choice = lasting(), void* window = nullptr)
         : lab(owner), quality(std::move(choice)), scene(gpu::test::receiverAndBlocker()) {
@@ -116,12 +125,7 @@ struct Game {
     Picture picture() const {
         const auto path = lab.output / "frame.png";
         pipeline->capture(path);
-        std::ifstream in(path, std::ios::binary);
-        Picture bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-        in.close();
-        fs::remove(path);
-        require(!bytes.empty(), "The capture is empty");
-        return bytes;
+        return bytesOf(path);
     }
     const Lab& lab;
     gpu::Quality quality;
@@ -798,6 +802,47 @@ void sizeRefusal(const Lab& lab) {
     same(game.picture(), plain.picture(), "The picture at the new size");
 }
 
+// The same for a forward Device. Its window goes on at the old size with the old picture and depth.
+void forwardSizeRefusal(const Lab& lab) {
+    struct Window {
+        explicit Window(const gpu::Config& config) : view(gpu::test::camera(config)), device(scene, config) {}
+        void resize(unsigned width, unsigned height) {
+            device.resize(width, height);
+            view.width = width, view.height = height;
+            view.camera.aspect = float(width) / float(height);
+        }
+        Picture draw(unsigned step, const fs::path& path) {
+            scene.nodes[1].local[3].x = .4f - .05f * float(step % frames);
+            scene.updateWorld();
+            device.render(renderer.prepare(view), light);
+            device.capture(path);
+            return bytesOf(path);
+        }
+        render::Scene scene = gpu::test::receiverAndBlocker();
+        render::Renderer<> renderer{scene};
+        render::ViewInput view;
+        gpu::Device device;
+    } game(lab.config), plain(lab.config);
+    const auto path = lab.output / "forward.png";
+    const auto step = [&](unsigned i, const char* what) { same(game.draw(i, path), plain.draw(i, path), what); };
+    unsigned made = 0;
+    for (;; ++made) {
+        step(made, "The picture at the old size");
+        lab.refuse(Call::create, made);
+        const auto error = failure([&] { game.resize(432, 288); });
+        if (!calls::refused() && made) {
+            require(error.empty(), "The new size failed without a refusal: " + error);
+            break;
+        }
+        require(!error.empty(), "Refusal " + std::to_string(made) + " of the new size is not reported");
+        require(made < 100, "The new size makes more than a hundred things");
+    }
+    require(made >= 2, "The new size made fewer images than a window has");
+    say("Refused each of %u parts of a new size", made);
+    plain.resize(432, 288);
+    for (unsigned i = 0; i < frames; ++i) step(i, "The picture at the new size");
+}
+
 // The first render targets fix how many scene samples the pipeline has from then on. Upscaling needs one. The change
 // from four must not depend on whether the last window frame is complete, or on what was refused before.
 void firstTargets(const Lab& lab) {
@@ -1267,6 +1312,7 @@ constexpr Case cases[]{
     {"provider-replacement", providerReplacement},
     {"samples-refusal", samplesRefusal},
     {"size-refusal", sizeRefusal},
+    {"forward-size-refusal", forwardSizeRefusal},
     {"first-targets", firstTargets},
     {"state-restoration", stateRestoration},
     {"delayed-descriptors", delayedDescriptors},
