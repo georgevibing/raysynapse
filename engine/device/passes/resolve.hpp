@@ -125,11 +125,12 @@ class ResolvePass {
     // that draws a foreground.
     void create(Gpu& gpu, unsigned count, const Look& settings, bool linear, bool thin, bool alone = false) {
         look = settings;
+        look.light = ""; // The caller owns that name, and only the files below need it.
         for (const auto into : {Into::display, Into::linear, Into::history}) {
             if (into == Into::linear ? !linear : into == Into::history && !alone)
                 continue;
             const auto make = [&](const Step& step) {
-                const auto name = file(step.program, look, into);
+                const auto name = file(step.program, settings, into);
                 const auto held = slots(step, look, into);
                 const bool over = step.program == Program::foreground; // It blends by itself and leaves out what it does not cover.
                 kernels[index(step.program, into)] = gpu.screen(
@@ -144,7 +145,7 @@ class ResolvePass {
             if (thin && into != Into::history)
                 make(steps[unsigned(Program::foreground)]);
         }
-        tables.create(gpu, count, unsigned(steps.size()) * histories,
+        tables.create(gpu, count, unsigned(steps.size()) * histories * (linear ? 2 : 1),
                       slots(steps[unsigned(Program::resolve)], look, linear ? Into::linear : Into::display), 0);
         views = count;
     }
@@ -191,7 +192,9 @@ class ResolvePass {
         for (const auto& read : steps[unsigned(program)].reads)
             if (holds(read.when, look, into))
                 sources[count++] = *all[unsigned(read.of)];
-        const auto table = tables.bind(gpu, slot, unsigned(program) * histories + turn, kernel, {}, std::span(sources).first(count));
+        // A view can stop to use the output pass from one frame to the next. Its programs then have other bindings.
+        const auto step = (into == Into::display ? 0u : unsigned(steps.size())) + unsigned(program);
+        const auto table = tables.bind(gpu, slot, step * histories + turn, kernel, {}, std::span(sources).first(count));
         recorder.draw(kernel, tables.tables, table, target, {0, 0, size.width, size.height});
     }
     Look look;

@@ -164,6 +164,21 @@ void bindings() {
     require(gpu.fills == 2 * steady, "A view lost what it bound");
     draw(0, round);
     require(gpu.fills == 3 * steady && !gpu.waits, "A view with other images binds them again without a wait");
+
+    // The settings of a view can turn its output pass on and off in any frame. Every pair of a frame in flight, a history and
+    // a kind of picture comes up here, each after the others.
+    Recorded other;
+    Pass both;
+    both.create(other, 1, look, true, true, true);
+    for (unsigned n = 0; n < 4 * 3 * round; ++n) {
+        const auto into = std::array{Into::display, Into::linear, Into::display, Into::history}[n / round % 4];
+        Frame frame{other, both, look};
+        frame.record(n / 2 % 2, into);
+        if (into != Into::history)
+            frame.foreground(n / 2 % 2, into);
+        frame.end();
+    }
+    require(!other.waits, "A view waits for another kind of picture");
 }
 
 void refusals() {
