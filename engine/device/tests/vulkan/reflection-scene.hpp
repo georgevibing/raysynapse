@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "test-scene.hpp"
+#include "../../vulkan/test-scene.hpp"
 
 namespace engine::gpu::test {
 inline render::Scene markerOverFloor() {

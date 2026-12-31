@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Use the ambient and reflection controls at a lower, jittered camera extent.
 // The metal floor's previous colour and physical depth must come from FSR.
-#include "reflection-scene.hpp"
+#include "../tests/vulkan/reflection-scene.hpp"
 #include <chrono>
 #include <cstdio>
 #include <string>

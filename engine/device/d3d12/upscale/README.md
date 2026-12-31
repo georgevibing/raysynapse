@@ -129,7 +129,7 @@ The Windows-only [`Session`](upscale.hpp) interface remains available with its o
 previous UV including jitter**, and depth is `R32_TYPELESS`, standard near-zero/far-one. Do not mix that
 contract with the normalized adapter inputs above. RR requires all five guides: diffuse and specular
 albedo, world normal/roughness, specular hit distance and colour before transparency. The existing
-[proof](proof.cpp) shows that path and the normalized multi-view Session path.
+[proof](../../tests/d3d12/upscale-proof.cpp) shows that path and the normalized multi-view Session path.
 
 Legacy `Config` uses a trusted runtime directory and NVIDIA signer checks without the common exact
 manifest. New integrations should use `DlssConfig` and its runtime lock. SR and RR preserve their

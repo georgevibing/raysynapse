@@ -2591,7 +2591,7 @@ A change to any of these selects a different file, so a shader edit or driver up
 
 **How it is checked.** The [file tests](../../engine/device/d3d12/cache-tests.cpp) cover hashing, replacement, corruption, limits and unusable paths without a GPU. A passing run prints `pipeline-cache: all checks passed`.
 
-The [hardware proof](../../engine/device/d3d12/cache-proof.cpp) builds real graphics and compute pipelines and checks the counters for misses, hits, changed state, damaged files and refused blobs. Give it a directory that contains the forward and culling shaders. Add `--debug` to run it with the Direct3D debug layer. It uses its own temporary directory.
+The [hardware proof](../../engine/device/tests/d3d12/cache-proof.cpp) builds real graphics and compute pipelines and checks the counters for misses, hits, changed state, damaged files and refused blobs. Give it a directory that contains the forward and culling shaders. Add `--debug` to run it with the Direct3D debug layer. It uses its own temporary directory.
 
 ## Indirect lighting
 

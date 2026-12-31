@@ -10,9 +10,6 @@
   "engine/device/d3d12/bend.cpp": {
     "BendPass::encode": "GetDesc"
   },
-  "engine/device/d3d12/cache-proof.cpp": {
-    "compute": "CreateRootSignature D3D12SerializeRootSignature GetBufferPointer GetBufferSize"
-  },
   "engine/device/d3d12/capture.cpp": {
     "Capture::record": "CopyTextureRegion GetCopyableFootprints GetDesc",
     "Capture::save": "GetDesc"
@@ -251,17 +248,6 @@
   },
   "engine/device/d3d12/upscale/dlss.cpp": {
     "defined": "Attach Detach"
-  },
-  "engine/device/d3d12/upscale/proof.cpp": {
-    "Budget::observe": "QueryVideoMemoryInfo*2",
-    "Budget::reserve": "GetResourceAllocationInfo",
-    "Samples::Samples": "CreateDepthStencilView CreateQueryHeap GetCopyableFootprints*2",
-    "Samples::fill": "ClearDepthStencilView CopyTextureRegion",
-    "Samples::read": "CopyTextureRegion ResolveQueryData",
-    "Samples::snapshot": "GetDesc",
-    "Samples::verify": "GetDesc",
-    "multi": "Close*2 EndQuery*2 GetDesc",
-    "test": "EndQuery*2"
   },
   "engine/device/d3d12/upscale/steps.hpp": {
     "UpscaleImages::create": "CreateRenderTargetView",

@@ -31,7 +31,6 @@ const fixtures = new Set([
   "engine/assets/fidelity-controls.mjs",
   "engine/assets/fidelity-reference.mjs",
   "engine/animation/ribbon.mjs",
-  "engine/device/d3d12/upscale/proof.cpp",
 ]);
 const outside = /(?:^|\/)(?:examples|stages|scenes|website)\//i;
 const demos = /\b(?:last[-_ ]?coal|night[-_ ]?line|the[-_ ]?visitor|quiet[-_ ]?array|model[-_ ]?viewer|demo\.(?:rig|pack|stage)|coal\.bin|studio\.pack|ribbon\.rig|brazier|moteVS|motePS|woodFire|sparksPerSecond|smokeTicks|flameGrid|integrateFire|fire-lights|pyro-render|log[AB]\d+|maxLogs)\b/i;

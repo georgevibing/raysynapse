@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A planar mirror sees the current marker, including its first moved frame.
 // A small volume above the marker also uses the upscaler's shared snapshot.
-#include "reflection-scene.hpp"
+#include "../tests/vulkan/reflection-scene.hpp"
 #include <chrono>
 #include <cstdio>
 #include <string>

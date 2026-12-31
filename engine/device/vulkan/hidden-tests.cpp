@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A two-triangle wall covers one of two banks of squares. Both banks
 // share one 512-triangle mesh. Alternating copies span three mask words.
-#include "cluster-panel.hpp"
+#include "../tests/vulkan/cluster-panel.hpp"
 #include <array>
 #include <cstdio>
 #include <fstream>

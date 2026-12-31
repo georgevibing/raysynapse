@@ -1,7 +1,7 @@
 // Opt-in hardware check for the pipeline cache. Pass the staged shader directory
 // with the forward and culling programs, then optionally --debug.
-#include "cache.hpp"
-#include "pipeline.hpp"
+#include "../../d3d12/cache.hpp"
+#include "../../d3d12/pipeline.hpp"
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>

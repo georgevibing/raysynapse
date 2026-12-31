@@ -1,5 +1,5 @@
-#include "upscale.hpp"
-#include "../display.hpp"
+#include "../../d3d12/upscale/upscale.hpp"
+#include "../../d3d12/display.hpp"
 #include "../../../render/renderer.hpp"
 #include <glm/gtc/packing.hpp>
 #include <algorithm>

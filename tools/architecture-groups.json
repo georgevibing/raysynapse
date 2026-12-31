@@ -18,7 +18,7 @@
     "tests": ["engine/device/tests/passes/scene-programs-tests.cpp", "engine/device/d3d12/cache-tests.cpp", "engine/device/vulkan/cache-tests.cpp", "engine/device/vulkan/worker-tests.cpp", "engine/device/webgpu/brief-tests.cpp"],
     "review": "A new way to compile, cache or replace a program while the game runs.",
     "files": [
-      "d3d12/pipeline.cpp", "d3d12/cache-proof.cpp",
+      "d3d12/pipeline.cpp",
       "vulkan/graphics.cpp", "vulkan/graphics.hpp", "vulkan/pipeline-cache.cpp", "vulkan/pipeline-cache.hpp"
     ]
   },
@@ -181,7 +181,7 @@
     "tests": ["engine/device/tests/passes/upscale-policy-tests.cpp", "engine/device/tests/passes/upscale-tests.cpp", "engine/device/tests/passes/upscale-view-tests.cpp", "engine/device/tests/passes/temporal-tests.cpp", "engine/device/tests/passes/reconstruction-tests.cpp", "engine/device/tests/passes/fsr31-tests.cpp", "engine/device/upscaling/tests.cpp", "engine/device/upscaling/vendor-plan-tests.cpp", "engine/device/vulkan/upscaling-tests.cpp", "engine/device/vulkan/upscale-tests.cpp"],
     "review": "A new provider, another input image or a change to what is refused.",
     "files": [
-      "d3d12/upscale-camera.cpp", "d3d12/upscale-part.cpp", "d3d12/upscale/amd.cpp", "d3d12/upscale/dlss.cpp", "d3d12/upscale/proof.cpp", "d3d12/upscale/steps.hpp", "d3d12/upscale/upscale.cpp", "d3d12/upscale/vendor-part.cpp",
+      "d3d12/upscale-camera.cpp", "d3d12/upscale-part.cpp", "d3d12/upscale/amd.cpp", "d3d12/upscale/dlss.cpp", "d3d12/upscale/steps.hpp", "d3d12/upscale/upscale.cpp", "d3d12/upscale/vendor-part.cpp",
       "vulkan/upscale-part.cpp",
       "webgpu/upscale-part.cpp"
     ]
