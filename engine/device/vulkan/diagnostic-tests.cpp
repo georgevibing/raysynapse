@@ -303,22 +303,24 @@ void messages() {
             "Missing layer or repeated debug extension");
     const auto* hook = static_cast<const VkDebugUtilsMessengerCreateInfoEXT*>(info.pNext);
     require(hook && hook->pfnUserCallback && hook->pUserData, "Validation has no callback");
-    const auto send = [&](auto severity, const char* message) {
+    const auto send = [&](auto severity, const char* message,
+                          VkDebugUtilsMessageTypeFlagsEXT type = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) {
         VkDebugUtilsMessengerCallbackDataEXT event{};
         event.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT;
         event.pMessage = message;
-        require(hook->pfnUserCallback(severity, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &event,
-                                      hook->pUserData) == VK_FALSE,
+        require(hook->pfnUserCallback(severity, type, &event, hook->pUserData) == VK_FALSE,
                 "Validation callback tried to abort a Vulkan call");
     };
     send(VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, "a warning");
+    send(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT, "a layer of another product is gone",
+         VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT);
     routes.inspect();
     send(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT, "first fault");
     send(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT, "second fault");
     const auto lines = log.last();
-    require(lines.size() == 3 && lines[0].level == engine::render::LogLevel::warning &&
-                lines[1].level == engine::render::LogLevel::error && lines[1].topic == "Vulkan" &&
-                lines[2].text == "second fault",
+    require(lines.size() == 4 && lines[0].level == engine::render::LogLevel::warning &&
+                lines[1].level == engine::render::LogLevel::warning && lines[2].level == engine::render::LogLevel::error &&
+                lines[2].topic == "Vulkan" && lines[3].text == "second fault",
             "Validation messages did not reach render::Log");
     bool raised = false;
     try {

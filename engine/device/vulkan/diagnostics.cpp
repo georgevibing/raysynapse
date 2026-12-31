@@ -83,11 +83,14 @@ void Diagnostics::close(VkInstance instance) noexcept {
 }
 
 VKAPI_ATTR VkBool32 VKAPI_CALL Diagnostics::receive(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
-                                                    VkDebugUtilsMessageTypeFlagsEXT,
+                                                    VkDebugUtilsMessageTypeFlagsEXT types,
                                                     const VkDebugUtilsMessengerCallbackDataEXT* data,
                                                     void* user) noexcept {
     auto& self = *static_cast<Diagnostics*>(user);
-    const bool bad = (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0;
+    // The loader also calls it an error when a layer of another product is registered and its file is gone. That says nothing
+    // about our calls.
+    const bool ours = (types & ~VkDebugUtilsMessageTypeFlagsEXT(VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT)) != 0;
+    const bool bad = ours && (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0;
     const auto* text = data && data->pMessage ? data->pMessage : "Unspecified Vulkan validation message";
     try {
         if (bad) {
