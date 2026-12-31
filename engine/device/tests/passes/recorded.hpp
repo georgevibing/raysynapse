@@ -148,6 +148,8 @@ struct Recorded {
         rhi::Format target = rhi::Format::none; // Of a program that draws.
         rhi::Format second = rhi::Format::none; // Likewise, when it has two.
         bool over = false;                      // Likewise.
+        unsigned samples = 1;                   // Likewise.
+        bool clears = false;                    // Likewise.
         bool later = false, needed = false;
     };
     struct Source {
@@ -181,6 +183,7 @@ struct Recorded {
         unsigned level = 0;
         int second = 0; // Another that an adapter lends.
         rhi::Format beside = rhi::Format::none;
+        unsigned samples = 1; // Of one that an adapter lends.
     };
     struct Marks {
         std::vector<unsigned>* numbers;
@@ -223,6 +226,7 @@ struct Recorded {
             std::vector<std::byte> constants; // Of the table, or of a block if that has none.
             rhi::Groups groups;
             rhi::Area area{};                // Of a draw.
+            bool cleared = false;            // Likewise, with zeros around what it leaves.
             unsigned from = rhi::everyLevel, level = 0; // Of the first image that it reads, and of its target.
             std::vector<unsigned> numbers{}; // Of marks.
             int counts = 0;                  // The buffer that says how many groups there are.
@@ -430,13 +434,14 @@ struct Recorded {
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
             world.require(kernel.target != rhi::Format::none && kernel.target == target.format && kernel.second == target.beside,
                           "A program draws into another format");
+            world.require(kernel.samples == target.samples, "A program draws into another number of samples");
             world.require(area.width && area.height, "An empty draw");
             auto& next = step(kernel, tables, index);
             const auto& table = tables.tables[index];
             for (std::size_t i = 0; i < table.bound.size(); ++i)
                 world.require(table.bound[i] != target.id || (table.sources[i].level != rhi::everyLevel && table.sources[i].level != target.level),
                               "A draw reads its own target");
-            next.area = area, next.level = target.level;
+            next.area = area, next.level = target.level, next.cleared = kernel.clears;
             next.writes.push_back(target.id);
             if (target.second) {
                 const auto loan = loans.find(target.second);
@@ -446,8 +451,14 @@ struct Recorded {
             }
             if (target.id > 0) {
                 world.require(!kernel.over, "A draw blends over content that it replaces");
+                world.require(world.items.at(target.id).samples == 1, "Only the scene draws several samples of an effect's own image");
                 replace(target.id, {area.left + area.width, area.top + area.height}, 1, target.level);
             }
+        }
+        // A pass of the scene, which its adapter records.
+        void scene(const Image& image, rhi::Extent size) {
+            world.require(!open, "The scene draws inside a scope");
+            replace(image.id, size, world.items.at(image.id).samples, 0);
         }
         Marks mark(const Image& image, rhi::Extent size) {
             auto& item = world.items.at(image.id);
@@ -591,12 +602,15 @@ struct Recorded {
                             .constantBytes = desc.constantBytes, .later = desc.later});
         made.needed = desc.needed;
         made.target = desc.target, made.second = desc.second, made.over = desc.blend != rhi::Blend::none;
+        made.samples = desc.samples, made.clears = desc.clears;
+        world->require(desc.samples == 1 || made.over, "Only a target that an adapter lends has several samples");
+        world->require(!made.clears || !made.over, "Zeros would replace the content that a program blends over");
         world->require(made.second == rhi::Format::none || !made.over, "A program with two targets does not blend");
         return made;
     }
     Image image(const rhi::ImageDesc& desc) {
         const bool marks = desc.format == rhi::Format::depthStencil;
-        world->require(marks || desc.samples == 1, "Only a depth and stencil image has several samples");
+        world->require(marks || desc.samples == 1 || (desc.drawn && desc.levels == 1), "Only an image that the scene draws has several samples");
         const bool flat = desc.shape == rhi::Shape::flat;
         world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
         world->require(desc.shape != rhi::Shape::cube || (desc.depth == 6 && desc.size.width == desc.size.height), "A cube has six equal sides");
@@ -740,7 +754,7 @@ struct Recorded {
     }
     Source source(const Own& own) const {
         const auto& item = world->items.at(own.id);
-        return {own.id, item.shape, texel(item.format)};
+        return {own.id, item.shape, texel(item.format), item.samples};
     }
     Source source(const Image& image, unsigned level) const {
         const auto& item = world->items.at(image.id);

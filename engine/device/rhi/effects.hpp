@@ -110,7 +110,7 @@ struct ImageDesc {
     const char* label;
     unsigned levels = 1; // Each half as large. Layers all have them, and a volume loses slices as well.
     bool drawn = false; // Draws write it, not programs that store. A depth and stencil image always is.
-    unsigned samples = 1; // Of a depth and stencil image.
+    unsigned samples = 1; // Of a depth and stencil image, or of a colour that the scene draws.
     Shape shape = Shape::flat; // Only programs that store write the other shapes. One level of a cube is six layers.
     unsigned depth = 1;        // Their layers or slices. Six of a cube.
     bool zeroed = false;       // Holds zeros after `zero`. Otherwise nobody knows what is in it.
@@ -147,6 +147,9 @@ struct ScreenDesc {
     bool later = false; // As that of a kernel.
     bool needed = false; // A picture cannot do without it. A draw may come before it is ready, and holds the page until then.
     Format second = Format::none; // Of another target that the same draw writes. Neither of the two blends.
+    unsigned samples = 1; // Of a target that an adapter lends.
+    // For a program that leaves texels out: zeros fill the whole level of its own target first, beyond the area as well.
+    bool clears = false;
 };
 struct Area {
     unsigned left = 0, top = 0, width = 0, height = 0;

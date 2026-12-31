@@ -344,6 +344,7 @@ class EffectContext {
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
         Program program{shape, vs, ps, std::span(formats).first(two ? 2 : 1), desc.vertexEntry, desc.pixelEntry, true};
         program.layer = desc.blend == gpu::rhi::Blend::layer;
+        program.samples = desc.samples; // A pass clears all of what it replaces, so `clears` needs nothing here.
         made.drawn = screens(program, desc.blend != gpu::rhi::Blend::none, desc.later);
         made.later = desc.later;
         return std::move(made);

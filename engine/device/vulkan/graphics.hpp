@@ -119,7 +119,8 @@ Pass colorPass(VkDevice device, VkFormat depth, VkImageLayout finalLayout, VkFor
                bool dual = false, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, bool split = false,
                bool invalidate = false, bool readDepth = false, bool loadDepth = false,
                Attachments attachments = {});
-Pass overlayPass(VkDevice, VkFormat, VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+Pass overlayPass(VkDevice, VkFormat, VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                 VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
 Framebuffer framebuffer(VkDevice, VkRenderPass, VkExtent2D, std::span<const VkImageView>);
 void beginPass(VkCommandBuffer, VkRenderPass, VkFramebuffer, VkExtent2D, const glm::vec4& clear,
                bool dual = false, float clearDepth = 1);

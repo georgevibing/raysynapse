@@ -340,10 +340,10 @@ VkFormat depthFormat(const Context& context, DepthProfile request) {
     }
     return selected;
 }
-Pass overlayPass(VkDevice d, VkFormat format, VkImageLayout layout) {
+Pass overlayPass(VkDevice d, VkFormat format, VkImageLayout layout, VkSampleCountFlagBits samples) {
     const VkAttachmentDescription color{0,
                                         format,
-                                        VK_SAMPLE_COUNT_1_BIT,
+                                        samples,
                                         VK_ATTACHMENT_LOAD_OP_LOAD,
                                         VK_ATTACHMENT_STORE_OP_STORE,
                                         VK_ATTACHMENT_LOAD_OP_DONT_CARE,

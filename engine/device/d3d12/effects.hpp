@@ -72,6 +72,7 @@ class EffectContext {
         std::shared_ptr<Apart> apart; // Instead of that one.
         std::vector<rhi::Slot> slots;
         UINT views = 0, buffers = 0, words = 0; // Resources in the descriptor table, as root addresses, and constants.
+        bool clears = false;
 
         [[nodiscard]] ID3D12PipelineState* compiled() const { return apart ? apart->made.Get() : program.Get(); }
     };
@@ -316,6 +317,8 @@ class EffectContext {
                 one.Texture2D.MipSlice = target.level;
                 effects.context.gpu->CreateRenderTargetView(target.own, &one, views[0]);
             }
+            if (constexpr float zeros[4]{}; kernel.clears)
+                list.ClearRenderTargetView(views[0], zeros, 0, nullptr);
             place(area);
             list.OMSetRenderTargets(target.second.ptr ? 2 : 1, views.data(), FALSE, nullptr);
             bind<true>(kernel, tables, index);
@@ -505,7 +508,10 @@ class EffectContext {
             if (layer)
                 over.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
         }
+        drawn.SampleDesc.Count = desc.samples;
+        drawn.RasterizerState.MultisampleEnable = desc.samples > 1;
         made.program = build(context, drawn);
+        made.clears = desc.clears;
         return made;
     }
     // What an image or a buffer will be, for an adapter that asks for its size before it makes it.
@@ -526,10 +532,10 @@ class EffectContext {
         return bufferDesc(desc.bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
-        D3D12_CLEAR_VALUE clear{};
-        clear.Format = MARKS;
+        const bool marked = desc.format == rhi::Format::depthStencil;
+        const D3D12_CLEAR_VALUE clear{.Format = marked ? MARKS : native(desc.format)};
         return {context.create(described(desc), READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
-                               desc.format == rhi::Format::depthStencil ? &clear : nullptr),
+                               marked || desc.drawn ? &clear : nullptr),
                 desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth};
     }
     [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {

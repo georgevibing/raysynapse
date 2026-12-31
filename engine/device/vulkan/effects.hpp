@@ -29,6 +29,7 @@ class EffectContext {
         Sampler sampler, compare, repeating;
         std::vector<rhi::Slot> slots;
         VkDeviceSize constantBytes = 0;
+        bool clears = false;
     };
     // One that draws write knows its render pass, and each plane of a depth and stencil image has a view.
     struct Image : vk::Image {
@@ -86,6 +87,7 @@ class EffectContext {
     struct Target {
         VkRenderPass pass{};
         VkFramebuffer frame{};
+        VkExtent2D whole{}; // Of the effect's own.
         // Of one that is lent as the second target of a draw, instead of both.
         VkImageView view{};
         VkFormat format{};
@@ -290,7 +292,7 @@ class EffectContext {
             vkCmdDispatchIndirect(cmd, counts.buffer, counts.offset + offset);
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
-            open(target.pass, target.frame, area);
+            open(target.pass, target.frame, area, kernel.clears ? target.whole : VkExtent2D{});
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.program);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.layout, 0, 1, &tables.sets[index], 0, nullptr);
             vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -305,18 +307,19 @@ class EffectContext {
 
       private:
         // Vulkan's Y points down, so the height is negative.
-        void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area) {
+        void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area, VkExtent2D whole = {}) {
+            const VkRect2D part{{std::int32_t(area.left), std::int32_t(area.top)}, {area.width, area.height}};
             constexpr std::array<VkClearValue, 2> clear{};
             VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
             pass.renderPass = target;
             pass.framebuffer = frame;
-            pass.renderArea = {{std::int32_t(area.left), std::int32_t(area.top)}, {area.width, area.height}};
+            pass.renderArea = whole.width ? VkRect2D{{}, whole} : part;
             pass.clearValueCount = std::uint32_t(clear.size());
             pass.pClearValues = clear.data();
             vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
             const VkViewport view{float(area.left), float(area.top + area.height), float(area.width), -float(area.height), 0, 1};
             vkCmdSetViewport(cmd, 0, 1, &view);
-            vkCmdSetScissor(cmd, 0, 1, &pass.renderArea);
+            vkCmdSetScissor(cmd, 0, 1, &part);
         }
         static constexpr auto reading = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         // For copies. An image goes from its rest to the copy and back.
@@ -435,7 +438,9 @@ class EffectContext {
         const bool over = desc.blend != rhi::Blend::none, layer = desc.blend == rhi::Blend::layer;
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
         const bool two = desc.second != rhi::Format::none;
-        made.program = graphics(context, {.pass = pass(native(desc.target), over, two ? native(desc.second) : VK_FORMAT_UNDEFINED),
+        const auto samples = VkSampleCountFlagBits(desc.samples);
+        made.clears = desc.clears;
+        made.program = graphics(context, {.pass = pass(native(desc.target), over, two ? native(desc.second) : VK_FORMAT_UNDEFINED, samples),
                                           .layout = made.layout,
                                           .vs = vs,
                                           .ps = ps,
@@ -445,6 +450,7 @@ class EffectContext {
                                           .blended = over,
                                           .premultiplied = layer,
                                           .dual = two,
+                                          .samples = samples,
                                           .preserveAlpha = layer});
         return made;
     }
@@ -472,7 +478,7 @@ class EffectContext {
                                           (desc.zeroed || desc.copied ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0) |
                                           (desc.copied ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
         Image made{vk::Image(context, size, native(desc.format), written | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
-                             desc.levels, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0,
+                             desc.levels, volume ? 1 : desc.depth, VkSampleCountFlagBits(desc.samples), cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0,
                              volume ? desc.depth : 0)};
         made.volume = volume;
         const auto part = [&](std::uint32_t first, std::uint32_t count, bool faces = false) {
@@ -490,7 +496,7 @@ class EffectContext {
             made.array = part(0, desc.levels, cube);
         for (unsigned level = 0; (desc.levels > 1 || cube) && level < desc.levels; ++level)
             made.levels.push_back(part(level, 1));
-        if (!desc.drawn)
+        if (!desc.drawn || desc.samples > 1)
             return made;
         made.pass = pass(native(desc.format), false);
         if (made.levels.empty())
@@ -503,7 +509,7 @@ class EffectContext {
         return {uploadedImage(context, {desc.size.width, desc.size.height}, desc.levels, native(desc.format), texels)};
     }
     [[nodiscard]] Target target(const Image& image, unsigned level = 0) const {
-        return {image.pass, image.levels.empty() ? image.frame : image.frames.at(level)};
+        return {image.pass, image.levels.empty() ? image.frame : image.frames.at(level), extent(image, level)};
     }
     [[nodiscard]] Target target(const Image& image, unsigned level, const Target& second) {
         const auto both = pass(image.format, false, second.format);
@@ -517,7 +523,11 @@ class EffectContext {
             known->frame = framebuffer(context.device, both, extent(image, level), std::array{first, second.view});
             known->second = second.serial, known->level = level;
         }
-        return {both, known->frame};
+        return {both, known->frame, extent(image, level)};
+    }
+    // The pass of a colour that an adapter lends to a screen that blends, for the framebuffer around it.
+    [[nodiscard]] VkRenderPass over(VkFormat format, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
+        return pass(format, true, VK_FORMAT_UNDEFINED, samples);
     }
     // The pass of a depth and stencil image, for the programs that mark it.
     [[nodiscard]] VkRenderPass marks(unsigned samples) { return marking(samples).pass; }
@@ -773,12 +783,13 @@ class EffectContext {
         return {(std::max)(1u, image.extent.width >> level), (std::max)(1u, image.extent.height >> level)};
     }
     // One that keeps what is there, or one that waits for the programs that read the content it replaces.
-    [[nodiscard]] VkRenderPass pass(VkFormat format, bool keeps, VkFormat second = VK_FORMAT_UNDEFINED) {
-        auto& known = passes[{format, second, keeps}];
+    [[nodiscard]] VkRenderPass pass(VkFormat format, bool keeps, VkFormat second = VK_FORMAT_UNDEFINED,
+                                    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT) {
+        auto& known = passes[{format, second, keeps, samples}];
         if (!known)
-            known = keeps ? overlayPass(context.device, format)
+            known = keeps ? overlayPass(context.device, format, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, samples)
                           : colorPass(context.device, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, format,
-                                      second != VK_FORMAT_UNDEFINED, VK_SAMPLE_COUNT_1_BIT, false, false, false, false,
+                                      second != VK_FORMAT_UNDEFINED, samples, false, false, false, false,
                                       {.second = second, .reused = true});
         return known;
     }
@@ -856,7 +867,7 @@ class EffectContext {
     }
     Context& context;
     std::filesystem::path directory;
-    std::map<std::tuple<VkFormat, VkFormat, bool>, Pass> passes;
+    std::map<std::tuple<VkFormat, VkFormat, bool, VkSampleCountFlagBits>, Pass> passes;
     std::map<unsigned, Marking> markings; // By their samples.
     unsigned current = 0;
     struct Retired {
