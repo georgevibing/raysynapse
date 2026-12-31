@@ -7,6 +7,7 @@
 #include <array>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::gpu::vk {
@@ -32,6 +33,10 @@ class EffectContext {
         View array; // Of an image with a single layer, whose own view is flat.
     };
     using Buffer = vk::Buffer;
+    struct Request {
+        Buffer buffer;
+        [[nodiscard]] rhi::Fit state() const { return buffer.buffer ? rhi::Fit::yes : rhi::Fit::no; }
+    };
     struct Block {
         Buffer buffer;
         VkDeviceSize stride = 0, place = 0; // Of the frame that was written last.
@@ -207,7 +212,10 @@ class EffectContext {
 
     EffectContext(Context& owner, std::filesystem::path shaders) : context(owner), directory(std::move(shaders)) {}
     // Before the first effect of a frame, with the frame whose submission has completed.
-    void begin(unsigned flight) { current = flight; }
+    void begin(unsigned flight) {
+        current = flight;
+        collect();
+    }
     [[nodiscard]] unsigned flight() const { return current; }
 
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
@@ -310,6 +318,24 @@ class EffectContext {
         return Buffer(context, desc.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                       Buffer::Placement::local);
     }
+    [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
+        if (desc.bytes > context.properties.limits.maxStorageBufferRange)
+            return {};
+        try {
+            return {buffer(desc)};
+        } catch (const OutOfMemory&) {
+            if (retired.empty())
+                return {};
+        }
+        idle(); // Those still take memory.
+        collect();
+        try {
+            return {buffer(desc)};
+        } catch (const OutOfMemory&) {
+            return {};
+        }
+    }
+    void retire(Buffer&& old) { retired.emplace_back(std::move(old), context.submittedSerial()); }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
         const auto step = (std::max)(VkDeviceSize(1), context.properties.limits.minUniformBufferOffsetAlignment);
         const auto stride = (desc.bytes + step - 1) / step * step;
@@ -388,6 +414,9 @@ class EffectContext {
     void idle() { context.wait(); }
 
   private:
+    void collect() {
+        std::erase_if(retired, [&](const auto& old) { return context.finished(old.second); });
+    }
     [[nodiscard]] static VkDescriptorType type(rhi::BindingAccess access) {
         using enum rhi::BindingAccess;
         switch (access) {
@@ -497,6 +526,7 @@ class EffectContext {
     std::map<std::pair<VkFormat, bool>, Pass> passes;
     std::map<unsigned, Marking> markings; // By their samples.
     unsigned current = 0;
+    std::vector<std::pair<Buffer, std::uint64_t>> retired; // With the submission that may still read it.
 };
 
 } // namespace engine::gpu::vk

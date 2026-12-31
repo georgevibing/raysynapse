@@ -974,6 +974,7 @@
     "EffectContext::layout": "CreateBindGroupLayout CreatePipelineLayout CreateSampler",
     "EffectContext::make": "CreateBuffer",
     "EffectContext::picture": "CreateTexture CreateView GetQueue WriteTexture",
+    "EffectContext::request": "PopErrorScope PushErrorScope",
     "EffectContext::write": "GetQueue GetSize WriteBuffer",
     "sampler": "CreateSampler"
   },

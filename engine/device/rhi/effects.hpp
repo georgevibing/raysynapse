@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "asked.hpp"
 #include "compute.hpp"
 #include <algorithm>
 #include <concepts>
@@ -138,6 +139,7 @@ template<class Gpu>
 concept EffectDevice =
     std::default_initializable<typename Gpu::Kernel> && std::movable<typename Gpu::Kernel> &&
     std::movable<typename Gpu::Image> && std::movable<typename Gpu::Buffer> &&
+    std::default_initializable<typename Gpu::Buffer> && std::movable<typename Gpu::Request> &&
     std::regular<typename Gpu::Source> && std::default_initializable<typename Gpu::Tables> &&
     std::movable<typename Gpu::Tables> && std::default_initializable<typename Gpu::Block> &&
     std::movable<typename Gpu::Block> &&
@@ -147,7 +149,7 @@ concept EffectDevice =
              std::span<const Change<Gpu>> changes, std::span<const typename Gpu::Lent* const> loans,
              std::span<const std::byte> bytes, const char* label, const typename Gpu::SceneLayout& layout,
              typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop, typename Gpu::Block& block,
-             const typename Gpu::Target& target, typename Gpu::Marks& marks) {
+             const typename Gpu::Target& target, typename Gpu::Marks& marks, typename Gpu::Request& request) {
         { gpu.kernel(KernelDesc{}) } -> std::same_as<typename Gpu::Kernel>;
         // Whether it can run, and why it never will. Both take programs that draw as well.
         { gpu.state(kernel) } -> std::same_as<Compiled>;
@@ -156,6 +158,11 @@ concept EffectDevice =
         // An image that holds these texels for good, its finest level first.
         { gpu.picture(ImageDesc{}, bytes) } -> std::same_as<typename Gpu::Image>;
         { gpu.buffer(BufferDesc{}) } -> std::same_as<typename Gpu::Buffer>;
+        // The same without an error when there is too little memory. Asked and `fits` of asked.hpp use these. `retire` frees
+        // a buffer once submitted work is over. Nothing of this frame may have used it.
+        { gpu.request(BufferDesc{}) } -> std::same_as<typename Gpu::Request>;
+        { request.state() } -> std::same_as<Fit>;
+        gpu.retire(std::move(request.buffer));
         // What a table binds. Two of them are equal only while they name the same living resource.
         { gpu.source(image) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(buffer) } -> std::same_as<typename Gpu::Source>;

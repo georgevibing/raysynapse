@@ -37,6 +37,8 @@ struct Recorded {
         long frame = 0, idle = never; // Work up to this frame is over.
         std::string fault;            // Of a destructor, which cannot throw.
         std::map<std::string, rhi::Compiled> later{}; // Programs that compile in the background, by file. A test says what comes of them.
+        std::uint64_t room = UINT64_MAX; // The largest request that there is memory for.
+        bool slow = false;               // The answer comes a frame later, as in a browser.
         void require(bool ok, const char* message) const {
             if (!ok || !fault.empty())
                 throw std::logic_error(ok ? fault : message);
@@ -74,6 +76,14 @@ struct Recorded {
     };
     struct Buffer : Own {
         using Own::Own;
+    };
+    struct Request {
+        Buffer buffer; // Empty after a no.
+        std::shared_ptr<World> world;
+        long asked = 0;
+        [[nodiscard]] rhi::Fit state() const {
+            return world->slow && world->frame == asked ? rhi::Fit::later : buffer.id ? rhi::Fit::yes : rhi::Fit::no;
+        }
     };
     // One buffer for each frame in flight.
     struct Block {
@@ -382,6 +392,14 @@ struct Recorded {
     }
     // Graphics cards do not all clear a new buffer, so it holds nothing yet.
     Buffer buffer(const rhi::BufferDesc& desc) { return {make(desc.bytes), {}, world}; }
+    Request request(const rhi::BufferDesc& desc) {
+        ++requests;
+        return {desc.bytes <= world->room ? buffer(desc) : Buffer(), world, world->frame};
+    }
+    void retire(Buffer&& old) {
+        world->require(old.id && world->items.at(old.id).used != world->frame, "A buffer gave way after its frame used it");
+        retired.push_back(std::move(old));
+    }
     Block block(const rhi::BufferDesc& desc) {
         Block made;
         for (auto& part : made.parts)
@@ -441,13 +459,15 @@ struct Recorded {
     void next() {
         world->require(true, "");
         ++world->frame;
+        std::erase_if(retired, [&](const auto& old) { return !world->busy(world->items.at(old.id).used); });
     }
     [[nodiscard]] long alive() const {
         return long(std::ranges::count_if(world->items, [](const auto& entry) { return entry.second.alive; }));
     }
 
     std::shared_ptr<World> world = std::make_shared<World>();
-    int fills = 0, waits = 0, kernels = 0;
+    std::vector<Buffer> retired;
+    int fills = 0, waits = 0, kernels = 0, requests = 0;
 
   private:
     int make(std::uint64_t bytes) {

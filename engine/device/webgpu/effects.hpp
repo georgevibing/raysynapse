@@ -84,6 +84,11 @@ class EffectContext {
                 buffer.Destroy();
         }
     };
+    struct Request {
+        Buffer buffer;
+        std::shared_ptr<gpu::rhi::Fit> answer; // It may come after this is gone.
+        [[nodiscard]] gpu::rhi::Fit state() const { return *answer; }
+    };
     struct Block {
         Buffer buffer;
         std::vector<std::byte> sent; // What it holds, unless the graphics card wrote a part.
@@ -317,6 +322,20 @@ class EffectContext {
     [[nodiscard]] Buffer buffer(const gpu::rhi::BufferDesc& desc) {
         return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, desc.bytes);
     }
+    [[nodiscard]] Request request(const gpu::rhi::BufferDesc& desc) {
+        Request made{.answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later)};
+        device.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
+        made.buffer = buffer(desc);
+        // A lost device answers as well, so nobody waits for ever.
+        device.PopErrorScope(wgpu::CallbackMode::AllowSpontaneous,
+                             [to = made.answer](wgpu::PopErrorScopeStatus status, wgpu::ErrorType type, wgpu::StringView) {
+                                 const bool fits = status == wgpu::PopErrorScopeStatus::Success && type == wgpu::ErrorType::NoError;
+                                 *to = fits ? gpu::rhi::Fit::yes : gpu::rhi::Fit::no;
+                             });
+        return made;
+    }
+    // The browser itself lets submitted work finish.
+    static void retire(Buffer&& old) { old = {}; }
     [[nodiscard]] Block block(const gpu::rhi::BufferDesc& desc) {
         return {make(desc.label, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, desc.bytes), {}};
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/visibility.hpp"
 #include "../../passes/cluster-walk.hpp"
+#include "recorded.hpp"
 #include <iostream>
 
 namespace {
@@ -410,10 +411,92 @@ void refusals() {
     reject<std::logic_error>(stale, [&] { (void)retry.close(scene.bound, scene.plan); });
     require(issued == 6, "Only accepted recordings dispatched");
 }
+
+// Memory that a picture can do without: a full card says no, and a browser answers later.
+void asked() {
+    using test::Recorded;
+    using rhi::Fit;
+    Recorded gpu;
+    rhi::Asked<Recorded> lists, depth;
+    const auto both = [&](std::uint64_t bytes, std::uint64_t more = 0) {
+        return rhi::fits(gpu, "Asked", {{lists, bytes, more}, {depth, 100}});
+    };
+    require(!lists && !lists.bytes() && !gpu.requests, "Nothing may ask before an effect does");
+    require(both(400) == Fit::yes && lists.bytes() == 400 && depth.bytes() == 100 && gpu.requests == 2, "Memory at once");
+    const auto first = gpu.source(lists.buffer());
+    require(both(300) == Fit::yes && gpu.requests == 2 && gpu.source(lists.buffer()) == first, "Shorter lists must keep what is there");
+
+    // A frame that uses a buffer cannot lose it. Later frames can, and nothing waits.
+    constexpr std::array slots{rhi::Slot{.number = 1, .access = rhi::BindingAccess::storageWrite}};
+    const auto program = gpu.kernel({.file = "write", .slots = slots});
+    auto tables = gpu.tables({1, slots});
+    gpu.fill(tables, 0, program, std::array{first});
+    Recorded::Recorder recorder(gpu);
+    const auto order = [&](rhi::State from, rhi::State to) {
+        recorder.order(std::array{rhi::Change<Recorded>{.buffer = &lists.buffer(), .from = from, .to = to}});
+    };
+    recorder.begin("Write");
+    order(rhi::State::none, rhi::State::write);
+    recorder.dispatch(program, tables, 0, {1, 1});
+    order(rhi::State::write, rhi::State::read);
+    recorder.end();
+    reject<std::logic_error>("A buffer gave way after its frame used it", [&] { (void)both(500); });
+    gpu.next();
+    require(both(500) == Fit::yes && gpu.retired.size() == 1 && !gpu.waits, "A longer buffer must not wait");
+    for (unsigned i = 1; i < Recorded::flights; ++i) {
+        require(gpu.retired.size() == 1, "Submitted work lost its buffer");
+        gpu.next();
+    }
+    require(gpu.retired.empty(), "Memory that nothing reads stayed");
+
+    Recorded slowly;
+    rhi::Asked<Recorded> late, other;
+    const auto wait = [&](std::uint64_t bytes, std::uint64_t more = 0) {
+        return rhi::fits(slowly, "Asked", {{late, bytes, more}, {other, 100}});
+    };
+    auto& browser = *slowly.world;
+    browser.slow = true;
+    require(wait(400) == Fit::later && !late && slowly.requests == 2 && wait(400) == Fit::later && slowly.requests == 2,
+            "One question for each buffer until the answer comes");
+    slowly.next();
+    require(wait(400) == Fit::yes && late.bytes() == 400 && other && slowly.requests == 2, "The answer brings both");
+    // While a longer one is on its way the old one serves, and one that is too short by then is not taken.
+    const auto held = slowly.source(late.buffer());
+    require(wait(500) == Fit::later && late.bytes() == 400 && slowly.source(late.buffer()) == held, "The old lists must serve on");
+    slowly.next();
+    require(wait(600, 900) == Fit::later && late.bytes() == 400 && slowly.requests == 4, "A buffer that is too short was taken");
+    slowly.next();
+    require(wait(600) == Fit::yes && late.bytes() == 900 && slowly.requests == 4, "The spare room was lost");
+
+    // A no for the spare part asks for what is needed. A no for that rests until something changed.
+    browser.room = 1000;
+    require(wait(950, 1400) == Fit::later, "A longer list has to ask");
+    slowly.next();
+    require(wait(950, 1400) == Fit::later && slowly.requests == 6, "A refusal of spare room must ask for less");
+    slowly.next();
+    require(wait(950, 1400) == Fit::yes && late.bytes() == 950, "What is needed fits");
+    require(wait(1200) == Fit::no && late.bytes() == 950 && slowly.requests == 6, "A little less than a refusal is not worth a question");
+    late.retry();
+    require(wait(1200) == Fit::later && slowly.requests == 7, "A retry has to ask");
+    slowly.next();
+    require(wait(1200) == Fit::no && wait(1300) == Fit::no && late.bytes() == 950 && slowly.requests == 7,
+            "A refusal must keep the old lists and ask no more");
+
+    // Of buffers that belong together none grows alone.
+    Recorded full;
+    rhi::Asked<Recorded> small, large;
+    full.world->room = 1000;
+    const auto pair = [&](std::uint64_t bytes) { return rhi::fits(full, "Asked", {{small, 10}, {large, bytes}}); };
+    require(pair(2000) == Fit::no && !small && !large && full.alive() == 0, "A refusal kept half of them");
+    const auto asks = full.requests;
+    require(pair(2000) == Fit::no && full.requests == asks, "A full card was asked in every frame");
+    require(pair(900) == Fit::yes && small && large, "Much less is worth a question");
+}
 } // namespace
 
 int main() try {
     levels();
+    asked();
     memory();
     fullCard();
     rounds();

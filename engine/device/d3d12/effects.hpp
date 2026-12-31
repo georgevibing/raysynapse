@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::gpu::d3d12 {
@@ -62,6 +63,10 @@ class EffectContext {
     };
     struct Buffer {
         Resource resource;
+    };
+    struct Request {
+        Buffer buffer;
+        [[nodiscard]] rhi::Fit state() const { return buffer.resource ? rhi::Fit::yes : rhi::Fit::no; }
     };
     // The graphics card cannot write where the processor does, so a patched block gets a copy.
     struct Block {
@@ -314,7 +319,10 @@ class EffectContext {
     }
 
     // Before the first effect of a frame, with the frame whose submission has completed.
-    void begin(unsigned flight) { current = flight; }
+    void begin(unsigned flight) {
+        current = flight;
+        collect();
+    }
     [[nodiscard]] unsigned flight() const { return current; }
 
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
@@ -395,6 +403,20 @@ class EffectContext {
         return {context.buffer(desc.bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
                                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)};
     }
+    [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
+        const auto make = [&] {
+            return context.tryBuffer(desc.bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label),
+                                     D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        };
+        auto made = make();
+        if (!made && !retired.empty()) { // Those still take memory.
+            idle();
+            collect();
+            made = make();
+        }
+        return {{std::move(made)}};
+    }
+    void retire(Buffer&& old) { retired.emplace_back(std::move(old), context.latest()); }
     [[nodiscard]] Block block(const rhi::BufferDesc& desc) {
         Block made{.stride = (desc.bytes + 255) & ~UINT64(255)};
         made.upload = context.buffer(flights * made.stride, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, wide(desc.label));
@@ -464,6 +486,9 @@ class EffectContext {
     void idle() { context.drain(); }
 
   private:
+    void collect() {
+        std::erase_if(retired, [&](const auto& old) { return context.finished(old.second); });
+    }
     // Images are in descriptor tables. Buffers go by address, so another buffer needs no descriptor.
     [[nodiscard]] static bool viewed(rhi::BindingAccess access) {
         return access == rhi::BindingAccess::sample || access == rhi::BindingAccess::store;
@@ -582,6 +607,7 @@ class EffectContext {
     Descriptors colour, marks; // One view each, for the draws that a recorder begins.
     std::vector<Shape> shapes;
     unsigned current = 0;
+    std::vector<std::pair<Buffer, std::uint64_t>> retired; // With the submission that may still read it.
 };
 
 } // namespace engine::gpu::d3d12
