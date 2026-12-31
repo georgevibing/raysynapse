@@ -292,6 +292,23 @@ void growth() {
     check(bench.gpu.waits == 0, "Growing waited for the graphics card");
 }
 
+// A list that finds no room for its tables says so each time, and goes on once there is room.
+void room() {
+    Bench bench;
+    bench.graph.give(0, {.id = -1});
+    const auto block = bench.list.add(glm::vec4(1));
+    bench.add(PAINT, {{block}, {1}});
+    bench.gpu.full = true;
+    for (unsigned frame = 0; frame < 2; ++frame) {
+        refused("No room for tables", [&] { bench.run(); });
+        bench.gpu.idle();
+        bench.gpu.abandon();
+        bench.graph.lost();
+    }
+    bench.gpu.full = false;
+    bench.run();
+}
+
 // Programs come beside the frames. One that never comes says why.
 void programs() {
     Bench bench;
@@ -316,10 +333,11 @@ int main() {
     try {
         order();
         growth();
+        room();
         programs();
         lost();
         weather();
-        std::puts("Sky graph: order, growth, lost lists, programs and the lists of the clouds passed");
+        std::puts("Sky graph: order, growth, no room, lost lists, programs and the lists of the clouds passed");
         return 0;
     } catch (const std::exception& issue) {
         std::printf("%s\n", issue.what());

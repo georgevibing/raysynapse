@@ -198,8 +198,11 @@ class Graph {
             // The passes of a frame differ, so each program has its own tables. It gets another one when it runs more often than ever.
             auto& steps = mine.steps[pass.program];
             const auto step = mine.used[pass.program]++;
-            if (step == steps.size())
-                steps.emplace_back().create(gpu, 1, 1, slots[pass.program], 0);
+            if (step == steps.size()) {
+                rhi::LiveTables<Gpu> more; // There may be no room for it.
+                more.create(gpu, 1, 1, slots[pass.program], 0);
+                steps.push_back(std::move(more));
+            }
             const auto table = steps[step].bind(gpu, 0, 0, kernels[pass.program], {}, std::span(bound).first(count));
             recorder.dispatch(kernels[pass.program], steps[step].tables, table, {pass.groups.x, pass.groups.y, pass.groups.z});
         }

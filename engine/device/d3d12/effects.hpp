@@ -39,7 +39,8 @@ class EffectContext {
                     free.erase(range);
                 return first;
             }
-            throw std::length_error("The descriptor heap of the effects is full");
+            throw std::length_error("The descriptor heap of the shared effects is full (" + std::to_string(CAPACITY) +
+                                    " descriptors). Draw clouds in fewer views or render targets");
         }
         void give(UINT first, UINT count) {
             auto next = std::ranges::lower_bound(free, first, {}, &std::pair<UINT, UINT>::first);
