@@ -826,6 +826,17 @@ function heatBehindGlass(load) {
   }
 }
 
+// Smoke that was there a frame before does not dim the sparks that leave the box of a fire.
+function sparksOutside(load) {
+  for (const samples of [1, 4]) {
+    const get = name => load(`volume-sparks-${samples}-${name}`);
+    const above = [140, 60, 244, 130], fresh = get('fresh'), quiet = get('quiet'); // The box ends at row 137.
+    leavesMark(get('smoke'), quiet, above, 40, .8);
+    leavesMark(fresh, quiet, above, 24, .004);
+    compare(get('after'), fresh, 0);
+  }
+}
+
 function upscaleVolumes(load) {
   for (const profile of ['forward', 'reverse']) {
     const get = name => load(`upscale-volumes-${profile}-${name}`);
@@ -2496,6 +2507,7 @@ function check(folder, browser = false) {
   if (existsSync(join(folder, 'upscale-lighting-forward-clear.png'))) upscaleLighting(load);
   if (existsSync(join(folder, 'upscale-air-forward-day.png'))) upscaleAir(load);
   if (existsSync(join(folder, 'fog-1-off.png'))) fog(load);
+  if (existsSync(join(folder, 'volume-sparks-1-fresh.png'))) sparksOutside(load);
   if (existsSync(join(folder, 'upscale-volumes-forward-off.png'))) upscaleVolumes(load);
   if (existsSync(join(folder, 'volume-1-full-off.png'))) volumes(load);
   if (existsSync(join(folder, 'volume-target-1-off.png'))) heatAndSparks(load);

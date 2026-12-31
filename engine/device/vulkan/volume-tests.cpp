@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <span>
 #include <string>
 #include <system_error>
@@ -637,6 +638,70 @@ void heatBehindGlass(const gpu::Config& config, const fs::path& output, unsigned
     draw("clear", false, false, 0);
     std::printf("Heat in the window and behind glass at %ux on %s\n", samples, pipeline.adapter().c_str());
 }
+
+// Sparks fly out of the low box of a fire, to where dense smoke was a frame before it. Nothing of that smoke may be in front
+// of them, so "after" has to look like "fresh", which never had it. "quiet" is the fire without sparks.
+void sparksOutside(const gpu::Config& config, const fs::path& output, unsigned samples) {
+    auto scene = gpu::test::receiverAndBlocker();
+    scene.materials = {{.name = "wall", .base = {0, 0, .3f, 1}, .unlit = true}};
+    scene.nodes.resize(1);
+    scene.draws.resize(1);
+    scene.updateWorld();
+    const auto view = gpu::test::camera(config);
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+    const gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false};
+    const gpu::VolumeSource cloud{.a = {-.5f, .2f, .8f}, .b = {.5f, .2f, .8f}, .radius = .45f, .strength = 4, .fuel = 0, .heat = .1f, .soot = 1, .breakup = 0};
+    const gpu::VolumeSource burner{.a = {-.18f, -.3f, .6f}, .b = {.18f, -.3f, .6f}, .radius = .12f, .strength = 2, .fuel = .15f, .heat = 1, .breakup = 0};
+    const gpu::Volume smoke{.id = 1,
+                            .lower = {-1, -.4f, .1f},
+                            .upper = {1, 1, 1.5f},
+                            .sources = std::span(&cloud, 1),
+                            .turbulence = 0,
+                            .roll = 0,
+                            .smoke = {.albedo = glm::vec3(.2f), .density = 6},
+                            .steady = true};
+    gpu::Volume fire{.id = 2,
+                     .lower = {-.4f, -.48f, .2f},
+                     .upper = {.4f, -.12f, 1},
+                     .sources = std::span(&burner, 1),
+                     .turbulence = 0,
+                     .roll = 0,
+                     .flame = {.haze = 0},
+                     .sparks = {.size = .012f, .life = .6f, .ash = 0},
+                     .steady = true};
+    const auto prefix = "volume-sparks-" + std::to_string(samples) + "-";
+    const auto make = [&] {
+        return std::make_unique<gpu::Pipeline>(scene, config,
+                                               gpu::Quality{.shadowResolution = 128,
+                                                            .sceneSamples = samples,
+                                                            .photometric = true,
+                                                            .volumes = 1,
+                                                            .volumeCells = 16384});
+    };
+    const auto draw = [&](gpu::Pipeline& pipeline, const char* name, gpu::Volume gas) {
+        gas.reset = true;
+        for (unsigned i = 0; i < 14; ++i) {
+            pipeline.setVolumes(std::span(&gas, 1), i ? 1. / 60 : 0);
+            gpu::test::drawVolumes(pipeline, [&] { pipeline.draw(view, light, effects); });
+            const auto state = pipeline.volumeState();
+            if (state.technique != Technique::full || state.drawn != 1 || state.steps != 1)
+                throw std::runtime_error(prefix + name + " unexpected volume state");
+            gas.reset = false;
+        }
+        pipeline.capture(output / (prefix + name + ".png"));
+    };
+    auto pipeline = make();
+    std::printf("Sparks outside of their box at %ux on %s\n", samples, pipeline->adapter().c_str());
+    draw(*pipeline, "smoke", smoke);
+    fire.sparks.count = 1024;
+    draw(*pipeline, "after", fire);
+    pipeline.reset();
+    pipeline = make();
+    fire.sparks.count = 0;
+    draw(*pipeline, "quiet", fire);
+    fire.sparks.count = 1024;
+    draw(*pipeline, "fresh", fire);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -654,6 +719,8 @@ int main(int argc, char** argv) try {
     heatAndSparks(config, argv[2], 4);
     heatBehindGlass(config, argv[2], 1);
     heatBehindGlass(config, argv[2], 4);
+    sparksOutside(config, argv[2], 1);
+    sparksOutside(config, argv[2], 4);
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "Volume test failed. %s\n", error.what());
