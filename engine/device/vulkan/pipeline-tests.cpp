@@ -106,7 +106,8 @@ void coverage(const gpu::Config& config, const fs::path& output) {
                                 .separateCoverage = separate});
         gpu::FrameStats::Totals stats;
         pipeline.draw(camera(config), light, effects, render::ScenePolicy{}, nullptr, &stats);
-        const auto calls = separate ? 4u : 2u;
+        // The motion behind them goes with the second half of the samples, or in draws of its own.
+        const auto calls = !separate ? 2u : gpu::test::blendsAlike ? 6u : 4u;
         if (stats.views != 1 || stats.opaque.calls != 1 || stats.transparent.calls != calls)
             throw std::runtime_error(std::string("Incorrect transparent replay count in ") + name);
         std::printf("%s on %s, %llu ordered transparent draws\n", name, pipeline.adapter().c_str(),

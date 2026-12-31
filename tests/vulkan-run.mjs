@@ -16,8 +16,10 @@ const rayProfiles = ['ray-shadows', 'ray-transport', 'upscale-rays'];
 const selectable = [...profiles, ...rayProfiles];
 // Programs that draw with a native batch and no Pipeline. The browser page has no profile for them.
 const nativeOnly = ['sprites'];
+// On a device without independentBlend the first ones draw the same pictures, in more passes. The others say what they need.
+const alike = ['pipeline', 'temporal', 'fog', 'material', 'terrain', 'clusters'], refusedAlike = ['lobes', 'volumes', 'weather'];
 const usage = `node tests/vulkan-run.mjs <vulkan-device-dir> <new-output-dir> [--d3d12 <device-dir>]
-  [--webgpu <profiles-dir>] [--only <profile>] [--window] [--timing] [--software] [--keep-going] [--json]
+  [--webgpu <profiles-dir>] [--only <profile>] [--window] [--timing] [--software] [--alike] [--keep-going] [--json]
 Use --keep-going to finish independent checks after a failed profile.
 Setup errors stop immediately. Any failure exits nonzero. See results.json and the named logs.
 Profiles include ${profiles.join(', ')}.
@@ -26,6 +28,8 @@ Supply directories containing engine-vulkan-* and shaders/. Build the selected t
 The window check needs Windows. The D3D12 reference is optional. No builds or downloads.
 Use --webgpu with the folder of the engine-web-profiles target to draw the same profiles in a browser
 and compare them with Vulkan. It needs Playwright, see PLAYWRIGHT_PATH. Native only are ${nativeOnly.join(', ')}.
+Use --alike to draw ${alike.join(', ')} once more on Vulkan as on a device without independentBlend and compare
+the pictures. ${refusedAlike.join(', ')} have to name that feature there.
 Use --software for an offscreen Vulkan CPU diagnostic. Use --timing to check Vulkan profiler counters.`;
 const tool = file => join(import.meta.dirname, file);
 const exe = (dir, name) => join(dir, 'engine-vulkan-' + name + (process.platform === 'win32' ? '.exe' : ''));
@@ -42,12 +46,14 @@ function run(output, id, command, args) {
 function main() {
   const {values, positionals} = parseArgs({allowPositionals: true, options: {
     d3d12: {type: 'string'}, webgpu: {type: 'string'}, only: {type: 'string'}, window: {type: 'boolean'},
-    software: {type: 'boolean'}, timing: {type: 'boolean'}, 'keep-going': {type: 'boolean'},
+    software: {type: 'boolean'}, alike: {type: 'boolean'}, timing: {type: 'boolean'}, 'keep-going': {type: 'boolean'},
     json: {type: 'boolean'}, help: {type: 'boolean', short: 'h'},
   }});
   if (values.help) return console.log(usage);
   if (positionals.length !== 2 || (values.only !== undefined && !selectable.includes(values.only)))
     throw new Error(usage);
+  if (values.alike && values.only && ![...alike, ...refusedAlike].includes(values.only))
+    throw new Error(`Use --alike with ${[...alike, ...refusedAlike].join(', ')}.`);
   const [device, output] = positionals.map(p => resolve(p));
   const names = values.only ? [values.only] : profiles;
   if (values.software && values.d3d12 !== undefined && rayProfiles.includes(values.only))
@@ -111,6 +117,20 @@ function main() {
         // The first folder is Vulkan's, whose pictures the line above compares with Direct3D 12.
         lines.push('WebGPU and Vulkan. ' + run(output, 'check-webgpu-' + name, process.execPath,
           [tool('vulkan-images.mjs'), folder, captures[0], '--browser']).split('\n').at(-1));
+      }
+      if (values.alike && alike.includes(name)) {
+        const folder = join(output, 'alike', name);
+        const log = run(output, 'alike-' + name, exe(device, name), [join(device, 'shaders'), folder, '--alike']);
+        const passes = Number(/^Blends alike: (\d+) passes over one target$/m.exec(log)?.[1] ?? NaN);
+        if (!(passes >= 0) || (!passes && !['terrain', 'clusters'].includes(name)))
+          throw new Error(`${name} never drew as without independentBlend. See ${join(output, `alike-${name}.log`)}`);
+        lines.push(`Without independentBlend, ${passes} more passes. ` + run(output, 'check-alike-' + name, process.execPath,
+          [tool('vulkan-images.mjs'), folder, captures[0]]).split('\n').at(-1));
+      } else if (values.alike && refusedAlike.includes(name)) {
+        const {status, stderr} = spawnSync(exe(device, name), [join(device, 'shaders'), join(output, 'alike', name), '--alike'],
+          {encoding: 'utf8', windowsHide: true});
+        if (status !== 1 || !/requires? (.*, )?independentBlend/.test(stderr)) throw new Error(`${name} did not name independentBlend: ${stderr.trim()}`);
+        lines.push('Without independentBlend: ' + stderr.trim().split('\n').at(-1));
       }
       return lines.join('\n');
     }});

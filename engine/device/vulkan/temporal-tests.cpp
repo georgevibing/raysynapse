@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The scene can render below display size. The HUD and history stay at output resolution.
+#include "../../render/emitter.hpp"
+#include "../../render/primitives.hpp"
 #include "test-scene.hpp"
 #include <cstdio>
 #include <string>
@@ -168,11 +170,57 @@ void run(const gpu::Config& config, const fs::path& output) {
     check(pipeline, scene, config, output, "native-surface", Scale::native, History::surface);
     check(pipeline, scene, config, output, "recover", Scale::percent67, History::output, true);
 }
+
+// A lamp smaller than two pixels jumps to another place on a wall. Its light belongs to the frame that draws it. So the frame
+// after the jump has to show it as bright as a frame without a past, and leave nothing where it was.
+struct Lamp : render::ScenePolicy {
+    glm::vec3 centre{0};
+    float radius = .012f;
+    mutable const render::FrameView* view = nullptr;
+    void begin(const render::FrameView& next, const render::Frustum&) const { view = &next; }
+    void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+        if (id == 1 && !render::filterEmissiveSphere(style, *view, centre, radius))
+            throw std::runtime_error("The lamp was drawn as an ordinary sphere");
+    }
+};
+
+void lamp(const gpu::Config& config, const fs::path& output) {
+    auto scene = gpu::test::receiverAndBlocker();
+    Lamp policy;
+    const auto ball = render::sphere(policy.radius, 16, 8);
+    const auto start = unsigned(scene.vertices.size()), first = unsigned(scene.indices.size());
+    scene.vertices.insert(scene.vertices.end(), ball.vertices.begin(), ball.vertices.end());
+    for (const auto index : ball.indices)
+        scene.indices.push_back(start + index);
+    scene.materials[1] = {.name = "lamp", .base = {0, 0, 0, 1}, .emissive = {3, 2, .5f}};
+    const auto r = policy.radius;
+    scene.draws[1] = {1, 1, first, unsigned(ball.indices.size()), {-r, -r, -r}, {r, r, r}};
+    gpu::Pipeline pipeline(scene, config, {.shadowResolution = 128, .photometric = true, .temporalScale = Scale::native,
+                                           .temporalHistory = History::output});
+    const gpu::Lighting light{.ambient = glm::vec3(.08f), .direction = {1, .25f, 1}};
+    const gpu::Effects effects{.extent = 3, .indirect = 0, .reflections = 0, .shadows = false};
+    auto view = gpu::test::camera(config);
+    view.sampling = render::Sampling::temporal;
+    view.jitter = false;
+    const auto draw = [&](float x, const char* name) {
+        policy.centre = {x, .1f, .3f};
+        scene.nodes[1].local = glm::translate(glm::mat4(1), policy.centre);
+        scene.updateWorld();
+        pipeline.draw(view, light, effects, policy);
+        pipeline.capture(output / (std::string("temporal-lamp-") + name + ".png"));
+    };
+    draw(-.4f, "start");
+    draw(-.4f, "hold");
+    draw(.4f, "moved");
+    pipeline.reset();
+    draw(.4f, "fresh");
+}
 } // namespace
 
 int main(int argc, char** argv) try {
     const auto config = engine::gpu::test::captureConfig(argc, argv);
     run(config, argv[2]);
+    lamp(config, argv[2]);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "Temporal reconstruction: %s\n", e.what());

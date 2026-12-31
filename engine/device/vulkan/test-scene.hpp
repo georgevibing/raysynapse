@@ -9,12 +9,16 @@
 #include <thread>
 
 namespace engine::gpu::test {
+inline bool blendsAlike = false; // Vulkan as on a device without independentBlend. See tests/blending/vulkan.cpp.
 inline Config captureConfig(int argc, char** argv) {
     const std::string_view option = argc == 4 ? argv[3] : "";
     const bool software = option == "--software", debug = option == "--debug"; // An error of the API stops it.
-    if (argc != 3 && !software && !debug)
+#ifdef ENGINE_VULKAN
+    blendsAlike = option == "--alike";
+#endif
+    if (argc != 3 && !software && !debug && !blendsAlike)
         throw std::invalid_argument(
-            "Supply the staged shader directory, an output directory and optionally --software or --debug");
+            "Supply the staged shader directory, an output directory and optionally --software, --debug or, on Vulkan, --alike");
     std::filesystem::create_directories(argv[2]);
     return {.width = 384, .height = 256, .shaderDirectory = argv[1], .debug = debug, .softwareAdapter = software, .repeatable = true};
 }

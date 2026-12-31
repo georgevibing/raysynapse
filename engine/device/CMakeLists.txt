@@ -933,6 +933,10 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     function(_engine_compare_program name source)
         if(EMSCRIPTEN)
             _engine_web_profile(${name} ${source})
+        elseif(ENGINE_VULKAN)
+            # With --alike the program sees a device without independentBlend.
+            add_executable(engine-vulkan-${name} EXCLUDE_FROM_ALL ${source} tests/blending/vulkan.cpp)
+            target_link_libraries(engine-vulkan-${name} PRIVATE engine::device ${CMAKE_DL_LIBS})
         else()
             add_executable(engine-vulkan-${name} EXCLUDE_FROM_ALL ${source})
             target_link_libraries(engine-vulkan-${name} PRIVATE engine::device)

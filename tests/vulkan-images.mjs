@@ -1784,6 +1784,14 @@ function temporal(load, recovery, nativeSurface) {
   }
 }
 
+// The history may not dim a lamp that has just come, nor keep the light of one that has gone.
+function lamp(load) {
+  const [start, hold, moved, fresh] = ['start', 'hold', 'moved', 'fresh'].map(name => load('temporal-lamp-' + name));
+  compare(start, hold, 2);
+  compare(moved, fresh, 2);
+  if (changedPixels(start, moved, [0, 0, start.width, start.height], 40) < 6) throw new Error(`${moved.path} shows no lamp that moved`);
+}
+
 function upscaleEffects(load) {
   for (const profile of ['forward', 'reverse']) {
     const get = (name, ...args) => load(`upscale-effects-${profile}-${name}`, ...args);
@@ -2490,6 +2498,7 @@ function check(folder, browser = false) {
   if (existsSync(join(folder, 'temporal-native-start.png')))
     temporal(load, existsSync(join(folder, 'temporal-recover-start.png')),
       existsSync(join(folder, 'temporal-native-surface-start.png')));
+  if (existsSync(join(folder, 'temporal-lamp-start.png'))) lamp(load);
   if (existsSync(join(folder, 'sprites-on.png'))) sprites(load);
   if (existsSync(join(folder, 'order-zero-copies.png'))) order(folder, load);
   if (existsSync(join(folder, 'upscale-forward-off.png'))) upscaling(folder, load);
