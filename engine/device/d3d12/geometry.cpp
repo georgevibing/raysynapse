@@ -1,6 +1,7 @@
 #include "geometry.hpp"
 #include "texture-share.hpp"
 #include "../transport.hpp"
+#include "../passes/baked-light.hpp"
 #include "../passes/stream.hpp"
 #include <algorithm>
 #include <bit>
@@ -9,6 +10,7 @@
 #include <stdexcept>
 
 namespace engine::gpu::d3d12 {
+namespace baked_light = passes::baked;
 using render::Format;
 using render::Texture;
 using render::Vertex;
@@ -337,83 +339,16 @@ static std::vector<uint32_t> objectNumbers(size_t draws) {
 }
 
 namespace {
-struct BounceSky {
-    uint32_t bounce;
-    float sky;
-};
-static_assert(sizeof(BounceSky) == 8);
-using LampRow = decltype(render::BakedLight::lamps);
-static_assert(sizeof(LampRow) == 4);
-
-bool openLamps(const render::Scene& scene, size_t first, size_t count) {
-    const size_t total = scene.bakedCount();
-    if (first >= total || !count)
-        return true;
-    const size_t n = std::min(count, total - first);
-    constexpr auto open = render::BakedLight{}.lamps;
-    if (!scene.packedBaked.empty()) {
-        std::array<render::BakedLight, render::detail::packedBakedChunk> scratch;
-        for (size_t pos = first, end = first + n; pos < end;) {
-            const size_t chunk = std::min(end - pos, scratch.size());
-            const auto slice = std::span(scratch).first(chunk);
-            scene.packedBaked.read(pos, slice);
-            if (!std::ranges::all_of(slice, [&](const auto& row) { return row.lamps == open; }))
-                return false;
-            pos += chunk;
-        }
-        return true;
-    }
-    const auto rows = std::span(scene.baked).subspan(first, n);
-    return std::ranges::all_of(rows, [&](const auto& row) { return row.lamps == open; });
-}
-
-void writeLight(const render::Scene& scene, std::byte* to, size_t first, size_t count, bool split) {
-    if (!split) {
-        render::detail::bakedRange(scene, first, {reinterpret_cast<render::BakedLight*>(to), count});
-        return;
-    }
-    const size_t total = scene.bakedCount();
-    if (!scene.packedBaked.empty()) {
-        render::detail::writeBaked(scene, first, count, [&](size_t at, std::span<const render::BakedLight> chunk) {
-            auto* dst = to + (at - first) * sizeof(BounceSky);
-            for (const auto& row : chunk) {
-                const BounceSky value{row.bounce, row.sky};
-                std::memcpy(dst, &value, sizeof(value));
-                dst += sizeof(value);
-            }
-        });
-        return;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        const auto row = first + i < total ? scene.baked[first + i] : render::BakedLight{};
-        const BounceSky value{row.bounce, row.sky};
-        std::memcpy(to + i * sizeof(value), &value, sizeof(value));
-    }
-}
-
-void writeLamps(const render::Scene& scene, std::byte* to, size_t first, size_t count) {
-    const size_t total = scene.bakedCount();
-    if (!scene.packedBaked.empty()) {
-        render::detail::writeBaked(scene, first, count, [&](size_t at, std::span<const render::BakedLight> chunk) {
-            auto* dst = to + (at - first) * sizeof(LampRow);
-            for (const auto& row : chunk) {
-                std::memcpy(dst, row.lamps.data(), sizeof(LampRow));
-                dst += sizeof(LampRow);
-            }
-        });
-        return;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        const auto row = first + i < total ? scene.baked[first + i].lamps : render::BakedLight{}.lamps;
-        std::memcpy(to + i * sizeof(LampRow), row.data(), sizeof(LampRow));
-    }
+// Into memory that the graphics card reads later.
+auto into(std::byte* memory) {
+    return [memory](const void* rows, size_t bytes, size_t offset) { std::memcpy(memory + offset, rows, bytes); };
 }
 } // namespace
 
 void Geometry::lightViews(UINT count, bool varying) {
     const auto address = baked->GetGPUVirtualAddress();
-    const UINT step = lamps ? sizeof(BounceSky) : sizeof(render::BakedLight);
-    const UINT sky = lamps ? offsetof(BounceSky, sky) : offsetof(render::BakedLight, sky);
+    const auto step = UINT(baked_light::stride(lamps != nullptr));
+    const UINT sky = lamps ? offsetof(baked_light::BounceSky, sky) : offsetof(render::BakedLight, sky);
     constexpr UINT mask = offsetof(render::BakedLight, lamps);
     bakedCapacity = baked->GetDesc().Width;
     bakedView = {address, count * step, step};
@@ -455,19 +390,16 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     indexCapacity = indexBytes.size();
     if (layout.bakedLight) {
         (void)scene.bakedCount();
-        // The extra allocation costs at least one 64 KiB page. Only
-        // split when that buys back at least four pages of repeated masks.
-        const bool split = scene.vertices.size() >= 65536 && openLamps(scene, 0, scene.vertices.size());
-        const auto step = split ? sizeof(BounceSky) : sizeof(render::BakedLight);
+        const bool split = baked_light::splits(scene);
+        const auto step = baked_light::stride(split);
         static_assert(detail::MapSet::limit % sizeof(render::BakedLight) == 0 &&
-                      detail::MapSet::limit % sizeof(BounceSky) == 0);
+                      detail::MapSet::limit % sizeof(baked_light::BounceSky) == 0);
         baked = uploader.geometry(scene.vertices.size() * step, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
                                   L"Baked light", [&](std::byte* to, size_t offset, size_t count) {
-                                      writeLight(scene, to, offset / step, count / step, split);
+                                      baked_light::write(scene, offset / step, count / step, split, into(to));
                                   });
         if (split) {
-            constexpr auto white = render::BakedLight{}.lamps;
-            lamps = uploader.geometry(std::as_bytes(std::span(white)), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+            lamps = uploader.geometry(std::as_bytes(std::span(baked_light::open)), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
                                       L"Baked lamp shares");
         }
         lightViews(static_cast<UINT>(scene.vertices.size()), false);
@@ -606,12 +538,12 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     Resource nextVertices, nextIndices, nextBaked, nextNumbers, nextLamps;
     if (baked)
         (void)scene.bakedCount();
-    const UINT64 lightStep = lamps ? sizeof(BounceSky) : baked ? sizeof(render::BakedLight) : 0;
+    const UINT64 lightStep = baked ? baked_light::stride(lamps != nullptr) : 0;
     const UINT64 bakedBytes = scene.vertices.size() * lightStep;
     const bool promote = lamps && !lampsView.StrideInBytes &&
-        std::ranges::any_of(patch.vertices, [&](auto r) { return !openLamps(scene, r.first, r.count); });
+        std::ranges::any_of(patch.vertices, [&](auto r) { return !baked_light::allOpen(scene, r.first, r.count); });
     const bool varying = lamps && (promote || lampsView.StrideInBytes);
-    const UINT64 lampBytes = varying ? scene.vertices.size() * sizeof(LampRow) : 0;
+    const UINT64 lampBytes = varying ? scene.vertices.size() * sizeof(baked_light::Lamps) : 0;
     // Previously every published row was open. Rebuild that exact state
     // without depending on CPU values outside the published patch.
     const UINT64 whiteBytes = promote ? std::min<UINT64>(lampBytes, 65536) : 0;
@@ -637,7 +569,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         nextNumbers = context.buffer(all.size() * sizeof(uint32_t), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                      L"Object numbers");
     }
-    const stream::Uploads layout(patch, lightStep, varying ? sizeof(LampRow) : 0, whiteBytes,
+    const stream::Uploads layout(patch, lightStep, varying ? sizeof(baked_light::Lamps) : 0, whiteBytes,
                                  all.size() * sizeof(uint32_t));
     const auto bytes = layout.bytes;
     const auto staged = bytes ? context.stage(bytes) : Context::Staged{};
@@ -748,7 +680,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     });
     if (baked)
         fill(baked, nextBaked, bakedPrefix, layout.baked,
-             [&](std::byte* to, auto r) { writeLight(scene, to, r.first, r.count, lamps != nullptr); });
+             [&](std::byte* to, auto r) { baked_light::write(scene, r.first, r.count, lamps != nullptr, into(to)); });
     if (promote) {
         std::memset(staged.data + layout.open.offset, 255, layout.open.size);
         for (UINT64 start = 0; start < lampBytes; start += layout.open.size)
@@ -757,7 +689,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     }
     if (varying)
         fill(lamps, nextLamps, lampPrefix, layout.lamps,
-             [&](std::byte* to, auto r) { writeLamps(scene, to, r.first, r.count); });
+             [&](std::byte* to, auto r) { baked_light::write<baked_light::Lamps>(scene, r.first, r.count, into(to)); });
     if (nextNumbers) {
         std::memcpy(staged.data + layout.numbers.offset, all.data(), layout.numbers.size);
         list->CopyBufferRegion(nextNumbers.Get(), 0, staged.buffer, staged.offset + layout.numbers.offset,

@@ -42,6 +42,7 @@ const owners = new Map([
   ['engine/device/passes/stream.hpp', 'Geometry streaming'],
   ['engine/device/passes/stream.cpp', 'Geometry streaming'],
   ['engine/device/passes/deform.hpp', 'Geometry streaming'],
+  ['engine/device/passes/baked-light.hpp', 'Geometry streaming'],
   ['engine/device/passes/skinning.hpp', 'Geometry streaming'],
   ['engine/device/passes/bend.hpp', 'Geometry streaming'],
   ['engine/device/passes/maps.hpp', 'Terrain layers'],

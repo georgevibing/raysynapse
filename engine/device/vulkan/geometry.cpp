@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "geometry.hpp"
 #include "lobes.hpp"
+#include "../passes/baked-light.hpp"
 #include "../passes/stream.hpp"
 #include "../transcode.hpp"
 #include <algorithm>
@@ -9,66 +10,28 @@
 
 namespace engine::gpu::vk {
 namespace st = passes::stream;
+namespace baked_light = passes::baked;
 namespace {
 constexpr auto editableUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 constexpr auto vertexUsage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | editableUsage;
 constexpr auto indexUsage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | editableUsage;
 constexpr size_t maxDeferredBytes = 4u << 20;
 
-struct BounceSky {
-    uint32_t bounce;
-    float sky;
-};
-using Lamps = decltype(render::BakedLight::lamps);
-static_assert(sizeof(BounceSky) == 8 && sizeof(Lamps) == 4);
-constexpr auto white = render::BakedLight{}.lamps;
-
-bool allOpen(const render::Scene& scene, size_t first, size_t count) {
-    bool open = true;
-    render::detail::writeBaked(scene, first, count, [&](size_t, std::span<const render::BakedLight> rows) {
-        open = open && std::ranges::all_of(rows, [](const auto& row) { return row.lamps == white; });
-    });
-    return open;
+// Into a buffer that the processor writes, or into its staging.
+auto into(Buffer& buffer, size_t at) {
+    return [&buffer, at](const void* rows, size_t bytes, size_t offset) { buffer.write(rows, bytes, at + offset); };
 }
 
-// Pack in bounded blocks, including when a single dense span covers the whole scene.
-template <class T, class Sink>
-void splitRowsTo(Sink&& sink, size_t offset, const render::Scene& scene, size_t first, size_t count) {
-    std::array<T, 1024> scratch;
-    render::detail::writeBaked(scene, first, count, [&](size_t at, std::span<const render::BakedLight> rows) {
-        while (!rows.empty()) {
-            const size_t n = std::min(rows.size(), scratch.size());
-            for (size_t i = 0; i < n; ++i) {
-                if constexpr (std::is_same_v<T, Lamps>)
-                    scratch[i] = rows[i].lamps;
-                else
-                    scratch[i] = {rows[i].bounce, rows[i].sky};
-            }
-            sink(scratch.data(), n * sizeof(T), offset + (at - first) * sizeof(T));
-            rows = rows.subspan(n);
-            at += n;
-        }
-    });
+// The rows that one copy brings to the device.
+template <class To>
+void packLight(const render::Scene& scene, const VkBufferCopy& copy, bool split, To&& to) {
+    const auto row = baked_light::stride(split);
+    baked_light::write(scene, size_t(copy.dstOffset) / row, size_t(copy.size) / row, split, to);
 }
-
-// Decode only the requested rows. The callback uses absolute vertex IDs,
-// while each edit occupies a separate range in the staging buffer.
-template <class Sink>
-void writeBakedRowsTo(Sink&& sink, size_t offset, const render::Scene& scene, size_t first, size_t count) {
-    render::detail::writeBaked(scene, first, count, [&](size_t at, std::span<const render::BakedLight> rows) {
-        sink(rows.data(), rows.size_bytes(), offset + (at - first) * sizeof(render::BakedLight));
-    });
-}
-
-template <class T>
-void splitRows(Buffer& buffer, size_t offset, const render::Scene& scene, size_t first, size_t count) {
-    splitRowsTo<T>([&](const void* src, size_t n, size_t at) { buffer.write(src, n, at); }, offset, scene,
-                   first, count);
-}
-
-void writeBakedRows(Buffer& buffer, size_t offset, const render::Scene& scene, size_t first, size_t count) {
-    writeBakedRowsTo([&](const void* src, size_t n, size_t at) { buffer.write(src, n, at); }, offset, scene,
-                     first, count);
+template <class To>
+void packLamps(const render::Scene& scene, const VkBufferCopy& copy, To&& to) {
+    constexpr auto row = sizeof(baked_light::Lamps);
+    baked_light::write<baked_light::Lamps>(scene, size_t(copy.dstOffset) / row, size_t(copy.size) / row, to);
 }
 
 bool isRgba1x1(const render::Scene& scene, unsigned id, std::array<uint8_t, 4> pixel) {
@@ -167,16 +130,15 @@ Geometry::Geometry(Context& context, render::Scene& scene, const Config& config,
         // Match the native split threshold. The pipeline layout stays fixed
         // when an edit later changes the lamp stride from zero to four.
         const auto count = scene.vertices.size();
-        context.splitLamps = context.dynamicStride() && count >= 65536 && allOpen(scene, 0, count);
-        bakedBytes = count * (context.splitLamps ? sizeof(BounceSky) : sizeof(render::BakedLight));
+        context.splitLamps = context.dynamicStride() && baked_light::splits(scene);
+        bakedBytes = count * baked_light::stride(context.splitLamps);
         baked = Buffer(context, std::max<size_t>(4, bakedBytes), vertexUsage);
+        baked_light::write(scene, 0, count, context.splitLamps, into(baked, 0));
         if (context.splitLamps) {
-            splitRows<BounceSky>(baked, 0, scene, 0, count);
-            lampBytes = sizeof(Lamps);
+            lampBytes = sizeof(baked_light::open);
             lamps = Buffer(context, lampBytes, vertexUsage);
-            lamps.write(white.data(), sizeof(white));
-        } else
-            writeBakedRows(baked, 0, scene, 0, count);
+            lamps.write(baked_light::open.data(), lampBytes);
+        }
     }
     instances = Buffer(context, std::max<size_t>(1, draws.size()) * sizeof(render::Instance),
                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -402,9 +364,9 @@ void Geometry::bindMesh(VkCommandBuffer cmd) const {
 void Geometry::bindLight(VkCommandBuffer cmd) const {
     if (!baked.buffer)
         return;
-    owner.bindVertex(cmd, 2, baked.buffer, 0, lamps.buffer ? sizeof(BounceSky) : sizeof(render::BakedLight));
+    owner.bindVertex(cmd, 2, baked.buffer, 0, baked_light::stride(lamps.buffer));
     if (lamps.buffer)
-        owner.bindVertex(cmd, 3, lamps.buffer, 0, lampBytes == sizeof(Lamps) ? 0 : sizeof(Lamps));
+        owner.bindVertex(cmd, 3, lamps.buffer, 0, lampBytes == sizeof(baked_light::Lamps) ? 0 : sizeof(baked_light::Lamps));
 }
 
 namespace {
@@ -433,17 +395,17 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
     if (!levelsOnly)
         nextSkin.rebind();
 
-    const auto bakedStride = quality.bakedLight ? (old.lampBytes ? sizeof(BounceSky) : sizeof(render::BakedLight)) : 0;
+    const auto bakedStride = quality.bakedLight ? baked_light::stride(old.lampBytes) : 0;
     const bool varying = quality.bakedLight && old.lampBytes &&
-        (old.lampBytes > sizeof(Lamps) || std::ranges::any_of(patch.vertices, [&](auto r) {
-            return !allOpen(scene, r.first, r.count);
+        (old.lampBytes > sizeof(baked_light::Lamps) || std::ranges::any_of(patch.vertices, [&](auto r) {
+            return !baked_light::allOpen(scene, r.first, r.count);
         }));
     if (quality.bakedLight) {
         nextBakedBytes = scene.vertices.size() * bakedStride;
         if (old.lampBytes)
-            nextLampBytes = (varying ? scene.vertices.size() : 1) * sizeof(Lamps);
+            nextLampBytes = (varying ? scene.vertices.size() : 1) * sizeof(baked_light::Lamps);
     }
-    const st::Uploads layout(patch, bakedStride, varying ? sizeof(Lamps) : 0);
+    const st::Uploads layout(patch, bakedStride, varying ? sizeof(baked_light::Lamps) : 0);
     vertexCopies = ranges(layout.vertices);
     indexCopies = ranges(layout.indices);
     bakedCopies = ranges(layout.baked);
@@ -595,24 +557,18 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
             };
             stageRaw(Geometry::PendingWrite::Target::vertices, scene.vertices, vertexCopies);
             stageRaw(Geometry::PendingWrite::Target::indices, scene.indices, indexCopies);
-            const auto stageMem = [&](const void* src, size_t n, size_t at) {
-                std::memcpy(deferred.data.data() + at, src, n);
+            const auto stage = [&](const VkBufferCopy& copy) {
+                return [to = deferred.data.data() + size_t(copy.srcOffset)](const void* rows, size_t n, size_t offset) {
+                    std::memcpy(to + offset, rows, n);
+                };
             };
             for (const auto& copy : bakedCopies) {
-                if (old.lampBytes)
-                    splitRowsTo<BounceSky>(stageMem, size_t(copy.srcOffset), scene,
-                                           size_t(copy.dstOffset) / sizeof(BounceSky),
-                                           size_t(copy.size) / sizeof(BounceSky));
-                else
-                    writeBakedRowsTo(stageMem, size_t(copy.srcOffset), scene,
-                                     size_t(copy.dstOffset) / sizeof(render::BakedLight),
-                                     size_t(copy.size) / sizeof(render::BakedLight));
+                packLight(scene, copy, old.lampBytes, stage(copy));
                 deferred.ops.push_back({Geometry::PendingWrite::Target::baked, size_t(copy.srcOffset),
                                         size_t(copy.dstOffset), size_t(copy.size)});
             }
             for (const auto& copy : lampCopies) {
-                splitRowsTo<Lamps>(stageMem, size_t(copy.srcOffset), scene,
-                                   size_t(copy.dstOffset) / sizeof(Lamps), size_t(copy.size) / sizeof(Lamps));
+                packLamps(scene, copy, stage(copy));
                 deferred.ops.push_back({Geometry::PendingWrite::Target::lamps, size_t(copy.srcOffset),
                                         size_t(copy.dstOffset), size_t(copy.size)});
             }
@@ -632,17 +588,9 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
             // Missing bake entries are neutral light. A shortened stream must
             // overwrite any old values for every vertex in the dirty range.
             for (const auto& copy : bakedCopies)
-                if (old.lampBytes)
-                    splitRows<BounceSky>(uploads, size_t(copy.srcOffset), scene,
-                                         size_t(copy.dstOffset) / sizeof(BounceSky),
-                                         size_t(copy.size) / sizeof(BounceSky));
-                else
-                    writeBakedRows(uploads, size_t(copy.srcOffset), scene,
-                                   size_t(copy.dstOffset) / sizeof(render::BakedLight),
-                                   size_t(copy.size) / sizeof(render::BakedLight));
+                packLight(scene, copy, old.lampBytes, into(uploads, size_t(copy.srcOffset)));
             for (const auto& copy : lampCopies)
-                splitRows<Lamps>(uploads, size_t(copy.srcOffset), scene, size_t(copy.dstOffset) / sizeof(Lamps),
-                                 size_t(copy.size) / sizeof(Lamps));
+                packLamps(scene, copy, into(uploads, size_t(copy.srcOffset)));
             packedUploads = true;
         }
     } else if (!moved && !defer && vertexUploadBytes && !old.vertices.hostMapped()) {
@@ -697,17 +645,9 @@ void SceneUpdate::commit(bool waited) {
                 dstIndices.write(source.data() + copy.dstOffset, size_t(copy.size), size_t(copy.dstOffset));
         }
         for (const auto& copy : bakedCopies)
-            if (old.lampBytes)
-                splitRows<BounceSky>(dstBaked, size_t(copy.dstOffset), scene,
-                                     size_t(copy.dstOffset) / sizeof(BounceSky),
-                                     size_t(copy.size) / sizeof(BounceSky));
-            else
-                writeBakedRows(dstBaked, size_t(copy.dstOffset), scene,
-                               size_t(copy.dstOffset) / sizeof(render::BakedLight),
-                               size_t(copy.size) / sizeof(render::BakedLight));
+            packLight(scene, copy, old.lampBytes, into(dstBaked, size_t(copy.dstOffset)));
         for (const auto& copy : lampCopies)
-            splitRows<Lamps>(dstLamps, size_t(copy.dstOffset), scene, size_t(copy.dstOffset) / sizeof(Lamps),
-                             size_t(copy.size) / sizeof(Lamps));
+            packLamps(scene, copy, into(dstLamps, size_t(copy.dstOffset)));
     };
     if (moved) {
         if (!waited)
@@ -737,7 +677,7 @@ void SceneUpdate::commit(bool waited) {
             copy(old.baked, nextBaked, prefix.baked);
             // Promotion must preserve the previous white masks, even for
             // rows modified on the CPU but omitted from this edit.
-            if (prefix.lamps == sizeof(Lamps))
+            if (prefix.lamps == sizeof(baked_light::Lamps))
                 vkCmdFillBuffer(cmd, nextLamps.buffer, 0, VK_WHOLE_SIZE, UINT32_MAX);
             else
                 copy(old.lamps, nextLamps, prefix.lamps);
