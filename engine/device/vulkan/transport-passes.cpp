@@ -27,6 +27,7 @@
 #include "lobes.hpp"
 #include "scatter.hpp"
 #include "scene-view.hpp"
+#include "pictures.hpp"
 #include "terrain.hpp"
 #include "../fog.hpp"
 #include "../passes/stream.hpp"
@@ -770,14 +771,12 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         return shares;
     }
 
-    uint64_t extraMemoryBytes(const Geometry& geometry) const noexcept {
+    uint64_t extraMemoryBytes() const noexcept {
         uint64_t sum = extraInstances.size;
         for (const auto& s : pendingStage)
             sum += s.size;
         sum += effectContext->extraBytes();
         sum += (flights - 1) * hiding.written();
-        if (geometry.pictures)
-            sum += geometry.pictures->extraBytes();
         return sum;
     }
 
@@ -1285,7 +1284,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
             const uint64_t needStage0 = p.pendingStage[0].size < geometry.pendingBytes
                                             ? geometry.pendingBytes - p.pendingStage[0].size
                                             : 0;
-            if (!needStage0 || p.extraMemoryBytes(geometry) + needStage0 <= State::extraMemoryBudget) {
+            if (!needStage0 || p.extraMemoryBytes() + needStage0 <= State::extraMemoryBudget) {
                 try {
                     if (p.pendingStage[0].size < geometry.pendingBytes) {
                         p.pendingStage[0] = {};
@@ -1301,8 +1300,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
     };
     const bool needsFullWait = studioBench || !geometry.skin.ranges().empty() || req.hasTrace ||
                                (p.rays && p.rays->ready() && req.rayShadowsEnabled) ||
-                               req.enlarged || req.hasExtension || req.hasLastPass ||
-                               (geometry.pictures && geometry.pictures->needsInit());
+                               req.enlarged || req.hasExtension || req.hasLastPass;
     if (needsFullWait) {
         p.context.wait();
         return drainedPlan();
@@ -1319,11 +1317,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
         !geometry.pending.empty() && p.pendingStage[flight].size < geometry.pendingBytes
             ? geometry.pendingBytes - p.pendingStage[flight].size
             : 0;
-    const uint64_t needPictures =
-        flight && geometry.pictures && geometry.pictures->pending()
-            ? geometry.pictures->pendingBytes(flight)
-            : 0;
-    if (p.extraMemoryBytes(geometry) + needInstances + needStage + needPictures > State::extraMemoryBudget) {
+    if (p.extraMemoryBytes() + needInstances + needStage > State::extraMemoryBudget) {
         p.context.wait();
         return drainedPlan();
     }
@@ -1358,8 +1352,6 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
             }
             stagePending = geometry.pendingBytes != 0;
         }
-        if (geometry.pictures && geometry.pictures->pending())
-            geometry.pictures->reserve(p.context, flight);
     } catch (const OutOfMemory&) {
         p.context.wait();
         if (grewInstances) {
@@ -1369,11 +1361,8 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
             if (p.pages)
                 p.pages->rebind(geometry.instances, flight);
         }
-        if (flight) {
+        if (flight)
             p.pendingStage[flight] = {};
-            if (geometry.pictures)
-                geometry.pictures->releaseExtra();
-        }
         return drainedPlan();
     }
     return {.flight = flight, .stagePending = stagePending, .waitedAll = false, .ownsDeform = req.ownsDeform};
@@ -1693,7 +1682,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
 #endif
     // What the host changed, before the first step.
     if (geometry.pictures)
-        geometry.pictures->upload(p.context, cmd, flight);
+        geometry.pictures->record(p.shared(), EffectContext::Recorder(cmd));
     if (geometry.terrain)
         geometry.terrain->record(p.shared(), EffectContext::Recorder(cmd));
     if (pool) {

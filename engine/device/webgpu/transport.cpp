@@ -865,7 +865,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }
         });
         if (!quality.hostPictures.empty())
-            pictures.create(gpu, queue, quality.hostPictures);
+            pictures.create(shared(), gpu, quality.hostPictures);
         for (const auto& name : quality.shaders) {
             const auto host = [&](const std::string& pass) {
                 return shader(cfg.shaderDirectory, detail::materialProgram(name, pass.c_str()).c_str());

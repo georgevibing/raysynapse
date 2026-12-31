@@ -428,6 +428,11 @@ inline constexpr std::uint64_t loadedAtOnce = 32u << 20; // Before a frame, whil
     throw std::runtime_error(std::string(label) + ": no memory to load " + std::to_string(bytes) + " bytes");
 }
 
+// Whether an adapter also has a way to load strokes without a frame. Its queue puts them behind the frames that were sent and
+// before the next one, so the processor needs no copy of the picture.
+template<class Gpu>
+concept LoadsAtOnce = requires(Gpu& gpu, const typename Gpu::Image& image, std::span<const Stroke> strokes) { gpu.load(image, strokes); };
+
 template<class Gpu>
 concept EffectDevice =
     std::default_initializable<typename Gpu::Kernel> && std::movable<typename Gpu::Kernel> &&

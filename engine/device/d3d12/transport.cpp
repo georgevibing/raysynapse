@@ -616,7 +616,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 firstMaterial += TerrainLayerSet::DESCRIPTORS;
             }
         if (!quality.hostPictures.empty()) {
-            pictures.create(context, quality.hostPictures);
+            pictures.create(shared(), quality.hostPictures);
             pictures.base = firstMaterial;
             firstMaterial += PictureSet::VIEWS;
         }
@@ -660,7 +660,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             terrainLayers.views(*context.gpu.Get(), shared(), heap);
         }
         if (pictures)
-            pictures.views(*context.gpu.Get(), heap);
+            pictures.views(shared(), heap);
         if (quality.materialMaps) {
             sets = std::make_unique<MapSets>();
             sets->originals = std::move(bindings);
@@ -982,7 +982,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (terrainLayers)
             terrainLayers.views(*context.gpu.Get(), shared(), table);
         if (pictures)
-            pictures.views(*context.gpu.Get(), table);
+            pictures.views(shared(), table);
     }
     // The blur of a render target counts against what all of them may hold. Without room it draws the edge.
     bool scatterFits(UINT slot, UINT w, UINT h) const {
@@ -2199,7 +2199,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
         if (pictures)
-            pictures.record(context, list, slot.pictures);
+            pictures.record(shared(), EffectContext::Recorder(list, shared()));
         if (terrainLayers)
             terrainLayers.record(shared(), EffectContext::Recorder(list, shared()));
         // Hidden bindings stay charged as live. Resize refreshes their descriptor

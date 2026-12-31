@@ -14,7 +14,6 @@ namespace engine::gpu::d3d12 {
 // submission has completed. Captures wait separately on their copy list.
 struct Slot {
     Resource deformation, acceleration;
-    Resource pictures; // What Pipeline::paint sent with this submission. See PictureSet::record.
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<List> list;
     Resource upload;
@@ -30,7 +29,6 @@ struct Slot {
     Slot(Slot&& other) noexcept
         : deformation(std::move(other.deformation)),
           acceleration(std::move(other.acceleration)),
-          pictures(std::move(other.pictures)),
           allocator(std::move(other.allocator)),
           list(std::move(other.list)),
           upload(std::move(other.upload)),
@@ -44,7 +42,6 @@ struct Slot {
         deformationMapping.reset();
         deformation = std::move(other.deformation);
         acceleration = std::move(other.acceleration);
-        pictures = std::move(other.pictures);
         allocator = std::move(other.allocator);
         list = std::move(other.list);
         upload = std::move(other.upload);

@@ -10,7 +10,7 @@
 //   edit(), replaceMaps(), configureViews(), presentTargets(), evaluate(output)
 //                       change what the pipeline holds, and check first what they were given.
 //   terrain(), hostPictures(), clusters(), fieldToRead(), openFieldRead(), ensureHud(), hud, skins, hiding, farthest
-//                       lead to the shared effects. MORE_COPIES is what a frame writes, times the frames that wait beside it.
+//                       lead to the shared effects, and shared() to what they run on. MORE_COPIES is what a frame writes, times the frames that wait beside it.
 #pragma once
 
 namespace engine::gpu {
@@ -55,7 +55,7 @@ void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
     commitMaps(maps);
 }
 void Pipeline::paintPicture(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels, unsigned stride) {
-    impl_->run([&] { impl_->hostPictures().paint(picture, where, pixels, stride); });
+    impl_->run([&] { impl_->hostPictures().paint(impl_->shared(), picture, where, pixels, stride); });
 }
 std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
                                      std::uint32_t rows, std::span<const std::uint8_t> rgba) {

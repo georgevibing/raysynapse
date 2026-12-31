@@ -914,9 +914,9 @@ The test checks emitted camera bindings, rejects a program without the required 
 
 Guide: [Paint pictures that surfaces read](../painted-pictures.md).
 
-**Sources.** [Checks and changed parts](../../engine/device/pictures.hpp) · [Direct3D 12](../../engine/device/d3d12/pictures.hpp) · [WebGPU](../../engine/device/webgpu/pictures.hpp) · [Shader side](../../engine/device/shaders/material.slang) · [Hardware check](../../examples/kit-check/painted.hpp)
+**Sources.** [Checks and changed parts](../../engine/device/pictures.hpp) · [Every graphics system](../../engine/device/passes/pictures.hpp) · [Shader side](../../engine/device/shaders/material.slang) · [Hardware check](../../examples/kit-check/painted.hpp)
 
-**When a part arrives.** On Direct3D 12 `Pipeline::paint` writes into a copy in memory and notes the rectangle. The next view that is drawn records the copies into its own command list, before its first pass. Each frame slot keeps its staging buffer, so painting in every frame allocates nothing, submits nothing of its own and waits for nothing. Editing vertices works differently: an edit makes a buffer and submits a list each time. In a browser the queue keeps the order of writes and frames, so the part goes there at once.
+**When a part arrives.** On Direct3D 12 and Vulkan `Pipeline::paint` writes into a copy in memory and notes the rectangle. The next view that is drawn records the copies into its own command list, before its first pass. The memory for them is used again as soon as a frame is over, so painting in every frame soon allocates nothing, and it submits nothing of its own and waits for nothing. Editing vertices works differently: an edit makes a buffer and submits a list each time. In a browser the queue keeps the order of writes and frames, so the part goes there at once.
 
 **However often a game paints.** Up to 16 rectangles are kept apart. A rectangle inside another is dropped. Past 16, the two that waste the least area together become one. The work of a frame therefore has a limit, and marks far apart do not send all that lies between them.
 

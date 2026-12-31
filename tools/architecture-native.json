@@ -148,10 +148,6 @@
     "ParticleBatch::bind": "GetGPUVirtualAddress*2 SetGraphicsRootShaderResourceView*2",
     "ParticleBatch::draw": "ExecuteIndirect"
   },
-  "engine/device/d3d12/pictures.hpp": {
-    "PictureSet::record": "CopyTextureRegion GetDesc",
-    "PictureSet::views": "CreateShaderResourceView*2"
-  },
   "engine/device/d3d12/pipeline.cpp": {
     "attached": "GetPrivateData",
     "clearMessages": "As ClearStoredMessages",
@@ -445,9 +441,6 @@
     "PassTimer::start": "vkCmdResetQueryPool",
     "PassTimer::submit": "vkCmdWriteTimestamp"
   },
-  "engine/device/vulkan/pictures.cpp": {
-    "Pictures::upload": "vkCmdClearColorImage vkCmdCopyBufferToImage vkCmdPipelineBarrier"
-  },
   "engine/device/vulkan/pipeline-cache.cpp": {
     "PipelineCache::open": "pfn.create",
     "PipelineCache::save": "pfn.read*2",
@@ -588,7 +581,7 @@
     "EffectContext::Recorder::dispatch": "DispatchWorkgroups DispatchWorkgroupsIndirect",
     "EffectContext::Recorder::draw": "Draw SetBindGroup SetPipeline SetScissorRect",
     "EffectContext::Recorder::end": "End",
-    "EffectContext::Recorder::load": "CopyBufferToBuffer*2 CreateBuffer GetMappedRange GetQueue Unmap WriteTexture",
+    "EffectContext::Recorder::load": "CopyBufferToBuffer*2 CreateBuffer GetMappedRange Unmap",
     "EffectContext::Recorder::mark": "SetScissorRect SetViewport",
     "EffectContext::Recorder::marked": "End",
     "EffectContext::Recorder::open": "SetViewport",
@@ -602,6 +595,7 @@
     "EffectContext::image": "CreateTexture CreateView*3",
     "EffectContext::kernel": "CreateComputePipeline CreateComputePipelineAsync",
     "EffectContext::layout": "CreateBindGroupLayout CreatePipelineLayout CreateSampler",
+    "EffectContext::load": "GetQueue WriteTexture",
     "EffectContext::make": "CreateBuffer",
     "EffectContext::picture": "CreateTexture CreateView GetQueue WriteTexture",
     "EffectContext::send": "GetQueue WriteBuffer",
@@ -634,8 +628,7 @@
     "createParticleBatch": "beginComputePass createBindGroup createBindGroupLayout createBuffer createCommandEncoder createComputePipelineAsync createPipelineLayout createShaderModule destroy dispatchWorkgroups*2 drawIndirect end finish popErrorScope*2 pushErrorScope*2 setBindGroup*2 setPipeline*2 submit writeBuffer*7"
   },
   "engine/device/webgpu/pictures.hpp": {
-    "PictureSet::create": "CreateBindGroup CreateBindGroupLayout CreateTexture CreateView",
-    "PictureSet::paint": "WriteTexture"
+    "PictureSet::create": "CreateBindGroup CreateBindGroupLayout"
   },
   "engine/device/webgpu/reflections.hpp": {
     "ReflectionImages::destroy": "Destroy"

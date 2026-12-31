@@ -433,8 +433,10 @@ struct Recorded {
             // As an adapter whose memory the processor fills first.
             std::vector<std::byte> room(std::size_t(rhi::gathered(strokes)));
             rhi::gather(strokes, room, [&](const rhi::Stroke& stroke, std::uint64_t at, bool) {
-                const auto row = std::span(room).subspan(std::size_t(at), std::size_t(stroke.row()));
-                next.constants.insert(next.constants.end(), row.begin(), row.end());
+                for (unsigned y = 0; y < stroke.where.height; ++y) {
+                    const auto row = std::span(room).subspan(std::size_t(at + y * rhi::Copy::row(stroke.where.width, stroke.texel)), std::size_t(stroke.row()));
+                    next.constants.insert(next.constants.end(), row.begin(), row.end());
+                }
             });
             world.use(take), take.cleared = never;
             work.push_back(std::move(next));

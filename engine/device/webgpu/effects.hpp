@@ -217,15 +217,7 @@ class EffectContext {
                     });
             });
         }
-        void load(EffectContext& gpu, const Image& to, std::span<const gpu::rhi::Stroke> strokes) {
-            for (const auto& stroke : strokes) {
-                const auto& [left, top, width, height] = stroke.where;
-                const wgpu::TexelCopyTextureInfo out{.texture = to.texture, .origin = {left, top, 0}};
-                const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = std::uint32_t(stroke.step()), .rowsPerImage = height};
-                const wgpu::Extent3D size{width, height, 1};
-                gpu.device.GetQueue().WriteTexture(&out, stroke.texels.data(), stroke.texels.size(), &rows, &size);
-            }
-        }
+        void load(EffectContext& gpu, const Image& to, std::span<const gpu::rhi::Stroke> strokes) { gpu.load(to, strokes); }
         // A copy ends the pass, and the next dispatch opens another.
         void copy(const Image& from, const Image& to, const gpu::rhi::Copy& box) {
             end();
@@ -588,6 +580,16 @@ class EffectContext {
     // The queue writes ahead of the next submission, so frames in flight can share the bytes.
     void write(Buffer& buffer, std::uint64_t at, std::span<const std::byte> bytes) {
         device.GetQueue().WriteBuffer(buffer.buffer, at, bytes.data(), bytes.size());
+    }
+    // Also without a frame. The queue orders these writes by itself.
+    void load(const Image& to, std::span<const gpu::rhi::Stroke> strokes) {
+        for (const auto& stroke : strokes) {
+            const auto& [left, top, width, height] = stroke.where;
+            const wgpu::TexelCopyTextureInfo out{.texture = to.texture, .origin = {left, top, 0}};
+            const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = std::uint32_t(stroke.step()), .rowsPerImage = height};
+            const wgpu::Extent3D size{width, height, 1};
+            device.GetQueue().WriteTexture(&out, stroke.texels.data(), stroke.texels.size(), &rows, &size);
+        }
     }
     void load(Buffer& to, std::span<const gpu::rhi::Piece<EffectContext>> pieces, const char*) {
         for (const auto& piece : pieces)

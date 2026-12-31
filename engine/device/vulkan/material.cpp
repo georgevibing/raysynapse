@@ -3,6 +3,7 @@
 #include "draws.hpp"
 #include "geometry.hpp"
 #include "lobes.hpp"
+#include "pictures.hpp"
 #include "terrain.hpp"
 
 namespace engine::gpu::vk {

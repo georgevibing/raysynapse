@@ -18,6 +18,7 @@
 #include "pages.hpp"
 #include "thin.hpp"
 #include "lobes.hpp"
+#include "pictures.hpp"
 #include "terrain.hpp"
 #include "field.hpp"
 #include "open-sky.hpp"
@@ -182,7 +183,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
             geometry->rememberLobes(scene);
         }
         if (!quality.hostPictures.empty())
-            geometry->pictures = std::make_shared<vk::Pictures>(context, quality.hostPictures);
+            geometry->pictures = std::make_shared<vk::Pictures>(context, effects, quality.hostPictures);
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end())
             geometry->terrain = std::make_shared<vk::TerrainLayers>(context, effects, geometry->pictures.get(), config.forceUncompressedTextures);
         if (quality.resolve || quality.field.enabled()) {

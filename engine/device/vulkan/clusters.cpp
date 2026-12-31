@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "clusters.hpp"
+#include "pictures.hpp"
 #include "terrain.hpp"
 #include <algorithm>
 

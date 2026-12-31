@@ -252,6 +252,8 @@ if(BUILD_TESTING)
     target_link_libraries(engine-upscale-policy-tests PRIVATE engine::render)
     add_executable(engine-terrain-layers-tests device/transcode.cpp device/tests/passes/terrain-layers-tests.cpp)
     target_link_libraries(engine-terrain-layers-tests PRIVATE engine::render)
+    add_executable(engine-pictures-schedule-tests device/tests/passes/pictures-tests.cpp)
+    target_link_libraries(engine-pictures-schedule-tests PRIVATE engine::render)
     add_executable(engine-visibility-schedule-tests device/tests/passes/visibility-tests.cpp)
     target_link_libraries(engine-visibility-schedule-tests PRIVATE engine::render)
     add_executable(engine-cluster-schedule-tests device/tests/passes/cluster-tests.cpp)
@@ -291,7 +293,7 @@ if(BUILD_TESTING)
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests engine-fsr31-schedule-tests engine-baked-light-schedule-tests
                           engine-output-schedule-tests engine-display-schedule-tests engine-resolve-schedule-tests engine-host-resolve-schedule-tests engine-upscale-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests engine-scene-steps-schedule-tests engine-page-steps-schedule-tests engine-scene-programs-schedule-tests
                           engine-skinning-schedule-tests engine-bend-schedule-tests engine-view-images-schedule-tests engine-effect-set-schedule-tests engine-scene-table-schedule-tests
-                          engine-terrain-layers-tests engine-upscale-policy-tests
+                          engine-terrain-layers-tests engine-upscale-policy-tests engine-pictures-schedule-tests
                           engine-frame-order-tests)
         target_compile_features(${test} PRIVATE cxx_std_23)
         if(EMSCRIPTEN)

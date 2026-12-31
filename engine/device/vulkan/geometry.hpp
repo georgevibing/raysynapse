@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "graphics.hpp"
-#include "pictures.hpp"
 #include "../transport.hpp"
 #include "../map-set.hpp"
 
 namespace engine::gpu::vk {
 class LobeMaps;
+class Pictures;
 class TerrainLayers;
 struct Geometry {
     Context& owner;
