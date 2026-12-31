@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "output.hpp"
 #include "../passes/bloom.hpp"
-#include "focus.hpp"
 #include "../hud.hpp"
 #include "../passes/focus.hpp"
 #include "../passes/temporal.hpp"
@@ -61,7 +60,8 @@ struct OutputPass::State {
     passes::output::BloomPyramid<EffectContext> bloom;
     const char* displayShader;
     Sampler edges;
-    std::unique_ptr<Focus> focus;
+    passes::focus::FocusPass<EffectContext> focus;
+    Pass layered; // Lays the blur over the picture.
 
     Program program(const std::filesystem::path& directory, VkRenderPass pass) const {
         const auto d = context.device;
@@ -80,7 +80,6 @@ struct OutputPass::State {
         Framebuffer output, foreground;
         Buffer uniforms, bins, gain;
         VkImageView glow{}; // The bloom sum that the display set reads.
-        std::unique_ptr<Focus::Camera> blur;
         Pool pool;
         VkDescriptorSet previous{}, histogram{}, display{};
 
@@ -164,10 +163,12 @@ struct OutputPass::State {
                          .dual = true});
         displayShader = quality.openSky ? "open-sky-output-ps.spv" : "output-ps.spv";
         show = program(config.shaderDirectory, window);
-        if (effects)
+        if (quality.bloomPyramid)
             bloom.create(*effects, slots);
-        if (quality.focusBlur)
-            focus = std::make_unique<Focus>(ctx, config.shaderDirectory);
+        if (quality.focusBlur) {
+            focus.create(*effects, slots);
+            layered = overlayPass(d, hdr);
+        }
     }
 
     void poll() {
@@ -221,6 +222,8 @@ void OutputPass::forget(unsigned slot) {
     p.views.at(slot).reset();
     if (p.bloom.ready())
         p.bloom.release(*p.effects, slot);
+    if (p.focus.ready())
+        p.focus.release(slot);
 }
 
 VkRenderPass OutputPass::hudPass() const {
@@ -233,10 +236,9 @@ void OutputPass::enableHdr(const std::filesystem::path& directory, VkRenderPass 
 }
 
 bool OutputPass::prepare(unsigned slot, const Effects& effects, detail::Constants& frame, const Image& color,
-                         const std::array<Image, 2>& history, bool drops, const HdrOutput* high,
-                         unsigned write, const Image& feedback) {
+                         const std::array<Image, 2>& history, bool drops, const HdrOutput* high) {
     auto& p = *state;
-    const passes::output::Mapping finishing(effects, slot, high != nullptr, drops, bool(p.focus));
+    const passes::output::Mapping finishing(effects, slot, high != nullptr, drops, p.focus.ready());
     p.pyramid = finishing.pyramid;
     p.blurred = finishing.defocused;
     if (!finishing.linear(true))
@@ -244,14 +246,8 @@ bool OutputPass::prepare(unsigned slot, const Effects& effects, detail::Constant
     auto& camera = p.views.at(slot);
     if (!camera)
         camera = std::make_unique<State::Camera>(p, slot, color, history);
-    if (p.blurred) {
-        if (!camera->blur)
-            camera->blur = std::make_unique<Focus::Camera>(p.context, *p.focus, camera->scene, history, slot);
-        const auto& lens = effects.finish;
-        camera->blur->prepare(detail::focusFrame(color.extent.width, color.extent.height, lens.focusDistance,
-                                                 lens.defocus, lens.maxBlurPixels),
-                              p.context.device, write, feedback);
-    }
+    if (p.blurred)
+        p.focus.prepare(*p.effects, slot, {color.extent.width, color.extent.height});
     if (p.pyramid) {
         if (!p.bloom.ready())
             throw std::invalid_argument("Bloom pyramid requires Quality::bloomPyramid");
@@ -297,16 +293,13 @@ void OutputPass::resolve(VkCommandBuffer cmd, unsigned slot, unsigned write, VkD
     vkCmdEndRenderPass(cmd);
 }
 
-void OutputPass::finish(VkCommandBuffer cmd, unsigned slot, unsigned write, const HdrOutput* high,
-                        passes::focus::Lease& lease) {
-    if (state->blurred)
-        (void)defocus(cmd, slot, write, state->views.at(slot)->blur->inputs(), lease);
-    map(cmd, slot, high);
-}
-
-passes::focus::Images OutputPass::defocus(VkCommandBuffer cmd, unsigned slot, unsigned write,
-                                         passes::focus::Images previous, passes::focus::Lease& lease) {
-    return state->views.at(slot)->blur->encode(cmd, write, previous, lease);
+void OutputPass::defocus(VkCommandBuffer cmd, unsigned slot, unsigned write, const Finish& lens, const Image& feedback) {
+    auto& p = *state;
+    const auto& picture = p.views.at(slot)->scene;
+    EffectContext::Recorder recorder(cmd);
+    p.focus.record(*p.effects, recorder, slot, write,
+                   detail::focusFrame(picture.extent.width, picture.extent.height, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
+                   {p.effects->source(picture)}, {p.effects->source(feedback)}, {p.layered, foreground(slot, p.layered)});
 }
 
 void OutputPass::map(VkCommandBuffer cmd, unsigned slot, const HdrOutput* high) {

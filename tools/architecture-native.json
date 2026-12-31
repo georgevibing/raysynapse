@@ -135,11 +135,6 @@
     "FieldPass::prepare": "GetDesc",
     "FieldPass::snapshot": "CopyBufferRegion"
   },
-  "engine/device/d3d12/focus.hpp": {
-    "FocusPass::prepare": "CreateShaderResourceView CreateUnorderedAccessView",
-    "FocusPass::record": "Dispatch DrawInstanced IASetPrimitiveTopology OMSetRenderTargets SetComputeRoot32BitConstants SetComputeRootDescriptorTable*2 SetComputeRootSignature SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable*2 SetGraphicsRootSignature SetPipelineState*2",
-    "FocusPass::releaseDepth": "Reset"
-  },
   "engine/device/d3d12/geometry.cpp": {
     "Geometry::collect": "GetDesc Reset",
     "Geometry::edit": "CopyBufferRegion*4 CreateShaderResourceView GetDesc*10 GetGPUVirtualAddress*3 GetResourceAllocationInfo ResourceBarrier",
@@ -556,9 +551,6 @@
     "orderState": "vkCmdPipelineBarrier",
     "resolveSampler": "ref.vkCreateSampler"
   },
-  "engine/device/vulkan/focus.cpp": {
-    "Focus::Camera::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass"
-  },
   "engine/device/vulkan/geometry.cpp": {
     "Geometry::bind": "vkAllocateDescriptorSets vkUpdateDescriptorSets",
     "Geometry::bindMesh": "vkCmdBindIndexBuffer",
@@ -925,15 +917,6 @@
     "FieldCopies::Slot::submitted": "MapAsync",
     "FieldCopies::checkMarker": "ReadMappedRange Unmap",
     "FieldCopies::poll": "ReadMappedRange Unmap"
-  },
-  "engine/device/webgpu/focus.hpp": {
-    "FocusPass::allocate": "CreateBuffer CreateTexture CreateView",
-    "FocusPass::bindGroups": "CreateBindGroup",
-    "FocusPass::composite": "CreateRenderPipeline",
-    "FocusPass::create": "CreateComputePipeline CreatePipelineLayout CreateSampler GetLimits",
-    "FocusPass::encode": "DispatchWorkgroups Draw End*2 SetBindGroup*2 SetPipeline*2 WriteBuffer",
-    "FocusPass::layout": "CreateBindGroupLayout",
-    "FocusPass::release": "Destroy*2"
   },
   "engine/device/webgpu/hidden.hpp": {
     "HiddenPass::begin": "WriteBuffer*3",

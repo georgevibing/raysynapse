@@ -192,9 +192,9 @@ test('ARC-01/05: moving native work behind another include or JS import still fa
 test('ARC-05: adding a native command to each existing stock lowering fails independently', () => {
   const modified = new Map(files);
   for (const [source, statement] of [
-    ['d3d12/focus.hpp', 'list->Dispatch(1,1,1);'],
-    ['vulkan/focus.cpp', 'vkCmdDraw(cmd, 3, 1, 0, 0);'],
-    ['webgpu/focus.hpp', 'encoder.Draw(3);'],
+    ['d3d12/effects.hpp', 'list->Dispatch(1,1,1);'],
+    ['vulkan/effects.hpp', 'vkCmdDraw(cmd, 3, 1, 0, 0);'],
+    ['webgpu/effects.hpp', 'encoder.Draw(3);'],
     ['webgpu/particles.mjs', 'pass.dispatchWorkgroups(1);'],
   ]) {
     const path = 'engine/device/' + source;
@@ -315,25 +315,25 @@ test('ARC-08: reject broadened, unowned, expired and obsolete exceptions, allow 
   assert.match(review({ symbol: 'retired' }), /stale/);
 });
 
-// The compiled schedule test covers every binding, dispatch count and repeated
-// level. Refuse an independent adapter sequence even if its output still matches.
-test('ARC-02/03/07: all three focus encoders consume the shared schedule', () => {
+// The test of the pass covers every binding, dispatch count and repeated level. Refuse a second sequence in an adapter
+// even if its output still matches.
+test('ARC-02/03/07: all three devices record the layered blur with the shared pass', () => {
   assert.ok(files.has('engine/device/tests/passes/focus-tests.cpp'));
   const changed = new Map(files);
   const expected = [];
   for (const [file, legacy] of [
-    ['d3d12/focus.hpp', 'run(GATHER, gather.Get(), sizes.layer, {});'],
-    ['webgpu/focus.hpp', 'run(gather, groups.gather, sizes.layer);'],
-    ['vulkan/focus.cpp', 'run(focus.gather, gather, behind, front.image);'],
+    ['d3d12/transport.cpp', 'const Shader gather(directory / "focus-gather.dxil");'],
+    ['webgpu/transport.cpp', 'const auto gather = shader(directory, "focus-gather");'],
+    ['vulkan/output.cpp', 'const auto gather = load("focus-gather");'],
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    const records = /fx::Recording\s+recording\([^;]*\bschedule\b[^;]*\);[^]*?\brecording\.encode\(/;
-    assert.match(source, records, 'Missing schedule recording in ' + file);
-    assert.doesNotMatch(source.replace('recording.encode(', 'encode('), records);
+    assert.match(source, /\bpasses::focus::FocusPass<(?:\w+::)?EffectContext>\s+focus;/, 'Missing shared pass in ' + file);
+    assert.match(source, /\bfocus\.record\(/, 'The shared pass records nothing in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
+  assert.ok(!violations(files).some(reason => reason.includes('layered blur')));
   const problems = violations(changed);
   for (const path of expected)
     assert.ok(problems.some(reason => reason.includes(path) && reason.includes('layered blur')));

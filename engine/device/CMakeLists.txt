@@ -1,5 +1,5 @@
 add_library(engine-device STATIC lighting.cpp forward.cpp indirect.cpp diffuse.cpp transport.cpp view.cpp output.cpp temporal.cpp transcode.cpp
-    rhi/compute.cpp graph/plan.cpp passes/focus.cpp passes/field.cpp passes/stream.cpp)
+    rhi/compute.cpp graph/plan.cpp passes/field.cpp passes/stream.cpp)
 add_library(engine::device ALIAS engine-device)
 target_link_libraries(engine-device PUBLIC engine::render)
 option(RAYSYNAPSE_EXPERIMENTAL_SUN_FILTER "Test a smaller sunlight footprint on temporally reconstructed grid views" OFF)
@@ -34,7 +34,7 @@ if(ENGINE_VULKAN)
     find_package(Vulkan 1.1 REQUIRED)
     target_sources(engine-device PRIVATE vulkan/context.cpp vulkan/pipeline-cache.cpp vulkan/resources.cpp vulkan/graphics.cpp
         vulkan/geometry.cpp vulkan/clusters.cpp vulkan/cull.cpp vulkan/hud.cpp vulkan/capture.cpp vulkan/device.cpp
-        vulkan/transport.cpp vulkan/transport-passes.cpp vulkan/pages.cpp vulkan/output.cpp vulkan/focus.cpp
+        vulkan/transport.cpp vulkan/transport-passes.cpp vulkan/pages.cpp vulkan/output.cpp
         vulkan/deform.cpp vulkan/depth-pass.cpp vulkan/debug-draw.cpp vulkan/outline.cpp vulkan/diffuse.cpp
         vulkan/pass-timing.cpp vulkan/reflection.cpp vulkan/visibility.cpp
         vulkan/volumes.cpp vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp

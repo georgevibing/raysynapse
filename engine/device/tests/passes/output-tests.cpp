@@ -468,11 +468,7 @@ void finishing() {
                             po::Composition::Stages stages) {
         const po::Composition plan(target, window, feedback, intermediate, stages);
         const auto step = [&](unsigned id) { trace = 10 * trace + id; };
-        plan.record([&] { step(1); }, [&] { step(2); }, [&](passes::focus::Images images) {
-            require(images == passes::focus::Images{intermediate, feedback}, "Wrong resolve images supplied to focus");
-            step(3);
-            return images;
-        }, [&] { step(4); });
+        plan.record([&] { step(1); }, [&] { step(2); }, [&] { step(3); }, [&] { step(4); });
     };
     auto invalid = native;
     invalid.extent.width = 0;
@@ -495,11 +491,6 @@ void finishing() {
     rejects([&] { record(canvas, true, 2, 0, {}); });
     record(feed, false, 2, 0, {});
     require(trace == 0, "Invalid or direct output recorded a display effect");
-    const po::Composition lens(native, true, 2, 3, all);
-    for (auto wrong : {passes::focus::Images{4, 2}, passes::focus::Images{3, 5}}) {
-        rejects([&] { lens.record([] {}, [] {}, [&](auto) { return wrong; }, [&] { ++trace; }); });
-        require(!trace, "Stale lens output reached the display");
-    }
     record(native, true, 2, 3, all);
     record(canvas, true, 2, 0, {false, false, false, true, true});
     record(feed, false, 2, 0, {true, false, false, false});

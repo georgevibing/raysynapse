@@ -19,6 +19,7 @@
 #include "../passes/ambient-occlusion.hpp"
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
+#include "../passes/focus.hpp"
 #include "../passes/outline.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
@@ -36,7 +37,6 @@
 #include "diffuse.hpp"
 #include "slot.hpp"
 #include "overlay.hpp"
-#include "focus.hpp"
 #include "outline.hpp"
 #include "debug-draw.hpp"
 #include "output.hpp"
@@ -1223,7 +1223,7 @@ struct Pipeline::Impl {
     d3d12::EffectContext& shared() { return effectContext ? *effectContext : effectContext.emplace(context, shaderDirectory); }
     d3d12::OutputPass mapping;
     std::array<std::array<passes::FrameImports, d3d12::FRAME_COUNT>, d3d12::OutputPass::SLOTS> imports;
-    d3d12::FocusPass focus; // Quality::focusBlur.
+    passes::focus::FocusPass<d3d12::EffectContext> focus; // Quality::focusBlur.
     passes::output::OutlinePass<d3d12::EffectContext> outlines;
     d3d12::OutlineMarks outlineMarks;
     d3d12::DebugPass debugShapes;
@@ -1585,7 +1585,7 @@ struct Pipeline::Impl {
         if (quality.outputPass)
             mapping.create(context, config.shaderDirectory, quality.bloomPyramid ? &shared() : nullptr, quality.openSky ? "open-sky-output-ps.dxil" : "output-ps.dxil");
         if (quality.focusBlur)
-            focus.create(context, config.shaderDirectory, d3d12::OutputPass::SLOTS);
+            focus.create(shared(), d3d12::OutputPass::SLOTS);
         if (quality.outlineSamples) {
             outlines.create(shared(), d3d12::OutputPass::SLOTS, quality.outlineSamples);
             outlineMarks.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
@@ -2849,7 +2849,7 @@ struct Pipeline::Impl {
                                 [&] { return upPart->result(); });
         };
         if (defocused)
-            focus.prepare(context, outputSlot, historyWrite, mapping.image(outputSlot), *feedbackImage(), viewWidth, viewHeight);
+            focus.prepare(*effectContext, outputSlot, {viewWidth, viewHeight});
         if (overlays.outline)
             outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
         if (overlays.debug && finishing.hdr)
@@ -4289,12 +4289,13 @@ struct Pipeline::Impl {
                 in.around = &openSky.shares();
             falling.drops(context, list, rain, in, feedback, linearTarget, &slot);
         };
-        const auto drawFocus = [&](passes::focus::Images previous) {
-            const TimedPass pass(list, "Focus blur");
-            return focus.record(list, outputSlot, historyWrite,
-                                detail::focusFrame(viewWidth, viewHeight, effects.finish.focusDistance, effects.finish.defocus,
-                                                   effects.finish.maxBlurPixels),
-                                linearTarget, previous, flightImports.lens);
+        const auto drawFocus = [&] {
+            const auto& lens = effects.finish;
+            constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            d3d12::EffectContext::Recorder recorder(list, *effectContext);
+            focus.record(*effectContext, recorder, outputSlot, historyWrite,
+                         detail::focusFrame(viewWidth, viewHeight, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
+                         {{&mapping.image(outputSlot)}, DRAWING, READABLE}, {{&feedback}, READ, READABLE}, {.view = linearTarget});
         };
         composition.record(drawForeground, drawDrops, drawFocus, [&] {
             bool bounded = false;
@@ -4578,8 +4579,8 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                 view.foreground->color.Reset(); view.foreground->motion.Reset(); view.foreground->sharp.Reset();
                 if (p.context.finished(view.foreground->lastUse)) view.foreground.reset();
             }
-            if (p.focus.ready() && view.part && view.part->result())
-                p.focus.releaseDepth(slot, view.part->result());
+            if (p.focus.ready())
+                p.focus.forget(slot);
         }
         void edited(bool) override {
             view.clipPlanes = {};

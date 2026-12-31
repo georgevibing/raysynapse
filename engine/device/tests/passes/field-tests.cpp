@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/field.hpp"
+#include "../../passes/frame-imports.hpp"
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -486,9 +487,73 @@ void tags() {
     reject("Field copy tag already in use", [&] { request(3); });
     require(request(2) == &slots[1], "Consumed tag and slot may be reused");
 }
+// The imports of a frame follow the acceptance of the queue. A failed presentation can follow a submission that was
+// accepted, and must not free what that work reads.
+void retirement() {
+    using enum rhi::QueueState;
+    constexpr rhi::Domain domain{4, 9};
+    passes::FrameImports slot;
+    auto& field = slot.field;
+    const auto record = [&] {
+        field.begin(domain);
+        field.retain(rhi::Import<rhi::Buffer>{{{domain, 0, 1}}, 42});
+        field.seal();
+    };
+    const auto refuse = [](const char* reason, auto action) {
+        try {
+            action();
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error(reason);
+    };
+    slot.submitting(); // A frame without a field.
+    slot.submitted(1);
+    slot.retire([](auto) { return false; });
+    field.begin(domain);
+    refuse("An unsealed field joined the final submission", [&] { slot.submitting(); });
+    require(field.abandon(), "An unsealed field stayed");
+    {
+        passes::FrameImports::Recording attempt{slot};
+        record();
+    }
+    require(field.state() == idle, "An abandoned frame kept its imports");
+    record();
+    slot.submitting();
+    slot.rejected();
+    require(!field.size(), "A rejected submission left imports pinned");
+    {
+        passes::FrameImports::Recording attempt{slot};
+        record();
+        slot.submitting();
+        slot.submitted(11);
+        slot.rejected(); // A presentation error cannot reject the accepted list.
+    }
+    refuse("Imports were released before the fence", [&] { slot.retire([](auto serial) { return serial < 11; }); });
+    require(field.size() == 1, "A failed presentation cancelled accepted imports");
+    slot.retire([](auto serial) { return serial == 11; });
+    record();
+    slot.submitting();
+    slot.submitted(21);
+    slot.finished(21, true);
+    require(!field.size(), "The callback of a browser failed to retire resources");
+    record();
+    slot.submitting();
+    slot.submitted(21);
+    slot.finished(21, true);
+    require(field.state() == uncertain && field.size() == 1, "A repeated ticket released imports");
+    field.queueDestroyed(domain);
+    record();
+    slot.submitting();
+    slot.submitted(22);
+    slot.finished(22, false);
+    slot.rejected();
+    require(field.state() == uncertain && field.size() == 1, "A late error recycled resources");
+}
 } // namespace
 
 int main() try {
+    retirement();
     for (auto mode : {Policy::retainAfterResolve, Policy::resetBeforeResolve, Policy::implicitBeforeResolve}) {
         ordinary(mode);
         fieldGraph(mode);

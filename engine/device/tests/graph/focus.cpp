@@ -1,92 +1,121 @@
 // SPDX-License-Identifier: MIT
+#include "../../passes/focus.hpp"
+#include "../passes/recorded.hpp"
 #include "fixtures.hpp"
-#include <array>
+#include <map>
 
 namespace tests {
-// Fixed odd-size oracle based on focus.hpp and the three Focus encoders.
-// No feature selection or backend policy. Bytes are logical, unpadded RGBA16F
-// fixture allocations, not measured production heap residency.
+// The focus blur orders its own steps. Declare them for the graph from the images that each one reads and writes, and
+// compare the order that follows with what the pass records. Bytes are those of the images without padding.
 namespace {
-enum Texture : Index { scene, feedback, target, level0, level1, level2, level3, shares, ranges, reach, behind, front };
-enum Kernel : Index { half = 1, reduce, tiles, spread, gather, composite };
-constexpr Extent full{307, 209}, layer{154, 105}, grid{10, 7};
-constexpr Extent sizes[] = {full, full, full, layer, {77, 53}, {39, 27}, {20, 14}, layer, grid, grid, layer, layer};
+namespace fx = passes::focus;
+using fx::Texture;
+using test::Recorded;
+using Work = std::vector<Recorded::Recorder::Work>;
+constexpr glm::uvec2 full{307, 209};
+constexpr Index imported = 4; // The version of what the frame lends.
+constexpr Index at(Texture image) { return Index(image); }
 
-Batch focus() {
+Batch declare(std::span<const fx::Step> steps) {
     Batch b;
-    for (auto size : sizes)
-        b.resources.push_back(image(Index(b.resources.size()), size));
-    b.resources[scene].external = Boundary{4, true, color, color};
-    b.resources[feedback].external = Boundary{4, true, fragment, fragment};
-    b.resources[target].external = Boundary{2, false, color, fragment};
-    const auto dispatch = [&](Kernel kernel, Index occurrence, std::initializer_list<Index> inputs,
-                              std::initializer_list<Index> outputs) {
-        auto p = pass(kernel, {});
-        p.name.occurrence = occurrence;
-        p.extent = sizes[*outputs.begin()];
-        for (auto r : inputs)
-            p.uses.push_back(access(r, r <= feedback ? 4u : 1u, sampled, ImageRange{}));
-        for (auto r : outputs)
-            p.uses.push_back(access(r, 1, write, ImageRange{}));
-        b.passes.push_back(std::move(p));
+    const auto sizes = detail::focusSizes(full.x, full.y);
+    const auto size = [&](Texture image) {
+        const auto of = fx::extent(image, sizes, full);
+        return Extent{of.x, of.y};
     };
-    dispatch(half, 0, {scene, feedback}, {level0, shares});
-    dispatch(reduce, 0, {level0}, {level1});
-    dispatch(reduce, 1, {level1}, {level2});
-    dispatch(reduce, 2, {level2}, {level3});
-    dispatch(tiles, 0, {level0}, {ranges});
-    dispatch(spread, 0, {ranges}, {reach});
-    dispatch(gather, 0, {level0, level1, level2, level3, reach}, {behind, front});
-    auto draw = pass(composite, {});
-    draw.extent = full;
-    for (auto r : {behind, front, reach, feedback, shares, level0})
-        draw.uses.push_back(access(r, r == feedback ? 4u : 1u, fragment, ImageRange{}));
-    draw.uses.push_back(attachment(target, 3));
-    draw.effect = Effect::publish;
-    b.passes.push_back(std::move(draw));
+    for (Index i = 0; i < fx::textureCount; ++i)
+        b.resources.push_back(image(i, size(Texture(i))));
+    for (Index i = 0; i < fx::outside.size(); ++i)
+        b.resources[i].external = Boundary{imported, true, fx::outside[i].first, fx::outside[i].last};
+    for (const auto& step : steps) {
+        auto p = pass(1 + Index(step.kernel), {});
+        p.name.occurrence = step.occurrence;
+        p.extent = size(step.composite() ? Texture::picture : step.writes.front());
+        for (auto image : step.reads)
+            p.uses.push_back(access(at(image), at(image) < fx::outside.size() ? imported : 1,
+                                    step.composite() ? fragment : sampled, ImageRange{}));
+        for (auto image : step.writes)
+            p.uses.push_back(access(at(image), 1, write, ImageRange{}));
+        if (step.composite()) {
+            auto target = attachment(at(Texture::picture), imported + 1);
+            target.previous = imported, target.load = Load::load;
+            p.uses.push_back(target);
+            p.effect = Effect::publish;
+        }
+        b.passes.push_back(std::move(p));
+    }
     return b;
 }
 
-struct FocusSpy {
-    std::vector<Extent> groups;
-    std::vector<Index> reads;
-    unsigned triangles = 0;
-    void begin(const Batch&, const Plan&) {}
-    void encode(Index, const Pass& p) {
-        if (p.program == composite) {
-            ++triangles;
-            for (const auto& use : p.uses)
-                if (use.state == fragment)
-                    reads.push_back(use.version.resource);
-        } else
-            groups.push_back({(p.extent.width + 7) / 8, (p.extent.height + 7) / 8});
-    }
-    void end() {}
-};
+// The picture has the number -1 and the history -2.
+Work recorded() {
+    Recorded gpu;
+    fx::FocusPass<Recorded> blur;
+    blur.create(gpu, 1);
+    blur.prepare(gpu, 0, full);
+    Recorded::Recorder recorder(gpu);
+    blur.record(gpu, recorder, 0, 0, detail::focusFrame(full.x, full.y, 3, 8, 64), {{-1}}, {{-2}},
+                {-1, rhi::Format::rgba16f});
+    recorder.done();
+    return std::move(recorder.work);
+}
+
+// Whether each program is that of the next pass, and always finds the same image where the pass names one.
+bool follows(const Work& work, const Plan& plan, std::span<const fx::Step> steps) {
+    std::map<Texture, int> images{{Texture::picture, -1}, {Texture::feedback, -2}};
+    std::map<int, Texture> names{{-1, Texture::picture}, {-2, Texture::feedback}};
+    const auto same = [&](std::span<const Texture> declared, std::span<const int> used) {
+        return std::ranges::equal(declared, used, [&](Texture image, int id) {
+            return images.emplace(image, id).first->second == id && names.emplace(id, image).first->second == image;
+        });
+    };
+    constexpr std::array shown{Texture::picture};
+    return std::ranges::equal(work, plan.order, [&](const auto& done, Index next) {
+        const auto& step = steps[next];
+        const auto reads = std::span(done.reads).subspan(step.framed()); // Its constants come first.
+        return done.kernel == step.program().stem && same(step.reads, reads) &&
+               same(step.composite() ? std::span<const Texture>(shown) : step.writes, done.writes);
+    });
+}
 } // namespace
+
 void focusTests(Suite& t) {
-    auto b = focus();
+    auto b = declare(fx::steps);
     const auto now = snapshot(b);
-    FocusSpy spy;
-    const auto plan = record(b, {device, ticket, now}, spy);
-    t.check(spy.groups == std::vector<Extent>{{20, 14}, {10, 7}, {5, 4}, {3, 2}, {2, 1}, {2, 1}, {20, 14}},
-            "Focus dispatch dimensions");
-    t.check(spy.triangles == 1 && spy.reads == std::vector<Index>{behind, front, reach, feedback, shares, level0},
-            "Focus composite bindings");
-    t.check(plan.order == std::vector<Index>{0, 1, 2, 3, 4, 5, 6, 7}, "Stable focus order");
-    t.check(plan.objects[level0] == Lifetime{1, 8} && plan.objects[level3] == Lifetime{4, 7} &&
-                plan.objects[shares] == Lifetime{1, 8} && plan.objects[ranges] == Lifetime{5, 6},
-            "Focus resource lifespan");
-    t.check(life(plan, {feedback, 4}) == Lifetime{0, 9} && life(plan, {target, 3}) == Lifetime{8, 9},
+    const auto plan = t.run(b);
+    auto work = recorded();
+    t.check(follows(work, plan, fx::steps), "The focus blur records another order than its images ask for");
+    for (std::size_t n = 1; n < work.size(); ++n) {
+        std::swap(work[n - 1], work[n]);
+        t.check(!follows(work, plan, fx::steps), "A step that moved went unnoticed");
+        std::swap(work[n - 1], work[n]);
+    }
+    // The same mistake in the table that the pass records from: the graph puts the tiles first again.
+    auto moved = fx::steps;
+    std::swap(moved[4], moved[5]);
+    t.check(t.run(declare(moved)).order == std::vector<Index>{0, 1, 2, 3, 5, 4, 6, 7},
+            "The order comes from the table alone");
+
+    // What the pass says about the frame around it is what its steps do.
+    for (Index i = 0; i < fx::outside.size(); ++i) {
+        std::vector<State> uses;
+        for (const auto& pass : b.passes)
+            for (const auto& use : pass.uses)
+                if (use.version.resource == i)
+                    uses.push_back(use.state);
+        const auto& lent = fx::outside[i];
+        t.check(uses.front() == lent.first && uses.back() == lent.last && lent.written == std::ranges::contains(uses, color),
+                "The focus blur uses the frame in another way than it says");
+    }
+    t.check(life(plan, {at(Texture::feedback), imported}) == Lifetime{0, 9} &&
+                life(plan, {at(Texture::picture), imported + 1}) == Lifetime{8, 9},
             "Imported and exported versions");
-    t.check(plan.returned.size() == 3 && plan.returned.back().version == Version{target, 3} &&
-                plan.returned.back().state == fragment,
-            "Next external consumer");
-    // All full-size allocations are retained throughout. At gather, the old tile ranges
-    // have expired but reach, four levels, shares and both blur layers are live.
-    constexpr Bytes peak = 8ull * (3 * 307 * 209 + 4 * 154 * 105 + 77 * 53 + 39 * 27 + 20 * 14 + 10 * 7);
+    t.check(plan.objects[at(Texture::level0)] == Lifetime{1, 8} && plan.objects[at(Texture::ranges)] == Lifetime{5, 6},
+            "Focus resource lifespan");
+    // At the gather the tile ranges have expired. The reach, four levels, the shares and both layers are alive.
+    constexpr Bytes peak = 8ull * (2 * 307 * 209 + 4 * 154 * 105 + 77 * 53 + 39 * 27 + 20 * 14 + 10 * 7);
     t.check(plan.peakBytes == peak, "Exact focus peak");
-    t.check(edge(plan, Hazard::readAfterWrite, 6, 7) && edge(plan, Hazard::layout, 6, 7), "Gather to composite");
+
     b.explicitOrder = true;
     for (Index n = 1; n < b.passes.size(); ++n)
         b.passes[n].after.push_back(n - 1);
@@ -95,17 +124,17 @@ void focusTests(Suite& t) {
             "Explicit focus oracle");
     b.passes[7].uses[0].version.number = 8;
     t.reject(b, "Missing producer");
-    b = focus();
+    b = declare(fx::steps);
     b.passes[2].name.occurrence = 0;
     t.reject(b, "Duplicate pass");
-    b = focus();
-    b.resources[target].shape.extent.width -= 1;
+    b = declare(fx::steps);
+    b.resources[at(Texture::picture)].shape.extent.width -= 1;
     t.reject(b, "extent mismatch");
-    b = focus();
+    b = declare(fx::steps);
     auto resized = now;
-    resized[feedback].bound.object.generation++;
+    resized[at(Texture::feedback)].bound.object.generation++;
     t.reject(b, "changed binding", {device, ticket, resized});
-    b.resources[feedback] = resized[feedback].bound;
+    b.resources[at(Texture::feedback)] = resized[at(Texture::feedback)].bound;
     t.check(t.run(b).objects == plan.objects, "Rebound focus history");
 }
 } // namespace tests

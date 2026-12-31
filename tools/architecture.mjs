@@ -27,8 +27,7 @@ const backends = ['d3d12', 'vulkan', 'webgpu'];
 const layers = ['rhi', 'graph', 'passes'];
 const owners = new Map([
   ['engine/device/passes/focus.hpp', 'Focus blur'],
-  ['engine/device/passes/focus-graph.hpp', 'Focus blur'],
-  ['engine/device/passes/focus.cpp', 'Focus blur'],
+  ['engine/device/passes/outside.hpp', 'What an effect takes from a frame'],
   ['engine/device/passes/frame-imports.hpp', 'Frame submission'],
   ['engine/device/passes/submission.hpp', 'Frame submission'],
   ['engine/device/passes/field.hpp', 'Persistent fields'],
@@ -349,8 +348,8 @@ function sourceEdges(files, report, observe, passOwners, inventory, installed) {
       if (/\bPipeline::submit\s*\(/.test(code) ||
           publishes.test(code))
         report('ARC-02', file, 'publish camera results only in the common submission path');
-      if (/\brun\s*\(\s*(?:focus\.)?(?:GATHER|gather)\s*,/.test(code))
-        report('ARC-02', file, 'take the steps of the layered blur from the shared focus schedule');
+      if (/\bfocus-(?:half|level|tiles|spread|gather|ps)\b/.test(code))
+        report('ARC-02', file, 'record the layered blur with the shared focus pass');
       continue;
     }
     let body = code;

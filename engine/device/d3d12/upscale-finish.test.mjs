@@ -9,7 +9,7 @@ const bridge = readFileSync(new URL('./upscale-part.cpp', import.meta.url), 'utf
 const temporal = readFileSync(new URL('../passes/temporal.hpp', import.meta.url), 'utf8');
 const policy = readFileSync(new URL('../upscaling/policy.cpp', import.meta.url), 'utf8');
 const pipeline = ['../pipeline.hpp', '../view.cpp'].map(name => readFileSync(new URL(name, import.meta.url), 'utf8')).join('\n');
-const focus = readFileSync(new URL('./focus.hpp', import.meta.url), 'utf8');
+const focus = readFileSync(new URL('../passes/focus.hpp', import.meta.url), 'utf8');
 const output = readFileSync(new URL('./output.hpp', import.meta.url), 'utf8');
 const record = source.slice(source.indexOf('bool record(const Packet&'), source.indexOf('\nPipeline::Pipeline('));
 const prepare = source.slice(source.indexOf('upscaling::Choice Pipeline::prepareUpscale('), source.indexOf('bool Pipeline::switchRaster('));
@@ -27,7 +27,7 @@ function body(text, signature) {
 }
 
 function depthConsumers(text) {
-    assert.match(text, /focus\.prepare\([^;]+\*feedbackImage\(\)/);
+    assert.match(text, /focus\.record\([^;]+\{\{&feedback\}, READ, READABLE\}/);
     assert.match(text, /auto& feedback = \*feedbackImage\(\);/);
     const select = body(text, 'const auto feedbackImage =');
     assert.match(select, /mx::feedback\(mx::resolve\(fsr, spatial\)/);
@@ -107,21 +107,22 @@ function borrowedInputs(text, drawing, focusPass) {
     assert.match(text, /view.foreground && !view.foreground->sharp && p.context.finished\(view.foreground->lastUse\)/);
     assert.ok(!/view.foreground[^;]+p.viewFence\(slot\)/.test(text), 'fallback submissions cannot advance the foreground retirement fence');
     assert.match(text, /view.foreground->color.Reset\(\); view.foreground->motion.Reset\(\); view.foreground->sharp.Reset\(\);/);
-    assert.match(text, /p.focus.releaseDepth\(slot, view.part->result\(\)\);/);
+    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*\}\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);/);
     const releases = [...text.matchAll(/view.part->release\(\);/g)];
     assert.equal(releases.length, 2);
     for (const release of releases)
         assert.match(text.slice(0, release.index), /releaseUpscaleInputs\(\);\s*if \(view.part\)[^;]*(?:\{[^}]*)?$/);
     assert.match(text, /releaseUpscaleInputs\(\);\s*view.part->prepareSpatial\(/);
-    assert.match(focusPass, /void releaseDepth\(UINT slot, ID3D12Resource\* source\) \{\s*for \(auto& depths : views.at\(slot\).depths\)\s*if \(depths.Get\(\) == source\) depths.Reset\(\);/);
-    assert.match(focusPass, /if \(v.picture\[turn\] \|\| \(resized && v.width\)\)\s*context.drain\(\);/);
+    // Every frame in flight has its own tables, so a pass can let go of a history that submitted work still reads.
+    assert.match(focusPass, /void forget\(unsigned slot\) \{\s*if \(auto& view = views\.at\(slot\)\)[\s\S]*?step\.usesFeedback\(\) && turn < histories[\s\S]*?view->tables\[step\.index\]\.release\(turn\);/);
+    assert.match(focusPass, /rhi::LiveTables<Gpu>/);
 }
 
 test('native borrowed finish inputs release with the provider and retire descriptors at their own last use', () => {
     borrowedInputs(prepare, record, focus);
     assert.throws(() => borrowedInputs(prepare, record.replace('flightImports.submitted(slot.serial);', ''), focus));
     assert.throws(() => borrowedInputs(prepare.replaceAll('view.foreground->lastUse', 'p.viewFence(slot)'), record, focus));
-    assert.throws(() => borrowedInputs(prepare.replace('p.focus.releaseDepth(slot, view.part->result());', ''), record, focus));
+    assert.throws(() => borrowedInputs(prepare.replace('p.focus.forget(slot);', ''), record, focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('submittedScene();', ''), focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('occlusion.submitted(outputSlot, occluder);', ''), focus));
 });

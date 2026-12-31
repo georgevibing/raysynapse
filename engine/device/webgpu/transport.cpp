@@ -19,6 +19,7 @@
 #include "../passes/ambient-occlusion.hpp"
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
+#include "../passes/focus.hpp"
 #include "../passes/outline.hpp"
 #include "../passes/output.hpp"
 #include "../passes/frame-imports.hpp"
@@ -39,7 +40,6 @@
 #include "submission-check.hpp"
 #include "skinning.hpp"
 #include "overlay.hpp"
-#include "focus.hpp"
 #include "debug-draw.hpp"
 #include "output.hpp"
 #include "volumes.hpp"
@@ -494,7 +494,7 @@ struct Pipeline::Impl final : MapScene {
                                });
     }
     webgpu::OutputPass mapping;
-    webgpu::FocusPass focus; // Quality::focusBlur.
+    passes::focus::FocusPass<webgpu::EffectContext> focus; // Quality::focusBlur.
     po::OutlinePass<webgpu::EffectContext> outlines;
     tx::SceneCopy<webgpu::EffectContext> sceneCopy; // Quality::lobes, or a host shader that looks behind its surface.
     webgpu::PassTimer timing{gpu};
@@ -1279,7 +1279,7 @@ struct Pipeline::Impl final : MapScene {
         if (quality.bloomPyramid)
             mapping.createBloom(shared());
         if (quality.focusBlur)
-            focus.create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, webgpu::OutputPass::SLOTS);
+            focus.create(shared(), webgpu::OutputPass::SLOTS);
         constexpr std::array targets{OUTPUT, HDR};
         const auto resolve = load("resolve-vs");
         profile = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
@@ -3635,7 +3635,7 @@ struct Pipeline::Impl final : MapScene {
             linearTarget ? imageId(mapping.image(outputSlot, linearTarget)) : 0,
             {thinOverlay, raining, defocused, delivery.linear, kept});
         std::shared_ptr<passes::FrameImports> imports;
-        if (defocused || field.program.enabled())
+        if (field.program.enabled())
             imports = std::make_shared<passes::FrameImports>();
         // A camera or surface wait can submit a prefix and retry the same
         // simulation tick. Only the encoder that resolves this view may
@@ -3706,13 +3706,13 @@ struct Pipeline::Impl final : MapScene {
                 in.around = openSky->shares();
             falling->drops(queue, encoder, plan, in, feedback, linearTarget);
         };
-        const auto drawFocus = [&](passes::focus::Images previous) {
-            return focus.encode(queue, encoder, outputSlot,
-                                detail::focusFrame(viewWidth, viewHeight, effects.finish.focusDistance, effects.finish.defocus,
-                                                   effects.finish.maxBlurPixels),
-                                {linearTarget, mapping.image(outputSlot, linearTarget)},
-                                {feedback, feedbackTexture},
-                                previous, imports->lens);
+        const auto drawFocus = [&] {
+            const auto& lens = effects.finish;
+            focus.prepare(shared(), outputSlot, {viewWidth, viewHeight});
+            webgpu::EffectContext::Recorder recorder(encoder);
+            focus.record(shared(), recorder, outputSlot, images.write,
+                         detail::focusFrame(viewWidth, viewHeight, lens.focusDistance, lens.defocus, lens.maxBlurPixels),
+                         {{.view = linearTarget}}, {{.view = feedback}}, {.view = linearTarget});
         };
         composition.record(drawForeground, drawDrops, drawFocus, [&] {
             mapping.encode(queue, encoder, finalPass, output, finishing.hdr, track.generation(outputSlot));

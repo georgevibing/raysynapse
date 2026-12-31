@@ -548,7 +548,7 @@ Guide: [Studio camera settings](../optics.md).
 
 Guide: [Add depth of field and motion blur](../game-optics.md).
 
-**Recording.** The [shared schedule](../../engine/device/passes/focus.hpp) lists the read and write slots, repeated reductions and workgroup sizes for all three devices. The [graph](../../engine/device/passes/focus.cpp) imports a resolved picture and its depth feedback. The picture returns as a colour attachment. Feedback stays readable. Only step order is reused across compatible views. Before recording, the camera checks the current images, extent and generations. The adapter retains the resources until its submission finishes.
+**Recording.** The [shared pass](../../engine/device/passes/focus.hpp) lists the steps with their read and write slots and records them on all three devices. The camera lends it the resolved picture and its depth feedback. The picture returns as a colour attachment. Feedback stays readable. Each frame in flight has its own binding tables, so a new history never waits for the graphics card. Another size does, because it replaces the images of the view.
 
 **The layers.** With `Quality::focusBlur` the passes of [focus.slang](../../engine/device/shaders/focus.slang) run after the resolve and before bloom, on the finished linear picture. They work in half the pixels each way:
 
