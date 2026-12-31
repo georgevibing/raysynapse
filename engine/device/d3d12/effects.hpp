@@ -255,9 +255,9 @@ class EffectContext {
             bind<false>(kernel, tables, index);
             list.Dispatch(groups.x, groups.y, groups.z);
         }
-        void dispatch(const Kernel& kernel, const Tables& tables, UINT index, const Buffer& counts, UINT64 offset) {
+        void dispatch(const Kernel& kernel, const Tables& tables, UINT index, const Source& counts, UINT64 offset) {
             bind<false>(kernel, tables, index);
-            list.ExecuteIndirect(effects.counted.Get(), 1, counts.resource.Get(), offset, nullptr, 0);
+            list.ExecuteIndirect(effects.counted.Get(), 1, counts.resource.Get(), counts.offset + offset, nullptr, 0);
         }
         void draw(const Kernel& kernel, const Tables& tables, UINT index, const Target& target, const rhi::Area& area) {
             std::array views{target.view, target.second};

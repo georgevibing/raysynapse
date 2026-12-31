@@ -243,7 +243,7 @@ concept EffectDevice =
         recorder.give(loans);
         recorder.dispatch(kernel, tables, 0u, Groups{});
         // As many groups as three counts in a buffer say, from this byte on. The table must not have that buffer.
-        recorder.dispatch(kernel, tables, 0u, buffer, std::uint64_t(0));
+        recorder.dispatch(kernel, tables, 0u, gpu.source(buffer), std::uint64_t(0));
         // Both images rest in `read` before and after, and the second one holds something already. Rows from a buffer or a
         // block start at a multiple of 512 bytes and go into a flat image or a volume. An own buffer is in `read` as well.
         recorder.copy(image, image, Copy{});

@@ -192,9 +192,9 @@ class EffectContext {
             bind(kernel, tables, index);
             pass.DispatchWorkgroups(groups.x, groups.y, groups.z);
         }
-        void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Buffer& counts, std::uint64_t offset) {
+        void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Source& counts, std::uint64_t offset) {
             bind(kernel, tables, index);
-            pass.DispatchWorkgroupsIndirect(counts.buffer, offset);
+            pass.DispatchWorkgroupsIndirect(counts.buffer, counts.offset + offset);
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const gpu::rhi::Area& area) {
             end();

@@ -320,12 +320,12 @@ struct Recorded {
             world.require(kernel.target == rhi::Format::none, "A program that draws was dispatched");
             step(kernel, tables, index).groups = groups;
         }
-        void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Buffer& counts, std::uint64_t offset) {
+        void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Source& counts, std::uint64_t offset) {
             auto& item = world.items.at(counts.id);
             world.require(kernel.target == rhi::Format::none, "A program that draws was dispatched");
             world.require(!std::ranges::contains(tables.tables.at(index).bound, counts.id), "A dispatch binds the buffer that counts its groups");
             world.require(item.alive && item.indirect && item.parts[0].state == rhi::State::arguments, "A dispatch counts its groups in a buffer without that state");
-            world.require(item.parts[0].written && offset % 4 == 0 && offset + 12 <= item.bytes, "A dispatch reads counts that are not there");
+            world.require(item.parts[0].written && offset % 4 == 0 && offset + 12 <= std::min(counts.bytes, item.bytes - counts.at), "A dispatch reads counts that are not there");
             item.used = world.frame;
             step(kernel, tables, index).counts = counts.id;
         }

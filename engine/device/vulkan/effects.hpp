@@ -211,10 +211,10 @@ class EffectContext {
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Groups groups) {
             vk::dispatch(cmd, kernel.layout, kernel.program, tables.sets[index], groups.x, groups.y, groups.z);
         }
-        void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Buffer& counts, VkDeviceSize offset) {
+        void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Source& counts, VkDeviceSize offset) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, kernel.program);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, kernel.layout, 0, 1, &tables.sets[index], 0, nullptr);
-            vkCmdDispatchIndirect(cmd, counts.buffer, offset);
+            vkCmdDispatchIndirect(cmd, counts.buffer, counts.offset + offset);
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
             open(target.pass, target.frame, area);

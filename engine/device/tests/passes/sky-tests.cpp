@@ -446,17 +446,17 @@ void counted() {
         turn(counts, State::none, State::write), turn(result, State::none, State::write);
         recorder.dispatch(fill, tables, 0, {1, 1, 1});
         if (!frame) {
-            refused("counts that the dispatch does not wait for", [&] { recorder.dispatch(run, tables, 1, counts, 0); }, "without that state");
+            refused("counts that the dispatch does not wait for", [&] { recorder.dispatch(run, tables, 1, gpu.source(counts), 0); }, "without that state");
             refused("a buffer for storage alone", [&] { turn(result, State::write, State::arguments); }, "made for it");
         }
         turn(counts, State::write, State::arguments);
         if (!frame) {
-            refused("counts that the program binds", [&] { recorder.dispatch(run, tables, 2, counts, 0); }, "binds the buffer that counts");
-            refused("a place between two counts", [&] { recorder.dispatch(run, tables, 1, counts, 2); }, "not there");
-            refused("counts past the end", [&] { recorder.dispatch(run, tables, 1, counts, 8); }, "not there");
+            refused("counts that the program binds", [&] { recorder.dispatch(run, tables, 2, gpu.source(counts), 0); }, "binds the buffer that counts");
+            refused("a place between two counts", [&] { recorder.dispatch(run, tables, 1, gpu.source(counts), 2); }, "not there");
+            refused("counts past the end", [&] { recorder.dispatch(run, tables, 1, gpu.source(counts), 8); }, "not there");
             refused("a program that writes counts in use", [&] { recorder.dispatch(fill, tables, 0, {1, 1, 1}); }, "wrong state");
         }
-        recorder.dispatch(run, tables, 1, counts, 4);
+        recorder.dispatch(run, tables, 1, gpu.source(counts), 4);
         check(recorder.work.back().counts == counts.id && recorder.work.back().kernel == "run", "Another buffer counts the groups");
         recorder.end();
         if (!frame)
@@ -470,7 +470,7 @@ void counted() {
     turn(counts, State::read, State::read);
     turn(counts, State::read, State::arguments);
     turn(counts, State::arguments, State::read);
-    refused("counts of a buffer that rests", [&] { recorder.dispatch(run, tables, 1, counts, 0); }, "without that state");
+    refused("counts of a buffer that rests", [&] { recorder.dispatch(run, tables, 1, gpu.source(counts), 0); }, "without that state");
     recorder.end();
 }
 // Maps that change in turns read a level before a program wrote it. Such images start as zeros.
