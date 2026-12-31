@@ -164,6 +164,11 @@ void graphics(unsigned stride, bool refuseFirst = false) {
     // before staging, dispatch or the first direct draw. The same view retries.
     reject<std::invalid_argument>([&] { (void)fw::Batch(view, mesh, &plan, programs); });
     available = true;
+    if (!indirect) { // A direct frame looks at no plan, so a device without culling can lend an empty one.
+        const gpu::cull::Plan none;
+        (void)fw::Batch(view, mesh, &none, programs);
+        (void)fw::Batch(view, mesh, nullptr, programs);
+    }
     if (indirect) {
         const auto invalid = [&] {
             reject<std::invalid_argument>([&] { (void)fw::Batch(view, mesh, &plan, programs); });
