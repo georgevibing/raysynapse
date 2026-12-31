@@ -225,7 +225,7 @@ class EffectContext {
     // camera's constants instead, and that of the air of the view, or zero where it has none and no program reads it.
     struct Scene {
         List& list;
-        UINT direction, maps; // Root parameters.
+        UINT direction = 0, maps = 0; // Root parameters for a backdrop.
         D3D12_GPU_DESCRIPTOR_HANDLE beside{};
         GpuAddress frame = 0, air = 0;
         Bound bound{};

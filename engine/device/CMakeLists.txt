@@ -40,7 +40,7 @@ if(ENGINE_VULKAN)
         vulkan/volumes.cpp vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp
         vulkan/terrain.cpp vulkan/lobes.cpp vulkan/scatter.cpp vulkan/field.cpp vulkan/particles.cpp
         vulkan/weather-pass.cpp vulkan/weather-drops.cpp
-        vulkan/open-sky.cpp vulkan/cloud-layer.cpp
+        vulkan/open-sky.cpp
         vulkan/ray-device.cpp vulkan/ray-scene.cpp vulkan/ray-shadow-pass.cpp vulkan/ray-transport.cpp)
     target_sources(engine-device PRIVATE vulkan/diagnostics.cpp vulkan/capture-tool.cpp)
     if(CMAKE_DL_LIBS)

@@ -47,28 +47,16 @@ namespace engine::gpu::passes::sky {
     return made;
 }
 
-// Runs the passes of the lists that ../sky-graph.hpp describes. All views share the images and buffers, which rest readable between
-// two runs. Each view has its own constants and tables, because it counts its frames in flight by itself. A steady view binds
-// nothing again.
+// Programs that are made beside the frames, where the device can, the first time that something needs them.
 template<rhi::EffectDevice Gpu>
-class Graph {
-    using Source = typename Gpu::Source;
-
+class Arrival {
   public:
-    // `given`: the first items, which give() names. They are readable whenever a pass reads them.
-    Graph(std::span<const detail::SkyProgram> list, std::uint32_t given) : programs(list), lent(given), slots(list.size()), kernels(list.size()), made(list.size()) {
-        for (std::size_t i = 0; i < list.size(); ++i)
-            for (const auto& bind : list[i].binds)
-                slots[i].push_back(slot(bind));
-    }
-    // Has all programs made beside the frames, where the device can, the first time that something needs them. Whether they are
-    // there. Without this call each program is made when its first pass runs.
-    [[nodiscard]] bool want(Gpu& gpu) {
+    // `make` asks for all of `kernels`, and only once. Whether they are there.
+    [[nodiscard]] bool want(Gpu& gpu, std::span<const typename Gpu::Kernel> kernels, auto&& make) {
         if (complete || !why.empty())
             return complete;
         try {
-            for (std::uint32_t i = 0; i < programs.size(); ++i)
-                make(gpu, i, true);
+            make();
         } catch (const std::exception& error) { // The sky goes on without them and says why.
             why = error.what();
             return false;
@@ -84,6 +72,34 @@ class Graph {
     }
     // Why they will never be ready. Empty while there is hope.
     [[nodiscard]] const std::string& fault() const { return why; }
+
+  private:
+    std::string why;
+    bool complete = false;
+};
+
+// Runs the passes of the lists that ../sky-graph.hpp describes. All views share the images and buffers, which rest readable between
+// two runs. Each view has its own constants and tables, because it counts its frames in flight by itself. A steady view binds
+// nothing again.
+template<rhi::EffectDevice Gpu>
+class Graph {
+    using Source = typename Gpu::Source;
+
+  public:
+    // `given`: the first items, which give() names. They are readable whenever a pass reads them.
+    Graph(std::span<const detail::SkyProgram> list, std::uint32_t given) : programs(list), lent(given), slots(list.size()), kernels(list.size()), made(list.size()) {
+        for (std::size_t i = 0; i < list.size(); ++i)
+            for (const auto& bind : list[i].binds)
+                slots[i].push_back(slot(bind));
+    }
+    // Asks for all programs, see Arrival. Without this call each is made when its first pass runs.
+    [[nodiscard]] bool want(Gpu& gpu) {
+        return arrival.want(gpu, kernels, [&] {
+            for (std::uint32_t i = 0; i < programs.size(); ++i)
+                make(gpu, i, true);
+        });
+    }
+    [[nodiscard]] const std::string& fault() const { return arrival.fault(); }
     [[nodiscard]] std::uint64_t memory() const { return bytes; }
     void give(std::uint32_t id, const Source& source) { lent.at(id) = source; }
     [[nodiscard]] const typename Gpu::Image& image(std::uint32_t id) const { return items.at(id - lent.size()).image; }
@@ -112,8 +128,9 @@ class Graph {
         }
         replaced.clear();
     }
-    // Instead of next(): the list of that frame never ran, and nothing is on its way any more. What it replaced comes back.
-    void lost() {
+    // Instead of next(): the list of that frame never ran, and nothing is on its way any more. What it replaced comes back. Whether
+    // there was something, as of begin().
+    bool lost() {
         const bool changed = !replaced.empty();
         for (; !replaced.empty(); replaced.pop_back()) {
             auto& [id, old] = replaced.back();
@@ -122,6 +139,7 @@ class Graph {
         }
         if (changed)
             forget();
+        return changed;
     }
     // Let go of what the tables of a view bound. Submitted work must not read it.
     void release(unsigned view) {
@@ -129,8 +147,9 @@ class Graph {
             views[view].release();
     }
 
-    // Makes and drops what the items say, and takes the constants. Before the first run() of a frame.
-    void begin(Gpu& gpu, unsigned view, std::span<const detail::SkyItem> wanted, const detail::SkyList& list) {
+    // Makes and drops what the items say, and takes the constants. Before the first run() of a frame. Whether an item changed, so
+    // that no table of the owner may hold on to the one before.
+    bool begin(Gpu& gpu, unsigned view, std::span<const detail::SkyItem> wanted, const detail::SkyList& list) {
         if (views.size() <= view)
             views.resize(view + 1);
         const auto count = wanted.size() - lent.size();
@@ -150,7 +169,7 @@ class Graph {
         mine.steps.resize(programs.size());
         mine.used.assign(programs.size(), 0);
         if (list.constants.empty())
-            return;
+            return changed;
         // A program binds a whole block, also where the list ends.
         if (const auto need = list.constants.size() + detail::SkyList::BLOCK; mine.room < need) {
             const auto room = std::max<std::uint64_t>(4096, 2 * need);
@@ -160,6 +179,7 @@ class Graph {
             mine.block = std::move(larger), mine.room = room;
         }
         mine.constants = gpu.write(mine.block, list.constants, false);
+        return changed;
     }
     // Between two runs a draw can read all that they made. The first one of a frame comes before any such draw, also when it has
     // no passes. The recorder has no open scope.
@@ -326,10 +346,9 @@ class Graph {
     std::vector<std::pair<std::uint32_t, Item>> replaced; // By this frame.
     std::vector<View> views;
     std::vector<rhi::Change<Gpu>> changes;
-    std::string why;
+    Arrival<Gpu> arrival;
     std::uint64_t bytes = 0;
     unsigned current = 0;
-    bool complete = false;
 };
 
 } // namespace engine::gpu::passes::sky

@@ -1475,7 +1475,7 @@ struct Pipeline::Impl {
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, heap.cpu(RESERVED));
             if (quality.openSky) {
                 const auto* local = quality.probeEnvironment;
-                openSky.create(context, shared(), config.shaderDirectory,
+                openSky.create(shared(), config.shaderDirectory,
                                alternate ? std::initializer_list<unsigned>{quality.sceneSamples, alternate->profile.sceneSamples}
                                          : std::initializer_list<unsigned>{quality.sceneSamples},
                                local ? materials::ibl::tileSize(local->width, local->height) : detail::skyTile,
@@ -2801,7 +2801,7 @@ struct Pipeline::Impl {
         if (opened) {
             const glm::uvec2 size{packet.temporal.width, packet.temporal.height};
             unsent.opened = true;
-            openSky.plan(context, outputSlot, effects.openSky, packet.camera,
+            openSky.plan(outputSlot, effects.openSky, packet.camera,
                          passes::sky::inputs(frame, exposed, effects, packet.camera, size, packet.effectCut, raster->profile.sceneSamples));
             frame.reserved[0].w = passes::sky::atlasScale(effects, openSky.scale());
         }
@@ -3282,7 +3282,7 @@ struct Pipeline::Impl {
         };
         if (opened) {
             steps(fo::sky);
-            openSky.encode(context, list, &slot);
+            openSky.encode(list);
             shade = openSky.shadow();
             if (fsr && !upPart->prepareClouds(openSky.cloudInputs()))
                 return false;

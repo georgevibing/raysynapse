@@ -632,7 +632,7 @@ struct TransportPasses::State {
         if (quality.volumes)
             volumes = std::make_unique<VolumePass>(ctx, config, quality, pages, constants, sun->a);
         if (quality.openSky)
-            openSky = std::make_unique<OpenSkyPass>(ctx, shared(), config, quality, scenePass, sceneBindings);
+            openSky = std::make_unique<OpenSkyPass>(ctx, shared(), quality, EffectContext::SceneLayout{scenePass, sceneLayout, sceneBindings, samples, reversed});
         if (quality.weather || quality.openSky) {
             if (quality.weather && pages && ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
                 throw std::invalid_argument("Vulkan paged weather needs five compute storage buffers");
@@ -952,8 +952,10 @@ void TransportPasses::retainLights(TransportPasses& previous) {
     if (state->bounce.ready())
         state->lightBuffer = std::move(previous.state->lightBuffer); // The scene and its probes are the same.
     // Transfer ownership only after all fallible work on the candidate.
-    if (state->openSky && previous.state->openSky)
-        state->openSky->retain(*previous.state->openSky);
+    if (state->openSky && previous.state->openSky) {
+        std::swap(state->openSky, previous.state->openSky);
+        state->openSky->adopt(*previous.state->openSky);
+    }
 }
 
 const Image& TransportPasses::display() const {
@@ -1557,7 +1559,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                  opened->strike()};
     }
     if (p.openSky)
-        bindTexture(p.context.device, sceneSet, 6, opened ? opened->atlas() : p.environment.view);
+        bindTexture(p.context.device, sceneSet, 6, opened ? opened->atlas().view : p.environment.view);
     const bool pictured = passes::sky::pictured({.opened = opened != nullptr, .panorama = p.skyPicture.isPanorama(),
                                                  .atmosphere = p.skyPicture.isAtmosphere(), .fsr = fsr},
                                                 packet.camera, effects);

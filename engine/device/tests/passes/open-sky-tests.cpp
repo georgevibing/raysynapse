@@ -29,12 +29,16 @@ void refused(std::string_view reason, auto call) {
 }
 std::ptrdiff_t count(const Recorded::Recorder& recorder, std::string_view program) { return std::ranges::count(recorder.work, program, &Work::kernel); }
 
+// A scene with one sample, and one with four and reversed depth.
+constexpr std::array targets{Sky::Passes{{1, false}, {1, false}}, Sky::Passes{{4, true}, {4, true}}};
+
 struct Player {
     static constexpr unsigned side = 9;
     Recorded gpu;
     Sky pass;
     render::OpenSky sky;
     std::set<unsigned> shown;
+    bool many = false; // The scene has four samples.
     SkyWork before;
     int scattered = 0, latest = 0; // The table of repeated scattering that the last submitted frame left, and this one.
     std::array<int, 3> atlases{};
@@ -42,14 +46,14 @@ struct Player {
     explicit Player(unsigned views = 1, std::span<const std::uint16_t> local = {}) {
         sky.tier = render::SkyTier::medium;
         sky.sun = {.3f, .8f, .5f};
-        pass.create(gpu, side, local, views);
+        pass.create(gpu, side, local, views, targets);
     }
     void plan(unsigned view = 0) {
         render::Perspective camera{{0, 1.7f, -60}, {0, 0, -1}, 1.f, 16.f / 9.f, .1f, 1000.f};
         sky.time += 1 / 60., sky.driftX += .2;
         before = pass.work;
         pass.next(gpu);
-        pass.plan(view, sky, camera, {.size = {640, 360}, .cut = shown.insert(view).second || pass.arrives(view)}, [] { return true; });
+        pass.plan(view, sky, camera, {.size = {640, 360}, .cut = shown.insert(view).second || pass.arrives(view), .many = many}, [] { return true; });
     }
     // Runs what the schedule says, in its order and with the constants of each step.
     Recorded::Recorder record() {
@@ -142,7 +146,7 @@ struct Player {
 // A day in two views. Nothing waits, and a sky that goes on binds its tables only as its atlases take turns.
 void day() {
     Player player(2);
-    check(player.gpu.kernels == 12, "A program was made twice, or one is missing");
+    check(player.gpu.kernels == 12 + 2 * int(targets.size()), "A program was made twice, or one is missing");
     const auto held = player.gpu.alive();
     const auto start = player.frame();
     check(start.labels == std::vector<std::string>{"Open sky"}, "The scopes of a clear sky");
@@ -251,7 +255,7 @@ void beginning() {
     check(player.gpu.alive() == held + long(Recorded::flights), "The rows of the game stayed behind");
     Recorded gpu;
     Sky other;
-    refused("does not fit the atlas", [&] { other.create(gpu, side, std::array<std::uint16_t, 16>{}, 1); });
+    refused("does not fit the atlas", [&] { other.create(gpu, side, std::array<std::uint16_t, 16>{}, 1, {}); });
 }
 
 // The lists of a sky with clouds run between the tables and the light. The tables let go of clouds that are gone.
@@ -282,6 +286,170 @@ void cloudy() {
     for (unsigned i = 0; i < 20; ++i)
         player.frame(i % 5 == 4);
     check(!player.pass.cloudy() && player.gpu.waits == 0, "The clouds stayed, or their end waited for the graphics card");
+}
+
+// What a view draws into its scene, with the depth that a pass over it reads.
+struct Drawn {
+    std::vector<Recorded::Scene::Draw> open, mirror, over;
+    int bound = 0; // Tables of the first two.
+};
+constexpr Recorded::Source surfaces(unsigned samples) { return {.id = -5, .texel = rhi::Texel::exact, .samples = samples}; }
+Drawn draw(Player& player, unsigned samples, unsigned view = 0) {
+    const bool reversed = player.many = samples == 4;
+    player.plan(view);
+    auto recorder = player.record();
+    auto scene = [&] { return Recorded::Scene{.gpu = player.gpu, .samples = samples, .depth = -5, .writes = true}; };
+    auto open = scene(), mirror = scene(), over = scene();
+    const auto fills = player.gpu.fills;
+    player.pass.draw(player.gpu, mirror, samples, reversed, true);
+    player.pass.draw(player.gpu, open, samples, reversed, false);
+    const auto bound = int(player.gpu.fills - fills);
+    if (player.pass.marched()) {
+        player.pass.march(player.gpu, recorder, surfaces(samples));
+        over.writes = false;
+        player.pass.lay(player.gpu, over, surfaces(samples), samples, reversed);
+    }
+    recorder.done();
+    player.send();
+    return {open.draws, mirror.draws, over.draws, bound};
+}
+// The picture on the far plane, stars, clouds and lightning, in scenes with one sample and with four.
+void draws() {
+    using Names = std::vector<std::string>;
+    const auto names = [](const auto& draws) {
+        Names all;
+        for (const auto& each : draws)
+            all.push_back(each.program);
+        return all;
+    };
+    const auto same = [](const auto& held, const std::vector<std::byte>& bytes) { return bytes.size() == sizeof(held) && !std::memcmp(&held, bytes.data(), sizeof(held)); };
+    for (const unsigned samples : {1u, 4u}) {
+        const bool reversed = samples == 4;
+        Player player(2);
+        const auto id = [&](std::uint32_t item) { return player.pass.cloud(player.gpu, item).id; };
+        player.sky.sun = {.1f, -.9f, .2f};
+        auto night = draw(player, samples);
+        check(names(night.open) == Names{"open-sky-ps", "open-sky-stars-ps"} && names(night.mirror) == names(night.open) && night.over.empty(), "A clear night");
+        const auto& [picture, stars] = std::tie(night.open[0], night.open[1]);
+        check(!picture.over && stars.over && picture.reversed == reversed && stars.reversed == reversed && picture.reads == stars.reads, "The stars lie over the picture");
+        check(picture.vertices.each == 3 && picture.vertices.many == 1 && stars.vertices.each == 3 && stars.vertices.many == player.pass.work.stars, "One triangle, and one for each star");
+        check(same(player.pass.work.now.frame, picture.blocks[0]) && picture.blocks.size() == 2, "The picture has the constants of its view");
+        for (unsigned i = 0; i < 40; ++i)
+            draw(player, samples, i % 5 == 4);
+        check(!draw(player, samples, 1).bound, "A steady night bound its tables again");
+        player.sky.tier = render::SkyTier::high; // Another milky way, in a list that never runs.
+        player.plan();
+        (void)player.record();
+        player.lose();
+        player.sky.tier = render::SkyTier::medium;
+        check(draw(player, samples, 1).bound == 2, "A table held on to a picture that was replaced");
+        player.sky.sun = {.3f, .8f, .5f};
+        for (unsigned i = 0; i < 40; ++i)
+            draw(player, samples, i % 5 == 4);
+        const auto fills = player.gpu.fills;
+        const auto day = draw(player, samples, 1);
+        check(names(day.open) == Names{"open-sky-ps"} && player.gpu.fills == fills, "A steady view bound its tables again, or has stars at noon");
+        check(player.gpu.kernels == 12 + 2 * int(targets.size()), "A clear sky has programs of clouds");
+
+        const auto kept = player.pass.memory();
+        player.sky.clouds.cover = .5f, player.sky.highClouds.veil = .5f;
+        player.sky.clouds.storms[0] = {.x = 9000, .z = -9000, .radius = 5000, .flashes = 30};
+        bool lit = false, turns = false;
+        std::set<int> whole;
+        for (unsigned i = 0; i < 3000 && !(lit && turns && whole.size() == 3); ++i) {
+            if (i == 200) // Other weather, which comes in a second picture.
+                player.sky.clouds.heaps = .9f, player.sky.clouds.height = 2500;
+            const unsigned view = i % 7 == 6;
+            const auto now = draw(player, samples, view);
+            const auto& clouds = player.pass.work.clouds;
+            if (!clouds.on)
+                continue;
+            const auto near = samples == 4 ? "open-sky-over-near-many" : "open-sky-over-near";
+            check(player.pass.own() && names(now.open) == Names{"open-sky-ps"} && names(now.mirror) == Names{"open-sky-ps", "open-sky-over-whole"}, "A mirror has the clouds of the whole sky");
+            const auto& mirrored = now.mirror[1];
+            check(mirrored.over && mirrored.reads[1] == id(clouds.whole[0]) && mirrored.reads[2] == id(clouds.whole[1]) && same(clouds.over, mirrored.blocks[1]), "The older picture of the whole sky comes first");
+            whole.insert(mirrored.reads[1]);
+            check(now.open[0].reads[5] == id(clouds.high) && now.open[0].reads[6] == id(clouds.shafts) && now.mirror[0].reads[5] != id(HIGH_SKY), "Only the view has high clouds of its own");
+            check(clouds.marched || now.over.empty(), "Clouds over surfaces without a march");
+            if (!clouds.marched) // The maps come first.
+                continue;
+            auto expected = Names{"open-sky-over-plane", near};
+            if (!clouds.bolts.empty())
+                expected.push_back("open-sky-bolts-ps");
+            check(names(now.over) == expected, "What lies over the surfaces");
+            const std::vector rays{now.over[0].reads[0], id(clouds.picture[0]), id(clouds.distances[0]), -5, now.over[0].reads[0], id(clouds.picture[1]), id(clouds.distances[1])};
+            check(now.over[0].reads == rays && now.over[1].reads == rays && now.over[0].reversed == reversed && now.over[1].over, "Both read the rays of this view and its depth");
+            turns |= clouds.distances[1] != clouds.distances[0];
+            if (clouds.bolts.empty())
+                continue;
+            lit = true;
+            const auto& bolt = now.over[2];
+            check(bolt.over && !bolt.reversed && bolt.vertices.each == 6 && bolt.vertices.many == clouds.bolts.size() && bolt.reads[1] == id(clouds.picture[clouds.flashes]) &&
+                      bolt.reads[2] == id(clouds.distances[clouds.flashes]), "Two triangles for each piece of a bolt");
+            check(!std::memcmp(player.gpu.world->items.at(bolt.reads[3]).constants.data(), clouds.bolts.data(), clouds.bolts.size() * sizeof(BoltPiece)), "The pieces of the bolt");
+        }
+        check(lit && turns && whole.size() == 3, "The storm has no lightning, or the sky stands still");
+        check(player.pass.memory() > kept && player.gpu.waits == 1, "Only a lost list waits for the graphics card");
+        const auto kernels = player.gpu.kernels;
+        for (unsigned i = 0; i < 20; ++i)
+            draw(player, samples, i % 7 == 6);
+        check(player.gpu.kernels == kernels, "A program of the clouds was made twice");
+        refused("no programs for a scene with this many samples", [&] { draw(player, 2); });
+    }
+}
+
+// Clouds come with their programs. One that never does is named, while clouds are wanted. Another camera brings scenes of its own.
+void programs() {
+    Player player;
+    player.sky.clouds.cover = .5f;
+    const auto plan = [&] {
+        player.sky.time += 1 / 60.;
+        player.pass.next(player.gpu);
+        player.pass.plan(0, player.sky, {{0, 1.7f, -60}, {0, 0, -1}, 1.f, 16.f / 9.f, .1f, 1000.f}, {.size = {640, 360}}, [&] { return player.pass.want(player.gpu); });
+        (void)player.record();
+        player.send();
+    };
+    plan();
+    check(player.pass.waits() && !player.pass.cloudy() && player.pass.fault().empty(), "Clouds came before their programs");
+    check(player.gpu.kernels == 12 + int(clouds::programs.size()) + 6 * int(targets.size()), "Not all programs of the clouds were asked for at once");
+    for (auto& [name, state] : player.gpu.world->later)
+        if (name != "open-sky-bolts-ps")
+            state = rhi::Compiled::ready;
+    plan();
+    check(player.pass.waits() && player.pass.fault().empty(), "Lightning has no program yet");
+    player.gpu.world->later["open-sky-bolts-ps"] = rhi::Compiled::refused;
+    plan();
+    check(player.pass.waits() && !player.pass.fault().empty(), "Nobody says why the clouds never come");
+    player.sky.clouds = {};
+    plan();
+    check(player.pass.fault().empty(), "A fault of clouds that nobody wants");
+
+    Player old, camera;
+    camera.gpu.world = old.gpu.world; // One device.
+    draw(old, 1);
+    old.gpu.idle();
+    const auto places = old.gpu.places;
+    old.pass.adopt(camera.pass);
+    draw(old, 4);
+    check(old.gpu.places > places, "The tables of another camera's programs were kept");
+}
+
+// A view has a buffer for its lightning before the first bolt, and takes it along when it goes.
+void storm() {
+    Player player;
+    player.sky.clouds.cover = .5f;
+    player.frame();
+    const auto calm = player.gpu.alive();
+    player.sky.clouds.storms[0] = {.x = 9000, .z = -9000, .radius = 5000, .flashes = 30};
+    player.frame();
+    check(player.pass.mayFlash() && player.pass.work.clouds.bolts.empty() && player.gpu.alive() > calm, "The first bolt waits for its buffer");
+    const auto held = player.pass.memory();
+    player.gpu.idle();
+    player.pass.release(0);
+    check(held - player.pass.memory() == boltMost * sizeof(BoltPiece), "The pieces of a bolt stayed behind");
+    const auto less = player.gpu.alive();
+    draw(player, 1);
+    check(player.gpu.alive() > less, "The view comes back without a buffer");
 }
 
 // Clear air behind the froxels, in the volume of another pass.
@@ -333,9 +501,12 @@ int main() {
         night();
         beginning();
         cloudy();
+        draws();
+        programs();
+        storm();
         air();
         room();
-        std::puts("Open sky: a day, a night, lost lists, clouds, far air and no room passed");
+        std::puts("Open sky: a day, a night, lost lists, clouds, draws, programs, a storm, far air and no room passed");
         return 0;
     } catch (const std::exception& issue) {
         std::printf("%s\n", issue.what());

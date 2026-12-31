@@ -15,8 +15,14 @@ namespace engine::gpu::passes::sky {
 constexpr rhi::Slot reads(unsigned number, unsigned place, rhi::Shape shape = rhi::Shape::flat) {
     return {.number = number, .access = rhi::BindingAccess::sample, .place = place, .shape = shape};
 }
+constexpr rhi::Slot packed(unsigned number, unsigned place) {
+    return {.number = number, .access = rhi::BindingAccess::sample, .place = place, .texel = rhi::Texel::integer};
+}
+constexpr rhi::Slot block(unsigned number, unsigned place) {
+    return {.number = number, .access = rhi::BindingAccess::uniform, .place = place, .block = true};
+}
 
-// Quality::openSky: the tables of the air, the light that the sky gives to surfaces, and the clouds. All views share the images
+// Quality::openSky: the tables of the air, the light that the sky gives to surfaces, the clouds and the draws. All views share the images
 // and the two buffers, which rest readable between two views. A view is recorded after the one before it, never beside it.
 // Everything here exists only with that setting. See docs/open-sky.md.
 template<rhi::EffectDevice Gpu>
@@ -39,9 +45,13 @@ class OpenSky {
     unsigned newest = 0; // Of the two tables of repeated scattering.
     bool blank = true;   // The atlases have no table yet.
 
+    // The open pass of a scene, and the one that lays the clouds over it: the same targets, but its depth stays.
+    struct Passes {
+        typename Gpu::SceneLayout open, over;
+    };
     // `side`: texels along a tile of the atlas. `local`: the lower half of an atlas with a second one from
-    // Quality::probeEnvironment, or empty. `count`: views.
-    void create(Gpu& gpu, unsigned side, std::span<const std::uint16_t> local, unsigned count) {
+    // Quality::probeEnvironment, or empty. `count`: views. `scenes`: one for each number of samples that a scene can have.
+    void create(Gpu& gpu, unsigned side, std::span<const std::uint16_t> local, unsigned count, std::span<const Passes> scenes) {
         const rhi::Extent atlas{4 * side, 3 * side};
         if (!local.empty() && local.size() != 4ull * atlas.width * atlas.height)
             throw std::invalid_argument("Quality::probeEnvironment does not fit the atlas of the sky");
@@ -64,6 +74,14 @@ class OpenSky {
         runs.lobes = program("open-sky-lobes", "csSkyLobes", lobesSlots);
         runs.blend = program("open-sky-blend", "csBlend", blendSlots);
         runs.shine = program("open-sky-shine", "csShine", shineSlots);
+        draws.scenes.assign(scenes.begin(), scenes.end());
+        for (const auto& scene : scenes) {
+            draws.skies.push_back(gpu.cover(scene.open, {.vertex = "open-sky-vs", .pixel = "open-sky-ps", .vertexEntry = "vsOpenSky", .pixelEntry = "psOpenSky",
+                                                         .label = "Open sky", .slots = pictureSlots, .moves = true}));
+            draws.skies.push_back(gpu.cover(scene.open, {.vertex = "open-sky-stars-vs", .pixel = "open-sky-stars-ps", .vertexEntry = "vsOpenStars",
+                                                         .pixelEntry = "psOpenStars", .label = "Stars", .slots = pictureSlots, .blend = rhi::Blend::add}));
+        }
+        draws.covers.resize(COVERS * scenes.size());
 
         const auto table = [&](glm::uvec2 size, const char* name) { return image(gpu, {.size = {size.x, size.y}, .format = half, .label = name}); };
         through = table(detail::skyThroughSize, "Sky, light through the air");
@@ -118,10 +136,13 @@ class OpenSky {
     [[nodiscard]] bool waits() const { return work.waits(); }
     [[nodiscard]] bool arrives(unsigned slot) const { return work.clouds.arrives(slot); }
     [[nodiscard]] unsigned age() const { return work.track.age(); }
-    // Has the programs of the clouds made beside the frames. Whether they are there.
-    [[nodiscard]] bool want(Gpu& gpu) { return graph.want(gpu); }
-    // Why they never will be. Empty while there is hope.
-    [[nodiscard]] const std::string& fault() const { return graph.fault(); }
+    // Has the programs of the clouds made beside the frames. Whether they are there. Without this call prepare() makes them.
+    [[nodiscard]] bool want(Gpu& gpu) {
+        const bool shows = draws.arrival.want(gpu, draws.covers, [&] { cover(gpu, true); });
+        return graph.want(gpu) && shows;
+    }
+    // Why clouds that are wanted never come. Empty while there is hope.
+    [[nodiscard]] std::string fault() const { return !waits() ? "" : graph.fault().empty() ? draws.arrival.fault() : graph.fault(); }
 
     // What the draws of this view read, from prepare() on.
     [[nodiscard]] Source frame(Gpu& gpu) const { return gpu.part(views[current].constants, 0, sizeof(detail::SkyFrame)); }
@@ -169,7 +190,15 @@ class OpenSky {
             galaxy = std::move(before.galaxy), drawn = std::exchange(before.drawn, 0), across = before.across;
             forget();
         }
-        graph.lost();
+        if (graph.lost())
+            forget();
+    }
+    // Takes the scenes of another sky and their programs. That one is as large and lent the same things, and nothing is on its way.
+    void adopt(OpenSky& other) noexcept {
+        std::swap(draws, other.draws);
+        for (auto* sky : {this, &other})
+            for (auto& each : sky->views) // Its tables belong to those programs.
+                each.looks = {};
     }
     // What this frame of a view has to do. After it scale() is known, and prepare() and record() must follow. `ready` says whether
     // clouds can be drawn, and is asked only when something wants them.
@@ -191,12 +220,10 @@ class OpenSky {
             forget();
         }
         graph.give(detail::CLOUD_AGAIN, gpu.source(again[newest]));
-        graph.begin(gpu, current, clouds.items, clouds.list);
-        // The tables would hold on to pictures of the clouds that are gone.
-        if (const auto picture = clouds.items[detail::CLOUD_WHOLE].wanted() ? cloud(gpu, detail::CLOUD_WHOLE) : Source{}; picture != followed) {
-            followed = picture;
+        if (graph.begin(gpu, current, clouds.items, clouds.list))
             forget();
-        }
+        if (clouds.on)
+            cover(gpu, false);
 
         auto& mine = views[current];
         if (!mine.few.ready()) { // Made last, since there may be no room for all.
@@ -204,6 +231,14 @@ class OpenSky {
             mine.many.create(gpu, 1, WHOLES, wholeSlots, 0);
             mine.few.create(gpu, 1, TABLES, most, sizeof(detail::AirFarFrame));
         }
+        if (!mine.looks.ready())
+            mine.looks.create(gpu, 1, LOOKS, lookSlots, 0);
+        if (clouds.mayFlash && !std::exchange(mine.stormy, true)) { // Before the first bolt, which must not wait.
+            mine.bolts = gpu.buffer({.bytes = BOLTS_SIZE, .label = "Lightning", .written = true});
+            bytes += BOLTS_SIZE;
+        }
+        if (!clouds.bolts.empty())
+            gpu.write(mine.bolts, 0, std::as_bytes(std::span(clouds.bolts)));
         std::array<std::byte, SIZE> values{};
         std::memcpy(&values[0], &now.frame, sizeof(now.frame));
         for (std::size_t i = 0; i < work.light.size(); ++i)
@@ -245,12 +280,49 @@ class OpenSky {
         graph.give(detail::CLOUD_DEPTH, depth);
         graph.run(gpu, recorder, work.clouds.list.after, "Clouds");
     }
+    // After the opaque draws, in the open pass of the scene: the picture where nothing wrote depth, and its stars. A `plain` view
+    // has no clouds of its own, such as the one in a mirror, and shows those of the whole sky.
+    void draw(Gpu& gpu, typename Gpu::Scene& scene, unsigned samples, bool reversed, bool plain) {
+        const auto& clouds = work.clouds;
+        const auto* const programs = &draws.skies[SKIES * place(samples)];
+        const auto from = frame(gpu), last = over(gpu);
+        const auto p = pictures(gpu, plain);
+        auto& looks = views[current].looks;
+        const auto look = looks.bind(gpu, 0, plain ? LOOK_PLAIN : LOOK_OWN, programs[PICTURE], {}, std::array{from, p[0], p[1], p[2], p[3], p[4], p[5], last});
+        scene.draw(programs[PICTURE], looks.tables, look, {}, reversed);
+        if (work.stars)
+            scene.draw(programs[STARS], looks.tables, look, {3, work.stars}, reversed);
+        if (!clouds.on || (own() && !plain))
+            return;
+        const auto& laid = draws.covers[COVERS * place(samples) + WHOLE];
+        scene.draw(laid, looks.tables, looks.bind(gpu, 0, LOOK_WHOLE, laid, {}, std::array{from, cloud(gpu, clouds.whole[0]), cloud(gpu, clouds.whole[1]), last}), {}, reversed);
+    }
+    // The clouds of this view after march(), in front of all that `depth` has, and lightning over them. The pass tests that and
+    // keeps it.
+    void lay(Gpu& gpu, typename Gpu::Scene& scene, const Source& depth, unsigned samples, bool reversed) {
+        const auto& clouds = work.clouds;
+        const auto* const programs = &draws.covers[COVERS * place(samples)];
+        const auto from = frame(gpu), last = over(gpu);
+        const auto read = [&](std::uint32_t id) { return cloud(gpu, id); };
+        auto& looks = views[current].looks;
+        const auto rays = looks.bind(gpu, 0, LOOK_RAYS, programs[PLANE], {},
+                                     std::array{from, read(clouds.picture[0]), read(clouds.distances[0]), depth, last, read(clouds.picture[1]), read(clouds.distances[1])});
+        scene.draw(programs[PLANE], looks.tables, rays, {}, reversed);
+        scene.draw(programs[SURFACES], looks.tables, rays, {}, reversed);
+        if (clouds.bolts.empty())
+            return;
+        const auto lit = looks.bind(gpu, 0, LOOK_BOLTS, programs[BOLTS], {},
+                                    std::array{from, read(clouds.picture[clouds.flashes]), read(clouds.distances[clouds.flashes]), gpu.source(views[current].bolts), last});
+        scene.draw(programs[BOLTS], looks.tables, lit, {6, unsigned(clouds.bolts.size())}, false);
+    }
     // Only while no submitted work can read what the view bound.
     void release(unsigned slot) {
         work.release(slot);
         graph.release(slot);
-        if (slot < views.size())
-            views[slot] = {};
+        if (slot >= views.size())
+            return;
+        bytes -= views[slot].stormy ? BOLTS_SIZE : 0;
+        views[slot] = {};
     }
 
   private:
@@ -277,6 +349,11 @@ class OpenSky {
         TABLES
     };
     static constexpr unsigned WHOLES = 4; // Without clouds, and with each of their three pictures.
+    // The tables of the draws, and the programs of one scene. Those of the clouds come when something needs them.
+    enum Look : unsigned { LOOK_OWN, LOOK_PLAIN, LOOK_WHOLE, LOOK_RAYS, LOOK_BOLTS, LOOKS };
+    enum Drawn : unsigned { PICTURE, STARS, SKIES };
+    enum Cover : unsigned { WHOLE, PLANE, SURFACES, BOLTS, COVERS };
+    static constexpr std::uint64_t BOLTS_SIZE = detail::boltMost * sizeof(detail::BoltPiece);
 
     static constexpr rhi::Slot frameSlot{.number = 0, .access = uniform, .block = true}, stepSlot{.number = 1, .access = uniform, .place = 1, .block = true},
         smoothSlot{.number = 1, .access = sampler}, outSlot{.number = 8, .access = store, .format = half};
@@ -306,11 +383,25 @@ class OpenSky {
     static constexpr std::array shineSlots{stepSlot, rhi::Slot{.number = 3, .access = storageRead}, rhi::Slot{.number = 8, .access = storageWrite}};
     // All that one table of these has at most, but for the one of the whole sky.
     static constexpr std::array most{frameSlot, stepSlot, smoothSlot, reads(3, 0), reads(4, 1), outSlot, outSlot, shineSlots[1], shineSlots[2]};
+    // The draws, beside the constants of the scene. What lies over surfaces reads their depth, and packed rays.
+    static constexpr rhi::Slot eyeSlot = block(0, 2), boltSlot{.number = 4, .access = storageRead, .place = 3};
+    static constexpr std::array pictureSlots{eyeSlot, wholeSlots[1], wholeSlots[2], reads(3, 1), reads(4, 2), reads(5, 3),
+                                             reads(6, 4), reads(7, 5), reads(8, 6), block(9, 3)};
+    static constexpr std::array laidSlots{eyeSlot, wholeSlots[1], reads(2, 1), reads(3, 2), block(5, 3)};
+    template<bool many>
+    static constexpr std::array raySlots{eyeSlot, wholeSlots[1], packed(2, 1), reads(3, 2),
+                                         rhi::Slot{.number = 4, .access = sample, .place = 3, .texel = rhi::Texel::exact, .multisampled = many},
+                                         block(5, 3), packed(6, 4), reads(7, 5)};
+    static constexpr std::array boltSlots{eyeSlot, wholeSlots[1], packed(2, 1), reads(3, 2), boltSlot, block(5, 3)};
+    static constexpr std::array lookSlots{eyeSlot, wholeSlots[1], wholeSlots[2], reads(3, 1), reads(4, 2), reads(5, 3),
+                                          reads(6, 4), reads(7, 5), reads(8, 6), block(9, 3), boltSlot};
 
     struct View {
         typename Gpu::Block block;
         Source constants;
-        rhi::LiveTables<Gpu> few, many; // By the number of images in a table.
+        rhi::LiveTables<Gpu> few, many, looks; // Two by the number of images in a table, and those of the draws.
+        typename Gpu::Buffer bolts;            // The pieces of lightning, made with the first storm.
+        bool stormy = false;
     };
 
     Image image(Gpu& gpu, rhi::ImageDesc desc) {
@@ -321,7 +412,38 @@ class OpenSky {
     }
     void forget() {
         for (auto& each : views)
-            each.few.release(0), each.many.release(0);
+            each.few.release(0), each.many.release(0), each.looks.release(0);
+    }
+    [[nodiscard]] std::size_t place(unsigned samples) const {
+        const auto found = std::ranges::find(draws.scenes, samples, [](const Passes& scene) { return unsigned(scene.open.samples); });
+        if (found == draws.scenes.end())
+            throw std::logic_error("The sky has no programs for a scene with this many samples");
+        return std::size_t(found - draws.scenes.begin());
+    }
+    // What draws the clouds and lightning, once. Only a sky with clouds needs it.
+    void cover(Gpu& gpu, bool beside) {
+        if (draws.covered)
+            return;
+        auto to = draws.covers.begin();
+        const auto make = [&](const typename Gpu::SceneLayout& scene, rhi::CoverDesc desc) {
+            desc.later = desc.apart = beside;
+            *to++ = gpu.cover(scene, desc);
+        };
+        for (const auto& [open, over] : draws.scenes) {
+            using enum rhi::Where;
+            const bool many = open.samples > 1;
+            const std::span<const rhi::Slot> pairs = many ? std::span<const rhi::Slot>(raySlots<true>) : raySlots<false>;
+            const auto lay = [&](const auto& scene, const char* pixel, const char* entry, const char* label, std::span<const rhi::Slot> slots, rhi::Where where, bool moves) {
+                make(scene, {.vertex = "open-sky-vs", .pixel = pixel, .vertexEntry = "vsOpenSky", .pixelEntry = entry, .label = label, .slots = slots,
+                             .where = where, .blend = rhi::Blend::fade, .moves = moves});
+            };
+            lay(open, "open-sky-over-whole", "psCloudsWhole", "Clouds of the whole sky", laidSlots, empty, false);
+            lay(over, "open-sky-over-plane", "psCloudsPlane", "Clouds", pairs, empty, true);
+            lay(over, many ? "open-sky-over-near-many" : "open-sky-over-near", "psCloudsNear", "Clouds before surfaces", pairs, covered, false);
+            make(over, {.vertex = "open-sky-bolts-vs", .pixel = "open-sky-bolts-ps", .vertexEntry = "vsOpenBolts", .pixelEntry = "psOpenBolts",
+                        .label = "Lightning", .slots = boltSlots, .where = nearer, .blend = rhi::Blend::add});
+        }
+        draws.covered = true;
     }
     // Until a list with this was submitted.
     void first(Gpu& gpu, Recorder& recorder) {
@@ -461,7 +583,12 @@ class OpenSky {
     std::vector<std::byte> fixed; // The lower half of the atlas, until the graphics card has it.
     typename Gpu::Block lower;    // Takes it there.
     std::vector<View> views;
-    Source followed; // The first picture of the clouds in the tables of the whole sky.
+    struct {
+        std::vector<Passes> scenes;
+        std::vector<Kernel> skies, covers; // Of each, see Drawn and Cover.
+        Arrival<Gpu> arrival;              // Of the second ones.
+        bool covered = false;              // They were asked for.
+    } draws;
     std::uint64_t bytes = 0;
     unsigned current = 0; // The view of this frame.
     bool zeroed = false;  // A list has cleared everything here.

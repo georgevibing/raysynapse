@@ -48,7 +48,7 @@ void count(const char* name, auto make, bool images = true) {
 void sky(bool many) {
     Recorded gpu;
     passes::sky::OpenSky<Recorded> pass;
-    pass.create(gpu, detail::skyTile, {}, 1);
+    pass.create(gpu, detail::skyTile, {}, 1, {});
     render::OpenSky sky;
     const render::Perspective camera{{0, 1.7f, -60}, {0, 0, -1}, 1.f, 16.f / 9.f, .1f, 1000.f};
     bool cut = true;

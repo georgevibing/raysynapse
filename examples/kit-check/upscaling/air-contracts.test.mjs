@@ -97,25 +97,31 @@ function webSkyTargets(text) {
   assert.doesNotMatch(text, /colors\[1\]\.writeMask = ColorWriteMask::None/);
 }
 function nativeSkyTargets(text) {
-  assert.match(text, /desc\.NumRenderTargets = 2;/);
-  assert.match(text, /desc\.RTVFormats\[0\] = desc\.RTVFormats\[1\] = HDR_FORMAT/);
+  assert.match(text, /\b(desc|drawn)\.NumRenderTargets = 2;/);
+  assert.match(text, /\b(desc|drawn)\.RTVFormats\[0\] = \1\.RTVFormats\[1\] = HDR_FORMAT/);
   assert.doesNotMatch(text, /RenderTarget\[1\]\.RenderTargetWriteMask = 0/);
 }
 test('both sky backends write the existing motion attachment; only additive stars suppress it', () => {
-  // Only a backdrop that lies over the scene, as the fog does, leaves the motion alone.
-  const backdrop = (api, over) => {
-    const text = between(clean(read(`engine/device/${api}/effects.hpp`)), 'Backdrop backdrop(const SceneLayout', '\n    }\n');
+  // Only a backdrop that lies over the scene, as the fog does, leaves the motion alone. So does a draw that blends and asks for it.
+  const made = (api, name, over) => {
+    const text = between(clean(read(`engine/device/${api}/effects.hpp`)), `${name}(const SceneLayout`, '\n    }\n');
     assert.match(text, over);
     return text.replace(over, '');
   };
+  const backdrop = (api, over) => made(api, 'Backdrop backdrop', over);
   const ws = backdrop('webgpu', /if \(wanted\.over\) \{[^}]*writeMask = ColorWriteMask::None;\s*\}/);
-  const wo = between(clean(read('engine/device/webgpu/open-sky.hpp')), 'std::array<ColorTargetState, 2> colors', 'const BlendState adds');
+  const wo = made('webgpu', 'Kernel cover', /if \(desc\.blend != Blend::none\) \{[^}]*if \(!desc\.moves\)\s*colors\[1\]\.writeMask = ColorWriteMask::None;\s*\}/);
   const ns = backdrop('d3d12', /if \(wanted\.over\) \{[^}]*RenderTargetWriteMask = 0;\s*\}/);
-  const no = between(clean(read('engine/device/d3d12/open-sky.hpp')), 'static D3D12_GRAPHICS_PIPELINE_STATE_DESC screen', 'struct Covers');
+  const no = made('d3d12', 'Kernel cover', /if \(blend != rhi::Blend::none\) \{[^}]*if \(!moves\)\s*drawn\.BlendState\.RenderTarget\[1\]\.RenderTargetWriteMask = 0;\s*\}/);
   webSkyTargets(ws); webSkyTargets(wo); nativeSkyTargets(ns); nativeSkyTargets(no);
-  const panorama = clean(read('engine/device/passes/sky-picture.hpp')), made = panorama.match(/gpu\.backdrop\(scene, \{[^}]*\}/g);
-  assert.equal(made?.length, 2);
-  for (const call of made) assert.doesNotMatch(call, /true/, 'the sky picture draws its own motion');
+  const open = clean(read('engine/device/passes/open-sky.hpp')), [picture, stars] = open.match(/gpu\.cover\(scene\.open, \{[^}]*\}/g);
+  assert.match(picture, /"psOpenSky"[^}]*\.moves = true/);
+  assert.doesNotMatch(picture, /\.blend/);
+  assert.match(stars, /"psOpenStars"[^}]*\.blend = rhi::Blend::add/);
+  assert.doesNotMatch(stars, /\.moves/);
+  const panorama = clean(read('engine/device/passes/sky-picture.hpp')), calls = panorama.match(/gpu\.backdrop\(scene, \{[^}]*\}/g);
+  assert.equal(calls?.length, 2);
+  for (const call of calls) assert.doesNotMatch(call, /true/, 'the sky picture draws its own motion');
   assert.match(clean(read('engine/device/passes/fog-volume.hpp')), /gpu\.backdrop\(scene, \{[^}]*"Fog background", true\}/);
   assert.throws(() => webSkyTargets(wo.replace('ColorTargetState, 2', 'ColorTargetState, 1')));
   assert.throws(() => nativeSkyTargets(ns.replace('NumRenderTargets = 2', 'NumRenderTargets = 1')));

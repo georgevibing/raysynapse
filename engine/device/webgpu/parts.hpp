@@ -24,7 +24,6 @@ namespace engine::webgpu {
 class EffectContext;
 
 struct OpenSkyPart {
-    using Load = ComputePrograms::Load;
     using Inputs = gpu::detail::SkyWork::Inputs;
     using CloudInputs = gpu::upscaling::CloudInputs<wgpu::TextureView, wgpu::BindGroupEntry>;
     // Where shares() has the light from everywhere: in the unit of the scene, plain and for fog.
@@ -32,8 +31,8 @@ struct OpenSkyPart {
 
     virtual ~OpenSkyPart() = default;
     virtual void abandon() noexcept = 0;
-    virtual void create(const Device& device, EffectContext& effects, const Load& load, const wgpu::BindGroupLayout& scene, std::initializer_list<unsigned> samples,
-                        unsigned side, std::span<const std::uint16_t> local, bool backwards) = 0;
+    virtual void create(EffectContext& effects, const wgpu::BindGroupLayout& scene, std::initializer_list<unsigned> samples, unsigned side,
+                        std::span<const std::uint16_t> local, bool backwards) = 0;
     [[nodiscard]] virtual const wgpu::TextureView& atlas() const = 0;
     [[nodiscard]] virtual const wgpu::Buffer& shares() const = 0;
     [[nodiscard]] virtual float scale() const = 0;

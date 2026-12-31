@@ -171,11 +171,8 @@
     "measureMaps": "GetCopyableFootprints GetDescriptorHandleIncrementSize GetResourceAllocationInfo*2"
   },
   "engine/device/d3d12/open-sky.hpp": {
-    "OpenSkyPass::at": "GetGPUVirtualAddress",
-    "OpenSkyPass::draw": "DrawInstanced*3 SetDescriptorHeaps SetGraphicsRoot32BitConstant SetGraphicsRootConstantBufferView*3 SetGraphicsRootDescriptorTable SetGraphicsRootSignature SetPipelineState*3",
-    "OpenSkyPass::layer": "SetDescriptorHeaps SetGraphicsRoot32BitConstant SetGraphicsRootConstantBufferView*3 SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature",
-    "OpenSkyPass::makeCovers": "CreateGraphicsPipelineState",
-    "OpenSkyPass::over": "CreateDepthStencilView DrawInstanced*2 GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstant SetGraphicsRootConstantBufferView*3 SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState*2",
+    "OpenSkyPass::cloudInputs": "GetGPUVirtualAddress",
+    "OpenSkyPass::over": "CreateDepthStencilView OMSetRenderTargets",
     "OpenSkyPass::views": "CreateShaderResourceView"
   },
   "engine/device/d3d12/overlay.hpp": {
@@ -415,12 +412,6 @@
   "engine/device/vulkan/capture.cpp": {
     "capture": "vkCmdCopyImageToBuffer vkCmdPipelineBarrier*2"
   },
-  "engine/device/vulkan/cloud-layer.cpp": {
-    "CloudLayer::over": "vkCmdBindDescriptorSets*2 vkCmdBindPipeline*2 vkCmdDraw*2 vkCmdEndRenderPass",
-    "CloudLayer::prepare": "vkUpdateDescriptorSets",
-    "CloudLayer::whole": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
-    "createOverlay": "ref.vkCreateRenderPass"
-  },
   "engine/device/vulkan/clusters.cpp": {
     "ClusterPass::State::run": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdCopyBuffer*4 vkCmdDispatchIndirect vkCmdFillBuffer",
     "publish": "vkCmdPipelineBarrier"
@@ -557,8 +548,8 @@
     "CopySets::prepare": "vkUpdateDescriptorSets"
   },
   "engine/device/vulkan/open-sky.cpp": {
-    "OpenSkyPass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline*2 vkCmdDraw*2",
-    "longitude": "ref.vkCreateSampler",
+    "OpenSkyPass::over": "vkCmdBindDescriptorSets vkCmdEndRenderPass",
+    "createOverlay": "ref.vkCreateRenderPass",
     "share": "vkCmdPipelineBarrier"
   },
   "engine/device/vulkan/outline.cpp": {
@@ -875,14 +866,7 @@
     "MapScene::Submission::~Submission": "finish"
   },
   "engine/device/webgpu/open-sky.hpp": {
-    "OpenSkyPass::covers": "CreateBindGroupLayout*3 CreatePipelineLayout",
-    "OpenSkyPass::create": "CreateBindGroupLayout CreatePipelineLayout CreateRenderPipeline*2 CreateSampler*2",
-    "OpenSkyPass::draw": "Draw*3 SetBindGroup*2 SetPipeline*3",
-    "OpenSkyPass::encode": "CreateBuffer",
-    "OpenSkyPass::flat": "CreateTexture CreateView",
-    "OpenSkyPass::layer": "CreateBindGroup",
-    "OpenSkyPass::over": "CreateBindGroup Draw*2 End GetQueue SetBindGroup*3 SetPipeline*2 SetViewport WriteBuffer",
-    "OpenSkyPass::seen": "CreateBindGroup"
+    "OpenSkyPass::over": "End SetBindGroup SetViewport"
   },
   "engine/device/webgpu/overlay.hpp": {
     "HudPass::bytes": "GetHeight GetSize GetWidth",

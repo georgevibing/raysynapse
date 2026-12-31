@@ -1,49 +1,41 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "graphics.hpp"
+#include "effects.hpp"
+#include "../passes/open-sky.hpp"
 #include "../pipeline.hpp"
-#include "../sky-work.hpp"
 #include "../upscaling/cloud-inputs.hpp"
 
 namespace engine::gpu::vk {
-class EffectContext;
 
-class OpenSkyPass {
+// Quality::openSky of the Vulkan Pipeline: what passes/open-sky.hpp needs of this API. One frame is on its way at a time.
+class OpenSkyPass : public passes::sky::OpenSky<EffectContext> {
+    using Shared = passes::sky::OpenSky<EffectContext>;
+
   public:
-    OpenSkyPass(Context&, EffectContext&, const Config&, const Quality&, VkRenderPass scenePass, VkDescriptorSetLayout scene);
-    ~OpenSkyPass();
-    // Same device and sky, new raster attachments. Requires an idle queue.
-    void retain(OpenSkyPass& previous) noexcept;
+    OpenSkyPass(Context&, EffectContext&, const Quality&, const EffectContext::SceneLayout& scene);
+    // Goes on with the raster attachments of a new camera, whose own sky gets the old ones. Requires an idle queue.
+    void adopt(OpenSkyPass& camera) noexcept;
     void plan(unsigned slot, const render::OpenSky&, const render::Perspective&, detail::SkyWork::Inputs,
-              const Image& colour, const Image& motion, const Image& depth);
+              const vk::Image& colour, const vk::Image& motion, const vk::Image& depth);
     // Generate the tables and the light shared by all later consumers.
     void encode(VkCommandBuffer);
-    void farAir(VkCommandBuffer, const Buffer& air, const detail::AirTable&);
+    void farAir(VkCommandBuffer, const vk::Buffer& air, const detail::AirTable&);
     // Bind scene set 0 before drawing the sky, including in the mirror.
-    void draw(VkCommandBuffer, bool mirrored = false) const;
+    void draw(VkCommandBuffer, bool mirrored = false);
     void over(VkCommandBuffer, VkDescriptorSet scene);
-    void submitted() noexcept;
-    void release(unsigned slot);
-    [[nodiscard]] VkImageView atlas() const;
-    [[nodiscard]] const Buffer& shares() const;
-    [[nodiscard]] const Buffer* shadow() const;
-    [[nodiscard]] float scale() const;
-    [[nodiscard]] glm::vec2 carried() const;
-    [[nodiscard]] glm::vec3 lightning() const;
-    [[nodiscard]] detail::FlashHead strike() const;
-    [[nodiscard]] bool mayFlash() const;
+    void submitted() noexcept { pending = false; }
     using CloudInputs = upscaling::CloudInputs<VkImageView, VkDescriptorBufferInfo>;
     [[nodiscard]] CloudInputs cloudInputs() const;
-    [[nodiscard]] bool marched() const;
-    [[nodiscard]] bool cloudy() const;
-    [[nodiscard]] bool waits() const;
-    [[nodiscard]] bool arrives(unsigned slot) const;
-    [[nodiscard]] unsigned age() const;
-    [[nodiscard]] uint64_t memory() const;
 
   private:
-    struct State;
-    std::unique_ptr<State> state;
+    Context& context;
+    EffectContext& effects;
+    EffectContext::SceneLayout scene;
+    Pass overlay;
+    Framebuffer frame;
+    VkExtent2D viewport{};
+    EffectContext::Source depth, tested; // Of this frame. Both end the clouds, which pixels do while their pass tests it.
+    bool pending = false;
 };
 } // namespace engine::gpu::vk

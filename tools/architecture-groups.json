@@ -126,13 +126,13 @@
   },
   {
     "name": "Sky and clouds",
-    "native": "The draws of the sky and its clouds are native.",
+    "native": "The pass that lays the clouds over the scene is native, and the waits of what reads the sky.",
     "owner": ["engine/device/passes/sky.hpp", "engine/device/passes/sky-picture.hpp", "engine/device/passes/sky-graph.hpp", "engine/device/passes/open-sky.hpp"],
     "tests": ["engine/device/tests/passes/sky-tests.cpp", "engine/device/tests/passes/sky-graph-tests.cpp", "engine/device/tests/passes/open-sky-tests.cpp", "engine/device/open-sky-tests.cpp", "engine/device/open-sky-clouds-tests.cpp", "engine/device/vulkan/sky-tests.cpp", "engine/device/vulkan/open-sky-tests.cpp"],
     "review": "A new sky image, a new cloud pass or another consumer of the light estimate.",
     "files": [
       "d3d12/open-sky.hpp",
-      "vulkan/cloud-layer.cpp", "vulkan/open-sky.cpp",
+      "vulkan/open-sky.cpp",
       "webgpu/open-sky.hpp"
     ]
   },
