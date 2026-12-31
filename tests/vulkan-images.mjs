@@ -1995,7 +1995,7 @@ function state(folder, load) {
   for (let i = 0; i < msaa.data.length; i += 4)
     if (Math.abs(msaa.data[i] - edited.data[i]) > 4) ++coverage;
   if (coverage < 80) throw new Error(`${msaa.path} 4x profile affected only ${coverage} pixels`);
-  for (const name of ['rejected', 'restored', 'recreated', 'single']) compare(edited, get(name), 0);
+  for (const name of ['rejected', 'restored', 'unchanged', 'recreated', 'single']) compare(edited, get(name), 0);
   const hud = get('hud');
   white(hud, 192, 96);
   white(hud, 104, 56);

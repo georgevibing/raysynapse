@@ -130,6 +130,9 @@ class Watch {
         return about;
     }
 
+    // Whether somebody has heard that already. This does not ask the page.
+    [[nodiscard]] bool stopped() const noexcept { return about.has_value(); }
+
     // Before anything is made.
     static void followMemory() { engine_memory_watch(); }
     [[nodiscard]] static double bytes() { return engine_memory_bytes(); } // 0 without Config::trackMemory.

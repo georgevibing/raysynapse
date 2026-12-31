@@ -3519,6 +3519,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     static constexpr std::uint64_t MORE_COPIES = 0; // The queue of the browser holds what a frame writes.
     decltype(auto) run(auto&& work) { return work(); } // The page tells the watch about a device that is lost.
     void requireUsable() const { checkEdits(); }
+    bool stopped() const noexcept { return watch.stopped(); }
     std::optional<LostDevice> lostDevice() { return watch.lost(adapterName()); }
     static void lose() { engine_gpu_lose(); }
     render::MemoryReport memory() const { return watch.memory(); }

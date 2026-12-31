@@ -38,7 +38,7 @@ A browser always checks. Its errors go to the same log.
 <a id="experimental-vulkan"></a>
 ### Vulkan
 
-A capture, resize, resource upload or readback can be the first call to report a stopped device. Catch `DeviceLost` around the render loop and its resource changes. The first report stays available through `Pipeline::lost()` until you destroy the pipeline. Later GPU operations on it throw the same report. Recreate the pipeline and its resources to continue. A lost window surface raises `VulkanSurfaceLost` separately. Recreate the surface and renderer on a live window.
+A capture, resize, resource upload or readback can be the first call to report a stopped device. Catch `DeviceLost` around the render loop and its resource changes. The first report stays available through `Pipeline::lost()` until you destroy the pipeline. Later GPU operations on it throw the same report. A lost window surface raises `VulkanSurfaceLost` separately. Recreate the surface and renderer on a live window.
 
 Use `config.markPasses = true` to keep up to 256 named passes from a submission. Vulkan emits labels when `VK_EXT_debug_utils` is available. See `report().waiting` for context on a device loss. The list describes submitted work. It cannot identify the command that stopped the GPU.
 
@@ -52,7 +52,7 @@ The [capture API](../engine/device/capture-tool.hpp) detects an existing RenderD
 
 ### Go on after a failure
 
-Destroy the old `Pipeline` and make a new one with the same scene. Your game, its bodies and its sounds are not touched. In a browser, the page must ask for a new `GPUDevice` first, so a reload is simpler. [Save](saving.md) before.
+Every frame throws now, and so do changes such as `setTargets`. Destroy the old `Pipeline` and make a new one with the same scene. Your game, its bodies and its sounds are not touched. In a browser, the page must ask for a new `GPUDevice` first, so a reload is simpler. [Save](saving.md) before.
 
 ### Go on after a frame without memory
 

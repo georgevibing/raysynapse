@@ -208,6 +208,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
     // Every call can be the first to see that the device is lost. The watch keeps that and says it again.
     decltype(auto) run(auto&& work) { return watch.run(work); }
     void requireUsable() const { watch.require(); }
+    bool stopped() const noexcept { return watch.stopped(); }
     vk::EffectContext& shared() { return effects; }
     std::string adapterName() const { return context.properties.deviceName; }
     std::optional<LostDevice> lostDevice() const { return watch.report(); }

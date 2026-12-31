@@ -1681,6 +1681,9 @@ class Pipeline final {
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.
     void requireHistory() const;
+    // Throws once the pipeline knows that it can draw no more: DeviceLost with the report of lost(), or what to do after
+    // a failed submission. The same words on every graphics API, for a call that changes what is drawn.
+    void requireDrawable() const;
     [[nodiscard]] std::optional<ExposureReading> reading(unsigned slot) const;
     [[nodiscard]] std::optional<ExposureReading> manualReading(const History& history) const;
     [[nodiscard]] double graphicsBytes() const; // In use now, for the profiler. 0 when that is not known.

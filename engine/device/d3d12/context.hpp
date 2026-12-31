@@ -8,6 +8,7 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -163,6 +164,8 @@ class Context {
     void diagnostics();
     // Nothing while the device works.
     [[nodiscard]] std::optional<gpu::LostDevice> lost() const;
+    // Whether somebody has heard that already. This does not ask the device.
+    [[nodiscard]] bool stopped() const noexcept { return heardLost; }
     // Of any context that has stopped.
     [[nodiscard]] static std::optional<gpu::LostDevice> anyLost();
     [[nodiscard]] static bool any(); // Whether one exists now.
@@ -204,6 +207,7 @@ class Context {
     std::unique_ptr<Ahead> copies;
     UINT64 send(List* list);
     std::shared_ptr<struct FollowedMemory> followed;
+    mutable std::atomic_bool heardLost{};
     std::map<std::string, unsigned> heard; // Messages of the debug layer, and how often each came.
     bool vendorsStopped = false;
     // Passes the stored messages on and returns the first error.

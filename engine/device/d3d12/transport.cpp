@@ -3428,6 +3428,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     std::pair<std::uint64_t, bool> shownHistory() const { return {submittedBytes, submittedEnhanced}; }
     std::optional<ExposureReading> reading(unsigned slot) { return mapping.ready() ? mapping.latest(*effectContext, slot) : std::nullopt; }
     void evaluate(const Output& next) { request = next, evaluate(); }
+    bool stopped() const noexcept { return context.stopped(); }
     auto& terrain() { return requireUsable(), terrainLayers; }
     auto& hostPictures() { return pictures; }
     auto& clusters() { return picks; }

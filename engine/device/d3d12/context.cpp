@@ -152,6 +152,7 @@ std::optional<gpu::LostDevice> Context::lost() const {
     const auto result = gpu ? gpu->GetDeviceRemovedReason() : S_OK;
     if (SUCCEEDED(result))
         return {};
+    heardLost = true;
     gpu::LostDevice about{.adapter = name};
     const auto* const known = std::ranges::find(REASONS, result, &Reason::code);
     about.reason = known != std::end(REASONS) ? known->name : std::format("0x{:08X}", static_cast<unsigned>(result));

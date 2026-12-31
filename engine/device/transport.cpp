@@ -1081,6 +1081,7 @@ void Pipeline::reset() {
 }
 
 void Pipeline::setOutput(const Output& output) {
+    requireDrawable();
     detail::validateOutput(output);
     if (output.hdr != Hdr::off && !outputPass)
         throw std::invalid_argument("Output::hdr requires Quality::outputPass");
@@ -1132,6 +1133,7 @@ void Pipeline::setTriangleOrder(std::optional<render::TriangleOrderLimits> limit
 }
 
 void Pipeline::setTargets(std::span<const RenderTarget> list) {
+    requireDrawable();
     if (batch || preparing)
         throw std::logic_error("Draw or present the window before changing render targets");
     if (!list.empty() && (customResolve || fieldProgram.enabled()))
@@ -1415,6 +1417,7 @@ void Pipeline::prepareWeather(Packet& packet, const Effects& effects, unsigned t
 
 std::uint64_t Pipeline::setTerrainLayers(unsigned material, const render::TerrainLayers& layers,
                                          const render::Terrain& terrain) {
+    requireDrawable();
     if (batch || preparing)
         throw std::logic_error("Set terrain layers between frames");
     const auto& scene = renderer.source();
@@ -1446,6 +1449,7 @@ std::uint64_t Pipeline::setTerrainLayers(unsigned material, const render::Terrai
 
 std::uint64_t Pipeline::paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column,
                                            std::uint32_t row, std::uint32_t columns, std::uint32_t rows) {
+    requireDrawable();
     if (batch || preparing)
         throw std::logic_error("Paint terrain layers between frames");
     if (material >= terrainSlots.size() || terrainSlots[material] < 0)
@@ -1462,6 +1466,7 @@ std::uint64_t Pipeline::paintTerrainLayers(unsigned material, const render::Terr
 
 std::uint64_t Pipeline::paint(unsigned picture, const PictureRect& where, std::span<const std::uint8_t> pixels,
                               unsigned stride) {
+    requireDrawable();
     if (batch || preparing)
         throw std::logic_error("Paint pictures between frames");
     const auto row = detail::checkPaint(pictures, picture, where, pixels.size(), stride);

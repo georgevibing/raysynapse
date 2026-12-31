@@ -319,7 +319,7 @@ Old and new sets coexist during a replacement. [`pipeline.targetStorage(index)`]
 | `present` without a view asks for photometric raster | A frame with only the HUD needs the same pipeline as render targets. Otherwise draw a view with `setHud` |
 | `Device::render` or `Device::setTargets` asks you to present | Finish the recorded views with `present` |
 | A `hud-vs` or `hud-ps` file is missing | Add `engine_stage_hud(my_player)` and rebuild |
-| "Recreate the pipeline after a failed submission" | Direct3D 12 stopped partway through a frame. Destroy the pipeline and build a new one |
+| "Recreate the pipeline after a failed submission" | Direct3D 12 or the browser stopped partway through a frame. In a browser the rest of the message says what it refused. Destroy the pipeline and build a new one |
 
 - **The monitor stays black.** Check that the security view is drawn and that the mesh uses the chosen material.
 - **A device error.** After a late WebGPU rejection or failed D3D12 fence signal, recreate the device and targets. See [lifetime and inputs](../engine/device/README.md#lifetime-and-inputs) and the [browser recovery rules](../engine/device/webgpu/README.md#browser-startup-and-lifetime).

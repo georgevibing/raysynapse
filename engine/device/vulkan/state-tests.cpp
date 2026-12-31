@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Exercise public Pipeline state changes on a private offscreen device.
 #include "test-scene.hpp"
+#include "../../render/terrain-layers.hpp"
+#include "../../render/terrain.hpp"
 #include <cmath>
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
@@ -90,6 +93,34 @@ void moveRight(render::Scene& scene) {
     scene.draws[0].maximum.x += 1.5f;
 }
 
+// The calls that change what a pipeline draws. This one was not made for most of them, and says so while it can draw.
+// Once its device is lost, that comes first.
+void change(gpu::Pipeline& pipeline, bool lost) {
+    const std::array<float, 81> metres{};
+    const std::array<std::uint8_t, 4 * 81> weights{};
+    const render::Terrain ground({.columns = 9, .rows = 9, .metres = metres, .weights = weights}, {.chunk = 8, .chunks = 1});
+    const std::array<std::uint8_t, 4> texel{};
+    const std::pair<const char*, std::function<void()>> calls[]{
+        {"setOutput", [&] { pipeline.setOutput({}); }},
+        {"setTargets", [&] { pipeline.setTargets({}); }},
+        {"setMaterialMaps", [&] { pipeline.setMaterialMaps({}); }},
+        {"setTerrainLayers", [&] { (void)pipeline.setTerrainLayers(0, {}, ground); }},
+        {"paintTerrainLayers", [&] { (void)pipeline.paintTerrainLayers(0, ground, 0, 0, 1, 1); }},
+        {"paint", [&] { (void)pipeline.paint(0, {0, 0, 1, 1}, texel); }},
+    };
+    for (const auto& [name, call] : calls) {
+        std::string reason;
+        try {
+            call();
+        } catch (const gpu::DeviceLost& exception) {
+            reason = exception.report().reason;
+        } catch (const std::invalid_argument&) {
+        }
+        if (lost != !reason.empty() || (lost && reason != pipeline.lost()->reason))
+            throw std::runtime_error(std::string(name) + (lost ? " did not report the lost device" : " reported a loss on a working device"));
+    }
+}
+
 void editAndLose(render::Scene& scene, const gpu::Config& config, const fs::path& output) {
     gpu::Pipeline pipeline(scene, config, {.shadowResolution = 128, .photometric = true});
     std::printf("State on %s\n", pipeline.adapter().c_str());
@@ -138,6 +169,8 @@ void editAndLose(render::Scene& scene, const gpu::Config& config, const fs::path
     require(!pipeline.targetStorage(0), "Forgotten target still charged");
     draw(pipeline, output, "restored");
 
+    change(pipeline, false);
+    draw(pipeline, output, "unchanged");
     require(!pipeline.lost(), "Device lost before simulation");
     pipeline.loseDevice();
     std::this_thread::sleep_for(std::chrono::milliseconds(50)); // A browser reports the loss in a later task.
@@ -154,6 +187,7 @@ void editAndLose(render::Scene& scene, const gpu::Config& config, const fs::path
                 std::printf("Forced loss %s\n", report->reason.c_str());
         }
     }
+    change(pipeline, true);
 }
 
 void recreate(render::Scene& scene, const gpu::Config& config, const fs::path& output) {

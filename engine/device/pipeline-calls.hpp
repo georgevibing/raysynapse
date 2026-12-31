@@ -3,6 +3,7 @@
 // once, after its Pipeline::Impl. No other file may, because these are definitions. An Impl offers what they ask for:
 //   run(work)           does the work, and notes a device that is lost on the way where nothing else would.
 //   requireUsable()     throws once this pipeline can no longer draw or change.
+//   stopped()           says whether this pipeline has heard that its device is lost. It does not ask the device.
 //   adapterName(), lostDevice(), lose(), memory(), allocated(), headroom(), largest(), programs(), textureStats(),
 //   formats(), outputState(), traces(), raysReady(), coatMapsLimited(), clouds(), thinDraws(), shownHistory(), reading()
 //                       answer for the graphics card, its driver and the last picture.
@@ -30,6 +31,17 @@ unsigned Pipeline::compiling() const noexcept {
 bool Pipeline::tracing() const { return impl_->traces(); }
 bool Pipeline::raysReady() const { return impl_->raysReady(); }
 void Pipeline::requireHistory() const { impl_->requireUsable(); }
+void Pipeline::requireDrawable() const {
+    if (impl_->stopped())
+        if (auto about = lost())
+            throw DeviceLost(std::move(*about));
+    try {
+        impl_->requireUsable();
+    } catch (const std::exception& issue) {
+        const std::string words = "Recreate the pipeline after a failed submission", why = issue.what();
+        throw std::logic_error(why == words ? words : words + ". " + why);
+    }
+}
 
 // The scene and its images.
 SceneStorage Pipeline::store(const render::SceneEdit& change) { return impl_->edit(change); }
@@ -37,6 +49,7 @@ TextureStats Pipeline::textureStats() const { return impl_->textureStats(); }
 bool Pipeline::coatMapsLimited() const noexcept { return impl_->coatMapsLimited(); }
 bool Pipeline::directSkinning() const noexcept { return impl_->skins.direct(); }
 void Pipeline::setMaterialMaps(std::span<const MaterialMap> maps) {
+    requireDrawable();
     prepareMaps(maps);
     impl_->run([&] { impl_->replaceMaps(maps); });
     commitMaps(maps);
