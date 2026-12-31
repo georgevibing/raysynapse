@@ -2,6 +2,7 @@
 #include "display.hpp"
 #include "geometry.hpp"
 #include "../transport.hpp"
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <memory>
@@ -83,7 +84,8 @@ struct Slot {
         if (allocator)
             context.wait(serial);
         // A scene edit can add draws. The wait above covers the buffer being replaced.
-        const UINT64 bytes = sizeof(frame) + instances.size_bytes();
+        // An empty scene binds its instances all the same, and an address behind the buffer is none.
+        const UINT64 bytes = sizeof(frame) + (std::max)(instances.size_bytes(), sizeof(render::Instance));
         if (!upload || upload->GetDesc().Width < bytes + context.reach(D3D12_HEAP_TYPE_UPLOAD))
             replaceMapped(context, upload, uploadMapping, upload ? std::bit_ceil(bytes) : bytes,
                           L"View and draw instances");

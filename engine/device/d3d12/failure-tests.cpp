@@ -784,8 +784,8 @@ void slotReach() {
 
     slot.serial = context.submit(slot.begin(context, block256, {}));
     context.wait(slot.serial);
-    require(slot.upload != nullptr && slot.upload->GetDesc().Width >= block256.size() + reach,
-            "initial slot upload buffer covers data and constant reach");
+    require(slot.upload != nullptr && slot.upload->GetDesc().Width >= block256.size() + sizeof(render::Instance) + reach,
+            "initial slot upload buffer covers data, an instance that an empty scene binds, and constant reach");
 
     slot.serial = context.submit(slot.begin(context, block768, {}));
     context.wait(slot.serial);
