@@ -1601,11 +1601,11 @@ struct Pipeline::Impl final : MapScene {
         detail::splitShaders(ids, scene, !hosts.empty(), lobes, [&](auto run, int shader) {
             bindPictures(pass, shader);
             if (shader >= 0)
-                draw(pass, run, hosts[size_t(shader)].caster, nullptr, nullptr, false, ranges);
+                draw(pass, run, hosts[size_t(shader)].caster, nullptr, false, ranges);
             else
                 detail::drawOpaque(
                     run, packet.instances, casters, std::optional<Sides>{},
-                    [&](auto some, const Sides& states) { draw(pass, some, states, nullptr, nullptr, false, ranges); }, nullptr, &solidCasters);
+                    [&](auto some, const Sides& states) { draw(pass, some, states, nullptr, false, ranges); }, nullptr, &solidCasters);
         });
     }
 
@@ -3320,7 +3320,7 @@ struct Pipeline::Impl final : MapScene {
                     [&](auto run, int shader) {
                         if (shader >= 0)
                             layered(cmds, run, shader, [&](auto part) {
-                                draw(cmds, part, camera.surfaces[size_t(shader)].opaque, nullptr, nullptr,
+                                draw(cmds, part, camera.surfaces[size_t(shader)].opaque, nullptr,
                                      route.lobed(shader));
                             });
                         else
@@ -3354,7 +3354,7 @@ struct Pipeline::Impl final : MapScene {
                             depthDraws(cmds, run, true);
                         const auto* const lean = (twice || !host.lean ? host.front : host.lean)->ready(wanted, sidesOf(run));
                         layered(cmds, run, shader, [&](auto part) {
-                            draw(cmds, part, lean ? *lean : host.opaque, nullptr, nullptr, route.lobed(shader));
+                            draw(cmds, part, lean ? *lean : host.opaque, nullptr, route.lobed(shader));
                         });
                     });
                 } else {
@@ -3425,17 +3425,17 @@ struct Pipeline::Impl final : MapScene {
                         const auto index = size_t(shader);
                         layered(cmds, run, shader, [&](auto part) {
                             draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
-                                 nullptr, transparentStats, route.lobed(shader));
+                                 transparentStats, route.lobed(shader));
                         });
                     } else {
-                        draw(cmds, run, inspect ? solid(run) : camera.blends, nullptr, transparentStats);
+                        draw(cmds, run, inspect ? solid(run) : camera.blends, transparentStats);
                     }
                 });
             };
             if (camera.emitters && !inspect)
                 detail::splitEmitters(some, std::span(std::as_const(packet.instances)), [&](auto ids, bool emitter) {
                                           if (emitter)
-                                              draw(cmds, ids, *camera.emitters, nullptr, transparentStats);
+                                              draw(cmds, ids, *camera.emitters, transparentStats);
                                           else
                                               blendedDraws(ids);
                                       });
@@ -3445,7 +3445,7 @@ struct Pipeline::Impl final : MapScene {
         const auto transparentDraws = [&](const wgpu::RenderPassEncoder& cmds) {
             blendedSurfaces(cmds, packet.transparent);
             if (alternate && !packet.transparent.empty())
-                draw(cmds, packet.transparent, *alternate, nullptr, stats ? &stats->transparent : nullptr);
+                draw(cmds, packet.transparent, *alternate, stats ? &stats->transparent : nullptr);
         };
         lastPoints = atPoints;
         // The program that reads light points may still compile. The whole one draws meanwhile and looks for probes at every pixel.
@@ -3511,7 +3511,7 @@ struct Pipeline::Impl final : MapScene {
                                  const Sides *const solid = after ? after : &host.opaque,
                                              *const cut = after && camera.holes && !cutouts && !own ? after : &host.opaque;
                                  detail::drawOpaque(ids, cutOut, solid, std::optional<const Sides*>(cut),
-                                                    [&](auto some, const Sides* states) { draw(cmds, some, *states, nullptr, opaqueStats, true); });
+                                                    [&](auto some, const Sides* states) { draw(cmds, some, *states, opaqueStats, true); });
                              };
                              detail::splitGlass(run, scene, emit);
                              return;
@@ -3524,15 +3524,15 @@ struct Pipeline::Impl final : MapScene {
                          const auto* const after = hostFirst(run, shader);
                          standsIn(!after && host.front);
                          if (lobed && split)
-                             draw(cmds, run, chosen, nullptr, opaqueStats, true);
+                             draw(cmds, run, chosen, opaqueStats, true);
                          else if (after) {
                              bindPictures(cmds, shader);
                              detail::drawOpaque(
                                  run, cutOut, chosen, std::optional<Sides>{},
-                                 [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
+                                 [&](auto ids, const Sides& states) { draw(cmds, ids, states, opaqueStats); },
                                  nullptr, after);
                          } else
-                             layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, nullptr, opaqueStats, lobed); });
+                             layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, opaqueStats, lobed); });
                          return;
                      }
                      const Sides* const front = !depthFirst ? nullptr : packet.upscalePrepared
@@ -3542,16 +3542,16 @@ struct Pipeline::Impl final : MapScene {
                          standsIn(!front || front == &camera.front->whole());
                      detail::drawOpaque(
                          run, cutOut, depthFirst && camera.holes && !cutouts ? *front : solid(run), cutouts,
-                         [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
+                         [&](auto ids, const Sides& states) { draw(cmds, ids, states, opaqueStats); },
                          effects.jointFiltering ? &integrated.value() : nullptr,
                          front);
                  };
                  materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun);
                  if (!thin.remainders.empty())
-                     draw(cmds, thin.remainders, solid(thin.remainders), nullptr, opaqueStats, false, thin.background, &splitIndices);
+                     draw(cmds, thin.remainders, solid(thin.remainders), opaqueStats, false, thin.background, &splitIndices);
                  if (!thin.features.empty() && !thinOverlay) {
                      cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
-                     draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,
+                     draw(cmds, thin.features, camera.support, opaqueStats, false, thin.foreground,
                           &splitIndices);
                  }
                  if (pictured)
@@ -3576,7 +3576,7 @@ struct Pipeline::Impl final : MapScene {
                                // With light points every one of these has written its depth first.
                                const auto* const front = points ? scatteringFront->ready(frontParts, sidesOf(late.skin)) : nullptr;
                                standsIn(!front);
-                               draw(cmds, late.skin, front ? *front : scattering, nullptr, opaqueStats, true);
+                               draw(cmds, late.skin, front ? *front : scattering, opaqueStats, true);
                            });
             late.skin.clear();
         }
@@ -3671,7 +3671,7 @@ struct Pipeline::Impl final : MapScene {
                     detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
                         auto& host = camera.surfaces[size_t(shader)];
                         const auto& chosen = inspect ? hosts[size_t(shader)].layers.value() : plain(host, host.opaque, run);
-                        layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, nullptr, opaqueStats, route.lobed(shader)); });
+                        layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, opaqueStats, route.lobed(shader)); });
                     });
                 };
                 const auto glass = [&](tx::Draws ids, tx::Version) {
@@ -3684,7 +3684,7 @@ struct Pipeline::Impl final : MapScene {
                     resume();
                     detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
                         draw(cmds, run, inspect ? hosts[size_t(shader)].layers.value() : camera.surfaces[size_t(shader)].opaque,
-                             nullptr, opaqueStats, true);
+                             opaqueStats, true);
                     });
                 };
                 transmission.record(mixed, currentCopy, copyScene, readers, glass);
@@ -3793,7 +3793,7 @@ struct Pipeline::Impl final : MapScene {
             pass("Thin foreground", foregroundShading, images.hdr.view, images.motion.view, images.depth.view,
                  [&](auto& cmds) {
                      cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
-                     draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,
+                     draw(cmds, thin.features, camera.support, opaqueStats, false, thin.foreground,
                           &splitIndices);
                  },
                  {0, 0, 0, 0});

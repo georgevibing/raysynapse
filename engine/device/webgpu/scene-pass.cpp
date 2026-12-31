@@ -1357,9 +1357,6 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     instanceRuns = scene.instanceRuns;
     indexCount = scene.indices.size();
     vertexCount = scene.vertices.size();
-    // Edge lists are rebuilt for the new draws by the next updateWires.
-    wireframe.clear();
-    wireOffsets.clear();
     return result;
 }
 
@@ -1368,31 +1365,6 @@ void ScenePass::writeFrame(std::span<const std::byte> uniforms, std::span<const 
         throw std::invalid_argument("Unexpected frame buffer size");
     queue.WriteBuffer(frame, 0, uniforms.data(), uniforms.size_bytes());
     queue.WriteBuffer(instances, 0, items.data(), items.size_bytes());
-}
-
-// WebGPU has no polygon-mode toggle. Rebuild only selected materials' edge
-// ranges on inspection changes. Shadow and interaction meshes stay solid.
-void ScenePass::updateWires(const std::vector<bool>& selected) {
-    if (selected == wireframe)
-        return;
-    if (!selected.empty() && selected.size() != materials.size())
-        throw std::invalid_argument("Invalid wireframe selection");
-    if (!selected.empty() && triangles.size() < indexCount)
-        throw std::invalid_argument("Restore the accepted scene indices before inspecting wireframe");
-    wireframe = selected;
-    wireOffsets.resize(draws.size());
-    std::vector<uint32_t> lines;
-    for (size_t id = 0; id < draws.size() && !selected.empty(); ++id) {
-        const auto& d = draws[id];
-        if (!selected[d.material])
-            continue;
-        wireOffsets[id] = static_cast<uint32_t>(lines.size());
-        for (unsigned j = d.firstIndex; j < d.firstIndex + d.indexCount; j += 3) {
-            const auto a = triangles[j], b = triangles[j + 1], c = triangles[j + 2];
-            lines.insert(lines.end(), {a, b, b, c, c, a});
-        }
-    }
-    gpu.replace(wireIndices, lines.empty() ? Buffer{} : buffer(BufferUsage::Index, lines.size() * sizeof(uint32_t), lines.data(), "Wireframe"));
 }
 
 gpu::ProgramState ScenePass::programs() const {
@@ -1406,12 +1378,11 @@ gpu::ProgramState ScenePass::programs() const {
 }
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                     const Prepared* wire, gpu::FrameStats::Pass* stats, bool lobed,
-                     std::span<const render::Draw> ranges, const Buffer* split) const {
+                     gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const Buffer* split) const {
     if (!collected.now.any())
-        return drawOwn(pass, ids, pipelineSet, wire, stats, lobed, ranges, split);
+        return drawOwn(pass, ids, pipelineSet, stats, lobed, ranges, split);
     if (gpu::passes::selection::split(collected.now, ids, showing.plan && showing.plan->active(), own, stand) && !own.empty())
-        drawOwn(pass, own, pipelineSet, wire, stats, lobed, ranges, split);
+        drawOwn(pass, own, pipelineSet, stats, lobed, ranges, split);
     if (stand.empty())
         return;
     pass.SetIndexBuffer(collected.indices, IndexFormat::Uint32);
@@ -1433,8 +1404,7 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
 }
 
 void ScenePass::drawOwn(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                        const Prepared* wire, gpu::FrameStats::Pass* stats, bool lobed,
-                        std::span<const render::Draw> ranges, const Buffer* split) const {
+                        gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const Buffer* split) const {
     pass.SetVertexBuffer(0, vertices);
     pass.SetVertexBuffer(NUMBERS, numbers); // Only camera programs read this and the next.
     if (baked)
@@ -1447,12 +1417,9 @@ void ScenePass::drawOwn(const RenderPassEncoder& pass, std::span<const unsigned>
         !ranges.empty() ? ranges : !chosen.empty() ? chosen : std::span<const render::Draw>(draws), ids, instanceRuns, stats,
         [&](unsigned, unsigned material) {
             const auto& m = materials.at(material);
-            const bool lines = wire && !wireframe.empty() && wireframe[material];
-            const unsigned side = lines ? 2u : m.doubleSided ? 1u : 0u;
+            const unsigned side = m.doubleSided ? 1u : 0u;
             if (active != side) {
-                if (lines || active == 2)
-                    pass.SetIndexBuffer(lines ? wireIndices : indices, IndexFormat::Uint32);
-                const auto& program = lines ? *wire : layered(pipelineSet[side]);
+                const auto& program = layered(pipelineSet[side]);
                 missing = !program || program.refused();
                 if (!missing)
                     pass.SetPipeline(program);
@@ -1466,14 +1433,11 @@ void ScenePass::drawOwn(const RenderPassEncoder& pass, std::span<const unsigned>
             using enum gpu::hidden::Plan::Way;
             if (missing)
                 return;
-            gpu::hidden::encode(active == 2 ? nullptr : showing.plan, id, firstIndex, indexCount, copies,
+            gpu::hidden::encode(showing.plan, id, firstIndex, indexCount, copies,
                 [&](gpu::hidden::Plan::Way way, unsigned base, unsigned many) {
                     if (std::exchange(bound, way) != way)
                         pass.SetVertexBuffer(NUMBERS, way == listed ? showing.listed : numbers);
-                    if (active == 2)
-                        pass.DrawIndexed(2 * indexCount, many, wireOffsets[id], 0, base);
-                    else
-                        pass.DrawIndexed(indexCount, many, firstIndex, 0, base);
+                    pass.DrawIndexed(indexCount, many, firstIndex, 0, base);
                 }, [&](unsigned command, std::uint64_t offset, std::uint64_t bytes) {
                     bound = counted;
                     pass.SetVertexBuffer(NUMBERS, showing.counted, offset, bytes);

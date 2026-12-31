@@ -1080,7 +1080,7 @@
     "ScenePass::buffer": "CreateBuffer WriteBuffer",
     "ScenePass::configure": "GetSampleCount",
     "ScenePass::draw": "DrawIndexedIndirect SetBindGroup*4 SetIndexBuffer SetPipeline",
-    "ScenePass::drawOwn": "DrawIndexed*2 DrawIndexedIndirect SetBindGroup*2 SetIndexBuffer*2 SetPipeline SetVertexBuffer*5",
+    "ScenePass::drawOwn": "DrawIndexed DrawIndexedIndirect SetBindGroup*2 SetIndexBuffer SetPipeline SetVertexBuffer*5",
     "ScenePass::edit": "CopyBufferToBuffer CreateBuffer CreateCommandEncoder CreateView Destroy*4 Finish GetFormat GetHeight GetMipLevelCount GetSize*4 GetWidth Submit WriteBuffer*3",
     "ScenePass::encodeSurface": "Configure",
     "ScenePass::group": "CreateBindGroup",

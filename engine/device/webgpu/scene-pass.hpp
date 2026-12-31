@@ -437,9 +437,8 @@ class ScenePass {
     wgpu::TextureView uploadMap(const render::Texture& source) const;
     wgpu::TextureView uploadLayers(std::span<const render::Texture> layers) const;
     void writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items);
-    void updateWires(const std::vector<bool>& selected);
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-              const Prepared* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr, bool lobed = false,
+              gpu::FrameStats::Pass* stats = nullptr, bool lobed = false,
               std::span<const render::Draw> ranges = {}, const wgpu::Buffer* split = nullptr) const;
     // Set while a view shows a layer of the picture. See gpu::detail::layerParts. Every camera program
     // is then replaced by the same one with these parts. The browser compiles it when it is first drawn,
@@ -489,7 +488,7 @@ class ScenePass {
     mutable std::vector<unsigned> own, stand;
     wgpu::Buffer numbers; // 0, 1, 2 and so on, one for each draw at least.
     void number(size_t count);
-    void drawOwn(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet, const Prepared* wire,
+    void drawOwn(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
                  gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const wgpu::Buffer* split) const;
     const Prepared& layered(const Prepared& program) const;
     static std::string_view cameraRefused(const Prepared& chosen) noexcept;
@@ -519,9 +518,6 @@ class ScenePass {
     size_t indexCount;
     size_t uniformSize, instanceCapacity, spareInstances, vertexCount = 0;
     uint64_t vertexCapacity = 0, indexCapacity = 0, bakedCapacity = 0; // bytes
-    std::vector<bool> wireframe;
-    std::vector<uint32_t> wireOffsets;
-    wgpu::Buffer wireIndices;
 
     struct TextureSlot {
         std::uint64_t sourceBytes = 0;
