@@ -3910,88 +3910,81 @@ struct Pipeline::Impl {
             if (states.alternate)
                 draw(some, *states.alternate, transparentStats);
         };
-        tx::Prefix prefix;
         const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
         if (smoke.any()) {
             behind = {surface(*raster, HDR, offscreen).Get(),
                       offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), rtv(HDR),
                       air.lit() ? air.address() : 0, {packet.temporal.width, packet.temporal.height}};
             volumes.open(context, smoke, gas, behind);
-            prefix = late.beforeCopy(copies, smoke, packet.transparent,
-                {scene, packet.instances, frame.vp, {packet.temporal.width, packet.temporal.height}}, seeing, route, depthOf);
-            prefix.draw(packet.transparent, smoke, depthOf, blendedSurfaces, drawGas);
         }
-        if (copies.first) {
-            // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
-            std::optional<TimedPass> pass(std::in_place, list, "Transmissive");
-            const bool sharpMotion = fsr && reflecting && lobeProgram >= 0;
-            if (sharpMotion)
+        // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
+        std::optional<TimedPass> transmissive; // Closed while the copy runs, which has a time of its own.
+        const bool sharpMotion = copies.first && fsr && reflecting && lobeProgram >= 0;
+        const auto currentCopy = [&] {
+            return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->picture.colour.resource.Get()),
+                               reinterpret_cast<std::uintptr_t>(colour->picture.distance.resource.Get())};
+        };
+        const auto copyScene = [&](tx::Version version, bool distance) {
+            constexpr auto DRAWN = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            transmissive.reset();
+            if (sharpMotion && version == tx::Version::opaque)
                 transition(list, *upPart->result(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
-            const auto currentCopy = [&] {
-                return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->picture.colour.resource.Get()),
-                                   reinterpret_cast<std::uintptr_t>(colour->picture.distance.resource.Get())};
-            };
             auto* const travel = reflecting && lobeProgram >= 0
                                      ? (fsr ? upPart->result() : surface(*raster, HISTORY0 + historyWrite, offscreen).Get())
                                      : nullptr;
             const rhi::Extent size{viewWidth, viewHeight};
             const tx::Pyramid chain(colour->picture.size, size, colour->picture.levels, travel ? size : rhi::Extent{});
-            const auto copyScene = [&](tx::Version, bool distance) {
-                constexpr auto DRAWN = D3D12_RESOURCE_STATE_RENDER_TARGET;
-                SceneColour::Copy::Loans lent{.frame = {slot.upload},
-                                              .colour = {{surface(*raster, HDR, offscreen)}, DRAWN, READ},
-                                              .motion = {{surface(*raster, MOTION, offscreen)}, DRAWN, READ},
-                                              .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ}};
-                if (travel) {
-                    lent.travel = {{travel}, READ, DRAWN};
-                    lent.beside.view = fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite);
-                }
-                pass.reset(); // The copy has a time of its own.
-                EffectContext::Recorder recorder(list, *effectContext);
-                colour->copy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
-                pass.emplace(list, "Transmissive");
-                resumeCamera();
-            };
-            const auto measure = [&](bool on) {
-                measured = on;
-                list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, secondTable(reflecting));
-            };
-            const auto readers = [&](tx::Draws ids, tx::Version) {
-                measure(true);
-                detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                    layered(list, active, run, shader, [&](auto part) {
-                        draw(part, states.hosts[size_t(shader)].colour(reflecting, inspect, false), opaqueStats);
-                    });
+            SceneColour::Copy::Loans lent{.frame = {slot.upload},
+                                          .colour = {{surface(*raster, HDR, offscreen)}, DRAWN, READ},
+                                          .motion = {{surface(*raster, MOTION, offscreen)}, DRAWN, READ},
+                                          .depth = {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ}};
+            if (travel) {
+                lent.travel = {{travel}, READ, DRAWN};
+                lent.beside.view = fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite);
+            }
+            EffectContext::Recorder recorder(list, *effectContext);
+            colour->copy.record(*effectContext, recorder, outputSlot, samples, colour->picture, chain, lent, distance);
+            transmissive.emplace(list, "Transmissive");
+            resumeCamera();
+        };
+        const auto measure = [&](bool on) {
+            measured = on;
+            list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, secondTable(reflecting));
+        };
+        const auto readers = [&](tx::Draws ids, tx::Version) {
+            measure(true);
+            detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
+                layered(list, active, run, shader, [&](auto part) {
+                    draw(part, states.hosts[size_t(shader)].colour(reflecting, inspect, false), opaqueStats);
                 });
-                measure(false);
-            };
-            const auto glass = [&](tx::Draws ids, tx::Version) {
-                // Held glass traces the opaque copy. The resolve writes this
-                // feedback image later, and reads only the opposite slot.
-                if (reflecting)
-                    list.SetGraphicsRootDescriptorTable(
-                        states.reflectTable, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2));
-                detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                    const auto& host = states.hosts[size_t(shader)];
-                    if (const bool own = detail::seesBehind(seeing, route.host(shader)); own != measured)
-                        measure(own);
-                    draw(run, inspect ? host.layers.value() : host.opaque, opaqueStats);
-                });
-                if (reflecting)
-                    list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
-            };
-            tx::Sequence(copies, late).record(mixed, currentCopy, copyScene, readers, glass);
-            if (prefix.jobs && late.writesDepth())
-                volumes.depthChanged();
-            if (copies.blendedDistance != measured)
-                measure(copies.blendedDistance);
-            if (sharpMotion)
-                transition(list, *upPart->result(), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        }
-        if (smoke.any())
-            prefix.finish(packet.transparent, smoke, depthOf, blendedSurfaces, drawGas);
-        else
-            blendedSurfaces(packet.transparent);
+            });
+            measure(false);
+        };
+        const auto glass = [&](tx::Draws ids, tx::Version) {
+            // Held glass traces the opaque copy. The resolve writes this
+            // feedback image later, and reads only the opposite slot.
+            if (reflecting)
+                list.SetGraphicsRootDescriptorTable(
+                    states.reflectTable, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2));
+            detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
+                const auto& host = states.hosts[size_t(shader)];
+                if (const bool own = detail::seesBehind(seeing, route.host(shader)); own != measured)
+                    measure(own);
+                draw(run, inspect ? host.layers.value() : host.opaque, opaqueStats);
+            });
+            if (reflecting)
+                list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
+        };
+        tx::Sequence(copies, late).layers(mixed, {scene, packet.instances, frame.vp, {packet.temporal.width, packet.temporal.height}},
+            packet.transparent, smoke.any() ? &smoke : nullptr, seeing, route, depthOf, currentCopy, copyScene, readers, glass,
+            blendedSurfaces, drawGas, [&] { volumes.depthChanged(); },
+            [&] {
+                if (copies.first && copies.blendedDistance != measured)
+                    measure(copies.blendedDistance);
+                if (sharpMotion)
+                    transition(list, *upPart->result(), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                transmissive.reset();
+            });
         if (measured) {
             measured = false;
             list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, secondTable(reflecting));

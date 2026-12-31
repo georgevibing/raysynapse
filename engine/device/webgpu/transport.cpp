@@ -3430,17 +3430,16 @@ struct Pipeline::Impl final : MapScene {
         if (cloudy) // Glass, blended surfaces and smoke come after it, in front of all clouds.
             openSky->over(encoder, shading, images.hdr.view, images.motion.view, images.depth.view, viewSize, camera.samples, reverse);
         webgpu::VolumePass::Scene behind;
-        tx::Prefix prefix;
         const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
         if (smoky) {
             behind = {&images.hdr, &images.depth, air.lit() ? air.buffer() : wgpu::Buffer{},
                       {packet.temporal.width, packet.temporal.height}};
             volumes.open(smoke, behind);
-            prefix = late.beforeCopy(copies, smoke, packet.transparent,
-                {scene, packet.instances, uniforms.vp, {packet.temporal.width, packet.temporal.height}}, seeing, route, depthOf);
         }
-        if (needColour || smoky || ((blurs || cloudy || fsr) && !packet.transparent.empty())) {
+        if (split) {
             // Transmissive surfaces see the copied opaque scene. Then blended surfaces draw over them.
+            if (needColour && !images.colour)
+                throw std::logic_error("Missing scene copy for a background reader");
             auto bindings = shading;
             wgpu::RenderPassEncoder cmds;
             bool masked = false;
@@ -3480,73 +3479,66 @@ struct Pipeline::Impl final : MapScene {
                 pause();
                 volumes.draw(encoder, from, to, gas, behind);
             };
-            if (needColour) {
-                prefix.draw(packet.transparent, smoke, depthOf, blendRun, smokeRun);
-                // The copy is a scene input. Keep the same AO read field as the opaque pass.
-                if (!images.colour)
-                    throw std::logic_error("Missing scene copy for a background reader");
-                const auto currentCopy = [&] {
-                    return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(images.colour->picture.colour.texture),
-                                       imageId(images.colour->picture.distance.texture)};
-                };
+            // The copy is a scene input. Keep the same AO read field as the opaque pass.
+            const auto currentCopy = [&] {
+                return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(images.colour->picture.colour.texture),
+                                   imageId(images.colour->picture.distance.texture)};
+            };
+            const auto copyScene = [&](tx::Version, bool distance) {
+                pause();
                 const auto& picture = images.colour->picture;
                 const bool travels = reflections && sceneCopy.pairs();
                 const tx::Pyramid chain(picture.size, picture.size, picture.levels, travels ? picture.size : rhi::Extent{});
-                const auto copyScene = [&](tx::Version version, bool distance) {
-                    if (version == tx::Version::afterReaders)
-                        pause();
-                    decltype(sceneCopy)::Loans lent{.frame = {.buffer = frame}, .colour = {{.view = images.hdr.view}},
-                                                    .motion = {{.view = images.motion.view}}, .depth = {{.view = images.depth.view}}};
-                    if (travels) {
-                        lent.beside.view = fsr ? upPart->resultView() : images.history[images.write].view;
-                        lent.travel = {{.view = lent.beside.view}};
-                    }
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    sceneCopy.record(*effectContext, recorder, outputSlot, camera.samples, picture, chain, lent, distance);
-                };
-                const auto& copy = picture.colour.view;
-                const auto seeingGroup = [&] {
-                    return cachedGroup(images.colour->seen[readIndex], copy, reflections ? reflection->trace.result.view : wgpu::TextureView{},
-                                       picture.distance.view);
-                };
-                const auto readers = [&](tx::Draws ids, tx::Version) {
-                    bindings = seeingGroup();
-                    resume();
-                    detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                        auto& host = camera.surfaces[size_t(shader)];
-                        const auto& chosen = inspect ? hosts[size_t(shader)].layers.value() : plain(host, host.opaque, run);
-                        layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, opaqueStats, route.lobed(shader)); });
-                    });
-                };
-                const auto glass = [&](tx::Draws ids, tx::Version) {
-                    const auto travelled = reflections ? (fsr ? upPart->resultView() : images.history[images.write].view) : wgpu::TextureView{};
-                    bindings = sees ? cachedGroup(images.colour->glassSeen[images.write][readIndex], copy, travelled, picture.distance.view)
-                               : reflections ? cachedGroup(images.colour->travel[images.write][readIndex], copy, travelled)
-                                             : cachedGroup(images.colour->samples[readIndex], copy, {});
-                    if (cmds)
-                        cmds.SetBindGroup(0, bindings);
-                    resume();
-                    detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                        draw(cmds, run, inspect ? hosts[size_t(shader)].layers.value() : camera.surfaces[size_t(shader)].opaque,
-                             opaqueStats, true);
-                    });
-                };
-                transmission.record(mixed, currentCopy, copyScene, readers, glass);
-                if (prefix.jobs && late.writesDepth())
-                    volumes.depthChanged();
-                if (!packet.transparent.empty())
+                decltype(sceneCopy)::Loans lent{.frame = {.buffer = frame}, .colour = {{.view = images.hdr.view}},
+                                                .motion = {{.view = images.motion.view}}, .depth = {{.view = images.depth.view}}};
+                if (travels) {
+                    lent.beside.view = fsr ? upPart->resultView() : images.history[images.write].view;
+                    lent.travel = {{.view = lent.beside.view}};
+                }
+                webgpu::EffectContext::Recorder recorder(encoder);
+                sceneCopy.record(*effectContext, recorder, outputSlot, camera.samples, picture, chain, lent, distance);
+            };
+            const auto seeingGroup = [&] {
+                const auto& picture = images.colour->picture;
+                return cachedGroup(images.colour->seen[readIndex], picture.colour.view, reflections ? reflection->trace.result.view : wgpu::TextureView{},
+                                   picture.distance.view);
+            };
+            const auto readers = [&](tx::Draws ids, tx::Version) {
+                bindings = seeingGroup();
+                resume();
+                detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
+                    auto& host = camera.surfaces[size_t(shader)];
+                    const auto& chosen = inspect ? hosts[size_t(shader)].layers.value() : plain(host, host.opaque, run);
+                    layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, opaqueStats, route.lobed(shader)); });
+                });
+            };
+            const auto glass = [&](tx::Draws ids, tx::Version) {
+                const auto& picture = images.colour->picture;
+                const auto travelled = reflections ? (fsr ? upPart->resultView() : images.history[images.write].view) : wgpu::TextureView{};
+                bindings = sees ? cachedGroup(images.colour->glassSeen[images.write][readIndex], picture.colour.view, travelled, picture.distance.view)
+                           : reflections ? cachedGroup(images.colour->travel[images.write][readIndex], picture.colour.view, travelled)
+                                         : cachedGroup(images.colour->samples[readIndex], picture.colour.view, {});
+                if (cmds)
+                    cmds.SetBindGroup(0, bindings);
+                resume();
+                detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
+                    draw(cmds, run, inspect ? hosts[size_t(shader)].layers.value() : camera.surfaces[size_t(shader)].opaque,
+                         opaqueStats, true);
+                });
+            };
+            transmission.layers(mixed, {scene, packet.instances, uniforms.vp, {packet.temporal.width, packet.temporal.height}},
+                packet.transparent, smoky ? &smoke : nullptr, seeing, route, depthOf, currentCopy, copyScene, readers, glass,
+                blendRun, smokeRun, [&] { volumes.depthChanged(); },
+                [&] {
+                    if (!needColour || packet.transparent.empty())
+                        return;
+                    const auto& copy = images.colour->picture.colour.view;
                     bindings = sees          ? seeingGroup()
                                : reflections ? cachedGroup(reflection->samples[1][readIndex], copy, reflection->trace.result.view)
                                              : cachedGroup(images.colour->samples[readIndex], copy, {});
-                if (cmds)
-                    cmds.SetBindGroup(0, bindings);
-            }
-            if (smoky) {
-                prefix.finish(packet.transparent, smoke, depthOf, blendRun, smokeRun);
-            } else {
-                resume(true);
-                blendedSurfaces(cmds, packet.transparent);
-            }
+                    if (cmds)
+                        cmds.SetBindGroup(0, bindings);
+                });
             pause();
         }
         if (fsr && cameraPending()) return sendUnseen();

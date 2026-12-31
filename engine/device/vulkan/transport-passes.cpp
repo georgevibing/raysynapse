@@ -2237,11 +2237,28 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (!apart && p.alternate)
             emitBlend(ids, *p.alternate);
     };
-    tx::Prefix prefix;
     auto maskPlan = passes::bridge::masks(fsr, bool(copy), cloudy, smoke, reflecting);
     const auto reflected = reflecting ? camera.reflection->reflected() : VK_NULL_HANDLE;
+    const auto bindScene = [&] {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1, &sceneSet, 0, nullptr);
+    };
+    bool inside = true; // A pass over the scene is open.
+    const auto leave = [&] {
+        if (std::exchange(inside, false))
+            vkCmdEndRenderPass(cmd);
+    };
+    // With an upscaler blended surfaces also mark what they cover.
+    const auto enter = [&](bool marks) {
+        if (std::exchange(inside, true))
+            return;
+        if (marks)
+            upscale->beginMasks(cmd, true);
+        else
+            beginPass(cmd, p.resumeScene, camera.scene.frame, viewport, {}, true);
+        bindScene();
+    };
     if (fsr || blur || copy || cloudy) {
-        vkCmdEndRenderPass(cmd);
+        leave();
         if (blur) {
             p.timing.pass("Subsurface scattering");
             camera.scatter->begin(*p.scatter, cmd);
@@ -2262,109 +2279,56 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.timing.pass("Clouds");
             opened->over(cmd, sceneSet);
         }
-        const auto resume = [&] {
-            beginPass(cmd, p.resumeScene, camera.scene.frame, viewport, {}, true);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1, &sceneSet, 0,
-                                    nullptr);
-        };
-        if (copies.first) {
-            const auto currentCopy = [&] {
-                return tx::Binding{view, imageId(camera.scene.a), imageId(camera.copy->picture.colour),
-                                   imageId(camera.copy->picture.distance)};
-            };
-            const auto copyScene = [&](tx::Version version, bool measured) {
-                if (version == tx::Version::opaque) {
-                    // Both snapshots inherit this prefix. A second copy adds
-                    // the opaque readers, never another layer of the same gas.
-                    if (smoke) {
-                        const auto& gas = p.volumes->frame();
-                        prefix = p.late.beforeCopy(copies, gas, packet.transparent,
-                            {source, packet.instances, frame.vp, {viewport.width, viewport.height}}, p.seeing, route, distance);
-                        prefix.draw(packet.transparent, gas, distance,
-                            [&](auto ids) {
-                                if (fsr) {
-                                    upscale->beginMasks(cmd, true);
-                                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout,
-                                                            0, 1, &sceneSet, 0, nullptr);
-                                } else {
-                                    resume();
-                                }
-                                transparent(ids);
-                                vkCmdEndRenderPass(cmd);
-                            },
-                            drawGas);
-                    }
-                    p.timing.pass("Opaque copy");
-                } else {
-                    vkCmdEndRenderPass(cmd);
-                }
-                auto& effect = p.shared();
-                const auto& picture = camera.copy->picture;
-                decltype(p.copy)::Loans lent{.frame = effect.source(p.constants[flight]), .colour = {effect.source(camera.scene.a)},
-                                             .motion = {effect.source(camera.scene.b)}, .depth = {effect.source(camera.scene.depth)}};
-                if (camera.copy->paired()) {
-                    const auto& travel = camera.history[camera.write];
-                    lent.travel = {effect.source(travel)}, lent.beside = effect.second(travel);
-                }
-                EffectContext::Recorder recorder(cmd);
-                p.copy.record(effect, recorder, view, unsigned(p.samples), picture,
-                              tx::Pyramid(picture.size, {viewport.width, viewport.height}, picture.levels,
-                                          lent.travel ? picture.size : rhi::Extent{}),
-                              lent, measured);
-                copied = true;
-                resume();
-                if (version == tx::Version::opaque && p.late.writesDepth())
-                    p.timing.pass("Transmission");
-            };
-            const auto transmit = [&](tx::Draws ids, tx::Version) {
-                draw(ids, p.sceneLayout, fsr ? p.scaled->solids : p.solids, stats ? &stats->opaque : nullptr);
-            };
-            tx::Sequence(copies, p.late).record(mixed, currentCopy, copyScene, transmit, transmit);
-            if (prefix.jobs && p.late.writesDepth())
-                p.volumes->depthChanged();
-            if (fsr)
-                vkCmdEndRenderPass(cmd);
-        } else if (!fsr) {
-            resume();
+    }
+    const auto currentCopy = [&] {
+        return tx::Binding{view, imageId(camera.scene.a), imageId(camera.copy->picture.colour),
+                           imageId(camera.copy->picture.distance)};
+    };
+    const auto copyScene = [&](tx::Version version, bool measured) {
+        leave();
+        if (version == tx::Version::opaque)
+            p.timing.pass("Opaque copy");
+        auto& effect = p.shared();
+        const auto& picture = camera.copy->picture;
+        decltype(p.copy)::Loans lent{.frame = effect.source(p.constants[flight]), .colour = {effect.source(camera.scene.a)},
+                                     .motion = {effect.source(camera.scene.b)}, .depth = {effect.source(camera.scene.depth)}};
+        if (camera.copy->paired()) {
+            const auto& travel = camera.history[camera.write];
+            lent.travel = {effect.source(travel)}, lent.beside = effect.second(travel);
         }
-    }
-    if (fsr) {
-        upscale->beginMasks(cmd);
-        if (maskPlan.volumes)
-            reactiveGas(cmd, p.volumes->frame(), viewport);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1, &sceneSet, 0,
-                                nullptr);
-    }
-    bool inside = true;
-    if (smoke) {
-        // Smoke must sample opaque depth. End the scene pass for each layer,
-        // then reload the scene only when another blended surface follows.
-        prefix.finish(
-            packet.transparent, p.volumes->frame(), distance,
-            [&](auto ids) {
-                if (!inside) {
-                    if (fsr)
-                        upscale->beginMasks(cmd, true);
-                    else
-                        beginPass(cmd, p.resumeScene, camera.scene.frame, viewport, {}, true);
-                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1,
-                                            &sceneSet, 0, nullptr);
-                    inside = true;
-                }
-                transparent(ids);
-            },
-            [&](size_t from, size_t to) {
-                if (inside)
-                    vkCmdEndRenderPass(cmd);
-                inside = false;
-                drawGas(from, to);
-            });
-    } else if (inspect) {
-        if (p.split && p.lit)
-            vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-    } else {
-        transparent(packet.transparent);
-    }
+        EffectContext::Recorder recorder(cmd);
+        p.copy.record(effect, recorder, view, unsigned(p.samples), picture,
+                      tx::Pyramid(picture.size, {viewport.width, viewport.height}, picture.levels,
+                                  lent.travel ? picture.size : rhi::Extent{}),
+                      lent, measured);
+        copied = true;
+        enter(false);
+        if (version == tx::Version::opaque && p.late.writesDepth())
+            p.timing.pass("Transmission");
+    };
+    const auto transmit = [&](tx::Draws ids, tx::Version) {
+        draw(ids, p.sceneLayout, fsr ? p.scaled->solids : p.solids, stats ? &stats->opaque : nullptr);
+    };
+    const bool layered = inspect && !smoke; // solids() has drawn the blended surfaces.
+    // Smoke must sample opaque depth. End the scene pass for each layer,
+    // then reload the scene only when another blended surface follows.
+    tx::Sequence(copies, p.late).layers(mixed, {source, packet.instances, frame.vp, {viewport.width, viewport.height}},
+        layered ? tx::Draws{} : tx::Draws(packet.transparent), smoke ? &p.volumes->frame() : nullptr, p.seeing, route, distance,
+        currentCopy, copyScene, transmit, transmit,
+        [&](auto ids) { enter(fsr), transparent(ids); },
+        [&](size_t from, size_t to) { leave(), drawGas(from, to); }, [&] { p.volumes->depthChanged(); },
+        [&] {
+            if (!fsr)
+                return enter(false);
+            leave();
+            upscale->beginMasks(cmd);
+            if (maskPlan.volumes)
+                reactiveGas(cmd, p.volumes->frame(), viewport);
+            bindScene();
+            inside = true;
+        });
+    if (p.split && p.lit && layered)
+        vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
     if (!inspect && p.split && p.lit) {
         // Devices without independentBlend replay only the motion invalidation.
         // The zero/zero blend keeps the depth lane and drops the stale velocity.
@@ -2378,8 +2342,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                           blended(ids, *p.invalidated);
                                   });
     }
-    if (inside)
-        vkCmdEndRenderPass(cmd);
+    leave();
 
     copied = false;
     if (mixed.ambient == mx::Occlusion::next) {

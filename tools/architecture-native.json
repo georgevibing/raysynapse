@@ -745,7 +745,7 @@
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
     "TransportPasses::present": "vkCmdEndRenderPass vkCmdNextSubpass",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*10 vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass*16 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*7 vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass*11 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },

@@ -53,16 +53,17 @@ function historyLifetime(text) {
     const previous = text.search(/fsr \? EffectContext::Lent\{\{upPart->result\(\)\}, compute, compute\} : lent\(surface\(\*raster, HISTORY0 \+ 1 - historyWrite, offscreen\)\)/);
     assert.match(text, /lent = \[\]\(const Resource& image\) \{ return EffectContext::Lent\{\{image\}, READ, READ \| compute\}; \}/);
     const trace = text.indexOf('reflect.record(');
-    const scratch = text.indexOf('const bool sharpMotion = fsr && reflecting && lobeProgram >= 0');
+    const scratch = text.indexOf('const bool sharpMotion = copies.first && fsr && reflecting && lobeProgram >= 0');
     const encode = text.indexOf('unsent.upscaleTicket = upPart->encode(');
     assert.ok(compute >= 0 && compute < previous && previous < trace && trace < scratch && scratch < encode,
               'previous sharp history is consumed before glass scratch and current FSR output');
-    const transmission = body(text, 'if (copies.first)');
-    assert.match(transmission, /transition\(list, \*upPart->result\(\), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ\)/);
+    const transmission = body(text, 'const auto copyScene =');
+    assert.match(transmission, /if \(sharpMotion && version == tx::Version::opaque\)\s*transition\(list, \*upPart->result\(\), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ\)/);
     assert.match(transmission, /travel = reflecting && lobeProgram >= 0\s+\? \(fsr \? upPart->result\(\) : surface/);
     assert.match(transmission, /fsr \? upPart->resultView\(\) : rtv\(HISTORY0 \+ historyWrite\)/);
     assert.match(transmission, /lent.travel = \{\{travel\}, READ, DRAWN\}/);
-    assert.match(transmission, /transition\(list, \*upPart->result\(\), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE\)/);
+    const layers = text.slice(text.indexOf('.layers(mixed,'), encode);
+    assert.match(layers, /if \(sharpMotion\)\s*transition\(list, \*upPart->result\(\), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE\)/);
 }
 
 test('reflection trace and temporary opaque motion close the sharp image state brackets', () => {
@@ -80,6 +81,7 @@ test('reflection trace and temporary opaque motion close the sharp image state b
     assert.match(body(effects, 'void give(std::span'), /move\(\*lent->source.resource.Get\(\), lent->use, lent->rest\)/);
     assert.throws(() => historyLifetime(record.replace('lent.travel = {{travel}, READ, DRAWN}', 'lent.travel = {{travel}, READ, READ}')));
     assert.throws(() => historyLifetime(record.replace('{{upPart->result()}, compute, compute}', '{{upPart->result()}, READ, compute}')));
+    assert.throws(() => historyLifetime(record.replace('sharpMotion && version == tx::Version::opaque', 'sharpMotion')));
     assert.throws(() => historyLifetime(record.replace('fsr ? upPart->resultView() : rtv(HISTORY0 + historyWrite)', 'rtv(HISTORY0 + historyWrite)')));
 });
 

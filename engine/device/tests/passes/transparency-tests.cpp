@@ -661,6 +661,55 @@ void versions() {
     }
 }
 
+// The whole of what lies in front of the solid scene. Glass 2 at 10 looks at blended 0 at 50 and 5 at 5. The smoke stands
+// at 40 and 7.
+void layered() {
+    Scene s;
+    std::array<engine::render::Instance, 7> instances{};
+    for (auto& instance : instances)
+        instance.world = glm::mat4(1);
+    for (auto& draw : s.scene.draws)
+        draw.minimum = glm::vec3(-.5f), draw.maximum = glm::vec3(.5f);
+    const tx::Projection view{s.scene, instances, glm::mat4(1), {100, 100}};
+    detail::VolumeFrame gas;
+    gas.jobs.resize(2);
+    for (auto& job : gas.jobs)
+        job.visible = true, job.rect = {{0, 0}, {100, 100}};
+    gas.jobs[0].distance = 40, gas.jobs[1].distance = 7;
+    const auto plan = camera(1);
+    const auto drawn = [&](std::vector<unsigned> opaque, std::vector<unsigned> blended, bool smoke) {
+        tx::Lists late;
+        late.begin();
+        const auto copies = s.work(opaque, blended);
+        std::vector<unsigned> solids;
+        (void)late.partition(opaque, solids, s.scene, s.route, s.seeing, true, copies.first, false);
+        std::string order;
+        const auto distance = [](unsigned id) { return id == 0 ? 50.f : id == 5 ? 5.f : 10.f; };
+        tx::Sequence(copies, late).layers(plan, view, blended, smoke ? &gas : nullptr, s.seeing, s.route, distance,
+            [&] { return tx::Binding{1, 2, 6, copies.distance ? 7u : 0u}; }, [&](tx::Version, bool) { order += 'C'; },
+            [&](tx::Draws, tx::Version) { order += 'R'; }, [&](tx::Draws, tx::Version) { order += 'G'; },
+            [&](tx::Draws ids) {
+                require(!ids.empty(), "A backend opened a pass for nothing");
+                for (const auto id : ids)
+                    order += char('0' + id);
+            },
+            [&](std::size_t from, std::size_t to) { order += "s" + std::to_string(from) + "-" + std::to_string(to) + " "; },
+            [&] { order += '!'; }, [&] { order += '|'; });
+        return order;
+    };
+    const auto is = [&](const std::string& order, std::string_view wanted, const char* message) {
+        if (order != wanted)
+            throw std::runtime_error(std::string(message) + ": " + order);
+    };
+    is(drawn({0}, {}, false), "|", "A view with nothing in front draws");
+    is(drawn({0}, {0, 5}, false), "|05", "Blended surfaces split without smoke");
+    is(drawn({0}, {0, 5}, true), "|0s0-2 5", "Smoke lost its place among blended surfaces");
+    is(drawn({2}, {}, false), "CG|", "Glass sees a copy of the solid scene");
+    // What stands behind the glass is in its copy, and the depth that the smoke has read is an old one afterwards.
+    is(drawn({2}, {0, 5}, true), "0s0-1 CG!|s1-2 5", "The copy misses what stands behind the glass");
+    is(drawn({1, 2}, {}, false), "CRCG|", "Glass misses what sees the background");
+}
+
 void mips() {
     using Size = rhi::Extent;
     constexpr Size full{32, 18}, small{17, 9};
@@ -839,6 +888,7 @@ int main() try {
     routes();
     ordering();
     versions();
+    layered();
     mips();
     refusals();
     std::cout << "Material routes, smoke, snapshot versions, mip limits, refusal and retry checks passed\n";

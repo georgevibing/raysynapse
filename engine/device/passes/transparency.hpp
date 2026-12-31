@@ -295,5 +295,29 @@ class Sequence {
         }
         check();
     }
+
+    // Everything in front of the solid scene, from back to front. The copy takes the smoke and the blended surfaces that
+    // stand behind whatever looks through it. Copy, readers and glass work as in record().
+    //   blend(ids), gas(first, last)  a run of blended surfaces or of smoke. It opens what it draws into
+    //   moved()                       surfaces drew over the depth that the smoke has read
+    //   rest()                        nothing draws from the copy as glass any more. Always called, once
+    template<class Distance, class Current, class Copy, class Readers, class Glass, class Blend, class Gas, class Moved, class Rest>
+    void layers(const mixed::Camera& camera, const Projection& view, Draws blended, const detail::VolumeFrame* smoke,
+                std::span<const std::uint8_t> seeing, const detail::LobeRoute& route, Distance distance, Current current, Copy copy,
+                Readers readers, Glass glass, Blend blend, Gas gas, Moved moved, Rest rest) {
+        Prefix prefix;
+        if (smoke) {
+            prefix = lists.beforeCopy(copies, *smoke, blended, view, seeing, route, distance);
+            prefix.draw(blended, *smoke, distance, blend, gas);
+        }
+        record(camera, current, copy, readers, glass);
+        if (prefix.jobs && lists.writesDepth())
+            moved();
+        rest();
+        if (smoke)
+            prefix.finish(blended, *smoke, distance, blend, gas);
+        else if (!blended.empty())
+            blend(blended);
+    }
 };
 } // namespace engine::gpu::passes::transparency

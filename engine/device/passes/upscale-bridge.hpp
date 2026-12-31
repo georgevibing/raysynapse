@@ -99,6 +99,9 @@ constexpr Split split(UpscaleActive provider, bool reactive, bool composition, b
 
 // Gas has no rigid motion. Sparks can escape the projected box and need
 // the whole view. A full attachment clear already covers subsequent boxes.
+// Everything that marks a pixel keeps the larger value, and none marks more
+// than gas does with .9 and 1. So a clear may stand for a draw, and gas can
+// come before or after the blended surfaces.
 enum class Coverage { draw, clear };
 template <class Mark>
 void reactive(const detail::VolumeFrame& frame, glm::uvec2 size, Coverage operation, Mark mark) {
