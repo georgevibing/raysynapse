@@ -119,12 +119,72 @@ void check(const gpu::Config& config, const fs::path& output, bool reverse) {
     draw("resized", true, Technique::planar, true);
     draw("warm", true, Technique::planar, false);
 }
+
+// A sheet over the scene begins to blend during play. A browser compiles a program for it first and drops the frames that
+// it began in the meantime. Those had already copied the scene for the glass. The floor may lose its reflections after
+// that, but it must not show what the copy left in the image of the last picture.
+void late(const gpu::Config& config, const fs::path& output) {
+    auto scene = gpu::test::markerOverFloor();
+    scene.materials.push_back({.name = "glass", .roughness = .05f});
+    scene.materials.back().lobes.transmission = 1;
+    scene.materials.push_back({.name = "sheet", .base = {0, 0, 1, .5f}, .unlit = true});
+    for (const unsigned i : {2u, 3u}) { // Both stand so high that the floor does not show them.
+        glm::mat4 place(1);
+        place[0][0] = place[1][1] = .2f;
+        place[3] = {i == 2 ? .9f : .2f, .9f, 0, 1};
+        scene.nodes.push_back({scene.materials[i].name, -1, place});
+        scene.draws.push_back({i, i, 0, 6, {-1, -1, 0}, {1, 1, 0}});
+    }
+    scene.updateWorld();
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .lobes = true,
+                            .screenReflections = true,
+                            .upscale = gpu::Upscale{gpu::UpscaleMode::quality, gpu::UpscaleTechnique::fsr},
+                            .reflectionTechnique = Technique::screen});
+    auto view = gpu::test::camera(config);
+    view.sampling = render::Sampling::temporal;
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}, .ambient = glm::vec3(0), .radiance = glm::vec3(0)};
+    const gpu::Effects effects{.indirect = 0, .reflections = 1, .shadows = false};
+    unsigned frame = 0;
+    const auto draw = [&](const char* name, unsigned frames) {
+        unsigned waited = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        for (unsigned shown = 0; shown < frames;) {
+            view.time = float(frame + 1) / 60;
+            view.cut = !frame;
+            gpu::FrameStats::Totals stats{};
+            pipeline.draw(view, light, effects, render::ScenePolicy{}, nullptr, &stats);
+            const auto& up = pipeline.upscaleState();
+            if (!up.preparing && stats.views) {
+                if (up.active != gpu::UpscaleActive::fsr31 || pipeline.reflectionState().technique != Technique::screen)
+                    throw std::runtime_error(std::string("The late sheet drew another way in ") + name);
+                ++shown, ++frame;
+                continue;
+            }
+            if (!up.preparing || std::chrono::steady_clock::now() >= deadline)
+                throw std::runtime_error(std::string("The late sheet failed in ") + name + ". " + up.detail);
+            ++waited;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        std::printf("Late sheet %s after %u frames that did not show\n", name, waited);
+        pipeline.capture(output / (std::string("upscale-planar-late-") + name + ".png"));
+    };
+    draw("before", 8);
+    scene.materials[3].blend = true;
+    draw("first", 1);
+    draw("after", 8);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
     const auto config = gpu::test::captureConfig(argc, argv);
     for (bool reverse : {false, true})
         check(config, argv[2], reverse);
+    late(config, argv[2]);
     return 0;
 } catch (const std::exception& e) {
     std::fprintf(stderr, "Upscale planar test failed. %s\n", e.what());

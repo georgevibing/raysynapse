@@ -1098,6 +1098,7 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
     engine_stage_reflections(engine-vulkan-planar)
     _engine_compare_pipeline(upscale-planar upscale-planar)
     engine_stage_reflections(engine-vulkan-upscale-planar)
+    engine_stage_lobes(engine-vulkan-upscale-planar)
     engine_stage_volumes(engine-vulkan-upscale-planar)
     engine_stage_upscaling(engine-vulkan-upscale-planar)
     if(ENGINE_VULKAN)

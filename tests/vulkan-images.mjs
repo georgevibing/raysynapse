@@ -1535,6 +1535,17 @@ function upscalePlanar(load) {
       if (lit < 80) throw new Error(`${image.path} only ${lit} burner pixels above the mirror`);
     }
   }
+  // Everything below the sheet is red or black, also in the first picture after a browser dropped frames.
+  for (const name of ['before', 'first', 'after']) {
+    const image = load('upscale-planar-late-' + name);
+    if (name !== 'first') checkMirror(image, -1, -1);
+    for (let y = 100; y < image.height; ++y)
+      for (let x = 0; x < image.width; ++x) {
+        const i = 4 * (y * image.width + x);
+        if (Math.max(image.data[i + 1], image.data[i + 2]) > 8)
+          throw new Error(`${image.path} shows ${[...image.data.subarray(i, i + 3)]} at (${x},${y}), where only red can be`);
+      }
+  }
 }
 
 function planar(load) {
