@@ -182,7 +182,7 @@ test('WebGPU notices a refusal of every image that another window size or view p
     const body = name => text.slice(text.indexOf(name), text.indexOf('\n    }\n', text.indexOf(name)));
     for (const name of ['bool resize(unsigned w, unsigned h) {', 'bool configureViews(']) {
       assert.ok(body(name).length > 200, name);
-      assert.doesNotMatch(body(name), /\b(image|fillViewImages|completeView|makeHistory|retire|destroy)\(/, 'The images in use stay until the answer is there');
+      assert.doesNotMatch(body(name), /\b(image|viewImage|fillViewImages|completeView|makeHistory|retire|destroy)\(/, 'The images in use stay until the answer is there');
     }
     const makes = [...text.matchAll(/^.*\bmakeNext\(\w+\);.*$/gm)].map(([line]) => line.trim());
     assert.deepEqual(makes, ['windowImages.observe(gpu, [&] { makeNext(false); });', 'nextWindow.grant.ask(gpu, [&] { makeNext(true); });']);

@@ -10,6 +10,7 @@
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
 #include "../passes/view-constants.hpp"
+#include "../passes/view-images.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/upscale-bridge.hpp"
@@ -1269,11 +1270,26 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         return result;
     }
 
-    // Bytes of one buffer of the pair. Zero when the profile keeps none or none fits.
-    std::uint64_t detailBytes(unsigned w, unsigned h, std::uint64_t available) const {
-        return profile.temporalScale == TemporalScale::off
-                   ? 0
-                   : detail::temporalBytes(profile.temporalHistory, w, h, historyLimit(), available);
+    // What the views ask for. A browser tells neither the size of an image nor what the card has left.
+    passes::view::Room viewRoom(unsigned samples) const {
+        return {.samples = samples,
+                .reflections = reflect.ready() && profile.screenReflections,
+                .mirrors = bool(mirrorFrame),
+                .blends = temporalMirror,
+                .finer = profile.temporalScale != TemporalScale::off,
+                .history = profile.temporalHistory,
+                .limit = historyLimit(),
+                .joined = limits.maxTextureDimension2D};
+    }
+    // Each of these throws or gives an answer before anything is made.
+    std::vector<passes::view::Share> shareViews(std::span<const RenderTarget> list, unsigned samples) const {
+        const auto room = viewRoom(samples);
+        auto shares = passes::view::charge(list, room);
+        passes::view::divide(list, shares, room);
+        return shares;
+    }
+    passes::view::Share windowShare(wgpu::Extent3D extent, unsigned samples) const {
+        return passes::view::windowMirror({extent.width, extent.height}, viewRoom(samples));
     }
 
     // The window makes its history on its first draw. A game that shows only render targets has none.
@@ -1283,7 +1299,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             return window.temporal.bytes != 0;
         if (!upscales.empty() && upscales[0].policy.missesHistory())
             return false; // The policy of this view asks for it, within the budgets of upscaling.
-        const auto history = detailBytes(size.width, size.height, passes::temporal::windowBudget);
+        const auto history = passes::view::windowHistory({size.width, size.height}, viewRoom(camera.samples));
         if (!history)
             return false;
         window.temporal = makeHistory(size, history);
@@ -1459,7 +1475,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             shapes.push_back(item.shape);
         const auto old = std::exchange(profile, views);
         try {
-            (void)shareBudget(shapes);
+            (void)shareViews(shapes, camera.samples);
         } catch (...) {
             profile = old;
             throw;
@@ -1582,39 +1598,35 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const wgpu::Extent3D extent{wanted.width, wanted.height, 1};
         const auto old = std::exchange(profile, wanted.views);
         const auto add = [&](const Camera& view, const ViewImages& images, ViewImages& out, wgpu::Extent3D pixels,
-                             const TemporalBuffers& kept, bool mirror, std::uint64_t extra) {
+                             const TemporalBuffers& kept, const passes::view::Share& share) {
             out = images;
             out.reflect = {};
             out.temporal = kept;
-            completeView(view, pixels, out, mirror, extra);
+            completeView(view, pixels, out, share);
         };
         try {
             if (history && (camera.window.temporal.bytes || (windowDrew && wanted.views != old)) && reconstruction && !field &&
                 (upscales.empty() || !upscales[0].policy.missesHistory()))
-                nextWindow.window.temporal = makeHistory(extent, detailBytes(wanted.width, wanted.height, passes::temporal::windowBudget));
+                nextWindow.window.temporal = makeHistory(extent, passes::view::windowHistory({wanted.width, wanted.height}, viewRoom(camera.samples)));
             const auto kept = nextWindow.window.temporal;
             if (nextWindow.sized) {
-                nextWindow.window.depth = image(extent, DEPTH, ATTACH, "Camera depth", 1, camera.samples);
-                fillViewImages(camera, extent, nextWindow.window.depth, kept, nextWindow.window, true, UINT64_MAX);
-                if (spareCamera && !lazyRaster) {
-                    nextWindow.spare.depth = image(extent, DEPTH, ATTACH, "Camera depth", 1, spareCamera->samples);
-                    fillViewImages(*spareCamera, extent, nextWindow.spare.depth, kept, nextWindow.spare, true, UINT64_MAX);
-                }
+                fillViewImages(camera, extent, kept, nextWindow.window, windowShare(extent, camera.samples));
+                if (spareCamera && !lazyRaster)
+                    fillViewImages(*spareCamera, extent, kept, nextWindow.spare, windowShare(extent, spareCamera->samples));
             } else {
-                add(camera, camera.window, nextWindow.window, extent, kept, true, UINT64_MAX);
+                add(camera, camera.window, nextWindow.window, extent, kept, windowShare(extent, camera.samples));
                 if (spareCamera && spareCamera->window.hdr.texture)
-                    add(*spareCamera, spareCamera->window, nextWindow.spare, extent, kept, true, UINT64_MAX);
+                    add(*spareCamera, spareCamera->window, nextWindow.spare, extent, kept, windowShare(extent, spareCamera->samples));
             }
             if (wanted.views != old) {
                 std::vector<RenderTarget> shapes;
                 for (const auto& item : display.items)
                     shapes.push_back(item.shape);
-                const auto budgets = shareBudget(shapes);
+                const auto shares = shareViews(shapes, camera.samples);
                 nextWindow.targets.reserve(shapes.size());
                 for (std::size_t i = 0; i < shapes.size(); ++i) {
                     const wgpu::Extent3D pixels{shapes[i].width, shapes[i].height, 1};
-                    add(camera, display.items[i].scene, nextWindow.targets.emplace_back(), pixels, makeHistory(pixels, budgets[i].history),
-                        budgets[i].mirror, budgets[i].extra);
+                    add(camera, display.items[i].scene, nextWindow.targets.emplace_back(), pixels, makeHistory(pixels, shares[i].history), shares[i]);
                 }
             }
         } catch (...) {
@@ -2037,23 +2049,19 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
         bindLobes();
     }
-    ViewImages viewImages(const Camera& view, wgpu::Extent3D extent, const Image& sceneDepth,
-                          const TemporalBuffers& history, bool allowMirror = true,
-                          std::uint64_t extra = UINT64_MAX) {
-        ViewImages v;
-        fillViewImages(view, extent, sceneDepth, history, v, allowMirror, extra);
-        return v;
+    Image viewImage(const gpu::rhi::ImageDesc& wanted) const {
+        return image({wanted.size.width, wanted.size.height, 1}, gpu::rhi::deep(wanted.format) ? DEPTH : HDR, ATTACH, wanted.label, wanted.levels, wanted.samples);
     }
-
     // Keep every completed allocation in the candidate so a later refusal or
     // exception can retire it and account for its bytes without losing handles.
-    void fillViewImages(const Camera& view, wgpu::Extent3D extent, const Image& sceneDepth,
-                        const TemporalBuffers& history, ViewImages& v, bool allowMirror,
-                        std::uint64_t extra) {
+    void fillViewImages(const Camera& view, wgpu::Extent3D extent, const TemporalBuffers& history, ViewImages& v,
+                        const passes::view::Share& share) {
+        using passes::view::Picture;
+        const auto list = passes::view::pictures({extent.width, extent.height}, view.samples);
         v.temporal = history;
-        v.hdr = image(extent, HDR, ATTACH, "Camera light", 1, view.samples);
-        v.motion = image(extent, HDR, ATTACH, "Camera motion", 1, view.samples);
-        v.depth = sceneDepth;
+        v.depth = viewImage(list[Picture::depth]);
+        v.hdr = viewImage(list[Picture::light]);
+        v.motion = viewImage(list[Picture::motion]);
         // Only cross into JavaScript when building a replacement set.
         const auto shape = [](const Image& image) -> mx::Attachment {
             return {{image.texture.GetWidth(), image.texture.GetHeight()}, image.texture.GetSampleCount()};
@@ -2063,44 +2071,31 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             v.colour = std::make_shared<SceneColour>();
             v.colour->picture = sceneCopy.picture(*effectContext, {extent.width, extent.height}, !seeing.empty());
         }
-        for (auto& buffer : v.history)
-            buffer = image(extent, HDR, ATTACH, "Picture history");
+        for (unsigned i = 0; i < v.history.size(); ++i)
+            v.history[i] = viewImage(list[Picture::history + i]);
         for (auto& own : v.frames)
             own = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
-        completeView(view, extent, v, allowMirror, extra);
-    }
-
-    // Bytes to combine the mirror with the front surface in one image, or zero to keep two passes.
-    // The front surface starts on an even row to keep derivatives in the same 2x2 groups. The
-    // mirror stays at the origin for the camera's light lists.
-    std::uint64_t mirrorGrowth(wgpu::Extent3D extent, unsigned samples, std::uint64_t extra) const {
-        const auto size = detail::mirrorExtent(extent.width, extent.height);
-        const unsigned row = size.y + (size.y & 1);
-        const auto combined = std::uint64_t(extent.width) * (extent.height + row);
-        const auto growth = (combined - std::uint64_t(size.x) * size.y) * 20 * samples;
-        const auto bytes = detail::mirrorBytes(extent.width, extent.height, samples, temporalMirror);
-        return extent.height + row <= limits.maxTextureDimension2D && growth <= extra && bytes + growth <= (128ull << 20)
-                   ? growth
-                   : 0;
+        completeView(view, extent, v, share);
     }
 
     // What the view profile adds to a view's images.
-    void completeView(const Camera& view, wgpu::Extent3D extent, ViewImages& v, bool allowMirror,
-                      std::uint64_t extra) {
+    void completeView(const Camera& view, wgpu::Extent3D extent, ViewImages& v, const passes::view::Share& share) {
         if (reflect.ready() && profile.screenReflections) {
             auto& r = *(v.reflect = std::make_shared<webgpu::ReflectionImages>());
             r.trace = reflect.view(*effectContext, {extent.width, extent.height});
-            if (mirrorFrame && allowMirror && detail::canMirror(extent.width, extent.height, view.samples, temporalMirror)) {
+            if (share.mirror) {
+                using passes::view::Reflected;
                 const auto size = detail::mirrorExtent(extent.width, extent.height);
-                wgpu::Extent3D scaled{size.x, size.y, 1};
-                r.extraBytes = mirrorGrowth(extent, view.samples, extra);
+                gpu::rhi::Extent scaled{size.x, size.y};
+                r.extraBytes = share.joined;
                 if (r.extraBytes) {
-                    r.frontRow = size.y + (size.y & 1);
-                    scaled = {extent.width, extent.height + r.frontRow, 1};
+                    r.frontRow = passes::view::frontRow(scaled);
+                    scaled = {extent.width, extent.height + r.frontRow};
                 }
-                r.radiance = image(scaled, HDR, ATTACH, "Mirror light", 1, view.samples);
-                r.motion = image(scaled, HDR, ATTACH, "Mirror motion", 1, view.samples);
-                r.depth = image(scaled, DEPTH, ATTACH, "Mirror depth", 1, view.samples);
+                const auto list = passes::view::mirrored(scaled, view.samples);
+                r.radiance = viewImage(list[Reflected::light]);
+                r.motion = viewImage(list[Reflected::motion]);
+                r.depth = viewImage(list[Reflected::depth]);
                 reflect.addMirror(*effectContext, r.trace, {size.x, size.y});
             }
             // Prepare both camera draws with the resident scene. A larger fog or
@@ -2146,43 +2141,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             throw std::logic_error("Display targets require Quality::materialMaps = false");
     }
 
-    // What the shared budget grants each target. Throws when the images alone exceed it.
-    struct ViewBudget {
-        std::uint64_t history = 0, extra = 0;
-        bool mirror = false;
-    };
-    std::vector<ViewBudget> shareBudget(std::span<const RenderTarget> list, unsigned samples = 0) const {
-        if (!samples) samples = camera.samples;
-        const bool reflections = reflect.ready() && profile.screenReflections;
-        auto available = passes::temporal::targetRoom(list, samples, reflections);
-        std::vector<ViewBudget> shares(list.size());
-        if (profile.temporalScale != TemporalScale::off) {
-            const auto histories = passes::temporal::shareTargets(list, available, profile.temporalHistory, historyLimit());
-            for (std::size_t i = 0; i < list.size(); ++i)
-                shares[i].history = histories[i];
-        }
-        // Keep every compact mirror that already fits. Only the remaining budget
-        // may be spent on combining the surface and mirror passes.
-        if (mirrorFrame && reflections) {
-            for (std::size_t i = 0; i < list.size(); ++i) {
-                const auto& t = list[i];
-                shares[i].mirror =
-                    detail::canMirror(t.width, t.height, samples, temporalMirror) &&
-                    passes::temporal::take(available, detail::mirrorBytes(t.width, t.height, samples, temporalMirror));
-            }
-            for (std::size_t i = 0; i < list.size(); ++i) {
-                shares[i].extra = available;
-                if (shares[i].mirror)
-                    available -= mirrorGrowth({list[i].width, list[i].height, 1}, samples, available);
-            }
-        }
-        return shares;
-    }
-
     // Build without replacing any live binding. A profile change borrows the
     // output images so a skipped target keeps exactly its previous picture.
     wgpu::CommandBuffer buildTargets(std::span<const RenderTarget> list, const Camera& view,
-                                    const std::vector<ViewBudget>& budgets, DisplayTargets& next,
+                                    std::span<const passes::view::Share> shares, DisplayTargets& next,
                                     bool reusePictures, bool submitClear) {
         wgpu::CommandBuffer commands;
         if (list.empty()) return commands;
@@ -2208,11 +2170,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 const wgpu::TextureViewDescriptor albedo{.format = decoded};
                 target.albedo = target.texture.CreateView(&albedo);
             }
-            const auto& share = budgets[next.items.size() - 1];
+            const auto& share = shares[next.items.size() - 1];
             auto& images = target.scene;
-            images.depth = image(extent, DEPTH, ATTACH, "Camera depth", 1, view.samples);
-            images.temporal = makeHistory(extent, share.history);
-            fillViewImages(view, extent, images.depth, images.temporal, images, share.mirror, share.extra);
+            fillViewImages(view, extent, makeHistory(extent, share.history), images, share);
             if (!reusePictures) {
                 // The clear stays unsubmitted until the candidate's scope accepts it.
                 auto color = attachment(target.view);
@@ -2263,7 +2223,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             throw std::runtime_error("WebGPU device limits unavailable");
         detail::validateTargets(list, materials.size(), supported.maxTextureDimension2D);
         for (const auto& target : list) fog.validate({target.width, target.height}, storageLimit, "WebGPU");
-        const auto budgets = shareBudget(list, lazyRaster ? 1 : camera.samples);
+        const auto shares = shareViews(list, lazyRaster ? 1 : camera.samples);
         if (!list.empty() && bent)
             throw std::logic_error("Display targets require Quality::computeBend = false");
         if (!list.empty())
@@ -2278,7 +2238,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         }
         if (std::ranges::equal(list, display.items, {}, {}, &DisplayTarget::shape)) return;
         DisplayTargets next;
-        (void)buildTargets(list, camera, budgets, next, false, true);
+        (void)buildTargets(list, camera, shares, next, false, true);
         acceptTargets(next, true);
     }
 
@@ -2300,9 +2260,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             if (!targetRequest)
                 for (const auto& target : display.items) retained.push_back(target.shape);
             const auto& list = targetRequest ? *targetRequest : retained;
-            std::vector<ViewBudget> budgets;
+            std::vector<passes::view::Share> shares;
             try {
-                budgets = shareBudget(list, samples);
+                shares = shareViews(list, samples);
             } catch (const std::length_error& error) {
                 sampleSwitch.refuse(UpscaleReason::memoryBudget, error.what());
                 return false;
@@ -2312,11 +2272,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             candidate.checked = std::make_shared<std::atomic<int>>(0);
             gpu.PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
             try {
-                if (changingProfile) {
-                    candidate.images.depth = image(size, DEPTH, ATTACH, "Camera depth", 1, samples);
-                    fillViewImages(nextCamera, size, candidate.images.depth, {}, candidate.images, true, UINT64_MAX);
-                }
-                candidate.clear = buildTargets(list, nextCamera, budgets, candidate.targets,
+                if (changingProfile)
+                    fillViewImages(nextCamera, size, {}, candidate.images, windowShare(size, samples));
+                candidate.clear = buildTargets(list, nextCamera, shares, candidate.targets,
                                                !candidate.replaceTargets, false);
             } catch (const std::exception& error) {
                 candidate.checked->store(-1);

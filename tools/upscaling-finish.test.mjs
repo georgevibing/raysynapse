@@ -297,7 +297,7 @@ function webFinishOrder(shared, web, bridge) {
   assert.match(input, /else if \(foreground && \(compactBlur \|\| localBloom\)\)/, 'marked thin foreground keeps its stock lens fallback');
   assert.match(input, /else if \(localBloom && effects\.finish\.coverageBloom\)/, 'coverage bloom keeps its stock fallback');
 
-  assert.match(web, /v\.hdr = image\(extent, HDR, ATTACH, "Camera light", 1, view\.samples\);/, 'camera colour attachment keeps unchanged usage');
+  assert.match(web, /v\.hdr = viewImage\(list\[Picture::light\]\);/, 'camera colour attachment keeps unchanged usage');
   const encodeCall = 'upPart->encode(encoder, c, linear ? linearTarget : output, linear, resolveFrame,';
   const resolveCall = '{.view = delivery.linear ? linearTarget : output, .keeps = false, .second = images.history[images.write].view},';
   assert.match(web.slice(web.indexOf('camera.post.record(')), /^camera\.post\.record\([^;]*\{\.view = delivery\.linear \? linearTarget : output, /);
