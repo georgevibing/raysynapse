@@ -3921,6 +3921,8 @@ struct Pipeline::Impl {
                 });
             else
                 blendedDraws(some);
+            if (states.alternate)
+                draw(some, *states.alternate, transparentStats);
         };
         tx::Prefix prefix;
         const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
@@ -4008,8 +4010,6 @@ struct Pipeline::Impl {
             prefix.finish(packet.transparent, smoke, depthOf, blendedSurfaces, drawGas);
         else
             blendedSurfaces(packet.transparent);
-        if (states.alternate)
-            draw(packet.transparent, *states.alternate, stats ? &stats->transparent : nullptr);
         if (measured) {
             measured = false;
             list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, secondTable(reflecting));

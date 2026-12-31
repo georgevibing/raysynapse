@@ -3296,11 +3296,8 @@ struct Pipeline::Impl final : MapScene {
                                       });
             else
                 blendedDraws(some);
-        };
-        const auto transparentDraws = [&](const wgpu::RenderPassEncoder& cmds) {
-            blendedSurfaces(cmds, packet.transparent);
-            if (alternate && !packet.transparent.empty())
-                draw(cmds, packet.transparent, *alternate, stats ? &stats->transparent : nullptr);
+            if (alternate)
+                draw(cmds, some, *alternate, transparentStats);
         };
         lastPoints = atPoints;
         // The program that reads light points may still compile. The whole one draws meanwhile and looks for probes at every pixel.
@@ -3418,7 +3415,7 @@ struct Pipeline::Impl final : MapScene {
                  else if (misty)
                      falling->background(cmds, reverse);
                  if (!split)
-                     transparentDraws(cmds);
+                     blendedSurfaces(cmds, packet.transparent);
              },
              {0, 0, 0, 0}, opaqueDepth.store == graph::Store::store, opaqueDepth.load == graph::Load::load);
         if (cameraPending())
@@ -3560,7 +3557,7 @@ struct Pipeline::Impl final : MapScene {
                 prefix.finish(packet.transparent, smoke, depthOf, blendRun, smokeRun);
             } else {
                 resume(true);
-                transparentDraws(cmds);
+                blendedSurfaces(cmds, packet.transparent);
             }
             pause();
         }
