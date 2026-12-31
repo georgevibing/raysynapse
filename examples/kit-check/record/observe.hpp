@@ -2,12 +2,16 @@
 // Included only by the generated kit copy, after all backend includes.
 #pragma once
 #include "input.hpp"
+#include <array>
+#include <cstddef>
 #include <vector>
 
 namespace kit_record {
+// The fields of the camera constants that the resolve reads. Later ones belong to surfaces alone.
+using Frame = std::array<unsigned char, offsetof(engine::gpu::detail::Constants, cutaways)>;
 struct Prefix {
     Header header;
-    engine::gpu::detail::Constants frame;
+    Frame frame;
     engine::gpu::detail::OutputFrame output;
 };
 static_assert(sizeof(Prefix) == 128 + 768 + 112);
@@ -40,7 +44,9 @@ Prefix prefix(const Packet& packet, const engine::gpu::detail::Constants& frame,
     head.linear = linear;
     head.sceneWidth = packet.temporal.width;
     head.sceneHeight = packet.temporal.height;
-    return {head, frame, output};
+    Prefix made{.header = head, .output = output};
+    std::memcpy(made.frame.data(), &frame, made.frame.size());
+    return made;
 }
 
 #ifdef __EMSCRIPTEN__

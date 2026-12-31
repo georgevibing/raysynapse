@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { collect, decodeHeader, fixedBytes, headerSize } from './record/format.mjs';
 import { mergeTick } from './record/merge.mjs';
+import { observe } from './record/prepare.mjs';
 
 test('paired thin capture retains colour, alpha and exposure and refuses changed depth or camera', () => {
   const { head, body } = packet(4);
@@ -65,6 +66,59 @@ test('reject malformed sample counts, escaped output paths and a viewport beyond
   const other = packet(4).head;
   other.writeUInt32LE(5, 32);
   assert.throws(() => decodeHeader(other));
+});
+
+const engine = resolve(import.meta.dirname, '../../engine');
+const source = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+const short = file => relative(join(engine, 'device'), file).replaceAll('\\', '/');
+const everywhere = ['d3d12/transport.cpp', 'passes/resolve.hpp', 'shaders/resolve.slang', 'webgpu/transport.cpp'];
+const observations = [
+  ['opaque', false, ['shaders/transport.slang']],
+  ['colour', false, []],
+  ['colour', true, ['shaders/thin.slang']],
+  ['identity', false, ['shaders/transport.slang', 'webgpu/scene-pass.cpp']],
+  ['identity', true, ['shaders/thin.slang', 'shaders/transport.slang', 'webgpu/scene-pass.cpp']],
+];
+
+test('every observation of the recorder finds its files and insertion points in the engine as it is', () => {
+  const fixture = source(join(import.meta.dirname, 'record/fixture.cmake'));
+  assert.deepEqual(new Set([...fixture.matchAll(/set\(observation (\w+)\)/g)].map(m => m[1])), new Set(observations.map(([mode]) => mode)));
+  assert(existsSync(join(import.meta.dirname, 'record/observe.hpp')), 'Both adapters include it');
+  assert.throws(() => observe(engine, 'opaque', true), /requires thin geometry/);
+  for (const [mode, foreground, own] of observations) {
+    const what = mode + (foreground ? ' with the foreground' : '');
+    const changed = new Map([...observe(engine, mode, foreground)].map(([path, text]) => [short(join(engine, path)), text]));
+    const files = [...everywhere, ...own].sort();
+    assert.deepEqual([...changed.keys()].sort(), files, what);
+    for (const [name, text] of changed) assert.notEqual(text, source(join(engine, 'device', name)), what);
+
+    // The samples have a place that nothing else in these programs has, and the pass names the same one.
+    const slots = changed.get('passes/resolve.hpp').match(/\{Resource::recorded, \{\.number = 9, \.access = storageWrite, \.place = 3\}\}/g);
+    assert.equal(slots?.length, foreground ? 2 : 1, what);
+    const programs = [changed.get('shaders/resolve.slang') + source(join(engine, 'device/shaders/temporal.slang'))];
+    if (foreground) programs.push(changed.get('shaders/thin.slang'));
+    for (const text of programs)
+      for (const place of ['vk::binding(9,0)', 'register(u3)']) assert.equal(text.split(place).length, 2, what + ', ' + place);
+
+    for (const name of files) {
+      const without = answer => file => short(file) === name ? answer(file) : source(file);
+      const gone = without(file => readFileSync(file + '.gone', 'utf8'));
+      assert.throws(() => observe(engine, mode, foreground, gone), { code: 'ENOENT' }, what + ' without ' + name);
+      assert.throws(() => observe(engine, mode, foreground, without(() => '')), new RegExp('Update the temporal fixture for ' + name), what);
+    }
+  }
+});
+
+test('the saved constants hold every field that the resolve and its foreground read', () => {
+  const [, fields] = source(join(engine, 'device/shaders/constants.slang')).match(/struct Constants \{([^]+?)\n\};/);
+  const names = [...fields.replaceAll(/\/\/.*/g, '').matchAll(/(\w+)(?:\[\d+\])?\s*[,;]/g)].map(m => m[1]);
+  const later = names.slice(names.indexOf('cutaways'));
+  assert(later.length > 1 && later.includes('contact') && names.includes('occlusion'));
+  assert.match(source(join(engine, 'device/transport.hpp')), /offsetof\(Constants, cutaways\) == 768/);
+  const read = text => later.filter(name => new RegExp('frame\\.' + name + '\\b').test(text));
+  for (const name of ['resolve', 'temporal', 'thin', 'display'])
+    assert.deepEqual(read(source(join(engine, 'device/shaders', name + '.slang'))), [], name);
+  assert.deepEqual(read('float width=frame.contact.y;'), ['contact']);
 });
 
 const path = process.env.KIT_CHECK_RECORDED_INPUTS;

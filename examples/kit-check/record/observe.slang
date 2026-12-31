@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // One invocation per output pixel. Record the entire backing texture, including
 // the cleared area outside a reduced scene viewport. No previous image is read.
-[[vk::binding(8,0)]] RWStructuredBuffer<uint> recorded : register(u3);
+[[vk::binding(9,0)]] RWStructuredBuffer<uint> recorded : register(u3);
 uint recordPair(float2 v) { return f32tof16(v.x)|(f32tof16(v.y)<<16u); }
 
 void recordInputs(int2 p) {
