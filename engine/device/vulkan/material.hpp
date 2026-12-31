@@ -65,10 +65,6 @@ struct MaterialPass {
     [[nodiscard]] bool needsMaterialMaps(const render::Material& m) const noexcept {
         return depthOnlyNeedsMaps(stockDepthOnly, m.shader);
     }
-    void bind(VkCommandBuffer, VkPipelineLayout, const Geometry&, unsigned material,
-              bool enableLobes = false) const;
-    void bind(VkCommandBuffer, VkPipelineLayout, const Geometry&, unsigned material, bool enableLobes,
-              DrawBindings&, bool prepassed = false) const;
 };
 Layout materialLayout(VkDevice, VkDescriptorSetLayout, const Geometry&);
 } // namespace engine::gpu::vk

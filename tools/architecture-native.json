@@ -486,7 +486,6 @@
     "createOverlay": "ref.vkCreateRenderPass"
   },
   "engine/device/vulkan/clusters.cpp": {
-    "ClusterDraw::draw": "vkCmdBindDescriptorSets vkCmdBindIndexBuffer*2 vkCmdBindPipeline vkCmdDrawIndexedIndirect",
     "ClusterPass::State::run": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdCopyBuffer*4 vkCmdDispatchIndirect vkCmdFillBuffer",
     "publish": "vkCmdPipelineBarrier"
   },
@@ -621,9 +620,6 @@
     "SceneCopy::Camera::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass",
     "SceneCopy::Camera::prepare": "vkUpdateDescriptorSets"
   },
-  "engine/device/vulkan/material.cpp": {
-    "MaterialPass::bind": "pfn.setDepthWrite"
-  },
   "engine/device/vulkan/occlusion.cpp": {
     "Occlusion::Occlusion": "ref.vkCreateSampler",
     "beginDepth": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
@@ -653,7 +649,7 @@
     "Pages::Worker::Slot": "ref.vkDestroyCommandPool",
     "Pages::Worker::reserve": "ref.vkCreateCommandPool vkAllocateCommandBuffers",
     "Pages::Worker::run": "vkBeginCommandBuffer vkEndCommandBuffer vkResetCommandPool",
-    "Pages::encode": "vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdCopyImage vkCmdDrawIndexed vkCmdEndRenderPass vkCmdSetScissor vkCmdSetViewport",
+    "Pages::encode": "vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdCopyImage vkCmdEndRenderPass vkCmdSetScissor vkCmdSetViewport",
     "change": "vkCmdPipelineBarrier",
     "depthPass": "ref.vkCreateRenderPass",
     "shadowFilter": "ref.vkCreateSampler"
@@ -808,7 +804,7 @@
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
     "TransportPasses::present": "vkCmdEndRenderPass vkCmdNextSubpass",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*11 vkCmdBindPipeline vkCmdDraw vkCmdDrawIndexed vkCmdEndRenderPass*16 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*11 vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass*16 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },
@@ -838,7 +834,6 @@
     "publish": "vkCmdPipelineBarrier"
   },
   "engine/device/vulkan/visibility.cpp": {
-    "Visibility::draw": "vkCmdDrawIndexed vkCmdDrawIndexedIndirect",
     "Visibility::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDispatchIndirect vkCmdPipelineBarrier",
     "barrier": "vkCmdPipelineBarrier"
   },
@@ -861,7 +856,7 @@
   },
   "engine/device/vulkan/weather-pass.cpp": {
     "AirVolume::begin": "vkCmdCopyBuffer vkCmdPipelineBarrier vkCmdUpdateBuffer",
-    "WeatherPass::State::draw": "vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdDrawIndexed vkCmdEndRenderPass vkCmdFillBuffer vkCmdSetScissor vkCmdSetViewport vkCmdUpdateBuffer",
+    "WeatherPass::State::draw": "vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdEndRenderPass vkCmdFillBuffer vkCmdSetScissor vkCmdSetViewport vkCmdUpdateBuffer",
     "WeatherPass::State::shadow": "vkCmdUpdateBuffer",
     "WeatherPass::background": "vkCmdBindPipeline vkCmdDraw",
     "WeatherPass::encode": "vkCmdCopyBuffer*2 vkCmdUpdateBuffer*3",

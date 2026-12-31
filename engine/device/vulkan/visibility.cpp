@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "visibility.hpp"
+#include "draws.hpp"
 #include "../passes/visibility.hpp"
 #include "../transport.hpp"
 #include <algorithm>
@@ -225,27 +226,11 @@ void Visibility::edited() noexcept {
     state->memory.retry();
 }
 
-void Visibility::draw(VkCommandBuffer cmd, hidden::Plan& plan, VkBuffer numbers, unsigned id, unsigned first,
-                      unsigned count, unsigned copies, DrawBindings* bound) {
-    auto& p = *state;
-    const auto& s = p.slots[p.activeSlot];
-    const auto bind = [&](VkBuffer buffer, VkDeviceSize offset) {
-        if (bound)
-            bound->bindVertex1(p.context, cmd, buffer, offset, sizeof(uint32_t));
-        else
-            p.context.bindVertex(cmd, 1, buffer, offset, sizeof(uint32_t));
-    };
-    hidden::encode(&plan, id, first, count, copies, [&](hidden::Plan::Way way, unsigned base, unsigned many) {
-        const bool direct = way == hidden::Plan::Way::direct;
-        bind(direct ? numbers : s.expected.buffer, direct ? 0 : 4ull * base);
-        vkCmdDrawIndexed(cmd, count, many, first, 0, direct ? base : 0);
-    }, [&](unsigned command, VkDeviceSize offset, VkDeviceSize) {
-        // The shared grouped shader leaves firstInstance zero. The bound
-        // region selects the compacted list even on devices without drawIndirectFirstInstance.
-        bind(p.objects.buffer, offset);
-        constexpr auto stride = sizeof(VkDrawIndexedIndirectCommand);
-        vkCmdDrawIndexedIndirect(cmd, p.args.buffer, command * stride, 1, stride);
-    });
+void Visibility::lend(DrawSources& to) const {
+    const auto& p = *state;
+    to.expected = p.slots[p.activeSlot].expected.buffer;
+    to.counted = p.objects.buffer;
+    to.tested = p.args.buffer;
 }
 
 void Visibility::encode(VkCommandBuffer cmd) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "material.hpp"
+#include "draws.hpp"
 #include "geometry.hpp"
 #include "lobes.hpp"
 
@@ -180,37 +181,24 @@ void MaterialPass::warm(const render::Scene& scene, bool packed, bool blend, boo
     }
 }
 
-void MaterialPass::bind(VkCommandBuffer cmd, VkPipelineLayout layout, const Geometry& geometry,
-                        unsigned material, bool enableLobes) const {
-    DrawBindings fresh;
-    bind(cmd, layout, geometry, material, enableLobes, fresh);
-}
-
-void MaterialPass::bind(VkCommandBuffer cmd, VkPipelineLayout layout, const Geometry& geometry,
-                        unsigned material, bool enableLobes, DrawBindings& bound, bool prepassed) const {
-    const auto& live = geometry.source.materials.at(material);
-    const int id = live.shader;
-    const bool lobed = enableLobes && usesLobes(live);
-    const auto& sides = select(live, lobed, lobed && lobeLayout && geometry.lobes->packed);
-    // A static pipeline invalidates dynamic state. Restore it on every camera bind,
-    // including thin remainders and draws held back until after the scene copy.
-    const bool changed = bound.bindPipeline(cmd, sides.get(live.doubleSided));
-#ifdef VK_EXT_extended_dynamic_state
-    if (changed && dynamicDepthWrite)
-        geometry.owner.setDepthWrite(cmd, prepassed ? VK_FALSE : VK_TRUE);
-#else
-    (void)changed;
-    (void)prepassed;
-#endif
+rhi::Surface<SceneRecorder<>> surface(const MaterialPass& of, VkPipelineLayout layout, const Geometry& geometry,
+                                      std::span<const VkDescriptorSet> maps, unsigned material, bool lobes, bool prepassed) {
+    using DepthWrite = SceneRecorder<>::DepthWrite;
+    const auto& m = geometry.source.materials.at(material);
+    const bool lobed = lobes && of.usesLobes(m);
+    const auto& sides = of.select(m, lobed, lobed && of.lobeLayout && geometry.lobes->packed);
+    rhi::Surface<SceneRecorder<>> bound{
+        {sides.get(m.doubleSided), layout,
+         !of.dynamicDepthWrite ? DepthWrite::fixed : prepassed ? DepthWrite::off : DepthWrite::on},
+        {.maps = of.needsMaterialMaps(m) ? maps[material] : VK_NULL_HANDLE}};
+    auto& table = bound.table;
     if (lobed) {
-        if (lobeLayout)
-            bound.bindSet2(cmd, lobeLayout, geometry.lobes->sets.at(material));
-        return;
-    }
-    if (id >= 0 && geometry.terrain) {
-        const auto group = geometry.terrain->set(material);
-        bound.bindSet2(cmd, layout, group);
-    } else if (id >= 0 && geometry.pictures)
-        bound.bindSet2(cmd, layout, geometry.pictures->set);
+        if (of.lobeLayout)
+            table.more = geometry.lobes->sets.at(material), table.moreLayout = of.lobeLayout;
+    } else if (m.shader >= 0 && geometry.terrain)
+        table.more = geometry.terrain->set(material);
+    else if (m.shader >= 0 && geometry.pictures)
+        table.more = geometry.pictures->set;
+    return bound;
 }
 } // namespace engine::gpu::vk

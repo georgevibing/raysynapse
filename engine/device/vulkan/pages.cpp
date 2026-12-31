@@ -6,8 +6,8 @@
 #include "page-order.hpp"
 #include "../passes/pages.hpp"
 #include "../passes/scene-draws.hpp"
-#include "../../render/encode.hpp"
 #include <exception>
+#include <optional>
 #include <semaphore>
 #include <thread>
 
@@ -353,6 +353,12 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
     const VkRect2D rect{{}, size};
     const VkClearValue zero{};
     const auto& materials = geometry.current();
+    DrawSources sources{.triangles = geometry.indices.buffer};
+    std::optional<passes::GatheredDraws> gathered;
+    if (picks) {
+        picks->lend(sources);
+        gathered.emplace(picks->gathered());
+    }
     p.batch.layers([&](size_t changeIndex, const auto& page, const auto& batch) {
         const auto slot = page.slot;
         if (picks)
@@ -375,29 +381,16 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
                                     &p.sets[p.activeSlot], 1, &offset);
             const auto ranges =
                 page.ranges.empty() ? std::span<const render::Draw>(geometry.draws) : page.ranges;
-            std::span<const unsigned> stand;
-            if (picks) {
-                picks->page(changeIndex, !clear);
-                if (const auto gathered = picks->gathered(); gathered.now.any()) {
-                    const bool all = passes::selection::split(gathered.now, ids, false, gathered.own, gathered.stand);
-                    ids = all ? std::span<const unsigned>(gathered.own) : std::span<const unsigned>{};
-                    stand = gathered.stand;
-                }
-            } else if (p.groupCasters && !geometry.runs && !geometry.source.preserveOpaqueOrder) {
-                ids = p.order.group(ids, ranges, geometry.source.materials, lobes);
-            }
-            DrawBindings bound;
-            render::encodeInstances(
-                ranges, ids, geometry.runs,
-                [&](unsigned, unsigned material) {
-                    bound.bindSet1(cmd, p.layout, materials.at(material));
-                    p.programs.bind(cmd, p.layout, geometry, material, lobes, bound);
-                },
-                [&](unsigned id, unsigned first, unsigned count, unsigned copies) {
-                    vkCmdDrawIndexed(cmd, count, copies, first, 0, id);
-                });
             if (picks)
-                p.collected.draw(cmd, *picks, geometry, materials, stand, {p.programs, lobes});
+                picks->page(changeIndex, !clear);
+            else if (p.groupCasters && !geometry.runs && !geometry.source.preserveOpaqueOrder)
+                ids = p.order.group(ids, ranges, geometry.source.materials, lobes);
+            SceneRecorder<> to(geometry.owner, cmd, sources);
+            passes::record(to, {.draws = ranges, .runs = geometry.runs, .gathered = gathered ? &*gathered : nullptr}, ids,
+                           [&](unsigned material, bool collected) {
+                return collected ? p.collected.surface(*picks, geometry, materials, material, {p.programs, lobes})
+                                 : surface(p.programs, p.layout, geometry, materials, material, lobes);
+            });
             vkCmdEndRenderPass(cmd);
         };
         batch.record(draw, [&](const auto& transfers) {

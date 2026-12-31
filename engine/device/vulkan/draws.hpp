@@ -96,4 +96,12 @@ class SceneRecorder {
 };
 static_assert(rhi::DrawRecorder<SceneRecorder<>>);
 
+struct Geometry;
+struct MaterialPass;
+// What a pass binds for a material. `layout` is that of the pass and `maps` holds set 1 of each material. A pass that finds
+// the depth of a full depth pass says so with `prepassed`.
+[[nodiscard]] rhi::Surface<SceneRecorder<>> surface(const MaterialPass&, VkPipelineLayout layout, const Geometry&,
+                                                    std::span<const VkDescriptorSet> maps, unsigned material, bool lobes,
+                                                    bool prepassed = false);
+
 } // namespace engine::gpu::vk

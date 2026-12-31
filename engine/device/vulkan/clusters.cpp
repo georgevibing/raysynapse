@@ -523,6 +523,11 @@ passes::GatheredDraws ClusterPass::gathered() const {
     auto& p = *state;
     return {p.current, unsigned(p.lists->parts[PICTURE].bins.size()), p.args.size, p.own, p.stand};
 }
+void ClusterPass::lend(DrawSources& sources) const {
+    sources.collected = state->triangles.buffer;
+    sources.gathered = state->args.buffer;
+    sources.corners = state->set;
+}
 bool ClusterPass::again() const {
     return state->both;
 }
@@ -645,47 +650,28 @@ void ClusterDraw::configure(Graphics profile, VkDescriptorSetLayout frame, const
         p.camera = MaterialPass::camera(quality, profile.rayShadows).name({});
 }
 
-void ClusterDraw::draw(VkCommandBuffer cmd, ClusterPass& picks, const Geometry& geometry,
-                       std::span<const VkDescriptorSet> materials, std::span<const unsigned> ids, Selection selection) {
+rhi::Surface<SceneRecorder<>> ClusterDraw::surface(ClusterPass& picks, const Geometry& geometry,
+                                                   std::span<const VkDescriptorSet> materials, unsigned material,
+                                                   const Selection& selection) {
     auto& p = *picks.state;
-    if (ids.empty())
-        return;
-    vkCmdBindIndexBuffer(cmd, p.triangles.buffer, 0, VK_INDEX_TYPE_UINT32);
-    for (const auto id : ids) {
-        const auto bin = p.current.bin(id);
-        const auto material = geometry.draws.at(id).material;
-        const auto& m = geometry.source.materials.at(material);
-        const bool lobed = selection.lobes && selection.programs.usesLobes(m);
-        const bool mapped = state->profile.scatterSurface || (lobed && selection.programs.lobeLayout);
-        const auto variant = mapped && geometry.lobes->packed ? State::packed
-                             : lobed                          ? State::independent
-                                                              : State::ordinary;
-        const auto& program =
-            state->pipeline(p.context, picks.directory, geometry, p.corners, m.shader, m.doubleSided,
-                            selection.layer && !state->profile.depthOnly, variant, selection.upscale);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program);
-        const auto bind = [&](unsigned at, VkDescriptorSet set) {
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, state->layouts[mapped], at, 1, &set,
-                                    0, nullptr);
-        };
-        if (selection.copy)
-            bind(0, selection.copy->set(lobed && m.lobes.transmission > 0,
-                                        detail::seesBehind(selection.seeing, m.shader)));
-        bind(1, materials[material]);
-        if (mapped)
-            bind(2, geometry.lobes->sets.at(material));
-        else if (m.shader >= 0 && geometry.terrain)
-            bind(2, geometry.terrain->set(material));
-        else if (m.shader >= 0 && geometry.pictures)
-            bind(2, geometry.pictures->set);
-        bind(3, p.set);
-        passes::selection::draw(bin, unsigned(p.lists->parts[PICTURE].bins.size()), p.current.rounds, p.args.size,
-                                [&](VkDeviceSize offset) {
-            constexpr auto stride = sizeof(VkDrawIndexedIndirectCommand);
-            static_assert(stride == sizeof(gpu::visibility::Indexed));
-            vkCmdDrawIndexedIndirect(cmd, p.args.buffer, offset, 1, stride);
-        });
-    }
-    vkCmdBindIndexBuffer(cmd, geometry.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+    const auto& m = geometry.source.materials.at(material);
+    const bool lobed = selection.lobes && selection.programs.usesLobes(m);
+    const bool mapped = state->profile.scatterSurface || (lobed && selection.programs.lobeLayout);
+    const auto variant = mapped && geometry.lobes->packed ? State::packed
+                         : lobed                          ? State::independent
+                                                          : State::ordinary;
+    const VkPipeline program =
+        state->pipeline(p.context, picks.directory, geometry, p.corners, m.shader, m.doubleSided,
+                        selection.layer && !state->profile.depthOnly, variant, selection.upscale);
+    return {{program, state->layouts[mapped]},
+            {.scene = selection.copy ? selection.copy->set(lobed && m.lobes.transmission > 0,
+                                                           detail::seesBehind(selection.seeing, m.shader))
+                                     : VK_NULL_HANDLE,
+             .maps = materials[material],
+             .more = mapped                               ? geometry.lobes->sets.at(material)
+                     : m.shader < 0                       ? VK_NULL_HANDLE
+                     : geometry.terrain                   ? geometry.terrain->set(material)
+                     : geometry.pictures                  ? geometry.pictures->set
+                                                          : VK_NULL_HANDLE}};
 }
 } // namespace engine::gpu::vk

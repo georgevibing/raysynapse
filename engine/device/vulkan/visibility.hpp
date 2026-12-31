@@ -4,6 +4,7 @@
 #include "../hidden.hpp"
 
 namespace engine::gpu::vk {
+struct DrawSources;
 // Bounded multi-flight visibility pass. Share the GPU-only depth pyramid and
 // scratch buffers across flights via queue barriers; keep host-mapped buffers,
 // descriptor sets and per-view statistics isolated per flight slot.
@@ -19,8 +20,8 @@ class Visibility {
                                const Image&, unsigned flight = 0);
     [[nodiscard]] const char* waits() noexcept;
     void edited() noexcept;
-    void draw(VkCommandBuffer, hidden::Plan&, VkBuffer numbers, unsigned id, unsigned first, unsigned count,
-              unsigned copies, DrawBindings* bound = nullptr);
+    // The commands of the plan, the numbers that the graphics card writes for them, and Plan::list.
+    void lend(DrawSources&) const;
     void encode(VkCommandBuffer);
     void close(const hidden::Plan&);
     void submitted(uint64_t serial);

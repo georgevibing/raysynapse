@@ -1906,57 +1906,50 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         }
     }
     bool testing = false, copied = false, clustered = false;
-    const auto draw = [&](std::span<const unsigned> ids, VkPipelineLayout layout, const auto& programs,
-                          FrameStats::Pass* counts, std::span<const render::Draw> split = {},
-                          DrawBindings* passBound = nullptr, [[maybe_unused]] bool prepassed = false) {
-        if (split.empty())
-            split = ranges;
-        DrawBindings local;
-        auto& bound = passBound ? *passBound : local;
-        ClusterDraw* selected = nullptr;
-        std::span<const unsigned> stand;
-        if (clustered && picks->gathered().now.any()) {
-            const auto& solids = fsr ? p.scaled->solids : p.solids;
-            const auto& scatter = fsr ? p.scaled->scatter : p.scatterSurface;
-            const auto& probes = fsr ? p.scaled->pointSolids : p.pointSolids;
-            const auto* holes = p.holes ? (fsr ? &p.scaled->holes : &*p.holes) : nullptr;
-            selected = &programs == &solids                ? &p.gathered
-                       : &programs == &scatter             ? &p.gatheredScatter
-                       : probes && &programs == &*probes   ? &p.gatheredPoints
-                       : p.depth && &programs == &*p.depth ? &p.gatheredDepth
-                       : &programs == holes                ? &p.gatheredCut
-                                                           : nullptr;
-            if (selected) {
-                const auto gathered = picks->gathered();
-                const bool all = passes::selection::split(gathered.now, ids, testing, gathered.own, gathered.stand);
-                ids = all ? std::span<const unsigned>(gathered.own) : std::span<const unsigned>{};
-                stand = gathered.stand;
-            }
-        }
-        FrameStats::encode(
-            split, ids, geometry.runs, counts,
-            [&](unsigned, unsigned material) {
-                const auto& m = source.materials.at(material);
-                if (copied)
-                    bound.bindSet0(cmd, layout, camera.copy->set(glass(m), behind(m)));
-                if (programs.needsMaterialMaps(m))
-                    bound.bindSet1(cmd, layout, materials.at(material));
-                if (&programs == &p.scatterSurface || (fsr && &programs == &p.scaled->scatter))
-                    bound.bindSet2(cmd, layout, geometry.lobes->sets.at(material));
-                programs.bind(cmd, layout, geometry, material, lobes, bound, prepassed);
-            },
-            [&](unsigned id, unsigned first, unsigned count, unsigned copies) {
-                if (testing)
-                    test->draw(cmd, *plan, p.numbers.buffer, id, first, count, copies, &bound);
-                else
-                    vkCmdDrawIndexed(cmd, count, copies, first, 0, id);
-            });
-        if (!stand.empty()) {
-            selected->draw(cmd, *picks, geometry, materials, stand,
-                           {programs, lobes, effects.finish.debug == int(PictureLayer::clusters),
-                            copied ? camera.copy.get() : nullptr, p.seeing, fsr && selected != &p.gatheredDepth});
-            bound.reset();
-        }
+    DrawSources drawSources{.triangles = geometry.indices.buffer};
+    if (test)
+        test->lend(drawSources);
+    std::optional<passes::GatheredDraws> gathered;
+    if (picks) {
+        picks->lend(drawSources);
+        gathered.emplace(picks->gathered());
+    }
+    using Recorder = SceneRecorder<>;
+    const auto drawWith = [&](Recorder& to, std::span<const unsigned> ids, VkPipelineLayout layout, const MaterialPass& programs,
+                              FrameStats::Pass* counts, bool prepassed = false, std::span<const render::Draw> split = {}) {
+        const auto& solids = fsr ? p.scaled->solids : p.solids;
+        const auto& scatter = fsr ? p.scaled->scatter : p.scatterSurface;
+        const auto& probes = fsr ? p.scaled->pointSolids : p.pointSolids;
+        const auto* holes = p.holes ? (fsr ? &p.scaled->holes : &*p.holes) : nullptr;
+        auto* const clusters = !clustered                          ? nullptr
+                               : &programs == &solids              ? &p.gathered
+                               : &programs == &scatter             ? &p.gatheredScatter
+                               : probes && &programs == &*probes   ? &p.gatheredPoints
+                               : p.depth && &programs == &*p.depth ? &p.gatheredDepth
+                               : &programs == holes                ? &p.gatheredCut
+                                                                   : nullptr;
+        const ClusterDraw::Selection selection{programs, lobes, effects.finish.debug == int(PictureLayer::clusters),
+                                               copied ? camera.copy.get() : nullptr, p.seeing,
+                                               fsr && clusters != &p.gatheredDepth};
+        passes::record(to, {split.empty() ? std::span<const render::Draw>(ranges) : split, geometry.runs,
+                            testing ? plan : nullptr, counts, clusters ? &*gathered : nullptr}, ids,
+                       [&](unsigned material, bool collected) {
+            if (collected)
+                return clusters->surface(*picks, geometry, materials, material, selection);
+            auto bound = surface(programs, layout, geometry, materials, material, lobes, prepassed);
+            const auto& m = source.materials.at(material);
+            if (copied)
+                bound.table.scene = camera.copy->set(glass(m), behind(m));
+            if (&programs == &scatter)
+                bound.table.more = geometry.lobes->sets.at(material);
+            return bound;
+        });
+    };
+    // A list with a recorder of its own, for a pass that has no other.
+    const auto draw = [&](std::span<const unsigned> ids, VkPipelineLayout layout, const MaterialPass& programs,
+                          FrameStats::Pass* counts, std::span<const render::Draw> split = {}) {
+        Recorder to(p.context, cmd, drawSources);
+        drawWith(to, ids, layout, programs, counts, false, split);
     };
 
     if (!p.trace) {
@@ -2012,11 +2005,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (reflecting) {
         steps(fo::surfaces);
         const auto capture = [&](std::span<const unsigned> ids) {
-            DrawBindings captureBound;
+            Recorder to(p.context, cmd, drawSources);
             detail::drawOpaque(
                 ids, cutOut, fsr ? p.scaled->solids : p.solids, p.cutouts,
                 [&](auto part, const State::Sides& pair) {
-                    draw(part, p.sceneLayout, pair, nullptr, {}, &captureBound);
+                    drawWith(to, part, p.sceneLayout, pair, nullptr);
                 },
                 effects.jointFiltering ? &p.integrated.value() : nullptr);
         };
@@ -2065,12 +2058,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             const auto* holes = p.holes ? (fsr ? &p.scaled->holes : &*p.holes) : nullptr;
             emit(ids, &p.depth.value(), holes);
         };
-        DrawBindings depthBound;
+        Recorder to(p.context, cmd, drawSources);
         // Skin shades in a pass of its own, but its surface belongs to this
         // depth. Shadow masks, light points and occlusion all read it.
         for (const std::span<const unsigned> surfaces : {opaque, std::span<const unsigned>(p.late.skin)})
             materialPass.depth(meshBinding(), surfaces, cutOut, nullptr, [](auto) { return true; }, select,
-                               [&](auto ids, const auto& pair) { draw(ids, p.sceneLayout, pair, nullptr, {}, &depthBound); });
+                               [&](auto ids, const auto& pair) { drawWith(to, ids, p.sceneLayout, pair, nullptr); });
         vkCmdEndRenderPass(cmd);
     };
     const bool early = mixed.prepass;
@@ -2086,6 +2079,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         steps(fo::visibility);
         if (test) {
             testing = true;
+            drawSources.numbers = p.numbers.buffer;
             plan->enter(hidden::FIRST);
         }
         drawDepth(false);
@@ -2166,7 +2160,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         // Only a complete, unfiltered depth pass covers both solid and alpha-tested
         // draws. Keep the same depth comparison and preserve all partial paths.
         const bool prepassed = opaqueDepth.solid == graph::Access::depthRead;
-        DrawBindings opaqueBound;
+        Recorder to(p.context, cmd, drawSources);
         materialPass.opaque(meshBinding(), opaque, p.late, copy, blur, [&](auto run, mr::Program) {
             detail::drawOpaque(
                 run, cutOut,
@@ -2176,13 +2170,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                 : p.solids,
                 inspect ? p.maskedLayers : p.cutouts,
                 [&](auto ids, const State::Sides& pair) {
-                    draw(ids, p.sceneLayout, pair, stats ? &stats->opaque : nullptr, {}, &opaqueBound, prepassed);
+                    drawWith(to, ids, p.sceneLayout, pair, stats ? &stats->opaque : nullptr, prepassed);
                 },
                 effects.jointFiltering && !inspect ? &p.integrated.value() : nullptr);
         });
     }
     if (test) {
         testing = false;
+        drawSources.numbers = VK_NULL_HANDLE;
         plan->enter(hidden::NONE);
         p.context.bindVertex(cmd, 1, p.numbers.buffer, first, sizeof(uint32_t));
         test->close(*plan);
@@ -2225,9 +2220,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (ids.empty())
             return;
         p.timing.pass("Transparent");
-        DrawBindings blendBound;
+        Recorder to(p.context, cmd, drawSources);
         const auto emitBlend = [&](std::span<const unsigned> part, const State::Sides& pair) {
-            draw(part, p.sceneLayout, pair, stats ? &stats->transparent : nullptr, {}, &blendBound);
+            drawWith(to, part, p.sceneLayout, pair, stats ? &stats->transparent : nullptr);
         };
         if (!p.split && p.invalidated) {
             detail::splitEmitters(ids, std::span(packet.instances), [&](auto part, bool emitter) {
@@ -2477,12 +2472,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.timing.pass("Outlines");
             auto& effect = *p.effectContext;
             EffectContext::Recorder recorder(cmd);
-            DrawBindings outlineBound;
+            Recorder to(p.context, cmd, drawSources);
             const auto& marks = *p.outlineMarks;
             p.outlines.record(
                 effect, recorder, view, packet.outline, {frame.temporal.z, frame.eyeTime.w}, effect.source(feedback), shown, white,
                 [&](auto&, const EffectContext::Source& page) { marks.bind(p.context.device, cmd, flight, page, activeInstances); },
-                [&](auto&, auto ids) { draw(ids, marks.layout, marks.programs, nullptr, {}, &outlineBound); });
+                [&](auto&, auto ids) { drawWith(to, ids, marks.layout, marks.programs, nullptr); });
         }
         overlaid = !composed || overlays.debug || overlays.hud || overlays.last;
         if (overlaid)

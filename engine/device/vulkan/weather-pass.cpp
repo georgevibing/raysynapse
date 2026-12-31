@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "weather-pass.hpp"
 #include "weather-drops.hpp"
+#include "draws.hpp"
 #include "geometry.hpp"
 #include "material.hpp"
+#include "../passes/scene-draws.hpp"
 #include "../passes/view-plan.hpp"
-#include "../../render/encode.hpp"
 
 namespace engine::gpu::vk {
 void AirVolume::begin(VkCommandBuffer cmd) const {
@@ -203,17 +204,11 @@ struct WeatherPass::State {
         vkCmdSetViewport(cmd, 0, 1, &viewport);
         vkCmdSetScissor(cmd, 0, 1, &info.renderArea);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
-        const auto& materials = geometry.current();
-        DrawBindings bound;
-        render::encodeInstances(
-            plan.ranges, plan.draws, geometry.runs,
-            [&](unsigned, unsigned material) {
-                bound.bindSet1(cmd, layout, materials.at(material));
-                casters.bind(cmd, layout, geometry, material, lobes, bound);
-            },
-            [&](unsigned id, unsigned first, unsigned count, unsigned copies) {
-                vkCmdDrawIndexed(cmd, count, copies, first, 0, id);
-            });
+        const DrawSources sources{.triangles = geometry.indices.buffer};
+        SceneRecorder<> to(geometry.owner, cmd, sources);
+        passes::record(to, {.draws = plan.ranges, .runs = geometry.runs}, plan.draws, [&](unsigned material, bool) {
+            return surface(casters, layout, geometry, geometry.current(), material, lobes);
+        });
         vkCmdEndRenderPass(cmd);
         constexpr auto use = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         publish(cmd, transferStage, VK_ACCESS_TRANSFER_WRITE_BIT, computeStage, use);

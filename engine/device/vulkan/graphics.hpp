@@ -126,7 +126,7 @@ void beginPass(VkCommandBuffer, VkRenderPass, VkFramebuffer, VkExtent2D, const g
 
 // Stack-local graphics bind tracker scoped strictly to a single render pass or
 // draw loop. Never persist across render passes, subpasses, external callbacks,
-// ClusterDraw::draw, views or frames.
+// views or frames.
 struct DrawBindings {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout set0Layout = VK_NULL_HANDLE;

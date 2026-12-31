@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "draws.hpp"
 #include "geometry.hpp"
 #include "lobes.hpp"
 #include "material.hpp"
@@ -41,8 +42,9 @@ class ClusterPass {
     void shadow(VkCommandBuffer, size_t change);
     void page(size_t change, bool movers);
     void camera(VkCommandBuffer);
-    // Those of the view that page() or camera() began.
+    // Those of the view that page() or camera() began, and the buffers that they read.
     [[nodiscard]] passes::GatheredDraws gathered() const;
+    void lend(DrawSources&) const;
     [[nodiscard]] bool again() const;
     void recover(VkCommandBuffer, const Image& depth);
     void submitted() noexcept;
@@ -66,8 +68,8 @@ class ClusterDraw {
         std::span<const uint8_t> seeing{};
         bool upscale = false;
     };
-    // `ids` are draws that stand for others. See ClusterPass::gathered.
-    void draw(VkCommandBuffer, ClusterPass&, const Geometry&, std::span<const VkDescriptorSet> materials,
-              std::span<const unsigned> ids, Selection);
+    // For the draws that stand for others.
+    [[nodiscard]] rhi::Surface<SceneRecorder<>> surface(ClusterPass&, const Geometry&, std::span<const VkDescriptorSet> materials,
+                                                        unsigned material, const Selection&);
 };
 } // namespace engine::gpu::vk
