@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// check.mjs --refused: a browser that has no memory for a buffer of virtual geometry or of occlusion culling. The page
-// takes the place of the browser: each buffer that a shot asks for is refused once, and then it and all after it.
+// check.mjs --refused: a browser that has no memory for a buffer of virtual geometry or of occlusion culling, or for the
+// images and buffers of a fire. The page takes the place of the browser: each one that a shot asks for is refused once, and
+// then it and all after it.
 // A shot draws a scene that stays or one that grows while it runs. The limits:
 //  - the browser reports no error, so nothing ever uses a refused buffer, and every buffer is asked for in an error scope;
 //  - no frame is without a model or shows it coarse: of its blocks of 8 by 8 pixels at most 0.1% differ by more than 16 codes
@@ -17,6 +18,11 @@
 // A shot that goes on for hundreds of frames counts the frames in which the page asks.
 // After that a run without a refusal has to look like the first one. It has a new pipeline, which asks afresh.
 // Then the device goes while the browser owes an answer. The next frame must fail and nothing may wait for ever.
+//
+// A fire starts again with fewer cells after a refusal, so its pictures differ from those with enough memory. Its limits:
+//  - the browser reports no error, and everything is asked for in an error scope;
+//  - after one refusal the fire burns in the reduced version, and after two there is none. VolumeState::reason says why;
+//  - without a fire every frame shows the scene as a shot that never had one, and it asks no more.
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,6 +34,13 @@ const NOISE = { 'still-on': 2, 'crowd-on': 4, 'near-on': 0, 'more-on': 4 };
 const REASON = 'too little free memory';
 const PAUSE = 300; // MemoryWait::pause in engine/device/passes/visibility.hpp
 const ANSWER = 8; // Frames that a browser may take to say no. What it asks for within them belongs to one attempt.
+const BUFFERS = { createBuffer: ['Virtual geometry', 'Depth bounds', 'Occlusion culling', 'Readback'] };
+// The cells of a fire, what it counts, its layer and the scene behind its heat.
+const FIRE = {
+  createBuffer: ['Flame sums', 'Flame light', 'Sparks'],
+  createTexture: ['Gas flow', 'Gas', 'Gas pressure', 'Light on smoke', 'Solids in gas', 'Depth of the smoke layer', 'Smoke layer', 'Bend of the smoke layer', 'Scene behind the heat'],
+};
+const NO_CELLS = 'The browser has no graphics memory left for more cells'; // engine/device/webgpu/transport.cpp
 const LONG = {
   clusters: { still: ['still', ...Array(10).fill('still-on')], edit: ['crowd'], edited: 10 },
   culling: { still: ['plain-walk', ...Array(60).fill('plain-further')] },
@@ -39,9 +52,9 @@ const CASES = {
   bodies: [[['near'], ['near-levels'], 'near-on'], [['more'], ['more-levels'], 'more-on']],
 };
 
-// Runs in the page before its own script.
-function hook() {
-  const make = GPUDevice.prototype.createBuffer, destroy = GPUBuffer.prototype.destroy, owned = new WeakMap(), push = GPUDevice.prototype.pushErrorScope, pop = GPUDevice.prototype.popErrorScope, scopes = [];
+// Runs in the page before its own script. `watched` has the labels to refuse for each function that makes something.
+function hook(watched) {
+  const destroy = GPUBuffer.prototype.destroy, owned = new WeakMap(), push = GPUDevice.prototype.pushErrorScope, pop = GPUDevice.prototype.popErrorScope, scopes = [];
   const small = Object.assign(document.createElement('canvas'), { width: 960, height: 540 }).getContext('2d', { willReadFrequently: true });
   window.asks = [], window.frames = [], window.plan = { from: 0, to: 0 }, window.held = { bytes: 0 };
   GPUBuffer.prototype.destroy = function () {
@@ -55,23 +68,26 @@ function hook() {
     const scope = scopes.pop();
     return pop.call(this).then((error) => error ?? (scope?.refused ? new GPUOutOfMemoryError('Refused by the check') : null));
   };
-  GPUDevice.prototype.createBuffer = function (desc) {
-    if (!['Virtual geometry', 'Depth bounds', 'Occlusion culling', 'Readback'].includes(desc.label)) return make.call(this, desc);
-    const scope = scopes.findLast((one) => one.kind === 'out-of-memory'), nth = window.asks.length + 1, refused = nth >= window.plan.from && nth <= window.plan.to;
-    window.asks.push({ label: desc.label, size: desc.size, frame: window.frames.length, refused, scoped: Boolean(scope) });
-    if (nth === window.plan.lose) queueMicrotask(() => this.destroy()); // After this frame has asked.
-    if (!refused) {
-      const made = make.call(this, desc);
-      if (desc.label === 'Virtual geometry') owned.set(made, { held: window.held, size: desc.size }), window.held.bytes += desc.size;
-      return made;
-    }
-    if (scope) scope.refused = true;
-    else window.errors.push(`Nobody asks whether there is memory for ${desc.size} bytes of ${desc.label}`);
-    push.call(this, 'validation');
-    const bad = make.call(this, { ...desc, size: 2 ** 40 }); // A use of it is an error, as of one that the browser refused.
-    void pop.call(this);
-    return bad;
-  };
+  for (const [create, labels] of Object.entries(watched)) {
+    const make = GPUDevice.prototype[create], images = create === 'createTexture';
+    GPUDevice.prototype[create] = function (desc) {
+      if (!labels.includes(desc.label)) return make.call(this, desc);
+      const scope = scopes.findLast((one) => one.kind === 'out-of-memory'), nth = window.asks.length + 1, refused = nth >= window.plan.from && nth <= window.plan.to;
+      window.asks.push({ label: desc.label, size: images ? [desc.size.width, desc.size.height, desc.size.depthOrArrayLayers].join(' x ') : desc.size, frame: window.frames.length, refused, scoped: Boolean(scope) });
+      if (nth === window.plan.lose) queueMicrotask(() => this.destroy()); // After this frame has asked.
+      if (!refused) {
+        const made = make.call(this, desc);
+        if (desc.label === 'Virtual geometry') owned.set(made, { held: window.held, size: desc.size }), window.held.bytes += desc.size;
+        return made;
+      }
+      if (scope) scope.refused = true;
+      else window.errors.push(`Nobody asks whether there is memory for ${desc.label}`);
+      push.call(this, 'validation');
+      const bad = make.call(this, { ...desc, size: images ? { width: 2 ** 30 } : 2 ** 40 }); // A use of it is an error, as of one that the browser refused.
+      void pop.call(this);
+      return bad;
+    };
+  }
   // The mean colours of the blocks of a frame, in the task that drew it.
   window.frameDrawn = (canvas) => {
     small.drawImage(canvas, 0, 0, 960, 540);
@@ -79,7 +95,8 @@ function hook() {
     for (let y = 0; y < 536; ++y) for (let x = 0; x < 960; ++x) for (let k = 0; k < 3; ++k) sums[3 * (120 * (y >> 3) + (x >> 3)) + k] += data[4 * (960 * y + x) + k];
     window.frames.push(sums.map((sum) => sum / 64));
   };
-  // Draws shots one after the other. `like` names kept runs. A block counts if it differs from all of them.
+  // Draws shots one after the other. `like` names kept runs. A block counts if it differs from all of them. After the last frame
+  // of a kept run that one stands for the rest.
   const kept = {};
   window.run = async (shots, plan, like, keep) => {
     window.asks = [], window.frames = [], window.plan = plan, window.held = { bytes: 0 };
@@ -90,7 +107,7 @@ function hook() {
     for (const [i, frame] of window.frames.entries()) {
       let over = 0;
       for (let b = 0; b < frame.length; b += 3)
-        over += like.every((name) => [0, 1, 2].some((k) => Math.abs(frame[b + k] - kept[name][i][b + k]) > 16)) ? 1 : 0;
+        over += like.every((name) => [0, 1, 2].some((k) => Math.abs(frame[b + k] - (kept[name][i] ?? kept[name].at(-1))[b + k]) > 16)) ? 1 : 0;
       const share = (300 * over) / frame.length;
       if (share > worst.share) Object.assign(worst, { share, frame: i });
     }
@@ -131,7 +148,7 @@ async function attempts(page, shots, names) {
 }
 async function rests(open, browser, kind, failures) {
   const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
-  await page.addInitScript(hook);
+  await page.addInitScript(hook, BUFFERS);
   await open(page, kind === 'bodies' ? '' : `?${kind}`);
   await page.evaluate(() => window.ready);
   const { shots } = JSON.parse(await page.evaluate(() => window.shotLog())), { still, edit, edited } = LONG[kind];
@@ -148,9 +165,55 @@ async function rests(open, browser, kind, failures) {
   await page.close();
 }
 
+// Glass before a fire with heat, and the same without the fire.
+async function fires(open, browser, out, failures) {
+  const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+  await page.addInitScript(hook, FIRE);
+  await open(page, '?clusters');
+  await page.evaluate(() => window.ready);
+  const { shots } = JSON.parse(await page.evaluate(() => window.shotLog()));
+  const draw = async (name, plan, like, keep) => {
+    const run = await page.evaluate(([shot, plan, like, keep]) => window.run([shot], plan, like, keep), [shots.indexOf(name), plan, like, keep]);
+    const picture = await page.locator('#view').screenshot(), { fire } = JSON.parse(await page.evaluate(() => window.shotLog())).states[name];
+    return { ...run, picture, fire };
+  };
+  const never = { from: 0, to: 0 }, none = await draw('smoke-none', never, [], 'none'), whole = await draw('smoke-levels', never, ['none']);
+  for (const [name, { picture }] of Object.entries({ none, whole })) writeFileSync(join(out, `smoke-${name}.png`), picture);
+  const burns = (run) => blocks(run.picture, none.picture).most > 8; // Codes. The heart of the flame has 74 of them, and 19 in the reduced version, which has only 4096 cells here.
+  const report = (name, run, technique) => {
+    const { fire, asks, count, worst, threw, errors } = run, wrong = [], lit = technique !== 'off';
+    if (threw || errors.length) wrong.push(`errors: ${threw || errors[0]}`);
+    if (asks.some((one) => !one.scoped)) wrong.push(`nobody asks whether there is memory for ${asks.find((one) => !one.scoped).label}`);
+    if (fire?.technique !== technique || fire.reason !== (technique === 'full' ? '' : NO_CELLS) || fire.waiting) wrong.push(`state: ${JSON.stringify(fire)}`);
+    if (burns(run) !== lit) wrong.push(lit ? 'the fire is not there' : 'a fire is there');
+    if (!lit && worst.share > .1) wrong.push(`frame ${worst.frame} strays from the scene without a fire in ${worst.share.toFixed(1)}% of its blocks`);
+    if (asks.length > 2 * whole.asks.length) wrong.push(`asks ${asks.length} times`);
+    console.log(`${wrong.length ? 'WRONG ' : ''}a fire, ${name}: ${JSON.stringify(fire)}, ${asks.length} asked, ${count} frames, ${worst.share.toFixed(2)}% differ from no fire`);
+    if (wrong.length) failures.push(`a fire, ${name}: ${wrong.join('. ')}`), writeFileSync(join(out, `smoke-${name.replace(/[^a-z0-9]+/gi, '-')}.png`), run.picture);
+  };
+  if (none.asks.length || none.errors.length || none.threw) failures.push(`without a fire: ${none.asks.length} asked, ${none.threw} ${none.errors}`);
+  report('with enough memory', whole, 'full');
+  for (const label of Object.values(FIRE).flat()) if (!whole.asks.some((one) => one.label === label)) failures.push(`a fire never asks for ${label}`);
+  for (const all of [false, true]) for (const [i, { label }] of whole.asks.entries())
+    report(`${label} (${i + 1})${all ? ' and all after it' : ''} refused`, await draw('smoke-levels', { from: i + 1, to: all ? Infinity : i + 1 }, ['none']), all ? 'off' : 'reduced');
+  report('with enough memory again', await draw('smoke-levels', never, ['none']), 'full');
+  const lost = await page.evaluate(([shot]) => window.run([shot], { from: 0, to: 0, lose: 1 }, []), [shots.indexOf('smoke-levels')]);
+  console.log(`a fire, lost with the first request: ${lost.count} frames, ${lost.threw}`);
+  if (!lost.threw || lost.count > 10) failures.push(`a fire on a lost device: ${lost.count} frames, ${lost.threw || 'no error'}`);
+  await page.close();
+}
+
 export async function check(serve, players, out, only) {
   mkdirSync(out);
   const failures = [];
+  if (!only || only === 'smoke') {
+    const { browser, open, close } = await serve(players[0]);
+    try {
+      await fires(open, browser, out, failures);
+    } finally {
+      await close();
+    }
+  }
   for (const [kind, cases] of Object.entries(CASES).filter(([kind]) => !only || only === 'rests' || kind === only)) {
     const { browser, open, close } = await serve(players[kind === 'bodies' ? 1 : 0]);
     try {
@@ -161,7 +224,7 @@ export async function check(serve, players, out, only) {
         const visit = async () => { // After an error the page is of no more use.
           await page?.close();
           page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
-          await page.addInitScript(hook);
+          await page.addInitScript(hook, BUFFERS);
           await open(page, kind === 'bodies' ? '' : `?${kind}`);
           await page.evaluate(() => window.ready);
           ({ shots } = JSON.parse(await page.evaluate(() => window.shotLog())));

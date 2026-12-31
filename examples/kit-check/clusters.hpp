@@ -32,6 +32,7 @@ struct Check {
         bool swings = false; // The camera looks away from such a wall, at four rings side by side, and turns to it in ten frames.
         bool plain = false;  // Behind the wall nothing draws from clusters. The shot ends with the turn.
         bool smoke = false;  // Glass before smoke, which Pipeline::setVolumes draws in between with programs of its own.
+        bool burns = true;   // With it. False leaves the smoke out.
         bool skin = false;   // Skin on the crowns and a clear coat on the rings, with the blur of skin.
         bool air = false;    // Probes, fog, ambient occlusion and a glossy ground that reflects.
         bool sheet = false;  // A solid host surface before the models that shows what is behind it.
@@ -280,7 +281,7 @@ struct Check {
         (void)place->sync(*pipeline);
         const gpu::VolumeSource burner{.a = {.7f, .3f, -5}, .b = {1.2f, .3f, -5}, .radius = .12f, .soot = .5f};
         const gpu::Volume fire{.lower = {.2f, 0, -5.8f}, .upper = {1.8f, 2.4f, -4.2f}, .sources = std::span(&burner, 1), .reset = i == 0};
-        if (look.smoke)
+        if (look.smoke && look.burns)
             pipeline->setVolumes(std::span(&fire, 1), 1. / 30);
         // Faster by 0.2 m in each frame. A sudden step would count as a cut, and after one nothing is held back.
         const float round = float(std::clamp(i - 31, 0, 8));
@@ -329,6 +330,10 @@ struct Check {
              << R"(,"waiting":)" << s.waiting << R"(,"failed":)" << s.failed << R"(,"error":")" << s.error << '"' << R"(,"smoke":)" << pipeline->volumeState().drawn << R"(,"missing":)" << s.missing << R"(,"full":)" << (s.full ? "true" : "false") << R"(,"without":)" << without
              << R"(,"skipped":)" << gpu::clusters::Second::skipped << R"(,"skippedLater":)" << gpu::clusters::Second::skipped - atJump << R"(,"rested":)" << (rested ? "true" : "false")
              << R"(,"culling":")" << pipeline->occlusionCulling(target ? 0 : UINT32_MAX).reason << R"("})";
+        const auto fire = pipeline->volumeState();
+        text.seekp(-1, std::ios::end); // Before the bracket.
+        text << R"(,"fire":{"technique":")" << (fire.technique == gpu::VolumeTechnique::full ? "full" : fire.technique == gpu::VolumeTechnique::reduced ? "reduced" : "off")
+             << R"(","reason":")" << fire.reason << R"(","waiting":)" << fire.waiting << "}}";
         const auto& images = place->images();
         text.seekp(-1, std::ios::end); // Before the bracket.
         text << R"(,"images":{"images":)" << images.images << R"(,"waiting":)" << images.waiting << R"(,"failed":)" << images.failed << R"(,"used":)" << images.used
@@ -387,6 +392,7 @@ struct Check {
         goOn();
         shot("crowd-start", {.rings = 9000, .comes = 0});
         shot("crowd-levels", {.most = 0, .rings = 9000}); // For refused.mjs.
+        shot("smoke-none", {.most = 0, .smoke = true, .burns = false}); // For refused.mjs too.
         shot("no-pages", {.pages = false});
         shot("target", {.target = true});
         shot("beside", {.beside = 1});

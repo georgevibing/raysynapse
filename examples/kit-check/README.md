@@ -422,11 +422,13 @@ A board with images of 1,024 texels is drawn from its pack, from a file, from a 
 
 `check.mjs --refused` takes the place of a browser that has no memory for a buffer of virtual geometry or of [occlusion culling](../../docs/culling.md). It counts the buffers that a shot asks for and draws the shot again for each of them. That one is refused, and then that one and all after it. The shots are a scene that stays, one that 9,000 objects and a new model join while it draws, a walk without virtual geometry, a window that somebody drags to a larger size, one body, and 40 more that come while it moves. Before that three runs of up to 700 frames get no memory at all and count the frames in which the page asks: once, then after 300 frames each, and at once when models join.
 
+Then it refuses the images and buffers of a [fire](../../docs/volumes.md#when-it-fails) behind glass in the same way. After one refusal the fire burns in the reduced version, after two the scene looks as if there was none. The reason names the memory each time.
+
 ```sh
 node examples/kit-check/check.mjs --refused out/kit-check-web/player out/kit-check-web/bodies-player out/refused
 ```
 
-All of it takes several minutes. Add `clusters`, `culling` or `bodies` for one kind of shot, or `rests` for the long runs alone.
+All of it takes several minutes. Add `smoke`, `clusters`, `culling` or `bodies` for one kind of shot, or `rests` for the long runs alone.
 
 Any browser error fails the check. Using a refused buffer causes one. Every frame must show the models as the simpler versions do, and none may be coarser. For the growing crowd the run with enough memory must itself stay close to the detail levels in every frame. At the end `reason` must name the memory, unless the picture is the same as without the refusal. A shot that got its memory after all first cuts and draws 64 frames more, so that no colour from before is left. Only one code of difference is allowed, in at most twice as many pixels as differed between runs with enough memory. A run without a refusal follows, and has to look like the first. No size may be asked for more than twice as often as without one. At the end the device goes twice while an answer is on its way. The next frame must then fail, and nothing may wait for ever.
 
