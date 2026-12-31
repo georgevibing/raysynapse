@@ -149,9 +149,7 @@ Buffer::Buffer(Context& context, VkDeviceSize bytes, VkBufferUsageFlags usage, P
     VkMemoryPropertyFlags required = 0, preferred = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     if (placement == Placement::mapped) {
         required = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-        preferred = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        if (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT)
-            preferred |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        preferred = mappedPreference(usage);
     }
     const auto type = types.select(requirements.memoryTypeBits, required, preferred);
     const auto local = placement == Placement::mapped

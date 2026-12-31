@@ -881,7 +881,9 @@ class EffectContext {
   private:
     [[nodiscard]] Buffer fresh(const rhi::BufferDesc& desc) {
         gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
-        const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+        // Nothing is copied into what the processor writes, and the memory of a mapped buffer goes by that.
+        const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                       (desc.written ? 0 : VK_BUFFER_USAGE_TRANSFER_DST_BIT) |
                                        (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0) |
                                        (desc.numbers ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0) |
                                        (desc.indices ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0) |

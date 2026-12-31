@@ -171,6 +171,17 @@ void geometryMemory() {
     require(choose(VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0 &&
                 choose(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0,
             "Changed the readback heap");
+    // What the processor writes for each frame: object boxes, their numbers, commands. A copy may read it.
+    constexpr VkBufferUsageFlags written = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    require(choose(written) == 2 && choose(written | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) == 2,
+            "The graphics card fetches what the processor wrote from the memory of the computer");
+    constexpr VkBufferUsageFlags block = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    constexpr auto cached = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    require((gpu::vk::mappedPreference(VK_BUFFER_USAGE_TRANSFER_DST_BIT) & cached) &&
+                !(gpu::vk::mappedPreference(block) & cached) && !(gpu::vk::mappedPreference(vertex) & cached) &&
+                !(gpu::vk::mappedPreference(written) & cached),
+            "Only what comes back to the processor belongs in cached memory");
     require(choose(vertex, 3) == 0 && choose(vertex, 7, 4097) == 0, "Ignored memory mask or capacity");
     memory.memoryTypes[2].propertyFlags |= VK_MEMORY_PROPERTY_PROTECTED_BIT;
     require(choose(vertex) == 0, "Mapped protected memory");
