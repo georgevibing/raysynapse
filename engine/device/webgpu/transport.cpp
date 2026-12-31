@@ -2360,12 +2360,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const bool mirrored = reflections && packet.mirror.index != UINT32_MAX, joined = mirrored && reflection->frontRow;
         wgpu::BindGroup shading = shown && !reflections ? cachedGroup(fieldGroups[outputSlot][readIndex], {}, {}) : sun.shading;
         wgpu::BindGroup bindings; // Instead of `shading`, for what draws in front of the solid scene.
-        // The program of a whole surface. Asked for only where it draws, so that nothing compiles in vain.
-        const auto solid = [&](std::span<const unsigned> ids, int shader = -1) -> const Sides& {
-            auto& of = *look(inspect ? Look::layers : Look::whole, shader);
-            const auto* const version = of.brief ? brief(of, parts, ids) : nullptr;
-            return version ? *version : of.whole;
-        };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         const bool cloudy = opened && pictured && openSky->marched();
         bool solidStep = false; // The camera shades its solid surfaces. A mirrored view before that keeps the whole programs.

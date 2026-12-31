@@ -23,7 +23,7 @@ struct Blending {
     bool halves = false;   // Quality::separateCoverage: the other half of the samples follows.
 };
 
-// Blended surfaces in their order, into a place that is open. The adapter asks for none that this frame does not draw.
+// Blended surfaces in their order, into a place that is open. `how` says which programs besides Look::blended this view has.
 template<HasPrograms View>
 void blended(View& view, typename View::Recorder& to, const Shaders& shaders, Draws ids, std::span<const render::Instance> instances,
              const Blending& how, FrameStats::Pass* counts) {
@@ -74,7 +74,8 @@ struct Front {
 template<SceneView View, class Reads, class Copied, class Copy, class Gas, class Moved>
 void front(View& view, const Front& of, Reads&& reads, Copied&& copied, Copy&& copy, Gas&& gas, Moved&& moved) {
     transparency::Sequence order(of.copies, of.held);
-    const bool depth = of.keepsDepth || of.smoke || order.twice; // Smoke and the second copy read it.
+    // Smoke and the second copy read it. So does what blends in another place than glass, because it opens a pass of its own.
+    const bool depth = of.keepsDepth || of.smoke || order.twice || (of.copies.first && of.place != rhi::Place::camera);
     const auto open = [&](const char* label, rhi::Place place) -> typename View::Recorder& {
         return view.open({.label = label, .place = place, .colour = {true, true}, .depth = {true, depth}});
     };

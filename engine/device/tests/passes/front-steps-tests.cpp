@@ -175,6 +175,11 @@ void looksBehind() {
     require(alone.events == "DSF" && alone.behind.at(1) == steps::Behind{.light = true}, "What blends asks for no distance here");
     require(!alone.opened[0].depth.after, "After the only copy nobody reads the depth");
     require(record(world, {.blended = {blendedGlass}}).events == "CS", "Blended glass needs the copy too");
+
+    const auto apart = record(world, {.opaque = {glass}, .blended = {blend}, .place = Place::masks});
+    require(apart.events == "CSS" && apart.opened[1].place == Place::masks, "With an upscaler glass draws apart from what blends");
+    require(apart.opened[0].depth.after, "What blends in another place reads the depth of the glass");
+    require(!record(world, {.opaque = {glass}, .blended = {blend}}).opened[0].depth.after, "In one place it stays open");
 }
 
 void smoke() {
