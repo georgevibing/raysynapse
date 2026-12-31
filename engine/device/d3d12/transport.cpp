@@ -14,6 +14,7 @@
 #include "../passes/view-images.hpp"
 #include "../passes/view-plan.hpp"
 #include "../passes/depth-steps.hpp"
+#include "../passes/effect-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/scene-table.hpp"
 #include "../passes/sky.hpp"
@@ -1812,7 +1813,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (skyLit) {
             constexpr auto copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
             loans.sky = Lent{{&openSky.shares()}, copy, copy};
-            loans.skyAt = OpenSkyPass::FOG;
+            loans.skyAt = passes::sky::shares::fog;
         }
         EffectContext::Recorder recorder(list, *effectContext);
         fog.record(recorder, fog.prepare(*effectContext, slot, wanted, loans, pending), loans);
@@ -1834,7 +1835,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         if (clouds)
             loans.clouds = EffectContext::Source{clouds};
         if (skyLit)
-            loans.around = EffectContext::Source{&openSky.shares(), DXGI_FORMAT_UNKNOWN, OpenSkyPass::EVERYWHERE};
+            loans.around = EffectContext::Source{&openSky.shares(), DXGI_FORMAT_UNKNOWN, passes::sky::shares::everywhere};
         return loans;
     }
 
@@ -2395,6 +2396,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             case Loan::colour: return picture(HDR, drawing ? DRAWING : READ);
             case Loan::motion: return picture(MOTION, drawing ? DRAWING : READ);
             case Loan::light: return {{localData()}, EffectContext::RESTS, written ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS};
+            case Loan::sky: return opened ? EffectContext::Lent{{&openSky.shares()}, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE} : EffectContext::Lent{};
+            case Loan::clouds: return {{shade}, compute, compute};
+            case Loan::clearSky: return {{noClouds.resource}, compute, compute};
             case Loan::history: break;
             }
             // FSR writes its picture only after the reflections have read the one before.
@@ -2500,19 +2504,15 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     return false;
                 break;
             case fo::lights: {
-                using Source = d3d12::EffectContext::Source;
-                const Source shares = opened ? Source{&openSky.shares()} : Source{};
-                passes::lighting::LightBuffer<d3d12::EffectContext>::Extras extras{
-                    .sky = opened ? &shares : nullptr, .skyScale = frame.reserved[0].w, .clouds = shade != nullptr};
+                rhi::Piece<EffectContext> pages{};
                 if (shadowDepth) {
-                    extras.pages = {.at = render::lights::MAX_BYTES, .bytes = std::as_bytes(std::span(packet.shadowWords))};
+                    pages = {.at = render::lights::MAX_BYTES, .bytes = std::as_bytes(std::span(packet.shadowWords))};
                     const Mapping data(*pageStage.Get());
                     pageWork.constants<detail::PageFrame>(frame.temporal.z, frame.eyeTime.w, [&](size_t change, const detail::PageFrame& constant) {
                         std::memcpy(data.data() + change * sizeof(constant), &constant, sizeof(constant));
                     });
                 }
-                d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                lightBuffer.record(*effectContext, recorder, packet, pointsBegin, extras);
+                passes::scene::lights(sceneView, lightBuffer, packet, pointsBegin, frame.reserved[0].w, pages);
                 break;
             }
             case fo::smoke:
@@ -2587,7 +2587,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             case fo::air:
                 if (states.fogVolume) {
                     EffectContext::Recorder recorder(list, *effectContext);
-                    const EffectContext::Source light{opened ? &openSky.shares() : nullptr, DXGI_FORMAT_UNKNOWN, OpenSkyPass::EVERYWHERE};
+                    const EffectContext::Source light{opened ? &openSky.shares() : nullptr, DXGI_FORMAT_UNKNOWN, passes::sky::shares::everywhere};
                     if (air.begin(*effectContext, airs, fogged)) // A table would hold on to the old volume.
                         fog.unbind(), openSky.unbindAir(), falling.unbind(), volumes.unbind();
                     bindings.view(states.fogVolume, airAddress());

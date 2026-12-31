@@ -45,6 +45,7 @@
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
 #include "../passes/depth-steps.hpp"
+#include "../passes/effect-steps.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/capture-steps.hpp"
@@ -1504,7 +1505,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             fogLoans.pageTable = effect.source(p.pages->table(flight)), fogLoans.pageDepth = {{.view = layers, .serial = serial}};
         }
         if (airPlan.clear)
-            fogLoans.sky = EffectContext::Lent{effect.source(*media.shares)}, fogLoans.skyAt = OpenSkyPass::FOG;
+            fogLoans.sky = EffectContext::Lent{effect.source(*media.shares)}, fogLoans.skyAt = passes::sky::shares::fog;
         fogSteps = p.fog.prepare(effect, view, passes::view::fogOf(packet, effects, frame, airView), fogLoans, fogWork);
     } else if (p.fog.ready())
         p.fog.disable(view, fogWork);
@@ -1522,7 +1523,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (media.shadow)
             loans.clouds = effect.source(*media.shadow);
         if (media.shares)
-            loans.around = effect.part(effect.source(*media.shares), OpenSkyPass::EVERYWHERE, 12);
+            loans.around = effect.part(effect.source(*media.shares), passes::sky::shares::everywhere, 12);
         return loans;
     };
     const bool smoke = p.smoke.any();
@@ -1675,6 +1676,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         case Loan::colour: return {effect.source(camera.scene.a)};
         case Loan::motion: return {effect.source(camera.scene.b)};
         case Loan::light: return {effect.source(*lights), written};
+        case Loan::sky: return {media.shares ? effect.source(*media.shares) : EffectContext::Source{}};
+        case Loan::clouds: return {media.shadow ? effect.source(*media.shadow) : EffectContext::Source{}};
+        case Loan::clearSky: return {p.clearSky.buffer ? effect.source(p.clearSky) : EffectContext::Source{}};
         case Loan::history: break;
         }
         // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
@@ -1735,15 +1739,10 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.timing.pass("Sky light");
             opened->encode(cmd);
             break;
-        case fo::lights: {
-            p.timing.pass("Light uploads");
-            auto& effect = p.shared();
-            EffectContext::Recorder recorder(cmd);
-            const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
-            p.lightBuffer.record(effect, recorder, packet, lights->size,
-                                 {.sky = media.shares ? &shares : nullptr, .skyScale = frame.reserved[0].w, .clouds = media.shadow && p.clearSky.buffer});
+        case fo::lights:
+            p.timing.pass("Light uploads"); // The copies have no pass of their own.
+            passes::scene::lights(sceneView, p.lightBuffer, packet, lights->size, frame.reserved[0].w);
             break;
-        }
         case fo::smoke:
             if (!p.smoke.jobs.empty()) {
                 if (p.volumes.advances())
@@ -1874,7 +1873,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                           });
                 if (airPlan.sharing()) {
                     const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
-                    const auto everywhere = effect.part(shares, OpenSkyPass::EVERYWHERE, 16);
+                    const auto everywhere = effect.part(shares, passes::sky::shares::everywhere, 16);
                     p.falling.share(effect, p.air, view, airView.table, airPlan.work, media.shares ? &everywhere : nullptr, roof);
                 }
                 p.air.record(effect, recorder);

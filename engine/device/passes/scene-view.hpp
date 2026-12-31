@@ -52,12 +52,18 @@ concept JoinsPlaces = SceneView<View> && requires(View& view, rhi::Place place) 
 
 // What the view has and an effect reads. An adapter knows in which state it rests at this step.
 enum class Image : std::uint8_t {
-    depth,  // Of the camera, like the next two.
+    depth,   // Of the camera, like the next two.
     colour,
     motion,
-    light,  // The light buffer: lamps, probes, and what light points and contact shadows write behind them.
-    history // The last picture of this view, or one without light.
+    light,   // The light buffer: lamps, probes, and what light points and contact shadows write behind them.
+    history, // The last picture of this view, or one without light.
+    // These are empty in a frame or a game that has none, see given().
+    sky,     // What an open sky gives to surfaces, see sky::shares.
+    clouds,  // What they leave of the sun.
+    clearSky // The same without clouds, for bounce light that knows them.
 };
+template<class Lent>
+[[nodiscard]] bool given(const Lent& lent) { return !(lent.source == decltype(lent.source){}); }
 
 // A view whose effects run on the same commands as its draws.
 template<class View>

@@ -94,6 +94,7 @@ const owners = new Map([
   ['engine/device/passes/scene-view.hpp', 'Scene draws'],
   ['engine/device/passes/scene-steps.hpp', 'Scene draws'],
   ['engine/device/passes/depth-steps.hpp', 'Scene draws'],
+  ['engine/device/passes/effect-steps.hpp', 'Scene draws'],
   ['engine/device/passes/scene-programs.hpp', 'Programs of the scene'],
   ['engine/device/passes/scene-table.hpp', 'Scene table'],
   ['engine/device/passes/output.hpp', 'Output'],

@@ -23,8 +23,6 @@ namespace engine::webgpu {
 struct OpenSkyPart {
     using Inputs = gpu::detail::SkyWork::Inputs;
     using CloudInputs = gpu::upscaling::CloudInputs<EffectContext::Source, EffectContext::Source>;
-    // Where shares() has the light from everywhere: in the unit of the scene, plain and for fog.
-    static constexpr std::uint64_t EVERYWHERE = 64, FOG = 80;
 
     virtual ~OpenSkyPart() = default;
     virtual void lost() noexcept = 0;

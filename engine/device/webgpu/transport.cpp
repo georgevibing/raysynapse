@@ -34,6 +34,7 @@
 #include "next-window.hpp"
 #include "scene-programs.hpp"
 #include "../passes/depth-steps.hpp"
+#include "../passes/effect-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/capture-steps.hpp"
 #include "parts.hpp"
@@ -2396,6 +2397,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case Loan::colour: return {{.view = images.hdr.view}};
             case Loan::motion: return {{.view = images.motion.view}};
             case Loan::light: return {{.buffer = localData()}};
+            case Loan::sky: return {{.buffer = opened ? openSky->shares() : wgpu::Buffer{}}};
+            case Loan::clouds: return {{.buffer = shade}}; // The map goes away some time after the clouds.
+            case Loan::clearSky: return {{.buffer = noClouds}};
             case Loan::history: break;
             }
             const auto& past = images.history[1 - images.write];
@@ -2501,15 +2505,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 if (fsr && !upPart->take(openSky->cloudInputs()))
                     return false;
                 break;
-            case fo::lights: {
-                const webgpu::EffectContext::Source shares{.buffer = opened ? openSky->shares() : wgpu::Buffer{}};
-                webgpu::EffectContext::Recorder recorder(encoder);
-                lightBuffer.record(shared(), recorder, packet, pointsBegin,
-                                   {.sky = opened ? &shares : nullptr, .skyScale = uniforms.reserved[0].w, .clouds = noClouds && shade});
+            case fo::lights:
+                passes::scene::lights(sceneView, lightBuffer, packet, pointsBegin, uniforms.reserved[0].w);
                 if (noClouds)
                     cloudsOnBounce = shade ? shade : noClouds; // The map goes away some time after the clouds.
                 break;
-            }
             case fo::smoke:
                 // The images of the clouds cannot do without memory. The smoke can, so it asks after them.
                 passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
@@ -2524,7 +2524,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     if (shade)
                         smokeLoans.clouds = Source{.buffer = shade};
                     if (opened)
-                        smokeLoans.around = Source{.buffer = openSky->shares(), .offset = webgpu::OpenSkyPart::EVERYWHERE};
+                        smokeLoans.around = Source{.buffer = openSky->shares(), .offset = passes::sky::shares::everywhere};
                     webgpu::EffectContext::Recorder recorder(encoder);
                     volumes.step(shared(), recorder, outputSlot, smoke, *packet.volumes, smokeLoans, gasWork);
                 }
@@ -2572,7 +2572,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                              {uniforms.temporal.z, uniforms.eyeTime.w}, std::cref(draws));
                     }
                     if (airPlan.sharing()) {
-                        const webgpu::EffectContext::Source light{.buffer = opened ? openSky->shares() : wgpu::Buffer{}, .offset = webgpu::OpenSkyPart::EVERYWHERE};
+                        const webgpu::EffectContext::Source light{.buffer = opened ? openSky->shares() : wgpu::Buffer{}, .offset = passes::sky::shares::everywhere};
                         falling->share(shared(), air, outputSlot, airs, airPlan.work, opened ? &light : nullptr, roof);
                     }
                     air.record(shared(), recorder);
@@ -2585,7 +2585,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     if (pageTable)
                         loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
                     if (opened)
-                        loans.sky = webgpu::EffectContext::Lent{{.buffer = openSky->shares()}}, loans.skyAt = webgpu::OpenSkyPart::FOG;
+                        loans.sky = webgpu::EffectContext::Lent{{.buffer = openSky->shares()}}, loans.skyAt = passes::sky::shares::fog;
                     webgpu::EffectContext::Recorder recorder(encoder);
                     fog.record(recorder, fog.prepare(*effectContext, outputSlot, passes::view::fogOf(packet, effects, uniforms, airView), loans, fogWork), loans);
                 } else if (fog.ready())
