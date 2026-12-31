@@ -327,6 +327,8 @@ void Pages::Recording::finish() {
 }
 
 // passes::scene::DrawsPages. Each layer has a layout of its own, and all of them rest as what shaders read.
+// This is no vk::SceneView. That one times its passes with the timer of the frame, which a Worker must not touch. A layer
+// also changes its layout around its pass, finds its constants by an offset and shares the surfaces of all layers.
 struct Pages::Layers {
     using Recorder = SceneRecorder<>;
     using Programs = const SceneLook; // Of every shader.

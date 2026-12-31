@@ -7,6 +7,7 @@
 #include "scene-pass.hpp"
 #include "timing.hpp"
 #include <optional>
+#include <variant>
 
 namespace engine::webgpu {
 
@@ -26,8 +27,9 @@ struct ScenePlace {
 };
 
 // passes::scene::SceneView. `Places` gives the ScenePlace of an opening, once for each opening. `Looks` gives the programs of a
-// run of draws, once for each list. Without `sides` nothing draws. `Lends` is passes::scene::Lends.
-template<class Places, class Looks, class Lends>
+// run of draws, once for each list. Without `sides` nothing draws. `Lends` is passes::scene::Lends, or nothing for a view
+// without effects.
+template<class Places, class Looks, class Lends = std::monostate>
 class SceneView : public Lends {
   public:
     using Recorder = SceneRecorder;
@@ -37,7 +39,7 @@ class SceneView : public Lends {
         const wgpu::CommandEncoder& encoder;
     };
 
-    SceneView(const Frame& frame, const gpu::passes::SceneDraws& draws, Places at, Looks of, const Lends& lends)
+    SceneView(const Frame& frame, const gpu::passes::SceneDraws& draws, Places at, Looks of, const Lends& lends = {})
         : Lends(lends), from(frame), list(draws), places(std::move(at)), looks(std::move(of)) {}
 
     Recorder& open(const gpu::rhi::Opening& opening) {

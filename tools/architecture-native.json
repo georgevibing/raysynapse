@@ -135,7 +135,6 @@
   },
   "engine/device/d3d12/page-view.hpp": {
     "PageView::copy": "CopyTextureRegion",
-    "PageView::open": "ClearDepthStencilView OMSetRenderTargets",
     "PageView::turn": "ResourceBarrier"
   },
   "engine/device/d3d12/particles.cpp": {

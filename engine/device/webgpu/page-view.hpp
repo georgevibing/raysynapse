@@ -6,21 +6,19 @@
 
 namespace engine::webgpu {
 
-struct NoEffects {}; // The layers lend nothing.
-
 // passes::scene::DrawsPages, for the layers of `active`. `still` is empty without Quality::movingShadows. `Holes` is that of
 // the step, and `Pick` collects the clusters of a turn.
 template<class Places, class Looks, class Holes, class Pick>
-class PageView : public SceneView<Places, Looks, NoEffects> {
+class PageView : public SceneView<Places, Looks> {
   public:
-    using View = SceneView<Places, Looks, NoEffects>;
+    using View = SceneView<Places, Looks>;
     struct Pool {
         const Image &active, &still;
         unsigned side;
     };
 
     PageView(const typename View::Frame& frame, const gpu::passes::SceneDraws& draws, const Pool& images, Places at, Looks of, Holes cut, Pick some)
-        : View(frame, draws, std::move(at), std::move(of), {}), encoder(frame.encoder), pool(images), cutouts(std::move(cut)), collect(std::move(some)) {}
+        : View(frame, draws, std::move(at), std::move(of)), encoder(frame.encoder), pool(images), cutouts(std::move(cut)), collect(std::move(some)) {}
 
     auto holes(const gpu::passes::material::Program& shader, std::span<const unsigned>) const { return cutouts(shader); }
     void pick(unsigned turn) const { collect(turn); }

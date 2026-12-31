@@ -2429,9 +2429,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         [[maybe_unused]] const detail::Holes casterHoles(packet.instances);
         const auto pageView = [&] {
             return d3d12::PageView(
-                {list, drawSources, bindings, geometry, shadowDepth.Get(), shadowStill.Get(), dsv, 2, shadowDepth ? pageStage->GetGPUVirtualAddress() : 0, pageBarriers},
-                {triangles, geometry.instanceRuns, nullptr, nullptr, &gathered},
-                [&](Look look, const mr::Program& program) -> TransportStates::Chosen {
+                {list, drawSources, bindings, geometry}, {triangles, geometry.instanceRuns, nullptr, nullptr, &gathered},
+                {shadowDepth.Get(), shadowStill.Get(), pageBarriers},
+                [&](const rhi::Opening& opening) -> d3d12::ScenePlace {
+                    return {.constants = pageStage->GetGPUVirtualAddress() + opening.change * sizeof(detail::PageFrame), .depth = dsv.cpu(2 + opening.layer), .empty = 0};
+                },
+                [&](Look look, const mr::Program& program, std::span<const unsigned>) -> TransportStates::Chosen {
                     return {look == Look::marks ? primary.states.programs->find(look, {program.shader}) : programs(look, program.shader)};
                 },
                 [&](const TransportStates::Chosen& of, unsigned material, bool collected, auto& bound) { fill(of, material, collected, bound, {}, true); },

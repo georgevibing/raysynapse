@@ -10,6 +10,7 @@
 #include "scene-programs.hpp"
 #include "timing.hpp"
 #include <optional>
+#include <variant>
 
 namespace engine::gpu::d3d12 {
 
@@ -32,8 +33,8 @@ struct ScenePlace {
 
 // passes::scene::SceneView. The frame lends the rest as functions, each asked once for a pass, a list or a material:
 // `Places` gives the ScenePlace of an opening, `Looks` the programs of a run of draws or null, and `Surfaces` fills the
-// surface of a material. `Lends` is passes::scene::Lends.
-template<class Places, class Looks, class Surfaces, class Lends>
+// surface of a material. `Lends` is passes::scene::Lends, or nothing for a view without effects.
+template<class Places, class Looks, class Surfaces, class Lends = std::monostate>
 class SceneView : public Lends {
   public:
     using Recorder = SceneRecorder<>;
@@ -45,7 +46,7 @@ class SceneView : public Lends {
         const Geometry& geometry;
     };
 
-    SceneView(const Frame& frame, const passes::SceneDraws& draws, Places at, Looks of, Surfaces fill, const Lends& lends)
+    SceneView(const Frame& frame, const passes::SceneDraws& draws, Places at, Looks of, Surfaces fill, const Lends& lends = {})
         : Lends(lends), from(frame), list(draws), places(std::move(at)), looks(std::move(of)), surfaces(std::move(fill)) {}
 
     Recorder& open(const rhi::Opening& opening) {
