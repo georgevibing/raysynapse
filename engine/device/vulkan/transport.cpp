@@ -342,52 +342,50 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
 }
 void Pipeline::finishVendorFrame() noexcept {}
 
-void Pipeline::resize(unsigned w, unsigned h) try {
+void Pipeline::resize(unsigned w, unsigned h) {
     if (!w || !h || w > limits().texture || h > limits().texture)
         throw std::invalid_argument("Invalid Vulkan drawable size");
-    impl_->watch.require();
-    if (hdrRequested)
-        impl_->evaluate(impl_->request);
-    if (w == width && h == height)
-        return;
-    impl_->passes->resize({w, h});
-    width = impl_->config.width = w;
-    height = impl_->config.height = h;
-    impl_->lastPicture = 0;
-    reset();
-} catch (const DeviceLost& e) {
-    impl_->watch.stop(e);
+    impl_->run([&] {
+        if (hdrRequested)
+            impl_->evaluate(impl_->request);
+        if (w == width && h == height)
+            return;
+        impl_->passes->resize({w, h});
+        width = impl_->config.width = w;
+        height = impl_->config.height = h;
+        impl_->lastPicture = 0;
+        reset();
+    });
 }
 
-bool Pipeline::switchRaster(bool) try { // Every try waits for the queue.
-    impl_->watch.require();
-    auto& memory = impl_->sampleSwitch;
-    auto* view = direct.upscale.get();
-    if (view)
-        memory.ask({{width, height}, view->edits, targetTries, viewSet});
-    if (!view || !memory.rests()) {
-        impl_->context.wait();
-        impl_->geometry->flush();
-    }
-    return vk::replaceRaster(memory, view, [&] {
-        auto q = impl_->quality;
-        q.shadowResolution = spareRaster->shadowResolution;
-        q.sceneSamples = spareRaster->sceneSamples;
-        q.alternateRaster = activeRaster;
-        auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->farthest, impl_->hiding, impl_->bends, impl_->skins, impl_->config, q, *impl_->geometry,
-                                                          impl_->thin, impl_->pages.get());
-        next->configureOutput(impl_->display);
-        next->configureViews(activeViews);
-        if (!targets.empty())
-            next->setTargets(targets, *impl_->geometry);
-        next->retainLights(*impl_->passes);
-        static_assert(std::is_nothrow_move_assignable_v<Quality>);
-        impl_->passes = std::move(next);
-        impl_->quality = std::move(q);
-        impl_->lastPicture = 0;
+bool Pipeline::switchRaster(bool) { // Every try waits for the queue.
+    return impl_->run([&] {
+        auto& memory = impl_->sampleSwitch;
+        auto* view = direct.upscale.get();
+        if (view)
+            memory.ask({{width, height}, view->edits, targetTries, viewSet});
+        if (!view || !memory.rests()) {
+            impl_->context.wait();
+            impl_->geometry->flush();
+        }
+        return vk::replaceRaster(memory, view, [&] {
+            auto q = impl_->quality;
+            q.shadowResolution = spareRaster->shadowResolution;
+            q.sceneSamples = spareRaster->sceneSamples;
+            q.alternateRaster = activeRaster;
+            auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->farthest, impl_->hiding, impl_->bends, impl_->skins, impl_->config, q, *impl_->geometry,
+                                                              impl_->thin, impl_->pages.get());
+            next->configureOutput(impl_->display);
+            next->configureViews(activeViews);
+            if (!targets.empty())
+                next->setTargets(targets, *impl_->geometry);
+            next->retainLights(*impl_->passes);
+            static_assert(std::is_nothrow_move_assignable_v<Quality>);
+            impl_->passes = std::move(next);
+            impl_->quality = std::move(q);
+            impl_->lastPicture = 0;
+        });
     });
-} catch (const DeviceLost& e) {
-    impl_->watch.stop(e);
 }
 bool Pipeline::selectResidentMaps(bool enabled) {
     auto& g = *impl_->geometry;
@@ -397,13 +395,12 @@ bool Pipeline::selectResidentMaps(bool enabled) {
     return true;
 }
 
-void Pipeline::configureTargets(std::span<const RenderTarget> list) try {
-    impl_->watch.require();
-    std::vector<passes::temporal::UpscalePolicy> fresh(upscaleInitial ? list.size() : 0);
-    impl_->passes->setTargets(list, *impl_->geometry);
-    impl_->targetPolicies.swap(fresh);
-} catch (const DeviceLost& e) {
-    impl_->watch.stop(e);
+void Pipeline::configureTargets(std::span<const RenderTarget> list) {
+    impl_->run([&] {
+        std::vector<passes::temporal::UpscalePolicy> fresh(upscaleInitial ? list.size() : 0);
+        impl_->passes->setTargets(list, *impl_->geometry);
+        impl_->targetPolicies.swap(fresh);
+    });
 }
 std::uint64_t Pipeline::targetStorage(unsigned i) const noexcept {
     if (i >= targets.size())
@@ -423,7 +420,7 @@ bool Pipeline::prepareDetail(unsigned target) {
     // The policy of an upscaling view has asked for the pair already, within its budgets.
     if (upscaleInitial && photometric)
         return impl_->passes->hasDetail(target == UINT32_MAX ? 0 : target + 1);
-    return impl_->watch.run([&] { return impl_->passes->prepareDetail(target); });
+    return impl_->run([&] { return impl_->passes->prepareDetail(target); });
 }
 bool Pipeline::mirrorAvailable(unsigned target) const noexcept {
     return impl_->passes->mirrorAvailable(target);
@@ -551,7 +548,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
 
 #ifdef ENGINE_STUDIO_BENCHMARK
 void Pipeline::benchmarkWait() const {
-    impl_->watch.run([&] {
+    impl_->run([&] {
         if (!impl_->hasPicture())
             throw std::logic_error("Render a Vulkan studio frame before waiting for a benchmark result");
         impl_->context.wait();
@@ -560,7 +557,7 @@ void Pipeline::benchmarkWait() const {
 
 BenchmarkSample Pipeline::benchmarkSample() const {
     benchmarkWait();
-    return impl_->watch.run([&] {
+    return impl_->run([&] {
         auto result = impl_->passes->benchmarkSample();
         result.videoBytes = memory().bytes;
         return result;
@@ -569,7 +566,7 @@ BenchmarkSample Pipeline::benchmarkSample() const {
 #endif
 
 void Pipeline::capture(const std::filesystem::path& path) const {
-    impl_->watch.run([&] {
+    impl_->run([&] {
         if (!impl_->hasPicture())
             throw std::logic_error("Draw a frame before Vulkan capture");
         vk::capture(impl_->context, impl_->passes->display(), path, impl_->display.paperWhite);
@@ -578,7 +575,7 @@ void Pipeline::capture(const std::filesystem::path& path) const {
 
 const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail,
                                     std::size_t objects, bool) {
-    return impl_->watch.run([&]() -> const char* {
+    return impl_->run([&]() -> const char* {
         auto& my = *impl_;
         auto& picks = *my.picks;
         const std::uint64_t limit = my.context.properties.limits.maxStorageBufferRange;
@@ -601,35 +598,34 @@ const char* Pipeline::cullingWaits(unsigned) {
     impl_->farthest.retry(), hiding.retry();
     return nullptr;
 }
-bool Pipeline::resizePages(unsigned count, unsigned size, bool optional) try {
-    impl_->watch.require();
-    impl_->context.wait();
-    impl_->geometry->flush();
-    auto q = impl_->quality;
-    q.shadowPages = count;
-    q.pageSize = size;
-    try {
-        auto pool = std::make_unique<vk::Pages>(impl_->context, impl_->config, q, *impl_->geometry);
-        // The layout is independent of page dimensions. Only retire the old
-        // pool after all of its readers have been rebound. In particular keep
-        // feed colours, live volumes and exposure state across this change.
-        impl_->passes->replacePages(*pool);
-        impl_->pages = std::move(pool);
-        impl_->quality.shadowPages = count;
-        impl_->quality.pageSize = size;
-        return true;
-    } catch (const DeviceLost&) {
-        throw;
-    } catch (const std::runtime_error&) {
-        if (optional)
-            return false;
-        throw;
-    }
-} catch (const DeviceLost& e) {
-    impl_->watch.stop(e);
+bool Pipeline::resizePages(unsigned count, unsigned size, bool optional) {
+    return impl_->run([&] {
+        impl_->context.wait();
+        impl_->geometry->flush();
+        auto q = impl_->quality;
+        q.shadowPages = count;
+        q.pageSize = size;
+        try {
+            auto pool = std::make_unique<vk::Pages>(impl_->context, impl_->config, q, *impl_->geometry);
+            // The layout is independent of page dimensions. Only retire the old
+            // pool after all of its readers have been rebound. In particular keep
+            // feed colours, live volumes and exposure state across this change.
+            impl_->passes->replacePages(*pool);
+            impl_->pages = std::move(pool);
+            impl_->quality.shadowPages = count;
+            impl_->quality.pageSize = size;
+            return true;
+        } catch (const DeviceLost&) {
+            throw;
+        } catch (const std::runtime_error&) {
+            if (optional)
+                return false;
+            throw;
+        }
+    });
 }
 std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
-    return impl_->watch.run([&] { return impl_->geometry->terrain->place(impl_->effects, material, slot, pack); });
+    return impl_->run([&] { return impl_->geometry->terrain->place(impl_->effects, material, slot, pack); });
 }
 namespace {
 // An allocation that the driver refuses is an answer. Only a stopped device ends the frame.
