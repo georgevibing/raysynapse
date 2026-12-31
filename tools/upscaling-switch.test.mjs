@@ -152,10 +152,10 @@ test('spatial output after live FSR uses the scene, even after both stock histor
       'upPart->resultView(), upPart->resultTexture()'
     ]);
     assert.match(source, /po::Composition composition\([^;]*delivery\.bind\(imageId\(feedbackTexture\)\)/);
-    assert.match(source, /focus\.encode\([^;]*\{feedback, feedbackTexture\}/);
+    assert.match(source, /focus\.record\([^;]*\{\{\.view = feedback\}\}/);
   };
   validate(transport);
-  for (const token of ['images.hdr.view', 'images.hdr.texture', 'imageId(feedbackTexture)', '{feedback, feedbackTexture}']) {
+  for (const token of ['images.hdr.view', 'images.hdr.texture', 'imageId(feedbackTexture)', '{{.view = feedback}}']) {
     const broken = transport.replaceAll(token, 'images.history[images.write].texture');
     assert.throws(() => validate(broken), assert.AssertionError);
   }
