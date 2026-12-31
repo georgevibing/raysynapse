@@ -2923,53 +2923,42 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 .told = [&] {
                     return po::resolveFrame(frame, lights.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{});
                 },
-                .own = [&] {
+                .shown = EffectContext::Target{.view = shown},
+                .overlays = overlays, .outline = packet.outline, .motion = {frame.temporal.z, frame.eyeTime.w}, .white = composition.target.scale,
+                .bind = [&](auto&, const EffectContext::Source& page) {
+                    bindings.lost(); // To the resolve.
+                    bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
+                    rounds.leave(); // A shape shows through what hides its object.
+                },
+                .emit = [&](auto&, auto shapes) {
+                    auto marked = pageView();
+                    Recorder to(list, drawSources, bindings.carried);
+                    passes::scene::shapes(marked, to, shaders, shapes);
+                },
+                .window = [&] { return EffectContext::Target{.view = rtvs.cpu(index)}; },
+                .host = [&] {
+                    const TimedPass pass(list, "Last pass");
+                    const auto output = rtvs.cpu(index);
+                    viewport(list, width, height);
+                    list.OMSetRenderTargets(1, &output, FALSE, nullptr);
+                    effects.lastPass->draw(composition.target.host(
+                        LastPass::Frame{.device = context.gpu.Get(), .queue = context.queue.Get(), .list = &list}));
+                },
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
-                if (revisit && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) && frame.temporal.x > 0) {
-                    ID3D12DescriptorHeap* const heaps[] = {active.get()};
-                    list.SetDescriptorHeaps(1, heaps);
-                    const auto& settings = mapping.settings(outputSlot);
-                    if (adaptive.revisit(list, settings, base, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite),
-                                         active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2),
-                                         {surface(*raster, HDR, offscreen).Get(), surface(*raster, MOTION, offscreen).Get(),
-                                          surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get(), &feedback}))
-                        return adaptive.show(list, settings, shown), true;
-                }
-#endif
+                .own = [&] {
+                    if (revisit && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) && frame.temporal.x > 0) {
+                        ID3D12DescriptorHeap* const heaps[] = {active.get()};
+                        list.SetDescriptorHeaps(1, heaps);
+                        const auto& settings = mapping.settings(outputSlot);
+                        if (adaptive.revisit(list, settings, base, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite),
+                                             active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2),
+                                             {surface(*raster, HDR, offscreen).Get(), surface(*raster, MOTION, offscreen).Get(),
+                                              surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get(), &feedback}))
+                            return adaptive.show(list, settings, shown), true;
+                    }
                     return false;
-                }});
-        overlays.record(
-            [&] {
-                d3d12::EffectContext::Recorder recorder(list, *effectContext);
-                outlines.record(
-                    *effectContext, recorder, outputSlot, packet.outline, {frame.temporal.z, frame.eyeTime.w},
-                    {&feedback}, {.view = shown}, composition.target.scale,
-                    [&](auto&, const d3d12::EffectContext::Source& page) {
-                        bindings.lost(); // To the resolve.
-                        bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
-                        rounds.leave(); // A shape shows through what hides its object.
-                    },
-                    [&](auto&, auto shapes) {
-                        auto marked = pageView();
-                        Recorder to(list, drawSources, bindings.carried);
-                        passes::scene::shapes(marked, to, shaders, shapes);
-                    });
-            },
-            [&] {
-                EffectContext::Recorder recorder(list, shared());
-                debugShapes.record(shared(), recorder, outputSlot, {&feedback}, {.view = shown});
-            },
-            [&] {
-                EffectContext::Recorder recorder(list, shared());
-                hudPass.record(shared(), recorder, {.view = rtvs.cpu(index)});
-            },
-            [&] {
-                const TimedPass pass(list, "Last pass");
-                const auto output = rtvs.cpu(index);
-                viewport(list, width, height);
-                list.OMSetRenderTargets(1, &output, FALSE, nullptr);
-                effects.lastPass->draw(composition.target.host(
-                    LastPass::Frame{.device = context.gpu.Get(), .queue = context.queue.Get(), .list = &list}));
+                },
+#endif
             });
         if (fsr)
             transition(list, feedback, READ, READABLE);

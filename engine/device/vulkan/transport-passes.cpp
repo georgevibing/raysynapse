@@ -2001,6 +2001,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         return p.reconstructs() ? p.shared().source((camera.locks.bytes() ? camera.locks : p.fallbackLocks).fields[turn]) : EffectContext::Source{};
     };
     passes::temporal::Sample sample; // Of this frame, for the next one.
+    Recorder marks(p.context, cmd, drawSources); // Of the outlined shapes. It knows what is bound from one list to the next.
     po::picture(
         sceneView,
         po::Screen{
@@ -2051,45 +2052,28 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             .told = [&] {
                 return po::resolveFrame(frame, light.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{});
             },
-            .own = [] { return false; }});
-    // The outlines have passes of their own. The rest shares one, and only blends into the display, so the history stays clean.
-    if (overlays.outline) {
-        p.timing.pass("Outlines");
-        auto& effect = *p.effectContext;
-        EffectContext::Recorder recorder(cmd);
-        Recorder to(p.context, cmd, drawSources);
-        const auto& marks = *p.outlineMarks;
-        auto marked = marks.view(sceneFrame, {.draws = ranges, .runs = geometry.runs}, false);
-        p.outlines.record(
-            effect, recorder, view, packet.outline, {frame.temporal.z, frame.eyeTime.w}, effect.source(feedback), shown, white,
-            [&](auto&, const EffectContext::Source& page) { marks.bind(p.context.device, cmd, flight, page, activeInstances); },
-            [&](auto&, auto shapes) { passes::scene::shapes(marked, to, shaders, shapes); });
-    }
-    overlays.record([] {},
-        [&] {
-            p.timing.pass("Debug shapes");
-            EffectContext::Recorder recorder(cmd);
-            p.debugShapes.record(p.shared(), recorder, view, p.shared().source(feedback), shown);
-        },
-        [&] {
-            p.timing.pass("HUD");
-            EffectContext::Recorder recorder(cmd);
-            p.hudPass.record(p.shared(), recorder, shown);
-        },
-        [&] {
-            p.timing.pass("Last pass");
-            beginPass(cmd, shown.pass, shown.frame, extent, {}, false, -1.f);
-            po::borrowedPass([&] {
-                effects.lastPass->draw(composition.target.host(
-                    LastPass::Frame{.instance = p.context.instanceHandle(),
-                                    .physical = p.context.physical,
-                                    .device = p.context.device,
-                                    .family = p.context.family,
-                                    .queue = p.context.queue,
-                                    .commands = cmd,
-                                    .pass = shown.pass}));
-            }, [&] { vkCmdEndRenderPass(cmd); });
-        });
+            .shown = shown, // The passes over it only blend into the display, so the history stays clean.
+            .overlays = overlays, .outline = packet.outline, .motion = {frame.temporal.z, frame.eyeTime.w}, .white = white,
+            .bind = [&](auto&, const EffectContext::Source& page) { p.outlineMarks->bind(p.context.device, cmd, flight, page, activeInstances); },
+            .emit = [&](auto&, auto shapes) {
+                auto marked = p.outlineMarks->view(sceneFrame, {.draws = ranges, .runs = geometry.runs}, false);
+                passes::scene::shapes(marked, marks, shaders, shapes);
+            },
+            .window = [&] { return shown; },
+            .host = [&] {
+                p.timing.pass("Last pass");
+                beginPass(cmd, shown.pass, shown.frame, extent, {}, false, -1.f);
+                po::borrowedPass([&] {
+                    effects.lastPass->draw(composition.target.host(
+                        LastPass::Frame{.instance = p.context.instanceHandle(),
+                                        .physical = p.context.physical,
+                                        .device = p.context.device,
+                                        .family = p.context.family,
+                                        .queue = p.context.queue,
+                                        .commands = cmd,
+                                        .pass = shown.pass}));
+                }, [&] { vkCmdEndRenderPass(cmd); });
+            }});
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)
         p.studio->mark(cmd, StudioTimer::end);

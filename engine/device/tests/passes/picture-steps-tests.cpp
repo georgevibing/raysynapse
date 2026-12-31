@@ -26,7 +26,7 @@ using enum passes::scene::Image;
 
 constexpr rhi::Extent whole{257, 129};
 // What an adapter gives, beside the images of the view.
-enum : int { shown = 40, linear, past, result, own, thin, behind, detailBefore, detailNow, exposure };
+enum : int { shown = 40, linear, past, result, own, thin, behind, detailBefore, detailNow, exposure, window };
 [[nodiscard]] bool is(const Source& from, int id) { return from.id == id; }
 [[nodiscard]] bool is(const Source& from, passes::scene::Image image) { return from == RecordedView::source(image); }
 
@@ -70,6 +70,26 @@ struct Effects {
             recorder.begin("Focus blur"), recorder.end();
         }
     } focus;
+    struct Outlines {
+        void record(Recorded&, Recorded::Recorder& recorder, unsigned slot, const detail::OutlineWork& work, glm::vec2 moved, const Source& scene,
+                    const Target& target, float white, const auto& bind, const auto& emit) {
+            require(slot == 1 && work.matrix[0][0] == 3 && moved == glm::vec2(4, 5) && white == 2, "The outlines of another view");
+            require(is(scene, result) && target.id == shown, "The outlines read or draw something else");
+            recorder.begin("Outlines"), bind(), emit(), recorder.end();
+        }
+    } outlines;
+    struct Shapes {
+        void record(Recorded&, Recorded::Recorder& recorder, unsigned slot, const Source& scene, const Target& target) {
+            require(slot == 1 && is(scene, result) && target.id == shown, "The debug shapes read or draw something else");
+            recorder.begin("Debug shapes"), recorder.end();
+        }
+    } debugShapes;
+    struct Hud {
+        void record(Recorded&, Recorded::Recorder& recorder, const Target& target) {
+            require(target.id == window, "The interface of a game lies over a picture that is not enlarged yet");
+            recorder.begin("HUD"), recorder.end();
+        }
+    } hudPass;
     struct Resolve {
         using Inputs = Stock::Inputs;
         const Effects& of;
@@ -125,6 +145,10 @@ struct Wants {
     po::Composition::Stages stages{};
     passes::mixed::Resolve resolve = passes::mixed::Resolve::stock;
     bool hosted = false, own = false, clouded = false;
+    struct {
+        unsigned slot = 0;
+        bool outline = false, shapes = false, quads = false, last = false;
+    } over{};
 };
 Labels recorded(const Wants& wants) {
     Frame frame;
@@ -140,6 +164,10 @@ Labels recorded(const Wants& wants) {
     const po::Composition steps({shown, whole, 1, false}, true, result, display ? linear : 0, wants.stages);
     const struct { float focusDistance = 3, defocus = 8, maxBlurPixels = 12; } lens;
     const int picture = display ? linear : shown, plan = 7;
+    detail::OutlineWork work;
+    work.matrix = glm::mat4(3);
+    const auto& [slot, outline, shapes, quads, last] = wants.over;
+    const po::Overlays overlays(slot, outline, shapes, quads, last);
     po::picture(frame.view, po::Screen{
         .steps = steps,
         .way = {.turn = 1, .size = whole, .resolve = wants.resolve, .into = display ? rs::Into::linear : rs::Into::display, .hosted = wants.hosted,
@@ -161,6 +189,11 @@ Labels recorded(const Wants& wants) {
             frame.view.close();
         },
         .told = [] { return 11; },
+        .shown = Target{.id = shown}, .overlays = overlays, .outline = work, .motion = {4, 5}, .white = 2,
+        .bind = [&] { labels.emplace_back("bind"); },
+        .emit = [&] { labels.emplace_back("draw"); },
+        .window = [&] { return labels.emplace_back("window"), Target{.id = window}; },
+        .host = [&] { labels.emplace_back("host"); },
         .own = [&] { return wants.own ? labels.emplace_back("Own"), true : false; }});
     return labels;
 }
@@ -189,11 +222,30 @@ void others() {
     }
     require(recorded({.hosted = true}) == Labels{"> history", "Host", "history >"}, "The resolve of a game takes the place of the stock one");
 }
+
+void overlays() {
+    for (unsigned bits = 0; bits < 16; ++bits)
+        for (const unsigned slot : {0u, 1u}) {
+            const bool outline = bits & 1, shapes = bits & 2, quads = bits & 4, last = bits & 8;
+            Labels wanted{"Open", "> linear", "> history", "Resolve", "history >", "linear >", "Output"};
+            if (outline)
+                wanted.insert(wanted.end(), {"Outlines", "bind", "draw"});
+            if (shapes)
+                wanted.emplace_back("Debug shapes");
+            if (quads && !slot)
+                wanted.insert(wanted.end(), {"window", "HUD"});
+            if (last && !slot)
+                wanted.emplace_back("host");
+            require(recorded({.stages = {.linear = true}, .over = {slot, outline, shapes, quads, last}}) == wanted,
+                    "What a game lays over all comes last, and only over the window");
+        }
+}
 } // namespace
 
 int main() try {
     order();
     others();
+    overlays();
     std::cout << "Picture step tests passed\n";
     return 0;
 } catch (const std::exception& issue) {

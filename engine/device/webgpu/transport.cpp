@@ -2775,6 +2775,15 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         passes::temporal::Sample currentSample;
         if (defocused)
             focus.prepare(shared(), outputSlot, {viewWidth, viewHeight});
+        if (overlays.outline)
+            outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
+        // The quads and panels of the game have the size of the canvas.
+        const auto reach = [&] {
+            if (canvasView && output.Get() != canvasView.Get()) {
+                earlier.show(gpu, encoder, canvasView);
+                output = canvasView;
+            }
+        };
         po::picture(
             sceneView,
             po::Screen{
@@ -2817,52 +2826,33 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 .told = [&] {
                     return po::resolveFrame(uniforms, exposed.ambient, effects.resolve, packet.field, field ? field->program : FieldProgram{});
                 },
-                .own = [] { return false; }});
-        // The quads and panels of the game have the size of the canvas.
-        const auto reach = [&] {
-            if (canvasView && output.Get() != canvasView.Get()) {
-                earlier.show(gpu, encoder, canvasView);
-                output = canvasView;
-            }
-        };
-        overlays.record(
-            [&] {
-                rounds.leave(); // A shape shows through what hides its object.
-                outlines.prepare(shared(), outputSlot, packet.outline, {viewWidth, viewHeight}, largestView(), finishing.hdr);
-                webgpu::EffectContext::Recorder recorder(encoder);
-                outlines.record(
-                    shared(), recorder, outputSlot, packet.outline, {uniforms.temporal.z, uniforms.eyeTime.w},
-                    {.view = feedback}, {.view = output}, finishing.hdr ? 1.f : 0.f,
-                    [&](const auto& marks, const webgpu::EffectContext::Source& page) {
-                        marks.pass.SetBindGroup(0, depthGroup(page.buffer));
-                    },
-                    [&](const auto& marks, auto shapes) {
-                        const auto from = sources();
-                        SceneRecorder to(marks.pass, from);
-                        passes::scene::shapes(pageView, to, shaders, shapes);
-                    });
-            },
-            [&] {
-                webgpu::EffectContext::Recorder recorder(encoder);
-                debugShapes.record(shared(), recorder, outputSlot, {.view = feedback}, {.view = output});
-            },
-            [&] {
-                reach();
-                webgpu::EffectContext::Recorder recorder(encoder);
-                hudPass.record(shared(), recorder, {.view = output});
-            },
-            [&] {
-                reach();
-                const auto color = attachment(output, true);
-                const wgpu::RenderPassDescriptor desc{.label = "Last pass", .colorAttachmentCount = 1, .colorAttachments = &color};
-                auto pass = beginPass(encoder, desc);
-                po::borrowedPass([&] {
-                    auto shown = composition.target;
-                    shown.extent = {canvas.width, canvas.height};
-                    effects.lastPass->draw(shown.host(
-                        LastPass::Frame{.device = gpu.Get(), .queue = queue.Get(), .pass = pass.Get()}));
-                }, [&] { pass.End(); });
-            });
+                .shown = EffectContext::Target{.view = output},
+                .overlays = overlays, .outline = packet.outline, .motion = {uniforms.temporal.z, uniforms.eyeTime.w}, .white = finishing.hdr ? 1.f : 0.f,
+                .bind = [&](const auto& marks, const EffectContext::Source& page) {
+                    rounds.leave(); // A shape shows through what hides its object.
+                    marks.pass.SetBindGroup(0, depthGroup(page.buffer));
+                },
+                .emit = [&](const auto& marks, auto shapes) {
+                    const auto from = sources();
+                    SceneRecorder to(marks.pass, from);
+                    passes::scene::shapes(pageView, to, shaders, shapes);
+                },
+                .window = [&] {
+                    reach();
+                    return EffectContext::Target{.view = output};
+                },
+                .host = [&] {
+                    reach();
+                    const auto color = attachment(output, true);
+                    const wgpu::RenderPassDescriptor desc{.label = "Last pass", .colorAttachmentCount = 1, .colorAttachments = &color};
+                    auto pass = beginPass(encoder, desc);
+                    po::borrowedPass([&] {
+                        auto shown = composition.target;
+                        shown.extent = {canvas.width, canvas.height};
+                        effects.lastPass->draw(shown.host(
+                            LastPass::Frame{.device = gpu.Get(), .queue = queue.Get(), .pass = pass.Get()}));
+                    }, [&] { pass.End(); });
+                }});
         reach();
         if (culling)
             hiding.close(shared(), packet.hidden);

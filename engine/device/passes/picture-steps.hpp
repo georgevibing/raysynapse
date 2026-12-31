@@ -25,10 +25,15 @@ struct Way {
 // Draws are going to write a picture, or programs to read it. Each call follows the opposite one.
 enum class Turn : std::uint8_t { drawLinear, readLinear, drawHistory, readHistory };
 
+// An adapter without a display program of its own.
+struct None {
+    [[nodiscard]] constexpr bool operator()() const { return false; }
+};
+
 // All that an adapter gives for it: the effects, where they draw, and what only one graphics API does there. It is made when
 // the picture to show is known, and nothing in it outlives the call.
 template<class Parts, class Kept, class Stock, class Rain, class Drops, class Lens, class Target, class Lent, class Source, class Turns, class Upscale,
-         class Thin, class Told, class Own>
+         class Thin, class Told, class Bind, class Emit, class Window, class Host, class Own = None>
 struct Screen {
     const Composition& steps;
     Way way;
@@ -52,7 +57,18 @@ struct Screen {
     Upscale upscale;   // upscale(exposure): the upscaler of this API makes the resolved picture.
     Thin thin;         // thin(): the scene draws its foreground into the images of the camera.
     Told told;         // told(): the constants for a resolve that is not the stock one.
-    Own own;           // own(): whether a program of this API alone has shown the linear picture.
+
+    Target shown;      // The shown picture for what lies over it.
+    const Overlays& overlays;
+    const detail::OutlineWork& outline;
+    glm::vec2 motion;  // Of the vertices of outlined shapes, as the scene moved them.
+    float white;       // Of an HDR window, or zero.
+    Bind bind;         // Both draw the outlined shapes, see OutlinePass::record.
+    Emit emit;
+    Window window;     // window(): the picture for the interface of a game. A browser first enlarges a smaller one into its canvas.
+    Host host;         // host(): the pass of a game.
+
+    Own own{};         // own(): whether a program of this API alone has shown the linear picture.
 };
 
 // Resolves or upscales the scene, lays over it what the lens and the meter see, and shows it.
@@ -109,6 +125,18 @@ void picture(View& view, const On& on) {
         auto recorder = view.recorder();
         on.parts.mapping.record(gpu, recorder, slot, on.mapped);
     });
+    // Over what the meter has seen. Nothing here changes the next frame.
+    on.overlays.record([&] {
+        auto recorder = view.recorder();
+        on.parts.outlines.record(gpu, recorder, slot, on.outline, on.motion, on.result.source, on.shown, on.white, on.bind, on.emit);
+    }, [&] {
+        auto recorder = view.recorder();
+        on.parts.debugShapes.record(gpu, recorder, slot, on.result.source, on.shown);
+    }, [&] {
+        const auto window = on.window();
+        auto recorder = view.recorder();
+        on.parts.hudPass.record(gpu, recorder, window);
+    }, on.host);
 }
 
 } // namespace engine::gpu::passes::output

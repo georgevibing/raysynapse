@@ -31,7 +31,7 @@ function body(text, signature) {
 }
 
 function depthConsumers(text) {
-    // picture-steps-tests.cpp has what drops and the lens read, and in which order.
+    // Drops, the lens, outlines and debug shapes read it in there. picture-steps-tests.cpp has what they get, and their order.
     assert.match(text, /const EffectContext::Lent result\{\{&feedback\}, READ, READABLE\};/);
     assert.match(text, /\.result = result,/);
     assert.match(text, /auto& feedback = \*feedbackImage\(\);/);
@@ -43,11 +43,6 @@ function depthConsumers(text) {
     const readable = text.indexOf('transition(list, feedback, READABLE, READ);');
     const restored = text.indexOf('transition(list, feedback, READ, READABLE);');
     assert.ok(shows >= 0 && shows < encoded && encoded < readable && readable < restored, 'sharp result must enter and leave pixel-read state');
-    for (const consumer of ['outlines.record(', 'debugShapes.record(']) {
-        const at = text.indexOf(consumer);
-        assert.ok(readable < at && at < restored, `${consumer} must be inside the sharp depth state bracket`);
-    }
-    assert.ok(text.indexOf('debugShapes.record(') < text.indexOf('hudPass.record('), 'HUD must follow debug drawing');
 }
 
 test('native finish consumers read the sharp physical depth with balanced resource states', () => {
