@@ -8,8 +8,9 @@
 namespace engine::gpu::test {
 namespace mesh = engine::render::clusters;
 
-// The ordinary quad, fine square, and coarse triangle have distinct tints.
-inline std::shared_ptr<mesh::Data> clusterPanel(bool tinted = true) {
+// The ordinary quad, fine square, and coarse triangle have distinct tints. A bent one follows two joints, the
+// first with its lower edge and the second with its upper one.
+inline std::shared_ptr<mesh::Data> clusterPanel(bool tinted = true, bool bent = false) {
     auto data = std::make_shared<mesh::Data>();
     constexpr glm::vec4 bounds{0, 0, 0, 1.42f};
     data->head = {.origin = glm::vec3(-1),
@@ -39,11 +40,22 @@ inline std::shared_ptr<mesh::Data> clusterPanel(bool tinted = true) {
                                                    tinted ? tint : 0xffffffffu});
         c.triangle = unsigned(data->words.size());
         data->words.insert(data->words.end(), triangles);
+        if (bent) {
+            c.skin = unsigned(data->words.size()) | 1u << 16;
+            for (auto p : points)
+                data->words.push_back(unsigned(p.y > 0) | mesh::WHOLE << 5);
+            c.own = c.made = unsigned(data->words.size()) | 2u << 16;
+            data->words.push_back(1u << 16);
+        }
         std::memcpy(data->words.data() + 16 * slot, &c, sizeof(c));
     };
     put(0, {{0, 0}, {4, 0}, {4, 4}, {0, 4}}, {0x020100, 0x030200}, 0xff0000ffu);
     put(1, {{0, 0}, {4, 0}, {2, 4}}, {0x020100}, 0xff00ff00u);
     data->pages = {0, unsigned(data->words.size())};
+    if (bent) {
+        data->body = 2;
+        data->joints = {2u | 2u << 24, 2u | 2u << 24, 1u << 16};
+    }
     mesh::check(*data);
     return data;
 }

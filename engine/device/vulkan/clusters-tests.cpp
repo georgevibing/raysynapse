@@ -3,6 +3,7 @@
 // coarse cut. A backend that keeps drawing the original mesh fails even when
 // both devices take the same fallback.
 #include "cluster-panel.hpp"
+#include <array>
 #include <cstdio>
 
 namespace {
@@ -158,6 +159,103 @@ void surfaces(const gpu::Config& config, const std::filesystem::path& output, un
             throw std::runtime_error("Missing clustered scattering pass");
     }
 }
+// Two bodies of one mesh before a lit wall, each bent by joints of its own. The same joints pose their ordinary
+// triangles in a compute pass, so the silhouettes and the shadows have to agree.
+struct Bent : render::ScenePolicy {
+    std::array<std::array<glm::mat4, 2>, 2> joints{};
+    float error = .5f;
+    void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+        if (!id)
+            return;
+        style.joints = joints[id - 1];
+        style.clusters = error > 0 ? 0u : clusters::NONE;
+        style.clusterError = style.levelError = error;
+    }
+};
+void bodies(const gpu::Config& config, const std::filesystem::path& output, unsigned samples) {
+    auto scene = gpu::test::receiverAndBlocker();
+    scene.materials[1] = {.name = "body", .unlit = true};
+    scene.nodes.push_back({"other body"});
+    for (const unsigned body : {1u, 2u}) {
+        const auto first = unsigned(scene.vertices.size());
+        for (unsigned i = 0; i < 4; ++i) {
+            scene.vertices.push_back(scene.vertices[i]);
+            scene.vertices.back().color = {0, 0, 1, 1};
+        }
+        for (const auto i : {0u, 1u, 2u, 0u, 2u, 3u})
+            scene.indices.push_back(first + i);
+        glm::mat4 place(1);
+        place[0][0] = place[1][1] = .3f;
+        place[3] = {body == 1 ? -.7f : .7f, .45f, .65f, 1};
+        scene.nodes[body].local = place;
+    }
+    scene.draws.resize(1);
+    scene.draws.push_back({1, 1, 6, 6, {-2, -1, 0}, {2, 1, 0}});
+    scene.draws.push_back({2, 1, 12, 6, {-2, -1, 0}, {2, 1, 0}});
+    scene.deform.firstVertex = 4;
+    scene.deform.firstDraw = 1;
+    scene.clusters.meshes = {gpu::test::clusterPanel(true, true)};
+    scene.clusters.draws = {clusters::NONE, 0, 0};
+    scene.updateWorld();
+    std::array<render::SkinWeights, 4> weights{};
+    for (unsigned i = 0; i < weights.size(); ++i) {
+        weights[i].joints[0] = i < 2 ? 0 : 1; // The last two are the upper edge.
+        weights[i].weights[0] = 1;
+    }
+    const auto rest = std::span(scene.vertices).subspan(4);
+    const std::array<render::SkinActor, 2> actors{{{rest.first(4), weights, 2, 4}, {rest.last(4), weights, 2, 8}}};
+    render::Skinning setup(scene, actors, render::Skinning::Rest::scene);
+    scene.poser = &setup;
+    // Two bodies are too few triangles to gain from clusters.
+    gpu::clusters::Worth::from = 0;
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .sceneSamples = samples,
+                            .photometric = true,
+                            .reversedDepth = samples == 4,
+                            .shadowPages = 1,
+                            .pageSize = 256,
+                            .virtualGeometry = 8,
+                            .occlusionCulling = false,
+                            .skinning = &setup,
+                            .sunCache = false});
+    pipeline.setSunCascades(1, 5);
+    const auto view = gpu::test::camera(config);
+    const gpu::Lighting light{
+        .clear = {0, 0, 0, 1}, .ambient = glm::vec3(.08f), .direction = {0, 1, 1}, .radiance = glm::vec3(2)};
+    const gpu::Effects effects{.indirect = 0, .feedback = 0, .reflections = 0, .shadows = true};
+    Bent policy;
+    const auto draw = [&](const char* name, float left, float right, float error) {
+        for (unsigned body = 0; body < 2; ++body) {
+            policy.joints[body] = {glm::mat4(1), glm::mat4(1)};
+            policy.joints[body][1][3].x = body ? right : left;
+            if (!setup.setPalette(body, policy.joints[body]))
+                throw std::runtime_error("Could not bend a body");
+        }
+        policy.error = error;
+        // The first frame after a change draws triangles, and the counters come some frames later.
+        gpu::GeometryState g;
+        const auto drawn = [&] {
+            return error > 0 ? g.technique == gpu::GeometryTechnique::clusters && g.draws == 2 && g.reason.empty() && g.clusters == 4
+                             : g.technique != gpu::GeometryTechnique::clusters || !g.draws;
+        };
+        for (unsigned i = 0; i < 600 && (i < 4 || !drawn()); ++i) {
+            gpu::test::nextFrame();
+            pipeline.draw(view, light, effects, policy);
+            g = pipeline.virtualGeometry();
+        }
+        std::printf("clusters-%u-%s: %u draws, %u clusters, %u triangles %s\n", samples, name, g.draws, g.clusters, g.triangles,
+                    g.reason.c_str());
+        if (!drawn())
+            throw std::runtime_error(std::string(name) + " did not draw both bodies and their shadows as asked. " + g.reason);
+        pipeline.capture(output / ("clusters-" + std::to_string(samples) + "-" + name + ".png"));
+    };
+    draw("bodies", -1, .5f, .5f);
+    draw("bodies-plain", -1, .5f, 0);
+    draw("bodies-again", -1, .5f, .5f);
+    draw("bodies-moved", .5f, -1, .5f);
+    draw("bodies-coarse", .5f, -1, 100);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -165,6 +263,7 @@ int main(int argc, char** argv) try {
     for (const auto samples : {1u, 4u}) {
         check(config, argv[2], samples);
         surfaces(config, argv[2], samples);
+        bodies(config, argv[2], samples);
     }
     return 0;
 } catch (const std::exception& e) {

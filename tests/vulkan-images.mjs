@@ -1233,6 +1233,30 @@ function clusters(load) {
           throw new Error('Missing clustered scattering surface');
       }
     }
+
+    // Two bodies before a grey wall lean apart. Their clusters are red, and the triangles that a compute pass bends
+    // with the same joints are blue. Outlines and shadows are the same, so only red and blue change places.
+    const bent = get('bodies'), plain = get('bodies-plain'), leaned = get('bodies-moved'), simple = get('bodies-coarse');
+    compare(bent, get('bodies-again'), 0);
+    const swapped = {...plain, data: Buffer.from(plain.data)};
+    for (let i = 0; i < swapped.data.length; i += 4) {
+      swapped.data[i] = plain.data[i + 2];
+      swapped.data[i + 2] = plain.data[i];
+    }
+    compare(bent, swapped, 2);
+    const wall = (image, x, y) => {
+      const [red, green, blue] = image.data.subarray(4 * (y * image.width + x));
+      if (red < 40 || Math.max(red, green, blue) - Math.min(red, green, blue) > 2)
+        throw new Error(`${image.path} expected the wall at (${x},${y}), got ${[red, green, blue]}`);
+      return red;
+    };
+    const red = [188, 0, 0, 255], tip = [0, 188, 0, 255];
+    for (const [image, on, off] of [[bent, [60, 310], [140, 242]], [leaned, [155, 212], [70, 290]]]) {
+      for (const x of on) checkPixel(image, x, 51, red, 'upper edge of a bent body');
+      for (const x of off) wall(image, x, 51);
+    }
+    for (const x of [124, 252]) checkPixel(simple, x, 79, tip, 'coarse cut of a bent body');
+    for (const x of [155, 212]) wall(simple, x, 51);
   }
 }
 
@@ -1430,6 +1454,23 @@ function hidden(load) {
     for (let tile = 0; tile < 32; ++tile) {
       const x = 42 + (tile % 4) * 8, y = 29 + Math.floor(tile / 4) * 10;
       if (level(x, y, 2) - level(x + 4, y, 2) < 20) throw new Error(`${off.path} no hidden tile at (${x},${y})`);
+    }
+
+    // The same views with a clustered panel behind each bank, which shows between the tiles. The rest stays as it was.
+    const beside = name => load(`hidden-${samples}-beside-${name}`, 192, 128);
+    const shown = beside('on'), panel = [sdr(.5), 0, 0, 255];
+    toggled([shown, beside('layers'), beside('again')], [28, 20, 80, 108], 40);
+    for (const [image, tiles, gaps] of [[shown, left, [wall, panel]], [beside('move'), right, [panel, wall]],
+      [beside('clear'), clear, [panel, panel]], [beside('plain'), left, [wall, [sdr(.5), sdr(.5), sdr(.5), 255]]]]) {
+      const around = {...tiles, data: Buffer.from(tiles.data)};
+      for (const [i, centre] of [54, 138].entries()) {
+        checkPixel(image, centre, 64, gaps[i], 'panel between the tiles');
+        for (let y = 54; y < 74; ++y) {
+          const from = 4 * (y * image.width + centre - 10);
+          image.data.copy(around.data, from, from, from + 80);
+        }
+      }
+      compare(around, image, 0);
     }
   }
 }

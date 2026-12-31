@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A two-triangle wall covers one of two banks of squares. Both banks
 // share one 512-triangle mesh. Alternating copies span three mask words.
-#include "test-scene.hpp"
+#include "cluster-panel.hpp"
 #include <array>
 #include <cstdio>
 #include <fstream>
@@ -14,7 +14,7 @@ namespace render = engine::render;
 namespace gpu = engine::gpu;
 namespace fs = std::filesystem;
 constexpr unsigned side = 16, triangles = 2 * side * side;
-constexpr float unit = 3.f / 128, nearUnit = 2.4f / 128, wallUnit = 2.75f / 128;
+constexpr float unit = 3.f / 128, nearUnit = 2.4f / 128, wallUnit = 2.75f / 128, panelUnit = 3.2f / 128;
 
 struct Colours : render::ScenePolicy {
     void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
@@ -160,6 +160,103 @@ void checkSwitch(const gpu::Config& config, const fs::path& output, unsigned sam
     draw("on", true);
     draw("off", false);
     draw("again", true);
+}
+
+// A clustered panel stands behind each bank. The test of the tiles and the one of the clusters read the same depth
+// pyramid, so the wall hides a bank and its panel together, and both come back in the frame in which it leaves them.
+struct Beside : Colours {
+    bool clustered = true;
+    void configure(unsigned id, const render::Material& material, render::DrawStyle& style) const {
+        Colours::configure(id, material, style);
+        if (id <= 64)
+            return;
+        style.base = glm::vec4(.5f, .5f, .5f, 1);
+        style.clusters = clustered ? 0u : render::clusters::NONE;
+        style.clusterError = .1f;
+    }
+};
+
+void checkBeside(const gpu::Config& config, const fs::path& output, unsigned samples) {
+    auto scene = banks();
+    // So many triangles that a browser tests them in every frame. See hidden::COST.
+    constexpr unsigned copies = 4;
+    const std::vector grid(scene.indices.begin() + scene.draws[1].firstIndex, scene.indices.end());
+    for (unsigned i = 1; i < copies; ++i)
+        scene.indices.insert(scene.indices.end(), grid.begin(), grid.end());
+    for (auto& draw : std::span(scene.draws).subspan(1))
+        draw.indexCount *= copies;
+    scene.materials.push_back({.name = "panel", .unlit = true});
+    scene.clusters.draws.assign(scene.draws.size(), render::clusters::NONE);
+    scene.clusters.meshes = {gpu::test::clusterPanel()};
+    for (const float x : {54.f, 138.f}) {
+        glm::mat4 transform(1);
+        transform[0][0] = transform[1][1] = transform[2][2] = 8 * panelUnit; // The largest scale sizes its sphere.
+        transform[3] = {(x - 96) * panelUnit, 0, -.2f, 1};
+        scene.draws.push_back({unsigned(scene.nodes.size()), 2, 0, 6, {-1, -1, 0}, {1, 1, 0}});
+        scene.nodes.push_back({"panel", -1, transform});
+        scene.clusters.draws.push_back(0);
+    }
+    scene.updateWorld();
+    // A view with so few hidden clusters looks for them in some frames only. Here every frame does.
+    gpu::clusters::Second::rest = 1;
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .sceneSamples = samples,
+                            .photometric = true,
+                            .reversedDepth = samples == 4,
+                            .shadowPages = 1,
+                            .pageSize = 256,
+                            .virtualGeometry = 8,
+                            .occlusionCulling = true,
+                            .layerInspection = true,
+                            .sunCache = false});
+    pipeline.setSunCascades(1, 5);
+    const auto view = gpu::test::camera(config);
+    const gpu::Lighting light{.clear = {0, 0, 0, 1}};
+    gpu::Effects effects{.indirect = 0, .reflections = 0, .shadows = false};
+    Beside policy;
+    const auto prefix = "hidden-" + std::to_string(samples) + "-beside-";
+    const auto frame = [&] {
+        gpu::test::nextFrame();
+        pipeline.draw(view, light, effects, policy);
+    };
+    const auto show = [&](const char* name) { pipeline.capture(output / (prefix + name + ".png")); };
+    // What the wall hides, once the counts of these frames are back.
+    const auto settle = [&](const char* name) {
+        for (unsigned i = 0; i < 600 && gpu::test::clustersComing(pipeline); ++i)
+            frame();
+        for (unsigned i = 0; i < 8; ++i)
+            frame();
+        const auto state = pipeline.occlusionCulling();
+        const auto g = pipeline.virtualGeometry();
+        std::printf("%s%s: %u tested, %u hidden, %u triangles, %s. %u cluster draws, %u clusters, %s\n", prefix.c_str(), name,
+                    state.tested, state.hidden, state.triangles, state.reason.c_str(), g.draws, g.clusters, g.reason.c_str());
+        const bool tests = !effects.finish.debug, clustered = tests && policy.clustered;
+        if (tests ? state.technique != gpu::CullingTechnique::occlusion || !state.reason.empty() || state.tested != 64 ||
+                        state.hidden != 32 || state.triangles != 32 * copies * triangles
+                  : state.technique != gpu::CullingTechnique::view)
+            throw std::runtime_error("Unexpected test of the tiles in " + prefix + name + " " + state.reason);
+        if (clustered && (g.technique != gpu::GeometryTechnique::clusters || g.draws != 2 || g.clusters != 1))
+            throw std::runtime_error("Expected one of two clustered panels behind the wall in " + prefix + name + " " + g.reason);
+        show(name);
+    };
+    settle("on");
+    policy.clustered = false;
+    settle("plain");
+    policy.clustered = true;
+    effects.finish.debug = gpu::Finish::layers;
+    settle("layers");
+    effects.finish.debug = 0;
+    settle("again");
+    auto& wall = scene.nodes[0];
+    wall.local[3].x = 42 * nearUnit;
+    scene.updateWorld();
+    frame();
+    show("move");
+    wall.visible = false;
+    scene.updateWorld();
+    frame();
+    show("clear");
 }
 
 render::Scene litBanks() {
@@ -424,6 +521,7 @@ int main(int argc, char** argv) try {
         for (const auto enabled : {false, true})
             check(config, argv[2], samples, enabled);
         checkSwitch(config, argv[2], samples);
+        checkBeside(config, argv[2], samples);
         checkDepthPoints(config, argv[2], samples);
     }
     checkGrowth(config, argv[2]);
