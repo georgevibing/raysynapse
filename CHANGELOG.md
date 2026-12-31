@@ -15,6 +15,28 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - On Vulkan [virtual geometry](docs/virtual-geometry.md) names the same reason as in a browser when a device has too few resources for it.
 - On Vulkan a still view builds nothing for [ray-traced shadows](docs/ray-traced-shadows.md), and a scene edit drops only the ray trees that it touches. Every frame updated all visible bodies before.
 - The memory report of Direct3D 12 names the images of a view as a browser does, for example `Camera light` and `Picture history`.
+- When the graphics card or the budget has no room for FSR, the `detail` of the [upscaling](docs/upscaling.md) state has the same wording on Direct3D 12, on Vulkan and in a browser. The reason codes and the name of the active technique did not change.
+- The [profiler](docs/profiler.md) gives nearly every pass the same name on Direct3D 12, on Vulkan and in a browser. If a script of yours looks for the old names, change these:
+
+  | API | Before | Now |
+  |---|---|---|
+  | Vulkan | `Sky light` | `Open sky`, `Clouds and their light`, `Light of the open sky` |
+  | Vulkan | `Deformation` | `Skinning` or `Bend` |
+  | Vulkan | `Weather` | `Weather`, `Shelter`, `Heights of shelter`, `Shade of lightning` |
+  | Vulkan | `Fog` | `Fog`, `Far air` |
+  | Vulkan | `Visibility depth` | `Depth` |
+  | Vulkan | `Recover clusters` | `Depth pyramid`, `Pick clusters again` |
+  | Vulkan | `Occlusion culling` | `Depth pyramid`, `Look for hidden objects` |
+  | Vulkan | `Ray shadows` | `Shadow rays` |
+  | Vulkan | `Subsurface scattering` | `Scattering surfaces`, `Scattered light` |
+  | Vulkan | `FSR 3.1` | `Upscale compose`, and a name for each step of FSR that starts with `fsr31` |
+  | Vulkan | `Upscale finish`, `Spatial upscale` | `Upscale spatial finish` |
+  | Vulkan | `Resolve`, `Resolve and output` | `Temporal resolve`, `Exposure`, `Bloom pyramid`, `Output` |
+  | Vulkan, Direct3D 12 | `Thin foreground` | `Thin foreground`, `Depth-tested foreground` |
+  | Vulkan | No name of their own | `Upscale masks`, `Focus blur`, `Move drops`, `Drops` |
+  | Direct3D 12 | `Transmissive` | `Transmission` |
+  | Browser | `Transmissive and transparent` | `Transmission`, `Transparent` |
+
 - `ParticleInput` and `ParticleFlow` of the native [particle batches](docs/particle-batch.md) are names of types that Direct3D 12 and Vulkan share now. Code that uses them stays as it is. If you declared one of them ahead as a `struct`, include `d3d12/particles.hpp` or `vulkan/particles.hpp` instead, because that declaration no longer compiles.
 
 ### Fixed
@@ -28,6 +50,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - In a browser with [upscaling](docs/upscaling.md) on, a window that a player dragged was empty at almost every size. It [shows the scene of the earlier size](docs/graphics-failures.md#resize-without-memory-in-a-browser) now, scaled, until the upscaler is ready for the new one.
 - A floor, wall or card without thickness sent no [bounce light](docs/indirect-light.md) to what is near it with `DiffuseLight::shared`, `automatic` or `low`. It does now, so rooms built from flat surfaces become brighter and take on more colour with these settings.
 - On Vulkan the [picture layer](docs/picture-layers.md) `clusters` showed every mesh in grey. It has a colour for each cluster now, as on the other two.
+- On Vulkan the [picture layer](docs/picture-layers.md) `overdraw` counted blended surfaces twice in a scene with smoke.
+- On Direct3D 12 with [upscaling](docs/upscaling.md), the solid rest of objects with [thin parts](docs/meshes.md#keep-a-wire-visible) drew without the sharper textures that other surfaces get.
+- On Vulkan with [upscaling](docs/upscaling.md), a moving surface behind a [small far lamp](engine/device/README.md#filter-a-distant-luminous-sphere) lost its motion around that lamp.
+- On Direct3D 12 and in a browser a [small far lamp](engine/device/README.md#filter-a-distant-luminous-sphere) with a [shader of your own](docs/shaders.md) blended like glass. It draws as a lamp without one does now.
 - Direct3D 12 [keeps the window drawing](docs/graphics-failures.md#go-on-after-a-frame-without-memory) at its old size when the graphics card has no memory for the new one. While the size changes, both sets of images exist: about 79 MiB more at 1920 x 1080, about 200 with four samples, plus reflections. The window of a forward `Device` does the same.
 - A game can start with an empty scene and add its [first mesh](docs/meshes.md) with `Pipeline::edit`. Direct3D 12 stopped with `Invalid material bindings` and a browser with `Invalid instance buffer extent` when the pipeline was made. Vulkan already drew it. `Tracing::required` still needs geometry at the start and says so.
 - On Direct3D 12 a HUD that finds no memory no longer costs the forward `Device`. The recorded views stay, and the next `present()` shows them.
