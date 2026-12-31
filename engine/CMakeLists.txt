@@ -284,7 +284,7 @@ if(BUILD_TESTING)
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests engine-fsr31-schedule-tests engine-baked-light-schedule-tests
                           engine-output-schedule-tests engine-display-schedule-tests engine-resolve-schedule-tests engine-host-resolve-schedule-tests engine-upscale-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests engine-scene-steps-schedule-tests
-                          engine-skinning-schedule-tests engine-bend-schedule-tests engine-baked-light-schedule-tests engine-view-images-schedule-tests
+                          engine-skinning-schedule-tests engine-bend-schedule-tests engine-view-images-schedule-tests
                           engine-terrain-layers-tests engine-upscale-policy-tests
                           engine-frame-order-tests)
         target_compile_features(${test} PRIVATE cxx_std_23)

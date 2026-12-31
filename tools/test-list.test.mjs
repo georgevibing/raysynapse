@@ -53,7 +53,8 @@ test('every test program of the engine that a build makes also runs with the oth
         .filter(target => target.includes('${' + name + '}'))
         .flatMap(target => items.map(item => target.replace('${' + name + '}', item)))),
     ];
-    const registered = new Set(filled(/add_test\(NAME ([^\s)]+)/g));
+    const run = filled(/add_test\(NAME ([^\s)]+)/g), registered = new Set(run);
+    assert.deepEqual(run.filter((name, at) => run.indexOf(name) !== at), [], 'CMake refuses a second test of the same name');
     return filled(/add_executable\(([^\s)]+)/g).filter(name => name.endsWith('-tests') && !registered.has(name));
   };
   const list = text('engine/CMakeLists.txt');
@@ -61,4 +62,5 @@ test('every test program of the engine that a build makes also runs with the oth
   const without = list.replace(/(foreach\(test IN ITEMS[^)]*) engine-fsr31-schedule-tests/, '$1');
   assert.notEqual(without, list);
   assert.deepEqual(unregistered(without), ['engine-fsr31-schedule-tests']);
+  assert.throws(() => unregistered(list.replace(/(foreach\(test IN ITEMS)/, '$1 engine-fsr31-schedule-tests')), /second test/);
 });
