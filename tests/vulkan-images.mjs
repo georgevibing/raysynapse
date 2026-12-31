@@ -1798,6 +1798,15 @@ function lamp(load) {
   if (changedPixels(start, moved, [0, 0, start.width, start.height], 40) < 6) throw new Error(`${moved.path} shows no lamp that moved`);
 }
 
+// A lamp smaller than two pixels keeps the light that its surface shader gives it.
+function shadedLamp(load) {
+  const shader = load('material-lamp-shader'), stock = load('material-lamp-stock');
+  let blue = 0;
+  for (let i = 0; i < stock.data.length; i += 4) if (stock.data[i + 2] > stock.data[i] + 40) ++blue;
+  if (blue < 3) throw new Error(`${stock.path} shows no blue lamp`);
+  compare(shader, stock, 1);
+}
+
 function upscaleEffects(load) {
   for (const profile of ['forward', 'reverse']) {
     const get = (name, ...args) => load(`upscale-effects-${profile}-${name}`, ...args);
@@ -2530,6 +2539,7 @@ function check(folder, browser = false) {
   if (existsSync(join(folder, 'thin-1-ordinary.png'))) thinGeometry(load);
   if (existsSync(join(folder, 'upscale-materials-opaque.png'))) upscaleMaterials(load);
   if (existsSync(join(folder, 'material-1-empty.png'))) paintedMaterial(load);
+  if (existsSync(join(folder, 'material-lamp-shader.png'))) shadedLamp(load);
   if (existsSync(join(folder, 'terrain-1-default.png'))) terrain(load);
   if (existsSync(join(folder, 'lobe-1-packed-off.png'))) lobes(load);
   if (existsSync(join(folder, 'scatter-1-stock.png'))) scattering(load);

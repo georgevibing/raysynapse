@@ -2,6 +2,8 @@
 // The 4x4 card projects to x=64..319, y=32..223. Each texel covers 64x48
 // pixels. Padded source rows and overlapping writes exercise Pipeline::paint.
 #include "test-scene.hpp"
+#include "../../render/emitter.hpp"
+#include "../../render/primitives.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -142,6 +144,50 @@ void check(const gpu::Config& config, const fs::path& output, unsigned samples) 
     draw("restored");
 }
 
+// A lamp smaller than two pixels, once with a surface shader that turns the colour of its light around and once with that
+// colour and no shader. Both pictures have to be the same.
+void lamp(const gpu::Config& config, const fs::path& output) {
+    struct Lamp : engine::render::ScenePolicy {
+        glm::vec3 centre{.4f, .1f, .3f};
+        float radius = .012f;
+        mutable const engine::render::FrameView* view = nullptr;
+        void begin(const engine::render::FrameView& next, const engine::render::Frustum&) const { view = &next; }
+        void configure(unsigned id, const engine::render::Material&, engine::render::DrawStyle& style) const {
+            if (id == 1 && !engine::render::filterEmissiveSphere(style, *view, centre, radius))
+                throw std::runtime_error("The lamp was drawn as an ordinary sphere");
+        }
+    } policy;
+    auto scene = gpu::test::receiverAndBlocker();
+    const auto ball = engine::render::sphere(policy.radius, 16, 8);
+    const auto start = unsigned(scene.vertices.size()), first = unsigned(scene.indices.size());
+    scene.vertices.insert(scene.vertices.end(), ball.vertices.begin(), ball.vertices.end());
+    for (const auto index : ball.indices)
+        scene.indices.push_back(start + index);
+    const auto r = policy.radius;
+    scene.draws[1] = {1, 1, first, unsigned(ball.indices.size()), {-r, -r, -r}, {r, r, r}};
+    scene.nodes[1].local = glm::translate(glm::mat4(1), policy.centre);
+    scene.materials[1] = {.name = "lamp", .base = {0, 0, 0, 1}, .emissive = {3, 1, .1f}, .shader = 0, .parameters = {0, 0, 0, 1}};
+    scene.updateWorld();
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .shaders = {"painted"},
+                            .hostPictures = {{4, 4, gpu::Picture::rgba8}, {4, 4, gpu::Picture::r8}},
+                            .sunCache = false});
+    const gpu::Lighting light{.ambient = glm::vec3(.08f), .direction = {1, .25f, 1}};
+    const gpu::Effects effects{.extent = 3, .indirect = 0, .reflections = 0, .shadows = false};
+    const auto draw = [&](const char* name) {
+        pipeline.draw(gpu::test::camera(config), light, effects, policy);
+        pipeline.capture(output / (std::string("material-lamp-") + name + ".png"));
+    };
+    draw("shader");
+    scene.materials[1].shader = -1;
+    scene.materials[1].emissive = {.1f, 1, 3};
+    draw("stock");
+}
+
 struct TempCapture {
     fs::path path;
     ~TempCapture() {
@@ -271,6 +317,7 @@ int main(int argc, char** argv) try {
     const auto config = gpu::test::captureConfig(argc, argv);
     check(config, argv[2], 1);
     check(config, argv[2], 4);
+    lamp(config, argv[2]);
     overlapPaint(config, argv[2]);
     return 0;
 } catch (const std::exception& error) {

@@ -10,6 +10,7 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
         mask=hostPicture1.SampleLevel(wrap,i.uv,0).r;
     }
     if(i.parameters.y>0.) s.alpha=mask;
+    if(i.parameters.w>0.) s.emissive=s.emissive.bgr;
     s.color=float3(paint.r,.5*(paint.g+paint.a),.5*(paint.b+mask));
 }
 
