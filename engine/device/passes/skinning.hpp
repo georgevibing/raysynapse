@@ -113,9 +113,12 @@ class Skins {
         bool reset, target;           // See View.
         std::uint64_t room;           // Bytes from the tail to the end of the vertex buffer.
     };
+    struct Directly { // GCC takes no lambda with an `auto` parameter as the default below.
+        void operator()(auto&& work) const { work(); }
+    };
     // For the view that owns the pose, before record(). `tail` is the vertex buffer from the tail on. False when the last pose
     // still stands. An adapter can watch `make`, which runs what makes longer buffers and binds them.
-    template<class Make = decltype([](auto&& work) { work(); })>
+    template<class Make = Directly>
     [[nodiscard]] bool prepare(Gpu& gpu, unsigned view, const Work& work, const typename Gpu::Lent& tail, Make make = {}) {
         now = {}, pending.reset();
         leave(gpu); // The frame that would have copied it was given up.

@@ -517,6 +517,10 @@ class EffectContext {
     };
 
     EffectContext(Context& owner, std::filesystem::path shaders) : context(owner), directory(std::move(shaders)) {}
+    // Asks whether a submission is over. It stands before its first use, which GCC and Clang want of a type that they deduce.
+    [[nodiscard]] auto finished() const {
+        return [this](std::uint64_t serial) { return context.finished(serial); };
+    }
     // Before the first effect of a frame, with the frame whose submission has completed.
     void begin(unsigned flight) {
         current = flight;
@@ -918,9 +922,6 @@ class EffectContext {
     rhi::Staging<Buffer> staging; // Where the processor puts what a frame copies.
     [[nodiscard]] Buffer* stage(VkDeviceSize bytes) {
         return &staging.take(bytes, finished(), [&](VkDeviceSize room) { return Buffer(context, room, VK_BUFFER_USAGE_TRANSFER_SRC_BIT); });
-    }
-    [[nodiscard]] auto finished() const {
-        return [this](std::uint64_t serial) { return context.finished(serial); };
     }
     void collect() { retired.free(finished()); }
     [[nodiscard]] static VkDescriptorType type(rhi::BindingAccess access) {
