@@ -8,10 +8,12 @@
 #include "../passes/rays.hpp"
 #include "../passes/visibility.hpp"
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -334,6 +336,55 @@ void growth(const gpu::Config& config) {
     std::printf("Growth of the light buffer: %.2f MB for the target, %.2f MB more in use after it\n", double(more) / 1e6, double(added) / 1e6);
     require(added > 0 && added < std::int64_t(2 * more), "The old light buffer stays after a larger one took its place");
 }
+
+// An upscaler ends after the bloom pyramid, the exposure and the display have read its picture. All of its memory has to go.
+void upscaler(const gpu::Config& config) {
+    auto scene = gpu::test::receiverAndBlocker();
+    constexpr gpu::Upscale off{gpu::UpscaleMode::off, gpu::UpscaleTechnique::fsr}, on{gpu::UpscaleMode::quality, gpu::UpscaleTechnique::fsr};
+    gpu::Pipeline pipeline(scene, config,
+                           {.shadowResolution = 128,
+                            .photometric = true,
+                            .virtualGeometry = 0,
+                            .occlusionCulling = false,
+                            .outputPass = true,
+                            .bloomPyramid = true,
+                            .upscale = off});
+    auto view = gpu::test::camera(config);
+    view.sampling = render::Sampling::temporal;
+    const gpu::Lighting light{.ambient = glm::vec3(.08f), .direction = {1, .15f, .65f}, .radiance = glm::vec3(4)};
+    gpu::Effects effects{.indirect = 0, .reflections = 0};
+    effects.exposure.mode = gpu::ExposureMode::automatic;
+    effects.finish.bloom = .4f, effects.finish.bloomFilter = gpu::BloomFilter::pyramid;
+    std::uint64_t own = 0; // Of the upscaler, as it reports them.
+    const auto frames = [&](bool scaled) {
+        pipeline.setUpscale(scaled ? on : off);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (unsigned drawn = 0; drawn < 8;) {
+            gpu::FrameStats::Totals stats{};
+            pipeline.draw(view, light, effects, render::ScenePolicy{}, nullptr, &stats);
+            const auto state = pipeline.upscaleState();
+            if (!state.preparing && stats.views) {
+                require(state.active == (scaled ? gpu::UpscaleActive::fsr31 : gpu::UpscaleActive::off), "Another upscaler. " + state.detail);
+                own = std::max(own, state.gpuBytes), ++drawn;
+                continue;
+            }
+            require(std::chrono::steady_clock::now() < deadline, "The upscaler does not get ready. " + state.detail);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    };
+    step = "Upscaler, before it";
+    frames(false);
+    const std::uint64_t before = taken, picture = std::uint64_t(view.width) * view.height * 8;
+    step = "Upscaler, on";
+    frames(true);
+    const std::uint64_t during = taken;
+    step = "Upscaler, after it";
+    frames(false);
+    const auto left = std::int64_t(taken - before);
+    std::printf("Upscaler: %.2f MB more in use with it, %.2f MB reported, %.2f MB left after it. A picture has %.2f MB\n",
+                double(std::int64_t(during - before)) / 1e6, double(own) / 1e6, double(left) / 1e6, double(picture) / 1e6);
+    require(own && left < std::int64_t(picture), "Something keeps a picture of an upscaler that ended");
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -350,6 +401,7 @@ int main(int argc, char** argv) try {
         full = Full::no;
     };
     check([&] { growth(config); });
+    check([&] { upscaler(config); });
     check([&] { clusters(config); });
     check([&] { culling(config); });
     check([&] { rays(config, "Trees of traced shadows", false, Full::all); });

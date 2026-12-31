@@ -440,54 +440,72 @@ void bloomEffect() {
     bloom.create(gpu, 2);
     require(bloom.ready() && !gpu.alive() && !gpu.waits, "Views without bloom must cost nothing");
 
+    const auto show = [&](unsigned slot, const Recorded::Source& picture) {
+        Recorded::Recorder recorder(gpu);
+        bloom.record(gpu, recorder, slot, picture);
+        recorder.done();
+        require(recorder.labels == std::vector<std::string>{"Bloom pyramid"}, "The pyramid has another name");
+        gpu.next();
+        return std::move(recorder.work);
+    };
     const Recorded::Source picture{-1}, history{-2};
-    const auto& sum = bloom.prepare(gpu, 1, picture, {1280, 720});
-    const auto levels = detail::bloomLevels(1280, 720);
-    const int count = int(2 * levels - 1);
-    require(gpu.alive() == count && gpu.fills == count && !gpu.waits, "Unexpected work for the first frame");
+    const auto& sum = bloom.prepare(gpu, 1, {1280, 720});
+    const int count = int(po::Bloom({1280, 720}).steps().size());
+    require(gpu.alive() == count && gpu.fills == count - 1 && !gpu.waits, "Unexpected work for the first frame");
     require(sum.size == rhi::Extent{640, 360}, "The sum is not half the size of the view");
-    require(&bloom.prepare(gpu, 1, picture, {1280, 720}) == &sum && gpu.fills == count, "A steady view made something");
 
     // Each step reads complete images that an earlier step or the scene wrote.
-    Recorded::Recorder first(gpu);
-    bloom.record(first, 1);
-    first.done();
-    require(int(first.work.size()) == count && first.labels == std::vector<std::string>{"Bloom pyramid"}, "The pyramid is not complete");
+    const auto first = show(1, picture);
+    require(int(first.size()) == count, "The pyramid is not complete");
     std::vector<int> written{picture.id};
-    for (const auto& step : first.work) {
+    for (const auto& step : first) {
         for (const int read : step.reads)
             require(std::ranges::find(written, read) != written.end(), "A step reads an image before it is written");
         require(step.writes.size() == 1 && std::ranges::find(written, step.writes[0]) == written.end(), "An image was written twice");
         written.push_back(step.writes[0]);
     }
-    require(first.work.back().writes[0] == sum.id && first.work.front().kernel == "bloom-down" &&
-                first.work.back().kernel == "bloom-up", "The last step does not write the sum");
+    require(first.back().writes[0] == sum.id && first.front().kernel == "bloom-down" && first.back().kernel == "bloom-up",
+            "The last step does not write the sum");
 
-    // A view can read its histories in turn. Only the first step changes, and nothing waits.
-    gpu.next();
-    (void)bloom.prepare(gpu, 1, history, {1280, 720});
-    require(gpu.fills == count + 1 && !gpu.waits && gpu.alive() == count, "Another picture rebuilt the pyramid");
-    Recorded::Recorder second(gpu);
-    bloom.record(second, 1);
-    require(second.work[0].reads[0] == history.id && second.work[1].reads == first.work[1].reads, "The view reads the wrong picture");
-    (void)bloom.prepare(gpu, 1, picture, {1280, 720});
-    require(gpu.fills == count + 1, "A known picture was bound again");
-    // More pictures than a view reads in turn replace the oldest, and submitted work may still read its table.
-    gpu.next();
-    (void)bloom.prepare(gpu, 1, {-3}, {1280, 720});
-    (void)bloom.prepare(gpu, 1, {-4}, {1280, 720});
-    require(gpu.fills == count + 3 && gpu.waits == 1, "A table was replaced while it could be read");
+    // Each frame in flight has a table for the first step. After those, a steady view fills nothing.
+    const auto flights = int(Recorded::flights);
+    for (int i = 0; i < 2 * flights; ++i) {
+        require(&bloom.prepare(gpu, 1, {1280, 720}) == &sum, "A steady view made something");
+        (void)show(1, picture);
+    }
+    require(gpu.fills == count - 1 + flights && gpu.alive() == count && !gpu.waits, "A steady view filled a table again");
+    // Another picture in each frame, as many as there are. Only the first step changes, and nothing waits.
+    for (int i = 0; i < 2 * flights; ++i) {
+        const auto work = show(1, {history.id - i});
+        require(work[0].reads == std::vector{history.id - i, history.id - i} && work[1].reads == first[1].reads,
+                "The view reads the wrong picture");
+    }
+    require(gpu.fills == count - 1 + 3 * flights && !gpu.waits && gpu.alive() == count, "Another picture rebuilt the pyramid");
+
+    // A picture that its owner gives up. Without `unbind` the test has to see who holds on to it.
+    const auto lent = [&](const Recorded::Source& from) {
+        auto source = from;
+        source.id = history.id;
+        (void)show(1, source);
+    };
+    const auto waits = gpu.waits;
+    require(!test::comesBack(gpu, lent, [] {}), "The test does not see who holds on to a picture");
+    require(test::comesBack(gpu, lent, [&] { bloom.unbind(1); }) && gpu.waits == waits, "The bloom keeps a picture that is gone");
+    require(show(1, picture).front().reads[0] == picture.id, "The view shows a picture that is gone");
 
     // Another view, another size, and views that go away.
-    (void)bloom.prepare(gpu, 0, picture, {64, 64});
+    (void)bloom.prepare(gpu, 0, {64, 64});
+    (void)show(0, picture);
     const auto both = gpu.alive();
-    (void)bloom.prepare(gpu, 1, picture, {641, 359});
-    require(gpu.waits == 2 && gpu.alive() < both + count, "A new size kept the old images");
+    (void)bloom.prepare(gpu, 1, {641, 359});
+    require(gpu.waits == 1 && gpu.alive() < both + count, "A new size kept the old images");
     bloom.release(gpu, 1);
     bloom.release(gpu, 0);
-    require(!gpu.alive() && gpu.waits == 4, "A released view kept images");
+    require(!gpu.alive() && gpu.waits == 3, "A released view kept images");
     bloom.release(gpu, 0);
-    require(gpu.waits == 4, "An empty view waited");
+    require(gpu.waits == 3, "An empty view waited");
+    // One level has nothing to add up.
+    require(bloom.prepare(gpu, 0, {1, 1}).size == rhi::Extent{1, 1} && show(0, picture).size() == 1, "A view of one level");
 }
 
 void displayState() {

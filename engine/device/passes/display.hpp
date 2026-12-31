@@ -137,7 +137,7 @@ class DisplayPass {
         if (!std::exchange(view.made, true))
             view.frame = gpu.block({.bytes = sizeof(detail::OutputFrame), .label = "Output and exposure"});
         view.source = history ? *history : gpu.source(*view.picture);
-        view.glow = finish.pyramid ? gpu.source(bloom.prepare(gpu, slot, view.source, size)) : view.source;
+        view.glow = finish.pyramid ? gpu.source(bloom.prepare(gpu, slot, size)) : view.source;
         shown = finish.frame(camera, exposure.pre, exposure.scale, restarts, slot, size, headroom, white, exposure.frames(),
                              history.has_value());
         if (finish.automatic) {
@@ -199,7 +199,7 @@ class DisplayPass {
             recorder.end();
         }
         if (size.w)
-            bloom.record(recorder, slot);
+            bloom.record(gpu, recorder, slot, view.source);
         const auto& kernel = shows[shown.display.x > 0];
         const auto index = bind(displaySteps[unsigned(Program::display)], kernel);
         recorder.begin("Output");
@@ -212,7 +212,8 @@ class DisplayPass {
         cleared |= std::exchange(opened, false);
     }
 
-    // Let go of the histories that a view showed. Submitted work must not read them.
+    // Let go of the histories that a view showed, between two frames. Submitted work goes on with them as long as their owner
+    // keeps them.
     void unbind(unsigned slot) {
         views.at(slot).source = views[slot].glow = {};
         tables.release(slot);

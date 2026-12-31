@@ -103,7 +103,7 @@ test('native foreground bindings prepare before recording and keep depth-depende
 function borrowedInputs(text, drawing, focusPass) {
     const publish = drawing.replace(/\/\/[^\n]*/g, '');
     assert.match(publish, /slot\.serial = context\.submit\(list\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);\s*if \(occlusion\.ready\(\)\)\s*occlusion\.submitted\(outputSlot, occluder\);/);
-    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*p\.unbindResolve\(slot\);\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);/);
+    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*p\.unbindResolve\(slot\);\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);\s*if \(p.mapping.ready\(\)\)\s*p.mapping.unbind\(slot\);/);
     const releases = [...text.matchAll(/view.part->release\(\);/g)];
     assert.equal(releases.length, 2);
     for (const release of releases)
@@ -120,8 +120,8 @@ test('native borrowed finish inputs release with the provider and retire descrip
     assert.throws(() => borrowedInputs(prepare.replace('p.unbindResolve(slot);', ''), record, focus));
     // Both kinds of camera let go of what the bridge owns.
     assert.match(body(source, 'void unbindResolve('), /for \(const auto\* set : \{&primary, alternate\.get\(\)\}\)\s*if \(set && set->states\.post\)\s*set->states\.post->release\(slot\);/);
-    for (const effect of ['focus', 'outlines'])
-        assert.throws(() => borrowedInputs(prepare.replace(`p.${effect}.forget(slot);`, ''), record, focus));
+    for (const letsGo of ['focus.forget', 'outlines.forget', 'mapping.unbind'])
+        assert.throws(() => borrowedInputs(prepare.replace(`p.${letsGo}(slot);`, ''), record, focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('submittedScene();', ''), focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('occlusion.submitted(outputSlot, occluder);', ''), focus));
 });

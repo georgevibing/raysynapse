@@ -108,7 +108,7 @@ int main() {
             passes::output::BloomPyramid<Recorded> pass;
             pass.create(gpu, cameras);
             for (unsigned view = 0; view < cameras; ++view)
-                (void)pass.prepare(gpu, view, {.id = -1}, large);
+                (void)pass.prepare(gpu, view, large);
         });
         count("Clusters", [](auto& gpu) {
             passes::selection::ClusterPass<Recorded> pass;
