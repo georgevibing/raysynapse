@@ -2,12 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Write smoke, fields and the choice of clusters once
+
+31 December 2026. Rendering. The [cells, steps and light of smoke](../engine/device/passes/smoke.hpp) and the [steps and snapshots of a field](../engine/device/passes/field-simulation.hpp) are one source each for Direct3D 12, Vulkan and WebGPU now. The [choice of clusters](../engine/device/passes/clusters.hpp) with its lists, counters and retries is shared by Direct3D 12 and the browser. Vulkan still has its own.
+
+- **Snapshots of a field in a browser.** When the browser loses the bytes of a snapshot on their way back, `pollField` throws "The records of a field snapshot were lost. Ask for them again" and the field goes on. One such case ended the field before. A frame that the browser rejects, or a snapshot with the receipt of another frame, still ends it.
+- **Reset of a field.** Both states are zero after a reset on every backend, and a new field starts from memory that is zero.
+- **Smoke.** One buffer holds the constants of all views, and a frame copies them at its start. The light from everywhere goes with them. "Fire and smoke" in the profiler holds both, so do not compare it with older timings. A picture of vents that finds no memory is refused like the rest of a volume. It was an error on Direct3D 12 and in a browser.
+- **Virtual geometry without memory.** On Direct3D 12 a view that gets no memory for the depth pyramid of its new size goes on with one round of clusters. It drew the simpler versions before. A frame that only brought pages in could end the wait after a refusal early. It no longer does.
+- **Virtual geometry in a browser.** Each view has six buffers for the counters that come back, where all views shared six.
+- **Installed headers.** `webgpu/field-copies.hpp` and `vulkan/volumes.hpp` are no longer installed. A host sets `FieldFrame::copy` and calls `Pipeline::pollField`.
+
 ## Write skinning, the sky, the display and the last step of a frame once
 
 31 December 2026. Rendering. These parts are one source each for Direct3D 12, Vulkan and WebGPU now: [skinning](../engine/device/passes/skinning.hpp) and the [bend](../engine/device/passes/bend.hpp), the [open sky](../engine/device/passes/open-sky.hpp) with its tables and draws, [exposure and the display](../engine/device/passes/display.hpp), the [resolve](../engine/device/passes/resolve.hpp) with its thin foreground, the [light of skin](../engine/device/passes/scatter.hpp), the [light buffer](../engine/device/passes/light-buffer.hpp), the [layers of a terrain](../engine/device/passes/terrain-layers.hpp) and the [pages of virtual geometry](../engine/device/passes/cluster-pool.hpp). The [order of a view](../engine/device/passes/frame-order.hpp) is one list that all three walk, and an order that breaks a rule does not compile.
 
 - **Growth without a wait.** The light buffer and the pool of virtual geometry copy what they held in the frame that needs more room. Turning on contact shadows or opening a larger view no longer waits for the graphics card. An editable cast that outgrows its buffers moves its rows on the graphics card. A browser sent every row again, and Vulkan waited.
-- **Old memory on Direct3D 12.** The tables of an effect kept what a resize or a growth had replaced until each view drew again, and for good when the effect was off by then. That was 17 MB and more for the light buffer, 11 MB for a depth pyramid at 3840 x 2160 and 66 MB for one history picture there. They let go now. On a full card the test for hidden objects can take back the memory of its old pyramid, which it could not before.
+- **Old memory on Direct3D 12.** The tables of an effect kept what a resize or a growth had replaced until each view drew again, and for good when the effect was off by then. That was 17 MB and more for the light buffer, 11 MB for a depth pyramid at 3840 x 2160 and 66 MB for one history picture there. All of them let go now, also those of the bloom pyramid when an upscaler ends. On a full card the test for hidden objects can take back the memory of its old pyramid, which it could not before.
 - **Skinning.** The results of a pose start as zeros and count as the last pose only after a frame with them was sent. Direct3D 12 and the browser could read results that a lost frame never wrote. `SceneStorage::skinning` on Vulkan counts the room that an editable cast keeps.
 - **Terrain.** Painted weights go with the next frame on every backend. A stroke under a later one is dropped, so painting without drawing does not pile up. On Vulkan `Config::forceUncompressedTextures` reaches the layers, and painting no longer waits for earlier frames.
 - **Exposure.** A reading comes back in a buffer of its own, so a late one is not lost.
