@@ -91,10 +91,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     bool auxiliaryProbes = false, auxiliaryOcclusion = false, auxiliaryContacts = false;
     bool clustersAwake = false, clustersReady = false;
     void createFarthest(bool later) {
-        if (!farthest.ready())
-            for (const unsigned samples : {1u, 4u})
-                if (depthSamples[samples == 4])
-                    farthest.add(shared(), po::viewSlots, samples, later);
+        for (const unsigned samples : {1u, 4u})
+            if (depthSamples[samples == 4])
+                farthest.add(shared(), po::viewSlots, samples, later);
     }
     // Called before activating another prepared raster profile. The optional
     // path starts with programs for the active sample count alone; an off edit

@@ -32,14 +32,16 @@ class DepthPyramid {
   public:
     // Enough for reserve(), ahead of the programs.
     void open(unsigned views) { eyes.resize(views); }
-    // The programs for depth with this many samples. With `later` a browser compiles them in the background.
+    // The programs for depth with this many samples. With `later` a browser compiles them in the background. Asking again makes
+    // only what is missing.
     void add(Gpu& gpu, unsigned views, unsigned samples, bool later) {
         open(views);
         const auto program = [&](const char* file, std::span<const rhi::Slot> slots, unsigned bytes) {
             return gpu.kernel({.file = file, .entry = "depthPyramid", .label = "Depth pyramid", .slots = slots, .constantBytes = bytes, .later = later});
         };
-        if (!ready()) {
+        if (!reduce)
             reduce = program("depth-pyramid-reduce", reduceSlots, sizeof(glm::uvec4));
+        if (!ready()) {
             covers.create(gpu, views, 1, coverSlots<true>, 0);
             levels.create(gpu, views, pyramid::MIPS - 1, reduceSlots, sizeof(glm::uvec4));
         }
@@ -50,17 +52,19 @@ class DepthPyramid {
     // Whether a view with this many samples has its programs, and why it never will.
     [[nodiscard]] rhi::Compiled state(const Gpu& gpu, unsigned samples) const {
         const auto& first = cover[samples > 1];
-        return first ? std::max(gpu.state(reduce), gpu.state(*first)) : rhi::Compiled::coming;
+        return first && reduce ? std::max(gpu.state(*reduce), gpu.state(*first)) : rhi::Compiled::coming;
     }
     [[nodiscard]] std::string fault(const Gpu& gpu, unsigned samples) const {
         const auto& first = cover[samples > 1];
-        return first && gpu.state(*first) == rhi::Compiled::refused ? gpu.fault(*first) : gpu.fault(reduce);
+        if (first && gpu.state(*first) == rhi::Compiled::refused)
+            return gpu.fault(*first);
+        return reduce ? gpu.fault(*reduce) : std::string();
     }
-    // Forgets a refused program, so that add() tries again.
+    // Forgets the programs that were refused, so that add() tries again. No table holds anything for one that never ran.
     void retryPrograms(const Gpu& gpu) {
-        for (auto& first : cover)
-            if (first && gpu.state(*first) == rhi::Compiled::refused)
-                first.reset();
+        for (auto* const each : {&reduce, &cover[0], &cover[1]})
+            if (*each && gpu.state(**each) == rhi::Compiled::refused)
+                each->reset();
     }
 
     // Before a frame of a view: whether there is memory for a picture of this size. A window that somebody drags asks for
@@ -132,9 +136,9 @@ class DepthPyramid {
             recorder.dispatch(program, covers.tables, table, {level.x, level.y});
         }, [&](const auto& level) {
             const glm::uvec4 from(level.index - 1, 0, 0, 0);
-            const auto table = levels.bind(gpu, view, level.index - 1, reduce, std::as_bytes(std::span(&from, 1)), std::array{constants, pyramid});
+            const auto table = levels.bind(gpu, view, level.index - 1, *reduce, std::as_bytes(std::span(&from, 1)), std::array{constants, pyramid});
             order(recorder, eye, rhi::State::write, rhi::State::write);
-            recorder.dispatch(reduce, levels.tables, table, {level.x, level.y});
+            recorder.dispatch(*reduce, levels.tables, table, {level.x, level.y});
         });
         order(recorder, eye, rhi::State::write, rhi::State::read);
         recorder.end();
@@ -158,7 +162,7 @@ class DepthPyramid {
     static void order(typename Gpu::Recorder& recorder, const Eye& eye, rhi::State from, rhi::State to) {
         recorder.order(std::array{rhi::Change<Gpu>{.buffer = &eye.texels.buffer(), .from = from, .to = to}});
     }
-    typename Gpu::Kernel reduce;
+    std::optional<typename Gpu::Kernel> reduce;
     std::array<std::optional<typename Gpu::Kernel>, 2> cover; // One sample, then four.
     rhi::LiveTables<Gpu> covers, levels;
     std::vector<Eye> eyes;

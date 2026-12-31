@@ -981,16 +981,17 @@ void pyramids() {
     Recorded gpu;
     vis::DepthPyramid<Recorded> farthest;
     require(!farthest.ready() && !farthest.bytes() && !farthest.any(), "A pyramid exists before anything asked for it");
-    for (const int which : {1, 2, 3}) {
+    // The shared program, its two tables, and then the program for one sample. The last refusal leaves what all kinds of depth share.
+    for (const int which : {1, 2, 2, 3}) {
         gpu.refuseOther = which;
         try {
             farthest.add(gpu, VIEWS, 1, false);
-            require(false, "A pyramid needs a program and two tables");
+            require(false, "A pyramid needs two programs and two tables");
         } catch (const std::runtime_error&) {
         }
-        require(!farthest.ready(), "Half a pyramid is ready");
+        require(farthest.ready() == (which == 3) && farthest.state(gpu, 1) == rhi::Compiled::coming, "Half a pyramid is ready");
     }
-    gpu.kernels = 0;
+    farthest.add(gpu, VIEWS, 1, false); // Makes only what is missing.
     farthest.add(gpu, VIEWS, 1, false);
     require(farthest.ready() && gpu.kernels == 2 && !gpu.alive() && !gpu.requests && !gpu.fills, "Views without a test must cost nothing");
     require(farthest.state(gpu, 1) == rhi::Compiled::ready && farthest.state(gpu, 4) == rhi::Compiled::coming, "Four samples have no program yet");
@@ -1090,6 +1091,21 @@ void pyramids() {
     farthest.add(gpu, VIEWS, 4, true);
     gpu.next();
     require(frame(2, size, first, false, false, true, 4).second[0].kernel == "depth-pyramid4", "Four samples need their own program");
+
+    // A browser can also refuse the program that they share. Another try makes that one again and keeps the rest.
+    {
+        Recorded browser;
+        vis::DepthPyramid<Recorded> late;
+        late.add(browser, VIEWS, 1, true);
+        browser.world->later["depth-pyramid"] = rhi::Compiled::ready;
+        browser.world->later["depth-pyramid-reduce"] = rhi::Compiled::refused;
+        require(late.state(browser, 1) == rhi::Compiled::refused && !late.fault(browser, 1).empty(), "A refusal of the shared program needs a reason");
+        late.retryPrograms(browser);
+        require(late.state(browser, 1) == rhi::Compiled::coming && late.fault(browser, 1).empty(), "A refused shared program has to go");
+        browser.world->later["depth-pyramid-reduce"] = rhi::Compiled::ready;
+        late.add(browser, VIEWS, 1, true);
+        require(late.state(browser, 1) == rhi::Compiled::ready && browser.kernels == 3, "A refused shared program has to come again, and alone");
+    }
 
     // Without memory a view goes on without a pyramid, or with the one that it had.
     gpu.next();
