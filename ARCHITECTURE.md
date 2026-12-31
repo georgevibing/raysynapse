@@ -8,6 +8,8 @@ Start with the entry point the caller already uses. Follow the table from top to
 
 Every effect has one owner in [`engine/device/passes/`](engine/device/passes). To find it, look up the effect in the list at the top of [architecture.mjs](tools/architecture.mjs), which names the owner of each file. To find what an adapter file is for, look it up in the [native groups](tools/architecture-groups.json). Each group states why its files are native, which shared code decides for them, which tests cover them and when to look again.
 
+The draws of the scene itself stay in the adapters: the steps `surfaces`, `opaque` and `front` of the [frame order](engine/device/passes/frame-order.hpp). There are three reasons. Direct3D 12 sets root arguments and flags for each draw. Vulkan draws in subpasses and loads its own depth. A browser picks the variant of a program while it draws. What these steps draw, and in which order, is shared in [material.hpp](engine/device/passes/material.hpp) and [transparency.hpp](engine/device/passes/transparency.hpp).
+
 | Responsibility | Code to inspect | Contract |
 |---|---|---|
 | Application | Game, examples or tool outside `engine/` | Owns loop, window, authored content, gameplay, art direction, custom passes and requested quality. |
