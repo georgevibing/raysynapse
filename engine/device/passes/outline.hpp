@@ -5,6 +5,7 @@
 #include "../page-frame.hpp"
 #include "../rhi/effects.hpp"
 #include "output.hpp"
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <vector>
@@ -48,6 +49,10 @@ class OutlinePass {
         views.resize(slots);
     }
     [[nodiscard]] bool ready() const { return !views.empty(); }
+    // Whether its programs can draw. That of an HDR window compiles in the frame that first shows one.
+    [[nodiscard]] rhi::Compiled state(const Gpu& gpu) const {
+        return std::max({gpu.state(find), gpu.state(spread), gpu.state(show)});
+    }
     [[nodiscard]] std::uint64_t bytes() const { return detail::outlineBytes(size, samples, depthBytes); }
     void enableHdr(Gpu& gpu) {
         if (!high)

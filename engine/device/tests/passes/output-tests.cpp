@@ -122,8 +122,12 @@ void outlineEffect() {
     outlines.create(gpu, 2, 4);
     require(outlines.ready() && gpu.kernels == 3 && !gpu.alive() && !outlines.bytes(),
             "A pipeline without an outlined draw made images");
-    for (auto& [file, state] : gpu.world->later)
-        state = rhi::Compiled::ready;
+    require(outlines.state(gpu) == rhi::Compiled::coming, "An outline can draw before its programs are ready");
+    auto& programs = gpu.world->later;
+    programs["outline-find4-ps"] = programs["outline-show-ps"] = rhi::Compiled::ready;
+    require(outlines.state(gpu) == rhi::Compiled::coming, "One program that is missing does not hold an outline back");
+    programs["outline-spread-ps"] = rhi::Compiled::ready;
+    require(outlines.state(gpu) == rhi::Compiled::ready, "An outline never becomes ready");
 
     detail::OutlineWork work;
     work.area = {40, 30, 200, 100};

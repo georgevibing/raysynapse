@@ -1553,6 +1553,17 @@ struct Pipeline::Impl final : MapScene {
         outlined = pipelines(outlineProgram(pageLayout, vs, ps, samples));
         outlines.create(shared(), webgpu::OutputPass::SLOTS, samples);
     }
+    // The browser still compiles what an outline needs, so a frame shows without outlines and the page goes on. A refused
+    // program is not on its way. It reports itself when it draws.
+    [[nodiscard]] bool outlinesComing() const {
+        if (repeatable || !outlines.ready())
+            return false;
+        const auto coming = [](const Sides& sides) {
+            return std::ranges::any_of(sides, [](const Prepared& side) { return side && !side.ready() && !side.refused(); });
+        };
+        return outlines.state(*effectContext) == rhi::Compiled::coming || coming(outlined) ||
+               std::ranges::any_of(hosts, [&](const auto& host) { return coming(host.outlined); });
+    }
     void makeDebugShapes(const Config& cfg) {
         debugShapes.create(gpu);
         const auto vs = shader(cfg.shaderDirectory, "debug-draw-vs"), ps = shader(cfg.shaderDirectory, "debug-draw-ps");
@@ -2775,7 +2786,7 @@ struct Pipeline::Impl final : MapScene {
             effectContext->begin(effectTurns[outputSlot] ^= 1u);
         const po::Mapping finishing(effects, outputSlot, hdrActive, falling && packet.weather.drops.count > 0,
                                     focus.ready());
-        const po::Overlays overlays(outputSlot, packet.outline.active(), packet.debug.active(),
+        const po::Overlays overlays(outputSlot, packet.outline.active() && !outlinesComing(), packet.debug.active(),
                                     overlay && !overlay->quads.empty(), effects.lastPass != nullptr);
         const bool automatic = finishing.automatic, pyramid = finishing.pyramid;
         const bool defocused = finishing.defocused, raining = finishing.rain;

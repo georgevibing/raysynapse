@@ -65,5 +65,5 @@ The images are as large as that rectangle too: 22 bytes a pixel with four sample
 - **A shader file starting with `outline-` is missing.** Add `engine_stage_outlines` to CMakeLists.txt and build again.
 - **`Effects::outlines needs colours from 0 to 1 and a width from 0.5 to 16 pixels`.** One of the 7 entries is out of range, also when no object uses it.
 - **`DrawStyle::outline` or `Stage::outline` is refused.** Numbers go from 1 to 7, and 0 is none.
-- **Nothing shows.** Every strength is 0, the object has another number, or `outlineState().draws` is 0 because it is out of view. An object in full sight shows only `line` and `fill`.
+- **Nothing shows.** Every strength is 0, the object has another number, or `outlineState().draws` is 0 because it is out of view. An object in full sight shows only `line` and `fill`. In a browser outlines also wait until their programs are compiled. `Pipeline::compiling()` counts the programs that are still on their way.
 - **The outline of a character breaks up where it touches the ground.** Raise `Effects::outlineMargin`.
