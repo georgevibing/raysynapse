@@ -14,6 +14,7 @@ const vendorBridge = read('d3d12/upscale/vendor-part.cpp');
 const webBridge = read('webgpu/upscale-part.cpp');
 const vulkanBridge = read('vulkan/upscale-part.cpp');
 const shared = read('passes/upscale.hpp');
+const viewPart = read('passes/upscale-view.hpp');
 const nativeTransport = clean(read('d3d12/transport.cpp'));
 const webTransport = clean(read('webgpu/transport.cpp'));
 const vulkanTransport = clean(read('vulkan/transport-passes.cpp'));
@@ -62,10 +63,22 @@ test('all bridges treat inactive clouds as ready and commit previous state only 
     for (const [name, call] of [['submitted', 'submitted'], ['discarded', 'discarded'], ['reset', 'cut']])
       assert.match(body(source, `void ${name}(`), new RegExp(`around(?:\\.|->)${call}\\(\\);`), `${label} ${name}`);
   };
-  const bridges = [['d3d12-fsr', nativeBridge], ['d3d12-vendor', vendorBridge], ['webgpu', webBridge]];
-  for (const one of bridges)
+  // The shared part of a view does it for each bridge that hands these three calls on.
+  const hands = (label, source) => {
+    for (const [name, call] of [['submitted', 'submitted(ticket.value)'], ['discarded', 'discarded(ticket.value)'], ['reset', 'reset()']])
+      assert.match(body(source, `void ${name}(`), new RegExp(`^\\s*view(?:\\.|->)${call.replace(/[().]/g, '\\$&')};\\s*$`), `${label} ${name}`);
+  };
+  const upscaler = text => text.slice(text.indexOf('class Upscaler {')), steps = text => text.slice(text.indexOf('class Around {'), text.indexOf('class Upscaler {'));
+  forwards('shared', upscaler(viewPart));
+  for (const call of ['submitted', 'discarded', 'cut'])
+    assert.match(body(steps(viewPart), `void ${call}()`), new RegExp(`^\\s*view\\.${call}\\(\\);\\s*$`), `steps ${call}`);
+  for (const one of [['d3d12-fsr', nativeBridge], ['d3d12-vendor', vendorBridge]])
     forwards(...one);
-  assert.throws(() => forwards('webgpu', webBridge.replaceAll('around->submitted();', '')));
+  hands('webgpu', webBridge);
+  for (const call of ['submitted', 'discarded', 'cut'])
+    assert.throws(() => forwards('shared', upscaler(viewPart).replaceAll(`around.${call}();`, '')), { message: /^shared / });
+  for (const call of ['submitted(ticket.value)', 'discarded(ticket.value)', 'reset()'])
+    assert.throws(() => hands('webgpu', webBridge.replaceAll(`view->${call};`, '')), { message: /^webgpu / });
   assert.match(body(vulkanBridge, 'void UpscalePart::submitted('), /\.submitted\(\);/);
   assert.match(body(vulkanBridge, 'void UpscalePart::reset('), /\.cut\(\);/);
   assert.match(body(vendorBridge, 'bool evaluateVendor('), /if \(!accepted\)[\s\S]*?around->discarded\(\);/);
