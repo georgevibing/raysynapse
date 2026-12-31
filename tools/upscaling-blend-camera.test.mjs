@@ -52,6 +52,24 @@ test('only optional blended camera pipelines add max-combined masks and retain o
   assert.match(read('engine/device/stage.cmake'), /_engine_camera_variants\(UPSCALE_BLEND \$\{blendGroup\} \$\{blended\}\)/);
 });
 
+test('a browser program that compiles later keeps every setting of Program', () => {
+  const settings = read('engine/device/webgpu/scene-pass.hpp').match(/struct Program \{([\s\S]*?)\n\};/)[1]
+    .split('\n').map(line => line.match(/(\w+)(?: = [^;]+|\{\})?;/)?.[1]).filter(Boolean);
+  assert.ok(settings.length > 20 && settings.includes('layer') && settings.includes('bias'), settings.join(' '));
+  const check = source => {
+    const recipe = source.match(/struct Recipe \{([\s\S]*?)\n\};/)[1];
+    const back = recipe.match(/return \{([\s\S]*?)\};/)[1].split(',').map(value => value.trim().replace('.c_str()', ''));
+    // `with` stands for `parts`, which a camera program chooses when it starts.
+    assert.deepEqual(back.map(name => name === 'with' ? 'parts' : name), settings);
+    for (const name of settings)
+      assert.match(recipe, new RegExp(`\\b${name}\\(of\\.${name}\\b`), `Recipe forgets ${name}`);
+  };
+  const source = read('engine/device/webgpu/scene-pass.cpp');
+  check(source);
+  assert.throws(() => check(source.replace(', layer(of.layer)', '')), /Recipe forgets layer/);
+  assert.throws(() => check(source.replace('upscaleBlend, layer};', 'upscaleBlend};')), assert.AssertionError);
+});
+
 test('main upscaling preserves receiver motion without changing traced glass or virtual-camera history', () => {
   const source = read('engine/device/shaders/transport-output.slang');
   const trace = source.indexOf('if(traceGlass) {');
