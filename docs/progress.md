@@ -11481,7 +11481,7 @@ At 10,000 copies the stage took 1.52 ms, three.js 3.10 ms with WebGL 2 and 3.99 
 
 **Refused clearly.** A handle to a removed copy or an unloaded model returns `false`, also after its slot was reused. 4,000 random operations in `engine-stage-tests` kept the scene valid. A full budget throws `stage::Full` that names the `Budget` member and changes nothing. An edit that shrinks the scene, leaves the scene's range or skips a new texture throws before anything changes.
 
-**Limits.** Edits need raster rendering, CPU animation and no live material maps. With ray tracing, GPU skinning or a bend the call throws and names it. That is the subject of [P1.2](roadmap.md#make-it-easy-to-adopt). Everything changed since the last frame is sent in one call. Refilling the whole 82 to 94 MiB scene in one edit took 37 to 44 ms on D3D12, so a game that loads that much at once should spread it over frames. Every animated copy has its own vertices. On D3D12 a HUD sprite cannot show a scene texture added after the HUD was first used. One workstation, one GPU.
+**Limits.** Edits need raster rendering, CPU animation and no live material maps. With ray tracing, GPU skinning or a bend the call throws and names it. That is the subject of [P1.2](roadmap.md#make-it-easy-to-adopt). Everything changed since the last frame is sent in one call. Refilling the whole 82 to 94 MiB scene in one edit took 37 to 44 ms on D3D12, so a game that loads that much at once should spread it over frames. Every animated copy has its own vertices. On D3D12 a HUD sprite could not show a scene texture added after the HUD was first used. That was repaired on 31 December 2026. One workstation, one GPU.
 
 ## Change a running game by saving a file
 
