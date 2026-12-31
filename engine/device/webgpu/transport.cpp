@@ -569,133 +569,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             reflect.create(shared(), {camera.samples, temporalMirror, quality.weather});
         }
         reverse = quality.reversedDepth;
-        onlyCounted = quality.fixedMaterials;
-        repeatable = cfg.repeatable;
-        // A discard anywhere in the camera program makes a tile-based GPU shade hidden surfaces too.
-        // It also keeps a desktop GPU from testing depth before the program. The depth of these surfaces
-        // goes first, so that only the front one is shaded. Measured on Apple and NVIDIA GPUs.
-        // Elsewhere the second pass over the triangles may cost more than it saves.
-        wgpu::AdapterInfo info;
-        gpu.GetAdapterInfo(&info);
-        const std::string_view vendor(info.vendor);
-        tiled = vendor == "apple";
-        measured = tiled || vendor == "nvidia";
-        // Light points need the depth first on every GPU. So does the reflection pass, which draws only
-        // the surfaces that can reflect behind it. So do clusters, which may come with a later model, and
-        // the test for hidden objects.
-        const bool ahead = quality.photometric && !quality.differentialMotion &&
-                           (measured || quality.diffuseGrid || quality.ambientOcclusion || quality.contactShadows || quality.screenReflections || clusterStore || hiding.ready());
-        wgpu::ShaderModule depthPixel, holesPixel;
-        if (ahead) {
-            // The inline WGSL uses a prefix of Constants. The biased version
-            // also reads spare[0].x after the five vectors following cutaways.
-            static_assert(offsetof(detail::Constants, eyeTime) == 256 && offsetof(detail::Constants, cutaways) == 768 &&
-                          sizeof(detail::Constants::cutaways) == 128 && offsetof(detail::Constants, spare) == 976);
-            depthPixel = shaderModule("depth-first", depthShaders::opaque);
-            holesPixel = shaderModule("depth-first cut-outs", depthShaders::cutouts<false>.data());
-            if (quality.upscale)
-                upscaleDepthSource(holesPixel);
-        }
-        // Everything that draws the scene and its shadows, for a sample count of the camera. A browser makes the programs
-        // for clusters and for an upscaler from these when it needs them. See ScenePass::pipeline and startCamera.
-        const auto listed = [&](unsigned samples) {
-            auto own = quality;
-            own.sceneSamples = samples;
-            auto all = pr::list({.quality = own, .traits = {.packs = true, .solidPages = true, .inside = true, .cutsOnce = true, .wholeAir = true}, .depth = ahead,
-                                 .thin = widths != nullptr, .marks = quality.outlineSamples != 0},
-                                [&](const std::string& name) { return std::filesystem::exists(shaderDirectory / (name.ends_with(".txt") ? name : name + ".wgsl")); });
-            std::erase_if(all, [](const pr::Program& of) { return of.version != pr::Version{}; });
-            return all;
-        };
-        const auto wanted = listed(camera.samples);
-        common = webgpu::ScenePrograms(quality.shaders.size()), camera.programs = webgpu::ScenePrograms(quality.shaders.size());
-        // Each shader file and each layout is made once.
-        std::map<std::string, wgpu::ShaderModule> modules;
-        const auto module = [&](const std::string& name, bool invariant = false) {
-            auto& made = modules[name];
-            return made ? made : made = shader(shaderDirectory, name.c_str(), invariant);
-        };
-        std::map<std::pair<WGPUBindGroupLayout, WGPUBindGroupLayout>, wgpu::PipelineLayout> layouts;
-        const auto groups = [&](const wgpu::BindGroupLayout& first, const wgpu::BindGroupLayout& third) {
-            auto& made = layouts[{first.Get(), third.Get()}];
-            return made ? made : made = third ? pipelineLayout({first, materialLayout, third}) : pipelineLayout({first, materialLayout});
-        };
-        const auto described = [&](const pr::Program& of) {
-            const auto [shader, lobes] = of.surface;
-            const bool sun = of.look == Look::sun, paged = of.look == Look::page || of.look == Look::solidPage || of.look == Look::marks,
-                       alone = of.look == Look::depth || of.look == Look::cutDepth;
-            // What it reads beside the maps of a material. Depth alone is a stock program, also for a host shader.
-            const wgpu::BindGroupLayout none;
-            const auto& third = lobes != pr::Lobes::none ? sun || paged ? none : lobes == pr::Lobes::packed ? lobeLayout : independentLayout
-                                : shader < 0 || alone    ? none
-                                : shader == terrainHost  ? paged ? none : terrainLayers.layout
-                                                         : pictures.layout;
-            Program program{.layout = groups(sun ? lightLayout : paged ? pageBindings : sceneLayout, third)};
-            // Every camera program of a host shader that moves vertices has to reach the same depth.
-            program.vertex = module(of.vertex, !sun && !paged && of.vertex.contains("material-"));
-            if (alone)
-                program.fragment = of.look == Look::depth ? depthPixel : holesPixel;
-            else if (!of.pixel.empty())
-                program.fragment = module(of.pixel);
-            webgpu::describe(program, of);
-            return program;
-        };
-        // The draws of the scene say which programs the first frame can need. The others compile afterwards.
-        // A triangle with its corners in one point shows nothing. A stage holds such draws for later
-        // models. A scene with no other draws says nothing about what will come, so every program counts.
-        const auto shows = [&](const render::Draw& draw) {
-            const auto corner = [&](unsigned i) { return scene.vertices[scene.indices[draw.firstIndex + i]].position; };
-            return draw.indexCount != 3 || corner(0) != corner(1) || corner(0) != corner(2);
-        };
-        const bool known = std::ranges::any_of(scene.draws, shows), pack = lobesPack();
-        const auto needed = [&](const pr::Program& of) {
-            const auto [shader, lobes] = of.surface;
-            const bool lobed = lobes != pr::Lobes::none, over = of.look == Look::blended || of.look == Look::emitter;
-            const bool shaded = of.look == Look::behind || (of.look == Look::whole && quality.photometric);
-            if ((lobed && shader < 0) || !(over || shaded))
-                return Counted{true, true};
-            if (lobed && (lobes == pr::Lobes::packed) != pack) // The first frame draws with the maps that the scene has.
-                return Counted{};
-            Counted both{!known, !known};
-            // Reflections also draw blended surfaces with the opaque program. See `capture` in the frame.
-            const bool captured = of.look == Look::whole && quality.screenReflections;
-            // A host shader has a program of its own for the materials that keep their lobes.
-            const bool apart = shader >= 0 && size_t(shader) < lobedHosts.size() && lobedHosts[size_t(shader)];
-            for (const auto& draw : scene.draws)
-                if (const auto& m = scene.materials[draw.material]; shows(draw) && std::max(m.shader, -1) == shader && (m.blend == over || captured) &&
-                                                                    (!apart || m.lobes.active() == lobed))
-                    both[m.doubleSided] = true;
-            return both;
-        };
-        const auto make = [&](webgpu::ScenePrograms& into, const pr::Program& of) {
-            const auto program = described(of);
-            const auto counted = needed(of);
-            const bool lobed = of.surface.lobes != pr::Lobes::none, stock = of.surface == pr::Surface{};
-            // A program with the same shaders waits for this one, so that the browser compiles them once.
-            const auto after = [&](Look other) { return &into.find(other)->whole[counted[0] ? 0 : 1]; };
-            // An upscaler asks ahead for its form of what the scene draws. The others come when a frame needs them.
-            setUpscalePrewarm(of.look != Look::joint && of.look != Look::cutSamples && (!lobed || (of.surface.lobes == pr::Lobes::packed) == pack));
-            webgpu::LookPrograms made;
-            if (of.look == Look::whole && quality.photometric && !lobed)
-                made.whole = made.brief.emplace(versions(program, counted)).whole();
-            else if (of.look == Look::behind && stock)
-                made.whole = made.brief.emplace(versions(program, counted, after(Look::whole))).whole();
-            else if (of.look == Look::behind) // Without a whole one. Until it is there the surface draws together with its depth.
-                made.brief.emplace(versions(program));
-            else if (of.look == Look::depth && !stock)
-                made.whole = asleep(program);
-            else
-                made.whole = pipelines(program, counted, of.look == Look::emitter ? after(Look::blended) : nullptr);
-            if (of.look == Look::skin)
-                made.brief.emplace(versions(program));
-            into.at(of) = std::move(made);
-            setUpscalePrewarm(true);
-        };
-        const auto ask = [&](Look look) {
-            for (const auto& of : wanted)
-                if (of.look == look && of.surface == pr::Surface{})
-                    make(common, of);
-        };
         if (quality.photometric) {
             // The light points of a view follow the probes in this buffer.
             diffuseDraws = quality.diffuseDraws;
@@ -735,15 +608,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             environment = uploadAtlas(atlas.width, atlas.height, atlas.pixels);
             if (quality.outlineSamples || quality.shadowPages || quality.weather)
                 pageBindings = layout(layoutEntries(passes::scene::depthTable));
-            if (quality.outlineSamples) {
-                ask(Look::marks);
+            if (quality.outlineSamples)
                 outlines.create(shared(), po::viewSlots, quality.outlineSamples);
-            }
             if (quality.debugDraw)
                 debugShapes.create(shared(), po::viewSlots);
             if (quality.shadowPages) {
                 makePages(quality);
-                ask(Look::page), ask(Look::solidPage);
                 const wgpu::SamplerDescriptor depthFilter{.magFilter = wgpu::FilterMode::Linear,
                                                           .minFilter = wgpu::FilterMode::Linear,
                                                           .compare = wgpu::CompareFunction::GreaterEqual};
@@ -772,8 +642,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                local ? std::span<const std::uint16_t>(local->rgba16f) : std::span<const std::uint16_t>{}, quality.reversedDepth);
             }
             if (quality.weather) {
-                if (!quality.shadowPages) // The map of what keeps rain away is drawn like a page.
-                    ask(Look::page), ask(Look::solidPage);
                 if (quality.environment)
                     skyAround = detail::environmentLobes(*quality.environment);
                 falling = webgpu::part(webgpu::makeWeather, "Quality::weather", "engine_stage_weather");
@@ -805,32 +673,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 deferRasterPrograms(nullptr);
             }
         };
-        std::vector<pr::Program> others;
-        if (spareCamera) {
-            others = listed(spareCamera->samples);
-            spareCamera->programs = webgpu::ScenePrograms(quality.shaders.size());
-        }
-        // Those of a sample count, by what the browser gets together.
-        const auto group = [](const pr::Program& of) {
-            switch (of.look) {
-            case Look::whole: case Look::behind: case Look::depth: case Look::cutDepth: case Look::thin: case Look::blended: case Look::emitter:
-                return of.surface.shader >= 0 ? 4 + of.surface.shader : of.look == Look::whole ? 0 : of.look == Look::thin ? 2 : of.look == Look::blended || of.look == Look::emitter ? 3 : 1;
-            default: return -1;
-            }
-        };
-        for (std::size_t i = 0; i < wanted.size(); ++i) {
-            const int set = group(wanted[i]);
-            auto& into = set < 0 ? common : camera.programs;
-            if (!into.find(wanted[i].look, wanted[i].surface))
-                make(into, wanted[i]);
-            if (set < 0 || (i + 1 < wanted.size() && group(wanted[i + 1]) == set) || !spareCamera)
-                continue;
-            if (lazyRaster) deferRasterPrograms(&spareCamera->deferred);
-            for (const auto& of : others)
-                if (group(of) == set && of.surface.lobes == pr::Lobes::none && !spareCamera->programs.find(of.look, of.surface))
-                    make(spareCamera->programs, of);
-            deferRasterPrograms(nullptr);
-        }
+        makeScenePrograms(cfg, quality);
         if (quality.scatterBlur)
             scatter.create(shared(), po::viewSlots, camera.samples);
         bindLobes();
@@ -1741,6 +1584,147 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         packedPairs = std::move(next);
         coatPairs = std::move(nextCoats);
         boundLobes = std::move(wanted);
+    }
+
+    // The programs of passes/scene-programs.hpp in the order of that list. The first picture waits for those that it needs, and
+    // the browser compiles the others behind it. With a second sample count those of its camera come after all of the first.
+    void makeScenePrograms(const Config& cfg, const Quality& quality) {
+        onlyCounted = quality.fixedMaterials;
+        repeatable = cfg.repeatable;
+        // A discard anywhere in the camera program makes a tile-based GPU shade hidden surfaces too.
+        // It also keeps a desktop GPU from testing depth before the program. The depth of these surfaces
+        // goes first, so that only the front one is shaded. Measured on Apple and NVIDIA GPUs.
+        // Elsewhere the second pass over the triangles may cost more than it saves.
+        wgpu::AdapterInfo info;
+        gpu.GetAdapterInfo(&info);
+        const std::string_view vendor(info.vendor);
+        tiled = vendor == "apple";
+        measured = tiled || vendor == "nvidia";
+        // Light points need the depth first on every GPU. So does the reflection pass, which draws only
+        // the surfaces that can reflect behind it. So do clusters, which may come with a later model, and
+        // the test for hidden objects.
+        const bool ahead = quality.photometric && !quality.differentialMotion &&
+                           (measured || quality.diffuseGrid || quality.ambientOcclusion || quality.contactShadows || quality.screenReflections || clusterStore || hiding.ready());
+        wgpu::ShaderModule depthPixel, holesPixel;
+        if (ahead) {
+            // The inline WGSL uses a prefix of Constants. The biased version
+            // also reads spare[0].x after the five vectors following cutaways.
+            static_assert(offsetof(detail::Constants, eyeTime) == 256 && offsetof(detail::Constants, cutaways) == 768 &&
+                          sizeof(detail::Constants::cutaways) == 128 && offsetof(detail::Constants, spare) == 976);
+            depthPixel = shaderModule("depth-first", depthShaders::opaque);
+            holesPixel = shaderModule("depth-first cut-outs", depthShaders::cutouts<false>.data());
+            if (quality.upscale)
+                upscaleDepthSource(holesPixel);
+        }
+        // Everything that draws the scene and its shadows, for a sample count of the camera. A browser makes the programs
+        // for clusters and for an upscaler from these when it needs them. See ScenePass::pipeline and startCamera.
+        const auto listed = [&](unsigned samples) {
+            auto own = quality;
+            own.sceneSamples = samples;
+            auto all = pr::list({.quality = own, .traits = {.packs = true, .solidPages = true, .inside = true, .cutsOnce = true, .wholeAir = true}, .depth = ahead,
+                                 .thin = widths != nullptr, .marks = quality.outlineSamples != 0},
+                                [&](const std::string& name) { return std::filesystem::exists(shaderDirectory / (name.ends_with(".txt") ? name : name + ".wgsl")); });
+            std::erase_if(all, [](const pr::Program& of) { return of.version != pr::Version{}; });
+            return all;
+        };
+        // Each shader file and each layout is made once.
+        std::map<std::string, wgpu::ShaderModule> modules;
+        const auto module = [&](const std::string& name, bool invariant = false) {
+            auto& made = modules[name];
+            return made ? made : made = shader(shaderDirectory, name.c_str(), invariant);
+        };
+        std::map<std::pair<WGPUBindGroupLayout, WGPUBindGroupLayout>, wgpu::PipelineLayout> layouts;
+        const auto groups = [&](const wgpu::BindGroupLayout& first, const wgpu::BindGroupLayout& third) {
+            auto& made = layouts[{first.Get(), third.Get()}];
+            return made ? made : made = third ? pipelineLayout({first, materialLayout, third}) : pipelineLayout({first, materialLayout});
+        };
+        // What a map of the sun, a shadow page or an outline draws. It does not depend on the samples of a camera.
+        const auto casts = [](Look look) { return look == Look::sun || look == Look::page || look == Look::solidPage || look == Look::marks; };
+        const auto described = [&](const pr::Program& of) {
+            const auto [shader, lobes] = of.surface;
+            const bool sun = of.look == Look::sun, paged = !sun && casts(of.look),
+                       alone = of.look == Look::depth || of.look == Look::cutDepth;
+            // What it reads beside the maps of a material. Depth alone is a stock program, also for a host shader.
+            const wgpu::BindGroupLayout none;
+            const auto& third = lobes != pr::Lobes::none ? sun || paged ? none : lobes == pr::Lobes::packed ? lobeLayout : independentLayout
+                                : shader < 0 || alone    ? none
+                                : shader == terrainHost  ? paged ? none : terrainLayers.layout
+                                                         : pictures.layout;
+            Program program{.layout = groups(sun ? lightLayout : paged ? pageBindings : sceneLayout, third)};
+            // Every camera program of a host shader that moves vertices has to reach the same depth.
+            program.vertex = module(of.vertex, !sun && !paged && of.vertex.contains("material-"));
+            if (alone)
+                program.fragment = of.look == Look::depth ? depthPixel : holesPixel;
+            else if (!of.pixel.empty())
+                program.fragment = module(of.pixel);
+            webgpu::describe(program, of);
+            return program;
+        };
+        // The draws of the scene say which programs the first frame can need. The others compile afterwards.
+        // A triangle with its corners in one point shows nothing. A stage holds such draws for later
+        // models. A scene with no other draws says nothing about what will come, so every program counts.
+        const auto shows = [&](const render::Draw& draw) {
+            const auto corner = [&](unsigned i) { return scene.vertices[scene.indices[draw.firstIndex + i]].position; };
+            return draw.indexCount != 3 || corner(0) != corner(1) || corner(0) != corner(2);
+        };
+        const bool known = std::ranges::any_of(scene.draws, shows), pack = lobesPack();
+        const auto needed = [&](const pr::Program& of) {
+            const auto [shader, lobes] = of.surface;
+            const bool lobed = lobes != pr::Lobes::none, over = of.look == Look::blended || of.look == Look::emitter;
+            const bool shaded = of.look == Look::behind || (of.look == Look::whole && quality.photometric);
+            if ((lobed && shader < 0) || !(over || shaded))
+                return Counted{true, true};
+            if (lobed && (lobes == pr::Lobes::packed) != pack) // The first frame draws with the maps that the scene has.
+                return Counted{};
+            Counted both{!known, !known};
+            // Reflections also draw blended surfaces with the opaque program. See `capture` in the frame.
+            const bool captured = of.look == Look::whole && quality.screenReflections;
+            // A host shader has a program of its own for the materials that keep their lobes.
+            const bool apart = shader >= 0 && size_t(shader) < lobedHosts.size() && lobedHosts[size_t(shader)];
+            for (const auto& draw : scene.draws)
+                if (const auto& m = scene.materials[draw.material]; shows(draw) && std::max(m.shader, -1) == shader && (m.blend == over || captured) &&
+                                                                    (!apart || m.lobes.active() == lobed))
+                    both[m.doubleSided] = true;
+            return both;
+        };
+        const auto make = [&](webgpu::ScenePrograms& into, const pr::Program& of) {
+            const auto program = described(of);
+            const auto counted = needed(of);
+            const bool lobed = of.surface.lobes != pr::Lobes::none, stock = of.surface == pr::Surface{};
+            // A program with the same shaders waits for this one, so that the browser compiles them once.
+            const auto after = [&](Look other) { return &into.find(other)->whole[counted[0] ? 0 : 1]; };
+            // An upscaler asks ahead for its form of what the scene draws. The others come when a frame needs them.
+            setUpscalePrewarm(of.look != Look::joint && of.look != Look::cutSamples && (!lobed || (of.surface.lobes == pr::Lobes::packed) == pack));
+            webgpu::LookPrograms made;
+            if (of.look == Look::whole && quality.photometric && !lobed)
+                made.whole = made.brief.emplace(versions(program, counted)).whole();
+            else if (of.look == Look::behind && stock)
+                made.whole = made.brief.emplace(versions(program, counted, after(Look::whole))).whole();
+            else if (of.look == Look::behind) // Without a whole one. Until it is there the surface draws together with its depth.
+                made.brief.emplace(versions(program));
+            else if (of.look == Look::depth && !stock)
+                made.whole = asleep(program);
+            else
+                made.whole = pipelines(program, counted, of.look == Look::emitter ? after(Look::blended) : nullptr);
+            if (of.look == Look::skin)
+                made.brief.emplace(versions(program));
+            into.at(of) = std::move(made);
+            setUpscalePrewarm(true);
+        };
+        common = webgpu::ScenePrograms(quality.shaders.size());
+        for (auto* view : {&camera, spareCamera ? &*spareCamera : nullptr}) {
+            if (!view)
+                continue;
+            view->programs = webgpu::ScenePrograms(quality.shaders.size());
+            if (view != &camera && lazyRaster)
+                deferRasterPrograms(&view->deferred);
+            for (const auto& of : listed(view->samples))
+                if (!casts(of.look))
+                    make(view->programs, of);
+                else if (view == &camera)
+                    make(common, of);
+            deferRasterPrograms(nullptr);
+        }
     }
 
     // `whole` in the versions that leave out what a frame does not use. The browser compiles them when a frame asks for them.

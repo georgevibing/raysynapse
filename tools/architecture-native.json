@@ -700,13 +700,14 @@
     "beginPass": "BeginComputePass BeginRenderPass"
   },
   "engine/device/webgpu/transport.cpp": {
-    "Pipeline::Impl::Impl": "CreateSampler*3 GetAdapterInfo GetLimits*2",
+    "Pipeline::Impl::Impl": "CreateSampler*3 GetLimits*2",
     "Pipeline::Impl::allocatePages": "CreateView*2",
     "Pipeline::Impl::buildTargets": "CreateCommandEncoder CreateTexture CreateView*2 End Finish",
     "Pipeline::Impl::configureTargets": "GetLimits",
     "Pipeline::Impl::createUpscale": "HasFeature",
     "Pipeline::Impl::current": "GetSampleCount",
     "Pipeline::Impl::fillViewImages": "GetHeight GetSampleCount GetWidth",
+    "Pipeline::Impl::makeScenePrograms": "GetAdapterInfo",
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
