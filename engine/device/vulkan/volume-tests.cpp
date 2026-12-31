@@ -639,8 +639,9 @@ void heatBehindGlass(const gpu::Config& config, const fs::path& output, unsigned
     std::printf("Heat in the window and behind glass at %ux on %s\n", samples, pipeline.adapter().c_str());
 }
 
-// Sparks fly out of the low box of a fire, to where dense smoke was a frame before it. Nothing of that smoke may be in front
-// of them, so "after" has to look like "fresh", which never had it. "quiet" is the fire without sparks.
+// Sparks fly out of the low box of a fire, to where smoke was a frame before it. Nothing of that smoke may be in front of
+// them, so "after" has to look like "fresh", which never had it. "quiet" is the fire without sparks. The smoke lets some light
+// through: a layer that nobody cleared holds nothing at first, which dims a spark as much as smoke that lets none through.
 void sparksOutside(const gpu::Config& config, const fs::path& output, unsigned samples) {
     auto scene = gpu::test::receiverAndBlocker();
     scene.materials = {{.name = "wall", .base = {0, 0, .3f, 1}, .unlit = true}};
@@ -658,7 +659,7 @@ void sparksOutside(const gpu::Config& config, const fs::path& output, unsigned s
                             .sources = std::span(&cloud, 1),
                             .turbulence = 0,
                             .roll = 0,
-                            .smoke = {.albedo = glm::vec3(.2f), .density = 6},
+                            .smoke = {.albedo = glm::vec3(.2f), .density = .3f},
                             .steady = true};
     gpu::Volume fire{.id = 2,
                      .lower = {-.4f, -.48f, .2f},
