@@ -189,6 +189,8 @@ test('reopened WebGPU glass and blend passes restore the same reduced viewport a
     // Every opening takes its place anew, with the part that the camera covers.
     assert.match(source, /made\{[^;]*?\};\s*if \(opening\.place != At::foreground && \(packet\.temporal\.scale != TemporalScale::off \|\| fsr \|\| spatial\)\)\s*made\.part = \{packet\.temporal\.width, packet\.temporal\.height\};/);
     assert.match(view, /marks = beginPass\([^;]*\);\s*if \(const auto size = now->size\.width \? now->size : place\.part; size\.width\)\s*marks\.SetViewport\(0, 0, float\(size\.width\), float\(size\.height\), 0, 1\);/);
+    // The surfaces below a mirrored view, in its pass.
+    assert.match(view, /Recorder& next\([^)]*\) \{[^}]*marks\.SetViewport\(0, float\(below\.top\), float\(below\.part\.width\), float\(below\.part\.height\), 0, 1\);/);
     const late = source.slice(source.indexOf('case fo::front:'), source.indexOf('case fo::masks:'));
     assert.match(late, /sceneView\.open\(\{\.label = needColour \? "Transmissive and transparent"/);
     assert.doesNotMatch(late, /beginPass|SetViewport/);
@@ -196,7 +198,8 @@ test('reopened WebGPU glass and blend passes restore the same reduced viewport a
   const transport = clean(read('engine/device/webgpu/transport.cpp')), view = clean(read('engine/device/webgpu/scene-view.hpp'));
   check(transport, view);
   assert.throws(() => check(transport.replace('|| fsr || spatial))', '|| fsr))'), view), assert.AssertionError);
-  assert.throws(() => check(transport, view.replace('marks.SetViewport(', 'none(')), assert.AssertionError);
+  for (const viewport of ['marks.SetViewport(0, 0, float(size.width)', 'marks.SetViewport(0, float(below.top)'])
+    assert.throws(() => check(transport, view.replace(viewport, 'none(')), assert.AssertionError, viewport);
 });
 
 test('refused browser upscaling programs name the program in their diagnostic', () => {
