@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MIT
+#include "../../passes/scene-programs.hpp"
+#include "../../transport.hpp"
+#include <iostream>
+#include <set>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using namespace engine::gpu;
+namespace pr = passes::programs;
+using pr::Look;
+
+void require(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+
+// A pipeline with two host shaders: "paint" can draw its depth first, and "glow" moves its vertices and keeps lobes.
+struct Fixture {
+    Quality quality;
+    pr::Traits traits{.shorter = true, .litVertices = true, .layerVertices = true, .matches = true};
+    bool depth = true, thin = false, clusters = false, marks = false;
+    std::set<std::string> files{"material-paint-cut-depth-ps", "material-glow-scene-vs", "material-glow-lobes-scene-ps", "surface-ps",
+                                "material-paint-surface-ps"};
+
+    Fixture() {
+        quality.photometric = true;
+        quality.shadowPages = 1024;
+        quality.screenReflections = true;
+        quality.shaders = {"paint", "glow"};
+    }
+    [[nodiscard]] std::vector<pr::Program> list() const {
+        const pr::Settings settings{.quality = quality, .traits = traits, .depth = depth, .thin = thin, .clusters = clusters, .marks = marks};
+        return pr::list(settings, [&](const std::string& name) { return files.contains(name); });
+    }
+};
+const pr::Program* find(const std::vector<pr::Program>& all, Look look, pr::Surface s = {}, pr::Version v = {}) {
+    const pr::Program* found = nullptr;
+    for (const auto& one : all)
+        if (one.look == look && one.surface == s && one.version == v) {
+            require(!found, "One look of a surface has two programs");
+            found = &one;
+        }
+    return found;
+}
+
+void namesFollowTheSettings() {
+    Fixture f;
+    const std::string pass = detail::pageProgram(f.quality);
+    f.files.insert("bare-physical-" + pass + "-ps");
+    auto all = f.list();
+    require(find(all, Look::whole)->pixel == "physical-" + pass + "-ps", "The stock camera has another name");
+    require(find(all, Look::whole)->vertex == "physical-scene-vs", "The stock camera reads another vertex program");
+    require(find(all, Look::whole, {}, {.bare = true})->pixel == "bare-physical-" + pass + "-ps", "The shorter camera has another name");
+    require(find(all, Look::depth)->pixel.empty() && find(all, Look::cutDepth)->pixel == "cut-depth-ps", "Depth alone needs no colour");
+    require(find(all, Look::whole, {0}, {.plain = true})->pixel == "plain-material-paint-" + pass + "-ps", "The plain host program has another name");
+    require(find(all, Look::page, {1})->vertex == "material-glow-page-vs" && find(all, Look::page, {0})->vertex == "page-vs",
+            "Only a shader that moves vertices has vertex programs of its own");
+
+    f.quality.weather = f.quality.ambientOcclusion = true;
+    f.quality.bakedLight = true;
+    all = f.list();
+    require(find(all, Look::whole)->pixel == "weather-baked-physical-occlusion-" + pass + "-ps", "The parts of a name stand in another order");
+    require(find(all, Look::whole, {1})->vertex == "baked-material-glow-scene-vs", "Baked light comes before the host in a vertex program");
+    require(!find(all, Look::whole, {0}, {.plain = true}), "A program that knows baked light is not plain");
+    require(find(all, Look::whole)->state.baked && !find(all, Look::page)->state.baked, "Only a camera reads the baked light");
+
+    f.traits.litVertices = false;
+    require(find(f.list(), Look::whole)->vertex == "baked-scene-vs", "Without the trait there is one vertex program for all light");
+}
+
+void depthDecidesWhatIsWritten() {
+    Fixture f;
+    f.quality.reversedDepth = true;
+    const auto all = f.list();
+    for (const auto& one : all) {
+        const bool after = one.look == Look::behind || one.look == Look::recordBehind;
+        if (after || pr::Names::blends(one.look))
+            require(!one.state.writesDepth, "A draw behind its depth, or a blended one, leaves the depth alone");
+        else if (one.look != Look::layers && one.look != Look::cutLayers)
+            require(one.state.writesDepth, "A solid draw writes its depth");
+    }
+    require(find(all, Look::behind)->state.test == pr::Test::nearer, "The stock camera takes the same depth or a nearer one");
+    require(find(all, Look::behind, {0})->state.test == pr::Test::same, "A host shader draws where the depth is its own");
+    f.depth = false;
+    require(!find(f.list(), Look::depth) && !find(f.list(), Look::cutDepth) && !find(f.list(), Look::behind), "Nothing is drawn first where depth cannot be");
+    require(!find(all, Look::sun)->state.reversed && find(all, Look::page)->state.reversed, "The map of the sun is never reversed, and a page always is");
+    require(!find(all, Look::behind, {1}), "A shader without a depth of its own has nothing behind it");
+    require(find(all, Look::recordBehind, {0}) && !find(all, Look::record, {1}), "A record exists where its file does");
+}
+
+void blendedDrawsShareTheSamples() {
+    Fixture f;
+    f.quality.sceneSamples = 4;
+    f.quality.separateCoverage = true;
+    auto all = f.list();
+    const auto &one = find(all, Look::blended)->state, &other = find(all, Look::coverage)->state;
+    require((one.mask & other.mask) == 0 && (one.mask | other.mask) == 0xf, "Two programs share all samples and none twice");
+    require(!find(all, Look::emitter), "An emitter has no program beside separate coverage");
+    require(find(all, Look::blended, {0})->state.mask == ~0u, "A host shader blends on every sample");
+
+    f.quality.separateCoverage = false;
+    f.quality.sceneSamples = 1;
+    f.quality.upscale = Upscale{UpscaleMode::quality};
+    all = f.list();
+    const auto& scaled = *find(all, Look::blended, {}, {.scaled = true});
+    require(scaled.pixel.starts_with("upscale-camera-blend-") && scaled.state.targets == 3 && scaled.state.colours[2].blend == pr::Blend::most,
+            "An upscaler gets the masks of blended surfaces");
+    require(scaled.state.colours[1].writes == pr::Channels::none, "A blended surface leaves the motion behind it");
+    require(find(all, Look::whole, {}, {.scaled = true})->state == find(all, Look::whole)->state, "A solid surface keeps its state for an upscaler");
+    require(!find(all, Look::page, {}, {.scaled = true}), "A shadow does not know the upscaler");
+}
+
+void optionsAddPrograms() {
+    Fixture f;
+    const auto before = f.list().size();
+    require(!find(f.list(), Look::thin) && !find(f.list(), Look::marks), "What nobody asked for costs a program");
+    f.thin = f.marks = true;
+    f.quality.outlineSamples = 4;
+    auto all = f.list();
+    require(all.size() == before + 1 + 3, "Thin parts need one program, and shapes one for each kind of surface");
+    require(find(all, Look::thin)->state.widths && find(all, Look::marks)->state.marks && find(all, Look::marks)->state.samples == 4,
+            "The states of thin parts or of shapes are others");
+
+    f.thin = f.marks = false;
+    f.clusters = true;
+    all = f.list();
+    for (const auto& one : all)
+        if (one.version.corners != pr::Corners::list) {
+            require(!pr::Names::blends(one.look), "Blended surfaces have no clusters");
+            require(!one.state.numbers && !one.state.baked, "A program that finds its corners itself reads no vertex stream");
+            auto plain = one.version;
+            plain.corners = pr::Corners::list;
+            require(find(all, one.look, one.surface, plain), "Clusters stand for a program that exists");
+        }
+    require(find(all, Look::page, {}, {.corners = pr::Corners::clusters}) && !find(all, Look::page, {}, {.corners = pr::Corners::clusterLayer}),
+            "A shadow of clusters has no colours");
+    require(!find(all, Look::whole, {1}, {.corners = pr::Corners::clusters}), "A shader that moves vertices needs its own program for clusters");
+
+    f.clusters = false;
+    f.quality.lobes = true;
+    all = f.list();
+    require(find(all, Look::whole, {-1, pr::Lobes::separate}) && find(all, Look::whole, {1, pr::Lobes::separate}) && !find(all, Look::whole, {0, pr::Lobes::separate}),
+            "Only a shader staged for lobes keeps them");
+    require(!find(all, Look::whole, {-1, pr::Lobes::packed}), "Packed maps need the trait");
+    f.traits.packs = true;
+    require(find(f.list(), Look::whole, {-1, pr::Lobes::packed}), "The trait brings the programs for packed maps");
+    f.traits.shorter = false;
+    all = f.list();
+    for (const auto& one : all)
+        require(!one.version.bare && !one.version.plain && one.look != Look::record, "Without the trait there are no shorter programs");
+}
+
+void aTableFindsWhatWasMade() {
+    struct Made {
+        std::vector<const pr::Program*> forms;
+    };
+    Fixture f;
+    f.clusters = f.traits.points = true;
+    for (const char* first : {"bare-", "points-"})
+        f.files.insert(first + std::string("physical-") + detail::pageProgram(f.quality) + "-ps");
+    const auto all = f.list();
+    pr::Table<Made> made(f.quality.shaders.size());
+    for (const auto& one : all)
+        made.at(one).forms.push_back(&one);
+    const auto table = std::move(made);
+    for (const auto& one : all) {
+        const auto* const place = table.find(one.look, one.surface, one.version);
+        require(place && std::ranges::contains(place->forms, &one), "A program is not where its look, surface and version say");
+        for (const auto* form : place->forms)
+            require(form->look == one.look && form->surface == one.surface && form->version.points == one.version.points &&
+                        form->version.bare == one.version.bare && form->version.plain == one.version.plain,
+                    "Two programs share a place");
+    }
+    require(table.find(Look::whole)->forms.size() == 3, "The clusters stand beside the program they are for");
+    require(!table.find(Look::thin) && !table.find(Look::whole, {7}) && !table.find(Look::whole, {1}, {.bare = true, .plain = true}), "A place without a program is empty");
+    require(table.find(Look::behind, {}, {.points = true, .bare = true}), "The program for light points is missing");
+    const pr::Version brief{.bare = true, .plain = true};
+    require(table.pick(Look::whole, {}, brief) == table.find(Look::whole), "Stock surfaces have no plain program, so the full one draws");
+    require(table.pick(Look::whole, {}, {.points = true, .bare = true}) == table.find(Look::whole, {}, {.bare = true}), "The shorter program draws without points");
+    require(table.pick(Look::whole, {0}, brief) == table.find(Look::whole, {0}, {.plain = true}), "The plain program of a host draws");
+    require(pr::Surface::of({.shader = 3, .host = 0, .lobed = true}) == pr::Surface{0, pr::Lobes::separate} &&
+                pr::Surface::of({.shader = 1, .host = 1, .lobed = false}) == pr::Surface{1},
+            "A run belongs to another surface");
+}
+} // namespace
+
+int main() {
+    try {
+        namesFollowTheSettings();
+        depthDecidesWhatIsWritten();
+        blendedDrawsShareTheSamples();
+        optionsAddPrograms();
+        aTableFindsWhatWasMade();
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+    std::cout << "scene programs: ok\n";
+}

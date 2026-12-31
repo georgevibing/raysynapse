@@ -83,6 +83,7 @@ const owners = new Map([
   ['engine/device/passes/scene-draws.hpp', 'Scene draws'],
   ['engine/device/passes/scene-view.hpp', 'Scene draws'],
   ['engine/device/passes/scene-steps.hpp', 'Scene draws'],
+  ['engine/device/passes/scene-programs.hpp', 'Programs of the scene'],
   ['engine/device/passes/output.hpp', 'Output'],
   ['engine/device/passes/display.hpp', 'Output'],
   ['engine/device/passes/hud.hpp', 'Output'],

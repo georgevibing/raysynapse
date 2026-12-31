@@ -14,8 +14,8 @@
   {
     "name": "Programs and their cache",
     "native": "Pipeline objects, root signatures and driver caches are native. Which variants exist is part of the build recipe.",
-    "owner": ["engine/device/compile.cmake", "engine/device/stage.cmake"],
-    "tests": ["engine/device/d3d12/cache-tests.cpp", "engine/device/vulkan/cache-tests.cpp", "engine/device/vulkan/worker-tests.cpp", "engine/device/webgpu/brief-tests.cpp"],
+    "owner": ["engine/device/passes/scene-programs.hpp", "engine/device/scene-programs.cpp", "engine/device/compile.cmake", "engine/device/stage.cmake"],
+    "tests": ["engine/device/tests/passes/scene-programs-tests.cpp", "engine/device/d3d12/cache-tests.cpp", "engine/device/vulkan/cache-tests.cpp", "engine/device/vulkan/worker-tests.cpp", "engine/device/webgpu/brief-tests.cpp"],
     "review": "A new way to compile, cache or replace a program while the game runs.",
     "files": [
       "d3d12/pipeline.cpp", "d3d12/cache-proof.cpp",
