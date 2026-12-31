@@ -17,6 +17,7 @@ namespace engine::gpu::d3d12 {
 // and kernels with the same shape share a root signature.
 class EffectContext {
     static constexpr UINT CAPACITY = 4096;
+    static constexpr auto MARKS = DXGI_FORMAT_D24_UNORM_S8_UINT;
     static constexpr auto READABLE =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     struct Heap {
@@ -77,6 +78,15 @@ class EffectContext {
         }
     };
     [[nodiscard]] static Source depth(ID3D12Resource& image) { return {&image, DXGI_FORMAT_R32_FLOAT}; }
+    // An image of an effect, or a view that is a render target already.
+    struct Target {
+        ID3D12Resource* own = nullptr;
+        D3D12_CPU_DESCRIPTOR_HANDLE view{};
+    };
+    struct Marks {
+        List& list;
+        void number(UINT stencil) const { list.OMSetStencilRef(stencil); }
+    };
     struct Lent {
         Source source;
         D3D12_RESOURCE_STATES rest, use;
@@ -139,8 +149,8 @@ class EffectContext {
 
     class Recorder {
       public:
-        // Sets its own descriptor heap and compute root signature. The caller sets its own again afterwards.
-        Recorder(List& commands, const EffectContext& effects) : list(commands), heap(*effects.heap) {}
+        // Sets its own descriptor heap and root signatures. The caller sets its own again afterwards.
+        Recorder(List& commands, const EffectContext& owner) : list(commands), effects(owner), heap(*owner.heap) {}
         void patch(const Block& block, UINT64 at, const Lent& from, UINT64 offset, UINT64 bytes) {
             auto& copy = *block.copy.Get();
             transition(list, copy, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -150,10 +160,7 @@ class EffectContext {
         }
         void begin(const char* label) {
             pass.emplace(list, label);
-            ID3D12DescriptorHeap* heaps[] = {heap.views.get()};
-            list.SetDescriptorHeaps(1, heaps);
-            root = nullptr;
-            program = nullptr;
+            forget();
         }
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes) {
@@ -181,28 +188,94 @@ class EffectContext {
             flush();
         }
         void dispatch(const Kernel& kernel, const Tables& tables, UINT index, rhi::Groups groups) {
-            if (std::exchange(root, kernel.root.Get()) != kernel.root.Get())
-                list.SetComputeRootSignature(root);
-            if (std::exchange(program, kernel.program.Get()) != kernel.program.Get())
-                list.SetPipelineState(program);
-            UINT parameter = 0;
-            if (kernel.words)
-                list.SetComputeRoot32BitConstants(parameter++, kernel.words, &tables.constants[index * tables.words], 0);
-            if (kernel.views)
-                list.SetComputeRootDescriptorTable(parameter++, heap.views.gpu(tables.first + index * tables.width));
-            const auto* address = tables.addresses.data() + std::size_t(index) * tables.roots;
-            for (const auto& slot : kernel.slots)
-                if (slot.block)
-                    list.SetComputeRootConstantBufferView(parameter++, *address++);
-                else if (slot.access == rhi::BindingAccess::storageRead)
-                    list.SetComputeRootShaderResourceView(parameter++, *address++);
-                else if (stored(slot.access))
-                    list.SetComputeRootUnorderedAccessView(parameter++, *address++);
+            bind<false>(kernel, tables, index);
             list.Dispatch(groups.x, groups.y, groups.z);
+        }
+        void draw(const Kernel& kernel, const Tables& tables, UINT index, const Target& target, const rhi::Area& area) {
+            auto view = target.view;
+            if (target.own) {
+                move(*target.own, READABLE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                flush();
+                view = effects.colour.cpu(0); // The list copies the view when it records it.
+                effects.context.gpu->CreateRenderTargetView(target.own, nullptr, view);
+            }
+            place(area);
+            list.OMSetRenderTargets(1, &view, FALSE, nullptr);
+            bind<true>(kernel, tables, index);
+            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list.DrawInstanced(3, 1, 0, 0);
+            if (target.own) {
+                move(*target.own, D3D12_RESOURCE_STATE_RENDER_TARGET, READABLE);
+                flush();
+            }
+        }
+        Marks mark(const Image& image, rhi::Extent size) {
+            auto& resource = *image.resource.Get();
+            move(resource, READABLE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            flush();
+            const auto view = effects.marks.cpu(0);
+            D3D12_DEPTH_STENCIL_VIEW_DESC desc{};
+            desc.Format = MARKS;
+            desc.ViewDimension = resource.GetDesc().SampleDesc.Count > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
+            effects.context.gpu->CreateDepthStencilView(&resource, &desc, view);
+            list.OMSetRenderTargets(0, nullptr, FALSE, &view);
+            const D3D12_RECT used{0, 0, LONG(size.width), LONG(size.height)};
+            list.ClearDepthStencilView(view, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 0, 0, 1, &used);
+            place({0, 0, size.width, size.height});
+            return {list};
+        }
+        void marked(const Image& image) {
+            move(*image.resource.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READABLE);
+            flush();
+            forget(); // The scene bound its own.
         }
         void end() { pass.reset(); }
 
       private:
+        void forget() { root = nullptr, program = nullptr; }
+        void place(const rhi::Area& area) {
+            const D3D12_VIEWPORT view{float(area.left), float(area.top), float(area.width), float(area.height), 0, 1};
+            const D3D12_RECT cut{LONG(area.left), LONG(area.top), LONG(area.left + area.width), LONG(area.top + area.height)};
+            list.RSSetViewports(1, &view);
+            list.RSSetScissorRects(1, &cut);
+        }
+        template<bool draws>
+        void bind(const Kernel& kernel, const Tables& tables, UINT index) {
+            if (!root) {
+                ID3D12DescriptorHeap* heaps[] = {heap.views.get()};
+                list.SetDescriptorHeaps(1, heaps);
+            }
+            if (root != kernel.root.Get() || drawing != draws) {
+                root = kernel.root.Get(), drawing = draws;
+                draws ? list.SetGraphicsRootSignature(root) : list.SetComputeRootSignature(root);
+            }
+            if (std::exchange(program, kernel.program.Get()) != kernel.program.Get())
+                list.SetPipelineState(program);
+            UINT parameter = 0;
+            if (kernel.words) {
+                const auto* words = &tables.constants[index * tables.words];
+                draws ? list.SetGraphicsRoot32BitConstants(parameter, kernel.words, words, 0)
+                      : list.SetComputeRoot32BitConstants(parameter, kernel.words, words, 0);
+                ++parameter;
+            }
+            if (kernel.views) {
+                const auto views = heap.views.gpu(tables.first + index * tables.width);
+                draws ? list.SetGraphicsRootDescriptorTable(parameter, views) : list.SetComputeRootDescriptorTable(parameter, views);
+                ++parameter;
+            }
+            const auto* address = tables.addresses.data() + std::size_t(index) * tables.roots;
+            for (const auto& slot : kernel.slots) {
+                if (!addressed(slot))
+                    continue;
+                if (slot.block)
+                    draws ? list.SetGraphicsRootConstantBufferView(parameter, *address) : list.SetComputeRootConstantBufferView(parameter, *address);
+                else if (slot.access == rhi::BindingAccess::storageRead)
+                    draws ? list.SetGraphicsRootShaderResourceView(parameter, *address) : list.SetComputeRootShaderResourceView(parameter, *address);
+                else
+                    draws ? list.SetGraphicsRootUnorderedAccessView(parameter, *address) : list.SetComputeRootUnorderedAccessView(parameter, *address);
+                ++parameter, ++address;
+            }
+        }
         // Only a resource that programs write stays in its state here. It orders their writes.
         void move(ID3D12Resource& resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
             if (from == to && to != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
@@ -221,17 +294,21 @@ class EffectContext {
                 list.ResourceBarrier(std::exchange(count, 0), pending.data());
         }
         List& list;
+        const EffectContext& effects;
         const Heap& heap;
         std::array<D3D12_RESOURCE_BARRIER, 8> pending;
         UINT count = 0;
         std::optional<TimedPass> pass;
         ID3D12RootSignature* root = nullptr;
         ID3D12PipelineState* program = nullptr;
+        bool drawing = false; // The root signature is that of draws.
     };
 
     EffectContext(Context& owner, std::filesystem::path shaders)
         : context(owner), directory(std::move(shaders)), heap(std::make_shared<Heap>()) {
         heap->views.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, CAPACITY);
+        colour.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
+        marks.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
     }
 
     // Before the first effect of a frame, with the frame whose submission has completed.
@@ -239,9 +316,7 @@ class EffectContext {
     [[nodiscard]] unsigned flight() const { return current; }
 
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
-        Kernel made{.root = shape(desc), .slots{desc.slots.begin(), desc.slots.end()}, .words = desc.constantBytes / 4};
-        for (const auto& slot : desc.slots)
-            made.views += viewed(slot.access), made.buffers += addressed(slot);
+        auto made = layout(desc);
         const Shader code(directory / (std::string(desc.file) + ".dxil"));
         D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
         compute.pRootSignature = made.root.Get();
@@ -249,7 +324,32 @@ class EffectContext {
         made.program = build(context, compute, "Create " + std::string(desc.label));
         return made;
     }
+    [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
+        auto made = layout(desc);
+        const Shader vs(directory / (std::string(desc.vertex) + ".dxil")), ps(directory / (std::string(desc.pixel) + ".dxil"));
+        auto drawn = graphics(made.root.Get(), vs, ps.code(), true, true);
+        drawn.NumRenderTargets = 1;
+        drawn.RTVFormats[0] = native(desc.target);
+        if (desc.blend == rhi::Blend::over) {
+            auto& over = drawn.BlendState.RenderTarget[0];
+            over.BlendEnable = TRUE;
+            over.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+            over.DestBlend = over.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        }
+        made.program = build(context, drawn);
+        return made;
+    }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
+        if (desc.format == rhi::Format::depthStencil) {
+            auto shape = imageDesc(desc.size.width, desc.size.height, DXGI_FORMAT_R24G8_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+            shape.SampleDesc.Count = desc.samples;
+            D3D12_CLEAR_VALUE clear{};
+            clear.Format = MARKS;
+            return {context.create(shape, READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label), &clear)};
+        }
+        if (desc.drawn)
+            return {context.create(imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
+                                   READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label))};
         return {context.create(imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
                                READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label))};
     }
@@ -309,6 +409,11 @@ class EffectContext {
     }
     [[nodiscard]] Source source(const Image& image) const { return {image.resource}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {buffer.resource}; }
+    [[nodiscard]] Source source(const Image& image, rhi::Plane plane) const {
+        return {image.resource, plane == rhi::Plane::stencil ? DXGI_FORMAT_X24_TYPELESS_G8_UINT : DXGI_FORMAT_R24_UNORM_X8_TYPELESS};
+    }
+    [[nodiscard]] Target target(const Image& image) const { return {image.resource.Get()}; }
+    [[nodiscard]] static constexpr unsigned texelBytes(rhi::Format format, unsigned) { return rhi::texelBytes(format); }
     [[nodiscard]] Tables tables(const rhi::TableBudget& budget) {
         Tables made;
         for (const auto& slot : budget.slots)
@@ -377,6 +482,7 @@ class EffectContext {
         } else {
             view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             view.Texture2D.MipLevels = UINT(-1);
+            view.Texture2D.PlaneSlice = format == DXGI_FORMAT_X24_TYPELESS_G8_UINT;
         }
         context.gpu->CreateShaderResourceView(&image, &view, at);
     }
@@ -387,6 +493,10 @@ class EffectContext {
         switch (format) {
         case rhi::Format::rgba16f: return DXGI_FORMAT_R16G16B16A16_FLOAT;
         case rhi::Format::rgb9e5: return DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
+        case rhi::Format::rg8: return DXGI_FORMAT_R8G8_UNORM;
+        case rhi::Format::rgba8: return DXGI_FORMAT_R8G8B8A8_UNORM;
+        case rhi::Format::display: return OUTPUT_FORMAT;
+        case rhi::Format::depthStencil:
         case rhi::Format::none: break;
         }
         throw std::invalid_argument("Unknown image format of an effect");
@@ -398,7 +508,13 @@ class EffectContext {
         rhi::Filter filter;
         ComPtr<ID3D12RootSignature> root;
     };
-    ComPtr<ID3D12RootSignature> shape(const rhi::KernelDesc& desc) {
+    [[nodiscard]] Kernel layout(const auto& desc) {
+        Kernel made{.root = shape(desc), .slots{desc.slots.begin(), desc.slots.end()}, .words = desc.constantBytes / 4};
+        for (const auto& slot : desc.slots)
+            made.views += viewed(slot.access), made.buffers += addressed(slot);
+        return made;
+    }
+    ComPtr<ID3D12RootSignature> shape(const auto& desc) {
         using enum rhi::BindingAccess;
         Shape next{.words = desc.constantBytes / 4, .edge = desc.edge, .filter = desc.filter};
         for (const auto& slot : desc.slots) // Without what the programs alone depend on.
@@ -449,6 +565,7 @@ class EffectContext {
     Context& context;
     std::filesystem::path directory;
     std::shared_ptr<Heap> heap;
+    Descriptors colour, marks; // One view each, for the draws that a recorder begins.
     std::vector<Shape> shapes;
     unsigned current = 0;
 };

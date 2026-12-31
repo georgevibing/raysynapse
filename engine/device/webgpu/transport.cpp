@@ -479,6 +479,8 @@ struct Pipeline::Impl final : MapScene {
                              : effectContext.emplace(gpu, [this](const char* file) {
                                    // The programs for an upscaled camera load as a group of their own.
                                    return shader(std::string_view(file).starts_with("upscale-") ? shaderDirectory / "upscaling" : shaderDirectory, file);
+                               }, [this](const Program& program, bool over, bool now) {
+                                   return pipeline(program, over, false, false, !now, nullptr, !now);
                                });
     }
     webgpu::OutputPass mapping;

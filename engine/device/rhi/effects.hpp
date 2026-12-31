@@ -12,13 +12,31 @@
 // and a test can record an effect without a graphics card.
 namespace engine::gpu::rhi {
 
-enum class Format : std::uint8_t { none, rgba16f, rgb9e5 };
+enum class Format : std::uint8_t {
+    none,
+    rgba16f,
+    rgb9e5,
+    rg8,
+    rgba8,
+    depthStencil, // At least 24 bits of depth. An adapter says how many bytes it takes.
+    display,      // Of a window or a render target without HDR.
+};
 [[nodiscard]] constexpr unsigned texelBytes(Format format) {
-    return format == Format::rgba16f ? 8 : format == Format::rgb9e5 ? 4 : 0;
+    switch (format) {
+    case Format::none: return 0;
+    case Format::rgba16f: return 8;
+    case Format::rg8: return 2;
+    case Format::rgb9e5:
+    case Format::rgba8:
+    case Format::depthStencil:
+    case Format::display: return 4;
+    }
+    return 0;
 }
+enum class Plane : std::uint8_t { depth, stencil };
 enum class Edge : std::uint8_t { clamp, mirror };
 enum class Filter : std::uint8_t { linear, nearest };
-enum class Texel : std::uint8_t { filtered, exact, depth }; // A sampler must not blend exact values. It compares a depth.
+enum class Texel : std::uint8_t { filtered, exact, depth, integer }; // A sampler must not blend exact values. It compares a depth.
 enum class Shape : std::uint8_t { flat, layers };
 
 // The number of a binding on Vulkan and in a browser, and its register on Direct3D: b, t, u or s by its access.
@@ -58,10 +76,29 @@ struct ImageDesc {
     Format format;
     const char* label;
     unsigned levels = 1;
+    bool drawn = false; // Draws write it, not programs that store. A depth and stencil image always is.
+    unsigned samples = 1; // Of a depth and stencil image.
 };
 struct BufferDesc {
     std::uint64_t bytes;
     const char* label;
+};
+
+// A program that draws a triangle over a rectangle of one target. It has no depth.
+enum class Blend : std::uint8_t { none, over }; // With straight alpha.
+struct ScreenDesc {
+    const char *vertex, *pixel; // Files.
+    const char *vertexEntry, *pixelEntry, *label;
+    std::span<const Slot> slots;
+    Format target;
+    Blend blend = Blend::none;
+    unsigned constantBytes = 0; // As those of a kernel, and the two below.
+    Edge edge = Edge::clamp;
+    Filter filter = Filter::linear;
+    bool now = false; // The frame that asks for it draws with it. A browser compiles any other one in the background.
+};
+struct Area {
+    unsigned left = 0, top = 0, width = 0, height = 0;
 };
 
 // A triangle on the far plane, in the pass that the scene has open. It draws where nothing wrote depth and reads what the
@@ -103,7 +140,8 @@ concept EffectDevice =
              const typename Gpu::Lent& lent, std::span<const typename Gpu::Source> bound,
              std::span<const Change<Gpu>> changes, std::span<const typename Gpu::Lent* const> loans,
              std::span<const std::byte> bytes, const char* label, const typename Gpu::SceneLayout& layout,
-             typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop, typename Gpu::Block& block) {
+             typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop, typename Gpu::Block& block,
+             const typename Gpu::Target& target, typename Gpu::Marks& marks) {
         { gpu.kernel(KernelDesc{}) } -> std::same_as<typename Gpu::Kernel>;
         { gpu.image(ImageDesc{}) } -> std::same_as<typename Gpu::Image>;
         // An image that holds these texels for good, its finest level first.
@@ -112,6 +150,8 @@ concept EffectDevice =
         // What a table binds. Two of them are equal only while they name the same living resource.
         { gpu.source(image) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(buffer) } -> std::same_as<typename Gpu::Source>;
+        { gpu.source(image, Plane::stencil) } -> std::same_as<typename Gpu::Source>;
+        { gpu.texelBytes(Format::depthStencil, 4u) } -> std::same_as<unsigned>; // For one of this many samples.
         { gpu.tables(TableBudget{}) } -> std::same_as<typename Gpu::Tables>;
         // Bind one resource for each slot that takes one, in their order. Submitted work must not read the table.
         gpu.fill(tables, 0u, kernel, bound);
@@ -141,6 +181,18 @@ concept EffectDevice =
         recorder.again(lent);
         recorder.give(loans);
         recorder.dispatch(kernel, tables, 0u, Groups{});
+
+        // Programs of the fragment stage. Their tables are filled and bound like those of a kernel.
+        { gpu.screen(ScreenDesc{}) } -> std::same_as<typename Gpu::Kernel>;
+        // An image of the effect that draws write. The draw replaces its content and leaves it in `read`, after everything
+        // that read it before. What an adapter lends for draws keeps its content outside of the area and below a blend.
+        { gpu.target(image) } -> std::same_as<typename Gpu::Target>;
+        recorder.draw(kernel, tables, 0u, target, Area{});
+        // Draws of the scene into the top left corner of a depth and stencil image, where both start at zero. An adapter
+        // records them into `marks`, which numbers what they leave in the stencil. `marked` ends them and leaves the image in `read`.
+        { recorder.mark(image, Extent{}) } -> std::same_as<typename Gpu::Marks>;
+        marks.number(1u);
+        recorder.marked(image);
         recorder.end();
 
         // `layout` is what an adapter knows about the programs of its scene, and `scene` is their open pass. A backdrop
@@ -150,7 +202,8 @@ concept EffectDevice =
     };
 
 // Tables whose bindings can change from frame to frame, such as the depth image of a view. Every frame in flight has its
-// own, so nothing waits, and a steady view binds nothing again. Programs with the same slots share a table.
+// own, so nothing waits, and a steady view binds nothing again. The steps can have different slots, as long as each has at
+// most the resources that `slots` name.
 template<EffectDevice Gpu>
 class LiveTables {
   public:
@@ -168,9 +221,9 @@ class LiveTables {
     unsigned bind(Gpu& gpu, unsigned view, unsigned step, const typename Gpu::Kernel& kernel,
                   std::span<const std::byte> constants, std::span<const typename Gpu::Source> sources) {
         const auto index = (view * steps + step) * Gpu::flights + gpu.flight();
-        if (index >= filled.size() || sources.size() != width)
+        if (index >= filled.size() || sources.size() > width)
             throw std::invalid_argument("An effect binds a table that it did not make");
-        const auto known = std::span(bound).subspan(std::size_t(index) * width, width);
+        const auto known = std::span(bound).subspan(std::size_t(index) * width, sources.size());
         if (!filled[index] || !std::ranges::equal(known, sources)) {
             filled[index] = false;
             gpu.fill(tables, index, kernel, sources);

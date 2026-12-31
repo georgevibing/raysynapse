@@ -5,6 +5,7 @@
 #include "graphics.hpp"
 #include <algorithm>
 #include <array>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,12 @@ class EffectContext {
         std::vector<rhi::Slot> slots;
         VkDeviceSize constantBytes = 0;
     };
-    using Image = vk::Image;
+    // One that draws write knows its render pass, and each plane of a depth and stencil image has a view.
+    struct Image : vk::Image {
+        VkRenderPass pass{};
+        Framebuffer frame;
+        std::array<View, 2> planes;
+    };
     using Buffer = vk::Buffer;
     struct Block {
         Buffer buffer;
@@ -42,6 +48,15 @@ class EffectContext {
     struct Lent {
         Source source;
         bool written = false; // A buffer.
+    };
+    // The pass starts and ends in the layout where the image rests.
+    struct Target {
+        VkRenderPass pass;
+        VkFramebuffer frame;
+    };
+    struct Marks {
+        VkCommandBuffer cmd;
+        void number(unsigned stencil) const { vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, stencil); }
     };
     // What the programs of the scene are made for.
     struct SceneLayout {
@@ -114,9 +129,35 @@ class EffectContext {
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Groups groups) {
             vk::dispatch(cmd, kernel.layout, kernel.program, tables.sets[index], groups.x, groups.y, groups.z);
         }
+        void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
+            open(target.pass, target.frame, area);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.program);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.layout, 0, 1, &tables.sets[index], 0, nullptr);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            vkCmdEndRenderPass(cmd);
+        }
+        Marks mark(const Image& image, rhi::Extent size) {
+            open(image.pass, image.frame, {0, 0, size.width, size.height});
+            return {cmd};
+        }
+        void marked(const Image&) { vkCmdEndRenderPass(cmd); }
         void end() {}
 
       private:
+        // Vulkan's Y points down, so the height is negative.
+        void open(VkRenderPass target, VkFramebuffer frame, const rhi::Area& area) {
+            const VkClearValue clear{};
+            VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            pass.renderPass = target;
+            pass.framebuffer = frame;
+            pass.renderArea = {{std::int32_t(area.left), std::int32_t(area.top)}, {area.width, area.height}};
+            pass.clearValueCount = 1;
+            pass.pClearValues = &clear;
+            vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+            const VkViewport view{float(area.left), float(area.top + area.height), float(area.width), -float(area.height), 0, 1};
+            vkCmdSetViewport(cmd, 0, 1, &view);
+            vkCmdSetScissor(cmd, 0, 1, &pass.renderArea);
+        }
         static constexpr auto reading = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         // What earlier work wrote has to be visible. What it read only has to be over.
         [[nodiscard]] static VkAccessFlags wrote(rhi::State from) {
@@ -169,29 +210,57 @@ class EffectContext {
     [[nodiscard]] unsigned flight() const { return current; }
 
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
-        const auto d = context.device;
-        Kernel made;
-        made.slots.assign(desc.slots.begin(), desc.slots.end());
-        made.constantBytes = desc.constantBytes;
-        std::vector<Slot> slots;
-        for (const auto& slot : desc.slots) {
-            slots.push_back({slot.number, type(slot.access), VK_SHADER_STAGE_COMPUTE_BIT});
-            if (slot.compare)
-                made.compare = comparison();
-            else if (slot.access == rhi::BindingAccess::sampler)
-                made.sampler = sampler(desc);
-        }
-        made.bindings = descriptorLayout(d, slots);
-        made.layout = pipelineLayout(d, {made.bindings});
-        made.program = computePipeline(context, made.layout, shader(d, directory / (std::string(desc.file) + ".spv")));
+        auto made = layout(desc, VK_SHADER_STAGE_COMPUTE_BIT);
+        made.program = computePipeline(context, made.layout, load(desc.file));
+        return made;
+    }
+    [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
+        auto made = layout(desc, VK_SHADER_STAGE_FRAGMENT_BIT);
+        const bool over = desc.blend == rhi::Blend::over;
+        const auto vs = load(desc.vertex), ps = load(desc.pixel);
+        made.program = graphics(context, {.pass = pass(native(desc.target), over),
+                                          .layout = made.layout,
+                                          .vs = vs,
+                                          .ps = ps,
+                                          .mesh = false,
+                                          .twoSided = true,
+                                          .depth = false,
+                                          .blended = over});
         return made;
     }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc) {
-        return Image(context, {desc.size.width, desc.size.height}, native(desc.format),
-                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        const VkExtent2D size{desc.size.width, desc.size.height};
+        if (desc.format == rhi::Format::depthStencil) {
+            const auto& [format, pass] = marking(desc.samples);
+            Image made{vk::Image(context, size, format, sampledDepthUsage, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 1, 1,
+                                 VkSampleCountFlagBits(desc.samples)), pass};
+            for (const auto plane : {rhi::Plane::depth, rhi::Plane::stencil}) {
+                VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+                info.image = made.image;
+                info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                info.format = format;
+                info.subresourceRange = {VkImageAspectFlags(plane == rhi::Plane::depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_STENCIL_BIT), 0, 1, 0, 1};
+                made.planes[unsigned(plane)] = View::make(context.device, "Create Vulkan effect plane", vkCreateImageView, &info);
+            }
+            made.frame = framebuffer(context.device, pass, size, std::array{made.view});
+            return made;
+        }
+        if (!desc.drawn)
+            return {vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)};
+        Image made{vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT),
+                   pass(native(desc.format), false)};
+        made.frame = framebuffer(context.device, made.pass, size, std::array{made.view});
+        return made;
     }
     [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
-        return uploadedImage(context, {desc.size.width, desc.size.height}, desc.levels, native(desc.format), texels);
+        return {uploadedImage(context, {desc.size.width, desc.size.height}, desc.levels, native(desc.format), texels)};
+    }
+    [[nodiscard]] Target target(const Image& image) const { return {image.pass, image.frame}; }
+    // The pass of a depth and stencil image, for the programs that mark it.
+    [[nodiscard]] VkRenderPass marks(unsigned samples) { return marking(samples).pass; }
+    [[nodiscard]] unsigned texelBytes(rhi::Format format, unsigned samples) {
+        const bool wide = format == rhi::Format::depthStencil && marking(samples).format != VK_FORMAT_D24_UNORM_S8_UINT;
+        return wide ? 8 : rhi::texelBytes(format);
     }
     [[nodiscard]] Backdrop backdrop(const SceneLayout& scene, const rhi::BackdropDesc& desc, const Image* beside) {
         const auto d = context.device;
@@ -203,7 +272,6 @@ class EffectContext {
             made.beside = allocate(d, made.pool, made.bindings);
             bindTexture(d, made.beside, 0, beside->view);
         }
-        const auto load = [&](const char* file) { return shader(d, directory / (std::string(file) + ".spv")); };
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
         // Without independentBlend a second subpass blends into the colour alone.
         const bool alone = desc.over && !context.features.independentBlend;
@@ -238,7 +306,10 @@ class EffectContext {
         block.buffer.write(bytes.data(), bytes.size(), std::size_t(block.place));
         return {.buffer = block.buffer.buffer, .offset = block.place, .bytes = block.stride, .serial = block.buffer.serial};
     }
-    [[nodiscard]] Source source(const Image& image) const { return {.view = image.view, .serial = image.serial}; }
+    [[nodiscard]] Source source(const vk::Image& image) const { return {.view = image.view, .serial = image.serial}; }
+    [[nodiscard]] Source source(const Image& image, rhi::Plane plane) const {
+        return {.view = image.planes[unsigned(plane)], .serial = image.serial};
+    }
     [[nodiscard]] Source source(const Buffer& buffer) const {
         return {.buffer = buffer.buffer, .bytes = buffer.size, .serial = buffer.serial};
     }
@@ -311,7 +382,70 @@ class EffectContext {
         }
         throw std::invalid_argument("Unknown binding of an effect");
     }
-    [[nodiscard]] Sampler sampler(const rhi::KernelDesc& desc) const {
+    struct Marking {
+        VkFormat format{};
+        Pass pass;
+    };
+    [[nodiscard]] Module load(const char* file) const { return shader(context.device, directory / (std::string(file) + ".spv")); }
+    [[nodiscard]] Kernel layout(const auto& desc, VkShaderStageFlags stage) const {
+        Kernel made;
+        made.slots.assign(desc.slots.begin(), desc.slots.end());
+        made.constantBytes = desc.constantBytes;
+        std::vector<Slot> slots;
+        for (const auto& slot : desc.slots) {
+            slots.push_back({slot.number, type(slot.access), stage});
+            if (slot.compare)
+                made.compare = comparison();
+            else if (slot.access == rhi::BindingAccess::sampler)
+                made.sampler = sampler(desc);
+        }
+        made.bindings = descriptorLayout(context.device, slots);
+        made.layout = pipelineLayout(context.device, {made.bindings});
+        return made;
+    }
+    // One that keeps what is there, or one that waits for the programs that read the content it replaces.
+    [[nodiscard]] VkRenderPass pass(VkFormat format, bool keeps) {
+        auto& known = passes[{format, keeps}];
+        if (!known)
+            known = keeps ? overlayPass(context.device, format)
+                          : colorPass(context.device, VK_FORMAT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, format, false,
+                                      VK_SAMPLE_COUNT_1_BIT, false, false, false, false, {.reused = true});
+        return known;
+    }
+    [[nodiscard]] const Marking& marking(unsigned samples) {
+        auto& known = markings[samples];
+        if (known.pass)
+            return known;
+        const DepthProfile request{sampledDepthUsage, VkSampleCountFlagBits(samples)};
+        for (auto format : {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT})
+            if (!known.format && request.accepts(depthSupport(context, format, sampledDepthUsage)))
+                known.format = format;
+        if (!known.format)
+            throw std::invalid_argument("No sampled Vulkan depth and stencil format for this number of samples");
+        const VkAttachmentDescription z{0, known.format, request.samples, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
+                                        VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_UNDEFINED,
+                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkAttachmentReference attachment{0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription subpass{};
+        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.pDepthStencilAttachment = &attachment;
+        constexpr VkPipelineStageFlags tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        constexpr VkAccessFlags writes = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        // The frame before can still read the image.
+        const VkSubpassDependency dependencies[] = {
+            {VK_SUBPASS_EXTERNAL, 0, tests | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, tests, writes,
+             writes | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT, 0},
+            {0, VK_SUBPASS_EXTERNAL, tests, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, writes, VK_ACCESS_SHADER_READ_BIT, 0}};
+        VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        info.attachmentCount = info.subpassCount = 1;
+        info.pAttachments = &z;
+        info.pSubpasses = &subpass;
+        info.dependencyCount = 2;
+        info.pDependencies = dependencies;
+        known.pass = Pass::make(context.device, "Create Vulkan marking pass", vkCreateRenderPass, &info);
+        return known;
+    }
+    [[nodiscard]] Sampler sampler(const auto& desc) const {
         const auto address = desc.edge == rhi::Edge::mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         if (desc.filter == rhi::Filter::linear)
             return vk::sampler(context.device, address);
@@ -331,12 +465,18 @@ class EffectContext {
         switch (format) {
         case rhi::Format::rgba16f: return hdr;
         case rhi::Format::rgb9e5: return VK_FORMAT_E5B9G9R9_UFLOAT_PACK32;
+        case rhi::Format::rg8: return VK_FORMAT_R8G8_UNORM;
+        case rhi::Format::rgba8: return VK_FORMAT_R8G8B8A8_UNORM;
+        case rhi::Format::display: return output;
+        case rhi::Format::depthStencil:
         case rhi::Format::none: break;
         }
         throw std::invalid_argument("Unknown image format of an effect");
     }
     Context& context;
     std::filesystem::path directory;
+    std::map<std::pair<VkFormat, bool>, Pass> passes;
+    std::map<unsigned, Marking> markings; // By their samples.
     unsigned current = 0;
 };
 

@@ -19,6 +19,10 @@ struct Recorded {
     struct Item {
         rhi::State state = rhi::State::read;
         bool written = false; // Holds content.
+        bool drawn = false;   // By draws. Otherwise programs store into it.
+        rhi::Format format = rhi::Format::none;
+        unsigned samples = 1;
+        rhi::Extent size;
         std::string dirty{};  // The program that wrote it since the last order.
         bool alive = true;
         long used = never;
@@ -80,10 +84,14 @@ struct Recorded {
         std::string file;
         std::vector<rhi::Slot> slots;
         unsigned constantBytes = 0;
+        rhi::Format target = rhi::Format::none; // Of a program that draws.
+        bool over = false;                      // Likewise.
     };
     struct Source {
         int id = 0;
         rhi::Shape shape = rhi::Shape::flat;
+        rhi::Texel texel = rhi::Texel::filtered; // Integer for a stencil and exact for the depth beside it.
+        unsigned samples = 1;
         bool operator==(const Source&) const = default;
     };
     struct Lent {
@@ -101,6 +109,14 @@ struct Recorded {
         unsigned width = 0, constantBytes = 0;
     };
 
+    struct Target {
+        int id = 0;
+        rhi::Format format = rhi::Format::none;
+    };
+    struct Marks {
+        std::vector<unsigned>* numbers;
+        void number(unsigned stencil) const { numbers->push_back(stencil); }
+    };
     struct SceneLayout {
         unsigned samples = 1;
     };
@@ -137,6 +153,8 @@ struct Recorded {
             std::vector<int> reads, writes;
             std::vector<std::byte> constants;
             rhi::Groups groups;
+            rhi::Area area{};                // Of a draw.
+            std::vector<unsigned> numbers{}; // Of marks.
             template<class Block>
             [[nodiscard]] Block block() const {
                 Block copy;
@@ -167,7 +185,7 @@ struct Recorded {
             work.push_back({.kernel = "patch", .reads = {from.source.id}, .writes = {block.current}});
         }
         void end() {
-            world.require(open, "A scope ended twice");
+            world.require(open && !marking, "A scope ended twice, or around marks that did not end");
             open = false;
         }
         void order(std::span<const rhi::Change<Recorded>> changes) {
@@ -210,11 +228,52 @@ struct Recorded {
             }
         }
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Groups groups) {
+            world.require(groups.x && groups.y && groups.z, "A dispatch without groups");
+            world.require(kernel.target == rhi::Format::none, "A program that draws was dispatched");
+            step(kernel, tables, index).groups = groups;
+        }
+        void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
+            world.require(kernel.target != rhi::Format::none && kernel.target == target.format, "A program draws into another format");
+            world.require(area.width && area.height, "An empty draw");
+            auto& next = step(kernel, tables, index);
+            world.require(!std::ranges::contains(next.reads, target.id), "A draw reads its own target");
+            next.area = area;
+            next.writes.push_back(target.id);
+            if (target.id > 0) {
+                world.require(!kernel.over, "A draw blends over content that it replaces");
+                replace(target.id, {area.left + area.width, area.top + area.height}, 1);
+            }
+        }
+        Marks mark(const Image& image, rhi::Extent size) {
+            auto& item = world.items.at(image.id);
+            world.require(open && !marking && item.format == rhi::Format::depthStencil, "Marks need a scope and a depth and stencil image");
+            replace(image.id, size, item.samples);
+            marking = image.id;
+            work.push_back({.kernel = "mark", .writes = {image.id}, .area = {0, 0, size.width, size.height}});
+            return {&work.back().numbers};
+        }
+        void marked(const Image& image) { world.require(std::exchange(marking, 0) == image.id, "Marks ended twice"); }
+        // After the effect: everything rests again.
+        void done() const {
+            world.require(!open && loans.empty(), "An effect left a scope or a loan open");
+            for (const auto& [id, item] : world.items)
+                world.require(!item.alive || item.state == rhi::State::read, "An effect left a resource in another state");
+        }
+
+      private:
+        void replace(int id, rhi::Extent size, unsigned samples) {
+            auto& item = world.items.at(id);
+            world.require(item.alive && item.drawn && item.samples == samples, "A draw needs a living image that was made for draws");
+            world.require(item.state == rhi::State::read, "A draw starts from another state");
+            world.require(size.width <= item.size.width && size.height <= item.size.height, "A draw reaches past its target");
+            item.written = true, item.used = world.frame;
+        }
+        Work& step(const Kernel& kernel, const Tables& tables, unsigned index) {
             auto& table = tables.tables.at(index);
-            world.require(open && groups.x && groups.y && groups.z, "A dispatch outside a scope or without groups");
+            world.require(open && !marking, "A program outside a scope or inside marks");
             world.require(table.slots == kernel.slots, "A dispatch used a table of another kernel");
             world.require(table.constants.size() == kernel.constantBytes, "A dispatch without its constants");
-            Work next{.kernel = kernel.file, .constants = table.constants, .groups = groups};
+            Work next{.kernel = kernel.file, .constants = table.constants};
             auto id = table.bound.begin();
             for (const auto& slot : kernel.slots) {
                 if (!slot.resource())
@@ -232,15 +291,8 @@ struct Recorded {
             }
             table.used = world.frame;
             work.push_back(std::move(next));
+            return work.back();
         }
-        // After the effect: everything rests again.
-        void done() const {
-            world.require(!open && loans.empty(), "An effect left a scope or a loan open");
-            for (const auto& [id, item] : world.items)
-                world.require(!item.alive || item.state == rhi::State::read, "An effect left a resource in another state");
-        }
-
-      private:
         void ordered(std::string& writer, bool writes, const std::string& program) const {
             world.require(writer.empty() || (disjoint && writer == program), "A dispatch does not wait for the writes before it");
             if (writes)
@@ -258,6 +310,7 @@ struct Recorded {
             }
             auto& item = world.items.at(id);
             world.require(item.alive, "A dispatch uses a resource that is gone");
+            world.require(!writes || !item.drawn, "A program stores into an image that was made for draws");
             world.require(item.state == (writes ? rhi::State::write : rhi::State::read), "A resource is in the wrong state");
             world.require(!reads || item.written, "A dispatch reads what nothing wrote");
             ordered(item.dirty, writes, program);
@@ -265,6 +318,7 @@ struct Recorded {
             item.used = world.frame;
         }
         World& world;
+        int marking = 0; // The image of the open marks.
         struct Loan {
             bool written;
             rhi::State state = rhi::State::write; // Of one that is written.
@@ -283,7 +337,25 @@ struct Recorded {
         world->require(depth == compare, "A depth and the sampler that compares it belong together");
         return {desc.file, {desc.slots.begin(), desc.slots.end()}, desc.constantBytes};
     }
-    Image image(const rhi::ImageDesc& desc) { return {make(8ull * desc.size.width * desc.size.height), desc.size, world}; }
+    Kernel screen(const rhi::ScreenDesc& desc) {
+        world->require(desc.target != rhi::Format::none && desc.target != rhi::Format::depthStencil, "A program draws into a colour");
+        for (const auto& slot : desc.slots)
+            world->require(slot.access != rhi::BindingAccess::store, "A program that draws stores nothing beside its target");
+        auto made = kernel({desc.pixel, desc.pixelEntry, desc.label, desc.slots, desc.constantBytes});
+        made.target = desc.target, made.over = desc.blend == rhi::Blend::over;
+        return made;
+    }
+    Image image(const rhi::ImageDesc& desc) {
+        const bool marks = desc.format == rhi::Format::depthStencil;
+        world->require(marks || desc.samples == 1, "Only a depth and stencil image has several samples");
+        Image made(make(std::uint64_t(texelBytes(desc.format, desc.samples)) * desc.samples * desc.size.width * desc.size.height), desc.size, world);
+        auto& item = world->items.at(made.id);
+        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.size = desc.size;
+        return made;
+    }
+    // As an adapter without the smaller format.
+    static unsigned texelBytes(rhi::Format format, unsigned) { return format == rhi::Format::depthStencil ? 8 : rhi::texelBytes(format); }
+    Target target(const Image& image) const { return {image.id, world->items.at(image.id).format}; }
     Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
         std::uint64_t bytes = 0;
         for (unsigned level = 0; level < desc.levels; ++level)
@@ -316,6 +388,11 @@ struct Recorded {
         return {block.current};
     }
     Source source(const Own& own) const { return {own.id}; }
+    Source source(const Image& image, rhi::Plane plane) const {
+        const auto& item = world->items.at(image.id);
+        world->require(item.format == rhi::Format::depthStencil, "Only a depth and stencil image has planes");
+        return {image.id, rhi::Shape::flat, plane == rhi::Plane::stencil ? rhi::Texel::integer : rhi::Texel::exact, item.samples};
+    }
     Tables tables(const rhi::TableBudget& budget) {
         return {std::vector<Tables::Table>(budget.tables), rhi::resources(budget.slots), budget.constantBytes};
     }
@@ -330,6 +407,9 @@ struct Recorded {
         for (const auto& slot : kernel.slots)
             if (slot.resource()) {
                 world->require(slot.shape == source->shape, "A program reads an image of another shape");
+                world->require((slot.texel == rhi::Texel::integer) == (source->texel == rhi::Texel::integer) &&
+                                   (source->texel != rhi::Texel::exact || slot.texel == rhi::Texel::exact) &&
+                                   (source->samples == 1 || slot.multisampled), "A program reads texels of another kind");
                 table.bound.push_back((source++)->id);
             }
         ++fills;

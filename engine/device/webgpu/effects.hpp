@@ -28,9 +28,12 @@ class EffectContext {
   public:
     static constexpr unsigned flights = 1; // The browser orders writes and submissions.
     using Modules = std::function<wgpu::ShaderModule(const char* file)>;
+    // With `now` the program compiles when it first draws, otherwise in the background.
+    using Screens = std::function<Prepared(const Program&, bool over, bool now)>;
     struct Kernel {
         wgpu::BindGroupLayout bindings;
         wgpu::ComputePipeline program;
+        Prepared drawn; // Instead of that one.
         wgpu::Sampler sampler, compare;
         std::vector<gpu::rhi::Slot> slots;
         unsigned constantBytes = 0;
@@ -39,6 +42,7 @@ class EffectContext {
     struct Image {
         wgpu::Texture texture;
         wgpu::TextureView view;
+        std::array<wgpu::TextureView, 2> planes; // Of a depth and stencil image.
         Image() = default;
         Image(Image&& other) noexcept { swap(other); }
         Image& operator=(Image&& other) noexcept {
@@ -54,6 +58,7 @@ class EffectContext {
         void swap(Image& other) noexcept {
             std::swap(texture, other.texture);
             std::swap(view, other.view);
+            std::swap(planes, other.planes);
         }
     };
     struct Buffer {
@@ -84,6 +89,14 @@ class EffectContext {
     };
     struct Lent {
         Source source;
+    };
+    struct Target {
+        wgpu::TextureView view;
+        bool keeps = true; // What is there.
+    };
+    struct Marks {
+        wgpu::RenderPassEncoder pass;
+        void number(unsigned stencil) const { pass.SetStencilReference(stencil); }
     };
     // What the programs of the scene are made for.
     struct SceneLayout {
@@ -120,88 +133,101 @@ class EffectContext {
         void patch(const Block& block, std::uint64_t at, const Lent& from, std::uint64_t offset, std::uint64_t bytes) {
             encoder.CopyBufferToBuffer(from.source.buffer, offset, block.buffer.buffer, at, bytes);
         }
-        void begin(const char* label) {
-            pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = label});
-            program = nullptr;
-        }
+        void begin(const char* name) { label = name; }
         // Dispatches see the writes of those before them.
         void order(std::span<const gpu::rhi::Change<EffectContext>>) {}
         void borrow(std::span<const Lent* const>) {}
         void again(const Lent&) {}
         void give(std::span<const Lent* const>) {}
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, gpu::rhi::Groups groups) {
+            if (!pass)
+                pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = label});
             if (std::exchange(program, kernel.program.Get()) != kernel.program.Get())
                 pass.SetPipeline(kernel.program);
             pass.SetBindGroup(0, tables.groups[index]);
             pass.DispatchWorkgroups(groups.x, groups.y, groups.z);
         }
+        void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const gpu::rhi::Area& area) {
+            end();
+            const auto color = attachment(target.view, target.keeps);
+            const wgpu::RenderPassDescriptor desc{.label = label, .colorAttachmentCount = 1, .colorAttachments = &color};
+            const auto drawn = beginPass(encoder, desc);
+            place(drawn, area);
+            drawn.SetPipeline(kernel.drawn);
+            drawn.SetBindGroup(0, tables.groups[index]);
+            drawn.Draw(3);
+            drawn.End();
+        }
+        Marks mark(const Image& image, gpu::rhi::Extent size) {
+            using enum wgpu::LoadOp;
+            end();
+            const wgpu::RenderPassDepthStencilAttachment target{.view = image.view,
+                                                                .depthLoadOp = Clear,
+                                                                .depthStoreOp = wgpu::StoreOp::Store,
+                                                                .depthClearValue = 0,
+                                                                .stencilLoadOp = Clear,
+                                                                .stencilStoreOp = wgpu::StoreOp::Store};
+            const wgpu::RenderPassDescriptor desc{.label = label, .depthStencilAttachment = &target};
+            marks = beginPass(encoder, desc);
+            place(marks, {0, 0, size.width, size.height});
+            return {marks};
+        }
+        void marked(const Image&) {
+            marks.End();
+            marks = nullptr;
+        }
         void end() {
-            pass.End();
+            if (pass)
+                pass.End();
             pass = nullptr;
+            program = nullptr;
         }
 
       private:
+        static void place(const wgpu::RenderPassEncoder& on, const gpu::rhi::Area& area) {
+            on.SetViewport(float(area.left), float(area.top), float(area.width), float(area.height), 0, 1);
+            on.SetScissorRect(area.left, area.top, area.width, area.height);
+        }
         const wgpu::CommandEncoder& encoder;
-        wgpu::ComputePassEncoder pass;
+        const char* label = nullptr;
+        wgpu::ComputePassEncoder pass; // From the first dispatch to the next draw.
+        wgpu::RenderPassEncoder marks;
         WGPUComputePipeline program = nullptr;
     };
 
-    EffectContext(const wgpu::Device& owner, Modules source) : device(owner), modules(std::move(source)) {}
+    EffectContext(const wgpu::Device& owner, Modules source, Screens drawn)
+        : device(owner), modules(std::move(source)), screens(std::move(drawn)) {}
     [[nodiscard]] unsigned flight() const { return 0; }
 
     [[nodiscard]] Kernel kernel(const gpu::rhi::KernelDesc& desc) {
-        using namespace wgpu;
-        using enum gpu::rhi::BindingAccess;
-        constexpr auto compute = ShaderStage::Compute;
-        Kernel made;
-        made.slots.assign(desc.slots.begin(), desc.slots.end());
-        made.constantBytes = desc.constantBytes;
-        std::vector<BindGroupLayoutEntry> entries;
-        for (const auto& slot : desc.slots) {
-            BindGroupLayoutEntry entry{.binding = slot.number, .visibility = compute};
-            if (slot.access == uniform)
-                entry.buffer = {.type = BufferBindingType::Uniform};
-            else if (slot.access == sample)
-                entry.texture = {.sampleType = slot.texel == gpu::rhi::Texel::exact   ? TextureSampleType::UnfilterableFloat
-                                               : slot.texel == gpu::rhi::Texel::depth ? TextureSampleType::Depth
-                                                                                      : TextureSampleType::Float,
-                                 .viewDimension = slot.shape == gpu::rhi::Shape::layers ? TextureViewDimension::e2DArray
-                                                                                        : TextureViewDimension::e2D,
-                                 .multisampled = slot.multisampled};
-            else if (slot.access == store)
-                entry.storageTexture = {.access = StorageTextureAccess::WriteOnly,
-                                        .format = native(slot.format)};
-            else if (slot.compare) {
-                entry.sampler = {.type = SamplerBindingType::Comparison};
-                const SamplerDescriptor depth{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear,
-                                              .compare = CompareFunction::GreaterEqual};
-                made.compare = device.CreateSampler(&depth);
-            } else if (slot.access == gpu::rhi::BindingAccess::sampler) {
-                entry.sampler = {.type = desc.filter == gpu::rhi::Filter::linear ? SamplerBindingType::Filtering
-                                                                                 : SamplerBindingType::NonFiltering};
-                made.sampler = webgpu::sampler(device, desc.edge, desc.filter);
-            } else
-                entry.buffer = {.type = slot.access == storageRead ? BufferBindingType::ReadOnlyStorage : BufferBindingType::Storage};
-            entries.push_back(entry);
-        }
-        const BindGroupLayoutDescriptor shape{.label = desc.label, .entryCount = entries.size(), .entries = entries.data()};
-        made.bindings = device.CreateBindGroupLayout(&shape);
-        const PipelineLayoutDescriptor layoutDesc{.bindGroupLayoutCount = 1, .bindGroupLayouts = &made.bindings};
-        const auto layout = device.CreatePipelineLayout(&layoutDesc);
-        const ComputePipelineDescriptor program{.label = desc.label, .layout = layout,
-                                                .compute = {.module = modules(desc.file), .entryPoint = desc.entry}};
+        auto [made, shape] = layout(desc, wgpu::ShaderStage::Compute);
+        const wgpu::ComputePipelineDescriptor program{.label = desc.label, .layout = shape,
+                                                      .compute = {.module = modules(desc.file), .entryPoint = desc.entry}};
         made.program = device.CreateComputePipeline(&program);
-        return made;
+        return std::move(made);
+    }
+    [[nodiscard]] Kernel screen(const gpu::rhi::ScreenDesc& desc) {
+        auto [made, shape] = layout(desc, wgpu::ShaderStage::Fragment);
+        const auto format = native(desc.target);
+        const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
+        made.drawn = screens({shape, vs, ps, {&format, 1}, desc.vertexEntry, desc.pixelEntry, true}, desc.blend == gpu::rhi::Blend::over, desc.now);
+        return std::move(made);
     }
     [[nodiscard]] Image image(const gpu::rhi::ImageDesc& wanted) {
+        const bool marks = wanted.format == gpu::rhi::Format::depthStencil;
+        const auto written = marks || wanted.drawn ? wgpu::TextureUsage::RenderAttachment : wgpu::TextureUsage::StorageBinding;
         const wgpu::TextureDescriptor desc{.label = wanted.label,
-                                           .usage = wgpu::TextureUsage::StorageBinding | wgpu::TextureUsage::TextureBinding,
+                                           .usage = written | wgpu::TextureUsage::TextureBinding,
                                            .dimension = wgpu::TextureDimension::e2D,
                                            .size = {wanted.size.width, wanted.size.height, 1},
-                                           .format = native(wanted.format)};
+                                           .format = native(wanted.format),
+                                           .sampleCount = wanted.samples};
         Image made;
         made.texture = device.CreateTexture(&desc);
         made.view = made.texture.CreateView();
+        for (const auto aspect : {wgpu::TextureAspect::DepthOnly, wgpu::TextureAspect::StencilOnly})
+            if (const wgpu::TextureViewDescriptor plane{.aspect = aspect}; marks)
+                made.planes[aspect == wgpu::TextureAspect::StencilOnly] = made.texture.CreateView(&plane);
         return made;
     }
     [[nodiscard]] Image picture(const gpu::rhi::ImageDesc& wanted, std::span<const std::byte> texels) {
@@ -277,6 +303,9 @@ class EffectContext {
     }
     [[nodiscard]] Source source(const Image& image) const { return {.view = image.view}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {.buffer = buffer.buffer}; }
+    [[nodiscard]] Source source(const Image& image, gpu::rhi::Plane plane) const { return {.view = image.planes[unsigned(plane)]}; }
+    [[nodiscard]] Target target(const Image& image) const { return {image.view, false}; }
+    [[nodiscard]] static constexpr unsigned texelBytes(gpu::rhi::Format format, unsigned) { return gpu::rhi::texelBytes(format); }
     [[nodiscard]] Tables tables(const gpu::rhi::TableBudget& budget) {
         if (budget.constantBytes > STRIDE)
             throw std::invalid_argument("The constants of an effect exceed 256 bytes");
@@ -331,6 +360,47 @@ class EffectContext {
     void idle() {}
 
   private:
+    [[nodiscard]] std::pair<Kernel, wgpu::PipelineLayout> layout(const auto& desc, wgpu::ShaderStage stage) const {
+        using namespace wgpu;
+        using enum gpu::rhi::BindingAccess;
+        Kernel made;
+        made.slots.assign(desc.slots.begin(), desc.slots.end());
+        made.constantBytes = desc.constantBytes;
+        std::vector<BindGroupLayoutEntry> entries;
+        for (const auto& slot : desc.slots) {
+            BindGroupLayoutEntry entry{.binding = slot.number, .visibility = stage};
+            if (slot.access == uniform)
+                entry.buffer = {.type = BufferBindingType::Uniform};
+            else if (slot.access == sample)
+                entry.texture = {.sampleType = slot.texel == gpu::rhi::Texel::exact     ? TextureSampleType::UnfilterableFloat
+                                               : slot.texel == gpu::rhi::Texel::depth   ? TextureSampleType::Depth
+                                               : slot.texel == gpu::rhi::Texel::integer ? TextureSampleType::Uint
+                                                                                        : TextureSampleType::Float,
+                                 .viewDimension = slot.shape == gpu::rhi::Shape::layers ? TextureViewDimension::e2DArray
+                                                                                        : TextureViewDimension::e2D,
+                                 .multisampled = slot.multisampled};
+            else if (slot.access == store)
+                entry.storageTexture = {.access = StorageTextureAccess::WriteOnly,
+                                        .format = native(slot.format)};
+            else if (slot.compare) {
+                entry.sampler = {.type = SamplerBindingType::Comparison};
+                const SamplerDescriptor depth{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear,
+                                              .compare = CompareFunction::GreaterEqual};
+                made.compare = device.CreateSampler(&depth);
+            } else if (slot.access == gpu::rhi::BindingAccess::sampler) {
+                entry.sampler = {.type = desc.filter == gpu::rhi::Filter::linear ? SamplerBindingType::Filtering
+                                                                                 : SamplerBindingType::NonFiltering};
+                made.sampler = webgpu::sampler(device, desc.edge, desc.filter);
+            } else
+                entry.buffer = {.type = slot.access == storageRead ? BufferBindingType::ReadOnlyStorage : BufferBindingType::Storage};
+            entries.push_back(entry);
+        }
+        const BindGroupLayoutDescriptor shape{.label = desc.label, .entryCount = entries.size(), .entries = entries.data()};
+        made.bindings = device.CreateBindGroupLayout(&shape);
+        const PipelineLayoutDescriptor whole{.bindGroupLayoutCount = 1, .bindGroupLayouts = &made.bindings};
+        auto pipeline = device.CreatePipelineLayout(&whole);
+        return {std::move(made), std::move(pipeline)};
+    }
     [[nodiscard]] Buffer make(const char* label, wgpu::BufferUsage usage, std::uint64_t bytes) const {
         const wgpu::BufferDescriptor desc{.label = label, .usage = usage, .size = bytes};
         return Buffer(device.CreateBuffer(&desc));
@@ -339,12 +409,17 @@ class EffectContext {
         switch (format) {
         case gpu::rhi::Format::rgba16f: return HDR;
         case gpu::rhi::Format::rgb9e5: return wgpu::TextureFormat::RGB9E5Ufloat;
+        case gpu::rhi::Format::rg8: return wgpu::TextureFormat::RG8Unorm;
+        case gpu::rhi::Format::rgba8: return wgpu::TextureFormat::RGBA8Unorm;
+        case gpu::rhi::Format::depthStencil: return wgpu::TextureFormat::Depth24PlusStencil8;
+        case gpu::rhi::Format::display: return OUTPUT;
         case gpu::rhi::Format::none: break;
         }
         throw std::invalid_argument("Unknown image format of an effect");
     }
     wgpu::Device device;
     Modules modules;
+    Screens screens;
 };
 
 } // namespace engine::webgpu

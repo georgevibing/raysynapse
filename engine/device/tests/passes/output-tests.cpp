@@ -30,6 +30,52 @@ void rejects(Test test) {
     throw std::runtime_error("Invalid output plan accepted");
 }
 
+// What a graphics card does not draw, or draws wrong without a word.
+void screenDraws() {
+    constexpr std::array slots{rhi::Slot{.number = 1, .access = rhi::BindingAccess::sample, .texel = rhi::Texel::exact},
+                               rhi::Slot{.number = 2, .access = rhi::BindingAccess::sample, .place = 1, .texel = rhi::Texel::integer}};
+    Recorded gpu;
+    const auto program = gpu.screen({.vertex = "vs", .pixel = "ps", .slots = slots, .target = rhi::Format::rg8});
+    const auto image = gpu.image({{64, 32}, rhi::Format::rg8, "Drawn", 1, true}), stored = gpu.image({{64, 32}, rhi::Format::rg8, "Stored"}),
+               marked = gpu.image({{64, 32}, rhi::Format::depthStencil, "Marks"});
+    auto tables = gpu.tables({1, slots});
+    gpu.fill(tables, 0, program, std::array{gpu.source(marked, rhi::Plane::depth), gpu.source(marked, rhi::Plane::stencil)});
+    const auto record = [&](auto steps) {
+        Recorded::Recorder recorder(gpu);
+        recorder.begin("Draws");
+        steps(recorder);
+        recorder.end();
+        recorder.done();
+        return recorder.work;
+    };
+    const auto refuse = [&](auto steps) {
+        try {
+            (void)record(steps);
+        } catch (const std::logic_error&) {
+            return;
+        }
+        throw std::runtime_error("A wrong draw was recorded");
+    };
+    refuse([&](auto& recorder) { recorder.draw(program, tables, 0, gpu.target(image), {0, 0, 64, 32}); }); // Nothing marked it.
+    const auto work = record([&](auto& recorder) {
+        recorder.mark(marked, {64, 32}).number(3);
+        recorder.marked(marked);
+        recorder.draw(program, tables, 0, gpu.target(image), {0, 0, 64, 32});
+    });
+    require(work.size() == 2 && work[0].numbers == std::vector<unsigned>{3} && work[1].reads == std::vector<int>{marked.id, marked.id} &&
+                work[1].writes == std::vector<int>{image.id}, "A draw lost its images");
+    refuse([&](auto& recorder) { recorder.draw(program, tables, 0, gpu.target(stored), {0, 0, 64, 32}); });
+    refuse([&](auto& recorder) { recorder.draw(program, tables, 0, gpu.target(image), {0, 0, 65, 32}); });
+    refuse([&](auto& recorder) { recorder.draw(program, tables, 0, {-1, rhi::Format::display}, {0, 0, 64, 32}); });
+    refuse([&](auto& recorder) { recorder.dispatch(program, tables, 0, {1, 1}); });
+    refuse([&](auto& recorder) { recorder.mark(marked, {64, 32}); });
+    try {
+        gpu.fill(tables, 0, program, std::array{gpu.source(marked, rhi::Plane::stencil), gpu.source(marked, rhi::Plane::depth)});
+    } catch (const std::logic_error&) {
+        return;
+    }
+    throw std::runtime_error("A stencil was read as a depth");
+}
 void bloomEffect() {
     Recorded gpu;
     po::BloomPyramid<Recorded> bloom;
@@ -391,6 +437,7 @@ void submittedViews() {
 int main() try {
     submittedViews();
     bloomEffect();
+    screenDraws();
         displayState();
     bloomSchedule();
     mapping();
