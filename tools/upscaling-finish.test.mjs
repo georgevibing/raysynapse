@@ -302,10 +302,10 @@ function webFinishOrder(shared, web, bridge) {
   const resolveCall = 'pass("Temporal resolve", bindings, delivery.linear ? linearTarget : output,';
   const dropsCall = 'falling->drops(queue, encoder, plan, in, feedback, linearTarget);';
   const encodeAt = web.indexOf(encodeCall), resolveAt = web.indexOf(resolveCall), dropsAt = web.indexOf(dropsCall);
-  assert.ok(encodeAt > 0 && resolveAt > encodeAt && dropsAt > resolveAt && dropsAt < web.indexOf('mapping.encode('),
+  assert.ok(encodeAt > 0 && resolveAt > encodeAt && dropsAt > resolveAt && dropsAt < web.indexOf('mapping.record('),
     'FSR finish must be encoded before drops on linearTarget, matching temporal resolve');
-  assert.match(web, /upPart->encode\(encoder, c, linear \? linearTarget : output, linear, images\.write,\s*linear \? mapping\.viewState\(outputSlot\) : wgpu::BindGroup\{\}\);/);
-  assert.match(web, /upPart->spatial\(encoder, packet\.upscale\.render, packet\.upscale\.output,\s*linear \? linearTarget : output, linear, images\.write,\s*linear \? mapping\.viewState\(outputSlot\) : wgpu::BindGroup\{\}\);/);
+  assert.match(web, /upPart->encode\(encoder, c, linear \? linearTarget : output, linear, images\.write,\s*linear \? exposures\[outputSlot\] : wgpu::BindGroup\{\}\);/);
+  assert.match(web, /upPart->spatial\(encoder, packet\.upscale\.render, packet\.upscale\.output,\s*linear \? linearTarget : output, linear, images\.write,\s*linear \? exposures\[outputSlot\] : wgpu::BindGroup\{\}\);/);
   assert.doesNotMatch(web, /upPart->finish\(/, 'finish must stay inside encode, not run after drops');
 
   assert.match(bridge, /addRender\(async, displayProgram, finishKind\.pipeline, vertex, load\("upscale-finish-ps"\),\s*"upscale-finish-ps", "psDisplay", displayTarget\);/);
