@@ -2,13 +2,14 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
-## Write smoke, fields and the choice of clusters once
+## Write weather, smoke, fields and the choice of clusters once
 
-31 December 2026. Rendering. The [cells, steps and light of smoke](../engine/device/passes/smoke.hpp) and the [steps and snapshots of a field](../engine/device/passes/field-simulation.hpp) are one source each for Direct3D 12, Vulkan and WebGPU now. The [choice of clusters](../engine/device/passes/clusters.hpp) with its lists, counters and retries is shared by Direct3D 12 and the browser. Vulkan still has its own.
+31 December 2026. Rendering. The [cells, steps and light of smoke](../engine/device/passes/smoke.hpp) [rain, snow and what shelters from them](../engine/device/passes/falling.hpp), the [air of a view](../engine/device/passes/air-volume.hpp) and the [steps and snapshots of a field](../engine/device/passes/field-simulation.hpp) are one source each for Direct3D 12, Vulkan and WebGPU now. The [choice of clusters](../engine/device/passes/clusters.hpp) with its lists, counters and retries is shared by Direct3D 12 and the browser. Vulkan still has its own.
 
 - **Snapshots of a field in a browser.** When the browser loses the bytes of a snapshot on their way back, `pollField` throws "The records of a field snapshot were lost. Ask for them again" and the field goes on. One such case ended the field before. A frame that the browser rejects, or a snapshot with the receipt of another frame, still ends it.
 - **Reset of a field.** Both states are zero after a reset on every backend, and a new field starts from memory that is zero.
 - **Smoke.** One buffer holds the constants of all views, and a frame copies them at its start. The light from everywhere goes with them. "Fire and smoke" in the profiler holds both, so do not compare it with older timings. A picture of vents that finds no memory is refused like the rest of a volume. It was an error on Direct3D 12 and in a browser.
+- **Weather.** `WeatherState::bytes` counts what lies in graphics memory alone, so it reports less. A view with nothing in its air writes one empty header, once.
 - **Virtual geometry without memory.** On Direct3D 12 a view that gets no memory for the depth pyramid of its new size goes on with one round of clusters. It drew the simpler versions before. A frame that only brought pages in could end the wait after a refusal early. It no longer does.
 - **Virtual geometry in a browser.** Each view has six buffers for the counters that come back, where all views shared six.
 - **Installed headers.** `webgpu/field-copies.hpp` and `vulkan/volumes.hpp` are no longer installed. A host sets `FieldFrame::copy` and calls `Pipeline::pollField`.
