@@ -15,6 +15,7 @@
 #include "../passes/scene-draws.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/sky-picture.hpp"
+#include "../passes/ambient-occlusion.hpp"
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/outline.hpp"
@@ -45,7 +46,6 @@
 #include "targets.hpp"
 #include "upscale-part.hpp"
 #include "upscale/transport-owner.hpp"
-#include "ambient-occlusion.hpp"
 #include "clusters.hpp"
 #include "depth-pyramid.hpp"
 #include "hidden.hpp"
@@ -1229,7 +1229,8 @@ struct Pipeline::Impl {
     d3d12::DebugPass debugShapes;
     detail::OutputTrack track{d3d12::OutputPass::SLOTS};
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
-    d3d12::OcclusionPass occlusion;
+    passes::occlusion::FieldPass<d3d12::EffectContext> occlusion;
+    bool occlusionQueried = false; // Whether its program for hardware rays was looked for.
     bool readableDepth = false;
     // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads what the
     // fog and the open sky put into `air`, or a header that says off.
@@ -1568,7 +1569,7 @@ struct Pipeline::Impl {
                 lightTargets(*alternate);
         }
         if (quality.ambientOcclusion) {
-            occlusion.create(context, config.shaderDirectory, d3d12::airPrefix(quality), quality.sceneSamples, quality.diffuseGrid);
+            occlusion.create(shared(), d3d12::OutputPass::SLOTS, quality.sceneSamples, quality.diffuseGrid, d3d12::airPrefix(quality), true);
             readableDepth = true;
         }
         if (quality.volumes) {
@@ -2451,6 +2452,7 @@ struct Pipeline::Impl {
         // when images[0] is live (not on first resize or after an earlier failed display resize).
         adoptColour(std::move(nextColour));
         passes::released(0, scatter, lightPoints, contacts, outlines); // They also read the old images.
+        occlusion.unbind(0);
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
         if (sets && sets->budget.active())
@@ -2960,18 +2962,8 @@ struct Pipeline::Impl {
             contactPlan = lightPlan.contact(frame, packet, effects, reverse);
         lastContact = contact;
         lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
-        using Occluder = passes::occlusion::Source;
-        if (occluder.source == Occluder::points) {
-            // This path never binds a field. Retire the drained pair on acceptance.
-            if (occlusion.bytes(outputSlot))
-                context.drain();
-            frame.occlusion = detail::pointOcclusion(occlude.strength, unsigned(pointsBegin / 4),
-                                                     packet.temporal.width, packet.temporal.height);
-        } else if (occlusion.ready())
-            frame.occlusion = occlusion.prepare(
-                context, outputSlot, packet.temporal.width, packet.temporal.height, occlude,
-                last.cutsOcclusion(packet.effectCut), packet.view.reset,
-                detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate, occluder);
+        if (occlusion.ready())
+            frame.occlusion = occlusion.prepare(shared(), outputSlot, passes::view::seen(packet, last), occlude, occluder, pointsBegin);
         const auto sceneImage = [&](UINT attachment) {
             return reinterpret_cast<std::uintptr_t>(surface(*raster, attachment, offscreen).Get());
         };
@@ -2992,7 +2984,7 @@ struct Pipeline::Impl {
         const mx::Camera mixed(
             {.slot = outputSlot, .samples = samples, .raster = {packet.temporal.width, packet.temporal.height},
              .output = {viewWidth, viewHeight}, .reverse = reverse, .points = points, .traced = tracing,
-             .occlusion = occluder.source == Occluder::field && occlusion.running(), .current = occlusion.current(),
+             .occlusion = occlusion.running(), .current = occlusion.current(),
              .upscale = fsr, .spatial = spatial, .linear = linear},
             cameraInputs(), contact ? &contactPlan : nullptr, contactCapacity);
         mx::Recording cameraWork(cameraOrder, mixed, contactBinding());
@@ -3023,8 +3015,11 @@ struct Pipeline::Impl {
 #ifndef RAYSYNAPSE_EXPERIMENTAL_PANEL_GI
         queryContact = technique == DiffuseTechnique::hardwareProbes && occluder.rays;
 #endif
-        if (queryContact)
-            occlusion.prepareContact(context, shaderDirectory, airName);
+        if (queryContact && !occlusionQueried) {
+            if (std::filesystem::exists(shaderDirectory / (occlusion.queryFile() + ".dxil")))
+                occlusion.addQuery(shared());
+            occlusionQueried = true;
+        }
         // The extra resolve constants and the borrowed frame inputs share
         // this slot's fence. Only the programmed paths need a second block.
         const auto post = [&] {
@@ -3214,13 +3209,13 @@ struct Pipeline::Impl {
             farthest.open(list, outputSlot);
         if (feed)
             picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? farthest.address(outputSlot) : 0);
-        const d3d12::GpuAddress cloudsOnBounce = airName.empty() ? 0 : shade ? shade->GetGPUVirtualAddress() : air.none();
+        auto* const cloudsOnBounce = airName.empty() ? nullptr : shade ? shade : air.none();
         uint64_t snapshotBytes = 0;
         if (technique != DiffuseTechnique::off) {
             const TimedPass pass(list, "Bounce light");
             steps(fo::bounce);
             const auto& masks = technique == DiffuseTechnique::hardwareProbes ? packet.probeMasks : packet.masks;
-            snapshotBytes = diffuse.encode(list, *localData.Get(), base, cloudsOnBounce, bounceWork,
+            snapshotBytes = diffuse.encode(list, *localData.Get(), base, cloudsOnBounce ? cloudsOnBounce->GetGPUVirtualAddress() : 0, bounceWork,
                                            technique, packet.diffuseReuse, masks, packet.instances, deformed, geometry);
         }
         ID3D12DescriptorHeap* heaps[] = {active.get()};
@@ -3272,9 +3267,8 @@ struct Pipeline::Impl {
         // Any buffer serves while the field is off: the shader reads it only with a strength.
         D3D12_GPU_VIRTUAL_ADDRESS cameraField = 0;
         if (states.occlusionField) {
-            cameraField = occluder.source == Occluder::field && frame.occlusion.x > 0 && !occlusion.current()
-                              ? occlusion.field(outputSlot)
-                              : localData->GetGPUVirtualAddress();
+            const auto* const shown = occlusion.current() ? nullptr : occlusion.field(outputSlot);
+            cameraField = (shown ? shown->resource : localData)->GetGPUVirtualAddress();
             list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
         }
         if (atmosphere)
@@ -3810,11 +3804,13 @@ struct Pipeline::Impl {
                     lens.control.x = -1.f;
             }
 #endif
-            const TimedPass pass(list, "Ambient occlusion");
-            occlusion.record(context, list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), depth,
-                             *surface(*raster, MOTION, offscreen).Get(),
-                             lens, localData.Get(), cloudsOnBounce,
-                             queryContact ? diffuse.contactScene(geometry) : std::array<d3d12::GpuAddress, 3>{});
+            constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, both = pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            const auto hits = queryContact ? diffuse.contactScene(geometry) : std::array<d3d12::Resource, 3>{};
+            const std::array<d3d12::EffectContext::Source, 3> trees{{{hits[0]}, {hits[1]}, {hits[2]}}};
+            d3d12::EffectContext::Recorder recorder(list, *effectContext);
+            occlusion.record(*effectContext, recorder, outputSlot,
+                             {.depth = lentDepth, .motion = {{surface(*raster, MOTION, offscreen)}, pixel, both}, .light = {{localData}, pixel, both},
+                              .clouds = {cloudsOnBounce ? cloudsOnBounce : localData.Get()}, .scene = std::span(trees).first(queryContact ? 3 : 0)}, lens);
             list.SetDescriptorHeaps(1, heaps);
         };
         if (mixed.ambient == mx::Occlusion::current) {
@@ -3822,7 +3818,7 @@ struct Pipeline::Impl {
             cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
             // Keep the new field out of earlier passes, including the depth prepass.
             if (states.occlusionField) {
-                cameraField = occlusion.field(outputSlot);
+                cameraField = occlusion.field(outputSlot)->resource->GetGPUVirtualAddress();
                 list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
             }
         }
@@ -4393,10 +4389,8 @@ struct Pipeline::Impl {
             submittedScene();
             passes::deform::submitted(posing, offscreen != nullptr, skin, poseOwner);
             // A vendor prefix alone does not advance this camera or its motion.
-            if (occluder.retires())
-                occlusion.release(outputSlot);
-            else if (occlusion.ready())
-                occlusion.submitted(outputSlot);
+            if (occlusion.ready())
+                occlusion.submitted(outputSlot, occluder);
             if (foregroundDrawn) upscale->foreground->lastUse = slot.serial;
             exposure.submitted(track);
             if (unsent.upscaleTicket.value) {

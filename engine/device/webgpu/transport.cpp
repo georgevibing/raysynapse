@@ -15,6 +15,7 @@
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/sky-picture.hpp"
+#include "../passes/ambient-occlusion.hpp"
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/outline.hpp"
@@ -46,7 +47,6 @@
 #include "parts.hpp"
 #include "upscale-part.hpp"
 #include "targets.hpp"
-#include "ambient-occlusion.hpp"
 #include "scatter.hpp"
 #include "reflections.hpp"
 #include "pictures.hpp"
@@ -289,8 +289,15 @@ struct Pipeline::Impl final : MapScene {
     wgpu::BindGroup light;
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
     // Quality::ambientOcclusion. Photometric scene groups bind a field at 13; the stock group
-    // binds the pass's empty buffer. sceneGeneration counts remakes of the stock group.
-    webgpu::OcclusionPass occlusion;
+    // binds an empty buffer. sceneGeneration counts remakes of the stock group.
+    passes::occlusion::FieldPass<webgpu::EffectContext> occlusion;
+    webgpu::SubmissionCheck occlusionMemory;
+    struct FieldGroup {
+        unsigned generation = 0;
+        wgpu::Buffer field;
+        wgpu::BindGroup group;
+    };
+    std::array<std::array<FieldGroup, 2>, webgpu::OutputPass::SLOTS> fieldGroups; // For both fields of each view.
     wgpu::Buffer noOcclusion;
     bool occlusionLayout = false; // The scene layout declares the field.
     unsigned sceneGeneration = 0;
@@ -922,19 +929,8 @@ struct Pipeline::Impl final : MapScene {
                 noOcclusion = buffer(wgpu::BufferUsage::Storage, 16, nullptr, "No occlusion");
                 occlusionLayout = true;
             }
-            if (quality.ambientOcclusion) {
-                const std::string four = quality.sceneSamples == 4 ? "4" : "";
-                const auto part = [&](const std::string& name) {
-                    return shader(cfg.shaderDirectory, ("ambient-occlusion-" + name).c_str());
-                };
-                wgpu::ShaderModule traced;
-                std::array<wgpu::ShaderModule, 3> rays; // From light points.
-                if (quality.diffuseGrid) {
-                    traced = part("traced" + four);
-                    rays = {part("point-rays" + four), part("point-smooth"), part("point-filter" + four)};
-                }
-                occlusion.create(gpu, part("horizon" + four), part("filter" + four), traced, rays, quality.sceneSamples, bool(cloudsOnBounce));
-            }
+            if (quality.ambientOcclusion)
+                occlusion.create(shared(), webgpu::OutputPass::SLOTS, quality.sceneSamples, quality.diffuseGrid, "", false);
             hasEnvironment = quality.environment != nullptr;
             if (quality.environment && (quality.fogTile || quality.volumes))
                 fogSky = detail::environmentMean(*quality.environment);
@@ -2892,16 +2888,14 @@ struct Pipeline::Impl final : MapScene {
                                         1.f, exposure.frames(), kept);
         }
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
-        using Occluder = passes::occlusion::Source;
-        if (occluder.source == Occluder::points) {
-            uniforms.occlusion = detail::pointOcclusion(occlude.strength, unsigned(pointsBegin / 4),
-                                                        packet.temporal.width, packet.temporal.height);
-        } else if (occlusion.ready())
-            uniforms.occlusion = occlusion.prepare(
-                outputSlot, packet.temporal.width, packet.temporal.height, occlude,
-                last.cutsOcclusion(packet.effectCut), packet.view.reset,
-                detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate, occluder);
-        const bool occluding = occluder.source == Occluder::field && occlusion.running();
+        if (occlusion.ready()) {
+            occlusionMemory.check("Failed to allocate ambient occlusion buffers. Recreate the pipeline");
+            const auto seen = passes::view::seen(packet, last);
+            const auto prepare = [&] {
+                uniforms.occlusion = occlusion.prepare(*effectContext, outputSlot, seen, occlude, occluder, pointsBegin);
+            };
+            occlusion.holds(outputSlot, seen.size, occluder) ? prepare() : occlusionMemory.observe(gpu, prepare);
+        }
         const auto imageId = [](const wgpu::Texture& t) { return reinterpret_cast<std::uintptr_t>(t.Get()); };
         const auto cameraInputs = [&] {
             return mx::Inputs{imageId(images.depth.texture), imageId(images.hdr.texture), imageId(images.motion.texture),
@@ -2923,7 +2917,7 @@ struct Pipeline::Impl final : MapScene {
         const mx::Camera mixed(
             {.slot = outputSlot, .samples = camera.samples, .raster = {packet.temporal.width, packet.temporal.height},
              .output = {viewWidth, viewHeight}, .reverse = reverse, .points = points,
-             .occlusion = occluding, .current = occlusion.current(),
+             .occlusion = occlusion.running(), .current = occlusion.current(),
              .upscale = fsr, .spatial = spatial, .linear = linear},
             cameraInputs(), contact ? &contactPlan : nullptr, contactCapacity);
         mx::Recording cameraWork(cameraOrder, mixed, contactBinding());
@@ -3045,7 +3039,7 @@ struct Pipeline::Impl final : MapScene {
                 const auto begun = encoder.Finish();
                 queue.Submit(1, &begun);
             };
-            if (media || occluding)
+            if (media || occlusion.running())
                 historySubmission.submit(gpu, prefix);
             else
                 prefix();
@@ -3192,9 +3186,9 @@ struct Pipeline::Impl final : MapScene {
             }
         };
         // Recreate groups only when a fog buffer, a scene buffer or an AO field changes.
-        const bool ao = occluding && uniforms.occlusion.x > 0;
-        const unsigned readIndex = ao ? occlusion.readIndex() : 2;
-        const auto& readField = ao ? occlusion.readField(outputSlot) : noOcclusion;
+        const auto* const shown = occlusion.ready() ? occlusion.field(outputSlot) : nullptr;
+        const unsigned readIndex = shown ? occlusion.pending().step.cameraField() : 2;
+        const auto& readField = shown ? shown->buffer : noOcclusion;
         const auto cachedGroup = [&](auto& cache, const wgpu::TextureView& copy, const wgpu::TextureView& reflected,
                                      const wgpu::TextureView& velocity = {}) {
             if (!cache.group || cache.generation != sceneGeneration || cache.field.Get() != readField.Get())
@@ -3398,10 +3392,8 @@ struct Pipeline::Impl final : MapScene {
             reflect.reflect(queue, encoder, reflection, c, images.write, packet.temporal.width, packet.temporal.height);
             shading = cachedGroup(reflection.samples[0][readIndex], {}, reflection.reflected,
                                   camera.samples == 1 ? reflection.motion.view : wgpu::TextureView{});
-        } else if (ao) {
-            shading = occlusion.shading(outputSlot, sceneGeneration,
-                                         [&](const wgpu::Buffer& field) { return shadingGroup(sun, field); });
-        }
+        } else if (shown)
+            shading = cachedGroup(fieldGroups[outputSlot][readIndex], {}, {});
         const auto plain = [&](auto& states, const Sides& general, std::span<const unsigned> ids) -> const Sides& {
             if (!states.lean) return general;
             return packet.upscalePrepared
@@ -3474,8 +3466,10 @@ struct Pipeline::Impl final : MapScene {
         const auto drawOcclusion = [&] {
             const auto lens = occlusion.pending().lens(uniforms, reverse, packet.lampMoved, pointsBegin,
                                                         occlusion.pending().traced() && localData ? localData.GetSize() : 0);
-            occlusion.encode(queue, encoder, outputSlot, images.depth.view, images.motion.view,
-                             lens, localData, cloudsOnBounce);
+            webgpu::EffectContext::Recorder recorder(encoder);
+            occlusion.record(*effectContext, recorder, outputSlot,
+                             {.depth = {{.view = images.depth.view}}, .motion = {{.view = images.motion.view}}, .light = {{.buffer = localData}},
+                              .clouds = {.buffer = cloudsOnBounce ? cloudsOnBounce : localData}}, lens);
         };
         if (mixed.ambient == mx::Occlusion::current) {
             steps(fo::ambient);
@@ -3871,10 +3865,8 @@ struct Pipeline::Impl final : MapScene {
             submittedScene();
             passes::deform::submitted(posing, target != nullptr, skin, poseOwner);
             // Unseen prefixes do not advance the camera's motion or field history.
-            if (occluder.retires())
-                occlusion.release(outputSlot);
-            else if (occlusion.ready())
-                occlusion.submitted(outputSlot);
+            if (occlusion.ready())
+                occlusion.submitted(outputSlot, occluder);
             if (imports) {
                 // Submit only transfers ownership. The browser may complete
                 // after this view and even the renderer have been destroyed.

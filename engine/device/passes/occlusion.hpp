@@ -4,8 +4,6 @@
 #include "../light-points.hpp"
 #include "../rhi/types.hpp"
 #include "lighting.hpp"
-#include <array>
-#include <utility>
 
 namespace engine::gpu::passes::occlusion {
 
@@ -28,8 +26,11 @@ struct Choice {
     return {.source = Source::field, .rays = points.traced, .early = points.traced && !mirrored};
 }
 
-struct Buffer {
-    std::uint64_t object, bytes;
+// How a view is seen in this frame.
+struct Seen {
+    rhi::Extent size;
+    detail::OcclusionCamera camera;
+    bool cut = false, reset = false, accumulate = false;
 };
 
 struct Layout {
@@ -49,57 +50,6 @@ struct Layout {
             const auto blocks = detail::pointLayout(width, height);
             points = std::uint64_t(blocks.across) * blocks.down * detail::pointLayers * detail::pointWords * 4;
         }
-    }
-
-    void check(Buffer raw, Buffer a, Buffer b) const {
-        if (!raw.object || !a.object || !b.object || raw.object == a.object || raw.object == b.object ||
-            a.object == b.object || raw.bytes < scratch || a.bytes < field || b.bytes < field)
-            throw std::invalid_argument("Missing, short or overlapping occlusion buffers");
-    }
-};
-
-// Exact-size camera buffers. Stage every allocation before replacing any live
-// binding. A switch between pixel and point rays may grow scratch alone.
-template<class Resource>
-struct Storage {
-    Resource raw{};
-    std::array<Resource, 2> fields{};
-    detail::OcclusionTrack track{};
-    rhi::Extent extent{};
-    std::uint64_t bytes = 0;
-
-    template<class Allocate, class Inspect, class Retire>
-    bool reserve(const Layout& size, Allocate allocate, Inspect inspect, Retire retire) {
-        const bool resize = size.view != extent;
-        // These capacities were checked on allocation and buffers are immutable in size.
-        if (!resize && bytes >= size.scratch + 2 * size.field)
-            return false;
-        Resource next{};
-        std::array<Resource, 2> pair{};
-        try {
-            next = allocate(size.scratch, false);
-            if (resize)
-                for (auto& field : pair)
-                    field = allocate(size.field, true);
-            const auto& chosen = resize ? pair : fields;
-            size.check(inspect(next), inspect(chosen[0]), inspect(chosen[1]));
-        } catch (...) {
-            retire(next);
-            for (auto& field : pair)
-                retire(field);
-            throw;
-        }
-        retire(raw);
-        raw = std::move(next);
-        if (resize) {
-            for (auto& field : fields)
-                retire(field);
-            fields = std::move(pair);
-            extent = size.view;
-            track = {};
-        }
-        bytes = size.scratch + 2 * size.field;
-        return true;
     }
 };
 
@@ -154,6 +104,7 @@ struct Work {
 
     // Only the tiled smoother gathers both layers in a single group. The
     // portable shader reads each layer separately. Both finish at pixel rate.
+    // The first step reads what no other step wrote.
     template<class Program, class Dispatch>
     void record(const Program& horizon, const Program& rays, const Program& filter,
                 const Program& pointRays, const Program& smooth, const Program& pointFilter,
@@ -165,14 +116,14 @@ struct Work {
         if (size.points) {
             const auto blocks = detail::pointLayout(width, height);
             glm::uvec3 groups{(blocks.across + 7) / 8, (blocks.down + 7) / 8, detail::pointLayers};
-            dispatch(pointRays, groups, true, false);
+            dispatch(pointRays, groups, true);
             if (tiled)
                 groups.z = 1;
-            dispatch(smooth, groups, false, false);
+            dispatch(smooth, groups, false);
         } else {
-            dispatch(traced() ? rays : horizon, pixels, true, false);
+            dispatch(traced() ? rays : horizon, pixels, true);
         }
-        dispatch(size.points ? pointFilter : filter, pixels, false, true);
+        dispatch(size.points ? pointFilter : filter, pixels, false);
         recorded = true;
     }
 

@@ -157,7 +157,7 @@ int main() try {
                          {fo::sun, "beginPass(cmd, p.sunPass"}, {fo::air, "p.weather->encode("}, {fo::fog, "p.fog.record("},
                          {fo::smokeLight, "p.volumes->shine("}, {fo::clusters, "picks->camera(cmd)"}, {fo::surfaces, "capture(packet.mirrorDraws)"},
                          {fo::reflections, "camera.reflection->encode("}, {fo::visibility, "drawDepth(false)"},
-                         {fo::depth, "drawDepth(false)"}, {fo::points, "p.points.record("}, {fo::ambient, "camera.field.encode("},
+                         {fo::depth, "drawDepth(false)"}, {fo::points, "p.points.record("}, {fo::ambient, "cameraWork.sample(cameraInputs(), mx::Reader::ambient"},
                          {fo::rays, "p.rays->encode(cmd)"}, {fo::contacts, "p.contacts.record("}, {fo::opaque, "materialPass.opaque("}});
 } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

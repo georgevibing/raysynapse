@@ -9,7 +9,7 @@
 #include "../passes/weather.hpp"
 #include "open-sky.hpp"
 #include "hud.hpp"
-#include "occlusion.hpp"
+#include "depth-pass.hpp"
 #include "ray-shadow-pass.hpp"
 #include "../passes/rays.hpp"
 #include "ray-transport.hpp"
@@ -42,6 +42,7 @@
 #include "../passes/view-plan.hpp"
 #include "../passes/sky.hpp"
 #include "../passes/sky-picture.hpp"
+#include "../passes/ambient-occlusion.hpp"
 #include "../passes/fog-volume.hpp"
 #include "../passes/upscale-bridge.hpp"
 #include "../passes/output.hpp"
@@ -207,7 +208,8 @@ struct TransportPasses::State {
     passes::sky::PicturePass<EffectContext> skyPicture; // Quality::sky or the atmosphere for FSR.
     ThinGeometry& thin;
     ThinPass support;
-    std::unique_ptr<Occlusion> occlusion;
+    passes::occlusion::FieldPass<EffectContext> occlusion;
+    Buffer noOcclusion; // Zeros, for a camera without a field and for rays without clouds.
     passes::lighting::PointPass<EffectContext> points;
     bool canPoint = false; // Quality::diffuseGrid or ambientOcclusion.
     detail::PointDepthCoverage depthCoverage;
@@ -241,7 +243,6 @@ struct TransportPasses::State {
     struct Camera {
         RenderTarget shape;
         LightSurfaces scene;
-        Occlusion::Camera field;
         Framebuffer prepass;
         Image color;
         std::unique_ptr<HdrOutput> high;
@@ -493,9 +494,12 @@ struct TransportPasses::State {
                     ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
                     throw std::invalid_argument(
                         "Vulkan page shadows with ambient occlusion need five fragment storage buffers");
-                if (quality.ambientOcclusion)
-                    occlusion = std::make_unique<Occlusion>(ctx, config, quality.sceneSamples,
-                                                            quality.diffuseGrid, airPrefix);
+                if (quality.ambientOcclusion) {
+                    occlusion.create(shared(), 1 + unsigned(maxTargets), quality.sceneSamples, quality.diffuseGrid, airPrefix, false);
+                    constexpr std::array<uint32_t, 16> zeros{};
+                    noOcclusion = Buffer(ctx, sizeof(zeros), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                    noOcclusion.write(zeros.data(), sizeof(zeros));
+                }
                 sceneSlots.push_back({13, storage, fragment});
             }
             if (pages)
@@ -574,7 +578,7 @@ struct TransportPasses::State {
                 bindTexture(d, sceneSets[k], 19, emptyReflection.view);
                 if (copies)
                     bindTexture(d, sceneSets[k], 18, emptyReflection.view);
-                if (quality.lobes && !occlusion)
+                if (quality.lobes && !occlusion.ready())
                     bindBuffer(d, sceneSets[k], 13, storage, air);
             }
         }
@@ -635,7 +639,7 @@ struct TransportPasses::State {
         if (trace)
             variant.light = {};
         const auto surface = variant.name(prefix);
-        const auto camera = std::string(occlusion ? "occlusion-" : "") +
+        const auto camera = std::string(occlusion.ready() ? "occlusion-" : "") +
                             (trace   ? "ray"
                              : pages ? detail::pageProgram(quality)
                                      : "scene") +
@@ -987,7 +991,7 @@ void TransportPasses::resize(VkExtent2D extent) {
         p.mapping->forget(0);
     if (p.weather)
         p.weather->forget(0);
-    passes::released(0, p.fog);
+    passes::released(0, p.fog, p.occlusion);
     // The window keeps its sky sequence across resizes. CloudWork resizes
     // the per-view images and decides which histories can still contribute.
     p.window = std::move(next);
@@ -1026,7 +1030,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
             p.mapping->forget(i);
         if (p.weather)
             p.weather->forget(i);
-        passes::released(i, p.openSky, p.fog, p.points, p.contacts, p.outlines);
+        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines);
     }
     p.feeds = std::move(next);
 }
@@ -1593,7 +1597,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool probed = p.diffuse && bounce.rounds;
     const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, probed);
     const auto pointPlan = passes::lighting::points(effects, {viewport.width, viewport.height}, occlude, p.canPoint, probed,
-                                                    bool(p.occlusion), {scratch, bounce.fullPrefix, limit}, depthHolds);
+                                                    p.occlusion.ready(), {scratch, bounce.fullPrefix, limit}, depthHolds);
     const auto pointBytes = pointPlan.bytes;
     const auto pointFrame = detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), viewport.width, viewport.height, p.reversed,
                                                probed ? bounce.grid / 4 : 0, scratch / 4, occlude, unsigned(frame.direction.w));
@@ -1630,11 +1634,15 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.writeLights(packet.lightWords, required, flight);
     if (pointBytes && scratch + pointBytes > lights->size)
         throw std::logic_error("Vulkan light points require a reserved light buffer tail");
-    if (p.occlusion)
-        camera.field.prepare(*p.occlusion, p.context, packet.view, frame, effects, camera.last.cutsOcclusion(packet.effectCut),
-                             p.reversed, camera.scene.depth, camera.scene.b, sceneSet,
-                             bounce.rounds ? lights : nullptr, bounce.lampMoved, pointPlan, scratch,
-                             packet.mirror.index != UINT32_MAX, media.shadow);
+    const auto occluder = passes::occlusion::choose(pointPlan, occlude, p.occlusion.ready(), packet.mirror.index != UINT32_MAX);
+    detail::OcclusionFrame lens;
+    if (p.occlusion.ready()) {
+        frame.occlusion = p.occlusion.prepare(*p.effectContext, view, passes::view::seen(packet, camera.last), occlude, occluder, scratch);
+        const auto* const field = p.occlusion.field(view);
+        bindBuffer(p.context.device, sceneSet, 13, storage, field ? *field : p.noOcclusion);
+        if (p.occlusion.running())
+            lens = p.occlusion.pending().lens(frame, p.reversed, bounce.lampMoved, scratch, lights->size);
+    }
     // Targets with a monitor material never read their own output. A later
     // camera without a monitor material can see all earlier completed feeds.
     const bool monitors = view && camera.shape.material == UINT32_MAX && !p.feeds.monitors.sets.empty();
@@ -1678,7 +1686,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const mx::Camera mixed(
         {.slot = view, .samples = unsigned(p.samples), .raster = {viewport.width, viewport.height},
          .output = {extent.width, extent.height}, .reverse = p.reversed, .points = bool(pointBytes),
-         .traced = bool(rayBytes), .occlusion = p.occlusion && camera.field.active(), .current = camera.field.current(),
+         .traced = bool(rayBytes), .occlusion = p.occlusion.running(), .current = p.occlusion.current(),
          .upscale = fsr, .spatial = upscale && !fsr, .linear = linear},
         cameraInputs(), contactBytes ? &contactPlan : nullptr, lights->size);
     mx::Recording cameraWork(p.cameraOrder, mixed, contactBinding());
@@ -2101,6 +2109,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 cameraWork.stored(cameraInputs(), mx::Producer::visibility);
         }
     });
+    const auto drawOcclusion = [&] {
+        auto& effect = *p.effectContext;
+        EffectContext::Recorder recorder(cmd);
+        p.occlusion.record(effect, recorder, view, {.depth = {effect.source(camera.scene.depth)}, .motion = {effect.source(camera.scene.b)},
+                                                    .light = {effect.source(*lights)},
+                                                    .clouds = effect.source(media.shadow ? *media.shadow : p.noOcclusion)}, lens);
+    };
     if (early) {
         if (cameraWork.needsDepth()) {
             p.timing.pass("Depth");
@@ -2142,7 +2157,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             if (mixed.ambient == mx::Occlusion::current) {
                 p.timing.pass("Ambient occlusion");
                 steps(fo::ambient);
-                cameraWork.sample(cameraInputs(), mx::Reader::ambient, [&] { camera.field.encode(*p.occlusion, cmd, viewport); });
+                cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
             }
         }
     }
@@ -2372,7 +2387,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     copied = false;
     if (mixed.ambient == mx::Occlusion::next) {
         p.timing.pass("Ambient occlusion");
-        camera.field.encode(*p.occlusion, cmd, viewport);
+        drawOcclusion();
     }
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)
@@ -2542,8 +2557,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.weatherSerial = serial;
         if (p.mapping)
             p.mapping->submitted(view, serial); // Manual views count even without a linear pass.
-        if (p.occlusion)
-            camera.field.submitted();
+        if (p.occlusion.ready())
+            p.occlusion.submitted(view, occluder);
         if (geometry.deformation && geometry.deformation->active())
             p.deformSerial = serial;
         passes::deform::submitted(p.posing, view != 0, geometry.skin,

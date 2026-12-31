@@ -2,14 +2,7 @@
   "engine/device/d3d12/air.hpp": {
     "AirVolume::address": "GetGPUVirtualAddress",
     "AirVolume::begin": "CopyBufferRegion GetDesc Reset",
-    "AirVolume::bytes": "GetDesc",
-    "AirVolume::none": "GetGPUVirtualAddress"
-  },
-  "engine/device/d3d12/ambient-occlusion.hpp": {
-    "OcclusionPass::field": "GetGPUVirtualAddress",
-    "OcclusionPass::prepare": "GetDesc",
-    "OcclusionPass::record": "CreateShaderResourceView*2 Dispatch GetGPUVirtualAddress*5 SetComputeRoot32BitConstants SetComputeRootDescriptorTable SetComputeRootShaderResourceView*6 SetComputeRootSignature SetComputeRootUnorderedAccessView*2 SetDescriptorHeaps SetPipelineState",
-    "OcclusionPass::uavBarrier": "ResourceBarrier"
+    "AirVolume::bytes": "GetDesc"
   },
   "engine/device/d3d12/bend.cpp": {
     "BendPass::encode": "CopyBufferRegion Dispatch GetDesc GetGPUVirtualAddress*2 SetComputeRoot32BitConstants SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState"
@@ -366,7 +359,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*19 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*14 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*14 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reserveLight": "CopyBufferRegion GetDesc",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
@@ -524,6 +517,11 @@
     "Deform::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdCopyBuffer vkCmdDispatch vkCmdPipelineBarrier*3",
     "Deform::reserve": "vkUpdateDescriptorSets"
   },
+  "engine/device/vulkan/depth-pass.cpp": {
+    "beginDepth": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
+    "depthOnlyPass": "ref.vkCreateRenderPass",
+    "restoreDepth": "vkCmdPipelineBarrier"
+  },
   "engine/device/vulkan/device.cpp": {
     "Device::Impl::draw": "vkCmdBindDescriptorSets*2 vkCmdBindPipeline vkCmdDrawIndexed vkCmdDrawIndexedIndirect vkCmdEndRenderPass",
     "Device::Impl::present": "vkCmdEndRenderPass",
@@ -619,13 +617,6 @@
     "SceneCopy::Camera::Camera": "ref.vkCreateImageView",
     "SceneCopy::Camera::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass",
     "SceneCopy::Camera::prepare": "vkUpdateDescriptorSets"
-  },
-  "engine/device/vulkan/occlusion.cpp": {
-    "Occlusion::Occlusion": "ref.vkCreateSampler",
-    "beginDepth": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
-    "depthOnlyPass": "ref.vkCreateRenderPass",
-    "publish": "vkCmdPipelineBarrier",
-    "restoreDepth": "vkCmdPipelineBarrier"
   },
   "engine/device/vulkan/open-sky.cpp": {
     "OpenSkyPass::State::encode": "vkCmdFillBuffer*2",
@@ -867,11 +858,6 @@
     "AirVolume::begin": "Destroy GetSize WriteBuffer",
     "AirVolume::bytes": "GetSize",
     "AirVolume::make": "CreateBuffer"
-  },
-  "engine/device/webgpu/ambient-occlusion.hpp": {
-    "OcclusionPass::create": "CreateBindGroupLayout CreateBuffer*2 CreateComputePipeline*4 CreatePipelineLayout CreateSampler",
-    "OcclusionPass::encode": "CreateBindGroup DispatchWorkgroups End SetBindGroup SetPipeline WriteBuffer",
-    "OcclusionPass::prepare": "CreateBuffer GetSize"
   },
   "engine/device/webgpu/asked.hpp": {
     "AskedBuffer::fits": "CreateBuffer PopErrorScope PushErrorScope",

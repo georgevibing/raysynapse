@@ -35,7 +35,7 @@ if(ENGINE_VULKAN)
     target_sources(engine-device PRIVATE vulkan/context.cpp vulkan/pipeline-cache.cpp vulkan/resources.cpp vulkan/graphics.cpp
         vulkan/geometry.cpp vulkan/clusters.cpp vulkan/cull.cpp vulkan/hud.cpp vulkan/capture.cpp vulkan/device.cpp
         vulkan/transport.cpp vulkan/transport-passes.cpp vulkan/pages.cpp vulkan/output.cpp vulkan/focus.cpp
-        vulkan/deform.cpp vulkan/occlusion.cpp vulkan/debug-draw.cpp vulkan/outline.cpp vulkan/diffuse.cpp
+        vulkan/deform.cpp vulkan/depth-pass.cpp vulkan/debug-draw.cpp vulkan/outline.cpp vulkan/diffuse.cpp
         vulkan/pass-timing.cpp vulkan/reflection.cpp vulkan/visibility.cpp
         vulkan/volumes.cpp vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp
         vulkan/terrain.cpp vulkan/lobes.cpp vulkan/scatter.cpp vulkan/field.cpp vulkan/particles.cpp

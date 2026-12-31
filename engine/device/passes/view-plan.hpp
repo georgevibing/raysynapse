@@ -105,6 +105,13 @@ template<class Packet, class Effects, class Constants>
          .skyScale = frame.reserved[0].w}, around);
     return {camera, camera.layout(camera.fogged ? froxels : 0, sky.cloudy)};
 }
+// How the occlusion of a view sees it. `last` is what the view drew before.
+template<class Packet>
+[[nodiscard]] occlusion::Seen seen(const Packet& packet, const History& last) {
+    return {{packet.temporal.width, packet.temporal.height},
+            detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)),
+            last.cutsOcclusion(packet.effectCut), packet.view.reset, packet.view.sampling == render::Sampling::temporal};
+}
 // What the fog of a view with air shows. It refers to the packet and the settings.
 template<class Packet, class Effects, class Constants>
 [[nodiscard]] fog::Wanted fogOf(const Packet& packet, const Effects& effects, const Constants& frame, const Air& air) {

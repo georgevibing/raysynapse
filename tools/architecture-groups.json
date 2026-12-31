@@ -31,7 +31,7 @@
     "review": "A new pass, attachment or copy inside a camera, or a decision that two of these files would both make.",
     "files": [
       "d3d12/transport.cpp", "d3d12/targets.hpp", "d3d12/lobes.hpp",
-      "vulkan/transport.cpp", "vulkan/transport-passes.cpp", "vulkan/lobes.cpp", "vulkan/thin.cpp", "vulkan/thin.hpp",
+      "vulkan/transport.cpp", "vulkan/transport-passes.cpp", "vulkan/depth-pass.cpp", "vulkan/lobes.cpp", "vulkan/thin.cpp", "vulkan/thin.hpp",
       "webgpu/transport.cpp", "webgpu/targets.hpp", "webgpu/lobes.hpp"
     ]
   },
@@ -115,18 +115,6 @@
     ]
   },
   {
-    "name": "Ambient occlusion",
-    "native": "History images and their storage formats are native.",
-    "owner": ["engine/device/passes/occlusion.hpp"],
-    "tests": ["engine/device/ambient-occlusion-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp"],
-    "review": "A new history, filter or reason to restart it.",
-    "files": [
-      "d3d12/ambient-occlusion.hpp",
-      "vulkan/occlusion.cpp",
-      "webgpu/ambient-occlusion.hpp"
-    ]
-  },
-  {
     "name": "Hardware ray tracing",
     "native": "Acceleration structures and ray queries exist on two of the three APIs. Each has a shared fallback.",
     "owner": ["engine/device/passes/rays.hpp"],
@@ -200,8 +188,8 @@
   {
     "name": "Effects that are written once",
     "native": "Descriptor heaps, sets and bind groups, image states and the recording of a dispatch or a draw.",
-    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/outline.hpp"],
-    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp"],
+    "owner": ["engine/device/rhi/effects.hpp", "engine/device/passes/bloom.hpp", "engine/device/passes/light-points.hpp", "engine/device/passes/contact-shadows.hpp", "engine/device/passes/ambient-occlusion.hpp", "engine/device/passes/outline.hpp"],
+    "tests": ["engine/device/tests/passes/output-tests.cpp", "engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/mixed-tests.cpp", "engine/device/vulkan/output-tests.cpp", "engine/device/ambient-occlusion-tests.cpp", "engine/device/vulkan/light-points-tests.cpp", "engine/device/vulkan/occlusion-tests.cpp", "engine/device/vulkan/outline-tests.cpp"],
     "review": "Another operation in the shared interface, or an effect that needs one API to behave differently.",
     "files": [
       "d3d12/effects.hpp", "vulkan/effects.hpp", "webgpu/effects.hpp"

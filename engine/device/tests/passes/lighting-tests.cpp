@@ -2,10 +2,13 @@
 #include "../../passes/pages.hpp"
 #include "../../passes/lighting.hpp"
 #include "../../passes/light-points.hpp"
-#include "../../passes/occlusion.hpp"
+#include "../../passes/ambient-occlusion.hpp"
 #include "../../transport.hpp"
 #include "recorded.hpp"
+#include <algorithm>
 #include <iostream>
+#include <string>
+#include <vector>
 
 namespace {
 using namespace engine::gpu;
@@ -293,44 +296,140 @@ void lightPoints() {
 }
 namespace ao = passes::occlusion;
 
-void occlusionStorage() {
+void occlusionLayout() {
     reject("Invalid occlusion field size", [] { (void)ao::Layout(0, 1, false); });
     reject("Invalid occlusion field size", [] { (void)ao::Layout(65536, 65536, false); });
     const ao::Layout pixels(65, 35, false), points(65, 35, true);
     require(pixels.field == 4 * (65 * 35 + 32) && points.scratch == 6 * 17 * 9 * 4 &&
-            points.points == 26 * 17 * 9 * 4, "Occlusion physical layout");
-    const ao::Buffer scratch{1, pixels.scratch}, a{2, pixels.field}, b{3, pixels.field};
-    constexpr auto bad = "Missing, short or overlapping occlusion buffers";
-    pixels.check(scratch, a, b);
-    reject(bad, [&] { pixels.check(scratch, a, a); });
-    reject(bad, [&] { pixels.check({1, scratch.bytes - 1}, a, b); });
-    reject(bad, [&] { pixels.check(scratch, a, {3, b.bytes - 1}); });
-    reject(bad, [&] { pixels.check(scratch, {0, a.bytes}, b); });
+            points.points == 26 * 17 * 9 * 4 && points.scratch < pixels.scratch, "Occlusion physical layout");
+}
 
-    ao::Storage<ao::Buffer> storage;
-    unsigned next = 0, fail = 0, retired = 0;
-    const auto reserve = [&](const ao::Layout& size) {
-        return storage.reserve(size, [&](std::uint64_t bytes, bool) {
-            if (++next == fail)
-                throw std::runtime_error("Allocation failed");
-            return ao::Buffer{next, bytes};
-        }, [](auto buffer) { return buffer; }, [&](auto buffer) { retired += !!buffer.object; });
-    };
-    require(reserve(points) && !reserve(points) && next == 3, "Stable view reallocated");
-    storage.track.valid = true;
-    for (unsigned nth : {1u, 2u, 3u}) {
-        fail = next + nth;
-        const auto before = retired;
-        reject<std::runtime_error>("Allocation failed", [&] { reserve({1024, 768, true}); });
-        require(storage.track.valid && storage.raw.object == 1 && storage.fields[0].object == 2 &&
-                    storage.fields[1].object == 3 && retired == before + nth - 1 && !reserve(points),
-                "Failed resize retired the accepted field or leaked its replacement");
+// The occlusion of one view as an adapter records it.
+struct FieldView {
+    using Recorded = test::Recorded;
+    using Pass = ao::FieldPass<Recorded>;
+    enum Loan { depth = -1, motion = -2, light = -3, clouds = -4, hierarchy = -5 };
+    static constexpr ao::Choice pixels{.source = ao::Source::field}, points{.source = ao::Source::field, .rays = true, .early = true},
+        elsewhere{.source = ao::Source::points};
+    Recorded gpu;
+    Pass pass;
+    Recorded::Recorder recorder{gpu};
+    AmbientOcclusion settings{.enabled = true, .quality = OcclusionQuality::traced};
+    ao::Seen seen{.size = {65, 35}, .camera = {{}, {0, 0, -1}}, .accumulate = true};
+    std::vector<Recorded::Source> scene;
+    int shown = 0; // The field that the camera read.
+
+    explicit FieldView(unsigned samples = 1, bool probes = true) { pass.create(gpu, 3, samples, probes, "sky-", true); }
+    // Returns the programs in their order.
+    std::string draw(unsigned view, const ao::Choice& choice, bool sent = true) {
+        const auto first = recorder.work.size();
+        detail::Constants frame{};
+        frame.vp = glm::mat4(1), frame.bounce.w = -32;
+        const auto constant = pass.prepare(gpu, view, seen, settings, choice, 4096);
+        const auto* const field = pass.field(view);
+        shown = field ? field->id : 0;
+        require(bool(field) == (choice.source == ao::Source::field && constant.x > 0), "The camera and its constants disagree");
+        if (pass.running())
+            pass.record(gpu, recorder, view, {{{depth}}, {{motion}}, {{light}}, {clouds}, scene},
+                        pass.pending().lens(frame, true, false, 4096, 1 << 26));
+        recorder.done();
+        if (sent)
+            pass.submitted(view, choice);
+        gpu.next();
+        std::string steps;
+        for (auto i = first; i < recorder.work.size(); ++i)
+            steps += (steps.empty() ? "" : " ") + recorder.work[i].kernel;
+        return steps;
     }
-    fail = next + 1;
-    reject<std::runtime_error>("Allocation failed", [&] { reserve(pixels); });
-    require(storage.raw.object == 1 && reserve(pixels) && storage.track.valid &&
-                storage.fields[1].object == 3 && !reserve(points), "Scratch growth damaged the field pair");
-    require(reserve({1024, 768, true}) && !storage.track.valid, "Resize retry reused stale history");
+    [[nodiscard]] const Recorded::Recorder::Work& last(unsigned back = 0) const { return recorder.work[recorder.work.size() - 1 - back]; }
+    [[nodiscard]] int written() const { return last().writes.back(); } // The field of the last frame.
+};
+
+void fieldEffect() {
+    constexpr auto pixels = "sky-ambient-occlusion-traced ambient-occlusion-filter",
+                   points = "sky-ambient-occlusion-point-rays ambient-occlusion-point-smooth ambient-occlusion-point-filter";
+    {
+        FieldView plain(4, false);
+        plain.settings.quality = OcclusionQuality::high;
+        require(plain.gpu.kernels == 2 && !plain.gpu.alive(), "Horizons asked for the programs of rays, or for memory");
+        require(plain.draw(0, FieldView::pixels) == "ambient-occlusion-horizon4 ambient-occlusion-filter4", "Horizons with four samples");
+    }
+    FieldView view;
+    auto& gpu = view.gpu;
+    using Ids = std::vector<int>;
+    require(gpu.kernels == 6 && view.draw(0, {}).empty() && !gpu.alive(), "Occlusion that is off costs something");
+    // Rays at light points are in time for the camera of the same frame, and need no motion.
+    require(view.draw(0, FieldView::points) == points && view.shown == view.written(), "A cold trace came late");
+    require(std::ranges::equal(std::span(view.last(2).reads).subspan(1), Ids{FieldView::depth, FieldView::light, FieldView::light, FieldView::clouds}),
+            "The rays start from something else");
+    require(std::ranges::count(view.last().reads, int(FieldView::motion)) == 0, "A fresh field read a motion that is not drawn");
+    // Later the camera reads the field of the frame before, which the filter blends.
+    for (unsigned i = 0; i < 6; ++i) {
+        const auto before = view.written();
+        require(view.draw(0, FieldView::points) == points && view.shown == before && view.written() != before, "The two fields do not take turns");
+        require(std::ranges::count(view.last().reads, before) == 1 && std::ranges::count(view.last().reads, int(FieldView::motion)) == 1,
+                "The filter blends another frame");
+    }
+    const auto fills = gpu.fills;
+    const auto alive = gpu.alive();
+    for (unsigned i = 0; i < 6; ++i)
+        (void)view.draw(0, FieldView::points);
+    require(gpu.fills == fills && gpu.alive() == alive && !gpu.waits, "A steady view binds again, allocates or waits");
+    const auto before = view.written();
+    (void)view.draw(0, FieldView::points, false);
+    (void)view.draw(0, FieldView::points);
+    require(view.shown == before, "A frame that was never sent became the history");
+
+    // Rays at every pixel need more scratch. A refused buffer leaves the view as it was, and the history survives.
+    const auto kept = view.written();
+    gpu.refuse = 1;
+    reject<std::runtime_error>("Allocation failed", [&] { view.draw(0, FieldView::pixels); });
+    require(gpu.alive() == alive && !gpu.waits && view.draw(0, FieldView::points) == points && view.shown == kept, "A refusal cost the field");
+    const auto grown = view.written();
+    require(!view.pass.holds(0, view.seen.size, FieldView::pixels) && view.draw(0, FieldView::pixels) == pixels && view.shown == grown &&
+                gpu.waits == 1 && gpu.alive() == alive, "More scratch cost the field");
+    require(view.pass.holds(0, view.seen.size, FieldView::points) && view.draw(0, FieldView::points) == points && gpu.waits == 1,
+            "Less scratch was made again");
+    // Another size starts again, once each of its buffers is there.
+    view.seen.size = {1024, 768};
+    for (int nth : {1, 2, 3}) {
+        gpu.refuse = nth;
+        reject<std::runtime_error>("Allocation failed", [&] { view.draw(0, FieldView::points); });
+        require(gpu.alive() == alive && gpu.waits == 1, "A refused size leaked, or took the accepted field");
+    }
+    require(view.draw(0, FieldView::points) == points && view.shown == view.written() && !view.pass.pending().step.frame && gpu.waits == 2 && gpu.alive() == alive,
+            "Another size kept the old history or the old buffers");
+    // Another view has its own fields.
+    require(view.draw(1, FieldView::pixels) == pixels && !view.shown && gpu.alive() == 2 * alive, "A render target reads the field of the window");
+    // The images of a view can go away without its field.
+    const auto stays = view.written();
+    gpu.idle();
+    view.pass.unbind(1);
+    require(view.draw(1, FieldView::pixels) == pixels && view.shown == stays && gpu.fills > fills, "The field went with the images");
+    // With its light at the points a view gives the field back, but only once the frame is sent.
+    (void)view.draw(1, FieldView::pixels);
+    require(view.draw(1, FieldView::elsewhere, false).empty() && gpu.alive() == 2 * alive, "An abandoned frame gave the field back");
+    require(view.draw(1, FieldView::elsewhere).empty() && gpu.alive() == alive, "Light points kept a field");
+    const auto waits = gpu.waits;
+    require(view.draw(1, FieldView::elsewhere).empty() && gpu.waits == waits, "A view without a field waits");
+
+    // Hardware rays read the scene, and no table keeps it.
+    view.pass.addQuery(gpu);
+    require(view.pass.queryFile() == "sky-ambient-occlusion-point-query" && view.draw(0, FieldView::points) == points, "Rays without a scene");
+    view.scene = {{FieldView::hierarchy}, {FieldView::hierarchy - 1}, {FieldView::hierarchy - 2}};
+    require(view.draw(0, FieldView::points).starts_with("sky-ambient-occlusion-point-query ") &&
+                view.last(2).reads.back() == FieldView::hierarchy - 2, "Hardware rays read another scene");
+    for (unsigned i = 0; i < 6; ++i)
+        (void)view.draw(0, FieldView::points);
+    const auto held = gpu.fills;
+    for (unsigned i = 0; i < 6; ++i)
+        (void)view.draw(0, FieldView::points);
+    require(gpu.fills == held + 6, "A table holds a scene that an edit can free");
+    require(view.draw(0, FieldView::pixels) == pixels, "Rays at every pixel took the program of the points");
+    gpu.idle();
+    view.pass.release(0);
+    view.pass.release(0);
+    require(!gpu.alive(), "A view that is gone holds memory");
 }
 
 void occlusionChoice() {
@@ -372,13 +471,12 @@ void occlusion() {
     };
     const auto run = [](ao::Work& work, bool tiled, bool fail = false) {
         std::string calls;
-        work.record('H', 'R', 'F', 'P', 'S', 'U', tiled, [&](char program, glm::uvec3 groups, bool first, bool last) {
+        work.record('H', 'R', 'F', 'P', 'S', 'U', tiled, [&](char program, glm::uvec3 groups, bool first) {
             const bool point = program == 'P' || program == 'S';
             const unsigned layers = point && !(tiled && program == 'S') ? 2 : 1;
-            require(first == calls.empty() && last == (program == 'F' || program == 'U') &&
-                        groups == (point ? glm::uvec3(3, 2, layers) : glm::uvec3(9, 5, 1)),
+            require(first == calls.empty() && groups == (point ? glm::uvec3(3, 2, layers) : glm::uvec3(9, 5, 1)),
                     "Occlusion grid or barrier order");
-            if (fail && last)
+            if (fail && (program == 'F' || program == 'U'))
                 throw std::runtime_error("Filter refused");
             calls += program;
         });
@@ -479,9 +577,10 @@ int main() try {
     depthCoverage();
     lightPoints();
     pointEffect();
-    occlusionStorage();
+    occlusionLayout();
     occlusionChoice();
     occlusion();
+    fieldEffect();
     std::cout << "Shadow pages, light uploads, probes, light points, occlusion and fallback checks passed\n";
 } catch (const std::exception& issue) {
     std::cerr << issue.what() << '\n';

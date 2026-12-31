@@ -25,9 +25,8 @@ class Rays {
                    UINT64 limit, UINT64& peak, std::span<const render::Draw> draws = {},
                    std::span<const std::uint32_t> indices = {});
     // Bind exactly the stream used to build the bottom level structures.
-    [[nodiscard]] GpuAddress indexAddress(const Geometry& geometry) const {
-        return selectedIndices ? selectedIndices->GetGPUVirtualAddress() : geometry.ibv.BufferLocation;
-    }
+    [[nodiscard]] const Resource& indexBuffer(const Geometry& geometry) const { return selectedIndices ? selectedIndices : geometry.indices; }
+    [[nodiscard]] GpuAddress indexAddress(const Geometry& geometry) const { return indexBuffer(geometry)->GetGPUVirtualAddress(); }
     // Update per-draw visibility without losing offscreen hierarchy membership.
     void setMasks(std::span<const std::uint8_t> masks);
     // Returns true if this list rebuilds the scene hierarchy.
@@ -35,6 +34,7 @@ class Rays {
                 bool deformed);
     void lost() noexcept { masksChanged = true; } // A list with update() never ran, so the next one builds the scene again.
     [[nodiscard]] UINT64 stagingBytes() const { return descriptors.size() * sizeof(descriptors.front()); }
+    [[nodiscard]] const Resource& tree() const { return sceneTree; }
     [[nodiscard]] GpuAddress address() const { return sceneTree ? sceneTree->GetGPUVirtualAddress() : 0; }
 
   private:

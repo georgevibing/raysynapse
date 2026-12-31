@@ -102,7 +102,7 @@ test('Vulkan capture and benchmark read only the last successful window submissi
 });
 
 test('WebGPU camera and surface retries submit a prefix without changing the persistent field', () => {
-  assert.ok(/const auto sendUnseen\s*=[^{}]+{\s*cameraWork\.seal\(false\);\s*const auto prefix = [^{}]+{[^{}]*queue\.Submit\([^;]+;\s*};\s*if \(media \|\| occluding\)\s*historySubmission\.submit\(gpu, prefix\);\s*else\s*prefix\(\);\s*submittedScene\(\);\s*return false;/.test(record),
+  assert.ok(/const auto sendUnseen\s*=[^{}]+{\s*cameraWork\.seal\(false\);\s*const auto prefix = [^{}]+{[^{}]*queue\.Submit\([^;]+;\s*};\s*if \(media \|\| occlusion\.running\(\)\)\s*historySubmission\.submit\(gpu, prefix\);\s*else\s*prefix\(\);\s*submittedScene\(\);\s*return false;/.test(record),
     'The wait path must submit the earlier command prefix and report no picture');
   assert.ok(/if \(cameraPending\(\)[^;]+return sendUnseen\(\);/.test(record),
     'Missing late camera retry boundary');
@@ -144,7 +144,7 @@ test('WebGPU commits the field and the reserved snapshot exactly once after full
 
 test('WebGPU rejects late media failures before mutating another view', () => {
   assert.match(source, /void checkEdits\(\) const {\s*historySubmission\.check\([^;]+;\s*field\.submission\.check\(/);
-  assert.match(record, /const bool occluding = occluder\.source == Occluder::field && occlusion\.running\(\);/);
+  assert.match(record, /\.occlusion = occlusion\.running\(\), \.current = occlusion\.current\(\),/);
   assert.match(record, /const bool media = opened \|\| falling \|\| fog\.ready\(\) \|\| \(packet\.volumes && !packet\.volumes->empty\(\)\)/);
   assert.match(record, /field\.submission\.submit\(gpu, send\);\s*else\s*historySubmission\.submit\(gpu, send\)/);
   assert.match(source, /Pipeline::requireHistory\(\) const \{\s*impl_->checkEdits\(\);/);

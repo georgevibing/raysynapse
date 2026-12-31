@@ -87,10 +87,10 @@ class DiffusePass {
     static bool usesHierarchy(DiffuseTechnique technique) noexcept {
         return technique == DiffuseTechnique::rayTraced || technique == DiffuseTechnique::hardwareProbes;
     }
-    // Borrow only for the current hardware-probe dispatch on this list. Index
-    // addresses must refer to the same selection as the current hierarchy.
-    [[nodiscard]] std::array<GpuAddress, 3> contactScene(const Geometry& geometry) const noexcept {
-        return {hierarchy->rays.address(), geometry.vbv.BufferLocation, hierarchy->rays.indexAddress(geometry)};
+    // Borrow only for the current hardware-probe dispatch on this list. The
+    // indices must be the same selection as those of the current hierarchy.
+    [[nodiscard]] std::array<Resource, 3> contactScene(const Geometry& geometry) const {
+        return {hierarchy->rays.tree(), geometry.vertices, hierarchy->rays.indexBuffer(geometry)};
     }
     [[nodiscard]] UINT64 bytes() const noexcept { return hierarchy ? hierarchy->peak : 0; }
 

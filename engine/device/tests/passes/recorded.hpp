@@ -468,6 +468,8 @@ struct Recorded {
     }
     // Graphics cards do not all clear a new buffer, so it holds nothing yet.
     Buffer buffer(const rhi::BufferDesc& desc) {
+        if (refuse && !--refuse)
+            throw std::runtime_error("Allocation failed");
         Buffer made(make(desc.bytes), {}, world);
         world->items.at(made.id).buffer = true, world->items.at(made.id).zeroed = desc.zeroed;
         return made;
@@ -561,6 +563,7 @@ struct Recorded {
     std::shared_ptr<World> world = std::make_shared<World>();
     std::vector<Buffer> retired;
     int fills = 0, waits = 0, kernels = 0, requests = 0;
+    int refuse = 0; // The first, second or a later buffer from now on finds no memory.
 
   private:
     void turn() {
