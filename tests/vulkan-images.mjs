@@ -1414,13 +1414,15 @@ function diffuse(load) {
   }
   // A sunlit red shelf that no camera sees lights the wall around x=122, not around x=262. Both have the same blue light
   // of the sky, so their difference is that of the shelf. Then a closed layer of clouds lies over it. The grid on surfaces
-  // returns no light from a flat sheet, so it has no red to lose here: its pictures are only compared between the APIs.
-  for (const name of ['sun-shared', 'cloud-off', 'cloud-shared']) get(name);
+  // sends few rays from each of its cells, so it may miss more of the shelf than the probes.
+  get('cloud-off');
   const red = image => patch(image, 122) - patch(image, 262);
-  const clear = red(get('sun-probes')), image = get('cloud-probes'), under = red(image);
-  if (clear < 35) throw new Error(`${get('sun-probes').path} expected red light of the sunlit shelf, got ${clear}`);
-  if (under > clear / 3 || under < 3)
-    throw new Error(`${image.path} clouds must leave a little of the bounced sun, got ${under} of ${clear}`);
+  for (const [name, least, left] of [['probes', 35, 3], ['shared', 20, 1]]) {
+    const open = get('sun-' + name), clear = red(open), image = get('cloud-' + name), under = red(image);
+    if (clear < least) throw new Error(`${open.path} expected red light of the sunlit shelf, got ${clear}`);
+    if (under > clear / 3 || under < left)
+      throw new Error(`${image.path} clouds must leave a little of the bounced sun, got ${under} of ${clear}`);
+  }
   // The card again, at every pixel and at the light points of a larger view.
   for (const [name, control, scale] of [['cloud-contact', 'cloud-control', 1], ['cloud-points', 'cloud-points-off', 2]]) {
     const traced = load('diffuse-' + name, 384 * scale, 256 * scale);
