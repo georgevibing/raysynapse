@@ -53,28 +53,37 @@ void Display::create(Context& context, HWND owner, UINT w, UINT h) {
 void Display::resize(Context& context, Descriptors& rtvs, UINT w, UINT h,
                      const D3D12_CLEAR_VALUE* offscreenClear) {
     checkExtent(w, h);
+    if (!swap) {
+        // The old picture goes when the new one exists.
+        auto next = context.create(imageDesc(w, h, format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET), D3D12_RESOURCE_STATE_PRESENT,
+                                   D3D12_HEAP_TYPE_DEFAULT, L"Offscreen display", offscreenClear);
+        if (images[0])
+            context.drain();
+        images[0] = std::move(next);
+        context.gpu->CreateRenderTargetView(images[0].Get(), nullptr, rtvs.cpu(0));
+    } else {
+        if (images[0]) {
+            context.drain();
+            for (auto& image : images)
+                image.Reset();
+            const auto resized = swap->ResizeBuffers(FRAME_COUNT, w, h, format, context.tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0U);
+            if (FAILED(resized))
+                (void)attach(context, rtvs); // A chain that refuses keeps its old buffers.
+            check(resized, "Resize swap chain");
+        }
+        check(attach(context, rtvs), "Get display buffer");
+    }
     width = w;
     height = h;
-    if (images[0]) {
-        context.drain();
-        for (auto& image : images)
-            image.Reset();
-        if (swap)
-            check(swap->ResizeBuffers(FRAME_COUNT, width, height, format,
-                                      context.tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0U),
-                  "Resize swap chain");
+}
+
+HRESULT Display::attach(Context& context, Descriptors& rtvs) {
+    for (UINT i = 0; i < FRAME_COUNT; ++i) {
+        if (const auto found = swap->GetBuffer(i, IID_PPV_ARGS(&images[i])); FAILED(found))
+            return found;
+        context.gpu->CreateRenderTargetView(images[i].Get(), nullptr, rtvs.cpu(i));
     }
-    const auto display = imageDesc(width, height, format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-    if (swap) {
-        for (UINT i = 0; i < FRAME_COUNT; ++i) {
-            check(swap->GetBuffer(i, IID_PPV_ARGS(&images[i])), "Get display buffer");
-            context.gpu->CreateRenderTargetView(images[i].Get(), nullptr, rtvs.cpu(i));
-        }
-    } else {
-        images[0] = context.create(display, D3D12_RESOURCE_STATE_PRESENT, D3D12_HEAP_TYPE_DEFAULT,
-                                   L"Offscreen display", offscreenClear);
-        context.gpu->CreateRenderTargetView(images[0].Get(), nullptr, rtvs.cpu(0));
-    }
+    return S_OK;
 }
 
 void Display::encode(Context& context, Descriptors& rtvs, bool hdr, const D3D12_CLEAR_VALUE& hint) {

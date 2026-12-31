@@ -759,6 +759,45 @@ void samplesRefusal(const Lab& lab) {
     }
 }
 
+// Every image and buffer of a new window size is refused in turn. The window goes on at the old size with all that it had,
+// reflections and history included, and takes the new size when the card has room again.
+void sizeRefusal(const Lab& lab) {
+    auto quality = lasting();
+    quality.screenReflections = true;
+    const gpu::ReflectionPlane wall{.normal = {0, 0, 1}, .halfExtent = {1.9f, 1.18f}}; // The receiver.
+    quality.reflectionPlanes = {&wall, 1};
+    auto shine = effects;
+    shine.reflections = 1;
+    const auto resize = [](Game& game, unsigned width, unsigned height) {
+        game.pipeline->resize(width, height);
+        game.view.width = width, game.view.height = height;
+        game.view.camera.aspect = float(width) / float(height);
+    };
+    Game game(lab, quality), plain(lab, quality);
+    const auto step = [&](unsigned i) {
+        game.draw(i % frames, shine), plain.draw(i % frames, shine);
+        require(game.pipeline->reflectionState().technique == plain.pipeline->reflectionState().technique, "The old size reflects in another way");
+        same(game.picture(), plain.picture(), "The picture at the old size");
+    };
+    unsigned made = 0;
+    for (;; ++made) {
+        step(made);
+        lab.refuse(Call::create, made);
+        const auto error = failure([&] { resize(game, 432, 288); });
+        if (!calls::refused() && made) {
+            require(error.empty(), "The new size failed without a refusal: " + error);
+            break;
+        }
+        require(!error.empty(), "Refusal " + std::to_string(made) + " of the new size is not reported");
+        require(made < 100, "The new size makes more than a hundred things");
+    }
+    require(made >= 6, "The new size made fewer images than a view has");
+    say("Refused each of %u parts of a new size, with reflections: %s", made, gpu::reflectionName(game.pipeline->reflectionState().technique));
+    resize(plain, 432, 288);
+    for (unsigned i = 0; i < frames; ++i) game.draw(i, shine), plain.draw(i, shine);
+    same(game.picture(), plain.picture(), "The picture at the new size");
+}
+
 // The first render targets fix how many scene samples the pipeline has from then on. Upscaling needs one. The change
 // from four must not depend on whether the last window frame is complete, or on what was refused before.
 void firstTargets(const Lab& lab) {
@@ -1227,6 +1266,7 @@ constexpr Case cases[]{
     {"stale-generation", staleGeneration},
     {"provider-replacement", providerReplacement},
     {"samples-refusal", samplesRefusal},
+    {"size-refusal", sizeRefusal},
     {"first-targets", firstTargets},
     {"state-restoration", stateRestoration},
     {"delayed-descriptors", delayedDescriptors},

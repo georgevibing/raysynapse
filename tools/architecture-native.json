@@ -60,11 +60,12 @@
     "DiffusePass::createHierarchy": "QueryVideoMemoryInfo"
   },
   "engine/device/d3d12/display.cpp": {
+    "Display::attach": "CreateRenderTargetView GetBuffer",
     "Display::create": "As Attach*2 CreateSwapChainForHwnd Detach MakeWindowAssociation",
     "Display::encode": "CheckColorSpaceSupport Reset ResizeBuffers SetColorSpace1",
     "Display::present": "GetDeviceRemovedReason Present",
     "Display::probe": "As CreateDXGIFactory2 EnumAdapters1 EnumOutputs GetDesc GetDesc1 IsCurrent Reset",
-    "Display::resize": "CreateRenderTargetView*2 GetBuffer Reset ResizeBuffers",
+    "Display::resize": "CreateRenderTargetView Reset ResizeBuffers",
     "viewport": "RSSetScissorRects RSSetViewports"
   },
   "engine/device/d3d12/display.hpp": {
@@ -290,6 +291,7 @@
     "Part::~Part": "GetDeviceRemovedReason"
   },
   "engine/device/d3d12/view-image.hpp": {
+    "CardSizes::of": "GetDesc",
     "CardSizes::size": "GetResourceAllocationInfo"
   },
   "engine/device/d3d12/visibility.hpp": {

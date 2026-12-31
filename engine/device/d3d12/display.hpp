@@ -16,6 +16,7 @@ class Display {
   public:
     ~Display();
     void create(Context& context, HWND window, UINT width, UINT height);
+    // A size that the card refuses leaves the old images in use.
     void resize(Context& context, Descriptors& rtvs, UINT width, UINT height,
                 const D3D12_CLEAR_VALUE* offscreenClear = nullptr);
     void present(Context& context, bool vsync);
@@ -32,6 +33,7 @@ class Display {
     detail::DisplayProbe probe() noexcept;
 
   private:
+    [[nodiscard]] HRESULT attach(Context& context, Descriptors& rtvs); // Takes the buffers of the swap chain.
     Context* vendorContext = nullptr; // Context outlives its display.
     ComPtr<IDXGISwapChain3> swap;
     std::array<Resource, FRAME_COUNT> images;

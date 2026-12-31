@@ -44,6 +44,7 @@ class CardSizes final : public passes::view::Sizes {
   public:
     explicit CardSizes(ID3D12Device& device) : gpu(device) {}
     [[nodiscard]] std::uint64_t of(const rhi::ImageDesc& image) const override { return size(described(image)); }
+    [[nodiscard]] std::uint64_t of(const Resource& made) const { return made ? size(made->GetDesc()) : 0; }
     [[nodiscard]] std::uint64_t of(const rhi::BufferDesc& buffer) const override { return size(EffectContext::described(buffer)); }
 
   private:

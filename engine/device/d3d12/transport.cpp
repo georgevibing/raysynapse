@@ -1097,11 +1097,12 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         });
         sets->hidden = false;
     }
-    std::optional<UINT64> localHeadroom(UINT64 reserved = 0) const noexcept {
+    std::optional<UINT64> localHeadroom(UINT64 reserved = 0, UINT64 leaving = 0) const noexcept {
         DXGI_QUERY_VIDEO_MEMORY_INFO info{};
         if (FAILED(context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) || !info.Budget)
             return std::nullopt;
-        const auto room = info.Budget - std::min(info.CurrentUsage, info.Budget);
+        const auto budget = info.Budget + leaving; // What is in use now and goes away.
+        const auto room = budget - std::min(info.CurrentUsage, budget);
         return room - std::min(room, reserved);
     }
     // What the views ask for. Every committed buffer is rounded up, and a binding holds at most 128 MiB. Without an answer
@@ -1142,11 +1143,11 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         pair.allocationBytes = 2 * context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
         return pair;
     }
-    d3d12::ReflectionView reflectWindow(unsigned w, unsigned h, UINT64 reserved = 0) {
+    d3d12::ReflectionView reflectWindow(unsigned w, unsigned h, UINT64 reserved = 0, UINT64 leaving = 0) {
         if (!profile.screenReflections)
             return {};
         d3d12::ReflectionView next(shared(), reflect, w, h);
-        if (passes::view::windowMirror({w, h}, viewRoom(localHeadroom(reserved)), cardSizes()).mirror)
+        if (passes::view::windowMirror({w, h}, viewRoom(localHeadroom(reserved, leaving)), cardSizes()).mirror)
             next.addMirror(context, shared(), reflect, w, h, primary.profile.sceneSamples, reverse);
         return next;
     }
@@ -1504,65 +1505,78 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         using namespace d3d12;
         if (w == width && h == height)
             return;
-        // On the dual path, fail a target allocation before touching either
-        // live profile. A shadow-only change can share the window images.
-        WindowImages first, second;
-        if (lazyRaster()) {
-            checkExtent(w, h);
-            windowImages(first, w, h, raster->profile.sceneSamples);
-        } else if (alternate) {
-            checkExtent(w, h);
-            windowImages(first, w, h, primary.profile.sceneSamples);
-            if (alternate->profile.sceneSamples == primary.profile.sceneSamples)
-                second = first;
-            else
-                windowImages(second, w, h, alternate->profile.sceneSamples);
-        }
-        TemporalPair history;
+        checkExtent(w, h);
+        struct Window {
+            WindowImages first, second;
+            TemporalPair history;
+            ReflectionView reflection;
+            SceneColour::Copy::Picture colour;
+        };
         const auto planned = views ? views->pendingHistory() : 0;
-        if (primary.states.detailed) {
-            checkExtent(w, h);
-            history = prepareHistory(w, h, planned);
-        }
-        SceneColour::Copy::Picture nextColour;
-        if (sceneUsesColour() && !colour->fits(w, h)) {
-            checkExtent(w, h);
-            nextColour = colour->prepare(shared(), w, h);
-        }
+        const auto make = [&] {
+            std::optional<Window> next(std::in_place);
+            const auto& shown = lazyRaster() ? *raster : primary;
+            windowImages(next->first, w, h, shown.profile.sceneSamples);
+            if (alternate && !lazyRaster()) {
+                // A shadow-only change can share the window images.
+                if (alternate->profile.sceneSamples == primary.profile.sceneSamples)
+                    next->second = next->first;
+                else
+                    windowImages(next->second, w, h, alternate->profile.sceneSamples);
+            }
+            // Here, and not at the first temporal draw as elsewhere: that frame then makes nothing.
+            if (primary.states.detailed)
+                next->history = prepareHistory(w, h, planned);
+            next->reflection = reflectWindow(w, h, planned, windowBytes());
+            if (sceneUsesColour() && !colour->fits(w, h))
+                next->colour = colour->prepare(shared(), w, h);
+            return next;
+        };
         // Only presentTargets clears the window. The hint matches its usual opaque black.
         const auto hint = displayHint(display.hdr());
-        display.resize(context, rtvs, w, h, &hint);
-        temporal = std::move(history);
+        const auto settle = [&] { display.resize(context, rtvs, w, h, &hint); }; // The last part that can fail. It also drains the queue.
+        const auto forget = [&] {
+            unbindWindow();
+            passes::released(0, scatter, outlines, focus); // Their own have the old size.
+        };
+        passes::view::replace(make, settle, forget, [&](std::optional<Window> next) {
+            temporal = std::move(next->history);
+            windowReflection = std::move(next->reflection);
+            if (lazyRaster()) {
+                primary.window = {};
+                alternate->window = {};
+                raster->window = std::move(next->first);
+            } else {
+                primary.window = std::move(next->first);
+                if (alternate) {
+                    alternate->window = std::move(next->second);
+                    windowViews(*alternate);
+                }
+            }
+            windowViews(lazyRaster() ? *raster : primary);
+            // Retain the explicit drain, because Display::resize only drains when it had images.
+            adoptColour(std::move(next->colour));
+            // Spare tables get a fresh prefix on the next edit.
+            if (sets && sets->budget.active())
+                reservedViews(sets->budget.active()->heap);
+        });
         rendered = false;
-        unbindWindow();
-        passes::released(0, scatter, outlines, focus); // Their own have the old size.
-        if (lazyRaster()) {
-            primary.window = {};
-            alternate->window = {};
-            raster->window = std::move(first);
-        } else if (alternate) {
-            primary.window = std::move(first);
-            alternate->window = std::move(second);
-            windowViews(*alternate);
-        } else {
-            windowImages(primary.window, w, h, primary.profile.sceneSamples);
-        }
-        if (profile.screenReflections) {
-            windowReflection = {}; // Make room first, as for the images above.
-            windowReflection = reflectWindow(w, h, planned);
-        }
-        windowViews(lazyRaster() ? *raster : primary);
-        // Adopt after display.resize; retain the explicit drain because Display::resize only drains
-        // when images[0] is live (not on first resize or after an earlier failed display resize).
-        adoptColour(std::move(nextColour));
-        // Display::resize drained the queue before releasing the old targets.
-        // Spare tables get a fresh prefix on the next edit.
-        if (sets && sets->budget.active())
-            reservedViews(sets->budget.active()->heap);
         width = w;
         height = h;
         write = 0;
         context.diagnostics();
+    }
+    // What the images of the window give back when others take their place.
+    UINT64 windowBytes() const {
+        const auto sizes = cardSizes();
+        UINT64 bytes = sizes.of(windowReflection.radiance) + sizes.of(windowReflection.motion) + sizes.of(windowReflection.depth);
+        for (const auto* set : std::array<const Raster*, 2>{&primary, alternate.get()})
+            if (set && (set == &primary || set->window.depth != primary.window.depth)) {
+                bytes += sizes.of(set->window.depth);
+                for (const auto& image : set->window.color)
+                    bytes += sizes.of(image);
+            }
+        return bytes;
     }
 
     void requireUsable() const {
