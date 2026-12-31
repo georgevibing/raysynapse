@@ -178,11 +178,11 @@ class EffectContext {
                                    : change.buffer ? change.buffer->resource
                                                    : change.lent->source.resource).Get();
                 // Every buffer is back in the common state when its list ends.
-                const bool common = change.buffer && (change.from == rhi::State::none || change.to == change.from) &&
-                                    change.from != rhi::State::write;
+                const bool common = change.buffer && (change.from == rhi::State::none ||
+                                                      (change.from == rhi::State::read && change.to == rhi::State::read));
                 // Its bytes can be copied wherever they can be read.
                 const auto state = [&](rhi::State at) {
-                    return change.buffer && at != rhi::State::write ? READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE : native(at);
+                    return change.buffer && at == rhi::State::read ? READABLE | D3D12_RESOURCE_STATE_COPY_SOURCE : native(at);
                 };
                 const auto from = common ? D3D12_RESOURCE_STATE_COMMON : state(change.from), to = state(change.to);
                 if (change.level == rhi::everyLevel || from == to)
