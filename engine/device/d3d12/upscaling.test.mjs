@@ -172,13 +172,13 @@ test('spatial fallback samples borrowed scene inputs independently of FSR alloca
 });
 
 test('optional cameras reuse ordinary roots and load biased programs only on demand', () => {
-  const transport = clean(read('d3d12/transport.cpp'));
+  const programs = clean(read('d3d12/scene-programs.cpp'));
   const camera = clean(read('d3d12/upscale-camera.cpp'));
-  assert.match(transport, /if\s*\(quality\.photometric\s*&&\s*quality\.upscale\s*&&\s*samples\s*==\s*1\)\s*upscaleCameras\s*=\s*std::make_shared<UpscaleCameras>/);
+  assert.match(programs, /if\s*\(quality\.photometric\s*&&\s*quality\.upscale\s*&&\s*quality\.sceneSamples\s*==\s*1\)\s*upscaleCameras\s*=\s*std::make_shared<UpscaleCameras>/);
   assert.doesNotMatch(camera, /CreateRootSignature|\bsignature\s*\(|tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap/);
-  assert.doesNotMatch(body(camera, 'void UpscaleCameras::source('), /\bShader\s+\w+\s*\(/);
+  assert.match(body(programs, 'void ScenePrograms::create('), /const auto pixel = scaled \|\| program\.pixel\.empty\(\) \? nullptr : load\(program\.pixel\);/);
   assert.doesNotMatch(body(camera, 'void UpscaleCameras::remember('), /CreateGraphicsPipelineState|\bShader\s+\w+\s*\(/);
   assert.match(body(camera, 'void launch('), /entry\.requested\s*&&\s*!entry\.started/);
-  assert.match(body(camera, 'void launch('), /Shader pixel\(recipe->pixel->filename\)/);
+  assert.match(body(camera, 'void launch('), /Shader pixel\(recipe->pixel\)/);
   assert.match(camera, /desc\.pRootSignature\s*=\s*root\.Get\(\)/);
 });

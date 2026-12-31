@@ -305,8 +305,7 @@ test('The optional front shader needs live points, uncoated stock draws and no l
   const read = path => readFileSync(new URL('../' + path, folder), 'utf8');
   assert.match(read('compile.cmake'), /name STREQUAL "grid-physical-occlusion-center-pages-ps"\)\s+engine_shader\(front [^)]*-DBARE_CAMERA=1 -DRAYSYNAPSE_GRID_FRONT=1\)/);
   const host = read('d3d12/transport.cpp');
-  assert.match(host, /samples == 1 && !upscaleCameras && file\.filename\(\) == "bare-grid-physical-occlusion-center-pages-ps.dxil"/);
-  assert.match(host, /if \(std::filesystem::exists\(path\)\) \{\s+front.emplace\(path\);/);
+  assert.match(read('scene-programs.cpp'), /Version only\{\.points = true, \.bare = true\};\s+if \(of\.traits\.points && !q\.upscale && q\.sceneSamples == 1 && staged\(names\.pixel\(Look::behind, stock, only\)\)\)/);
   assert.match(host, /if \(front && states.frontPoints && states.bare && stock == &\*states.bare &&\s+!reflecting && !inspect && frame.reserved\[0\].x <= 0 &&\s+glm::all\(glm::lessThanEqual\(glm::vec3\(frame.pointIntensity\), glm::vec3\(0\)\)\) &&\s+std::ranges::all_of\(ids,[^;]*!standing\.any\(\) \|\| standing\.bin\(id\) == clusters::NONE[^;]*packet.instances\[id\].detail\) == glm::vec3\(0\);/);
   assert.match(host, /draw\(ids, \*states.frontPoints, opaqueStats, \{\.points = 1\}\);\s+return;\s+\}\s+#endif\s+draw\(ids, statesForPart, opaqueStats, \{\.points = front\}\);/);
 });
@@ -324,8 +323,9 @@ test('Depth-only pages use the same transform and keep the original coverage pat
   assert.match(read('CMakeLists.txt'), /if\(WIN32 AND NOT groupedBindings AND RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE AND NOT RAYSYNAPSE_EXPERIMENTAL_PANEL_GI\)\s+engine_shader\(solidPage [^)]*vsSolidPage vertex -DPAGE_CAST=1 -DSOLID_PAGE=1\)/);
   assert.match(read('shaders/shadow-pages.slang'), /vsSolidPage\([^{}]+\{\s+return vertex\(v,id,pageVP\.matrix\)\.clip;/);
   const host = read('d3d12/transport.cpp');
-  assert.match(host, /if \(pages && frontPoints && std::filesystem::exists\(solidFile\)\)/);
-  assert.match(host, /if \(solidCaster\) \{\s+depth\.VS = onlyPosition->code\(\);\s+depth\.PS = \{\};/);
+  const listed = read('scene-programs.cpp');
+  assert.match(listed, /if \(pages && of\.traits\.solidPages && \(!of\.traits\.positions \|\| \(points && staged\(/);
+  assert.match(listed, /case Look::depth:\s+case Look::solidPage:\s+return \{\};/);
   assert.match(host, /solidPageInputs = quality.shadowPages && !quality.materialMaps && !quality.skinning && !quality.computeBend &&\s+std::ranges::none_of\(scene.textures,[^;]*rgba16f; \}\) &&\s+std::ranges::all_of\(scene.vertices,[^;]*vertex.color.a >= 0;/);
   assert.match(host, /if \(!change.vertices.empty\(\) \|\| !change.textures.empty\(\)\)\s+solidPageInputs = false;/);
   assert.match(host, /if \(shader < 0 && states.solidCaster && solidPageInputs && !standing.any\(\) &&\s+std::ranges::all_of\(ids,[^;]*packet.instances\[id\].base.a >= 0; \}\)\) \{\s+detail::drawOpaque\(ids, detail::Holes\(packet.instances\), states.caster,/);

@@ -9,7 +9,7 @@ const device = resolve(import.meta.dirname, '..');
 const read = (file) => readFileSync(resolve(device, file), 'utf8');
 const bridge = read('d3d12/upscale-part.cpp');
 const steps = read('d3d12/upscale/steps.hpp');
-const camera = read('d3d12/upscale-camera.cpp');
+const programs = read('scene-programs.cpp');
 const transport = read('d3d12/transport.cpp');
 const clean = (source) => source.replace(/\/\*[^]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 
@@ -73,14 +73,14 @@ test('snapshot and comparison restore camera attachments and have no allocation 
 });
 
 test('only optional blended camera variants write a third attachment and keep opaque motion', () => {
-  const recipe = body(camera, 'void UpscaleCameras::remember(');
-  const masked = body(recipe, 'if (blended)');
-  assert.match(masked, /selected\.NumRenderTargets = 3/);
-  assert.match(masked, /selected\.RTVFormats\[2\] = DXGI_FORMAT_R8G8_UNORM/);
-  assert.match(masked, /RenderTarget\[1\]\.RenderTargetWriteMask = 0/);
-  assert.match(masked, /D3D12_BLEND_OP_MAX/);
-  assert.match(recipe, /std::make_shared<Recipe>\(selected, blended \? \(\*found\)->blended : \*found\)/);
-  assert.match(camera, /"upscale-camera-blend-"/);
+  const masked = body(programs, 'if (v.scaled && (Names::blends(look) || look == Look::thin))');
+  assert.match(masked, /made\.targets = 3/);
+  assert.match(masked, /made\.colours\[2\] = \{Colour::mask, Blend::most, Channels::redGreen\}/);
+  assert.match(masked, /made\.colours\[1\]\.writes = Channels::none/);
+  assert.match(programs, /blends\(look\) \|\| look == Look::thin \? "upscale-camera-blend-" : "upscale-camera-"/);
+  const native = read('d3d12/scene-programs.cpp');
+  assert.match(native, /formats\{HDR_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8_UNORM\}/);
+  assert.match(native, /case pr::Blend::most:[^}]*?D3D12_BLEND_OP_MAX;/);
   const draws = body(transport, 'const auto blendedSurfaces =');
   assert.match(body(draws, 'if (fsr)'), /rtv\(HDR\), rtv\(MOTION\), upPart->steps\(\)\.maskView\(\)/);
   assert.equal((transport.match(/upPart->steps\(\)\.maskView\(\)/g) ?? []).length, 1);

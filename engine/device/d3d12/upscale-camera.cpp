@@ -17,15 +17,6 @@ std::vector<std::byte> copy(D3D12_SHADER_BYTECODE code) {
     const auto* begin = static_cast<const std::byte*>(code.pShaderBytecode);
     return {begin, begin + code.BytecodeLength};
 }
-bool matches(const std::vector<std::byte>& bytes, D3D12_SHADER_BYTECODE code) {
-    return bytes.size() == code.BytecodeLength &&
-           (!code.BytecodeLength || std::memcmp(bytes.data(), code.pShaderBytecode, bytes.size()) == 0);
-}
-struct Source {
-    std::vector<std::byte> bytes;
-    std::filesystem::path filename;
-    std::shared_ptr<const Source> blended;
-};
 // All pointers in the deferred descriptor point into this owned recipe or its
 // root signature. Camera programs have no tessellation, stream output or cache
 // blob. Vertex input names need their own copies as a host may supply them.
@@ -35,9 +26,9 @@ struct Recipe {
     std::vector<std::byte> vertex;
     std::vector<D3D12_INPUT_ELEMENT_DESC> inputs;
     std::vector<std::string> semantics;
-    std::shared_ptr<const Source> pixel;
+    std::filesystem::path pixel;
 
-    Recipe(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& value, std::shared_ptr<const Source> fragment)
+    Recipe(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& value, std::filesystem::path fragment)
         : desc(value), root(value.pRootSignature), vertex(copy(value.VS)), pixel(std::move(fragment)) {
         if (value.InputLayout.NumElements)
             inputs.assign(value.InputLayout.pInputElementDescs,
@@ -71,7 +62,6 @@ struct UpscaleCameras::Impl {
         std::string detail;
     };
     ComPtr<ID3D12Device5> device;
-    std::vector<std::shared_ptr<const Source>> sources;
     std::unordered_map<ID3D12PipelineState*, Entry> entries;
     std::shared_ptr<std::atomic_bool> stop = std::make_shared<std::atomic_bool>(false);
     std::future<std::vector<Result>> coming;
@@ -121,7 +111,7 @@ struct UpscaleCameras::Impl {
                     if (halt->load()) break;
                     Result result{.key = key};
                     try {
-                        const Shader pixel(recipe->pixel->filename);
+                        const Shader pixel(recipe->pixel);
                         auto desc = recipe->desc;
                         desc.PS = pixel.code();
                         const HRESULT hr = gpu->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&result.program));
@@ -130,7 +120,7 @@ struct UpscaleCameras::Impl {
                                           : hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG
                                               ? UpscaleReason::deviceLost : UpscaleReason::evaluationFailed;
                             result.detail = std::format("Upscaling camera {}: 0x{:08X}",
-                                                        recipe->pixel->filename.filename().string(), unsigned(hr));
+                                                        recipe->pixel.filename().string(), unsigned(hr));
                         }
                     } catch (const std::bad_alloc&) {
                         result.reason = UpscaleReason::memoryRefused;
@@ -183,41 +173,10 @@ UpscaleCameras::~UpscaleCameras() {
     // root signatures or owned recipes are released.
     if (impl->coming.valid()) impl->coming.wait();
 }
-void UpscaleCameras::source(const Shader& ordinary, const std::filesystem::path& filename) {
-    const auto code = ordinary.code();
-    if (std::ranges::any_of(impl->sources, [&](const auto& source) { return matches(source->bytes, code); })) return;
-    auto source = std::make_shared<Source>();
-    source->bytes = copy(code);
-    source->filename = filename.parent_path() / ("upscale-camera-" + filename.filename().string());
-    auto blended = std::make_shared<Source>();
-    blended->filename = filename.parent_path() / ("upscale-camera-blend-" + filename.filename().string());
-    source->blended = std::move(blended);
-    impl->sources.push_back(std::move(source));
-}
-void UpscaleCameras::remember(const Pipeline& ordinary, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
-    if (desc.SampleDesc.Count != 1 || !desc.PS.BytecodeLength) return;
-    const bool blended = desc.BlendState.RenderTarget[0].BlendEnable;
-    if (blended && (desc.NumRenderTargets != 2 || desc.BlendState.RenderTarget[0].RenderTargetWriteMask != D3D12_COLOR_WRITE_ENABLE_ALL)) return;
-    const auto found = std::ranges::find_if(impl->sources, [&](const auto& source) { return matches(source->bytes, desc.PS); });
-    if (found == impl->sources.end()) return; // Shadow, light capture, plain depth, inspection or finish.
+void UpscaleCameras::remember(const Pipeline& ordinary, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, std::filesystem::path fragment) {
     if (desc.DS.BytecodeLength || desc.HS.BytecodeLength || desc.GS.BytecodeLength || desc.StreamOutput.NumEntries)
         throw std::logic_error("Upscaling camera recipe has unsupported shader stages");
-    auto selected = desc;
-    if (blended) {
-        selected.NumRenderTargets = 3;
-        selected.RTVFormats[2] = DXGI_FORMAT_R8G8_UNORM;
-        selected.BlendState.IndependentBlendEnable = TRUE;
-        // Transparent layers retain the opaque motion and physical depth,
-        // including emissive sprites that clear motion on the stock path.
-        selected.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
-        auto& mask = selected.BlendState.RenderTarget[2];
-        mask.BlendEnable = TRUE;
-        mask.LogicOpEnable = FALSE;
-        mask.SrcBlend = mask.DestBlend = mask.SrcBlendAlpha = mask.DestBlendAlpha = D3D12_BLEND_ONE;
-        mask.BlendOp = mask.BlendOpAlpha = D3D12_BLEND_OP_MAX;
-        mask.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN;
-    }
-    impl->entries.try_emplace(ordinary.Get(), Impl::Entry{.recipe = std::make_shared<Recipe>(selected, blended ? (*found)->blended : *found)});
+    impl->entries.try_emplace(ordinary.Get(), Impl::Entry{.recipe = std::make_shared<Recipe>(desc, std::move(fragment))});
 }
 void UpscaleCameras::retryFailed() {
     impl->collect();

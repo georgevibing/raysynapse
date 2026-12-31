@@ -2,7 +2,6 @@
 #include "../passes/submission.hpp"
 #include <iostream>
 #include "../transport.hpp"
-#include "../camera-names.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
 #include "../passes/bend.hpp"
@@ -40,12 +39,11 @@
 #endif
 #include "draws.hpp"
 #include "pipeline.hpp"
-#include "upscale-camera.hpp"
+#include "scene-programs.hpp"
 #include "rays.hpp"
 #include "diffuse.hpp"
 #include "slot.hpp"
 #include "overlay.hpp"
-#include "outline.hpp"
 #include "../passes/debug-draw.hpp"
 #include "open-sky.hpp"
 #include "reflections.hpp"
@@ -281,656 +279,33 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
     return signature(gpu, chosen, std::span(samplers).first(pages ? 3 : 1));
 }
 
-// The cameras, fog, fire and smoke that know the air of the open sky, or that and weather. Named as stage.cmake stages them.
-const char* airPrefix(const Quality& quality) { return quality.weather ? "weather-" : quality.openSky ? "sky-" : ""; }
-
-struct TransportStates {
-    std::shared_ptr<UpscaleCameras> upscaleCameras;
-    using Sides = std::array<Pipeline, 2>;
-    ComPtr<ID3D12RootSignature> mesh;
+struct TransportStates : ScenePrograms {
     UINT occlusionField = 0; // Root parameter of the ambient occlusion field, if reserved.
     UINT pictures = 0;       // And of Quality::hostPictures.
-    Sides light, opaque, blended, caster;
-    std::optional<Sides> masked, integrated, alternate, layers, maskedLayers, thin;
-    std::optional<Sides> scattering; // Quality::scatterBlur: lobed surfaces that keep their light apart.
-    std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
-    // The stock camera program with shadow pages tests depth before it runs, so alpha tested draws
-    // write theirs first with cutDepth. solidDepth does the same for the rest, where that pays.
-    // In a mirrored view cutDepth writes the depth of every draw, cut at the plane.
-    std::optional<Sides> cutDepth, solidDepth;
-    struct Camera {
-        Sides opaque, shaded; // shaded follows a depth draw and writes none.
-    };
-    std::optional<Camera> paged, bare; // bare: only the sun casts a shadow and no body shades.
-#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-    std::optional<Sides> solidCaster; // Stock shadow pages without an alpha test.
-    std::optional<Sides> frontPoints; // Stock, uncoated, lit by the sun and the grid alone.
-#endif
-    std::optional<Camera> records;     // The reflection pass: ends with the surface, before the light.
+    UINT fogVolume = 0;      // Of the fog volume. Zero when the programs have none.
+    UINT reflectTable = 0;
+    UINT clusterRoot = 0;    // Of the three buffers of Quality::virtualGeometry.
     // None for a field, which always shows its own. Shared with a raster that has as many samples.
     std::shared_ptr<passes::resolve::ResolvePass<EffectContext>> post;
     bool detailed = false; // It keeps finer detail beside the history.
-    UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
-    UINT reflectTable = 0;
-    // Quality::virtualGeometry: the root parameter of its three buffers, and the same programs with the
-    // vertex stage that reads clusters, by the program they stand for.
-    UINT clusterRoot = 0;
-    struct Twins {
-        struct Pair {
-            Shader own, other;
-            std::string layerVs;
-        };
-        std::vector<Pair> pairs;
-        std::vector<std::shared_ptr<const std::vector<std::byte>>> psCopies;
-        std::shared_ptr<const std::vector<std::byte>> copyPs(const D3D12_SHADER_BYTECODE& code) {
-            const auto* bytes = static_cast<const std::byte*>(code.pShaderBytecode);
-            for (const auto& existing : psCopies)
-                if (existing->size() == code.BytecodeLength &&
-                    !std::memcmp(existing->data(), bytes, code.BytecodeLength))
-                    return existing;
-            return psCopies.emplace_back(std::make_shared<std::vector<std::byte>>(bytes, bytes + code.BytecodeLength));
-        }
-        Twins(const std::filesystem::path& dir, const Quality& quality) {
-            const auto add = [&](const std::string& own, const std::string& other, std::string layerVs = {}) {
-                pairs.push_back({Shader(dir / (own + ".dxil")), Shader(dir / (other + ".dxil")), std::move(layerVs)});
-            };
-            const std::string camera = quality.bakedLight ? "baked-" : "";
-            add(camera + "physical-scene-vs", camera + "cluster-scene-vs", camera + "cluster-layer-vs");
-            add("page-vs", "cluster-page-vs");
-            for (const auto& name : quality.shaders)
-                if (detail::movesClusters(dir, name, quality.bakedLight)) {
-                    add(camera + detail::materialVertexProgram(name, "scene"),
-                        camera + detail::materialVertexProgram(name, "cluster-scene"),
-                        camera + detail::materialVertexProgram(name, "cluster-layer"));
-                    add(detail::materialVertexProgram(name, "page"), detail::materialVertexProgram(name, "cluster-page"));
-                }
-        }
-    };
-    struct ClusterLayerRecipe {
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
-        ComPtr<ID3D12RootSignature> root;
-        std::shared_ptr<const std::vector<std::byte>> ps;
-        std::string vs;
-        ID3D12PipelineState* fallback = nullptr;
-    };
-    struct ClusterLayerCache {
-        std::unordered_map<ID3D12PipelineState*, ClusterLayerRecipe> recipes;
-        std::unordered_map<std::string, Shader> shaders;
-        std::unordered_map<ID3D12PipelineState*, Pipeline> layered;
-    };
-    std::shared_ptr<Twins> twins; // While create() runs.
-    std::unordered_map<ID3D12PipelineState*, Pipeline> clustered;
-    std::shared_ptr<ClusterLayerCache> clusterLayers;
-    bool hasClusterLayer(ID3D12PipelineState* base) const {
-        return clusterLayers && clusterLayers->recipes.contains(base);
-    }
-    const Pipeline& clusterLayer(Context& ctx, const std::filesystem::path& dir, ID3D12PipelineState* base) const {
-        auto& cache = *clusterLayers;
-        if (const auto found = cache.layered.find(base); found != cache.layered.end())
-            return found->second;
-        const auto it = cache.recipes.find(base);
-        if (it == cache.recipes.end())
-            return clustered.at(base);
-        const auto& recipe = it->second;
-        const Pipeline* full = nullptr;
-        if (upscaleCameras && recipe.fallback)
-            full = std::addressof(clusterLayer(ctx, dir, recipe.fallback));
-        auto vsIt = cache.shaders.find(recipe.vs);
-        if (vsIt == cache.shaders.end())
-            vsIt = cache.shaders.emplace(recipe.vs, Shader(dir / recipe.vs)).first;
-        auto desc = recipe.desc;
-        desc.pRootSignature = recipe.root.Get();
-        desc.VS = vsIt->second.code();
-        desc.PS = {recipe.ps->data(), recipe.ps->size()};
-        auto program = d3d12::build(ctx, desc);
-        if (upscaleCameras) {
-            upscaleCameras->remember(program, desc);
-            if (full) upscaleCameras->fallback(program, *full);
-        }
-        return cache.layered.emplace(base, std::move(program)).first->second;
-    }
-    Pipeline build(Context& ctx, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
-        auto made = d3d12::build(ctx, desc);
-        if (upscaleCameras) upscaleCameras->remember(made, desc);
-        if (!twins || desc.BlendState.RenderTarget[0].BlendEnable)
-            return made;
-        const auto same = [&](const Shader& other) {
-            const auto code = other.code();
-            return desc.VS.BytecodeLength == code.BytecodeLength &&
-                   !std::memcmp(desc.VS.pShaderBytecode, code.pShaderBytecode, code.BytecodeLength);
-        };
-        const auto other = std::ranges::find_if(twins->pairs, same, [](const Twins::Pair& pair) -> const Shader& { return pair.own; });
-        if (other != twins->pairs.end() && !clustered.contains(made.Get())) {
-            auto twin = desc;
-            twin.VS = other->other.code();
-            twin.InputLayout = {};
-            auto program = d3d12::build(ctx, twin);
-            if (upscaleCameras) upscaleCameras->remember(program, twin);
-            clustered.emplace(made.Get(), std::move(program));
-            if (!other->layerVs.empty() && desc.NumRenderTargets > 0 && desc.PS.pShaderBytecode && desc.PS.BytecodeLength) {
-                if (!clusterLayers)
-                    clusterLayers = std::make_shared<ClusterLayerCache>();
-                auto saved = twins->copyPs(desc.PS);
-                auto recipeDesc = twin;
-                recipeDesc.VS = {};
-                recipeDesc.PS = {};
-                recipeDesc.CachedPSO = {};
-                clusterLayers->recipes.emplace(
-                    made.Get(),
-                    ClusterLayerRecipe{recipeDesc, desc.pRootSignature, std::move(saved), other->layerVs + ".dxil"});
-            }
-        }
-        return made;
-    }
-    // One set per host shader, in Quality::shaders order. With Quality::lobes the program of lobed stock materials
-    // comes next, and then one for the lobed materials of each host shader. See detail::LobeRoute.
-    struct Host {
-        Sides light, opaque, blended, caster;
-        std::optional<Sides> layers;
-        // A shader without a discard of its own tests depth before it runs. cutDepth and solidDepth
-        // write that depth first, as for the stock surfaces. shaded follows them, draws only at the same
-        // depth and cuts nothing.
-        std::optional<Sides> cutDepth, solidDepth;
-        Sides shaded;
-        std::optional<Camera> records; // As the stock one. shaded is empty without cutDepth.
-        struct Plain {
-            Sides opaque, blended, shaded;
-        };
-        std::optional<Plain> plain;
 
-        const Sides& colour(bool reflecting, bool inspect, bool blend) const {
-            if (inspect)
-                return layers.value();
-            if (!reflecting && plain)
-                return blend ? plain->blended : plain->opaque;
-            return blend ? blended : opaque;
-        }
-        const Sides& behindDepth(bool reflecting) const {
-            return !reflecting && plain ? plain->shaded : shaded;
-        }
-    };
-    std::vector<Host> hosts;
-
-    // Derive the blended and layer-count variants from one opaque description.
-    static D3D12_GRAPHICS_PIPELINE_STATE_DESC countLayers(D3D12_GRAPHICS_PIPELINE_STATE_DESC desc) {
-        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-        desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-        desc.BlendState.IndependentBlendEnable = TRUE;
-        auto& red = desc.BlendState.RenderTarget[0];
-        red.BlendEnable = TRUE;
-        red.SrcBlend = red.DestBlend = D3D12_BLEND_ONE;
-        red.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED;
-        desc.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
-        return desc;
-    }
-    static D3D12_GRAPHICS_PIPELINE_STATE_DESC blend(D3D12_GRAPHICS_PIPELINE_STATE_DESC desc, bool keepMotion = true) {
-        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-        desc.BlendState.IndependentBlendEnable = TRUE;
-        auto& target = desc.BlendState.RenderTarget[0];
-        target.BlendEnable = TRUE;
-        target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
-        target.DestBlend = target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-        // What is seen through a blended surface keeps the motion and depth of the opaque one behind it, so
-        // its edges go on being reconstructed. Otherwise clear the motion and retain the depth.
-        auto& motion = desc.BlendState.RenderTarget[1];
-        if (keepMotion) {
-            motion.RenderTargetWriteMask = 0;
-            return desc;
-        }
-        motion.BlendEnable = TRUE;
-        motion.SrcBlend = motion.DestBlend = motion.SrcBlendAlpha = D3D12_BLEND_ZERO;
-        motion.DestBlendAlpha = D3D12_BLEND_ONE;
-        return desc;
-    }
-    // Vertex streams of a camera program: the scene, thin widths in slot 1, baked light in slot 2, the number of
-    // each object in slot 3. Sky and lamps use their own views in slots 4 and 5.
-    static std::vector<D3D12_INPUT_ELEMENT_DESC> streams(const D3D12_INPUT_LAYOUT_DESC& scene, bool widths,
-                                                         bool bakedLight) {
-        std::vector<D3D12_INPUT_ELEMENT_DESC> out(scene.pInputElementDescs,
-                                                  scene.pInputElementDescs + scene.NumElements);
-        const auto add = [&](UINT id, DXGI_FORMAT format, UINT slot, UINT offset) {
-            out.push_back({"TEXCOORD", id, format, slot, offset, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0});
-        };
-        out.push_back({"TEXCOORD", 6, DXGI_FORMAT_R32_UINT, d3d12::Geometry::NUMBERS, 0, D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1});
-        if (widths)
-            for (UINT axis = 0; axis < 2; ++axis)
-                add(1 + axis, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, axis * 16);
-        if (bakedLight) {
-            add(3, DXGI_FORMAT_R32_UINT, 2, offsetof(render::BakedLight, bounce));
-            add(4, DXGI_FORMAT_R8G8B8A8_UNORM, d3d12::Geometry::LAMPS, 0);
-            add(5, DXGI_FORMAT_R32_FLOAT, d3d12::Geometry::SKY, 0);
-        }
-        return out;
-    }
     void create(EffectContext& shared, Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality,
-                bool hasThin = false, bool withClusters = false) {
+                bool hasThin = false, bool withClusters = false, bool marks = false) {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
-        if (quality.photometric && quality.upscale && samples == 1) upscaleCameras = std::make_shared<UpscaleCameras>(ctx);
         const bool reflect = physical && !sky && !trace;
-        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes, quality.ambientOcclusion || quality.lobes,
+        const auto signature = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes, quality.ambientOcclusion || quality.lobes,
                                   &occlusionField, reflect, withClusters ? &clusterRoot : nullptr,
                                   quality.hostPictures.empty() ? nullptr : &pictures);
-        if (withClusters)
-            twins = std::make_shared<Twins>(dir, quality);
         fogVolume = physical && !sky ? UINT(pages ? ATMOSPHERE : PAGE_TABLE) : 0;
         if (reflect)
             reflectTable = fogVolume + 1;
-        // Only camera pixel shaders read the diffuse grid. Keep the original
-        // binaries for unreserved profiles and every other pass. Baked light also has its own
-        // camera vertex programs.
-        const bool bakedLight = quality.bakedLight;
-        const std::string variant =
-            bakedLight ? "baked-"
-            : quality.diffuseGrid && physical && !trace && !quality.indirectSurfaces ? "grid-" : "";
-        const std::string ordinary = sky ? "atmosphere-" : physical ? "physical-" : "";
-        const auto pixel = [&](const std::string& name) { return dir / (ordinary + name + "-ps.dxil"); };
-        const bool early = pages && !quality.directionalRefinement;
-        // Every camera program has a variant that knows the air of the open sky, and one that knows wet, snowy and dusty
-        // ground too. A dry frame skips that by a branch. Reading rays takes time in every pixel even while they are off, so
-        // those cameras are programs of their own as well.
-        const detail::CameraVariant seen{airPrefix(quality), quality.rayShadows && ctx.raytracing && early && !trace, variant};
-        const auto cameraProgram = [&](const std::string& name) {
-            const auto file = dir / name;
-            if (seen.rays && !std::filesystem::exists(file))
-                throw std::runtime_error("Quality::rayShadows needs " + name + ". Call engine_stage_ray_shadows for the target and build again");
-            Shader result(file);
-            if (upscaleCameras) upscaleCameras->source(result, file);
-            return result;
-        };
-        // Ambient occlusion has its own camera programs. The stock ones stay as they are.
-        const std::string scene = std::string(quality.indirectSurfaces ? "indirect-" : "") +
-                                  (quality.ambientOcclusion ? "occlusion-" : "") +
-                                  (trace ? "ray" : pages ? detail::pageProgram(quality) : "scene");
-        const auto vertex = bakedLight                      ? "baked-physical-scene-vs.dxil"
-                            : quality.differentialMotion    ? "physical-motion-scene-vs.dxil"
-                            : quality.directionalRefinement ? "pages-scene-vs.dxil"
-                            : physical                      ? "physical-scene-vs.dxil"
-                                                            : "scene-vs.dxil";
-        const auto passName = quality.differentialMotion ? "motion-" + scene : scene;
-        const Shader vs(dir / vertex), ps(cameraProgram(seen.name(ordinary + passName + "-ps.dxil")));
-        std::optional<Shader> coverage, filter, featureVertex;
-        if (hasThin) {
-            featureVertex.emplace(dir / (bakedLight ? "baked-physical-thin-vs.dxil"
-                                         : quality.differentialMotion ? "physical-thin-motion-vs.dxil"
-                                         : quality.directionalRefinement ? "physical-thin-pages-vs.dxil"
-                                                                         : "physical-thin-vs.dxil"));
-            thin.emplace();
-        }
-        if (quality.jointFiltering) {
-            filter.emplace(dir / detail::CameraVariant{seen.air, false, variant}.name(ordinary + "joint-ps.dxil"));
-            integrated.emplace();
-        }
-        if (quality.separateCoverage)
-            alternate.emplace();
-        else if (quality.photometric)
-            emitters.emplace();
-        if (quality.sampleCutouts) {
-            coverage.emplace(cameraProgram(seen.name(ordinary + "coverage-" + scene + "-ps.dxil")));
-            masked.emplace();
-        }
-        if (quality.layerInspection) {
-            layers.emplace();
-            if (coverage)
-                maskedLayers.emplace();
-        }
-        std::optional<Shader> cut, few, recording;
-#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-        std::optional<Shader> front;
-#endif
-        if (early) {
-            cut.emplace(dir / "cut-depth-ps.dxil"), cutDepth.emplace();
-            if (upscaleCameras) upscaleCameras->source(*cut, dir / "cut-depth-ps.dxil");
-            solidDepth.emplace();
-            paged.emplace();
-            if (const auto file = dir / seen.name(ordinary + passName + "-ps.dxil", true); std::filesystem::exists(file)) {
-                few.emplace(file), bare.emplace();
-#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-                // The optional program has no upscaling variant. A missing file keeps the regular camera.
-                if (samples == 1 && !upscaleCameras && file.filename() == "bare-grid-physical-occlusion-center-pages-ps.dxil") {
-                    const auto path = dir / "points-grid-physical-occlusion-center-pages-ps.dxil";
-                    if (std::filesystem::exists(path)) {
-                        front.emplace(path);
-                        frontPoints.emplace();
-                    }
-                }
-#endif
-                if (upscaleCameras) upscaleCameras->source(*few, file);
-            }
-            if (const auto file = dir / detail::CameraVariant{seen.air}.name("surface-ps.dxil"); quality.screenReflections && std::filesystem::exists(file))
-                recording.emplace(file), records.emplace();
-        }
-        const auto sceneLayout = graphics(mesh.Get(), vs, ps.code(), false).InputLayout;
-        const auto layout = streams(sceneLayout, false, bakedLight), wideLayout = streams(sceneLayout, true, bakedLight);
-        const D3D12_INPUT_LAYOUT_DESC cameraLayout{layout.data(), UINT(layout.size())};
-        for (size_t side = 0; side < 2; ++side) {
-            auto desc = graphics(mesh.Get(), vs, ps.code(), side != 0);
-            desc.InputLayout = cameraLayout;
-            desc.NumRenderTargets = 2;
-            desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
-            desc.SampleDesc.Count = samples;
-            if (quality.reversedDepth)
-                desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-            desc.RasterizerState.MultisampleEnable = samples > 1;
-            opaque[side] = build(ctx, desc);
-            if (early) {
-                auto depth = desc;
-                depth.NumRenderTargets = 0;
-                depth.RTVFormats[0] = depth.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
-                depth.PS = {};
-                (*solidDepth)[side] = build(ctx, depth);
-                depth.PS = cut->code();
-                (*cutDepth)[side] = build(ctx, depth);
-                auto shade = desc;
-                shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-                paged->opaque[side] = opaque[side];
-                paged->shaded[side] = build(ctx, shade);
-                if (few) {
-#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-                    if (front) {
-                        shade.PS = front->code();
-                        (*frontPoints)[side] = build(ctx, shade);
-                    }
-#endif
-                    shade.PS = few->code();
-                    bare->shaded[side] = build(ctx, shade);
-                    shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-                    bare->opaque[side] = build(ctx, shade);
-                    if (upscaleCameras) {
-                        upscaleCameras->fallback(bare->opaque[side], paged->opaque[side]);
-                        upscaleCameras->fallback(bare->shaded[side], paged->shaded[side]);
-                        if (withClusters) {
-                            upscaleCameras->fallback(clustered.at(bare->opaque[side].Get()), clustered.at(paged->opaque[side].Get()));
-                            upscaleCameras->fallback(clustered.at(bare->shaded[side].Get()), clustered.at(paged->shaded[side].Get()));
-                            if (clusterLayers) {
-                                if (const auto it = clusterLayers->recipes.find(bare->opaque[side].Get()); it != clusterLayers->recipes.end())
-                                    it->second.fallback = paged->opaque[side].Get();
-                                if (const auto it = clusterLayers->recipes.find(bare->shaded[side].Get()); it != clusterLayers->recipes.end())
-                                    it->second.fallback = paged->shaded[side].Get();
-                            }
-                        }
-                    }
-                }
-                if (recording) {
-                    shade.PS = recording->code();
-                    shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-                    records->shaded[side] = build(ctx, shade);
-                    shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-                    records->opaque[side] = build(ctx, shade);
-                }
-            }
-            if (featureVertex) {
-                auto support = desc;
-                support.VS = featureVertex->code();
-                support.InputLayout = {wideLayout.data(), UINT(wideLayout.size())};
-                support.BlendState.IndependentBlendEnable = TRUE;
-                support.BlendState.RenderTarget[0].BlendEnable = TRUE;
-                auto& hdr = support.BlendState.RenderTarget[0];
-                hdr.SrcBlend = D3D12_BLEND_SRC_ALPHA;
-                hdr.DestBlend = hdr.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-                if (samples == 1 && (quality.temporalScale != TemporalScale::off || quality.upscale)) {
-                    auto& velocity = support.BlendState.RenderTarget[1];
-                    velocity = hdr;
-                    velocity.SrcBlend = D3D12_BLEND_ONE;
-                    velocity.DestBlend = D3D12_BLEND_ZERO;
-                }
-                (*thin)[side] = build(ctx, support);
-            }
-            if (filter) {
-                desc.PS = filter->code();
-                (*integrated)[side] = build(ctx, desc);
-                desc.PS = ps.code();
-            }
-            if (coverage) {
-                desc.PS = coverage->code();
-                (*masked)[side] = build(ctx, desc);
-                desc.PS = ps.code(); // Blends retain their continuous material alpha.
-            }
-            if (layers) {
-                auto count = countLayers(desc);
-                (*layers)[side] = build(ctx, count);
-                if (coverage) {
-                    count.PS = coverage->code();
-                    (*maskedLayers)[side] = build(ctx, count);
-                }
-            }
-            const auto fresh = blend(desc, false);
-            desc = blend(desc, !alternate);
-            // Preserve source-over order on each sample. Neither mask touches
-            // the other's destinations and the opaque depth is read-only.
-            if (alternate) {
-                desc.SampleMask = 0xau;
-                (*alternate)[side] = build(ctx, desc);
-                desc.SampleMask = 0x5u;
-            }
-            blended[side] = build(ctx, desc);
-            if (emitters)
-                (*emitters)[side] = build(ctx, fresh);
-        }
-        if (pages || quality.weather) { // The map of what keeps rain away is drawn like a shadow page.
-            const Shader pageVs(dir / "page-vs.dxil"), pagePs(dir / "page-ps.dxil");
-#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-            std::optional<Shader> onlyPosition;
-            const auto solidFile = dir / "solid-page-vs.dxil";
-            if (pages && frontPoints && std::filesystem::exists(solidFile)) {
-                onlyPosition.emplace(solidFile);
-                solidCaster.emplace();
-            }
-#endif
-            for (size_t side = 0; side < 2; ++side) {
-                auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
-                depth.NumRenderTargets = 0;
-                depth.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
-                depth.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-                caster[side] = build(ctx, depth);
-#ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
-                if (solidCaster) {
-                    depth.VS = onlyPosition->code();
-                    depth.PS = {};
-                    (*solidCaster)[side] = build(ctx, depth);
-                }
-#endif
-            }
-        }
-        if (!trace) {
-            const Shader lightVs(dir / "light-vs.dxil"), lightPs(pixel("light"));
-            for (size_t side = 0; side < 2; ++side) {
-                auto desc = graphics(mesh.Get(), lightVs, lightPs.code(), side != 0);
-                desc.NumRenderTargets = 2;
-                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
-                light[side] = build(ctx, desc);
-            }
-        }
-        for (const auto& name : quality.shaders) {
-            const auto program = [&](const char* pass, const std::string& prefix = {}, bool vertexStage = false) {
-                const auto file = vertexStage ? detail::materialVertexProgram(name, pass)
-                                              : detail::materialProgram(name, pass);
-                return Shader(dir / (prefix + file + ".dxil"));
-            };
-            auto& host = hosts.emplace_back();
-            // A host shader staged with VERTEX moves vertices in every pass that draws it.
-            const bool moves = detail::movesVertices(dir, name);
-            const auto vertexProgram = [&](const char* pass, const char* stock) {
-                return dir / (moves ? detail::materialVertexProgram(name, pass) + ".dxil" : stock);
-            };
-            std::optional<Shader> cameraVs;
-            if (moves)
-                cameraVs.emplace(program("scene", bakedLight ? "baked-" : "", true));
-            const Shader& surfaceVs = cameraVs ? *cameraVs : vs;
-            // The terrain layer program has no occlusion variant: layered ground is drawn
-            // without darkening, and still occludes through its depth.
-            const auto camera = std::string(quality.ambientOcclusion && name != terrainLayersShader
-                                                ? "occlusion-" : "") + (pages ? detail::pageProgram(quality) : "scene");
-            // The shared reflection and dual-atlas branches change the generated DXIL
-            // even when idle. Prepare the plain program too if strength can drop to zero.
-            const bool plain = !quality.probeEnvironment && !quality.indirectSurfaces && variant.empty();
-            auto prefixed = seen;
-            if (plain && !quality.screenReflections)
-                prefixed.light = "plain-";
-            const auto surfaceOf = [&](const detail::CameraVariant& kind) {
-                return cameraProgram(kind.name(detail::materialProgram(name, camera.c_str()) + ".dxil"));
-            };
-            const Shader surface(surfaceOf(prefixed)), sunVs(vertexProgram("light", "light-vs.dxil")), sun(program("light"));
-            std::optional<Shader> unreflected;
-            if (plain && quality.screenReflections) {
-                prefixed.light = "plain-";
-                unreflected.emplace(surfaceOf(prefixed));
-                host.plain.emplace();
-            }
-            if (quality.layerInspection)
-                host.layers.emplace();
-            // engine_stage_material builds it for a shader that leaves discarding to the cutoff.
-            std::optional<Shader> holes;
-            if (const auto file = dir / (detail::materialProgram(name, "cut-depth") + ".dxil"); std::filesystem::exists(file)) {
-                holes.emplace(file), host.cutDepth.emplace(), host.solidDepth.emplace();
-                if (upscaleCameras) upscaleCameras->source(*holes, file);
-            }
-            std::optional<Shader> brief; // Needs a build that staged it. Else the whole program records the surface.
-            if (const auto file = dir / detail::CameraVariant{seen.air}.name(detail::materialProgram(name, "surface") + ".dxil");
-                quality.screenReflections && pages && std::filesystem::exists(file))
-                brief.emplace(file), host.records.emplace();
-            for (size_t side = 0; side < 2; ++side) {
-                auto desc = graphics(mesh.Get(), surfaceVs, surface.code(), side != 0);
-                desc.InputLayout = cameraLayout;
-                desc.NumRenderTargets = 2;
-                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
-                desc.SampleDesc.Count = samples;
-                if (quality.reversedDepth)
-                    desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-                desc.RasterizerState.MultisampleEnable = samples > 1;
-                host.opaque[side] = build(ctx, desc);
-                host.blended[side] = build(ctx, blend(desc));
-                if (brief) {
-                    auto record = desc;
-                    record.PS = brief->code();
-                    host.records->opaque[side] = build(ctx, record);
-                    if (holes) {
-                        record.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-                        record.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
-                        host.records->shaded[side] = build(ctx, record);
-                    }
-                }
-                if (unreflected) {
-                    auto idle = desc;
-                    idle.PS = unreflected->code();
-                    host.plain->opaque[side] = build(ctx, idle);
-                    host.plain->blended[side] = build(ctx, blend(idle));
-                    if (holes) {
-                        idle.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-                        idle.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
-                        host.plain->shaded[side] = build(ctx, idle);
-                    }
-                }
-                if (holes) {
-                    auto depth = desc;
-                    depth.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-                    depth.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
-                    host.shaded[side] = build(ctx, depth);
-                    depth.DepthStencilState = desc.DepthStencilState;
-                    depth.NumRenderTargets = 0;
-                    depth.RTVFormats[0] = depth.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
-                    depth.PS = holes->code();
-                    (*host.cutDepth)[side] = build(ctx, depth);
-                    depth.PS = {};
-                    (*host.solidDepth)[side] = build(ctx, depth);
-                }
-                if (host.layers)
-                    (*host.layers)[side] = build(ctx, countLayers(desc));
-                auto reflected = graphics(mesh.Get(), sunVs, sun.code(), side != 0);
-                reflected.NumRenderTargets = 2;
-                reflected.RTVFormats[0] = reflected.RTVFormats[1] = HDR_FORMAT;
-                host.light[side] = build(ctx, reflected);
-            }
-            if (pages || quality.weather) {
-                const Shader pageVs(vertexProgram("page", "page-vs.dxil")), pagePs(program("page"));
-                for (size_t side = 0; side < 2; ++side) {
-                    auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
-                    depth.NumRenderTargets = 0;
-                    depth.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
-                    depth.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-                    host.caster[side] = build(ctx, depth);
-                }
-            }
-        }
-        if (quality.lobes) {
-            // Its sun map and shadow page programs thin out the shadow of a transmissive surface. Lobes refuse
-            // ray tracing, so the sun map exists.
-            auto& lobed = hosts.emplace_back();
-            const Shader lightVs(dir / "light-vs.dxil"), lightPs(dir / "lobes-light-ps.dxil");
-            for (size_t side = 0; side < 2; ++side) {
-                auto desc = graphics(mesh.Get(), lightVs, lightPs.code(), side != 0);
-                desc.NumRenderTargets = 2;
-                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
-                lobed.light[side] = build(ctx, desc);
-            }
-            if (pages || quality.weather) {
-                const Shader pageVs(dir / "page-vs.dxil"), pagePs(dir / "lobes-page-ps.dxil");
-                for (size_t side = 0; side < 2; ++side) {
-                    auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
-                    depth.NumRenderTargets = 0;
-                    depth.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
-                    depth.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-                    lobed.caster[side] = build(ctx, depth);
-                }
-            }
-            // One program serves with and without ambient occlusion, so the name has no occlusion prefix.
-            const std::string lobePass = pages ? std::string(detail::pageProgram(quality)) : std::string("scene");
-            const auto camera = [&](Host& own, const Shader& vertexShader, const std::string& prefix) {
-                const Shader surface(cameraProgram(seen.name(prefix + lobePass + "-ps.dxil")));
-                if (quality.layerInspection)
-                    own.layers.emplace();
-                for (size_t side = 0; side < 2; ++side) {
-                    auto desc = graphics(mesh.Get(), vertexShader, surface.code(), side != 0);
-                    desc.InputLayout = cameraLayout;
-                    desc.NumRenderTargets = 2;
-                    desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
-                    desc.SampleDesc.Count = samples;
-                    if (quality.reversedDepth)
-                        desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-                    desc.RasterizerState.MultisampleEnable = samples > 1;
-                    own.opaque[side] = build(ctx, desc);
-                    own.blended[side] = build(ctx, blend(desc));
-                    // The stock depth programs serve lobed surfaces too: same vertices, same alpha test. Those of a
-                    // host shader have the depth program of that shader.
-                    desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-                    desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
-                    own.shaded[side] = build(ctx, desc);
-                    desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-                    if (own.layers)
-                        (*own.layers)[side] = build(ctx, countLayers(desc));
-                }
-            };
-            camera(lobed, vs, "lobes-");
-            const auto kept = detail::lobedShaders(dir, quality);
-            for (size_t i = 0; i < quality.shaders.size(); ++i) {
-                auto& own = hosts.emplace_back(); // The sun map and the shadow pages use the programs without lobes.
-                if (i >= kept.size() || !kept[i])
-                    continue;
-                const auto& name = quality.shaders[i];
-                std::optional<Shader> moved;
-                if (detail::movesVertices(dir, name))
-                    moved.emplace(dir / ((bakedLight ? "baked-" : "") + detail::materialVertexProgram(name, "scene") + ".dxil"));
-                camera(own, moved ? *moved : vs, "material-" + name + "-lobes-");
-            }
-            if (quality.scatterBlur) {
-                const Shader apart(cameraProgram(seen.name("lobes-scatter-" + lobePass + "-ps.dxil")));
-                scattering.emplace();
-                for (size_t side = 0; side < 2; ++side) {
-                    auto desc = graphics(mesh.Get(), vs, apart.code(), side != 0);
-                    desc.InputLayout = cameraLayout;
-                    desc.NumRenderTargets = 4;
-                    desc.RTVFormats[0] = desc.RTVFormats[1] = desc.RTVFormats[2] = HDR_FORMAT;
-                    desc.RTVFormats[3] = DXGI_FORMAT_R8G8B8A8_UNORM; // The colour of the surface.
-                    desc.SampleDesc.Count = samples;
-                    if (quality.reversedDepth)
-                        desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-                    desc.RasterizerState.MultisampleEnable = samples > 1;
-                    (*scattering)[side] = build(ctx, desc);
-                }
-            }
-        }
-        twins.reset();
+        // Files say whether a build has the shorter programs, and those of the experiment for light points.
+        ScenePrograms::create(ctx, dir, signature,
+                              {.quality = quality,
+                               .traits = {.shorter = true, .litVertices = true, .layerVertices = true, .matches = true, .points = true, .solidPages = true, .positions = true},
+                               .depth = pages && !quality.directionalRefinement, .traced = trace, .rays = quality.rayShadows && ctx.raytracing, .thin = hasThin, .clusters = withClusters, .marks = marks});
         if (!quality.field.enabled()) {
             detailed = quality.temporalScale != TemporalScale::off || (physical && quality.upscale);
             post = std::make_shared<passes::resolve::ResolvePass<EffectContext>>();
@@ -1126,7 +501,6 @@ struct Pipeline::Impl {
 #endif
     passes::focus::FocusPass<d3d12::EffectContext> focus; // Quality::focusBlur.
     passes::output::OutlinePass<d3d12::EffectContext> outlines;
-    d3d12::OutlineMarks outlineMarks;
     po::DebugPass<d3d12::EffectContext> debugShapes; // Quality::debugDraw.
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
     passes::occlusion::FieldPass<d3d12::EffectContext> occlusion;
@@ -1205,7 +579,7 @@ struct Pipeline::Impl {
         detail::checkPicturesRead(config.shaderDirectory, quality);
         checkExtent(config.width, config.height);
         shaderDirectory = config.shaderDirectory;
-        airName = d3d12::airPrefix(quality);
+        airName = passes::programs::Names::air(quality);
         vsync = config.vsync;
         const bool trace = passes::rays::transport(quality.tracing, context.raytracing ? nullptr : "Required DXR 1.1 unavailable");
         detail::resolveShadowFallback(quality, trace);
@@ -1260,7 +634,7 @@ struct Pipeline::Impl {
                 farthest.add(shared(), po::viewSlots, 4, false);
             readableDepth = true;
         }
-        primary.states.create(shared(), context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value());
+        primary.states.create(shared(), context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value(), quality.outlineSamples != 0);
         if (quality.field.enabled())
             field = std::make_unique<passes::field::Simulation<EffectContext>>(shared(), quality.field);
         if (quality.photometric)
@@ -1444,11 +818,11 @@ struct Pipeline::Impl {
                 lightTargets(*alternate);
         }
         if (quality.ambientOcclusion) {
-            occlusion.create(shared(), po::viewSlots, quality.sceneSamples, quality.diffuseGrid, d3d12::airPrefix(quality), true);
+            occlusion.create(shared(), po::viewSlots, quality.sceneSamples, quality.diffuseGrid, passes::programs::Names::air(quality), true);
             readableDepth = true;
         }
         if (quality.volumes) {
-            volumes.create(shared(), po::viewSlots, quality.volumes, d3d12::airPrefix(quality), quality.shadowPages != 0, quality.sceneSamples);
+            volumes.create(shared(), po::viewSlots, quality.volumes, passes::programs::Names::air(quality), quality.shadowPages != 0, quality.sceneSamples);
             readableDepth = true;
         }
         clearHint = config.offscreenClear;
@@ -1469,7 +843,6 @@ struct Pipeline::Impl {
             focus.create(shared(), po::viewSlots);
         if (quality.outlineSamples) {
             outlines.create(shared(), po::viewSlots, quality.outlineSamples);
-            outlineMarks.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
         }
         if (quality.debugDraw)
             debugShapes.create(shared(), po::viewSlots);
@@ -1478,7 +851,7 @@ struct Pipeline::Impl {
         if (!airName.empty())
             noClouds = shared().buffer({.bytes = detail::fogSampleOffset, .label = "No clouds", .zeroed = true});
         if (quality.fogTile)
-            fog.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, po::viewSlots, d3d12::airPrefix(quality),
+            fog.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, po::viewSlots, passes::programs::Names::air(quality),
                        quality.shadowPages != 0, quality.fogTile, quality.fogSlices);
         if (quality.weather) {
             if (quality.environment)
@@ -3984,7 +3357,7 @@ struct Pipeline::Impl {
                     [&](auto&, auto shapes) {
                         // Lobes change nothing in a shape, so their draws keep the stock program.
                         detail::splitShaders(shapes, scene, custom,
-                                             [&](auto ids, int shader) { drawWith(ids, outlineMarks.program(shader), nullptr, {}, true); });
+                                             [&](auto ids, int shader) { drawWith(ids, primary.states.programs->find(rhi::Look::marks, {shader})->list, nullptr, {}, true); });
                     });
             },
             [&] {

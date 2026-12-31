@@ -76,8 +76,8 @@ const observations = [
   ['opaque', false, ['shaders/transport.slang']],
   ['colour', false, []],
   ['colour', true, ['shaders/thin.slang']],
-  ['identity', false, ['shaders/transport.slang', 'webgpu/scene-pass.cpp']],
-  ['identity', true, ['shaders/thin.slang', 'shaders/transport.slang', 'webgpu/scene-pass.cpp']],
+  ['identity', false, ['scene-programs.cpp', 'shaders/transport.slang', 'webgpu/scene-pass.cpp']],
+  ['identity', true, ['scene-programs.cpp', 'shaders/thin.slang', 'shaders/transport.slang', 'webgpu/scene-pass.cpp']],
 ];
 
 test('every observation of the recorder finds its files and insertion points in the engine as it is', () => {

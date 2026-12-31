@@ -18,10 +18,10 @@ class UpscaleCameras {
     UpscaleCameras(const UpscaleCameras&) = delete;
     UpscaleCameras& operator=(const UpscaleCameras&) = delete;
 
-    // Called while constructing ordinary programs. Owns the bytecode/name;
-    // nothing reads the optional file or compiles its program at this point.
-    void source(const Shader& ordinary, const std::filesystem::path& filename);
-    void remember(const Pipeline& ordinary, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& description);
+    // Called while constructing ordinary programs. `description` is that of the
+    // biased one without its fragment stage, which `fragment` names. Nothing reads
+    // that file or compiles the program at this point.
+    void remember(const Pipeline& ordinary, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& description, std::filesystem::path fragment);
     // A request/size edit permits refused variants to try again when next
     // selected. Successful programs and work already compiling are retained.
     void retryFailed();
