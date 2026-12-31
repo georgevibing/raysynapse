@@ -3663,9 +3663,9 @@ struct Pipeline::Impl {
                     [&](auto& ahead) { depthFirst(packet.opaque, true, false, &ahead); });
                 if (depthPlan.fill)
                     depthFirst(receivers.depth, true);
-                capture(receivers.whole);
                 if (depthPlan.fill && depthPlan.first)
                     depthFirst(receivers.behind, true);
+                capture(receivers.whole);
                 capture(receivers.behind, false, depthPlan.first);
                 capture(packet.panes);
             }
