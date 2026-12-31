@@ -76,6 +76,7 @@ struct Pipeline::Impl {
     vk::ThinGeometry thin;
     std::string cullingFallback, clusterFallback;
     vk::EffectContext effects{context, config.shaderDirectory}; // For what is written once for every graphics API.
+    vk::DepthPyramid farthest; // For clusters and hidden objects.
     std::unique_ptr<vk::ClusterPass> picks;
     std::vector<uint8_t> moving;
     // The host may release its environment at constructor return. Keep the two
@@ -151,7 +152,7 @@ struct Pipeline::Impl {
                 clusterFallback = reason;
                 quality.virtualGeometry = 0;
             } else {
-                picks = std::make_unique<vk::ClusterPass>(context, effects, config, quality);
+                picks = std::make_unique<vk::ClusterPass>(context, config, quality);
             }
         }
         if (quality.environment)
@@ -192,7 +193,7 @@ struct Pipeline::Impl {
         modes = hudModes(geometry->textures);
         if (quality.shadowPages)
             pages = std::make_unique<vk::Pages>(context, config, quality, *geometry);
-        passes = std::make_unique<vk::TransportPasses>(context, effects, config, quality, *geometry, thin, pages.get(),
+        passes = std::make_unique<vk::TransportPasses>(context, effects, farthest, config, quality, *geometry, thin, pages.get(),
                                                        trace.get());
     }
 
@@ -337,7 +338,7 @@ bool Pipeline::switchRaster(bool) try { // Every try waits for the queue.
         q.shadowResolution = spareRaster->shadowResolution;
         q.sceneSamples = spareRaster->sceneSamples;
         q.alternateRaster = activeRaster;
-        auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->config, q, *impl_->geometry,
+        auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->farthest, impl_->config, q, *impl_->geometry,
                                                           impl_->thin, impl_->pages.get());
         next->configureOutput(impl_->display);
         next->configureViews(activeViews);
@@ -533,11 +534,19 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         impl_->trace->prepare(g, packet.instances, packet.masks);
     if (impl_->pages)
         impl_->pages->prepare(packet.shadowWords, packet.changes, flightPlan.flight);
+    auto* const test = packet.hidden.active() ? impl_->passes->visibility() : nullptr;
+    pyramid::Seen seen;
+    if (const glm::uvec2 pixels(packet.view.screen); picks || test) {
+        if (impl_->farthest.reserve(impl_->effects, slot, pixels) == rhi::Fit::yes)
+            seen = impl_->farthest.begin(impl_->effects, slot, pixels, reversedDepth, frame.vp, packet.view.reset);
+        else if (test)
+            test->refuse(packet.hidden);
+    }
     if (picks) {
         const auto plain =
             packet.picked.plain(packet.ranges.empty() ? g.draws : packet.ranges, packet.opaque);
-        picks->prepare(slot, packet.picked, g, frame.vp, plain, activeRaster.sceneSamples, reversedDepth,
-                       packet.view.reset, !impl_->quality.screenReflections);
+        picks->prepare(slot, packet.picked, g, frame.vp, plain, activeRaster.sceneSamples, reversedDepth, seen,
+                       impl_->farthest.texels(slot), !impl_->quality.screenReflections);
     } else if (feeds) {
         impl_->picks->feed();
     }
@@ -545,7 +554,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
         packet, frame, exposed, effects, g, slot, directView ? &impl_->hud : nullptr,
         vk::DiffuseWork{packet,
                         impl_->quality.diffuseGrid ? diffuseEnd(diffuseMost) : render::lights::MAX_BYTES},
-        impl_->extension.get(), picks, enlarged ? &scale : nullptr, stats, flightPlan);
+        impl_->extension.get(), picks, seen, enlarged ? &scale : nullptr, stats, flightPlan);
     if (directView)
         impl_->lastPicture = impl_->passes->displaySerial();
     auto rays = impl_->passes->rayShadows();
@@ -601,8 +610,13 @@ void Pipeline::capture(const std::filesystem::path& path) const {
 
 const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail,
                                     std::size_t objects, bool) {
-    return impl_->watch.run(
-        [&] { return impl_->picks->reserve(slot, pixels, detail, objects, geometryStale); });
+    return impl_->watch.run([&]() -> const char* {
+        auto& my = *impl_;
+        if (const auto* const wait = my.picks->reserve(pixels, detail, objects, geometryStale))
+            return wait;
+        my.farthest.retry();
+        return my.farthest.reserve(my.effects, slot, pixels) == rhi::Fit::yes ? nullptr : my.picks->refuse();
+    });
 }
 bool Pipeline::geometryBegun() const {
     return true;
@@ -614,7 +628,7 @@ unsigned Pipeline::geometryHolds(std::size_t objects, unsigned share) {
     return impl_->picks->holds(objects, share);
 }
 std::uint64_t Pipeline::geometryBytes() const {
-    return impl_->picks->bytes();
+    return impl_->picks->bytes() + impl_->farthest.bytes();
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const {
     return impl_->watch.run([&]() -> const clusters::Counts& { return impl_->picks->counts(slot); });
@@ -624,7 +638,10 @@ std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned) const {
 }
 const char* Pipeline::cullingWaits(unsigned) {
     auto* visibility = impl_->passes->visibility();
-    return visibility ? visibility->waits() : impl_->cullingFallback.c_str();
+    if (const auto* const wait = visibility ? visibility->waits() : impl_->cullingFallback.c_str())
+        return wait;
+    impl_->farthest.retry();
+    return nullptr;
 }
 std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const {
     return impl_->watch.run([&]() -> std::span<const unsigned> {
@@ -636,7 +653,7 @@ std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const {
 }
 std::uint64_t Pipeline::cullingBytes() const {
     if (const auto* visibility = impl_->passes->visibility())
-        return visibility->bytes();
+        return visibility->bytes() + impl_->farthest.bytes();
     return 0;
 }
 bool Pipeline::resizePages(unsigned count, unsigned size, bool optional) try {

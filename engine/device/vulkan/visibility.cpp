@@ -16,7 +16,6 @@ constexpr auto input = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 constexpr auto vertex = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
 constexpr auto indirect = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 constexpr auto constants = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-constexpr unsigned views = 1 + unsigned(maxTargets);
 void barrier(VkCommandBuffer cmd, VkPipelineStageFlags dst = stage,
              VkAccessFlags access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT) {
     VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -41,9 +40,6 @@ struct Kernel {
 struct Visibility::State {
     static constexpr unsigned flights = Context::maxFlights;
     Context& context;
-    EffectContext& effects;
-    passes::visibility::DepthPyramid<EffectContext> farthest;
-    unsigned samples;
     Kernel test, starts, draws;
     passes::visibility::Writer writer;
     std::optional<passes::visibility::Occlusion> work;
@@ -72,13 +68,11 @@ struct Visibility::State {
         std::vector<unsigned> seen;
         std::array<unsigned, hidden::COUNTS> counts{};
     };
-    std::array<Eye, views> eyes{};
+    std::array<Eye, maxTargets + 1> eyes{};
     std::vector<unsigned> guess;
 
-    State(Context& ctx, EffectContext& shared, const Config& cfg, VkSampleCountFlagBits count)
-        : context(ctx), effects(shared), samples(unsigned(count)) {
+    State(Context& ctx, const Config& cfg) : context(ctx) {
         const auto device = ctx.device;
-        farthest.add(effects, views, samples, false);
         test.create(
             ctx, cfg, "hidden-test",
             {{0, uniform, compute}, {1, storage, compute}, {2, storage, compute}, {4, storage, compute}});
@@ -141,12 +135,11 @@ struct Visibility::State {
     }
 };
 
-Visibility::Visibility(Context& ctx, EffectContext& effects, const Config& cfg, VkSampleCountFlagBits samples)
-    : state(std::make_unique<State>(ctx, effects, cfg, samples)) {}
+Visibility::Visibility(Context& ctx, const Config& cfg) : state(std::make_unique<State>(ctx, cfg)) {}
 Visibility::~Visibility() = default;
 
 bool Visibility::prepare(hidden::Plan& plan, unsigned view, const glm::mat4& vp, VkExtent2D viewport,
-                         bool reverse, unsigned flight) {
+                         bool reverse, const pyramid::Seen& seen, const Buffer& pyramid, unsigned flight) {
     auto& p = *state;
     p.collect();
     auto& s = p.slots[flight];
@@ -156,14 +149,9 @@ bool Visibility::prepare(hidden::Plan& plan, unsigned view, const glm::mat4& vp,
     s.view = view;
     s.tested = unsigned(plan.boxes.size());
     s.words = plan.words();
-    const glm::uvec2 pixels{viewport.width, viewport.height};
-    const glm::vec4 screen{glm::vec2(pixels), reverse ? 1.f : 0.f, 0};
+    const glm::vec4 screen{float(viewport.width), float(viewport.height), reverse ? 1.f : 0.f, 0};
     static_assert(sizeof(VkDrawIndexedIndirectCommand) == hidden::Storage::stride);
     const hidden::Storage need(s.tested, s.words);
-    if (p.farthest.reserve(p.effects, view, pixels) != rhi::Fit::yes) {
-        p.memory.refuse(plan);
-        return false;
-    }
     const bool fits = p.memory.reserve<OutOfMemory>(plan, [&] {
         p.grow(s.boxes, need.boxes, input);
         p.grow(s.bits, need.bits, input);
@@ -175,7 +163,6 @@ bool Visibility::prepare(hidden::Plan& plan, unsigned view, const glm::mat4& vp,
     });
     if (!fits)
         return false;
-    const auto seen = p.farthest.begin(p.effects, view, pixels, reverse, vp, false);
     auto& work = p.work.emplace();
     const auto data = work.prepare(p.writer, p.bindings(), plan, p.eyes.at(view).seen, p.guess,
                                    vp, screen, seen.mips);
@@ -184,7 +171,7 @@ bool Visibility::prepare(hidden::Plan& plan, unsigned view, const glm::mat4& vp,
     s.bits.write(p.guess.data(), 4 * p.guess.size());
     const auto d = p.context.device;
     bindBuffer(d, s.testSet, 1, storage, s.boxes);
-    bindBuffer(d, s.testSet, 2, storage, p.farthest.texels(view));
+    bindBuffer(d, s.testSet, 2, storage, pyramid);
     bindBuffer(d, s.testSet, 4, storage, s.bits);
     bindBuffer(d, s.prefixSet, 3, storage, p.prefixes);
     bindBuffer(d, s.prefixSet, 4, storage, s.bits);
@@ -195,10 +182,10 @@ bool Visibility::prepare(hidden::Plan& plan, unsigned view, const glm::mat4& vp,
     return true;
 }
 const char* Visibility::waits() noexcept {
-    const auto* const reason = state->memory.next();
-    if (!reason)
-        state->farthest.retry();
-    return reason;
+    return state->memory.next();
+}
+void Visibility::refuse(hidden::Plan& plan) noexcept {
+    state->memory.refuse(plan);
 }
 void Visibility::edited() noexcept {
     state->memory.retry();
@@ -211,7 +198,7 @@ void Visibility::lend(DrawSources& to) const {
     to.tested = p.args.buffer;
 }
 
-void Visibility::encode(VkCommandBuffer cmd, const Image& depth) {
+void Visibility::encode(VkCommandBuffer cmd) {
     auto& p = *state;
     const auto& s = p.slots[p.activeSlot];
     if (p.context.inFlight()) {
@@ -223,8 +210,6 @@ void Visibility::encode(VkCommandBuffer cmd, const Image& depth) {
                                  VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
                              stage, 0, 1, &ready, 0, nullptr, 0, nullptr);
     }
-    EffectContext::Recorder recorder(cmd);
-    p.farthest.record(p.effects, recorder, s.view, p.samples, {p.effects.source(depth)});
     p.work.value().record(p.bindings(), [&](unsigned groups) {
         dispatch(cmd, p.test.layout, p.test.program, s.testSet, groups, 1);
         barrier(cmd);
@@ -268,7 +253,7 @@ std::span<const unsigned> Visibility::counts(unsigned view) {
 }
 uint64_t Visibility::bytes() const noexcept {
     const auto& p = *state;
-    uint64_t sum = p.farthest.bytes() + p.prefixes.size + p.objects.size + p.args.size;
+    uint64_t sum = p.prefixes.size + p.objects.size + p.args.size;
     for (const auto& s : p.slots)
         for (const auto* b : {&s.frame, &s.groups, &s.boxes, &s.commands, &s.bits, &s.expected})
             sum += b->size;

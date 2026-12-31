@@ -5,32 +5,30 @@
 #include "geometry.hpp"
 #include "lobes.hpp"
 #include "material.hpp"
-#include "../passes/depth-pyramid.hpp"
 #include "../passes/scene-draws.hpp"
-#include "effects.hpp"
+#include "../passes/visibility.hpp"
 #include "../pipeline.hpp"
 
 namespace engine::gpu::vk {
-using DepthPyramid = passes::visibility::DepthPyramid<EffectContext>;
 // One set of lists serves all the turns in a submission. Each view retains
-// its own depth, pose and counters between submissions.
+// its own pose and counters between submissions.
 class ClusterPass {
     struct State;
     std::unique_ptr<State> state;
     Context& context;
-    EffectContext& effects;
     std::filesystem::path directory;
-    DepthPyramid farthest;
     passes::visibility::MemoryWait memory; // For what a view cannot do without.
     friend class ClusterDraw;
 
   public:
     static const char* obstacle(const Context&, const Quality&, const render::Scene&,
                                 const std::filesystem::path&);
-    ClusterPass(Context&, EffectContext&, const Config&, const Quality&);
+    ClusterPass(Context&, const Config&, const Quality&);
     ~ClusterPass();
     clusters::Store store;
-    const char* reserve(unsigned view, glm::uvec2 pixels, uint64_t triangles, size_t objects, bool& widened);
+    const char* reserve(glm::uvec2 pixels, uint64_t triangles, size_t objects, bool& widened);
+    // There is no memory for the depth pyramid. The reason, for the view.
+    const char* refuse() noexcept;
     void edited() noexcept;
     unsigned holds(size_t objects, unsigned share);
     [[nodiscard]] const clusters::Room& room() const;
@@ -42,7 +40,7 @@ class ClusterPass {
     // Without memory the pages that come stay with the store.
     [[nodiscard]] bool rests() const noexcept { return memory.rests(); }
     void prepare(unsigned view, const clusters::Lists&, const Geometry&, const glm::mat4& vp, uint64_t plain,
-                 unsigned samples, bool reversed, bool cut, bool test);
+                 unsigned samples, bool reversed, const pyramid::Seen&, const Buffer& pyramid, bool test);
     void shadow(VkCommandBuffer, size_t change);
     void page(size_t change, bool movers);
     void camera(VkCommandBuffer);
@@ -50,7 +48,7 @@ class ClusterPass {
     [[nodiscard]] passes::GatheredDraws gathered() const;
     void lend(DrawSources&) const;
     [[nodiscard]] bool again() const;
-    void recover(VkCommandBuffer, const Image& depth);
+    void recover(VkCommandBuffer); // With the pyramid of what the first round drew.
     void submitted() noexcept;
 };
 

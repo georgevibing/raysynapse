@@ -158,8 +158,7 @@ void rounds() {
     require(trace({false, true}, false) == "DPH-", "All tested objects were predicted");
     require(trace({false, true}, true) == "DPH2", "Moving occluder");
     require(trace({true, true}, false) == "DPCH2", "Shared pyramid");
-    require(trace({true, true, false, false}, true) == "DCH-", "Independent kernels, no depth load");
-    require(trace({false, true, false, true}, true) == "DH2", "Load earlier depth");
+    require(trace({true, true, false}, true) == "DPCH-", "No depth load");
     using enum clusters::Current::Rounds;
     const vis::Recovery view{false, true};
     require(view.picked(both) == first && view.picked(second) == none, "No repeated ordinary clusters");

@@ -62,11 +62,11 @@ void views(std::array<gpu::clusters::View, gpu::clusters::VIEWS>& rows, const gl
                 rows[view] = {changes[i].matrix, glm::vec2(float(side()))};
 }
 
-// Recovery always uses this frame's depth. Some implementations attach
-// independent pyramids to the two kernels and can reuse the resulting depth
-// attachment only when a later pass can load it.
+// Recovery always uses this frame's depth, of which clusters and objects share
+// one pyramid. Some implementations can reuse the depth attachment only when a
+// later pass can load it.
 struct Recovery {
-    bool clusters, objects, sharedDepth = true, reload = true;
+    bool clusters, objects, reload = true;
     [[nodiscard]] bool active() const { return clusters || objects; }
 
     using Round = gpu::clusters::Current::Rounds;
@@ -84,8 +84,7 @@ struct Recovery {
         if (!active())
             return;
         predict();
-        if (sharedDepth)
-            pyramid();
+        pyramid();
         if (clusters)
             pick();
         if (objects)

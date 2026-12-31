@@ -380,12 +380,13 @@ struct TransportPasses::State {
     } feeds;
     EffectContext* effectContext; // For what is written once for every graphics API.
     EffectContext& shared() { return *effectContext; }
+    DepthPyramid& farthest; // Of the pipeline, for clusters and hidden objects.
     std::unique_ptr<OutputPass> mapping;
     std::unique_ptr<HudPass> hud, mappedHud, overlayHud;
 
-    State(Context& ctx, EffectContext& effects, const Config& config, const Quality& quality, const Geometry& geometry,
-          ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
-        : context(ctx), effectContext(&effects), pages(shadows), trace(tracing), directory(config.shaderDirectory),
+    State(Context& ctx, EffectContext& effects, DepthPyramid& depths, const Config& config, const Quality& quality,
+          const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
+        : context(ctx), effectContext(&effects), farthest(depths), pages(shadows), trace(tracing), directory(config.shaderDirectory),
           samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
           lit(quality.photometric), reversed(quality.reversedDepth), split(!ctx.features.independentBlend),
           wrap(sampler(ctx.device, VK_SAMPLER_ADDRESS_MODE_REPEAT,
@@ -424,7 +425,9 @@ struct TransportPasses::State {
             throw std::invalid_argument(
                 "Vulkan scene copies require the photometric camera without an atmosphere atlas");
         if (quality.occlusionCulling)
-            visibility = std::make_unique<Visibility>(ctx, shared(), config, samples);
+            visibility = std::make_unique<Visibility>(ctx, config);
+        if (visibility || quality.virtualGeometry)
+            farthest.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples), false);
         if (quality.shadowPages && (quality.diffuseGrid || quality.ambientOcclusion) &&
             !quality.differentialMotion) {
             canPoint = true;
@@ -895,10 +898,10 @@ struct TransportPasses::State {
     }
 };
 
-TransportPasses::TransportPasses(Context& context, EffectContext& effects, const Config& config, const Quality& quality,
-                                 const Geometry& geometry, ThinGeometry& thin, Pages* pages,
+TransportPasses::TransportPasses(Context& context, EffectContext& effects, DepthPyramid& farthest, const Config& config,
+                                 const Quality& quality, const Geometry& geometry, ThinGeometry& thin, Pages* pages,
                                  RayTransport* trace)
-    : state(std::make_unique<State>(context, effects, config, quality, geometry, thin, pages, trace)) {
+    : state(std::make_unique<State>(context, effects, farthest, config, quality, geometry, thin, pages, trace)) {
     resize({config.width, config.height});
 }
 
@@ -991,7 +994,7 @@ void TransportPasses::resize(VkExtent2D extent) {
         p.mapping->forget(0);
     if (p.weather)
         p.weather->forget(0);
-    passes::released(0, p.fog, p.occlusion);
+    passes::released(0, p.fog, p.occlusion, p.farthest);
     // The window keeps its sky sequence across resizes. CloudWork resizes
     // the per-view images and decides which histories can still contribute.
     p.window = std::move(next);
@@ -1030,7 +1033,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
             p.mapping->forget(i);
         if (p.weather)
             p.weather->forget(i);
-        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines);
+        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest);
     }
     p.feeds = std::move(next);
 }
@@ -1493,7 +1496,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
 void TransportPasses::render(const detail::ViewPacket& packet, const detail::Constants& constants, const Lighting& light,
                              const Effects& effects, Geometry& geometry, unsigned view, const Hud* hud,
                              const DiffuseWork& bounce, HostResolve* extension, ClusterPass* picks,
-                             const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
+                             const pyramid::Seen& seen, const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
     auto& p = *state;
     const unsigned flight = flightPlan.flight;
     const auto lightSet = p.lightSets[flight];
@@ -1779,7 +1782,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto& ranges = packet.ranges.empty() ? geometry.draws : packet.ranges;
     auto* const plan = &packet.hidden;
     auto* test = plan->active() ? p.visibility.get() : nullptr;
-    if (test && !test->prepare(*plan, view, frame.vp, viewport, p.reversed, flight))
+    if (test && !test->prepare(*plan, view, frame.vp, viewport, p.reversed, seen, p.farthest.texels(view), flight))
         test = nullptr;
     const bool custom =
         extension && extension->prepare(frame, light.ambient, effects.resolve, packet.field, camera.scene.a.view,
@@ -2071,9 +2074,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool reuseEarlyDepth = test && !picks && !p.trace && p.depthLoadPass.value != VK_NULL_HANDLE;
     const bool reuseOpaqueDepth = mr::separateDepth(
         reuseEarlyDepth && !early && p.afterDepth.value != VK_NULL_HANDLE, inspect, effects.jointFiltering);
-    // Vulkan keeps separate depth buffers for the cluster walk and the
-    // object test. Each builds its own pyramid before consuming it.
-    const passes::visibility::Recovery recovery{picks && picks->again(), test != nullptr, false,
+    const passes::visibility::Recovery recovery{picks && picks->again(), test != nullptr,
                                                 reuseEarlyDepth && (early || reuseOpaqueDepth)};
     recovery.record(test && plan->looks(), [&] {
         p.timing.pass("Visibility depth");
@@ -2084,12 +2085,17 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             plan->enter(hidden::FIRST);
         }
         drawDepth(false);
-    }, [] {}, [&] {
+    }, [&] {
+        p.timing.pass("Depth pyramid");
+        auto& effect = *p.effectContext;
+        EffectContext::Recorder recorder(cmd);
+        p.farthest.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)});
+    }, [&] {
         p.timing.pass("Recover clusters");
-        picks->recover(cmd, camera.scene.depth);
+        picks->recover(cmd);
     }, [&] {
         p.timing.pass("Occlusion culling");
-        test->encode(cmd, camera.scene.depth);
+        test->encode(cmd);
     }, [&](bool missing) {
         if (test) {
             if (missing) {

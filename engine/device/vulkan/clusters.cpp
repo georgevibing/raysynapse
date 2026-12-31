@@ -102,7 +102,7 @@ struct ClusterPass::State {
     Growth growth;
     passes::visibility::MemoryWait poolWait, listWait; // For a longer pool and longer lists.
     Room room{0};
-    unsigned wanted{}, slot{}, samples{};
+    unsigned wanted{}, slot{};
     size_t crowd{}, drawCount{};
     VkDeviceSize askBytes{};
     bool pending{}, both{}, looked{}, enlarged{};
@@ -237,14 +237,13 @@ struct ClusterPass::State {
     void run(VkCommandBuffer, unsigned turn, bool again = false);
 };
 
-void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, uint64_t plain, unsigned count,
+void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, uint64_t plain, unsigned samples,
                                bool test, Store& store) {
     auto& eye = eyes.at(slot);
     const auto pixels = glm::uvec2(screen);
     if (seen.cut)
         eye.second.forget();
     eye.second.sees(plain, uint64_t(pixels.x) * pixels.y);
-    samples = count;
     current.leave();
     drawCount = geometry.draws.size();
     passes::visibility::views(all.views, vp, pixels, lists->changes, [&] { return lists->side; });
@@ -271,7 +270,7 @@ void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, ui
             screen.w = looked ? 1.f : 0.f;
         }
         lists->start(turn.counters, i, turn.plan.error, seen.cut);
-        lists->describe(all, i, store, room, screen, count, turn.plan.sure);
+        lists->describe(all, i, store, room, screen, samples, turn.plan.sure);
         turn.frame.write(&all, offsetof(clusters::Constants, views) + part.views * sizeof(clusters::View));
         turn.first = total;
         turn.seeds = part.seeds.size() * sizeof(glm::uvec4);
@@ -355,36 +354,30 @@ const char* ClusterPass::obstacle(const Context& ctx, const Quality& quality, co
     return nullptr;
 }
 
-ClusterPass::ClusterPass(Context& ctx, EffectContext& shared, const Config& cfg, const Quality& quality)
-    : context(ctx), effects(shared), directory(cfg.shaderDirectory),
+ClusterPass::ClusterPass(Context& ctx, const Config& cfg, const Quality& quality)
+    : context(ctx), directory(cfg.shaderDirectory),
       store(std::min<uint64_t>(uint64_t(quality.virtualGeometry) << 20,
                                ctx.properties.limits.maxStorageBufferRange),
             ENTRIES) {}
 ClusterPass::~ClusterPass() = default;
 
-const char* ClusterPass::reserve(unsigned view, glm::uvec2 pixels, uint64_t detail, size_t objects,
-                                 bool& widened) {
+const char* ClusterPass::reserve(glm::uvec2 pixels, uint64_t detail, size_t objects, bool& widened) {
     const auto limit = context.properties.limits.maxStorageBufferRange;
     if (store.treeBytes() > limit || 4ull * pyramid::Pyramid(pixels).texels > limit)
         return "The cluster tree or depth pyramid exceeds the Vulkan buffer limit";
     if (const auto* wait = memory.next(SHORT))
         return wait;
-    bool fits = memory.reserve<OutOfMemory>([&] {
-        if (!state) {
-            for (const auto samples : {1u, 4u})
-                farthest.add(effects, 1 + unsigned(maxTargets), samples, false);
+    const bool fits = memory.reserve<OutOfMemory>([&] {
+        if (!state)
             state = std::make_unique<State>(context, directory, store);
-        }
         state->reserve(store, pixels, detail, objects);
     });
-    if (fits) {
-        farthest.retry();
-        fits = farthest.reserve(effects, view, pixels) == rhi::Fit::yes;
-        if (!fits)
-            memory.refuse();
-    }
     widened |= state && std::exchange(state->enlarged, false);
     return fits ? nullptr : SHORT;
+}
+const char* ClusterPass::refuse() noexcept {
+    memory.refuse();
+    return SHORT;
 }
 void ClusterPass::edited() noexcept {
     memory.retry();
@@ -407,7 +400,7 @@ uint64_t ClusterPass::bytes() const {
     if (!state)
         return 0;
     const auto& p = *state;
-    uint64_t total = farthest.bytes();
+    uint64_t total = 0;
     for (const auto* buffer :
          {&p.tree, &p.counters, &p.args, &p.items, &p.drawn, &p.triangles, &p.waiting, &p.result})
         total += buffer->size;
@@ -434,7 +427,8 @@ void ClusterPass::feed() {
     });
 }
 void ClusterPass::prepare(unsigned view, const Lists& lists, const Geometry& geometry, const glm::mat4& vp,
-                          uint64_t plain, unsigned samples, bool reverse, bool cut, bool test) {
+                          uint64_t plain, unsigned samples, bool reverse, const pyramid::Seen& seen,
+                          const Buffer& pyramid, bool test) {
     auto& p = *state;
     memory.refuse(); // Unless this returns.
     p.told.clear(); // Shadow pages have learned from these.
@@ -442,8 +436,8 @@ void ClusterPass::prepare(unsigned view, const Lists& lists, const Geometry& geo
     p.slot = view;
     p.lists = &lists;
     p.screen.z = reverse ? 1.f : 0.f;
-    p.seen = farthest.begin(effects, view, glm::uvec2(p.screen), reverse, vp, cut);
-    p.farthest = &farthest.texels(view);
+    p.seen = seen;
+    p.farthest = &pyramid;
     p.begin(geometry, vp, plain, samples, test, store);
     memory.retry();
 }
@@ -474,10 +468,8 @@ void ClusterPass::lend(DrawSources& sources) const {
 bool ClusterPass::again() const {
     return state->both;
 }
-void ClusterPass::recover(VkCommandBuffer cmd, const Image& depth) {
+void ClusterPass::recover(VkCommandBuffer cmd) {
     auto& p = *state;
-    EffectContext::Recorder recorder(cmd);
-    farthest.record(effects, recorder, p.slot, p.samples, {effects.source(depth)});
     p.run(cmd, PICTURE, true);
     p.current.rounds = Current::Rounds::both;
 }

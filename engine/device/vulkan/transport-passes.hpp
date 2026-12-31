@@ -23,14 +23,15 @@ class OpenSkyPass;
 struct ThinGeometry;
 class Visibility;
 class EffectContext;
+struct DepthPyramid;
 class ClusterPass;
 class RayTransport;
 // One light map for the current submission. Each camera keeps a separate
 // pair of histories. Retire the flight before render starts its uploads.
 class TransportPasses {
   public:
-    TransportPasses(Context&, EffectContext&, const Config&, const Quality&, const Geometry&, ThinGeometry&,
-                    Pages* pages = nullptr, RayTransport* trace = nullptr);
+    TransportPasses(Context&, EffectContext&, DepthPyramid&, const Config&, const Quality&, const Geometry&,
+                    ThinGeometry&, Pages* pages = nullptr, RayTransport* trace = nullptr);
     ~TransportPasses();
 #ifdef ENGINE_STUDIO_BENCHMARK
     [[nodiscard]] BenchmarkSample benchmarkSample() const;
@@ -104,7 +105,7 @@ class TransportPasses {
     [[nodiscard]] FlightPlan beginFlight(const Geometry&, const FlightRequest&);
     void render(const detail::ViewPacket&, const detail::Constants&, const Lighting&, const Effects&, Geometry&,
                 unsigned view, const Hud*, const DiffuseWork&, HostResolve*, ClusterPass* picks,
-                const UpscaleFrame*, FrameStats::Totals*, FlightPlan);
+                const pyramid::Seen&, const UpscaleFrame*, FrameStats::Totals*, FlightPlan);
     void present(const Hud&, glm::vec4 clear, const Geometry&);
     [[nodiscard]] const Image& display() const;
     [[nodiscard]] std::uint64_t displaySerial() const noexcept;
