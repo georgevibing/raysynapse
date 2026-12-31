@@ -1838,8 +1838,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             break;
         case fo::rays:
             shading(false);
-            p.timing.pass("Ray shadows");
-            cameraWork.sample(cameraInputs(), mx::Reader::rays, [&] { p.rays->encode(cmd); });
+            passes::scene::shadowRays(sceneView, cameraWork, [&] { p.rays->encode(cmd); });
             shading(true);
             break;
         case fo::points:

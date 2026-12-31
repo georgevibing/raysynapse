@@ -43,6 +43,17 @@ void contactShadows(View& view, mixed::Recording& work, mixed::ContactPass<typen
     });
 }
 
+// The shade of the sun and of lamps by rays from the depth, in the same buffer, where the card traces. `trace` records them.
+template<RunsEffects View, class Trace>
+void shadowRays(View& view, mixed::Recording& work, Trace&& trace) {
+    work.sample(view.inputs(), mixed::Reader::rays, [&] {
+        auto recorder = view.recorder();
+        recorder.begin("Shadow rays");
+        trace();
+        recorder.end();
+    });
+}
+
 // The light of the probes at points on the depth, in the same buffer.
 template<RunsEffects View>
 void lightPoints(View& view, mixed::Recording& work, lighting::PointPass<typename View::Gpu>& points, const detail::PointFrame& frame,

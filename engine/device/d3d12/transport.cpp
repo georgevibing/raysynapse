@@ -2631,13 +2631,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             case fo::rays:
                 shading(false);
-                {
-                    const TimedPass pass(list, "Shadow rays");
-                    cameraWork.sample(cameraInputs(), mx::Reader::rays, [&] {
-                        rayShadows.record(context, list, outputSlot, flightIndex, depth, *localData().Get(), geometry, active, *rayBatch, rayPlan);
-                    });
-                    shared().taken().tables = true; // They have a heap of their own.
-                }
+                passes::scene::shadowRays(sceneView, cameraWork, [&] {
+                    rayShadows.record(context, list, outputSlot, flightIndex, depth, *localData().Get(), geometry, active, *rayBatch, rayPlan);
+                });
+                shared().taken().tables = true; // They have a heap of their own.
                 shading(true);
                 break;
             case fo::points: {
