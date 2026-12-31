@@ -1413,15 +1413,18 @@ function diffuse(load) {
     if (darker < 70) throw new Error(`${traced.path} only ${darker} pixels of probe contact shade`);
   }
   // A sunlit red shelf that no camera sees lights the wall around x=122, not around x=262. Both have the same blue light
-  // of the sky, so their difference is that of the shelf. Then a closed layer of clouds lies over it. The grid on surfaces
-  // sends few rays from each of its cells, so it may miss more of the shelf than the probes.
-  get('cloud-off');
+  // of the sky, so their difference is that of the shelf. The grid on surfaces sends few rays from each of its cells, so it
+  // may miss more of the shelf than the probes. Then clouds lie over it. A closed layer lets no sun through. The probes keep
+  // the light of the sky on the shelf, which the grid never has. A thin layer leaves the grid a part of the sun.
   const red = image => patch(image, 122) - patch(image, 262);
-  for (const [name, least, left] of [['probes', 35, 3], ['shared', 20, 1]]) {
-    const open = get('sun-' + name), clear = red(open), image = get('cloud-' + name), under = red(image);
-    if (clear < least) throw new Error(`${open.path} expected red light of the sunlit shelf, got ${clear}`);
-    if (under > clear / 3 || under < left)
-      throw new Error(`${image.path} clouds must leave a little of the bounced sun, got ${under} of ${clear}`);
+  const lit = {probes: red(get('sun-probes')), shared: red(get('sun-shared'))};
+  for (const [name, least] of [['probes', 35], ['shared', 20]])
+    if (lit[name] < least) throw new Error(`diffuse-sun-${name}.png expected red light of the sunlit shelf, got ${lit[name]}`);
+  for (const name of ['cloud-off', 'thin-off']) get(name);
+  for (const [name, least, most] of [['cloud-probes', 3, lit.probes / 3], ['cloud-shared', -1, 1], ['thin-shared', 2, lit.shared / 3]]) {
+    const image = get(name), under = red(image);
+    if (under < least || under > most)
+      throw new Error(`${image.path} expected red light of ${least} to ${most} under clouds, got ${under}`);
   }
   // The card again, at every pixel and at the light points of a larger view.
   for (const [name, control, scale] of [['cloud-contact', 'cloud-control', 1], ['cloud-points', 'cloud-points-off', 2]]) {
