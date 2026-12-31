@@ -9,8 +9,9 @@ import { createRequire } from 'node:module';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   saltShaderGroup, isBlockingUpscaleCall, isUpscaleMemoryCall,
-  measureGaps, checkSessionReport,
+  measureGaps, checkSessionReport, ownMessages,
 } from './switch-checks.mjs';
+import { PREPARATION, preparationWait } from './preparation.mjs';
 
 const root = resolve(import.meta.dirname, '../../..');
 const args = process.argv.slice(2);
@@ -20,16 +21,22 @@ const options = {
   out: 'out/upscaling-g/switch',
   tier: 'medium',
   cold: '1',
+  part: 'all',
 };
 for (let i = 0; i < args.length; ++i) {
   const key = args[i].replace(/^--/, '');
   if (!(key in options) || !args[i + 1]) {
-    throw Error('Usage: switch.mjs [--player folder] [--absent folder] [--out folder] [--tier low|medium|high] [--cold n]');
+    throw Error('Usage: switch.mjs [--player folder] [--absent folder] [--out folder] [--tier low|medium|high] [--cold n] [--part all|start|later|first]');
   }
   options[key] = args[++i];
 }
 const coldBase = Number(options.cold);
 assert.ok(Number.isInteger(coldBase) && coldBase >= 0, '--cold must be a non-negative integer');
+// Each part opens a page of its own. Together they are the whole check.
+const switches = { all: 6, start: 1, later: 5, first: 0 }[options.part];
+assert.ok(switches !== undefined, `Unknown --part ${options.part}`);
+assert.ok(options.part !== 'first' || options.absent, '--part first compares with --absent');
+const runs = (name) => options.part === 'all' || options.part === name;
 const playerDir = resolve(root, options.player);
 const absentDir = options.absent ? resolve(root, options.absent) : '';
 const outDir = resolve(root, options.out);
@@ -82,11 +89,13 @@ function killBrowser() {
   if (process.platform === 'win32') spawnSync('taskkill.exe', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 2000, windowsHide: true });
   else { try { process.kill(-pid, 'SIGKILL'); } catch { try { process.kill(pid, 'SIGKILL'); } catch {} } }
 }
+// 120 s for the switches and their pictures, and the longest wait for a page that builds everything anew.
+const hardSeconds = 120 + PREPARATION.mostMs / 1000;
 const hard = setTimeout(() => {
-  say('CHECK FAIL: 120-second switch test deadline');
+  say(`CHECK FAIL: ${hardSeconds}-second switch test deadline`);
   killBrowser(); server.closeAllConnections(); server.close();
   process.exit(1);
-}, 120000);
+}, hardSeconds * 1000);
 
 async function openStarter(kind, salt) {
   currentSalt = salt;
@@ -210,19 +219,21 @@ async function runSwitch(page, {
 
 // A second is steady once the background queue is empty: every program asked for has arrived and
 // none followed for 750 ms. The queue also builds the ordinary scene's spare programs, so its end is
-// waited for, up to 10 s, and its length is reported. A queue that never ends fails the check.
+// waited for as preparation.mjs describes, and its length is reported. It is no limit of its own.
 async function steadyCreatesAfter(page, ms = 1000) {
-  const start = await page.evaluate(() => performance.now());
-  await page.waitForFunction(() => {
+  const wait = preparationWait();
+  let waitedMs;
+  while ((waitedMs = wait(await page.evaluate(() => {
     const made = window.calls.filter((c) => /^create(?:ShaderModule|(?:Render|Compute)Pipeline)/.test(c.k));
-    return made.every((c) => !c.k.endsWith('Async') || c.done !== undefined) &&
-      performance.now() - Math.max(0, ...made.map((c) => c.at + (c.done > 0 ? c.done : 0))) > 750;
-  }, null, { timeout: 10000 }).catch(() => { throw Error('programs were still arriving 10 s after FSR drew'); });
+    const open = made.filter((c) => c.k.endsWith('Async') && c.done === undefined), now = performance.now();
+    const latest = Math.max(0, ...made.map((c) => c.at + (c.done > 0 ? c.done : 0)));
+    return { now, asked: made.length, open: open.map((c) => c.label), quiet: !open.length && now - latest > 750 };
+  }))) === undefined) await page.waitForTimeout(100);
   const since = await page.evaluate(() => performance.now());
   await page.waitForTimeout(ms);
   const names = await page.evaluate((from) => window.calls.filter((c) =>
     c.at >= from && /^create(?:ShaderModule|(?:Render|Compute)Pipeline)/.test(c.k)).map((c) => `${c.k} ${c.label}`), since);
-  return { names, waitedMs: +(since - start).toFixed(1) };
+  return { names, waitedMs: +waitedMs.toFixed(1) };
 }
 // The first picture with upscaling prepared and without it, in turn and after one unmeasured start
 // each, so that neither side gains from what the browser learned during the other.
@@ -235,6 +246,58 @@ async function firstPictures(rounds = 7) {
   }
   const middle = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
   return { prepared: middle(times.player), absent: middle(times.absent), times };
+}
+
+async function switchAtOnce() {
+  const { page, messages, firstPictureMs } = await openStarter('player', coldBase);
+  const firstPictureAtMs = await page.evaluate(() => performance.now());
+  const preparedOff = (await page.evaluate(() => window.calls)).filter(isUpscaleMemoryCall).length;
+  const steps = [await runSwitch(page, {
+    name: 'cold-0s-off-to-quality', mode: 2, technique: 3, ready: false,
+    expectActive: 'Built-in FSR 3.1', expectMode: 'Quality',
+    allowedActives: ['Off', 'Built-in FSR 3.1'], disallowHeld: true,
+  })];
+  const coldReadyAfterFirstMs = +(await page.evaluate(() => performance.now()) - firstPictureAtMs - 250).toFixed(1);
+  const steady = await steadyCreatesAfter(page, 1000);
+  const blocking = (await page.evaluate(() => window.calls)).filter(isBlockingUpscaleCall).length;
+  await page.close();
+  return { firstPictureMs, preparedOff, steps, coldReadyAfterFirstMs, steady, blocking, messages };
+}
+
+async function switchLater() {
+  const { page, messages } = await openStarter('player', coldBase ? coldBase + 1 : 0);
+  await page.waitForTimeout(8000);
+  const preparedOff = (await page.evaluate(() => window.calls)).filter(isUpscaleMemoryCall).length;
+  const steps = [];
+  steps.push(await runSwitch(page, {
+    name: 'cold-8s-off-to-quality', mode: 2, technique: 3, ready: true,
+    expectActive: 'Built-in FSR 3.1', expectMode: 'Quality',
+    allowedActives: ['Off', 'Built-in FSR 3.1'],
+  }));
+  const steady = await steadyCreatesAfter(page, 1000);
+  steps.push(await runSwitch(page, {
+    name: 'ready-quality-to-performance', mode: 4, technique: 3, ready: true,
+    expectActive: 'Built-in FSR 3.1', expectMode: 'Performance', expectWidthMax: 840,
+    allowedActives: ['Built-in FSR 3.1'],
+  }));
+  steps.push(await runSwitch(page, {
+    name: 'ready-performance-to-off', mode: 0, technique: 0, ready: true,
+    expectActive: 'Off', expectMode: 'Off',
+    allowedActives: ['Built-in FSR 3.1', 'Off'],
+  }));
+  steps.push(await runSwitch(page, {
+    name: 'ready-off-to-temporal', mode: 2, technique: 4, ready: true,
+    expectActive: 'Temporal reconstruction', expectMode: 'Quality',
+    allowedActives: ['Off', 'Temporal reconstruction'],
+  }));
+  steps.push(await runSwitch(page, {
+    name: 'ready-temporal-to-quality', mode: 2, technique: 3, ready: true,
+    expectActive: 'Built-in FSR 3.1', expectMode: 'Quality',
+    allowedActives: ['Temporal reconstruction', 'Built-in FSR 3.1'],
+  }));
+  const blocking = (await page.evaluate(() => window.calls)).filter(isBlockingUpscaleCall).length;
+  await page.close();
+  return { preparedOff, steps, steady, blocking, messages };
 }
 
 try {
@@ -250,77 +313,34 @@ try {
   browser = await chromium.connect(browserServer.wsEndpoint(), { timeout: 10000 });
 
   // 1. Cold shaders, Off -> Quality after 0 s.
-  const cold0 = await openStarter('player', coldBase);
-  const firstPictureAtMs = await cold0.page.evaluate(() => performance.now());
-  const offAllocs0 = await cold0.page.evaluate(() => window.calls);
-  const preparedOffAllocs0 = offAllocs0.filter(isUpscaleMemoryCall).length;
-  const step0 = await runSwitch(cold0.page, {
-    name: 'cold-0s-off-to-quality', mode: 2, technique: 3, ready: false,
-    expectActive: 'Built-in FSR 3.1', expectMode: 'Quality',
-    allowedActives: ['Off', 'Built-in FSR 3.1'], disallowHeld: true,
-  });
-  const coldReadyAfterFirstMs = +(await cold0.page.evaluate(() => performance.now()) - firstPictureAtMs - 250).toFixed(1);
-  const steady0 = await steadyCreatesAfter(cold0.page, 1000);
-  const calls0 = await cold0.page.evaluate(() => window.calls);
-  const blocking0 = calls0.filter(isBlockingUpscaleCall).length;
-  await cold0.page.close();
+  const start = runs('start') ? await switchAtOnce() : null;
 
   // 2. Cold shaders, Off -> Quality after 8 s, then Quality -> Performance -> Off -> Temporal -> Quality.
-  const cold8 = await openStarter('player', coldBase ? coldBase + 1 : 0);
-  await cold8.page.waitForTimeout(8000);
-  const offAllocs8 = await cold8.page.evaluate(() => window.calls);
-  const preparedOffAllocs8 = offAllocs8.filter(isUpscaleMemoryCall).length;
-  const steps8 = [];
-  steps8.push(await runSwitch(cold8.page, {
-    name: 'cold-8s-off-to-quality', mode: 2, technique: 3, ready: true,
-    expectActive: 'Built-in FSR 3.1', expectMode: 'Quality',
-    allowedActives: ['Off', 'Built-in FSR 3.1'],
-  }));
-  const steady8 = await steadyCreatesAfter(cold8.page, 1000);
-  steps8.push(await runSwitch(cold8.page, {
-    name: 'ready-quality-to-performance', mode: 4, technique: 3, ready: true,
-    expectActive: 'Built-in FSR 3.1', expectMode: 'Performance', expectWidthMax: 840,
-    allowedActives: ['Built-in FSR 3.1'],
-  }));
-  steps8.push(await runSwitch(cold8.page, {
-    name: 'ready-performance-to-off', mode: 0, technique: 0, ready: true,
-    expectActive: 'Off', expectMode: 'Off',
-    allowedActives: ['Built-in FSR 3.1', 'Off'],
-  }));
-  steps8.push(await runSwitch(cold8.page, {
-    name: 'ready-off-to-temporal', mode: 2, technique: 4, ready: true,
-    expectActive: 'Temporal reconstruction', expectMode: 'Quality',
-    allowedActives: ['Off', 'Temporal reconstruction'],
-  }));
-  steps8.push(await runSwitch(cold8.page, {
-    name: 'ready-temporal-to-quality', mode: 2, technique: 3, ready: true,
-    expectActive: 'Built-in FSR 3.1', expectMode: 'Quality',
-    allowedActives: ['Temporal reconstruction', 'Built-in FSR 3.1'],
-  }));
-  const calls8 = await cold8.page.evaluate(() => window.calls);
-  const blocking8 = calls8.filter(isBlockingUpscaleCall).length;
-  await cold8.page.close();
+  const later = runs('later') ? await switchLater() : null;
 
   // 3. Optional absent comparison for cold first picture.
-  const first = absentDir ? await firstPictures() : null;
+  const first = absentDir && runs('first') ? await firstPictures() : null;
 
+  const sessions = [start, later].filter(Boolean), sum = (key) => sessions.reduce((all, session) => all + session[key], 0);
   const report = {
     tier: options.tier,
+    part: options.part,
     coldBase,
-    blockingUpscaleCreates: blocking0 + blocking8,
-    preparedOffFsrAllocations: preparedOffAllocs0 + preparedOffAllocs8,
-    steadyCreates: Math.max(steady0.names.length, steady8.names.length),
-    steadyNames: [...steady0.names, ...steady8.names],
-    backgroundMs: [steady0.waitedMs, steady8.waitedMs],
-    coldReadyAfterFirstMs,
-    firstPicturePreparedMs: first?.prepared ?? cold0.firstPictureMs,
+    blockingUpscaleCreates: sum('blocking'),
+    preparedOffFsrAllocations: sum('preparedOff'),
+    steadyCreates: Math.max(0, ...sessions.map(({ steady }) => steady.names.length)),
+    steadyNames: sessions.flatMap(({ steady }) => steady.names),
+    backgroundMs: sessions.map(({ steady }) => steady.waitedMs),
+    coldReadyAfterFirstMs: start?.coldReadyAfterFirstMs ?? null,
+    firstPicturePreparedMs: first?.prepared ?? start?.firstPictureMs ?? null,
     firstPictureAbsentMs: first?.absent ?? null,
     firstPictures: first?.times,
-    steps: [step0, ...steps8],
-    messages: [...cold0.messages, ...cold8.messages],
+    steps: sessions.flatMap(({ steps }) => steps),
+    messages: ownMessages(sessions.flatMap(({ messages }) => messages)),
   };
   writeFileSync(join(outDir, 'switch.json'), JSON.stringify(report, null, 2));
   say(JSON.stringify(report, null, 2));
+  assert.equal(report.steps.length, switches, `switches in part ${options.part}`);
   assert.deepEqual(report.messages, [], `browser errors/warnings: ${report.messages.join(' | ')}`);
   checkSessionReport(report);
   say('CHECK PASS: live upscaling switch limits');

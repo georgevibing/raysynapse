@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import * as checks from './diagnostic-checks.mjs';
+import {PREPARATION,preparationWait} from './preparation.mjs';
 
 const root = resolve(import.meta.dirname, '../../..');
 const args = process.argv.slice(2), options = { player: 'out/upscaling-diagnostic/player', current: 'out/starter-web/player', base: 'out/base/starter-player', out: 'out/upscaling-1d/browser', part: 'all', effect: '' };
@@ -16,12 +17,13 @@ for (let at=0; at<args.length; ++at) {
   if(!(key in options) || !args[at+1]) throw Error('Usage: diagnostic.mjs [--player folder] [--current folder] [--base folder] [--out folder] [--part all|absent|off|sizes|faults|samples|effects] [--effect name,name]');
   options[key]=args[++at];
 }
-// Parts do not depend on each other. Each one ends in well under a minute; run them one at a time, one of them measures.
+// Parts do not depend on each other. Run them one at a time, one of them measures. Each works for well under a
+// minute; absent also waits until its two starters have built every program.
 const part=options.part;delete options.part;
 const wantedEffects=options.effect;delete options.effect;
 if(!['all','absent','off','sizes','faults','samples','effects'].includes(part)) throw Error('Unknown --part '+part);
 const runs=(...names)=>part==='all' || names.includes(part);
-const workSeconds=part==='all'?80:40,hardSeconds=workSeconds+6;
+const workSeconds=(part==='all'?80:40)+(runs('absent')?PREPARATION.mostMs/1000:0),hardSeconds=workSeconds+6;
 for(const key of Object.keys(options)) options[key]=resolve(root,options[key]);
 const inside=relative(join(root,'out'),options.out);
 assert.ok(!isAbsolute(inside) && inside!=='..' && !inside.startsWith(`..${sep}`),'output must be under out/');
@@ -106,6 +108,7 @@ function instrument() {
   window.keepPicture=()=>{const source=document.querySelector('canvas'),copy=window.picture||=document.createElement('canvas');
     copy.width=source.width;copy.height=source.height;copy.getContext('2d',{willReadFrequently:true}).drawImage(source,0,0);};
   window.compiling=0; // Programs that the browser still builds in the background. The next ones start when these end.
+  window.building=new Map(); // Their names.
   const shader=GPUDevice.prototype.createShaderModule;
   GPUDevice.prototype.createShaderModule=function(desc){++seen.compilations;seen.shaders.push(desc.code);
     const module=shader.call(this,desc);shaderKinds.set(module,/texture_(?:depth_)?multisampled_2d/.test(desc.code));return module;};
@@ -115,7 +118,8 @@ function instrument() {
       window.pipelineKinds.push({method,label:desc.label||'',samples:desc.multisample?.count||1,
         readsMultisampled:!!(shaderKinds.get(desc.fragment?.module)||shaderKinds.get(desc.compute?.module))});
       const made=original.apply(this,args);
-      if(made?.finally){++window.compiling;const done=()=>{--window.compiling;};made.then(done,done);}
+      if(made?.finally){++window.compiling;window.building.set(made,desc.label||desc.fragment?.module?.label||desc.compute?.module?.label||'');
+        const done=()=>{--window.compiling;window.building.delete(made);};made.then(done,done);}
       return made;};
   }
   for(const Type of [GPURenderPassEncoder,GPURenderBundleEncoder]) for(const method of ['draw','drawIndexed','drawIndirect','drawIndexedIndirect']) {
@@ -189,20 +193,25 @@ async function starter(kind) {
     }
     const proof=await page.evaluate(()=>({proof:window.proof,errors:window.gpuErrors,state:JSON.parse(window.runtime.UTF8ToString(window.runtime._stateGame()))}));
     assert.deepEqual(proof.errors,[],`${kind} graphics errors`);
-    // Short programs compile in the background over any number of frames. Count them once
-    // nothing has started for 30 frames; the numbers above stay those of the 40 frames.
-    const settled=await page.evaluate(async()=>{const m=window.runtime;let quiet=0,known=window.proof.compilations;
-      for(let more=0;more<1500&&quiet<30;++more){
-        if(!m._stepScriptGame(0,1920,1080,0,0,0,0,1,0))throw Error(m.UTF8ToString(m._gameFailure()));
-        await window.device.queue.onSubmittedWorkDone();await new Promise(done=>setTimeout(done,2));
-        quiet=window.proof.compilations===known&&!window.compiling?quiet+1:0;known=window.proof.compilations;
-      }
-      return {quiet,compilations:known,pipelines:window.proof.pipelines,shaders:window.proof.shaders};});
-    assert.equal(settled.quiet,30,`${kind} finished compiling`);
+    say(`PREPARED ${kind} in ${Math.round(await prepared(page))} ms after 40 frames`);
+    const settled=await page.evaluate(()=>window.proof);
     Object.assign(proof.proof,{compilations:settled.compilations,pipelines:settled.pipelines.sort(),shaders:settled.shaders});
     proof.proof.shaders=proof.proof.shaders.map(digest).sort();
     return {pictures,requests:requests.filter(url=>url!==`/${kind}/`).sort(),proof:proof.proof};
   } finally {await page.close();}
+}
+// Programs compile in the background over any number of frames. Count them once 30 frames in a row
+// asked for none and waited for none; the numbers of the 40 frames stay as they were.
+async function prepared(page) {
+  const wait=preparationWait();let waited;
+  while((waited=wait(await page.evaluate(async()=>{const m=window.runtime,known=window.proof.compilations;let quiet=!window.compiling;
+    for(let frame=0;frame<30;++frame){
+      if(!m._stepScriptGame(0,1920,1080,0,0,0,0,1,0))throw Error(m.UTF8ToString(m._gameFailure()));
+      await window.device.queue.onSubmittedWorkDone();await new Promise(done=>setTimeout(done,2));
+      quiet&&=window.proof.compilations===known&&!window.compiling;
+    }
+    return {now:performance.now(),asked:window.proof.compilations,open:[...window.building.values()],quiet};})))===undefined);
+  return waited;
 }
 async function diagnostic(wide=false,only=null,faults=!wide) {
   const {page,requests,adapter}=await openPage('player',wide);
@@ -472,15 +481,25 @@ async function faultFrame(page,frame) {
     return {frame,...JSON.parse(m.UTF8ToString(m._diagnosticReport()))};
   },frame);
 }
+// Draws until a frame shows what is asked, for at most this number of frames in a row without a program
+// open. A page may still have to build the programs behind the answer.
+async function within(page,first,frames,done,what) {
+  const wait=preparationWait();let known,row;
+  for(let n=0,idle=0;idle<frames;++n){
+    if(done(row=await faultFrame(page,first+Math.min(n,frames-1))))return row;
+    const seen=await page.evaluate(()=>({now:performance.now(),asked:window.proof.compilations,open:[...window.building.values()]}));
+    idle=seen.open.length||seen.asked!==known?0:idle+1;known=seen.asked;wait({...seen,quiet:idle>0});
+  }
+  throw Error(`${what}: ${JSON.stringify(row.state)}`);
+}
 async function recoverFsr(page,first) {
   await page.evaluate(()=>{const m=window.runtime;
     if(!m._diagnosticFsrMode(0))throw Error(m.UTF8ToString(m._diagnosticError()));});
   await faultFrame(page,first);
   await page.evaluate(()=>{const m=window.runtime;
     if(!m._diagnosticFsrMode(2))throw Error(m.UTF8ToString(m._diagnosticError()));});
-  for(let n=1;n<=60;++n){const row=await faultFrame(page,first+n);
-    if(!row.state.preparing && row.state.active==='fsr31'){checks.active(row,2,'fault recovery');return row;}}
-  throw Error('FSR did not recover after the refused request');
+  const row=await within(page,first+1,60,row=>!row.state.preparing && row.state.active==='fsr31','FSR recovers after the refused request');
+  checks.active(row,2,'fault recovery');return row;
 }
 async function memoryRefusal(page) {
   await page.evaluate(()=>{const m=window.runtime;
@@ -550,10 +569,8 @@ async function limitsRefusal() {
     assert.equal(adapter.maxStorageBufferBindingSize,4*1024*1024,'device reports the lower buffer limit');
     await page.evaluate(()=>{const m=window.runtime;
       if(!m._diagnosticBegin(1)||!m._diagnosticFsrMode(1))throw Error(m.UTF8ToString(m._diagnosticError()));});
-    let refusal;
-    for(let n=0;n<80;++n){const row=await faultFrame(page,n);
-      if(!row.state.preparing && row.state.reason==='limits' && row.state.outputWidth){refusal=row;break;}}
-    assert.ok(refusal,'native FSR exceeds the reported 4 MiB buffer binding limit');
+    const refusal=await within(page,0,80,row=>!row.state.preparing && row.state.reason==='limits' && row.state.outputWidth,
+      'native FSR exceeds the reported 4 MiB buffer binding limit');
     checks.refused(refusal,'limits','forced device limit');
     assert.match(refusal.state.detail,/maxStorageBufferBindingSize/,'detail names the binding limit');
     assert.match(refusal.state.detail,/4194304/,'detail reports the enabled four MiB');

@@ -11,6 +11,10 @@ export const LIMITS = Object.freeze({
   maxFirstPictureRatio: 1.05,
 });
 
+// Chromium on Windows says this about every page that names a power preference, as the player does. It is no fault of the page.
+const ALWAYS = /^The powerPreference option is currently ignored when calling requestAdapter\(\) on Windows\. See https:\/\/crbug\.com\/369219127$/;
+export const ownMessages = (messages) => messages.filter((text) => !ALWAYS.test(text));
+
 export function saltShaderGroup(text, salt) {
   if (!salt) return { text, salted: 0, total: 0 };
   const data = JSON.parse(text);

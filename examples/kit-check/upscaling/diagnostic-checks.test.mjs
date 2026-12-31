@@ -2,11 +2,23 @@
 // CPU-only negative controls for deferred target/profile assertions.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { targetSettled, retainedPicture, skippedTarget, fsrAllocationRefusal, targetAllocationRefusal, cameraAllocationRefusal, restingRefusal } from './diagnostic-checks.mjs';
+import { absent, targetSettled, retainedPicture, skippedTarget, fsrAllocationRefusal, targetAllocationRefusal, cameraAllocationRefusal, restingRefusal } from './diagnostic-checks.mjs';
 
 const state=(mode=2)=>({requestedMode:mode,active:mode?'fsr31':'off',sceneSamples:mode?1:4,requestedSamples:4,
   preparing:false,heldLastPicture:false,outputWidth:320,outputHeight:320,historyFrames:5});
 const frame=(mode=2)=>({state:state(mode),target:state(mode),rasterSamples:mode?1:4,picture:'window',targetPicture:'target'});
+
+test('the absent option names what it changes',()=>{
+  const starter=()=>({pictures:Array.from({length:40},(_,i)=>[i+1,'picture']),requests:['/game.js'],
+    proof:{shaders:['a'],pipelines:['p'],draws:80,frames:Array(40).fill({draws:2,bytes:9})}});
+  absent(starter(),starter());
+  const changed=starter();changed.pictures[39]=[40,'other'];changed.proof.draws=81;
+  assert.throws(()=>absent(changed,starter()),/changes pictures, draws/);
+  const texts=starter();texts.proof.shaders=['b'];
+  assert.throws(()=>absent(texts,starter()),/changes shaders/);
+  const fetches=starter();fetches.requests.push('/upscaling/shaders.json');
+  assert.throws(()=>absent(fetches,fetches),/no optional shader group/);
+});
 
 test('target/profile completion requires both views, correct size and settled off state',()=>{
   targetSettled(frame(),2,320);targetSettled(frame(0),0,320);

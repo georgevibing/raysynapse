@@ -147,7 +147,7 @@ Before the change the same switch stopped the game for 3,316 ms at Medium and 2,
 
 **Missed:** the change may add 1,500 gzip bytes to the renderer and adds 2,993 (`577ce685` against the same commit with the change, Node gzip level 9). The number is the author's own and does not block the feature.
 
-Run the [switch check](../../examples/kit-check/upscaling/README.md#live-switch-check) to repeat this. A steady second begins when the background queue is empty, because the queue also builds spare programs of the ordinary scene. Windows creates its programs with the Pipeline; its switches have not been timed.
+Run the [switch check](../../examples/kit-check/upscaling/README.md#live-switch-check) to repeat this. A steady second begins when the background queue is empty, because the queue also builds spare programs of the ordinary scene. Chromium on Windows needs [one to two minutes](../../examples/kit-check/upscaling/README.md#wait-for-the-programs-of-a-page) for that. Windows creates its programs with the Pipeline; its switches have not been timed.
 
 ## Game runtime lock
 

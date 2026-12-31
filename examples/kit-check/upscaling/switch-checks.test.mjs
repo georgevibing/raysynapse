@@ -4,8 +4,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   saltShaderGroup, isBlockingUpscaleCall, isUpscaleMemoryCall,
-  measureGaps, checkNoThirdTechnique, checkSessionReport,
+  measureGaps, checkNoThirdTechnique, checkSessionReport, ownMessages,
 } from './switch-checks.mjs';
+
+test('only the note that Chromium gives on Windows is left out of the messages', () => {
+  const note = 'The powerPreference option is currently ignored when calling requestAdapter() on Windows. See https://crbug.com/369219127';
+  const others = ['The powerPreference option is unknown', note + ' and more', 'Error: ' + note, 'WebGPU: device lost', ''];
+  assert.deepEqual(ownMessages([note, ...others, note]), others);
+});
 
 test('saltShaderGroup salts both format-1 and format-2 upscaling shader packs', () => {
   const f1 = JSON.stringify({ format: 1, notice: 'n', files: { 'fsr31-clear-wide.wgsl': 'let a = 1.0f;\nlet b = 0.5f;' } });

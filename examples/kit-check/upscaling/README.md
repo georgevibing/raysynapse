@@ -68,7 +68,7 @@ node examples/kit-check/upscaling/diagnostic.mjs --current out/starter-web/playe
 
 Supply the same offline dependency overrides and Emscripten cache as the ordinary starter build. The current starter must be built from its unchanged entry point; the preserved base must be built from `a98f8249` using the same toolchain and flags. No step downloads a browser. `PLAYWRIGHT_PATH` may name the existing Playwright installation.
 
-With `--part absent`, `off`, `sizes`, `faults` or `samples` the command runs one independent part with a 40-second work deadline and a 46-second hard deadline, including cleanup. Run them one at a time, because one measures. The complete command retains its 80-second work deadline and 86-second hard deadline. It compares all 40 base/current absent-option pictures and observes shader source texts, fetches, GPU allocation descriptors, memory and draw calls. It then draws 40 slow-camera frames at 1920×1080 per mode, reports state and per-pass GPU time, and saves PNGs of frames 1, 8 and 40. Preparation ends after 30 frames with no new programs. Frames 8–40 reject shader compilation and GPU image/buffer allocations. Missing GPU timestamps fail the timing check.
+With `--part absent`, `off`, `sizes`, `faults` or `samples` the command runs one independent part with a 40-second work deadline and a 46-second hard deadline, including cleanup. Run them one at a time, because one measures. The complete command has an 80-second work deadline and an 86-second hard deadline. `absent` and the complete command get up to four minutes more for [the programs of the page](#wait-for-the-programs-of-a-page). It compares all 40 base/current absent-option pictures and observes shader source texts, fetches, GPU allocation descriptors, memory and draw calls. It then draws 40 slow-camera frames at 1920×1080 per mode, reports state and per-pass GPU time, and saves PNGs of frames 1, 8 and 40. Preparation ends after 30 frames with no new programs. Frames 8–40 reject shader compilation and GPU image/buffer allocations. Missing GPU timestamps fail the timing check.
 
 | Check | Required result |
 |---|---|
@@ -96,7 +96,19 @@ Measure shown-picture gaps, omitted frames, background preparation time and bloc
 node examples/kit-check/upscaling/switch.mjs --player out/starter-web/player --absent out/starter-plain/player --tier medium --cold 1
 ```
 
-`--absent` names the same starter built with `GAME_UPSCALING=OFF`; both are opened seven times in turn to compare the first picture. Without it that comparison is left out. Give `--cold` a number that was not used before. The command salts the optional shader group so the driver compiles unseen programs, tests Off to Quality after 0 s and 8 s, then switches Quality, Performance, Off, temporal reconstruction and back to Quality. Pure limit checks and negative controls run without a browser via `node --test examples/kit-check/upscaling/switch-checks.test.mjs`.
+`--absent` names the same starter built with `GAME_UPSCALING=OFF`; both are opened seven times in turn to compare the first picture. Without it that comparison is left out. `--part start` tests only the switch after 0 s, `--part later` the switch after 8 s with the four that follow, and `--part first` only the first pictures. The three together are the whole check. Give `--cold` a number that was not used before. The command salts the optional shader group so the driver compiles unseen programs, tests Off to Quality after 0 s and 8 s, then switches Quality, Performance, Off, temporal reconstruction and back to Quality. Pure limit checks and negative controls run without a browser via `node --test examples/kit-check/upscaling/switch-checks.test.mjs`.
+
+### Wait for the programs of a page
+
+`--part absent` and the switch check count programs, so they first wait until the page is quiet: no program is open and none is asked for. This is preparation. Every comparison follows it unchanged, and its length is printed but not judged. The wait fails when no program arrives for 60 seconds, or when programs still arrive after four minutes. It then names the open ones.
+
+The browser builds two programs at a time, also those that no picture needs yet. On an RTX 4090 with Chromium on Windows the starter asks for 103, and the largest 37 take 4 to 20 seconds each. In a new browser profile the last one arrives 70 to 80 seconds after the page opens, and after about 113 seconds if the driver has not seen the programs either. Plan this time on the card:
+
+| Command | Driver knows the programs | Cold driver, estimated |
+|---|---:|---:|
+| `diagnostic.mjs --part absent` | 1 min 45 s | 3 min |
+| `switch.mjs --part start` or `--part later` | 1 min 25 s | 2 min 15 s |
+| `switch.mjs` without `--absent` | 3 min | 4 min 30 s |
 
 ### Windows integration check
 

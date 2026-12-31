@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Pure assertions shared with CPU negative controls; no browser imports.
 import assert from 'node:assert/strict';
+import {isDeepStrictEqual} from 'node:util';
 
 export function active(row,mode,name) {
   if(mode<=0)return;
@@ -25,7 +26,8 @@ export function absent(current,base) {
   assert.equal(current.pictures.length,40,'current has 40 pictures');
   assert.ok(base.proof.shaders.length>0 && base.proof.frames.length===40,'base has actual shader/frame observations');
   assert.ok(!current.requests.some(url=>url.includes('/upscaling/')),'absent fetched no optional shader group');
-  assert.deepEqual(current,base,'Absent option changes pictures, shader texts/fetches, allocations, memory or draw calls');
+  const flat=({proof,...row})=>({...row,...proof}),differs=Object.keys(flat(base)).filter(key=>!isDeepStrictEqual(flat(base)[key],flat(current)[key]));
+  assert.deepEqual(current,base,`Absent option changes ${differs.join(', ')||'what is observed'}`);
 }
 
 export function offEquivalent(current,base,frames=40) {
