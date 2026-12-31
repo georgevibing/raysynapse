@@ -25,6 +25,9 @@ struct Recorded {
         bool written = false; // Holds content.
         std::string dirty{};  // The program that wrote it since the last order.
         bool kept = false;    // Holds content even if the list of this frame is abandoned.
+        std::uint64_t filled = 0, lasts = 0; // Bytes from the start that hold content, and with an abandoned list. For pieces.
+        // Whether the first bytes hold content.
+        [[nodiscard]] bool holds(std::uint64_t end) const { return written || end <= filled; }
     };
     struct Item {
         std::vector<Part> parts{1};
@@ -62,10 +65,27 @@ struct Recorded {
             for (auto& part : parts)
                 part.written = full;
         }
+        // Pieces go into a buffer. The rest of it can stay empty, but nothing between them.
+        [[nodiscard]] bool fill(std::span<const rhi::Piece<Recorded>> pieces) {
+            std::vector<std::pair<std::uint64_t, std::uint64_t>> spans;
+            for (const auto& piece : pieces)
+                if (piece.length())
+                    spans.emplace_back(piece.at, piece.at + piece.length());
+            std::ranges::sort(spans);
+            auto& part = parts[0];
+            auto end = part.written ? bytes : part.filled;
+            for (const auto& [from, to] : spans) {
+                if (from > end)
+                    return false;
+                end = std::max(end, to);
+            }
+            part.filled = end, part.written |= end == bytes;
+            return end != 0;
+        }
         // The processor did, or a list that was submitted.
         void keep() {
             for (auto& part : parts) {
-                part.kept = part.written;
+                part.kept = part.written, part.lasts = part.filled;
                 if (part.state == rhi::State::arguments) // For the draws of that frame alone.
                     part = {};
             }
@@ -298,6 +318,7 @@ struct Recorded {
         std::vector<std::string> parts; // Of all scopes.
         bool inside = false; // Of a scope.
         bool disjoint = false; // The dispatches of one program write apart, or with atomics.
+        bool apart = false;    // Those of all programs do.
 
         void copy(const Source& from, const Buffer& to, std::uint64_t bytes) {
             auto& give = world.items.at(from.id);
@@ -328,16 +349,15 @@ struct Recorded {
                     world.require(piece.from->id != to.id && piece.from->at % 4 == 0 && size <= piece.from->bytes, "A piece reads what its source does not have");
                     if (piece.from->id > 0) {
                         auto& give = world.items.at(piece.from->id);
-                        settled(give, 0);
+                        settled(give, 0, piece.from->at + size);
                         world.require(piece.from->at + size <= give.bytes, "A piece reads what its source does not have");
                         world.use(give);
                     }
                     next.reads.push_back(piece.from->id);
                 }
-                take.parts[0].written |= size == take.bytes;
                 next.pieces.push_back(loaded(piece));
             }
-            world.require(take.parts[0].written, "Pieces leave a part of a buffer that nobody wrote");
+            world.require(take.fill(pieces), "Pieces leave a part of a buffer that nobody wrote");
             world.use(take), take.cleared = never;
             work.push_back(std::move(next));
         }
@@ -368,7 +388,10 @@ struct Recorded {
         }
         void copy(const Source& from, const Lent& to, std::span<const rhi::CopyRegion> regions) {
             auto& give = world.items.at(from.id);
-            settled(give, 0);
+            std::uint64_t end = 0;
+            for (const auto& region : regions)
+                end = std::max(end, from.at + region.source + region.bytes);
+            settled(give, 0, end);
             const auto loan = loans.find(to.source.id);
             world.require(loan != loans.end() && loan->second.written && loan->second.state == rhi::State::write && dirty[to.source.id].empty(),
                           "A copy goes into what the effect did not borrow, or before the writes there are over");
@@ -466,7 +489,8 @@ struct Recorded {
                 item.opened = world.frame;
                 for (auto& part : item.of(change.level)) {
                     world.require((change.from == rhi::State::none ? rhi::State::read : change.from) == part.state, "A change starts from another state");
-                    part = {change.to, change.from != rhi::State::none && part.written, {}, part.kept};
+                    const bool stays = change.from != rhi::State::none;
+                    part = {change.to, stays && part.written, {}, part.kept, stays ? part.filled : 0, part.lasts};
                 }
             }
         }
@@ -551,10 +575,10 @@ struct Recorded {
 
       private:
         // What a copy uses rests, holds something and is not written by the work before it.
-        void settled(Item& item, unsigned level) const {
+        void settled(Item& item, unsigned level, std::uint64_t end = ~0ull) const {
             auto& part = item.parts.at(level);
             world.require(!drawing() && item.alive && part.state == rhi::State::read && part.dirty.empty(), "A copy of what does not rest");
-            world.require(part.written, "A copy uses what nothing wrote");
+            world.require(part.holds(end), "A copy uses what nothing wrote");
         }
         void covers(const Item& item, const rhi::Copy::Place& at, const rhi::Copy& box, unsigned level) const {
             world.require(level < item.parts.size() && box.size.width && box.size.height && box.depth, "An empty copy, or a level that is not there");
@@ -644,18 +668,19 @@ struct Recorded {
                     const auto seen = held.subspan(source->at).first(std::min<std::uint64_t>(source->bytes, held.size() - source->at));
                     next.constants.assign(seen.begin(), seen.end());
                 }
-                use(*id++, (source++)->level, reads, writes, kernel.file);
+                use(*id++, *source++, reads, writes, kernel.file);
             }
             table.used = world.frame;
             work.push_back(std::move(next));
             return work.back();
         }
         void ordered(std::string& writer, bool writes, const std::string& program) const {
-            world.require(writer.empty() || (disjoint && writer == program), "A dispatch does not wait for the writes before it");
+            world.require(writer.empty() || apart || (disjoint && writer == program), "A dispatch does not wait for the writes before it");
             if (writes)
                 writer = program;
         }
-        void use(int id, unsigned level, bool reads, bool writes, const std::string& program) {
+        void use(int id, const Source& source, bool reads, bool writes, const std::string& program) {
+            const auto level = source.level;
             if (id < 0) { // Another part of the renderer orders what it only lends for reading.
                 const auto loan = loans.find(id);
                 world.require(!writes || (loan != loans.end() && loan->second.written), "An effect wrote what it did not borrow");
@@ -671,7 +696,7 @@ struct Recorded {
             world.require(!writes || level != rhi::everyLevel || item.parts.size() == 1, "A program stores into several levels at once");
             for (auto& part : item.of(level)) {
                 world.require(part.state == (writes ? rhi::State::write : rhi::State::read), "A resource is in the wrong state");
-                world.require(!reads || part.written, "A dispatch reads what nothing wrote");
+                world.require(!reads || part.written || (source.bytes != ~0ull && part.holds(source.at + source.bytes)), "A dispatch reads what nothing wrote");
                 ordered(part.dirty, writes, program);
                 part.written |= writes;
             }
@@ -827,11 +852,9 @@ struct Recorded {
                 (void)world->fits(item, piece);
             ++turnsWaited;
         });
-        for (const auto& piece : pieces) {
-            item.parts[0].written |= piece.length() == item.bytes;
+        for (const auto& piece : pieces)
             loads.push_back({to.id, Recorder::loaded(piece)});
-        }
-        world->require(item.parts[0].written, "Pieces leave a part of a buffer that nobody wrote");
+        world->require(item.fill(pieces), "Pieces leave a part of a buffer that nobody wrote");
         item.keep();
     }
     bool free(const Buffer& buffer) const {
@@ -968,7 +991,7 @@ struct Recorded {
             if (item.back == Item::recorded)
                 item.back = Item::free;
             for (auto& part : item.parts)
-                part = {.written = part.kept, .kept = part.kept};
+                part = {.written = part.kept, .kept = part.kept, .filled = part.lasts, .lasts = part.lasts};
         }
         if (world->idle == world->frame - 1) // After a wait nothing is left but this list, which never runs.
             ++world->idle;

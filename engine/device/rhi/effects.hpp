@@ -272,7 +272,8 @@ struct Piece {
         pack.call ? pack.call(pack.function, at, room) : void(std::ranges::copy(bytes, room.begin()));
     }
     [[nodiscard]] Piece part(std::uint64_t first, std::uint64_t count) const {
-        return {.at = at + first, .bytes = pack.call ? bytes : bytes.subspan(std::size_t(first), std::size_t(count)), .size = count, .pack = pack};
+        return pack.call ? Piece{.at = at + first, .size = count, .pack = pack}
+                         : Piece{.at = at + first, .bytes = bytes.subspan(std::size_t(first), std::size_t(count))};
     }
     [[nodiscard]] bool touches(const Piece& other) const { return at < other.at + other.length() && other.at < at + length(); }
     [[nodiscard]] bool holds(const Piece& other) const { return at <= other.at && other.at + other.length() <= at + length(); }

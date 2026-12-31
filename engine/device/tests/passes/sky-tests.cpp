@@ -820,11 +820,13 @@ void loadedBefore() {
         gpu.load(lost, std::array{Piece{.from = &from, .size = size}}, "Rows");
     }, "Only pieces of the processor");
     refused("half a row", [&] { gpu.load(lost, std::array{Piece{.size = size - 4, .pack = all.pack}}, "Rows"); }, "inside of a row");
-    refused("a hole", [&] { gpu.load(lost, std::array{Piece{.size = row, .pack = all.pack}}, "Rows"); }, "nobody wrote");
+    refused("a hole", [&] { next = row; gpu.load(lost, std::array{Piece{.at = row, .size = row, .pack = all.pack}}, "Rows"); }, "nobody wrote");
+    next = 0;
+    gpu.load(lost, std::array{Piece{.size = 2 * row, .pack = all.pack}}, "Rows"); // With room for more.
 
     const Recorded::Lent scene{.source = {.id = -4, .bytes = 1024}, .written = true}, closed{.source = {.id = -4, .bytes = 1024}};
     const auto from = gpu.source(made);
-    const auto copy = [&](const Recorded::Lent& to, std::vector<Region> regions) {
+    const auto copy = [&](const Recorded::Source& from, const Recorded::Lent& to, std::vector<Region> regions) {
         Recorded::Recorder recorder(gpu);
         const Recorded::Lent* loan[] = {&to};
         recorder.borrow(loan);
@@ -834,12 +836,15 @@ void loadedBefore() {
         return std::move(recorder.work.back());
     };
     const std::vector<Region> apart{{0, 64, 64}, {64, 256, 128}};
-    const auto work = copy(scene, apart);
+    const auto work = copy(from, scene, apart);
     check(work.reads == std::vector<int>{made.id} && work.writes == std::vector<int>{-4} && work.regions == apart, "A copy into the scene says something else");
-    refused("ranges that meet", [&] { (void)copy(scene, {{0, 64, 64}, {64, 124, 64}}); }, "meet");
-    refused("a range past the scene", [&] { (void)copy(scene, {{0, 1000, 64}}); }, "past its buffer");
-    refused("a range past its source", [&] { (void)copy(scene, {{size - 32, 0, 64}}); }, "past its buffer");
-    refused("a buffer that is lent for reading", [&] { (void)copy(closed, apart); }, "did not borrow");
+    const auto few = copy(gpu.source(lost), scene, {{0, 64, 2 * row}});
+    check(few.regions.size() == 1, "The first rows of a buffer do not count without the rest");
+    refused("rows that nobody wrote", [&] { (void)copy(gpu.source(lost), scene, {{row, 64, 2 * row}}); }, "nothing wrote");
+    refused("ranges that meet", [&] { (void)copy(from, scene, {{0, 64, 64}, {64, 124, 64}}); }, "meet");
+    refused("a range past the scene", [&] { (void)copy(from, scene, {{0, 1000, 64}}); }, "past its buffer");
+    refused("a range past its source", [&] { (void)copy(from, scene, {{size - 32, 0, 64}}); }, "past its buffer");
+    refused("a buffer that is lent for reading", [&] { (void)copy(from, closed, apart); }, "did not borrow");
     refused("two copies that nothing orders", [&] {
         Recorded::Recorder recorder(gpu);
         const Recorded::Lent* loan[] = {&scene};
