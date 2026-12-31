@@ -561,6 +561,10 @@ class EffectContext {
         counted = indirect(*context.gpu.Get(), D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, sizeof(D3D12_DISPATCH_ARGUMENTS));
     }
 
+    // Asks whether a submission is over. It stands before its first use, which newer compilers want of a type that they deduce.
+    [[nodiscard]] auto finished() const {
+        return [this](UINT64 serial) { return context.finished(serial); };
+    }
     // Before the first effect of a frame, with the frame whose submission has completed.
     void begin(unsigned flight) {
         current = flight;
@@ -986,9 +990,6 @@ class EffectContext {
             }
             to->done = true;
         });
-    }
-    [[nodiscard]] auto finished() const {
-        return [this](UINT64 serial) { return context.finished(serial); };
     }
     void collect() { retired.free(finished()); }
     // Images are in descriptor tables. Buffers go by address, so another buffer needs no descriptor.
