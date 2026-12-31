@@ -172,8 +172,8 @@ class DisplayPass {
             throw std::logic_error("The display was not opened for this view");
         const auto constants = gpu.write(view.frame, std::as_bytes(std::span(&shown, 1)), false);
         const auto bind = [&](const Step& step, const typename Gpu::Kernel& kernel) {
-            const std::array<Source, unsigned(Resource::count)> all{view.source, gpu.source(histogram), gpu.source(states),
-                                                                    view.glow};
+            const std::array all{view.source, gpu.source(histogram), gpu.source(states), view.glow};
+            static_assert(std::tuple_size_v<decltype(all)> == unsigned(Resource::count));
             std::array<Source, 1 + unsigned(Resource::count)> sources{};
             sources[0] = constants;
             std::ranges::transform(step.bound, sources.begin() + 1, [&](Resource one) { return all[unsigned(one)]; });
