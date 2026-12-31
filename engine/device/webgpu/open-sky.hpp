@@ -62,7 +62,7 @@ class OpenSkyPass final : public OpenSkyPart {
     }
     // No allocation on the exception path. The next view rebuilds the
     // scattering tables, atlas and cloud histories on the existing device.
-    void abandon() noexcept override { recovery.abandon(); }
+    void lost() noexcept override { recovery.abandon(); }
     void release(unsigned slot) override { tables.release(slot); }
 
     // What this frame of a view has to do. After it scale() is known, and encode() must follow.

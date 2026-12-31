@@ -278,9 +278,9 @@ test('the sky and the weather stay inside their blocks of constants', () => {
   assert.deepEqual(found, [], 'Declare the array as Rows<N>, see rows.slang');
 
   const device = fileURLToPath(new URL('../engine/device/d3d12', import.meta.url)); let buffers = 0;
-  for (const file of ['open-sky.hpp', 'effects.hpp', 'weather.hpp']) for (const [made] of readFileSync(join(device, file), 'utf8').matchAll(/context\.buffer\([^;]*[Cc]onstants[^;]*;/g))
+  for (const file of ['open-sky.hpp', 'effects.hpp']) for (const [made] of readFileSync(join(device, file), 'utf8').matchAll(/context\.buffer\([^;]*[Cc]onstants[^;]*;/g))
     assert.match(made, /CONSTANT_REACH/, file), ++buffers;
-  assert.equal(buffers, 3);
+  assert.equal(buffers, 1);
 });
 
 function checkResolveLoops(source) {

@@ -177,17 +177,14 @@ void cameraAir() {
     check(camera.work.drops.frame.ambient == glm::vec4(.5f, 1, 3.5f, 2) &&
           camera.work.drops.frame.around[3] == glm::vec4(1, 2, 3, 0), "lightning and environment exposure");
     const auto table = camera.layout(128, true);
-    const auto copy = weather::cloudCopy(table, detail::cloudShadowBytes + 64, table.bytes);
-    check(copy.source == 0 && copy.target == detail::fogSampleOffset + 128 + detail::airFarBytes &&
-          copy.bytes == detail::cloudShadowBytes, "cloud payload excludes native padding");
-    check(weather::uploads(table, true, true, false).heights.target == copy.target + copy.bytes,
+    const auto clouds = weather::cloudsAt(table);
+    check(clouds == detail::fogSampleOffset + 128 + detail::airFarBytes, "cloud shadow after the far air");
+    check(weather::uploads(table, true, true, false).heights.target == clouds + detail::cloudShadowBytes,
           "cloud copy ends at shelter");
     reject([&] { (void)camera.layout(0, true); });
     reject([&] { (void)camera.layout(127, true); });
     reject([&] { (void)camera.layout(8ull * UINT32_MAX, true); });
-    reject([&] { weather::cloudCopy(table, copy.bytes - 1, table.bytes); });
-    reject([&] { weather::cloudCopy(table, copy.bytes, table.bytes - 1); });
-    reject([&] { weather::cloudCopy(camera.layout(128, false), copy.bytes, table.bytes); });
+    reject([&] { (void)weather::cloudsAt(camera.layout(128, false)); });
     input.lit = false;
     const auto inspect = weather::prepare({}, medium, input, around);
     check(!inspect.clear && !inspect.fogged && inspect.work.misty && !inspect.work.medium.air.more.w,
@@ -296,7 +293,7 @@ void precipitation() {
 void abandonedAtmosphere() {
     struct Cache {
         unsigned invalidations = 0;
-        void abandon() noexcept { ++invalidations; }
+        void lost() noexcept { ++invalidations; }
     } sky, shelter;
     const auto record = [&](bool visible, bool fail, Cache* active) {
         weather::Recording pending(active, &shelter);

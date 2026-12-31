@@ -96,7 +96,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     }
     // The effects of the view in one list, each once.
     handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlay', 'fogWork', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
-      'opened', 'p.weather', 'geometry.pictures', 'geometry.terrain', 'pool', 'camera.reflection']);
+      'opened', 'geometry.pictures', 'geometry.terrain', 'pool', 'camera.reflection']);
     assert.doesNotMatch(render, /\bpicks(?:->|\.)submitted\(/, 'The pool of the clusters tells its views itself');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.
     assert.ok(accept.indexOf('p.deformSerial = serial;') < accept.indexOf('passes::deform::submitted('),

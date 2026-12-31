@@ -1,6 +1,6 @@
 #pragma once
 // What keeps rain and snow away from the ground around a camera: which draws belong in the map of heights from above,
-// and when it has to be drawn again. GPU-free. The map itself is drawn by webgpu/weather.hpp and d3d12/weather.hpp.
+// and when it has to be drawn again. GPU-free. The map itself is drawn by passes/falling.hpp.
 #include "../render/error-scale.hpp"
 #include "../render/renderer.hpp"
 #include "../render/shadow-pages.hpp"

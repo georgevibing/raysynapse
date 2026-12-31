@@ -9,6 +9,7 @@
 #include "../../passes/depth-pyramid.hpp"
 #include "../../passes/diffuse-light.hpp"
 #include "../../passes/display.hpp"
+#include "../../passes/falling.hpp"
 #include "../../passes/field-simulation.hpp"
 #include "../../passes/focus.hpp"
 #include "../../passes/fog-volume.hpp"
@@ -140,6 +141,10 @@ int main() {
             pass.create(gpu, cameras);
             for (unsigned view = 0; view < cameras; ++view)
                 pass.prepare(gpu, view, {large.width, large.height});
+        });
+        count("Falling rain", [](auto& gpu) {
+            passes::weather::Falling<Recorded> pass;
+            pass.create(gpu, {.samples = 4}, cameras, true);
         });
         count("Fog", [](auto& gpu) {
             passes::fog::VolumePass<Recorded> pass;

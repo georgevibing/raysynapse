@@ -331,7 +331,7 @@ test('the library knows every part of the base programs and asks for it when a s
 
 test('the engine looks into a program only for words that packing keeps', () => {
   const engine = (name) => readFileSync(new URL(`../../engine/device/webgpu/${name}`, import.meta.url), 'utf8');
-  const asked = ['transport.cpp', 'scene-pass.cpp', 'open-sky.hpp', 'weather.hpp'].flatMap((name) => [...engine(name).matchAll(/\bnames\(\w+, "[\w-]+", "([^"]+)"\)/g)]).map(([, word]) => word);
+  const asked = ['transport.cpp', 'scene-pass.cpp', 'open-sky.hpp', 'weather.cpp'].flatMap((name) => [...engine(name).matchAll(/\bnames\(\w+, "[\w-]+", "([^"]+)"\)/g)]).map(([, word]) => word);
   assert.ok(asked.length, 'It finds such a place');
   assert.deepEqual(asked.filter((word) => !/^@\w+(\(\w+\))?$/.test(word)), [], 'a name is another one in the npm package');
 });

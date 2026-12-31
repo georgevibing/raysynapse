@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "transport-passes.hpp"
 #include "debug-draw.hpp"
-#include "weather-pass.hpp"
 #include "../passes/contact-shadows.hpp"
 #include "../passes/diffuse-light.hpp"
+#include "../passes/falling.hpp"
 #include "../passes/light-buffer.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/submission.hpp"
@@ -18,7 +18,7 @@
 #include "skins.hpp"
 #include "visibility.hpp"
 #include "clusters.hpp"
-#include "outline.hpp"
+#include "page-marks.hpp"
 #include "../passes/outline.hpp"
 #include "output.hpp"
 #include "pages.hpp"
@@ -173,7 +173,7 @@ struct TransportPasses::State {
     std::array<Buffer, flights> constants, local, pendingStage;
     Buffer extraInstances;
     InstanceUploads uploads;
-    Buffer numbers, air;
+    Buffer numbers;
     Image environment, atmosphere, emptyReflection;
     glm::vec3 distant{0}; // The mean of Quality::environment, and its light from all around.
     std::array<glm::vec3, 4> around{};
@@ -227,15 +227,16 @@ struct TransportPasses::State {
     uint64_t lastPointBytes = 0;
     std::unique_ptr<DebugPass> debug;
     po::OutlinePass<EffectContext> outlines;
-    std::unique_ptr<OutlineMarks> outlineMarks;
+    std::unique_ptr<PageMarks> outlineMarks, shelterMarks;
     passes::lighting::LightBuffer<EffectContext> lightBuffer; // Instead of `local` when there is bounce light.
     passes::lighting::BouncePass<EffectContext> bounce;
     Buffer clearSky; // What the solve reads without clouds.
     std::unique_ptr<OpenSkyPass> openSky;
-    std::unique_ptr<WeatherPass> weather;
+    passes::weather::AirVolume<EffectContext> air;
+    passes::weather::Falling<EffectContext> falling; // Quality::weather.
     passes::fog::VolumePass<EffectContext> fog;
-    Buffer fogAir; // Its volume without Quality::openSky and Quality::weather.
-    std::array<std::uint64_t, flights> boundAir{}; // The number of the air in each set of the scene, without them.
+    std::array<std::uint64_t, flights> boundAir{}; // The number of the air in each set of the scene.
+    bool airUnsent = false; // The device has not taken the last view that was prepared.
     std::unique_ptr<VolumePass> volumes;
     std::unique_ptr<ReflectionPass> reflections;
     struct UpscaleRecipe {
@@ -470,12 +471,11 @@ struct TransportPasses::State {
                     ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
                     throw std::invalid_argument(
                         "Vulkan page shadows with ambient occlusion need five fragment storage buffers");
-                if (quality.ambientOcclusion) {
+                if (quality.ambientOcclusion)
                     occlusion.create(shared(), 1 + unsigned(maxTargets), quality.sceneSamples, quality.diffuseGrid, airPrefix, false);
-                    constexpr std::array<uint32_t, 16> zeros{};
-                    noOcclusion = Buffer(ctx, sizeof(zeros), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-                    noOcclusion.write(zeros.data(), sizeof(zeros));
-                }
+                constexpr std::array<uint32_t, 16> zeros{};
+                noOcclusion = Buffer(ctx, sizeof(zeros), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                noOcclusion.write(zeros.data(), sizeof(zeros));
                 sceneSlots.push_back({13, storage, fragment});
             }
             if (pages)
@@ -489,9 +489,7 @@ struct TransportPasses::State {
                 sunSlots.push_back({11, texture, fragment});
                 sceneSlots.push_back({11, texture, fragment});
             } else if (!trace) {
-                constexpr std::array<uint32_t, detail::fogHeaderWords> empty{};
-                air = Buffer(ctx, sizeof(empty), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-                air.write(empty.data(), sizeof(empty));
+                air.create(shared());
                 constexpr std::array<std::byte, 8> black{};
                 emptyReflection = uploadedImage(ctx, {1, 1}, 1, hdr, black);
                 sceneSlots.insert(
@@ -546,21 +544,24 @@ struct TransportPasses::State {
                 bindTexture(d, lightSets[k], 11, atmosphere.view);
                 bindTexture(d, sceneSets[k], 11, atmosphere.view);
             } else if (lit && !trace) {
-                bindBuffer(d, sceneSets[k], 12, storage, air);
+                bindBuffer(d, sceneSets[k], 12, storage, air.buffer());
+                boundAir[k] = air.buffer().serial;
                 bindTexture(d, sceneSets[k], 14, emptyReflection.view);
                 bindTexture(d, sceneSets[k], 19, emptyReflection.view);
                 if (copies)
                     bindTexture(d, sceneSets[k], 18, emptyReflection.view);
                 if (quality.lobes && !occlusion.ready())
-                    bindBuffer(d, sceneSets[k], 13, storage, air);
+                    bindBuffer(d, sceneSets[k], 13, storage, noOcclusion);
             }
         }
         if (quality.debugDraw)
             debug = std::make_unique<DebugPass>(ctx, directory, windowOverlay);
         if (quality.outlineSamples) {
             outlines.create(shared(), 1 + unsigned(maxTargets), unsigned(quality.outlineSamples));
-            outlineMarks = std::make_unique<OutlineMarks>(ctx, config, quality, geometry, wrap,
-                                                          shared().marks(unsigned(quality.outlineSamples)));
+            auto whole = quality;
+            whole.lobes = false; // Glass casts light into a shadow page, but its outline stays whole.
+            outlineMarks = std::make_unique<PageMarks>(ctx, config, whole, geometry, wrap, shared().marks(unsigned(quality.outlineSamples)),
+                                                       VkSampleCountFlagBits(quality.outlineSamples), true);
         }
         if (thin.enabled && quality.upscale)
             support.foreground = std::make_unique<ThinForeground>(ctx, sceneBindings, sceneSets[0], sceneSlots);
@@ -584,11 +585,11 @@ struct TransportPasses::State {
             volumes = std::make_unique<VolumePass>(ctx, shared(), config, quality, constants);
         if (quality.openSky)
             openSky = std::make_unique<OpenSkyPass>(ctx, shared(), quality, EffectContext::SceneLayout{scenePass, sceneLayout, sceneBindings, samples, reversed});
-        if (quality.weather || quality.openSky) {
-            if (quality.weather && pages && ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
+        if (quality.weather) {
+            if (pages && ctx.properties.limits.maxPerStageDescriptorStorageBuffers < 5)
                 throw std::invalid_argument("Vulkan paged weather needs five compute storage buffers");
-            weather = std::make_unique<WeatherPass>(ctx, config, quality, geometry, scenePass, sceneLayout,
-                                                    constants[0], sun->a, pages);
+            falling.create(shared(), {scenePass, sceneLayout, sceneBindings, samples}, po::viewSlots, pages != nullptr);
+            shelterMarks = std::make_unique<PageMarks>(ctx, config, quality, geometry, wrap, shared().marks(1, false), VK_SAMPLE_COUNT_1_BIT, false);
         }
         if (quality.fogTile)
             fog.create(shared(), {scenePass, sceneLayout, sceneBindings, samples}, 1 + unsigned(maxTargets),
@@ -878,8 +879,6 @@ void TransportPasses::replacePages(Pages& pages) {
         pages.bind(p.sceneSets[k], k);
     if (p.extraInstances.buffer)
         pages.rebind(p.extraInstances, 1);
-    if (p.weather)
-        p.weather->replacePages(pages);
     p.pages = &pages;
 }
 
@@ -946,9 +945,7 @@ void TransportPasses::resize(VkExtent2D extent) {
     p.context.resize(extent.width, extent.height);
     if (p.mapping && p.window)
         p.mapping->forget(0);
-    if (p.weather)
-        p.weather->forget(0);
-    passes::released(0, p.fog, p.occlusion, p.farthest, p.hiding, p.copy, p.scatter, p.post);
+    passes::released(0, p.falling, p.fog, p.occlusion, p.farthest, p.hiding, p.copy, p.scatter, p.post);
     // The window keeps its sky sequence across resizes. CloudWork resizes
     // the per-view images and decides which histories can still contribute.
     p.window = std::move(next);
@@ -985,9 +982,7 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
     for (unsigned i = 1; i <= p.feeds.cameras.size(); ++i) {
         if (p.mapping)
             p.mapping->forget(i);
-        if (p.weather)
-            p.weather->forget(i);
-        passes::released(i, p.openSky, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.hiding, p.copy, p.scatter, p.post, p.volumes);
+        passes::released(i, p.openSky, p.falling, p.fog, p.occlusion, p.points, p.contacts, p.outlines, p.farthest, p.hiding, p.copy, p.scatter, p.post, p.volumes);
     }
     p.feeds = std::move(next);
 }
@@ -1312,7 +1307,7 @@ const OpenSkyPass* TransportPasses::sky() const noexcept {
 }
 
 uint64_t TransportPasses::weatherBytes() const noexcept {
-    return state->weather ? state->weather->memory() : 0;
+    return state->falling.memory();
 }
 
 uint64_t TransportPasses::volumeBytes() const noexcept {
@@ -1354,7 +1349,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
     };
     const bool needsFullWait = studioBench || !geometry.skin.ranges().empty() || req.hasTrace ||
                                (p.rays && p.rays->ready() && req.rayShadowsEnabled) || req.hasPicks || req.hasFeed ||
-                               req.enlarged || (p.weather && req.hasDrops) || req.hasDebug ||
+                               req.enlarged || (p.falling.ready() && req.hasDrops) || req.hasDebug ||
                                req.hasExtension || req.hasLastPass ||
                                (geometry.pictures && geometry.pictures->needsInit());
     if (needsFullWait) {
@@ -1390,7 +1385,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
         p.context.wait(p.hudSerial);
     if (p.openSky && req.openSkyEnabled)
         p.context.wait(p.skySerial);
-    if (p.weather && p.weather->activeWeather() && req.hasShelter)
+    if (p.falling.ready() && req.hasShelter)
         p.context.wait(p.weatherSerial);
 
     if (!p.context.inFlight())
@@ -1479,7 +1474,13 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         throw std::invalid_argument("Prepare the Vulkan frame at the current camera size");
     auto frame = constants;
     auto* opened = p.openSky && effects.openSky.enabled() ? p.openSky.get() : nullptr;
-    SkyMedia media{};
+    // The light of the sky and the shadow of its clouds are those of this view, which goes before another one replaces them.
+    struct {
+        const Buffer *shares = nullptr, *shadow = nullptr;
+        glm::vec2 carried{0};
+        glm::vec3 lightning{0};
+        detail::FlashHead strike;
+    } media;
     if (opened) {
         opened->plan(view, effects.openSky, packet.camera,
                      passes::sky::inputs(frame, light, effects, packet.camera, {viewport.width, viewport.height}, packet.effectCut,
@@ -1601,12 +1602,23 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         [&] { return &upscale->feedback(); });
     const auto airView = passes::view::air(packet, effects, frame,
         opened ? passes::view::Sky{true, media.carried, media.lightning, media.shadow != nullptr} : passes::view::Sky{},
-        light.ambient, p.distant, p.around, p.weather && p.weather->activeWeather(),
+        light.ambient, p.distant, p.around, p.falling.ready(),
         p.fog.ready() ? p.fog.froxelBytes({viewport.width, viewport.height}) : 0);
     const auto& airPlan = airView.camera;
-    if (p.weather)
-        p.weather->prepare(view, airView, effects, frame, activeInstances, *lights, sceneSet, feedback, media);
+    if (std::exchange(p.airUnsent, true))
+        passes::lost(p.air, p.falling);
+    if (p.air.ready()) {
+        if (airView.table.bytes > p.context.properties.limits.maxStorageBufferRange)
+            throw std::invalid_argument("Vulkan sky, weather and fog exceed maxStorageBufferRange. Increase fogTile or reduce fogSlices.");
+        p.air.begin(p.shared(), airView.table, airPlan.fogged);
+        if (const auto serial = p.air.buffer().serial; std::exchange(p.boundAir[flight], serial) != serial)
+            bindBuffer(p.context.device, sceneSet, 12, storage, p.air.buffer());
+    }
     const bool drops = airPlan.work.drops.count;
+    if (airPlan.work.shelter)
+        p.falling.reserveRoof(p.shared(), view);
+    if (drops)
+        p.falling.reserveDrops(p.shared(), view);
     const auto* high = camera.high.get();
     const float white = high ? high->white : 0.f;
     const bool linear = p.mapping && p.mapping->prepare(view, effects, frame, camera.color, camera.history,
@@ -1651,31 +1663,24 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         planned.presents(), planned.bind(imageId(feedback)), linear ? imageId(p.mapping->picture(view)) : 0,
         {foreground, drops, linear && p.mapping->defocused(), planned.linear});
     const bool fogged = airPlan.fogged;
-    if (fogged && !p.weather && p.fogAir.size < airView.table.bytes) {
-        p.context.wait();
-        p.fogAir = Buffer(p.context, airView.table.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Buffer::Placement::local);
-    }
-    const auto& air = p.weather ? p.weather->volume() : fogged ? p.fogAir : p.air;
-    if (p.fog.ready() && !p.weather && std::exchange(p.boundAir[flight], air.serial) != air.serial)
-        bindBuffer(p.context.device, sceneSet, 12, storage, air);
     passes::fog::Pending fogWork; // An abandoned list drops it.
     decltype(p.fog)::Loans fogLoans;
     decltype(p.fog)::Work fogSteps{};
     if (fogged) {
         auto& effect = *p.effectContext;
         fogLoans = {.frame = effect.source(p.constants[flight]), .lights = {effect.source(*lights)}, .normals = {effect.source(p.sun->a)},
-                    .volume = {effect.source(air), true}};
+                    .volume = {effect.source(p.air.buffer()), true}};
         if (p.pages) {
             const auto [layers, serial] = p.pages->layers();
             fogLoans.pageTable = effect.source(p.pages->table(flight)), fogLoans.pageDepth = {{.view = layers, .serial = serial}};
         }
         if (airPlan.clear)
-            fogLoans.sky = EffectContext::Lent{effect.source(*media.shares)}, fogLoans.skyAt = AirVolume::fog;
+            fogLoans.sky = EffectContext::Lent{effect.source(*media.shares)}, fogLoans.skyAt = OpenSkyPass::FOG;
         fogSteps = p.fog.prepare(effect, view, passes::view::fogOf(packet, effects, frame, airView), fogLoans, fogWork);
     } else if (p.fog.ready())
         p.fog.disable(view, fogWork);
     if (p.volumes)
-        p.volumes->prepare(packet, effects, frame, airView, camera.scene.a, camera.scene.depth, air, flight);
+        p.volumes->prepare(packet, effects, frame, airView, camera.scene.a, camera.scene.depth, p.air.buffer(), flight);
     const auto smokeLoans = [&] {
         auto& effect = p.shared();
         decltype(p.volumes->gas)::Loans loans{.frame = effect.source(p.constants[flight]), .lights = {effect.source(*lights)},
@@ -1687,7 +1692,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (media.shadow)
             loans.clouds = effect.source(*media.shadow);
         if (media.shares)
-            loans.around = effect.part(effect.source(*media.shares), AirVolume::everywhere, 12);
+            loans.around = effect.part(effect.source(*media.shares), OpenSkyPass::EVERYWHERE, 12);
         return loans;
     };
     const bool smoke = p.volumes && p.volumes->frame().any();
@@ -1717,7 +1722,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.outlines.prepare(p.shared(), view, packet.outline, {extent.width, extent.height}, largest, high != nullptr);
     }
     const bool last = overlays.last;
-    const VkFramebuffer mapped = drops ? p.mapping->foreground(view, p.weather->overlay()) : VK_NULL_HANDLE;
+    const VkRenderPass overLinear = drops ? p.shared().over(hdr) : VK_NULL_HANDLE;
+    const VkFramebuffer mapped = drops ? p.mapping->foreground(view, overLinear) : VK_NULL_HANDLE;
     // What lies over the finished picture. The host's pass gets it alone, without the history beside it.
     const EffectContext::Target shown{high ? high->overlay : view ? p.feedOverlay : p.windowOverlay,
                                       high ? high->over : camera.overlayFrame},
@@ -2025,9 +2031,31 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             vkCmdEndRenderPass(cmd);
             break;
         case fo::air:
-            if (p.weather) {
+            if (p.openSky || p.falling.ready())
                 p.timing.pass("Weather");
-                p.weather->encode(cmd, geometry);
+            if (p.air.ready()) {
+                auto& effect = p.shared();
+                EffectContext::Recorder recorder(cmd);
+                if (media.shadow)
+                    p.air.clouds(airView.table, effect.source(*media.shadow));
+                decltype(p.falling)::Mapped roof;
+                if (const auto* const above = airPlan.work.shelter)
+                    roof = p.falling.roof(effect, recorder, view, *above, media.strike, packet.camera.eye, {frame.temporal.z, frame.eyeTime.w},
+                                          [&](auto&, const EffectContext::Source& page) {
+                                              const auto& marks = *p.shelterMarks;
+                                              marks.bind(p.context.device, cmd, flight, page, activeInstances);
+                                              const DrawSources sources{.triangles = geometry.indices.buffer};
+                                              SceneRecorder<> to(p.context, cmd, sources);
+                                              passes::record(to, {.draws = above->ranges, .runs = geometry.runs}, above->draws, [&](unsigned material, bool) {
+                                                  return surface(marks.programs, marks.layout, geometry, geometry.current(), material, !effects.disableLobes);
+                                              });
+                                          });
+                if (airPlan.sharing()) {
+                    const auto shares = media.shares ? effect.source(*media.shares) : EffectContext::Source{};
+                    const auto everywhere = effect.part(shares, OpenSkyPass::EVERYWHERE, 16);
+                    p.falling.share(effect, p.air, view, airView.table, airPlan.work, media.shares ? &everywhere : nullptr, roof);
+                }
+                p.air.record(effect, recorder);
             }
             break;
         case fo::fog:
@@ -2037,7 +2065,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 p.fog.record(recorder, fogSteps, fogLoans);
             }
             if (airPlan.clear)
-                opened->farAir(cmd, p.weather->volume(), p.weather->table());
+                opened->farAir(cmd, p.air.buffer(), airView.table);
             break;
         case fo::smokeLight:
             if (smoke) {
@@ -2217,7 +2245,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                     if (p.split)
                         vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
                 },
-                [&] { p.fog.background({cmd}, p.reversed); }, [&] { p.weather->background(cmd, p.reversed); });
+                [&] { p.fog.background({cmd}, p.reversed); }, [&] { p.falling.background({cmd}, p.reversed); });
             break;
         }
         case fo::skin: {
@@ -2438,7 +2466,20 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.post.foreground(*p.effectContext, recorder, view, camera.write, into,
                           lends(shadeThin ? shadeThin->constants : p.constants[flight], feedback), resolved, {extent.width, extent.height});
     };
-    const auto drawDrops = [&] { p.weather->drops(cmd, mapped); };
+    const auto drawDrops = [&] {
+        auto& effect = p.shared();
+        decltype(p.falling)::Loans loans{.frame = effect.source(p.constants[flight]), .lights = effect.source(*lights),
+                                         .air = effect.source(p.air.buffer()), .normals = {effect.source(p.sun->a)}};
+        if (p.pages) {
+            const auto [layers, serial] = p.pages->layers();
+            loans.pageTable = effect.source(p.pages->table(flight)), loans.pageDepth = {{.view = layers, .serial = serial}};
+        }
+        if (media.shares)
+            loans.sky = EffectContext::Lent{effect.source(*media.shares)};
+        EffectContext::Recorder recorder(cmd);
+        p.falling.drops(effect, recorder, view, camera.write, airPlan.work.drops, loans, {effect.source(feedback)}, {overLinear, mapped, extent},
+                        {extent.width, extent.height});
+    };
     const auto drawFocus = [&] { p.mapping->defocus(cmd, view, camera.write, effects.finish, feedback); };
     composition.record(drawResolve, drawForeground, drawDrops, drawFocus, [&] { p.mapping->map(cmd, view, high); });
     // The outlines have passes of their own. The rest shares one, and only blends into the display, so the history stays clean.
@@ -2499,7 +2540,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
         passes::submitted(serial, upscale, p.trace, p.rays, overlay, fogWork, p.volumes, gasWork, custom ? extension : nullptr,
-                          opened, p.weather, geometry.pictures, geometry.terrain, pool, camera.reflection);
+                          opened, geometry.pictures, geometry.terrain, pool, camera.reflection);
         if (!upscale && camera.upscale)
             camera.upscale->reset();
         camera.enlarged = upscale != nullptr;
@@ -2511,7 +2552,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
 #endif
         if (opened)
             p.skySerial = serial;
-        if (p.weather && p.weather->activeWeather() && packet.weather.shelter != nullptr)
+        p.airUnsent = false;
+        if (p.falling.ready() && packet.weather.shelter != nullptr)
             p.weatherSerial = serial;
         if (p.mapping)
             p.mapping->submitted(); // Manual views count even without a linear pass.

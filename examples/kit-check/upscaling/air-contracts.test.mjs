@@ -25,7 +25,7 @@ function cmakeBody(text, name) {
   return body[1];
 }
 function rainWeb(text) {
-  const call = 'falling->drops(queue, encoder, plan, in, feedback, linearTarget)';
+  const call = 'falling->drops(shared(), recorder, outputSlot, images.write, airPlan.work.drops, loans, {{.view = feedback}}, {.view = linearTarget},';
   const selected = between(text, 'const auto [feedback, feedbackTexture]', '});');
   assert.match(selected, /mx::feedback\(\s*mx::resolve\(fsr, spatial\),/);
   assert.match(selected, /std::pair\{upPart->resultView\(\), upPart->resultTexture\(\)\}/);
@@ -38,7 +38,8 @@ function rainNative(text) {
   assert.match(text, /auto& feedback = \*feedbackImage\(\);/);
   assert.match(text, /mx::feedback\(mx::resolve\(fsr, spatial\),[^]*?return upPart->result\(\);/);
   const before = 'transition(list, feedback, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);';
-  const call = 'falling.drops(context, list, rain, in, feedback, linearTarget, &slot);';
+  const call = text.match(/falling\.drops\(\*effectContext, recorder, outputSlot, historyWrite, airPlan\.work\.drops, loans, \{\{&feedback\}, READ, READABLE\},\s*\{\.view = linearTarget\},/)?.[0];
+  assert.ok(call, 'drops read the result and draw into the linear picture');
   const after = 'transition(list, feedback, READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);';
   // One pair for all readers of the result. A second pair inside it would name a wrong state.
   assert.equal(text.split(before).length, 2);

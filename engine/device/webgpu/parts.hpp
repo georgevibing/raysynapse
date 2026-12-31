@@ -3,10 +3,10 @@
 // linker takes them only for a player that names them: engine_stage_open_sky and engine_stage_weather do. So a game without
 // a sky does not download their code. See open-sky.cpp and weather.cpp.
 
-#include "air.hpp"
 #include "compute.hpp"
+#include "effects.hpp"
 #include "../open-sky-bolt.hpp"
-#include "../shelter.hpp"
+#include "../passes/falling.hpp"
 #include "../sky-work.hpp"
 #include "../weather.hpp"
 #include "../upscaling/cloud-inputs.hpp"
@@ -21,8 +21,6 @@
 
 namespace engine::webgpu {
 
-class EffectContext;
-
 struct OpenSkyPart {
     using Inputs = gpu::detail::SkyWork::Inputs;
     using CloudInputs = gpu::upscaling::CloudInputs<wgpu::TextureView, wgpu::BindGroupEntry>;
@@ -30,7 +28,7 @@ struct OpenSkyPart {
     static constexpr std::uint64_t EVERYWHERE = 64, FOG = 80;
 
     virtual ~OpenSkyPart() = default;
-    virtual void abandon() noexcept = 0;
+    virtual void lost() noexcept = 0;
     virtual void create(EffectContext& effects, const wgpu::BindGroupLayout& scene, std::initializer_list<unsigned> samples, unsigned side,
                         std::span<const std::uint16_t> local, bool backwards) = 0;
     [[nodiscard]] virtual const wgpu::TextureView& atlas() const = 0;
@@ -59,27 +57,21 @@ struct OpenSkyPart {
 };
 
 struct WeatherPart {
-    struct Lights {
-        wgpu::Buffer frame, lights, pageTable, air; // `air` holds the map of shelter and that of clouds.
-        wgpu::TextureView normals, pageAtlas;
-        wgpu::Sampler pageCompare;
-        wgpu::Buffer around; // Takes the light from all around from 64 bytes of this buffer, unless empty.
-    };
-    using Draws = std::function<void(const wgpu::RenderPassEncoder&)>;
+    using Shared = gpu::passes::weather::Falling<EffectContext>;
+    using Volume = gpu::passes::weather::AirVolume<EffectContext>;
+    using Draws = std::function<void(const EffectContext::Marks&, const EffectContext::Source&)>;
 
     virtual ~WeatherPart() = default;
-    virtual void abandon() noexcept = 0;
-    virtual void create(const Device& device, const ComputePrograms::Load& load, bool pages, const wgpu::BindGroupLayout& scene, unsigned samples) = 0;
+    virtual void lost() noexcept = 0;
+    virtual void create(EffectContext& effects, const EffectContext::SceneLayout& scene, unsigned views, bool pages) = 0;
     [[nodiscard]] virtual std::uint64_t memory() const = 0;
-    [[nodiscard]] virtual const wgpu::Buffer& constants() const = 0;
-    virtual void shelter(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot, const gpu::detail::ShelterPlan::View& plan, float packed,
-                         float time, const Draws& draws) = 0;
-    virtual void shade(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot, const std::array<std::uint32_t, 12>& header) = 0;
-    virtual void share(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot, const AirVolume& volume, const gpu::detail::AirTable& table,
-                       const gpu::detail::WeatherWork& work, const wgpu::Buffer& around, std::uint64_t aroundAt) = 0;
-    virtual void drops(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const gpu::detail::DropPlan& plan, const Lights& in,
-                       const wgpu::TextureView& scene, const wgpu::TextureView& target) = 0;
-    virtual void background(const wgpu::RenderPassEncoder& pass, bool reversed) const = 0;
+    virtual Shared::Mapped roof(EffectContext& effects, EffectContext::Recorder& recorder, unsigned slot, const gpu::detail::ShelterPlan::View& plan,
+                                const gpu::detail::FlashHead& strike, glm::vec3 eye, glm::vec2 motion, const Draws& draws) = 0;
+    virtual void share(EffectContext& effects, Volume& air, unsigned slot, const gpu::detail::AirTable& table, const gpu::detail::WeatherWork& now,
+                       const EffectContext::Source* sky, Shared::Mapped roof) = 0;
+    virtual void drops(EffectContext& effects, EffectContext::Recorder& recorder, unsigned slot, unsigned turn, const gpu::detail::DropPlan& plan,
+                       const Shared::Loans& loans, const EffectContext::Lent& scene, const EffectContext::Target& target, gpu::rhi::Extent size) = 0;
+    virtual void background(EffectContext::Scene scene, bool reversed) const = 0;
     virtual void release(unsigned slot) = 0;
 };
 

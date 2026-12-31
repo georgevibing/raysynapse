@@ -3,7 +3,9 @@
 #include "../cloud-work.hpp"
 #include "../shelter.hpp"
 #include "fog.hpp"
+#include "submission.hpp"
 #include <limits>
+#include <tuple>
 
 namespace engine::gpu::passes::weather {
 
@@ -27,28 +29,23 @@ struct Exposure {
 };
 
 // These caches are updated while recording. A submitted prefix owns its
-// changes even when the surface is unavailable. On unwind, leave neither
-// cache pointing at work the device never received.
-template <class Sky, class Weather>
+// changes even when the surface is unavailable. On unwind, leave none of
+// them pointing at work the device never received.
+template <class... Caches>
 class Recording {
   public:
-    Recording(Sky* sky, Weather* rain) : sky_(sky), rain_(rain) {}
+    explicit Recording(Caches*... caches) : caches_(caches...) {}
     Recording(const Recording&) = delete;
     Recording& operator=(const Recording&) = delete;
     ~Recording() {
-        if (sky_)
-            sky_->abandon();
-        if (rain_)
-            rain_->abandon();
+        if (!submitted_)
+            std::apply([](auto... each) { passes::lost(each...); }, caches_);
     }
-    void submitted() noexcept {
-        sky_ = nullptr;
-        rain_ = nullptr;
-    }
+    void submitted() noexcept { submitted_ = true; }
 
   private:
-    Sky* sky_;
-    Weather* rain_;
+    std::tuple<Caches*...> caches_;
+    bool submitted_ = false;
 };
 
 // The packed heights and coarse squares write disjoint intervals of one
@@ -91,11 +88,11 @@ inline std::uint64_t section(const detail::AirTable& table, detail::AirPart part
     return offset;
 }
 
-inline Transfer cloudCopy(const detail::AirTable& table, std::uint64_t source, std::uint64_t destination) {
+inline std::uint64_t cloudsAt(const detail::AirTable& table) {
     const auto offset = section(table, detail::AirPart::clouds, detail::cloudShadowBytes);
-    if (!offset || source < detail::cloudShadowBytes || destination < table.bytes)
-        throw std::invalid_argument("Cloud shadow does not fit the bound buffers");
-    return {0, offset, detail::cloudShadowBytes};
+    if (!offset)
+        throw std::invalid_argument("The air volume has no room for the shadow of clouds");
+    return offset;
 }
 
 // A view switch, changed map or relocated air volume needs the complete

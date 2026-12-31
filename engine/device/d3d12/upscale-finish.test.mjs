@@ -103,7 +103,7 @@ test('native foreground bindings prepare before recording and keep depth-depende
 function borrowedInputs(text, drawing, focusPass) {
     const publish = drawing.replace(/\/\/[^\n]*/g, '');
     assert.match(publish, /slot\.serial = context\.submit\(list\);\s*submittedScene\(\);\s*passes::deform::submitted\(posing, offscreen != nullptr, skin, poseOwner\);\s*if \(occlusion\.ready\(\)\)\s*occlusion\.submitted\(outputSlot, occluder\);/);
-    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*p\.unbindResolve\(slot\);\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);\s*if \(p.mapping.ready\(\)\)\s*p.mapping.unbind\(slot\);/);
+    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*p\.unbindResolve\(slot\);\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);\s*if \(p.mapping.ready\(\)\)\s*p.mapping.unbind\(slot\);\s*p.falling.unbind\(slot\);/);
     const releases = [...text.matchAll(/view.part->release\(\);/g)];
     assert.equal(releases.length, 2);
     for (const release of releases)
@@ -120,7 +120,7 @@ test('native borrowed finish inputs release with the provider and retire descrip
     assert.throws(() => borrowedInputs(prepare.replace('p.unbindResolve(slot);', ''), record, focus));
     // Both kinds of camera let go of what the bridge owns.
     assert.match(body(source, 'void unbindResolve('), /for \(const auto\* set : \{&primary, alternate\.get\(\)\}\)\s*if \(set && set->states\.post\)\s*set->states\.post->release\(slot\);/);
-    for (const letsGo of ['focus.forget', 'outlines.forget', 'mapping.unbind'])
+    for (const letsGo of ['focus.forget', 'outlines.forget', 'mapping.unbind', 'falling.unbind'])
         assert.throws(() => borrowedInputs(prepare.replace(`p.${letsGo}(slot);`, ''), record, focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('submittedScene();', ''), focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('occlusion.submitted(outputSlot, occluder);', ''), focus));
@@ -150,8 +150,7 @@ function finishBeforeDrops(text, drawing) {
     assert.doesNotMatch(encode, /CopyResource|tryCreate|tryBuffer|CreateCommittedResource|CreateDescriptorHeap|CreateGraphicsPipelineState|CreateComputePipelineState|make_unique|make_shared|\.create\s*\(/);
     const encodeAt = drawing.indexOf('unsent.upscaleTicket = upPart->encode(');
     const resolveAt = drawing.indexOf('states.post->record(');
-    const dropsCall = 'falling.drops(context, list, rain, in, feedback, linearTarget, &slot);';
-    const dropsAt = drawing.indexOf(dropsCall);
+    const dropsAt = drawing.search(/falling\.drops\(\*effectContext, recorder, outputSlot, historyWrite, airPlan\.work\.drops, loans, \{\{&feedback\}, READ, READABLE\},\s*\{\.view = linearTarget\},/);
     assert.ok(encodeAt > 0 && resolveAt > encodeAt && dropsAt > resolveAt && dropsAt < drawing.indexOf('focus.record(') && dropsAt < drawing.indexOf('mapping.record('),
         'FSR finish must be encoded before drops on linearTarget, matching temporal resolve');
     assert.doesNotMatch(drawing, /upPart->finish\(/, 'finish must stay inside encode, not run after drops');
@@ -162,6 +161,5 @@ test('native FSR encodes finish before drops on linearTarget, matching temporal 
     assert.throws(() => finishBeforeDrops(bridge.replace(
         'finish(list, images->heap, 3, images->render, images->output, true, frame, target, linear, exposure);', ''), record));
     assert.throws(() => finishBeforeDrops(bridge, record.replace(
-        'falling.drops(context, list, rain, in, feedback, linearTarget, &slot);',
-        'falling.drops(context, list, rain, in, feedback, rtv(HDR), &slot);')));
+        /(falling\.drops\(\*effectContext, recorder, outputSlot, historyWrite, airPlan\.work\.drops, loans, \{\{&feedback\}, READ, READABLE\},\s*)\{\.view = linearTarget\}/, '$1{.view = rtv(HDR)}')));
 });

@@ -7,11 +7,6 @@
     "AdaptiveResolve::show": "DrawInstanced GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
     "AdaptiveResolve::written": "ResourceBarrier"
   },
-  "engine/device/d3d12/air.hpp": {
-    "AirVolume::address": "GetGPUVirtualAddress",
-    "AirVolume::begin": "CopyBufferRegion GetDesc Reset",
-    "AirVolume::bytes": "GetDesc"
-  },
   "engine/device/d3d12/bend.cpp": {
     "BendPass::encode": "GetDesc"
   },
@@ -268,7 +263,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*6 GetGPUVirtualAddress*19 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*13 SetGraphicsRootSignature*3 SetPipelineState",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 DrawInstanced GetDesc*4 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*13 SetGraphicsRootSignature*3 SetPipelineState",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
@@ -359,15 +354,6 @@
     "VolumePass::flush": "ResourceBarrier",
     "VolumePass::open": "CreateShaderResourceView*3",
     "VolumePass::resize": "CreateRenderTargetView*2 CreateShaderResourceView*4 Reset*2"
-  },
-  "engine/device/d3d12/weather.hpp": {
-    "WeatherPass::Turn::put": "GetGPUVirtualAddress",
-    "WeatherPass::background": "DrawInstanced SetGraphicsRoot32BitConstant SetPipelineState",
-    "WeatherPass::drops": "CopyBufferRegion*3 CreateShaderResourceView CreateUnorderedAccessView Dispatch*3 DrawInstanced*2 GetDesc*2 GetGPUVirtualAddress*7 IASetPrimitiveTopology*3 OMSetRenderTargets SetComputeRootConstantBufferView*2 SetComputeRootDescriptorTable*4 SetComputeRootShaderResourceView*5 SetComputeRootSignature SetComputeRootUnorderedAccessView*2 SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState*5",
-    "WeatherPass::release": "GetDesc",
-    "WeatherPass::shade": "CopyBufferRegion Dispatch GetGPUVirtualAddress SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState",
-    "WeatherPass::share": "CopyBufferRegion*5",
-    "WeatherPass::shelter": "ClearDepthStencilView CopyBufferRegion CreateDepthStencilView CreateShaderResourceView Dispatch GetGPUVirtualAddress OMSetRenderTargets ResourceBarrier SetComputeRootDescriptorTable SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetPipelineState*3"
   },
   "engine/device/vulkan/capture.cpp": {
     "capture": "vkCmdCopyImageToBuffer vkCmdPipelineBarrier*2"
@@ -503,8 +489,8 @@
     "createOverlay": "ref.vkCreateRenderPass",
     "share": "vkCmdPipelineBarrier"
   },
-  "engine/device/vulkan/outline.cpp": {
-    "OutlineMarks::bind": "vkCmdBindDescriptorSets"
+  "engine/device/vulkan/page-marks.cpp": {
+    "PageMarks::bind": "vkCmdBindDescriptorSets"
   },
   "engine/device/vulkan/pages.cpp": {
     "Pages::State::State": "ref.vkCreateImageView*2 vkUpdateDescriptorSets",
@@ -683,28 +669,6 @@
   "engine/device/vulkan/volumes.cpp": {
     "VolumePass::VolumePass": "vkGetPhysicalDeviceFormatProperties",
     "VolumePass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline*5 vkCmdDraw*2 vkCmdEndRenderPass*4 vkCmdSetScissor*2"
-  },
-  "engine/device/vulkan/weather-air.hpp": {
-    "AirVolume::ambient": "vkCmdCopyBuffer vkCmdPipelineBarrier"
-  },
-  "engine/device/vulkan/weather-drops.cpp": {
-    "WeatherDrops::encode": "vkCmdBindDescriptorSets vkCmdBindIndexBuffer vkCmdBindPipeline*2 vkCmdDraw vkCmdDrawIndexed vkCmdEndRenderPass",
-    "publish": "vkCmdPipelineBarrier",
-    "shells": "vkCmdPipelineBarrier"
-  },
-  "engine/device/vulkan/weather-pass.cpp": {
-    "AirVolume::begin": "vkCmdCopyBuffer vkCmdPipelineBarrier vkCmdUpdateBuffer",
-    "WeatherPass::State::draw": "vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdEndRenderPass vkCmdFillBuffer vkCmdSetScissor vkCmdSetViewport vkCmdUpdateBuffer",
-    "WeatherPass::State::shadow": "vkCmdUpdateBuffer",
-    "WeatherPass::background": "vkCmdBindPipeline vkCmdDraw",
-    "WeatherPass::encode": "vkCmdCopyBuffer*2 vkCmdUpdateBuffer*3",
-    "publish": "vkCmdPipelineBarrier",
-    "shelterPass": "ref.vkCreateRenderPass"
-  },
-  "engine/device/webgpu/air.hpp": {
-    "AirVolume::begin": "Destroy GetSize WriteBuffer",
-    "AirVolume::bytes": "GetSize",
-    "AirVolume::make": "CreateBuffer"
   },
   "engine/device/webgpu/bend.cpp": {
     "BendPass::create": "GetLimits",
@@ -891,7 +855,7 @@
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
-    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth SetBindGroup*9 SetPipeline SetVertexBuffer SetViewport*4 Submit WriteBuffer*6",
+    "Pipeline::Impl::record": "CreateCommandEncoder CreateView Draw End*6 Finish GetHeight GetSampleCount GetSize*4 GetWidth SetBindGroup*9 SetPipeline SetVertexBuffer SetViewport*4 Submit WriteBuffer*6",
     "Pipeline::Impl::resize": "CreateBindGroup",
     "Pipeline::Impl::resizePages": "Destroy*2",
     "Pipeline::Impl::resolveSampler": "CreateSampler",
@@ -952,15 +916,5 @@
     "Watch::memory": "emscripten_get_heap_size",
     "engine_gpu_lose": "destroy",
     "engine_memory_watch": "ref.createBuffer*2 ref.createTexture*2 ref.destroy*2"
-  },
-  "engine/device/webgpu/weather.hpp": {
-    "WeatherPass::background": "Draw SetPipeline",
-    "WeatherPass::create": "CreateBindGroupLayout CreatePipelineLayout*2 CreateRenderPipeline*3 CreateSampler",
-    "WeatherPass::drops": "CopyBufferToBuffer CreateBindGroup CreateTexture CreateView DispatchWorkgroups*3 Draw*2 End*2 SetBindGroup*4 SetPipeline*5 WriteBuffer",
-    "WeatherPass::make": "CreateBuffer",
-    "WeatherPass::release": "GetSize",
-    "WeatherPass::shade": "DispatchWorkgroups End SetBindGroup SetPipeline WriteBuffer",
-    "WeatherPass::share": "CopyBufferToBuffer*2 WriteBuffer*3",
-    "WeatherPass::shelter": "CreateTexture CreateView DispatchWorkgroups End*2 SetBindGroup SetPipeline*3 WriteBuffer*2"
   }
 }

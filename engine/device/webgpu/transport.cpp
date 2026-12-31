@@ -45,7 +45,6 @@
 #include "overlay.hpp"
 #include "debug-draw.hpp"
 #include "volumes.hpp"
-#include "air.hpp"
 #include "parts.hpp"
 #include "upscale-part.hpp"
 #include "targets.hpp"
@@ -461,7 +460,7 @@ struct Pipeline::Impl final : MapScene {
     Sides outlined; // Stock draws with an outline.
     // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
     // binding 12: what the fog and the open sky put there, or a header that says off.
-    webgpu::AirVolume air;
+    passes::weather::AirVolume<webgpu::EffectContext> air;
     passes::fog::VolumePass<webgpu::EffectContext> fog;
     std::uint64_t storageLimit = 0; // Of one binding.
     webgpu::VolumePass volumes; // Quality::volumes.
@@ -600,7 +599,7 @@ struct Pipeline::Impl final : MapScene {
         if (atmosphere.view)
             return field ? group(schema, {entries..., bind(11, atmosphere.view), bind(13, field)})
                          : group(schema, {entries..., bind(11, atmosphere.view)});
-        const auto& volume = air.buffer();
+        const auto& volume = air.buffer().buffer;
         const auto result = bind(14, reflected ? reflected : noReflection.view);
         const auto motion = bind(19, velocity ? velocity : noReflection.view);
         const auto make = [&](const auto&... extra) {
@@ -810,7 +809,7 @@ struct Pipeline::Impl final : MapScene {
                                           sampled(4), storage(5, FRAGMENT), sampled(6));
             }
             if (!atmosphere.view)
-                air.create(gpu);
+                air.create(shared());
             if (quality.fogTile) {
                 wgpu::Limits limits;
                 if (gpu.GetLimits(&limits) != wgpu::Status::Success)
@@ -836,7 +835,7 @@ struct Pipeline::Impl final : MapScene {
                 if (quality.environment)
                     skyAround = detail::environmentLobes(*quality.environment);
                 falling = webgpu::part(webgpu::makeWeather, "Quality::weather", "engine_stage_weather");
-                falling->create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, quality.shadowPages != 0, sceneLayout, quality.sceneSamples);
+                falling->create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, po::viewSlots, quality.shadowPages != 0);
             }
             if (quality.sky)
                 sky.create(shared(), {sceneLayout, unsigned(quality.sceneSamples)}, *quality.sky);
@@ -2573,7 +2572,7 @@ struct Pipeline::Impl final : MapScene {
         if (const auto bytes = lightPlan.bytes(packet, contact, bounceWork))
             reserveLight(bytes);
         Submission submission(*this);
-        passes::weather::Recording weatherRecording(opened ? openSky.get() : nullptr, falling.get());
+        passes::weather::Recording weatherRecording(opened ? openSky.get() : nullptr, falling.get(), &air);
         if (localData() && opened) {
             const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
             openSky->plan(outputSlot, effects.openSky, packet.camera,
@@ -2758,7 +2757,7 @@ struct Pipeline::Impl final : MapScene {
         if (fsr) upPart->beginMasks(encoder);
         wgpu::Buffer shade; // Of clouds on everything.
         std::uint64_t snapshotBytes = 0;
-        if (air.begin(queue, airs, fogged))
+        if (air.ready() && air.begin(shared(), airs, fogged))
             bindScene(); // The volume grew.
         // A target with a material shows the original ones and never samples its own attachment.
         const bool ownFeed = target && target->shape.material == UINT32_MAX;
@@ -3009,29 +3008,32 @@ struct Pipeline::Impl final : MapScene {
                      },
                      {0, 0, 0, 0});
                 break;
-            case fo::air: { // After the sun map, which the fog samples, and before the scene that reads the volume.
-                if (shade) {
-                    const auto copy = passes::weather::cloudCopy(airs, shade.GetSize(), air.bytes());
-                    encoder.CopyBufferToBuffer(shade, copy.source, air.buffer(), copy.target, copy.bytes);
+            case fo::air: // After the sun map, which the fog samples, and before the scene that reads the volume.
+                if (air.ready()) {
+                    webgpu::EffectContext::Recorder recorder(encoder);
+                    if (shade)
+                        air.clouds(airs, {.buffer = shade});
+                    webgpu::WeatherPart::Shared::Mapped roof;
+                    if (const auto* const above = airPlan.work.shelter) {
+                        const auto draws = [&](const webgpu::EffectContext::Marks& marks, const webgpu::EffectContext::Source& page) {
+                            marks.pass.SetBindGroup(0, group(pageBindings, {bind(0, page.buffer), bind(1, instances), bind(2, wrap)}));
+                            rounds.leave();
+                            drawDepth(marks.pass, packet, above->draws, effects.disableLobes ? -1 : lobeProgram, above->ranges);
+                        };
+                        roof = falling->roof(shared(), recorder, outputSlot, *above, opened ? openSky->strike() : detail::FlashHead{}, packet.camera.eye,
+                                             {uniforms.temporal.z, uniforms.eyeTime.w}, std::cref(draws));
+                    }
+                    if (airPlan.sharing()) {
+                        const webgpu::EffectContext::Source light{.buffer = opened ? openSky->shares() : wgpu::Buffer{}, .offset = webgpu::OpenSkyPart::EVERYWHERE};
+                        falling->share(shared(), air, outputSlot, airs, airPlan.work, opened ? &light : nullptr, roof);
+                    }
+                    air.record(shared(), recorder);
                 }
-                const auto* const above = airPlan.work.shelter;
-                if (above)
-                    falling->shelter(queue, encoder, outputSlot, *above, uniforms.temporal.z, uniforms.eyeTime.w, [&](const wgpu::RenderPassEncoder& cmds) {
-                        cmds.SetBindGroup(0, group(pageBindings, {bind(0, falling->constants()), bind(1, instances), bind(2, wrap)}));
-                        rounds.leave();
-                        drawDepth(cmds, packet, above->draws, effects.disableLobes ? -1 : lobeProgram, above->ranges);
-                    });
-                if (const auto strike = opened ? openSky->strike() : detail::FlashHead{}; strike.base.w > 0 && above)
-                    falling->shade(queue, encoder, outputSlot, detail::shadeHead(above->place, packet.camera.eye, strike.base, strike.foot));
-                if (airPlan.sharing())
-                    falling->share(queue, encoder, outputSlot, air, airs, airPlan.work, opened ? openSky->shares() : wgpu::Buffer{},
-                                   webgpu::OpenSkyPart::EVERYWHERE);
                 break;
-            }
             case fo::fog:
                 if (fogged) {
                     decltype(fog)::Loans loans{.frame = {.buffer = frame}, .lights = {{.buffer = localData()}}, .normals = {{.view = sun.normals.view}},
-                                               .volume = {{.buffer = air.buffer()}}};
+                                               .volume = {{.buffer = air.buffer().buffer}}};
                     if (pageTable)
                         loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
                     if (opened)
@@ -3041,7 +3043,7 @@ struct Pipeline::Impl final : MapScene {
                 } else if (fog.ready())
                     fog.disable(outputSlot, fogWork);
                 if (airPlan.clear)
-                    openSky->farAir(encoder, air.buffer(), airs);
+                    openSky->farAir(encoder, air.buffer().buffer, airs);
                 break;
             case fo::smokeLight:
                 if (smoke.any()) {
@@ -3238,7 +3240,7 @@ struct Pipeline::Impl final : MapScene {
                                  if (pictured)
                                      drawSky(cmds, false);
                              },
-                             [&] { fog.background({cmds}, reverse); }, [&] { falling->background(cmds, reverse); });
+                             [&] { fog.background({cmds}, reverse); }, [&] { falling->background({cmds}, reverse); });
                          if (!split)
                              blendedSurfaces(cmds, packet.transparent);
                      },
@@ -3283,7 +3285,7 @@ struct Pipeline::Impl final : MapScene {
                 webgpu::VolumePass::Scene behind;
                 const auto depthOf = [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); };
                 if (smoke.any()) {
-                    behind = {&images.hdr, &images.depth, air.lit() ? air.buffer() : wgpu::Buffer{},
+                    behind = {&images.hdr, &images.depth, air.lit() ? air.buffer().buffer : wgpu::Buffer{},
                               {packet.temporal.width, packet.temporal.height}};
                     volumes.open(smoke, behind);
                 }
@@ -3520,13 +3522,15 @@ struct Pipeline::Impl final : MapScene {
                                    {.view = linear ? linearTarget : output}, {viewWidth, viewHeight});
         };
         const auto drawDrops = [&] {
-            const auto& plan = airPlan.work.drops;
-            webgpu::WeatherPart::Lights in{.frame = frame, .lights = localData(), .pageTable = pageTable, .air = air.buffer(), .normals = sun.normals.view, .pageCompare = pageCompare};
+            webgpu::WeatherPart::Shared::Loans loans{.frame = {.buffer = frame}, .lights = {.buffer = localData()}, .air = {.buffer = air.buffer().buffer},
+                                                     .normals = {{.view = sun.normals.view}}};
             if (pageTable)
-                in.pageAtlas = pageArray;
+                loans.pageTable = {.buffer = pageTable}, loans.pageDepth = {{.view = pageArray}};
             if (opened)
-                in.around = openSky->shares();
-            falling->drops(queue, encoder, plan, in, feedback, linearTarget);
+                loans.sky = webgpu::EffectContext::Lent{{.buffer = openSky->shares()}};
+            webgpu::EffectContext::Recorder recorder(encoder);
+            falling->drops(shared(), recorder, outputSlot, images.write, airPlan.work.drops, loans, {{.view = feedback}}, {.view = linearTarget},
+                           {unsigned(viewWidth), unsigned(viewHeight)});
         };
         const auto drawFocus = [&] {
             const auto& lens = effects.finish;

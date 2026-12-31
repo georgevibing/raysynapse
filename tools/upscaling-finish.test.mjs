@@ -301,7 +301,7 @@ function webFinishOrder(shared, web, bridge) {
   const encodeCall = 'upPart->encode(encoder, c, linear ? linearTarget : output, linear, images.write,';
   const resolveCall = '{.view = delivery.linear ? linearTarget : output, .keeps = false, .second = images.history[images.write].view},';
   assert.match(web.slice(web.indexOf('camera.post.record(')), /^camera\.post\.record\([^;]*\{\.view = delivery\.linear \? linearTarget : output, /);
-  const dropsCall = 'falling->drops(queue, encoder, plan, in, feedback, linearTarget);';
+  const dropsCall = 'falling->drops(shared(), recorder, outputSlot, images.write, airPlan.work.drops, loans, {{.view = feedback}}, {.view = linearTarget},';
   const encodeAt = web.indexOf(encodeCall), resolveAt = web.indexOf(resolveCall), dropsAt = web.indexOf(dropsCall);
   assert.ok(encodeAt > 0 && resolveAt > encodeAt && dropsAt > resolveAt && dropsAt < web.indexOf('mapping.record('),
     'FSR finish must be encoded before drops on linearTarget, matching temporal resolve');
@@ -325,8 +325,7 @@ test('WebGPU FSR encodes finish before drops on linearTarget, matching temporal 
     webTransport.replace('delivery.linear ? linearTarget : output', 'delivery.linear ? output : linearTarget'),
     webBridge), /linearTarget/);
   assert.throws(() => webFinishOrder(sharedTransport,
-    webTransport.replace('falling->drops(queue, encoder, plan, in, feedback, linearTarget);',
-      'falling->drops(queue, encoder, plan, in, feedback, images.hdr.view);'), webBridge), /linearTarget/);
+    webTransport.replace('loans, {{.view = feedback}}, {.view = linearTarget},', 'loans, {{.view = feedback}}, {.view = images.hdr.view},'), webBridge), /linearTarget/);
   assert.throws(() => webFinishOrder(sharedTransport, webTransport,
     webBridge.replace('finish(encoder, images->finish[frameIndex], target, linear, exposure);', '')), /finish immediately after FSR/);
   assert.throws(() => webFinishOrder(sharedTransport, webTransport,

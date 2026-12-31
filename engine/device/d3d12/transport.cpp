@@ -47,7 +47,6 @@
 #include "outline.hpp"
 #include "debug-draw.hpp"
 #include "volumes.hpp"
-#include "air.hpp"
 #include "open-sky.hpp"
 #include "reflections.hpp"
 #include "targets.hpp"
@@ -55,12 +54,12 @@
 #include "upscale/transport-owner.hpp"
 #include "../passes/clusters.hpp"
 #include "../passes/visibility.hpp"
+#include "../passes/falling.hpp"
 #include "ray-shadows.hpp"
 #include "lobes.hpp"
 #include "pictures.hpp"
 #include "terrain-layers.hpp"
 #include "timing.hpp"
-#include "weather.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -1112,7 +1111,7 @@ struct Pipeline::Impl {
     // Room for what the largest view so far keeps there.
     void reserveLight(uint64_t bytes) {
         if (lightBuffer.reserve(shared(), bytes)) // A table would hold on to the old one.
-            lightPoints.unbind(), contacts.unbind(), occlusion.unbind(), fog.unbind(), volumes.gas.unbind(), diffuse.unbind();
+            lightPoints.unbind(), contacts.unbind(), occlusion.unbind(), fog.unbind(), falling.unbind(), volumes.gas.unbind(), diffuse.unbind();
     }
     detail::PointDepthCoverage depthCoverage;
     bool probeLight = false;
@@ -1198,14 +1197,15 @@ struct Pipeline::Impl {
     bool readableDepth = false;
     // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads what the
     // fog and the open sky put into `air`, or a header that says off.
-    d3d12::AirVolume air;
+    passes::weather::AirVolume<d3d12::EffectContext> air;
+    d3d12::EffectContext::Buffer noClouds; // Zeros, for bounce light that knows clouds where there are none.
     passes::fog::VolumePass<d3d12::EffectContext> fog;
     d3d12::VolumePass volumes; // Quality::volumes.
     detail::VolumeFrame smoke; // What it does for the view being recorded.
     passes::sky::PicturePass<d3d12::EffectContext> sky; // Quality::sky or the atmosphere for FSR.
     UINT skyMaps = 0; // First of its descriptors in the heap of each view.
     d3d12::OpenSkyPass openSky; // Quality::openSky.
-    d3d12::WeatherPass falling; // Quality::weather.
+    passes::weather::Falling<d3d12::EffectContext> falling; // Quality::weather.
     std::array<glm::vec3, 4> skyAround{}; // Light from all around in Quality::environment, for drops.
     // A view owns its result across frames. Each camera program samples the same descriptor.
     d3d12::ReflectionPass reflect;
@@ -1551,14 +1551,16 @@ struct Pipeline::Impl {
         if (quality.debugDraw)
             debugShapes.create(context, config.shaderDirectory);
         if (primary.states.fogVolume)
-            air.create(context);
+            air.create(shared());
+        if (!airName.empty())
+            noClouds = shared().buffer({.bytes = detail::fogSampleOffset, .label = "No clouds", .zeroed = true});
         if (quality.fogTile)
             fog.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, po::viewSlots, d3d12::airPrefix(quality),
                        quality.shadowPages != 0, quality.fogTile, quality.fogSlices);
         if (quality.weather) {
             if (quality.environment)
                 skyAround = detail::environmentLobes(*quality.environment);
-            falling.create(context, config.shaderDirectory, quality.shadowPages != 0, *primary.states.mesh.Get(), quality.sceneSamples);
+            falling.create(shared(), {primary.states.mesh.Get(), quality.sceneSamples}, po::viewSlots, quality.shadowPages != 0);
         }
         state.format = "R8G8B8A8_UNORM sRGB";
     }
@@ -1634,6 +1636,7 @@ struct Pipeline::Impl {
                 return false;
         }
         context.drain();
+        fog.unbind(), falling.unbind(), volumes.gas.unbind(); // A table would hold on to the old pool.
         shadowDepth = std::move(next);
         shadowStill = std::move(still);
         pageSlices(layers);
@@ -2062,6 +2065,7 @@ struct Pipeline::Impl {
             context.drain();
             for (UINT i = 0; i < po::viewSlots; ++i)
                 unbindResolve(i);
+            falling.unbind();
             temporal = std::move(history);
             windowReflection = std::move(reflection);
             postViews(lazyRaster() ? *raster : primary, heap);
@@ -2117,6 +2121,7 @@ struct Pipeline::Impl {
             focus.forget(slot);
         if (mapping.ready())
             mapping.unbind(slot);
+        falling.unbind(slot);
     }
     // All images of the window go away, and no submitted work reads them.
     void unbindWindow() {
@@ -2627,7 +2632,7 @@ struct Pipeline::Impl {
         };
         const auto room = [&](UINT64 offset) {
             constexpr auto open = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-            return Lent{{&air.buffer(), DXGI_FORMAT_UNKNOWN, offset}, open, open};
+            return Lent{{air.buffer().resource, DXGI_FORMAT_UNKNOWN, offset}, open, open};
         };
         decltype(fog)::Loans loans{.frame = {frame},
                                    .lights = {{localData()}, EffectContext::RESTS, EffectContext::RESTS}, .normals = read({surface(*raster, NORMALS, offscreen)}),
@@ -2702,7 +2707,7 @@ struct Pipeline::Impl {
         }
         if (overlay)
             overlay->pass.lost();
-        passes::lost(rays, diffuse, rayShadows.scene, volumes, falling);
+        passes::lost(rays, diffuse, rayShadows.scene, volumes, air, falling);
         if (frame.opened)
             openSky.lost();
         if (frame.view)
@@ -3050,7 +3055,8 @@ struct Pipeline::Impl {
         const auto submittedScene = [&] {
             passes::submitted(slot.serial, gasWork, fogWork);
         };
-        const auto cloudsOnBounce = [&] { return airName.empty() ? nullptr : shade ? shade : air.none(); };
+        const auto airAddress = [&] { return air.buffer().resource->GetGPUVirtualAddress(); };
+        const auto cloudsOnBounce = [&] { return airName.empty() ? nullptr : shade ? shade : noClouds.resource.Get(); };
         bool deformed = false;
         std::uint64_t snapshotBytes = 0;
         const bool mirrorActive = packet.mirror.index != UINT32_MAX;
@@ -3146,7 +3152,7 @@ struct Pipeline::Impl {
                 if (shadowDepth)
                     list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData()->GetGPUVirtualAddress() + render::lights::MAX_BYTES);
                 if (states.fogVolume)
-                    list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
+                    list.SetGraphicsRootShaderResourceView(states.fogVolume, airAddress());
                 if (picking) {
                     const std::array corners{&picks.drawn, &picks.pool.pages, &picks.pool.tree};
                     for (UINT i = 0; i < corners.size(); ++i)
@@ -3508,33 +3514,32 @@ struct Pipeline::Impl {
                 break;
             }
             case fo::air:
-                if (const auto* const above = airPlan.work.shelter) {
-                    // The map of what keeps rain away. Its draws are those of a shadow page.
-                    bindScene();
-                    const bool drawn = falling.shelter(context, list, outputSlot, *above, frame.temporal.z, frame.eyeTime.w, &slot, [&](List&, GpuAddress constants) {
-                        list.SetGraphicsRootConstantBufferView(FRAME, constants);
-                        rounds.leave();
-                        detail::splitShaders(above->draws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                            drawWith(active, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr, above->ranges);
-                        });
-                    });
-                    const auto strike = opened ? openSky.strike() : detail::FlashHead{};
-                    if (strike.base.w > 0)
-                        falling.shade(context, list, outputSlot, detail::shadeHead(above->place, packet.camera.eye, strike.base, strike.foot), drawn, &slot);
-                    if (drawn || strike.base.w > 0)
-                        given = Given::nothing;
-                }
                 if (states.fogVolume) {
-                    if (air.begin(context, list, airs, fogged, &slot)) // A table would hold on to the old volume.
-                        fog.unbind(), openSky.unbindAir();
-                    if (shade) {
-                        const auto copy = passes::weather::cloudCopy(airs, shade->GetDesc().Width, air.bytes());
-                        list.CopyBufferRegion(&air.buffer(), copy.target, shade, copy.source, copy.bytes);
-                    }
+                    EffectContext::Recorder recorder(list, *effectContext);
+                    const EffectContext::Source light{opened ? &openSky.shares() : nullptr, DXGI_FORMAT_UNKNOWN, OpenSkyPass::EVERYWHERE};
+                    if (air.begin(*effectContext, airs, fogged)) // A table would hold on to the old volume.
+                        fog.unbind(), openSky.unbindAir(), falling.unbind();
+                    if (shade)
+                        air.clouds(airs, {shade});
+                    decltype(falling)::Mapped roof;
+                    if (const auto* const above = airPlan.work.shelter) // Its draws are those of a shadow page.
+                        roof = falling.roof(*effectContext, recorder, outputSlot, *above, opened ? openSky.strike() : detail::FlashHead{},
+                                            packet.camera.eye, {frame.temporal.z, frame.eyeTime.w},
+                                            [&](auto&, const EffectContext::Source& page) {
+                                                bindScene();
+                                                list.SetGraphicsRootConstantBufferView(FRAME, page.resource->GetGPUVirtualAddress() + page.offset);
+                                                rounds.leave();
+                                                detail::splitShaders(above->draws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
+                                                    drawWith(active, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr, above->ranges);
+                                                });
+                                            });
+                    if (roof.any())
+                        given = Given::nothing;
                     if (airPlan.sharing())
-                        falling.share(context, list, outputSlot, air, airs, airPlan.work, opened ? &openSky.shares() : nullptr,
-                                      OpenSkyPass::EVERYWHERE, &slot);
-                    air.open(list);
+                        falling.share(*effectContext, air, outputSlot, airs, airPlan.work, opened ? &light : nullptr, roof);
+                    air.record(*effectContext, recorder);
+                    if (fogged || airPlan.clear)
+                        transition(list, *air.buffer().resource.Get(), EffectContext::RESTS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
                 }
                 break;
             case fo::fog:
@@ -3545,12 +3550,12 @@ struct Pipeline::Impl {
                         fogVolume(list, passes::view::fogOf(packet, effects, frame, airView), slot.upload, outputSlot, offscreen, airPlan.clear, fogWork);
                     }
                     if (airPlan.clear)
-                        openSky.farAir(list, air.buffer(), airs);
-                    air.close(list);
-                    if (fogged || airPlan.clear) // They brought their own heaps.
-                        given = Given::nothing;
-                    if (given != Given::nothing)
-                        list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
+                        openSky.farAir(list, *air.buffer().resource.Get(), airs);
+                    if (fogged || airPlan.clear) {
+                        transition(list, *air.buffer().resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, EffectContext::RESTS);
+                        given = Given::nothing; // They brought their own heaps.
+                    } else if (given != Given::nothing)
+                        list.SetGraphicsRootShaderResourceView(states.fogVolume, airAddress());
                 }
                 break;
             case fo::smokeLight:
@@ -3772,7 +3777,7 @@ struct Pipeline::Impl {
                             drawSky(base, false);
                         bindScene();
                     },
-                    [&] { fog.background({list, DRAW, MATERIAL}, reverse); }, [&] { falling.background(list, DRAW, reverse); });
+                    [&] { fog.background({list, DRAW, MATERIAL}, reverse); }, [&] { falling.background({list, DRAW, MATERIAL}, reverse); });
                 solids.end();
                 break;
             }
@@ -3815,7 +3820,7 @@ struct Pipeline::Impl {
             case fo::clouds:
                 openSky.over(context, list,
                              {offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), {rtv(HDR), rtv(MOTION)}, base,
-                              air.address(), samples, reverse}, &slot);
+                              airAddress(), samples, reverse}, &slot);
                 resumeCamera();
                 break;
             case fo::front: {
@@ -3869,7 +3874,7 @@ struct Pipeline::Impl {
                 if (smoke.any()) {
                     behind = {surface(*raster, HDR, offscreen).Get(),
                               offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), rtv(HDR),
-                              air.lit() ? air.address() : 0, {packet.temporal.width, packet.temporal.height}};
+                              air.lit() ? airAddress() : 0, {packet.temporal.width, packet.temporal.height}};
                     volumes.open(context, smoke, gas, behind);
                 }
                 // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
@@ -4143,16 +4148,18 @@ struct Pipeline::Impl {
                                     {viewWidth, viewHeight});
         };
         const auto drawDrops = [&] {
-            const auto& rain = airPlan.work.drops;
-            WeatherPass::Lights in{.frame = base, .pageTable = localData()->GetGPUVirtualAddress() + render::lights::MAX_BYTES, .air = air.address(),
-                                   .lights = localData().Get(), .normals = surface(*raster, NORMALS, offscreen).Get()};
+            constexpr auto pixel = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            decltype(falling)::Loans loans{.frame = {slot.upload}, .lights = {localData()}, .air = {air.buffer().resource},
+                                           .normals = {{surface(*raster, NORMALS, offscreen)}, pixel, pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE}};
             if (shadowDepth) {
-                in.pageAtlas = shadowDepth.Get();
-                in.pages = shadowDepth->GetDesc().DepthOrArraySize;
+                loans.pageTable = {localData(), DXGI_FORMAT_UNKNOWN, render::lights::MAX_BYTES};
+                loans.pageDepth = {EffectContext::depth(*shadowDepth.Get()), pixel, pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
             }
             if (opened)
-                in.around = &openSky.shares();
-            falling.drops(context, list, rain, in, feedback, linearTarget, &slot);
+                loans.sky = EffectContext::Lent{{&openSky.shares()}, copy, copy};
+            EffectContext::Recorder recorder(list, *effectContext);
+            falling.drops(*effectContext, recorder, outputSlot, historyWrite, airPlan.work.drops, loans, {{&feedback}, READ, READABLE},
+                          {.view = linearTarget}, {viewWidth, viewHeight});
         };
         const auto drawFocus = [&] {
             const auto& lens = effects.finish;
@@ -4436,6 +4443,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             p.outlines.forget(slot);
             if (p.mapping.ready())
                 p.mapping.unbind(slot);
+            p.falling.unbind(slot);
         }
         void edited(bool) override {
             view.clipPlanes = {};
