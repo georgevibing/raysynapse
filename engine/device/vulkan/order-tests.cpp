@@ -542,7 +542,23 @@ void resizeReload(const Output& out) {
         view.height = height;
         view.camera.aspect = float(width) / float(height);
     };
-    std::uint64_t first = 0;
+    // What frames load goes through memory that the next one uses again. A graphics card that is late gets more of it, up to one
+    // piece for each frame on its way. All other memory is the same whenever somebody looks.
+    struct Kept {
+        std::uint64_t bytes = 0;
+        unsigned transfers = 0;
+        std::string uses;
+    };
+    const auto kept = [](const engine::render::MemoryReport& report) {
+        Kept all{.bytes = report.bytes};
+        for (const auto& use : report.uses) {
+            if (use.kind == engine::render::MemoryKind::transfer)
+                all.bytes -= use.bytes, all.transfers += use.count;
+            all.uses += "\n  " + std::to_string(use.count) + " x " + use.name + ", " + std::to_string(use.bytes) + " bytes";
+        }
+        return all;
+    };
+    Kept first;
     for (unsigned turn = 0; turn < 3; ++turn) {
         // Loading the scene again makes a new pipeline. The last one has left nothing behind.
         auto scene = stage();
@@ -554,11 +570,12 @@ void resizeReload(const Output& out) {
                 pipeline.draw(view, dark, plain);
             const auto frames = pipeline.temporalState().historyFrames;
             pipeline.draw(view, dark, plain);
-            const auto bytes = pipeline.memory().bytes;
-            std::printf("Order resize-reload %u %s: %ux%u, history of %u frames, %llu bytes\n", turn, name, view.width,
-                        view.height, frames, wide(bytes));
+            const auto report = pipeline.memory();
+            const auto now = kept(report);
+            std::printf("Order resize-reload %u %s: %ux%u, history of %u frames, %llu bytes, %llu of them to keep and %u pieces for transfers\n", turn, name,
+                        view.width, view.height, frames, wide(report.bytes), wide(now.bytes), now.transfers);
             out.save(pipeline, "resize-reload-" + std::to_string(turn) + "-" + name);
-            return bytes;
+            return now;
         };
         const auto resize = [&](unsigned width, unsigned height) {
             size(width, height);
@@ -574,10 +591,11 @@ void resizeReload(const Output& out) {
         resize(320, 224);
         (void)draw("smaller");
         resize(config.width, config.height);
-        const auto bytes = draw("restored");
+        const auto now = draw("restored");
         if (!turn)
-            first = bytes;
-        require(bytes == first, "Loading the scene again left memory behind");
+            first = now;
+        require(now.bytes == first.bytes && now.transfers <= first.transfers + 3,
+                "Loading the scene again left memory behind. First:" + first.uses + "\nThen:" + now.uses);
     }
 }
 

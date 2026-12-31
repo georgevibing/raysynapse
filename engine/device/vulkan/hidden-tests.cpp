@@ -223,9 +223,10 @@ void checkBeside(const gpu::Config& config, const fs::path& output, unsigned sam
     const auto show = [&](const char* name) { pipeline.capture(output / (prefix + name + ".png")); };
     // What the wall hides, once the counts of these frames are back.
     const auto settle = [&](const char* name) {
-        // A browser answers later whether there is memory for either.
+        // A browser answers later whether there is memory for either, and a busy graphics card counts later.
         const auto coming = [&] {
-            const bool waits = !effects.finish.debug && pipeline.occlusionCulling().technique != gpu::CullingTechnique::occlusion;
+            const auto state = pipeline.occlusionCulling();
+            const bool waits = !effects.finish.debug && (state.technique != gpu::CullingTechnique::occlusion || !state.tested);
             return waits || gpu::test::clustersComing(pipeline);
         };
         frame();
