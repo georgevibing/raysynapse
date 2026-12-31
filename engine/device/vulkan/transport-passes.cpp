@@ -1423,8 +1423,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
                                (p.rays && p.rays->ready() && req.rayShadowsEnabled) || req.hasPicks || req.hasFeed ||
                                req.enlarged || (p.weather && req.hasDrops) || req.hasDebug ||
                                req.hasExtension || req.hasLastPass ||
-                               (geometry.pictures && geometry.pictures->needsInit()) ||
-                               (geometry.terrain && geometry.terrain->pending());
+                               (geometry.pictures && geometry.pictures->needsInit());
     if (needsFullWait) {
         p.context.wait();
         return drainedPlan();

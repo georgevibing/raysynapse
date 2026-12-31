@@ -85,12 +85,12 @@ void order() {
     const auto first = layers.sources(gpu, 1)[3].id, second = layers.sources(gpu, 2)[3].id;
     check(t.frame(0).empty(), "a frame without paint records nothing");
     check(layers.paint(1, {0, 0, 2, 2}, colour(2, 2, 1)) == 16 && layers.paint(0, {1, 1, 2, 1}, colour(2, 1, 2)) == 8 &&
-              layers.paint(0, {2, 0, 2, 3}, colour(2, 3, 3)) == 24 && layers.pending(), "the caller learns what a stroke sends");
+              layers.paint(0, {2, 0, 2, 3}, colour(2, 3, 3)) == 24, "the caller learns what a stroke sends");
     const auto work = t.frame(0);
     check(work.size() == 2 && work[0].writes == std::vector{first} && work[1].writes == std::vector{second} && work[0].areas.size() == 2 &&
               work[0].areas[0].left == 1 && work[0].areas[1].left == 2 && work[0].constants[0] == std::byte(2) &&
               work[0].constants[8] == std::byte(3), "strokes keep their order, for each material apart");
-    check(!layers.pending() && t.frame(0).empty(), "each stroke goes once");
+    check(t.frame(0).empty(), "each stroke goes once");
     // One that lies under a later one is not worth sending.
     layers.paint(0, {1, 1, 1, 1}, colour(1, 1, 4));
     layers.paint(0, {0, 0, 1, 1}, colour(1, 1, 5));
@@ -105,10 +105,10 @@ void lostFrames() {
     auto& [gpu, layers] = t;
     layers.place(gpu, 0, 0, pack());
     layers.paint(0, {0, 0, 1, 1}, colour(1, 1, 1));
-    check(t.frame(0, true).size() == 1 && layers.pending(), "a lost frame keeps its strokes");
+    check(t.frame(0, true).size() == 1, "a lost frame keeps its strokes");
     layers.paint(0, {3, 2, 1, 1}, colour(1, 1, 2));
     const auto again = t.frame(0);
-    check(again.size() == 1 && again[0].areas.size() == 2 && again[0].areas[0].left == 0 && again[0].areas[1].left == 3 && !layers.pending(),
+    check(again.size() == 1 && again[0].areas.size() == 2 && again[0].areas[0].left == 0 && again[0].areas[1].left == 3 && t.frame(0).empty(),
           "the next one repeats them before the new ones");
 }
 
@@ -137,16 +137,18 @@ void edits() {
         refused<std::runtime_error>("layers without memory", [&] { layers.place(gpu, 0, 0, next); });
         check(gpu.refuse == 0, "each part of a slot can fail");
     }
-    check(gpu.waits == waits && layers.sources(gpu, 1) == before && layers.pending() && gpu.alive() == alive + 2, "a failure changes nothing");
+    check(gpu.waits == waits && layers.sources(gpu, 1) == before && gpu.alive() == alive + 2, "a failure changes nothing");
     refused("paint past the edge", [&] { layers.paint(0, {3, 2, 2, 1}, colour(2, 1, 1)); });
     refused("paint of nothing", [&] { layers.paint(0, {0, 0, 0, 1}, {}); });
     refused("paint of another size", [&] { layers.paint(0, {0, 0, 2, 2}, colour(2, 1, 1)); });
     refused("paint without layers", [&] { layers.paint(2, {0, 0, 1, 1}, colour(1, 1, 1)); });
 
+    check(t.frame(0, true).size() == 1, "a refusal keeps the paint");
+
     // New layers replace those that the last frame may still read, together with the paint on them.
     layers.place(gpu, 0, 0, next);
-    check(gpu.waits == waits + 1 && layers.sources(gpu, 1)[3] != before[3] && !layers.pending() && gpu.alive() == alive + 4, "new layers wait for the old ones");
-    check(t.frame(0).empty(), "a frame draws with them");
+    check(gpu.waits == waits + 1 && layers.sources(gpu, 1)[3] != before[3] && gpu.alive() == alive + 4, "new layers wait for the old ones");
+    check(t.frame(0).empty(), "a frame draws with them, without the paint on the old ones");
     layers.place(gpu, 0, 0, pack());
     check(gpu.alive() == alive + 2, "the maps of a slot go with it");
 }
@@ -158,7 +160,7 @@ void release() {
         Recorded::Recorder recorder(gpu);
         off.record(gpu, recorder);
         off.submitted();
-        check(!off && !off.pending() && recorder.work.empty() && !gpu.world->made, "without the program nothing is made or recorded");
+        check(!off && recorder.work.empty() && !gpu.world->made, "without the program nothing is made or recorded");
         off.create(gpu, {});
         check(bool(off) && gpu.alive() == 5, "the program makes the white slot");
     }

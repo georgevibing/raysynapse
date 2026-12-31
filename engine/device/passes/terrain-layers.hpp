@@ -76,9 +76,6 @@ class Layers {
             recorder.load(gpu, slot.weights, strokes);
         }
     }
-    [[nodiscard]] bool pending() const {
-        return std::ranges::any_of(slots, [](const Slot& slot) { return !slot.painted.empty(); });
-    }
     void submitted() {
         for (auto& slot : slots)
             slot.painted.clear();
