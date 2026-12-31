@@ -86,7 +86,6 @@ class TransportPasses {
         unsigned view = 0;
         bool directView = false;
         bool ownsDeform = false;
-        bool hasHud = false;
         bool hasTrace = false;
         bool enlarged = false;
         bool hasDrops = false;

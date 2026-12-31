@@ -504,7 +504,6 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
             .directView = directView,
             .ownsDeform = impl_->quality.computeBend ||
                           (impl_->quality.skinning && pose.owns(impl_->quality.skinning->vertices())),
-            .hasHud = directView && !impl_->hud.empty(),
             .hasTrace = impl_->trace != nullptr,
             .enlarged = enlarged,
             .hasDrops = packet.weather.drops.count != 0,

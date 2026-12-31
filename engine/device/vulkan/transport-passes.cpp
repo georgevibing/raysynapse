@@ -203,7 +203,6 @@ struct TransportPasses::State {
     unsigned nextFlight = 0;
     uint64_t deformSerial = 0;
     passes::deform::Frame posing;
-    uint64_t hudSerial = 0;
     uint64_t skySerial = 0;
     uint64_t weatherSerial = 0;
     using Sides = MaterialPass;
@@ -1349,8 +1348,6 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
     p.context.wait(camera.lastSerial);
     if (req.ownsDeform)
         p.context.wait(p.deformSerial);
-    if (req.hasHud)
-        p.context.wait(p.hudSerial);
     if (p.openSky && req.openSkyEnabled)
         p.context.wait(p.skySerial);
     if (p.falling.ready() && req.hasShelter)
@@ -2511,8 +2508,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         if (!upscale && camera.upscale)
             camera.upscale->reset();
         camera.enlarged = upscale != nullptr;
-        if (overlays.hud)
-            p.hudSerial = serial;
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (p.studio)
             p.studio->submitted();
@@ -2585,8 +2580,6 @@ void TransportPasses::present(const Hud& hud, glm::vec4 clear, const Geometry& g
             window.lastSerial = serial;
             p.posing.presented();
             passes::submitted(serial, effects, hud.empty() ? nullptr : &p.hud);
-            if (!hud.empty())
-                p.hudSerial = serial;
             p.nextFlight = 1 % State::flights;
         },
         [] {});

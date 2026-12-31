@@ -117,7 +117,7 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     const accept = render.slice(start, end);
     assert.match(render.slice(end), /p\.timing\.submitChecked\([^;]+, accepted, \[\] \{\}\);/);
     for (const statement of [
-      'p.effectContext->submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'pool->submitted(p.shared(), pool->store);', 'camera.lastSerial = serial;', 'passes::submitted(serial, ', 'p.hudSerial = serial;',
+      'p.effectContext->submitted(serial);', 'p.lightBuffer.submitted(p.shared());', 'pool->submitted(p.shared(), pool->store);', 'camera.lastSerial = serial;', 'passes::submitted(serial, ',
       'p.mapping->submitted();', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
       'p.deformSerial = serial;', 'passes::deform::submitted(p.posing, view != 0, geometry.skin,',
     ]) {
