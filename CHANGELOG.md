@@ -7,6 +7,13 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Changed
 
 - Most effects are one source for Direct3D 12, Vulkan and WebGPU now. The public calls stay. Headers inside `device/d3d12`, `device/vulkan` and `device/webgpu` that only the renderer used are no longer installed. A host that included `webgpu/field-copies.hpp` sets `FieldFrame::copy` and calls [`Pipeline::pollField`](docs/fields.md) instead.
+- On Direct3D 12 [`ParticleBatch`](docs/particle-batch.md) is part of `engine::device`. Link that library if you used the header alone. An unresolved symbol of the class means that it is missing. New collision rules and moving poses go to the graphics card with the next `run`.
+- On Vulkan [virtual geometry](docs/virtual-geometry.md), [rain and snow](docs/rain-and-snow.md) and [debug shapes](docs/debug-draw.md) no longer make a view wait for all other views.
+
+### Fixed
+
+- On Direct3D 12, sparks outside of the box of their [fire](docs/volumes.md) could be too dark where smoke had been in an earlier frame or another view.
+- Too little memory for the layer of smoke stopped the frame on Direct3D 12 and broke it in a browser. The fire now has fewer cells or is left out, and `VolumeState::reason` says so.
 
 ## [0.1.0-alpha.14](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.14) · 2026-12-30
 
