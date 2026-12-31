@@ -400,7 +400,6 @@
     "VolumePass::paint": "CopyTextureRegion CreateShaderResourceView GetCopyableFootprints",
     "VolumePass::resize": "CreateRenderTargetView*2 CreateShaderResourceView*4 Reset*2",
     "VolumePass::shine": "CreateShaderResourceView*2 Dispatch GetGPUVirtualAddress*4 SetComputeRootConstantBufferView*2 SetComputeRootDescriptorTable*2 SetComputeRootShaderResourceView*4 SetComputeRootSignature SetDescriptorHeaps SetPipelineState",
-    "VolumePass::solidsFormat": "CheckFeatureSupport",
     "VolumePass::step": "Dispatch*3 GetGPUVirtualAddress*5 SetComputeRootConstantBufferView*3 SetComputeRootDescriptorTable*2 SetComputeRootShaderResourceView SetComputeRootSignature*3 SetComputeRootUnorderedAccessView*4 SetDescriptorHeaps SetPipelineState*3",
     "VolumePass::upload": "GetDesc GetGPUVirtualAddress"
   },

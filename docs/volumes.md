@@ -76,7 +76,7 @@ A fire that is small on screen or out of sight takes half or a quarter of its st
 
 Memory is about 58 bytes a cell. `Quality::volumeCells` is the most a fire may take, 524,288 by default, which is 30 MB each. `Volume::cells` lowers it for one fire. Graphics time follows the cells and the pixels that the box covers. On a fast desktop card the default costs about 1 ms for one fire that fills the view, and about as much for five across a yard. The [record](progress.md#live-fire-and-smoke-on-the-stock-pipeline) has the numbers.
 
-On Direct3D 12, the solid-distance volume uses two half-float channels (four bytes a cell) whenever the adapter supports 3D shader reads and typed unordered-access stores for `R16G16_FLOAT`, bringing memory to about 54 bytes a cell. Where that capability is unavailable it falls back automatically to four-channel half-float storage with the same precision and result, matching Vulkan and WebGPU.
+On Direct3D 12 the distance to the solids takes two half-float channels, four bytes a cell. A volume then needs about 54 bytes a cell. Vulkan and WebGPU keep four channels there, with the same precision and result.
 
 - **Start with fewer cells.** 65,536 is enough for a barrel ten metres away. Use the full number for a fire that the player stands beside.
 - **Draw nothing for nothing.** An empty list costs no time. Memory comes with the first fire in each place.

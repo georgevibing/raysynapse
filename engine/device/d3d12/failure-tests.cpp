@@ -11,7 +11,6 @@
 #include "targets.hpp"
 #include "timing.hpp"
 #include "visibility.hpp"
-#include "volumes.hpp"
 #include "../../render/bindings.hpp"
 
 #include <algorithm>
@@ -691,62 +690,6 @@ void slotReach() {
             "slot upload buffer is reused for the same size");
 }
 
-void volumeSolids() {
-    const UINT allOne = UINT(D3D12_FORMAT_SUPPORT1_TEXTURE3D) | UINT(D3D12_FORMAT_SUPPORT1_SHADER_LOAD) |
-                        UINT(D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE) |
-                        UINT(D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW);
-    require(VolumePass::solidsFormat(static_cast<D3D12_FORMAT_SUPPORT1>(allOne),
-                                     D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) == VolumePass::SOLIDS,
-            "two-channel solids require 3D texture, SRV load/sample and typed UAV store only (typed UAV load optional)");
-    for (const auto missing : {D3D12_FORMAT_SUPPORT1_TEXTURE3D, D3D12_FORMAT_SUPPORT1_SHADER_LOAD,
-                               D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW})
-        require(VolumePass::solidsFormat(static_cast<D3D12_FORMAT_SUPPORT1>(allOne & ~UINT(missing)),
-                                         D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) == HDR_FORMAT,
-                "missing any required Support1 flag falls back to HDR_FORMAT");
-    require(VolumePass::solidsFormat(static_cast<D3D12_FORMAT_SUPPORT1>(allOne), D3D12_FORMAT_SUPPORT2_NONE) == HDR_FORMAT,
-            "missing typed UAV store falls back to HDR_FORMAT");
-
-    // Both formats can fit in the same 64 KiB allocation for small grids.
-    // Compare committed bytes across many whole tiles.
-    constexpr glm::uvec3 cells{64, 64, 64};
-    constexpr std::uint64_t count = std::uint64_t(cells.x) * cells.y * cells.z;
-    require(VolumePass::slotBytes(cells, VolumePass::SOLIDS) == gpu::detail::volumeBytes(cells) - count * 4 &&
-                VolumePass::slotBytes(cells, HDR_FORMAT) == gpu::detail::volumeBytes(cells),
-            "volume slot accounting reflects two-channel solids and four-channel fallback");
-
-    Context context({.software = true, .follow = true});
-    const auto chosen = VolumePass::solidsFormat(*context.gpu.Get());
-    require(chosen == VolumePass::SOLIDS, "WARP FL12_0 selects two-channel R16G16_FLOAT solids");
-    const auto make = [&](DXGI_FORMAT format) {
-        D3D12_RESOURCE_DESC desc{};
-        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-        desc.Width = cells.x;
-        desc.Height = cells.y;
-        desc.DepthOrArraySize = UINT16(cells.z);
-        desc.MipLevels = 1;
-        desc.Format = format;
-        desc.SampleDesc.Count = 1;
-        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        const D3D12_HEAP_PROPERTIES place{D3D12_HEAP_TYPE_DEFAULT};
-        Resource made;
-        check(context.gpu->CreateCommittedResource(&place, D3D12_HEAP_FLAG_NONE, &desc, VolumePass::READS, nullptr,
-                                                   IID_PPV_ARGS(&made)),
-              "Create volume solids probe");
-        const auto bytes = context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
-        return std::pair{std::move(made), bytes};
-    };
-    const auto [narrow, narrowBytes] = make(chosen);
-    const auto [wide, wideBytes] = make(HDR_FORMAT);
-    require(narrow->GetDesc().Format == VolumePass::SOLIDS && wide->GetDesc().Format == HDR_FORMAT &&
-                narrowBytes < wideBytes,
-            "native R16G16_FLOAT 3D solids take less GPU memory than RGBA16F");
-    Descriptors heap;
-    heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2);
-    context.gpu->CreateUnorderedAccessView(narrow.Get(), nullptr, nullptr, heap.cpu(0));
-    context.gpu->CreateShaderResourceView(narrow.Get(), nullptr, heap.cpu(1));
-    context.diagnostics();
-}
-
 void sceneColourResizeRetry() {
     Context context({.software = true});
     EffectContext effects(context, {});
@@ -1232,7 +1175,6 @@ int main(int argc, char** argv) {
         textureSharing();
         longLoad();
         slotReach();
-        volumeSolids();
         messages();
         ahead(true);
     } catch (const std::exception& problem) {

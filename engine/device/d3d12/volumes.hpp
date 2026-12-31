@@ -24,27 +24,8 @@ class VolumePass {
     static constexpr auto READS = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     static constexpr auto WRITES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
-    // volume-step.slang writes only x (distance) and y (burn feed) through a write-only 4-channel typed UAV and reads
-    // only those channels through an SRV. Use native two-channel FP16 storage whenever the device reports 3D texture,
-    // SRV load/sample and typed UAV store support; fall back to HDR_FORMAT otherwise.
-    [[nodiscard]] static DXGI_FORMAT solidsFormat(D3D12_FORMAT_SUPPORT1 one, D3D12_FORMAT_SUPPORT2 two) noexcept {
-        const UINT needed = UINT(D3D12_FORMAT_SUPPORT1_TEXTURE3D) | UINT(D3D12_FORMAT_SUPPORT1_SHADER_LOAD) |
-                            UINT(D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE) |
-                            UINT(D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW);
-        return (UINT(one) & needed) == needed && (UINT(two) & UINT(D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE)) != 0
-                   ? SOLIDS
-                   : HDR_FORMAT;
-    }
-    [[nodiscard]] static DXGI_FORMAT solidsFormat(ID3D12Device& gpu) {
-        D3D12_FEATURE_DATA_FORMAT_SUPPORT support{SOLIDS, D3D12_FORMAT_SUPPORT1_NONE, D3D12_FORMAT_SUPPORT2_NONE};
-        if (FAILED(gpu.CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))))
-            return HDR_FORMAT;
-        return solidsFormat(support.Support1, support.Support2);
-    }
-    [[nodiscard]] static std::uint64_t slotBytes(glm::uvec3 n, DXGI_FORMAT format) noexcept {
-        const std::uint64_t cells = std::uint64_t(n.x) * n.y * n.z;
-        return detail::volumeBytes(n) - (format == SOLIDS ? cells * 4 : 0);
-    }
+    // The distance to the solids and how strongly their skin burns take two channels. The others keep four, see volumeBytes().
+    [[nodiscard]] static std::uint64_t slotBytes(glm::uvec3 n) { return detail::volumeBytes(n) - std::uint64_t(n.x) * n.y * n.z * 4; }
 
     // `air`: the prefix of the programs that stand in the air of the open sky or of weather, or nothing.
     void create(Context& context, const std::filesystem::path& directory, const std::string& air, bool pages, UINT sceneSamples, unsigned count) {
@@ -69,7 +50,6 @@ class VolumePass {
         constexpr auto CBV = D3D12_ROOT_PARAMETER_TYPE_CBV, SRV = D3D12_ROOT_PARAMETER_TYPE_SRV, UAV = D3D12_ROOT_PARAMETER_TYPE_UAV;
         const auto smooth = [](UINT slot) { return sampler(slot, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP); };
         auto& gpu = *context.gpu.Get();
-        solidsKind = solidsFormat(gpu);
         {
             const std::array ranges{range(srv, 3, 0, 0), range(uav, 2, 0, 3)};
             const std::array params{root(CBV, 0), tables(ranges), root(UAV, 2)};
@@ -173,7 +153,7 @@ class VolumePass {
     [[nodiscard]] std::uint64_t bytes() const {
         std::uint64_t sum = 0;
         for (const auto& s : slots)
-            sum += s.velocity[0] ? slotBytes(s.cells, s.solidsFormat) : 0;
+            sum += s.velocity[0] ? slotBytes(s.cells) : 0;
         return sum + std::uint64_t(layerSize.x) * layerSize.y * 16 + std::uint64_t(copySize.x) * copySize.y * 8;
     }
 
@@ -538,7 +518,6 @@ class VolumePass {
         glm::uvec3 cells{0};
         std::array<Resource, 2> velocity, gas, pressure, light;
         Resource solids, pattern, staging, sums, flames, sparks;
-        DXGI_FORMAT solidsFormat = HDR_FORMAT;
         std::uint64_t painted = ~std::uint64_t(0);
         UINT now = 0; // Which gas is the latest.
     };
@@ -584,11 +563,10 @@ class VolumePass {
         return made;
     }
     bool allocate(Context& context, const detail::VolumeJob& job) {
-        const auto format = solidsKind;
         // Leave the rest of the frame its memory. Past its budget a card moves textures over the bus each frame.
         DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
         if (SUCCEEDED(context.adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory)) && memory.Budget &&
-            memory.CurrentUsage + slotBytes(job.cells, format) > memory.Budget)
+            memory.CurrentUsage + slotBytes(job.cells) > memory.Budget)
             return false;
         auto& s = slots[job.slot];
         const auto n = job.cells, half = (n + 1u) / 2u;
@@ -600,10 +578,9 @@ class VolumePass {
             if (!s.velocity[i] || !s.gas[i] || !s.pressure[i] || !s.light[i])
                 return false;
         }
-        s.solids = image(context, n, format, L"Solids in gas");
+        s.solids = image(context, n, SOLIDS, L"Solids in gas");
         if (!s.solids)
             return false;
-        s.solidsFormat = format;
         s.sums = context.tryBuffer(5 * 8 * 4, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Flame sums", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         if (!s.sums)
             return false;
@@ -755,7 +732,6 @@ class VolumePass {
     Resource views; // The constants of the jobs, where the light comes from the graphics card.
     std::vector<Address> addresses; // Of the jobs of the frame being recorded.
     std::vector<D3D12_RESOURCE_BARRIER> waiting;
-    DXGI_FORMAT solidsKind = HDR_FORMAT;
     UINT samples = 1;
 };
 
