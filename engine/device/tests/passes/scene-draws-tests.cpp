@@ -88,6 +88,56 @@ void collected() {
     require(run(second, true).front() == Record::Call{program, 1}, "The object test keeps its own second round");
 }
 
+// The layers of the shadow pages: the same materials again and again within one recording.
+void remembered() {
+    test::DrawLists lists;
+    passes::SurfaceTable<Record> table;
+    unsigned looked = 0, refused = 6;
+    std::vector<int> programs{1, 2, 3, 0, 5, 6}; // Of each material. Material 3 has none yet.
+    const auto layers = [&](unsigned many) {
+        table.begin(lists.scene.materials.size());
+        Record to;
+        for (looked = 0; many; --many)
+            lists.record(to, lists.all, [&](unsigned material, bool) {
+                return table.get(material, [&](auto& surface) {
+                    require(!surface.program.id && !surface.table.id, "A material finds what another edit left");
+                    ++looked, surface.program.id = programs[material];
+                    if (material == refused)
+                        throw std::runtime_error("No memory for a program");
+                    surface = {{programs[material], 1}, {programs[material], 1}};
+                });
+            });
+        std::vector<std::uint64_t> drawn;
+        for (const auto& call : to.calls)
+            if (call.kind == program)
+                drawn.push_back(call.what);
+        return drawn;
+    };
+    require(layers(3) == std::vector<std::uint64_t>{1, 2, 3, 1, 2, 3, 1, 2, 3} && looked == 4, "One recording looks once at each material");
+    programs[1] = 20; // An edit of a material, or another program for it.
+    programs[3] = 40; // A program that came later.
+    require(layers(2) == std::vector<std::uint64_t>{1, 20, 3, 40, 1, 20, 3, 40} && looked == 4, "An edit reaches the next recording");
+    refused = 1;
+    try {
+        (void)layers(1);
+        require(false, "A failure has to reach the caller");
+    } catch (const std::runtime_error& issue) {
+        require(std::string_view(issue.what()) == "No memory for a program", issue.what());
+    }
+    refused = 6;
+    require(layers(1) == std::vector<std::uint64_t>{1, 20, 3, 40}, "A failure leaves nothing behind");
+    lists.scene.materials.resize(9), programs.resize(9, 9);
+    lists.scene.draws[0].material = 8;
+    require(layers(1).front() == 9, "A new material has a place");
+    table.begin(8);
+    try {
+        (void)table.get(8, [](auto&) {});
+    } catch (const std::out_of_range&) {
+        return;
+    }
+    require(false, "A material that is gone has no surface");
+}
+
 // An effect numbers what the scene leaves in its depth and stencil image: one list for each number, one recorder for all.
 void marks() {
     test::DrawLists lists;
@@ -145,6 +195,7 @@ int main() try {
     direct();
     tested();
     collected();
+    remembered();
     marks();
     refusals();
     std::cout << "Scene draws: order, object test, clusters and refusals\n";

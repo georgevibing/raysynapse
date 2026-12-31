@@ -5,6 +5,7 @@
 #include "../hidden.hpp"
 #include "../rhi/draws.hpp"
 #include "cluster-walk.hpp"
+#include <cstdint>
 #include <vector>
 
 // The loop over the draws of a scene. A pass says which draws and with what programs, and the recorder of an adapter
@@ -25,6 +26,32 @@ struct SceneDraws {
     hidden::Plan* plan = nullptr;        // Quality::occlusionCulling: the objects that the view tests.
     FrameStats::Pass* counts = nullptr;
     const GatheredDraws* gathered = nullptr;
+};
+
+// The surfaces of the materials while one recording lasts. The layers of the shadow pages take turns with the same few
+// materials thousands of times. Nothing stays for the next recording, so it sees each edit of a material or a program.
+template<rhi::DrawRecorder To>
+class SurfaceTable {
+    std::vector<rhi::Surface<To>> kept;
+    std::vector<std::uint8_t> known;
+
+  public:
+    // Before the first list. Only a scene with more materials than before allocates.
+    void begin(std::size_t materials) {
+        known.assign(materials, 0);
+        if (kept.size() < materials)
+            kept.resize(materials);
+    }
+    // `fill(surface)` runs at the first use of a material and gets an empty one.
+    template<class Fill>
+    const rhi::Surface<To>& get(unsigned material, Fill&& fill) {
+        if (!known.at(material)) {
+            kept[material] = {};
+            fill(kept[material]);
+            known[material] = 1;
+        }
+        return kept[material];
+    }
 };
 
 // `select(material, gathered, surface)` fills the empty rhi::Surface of a material, once for each run of it. A returned one

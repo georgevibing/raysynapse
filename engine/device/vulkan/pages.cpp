@@ -172,6 +172,7 @@ struct Pages::State {
     std::array<VkDescriptorSet, flights> sets{};
     unsigned activeSlot = 0;
     passes::pages::Batch batch;
+    passes::SurfaceTable<SceneRecorder<>> surfaces;
     std::vector<detail::PageFrame> transforms;
 
     State(Context& ctx, const Config& config, const Quality& quality, const Geometry& geometry)
@@ -354,6 +355,7 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
     const VkRect2D rect{{}, size};
     const VkClearValue zero{};
     const auto& materials = geometry.current();
+    p.surfaces.begin(geometry.source.materials.size());
     DrawSources sources{.triangles = geometry.indices.buffer};
     if (taken)
         taken->picks.lend(sources);
@@ -387,7 +389,9 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
                 if (collected)
                     p.collected.surface(bound, taken->picks, geometry, materials, material, {p.programs, lobes});
                 else
-                    surface(bound, p.programs, p.layout, geometry, materials, material, lobes);
+                    bound = p.surfaces.get(material, [&](auto& found) {
+                        surface(found, p.programs, p.layout, geometry, materials, material, lobes);
+                    });
             });
             vkCmdEndRenderPass(cmd);
         };
