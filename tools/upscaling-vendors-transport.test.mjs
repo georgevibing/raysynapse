@@ -426,7 +426,9 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   assert.match(refusals, /AMD-only path unexpectedly attached a swap-chain proxy/);
   assert.match(refusals, /DLSS vendor history/);
   assert.match(refusals, /AMD vendor history/);
-  assert.match(refusals, /Steady vendor-effects frame allocated GPU resources/);
+  assert.match(refusals, /steadyFrames = 60, softwareSteadyFrames = 3;/);
+  assert.match(refusals, /ResourceWatch::steady = true;\s*for \(unsigned i=0;i<\(software \? softwareSteadyFrames : steadyFrames\);\+\+i\) state = player\.draw\(\);/);
+  assert.match(refusals, /if \(ResourceWatch::allocations\.load\(\)!=allocsBefore\)\s*throw std::runtime_error\("Steady vendor-effects frame allocated GPU resources: " \+ made\);/);
   assert.match(refusals, /if \(use\.bytes > bytes\)\s*throw std::runtime_error\("Steady vendor-effects frame grew GPU memory: "/);
   assert.match(refusals, /DLSS unexpectedly received AMD mask planes/);
   assert.match(refusals, /sky\.highClouds\.cirrus = \.7f;/);

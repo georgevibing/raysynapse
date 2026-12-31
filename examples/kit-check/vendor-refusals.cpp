@@ -58,6 +58,9 @@ namespace v = gpu::d3d12::upscale::vendor;
 namespace fs = std::filesystem;
 using Microsoft::WRL::ComPtr;
 constexpr unsigned width = 240, height = 144;
+// In one second the camera moves from one side of the bodies to the other, and their detail changes. The software adapter would
+// need too much of its time for that.
+constexpr unsigned steadyFrames = 60, softwareSteadyFrames = 3;
 constexpr std::uint64_t mib = 1024 * 1024, nativeLimit = 512 * mib, combinedLimit = 960 * mib;
 constexpr std::uint64_t defaultPrivateLimit = 448 * mib;
 // Both effects providers on an RTX 4090 with the debug layer: the highest run peaked at 461.9 MiB, and runs of one state vary
@@ -224,6 +227,9 @@ struct ResourceWatch {
     static inline Create real = nullptr;
     static inline void** slot = nullptr;
     static inline std::atomic<std::uint64_t> live{0}, peak{0}, allocations{0};
+    // What was made while no frame should make anything. Its owner names it afterwards. It lives until the next look.
+    static inline std::atomic<bool> steady{false};
+    static inline ComPtr<ID3D12Resource> made;
     static constexpr GUID tag{0x8e26b970,0x1e8c,0x452a,{0xaa,0x82,0x7d,0x5c,0x9c,0x06,0x12,0x31}};
     struct Charge final : IUnknown {
         std::atomic<ULONG> references{1}; std::uint64_t bytes;
@@ -252,7 +258,25 @@ struct ResourceWatch {
         if (!charge) { resource.Reset(); static_cast<IUnknown*>(*out)->Release(); *out = nullptr; live -= bytes; return E_OUTOFMEMORY; }
         const auto tagged = resource->SetPrivateDataInterface(tag, charge); charge->Release();
         if (FAILED(tagged)) { resource.Reset(); static_cast<IUnknown*>(*out)->Release(); *out = nullptr; return tagged; }
+        if (steady.exchange(false)) made = std::move(resource); // The first of them.
         return result;
+    }
+    // Its name, its bytes or its size, and its heap. Lets go of it.
+    static std::string first() {
+        steady = false;
+        const auto resource = std::exchange(made, {});
+        if (!resource) return "nothing";
+        wchar_t name[128]{};
+        UINT bytes = sizeof name - sizeof(wchar_t);
+        if (FAILED(resource->GetPrivateData(WKPDID_D3DDebugObjectNameW, &bytes, name))) name[0] = 0;
+        const auto desc = resource->GetDesc();
+        D3D12_HEAP_PROPERTIES heap{};
+        (void)resource->GetHeapProperties(&heap, nullptr);
+        std::string text;
+        for (const wchar_t* c = name; *c; ++c) text += char(*c); // The engine names its resources in plain letters.
+        text = (text.empty() ? "a resource without a name" : text) + ", " + std::to_string(desc.Width);
+        if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) text += " x " + std::to_string(desc.Height) + " x " + std::to_string(desc.DepthOrArraySize);
+        return text + (heap.Type == D3D12_HEAP_TYPE_UPLOAD ? " (upload)" : heap.Type == D3D12_HEAP_TYPE_READBACK ? " (readback)" : "");
     }
     static void install(ID3D12Device& device) {
         if (slot) return;
@@ -718,9 +742,12 @@ int vendorRefusals(const fs::path& root, const fs::path& out, std::string_view s
                     require(state.active==expected && state.historyFrames>=5,"Vendor effects failed to warm up across flights");
                     const auto allocsBefore = ResourceWatch::allocations.load();
                     const auto memBefore = player.pipeline->memory();
-                    for (unsigned i=0;i<3;++i) state = player.draw();
+                    ResourceWatch::steady = true;
+                    for (unsigned i=0;i<(software ? softwareSteadyFrames : steadyFrames);++i) state = player.draw();
+                    const auto made = ResourceWatch::first();
                     require(state.active==expected,"Vendor effects dropped out during steady frames");
-                    require(ResourceWatch::allocations.load()==allocsBefore,"Steady vendor-effects frame allocated GPU resources");
+                    if (ResourceWatch::allocations.load()!=allocsBefore)
+                        throw std::runtime_error("Steady vendor-effects frame allocated GPU resources: " + made);
                     requireNoGrowth(memBefore, player.pipeline->memory());
                     const auto& observed = nvidia ? trace.dlssInputs : trace.amdInputs;
                     require(observed.encodes>=8 && observed.sawFinitePreExposure && observed.render.width>=256 &&

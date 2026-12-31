@@ -444,6 +444,16 @@ void views() {
             fills = player.gpu.fills;
     }
     require(joints.size() == 2 && player.made == 2 && player.gpu.fills == fills, "A steady picture makes or binds something");
+    // The detail of a body changes the number of its stretches from frame to frame. Up to 64 of them need no other buffer.
+    const auto alive = player.gpu.alive();
+    for (const unsigned count : {1u, 2u, 5u, 64u, 3u}) {
+        render::SkinNeed need{false, {}};
+        for (unsigned i = 0; i < count; ++i)
+            need.runs.push_back({3 * i, 1});
+        require(player.pose(true, 0, need) && player.calls.size() == count, "A stretch takes another number of dispatches");
+        require(player.made == 2 && player.gpu.alive() == alive, "Another number of stretches makes a buffer");
+        player.send();
+    }
     require(player.pose(false), "A still pose");
     player.send();
     require(!player.pose(false) && !player.skins.posing(), "A still pose is drawn again");

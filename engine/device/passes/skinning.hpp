@@ -5,6 +5,7 @@
 #include "../rhi/effects.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -297,7 +298,8 @@ class Skins {
             eye.joints = std::move(next);
         }
         if (calls.size() > eye.calls) {
-            const auto more = std::bit_ceil(calls.size());
+            // As many as the first tables take. A body has another number of runs in most frames in which its detail changes.
+            const auto more = std::bit_ceil(std::max<std::size_t>(calls.size(), TABLES));
             auto next = gpu.block({more * STEP, LABEL});
             if (eye.constants)
                 gpu.retire(std::move(*eye.constants)), forget(eye);
