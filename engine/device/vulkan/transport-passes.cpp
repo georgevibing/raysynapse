@@ -220,6 +220,7 @@ struct TransportPasses::State {
     std::unique_ptr<WeatherPass> weather;
     passes::fog::VolumePass<EffectContext> fog;
     Buffer fogAir; // Its volume without Quality::openSky and Quality::weather.
+    std::array<std::uint64_t, flights> boundAir{}; // The number of the air in each set of the scene, without them.
     std::unique_ptr<VolumePass> volumes;
     std::unique_ptr<ReflectionPass> reflections;
     struct UpscaleRecipe {
@@ -1702,7 +1703,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.fogAir = Buffer(p.context, airView.table.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Buffer::Placement::local);
     }
     const auto& air = p.weather ? p.weather->volume() : fogged ? p.fogAir : p.air;
-    if (p.fog.ready() && !p.weather)
+    if (p.fog.ready() && !p.weather && std::exchange(p.boundAir[flight], air.serial) != air.serial)
         bindBuffer(p.context.device, sceneSet, 12, storage, air);
     passes::fog::Pending fogWork; // An abandoned list drops it.
     decltype(p.fog)::Loans fogLoans;
