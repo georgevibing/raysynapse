@@ -73,11 +73,18 @@ struct DrawLists {
         now.enter(lists, clusters::Lists::CAMERA, scene.draws.size(), rounds);
         require(now.any() && now.bin(9) == 0 && now.bin(10) == 1, "Two kinds have clusters");
     }
-    // The numbers of what an adapter binds. Materials 0 and 1 share a program, as most of a scene does.
+    // The numbers of what an adapter binds. Materials 0 and 1 share a program, as most of a scene does, and so do 2 and 4.
     static constexpr std::uint64_t collects = 100;
     [[nodiscard]] static constexpr std::uint64_t table(unsigned material, bool gathers) { return 1 + material + (gathers ? collects : 0); }
     [[nodiscard]] static constexpr std::uint64_t program(unsigned material, bool gathers) {
-        return table(material == 1 ? 0 : material, gathers);
+        return table(material == 1 ? 0 : material == 4 ? 2 : material, gathers);
+    }
+    // A pass draws one list for each program. 2 and 4 are terrain, with layers of their own beside the maps. All others find
+    // the same there, as the pictures of a game or the copy of the scene.
+    const std::vector<std::vector<unsigned>> runs{{0, 1, 2, 3, 4, 5}, {6, 7, 9}, {10}};
+    [[nodiscard]] static constexpr std::uint64_t beside(unsigned material) { return material == 2 || material == 4 ? 300 + material : 200; }
+    void fitsBeside(unsigned object, std::uint64_t bound) const {
+        require(bound == beside(scene.draws.at(object).material), "Another surface's layers or pictures");
     }
     // What is bound when an object draws.
     void fits(unsigned object, std::uint64_t bound, std::uint64_t maps, bool gathers) const {
@@ -108,7 +115,7 @@ struct DrawLists {
 
 // How often a recorder calls its API.
 struct Calls {
-    unsigned programs = 0, tables = 0, indices = 0, numbers = 0, constants = 0, draws = 0, indirect = 0;
+    unsigned programs = 0, tables = 0, beside = 0, indices = 0, numbers = 0, constants = 0, draws = 0, indirect = 0;
     bool operator==(const Calls&) const = default;
 };
 

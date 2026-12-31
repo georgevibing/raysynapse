@@ -963,25 +963,6 @@ struct Pipeline::Impl {
     // The terrain_layers host shader reads each material's layers through the MAPS table.
     d3d12::TerrainLayerSet terrainLayers;
     int terrainHost = -1;
-    template <class Emit>
-    void layered(d3d12::List& list, const d3d12::Descriptors& table, std::span<const unsigned> ids, int shader,
-                 Emit&& emit) const {
-        if (shader < 0 || shader != terrainHost) {
-            emit(ids);
-            return;
-        }
-        size_t first = 0;
-        for (size_t i = 1; i <= ids.size(); ++i)
-            if (i == ids.size() || scene.draws[ids[i]].material != scene.draws[ids[first]].material) {
-                const auto material = scene.draws[ids[first]].material;
-                list.SetGraphicsRootDescriptorTable(d3d12::MAPS, table.gpu(terrainLayers.first(material)));
-                emit(ids.subspan(first, i - first));
-                first = i;
-            }
-        // Give MAPS back to the pass: lobed programs read the scene-colour copy there.
-        if (colour)
-            list.SetGraphicsRootDescriptorTable(d3d12::MAPS, table.gpu(colour->srv));
-    }
     struct WindowImages {
         d3d12::Resource depth;
         std::array<d3d12::Resource, d3d12::COUNT - d3d12::HDR> color;
@@ -2989,7 +2970,7 @@ struct Pipeline::Impl {
             picks.record(*effectContext, recorder, *feed, {slot.upload, DXGI_FORMAT_UNKNOWN, instances - base});
         }
         ID3D12DescriptorHeap* heaps[] = {active.get()};
-        d3d12::DrawSources drawSources{.object = DRAW, .materials = MATERIAL, .slot = d3d12::Geometry::NUMBERS,
+        d3d12::DrawSources drawSources{.object = DRAW, .materials = MATERIAL, .beside = MAPS, .slot = d3d12::Geometry::NUMBERS,
                                        .triangles = geometry.ibv, .numbers = geometry.numbersView};
         if (culling) {
             const auto [listed, objects, commands] = hiding.drawn(shared(), outputSlot);
@@ -3002,14 +2983,7 @@ struct Pipeline::Impl {
             drawSources.collected = {picks.indices.buffer().resource->GetGPUVirtualAddress(), UINT(picks.indices.bytes()), DXGI_FORMAT_R32_UINT};
             drawSources.gathered = {gatheredDraws.Get(), picks.args.buffer().resource.Get()};
         }
-        const auto setPoints = [&](UINT value) {
-            drawSources.flags = value;
-            list.SetGraphicsRoot32BitConstant(DRAW, value, 2);
-        };
-        const auto clearDrawFlags = [&] {
-            drawSources.flags = 0;
-            list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1); // Draw::cutDone and points.
-        };
+        d3d12::Carried carried;
         const passes::visibility::Recovery recovery{picking && picks.again(), culling};
         passes::visibility::Rounds rounds(standing, picking ? &packet.picked : nullptr, packet.hidden, scene.draws.size(), recovery);
         // Any buffer serves while the field is off: the shader reads it only with a strength.
@@ -3024,6 +2998,10 @@ struct Pipeline::Impl {
         const auto secondTable = [&] {
             return measured ? colour->srv + 1 : reflectReady && mirrorMoves ? reflectBase + 1 : RESERVED;
         };
+        // Terrain puts its layers beside the maps of its material. Every other surface has this there: lobes read the scene copy in it.
+        const auto besideMaps = [&](const d3d12::Descriptors& from) {
+            return rays ? from.gpu(firstMaterial) : colour ? from.gpu(colour->srv) : D3D12_GPU_DESCRIPTOR_HANDLE{};
+        };
         // What the programs of the scene read. A step with a heap of its own takes the tables away, and one with a root
         // signature of its own takes everything. Every bound table must lie in the heap that is set, also one that the
         // next draws do not read.
@@ -3036,8 +3014,9 @@ struct Pipeline::Impl {
                 list.SetGraphicsRootDescriptorTable(SUN, from.gpu(raster->srv + NORMALS));
             if (atmosphere)
                 list.SetGraphicsRootDescriptorTable(ATMOSPHERE, from.gpu(firstMaterial - 1));
-            if (rays || colour)
-                list.SetGraphicsRootDescriptorTable(MAPS, from.gpu(rays ? firstMaterial : colour->srv));
+            carried.beside = besideMaps(from);
+            if (carried.beside.ptr)
+                list.SetGraphicsRootDescriptorTable(MAPS, carried.beside);
             if (states.reflectTable) {
                 list.SetGraphicsRootDescriptorTable(states.reflectTable, from.gpu(reflectReady ? reflectBase : RESERVED));
                 list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, from.gpu(secondTable()));
@@ -3052,7 +3031,8 @@ struct Pipeline::Impl {
         const auto bindScene = [&] {
             if (given == Given::nothing) {
                 list.SetGraphicsRootSignature(states.mesh.Get());
-                clearDrawFlags();
+                carried.words = {};
+                list.SetGraphicsRoot32BitConstants(DRAW, 2, &carried.words, 1);
                 list.SetGraphicsRootConstantBufferView(FRAME, base);
                 list.SetGraphicsRootShaderResourceView(INSTANCES, instances);
                 if (localData())
@@ -3086,21 +3066,24 @@ struct Pipeline::Impl {
         const passes::GatheredDraws gathered{standing, unsigned(packet.picked.parts[clusters::PICTURE].bins.size()),
                                              picking ? picks.args.bytes() : 0, own, stand};
         const bool clusterView = effects.finish.debug == int(PictureLayer::clusters);
+        // `plain`: shadows and the shapes of outlines read nothing beside the maps of a material.
         const auto drawWith = [&](const d3d12::Descriptors& maps, std::span<const unsigned> ids, const TransportStates::Sides& pipelines,
-                                  FrameStats::Pass* counts = nullptr, std::span<const render::Draw> ranges = {}) {
-            Recorder to(list, drawSources);
+                                  FrameStats::Pass* counts, std::span<const render::Draw> ranges, d3d12::DrawWords words, bool plain) {
+            const auto beside = plain ? D3D12_GPU_DESCRIPTOR_HANDLE{} : besideMaps(maps);
+            Recorder to(list, drawSources, carried);
             passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, counts, &gathered}, ids,
                            [&](unsigned material, bool collected, auto& bound) {
                 const auto& base = pipelines[geometry.twoSided.at(material) ? 1 : 0];
                 const bool layer = collected && clusterView && states.hasClusterLayer(base.Get());
                 const auto& program = !collected ? base : layer ? states.clusterLayer(context, shaderDirectory, base.Get())
                                                                 : states.clustered.at(base.Get());
-                bound = {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), layer},
-                         maps.gpu(geometry.materialOffset[material])};
+                const bool ground = !plain && terrainHost >= 0 && scene.materials[material].shader == terrainHost;
+                bound = {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), {words.cutDone, words.points | (layer ? 2u : 0u)}},
+                         {maps.gpu(geometry.materialOffset[material]), ground ? maps.gpu(terrainLayers.first(material)) : beside}};
             });
         };
-        const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr) {
-            drawWith(active, ids, pipelines, counts);
+        const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr, d3d12::DrawWords words = {}) {
+            drawWith(active, ids, pipelines, counts, {}, words, false);
         };
         const bool custom = !states.hosts.empty();
         const auto meshBinding = [&] {
@@ -3125,9 +3108,7 @@ struct Pipeline::Impl {
                 if (!cutsFirst)
                     stock.cut = nullptr;
                 return stock;
-            }, [&](auto ids, const auto& sides, mr::Program program) {
-                layered(list, active, ids, program.shader, [&](auto part) { draw(part, sides); });
-            });
+            }, [&](auto ids, const auto& sides, mr::Program) { draw(ids, sides); });
         };
         bool pointsDrawn = false; // The probe light of this view is at its light points.
         // The colour of a host surface, behind that depth where it went first.
@@ -3138,9 +3119,8 @@ struct Pipeline::Impl {
                 detail::drawOpaque(part, detail::Holes(packet.instances, frame), Choice(first && whole ? &shaded : &once),
                                    first ? std::optional<Choice>(&shaded) : std::nullopt,
                                    [&](auto some, Choice chosen) {
-                                       list.SetGraphicsRoot32BitConstant(DRAW, chosen == &shaded, 1);
-                                       setPoints(chosen == &shaded && pointsDrawn ? 1u : 0u);
-                                       draw(some, *chosen, counts);
+                                       const UINT behind = chosen == &shaded;
+                                       draw(some, *chosen, counts, {behind, behind && pointsDrawn});
                                    });
             };
             const int own = route.host(shader);
@@ -3148,8 +3128,7 @@ struct Pipeline::Impl {
             if (route.lobed(shader))
                 detail::splitGlass(ids, scene, [&](auto part, bool glass) { emit(part, first && !glass); });
             else
-                layered(list, active, ids, shader, [&](auto part) { emit(part, first); });
-            clearDrawFlags();
+                emit(ids, first);
         };
         const auto rtv = [&](UINT i) {
             return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(raster->rtv + i);
@@ -3225,10 +3204,8 @@ struct Pipeline::Impl {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
                 const auto& chosen = host.colour(reflecting, inspect, false);
-                if (inspect && program.lobed && (needColour || blurs))
+                if (inspect)
                     draw(run, chosen, opaqueStats);
-                else if (inspect)
-                    layered(list, active, run, shader, [&](auto part) { draw(part, chosen, opaqueStats); });
                 else
                     hostDraws(run, shader, chosen, host.behindDepth(reflecting), whole, opaqueStats);
                 return;
@@ -3237,7 +3214,6 @@ struct Pipeline::Impl {
                                [&](auto ids, const auto& statesForPart) {
                                    // Only the surfaces in front have points. All others look for probes themselves.
                                    const bool front = pointsDrawn && statesForPart[0] == stock->shaded[0];
-                                   setPoints(front ? 1u : 0u);
 #ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
                                    // Test the final instance values, including edits and emitter metadata.
                                    if (front && states.frontPoints && states.bare && stock == &*states.bare &&
@@ -3248,11 +3224,11 @@ struct Pipeline::Impl {
                                            return (!standing.any() || standing.bin(id) == clusters::NONE) &&
                                                   glm::vec3(packet.instances[id].detail) == glm::vec3(0);
                                        })) {
-                                       draw(ids, *states.frontPoints, opaqueStats);
+                                       draw(ids, *states.frontPoints, opaqueStats, {.points = 1});
                                        return;
                                    }
 #endif
-                                   draw(ids, statesForPart, opaqueStats);
+                                   draw(ids, statesForPart, opaqueStats, {.points = front});
                                },
                                effects.jointFiltering ? &states.integrated.value() : nullptr,
                                whole && stock ? &stock->shaded : nullptr);
@@ -3264,10 +3240,10 @@ struct Pipeline::Impl {
                 list.IASetVertexBuffers(1, 1, &widthView);
             if (splitIndices)
                 list.IASetIndexBuffer(&splitView);
-            Recorder to(list, drawSources);
+            Recorder to(list, drawSources, carried);
             passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, opaqueStats}, marked ? thin.features : thin.remainders,
                            [&](unsigned material, bool, auto& bound) {
-                bound = {{pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()}, active.gpu(geometry.materialOffset[material])};
+                bound = {{pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()}, {active.gpu(geometry.materialOffset[material]), besideMaps(active)}};
             });
             if (splitIndices)
                 list.IASetIndexBuffer(&geometry.ibv);
@@ -3394,13 +3370,13 @@ struct Pipeline::Impl {
                         if (shader < 0 && states.solidCaster && solidPageInputs && !standing.any() &&
                             std::ranges::all_of(ids, [&](unsigned id) { return packet.instances[id].base.a >= 0; })) {
                             detail::drawOpaque(ids, detail::Holes(packet.instances), states.caster, {}, [&](auto part, const auto& chosen) {
-                                drawWith(maps, part, chosen, nullptr, update.ranges);
+                                drawWith(maps, part, chosen, nullptr, update.ranges, {}, true);
                             }, nullptr, &*states.solidCaster);
                             return;
                         }
 #endif
                         drawWith(maps, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr,
-                                 update.ranges);
+                                 update.ranges, {}, true);
                     });
                 };
                 pageWork.turns(picking ? &packet.picked : nullptr, [&](unsigned turn) {
@@ -3422,9 +3398,7 @@ struct Pipeline::Impl {
                 viewport(list, resolution, resolution);
                 start(NORMALS, 1, glm::vec4(0));
                 detail::splitShaders(packet.shadows[0], scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                    layered(list, active, ids, shader, [&](auto part) {
-                        draw(part, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
-                    });
+                    draw(ids, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
                 });
                 finish(NORMALS);
                 break;
@@ -3446,7 +3420,7 @@ struct Pipeline::Impl {
                                                 list.SetGraphicsRootConstantBufferView(FRAME, page.resource->GetGPUVirtualAddress() + page.offset);
                                                 rounds.leave();
                                                 detail::splitShaders(above->draws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                                                    drawWith(active, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr, above->ranges);
+                                                    drawWith(active, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr, above->ranges, {}, true);
                                                 });
                                             });
                     if (roof.any())
@@ -3682,11 +3656,7 @@ struct Pipeline::Impl {
                 lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
                 TimedPass solids(list, "Opaque");
                 mr::solids(thin, thinOverlay, fogged, misty,
-                    [&] {
-                        materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun);
-                        // Thin and blended surfaces wrote no depth first, so no points stand for them.
-                        clearDrawFlags();
-                    },
+                    [&] { materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun); },
                     drawThin,
                     [&] {
                         if (pictured)
@@ -3711,9 +3681,7 @@ struct Pipeline::Impl {
                     list.OMSetRenderTargets(UINT(colours.size()), colours.data(), FALSE, &cameraDepth);
                     viewport(list, packet.temporal.width, packet.temporal.height);
                     // With light points every one of these has written its depth first.
-                    setPoints(pointsDrawn ? 1u : 0u);
-                    draw(late.skin, *states.scattering, opaqueStats);
-                    setPoints(0u);
+                    draw(late.skin, *states.scattering, opaqueStats, {.points = pointsDrawn});
                     for (auto* image : images)
                         transition(list, *image, DRAWING, READABLE);
                 }
@@ -3754,11 +3722,10 @@ struct Pipeline::Impl {
                 const auto blendedRun = [&](std::span<const unsigned> run, mr::Program program) {
                     if (program.shader >= 0) {
                         const auto& host = states.hosts[size_t(program.shader)];
-                        layered(list, active, run, program.shader, [&](auto part) {
-                            draw(part, host.colour(reflecting, inspect, true), transparentStats);
-                        });
+                        draw(run, host.colour(reflecting, inspect, true), transparentStats);
                         return;
                     }
+                    d3d12::DrawWords words;
 #ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS
                     // This stock blend has no prepass cutout. The second draw word is unused here.
                     // Leave the points word zero so ordinary shader variants retain the full lookup.
@@ -3770,13 +3737,9 @@ struct Pipeline::Impl {
 #endif
                     const bool allowFit = pointsDrawn && !inspect && samples == 1 && !reflecting && fitView;
                     if (allowFit)
-                        list.SetGraphicsRoot32BitConstant(DRAW, 4u, 1);
+                        words.cutDone = 4;
 #endif
-                    draw(run, inspect ? solid : states.blended, transparentStats);
-#ifdef RAYSYNAPSE_EXPERIMENTAL_BLEND_POINTS
-                    if (allowFit)
-                        list.SetGraphicsRoot32BitConstant(DRAW, 0u, 1);
-#endif
+                    draw(run, inspect ? solid : states.blended, transparentStats, words);
                 };
                 const auto blendedSurfaces = [&](std::span<const unsigned> some) {
                     if (some.empty())
@@ -3829,9 +3792,7 @@ struct Pipeline::Impl {
                 const auto readers = [&](tx::Draws ids, tx::Version) {
                     measure(true);
                     detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                        layered(list, active, run, shader, [&](auto part) {
-                            draw(part, states.hosts[size_t(shader)].colour(reflecting, inspect, false), opaqueStats);
-                        });
+                        draw(run, states.hosts[size_t(shader)].colour(reflecting, inspect, false), opaqueStats);
                     });
                     measure(false);
                 };
@@ -4100,7 +4061,7 @@ struct Pipeline::Impl {
                     [&](auto&, auto shapes) {
                         // Lobes change nothing in a shape, so their draws keep the stock program.
                         detail::splitShaders(shapes, scene, custom,
-                                             [&](auto ids, int shader) { draw(ids, outlineMarks.program(shader)); });
+                                             [&](auto ids, int shader) { drawWith(active, ids, outlineMarks.program(shader), nullptr, {}, {}, true); });
                     });
             },
             [&] {

@@ -14,8 +14,7 @@ struct DrawSources {
         ID3D12CommandSignature* signature = nullptr;
         ID3D12Resource* arguments = nullptr;
     };
-    UINT object, materials, slot; // Root parameters of the object number and the material, and the slot of the numbers.
-    UINT flags = 0;               // What the pass has in word 2 of the object number's parameter. See Draw::points.
+    UINT object, materials, beside, slot; // Root parameters of the draw, its material and what stands beside that, and the slot of the numbers.
     // Geometry::bind left these on the list.
     D3D12_INDEX_BUFFER_VIEW triangles;
     D3D12_VERTEX_BUFFER_VIEW numbers;
@@ -27,19 +26,32 @@ struct DrawSources {
     Commands gathered{};
 };
 
+// Draw::cutDone and points of the scene's shaders, behind the object number.
+struct DrawWords {
+    UINT cutDone = 0, points = 0;
+    bool operator==(const DrawWords&) const = default;
+};
+// What one list of draws leaves bound for the next. Whoever sets the root signature or the heap anew says so here.
+struct Carried {
+    DrawWords words;
+    D3D12_GPU_DESCRIPTOR_HANDLE beside{};
+};
+
 // rhi::DrawRecorder. Counted draws that follow each other go in one call. A test counts the calls with a list of its own.
 template<class Commands = List>
 class SceneRecorder {
   public:
     struct Program {
         ID3D12PipelineState* state = nullptr;
-        bool layer = false; // Shows the clusters themselves, as word 2 says beside the flags of the pass.
+        DrawWords words;
     };
-    using Table = D3D12_GPU_DESCRIPTOR_HANDLE;
+    struct Table {
+        D3D12_GPU_DESCRIPTOR_HANDLE maps{}, beside{}; // Beside the maps: the layers of terrain, or what the pass has there.
+    };
 
-    SceneRecorder(Commands& commands, const DrawSources& sources)
-        : list(commands), from(sources), numbers(&sources.numbers), triangles(&sources.triangles) {}
-    SceneRecorder(Commands&, const DrawSources&&) = delete; // Both have to stay.
+    SceneRecorder(Commands& commands, const DrawSources& sources, Carried& left)
+        : list(commands), from(sources), carried(left), numbers(&sources.numbers), triangles(&sources.triangles) {}
+    SceneRecorder(Commands&, const DrawSources&&, Carried&) = delete; // All have to stay.
 
     bool program(Program next) {
         if (!next.state)
@@ -48,14 +60,16 @@ class SceneRecorder {
             flush();
             list.SetPipelineState(state = next.state);
         }
-        show(next.layer);
+        if (carried.words != next.words) {
+            flush();
+            carried.words = next.words;
+            list.SetGraphicsRoot32BitConstants(from.object, 2, &carried.words, 1);
+        }
         return true;
     }
-    void table(Table next) {
-        if (!next.ptr || maps.ptr == next.ptr)
-            return;
-        flush();
-        list.SetGraphicsRootDescriptorTable(from.materials, maps = next);
+    void table(const Table& next) {
+        point(from.materials, maps, next.maps);
+        point(from.beside, carried.beside, next.beside);
     }
     void draw(const rhi::SceneDraw& draw, rhi::Numbers of) {
         flush();
@@ -80,7 +94,6 @@ class SceneRecorder {
     void end() {
         flush();
         bind(from.triangles, from.numbers);
-        show(false);
     }
 
   private:
@@ -90,11 +103,11 @@ class SceneRecorder {
         if (std::exchange(triangles, &indices) != &indices)
             list.IASetIndexBuffer(&indices);
     }
-    void show(bool next) {
-        if (std::exchange(layer, next) == next)
+    void point(UINT parameter, D3D12_GPU_DESCRIPTOR_HANDLE& now, D3D12_GPU_DESCRIPTOR_HANDLE next) {
+        if (!next.ptr || now.ptr == next.ptr)
             return;
         flush();
-        list.SetGraphicsRoot32BitConstant(from.object, from.flags | (next ? 2u : 0u), 2);
+        list.SetGraphicsRootDescriptorTable(parameter, now = next);
     }
     void flush() {
         if (const auto many = std::exchange(waiting, 0u))
@@ -102,13 +115,14 @@ class SceneRecorder {
     }
     Commands& list;
     const DrawSources& from;
+    Carried& carried;
     ID3D12PipelineState* state = nullptr;
-    Table maps{};
+    D3D12_GPU_DESCRIPTOR_HANDLE maps{};
     const D3D12_VERTEX_BUFFER_VIEW* numbers;
     const D3D12_INDEX_BUFFER_VIEW* triangles;
     unsigned first = 0, waiting = 0;
-    bool layer = false;
 };
+static_assert(sizeof(DrawWords) == 8); // Two root constants.
 static_assert(rhi::DrawRecorder<SceneRecorder<>>);
 
 } // namespace engine::gpu::d3d12
