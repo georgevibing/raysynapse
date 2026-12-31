@@ -72,6 +72,26 @@ struct CaptureOptions {
     bool joined = false; // The surfaces in front have their place beside the mirrored view, in one pass and with depth of their own.
 };
 
+// The solid part of the camera's picture and what stands behind it, in one pass and in this order on every API.
+//   surfaces()      see Surfaces::opaque
+//   pieces(marked)  thin draws: the strips that are marked as thin, or the rest of their triangles
+//   sky()
+//   fog(), mist()   the air in front of the background, which has no surface to carry it. Fog has the far air in it
+// With `foreground` the strips wait for the finished picture. See output::foreground.
+template<class Thin, class Solid, class Pieces, class Sky, class Fog, class Mist>
+void solids(const Thin& thin, bool foreground, bool fogged, bool misty, Solid&& surfaces, Pieces&& pieces, Sky&& sky, Fog&& fog, Mist&& mist) {
+    surfaces();
+    if (!thin.remainders.empty())
+        pieces(false);
+    if (!foreground && !thin.features.empty())
+        pieces(true);
+    sky();
+    if (fogged)
+        fog();
+    else if (misty)
+        mist();
+}
+
 // Preserve draw order. Some adapters select a shader for each run. A
 // pipeline with a native per-material dispatcher keeps the entire batch.
 class Surfaces {

@@ -2166,58 +2166,55 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     steps(fo::opaque);
     beginPass(cmd, opaqueDepth.load == graph::Load::load ? p.afterDepth : p.scenePass, camera.scene.frame,
               viewport, {}, true, opaqueDepth.clear);
-    {
-        // Only a complete, unfiltered depth pass covers both solid and alpha-tested
-        // draws. Keep the same depth comparison and preserve all partial paths.
-        const bool prepassed = opaqueDepth.solid == graph::Access::depthRead;
-        Recorder to(p.context, cmd, drawSources);
-        materialPass.opaque(meshBinding(), opaque, p.late, copy, blur, [&](auto run, mr::Program) {
-            detail::drawOpaque(
-                run, cutOut,
-                inspect         ? p.layers.value()
-                : fsr           ? (points.probes ? p.scaled->pointSolids.value() : p.scaled->solids)
-                : points.probes ? p.pointSolids.value()
-                                : p.solids,
-                inspect ? p.maskedLayers : p.cutouts,
-                [&](auto ids, const State::Sides& pair) {
-                    drawWith(to, ids, p.sceneLayout, pair, stats ? &stats->opaque : nullptr, prepassed);
-                },
-                effects.jointFiltering && !inspect ? &p.integrated.value() : nullptr);
-        });
-    }
-    if (test) {
-        drawSources.numbers = VK_NULL_HANDLE;
-        rounds.untested();
-        p.context.bindVertex(cmd, 1, p.numbers.buffer, first, sizeof(uint32_t));
-        p.hiding.close(*p.effectContext, *plan);
-    }
-    const auto drawThin = [&](bool features) {
-        p.thin.draw(cmd, geometry, features, [&](auto ids, auto splitRanges) {
+    const auto drawThin = [&](bool marked) {
+        p.thin.draw(cmd, geometry, marked, [&](auto ids, auto splitRanges) {
             draw(ids, p.sceneLayout,
-                 features ? p.support.sides
-                 : fsr    ? p.scaled->solids
-                          : p.solids,
+                 marked ? p.support.sides
+                 : fsr  ? p.scaled->solids
+                        : p.solids,
                  stats ? &stats->opaque : nullptr, splitRanges);
         });
     };
-    if (!p.thin.draws.remainders.empty())
-        drawThin(false);
-    if (!foreground && !p.thin.draws.features.empty())
-        drawThin(true);
-    drawSky();
     const auto blended = [&](std::span<const unsigned> ids, const State::Sides& pair) {
         draw(ids, p.sceneLayout, pair, stats ? &stats->transparent : nullptr);
     };
-    if (inspect && !packet.transparent.empty())
-        p.timing.pass("Transparent");
-    if (inspect)
-        blended(packet.transparent, p.layers.value());
-    if (p.split)
-        vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
-    if (fogged)
-        p.fog.background({cmd}, p.reversed);
-    else if (airPlan.work.misty)
-        p.weather->background(cmd, p.reversed);
+    mr::solids(p.thin.draws, foreground, fogged, airPlan.work.misty,
+        [&] {
+            // Only a complete, unfiltered depth pass covers both solid and alpha-tested
+            // draws. Keep the same depth comparison and preserve all partial paths.
+            const bool prepassed = opaqueDepth.solid == graph::Access::depthRead;
+            Recorder to(p.context, cmd, drawSources);
+            materialPass.opaque(meshBinding(), opaque, p.late, copy, blur, [&](auto run, mr::Program) {
+                detail::drawOpaque(
+                    run, cutOut,
+                    inspect         ? p.layers.value()
+                    : fsr           ? (points.probes ? p.scaled->pointSolids.value() : p.scaled->solids)
+                    : points.probes ? p.pointSolids.value()
+                                    : p.solids,
+                    inspect ? p.maskedLayers : p.cutouts,
+                    [&](auto ids, const State::Sides& pair) {
+                        drawWith(to, ids, p.sceneLayout, pair, stats ? &stats->opaque : nullptr, prepassed);
+                    },
+                    effects.jointFiltering && !inspect ? &p.integrated.value() : nullptr);
+            });
+            if (test) {
+                drawSources.numbers = VK_NULL_HANDLE;
+                rounds.untested();
+                p.context.bindVertex(cmd, 1, p.numbers.buffer, first, sizeof(uint32_t));
+                p.hiding.close(*p.effectContext, *plan);
+            }
+        },
+        drawThin,
+        [&] {
+            drawSky();
+            if (inspect && !packet.transparent.empty())
+                p.timing.pass("Transparent");
+            if (inspect)
+                blended(packet.transparent, p.layers.value());
+            if (p.split)
+                vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+        },
+        [&] { p.fog.background({cmd}, p.reversed); }, [&] { p.weather->background(cmd, p.reversed); });
     const auto distance = [&](unsigned id) {
         return detail::drawDistance(source, packet.instances, packet.camera, id);
     };

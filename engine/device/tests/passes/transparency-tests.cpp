@@ -305,6 +305,21 @@ void materialPasses() {
     (void)tx::Sequence({}, late);
 }
 
+// What one pass of the camera draws, and what it leaves out.
+void solids() {
+    struct { std::vector<unsigned> features, remainders; } thin;
+    const auto drawn = [&](bool foreground, bool fogged, bool misty) {
+        std::string order;
+        mr::solids(thin, foreground, fogged, misty, [&] { order += "surfaces "; }, [&](bool marked) { order += marked ? "strips " : "rest "; },
+                   [&] { order += "sky "; }, [&] { order += "fog"; }, [&] { order += "mist"; });
+        return order;
+    };
+    require(drawn(false, false, false) == "surfaces sky ", "A view without thin draws or air draws some");
+    thin = {{1}, {2}};
+    require(drawn(false, true, true) == "surfaces rest strips sky fog", "Fog holds the far air, and nothing solid may come after the sky");
+    require(drawn(true, false, true) == "surfaces rest sky mist", "Strips of the foreground wait for the finished picture");
+}
+
 // The capture for reflections, with the draws of `Scene`: 0 and 5 are solid, 1 sees what is behind it, 3 is glass.
 void captures() {
     Scene data;
@@ -783,6 +798,7 @@ void sceneCopy() {
 
 int main() try {
     materialPasses();
+    solids();
     captures();
     sceneCopy();
     layersView();

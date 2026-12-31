@@ -55,7 +55,7 @@ test('native finish consumers read the sharp physical depth with balanced resour
 });
 
 function foreground(text) {
-    assert.match(text, /!thin.features.empty\(\) && !thinOverlay/);
+    assert.match(text, /mr::solids\(thin, thinOverlay,/);
     assert.equal(text.match(/po::foreground\(!thin\.features\.empty\(\), packet\.temporal\.scale != TemporalScale::off, fsr\)/g)?.length, 1);
     assert.match(text, /Feedback::foreground\(frame, viewWidth, viewHeight,\s*!thin\.radialCoverage && !effects\.continuousLighting\)/);
     const shared = readFileSync(new URL('../passes/temporal.hpp', import.meta.url), 'utf8');
@@ -80,7 +80,7 @@ test('native marked foreground is drawn once at output size with private coverag
     assert.throws(() => foreground(record.replace(
         'packet.temporal.scale != TemporalScale::off, fsr)', 'packet.temporal.scale != TemporalScale::off, false)')));
     assert.throws(() => foreground(record.replace(
-        '!thin.features.empty() && !thinOverlay', '!thin.features.empty()')));
+        'mr::solids(thin, thinOverlay,', 'mr::solids(thin, false,')));
     assert.throws(() => foreground(record.replace(
         'upscaleForeground ? base + 3 * sizeof(frame)', 'upscaleForeground ? base + 2 * sizeof(frame)')));
 });

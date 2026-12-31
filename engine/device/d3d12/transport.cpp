@@ -3796,32 +3796,33 @@ struct Pipeline::Impl {
                                effects.jointFiltering ? &states.integrated.value() : nullptr,
                                whole && stock ? &stock->shaded : nullptr);
         };
-        materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun);
-        // Thin and blended surfaces wrote no depth first, so no points stand for them.
-        clearDrawFlags();
-        const auto splitDraw = [&](const auto& ids, const auto& pipelines, const auto& ranges) {
+        const auto drawThin = [&](bool marked) {
+            const auto& pipelines = marked ? *states.thin : solid;
+            const auto& ranges = marked ? thin.foreground : thin.background;
+            if (marked)
+                list.IASetVertexBuffers(1, 1, &widthView);
             if (splitIndices)
                 list.IASetIndexBuffer(&splitView);
             Recorder to(list, drawSources);
-            passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, opaqueStats}, ids,
+            passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, opaqueStats}, marked ? thin.features : thin.remainders,
                            [&](unsigned material, bool) -> rhi::Surface<Recorder> {
                 return {{pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()}, active.gpu(geometry.materialOffset[material])};
             });
             if (splitIndices)
                 list.IASetIndexBuffer(&geometry.ibv);
         };
-        if (!thin.remainders.empty())
-            splitDraw(thin.remainders, solid, thin.background);
-        if (!thin.features.empty() && !thinOverlay) {
-            list.IASetVertexBuffers(1, 1, &widthView);
-            splitDraw(thin.features, *states.thin, thin.foreground);
-        }
-        if (pictured)
-            drawSky(base, false);
-        if (fogged) // The background has no surface to carry the fog in front of it.
-            fog.background({list, DRAW, MATERIAL}, reverse);
-        else if (misty)
-            falling.background(list, DRAW, reverse);
+        mr::solids(thin, thinOverlay, fogged, misty,
+            [&] {
+                materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun);
+                // Thin and blended surfaces wrote no depth first, so no points stand for them.
+                clearDrawFlags();
+            },
+            drawThin,
+            [&] {
+                if (pictured)
+                    drawSky(base, false);
+            },
+            [&] { fog.background({list, DRAW, MATERIAL}, reverse); }, [&] { falling.background(list, DRAW, reverse); });
         solids.end();
         if (blurs) {
             const TimedPass pass(list, "Scattered light");
@@ -4209,8 +4210,7 @@ struct Pipeline::Impl {
                 list.SetGraphicsRootConstantBufferView(FRAME, base + 2 * sizeof(frame));
             }
             start(HDR, 0, glm::vec4(0));
-            list.IASetVertexBuffers(1, 1, &widthView);
-            splitDraw(thin.features, *states.thin, thin.foreground);
+            drawThin(true);
             finish(HDR);
             list.OMSetRenderTargets(1, resolved, FALSE, nullptr);
             list.SetGraphicsRootSignature(linear ? states.screenLinear.Get() : states.screen.Get());

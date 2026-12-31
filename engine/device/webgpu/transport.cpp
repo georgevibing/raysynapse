@@ -3271,6 +3271,12 @@ struct Pipeline::Impl final : MapScene {
         };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
+        const auto drawThin = [&](const wgpu::RenderPassEncoder& cmds, bool marked) {
+            if (!marked)
+                return draw(cmds, thin.remainders, solid(thin.remainders), opaqueStats, false, thin.background, &splitIndices);
+            cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
+            draw(cmds, thin.features, camera.support, opaqueStats, false, thin.foreground, &splitIndices);
+        };
         const auto blendedSurfaces = [&](const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> some) {
             if (some.empty())
                 return;
@@ -3400,20 +3406,14 @@ struct Pipeline::Impl final : MapScene {
                          effects.jointFiltering ? &integrated.value() : nullptr,
                          front);
                  };
-                 materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun);
-                 if (!thin.remainders.empty())
-                     draw(cmds, thin.remainders, solid(thin.remainders), opaqueStats, false, thin.background, &splitIndices);
-                 if (!thin.features.empty() && !thinOverlay) {
-                     cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
-                     draw(cmds, thin.features, camera.support, opaqueStats, false, thin.foreground,
-                          &splitIndices);
-                 }
-                 if (pictured)
-                     drawSky(cmds, false);
-                 if (fogged) // The background has no surface to carry the fog in front of it.
-                     fog.background({cmds}, reverse);
-                 else if (misty)
-                     falling->background(cmds, reverse);
+                 mr::solids(thin, thinOverlay, fogged, misty,
+                     [&] { materialPass.opaque(meshBinding(), opaqueDraws, late, needColour, blurs, opaqueRun); },
+                     [&](bool marked) { drawThin(cmds, marked); },
+                     [&] {
+                         if (pictured)
+                             drawSky(cmds, false);
+                     },
+                     [&] { fog.background({cmds}, reverse); }, [&] { falling->background(cmds, reverse); });
                  if (!split)
                      blendedSurfaces(cmds, packet.transparent);
              },
@@ -3648,9 +3648,7 @@ struct Pipeline::Impl final : MapScene {
             }
             pass("Thin foreground", foregroundShading, images.hdr.view, images.motion.view, images.depth.view,
                  [&](auto& cmds) {
-                     cmds.SetVertexBuffer(bakedLight ? BAKED + 1 : BAKED, widths);
-                     draw(cmds, thin.features, camera.support, opaqueStats, false, thin.foreground,
-                          &splitIndices);
+                     drawThin(cmds, true);
                  },
                  {0, 0, 0, 0});
             const auto color = attachment(linear ? linearTarget : output, true);
