@@ -3301,11 +3301,13 @@ struct Pipeline::Impl final : MapScene {
                     pass("Mirrored view", sun.mirror, reflection.radiance.view, reflection.motion.view,
                          reflection.depth.view, mirror, {0, 0, 0, 0});
                 // The camera pass starts with the same depth, unless a blended surface or a thin one adds to it.
-                const auto coverage = materialPass.covers(canDepth && packet.captureFront(), packet.opaque,
-                                                          opaqueDraws, packet.panes);
+                const bool drawn = packet.captureFront();
+                const auto coverage = materialPass.covers(canDepth && drawn, packet.opaque, opaqueDraws, packet.panes);
                 pass("Reflection surfaces", sun.surface, images.hdr.view, images.motion.view, images.depth.view,
-                     [&](auto& cmds) { front(cmds, 0, recovery.active()); }, {0, 0, 0, 0}, coverage.store, recovery.active());
-                cameraWork.stored(cameraInputs(), coverage.producer(points, receivers.whole));
+                     [&](auto& cmds) { front(cmds, 0, recovery.active()); }, {0, 0, 0, 0},
+                     drawn ? coverage.store : recovery.active(), recovery.active());
+                if (drawn)
+                    cameraWork.stored(cameraInputs(), coverage.producer(points, receivers.whole));
                 depthFirst |= cameraWork.hasDepth();
             }
             auto c = trace.constants(reflection.previous, packet.camera, effects.screenReflections,
