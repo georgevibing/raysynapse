@@ -42,7 +42,7 @@ function assertNoBlockingUpscaling(files) {
   for (const [label, text] of [['startCamera', startCamera], ['prepareUpscaleCameras', prepareCameras], ['cameraReady', cameraReady]]) {
     assert.doesNotMatch(text, blockingCreate, `${label}: upscaling cameras must not call blocking create`);
   }
-  assert.match(startCamera, /pipeline\(biasedRecipe\.program\(recipe\.parts\),\s*recipe\.transparent,\s*recipe\.bothSides,\s*recipe\.lines,\s*false\)/,
+  assert.match(startCamera, /pipeline\(biasedRecipe\.program\(recipe\.parts\),\s*recipe\.transparent,\s*recipe\.bothSides,\s*false\)/,
     'upscaling cameras must not be counted as blocking first-picture shaders');
   const single = body(files['scene-pass.cpp'], 'Prepared ScenePass::single(');
   assert.match(single, /if \(!optional\) result\.state->now = \[make\]/,
@@ -83,8 +83,8 @@ test('no blocking create call remains for browser upscaling (with negative contr
   assert.throws(() => assertNoBlockingUpscaling({
     ...files,
     'scene-pass.cpp': files['scene-pass.cpp'].replace(
-      'recipe.bothSides, recipe.lines, false)',
-      'recipe.bothSides, recipe.lines, true)'),
+      /(biasedRecipe\.program\(recipe\.parts\),\s*recipe\.transparent,\s*recipe\.bothSides,\s*)false\)/,
+      '$1true)'),
   }), /must not be counted/);
   assert.throws(() => assertNoBlockingUpscaling({
     ...files,

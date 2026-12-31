@@ -231,7 +231,7 @@ namespace {
 // One description serves both ways of creating a pipeline. With `later` the browser compiles
 // it in the background and hands it over, or hands over nothing. `refused` says that the driver did not take it.
 RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, const Program& program, bool transparent,
-                     bool bothSides, bool lines, std::function<void(RenderPipeline, bool refused, std::string_view why)> later = {}) {
+                     bool bothSides, std::function<void(RenderPipeline, bool refused, std::string_view why)> later = {}) {
     VertexAttribute attributes[] = {
         {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, position), .shaderLocation = 0},
         {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, normal), .shaderLocation = 1},
@@ -366,7 +366,7 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
                    .constants = vertexConstantCount ? vertexConstants.data() : nullptr,
                    .bufferCount = post || program.collects ? 0u : streamCount,
                    .buffers = post || program.collects ? nullptr : streams.data()},
-        .primitive = {.topology = lines ? PrimitiveTopology::LineList : PrimitiveTopology::TriangleList,
+        .primitive = {.topology = PrimitiveTopology::TriangleList,
                       .frontFace = FrontFace::CCW,
                       .cullMode = post || bothSides ? CullMode::None : CullMode::Back},
         .depthStencil = post ? nullptr : &depth,
@@ -425,21 +425,21 @@ struct Recipe {
     unsigned mask;
     bool countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth;
     unsigned parts;
-    bool bakedLight, marks, collects, upscaleBlend, transparent, bothSides, lines;
-    Recipe(const Program& of, bool transparent, bool bothSides, bool lines)
+    bool bakedLight, marks, collects, upscaleBlend, transparent, bothSides;
+    Recipe(const Program& of, bool transparent, bool bothSides)
         : layout(of.layout), vertex(of.vertex), fragment(of.fragment), colors(of.colors.begin(), of.colors.end()), vs(of.vs),
           ps(of.ps), fullscreen(of.fullscreen), bias(of.bias), invalidateMotion(of.invalidateMotion), samples(of.samples),
           reversed(of.reversed), mask(of.mask), countLayers(of.countLayers), emitterPass(of.emitterPass), thin(of.thin),
           splitCoverage(of.splitCoverage), depthFirst(of.depthFirst), afterDepth(of.afterDepth), parts(of.parts),
-          bakedLight(of.bakedLight), marks(of.marks), collects(of.collects), upscaleBlend(of.upscaleBlend), transparent(transparent), bothSides(bothSides),
-          lines(lines) {}
+          bakedLight(of.bakedLight), marks(of.marks), collects(of.collects), upscaleBlend(of.upscaleBlend), transparent(transparent),
+          bothSides(bothSides) {}
     [[nodiscard]] Program program(unsigned with) const {
         return {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidateMotion, samples, reversed, mask,
                 countLayers, emitterPass, thin, splitCoverage, depthFirst, afterDepth, with, bakedLight, marks, collects, upscaleBlend};
     }
     // Whether it shades surfaces for the camera. The reflection pass records them for itself.
     [[nodiscard]] bool camera() const {
-        return ps == "psScene" && !countLayers && !lines && (parts == ~0u || !(parts & gpu::detail::PART_SURFACE));
+        return ps == "psScene" && !countLayers && (parts == ~0u || !(parts & gpu::detail::PART_SURFACE));
     }
 };
 
@@ -449,7 +449,7 @@ const Prepared& ScenePass::layered(const Prepared& program) const {
         const auto& recipe = *program.state->recipe;
         auto& other = program.state->layers[layer.parts];
         if (!other)
-            other = std::make_shared<Prepared>(pipeline(recipe.program(layer.parts), recipe.transparent, recipe.bothSides, false, false));
+            other = std::make_shared<Prepared>(pipeline(recipe.program(layer.parts), recipe.transparent, recipe.bothSides, false));
         if ((!layer.wait || upscaleCamera) && !(upscaleCameras ? cameraReady(*other) : other->ready()))
             ++layer.missing;
         else if (!layer.hold)
@@ -616,7 +616,7 @@ const Prepared* ScenePass::startCamera(const std::shared_ptr<Prepared::State>& o
         // Never mark upscaling cameras as counted: they compile on the shared
         // async queue without delaying the first picture or blocking a frame.
         original->upscale = std::make_shared<Prepared>(pipeline(biasedRecipe.program(recipe.parts), recipe.transparent,
-            recipe.bothSides, recipe.lines, false));
+            recipe.bothSides, false));
         original->upscaleDemanded = !shortVersion;
         if (!original->upscalePrewarm) trackUpscale(original);
     } catch (...) {
@@ -669,14 +669,14 @@ void ScenePass::compileNow(const Prepared& program) const {
     for (const auto& state : {program.state, program.collects})
         if (state && !state->pipeline && !state->sleeps()) {
             const auto& of = *state->recipe;
-            state->pipeline = build(gpu, limits.maxColorAttachments, of.program(of.parts), of.transparent, of.bothSides, of.lines, {});
+            state->pipeline = build(gpu, limits.maxColorAttachments, of.program(of.parts), of.transparent, of.bothSides, {});
         }
 }
 
-Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides, bool lines,
+Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides,
                              bool counted, const Prepared* after, bool begin) const {
-    auto result = single(program, transparent, bothSides, lines, counted, after, begin);
-    if (!transparent && !lines && !program.fullscreen && !program.countLayers && !program.marks) {
+    auto result = single(program, transparent, bothSides, counted, after, begin);
+    if (!transparent && !program.fullscreen && !program.countLayers && !program.marks) {
         const auto vertex = std::ranges::find(twins, program.vertex.Get(), [](const Twin& twin) { return twin.plain.Get(); });
         const auto shape = std::ranges::find(twinLayouts, program.layout.Get(), [](const TwinLayout& twin) { return twin.plain.Get(); });
         if (vertex != twins.end() && shape != twinLayouts.end()) {
@@ -686,7 +686,7 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
                                 of.samples, of.reversed, of.mask, of.countLayers, of.emitterPass, of.thin, of.splitCoverage, of.depthFirst,
                                 of.afterDepth, of.parts, of.bakedLight, of.marks, true};
             const bool awake = doze->awake;
-            result.collects = single(other, false, bothSides, false, counted && awake, counted && awake ? &result : nullptr, begin && awake).state;
+            result.collects = single(other, false, bothSides, counted && awake, counted && awake ? &result : nullptr, begin && awake).state;
             result.collects->doze = doze;
             if (begin && !awake) {
                 if (rasterPrograms) {
@@ -702,19 +702,19 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
         }
     }
     if (upscaleCameras && !upscaleCameras->creating && upscaleCameras->prewarm && counted &&
-        program.samples == 1 && !lines && !program.fullscreen && !program.countLayers && !program.marks && result.state) {
+        program.samples == 1 && !program.fullscreen && !program.countLayers && !program.marks && result.state) {
         result.state->upscalePrewarm = true;
         trackUpscale(result.state);
     }
     return result;
 }
 
-Prepared ScenePass::single(const Program& program, bool transparent, bool bothSides, bool lines,
+Prepared ScenePass::single(const Program& program, bool transparent, bool bothSides,
                            bool counted, const Prepared* after, bool begin) const {
     Prepared result;
     result.state = std::make_shared<Prepared::State>();
     const auto recipe = [&] {
-        auto made = std::make_shared<Recipe>(program, transparent, bothSides, lines);
+        auto made = std::make_shared<Recipe>(program, transparent, bothSides);
         if (wholeAir && made->parts == ~0u && made->camera())
             made->parts = gpu::detail::PART_ALL | wholeAir;
         return std::shared_ptr<const Recipe>(std::move(made));
@@ -731,7 +731,7 @@ Prepared ScenePass::single(const Program& program, bool transparent, bool bothSi
         counted = false;
     }
     const auto make = [gpu = gpu, most = limits.maxColorAttachments, recipe](std::function<void(RenderPipeline, bool, std::string_view)> later) {
-        return build(gpu, most, recipe->program(recipe->parts), recipe->transparent, recipe->bothSides, recipe->lines, std::move(later));
+        return build(gpu, most, recipe->program(recipe->parts), recipe->transparent, recipe->bothSides, std::move(later));
     };
     const bool optional = upscaleCameras && upscaleCameras->creating;
     if (!optional) result.state->now = [make] { return make({}); };
@@ -843,18 +843,18 @@ Sides ScenePass::spare(const Program& program, std::array<bool, 2> sides) const 
     Sides made;
     for (unsigned side = 0; side < 2; ++side)
         if (sides[side])
-            made[side] = pipeline(program, false, side == 1, false, false);
+            made[side] = pipeline(program, false, side == 1, false);
     return made;
 }
 
 Sides ScenePass::pipelines(const Program& program, bool blend, Counted counted, const Prepared* after) const {
-    auto one = pipeline(program, blend, false, false, counted[0], after, counted[0] || !onlyCounted);
-    auto both = pipeline(program, blend, true, false, counted[1], counted[0] ? &one : after, counted[1] || !onlyCounted);
+    auto one = pipeline(program, blend, false, counted[0], after, counted[0] || !onlyCounted);
+    auto both = pipeline(program, blend, true, counted[1], counted[0] ? &one : after, counted[1] || !onlyCounted);
     return {std::move(one), std::move(both)};
 }
 
 Sides ScenePass::asleep(const Program& program) const {
-    return {pipeline(program, false, false, false, false, nullptr, false), pipeline(program, false, true, false, false, nullptr, false)};
+    return {pipeline(program, false, false, false, nullptr, false), pipeline(program, false, true, false, nullptr, false)};
 }
 
 std::array<bool, 2> ScenePass::sidesOf(std::span<const unsigned> ids) const {

@@ -458,7 +458,7 @@ struct Pipeline::Impl final : MapScene {
                                    // The programs for an upscaled camera load as a group of their own.
                                    return shader(std::string_view(file).starts_with("upscale-") ? shaderDirectory / "upscaling" : shaderDirectory, file);
                                }, [this](const Program& program, bool over, bool later) {
-                                   return pipeline(program, over, false, false, later, nullptr, later);
+                                   return pipeline(program, over, false, later, nullptr, later);
                                });
     }
     webgpu::OutputPass mapping;
@@ -1534,7 +1534,7 @@ struct Pipeline::Impl final : MapScene {
         const auto vs = shader(cfg.shaderDirectory, "debug-draw-vs"), ps = shader(cfg.shaderDirectory, "debug-draw-ps");
         const auto program = [&](wgpu::TextureFormat format, bool begin) {
             return pipeline({pipelineLayout({debugShapes.layout}), vs, ps, {&format, 1}, "vsDebug", "psDebug", true}, true, true,
-                            false, begin, nullptr, begin);
+                            begin, nullptr, begin);
         };
         debugShapes.programs = {program(OUTPUT, true), program(HDR, false)};
     }

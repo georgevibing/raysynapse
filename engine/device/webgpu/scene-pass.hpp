@@ -360,7 +360,7 @@ class ScenePass {
     // `after` starts the compiler only when that program is ready. The browser then finds the shared
     // shader in its cache. Without `counted` it starts when nothing that counts is on its way, one at a time.
     // Without `begin` it starts at Prepared::want().
-    Prepared pipeline(const Program& program, bool blend = false, bool bothSides = false, bool lines = false, bool counted = true,
+    Prepared pipeline(const Program& program, bool blend = false, bool bothSides = false, bool counted = true,
                       const Prepared* after = nullptr, bool begin = true) const;
     using Counted = std::array<bool, 2>; // One-sided and two-sided.
     Sides pipelines(const Program& program, bool blend = false, Counted counted = {true, true}, const Prepared* after = nullptr) const;
@@ -495,7 +495,7 @@ class ScenePass {
     const Prepared* startCamera(const std::shared_ptr<Prepared::State>& state, bool urgent) const;
     const Prepared& cameraProgram(const Prepared& program) const;
     void compileNow(const Prepared& program) const;
-    Prepared single(const Program& program, bool blend, bool bothSides, bool lines, bool counted, const Prepared* after, bool begin) const;
+    Prepared single(const Program& program, bool blend, bool bothSides, bool counted, const Prepared* after, bool begin) const;
     std::shared_ptr<unsigned> pending = std::make_shared<unsigned>(0);
     std::vector<Prepared>* rasterPrograms = nullptr; // Constructor scope only; no borrowed caller data.
     std::shared_ptr<Refusals> refusals = std::make_shared<Refusals>();
