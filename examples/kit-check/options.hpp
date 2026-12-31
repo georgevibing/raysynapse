@@ -415,7 +415,8 @@ struct Check {
                 view.cut = view.cut || k == 4;
 #endif
             pipeline->draw(view, {}, fx);
-            waits = k == 0 && pipeline->volumeState().waiting;
+            const auto gas = pipeline->volumeState();
+            waits = k == 0 && (gas.waiting || gas.hazeWaiting);
             if (waits)
                 return true;
             if (views)

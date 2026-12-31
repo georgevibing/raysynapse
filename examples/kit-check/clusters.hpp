@@ -438,7 +438,7 @@ struct Check {
         }
         const auto skipped = gpu::clusters::Second::skipped;
         frame(s.look, drawn++);
-        if (s.look.smoke && drawn == 1 && pipeline->volumeState().waiting) { // The same frame again, until a browser has memory for the smoke.
+        if (const auto gas = pipeline->volumeState(); s.look.smoke && drawn == 1 && (gas.waiting || gas.hazeWaiting)) { // The same frame again, until a browser has memory for the smoke.
             drawn = 0, asks = true;
             return true;
         }

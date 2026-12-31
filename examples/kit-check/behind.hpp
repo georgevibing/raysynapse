@@ -225,7 +225,8 @@ struct Check {
                 pipeline->present(hud);
             } else
                 pipeline->draw(view, light, fx, policy);
-            waits = i == 0 && pipeline->volumeState().waiting;
+            const auto gas = pipeline->volumeState();
+            waits = i == 0 && (gas.waiting || gas.hazeWaiting);
             if (waits)
                 return;
         }
