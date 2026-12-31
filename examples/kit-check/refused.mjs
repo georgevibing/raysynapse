@@ -34,7 +34,7 @@ const NOISE = { 'still-on': 2, 'crowd-on': 4, 'near-on': 0, 'more-on': 4 };
 const REASON = 'too little free memory';
 const PAUSE = 300; // MemoryWait::pause in engine/device/passes/visibility.hpp
 const ANSWER = 8; // Frames that a browser may take to say no. What it asks for within them belongs to one attempt.
-const BUFFERS = { createBuffer: ['Virtual geometry', 'Depth bounds', 'Occlusion culling', 'Readback'] };
+const BUFFERS = { createBuffer: ['Virtual geometry', 'Depth bounds', 'Occlusion culling', 'Occlusion culling list', 'Readback'] };
 // The cells of a fire, what it counts, its layer and the scene behind its heat.
 const FIRE = {
   createBuffer: ['Flame sums', 'Flame light', 'Sparks'],

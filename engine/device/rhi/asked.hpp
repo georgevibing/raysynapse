@@ -35,6 +35,7 @@ struct Wish {
     Asked<Gpu>& at;
     std::uint64_t bytes;
     std::uint64_t more = 0; // To ask for instead, so that it lasts.
+    const char* label = nullptr; // Instead of the one that all of them share.
 };
 
 // A buffer that starts empty and gets longer when `fits` says yes. What it is for comes from `like`, with neither a size nor a
@@ -129,7 +130,7 @@ template<class Gpu>
             all = Fit::no;
     if (all == Fit::yes)
         for (const auto& wish : wishes)
-            all = std::max(all, wish.at.ask(gpu, label, wish.bytes, wish.more));
+            all = std::max(all, wish.at.ask(gpu, wish.label ? wish.label : label, wish.bytes, wish.more));
     for (const auto& wish : wishes)
         if (all == Fit::no)
             wish.at.next.reset();
