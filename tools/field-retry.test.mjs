@@ -14,6 +14,35 @@ const record = source.slice(start, end);
 const calls = [...record.matchAll(/\b(field\.copies\.available|field\.schedule\.(?:prepare|submitted)|encodeField|snapshot->(?:encode|submitted)|ScenePass::submit|sendUnseen)\s*\(/g)]
   .map(match => match[1]);
 
+// What an adapter tells its effects once the queue has their commands: each effect of a list once, and none beside its list.
+function handsOver(text, ...lists) {
+  const found = [...text.matchAll(/passes::submitted\(([^;]+)\);/g)].map(match => match[1].split(/,\s*/).slice(1));
+  assert.deepEqual(found, lists);
+  const names = lists.flat().map(effect => effect.split(' ').at(effect.includes('?') ? 2 : 0));
+  assert.equal(new Set(names).size, names.length, 'An effect is in two lists');
+  for (const name of names)
+    assert.doesNotMatch(text, new RegExp(`(?<![\\w.>])${name.replace('.', '\\.')}(?:->|\\.)submitted\\(`), `${name} is published twice`);
+}
+
+test('Direct3D 12 and a browser hand the effects of a view over in one list', () => {
+  const read = file => readFileSync(new URL(`../engine/device/${file}`, import.meta.url), 'utf8').replace(/\/\/[^\n]*/g, '');
+  const cut = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to));
+  const adapters = {
+    d3d12:[cut(read('d3d12/transport.cpp'), 'bool record(const Packet&', 'Pipeline::Pipeline('),
+      ['gasWork', 'fogWork'], ['mapping', 'effectContext', 'pictures', 'terrainLayers']],
+    webgpu:[record.replace(/\/\/[^\n]*/g, ''),
+      ['gasWork', 'fogWork', 'weatherRecording'], ['mapping', 'effectContext', 'terrainLayers']],
+  };
+  for (const [text, scene, picture] of Object.values(adapters)) {
+    handsOver(text, scene, picture);
+    // The scene can go to the queue without a picture. The rest waits for the whole view.
+    const accepted = text.lastIndexOf('submittedScene();');
+    assert.ok(accepted > 0 && accepted < text.lastIndexOf('passes::submitted('), 'The queue accepts the view first');
+    for (const [from, to] of [['mapping, effectContext, ', 'mapping, '], ['gasWork, ', 'gasWork, gasWork, '], ['submittedScene();', 'submittedScene(); mapping.submitted();']])
+      assert.throws(() => handsOver(text.replace(from, to), scene, picture), `${from} -> ${to}`);
+  }
+});
+
 test('D3D12 checks actual completion before rewriting either forward upload slot', () => {
   const dx = readFileSync(new URL('../engine/device/d3d12/device.cpp', import.meta.url), 'utf8');
   function check(text) {
@@ -64,11 +93,9 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
       assert.equal(render.split(statement).length, 2, `Duplicate publication of ${statement}`);
     }
     // The effects of the view in one list, each once.
-    const listed = accept.match(/passes::submitted\(serial, ([^;]+)\);/)?.[1].split(/,\s*/) ?? [];
-    assert.deepEqual(listed, ['upscale', 'p.trace', 'p.rays', 'overlay', 'fogWork', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
+    handsOver(render, ['upscale', 'p.trace', 'p.rays', 'overlay', 'fogWork', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
       'opened', 'p.weather', 'geometry.pictures', 'geometry.terrain', 'pool', 'camera.reflection']);
-    assert.doesNotMatch(render, /\b(?:upscale|p\.trace|p\.rays|overlay|fogWork|p\.volumes|gasWork|extension|opened|p\.weather|pictures|terrain|picks|pool|camera\.reflection)(?:->|\.)submitted\(/,
-      'An effect of the list is published twice');
+    assert.doesNotMatch(render, /\bpicks(?:->|\.)submitted\(/, 'The pool of the clusters tells its views itself');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.
     assert.ok(accept.indexOf('p.deformSerial = serial;') < accept.indexOf('passes::deform::submitted('),
       'Stamp the pose before publishing it');
@@ -121,14 +148,14 @@ test('WebGPU publishes only encoded gas and fog on the accepted prefix or full s
   const step = record.slice(record.indexOf('const auto recordStep = '), record.indexOf('fo::record<fo::webgpu>('));
   assert.equal(step.match(/return false;/g).length, 3);
   assert.match(record, /if \(!fo::record<fo::webgpu>\([^;]+recordStep\)\)\s*return sendUnseen\(\);/);
-  const scene = [...record.replace(step, step.replaceAll('return false;', 'return sendUnseen();')).matchAll(/\b(gasWork\.submitted|fogWork\.submitted|weatherRecording\.submitted|queue\.Submit|submittedScene|sendUnseen|volumes\.step|fog\.record|lastPass->draw|ScenePass::submit)\s*\(/g)]
+  const scene = [...record.replace(step, step.replaceAll('return false;', 'return sendUnseen();')).matchAll(/\b(passes::submitted|queue\.Submit|submittedScene|sendUnseen|volumes\.step|fog\.record|lastPass->draw|ScenePass::submit)\s*\(/g)]
     .map(match => match[1]);
-  assert.deepEqual(scene.slice(0, 5), ['gasWork.submitted', 'fogWork.submitted', 'weatherRecording.submitted', 'queue.Submit', 'submittedScene']);
+  assert.deepEqual(scene.slice(0, 3), ['passes::submitted', 'queue.Submit', 'submittedScene']);
   const gas = scene.indexOf('volumes.step');
   const fog = scene.indexOf('fog.record');
   assert.ok(scene.indexOf('sendUnseen') < gas && gas < fog && fog < scene.lastIndexOf('sendUnseen'),
     'Exercise a wait both before simulation and after the medium is encoded');
-  assert.deepEqual(scene.slice(scene.lastIndexOf('sendUnseen') + 1), ['lastPass->draw', 'ScenePass::submit', 'submittedScene']);
+  assert.deepEqual(scene.slice(scene.lastIndexOf('sendUnseen') + 1), ['lastPass->draw', 'ScenePass::submit', 'submittedScene', 'passes::submitted']);
   assert.equal(scene.filter(step => step === 'submittedScene').length, 2);
   assert.match(record, /volumes\.step\([^;]+,\s*gasWork\);/);
   assert.match(record, /fog\.record\([^;]+,\s*fogWork\), loans\);/);

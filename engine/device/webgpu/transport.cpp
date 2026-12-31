@@ -2856,9 +2856,7 @@ struct Pipeline::Impl final : MapScene {
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
             effectTurns[outputSlot] ^= 1u; // A record that is not submitted writes the same set again.
-            gasWork.submitted();
-            fogWork.submitted();
-            weatherRecording.submitted();
+            passes::submitted(0, gasWork, fogWork, weatherRecording); // A browser numbers no submissions.
         };
         // A prefix can advance the atmosphere or gas even when there is no
         // new picture or field update. A later queue rejection invalidates
@@ -3723,18 +3721,15 @@ struct Pipeline::Impl final : MapScene {
             // Every full submission publishes a new history, including
             // manual exposure and offscreen views without any effects.
             historySubmission.submit(gpu, send);
-        mapping.submitted();
+        passes::submitted(0, mapping, effectContext, terrainLayers);
         if (upscaleSubmission.ticket.value) {
             upPart->submitted(upscaleSubmission.ticket);
             upscaleSubmission.ticket = {};
             upscale->sample = currentSample;
         }
         timed.sent();
-        if (effectContext) {
-            effectContext->submitted();
+        if (effectContext)
             lightBuffer.submitted(*effectContext);
-        }
-        terrainLayers.submitted();
         if (field.program.enabled()) {
             const auto admitted = field.schedule.submitted(fieldPlan);
             if (snapshot && admitted.tag)

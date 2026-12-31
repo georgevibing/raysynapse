@@ -3037,8 +3037,7 @@ struct Pipeline::Impl {
         passes::volume::Pending gasWork;
         passes::fog::Pending fogWork;
         const auto submittedScene = [&] {
-            gasWork.submitted();
-            fogWork.submitted();
+            passes::submitted(slot.serial, gasWork, fogWork);
         };
         const auto cloudsOnBounce = [&] { return airName.empty() ? nullptr : shade ? shade : air.none(); };
         bool deformed = false;
@@ -4242,7 +4241,7 @@ struct Pipeline::Impl {
             // A vendor prefix alone does not advance this camera or its motion.
             if (occlusion.ready())
                 occlusion.submitted(outputSlot, occluder);
-            mapping.submitted();
+            passes::submitted(slot.serial, mapping, effectContext, pictures, terrainLayers);
             if (unsent.upscaleTicket.value) {
                 upPart->submitted(unsent.upscaleTicket, slot.serial);
                 unsent.upscaleTicket = {};
@@ -4256,10 +4255,6 @@ struct Pipeline::Impl {
                 submittedBytes = upPart->bytes();
             }
             timed.sent(slot.serial);
-            if (effectContext)
-                effectContext->submitted(slot.serial);
-            pictures.submitted();
-            terrainLayers.submitted();
             if (feed)
                 picks.committed(shared(), outputSlot, flightIndex, *feed);
             if (field)
