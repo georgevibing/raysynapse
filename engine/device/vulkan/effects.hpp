@@ -683,39 +683,19 @@ class EffectContext {
         return made;
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
-        gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
-        const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                       (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0) |
-                                       (desc.numbers ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0) |
-                                       (desc.indices ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0) |
-                                       (desc.constants ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT : 0);
-        if (desc.returned) {
-            Buffer made(context, desc.bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-            made.back = returns.emplace_back(std::make_shared<Return>());
-            return made;
+        try {
+            return fresh(desc);
+        } catch (const OutOfMemory&) {
+            if (!retired.size())
+                throw;
         }
-        if (!desc.written) {
-            Buffer made(context, desc.bytes, use, Buffer::Placement::local);
-            made.numbers = desc.numbers, made.indirect = desc.indirect, made.indices = desc.indices, made.corners = desc.corners, made.constants = desc.constants;
-            return made;
-        }
-        const auto step = (std::max)(VkDeviceSize(4), context.properties.limits.minStorageBufferOffsetAlignment);
-        const auto stride = (desc.bytes + step - 1) / step * step;
-        Buffer made(context, flights * stride, use);
-        made.stride = stride;
-        return made;
+        idle(); // Those still take memory.
+        collect();
+        return fresh(desc);
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
         if (desc.bytes > context.properties.limits.maxStorageBufferRange)
             return {};
-        try {
-            return {buffer(desc)};
-        } catch (const OutOfMemory&) {
-            if (!retired.size())
-                return {};
-        }
-        idle(); // Those still take memory.
-        collect();
         try {
             return {buffer(desc)};
         } catch (const OutOfMemory&) {
@@ -729,7 +709,7 @@ class EffectContext {
                 for (const auto& desc : images)
                     made.images.push_back(image(desc));
                 for (const auto& desc : buffers)
-                    made.buffers.push_back(buffer(desc));
+                    made.buffers.push_back(fresh(desc));
             } catch (const OutOfMemory&) {
                 return {};
             }
@@ -871,6 +851,29 @@ class EffectContext {
     void idle() { context.wait(); }
 
   private:
+    [[nodiscard]] Buffer fresh(const rhi::BufferDesc& desc) {
+        gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
+        const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                       (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0) |
+                                       (desc.numbers ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0) |
+                                       (desc.indices ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0) |
+                                       (desc.constants ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT : 0);
+        if (desc.returned) {
+            Buffer made(context, desc.bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            made.back = returns.emplace_back(std::make_shared<Return>());
+            return made;
+        }
+        if (!desc.written) {
+            Buffer made(context, desc.bytes, use, Buffer::Placement::local);
+            made.numbers = desc.numbers, made.indirect = desc.indirect, made.indices = desc.indices, made.corners = desc.corners, made.constants = desc.constants;
+            return made;
+        }
+        const auto step = (std::max)(VkDeviceSize(4), context.properties.limits.minStorageBufferOffsetAlignment);
+        const auto stride = (desc.bytes + step - 1) / step * step;
+        Buffer made(context, flights * stride, use);
+        made.stride = stride;
+        return made;
+    }
     static void put(vk::Buffer& memory, VkDeviceSize at, const rhi::Piece<EffectContext>& piece) {
         memory.fill(std::size_t(piece.length()), std::size_t(at), [&](std::span<std::byte> room) { piece.put(room); });
     }

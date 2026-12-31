@@ -694,7 +694,9 @@ class EffectContext {
         context.gpu->CreateShaderResourceView(nullptr, &none, at);
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
-        const auto of = kind(desc);
+        if (auto made = request(desc); made.state() == rhi::Fit::yes)
+            return std::move(made.buffer);
+        const auto of = kind(desc); // Once more, to say what found no memory.
         return {context.buffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride, back(desc), of.rest, of.gives};
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {

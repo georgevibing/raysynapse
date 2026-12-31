@@ -436,6 +436,7 @@ concept EffectDevice =
         // An image with one or several flat layers that holds these texels, the finest level of each layer first. The last piece
         // counts for the layers that have none. Only one that is made `copied` can change later.
         { gpu.picture(ImageDesc{}, texels) } -> std::same_as<typename Gpu::Image>;
+        // Where the API says at once that there is no memory, this waits for what was retired and tries again before it throws.
         { gpu.buffer(BufferDesc{}) } -> std::same_as<typename Gpu::Buffer>;
         // The same without an error when there is too little memory. Asked and `fits` of asked.hpp use these. `retire` takes
         // what goes away, also images and blocks, and frees it when nothing reads it any more. Before the first command of a

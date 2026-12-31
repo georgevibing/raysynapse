@@ -898,7 +898,7 @@ struct Recorded {
     }
     // Graphics cards do not all clear a new buffer, so it holds nothing yet.
     Buffer buffer(const rhi::BufferDesc& desc) {
-        if (refuse && !--refuse)
+        if ((refuse && !--refuse) || (!roomFor(desc.bytes) && !world->slow))
             throw std::runtime_error("Allocation failed");
         Buffer made(make(desc.bytes), {}, world);
         auto& item = world->items.at(made.id);
@@ -916,10 +916,7 @@ struct Recorded {
     }
     Request request(const rhi::BufferDesc& desc) {
         ++requests;
-        const auto fits = [&] { return bytes() + desc.bytes <= world->memory; };
-        if (!fits() && retired.size()) // As the native ones do.
-            idle(), collect();
-        return {desc.bytes <= world->room && fits() ? buffer(desc) : Buffer(), world, world->frame};
+        return {desc.bytes <= world->room && roomFor(desc.bytes) ? buffer(desc) : Buffer(), world, world->frame};
     }
     Set request(std::span<const rhi::ImageDesc> images, std::span<const rhi::BufferDesc> buffers) {
         ++requests;
@@ -928,10 +925,7 @@ struct Recorded {
             all += bytesOf(desc);
         for (const auto& desc : buffers)
             all += desc.bytes;
-        const auto fits = [&] { return all <= world->room && bytes() + all <= world->memory; };
-        if (!fits() && retired.size())
-            idle(), collect();
-        Set made{.world = world, .asked = world->frame, .fits = fits()};
+        Set made{.world = world, .asked = world->frame, .fits = all <= world->room && roomFor(all)};
         if (!made.fits && !world->slow) // A slow one does not know that yet.
             return made;
         for (const auto& desc : images)
@@ -1139,6 +1133,13 @@ struct Recorded {
         retired.begin(std::uint64_t(world->frame));
         ++world->frame, world->recording = false;
         collect();
+    }
+    // As the native ones: what is retired still takes memory, so a refusal waits for it.
+    [[nodiscard]] bool roomFor(std::uint64_t more) {
+        const auto fits = [&] { return more <= world->memory && bytes() <= world->memory - more; };
+        if (!fits() && retired.size())
+            idle(), collect();
+        return fits();
     }
     void collect() {
         retired.free([&](std::uint64_t frame) { return !world->busy(long(frame)); });
