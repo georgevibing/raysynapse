@@ -4,6 +4,7 @@
 #include "fog-pass.hpp"
 #include "weather-pass.hpp"
 #include "../passes/light-points.hpp"
+#include "../passes/submission.hpp"
 #include "../passes/volume.hpp"
 #include "../passes/weather.hpp"
 #include "open-sky.hpp"
@@ -1036,15 +1037,13 @@ void TransportPasses::setTargets(std::span<const RenderTarget> targets, const Ge
         p.context.submit();
         p.context.wait();
     }
-    if (p.mapping)
-        for (unsigned i = 0; i < p.feeds.cameras.size(); ++i)
-            p.mapping->forget(i + 1);
-    if (p.weather)
-        for (unsigned i = 0; i < p.feeds.cameras.size(); ++i)
-            p.weather->forget(i + 1);
-    if (p.openSky)
-        for (unsigned i = 0; i < p.feeds.cameras.size(); ++i)
-            p.openSky->release(i + 1);
+    for (unsigned i = 1; i <= p.feeds.cameras.size(); ++i) {
+        if (p.mapping)
+            p.mapping->forget(i);
+        if (p.weather)
+            p.weather->forget(i);
+        passes::released(i, p.openSky, p.points);
+    }
     p.feeds = std::move(next);
 }
 
@@ -2509,58 +2508,27 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             geometry.acceptedEdits(); // Accepted copies survive presentation failure.
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
-        if (upscale)
-            upscale->submitted();
-        else if (camera.upscale)
+        passes::submitted(serial, upscale, p.trace, p.rays, overlay, camera.medium, p.volumes, gasWork, custom ? extension : nullptr,
+                          opened, p.weather, geometry.pictures, geometry.terrain, test, picks, p.diffuse, camera.reflection);
+        if (!upscale && camera.upscale)
             camera.upscale->reset();
         camera.enlarged = upscale != nullptr;
-        if (p.trace)
-            p.trace->submitted();
-        if (p.rays)
-            p.rays->submitted();
         if (overlays.outline)
             p.outlineSerial = serial;
-        if (overlay) {
-            overlay->submitted();
+        if (overlay)
             p.hudSerial = serial;
-        }
-        if (camera.medium)
-            camera.medium->submitted();
-        if (p.volumes) {
-            p.volumes->submitted(serial);
-            gasWork.submitted();
-        }
-        if (custom)
-            extension->submitted();
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (p.studio)
             p.studio->submitted();
 #endif
-        if (opened) {
-            opened->submitted();
+        if (opened)
             p.skySerial = serial;
-        }
-        if (p.weather) {
-            p.weather->submitted();
-            if (p.weather->activeWeather() && packet.weather.shelter != nullptr)
-                p.weatherSerial = serial;
-        }
-        if (geometry.pictures)
-            geometry.pictures->submitted();
-        if (geometry.terrain)
-            geometry.terrain->submitted();
-        if (test)
-            test->submitted(serial);
-        if (picks)
-            picks->submitted();
-        if (p.diffuse)
-            p.diffuse->submitted();
+        if (p.weather && p.weather->activeWeather() && packet.weather.shelter != nullptr)
+            p.weatherSerial = serial;
         if (p.mapping)
             p.mapping->submitted(view, serial); // Manual views count even without a linear pass.
         if (p.occlusion)
             camera.field.submitted();
-        if (camera.reflection)
-            camera.reflection->submitted();
         if (geometry.deformation && geometry.deformation->active())
             p.deformSerial = serial;
         passes::deform::submitted(p.posing, view != 0, geometry.skin,

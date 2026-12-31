@@ -6,6 +6,7 @@
 #include "../picture-layers.hpp"
 #include "../ray-shadows.hpp"
 #include "../upscaling.hpp"
+#include <concepts>
 #include <optional>
 #include <utility>
 
@@ -98,4 +99,52 @@ struct Submission {
     Submission(Pending wait) : pending(std::move(wait)) {}
     Submission(Picture result) : picture(std::move(result)) {}
 };
+
+// A view changes nothing that later views read before the device has accepted its commands. The calls below take the
+// effects of an adapter by value, pointer or optional, and leave alone what it never made.
+namespace handover {
+// The number of a submission. It never turns into the number of a view, which some effects take instead.
+struct Serial {
+    std::uint64_t value;
+    template<std::same_as<std::uint64_t> Number>
+    constexpr operator Number() const noexcept { return value; }
+};
+template<class Effect, class Visit>
+void visit(Effect& effect, Visit& call) {
+    if constexpr (requires { *effect; static_cast<bool>(effect); }) {
+        if (effect)
+            visit(*effect, call);
+    } else
+        call(effect);
+}
+} // namespace handover
+
+// The device has accepted the commands of a view. What the effects prepared for the next one now counts.
+template<class... Effects>
+void submitted(std::uint64_t serial, Effects&&... effects) {
+    auto call = [&](auto& effect) {
+        if constexpr (requires { effect.submitted(handover::Serial{serial}); })
+            effect.submitted(handover::Serial{serial});
+        else
+            effect.submitted();
+    };
+    (handover::visit(effects, call), ...);
+}
+// The commands never got there. The effects give up what they noted, and the next view records it again.
+template<class... Effects>
+void lost(Effects&&... effects) {
+    auto call = [](auto& effect) { effect.lost(); };
+    (handover::visit(effects, call), ...);
+}
+// A view goes away or gets other images, and no work that reads the old ones is left.
+template<class... Effects>
+void released(unsigned view, Effects&&... effects) {
+    auto call = [&](auto& effect) {
+        if constexpr (requires { { effect.ready() } -> std::convertible_to<bool>; })
+            if (!effect.ready())
+                return;
+        effect.release(view);
+    };
+    (handover::visit(effects, call), ...);
+}
 } // namespace engine::gpu::passes

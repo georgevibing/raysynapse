@@ -56,26 +56,30 @@ test('Vulkan publishes camera resources only on queue acceptance, including pres
     const accept = render.slice(start, end);
     assert.match(render.slice(end), /p\.timing\.submitChecked\([^;]+, accepted,\s*\[&\] \{ flightImports\.rejected\(\);/);
     for (const statement of [
-      'flightImports.submitted(serial);', 'camera.lastSerial = serial;', 'upscale->submitted();',
-      'p.trace->submitted();', 'p.rays->submitted();', 'overlay->submitted();', 'p.hudSerial = serial;',
+      'flightImports.submitted(serial);', 'camera.lastSerial = serial;', 'passes::submitted(serial, ', 'p.hudSerial = serial;',
       'p.outlineSerial = serial;', 'p.mapping->submitted(view, serial);', 'camera.write ^= 1;', 'camera.last = {returned, returned};',
       'p.deformSerial = serial;', 'passes::deform::submitted(p.posing, view != 0, geometry.skin,',
-      'gasWork.submitted();',
     ]) {
       assert.ok(accept.includes(statement), statement);
       assert.equal(render.split(statement).length, 2, `Duplicate publication of ${statement}`);
     }
+    // The effects of the view in one list, each once.
+    const listed = accept.match(/passes::submitted\(serial, ([^;]+)\);/)?.[1].split(/,\s*/) ?? [];
+    assert.deepEqual(listed, ['upscale', 'p.trace', 'p.rays', 'overlay', 'camera.medium', 'p.volumes', 'gasWork', 'custom ? extension : nullptr',
+      'opened', 'p.weather', 'geometry.pictures', 'geometry.terrain', 'test', 'picks', 'p.diffuse', 'camera.reflection']);
+    assert.doesNotMatch(render, /\b(?:upscale|p\.trace|p\.rays|overlay|medium|p\.volumes|gasWork|extension|opened|p\.weather|pictures|terrain|test|picks|p\.diffuse|camera\.reflection)(?:->|\.)submitted\(/,
+      'An effect of the list is published twice');
     // Publishing the pose clears its dispatches, so stamp the queue serial that guards them first.
     assert.ok(accept.indexOf('p.deformSerial = serial;') < accept.indexOf('passes::deform::submitted('),
       'Stamp the pose before publishing it');
   }
   check(vk);
-  assert.throws(() => check(vk.replace('upscale->submitted();', '')));
+  assert.throws(() => check(vk.replace('passes::submitted(serial, upscale, ', 'passes::submitted(serial, ')));
   assert.throws(() => check(vk.replace('camera.last = {returned, returned};', 'camera.valid = true;')));
   assert.throws(() => check(vk.replace('cameraWork.seal(true);', 'cameraWork.seal(true); p.trace->submitted();')));
   assert.throws(() => check(vk.replace('passes::deform::submitted(p.posing, view != 0,', 'passes::deform::submitted(p.posing, true,')));
   assert.throws(() => check(vk.replace('p.deformSerial = serial;', '')));
-  assert.throws(() => check(vk.replace('gasWork.submitted();', '')));
+  assert.throws(() => check(vk.replace('p.volumes, gasWork,', 'p.volumes,')));
 });
 
 test('Vulkan capture and benchmark read only the last successful window submission', () => {

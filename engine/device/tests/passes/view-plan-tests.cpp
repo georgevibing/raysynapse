@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include "../../transport.hpp"
+#include "../../passes/submission.hpp"
 #include "../../passes/view-plan.hpp"
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
 
 namespace {
 using namespace engine::gpu;
@@ -168,12 +172,52 @@ void air() {
     require(!draw(false) && asked == 2 && volumes.reduced(), "A refusal draws smoke or forgets to shrink");
     require(draw(true) == 1 && out.jobs[0].renew && glm::all(glm::lessThan(out.jobs[0].cells, cells)), "Smoke does not come back in fewer cells");
 }
+
+// An effect that writes down what is asked of it.
+struct Noted {
+    std::string& log;
+    char name;
+    bool made = true;
+    [[nodiscard]] bool ready() const { return made; }
+    void submitted() { log += name; }
+    void lost() { log += name; }
+    void release(unsigned view) { log += name + std::to_string(view); }
+};
+struct Fenced {
+    std::uint64_t last = 0;
+    void submitted(std::uint64_t serial) { last = serial; }
+};
+struct Slotted {
+    void submitted(unsigned slot);
+};
+template<class Effect>
+concept TakesSerial = requires(Effect effect, passes::handover::Serial serial) { effect.submitted(serial); };
+static_assert(TakesSerial<Fenced> && !TakesSerial<Slotted>, "The number of a submission counts as that of a view");
+
+void handover() {
+    std::string log;
+    Noted sky{log, 's'}, resting{log, 'r', false};
+    Fenced fenced;
+    std::optional<Noted> fog;
+    Noted* none = nullptr;
+    const auto smoke = std::make_unique<Noted>(log, 'g');
+    passes::submitted(1ull << 40, sky, fog, none, smoke, resting, fenced);
+    require(log == "sgr" && fenced.last == 1ull << 40, "A commit missed an effect, ran twice or cut the serial");
+    log.clear();
+    fog.emplace(log, 'f');
+    passes::lost(fog, none, smoke, resting);
+    require(log == "fgr", "A loss missed an effect");
+    log.clear();
+    passes::released(3, sky, fog, none, resting);
+    require(log == "s3f3", "A release asked an effect without programs");
+}
 } // namespace
 
 int main() try {
     surfaces();
     lights();
     air();
+    handover();
     std::cout << "View plan: passed\n";
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

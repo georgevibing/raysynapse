@@ -2530,14 +2530,7 @@ struct Pipeline::Impl final : MapScene {
     void acceptTargets(DisplayTargets& next, bool replacement) {
         for (unsigned i = 1; i < webgpu::OutputPass::SLOTS; ++i) {
             track.forget(i);
-            if (mapping.ready()) mapping.release(i);
-            if (focus.ready()) focus.release(i);
-            if (occlusion.ready()) occlusion.release(i);
-            if (fog.ready()) fog.release(i);
-            if (openSky) openSky->release(i);
-            if (falling) falling->release(i);
-            scatter.release(i);
-            lightPoints.release(i);
+            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints);
         }
         std::swap(display, next);
         // A new scene-image generation never inherits another generation's history.

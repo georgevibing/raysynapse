@@ -2481,6 +2481,13 @@ struct Pipeline::Impl {
         return *views;
     }
 
+    void releaseTargets() {
+        for (UINT i = 1; i < d3d12::OutputPass::SLOTS; ++i) {
+            track.forget(i);
+            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints);
+        }
+    }
+
     void configureTargets(std::span<const RenderTarget> list) {
         using namespace d3d12;
         requireUsable();
@@ -2488,23 +2495,7 @@ struct Pipeline::Impl {
         if (list.empty()) {
             if (views && !views->targets.empty()) {
                 context.drain();
-                for (UINT i = 1; i < d3d12::OutputPass::SLOTS; ++i) {
-                    track.forget(i);
-                    if (mapping.ready())
-                        mapping.release(i);
-                    if (focus.ready())
-                        focus.release(i);
-                    if (occlusion.ready())
-                        occlusion.release(i);
-                    if (fog.ready())
-                        fog.release(i);
-                    if (openSky.ready())
-                        openSky.release(i);
-                    if (falling.ready())
-                        falling.release(i);
-                    scatter.release(i);
-                    lightPoints.release(i);
-                }
+                releaseTargets();
                 for (UINT i = 0; i < maxTargets; ++i)
                     overlay->pass.setFeed(context, i, nullptr);
                 views->targets.clear();
@@ -2570,23 +2561,7 @@ struct Pipeline::Impl {
         v.failed = true;
         (void)context.submit(*commands.Get());
         context.drain();
-        for (UINT i = 1; i < d3d12::OutputPass::SLOTS; ++i) {
-            track.forget(i);
-            if (mapping.ready())
-                mapping.release(i);
-            if (focus.ready())
-                focus.release(i);
-            if (occlusion.ready())
-                occlusion.release(i);
-            if (fog.ready())
-                fog.release(i);
-            if (openSky.ready())
-                openSky.release(i);
-            if (falling.ready())
-                falling.release(i);
-            scatter.release(i);
-            lightPoints.release(i);
-        }
+        releaseTargets();
         v.targets = std::move(next);
         v.drawn = std::move(drawn);
         reflectTargets();
@@ -2762,14 +2737,9 @@ struct Pipeline::Impl {
             mapping.abandon();
         if (overlay)
             overlay->pass.lost();
-        if (rays)
-            rays->lost();
-        diffuse.lost();
-        rayShadows.scene.lost();
-        volumes.lost();
+        passes::lost(rays, diffuse, rayShadows.scene, volumes, falling);
         if (frame.opened)
             openSky.lost(*context.gpu.Get());
-        falling.lost();
         hiding.lost(frame.view, frame.flight);
         picks.lost(frame.view, frame.flight);
         if (frame.view)
