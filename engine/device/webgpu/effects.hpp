@@ -387,6 +387,7 @@ class EffectContext {
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
         Program program{shape, vs, ps, std::span(formats).first(two ? 2 : 1), desc.vertexEntry, desc.pixelEntry, true};
         program.layer = desc.blend == gpu::rhi::Blend::layer;
+        program.strip = desc.strip;
         program.samples = desc.samples; // A target says whether its pass clears, so `clears` and `keeps` need nothing here.
         made.drawn = screens(program, desc.blend != gpu::rhi::Blend::none, desc.later);
         made.later = desc.later;

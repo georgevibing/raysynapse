@@ -201,6 +201,8 @@ void severalDraws() {
     Recorded gpu;
     rhi::ScreenDesc desc{.vertex = "vs", .pixel = "ps", .slots = slots, .target = rhi::Format::rgba16f, .blend = rhi::Blend::layer, .corners = true};
     const auto small = gpu.screen(desc);
+    desc.strip = true;
+    const auto band = gpu.screen(desc);
     desc = {.vertex = "vs", .pixel = "over", .slots = sees, .target = rhi::Format::rgba16f, .blend = rhi::Blend::layer};
     const auto over = gpu.screen(desc);
     const auto fly = gpu.kernel({"fly", "fly", "Fly", writes});
@@ -258,6 +260,11 @@ void severalDraws() {
                  const Recorded::Target lent{-1, rhi::Format::rgba16f};
                  recorder.open(lent, {64, 32}), recorder.draw(small, tables, 0, quads, {0, 0, 1, 1}), recorder.close(lent);
              })[0].cleared, "Zeros replaced a picture that an adapter lent");
+    constexpr rhi::Vertices four{4, 40}; // Two triangles, where a program makes a strip.
+    require(record([&](auto& recorder) {
+                recorder.open(target, {64, 32}), recorder.draw(band, tables, 0, four, {0, 0, 8, 8}), recorder.close(target);
+            })[1].vertices.each == 4, "A strip lost its corners");
+    refuse([&](auto& recorder) { recorder.open(target, {64, 32}), recorder.draw(small, tables, 0, four, {0, 0, 8, 8}); });    // Half a triangle.
     refuse([&](auto& recorder) { recorder.draw(small, tables, 0, quads, {0, 0, 8, 8}); });                                    // Not open.
     refuse([&](auto& recorder) { recorder.open(target, {65, 32}); });                                                         // Too large.
     refuse([&](auto& recorder) { recorder.open(target, {64, 32}); });                                                         // Never closed.

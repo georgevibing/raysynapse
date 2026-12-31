@@ -96,6 +96,7 @@ struct Graphics {
     bool scatterSurface = false; // Also keep incident diffuse light and pigment.
     bool rayShadows = false;     // Colour programs read the ray mask of a supported camera.
     bool dynamicDepthWrite = false; // Opaque camera with an optional full depth prepass.
+    bool strip = false;          // Each vertex after the third makes a triangle with the two before it.
     bool maskMaximum = false;    // Accumulate reactive and transparency responses in RG8.
 };
 Program graphics(const Context& context, const Graphics& g);

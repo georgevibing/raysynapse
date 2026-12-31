@@ -180,6 +180,7 @@ struct Recorded {
         bool clears = false;                    // Likewise.
         bool keeps = false;                     // Likewise.
         bool corners = false;                   // Likewise.
+        bool strip = false;                     // Likewise.
         bool later = false, needed = false;
         std::optional<rhi::CoverDesc> cover{}; // Of one that draws in a scene. Its slots and the samples of that are above.
     };
@@ -591,7 +592,7 @@ struct Recorded {
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Vertices vertices, const rhi::Area& part) {
             world.require(canvas.has_value() && !marking, "A draw without an open target");
             world.require(!kernel.clears, "Zeros would replace what the draws before it left");
-            world.require(vertices.each && vertices.each % 3 == 0 && vertices.many, "A draw of nothing, or of a part of a triangle");
+            world.require(vertices.each >= 3 && (kernel.strip || vertices.each % 3 == 0) && vertices.many, "A draw of nothing, or of a part of a triangle");
             world.require(part.left < reach.width && part.width <= reach.width - part.left && part.top < reach.height &&
                               part.height <= reach.height - part.top, "A draw reaches past its target");
             draws(kernel, tables, index, *canvas, part).vertices = vertices;
@@ -790,7 +791,7 @@ struct Recorded {
                             .constantBytes = desc.constantBytes, .later = desc.later});
         made.needed = desc.needed;
         made.target = desc.target, made.second = desc.second, made.over = desc.blend != rhi::Blend::none;
-        made.samples = desc.samples, made.clears = desc.clears, made.corners = desc.corners, made.keeps = desc.keeps;
+        made.samples = desc.samples, made.clears = desc.clears, made.corners = desc.corners, made.keeps = desc.keeps, made.strip = desc.strip;
         world->require(desc.samples == 1 || made.over, "Only a target that an adapter lends has several samples");
         world->require(!made.clears || !(made.over || made.keeps), "Zeros would replace the content that a program blends over");
         world->require(!(made.keeps && made.over), "A blend keeps what is there by itself");

@@ -533,7 +533,8 @@ class EffectContext {
                                           .premultiplied = layer,
                                           .dual = two,
                                           .samples = samples,
-                                          .preserveAlpha = layer});
+                                          .preserveAlpha = layer,
+                                          .strip = desc.strip});
         return made;
     }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc) {

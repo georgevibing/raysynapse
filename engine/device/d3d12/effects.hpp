@@ -72,7 +72,7 @@ class EffectContext {
         std::shared_ptr<Apart> apart; // Instead of that one.
         std::vector<rhi::Slot> slots;
         UINT views = 0, buffers = 0, words = 0; // Resources in the descriptor table, as root addresses, and constants.
-        bool clears = false;
+        bool clears = false, strip = false;
 
         [[nodiscard]] ID3D12PipelineState* compiled() const { return apart ? apart->made.Get() : program.Get(); }
     };
@@ -416,7 +416,11 @@ class EffectContext {
         void draw(const Kernel& kernel, const Tables& tables, UINT index, rhi::Vertices vertices, const rhi::Area& part) {
             cut(part);
             bound.bind<true>(list, heap, kernel, tables, index);
+            if (kernel.strip)
+                list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             list.DrawInstanced(vertices.each, vertices.many, 0, 0);
+            if (kernel.strip) // The scene relies on it.
+                list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         }
         void close(const Target& target) {
             if (!target.own)
@@ -584,7 +588,7 @@ class EffectContext {
         drawn.SampleDesc.Count = desc.samples;
         drawn.RasterizerState.MultisampleEnable = desc.samples > 1;
         made.program = build(context, drawn);
-        made.clears = desc.clears;
+        made.clears = desc.clears, made.strip = desc.strip;
         return made;
     }
     // What an image or a buffer will be, for an adapter that asks for its size before it makes it.

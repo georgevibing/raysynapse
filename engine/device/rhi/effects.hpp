@@ -184,6 +184,7 @@ struct ScreenDesc {
     bool clears = false;
     bool keeps = false; // Likewise for such a program without a blend: a lent target keeps its texels there.
     bool corners = false; // The first stage reads the table as well, to find the corners of small things.
+    bool strip = false;   // Each corner after the third makes a triangle with the two before it.
 };
 struct Area {
     unsigned left = 0, top = 0, width = 0, height = 0;
