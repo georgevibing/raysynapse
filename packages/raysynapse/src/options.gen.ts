@@ -3471,7 +3471,8 @@ export interface CullingState {
    */
   readonly triangles: number;
   /**
-   * Graphics memory.
+   * Of all buffers of the test, also those that the processor writes or reads in each frame in
+   * flight.
    * @defaultValue 0
    */
   readonly bytes: number;

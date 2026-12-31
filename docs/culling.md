@@ -35,7 +35,7 @@ if (state.technique != engine::gpu::CullingTechnique::occlusion)
 | `reason` | The setting or the limit of the device in the way |
 | `tested` | Objects that a frame a moment ago looked at |
 | `hidden`, `triangles` | Of those, the ones it left out, and the triangles they have |
-| `bytes` | Graphics memory for the test |
+| `bytes` | Memory of all buffers of the test, also those that the processor writes or reads in each frame in flight |
 
 Pass the number of a [render target](display.md) for its view. The starter writes `technique` and `reason` to its [state](agents.md) as `rendering.culling` and `rendering.cullingReason`. The [TypeScript package](typescript.md) has the option `occlusionCulling` and reports `renderer.stats.culling`.
 

@@ -772,7 +772,7 @@ struct CullingState {
     unsigned tested = 0;     // Objects it looked at. Small ones draw without a test.
     unsigned hidden = 0;     // Of those, the ones it left out.
     unsigned triangles = 0;  // That they have.
-    std::uint64_t bytes = 0; // Graphics memory.
+    std::uint64_t bytes = 0; // Of all buffers of the test, also those that the processor writes or reads in each frame in flight.
 };
 
 namespace detail {
