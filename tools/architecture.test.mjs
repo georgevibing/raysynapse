@@ -551,3 +551,13 @@ test('ARC-06/07: gather reads every level and the spread map at its declared reg
   bindings(shader);
   assert.throws(() => bindings(shader.replace('focusNear : register(t4)', 'focusNear')), /ARC-06/);
 });
+
+// GCC 15.2 sets up only the first element that a std::array is not given, when the element has defaults and a member that
+// frees something. The others keep what the memory held, and freeing them ends the program.
+test('an array of sources that is filled later starts empty', () => {
+  const half = text => [...text.matchAll(/^(.*)\bstd::array<(?:typename )?(?:\w+::)*(?:Source|Bound), [^;{]*> (\w+)\s*(?:=\s*)?\{([^;]*)\};/gm)]
+    .filter(([, before, , given]) => !/\bconst(?:expr)?\s*$/.test(before) && given.trim()).map(([, , name]) => name);
+  for (const [path, text] of files) if (/^engine\/device\/(?:passes|rhi|tests)\//.test(path)) assert.deepEqual(half(text), [], path);
+  assert.deepEqual(half('        std::array<Bound, 9> seen{constants, in.depth.source};\n        std::array<Bound, 2> none{};\n        const std::array<Source, 2> all{a, b};\n' +
+    '            std::array<Source, 1 + unsigned(Resource::count)> sources{constants};\n'), ['seen', 'sources']);
+});
