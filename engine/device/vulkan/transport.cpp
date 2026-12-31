@@ -445,8 +445,9 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
 void Pipeline::reportTemporal(TemporalState& state) const noexcept {
     impl_->passes->reportTemporal(state);
 }
-void Pipeline::configureViews(const ViewProfile& profile) {
+bool Pipeline::configureViews(const ViewProfile& profile) {
     impl_->watch.run([&] { impl_->passes->configureViews(profile); });
+    return true;
 }
 bool Pipeline::prepareDetail(unsigned target) {
     // The policy of an upscaling view has asked for the pair already, within its budgets.

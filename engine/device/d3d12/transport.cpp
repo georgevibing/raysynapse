@@ -4639,8 +4639,9 @@ void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     // survive at the same numeric slot when it is given to another camera.
     if (!p.upscales.empty()) p.upscales.resize(1);
 }
-void Pipeline::configureViews(const ViewProfile& profile) {
+bool Pipeline::configureViews(const ViewProfile& profile) {
     impl_->configureViews(profile);
+    return true;
 }
 bool Pipeline::resizePages(unsigned count, unsigned side, bool optional) {
     return impl_->resizePages(count, side, optional);

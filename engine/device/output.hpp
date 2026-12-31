@@ -64,6 +64,10 @@ struct OutputState {
     float peak = 0;         // Nits the curve reaches, zero in SDR.
     float displayPeak = 0;  // Nits the display reported, zero if it reported none.
     std::string reason;     // Why HDR was requested and not used. Empty otherwise.
+    // The size the scene is drawn at before it is shown, in pixels. A browser says a frame or two after a resize whether
+    // it has the memory. Until then, and after a refusal, the window shows the scene of the earlier size, scaled.
+    unsigned width = 0, height = 0;
+    std::string imagesReason; // Why the window still has the images of an earlier size or ViewProfile. Empty otherwise.
 };
 
 namespace detail {

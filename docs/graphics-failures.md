@@ -42,13 +42,13 @@ A capture, resize, resource upload or readback can be the first call to report a
 
 Use `config.markPasses = true` to keep up to 256 named passes from a submission. Vulkan emits labels when `VK_EXT_debug_utils` is available. See `report().waiting` for context on a device loss. The list describes submitted work. It cannot identify the command that stopped the GPU.
 
-Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and errors go to the renderer log. Errors also surface as exceptions at a command or fence boundary. The optional `config.debugShaders` requests GPU-assisted validation and enables debug. Install the validation layer and check the log for actual coverage. Disable the option when measuring frame time. If instance creation fails, check the layer and extensions or turn validation off.
+Set `config.debug = true` to enable `VK_LAYER_KHRONOS_validation`. Warnings and errors go to the renderer log. Errors also surface as exceptions at a command or fence boundary. The optional `config.debugShaders` requests GPU-assisted validation and enables debug. Install the validation layer and check the log for actual coverage. If instance creation fails, check the layer and extensions or turn validation off.
 
-The [capture API](../engine/device/capture-tool.hpp) detects an existing RenderDoc session. Start the player under RenderDoc before calling `captureFrames`. Check `captureTool()` for `CaptureTool::renderDoc` first. The Vulkan device does not load a capture tool. Use `beginCapture` and `endCapture` around an offscreen workload. See the [diagnostic controls](../engine/device/vulkan/diagnostic-tests.cpp) for the path without a tool.
+The [capture API](../engine/device/capture-tool.hpp) detects an existing RenderDoc session. Start the player under RenderDoc before calling `captureFrames`. Check `captureTool()` for `CaptureTool::renderDoc` first. Use `beginCapture` and `endCapture` around an offscreen workload.
 
 ### Try it
 
-`pipeline->loseDevice()` ends the graphics device as a failing driver would, without harm. In [Physics Yard](../examples/physics-yard/README.md), open the console with **F1** and type `lose-device`. Do this once in your own game, to see what a player would see.
+`pipeline->loseDevice()` ends the graphics device as a failing driver would, without harm. In [Physics Yard](../examples/physics-yard/README.md), open the console with **F1** and type `lose-device`.
 
 ### Go on after a failure
 
@@ -56,11 +56,27 @@ Destroy the old `Pipeline` and make a new one with the same scene. Your game, it
 
 ### Go on after a frame without memory
 
-When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline`. The last picture stays on the screen, and you draw again with the next frame. As soon as there is room, the picture is the one that it would have been.
+When the graphics card has too little free memory for one frame, many effects make do with less, and their state says so. A frame that cannot do without throws a `std::runtime_error` that names what was missing. On Windows you keep the same `Pipeline` and the last picture, and draw again with the next frame. As soon as there is room, the picture is the one that it would have been.
+
+### Resize without memory in a browser
+
+A browser says after the frame whether it had memory for a larger window. Until then, for a few frames, the scene keeps the earlier size and shows scaled. Your HUD already has the new size.
+
+After a refusal the earlier size stays and nothing throws. The log says so once, and the state has the reason:
+
+```cpp
+const auto shown = pipeline->output();
+if (!shown.imagesReason.empty())
+    tellPlayer(shown.imagesReason); // The scene draws at shown.width x shown.height.
+```
+
+The renderer asks again after 300 views, after a scene edit, and at once for another size. `selectViews` keeps the earlier history and reflections in the same way.
+
+The old and new images need room together for a moment. Without it, make a new `Pipeline` of the new size.
 
 ### Test without a graphics card
 
-`config.softwareAdapter = true`, or `--software`, lets the processor draw on Windows. The first frame can take a minute and later ones about a second, but the picture is complete, so a build server can check that your game draws. Only [skin, glass, cloth, hair and lacquer](surfaces.md#limits) look plainer there.
+`config.softwareAdapter = true`, or `--software`, lets the processor draw on Windows. The first frame can take a minute and later ones about a second. A build server can check that your game draws. Only [skin, glass, cloth, hair and lacquer](surfaces.md#limits) look plainer there.
 
 ## Cost
 
@@ -70,7 +86,7 @@ When the graphics card has too little free memory for one frame, many effects ma
 
 - **More than one step can be named**, because a card works on several at once. Begin with the first.
 - **The report names a step and not a line.** To look inside a frame, [record one for PIX or RenderDoc](frame-capture.md). The steps have the same names there.
-- **Going on after a frame without memory works on Windows only.** A browser throws nothing there. It reports the error later, in the log.
+- **Going on after a frame without memory works on Windows only.** A browser reports the error later, in the log. Only [another window size or view profile](#resize-without-memory-in-a-browser) waits for its answer.
 - **It stays on the computer.** Nothing is sent. Ask your players before your game sends it.
 - **A card that hangs takes about two seconds** until Windows gives up. A browser may take longer.
 - **A crash of the driver itself** can end the game before anything can be written.
@@ -78,11 +94,13 @@ When the graphics card has too little free memory for one frame, many effects ma
 ## When it fails
 
 - **`The graphics card has no memory left for: ...`.** Other programs or your own scene fill the card. [Draw again](#go-on-after-a-frame-without-memory) in the next frame. When it keeps coming, lower the [quality](reach.md). If it comes from `presentTargets`, make a new `Pipeline`.
+- **`The graphics card has too little free memory for a window of ...` in a browser.** The scene [keeps the earlier size](#resize-without-memory-in-a-browser). Lower the [quality](reach.md) or close other tabs.
+- **`WebGPU refused the images of the window`.** The first images of a new `Pipeline` did not fit. Choose a smaller size.
 - **`Enable Graphics Tools validation failed`.** Graphics Tools are not installed. Add them in the optional features of Windows, or start without `debug`.
 - **`D3D12 validation error: ...`.** The text says which call was wrong. When it comes from your own shader or pass, look there. Otherwise please [report it](https://github.com/georgevibing/raysynapse/issues) with the text.
 - **The report has no step on Windows.** `markPasses` was off, or the card cannot mark its work.
 - **It took longer than Windows allows.** Look for a loop without an end in your own shader, or for a setting that is far too high for this card. Then lower the [quality](reach.md).
-- **`The graphics driver refused a short version of ...`.** In a browser, mostly on a Mac. There is nothing to do. A fuller program draws the same picture, but slower. `pipeline->programState()` counts these, and `renderer.stats.programs` does in TypeScript.
+- **`The graphics driver refused a short version of ...`.** In a browser, mostly on a Mac. A fuller program draws the same picture, but slower. `pipeline->programState()` counts these, and `renderer.stats.programs` does in TypeScript.
 - **`The graphics driver refused ... Its surfaces may be missing`.** A confirmed refusal skips the affected surfaces in both direct and GPU-culled draws. Other materials can still draw. Make the named shader shorter, or turn off a setting that its material uses. Wait with the first frame until `pipeline->compiling()` is 0, as the starter does. A program that is needed sooner and refused stops the graphics card.
 - **`memory access out of bounds` in a browser.** In a build of your own the stack may be too small. Link with [`-sSTACK_SIZE=1048576`](../engine/device/webgpu/README.md#browser-startup-and-lifetime), as the starter does.
 - **`The software adapter of this Windows has no Shader Model 6.5`.** Use a newer Windows.

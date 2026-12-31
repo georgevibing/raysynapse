@@ -173,4 +173,42 @@ class MemoryWait {
     }
 };
 
+// Another set of images for a view that must not lose the one it has, on an API that answers about memory later. The view
+// goes on with the old set until the new one is sure to be there, and after a refusal. `Wanted` says what a set is for.
+template<class Wanted>
+class LateImages {
+    Wanted asked{};
+    MemoryWait wait;
+    bool failed = false;
+
+  public:
+    enum class Answer { none, later, yes, no }; // About the set that was asked for. None without one.
+    enum class Step { stay, ask, take, drop };
+
+    // Once for each view, before it draws. `ask` makes a set for `wanted`, and `drop` gives the asked one back.
+    // One request at a time. A size that changes in every frame is then a step behind, but it gets there.
+    [[nodiscard]] Step next(const Wanted& held, const Wanted& wanted, Answer answer) {
+        if (answer == Answer::later)
+            return Step::stay;
+        if (answer == Answer::yes)
+            return wanted == held ? Step::drop : Step::take;
+        if (answer == Answer::no) {
+            failed = true;
+            wait.refuse();
+            return Step::drop;
+        }
+        if (wanted == held) {
+            failed = false;
+            return Step::stay;
+        }
+        if (failed && asked == wanted && wait.next())
+            return Step::stay;
+        asked = wanted;
+        return Step::ask;
+    }
+    void retry() noexcept { wait.retry(); } // As MemoryWait.
+    [[nodiscard]] bool refused() const noexcept { return failed; }
+    void done() noexcept { failed = false; }
+};
+
 } // namespace engine::gpu::passes::visibility

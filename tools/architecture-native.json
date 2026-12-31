@@ -607,6 +607,15 @@
     "MapScene::Submission::submitted": "finish",
     "MapScene::Submission::~Submission": "finish"
   },
+  "engine/device/webgpu/next-window.hpp": {
+    "Grant::ask": "PushErrorScope*2",
+    "Grant::close": "PopErrorScope",
+    "LeavingImages::begin": "OnSubmittedWorkDone",
+    "ScaledPicture::bytes": "GetFormat GetHeight GetWidth",
+    "ScaledPicture::create": "CreateRenderPipeline CreateSampler CreateShaderModule",
+    "ScaledPicture::fit": "CreateTexture CreateView GetFormat GetHeight GetWidth",
+    "ScaledPicture::show": "CreateBindGroup Draw End GetBindGroupLayout GetFormat*2 SetBindGroup SetPipeline"
+  },
   "engine/device/webgpu/open-sky.hpp": {
     "OpenSkyPass::over": "End SetBindGroup SetViewport"
   },
@@ -682,6 +691,7 @@
     "Pipeline::Impl::buildTargets": "CreateCommandEncoder CreateTexture CreateView*2 End Finish",
     "Pipeline::Impl::configureTargets": "GetLimits",
     "Pipeline::Impl::createUpscale": "HasFeature",
+    "Pipeline::Impl::current": "GetSampleCount",
     "Pipeline::Impl::fillViewImages": "GetHeight GetSampleCount GetWidth",
     "Pipeline::Impl::layered": "SetBindGroup",
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",

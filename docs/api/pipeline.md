@@ -267,7 +267,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `bool occlusionTraced() const noexcept` — True when the last submitted view ran OcclusionQuality::traced and not its fallback.
 - `std::uint64_t diffuseBytes() const noexcept`
 - `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.
-- `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
+- `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels. A device without the memory throws and keeps the old size.
 - `TemporalState temporalState() const noexcept` — Last submitted view (window or target). Zero extent before the first successful draw.
 - `ReflectionState reflectionState() const noexcept`
 - `OutlineState outlineState() const noexcept` — What Effects::outlines drew in the last submitted view.
@@ -397,6 +397,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/resolve.hpp`, `engine/devi
 - `float peak = 0` — Nits the curve reaches, zero in SDR.
 - `float displayPeak = 0` — Nits the display reported, zero if it reported none.
 - `std::string reason` — Why HDR was requested and not used. Empty otherwise.
+- `unsigned width = 0` — The size the scene is drawn at before it is shown, in pixels.
+- `unsigned height = 0`
+- `std::string imagesReason` — Why the window still has the images of an earlier size or ViewProfile. Empty otherwise.
 
 ### `engine::gpu::RayShadows` — Rays find what stands between a pixel and its light, so a shadow is as fine as the mesh that throws it.
 - `bool enabled = false`

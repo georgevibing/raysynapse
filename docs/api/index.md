@@ -8,7 +8,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 |---|---|---:|---|
 | [host](host.md) | `starter template` | 217 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
 | [stage](stage.md) | `engine::stage` | 282 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
-| [pipeline](pipeline.md) | `engine::device` | 411 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
+| [pipeline](pipeline.md) | `engine::device` | 414 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
 | [diffuse-light](diffuse-light.md) | `engine::device` | 22 | Scene lighting, probe traversal, ambient occlusion and light points for Pipeline. |
 | [upscaling](upscaling.md) | `engine::device` | 52 | Optional per-view mode, technique, support, fallback reasons and owned completed-picture state. |
 | [volumes](volumes.md) | `engine::device` | 103 | Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState. |

@@ -240,7 +240,7 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     render::checkPoser(scene, quality.skinning);
     preparedOptions = detail::rasterOptions(quality);
     reconstruction = quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value());
-    activeViews = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
+    activeViews = wantedViews = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
     skinningSetup = quality.skinning;
     bakedLight = quality.bakedLight;
     bakedDraws.begin(scene);
@@ -1054,9 +1054,15 @@ void Pipeline::selectViews(const ViewProfile& profile) {
         throw std::invalid_argument("Pipeline::selectViews needs Quality::temporalScale at construction to reconstruct detail");
     if (profile.screenReflections && !screenReflections)
         throw std::invalid_argument("Pipeline::selectViews needs Quality::screenReflections at construction to reflect");
-    if (profile == activeViews)
+    if (profile == wantedViews)
         return;
-    configureViews(profile);
+    const bool ready = configureViews(profile);
+    wantedViews = profile;
+    if (ready)
+        acceptViews(profile);
+}
+
+void Pipeline::acceptViews(const ViewProfile& profile) {
     activeViews = profile;
     ++viewSet;
     upscaleNativeProfile = profile;
@@ -1085,7 +1091,10 @@ void Pipeline::setOutput(const Output& output) {
 }
 
 OutputState Pipeline::output() const {
-    return outputState();
+    auto state = outputState();
+    state.width = width;
+    state.height = height;
+    return state;
 }
 
 std::optional<ExposureReading> Pipeline::manualReading(const History& history) const {
@@ -1230,6 +1239,7 @@ void Pipeline::setHud(const Hud& hud) {
 
 void Pipeline::present(const Hud& hud, glm::vec4 clear) {
 #ifdef __EMSCRIPTEN__
+    settleWindow();
     if (upscaleInitial && !prepareTargetFrame())
         return;
 #endif

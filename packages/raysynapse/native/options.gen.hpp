@@ -1243,7 +1243,7 @@ static_assert(kindOf<decltype(engine::gpu::LightPointState::probes)>() == Kind::
 static_assert(kindOf<decltype(engine::gpu::LightPointState::occlusion)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::LightPointState::panel)>() == Kind::bool_);
 
-static_assert(complete<engine::gpu::OutputState>({PACKAGE_FIELD(engine::gpu::OutputState, hdr), PACKAGE_FIELD(engine::gpu::OutputState, format), PACKAGE_FIELD(engine::gpu::OutputState, paperWhite), PACKAGE_FIELD(engine::gpu::OutputState, peak), PACKAGE_FIELD(engine::gpu::OutputState, displayPeak), PACKAGE_FIELD(engine::gpu::OutputState, reason)}),
+static_assert(complete<engine::gpu::OutputState>({PACKAGE_FIELD(engine::gpu::OutputState, hdr), PACKAGE_FIELD(engine::gpu::OutputState, format), PACKAGE_FIELD(engine::gpu::OutputState, paperWhite), PACKAGE_FIELD(engine::gpu::OutputState, peak), PACKAGE_FIELD(engine::gpu::OutputState, displayPeak), PACKAGE_FIELD(engine::gpu::OutputState, reason), PACKAGE_FIELD(engine::gpu::OutputState, width), PACKAGE_FIELD(engine::gpu::OutputState, height), PACKAGE_FIELD(engine::gpu::OutputState, imagesReason)}),
               "packages/raysynapse/generate.mjs missed a field of engine::gpu::OutputState");
 static_assert(kindOf<decltype(engine::gpu::OutputState::hdr)>() == Kind::bool_);
 static_assert(kindOf<decltype(engine::gpu::OutputState::format)>() == Kind::string);
@@ -1251,6 +1251,9 @@ static_assert(kindOf<decltype(engine::gpu::OutputState::paperWhite)>() == Kind::
 static_assert(kindOf<decltype(engine::gpu::OutputState::peak)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::OutputState::displayPeak)>() == Kind::f32);
 static_assert(kindOf<decltype(engine::gpu::OutputState::reason)>() == Kind::string);
+static_assert(kindOf<decltype(engine::gpu::OutputState::width)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::gpu::OutputState::height)>() == Kind::u32);
+static_assert(kindOf<decltype(engine::gpu::OutputState::imagesReason)>() == Kind::string);
 
 static_assert(complete<engine::gpu::ExposureReading>({PACKAGE_FIELD(engine::gpu::ExposureReading, ev100), PACKAGE_FIELD(engine::gpu::ExposureReading, gain), PACKAGE_FIELD(engine::gpu::ExposureReading, metered), PACKAGE_FIELD(engine::gpu::ExposureReading, frame)}),
               "packages/raysynapse/generate.mjs missed a field of engine::gpu::ExposureReading");
@@ -1366,7 +1369,7 @@ inline constexpr std::uint32_t layout[]{
     sizeof(engine::gpu::CullingState), std::uint32_t(offsetof(engine::gpu::CullingState, technique)), std::uint32_t(offsetof(engine::gpu::CullingState, reason)), std::uint32_t(offsetof(engine::gpu::CullingState, tested)), std::uint32_t(offsetof(engine::gpu::CullingState, hidden)), std::uint32_t(offsetof(engine::gpu::CullingState, triangles)), std::uint32_t(offsetof(engine::gpu::CullingState, bytes)),
     sizeof(engine::stage::ImageState), std::uint32_t(offsetof(engine::stage::ImageState, images)), std::uint32_t(offsetof(engine::stage::ImageState, waiting)), std::uint32_t(offsetof(engine::stage::ImageState, failed)), std::uint32_t(offsetof(engine::stage::ImageState, used)), std::uint32_t(offsetof(engine::stage::ImageState, wanted)), std::uint32_t(offsetof(engine::stage::ImageState, room)), std::uint32_t(offsetof(engine::stage::ImageState, error)),
     sizeof(engine::gpu::LightPointState), std::uint32_t(offsetof(engine::gpu::LightPointState, probes)), std::uint32_t(offsetof(engine::gpu::LightPointState, occlusion)), std::uint32_t(offsetof(engine::gpu::LightPointState, panel)),
-    sizeof(engine::gpu::OutputState), std::uint32_t(offsetof(engine::gpu::OutputState, hdr)), std::uint32_t(offsetof(engine::gpu::OutputState, format)), std::uint32_t(offsetof(engine::gpu::OutputState, paperWhite)), std::uint32_t(offsetof(engine::gpu::OutputState, peak)), std::uint32_t(offsetof(engine::gpu::OutputState, displayPeak)), std::uint32_t(offsetof(engine::gpu::OutputState, reason)),
+    sizeof(engine::gpu::OutputState), std::uint32_t(offsetof(engine::gpu::OutputState, hdr)), std::uint32_t(offsetof(engine::gpu::OutputState, format)), std::uint32_t(offsetof(engine::gpu::OutputState, paperWhite)), std::uint32_t(offsetof(engine::gpu::OutputState, peak)), std::uint32_t(offsetof(engine::gpu::OutputState, displayPeak)), std::uint32_t(offsetof(engine::gpu::OutputState, reason)), std::uint32_t(offsetof(engine::gpu::OutputState, width)), std::uint32_t(offsetof(engine::gpu::OutputState, height)), std::uint32_t(offsetof(engine::gpu::OutputState, imagesReason)),
     sizeof(engine::gpu::ExposureReading), std::uint32_t(offsetof(engine::gpu::ExposureReading, ev100)), std::uint32_t(offsetof(engine::gpu::ExposureReading, gain)), std::uint32_t(offsetof(engine::gpu::ExposureReading, metered)), std::uint32_t(offsetof(engine::gpu::ExposureReading, frame)),
     sizeof(engine::gpu::RasterStorage), std::uint32_t(offsetof(engine::gpu::RasterStorage, window)), std::uint32_t(offsetof(engine::gpu::RasterStorage, histories)), std::uint32_t(offsetof(engine::gpu::RasterStorage, sun)), std::uint32_t(offsetof(engine::gpu::RasterStorage, pages)), std::uint32_t(offsetof(engine::gpu::RasterStorage, targets)),
     sizeof(engine::gpu::ProgramState), std::uint32_t(offsetof(engine::gpu::ProgramState, compiling)), std::uint32_t(offsetof(engine::gpu::ProgramState, refused)), std::uint32_t(offsetof(engine::gpu::ProgramState, missing)), std::uint32_t(offsetof(engine::gpu::ProgramState, reason)),

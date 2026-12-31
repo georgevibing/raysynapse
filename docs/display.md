@@ -232,7 +232,7 @@ Set `ViewInput::cut` for a jump in a camera. These restart temporal history:
 | `reset()`, `Pipeline::resize` or a loading screen | Every target |
 
 - **Ending a frame.** Use `present` when targets fill the window, as in [District](../examples/district/main.cpp), and `draw` when the window has a view of its own.
-- **Resize.** `Pipeline::resize` changes only the window. Call `setTargets` too if targets follow it.
+- **Resize.** `Pipeline::resize` changes only the window. Call `setTargets` too if targets follow it. A browser shows the scene of the earlier size, scaled, until it [has the memory](graphics-failures.md#resize-without-memory-in-a-browser).
 - **Per-view settings.** `Lighting`, `Effects` and the draw policy belong to each `renderTo`, so [depth of field and motion blur](game-optics.md) can stay on the player alone.
 - **Cameras.** Perspective and [parallel](cameras.md#light-a-parallel-view) views can share a frame.
 - **Loading screens.** `present` with no `renderTo` clears the window to its display-encoded `clear` colour and draws the HUD. For a coloured screen on Windows draw a full-window rectangle.

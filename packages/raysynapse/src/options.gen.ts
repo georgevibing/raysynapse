@@ -3564,6 +3564,15 @@ export interface OutputState {
   readonly displayPeak: number;
   /** Why HDR was requested and not used. Empty otherwise. */
   readonly reason: string;
+  /**
+   * The size the scene is drawn at before it is shown, in pixels.
+   * @defaultValue 0
+   */
+  readonly width: number;
+  /** @defaultValue 0 */
+  readonly height: number;
+  /** Why the window still has the images of an earlier size or ViewProfile. Empty otherwise. */
+  readonly imagesReason: string;
 }
 
 /** What a view metered and used. */
@@ -4670,6 +4679,9 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['peak', 'f32'],
     ['displayPeak', 'f32'],
     ['reason', 'string'],
+    ['width', 'u32'],
+    ['height', 'u32'],
+    ['imagesReason', 'string'],
   ]],
   ['ExposureReading', [
     ['ev100', 'f32'],

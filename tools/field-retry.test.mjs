@@ -176,6 +176,29 @@ test('WebGPU camera and surface retries submit a prefix without changing the per
     'An unseen prefix may admit a request but cannot clear, update, copy or publish it');
 });
 
+test('WebGPU notices a refusal of every image that another window size or view profile needs', () => {
+  function check(text) {
+    const body = name => text.slice(text.indexOf(name), text.indexOf('\n    }\n', text.indexOf(name)));
+    for (const name of ['bool resize(unsigned w, unsigned h) {', 'bool configureViews(']) {
+      assert.ok(body(name).length > 200, name);
+      assert.doesNotMatch(body(name), /\b(image|fillViewImages|completeView|makeHistory|retire|destroy)\(/, 'The images in use stay until the answer is there');
+    }
+    const makes = [...text.matchAll(/^.*\bmakeNext\(\w+\);.*$/gm)].map(([line]) => line.trim());
+    assert.deepEqual(makes, ['windowImages.observe(gpu, [&] { makeNext(false); });', 'nextWindow.grant.ask(gpu, [&] { makeNext(true); });']);
+    assert.match(body('void checkEdits() const {'), /windowImages\.check\(/);
+    assert.match(body('case Late::Step::drop:'), /if \(answer == Late::Answer::no\)\s*refuseNext\(\);\s*else\s*leaving\.begin\(queue\);\s*discardNext\(\);/, 'No refusal without a reason');
+    assert.match(text, /!nextWindow\.grant\.asked\(\)\s*\? leaving \? Late::Answer::later : Late::Answer::none/, 'Three sets never need room at once');
+    assert.match(body('case Late::Step::take:'), /^case Late::Step::take:\s*leaving\.begin\(queue\);/);
+  }
+  check(source);
+  assert.throws(() => check(source.replace('nextWindow.grant.ask(gpu, [&] { makeNext(true); });', 'makeNext(true);')));
+  assert.throws(() => check(source.replace('refuseNext();\n', '')));
+  assert.throws(() => check(source.replace('leaving ? Late::Answer::later : ', '')));
+  assert.throws(() => check(source.replace('take:\n                leaving.begin(queue);', 'take:')));
+  assert.throws(() => check(source.replace(/windowImages\.check\([^;]+;/, '')));
+  assert.throws(() => check(source.replace('wanted = {w, h, first', 'fillViewImages(camera);\n        wanted = {w, h, first')));
+});
+
 test('WebGPU publishes only encoded gas and fog on the accepted prefix or full submission', () => {
   // A step that returns false ends the walk, and the view then hands over what it has.
   const step = record.slice(record.indexOf('const auto recordStep = '), record.indexOf('fo::record<fo::webgpu>('));

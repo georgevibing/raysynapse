@@ -312,7 +312,8 @@ class ScenePass {
     wgpu::Queue queue;
     wgpu::Instance instance;
     wgpu::Surface surface;
-    wgpu::Extent3D size{};
+    wgpu::Extent3D size{};   // Of the scene images.
+    wgpu::Extent3D canvas{}; // What the page shows. A Pipeline can draw at an earlier size for some frames.
     Image depth;
     wgpu::Buffer vertices, indices, frame, instances;
     // The vertex streams of a camera program. One without baked light has the widths of thin draws in its slot.
@@ -332,6 +333,8 @@ class ScenePass {
     std::vector<SurfaceMaterial> materials;
 
     bool configure(unsigned width, unsigned height, unsigned samples = 1);
+    // The canvas alone. Returns whether its size changed.
+    bool place(unsigned width, unsigned height);
     // Reconfigure the canvas for 8-bit sRGB or an rgba16float canvas with extended tone
     // mapping. The canvas keeps its size.
     void encodeSurface(bool hdr);

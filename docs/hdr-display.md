@@ -31,7 +31,7 @@ std::printf("%s, %s\n", state.hdr ? "HDR" : "SDR", state.hdr ? state.format.c_st
 | `paperWhite` | nits | 203 | 80 to 1000 | Diffuse white and the HUD. 203 is the reference white of ITU-R BT.2408 |
 | `peak` | nits | 0 | 0, or paper white to 10000 | Where the tone curve ends. Zero takes the display's reported peak on Windows, or 1000 when none is reported and in the browser |
 
-`pipeline.output()` returns `OutputState`: `hdr`, the surface `format`, `paperWhite` and `peak` in use (zero in SDR), the `displayPeak` Windows reported, and `reason` when HDR was requested and not used.
+`pipeline.output()` returns `OutputState`: `hdr`, the surface `format`, `paperWhite` and `peak` in use (zero in SDR), the `displayPeak` Windows reported, and `reason` when HDR was requested and not used. It also has the `width` and `height` the scene is drawn at, and `imagesReason` when the window [keeps an earlier size](graphics-failures.md#resize-without-memory-in-a-browser).
 
 With `Hdr::available` the pipeline follows the window. On Windows it checks the display that holds most of the window on `resize` and every 30 window frames. In the browser it checks `matchMedia('(dynamic-range: high)')` at the same times and reconfigures the canvas.
 

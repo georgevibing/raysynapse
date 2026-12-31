@@ -112,6 +112,78 @@ void memory() {
     }
 }
 
+// A window whose images come from a browser. Sizes above `room` are refused, and an answer takes two views.
+void lateImages() {
+    struct Window {
+        vis::LateImages<unsigned> rule;
+        unsigned held = 10, room = 100, asked = 0, due = 0, tries = 0, given = 0;
+        void view(unsigned wanted) {
+            using Late = decltype(rule);
+            if (due && --due)
+                require(rule.next(held, wanted, Late::Answer::later) == Late::Step::stay, "A request in progress must not be followed by another");
+            else
+                for (auto answer = !asked ? Late::Answer::none : asked > room ? Late::Answer::no : Late::Answer::yes;; answer = Late::Answer::none) {
+                    const auto step = rule.next(held, wanted, answer);
+                    if (step == Late::Step::stay)
+                        break;
+                    if (step == Late::Step::ask) {
+                        ++tries, asked = wanted, due = 2;
+                        break;
+                    }
+                    require(asked, "Nothing was asked for that could be taken or given back");
+                    if (step == Late::Step::take) {
+                        require(answer == Late::Answer::yes, "Images were taken before the browser had granted them");
+                        held = asked;
+                        rule.done();
+                    } else
+                        ++given;
+                    asked = 0;
+                }
+            require(held <= room, "A refused size draws");
+        }
+    };
+    Window calm;
+    for (unsigned view = 0; view < 9; ++view)
+        calm.view(10);
+    require(!calm.tries, "The size in use was asked for again");
+    calm.view(20);
+    calm.view(20);
+    require(calm.held == 10 && calm.tries == 1, "The old size must draw until the answer is there");
+    calm.view(20);
+    require(calm.held == 20 && calm.tries == 1, "The granted size must draw at once");
+    calm.view(30);
+    for (unsigned view = 0; view < 4; ++view)
+        calm.view(20); // Back before the answer.
+    require(calm.held == 20 && calm.tries == 2 && calm.given == 1, "A size that nobody wants any more must be given back");
+
+    Window dragged;
+    for (unsigned size = 11; size <= 90; ++size) {
+        dragged.view(size);
+        require(size - dragged.held <= 4, "A window that is dragged must follow");
+    }
+
+    Window full;
+    const auto after = [&](unsigned views, unsigned wanted) {
+        const auto before = full.tries;
+        for (unsigned view = 0; view < views; ++view)
+            full.view(wanted);
+        return full.tries - before;
+    };
+    require(after(1, 200) == 1 && after(1, 200) == 0 && !full.rule.refused(), "One request and no refusal yet");
+    require(after(vis::MemoryWait::pause - 1, 200) == 0 && full.rule.refused() && full.held == 10 && full.given == 1,
+            "A refused size must keep the old one and rest");
+    require(after(3 * vis::MemoryWait::pause, 200) == 3, "A refused size must be asked for once in each rest");
+    full.rule.retry();
+    require(after(3, 200) == 1, "A scene edit must ask again at once");
+    require(after(3, 300) == 1 && full.rule.refused(), "Another size is another request");
+    require(after(3, 60) == 1 && full.held == 60 && !full.rule.refused(), "A size that fits must end the refusal");
+    (void)after(4, 200);
+    require(full.rule.refused() && after(1, 60) == 0 && !full.rule.refused(), "The old size again must end the refusal");
+    (void)after(4, 200);
+    full.room = 200; // Another program closed.
+    require(after(vis::MemoryWait::pause + 3, 200) == 1 && full.held == 200 && !full.rule.refused(), "Free memory must be found after a rest");
+}
+
 // A card that stays full, over three rests. The driver of D3D12 and Vulkan answers at once, a browser two views later.
 void fullCard() {
     struct Refused {};
@@ -1035,6 +1107,7 @@ int main() try {
     pyramids();
     memory();
     fullCard();
+    lateImages();
     rounds();
     clusterWalk();
     commands();

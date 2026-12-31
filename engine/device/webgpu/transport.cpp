@@ -44,6 +44,7 @@
 #include "clusters.hpp"
 #include "depth-shaders.hpp"
 #include "submission-check.hpp"
+#include "next-window.hpp"
 #include "../passes/debug-draw.hpp"
 #include "parts.hpp"
 #include "upscale-part.hpp"
@@ -415,7 +416,7 @@ struct Pipeline::Impl final : MapScene {
             hudPass.create(shared(), 2);
     }
     void prepareHud(unsigned view, const Hud& quads) {
-        hudPass.prepare(shared(), view, quads, {size.width, size.height}, hdrActive, 0, formats(), [&](std::uint32_t key) {
+        hudPass.prepare(shared(), view, quads, {canvas.width, canvas.height}, hdrActive, 0, formats(), [&](std::uint32_t key) {
             return webgpu::EffectContext::Source{.view = key & HudQuad::feed ? display.items.at(key & ~HudQuad::feed).view : sceneViews.at(key)};
         });
     }
@@ -1159,6 +1160,7 @@ struct Pipeline::Impl final : MapScene {
         if (incompleteEdit)
             throw std::runtime_error("Incomplete WebGPU scene bindings. Recreate the pipeline before drawing");
         editSubmission.check("WebGPU rejected a scene update. Recreate the pipeline from the current scene");
+        windowImages.check("WebGPU refused the images of the window. Recreate the pipeline with a smaller size or a lower quality");
     }
 
     SceneStorage edit(const render::SceneEdit& change) {
@@ -1172,6 +1174,7 @@ struct Pipeline::Impl final : MapScene {
         if (lobeLayout)
             (void)render::boundLobeMaps(scene); // Refuse a wrong map before anything changes.
         if (lazyRaster && rasterCandidate.checked) retryRaster();
+        lateImages.retry();
         SceneStorage outcome{};
         editSubmission.observe(gpu, [&] { outcome = replaceScene(change, maps); });
         return outcome;
@@ -1525,53 +1528,221 @@ struct Pipeline::Impl final : MapScene {
     }
     void retryUpscaleCamera() { retryUpscaleCameras(); }
 
-    // Replace what `next` keeps differently. The images and pictures of every view stay.
-    void configureViews(const ViewProfile& next) {
+    // Images of another window size or view profile. Here the browser answers about memory after the frame that asks. So
+    // the ones in use stay until it has granted the others, and the game only says what it wants.
+    webgpu::NextWindow nextWindow;
+    webgpu::LeavingImages leaving;
+    webgpu::WindowShape wanted;
+    passes::visibility::LateImages<webgpu::WindowShape> lateImages;
+    webgpu::ScaledPicture earlier; // The scene of the earlier size, for a canvas that has the new one.
+    webgpu::SubmissionCheck windowImages; // Those that are used at once: the first ones, and with Config::repeatable.
+    std::string imagesReason;
+    bool windowDrew = false;
+
+    [[nodiscard]] webgpu::WindowShape shape() const { return {size.width, size.height, profile}; }
+
+    // Returns whether other images draw from now on.
+    bool configureViews(const ViewProfile& views) {
         checkEdits();
         checkMaps();
-        if (lazyRaster) retryRaster();
         std::vector<RenderTarget> shapes;
         for (const auto& item : display.items)
             shapes.push_back(item.shape);
-        const auto old = std::exchange(profile, next);
-        std::vector<ViewBudget> budgets;
+        const auto old = std::exchange(profile, views);
         try {
-            budgets = shareBudget(shapes);
+            (void)shareBudget(shapes);
         } catch (...) {
             profile = old;
             throw;
         }
-        const auto replace = [&](Camera& view, ViewImages& images, wgpu::Extent3D extent, const TemporalBuffers& history,
-                                 bool mirror, std::uint64_t extra) {
-            const auto reflections = std::exchange(images.reflect, {});
-            images.temporal = history;
-            completeView(view, extent, images, mirror, extra);
-            if (reflections)
-                reflections->destroy();
-        };
-        const auto window = camera.window.temporal;
-        replace(camera, camera.window, size, {}, true, UINT64_MAX);
-        if (spareCamera && spareCamera->window.hdr.texture)
-            replace(*spareCamera, spareCamera->window, size, {}, true, UINT64_MAX);
-        window.destroy();
-        for (std::size_t i = 0; i < display.items.size(); ++i) {
-            auto& item = display.items[i];
-            const wgpu::Extent3D extent{item.shape.width, item.shape.height, 1};
-            const auto detail = item.scene.temporal;
-            replace(camera, item.scene, extent, makeHistory(extent, budgets[i].history), budgets[i].mirror, budgets[i].extra);
-            detail.destroy();
-        }
+        profile = old;
+        wanted.views = views;
+        return repeatable && replaceWindow();
     }
-
-    void resize(unsigned w, unsigned h) {
+    bool resize(unsigned w, unsigned h) {
         checkEdits();
         checkMaps();
         if (!w || !h)
             throw std::invalid_argument("Invalid pipeline extent");
         fog.validate({w, h}, storageLimit, "WebGPU");
         // Render targets keep their own size, images and history.
-        if (!configure(w, h, camera.samples))
+        if (!place(w, h))
+            return false;
+        const bool first = !camera.window.hdr.texture;
+        wanted = {w, h, first ? profile : wanted.views};
+        return (repeatable || first) && replaceWindow();
+    }
+    bool replaceWindow() {
+        if (wanted == shape())
+            return false;
+        windowImages.observe(gpu, [&] { makeNext(false); });
+        takeNext();
+        return true;
+    }
+
+    // Returns whether other images draw from now on. Only a `view` asks for them, once before it draws.
+    bool settle(bool view) {
+        using Late = decltype(lateImages);
+        for (bool taken = false;;) {
+            const auto answer = !nextWindow.grant.asked()    ? leaving ? Late::Answer::later : Late::Answer::none
+                                : nextWindow.grant.pending() ? Late::Answer::later
+                                : nextWindow.grant.refused() ? Late::Answer::no
+                                                             : Late::Answer::yes;
+            if (answer == Late::Answer::none && !view)
+                return taken;
+            switch (lateImages.next(shape(), wanted, answer)) {
+            case Late::Step::stay:
+                return taken;
+            case Late::Step::ask:
+                try {
+                    nextWindow.grant.ask(gpu, [&] { makeNext(true); });
+                } catch (const std::exception& error) {
+                    nextWindow.fault = error.what(); // The answer counts as a refusal.
+                }
+                return taken;
+            case Late::Step::take:
+                leaving.begin(queue);
+                if (current()) {
+                    takeNext();
+                    lateImages.done();
+                    taken = true;
+                } else {
+                    discardNext(); // Other render targets or samples came first.
+                }
+                break;
+            case Late::Step::drop:
+                if (answer == Late::Answer::no)
+                    refuseNext();
+                else
+                    leaving.begin(queue);
+                discardNext();
+                break;
+            }
+        }
+    }
+    void refuseNext() {
+        const auto pixels = [](unsigned w, unsigned h) { return std::to_string(w) + " x " + std::to_string(h); };
+        if (nextWindow.fault.empty())
+            nextWindow.fault = nextWindow.grant.fault();
+        auto text = nextWindow.fault.empty() ? std::string("The graphics card has too little free memory for ") : "The images were refused for ";
+        text += nextWindow.sized ? "a window of " + pixels(nextWindow.shape.width, nextWindow.shape.height) + ". It shows the scene at " + pixels(size.width, size.height)
+                           : std::string("another view profile. The earlier one stays");
+        if (!nextWindow.fault.empty())
+            text += ". " + nextWindow.fault;
+        if (text != imagesReason)
+            render::writeLog(render::LogLevel::warning, "gpu", text);
+        imagesReason = std::move(text);
+    }
+
+    // `history` also makes what the first frame of the window would otherwise ask for by itself.
+    void makeNext(bool history) {
+        nextWindow.shape = wanted;
+        nextWindow.sized = wanted.width != size.width || wanted.height != size.height;
+        const wgpu::Extent3D extent{wanted.width, wanted.height, 1};
+        const auto old = std::exchange(profile, wanted.views);
+        const auto add = [&](const Camera& view, const ViewImages& images, ViewImages& out, wgpu::Extent3D pixels,
+                             const TemporalBuffers& kept, bool mirror, std::uint64_t extra) {
+            out = images;
+            out.reflect = {};
+            out.temporal = kept;
+            completeView(view, pixels, out, mirror, extra);
+        };
+        try {
+            if (history && (camera.window.temporal.bytes || (windowDrew && wanted.views != old)) && reconstruction && !field &&
+                (upscales.empty() || !upscales[0].policy.missesHistory()))
+                nextWindow.window.temporal = makeHistory(extent, detailBytes(wanted.width, wanted.height, passes::temporal::windowBudget));
+            const auto kept = nextWindow.window.temporal;
+            if (nextWindow.sized) {
+                nextWindow.window.depth = image(extent, DEPTH, ATTACH, "Camera depth", 1, camera.samples);
+                fillViewImages(camera, extent, nextWindow.window.depth, kept, nextWindow.window, true, UINT64_MAX);
+                if (spareCamera && !lazyRaster) {
+                    nextWindow.spare.depth = image(extent, DEPTH, ATTACH, "Camera depth", 1, spareCamera->samples);
+                    fillViewImages(*spareCamera, extent, nextWindow.spare.depth, kept, nextWindow.spare, true, UINT64_MAX);
+                }
+            } else {
+                add(camera, camera.window, nextWindow.window, extent, kept, true, UINT64_MAX);
+                if (spareCamera && spareCamera->window.hdr.texture)
+                    add(*spareCamera, spareCamera->window, nextWindow.spare, extent, kept, true, UINT64_MAX);
+            }
+            if (wanted.views != old) {
+                std::vector<RenderTarget> shapes;
+                for (const auto& item : display.items)
+                    shapes.push_back(item.shape);
+                const auto budgets = shareBudget(shapes);
+                nextWindow.targets.reserve(shapes.size());
+                for (std::size_t i = 0; i < shapes.size(); ++i) {
+                    const wgpu::Extent3D pixels{shapes[i].width, shapes[i].height, 1};
+                    add(camera, display.items[i].scene, nextWindow.targets.emplace_back(), pixels, makeHistory(pixels, budgets[i].history),
+                        budgets[i].mirror, budgets[i].extra);
+                }
+            }
+        } catch (...) {
+            profile = old;
+            throw;
+        }
+        profile = old;
+    }
+    // Whether the images still belong to the render targets and the scene samples in use.
+    bool current() const {
+        const auto same = [](const ViewImages& a, const ViewImages& b) { return a.hdr.texture.Get() == b.hdr.texture.Get(); };
+        if (nextWindow.shape.views != profile && !std::ranges::equal(nextWindow.targets, display.items, same, {}, &DisplayTarget::scene))
+            return false;
+        return nextWindow.sized ? nextWindow.window.hdr.texture.GetSampleCount() == camera.samples : same(nextWindow.window, camera.window);
+    }
+    void discardNext() {
+        // Only what the profile adds is new in a set that is not `sized`.
+        const auto retire = [&](ViewImages& images, bool whole) {
+            DisplayTarget holder;
+            if (whole)
+                holder.scene = std::move(images);
+            else
+                holder.scene.temporal = images.temporal, holder.scene.reflect = images.reflect;
+            holder.retire(gpu, false);
+        };
+        nextWindow.spare.temporal = {}; // The one of the window.
+        retire(nextWindow.window, nextWindow.sized);
+        retire(nextWindow.spare, nextWindow.sized);
+        for (auto& images : nextWindow.targets)
+            retire(images, false);
+        nextWindow = {};
+    }
+    std::uint64_t nextBytes() const {
+        const auto count = [&](const ViewImages& images, bool whole) {
+            ViewImages added;
+            added.temporal = images.temporal, added.reflect = images.reflect;
+            return rasterImageBytes(whole ? images : added);
+        };
+        auto bytes = earlier.bytes() + count(nextWindow.window, nextWindow.sized) + count(nextWindow.spare, nextWindow.sized) - nextWindow.spare.temporal.bytes;
+        for (const auto& images : nextWindow.targets)
+            bytes += count(images, false);
+        return bytes;
+    }
+
+    void takeNext() {
+        const auto made = std::exchange(nextWindow, {});
+        profile = made.shape.views;
+        const auto replace = [](ViewImages& images, const ViewImages& other) {
+            const auto reflections = std::exchange(images.reflect, other.reflect);
+            images.temporal = other.temporal;
+            if (reflections)
+                reflections->destroy();
+        };
+        for (std::size_t i = 0; i < made.targets.size(); ++i) {
+            auto& scene = display.items[i].scene;
+            const auto detail = scene.temporal;
+            replace(scene, made.targets[i]);
+            detail.destroy();
+        }
+        if (!made.sized) {
+            if (lazyRaster) retryRaster();
+            const auto detail = camera.window.temporal;
+            replace(camera.window, made.window);
+            if (made.spare.hdr.texture)
+                replace(spareCamera->window, made.spare);
+            detail.destroy();
             return;
+        }
+        size = {made.shape.width, made.shape.height, 1};
         discardRasterCandidate();
         if (!upscales.empty()) {
             discardStock(upscales[0]);
@@ -1580,18 +1751,23 @@ struct Pipeline::Impl final : MapScene {
         camera.window.temporal.destroy();
         if (camera.window.reflect)
             camera.window.reflect->destroy();
-        const auto old = std::exchange(camera.window, {});
-        camera.window = viewImages(camera, size, depth, {});
+        const auto old = std::exchange(camera.window, made.window);
         old.retire(gpu);
+        gpu.retire(depth.texture);
+        depth = camera.window.depth;
         if (spareCamera && !lazyRaster) {
             // Only one profile records at a time. Switching profiles always cuts history.
-            const auto spare = std::exchange(spareCamera->window, {});
-            spareCamera->window = viewImages(*spareCamera, size,
-                                             image(size, DEPTH, ATTACH, "Camera depth", 1, spareCamera->samples),
-                                             camera.window.temporal);
+            const auto spare = std::exchange(spareCamera->window, made.spare);
+            if (spare.reflect)
+                spare.reflect->destroy();
             spare.retire(gpu);
             gpu.retire(spare.depth.texture);
         }
+    }
+
+    // The attachment for the window while its canvas has another size than the scene. Null when the browser refuses even that.
+    const Image* earlierPicture(bool hdr) {
+        return earlier.fit(gpu, size, hdr ? HDR : OUTPUT) ? &earlier.picture() : nullptr;
     }
 
     // Actual held payload, including partially built candidates. Views may also
@@ -2259,7 +2435,7 @@ struct Pipeline::Impl final : MapScene {
         webgpu::PassTimer::Submission timed(timing);
         auto encoder = gpu.CreateCommandEncoder();
         const auto view = output.CreateView();
-        const po::Surface picture{reinterpret_cast<std::uintptr_t>(view.Get()), {size.width, size.height},
+        const po::Surface picture{reinterpret_cast<std::uintptr_t>(view.Get()), {canvas.width, canvas.height},
                                   std::uint32_t(hdrActive ? HDR : OUTPUT), hdrActive};
         clear = picture.clear(clear);
         effectContext->begin(hudTurn);
@@ -3246,7 +3422,7 @@ struct Pipeline::Impl final : MapScene {
             [&] { return std::pair{upPart->resultView(), upPart->resultTexture()}; });
         if (cameraPending() || (spatial && !upPart->status().spatialReady))
             return sendUnseen();
-        wgpu::TextureView output;
+        wgpu::TextureView output, canvasView; // Both while the scene has the size of the canvas.
         mx::Image outputImage;
         if (target) {
             outputImage = imageId(target->texture);
@@ -3257,8 +3433,20 @@ struct Pipeline::Impl final : MapScene {
                 display.recorded = 0;
                 return sendUnseen();
             }
+            canvasView = surfaceImage.CreateView();
             outputImage = imageId(surfaceImage);
-            output = surfaceImage.CreateView();
+            output = canvasView;
+            if (canvas.width != size.width || canvas.height != size.height) {
+                const auto* const picture = earlierPicture(finishing.hdr);
+                if (!picture) {
+                    display.recorded = 0;
+                    return sendUnseen();
+                }
+                outputImage = imageId(picture->texture);
+                output = picture->view;
+            } else if (earlier.picture().texture) {
+                earlier.release(gpu);
+            }
         }
         const auto resolved = cameraInputs();
         const auto delivery = cameraWork.output(resolved, outputImage);
@@ -3357,6 +3545,13 @@ struct Pipeline::Impl final : MapScene {
             webgpu::EffectContext::Recorder recorder(encoder);
             mapping.record(*effectContext, recorder, outputSlot, {.view = output, .keeps = false});
         });
+        // The quads and panels of the game have the size of the canvas.
+        const auto reach = [&] {
+            if (canvasView && output.Get() != canvasView.Get()) {
+                earlier.show(gpu, encoder, canvasView);
+                output = canvasView;
+            }
+        };
         overlays.record(
             [&] {
                 rounds.leave(); // A shape shows through what hides its object.
@@ -3382,18 +3577,23 @@ struct Pipeline::Impl final : MapScene {
                 debugShapes.record(shared(), recorder, outputSlot, {.view = feedback}, {.view = output});
             },
             [&] {
+                reach();
                 webgpu::EffectContext::Recorder recorder(encoder);
                 hudPass.record(shared(), recorder, {.view = output});
             },
             [&] {
+                reach();
                 const auto color = attachment(output, true);
                 const wgpu::RenderPassDescriptor desc{.label = "Last pass", .colorAttachmentCount = 1, .colorAttachments = &color};
                 auto pass = beginPass(encoder, desc);
                 po::borrowedPass([&] {
-                    effects.lastPass->draw(composition.target.host(
+                    auto shown = composition.target;
+                    shown.extent = {canvas.width, canvas.height};
+                    effects.lastPass->draw(shown.host(
                         LastPass::Frame{.device = gpu.Get(), .queue = queue.Get(), .pass = pass.Get()}));
                 }, [&] { pass.End(); });
             });
+        reach();
         if (culling)
             hiding.close(shared(), packet.hidden);
         showing = {}; // The shadow pages of the next frame draw every object.
@@ -3439,6 +3639,7 @@ struct Pipeline::Impl final : MapScene {
             ++display.recorded;
         } else {
             display.recorded = 0;
+            windowDrew = true;
         }
         return true;
     }
@@ -3772,8 +3973,8 @@ void Pipeline::storeHud(const Hud& hud, std::span<const uint8_t> declared) {
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     impl_->configureTargets(list);
 }
-void Pipeline::configureViews(const ViewProfile& profile) {
-    impl_->configureViews(profile);
+bool Pipeline::configureViews(const ViewProfile& profile) {
+    return impl_->configureViews(profile);
 }
 bool Pipeline::resizePages(unsigned, unsigned side, bool optional) {
     if (optional)
@@ -3802,7 +4003,7 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->camera.window.temporal.bytes;
     storage.window += impl_->camera.window.mirrorExtra() + impl_->scatter.bytes(0) +
-                      impl_->outlines.bytes() + impl_->debugShapes.bytes();
+                      impl_->outlines.bytes() + impl_->debugShapes.bytes() + impl_->nextBytes();
     unsigned slot = 0;
     for (const auto& item : impl_->display.items)
         storage.targets += item.scene.temporal.bytes + item.scene.mirrorExtra() + impl_->scatter.bytes(++slot);
@@ -3838,7 +4039,12 @@ void Pipeline::applyOutput(const Output& output) {
     impl_->evaluate();
 }
 OutputState Pipeline::outputState() const {
-    return impl_->state;
+    auto state = impl_->state;
+    if (impl_->lateImages.refused())
+        state.imagesReason = impl_->imagesReason;
+    if (impl_->earlier.refused())
+        state.imagesReason += ". There is no memory for this picture either, so the window stays empty";
+    return state;
 }
 void Pipeline::requireHistory() const {
     impl_->checkEdits();
@@ -3848,14 +4054,37 @@ std::optional<ExposureReading> Pipeline::reading(unsigned slot) const {
     return impl.mapping.ready() ? impl.mapping.latest(*impl.effectContext, slot) : std::nullopt;
 }
 void Pipeline::resize(unsigned w, unsigned h) {
-    impl_->resize(w, h);
-    if (w != width || h != height) {
-        reset();
-        if (impl_->request.hdr == Hdr::available)
-            impl_->evaluate(); // A resize often follows a move to another display.
+    if (impl_->resize(w, h))
+        acceptWindow();
+    else
+        settleWindow(false);
+}
+void Pipeline::acceptWindow() {
+    const auto drawn = impl_->shape();
+    if (drawn.views != activeViews)
+        acceptViews(drawn.views);
+    if (drawn.width == width && drawn.height == height)
+        return;
+    width = drawn.width;
+    height = drawn.height;
+    reset();
+    if (impl_->request.hdr == Hdr::available)
+        impl_->evaluate(); // A resize often follows a move to another display.
+}
+void Pipeline::settleWindow(bool view) {
+    // The views of one frame keep their images. A call that asks for others is legal at any time.
+    if (!batch && !preparing && impl_->settle(view))
+        acceptWindow();
+}
+void Pipeline::prepareWindow(render::ViewInput& input) {
+    settleWindow();
+    const auto& canvas = impl_->wanted;
+    if (input.width == canvas.width && input.height == canvas.height) {
+        input.width = width;
+        input.height = height;
+    } else if (width != canvas.width || height != canvas.height) {
+        input.width = 0; // The game must draw at the size it asked for. The view then refuses this one.
     }
-    width = w;
-    height = h;
 }
 passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& light, const Effects& effects,
                                         unsigned, FrameStats::Totals* stats) {

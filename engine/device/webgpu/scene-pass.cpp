@@ -141,19 +141,27 @@ bool ScenePass::configure(unsigned width, unsigned height, unsigned samples) {
     if (!width || !height ||
         (size.width == width && size.height == height && depth.texture.GetSampleCount() == samples))
         return false;
-    if (width > limits.maxTextureDimension2D || height > limits.maxTextureDimension2D)
-        throw std::invalid_argument("Canvas exceeds WebGPU texture limits");
-    size = {width, height, 1};
-    encodeSurface(hdrSurface);
+    place(width, height);
+    size = canvas;
     auto next = image(size, DEPTH, ATTACH, "Camera depth", 1, samples);
     gpu.retire(depth.texture);
     depth = std::move(next);
     return true;
 }
 
+bool ScenePass::place(unsigned width, unsigned height) {
+    if (!width || !height || (canvas.width == width && canvas.height == height))
+        return false;
+    if (width > limits.maxTextureDimension2D || height > limits.maxTextureDimension2D)
+        throw std::invalid_argument("Canvas exceeds WebGPU texture limits");
+    canvas = {width, height, 1};
+    encodeSurface(hdrSurface);
+    return true;
+}
+
 void ScenePass::encodeSurface(bool hdr) {
     hdrSurface = hdr;
-    if (!size.width)
+    if (!canvas.width)
         return;
     // Values above 1 reach the display only with extended tone mapping on a float canvas.
     SurfaceColorManagement range{{.colorSpace = PredefinedColorSpace::SRGB, .toneMappingMode = ToneMappingMode::Extended}};
@@ -161,8 +169,8 @@ void ScenePass::encodeSurface(bool hdr) {
                                       .device = gpu,
                                       .format = hdr ? HDR : OUTPUT,
                                       .usage = TextureUsage::RenderAttachment | TextureUsage::CopySrc,
-                                      .width = size.width,
-                                      .height = size.height,
+                                      .width = canvas.width,
+                                      .height = canvas.height,
                                       .alphaMode = CompositeAlphaMode::Opaque,
                                       .presentMode = PresentMode::Fifo};
     surface.Configure(&config);

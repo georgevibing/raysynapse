@@ -1047,7 +1047,9 @@ class Pipeline final {
     // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
     // Quality::materialMaps = false. render::checkTerrainDevice asks it.
     [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
-    // Resize the window targets in pixels. Same-size calls are a cheap no-op.
+    // Resize the window targets in pixels. Same-size calls are a cheap no-op. A device without the memory
+    // throws and keeps the old size. A browser cannot tell at once: it shows the scene of the old size,
+    // scaled, until it knows, and goes on so after a refusal. See OutputState::imagesReason.
     void resize(unsigned width, unsigned height);
     // Last submitted view (window or target). Zero extent before the first successful draw.
     [[nodiscard]] TemporalState temporalState() const noexcept { return activeTemporal; }
@@ -1092,7 +1094,8 @@ class Pipeline final {
     // the programs. Without them a request throws std::invalid_argument and changes nothing.
     // Allocates at the current sizes and restarts every history. D3D12 waits for the GPU once.
     // Selecting the active profile does nothing. When a history does not fit, the view draws the
-    // smaller one or the stock resolve, and temporalState() reports it.
+    // smaller one or the stock resolve, and temporalState() reports it. A browser changes to the
+    // profile some frames later, once it has the memory. viewProfile() says what draws.
     void selectViews(const ViewProfile& profile);
     [[nodiscard]] const ViewProfile& viewProfile() const noexcept { return activeViews; }
     // Between frames on the render thread. Settings are copied; the scene and output size
@@ -1293,6 +1296,7 @@ class Pipeline final {
         // A held HUD or a pending surface can return before view preparation.
         direct.pendingCut |= input.cut;
 #ifdef __EMSCRIPTEN__
+        prepareWindow(input);
         if (upscaleInitial && !prepareTargetFrame())
             return;
 #endif
@@ -1323,6 +1327,7 @@ class Pipeline final {
             throw std::invalid_argument("Render target out of range");
         views[target]->history.pendingCut |= input.cut;
 #ifdef __EMSCRIPTEN__
+        settleWindow();
         if (upscaleInitial && !prepareTargetFrame())
             return;
 #endif
@@ -1362,7 +1367,7 @@ class Pipeline final {
     unsigned width, height;
     RasterProfile activeRaster;
     bool reconstruction = false; // Quality::temporalScale or present upscale prepared the programs.
-    ViewProfile activeViews;
+    ViewProfile activeViews, wantedViews; // Different only while a browser has not granted the images.
     unsigned viewSet = 0; // How often selectViews changed them.
     std::optional<Upscale> upscaleInitial;
     bool upscaleSceneReaders = false; // Prepared host shaders that sample scene colour/history.
@@ -1383,6 +1388,10 @@ class Pipeline final {
     bool switchRaster(bool wait = false);
 #ifdef __EMSCRIPTEN__
     bool prepareTargetFrame(); // Accept camera and target attachments together before a batch starts.
+    // The images of another size or view profile come some frames after the call that asked for them.
+    void settleWindow(bool view = true);
+    void prepareWindow(render::ViewInput& input); // Also gives the view the size that draws.
+    void acceptWindow();
 #endif
     size_t bendSize{};
     bool bakedLight = false;
@@ -1534,7 +1543,8 @@ class Pipeline final {
     void prepareMirror(Packet&, const ScreenReflections&) const;
     bool mirrorAvailable(unsigned target) const noexcept;
     bool prepareDetail(unsigned target); // True when the view holds a history pair for this frame.
-    void configureViews(const ViewProfile& profile);
+    bool configureViews(const ViewProfile& profile); // False when the images come later.
+    void acceptViews(const ViewProfile& profile);
     void selectPagePool(unsigned side, unsigned budgetMiB);
     bool resizePages(unsigned count, unsigned side, bool optional);
     void adopt(const Quality&); // Before initShadows, on every device.
