@@ -1192,12 +1192,17 @@ class Lists {
         auto& error = parts[turns() - 1].error;
         error = (std::max)({error, std::clamp(expected / float(aim), 1.f, SPARED), from});
     }
-    // Triangles of the clustered meshes of some draws in a page, about. Without the bodies that cast the shadow of their triangles.
-    [[nodiscard]] std::uint64_t weight(const Store& store, std::span<const Choice> choices, std::span<const unsigned> ids) const {
-        std::uint64_t sum = 0;
+    // Those of some draws in a page that may come from clusters, and the triangles of their meshes, about. Without the bodies that
+    // cast the shadow of their triangles.
+    struct Weight {
+        std::size_t draws = 0;
+        std::uint64_t triangles = 0;
+    };
+    [[nodiscard]] Weight weight(const Store& store, std::span<const Choice> choices, std::span<const unsigned> ids) const {
+        Weight sum;
         for (const auto id : ids)
             if (store.has(choices[id].mesh) && (!choices[id].joints || (casts && posed(id))))
-                sum += store.triangles(choices[id].mesh);
+                ++sum.draws, sum.triangles += store.triangles(choices[id].mesh);
         return sum;
     }
 

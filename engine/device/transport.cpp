@@ -736,12 +736,11 @@ void Pipeline::prepareGeometryPages(Packet& packet, const Lighting& light, const
         if (tiled)
             geometryPages.casters(change, packet.choices);
         // A page that never drew may take a triangle for each texel, and no more than its draws have.
-        const auto most = picked.weight(*packet.store, packet.choices, change.draws) +
-                          picked.weight(*packet.store, packet.choices, change.movers);
-        const float guess = (std::min)(float(most), picked.side * picked.side);
+        const auto still = picked.weight(*packet.store, packet.choices, change.draws), moving = picked.weight(*packet.store, packet.choices, change.movers);
+        const float guess = (std::min)(float(still.triangles + moving.triangles), picked.side * picked.side);
         picked.page(std::size_t(&change - picked.changes.data()), geometryPages.expects(change.slot, guess), aim, geometryPages.begins(change.slot, change.key));
-        // The pages of a turn share a list.
-        const auto room = geometryHolds(picked.parts[picked.turns() - 1].seeds.size() + change.draws.size() + change.movers.size());
+        // The pages of a turn share a list. Casters without clusters take no place in it, so they ask for no longer one.
+        const auto room = geometryHolds(picked.parts[picked.turns() - 1].seeds.size() + still.draws + moving.draws);
         for (auto* ids : {&change.draws, &change.movers})
             picked.add(*packet.store, room, renderer.source(), packet.instances, packet.choices, *ids,
                        [&](unsigned id) { return unsigned(holes(id)); });

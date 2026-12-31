@@ -385,10 +385,11 @@ void parts(const gpu::Config& config, const std::filesystem::path& output) {
             spare = draws == few ? 4 : 1, full = Full::soon;
             require(less(draw(draws), draws), "A full card has another result");
             full = Full::no; // Nobody tells the renderer.
+            const unsigned rest = pause + (draws == all); // The no to longer lists comes late in a view, so the next one begins the rest.
             unsigned views = 1;
             while (!whole(draw(draws), draws))
-                require(++views <= pause, "The clusters did not come back after the rest");
-            require(views == pause, "The clusters came back after " + std::to_string(views) + " views");
+                require(++views <= rest, "The clusters did not come back after the rest");
+            require(views == rest, "The clusters came back after " + std::to_string(views) + " views");
             require(picture() == right[draws == all], "The picture has changed after the rest");
         }
     });
