@@ -2129,11 +2129,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     if (p.studio && (rayBytes || contact))
         p.studio->mark(cmd, StudioTimer::shade);
 #endif
-    if (rayBytes) {
-        p.timing.pass("Ray shadows");
-        steps(fo::rays);
-        cameraWork.sample(cameraInputs(), mx::Reader::rays, [&] { p.rays->encode(cmd); });
-    }
     cameraWork.shade(contactBinding(), [&](const auto& work) {
         p.timing.pass("Contact shadows");
         steps(fo::contacts);
@@ -2142,6 +2137,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.contacts.record(effect, recorder, view, unsigned(p.samples), {effect.source(camera.scene.depth)},
                           {effect.source(*lights), true}, work);
     });
+    if (rayBytes) {
+        p.timing.pass("Ray shadows");
+        steps(fo::rays);
+        cameraWork.sample(cameraInputs(), mx::Reader::rays, [&] { p.rays->encode(cmd); });
+    }
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio && (rayBytes || contact))
         p.studio->mark(cmd, StudioTimer::shaded);

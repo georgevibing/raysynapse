@@ -3392,6 +3392,11 @@ struct Pipeline::Impl {
                 rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
             }
         }
+        if (traced.any()) {
+            const TimedPass pass(list, "Trees for shadow rays");
+            steps(fo::trees);
+            rayShadows.scene.update(list, geometry, tracing);
+        }
         if (technique != DiffuseTechnique::off) {
             steps(fo::bounce);
             const auto& masks = technique == DiffuseTechnique::hardwareProbes ? packet.probeMasks : packet.masks;
@@ -3662,11 +3667,6 @@ struct Pipeline::Impl {
             contacts.record(*effectContext, recorder, mixed.view.slot, mixed.view.samples, lentDepth, lentLight, work);
             given = Given::roots;
         });
-        if (traced.any()) {
-            const TimedPass pass(list, "Trees for shadow rays");
-            steps(fo::trees);
-            rayShadows.scene.update(list, geometry, tracing);
-        }
         if (tracing) {
             const TimedPass pass(list, "Shadow rays");
             steps(fo::rays);

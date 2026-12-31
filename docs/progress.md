@@ -186,6 +186,8 @@ When models joined in frame 10, the page asked in that frame.
 
 The [order test](../engine/device/tests/passes/frame-order-tests.cpp) reads the three adapters. A report has to stand before its call, and the reports have to keep the rules. It then moves every step behind each one that needs it, 42 places on Direct3D 12, 37 in the browser and 45 on Vulkan, and each has to be refused. Run CTest for `engine-frame-order-tests`. It needs no graphics card. Builds with tests, or with `ENGINE_CHECK_FRAME_ORDER`, also check the steps of each view as it records. Other builds compile the reports to nothing.
 
+**Ray structures in the timings.** Direct3D 12 builds the trees for shadow rays right after the pose, as Vulkan does, and no longer behind the contact shadows. In the timings of the diagnostic studio their time moves from `shadeMs` to `lightMs` on that API. Compare the sum of both with an earlier record. The row `Trees for shadow rays` of the profiler keeps its name and stands further up.
+
 ## Share the smaller rules of a view
 
 31 December 2026. Rendering. An audit found rules that each API kept as its own copy. They now stand once under [`engine/device/passes`](../engine/device/passes), and the three adapters call them.
