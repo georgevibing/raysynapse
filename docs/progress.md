@@ -2,6 +2,21 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Write skinning, the sky, the display and the last step of a frame once
+
+31 December 2026. Rendering. These parts are one source each for Direct3D 12, Vulkan and WebGPU now: [skinning](../engine/device/passes/skinning.hpp) and the [bend](../engine/device/passes/bend.hpp), the [open sky](../engine/device/passes/open-sky.hpp) with its tables and draws, [exposure and the display](../engine/device/passes/display.hpp), the [resolve](../engine/device/passes/resolve.hpp) with its thin foreground, the [light of skin](../engine/device/passes/scatter.hpp), the [light buffer](../engine/device/passes/light-buffer.hpp), the [layers of a terrain](../engine/device/passes/terrain-layers.hpp) and the [pages of virtual geometry](../engine/device/passes/cluster-pool.hpp). The [order of a view](../engine/device/passes/frame-order.hpp) is one list that all three walk, and an order that breaks a rule does not compile.
+
+- **Growth without a wait.** The light buffer and the pool of virtual geometry copy what they held in the frame that needs more room. Turning on contact shadows or opening a larger view no longer waits for the graphics card. An editable cast that outgrows its buffers moves its rows on the graphics card. A browser sent every row again, and Vulkan waited.
+- **Old memory on Direct3D 12.** The tables of an effect kept what a resize or a growth had replaced until each view drew again, and for good when the effect was off by then. That was 17 MB and more for the light buffer, 11 MB for a depth pyramid at 3840 x 2160 and 66 MB for one history picture there. They let go now. On a full card the test for hidden objects can take back the memory of its old pyramid, which it could not before.
+- **Skinning.** The results of a pose start as zeros and count as the last pose only after a frame with them was sent. Direct3D 12 and the browser could read results that a lost frame never wrote. `SceneStorage::skinning` on Vulkan counts the room that an editable cast keeps.
+- **Terrain.** Painted weights go with the next frame on every backend. A stroke under a later one is dropped, so painting without drawing does not pile up. On Vulkan `Config::forceUncompressedTextures` reaches the layers, and painting no longer waits for earlier frames.
+- **Exposure.** A reading comes back in a buffer of its own, so a late one is not lost.
+- **Fields on Direct3D 12.** A snapshot is copied before the resolve, as on the other two. It holds the same values.
+- **HUD on Vulkan.** It has a render pass of its own. In a pipeline without a display pass that loads and stores the picture once more.
+- **Smoke on Direct3D 12.** The distance to solids always has two channels. Every device that the renderer supports can store them.
+- **Profiler on Direct3D 12.** "Depth-tested foreground" is a row beside "Thin foreground", there and on Vulkan. The surfaces of skin and the steps that spread their light are two rows. Meter comes before bloom.
+- **Installed headers.** 21 headers inside `device/d3d12`, `device/vulkan` and `device/webgpu` are no longer installed, because their effects moved. No guide or example names them, and no installed header includes them. What a host includes stays the same.
+
 ## Bend the picture behind a fire from the pixel centre
 
 31 December 2026. Rendering. With 4 scene samples on Vulkan, thin lines behind a [fire](volumes.md) got jagged edges in its heat haze. The program that joins smoke with the scene runs once per sample there. Vulkan then gives it the place of the sample and Direct3D 12 the centre of the pixel, so on Vulkan every bent pixel also moved by up to 0.4 pixels. The [program](../engine/device/shaders/volume-draw.slang) starts from the centre now. Direct3D 12 draws the same pictures as before. The largest difference between the backends was 66/255 and is 1/255.
@@ -178,13 +193,13 @@ When models joined in frame 10, the page asked in that frame.
 
 ## Declare the order of the steps of a view
 
-31 December 2026. Rendering. Each API records the steps of a view in a sequence of its own, and nothing said which differences are safe. The [step order](../engine/device/passes/frame-order.hpp) now names the steps from the sky to the solid surfaces, what must come before what, and why. No step moved. Three sequences differ on purpose:
+31 December 2026. Rendering. Each API records the steps of a view in a sequence of its own, and nothing said which differences are safe. The [step order](../engine/device/passes/frame-order.hpp) now names the steps from the sky to the solid surfaces, what must come before what, and why. No step moved at first. Three sequences differed on purpose:
 
 - **Direct3D 12 poses bodies before the bounce light.** Its hardware probes trace the posed vertices. The other two trace a tree that the processor builds.
 - **Vulkan captures the reflecting surfaces before it looks for hidden objects.** The capture clears the camera depth there. The other two start the capture from the first depth.
 - **Contact shadows, traced shadows and light points have no order among themselves.** Each writes its own part of one buffer. A comment in the Vulkan adapter had called for contact shadows after the points. That holds for their place in the buffer alone.
 
-The [order test](../engine/device/tests/passes/frame-order-tests.cpp) reads the three adapters. A report has to stand before its call, and the reports have to keep the rules. It then moves every step behind each one that needs it, 42 places on Direct3D 12, 37 in the browser and 45 on Vulkan, and each has to be refused. Run CTest for `engine-frame-order-tests`. It needs no graphics card. Builds with tests, or with `ENGINE_CHECK_FRAME_ORDER`, also check the steps of each view as it records. Other builds compile the reports to nothing.
+Later the same day one recording took the place of the three sequences. It walks [one list](../engine/device/passes/frame-order.hpp) from the sky to the finished scene, and an adapter says what a step does. An order that breaks a rule does not compile. Two differences remain, both on Vulkan: it captures reflecting surfaces before the first depth, and in views whose clusters look again it captures them after the depth that finds those clusters. The [order test](../engine/device/tests/passes/frame-order-tests.cpp) records all 16,384 combinations of what a view can have for each order, and moves steps to wrong places, which has to be refused. Run CTest for `engine-frame-order-tests`. It needs no graphics card. The option `ENGINE_CHECK_FRAME_ORDER` is gone.
 
 **Ray structures in the timings.** Direct3D 12 builds the trees for shadow rays right after the pose, as Vulkan does, and no longer behind the contact shadows. In the timings of the diagnostic studio their time moves from `shadeMs` to `lightMs` on that API. Compare the sum of both with an earlier record. The row `Trees for shadow rays` of the profiler keeps its name and stands further up.
 
