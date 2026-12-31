@@ -19,6 +19,9 @@ const nativeTransport = clean(read('d3d12/transport.cpp'));
 const webTransport = clean(read('webgpu/transport.cpp'));
 const vulkanTransport = clean(read('vulkan/transport-passes.cpp'));
 const bridgePlan = clean(read('passes/upscale-bridge.hpp'));
+// Every adapter gives its part of a step by name to the shared body, which calls it in the order of the frame.
+const frame = clean(read('passes/frame-steps.hpp'));
+const order = /constexpr std::array shared\{([^}]+)\}/.exec(read('passes/frame-order.hpp'))[1].split(',').map(step => step.trim());
 
 function body(source, signature) {
   const start = source.indexOf(signature);
@@ -114,36 +117,30 @@ test('clouds borrow the snapshot only after the preceding reflections were compa
   assert.throws(() => ordered(vulkanTransport.replace(v[1], '').replace(v[2], v[2] + v[1]), ...v));
   // Both transports give their facts to one shared plan, which keeps the receiver depth for a
   // reflection also when nothing else needs the snapshot.
-  assert.match(nativeTransport, /passes::bridge::masks\(fsr, needColour, cloudy, smoke\.any\(\), reflecting,/);
-  assert.match(webTransport, /passes::bridge::masks\(fsr, needColour, cloudy, smoke\.any\(\), reflections\)/);
+  assert.match(nativeTransport, /passes::bridge::masks\(fsr, needColour, opened && pictured && openSky\.marched\(\), smoke\.any\(\), reflecting,/);
+  assert.match(webTransport, /passes::bridge::masks\(fsr, needColour, opened && pictured && openSky->marched\(\), smoke\.any\(\), reflections\)/);
   assert.match(bridgePlan, /snapshot\(reconstruct && \(compare \|\| save\)\)/, 'reflections keep their receiver depth without a compositor');
   assert.match(bridgePlan, /if \(history\)\s*read\(\);\s*if \(sky\)\s*drift\(\);\s*if \(snapshot\)\s*copy\(\);/);
 });
 
 test('both transports run cloud masks after opaque+sky and before snapshot/over/composite', () => {
-  const dPrep = nativeTransport.indexOf('upPart->steps().take(openSky.cloudInputs())');
-  const dClouds = nativeTransport.indexOf('upPart->steps().clouds(list, {slot.upload}, packet.view.reset)');
-  const dSnap = nativeTransport.indexOf('upPart->steps().snapshot(list, {slot.upload})');
-  const dOver = nativeTransport.indexOf('openSky.over(context, list,');
-  const dComp = nativeTransport.indexOf('upPart->steps().composite(list, {slot.upload})');
-  assert.ok(dPrep > 0 && dPrep < dClouds && dClouds < dSnap && dSnap < dOver && dOver < dComp, 'd3d12 cloud pass order');
-  for (const text of [nativeTransport, webTransport])
-    assert.match(text, /maskPlan->begin\(trace\.usable, opened && pictured,/);
-  // No pass of the scene is open while the masks draw. Whatever comes next opens one, and that binds what is missing.
-  for (const text of [nativeTransport, webTransport]) {
-    const front = text.indexOf('case fo::front:'), opaque = text.indexOf('case fo::opaque:');
-    assert.ok(opaque > 0 && front > opaque);
-    const between = text.slice(opaque, front);
-    assert.ok(between.lastIndexOf('sceneView.close()') > between.lastIndexOf('sceneView.open('), 'A pass of the scene stays open');
-    assert.ok(between.indexOf('sceneView.close()') < between.indexOf('case fo::snapshot:'));
+  const at = ['sky', 'opaque', 'skin', 'snapshot', 'clouds', 'front', 'masks'].map(step => order.indexOf(step));
+  assert.ok(at.every((place, i) => place > (at[i - 1] ?? -1)), 'cloud pass order');
+  for (const step of ['snapshot', 'clouds', 'masks'])
+    assert.equal(frame.split(`case Step::${step}: return on.${step}();`).length, 2, step);
+  for (const [name, text, part, sky] of [['d3d12', nativeTransport, 'upPart->steps().', 'openSky.'], ['webgpu', webTransport, 'upPart->', 'openSky->']]) {
+    const steps = ['.snapshot = [&]', '.clouds = [&]', '.masks = [&]'].map(step => body(text, step));
+    const calls = [[`${part}clouds(`, `${part}snapshot(`], [`${sky}over(`], [`${part}composite(`]];
+    for (const [i, wanted] of calls.entries())
+      for (const call of wanted)
+        assert.ok(steps.every((step, j) => step.includes(call) === (i === j)), `${name}: ${call} belongs to another step`);
+    assert.match(body(text, 'const auto after = [&](fo::Step step)'), /case fo::sky:[^]*?take\(openSky(?:\.|->)cloudInputs\(\)\)/, name);
+    assert.match(steps[0], /maskPlan\.begin\(trace\.usable, opened && pictured,/);
   }
+  // No pass of the scene is open while the masks draw. Whatever comes next opens one, and that binds what is missing.
+  assert.match(frame, /const bool split = copies \|\| blurs \|\| cloudy \|\| on\.smoke\.any\(\) \|\| on\.camera\.view\.upscale;/);
+  assert.match(body(frame, 'case Step::opaque:'), /if \(split\)\s*view\.close\(\);\s*return;\s*$/, 'A pass of the scene stays open');
 
-  const wPrep = webTransport.indexOf('upPart->take(openSky->cloudInputs())');
-  const wClouds = webTransport.indexOf('upPart->clouds(encoder, packet.view.reset)');
-  const wSnap = webTransport.indexOf('upPart->snapshot(encoder, resolveFrame)');
-  const wOver = webTransport.indexOf('openSky->over(encoder,');
-  const wComp = webTransport.indexOf('upPart->composite(encoder, resolveFrame)');
-  assert.ok(wPrep > 0 && wPrep < wClouds && wClouds < wSnap && wSnap < wOver && wOver < wComp, 'webgpu cloud pass order');
   assert.doesNotMatch(nativeTransport, /if \(fsr && packet\.view\.reset\) upPart->reset\(\);/, 'cut resets are passed to clouds() directly');
   assert.doesNotMatch(webTransport, /if \(fsr && packet\.view\.reset\) upPart->reset\(\);/, 'cut resets are passed to clouds() directly');
 });

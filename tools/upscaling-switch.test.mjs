@@ -192,9 +192,10 @@ test('reopened WebGPU glass and blend passes restore the same reduced viewport a
     assert.match(view, /marks = beginPass\([^;]*\);\s*if \(const auto size = now->size\.width \? now->size : place\.part; size\.width\)\s*marks\.SetViewport\(0, 0, float\(size\.width\), float\(size\.height\), 0, 1\);/);
     // The surfaces below a mirrored view, in its pass.
     assert.match(view, /Recorder& next\([^)]*\) \{[^}]*marks\.SetViewport\(0, float\(below\.top\), float\(below\.part\.width\), float\(below\.part\.height\), 0, 1\);/);
-    const late = source.slice(source.indexOf('case fo::front:'), source.indexOf('case fo::masks:'));
-    assert.match(late, /passes::scene::front\(sceneView,/);
-    assert.doesNotMatch(late, /beginPass|SetViewport/);
+    // What draws in front opens its places through the same view.
+    assert.match(source, /fo::record<fo::webgpu>\(sceneView, body\)/);
+    assert.match(clean(read('engine/device/passes/frame-steps.hpp')), /scene::front\(view,/);
+    assert.doesNotMatch(source.slice(source.indexOf('fo::Body body{'), source.indexOf('fo::record<fo::webgpu>(')), /beginPass|SetViewport/);
   };
   const transport = clean(read('engine/device/webgpu/transport.cpp')), view = clean(read('engine/device/webgpu/scene-view.hpp'));
   check(transport, view);

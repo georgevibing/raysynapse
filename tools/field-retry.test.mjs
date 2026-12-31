@@ -170,7 +170,7 @@ test('Vulkan capture and benchmark read only the last successful window submissi
 });
 
 test('WebGPU camera and surface retries submit a prefix without changing the persistent field', () => {
-  assert.ok(/const auto sendUnseen\s*=[^{}]+{\s*cameraWork\.seal\(false\);\s*const auto prefix = [^{}]+{[^{}]*queue\.Submit\([^;]+;\s*};\s*if \(media \|\| occlusion\.running\(\)\)\s*historySubmission\.submit\(gpu, prefix\);\s*else\s*prefix\(\);\s*submittedScene\(\);\s*return false;/.test(record),
+  assert.ok(/const auto sendUnseen\s*=[^{}]+{\s*if \(lostPicture\)\s*images\.reflect->trace\.past\.source = {};\s*cameraWork\.seal\(false\);\s*const auto prefix = [^{}]+{[^{}]*queue\.Submit\([^;]+;\s*};\s*if \(media \|\| occlusion\.running\(\)\)\s*historySubmission\.submit\(gpu, prefix\);\s*else\s*prefix\(\);\s*submittedScene\(\);\s*return false;/.test(record),
     'The wait path must submit the earlier command prefix and report no picture');
   assert.ok(/if \(cameraPending\(\)[^;]+return sendUnseen\(\);/.test(record),
     'Missing late camera retry boundary');
@@ -213,21 +213,24 @@ test('WebGPU notices a refusal of every image that another window size or view p
 });
 
 test('WebGPU publishes only encoded gas and fog on the accepted prefix or full submission', () => {
-  // A step that returns false ends the walk, and the view then hands over what it has.
-  const step = record.slice(record.indexOf('const auto recordStep = '), record.indexOf('fo::record<fo::webgpu>('));
-  assert.equal(step.match(/return false;/g).length, 3);
-  assert.match(record, /if \(!fo::record<fo::webgpu>\([^;]+recordStep\)\)\s*return sendUnseen\(\);/);
-  const scene = [...record.replace(step, step.replaceAll('return false;', 'return sendUnseen();')).matchAll(/\b(passes::submitted|queue\.Submit|submittedScene|sendUnseen|scene::smoke|scene::fog|lastPass->draw|ScenePass::submit)\s*\(/g)]
+  const shared = file => readFileSync(new URL('../engine/device/passes/' + file, import.meta.url), 'utf8');
+  // after() can end the walk behind a step, and the view then hands over what it has.
+  const after = record.slice(record.indexOf('const auto after = '), record.indexOf('fo::Body body{'));
+  const ends = [...after.matchAll(/case fo::(\w+):[^:]*?return !/g)].map(match => match[1]);
+  assert.deepEqual(ends, ['sky', 'opaque', 'front']);
+  assert.match(record, /if \(!fo::record<fo::webgpu>\(sceneView, body\)\)\s*return sendUnseen\(\);/);
+  const order = /constexpr std::array shared\{([^}]+)\}/.exec(shared('frame-order.hpp'))[1].split(',').map(step => step.trim());
+  const at = ['sky', 'smoke', 'fog', 'opaque'].map(step => order.indexOf(step));
+  assert.ok(at.every((place, i) => place > (at[i - 1] ?? -1)), 'Exercise a wait both before simulation and after the medium is encoded');
+  const scene = [...record.matchAll(/\b(passes::submitted|queue\.Submit|submittedScene|sendUnseen|lastPass->draw|ScenePass::submit)\s*\(/g)]
     .map(match => match[1]);
   assert.deepEqual(scene.slice(0, 3), ['passes::submitted', 'queue.Submit', 'submittedScene']);
-  const gas = scene.indexOf('scene::smoke');
-  const fog = scene.indexOf('scene::fog');
-  assert.ok(scene.indexOf('sendUnseen') < gas && gas < fog && fog < scene.lastIndexOf('sendUnseen'),
-    'Exercise a wait both before simulation and after the medium is encoded');
   assert.deepEqual(scene.slice(scene.lastIndexOf('sendUnseen') + 1), ['lastPass->draw', 'ScenePass::submit', 'submittedScene', 'passes::submitted']);
   assert.equal(scene.filter(step => step === 'submittedScene').length, 2);
-  assert.match(record, /scene::smoke\([^;]+,\s*gasWork\);/);
-  assert.match(record, /scene::fog\([^;]+,\s*fogWork\);/);
+  assert.match(record, /\.gas = gasWork, \.mist = fogWork,/);
+  const frame = shared('frame-steps.hpp');
+  assert.match(frame, /scene::smoke\([^;]+,\s*on\.gas\);/);
+  assert.match(frame, /scene::fog\([^;]+,\s*on\.mist\);/);
 });
 
 // The owner of a field publishes its state and the snapshot together. Its own test covers a plan that another one replaced.

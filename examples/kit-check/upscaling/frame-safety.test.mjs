@@ -38,11 +38,13 @@ function keepsWork(record) {
   assert.ok(begun >= 0 && shown > begun);
   const recording = record.slice(begun, shown), given = body(recording, 'const auto sendUnseen = [&]');
   assert.match(given, /encoder\.Finish\(\)[\s\S]*queue\.Submit\(1, &begun\)[\s\S]*return false;/);
-  // A step only ends the walk over the steps. The view hands over behind it.
-  const step = body(recording, 'const auto recordStep = [&](fo::Step step)');
-  assert.doesNotMatch(recording.replace(given, '').replace(step, ''), /return false/);
-  assert.match(recording, /fo::record<fo::webgpu>\([^;]+recordStep\)\)\s*return sendUnseen\(\)/);
-  assert.match(step, /cameraPending\(\)\)\s*return false;/);
+  // A step only ends the walk over the steps, with its pass closed. The view hands over behind it.
+  assert.doesNotMatch(recording.replace(given, ''), /return false/);
+  assert.match(recording, /if \(!fo::record<fo::webgpu>\(sceneView, body\)\)\s*return sendUnseen\(\)/);
+  const after = body(recording, 'const auto after = [&](fo::Step step)');
+  assert.match(after, /case fo::opaque: return !cameraPending\(\);/);
+  assert.match(after, /case fo::front: return !fsr \|\| !cameraPending\(\);/);
+  assert.match(clean(read('passes/frame-steps.hpp')), /if \(on\.after\(step\)\)\s*return true;\s*view\.close\(\);\s*return false;/);
 }
 test('a browser frame that waits hands over what it renewed for later frames', () => {
   const record = body(clean(read('webgpu/transport.cpp')), 'bool record(');

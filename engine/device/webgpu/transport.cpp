@@ -33,9 +33,7 @@
 #include "submission-check.hpp"
 #include "next-window.hpp"
 #include "scene-programs.hpp"
-#include "../passes/depth-steps.hpp"
-#include "../passes/effect-steps.hpp"
-#include "../passes/front-steps.hpp"
+#include "../passes/frame-steps.hpp"
 #include "../passes/picture-steps.hpp"
 #include "../passes/scene-steps.hpp"
 #include "../passes/world-steps.hpp"
@@ -2099,7 +2097,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         // The history holds the picture already unless a display effect, the sky, a caller's program or
         // thin draws over it change what is shown.
         const bool thinOverlay = po::foreground(!thin.features.empty(), packet.temporal.scale != TemporalScale::off, fsr);
-        const bool accumulate = packet.view.sampling == render::Sampling::temporal;
         const glm::uvec2 viewSize{packet.temporal.width, packet.temporal.height};
         bool kept = false;
         passes::weather::Recording weatherRecording(opened ? openSky.get() : nullptr, falling.get(), &air);
@@ -2214,7 +2211,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             queue.WriteBuffer(images.frames[1 - images.write], 0, &foreground, sizeof(foreground));
         }
         const webgpu::EffectContext::Source resolveFrame{.buffer = images.frames[images.write]};
-        const bool misty = airPlan.work.misty, wetted = airPlan.work.ground, fogged = airPlan.fogged;
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         if (opened != skyLit) {
             skyLit = opened;
@@ -2283,7 +2279,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         // new picture or field update. A later queue rejection invalidates
         // all dependent views. Do not retry using unconfirmed history.
         const bool media = opened || falling || fog.ready() || (packet.volumes && !packet.volumes->empty());
+        // With an upscaler the copy for glass leaves its motion in the image of the last picture. If no new one follows, the
+        // next frame has nothing to look for reflections in.
+        bool lostPicture = false;
         const auto sendUnseen = [&] {
+            if (lostPicture)
+                images.reflect->trace.past.source = {};
             cameraWork.seal(false);
             const auto prefix = [&] {
                 const auto begun = encoder.Finish();
@@ -2298,9 +2299,10 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         };
         if (fsr) upPart->beginMasks(encoder);
         wgpu::Buffer shade; // Of clouds on everything.
-        std::uint64_t snapshotBytes = 0;
-        if (air.ready() && air.begin(shared(), airs, fogged))
+        if (air.ready() && air.begin(shared(), airs, airPlan.fogged))
             bindScene(); // The volume grew.
+        if (blurs)
+            scatter.reserve(shared(), outputSlot, {viewWidth, viewHeight});
         if (opened)
             openSky->prepare(shared());
         passes::view::smoke(smoke, packet, effects, uniforms, airView, camera.samples, "The browser has no graphics memory left for more cells",
@@ -2330,7 +2332,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         // Most frames use few of the camera program's parts. Their pipelines leave the others out.
         const auto parts = detail::cameraParts(uniforms, pageTable ? &packet.shadowWords : nullptr,
                                                packet.shadeOffset > 0, packet.generalLamps, packet.coated,
-                                               air.lit(), packet.diffuseField != 0, wetted || misty, openSky || falling,
+                                               air.lit(), packet.diffuseField != 0, airPlan.work.ground || airPlan.work.misty, openSky || falling,
                                                opened && openSky->strike().base.w > 0);
         const auto soon = opened && openSky->mayFlash() ? unsigned(detail::PART_FLASH) : 0u;
         layer = {.parts = detail::layerParts(parts, wanted), .wait = repeatable, .hold = effects.finish.debug != wanted};
@@ -2365,10 +2367,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         wgpu::BindGroup shading = shown && !reflections ? cachedGroup(fieldGroups[outputSlot][readIndex], {}, {}) : sun.shading;
         wgpu::BindGroup bindings; // Instead of `shading`, for what draws in front of the solid scene.
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
-        const bool cloudy = opened && pictured && openSky->marched();
         bool solidStep = false; // The camera shades its solid surfaces. A mirrored view before that keeps the whole programs.
-        bool split = false; // The solid surfaces have a pass of their own, because something reads or covers them.
-        std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
         using Loan = passes::scene::Image;
         const auto lend = [&](Loan image, bool) -> EffectContext::Lent {
             switch (image) {
@@ -2486,233 +2485,111 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                               picks.pick(shared(), recorder, turn);
                           });
         static_assert(passes::scene::DrawsPages<decltype(pageView)> && passes::scene::KnowsHoles<decltype(pageView)>);
-        constexpr rhi::Keep stays{.before = true};
-        // The programs are those of the camera pass, so this one has the colour targets too. It keeps none of them.
-        const auto firstDepth = [&](bool before) { passes::scene::firstDepth(sceneView, solids, {opaqueDraws}, before); };
-        const auto recordStep = [&](fo::Step step) {
+        // Glass traces the opaque copy, whose motion rests in the picture that the next resolve writes.
+        passes::scene::Travel<EffectContext> travel;
+        if (reflections && sceneCopy.pairs() && images.colour) {
+            const auto& next = fsr ? upPart->resultView() : images.history[images.write].view;
+            travel = {EffectContext::Lent{{.view = next}}, {.view = next}, images.colour->picture.size};
+        }
+        const auto before = [&](fo::Step step) {
+            if (step == fo::opaque) {
+                solidStep = true;
+                lastPoints = atPoints;
+                lastPoints.probes &= solids.ahead == Ahead::all && !inspect;
+            } else if (step == fo::front && needColour && !images.colour)
+                throw std::logic_error("Missing scene copy for a background reader");
+            return true;
+        };
+        const auto after = [&](fo::Step step) {
             switch (step) {
             case fo::sky:
-                passes::scene::sky(sceneView, *openSky);
                 shade = openSky->shadow();
-                if (fsr && !upPart->take(openSky->cloudInputs()))
-                    return false;
-                break;
-            case fo::lights:
-                passes::scene::lights(sceneView, lightBuffer, packet, pointsBegin, uniforms.reserved[0].w);
-                break;
-            case fo::smoke:
-                passes::scene::smoke(sceneView, volumes, smoke, packet.volumes, gasWork);
-                break;
-            case fo::pose:
-                (void)passes::scene::pose(sceneView, skins, posed, [&]() -> const webgpu::EffectContext::Lent& { return tail; }, bends, bending,
-                                          [&] { return webgpu::EffectContext::Lent{.source = {.buffer = vertices}}; });
-                break;
-            case fo::bounce:
-                snapshotBytes = passes::scene::bounce(sceneView, bounce, bounceWork);
-                break;
-            case fo::pages: {
+                return !fsr || upPart->take(openSky->cloudInputs());
+            case fo::reflections:
+                shading = cachedGroup(reflection->samples[0][readIndex], {}, reflection->trace.result.view,
+                                      camera.samples == 1 ? reflection->motion.view : wgpu::TextureView{});
+                return true;
+            case fo::opaque: return !cameraPending(); // Keep the submitted picture until its biased camera programs are ready.
+            case fo::front: return !fsr || !cameraPending();
+            default: return true;
+            }
+        };
+        auto maskPlan = passes::bridge::masks(fsr, needColour, opened && pictured && openSky->marched(), smoke.any(), reflections);
+        const bool canDepth = mr::separateDepth(depths, inspect, effects.jointFiltering);
+        fo::Body body{
+            .now = prepared, .packet = packet, .effects = effects, .camera = mixed, .work = cameraWork, .parts = *this, .kept = *this,
+            .sky = opened ? openSky.get() : nullptr, .rain = falling.get(), .picks = picking ? &picks : nullptr, .trace = &reflect,
+            .traced = reflections ? &reflection->trace : nullptr, .turn = images.write, .shaders = shaders, .lobed = lobed, .solids = solids, .thin = thin,
+            .overlay = thinOverlay, .opaque = opaqueDraws, .triangles = triangleDraws, .late = late, .receivers = receivers, .rounds = rounds, .early = early,
+            .capture = {.parts = canDepth, .always = tiled, .covers = canDepth, .points = points, .joined = joined},
+            .blending = {.counted = inspect, .emitters = sides(Look::emitter) != nullptr, .halves = sides(Look::coverage) != nullptr},
+            .blended = packet.transparent, .seeing = seeing, .counts = stats, .smoke = smoke, .gas = gasWork, .mist = fogWork, .bounce = bounceWork,
+            .pose = fo::Pose{posed, bending, [&]() -> const EffectContext::Lent& { return tail; },
+                             [&] { return EffectContext::Lent{.source = {.buffer = vertices}}; }},
+            .picture = {.view = images.hdr.view},
+            .has = {.lights = bool(localData()), .bounce = packet.diffuseOffset && !packet.diffuseReuse, .pages = bool(pageTable), .sun = true},
+            .all = "Opaque and transparent", .before = before, .after = after,
+            .drawSky = [&](bool mirrored) { drawSky(sceneView.pass(), mirrored); },
+            .strips = strips,
+            .pages = [&] {
                 // Shadow pages outlive this view, so they always use the original materials.
                 const FeedScope original(materials, display.monitor, ownFeed);
                 writePages(packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w);
                 if (!pageWork.empty())
-                    passes::scene::shadowPages(pageView, shaders, pageWork, packet.store && packet.picked.active() ? &packet.picked : nullptr, &rounds);
-                break;
-            }
-            case fo::sun:
-                passes::scene::sun(sceneView, shaders, packet.shadows[0]);
-                break;
-            case fo::air: // After the sun map, which the fog samples, and before the scene that reads the volume.
-                if (air.ready())
-                    passes::scene::air(sceneView, shaders, air, falling.get(), airView, rounds, opened ? openSky->strike() : detail::FlashHead{},
-                                       packet.camera.eye, {uniforms.temporal.z, uniforms.eyeTime.w},
-                                       [&](const EffectContext::Marks& marks, const EffectContext::Source& page, auto&& draw) {
-                                           marks.pass.SetBindGroup(0, depthGroup(page.buffer));
-                                           const auto from = sources();
-                                           SceneRecorder to(marks.pass, from);
-                                           draw(pageView, to);
-                                       });
-                break;
-            case fo::fog:
-                if (fogged)
-                    passes::scene::fog(sceneView, fog, passes::view::fogOf(packet, effects, uniforms, airView), airPlan.clear, fogWork);
-                else if (fog.ready())
-                    fog.disable(outputSlot, fogWork);
-                if (airPlan.clear)
-                    passes::scene::farAir(sceneView, *openSky, airs);
-                break;
-            case fo::smokeLight:
-                passes::scene::smokeLight(sceneView, volumes, smoke);
-                break;
-            case fo::clusters:
-                passes::scene::clusters(sceneView, picks);
-                break;
-            case fo::visibility:
-                passes::scene::visibleParts(sceneView, cameraWork, rounds, farthest, &picks, hiding, firstDepth);
-                break;
-            case fo::surfaces: {
-                const bool canDepth = mr::separateDepth(depths, inspect, effects.jointFiltering);
-                const auto made = passes::scene::surfaces(
-                    sceneView, lobed, solids, cameraWork, packet, opaqueDraws, triangleDraws, receivers, rounds,
-                    {.parts = canDepth, .always = tiled, .covers = canDepth, .points = points, .joined = joined},
-                    [&](auto&) {
-                        if (pictured)
-                            drawSky(sceneView.pass(), true);
-                    });
-                if (made != mx::Producer::none)
-                    cameraWork.stored(cameraInputs(), made);
-                break;
-            }
-            case fo::reflections: {
-                auto c = trace.constants(reflection->trace.past, packet.camera, effects.screenReflections,
-                                         {packet.temporal.width, packet.temporal.height},
-                                         reflection->trace.before.levels, accumulate, wetted);
-                if (mirrored)
-                    detail::mirrorTrace(c, packet.mirror, uniforms, effects.reflections);
-                {
-                    const webgpu::EffectContext::Source hdr{images.hdr.view}, light{reflection->radiance.view}, motion{reflection->motion.view};
-                    webgpu::ReflectionPass::Loans loans{{joined ? light : hdr}, joined ? webgpu::EffectContext::Lent{motion} : sceneView.lent(Loan::motion),
-                                                        sceneView.lent(Loan::history)};
-                    if (mirrored)
-                        loans.mirror = {{light}, {motion}, {.buffer = mirrorFrame}, joined ? std::optional(hdr) : std::nullopt};
-                    webgpu::EffectContext::Recorder recorder(encoder);
-                    reflect.record(*effectContext, recorder, reflection->trace, loans, c, images.write);
-                }
-                shading = cachedGroup(reflection->samples[0][readIndex], {}, reflection->trace.result.view,
-                                      camera.samples == 1 ? reflection->motion.view : wgpu::TextureView{});
-                break;
-            }
-            case fo::depth:
-                passes::scene::cameraDepth(sceneView, cameraWork, solids, {opaqueDraws}, early, {packet.temporal.width, packet.temporal.height});
-                break;
-            case fo::contacts:
-                passes::scene::contactShadows(sceneView, cameraWork, contacts);
-                break;
-            case fo::points:
-                passes::scene::lightPoints(sceneView, cameraWork, lightPoints,
-                                           detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width, packet.temporal.height,
-                                                              reverse, atPoints.probes ? packet.diffuseBegin() / 4 : 0, unsigned(pointsBegin / 4),
-                                                              occlude, packet.shadeOffset), pointWork);
-                break;
-            case fo::ambient:
-            case fo::nextAmbient:
-                passes::scene::ambientOcclusion(sceneView, cameraWork, occlusion,
-                                                occlusion.pending().lens(uniforms, reverse, packet.lampMoved, pointsBegin,
-                                                                         occlusion.pending().traced() && localData() ? lightBuffer.bytes() : 0));
-                break;
-            case fo::opaque: {
-                split = needColour || blurs || smoke.any() || cloudy || (fsr && !packet.transparent.empty());
-                lastPoints = atPoints;
-                solidStep = true;
-                lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
-                lastPoints.probes &= solids.ahead == Ahead::all && !inspect;
-                const auto work = cameraWork.opaque(cameraInputs(), contactBinding(), split);
-                auto& to = passes::scene::camera(sceneView, split ? "Opaque" : "Opaque and transparent", work, solids, opaqueDraws);
-                const auto& cmds = sceneView.pass();
-                mr::solids(thin, thinOverlay, fogged, misty,
-                    [&] { passes::scene::solid(sceneView, to, solids, opaqueDraws, {late, needColour, blurs}, opaqueStats); },
-                    [&](bool marked) {
-                        auto parts = sceneView.draws();
-                        parts.counts = opaqueStats;
-                        passes::scene::thin(sceneView, to, marked ? Look::thin : Look::whole, thin, parts, strips);
-                    },
-                    [&] {
-                        if (pictured)
-                            drawSky(cmds, false);
-                    },
-                    [&] { fog.background({cmds}, reverse); }, [&] { falling->background({cmds}, reverse); });
-                if (split || fsr) // Otherwise the blended surfaces go on in this pass.
-                    sceneView.close();
-                if (cameraPending()) {
-                    sceneView.close();
-                    return false; // Keep the submitted picture until its biased camera programs are ready.
-                }
-                break;
-            }
-            case fo::skin: // With light points every one of these has written its depth first.
-                scatter.reserve(shared(), outputSlot, {viewWidth, viewHeight});
-                passes::scene::skin(sceneView, shaders, late.skin, opaqueStats, scatter, packet.scatter, uniforms.vp,
-                                    {packet.temporal.width, packet.temporal.height}, {.view = images.hdr.view});
-                break;
-            case fo::snapshot:
-                maskPlan.emplace(passes::bridge::masks(fsr, needColour, cloudy, smoke.any(), reflections));
-                maskPlan->begin(trace.usable, opened && pictured,
-                               [&] { upPart->reflections(encoder, resolveFrame); },
-                               [&] { upPart->clouds(encoder, packet.view.reset); },
-                               [&] { upPart->snapshot(encoder, resolveFrame); });
-                break;
-            case fo::clouds:
+                    passes::scene::shadowPages(pageView, shaders, pageWork, picking ? &packet.picked : nullptr, &rounds);
+            },
+            .above = [&](const EffectContext::Marks& marks, const EffectContext::Source& page, auto&& draw) {
+                marks.pass.SetBindGroup(0, depthGroup(page.buffer));
+                const auto from = sources();
+                SceneRecorder to(marks.pass, from);
+                draw(pageView, to);
+            },
+            .reads = [&](const passes::scene::Behind& behind) {
+                bindings = {};
+                if (!behind.light)
+                    return;
+                auto& made = *images.colour;
+                auto& cache = behind.glass && behind.distance ? made.glassSeen[images.write][readIndex]
+                              : behind.glass && reflections   ? made.travel[images.write][readIndex]
+                              : behind.distance               ? made.seen[readIndex]
+                              : reflections                   ? reflection->samples[1][readIndex]
+                                                              : made.samples[readIndex];
+                // Glass finds the motion of the copy where others find the reflections.
+                const auto beside = !reflections    ? wgpu::TextureView{}
+                                    : !behind.glass ? reflection->trace.result.view
+                                    : fsr           ? upPart->resultView()
+                                                    : images.history[images.write].view;
+                bindings = cachedGroup(cache, made.picture.colour.view, beside, behind.distance ? made.picture.distance.view : wgpu::TextureView{});
+            },
+            .copied = [&] {
+                const auto& picture = images.colour->picture;
+                return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(picture.colour.texture), imageId(picture.distance.texture)};
+            },
+            .copy = [&](bool distance) {
+                lostPicture = fsr && travel.image;
+                const auto& picture = images.colour->picture;
+                passes::scene::copy(sceneView, sceneCopy, picture, picture.size, travel, distance);
+            },
+            .mirror = [&](webgpu::ReflectionPass::Loans& loans) {
+                const EffectContext::Source light{reflection->radiance.view}, motion{reflection->motion.view};
+                loans.mirror = {{light}, {motion}, {.buffer = mirrorFrame}, {}};
+                if (joined) // The front surfaces lie below the mirrored view, in the same images.
+                    loans.mirror->crop = std::exchange(loans.surface, {light}).source, loans.position = {motion};
+            },
+            .clouds = [&] {
                 openSky->over(encoder, shading, images.hdr.view, images.motion.view, images.depth.view, viewSize, camera.samples, reverse);
-                break;
-            case fo::front: {
-                if (needColour && !images.colour)
-                    throw std::logic_error("Missing scene copy for a background reader");
-                passes::scene::front(sceneView,
-                          {.camera = mixed, .shaders = lobed,
-                           .sight = {scene, packet.instances, uniforms.vp, {packet.temporal.width, packet.temporal.height}}, .eye = packet.camera,
-                           .blended = packet.transparent, .smoke = smoke.any() ? &smoke : nullptr, .seeing = seeing, .copies = copies, .held = late,
-                           .place = fsr ? rhi::Place::masks : rhi::Place::camera, .keepsDepth = mixed.keepsDepth(false),
-                           .how = {.counted = inspect, .emitters = sides(Look::emitter) != nullptr, .halves = sides(Look::coverage) != nullptr},
-                           .counts = stats},
-                          [&](const passes::scene::Behind& behind) {
-                              auto& made = *images.colour;
-                              auto& cache = behind.glass && behind.distance ? made.glassSeen[images.write][readIndex]
-                                            : behind.glass && reflections   ? made.travel[images.write][readIndex]
-                                            : behind.distance               ? made.seen[readIndex]
-                                            : reflections                   ? reflection->samples[1][readIndex]
-                                                                            : made.samples[readIndex];
-                              // Glass finds the motion of the copy where others find the reflections.
-                              const auto beside = !reflections    ? wgpu::TextureView{}
-                                                  : !behind.glass ? reflection->trace.result.view
-                                                  : fsr           ? upPart->resultView()
-                                                                  : images.history[images.write].view;
-                              bindings = cachedGroup(cache, made.picture.colour.view, beside, behind.distance ? made.picture.distance.view : wgpu::TextureView{});
-                          },
-                          // The copy is a scene input. Keep the same AO read field as the opaque pass.
-                          [&] {
-                              const auto& picture = images.colour->picture;
-                              return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(picture.colour.texture), imageId(picture.distance.texture)};
-                          },
-                          [&](tx::Version, bool distance) {
-                              const auto& picture = images.colour->picture;
-                              const bool travels = reflections && sceneCopy.pairs();
-                              const tx::Pyramid chain(picture.size, picture.size, picture.levels, travels ? picture.size : rhi::Extent{});
-                              decltype(sceneCopy)::Loans lent{.frame = {.buffer = frame}, .colour = {{.view = images.hdr.view}},
-                                                              .motion = {{.view = images.motion.view}}, .depth = {{.view = images.depth.view}}};
-                              if (travels) {
-                                  lent.beside.view = fsr ? upPart->resultView() : images.history[images.write].view;
-                                  lent.travel = {{.view = lent.beside.view}};
-                              }
-                              webgpu::EffectContext::Recorder recorder(encoder);
-                              sceneCopy.record(*effectContext, recorder, outputSlot, camera.samples, picture, chain, lent, distance);
-                          },
-                          [&](std::size_t from, std::size_t to) {
-                              decltype(volumes)::Scene over{.frame = {.buffer = frame}, .colour = {{.view = images.hdr.view}}, .depth = {{.view = images.depth.view}},
-                                                            .target = {.view = images.hdr.view}};
-                              if (air.lit())
-                                  over.air = webgpu::EffectContext::Source{.buffer = air.buffer().buffer};
-                              webgpu::EffectContext::Recorder recorder(encoder);
-                              volumes.draw(shared(), recorder, outputSlot, from, to, over);
-                          },
-                          [&] { volumes.depthChanged(); });
-                sceneView.close();
-                if (fsr && cameraPending())
-                    return false;
-                break;
-            }
-            case fo::masks:
-                maskPlan->finish([&] { upPart->composite(encoder, resolveFrame); }, [&] { upPart->remember(encoder); },
+            },
+            .snapshot = [&] {
+                maskPlan.begin(trace.usable, opened && pictured, [&] { upPart->reflections(encoder, resolveFrame); },
+                               [&] { upPart->clouds(encoder, packet.view.reset); }, [&] { upPart->snapshot(encoder, resolveFrame); });
+            },
+            .masks = [&] {
+                maskPlan.finish([&] { upPart->composite(encoder, resolveFrame); }, [&] { upPart->remember(encoder); },
                                 [&] { upPart->coverage(encoder, resolveFrame, smoke); });
-                break;
-            case fo::trees: // A browser traces no rays.
-            case fo::rays:
-                break;
-            }
-            return true;
-        };
-        if (!fo::record<fo::webgpu>({.sky = opened, .lights = bool(localData()), .bounce = packet.diffuseOffset && !packet.diffuseReuse, .pages = bool(pageTable),
-                                      .sun = true, .clusters = picking, .reflections = reflections,
-                                      .skin = blurs, .clouds = cloudy}, mixed, recordStep))
+            }};
+        if (!fo::record<fo::webgpu>(sceneView, body))
             return sendUnseen();
+        lastDiffuseTail = std::max(pointWork.bytes, body.solved);
         // FSR can retire both stock histories. A subsequent spatial draw
         // samples the current HDR scene without restoring either one.
         const auto [feedback, feedbackTexture] = mx::feedback(
