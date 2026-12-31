@@ -65,7 +65,7 @@ void draw(View& view, typename View::Recorder& to, std::optional<rhi::Look> soli
     if (solid == cut)
         emit(run, solid);
     else
-        detail::splitCoverage(run, holes, solid, std::make_optional(cut), emit);
+        detail::splitCoverage(run, holes, solid, cut, emit);
 }
 
 // The depth of a list, by the programs that write nothing else. A draw without one stays for the light. Unless `everyone`
@@ -93,7 +93,7 @@ void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
         const auto solid = program(false), cut = program(true);
         if (!marks)
             return draw(view, to, solid, cut, of.holes, plain, run);
-        detail::splitCoverage(run, of.holes, solid, std::make_optional(cut), [&](Draws part, std::optional<rhi::Look> look) {
+        detail::splitCoverage(run, of.holes, solid, cut, [&](Draws part, std::optional<rhi::Look> look) {
             if (look)
                 mark(part);
         });

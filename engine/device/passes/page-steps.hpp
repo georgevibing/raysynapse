@@ -47,12 +47,10 @@ void casters(View& view, typename View::Recorder& to, const Shaders& shaders, Dr
         ids = view.sorted(ids, list.draws);
     shaders.runs(ids, [&](Draws run, const material::Program& shader) {
         if constexpr (KnowsHoles<View>)
-            if (const auto* const holes = view.holes(shader, run)) {
-                static constexpr auto solid = rhi::Look::solidPage;
-                return detail::splitCoverage(run, *holes, rhi::Look::page, {}, [&](Draws part, rhi::Look look) {
+            if (const auto* const holes = view.holes(shader, run))
+                return detail::splitCoverage(run, *holes, rhi::Look::solidPage, rhi::Look::page, [&](Draws part, rhi::Look look) {
                     draw(view, to, look, shader, part, list);
-                }, nullptr, &solid);
-            }
+                });
         draw(view, to, rhi::Look::page, shader, run, list);
     });
 }

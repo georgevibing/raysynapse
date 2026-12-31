@@ -336,6 +336,6 @@ test('Depth-only pages use the same transform and keep the original coverage pat
   assert.match(host, /const detail::Holes casterHoles\(packet\.instances\);/);
   assert.equal(host.split('casterHoles;').length, 2);
   const step = read('passes/page-steps.hpp');
-  assert.match(step, /if \(const auto\* const holes = view\.holes\(shader, run\)\) \{\s+static constexpr auto solid = rhi::Look::solidPage;\s+return detail::splitCoverage\(run, \*holes, rhi::Look::page, \{\}, [^;]*;\s+\}, nullptr, &solid\);\s+\}\s+draw\(view, to, rhi::Look::page, shader, run, list\);/);
-  assert.equal(step.split('= rhi::Look::solidPage').length, 2);
+  assert.match(step, /if \(const auto\* const holes = view\.holes\(shader, run\)\)\s+return detail::splitCoverage\(run, \*holes, rhi::Look::solidPage, rhi::Look::page, [^;]*;\s+\}\);\s+draw\(view, to, rhi::Look::page, shader, run, list\);/);
+  assert.equal(step.split(', rhi::Look::solidPage').length, 2);
 });
