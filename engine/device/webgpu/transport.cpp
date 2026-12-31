@@ -2658,7 +2658,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                           {.camera = mixed, .shaders = lobed,
                            .sight = {scene, packet.instances, uniforms.vp, {packet.temporal.width, packet.temporal.height}}, .eye = packet.camera,
                            .blended = packet.transparent, .smoke = smoke.any() ? &smoke : nullptr, .seeing = seeing, .copies = copies, .held = late,
-                           .place = fsr ? rhi::Place::masks : rhi::Place::camera, .keepsDepth = mixed.opaque(true, false).store == graph::Store::store,
+                           .place = fsr ? rhi::Place::masks : rhi::Place::camera, .keepsDepth = mixed.keepsDepth(false),
                            .how = {.counted = inspect, .emitters = sides(Look::emitter) != nullptr, .halves = sides(Look::coverage) != nullptr},
                            .counts = stats},
                           [&](const passes::scene::Behind& behind) {

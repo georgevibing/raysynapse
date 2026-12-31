@@ -125,7 +125,7 @@ void reflectionDepth() {
     reject("Depth store does not belong to this camera", [&] { first.stored(stale, mx::Producer::fill); });
     first.stored(images, mx::Producer::fill);
     first.sample(images, mx::Reader::points, points);
-    require(calls == 1 && first.opaque(images, {}, true).load == engine::gpu::graph::Load::load,
+    require(calls == 1 && first.opaque(images, {}, true) && first.hasDepth(),
             "Partial depth did not recover through the replacement store");
 }
 

@@ -70,6 +70,9 @@ class SceneView : public Lends {
         drawing.reset();
         vkCmdEndRenderPass(from.commands);
     }
+    // A run holds draws of every shader, so this answers for the look alone, and a draw without its program throws. No draw
+    // gets there: each shader has the looks that its quality allows, but for the depth of one that sees the scene behind it.
+    // That one waits for the copy of the scene, and a view without the copy draws no depth first.
     Programs* programs(rhi::Look look, const passes::material::Program&, std::span<const unsigned>) {
         auto& with = asked[std::size_t(look)] = looks(look);
         return with.from->has(with.look) ? &with : nullptr;

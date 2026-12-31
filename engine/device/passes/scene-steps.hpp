@@ -2,6 +2,7 @@
 #pragma once
 
 #include "scene-view.hpp"
+#include <algorithm>
 #include <initializer_list>
 #include <optional>
 #include <vector>
@@ -82,15 +83,11 @@ void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
         if (glass)
             return marks ? mark(run) : void();
         const auto plain = withoutLobes(shader);
-        const auto program = [&](bool cut) -> std::optional<rhi::Look> {
-            const auto look = lookAhead(of, shader, cut, ahead, everyone);
-            if (!look)
-                return {};
-            // Both are asked before either counts, so that a browser compiles them side by side.
-            const bool shades = everyone || view.programs(rhi::Look::behind, shader, run), writes = view.programs(*look, plain, run);
-            return shades && writes ? look : std::nullopt;
-        };
-        const auto solid = program(false), cut = program(true);
+        const auto first = lookAhead(of, shader, false, ahead, everyone), second = lookAhead(of, shader, true, ahead, everyone);
+        // All are asked before one counts, so that a browser compiles them side by side.
+        const bool shades = everyone || ((first || second) && view.programs(rhi::Look::behind, shader, run));
+        const auto ready = [&](std::optional<rhi::Look> look) { return look && view.programs(*look, plain, run) && shades ? look : std::nullopt; };
+        const auto solid = ready(first), cut = ready(second);
         if (!marks)
             return draw(view, to, solid, cut, of.holes, plain, run);
         detail::splitCoverage(run, of.holes, solid, cut, [&](Draws part, std::optional<rhi::Look> look) {
@@ -104,7 +101,9 @@ void depth(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
 struct Shading {
     rhi::Look whole = rhi::Look::whole, behind = rhi::Look::behind;
 };
-// The light of a run. `ahead` is what its depth was drawn with, if that has already happened.
+// The light of a run. `ahead` is what its depth was drawn with, if that has already happened. An adapter answers for a whole
+// run, so this must not split one further than depth() did: a part could have a program although the run had none, and
+// then shade behind a depth that never drew.
 template<SceneView View, class Holes, class Live>
 void shade(View& view, typename View::Recorder& to, const Solids<Holes, Live>& of, const material::Program& shader, Draws run, Ahead ahead,
            FrameStats::Pass* counts = nullptr, const Shading& with = {}) {
@@ -116,8 +115,9 @@ void shade(View& view, typename View::Recorder& to, const Solids<Holes, Live>& o
         const auto first = lookAhead(of, shader, false, glass ? Ahead::none : ahead, true), second = lookAhead(of, shader, true, glass ? Ahead::none : ahead, true);
         const auto written = [&](std::optional<Look> look) { return look && view.programs(*look, withoutLobes(shader), part); };
         const bool solidThere = written(first), cutThere = first == second ? solidThere : written(second), joint = stock && of.joint;
-        // Asked for once, because an adapter may go through the whole run for its answer.
-        auto* const behind = first || second ? view.programs(with.behind, shader, part) : nullptr;
+        // Asked for once, because an adapter may go through the whole run for its answer. A joint surface needs it for holes only.
+        const bool asks = joint ? second && std::ranges::any_of(part, [&](unsigned id) { return of.holes(id); }) : first || second;
+        auto* const behind = asks ? view.programs(with.behind, shader, part) : nullptr;
         if (behind && solidThere && cutThere && !joint) {
             auto list = view.draws();
             list.counts = counts;
@@ -171,8 +171,8 @@ struct Later {
 };
 // Opens the pass of the camera. solid() fills it, and then what stands behind the surfaces draws there.
 template<SceneView View, class Holes, class Live>
-[[nodiscard]] typename View::Recorder& camera(View& view, const char* label, const mixed::Depth& work, const Solids<Holes, Live>& of, Draws ids) {
-    auto& to = view.open({.label = label, .place = rhi::Place::camera, .depth = {of.there, work.store == graph::Store::store}});
+[[nodiscard]] typename View::Recorder& camera(View& view, const char* label, bool keepsDepth, const Solids<Holes, Live>& of, Draws ids) {
+    auto& to = view.open({.label = label, .place = rhi::Place::camera, .depth = {of.there, keepsDepth}});
     if (!of.there && of.ahead != Ahead::none)
         depth(view, to, of, ids, of.ahead, false);
     return to;

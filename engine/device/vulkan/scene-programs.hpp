@@ -98,7 +98,7 @@ struct SceneLook {
     rhi::Look look{};
     ScenePrograms::Version version{}; // Its corners are those of collected clusters. Other draws have a list.
     bool lobes = false;               // Materials keep their lobes.
-    bool prepassed = false;           // The depth of the whole list is there.
+    bool prepassed = false;           // Their depth is there, so they do not write it again.
     VkDescriptorSet scene{};          // Set 0, where it is not that of the place.
 };
 // Fills in what a pass binds for a material. `maps` holds set 1 of each. `collected`: clusters stand in for the draws.

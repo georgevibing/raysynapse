@@ -1864,9 +1864,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             passes::scene::ambientOcclusion(sceneView, cameraWork, p.occlusion, lens, sceneView.gpu().source(media.shadow ? *media.shadow : p.noOcclusion));
             break;
         case fo::opaque: {
-            const auto kept = cameraWork.opaque(cameraInputs(), contactBinding(), apart || copy || smoke || blur || cloudy);
-            depthStays = kept.store == graph::Store::store;
-            auto& to = passes::scene::camera(sceneView, "Opaque", kept, solids, opaque);
+            depthStays = cameraWork.opaque(cameraInputs(), contactBinding(), apart || copy || smoke || blur || cloudy);
+            auto& to = passes::scene::camera(sceneView, "Opaque", depthStays, solids, opaque);
             mr::solids(p.thin.draws, foreground, fogged, airPlan.work.misty,
                 [&] {
                     passes::scene::solid(sceneView, to, solids, opaque, {p.late, copy, blur}, stats ? &stats->opaque : nullptr);

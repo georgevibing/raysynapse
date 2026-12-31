@@ -175,13 +175,6 @@ template<class History, class Scene, class Reconstructed>
     throw std::invalid_argument("Unknown camera resolve");
 }
 
-struct Depth {
-    graph::Load load;
-    graph::Store store;
-    float clear;
-    bool sampled; // Restore graphics bindings after the depth-reading compute passes.
-};
-
 // Dedicated depth, mip 0, layer 0. Keep the sampled view as well as the
 // parent, since a cached descriptor can be stale even with a valid image.
 // The light prefix includes the live light list and any point-light field.
@@ -247,11 +240,8 @@ class Camera {
 
     // An earlier visibility pass can already have supplied complete depth.
     [[nodiscard]] bool drawDepth(bool ready) const { return prepass && !ready; }
-    [[nodiscard]] Depth opaque(bool ready, bool keep) const {
-        return {prepass || ready ? graph::Load::load : graph::Load::clear,
-                keep || view.occlusion || view.upscale ? graph::Store::store : graph::Store::discard,
-                clear, prepass};
-    }
+    // Whether the depth outlives the pass of the opaque surfaces. `read`: a later step of this view needs it.
+    [[nodiscard]] bool keepsDepth(bool read) const { return read || view.occlusion || view.upscale; }
 
     // A snapshot samples this camera's attachments. It must not replace the
     // scene, its depth or a history slot needed by the later resolve.
@@ -416,8 +406,8 @@ class Recording {
     }
 
     // Storage writes -> fragment reads, sampled depth -> loaded attachment.
-    // Without contacts no coverage is reserved, written or required.
-    [[nodiscard]] Depth opaque(Inputs images, Binding current, bool keep) {
+    // Without contacts no coverage is reserved, written or required. Returns Camera::keepsDepth.
+    [[nodiscard]] bool opaque(Inputs images, Binding current, bool read) {
         check(camera.contacts.count ? Phase::covered : Phase::initial);
         if (needsDepth() || points != camera.view.points || rays != camera.view.traced ||
             ambient != (camera.ambient == Occlusion::current))
@@ -425,7 +415,7 @@ class Recording {
         if (images != camera.images || (camera.contacts.count && current != bound))
             throw std::invalid_argument("Opaque camera consumes stale attachments or coverage");
         phase = Phase::scene;
-        return camera.opaque(hasDepth(), keep);
+        return camera.keepsDepth(read);
     }
 
     // A provider can submit scene work separately and resume on a new list.

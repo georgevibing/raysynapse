@@ -29,9 +29,9 @@ template<class View>
 concept HasPrograms = requires(View& view, rhi::Look look, const material::Program& shader, Draws run, typename View::Programs& programs,
                                unsigned number, bool gathered, rhi::Surface<typename View::Recorder>& surface) {
     // Those of a run of draws, once for each list. Null where the shader has none for this look, or none yet: a browser
-    // still compiles it, and to ask is what starts the compiler. So ask only for what is going to draw. The version for
-    // this frame is up to the view. For Look::record and recordBehind that can be one that goes on to the light, where the
-    // shader has none that ends before it.
+    // still compiles it, and to ask is what starts the compiler. So ask only for what is going to draw. Where a run mixes
+    // shaders, see Shaders::apart, the answer is for the look alone. The version for this frame is up to the view. For
+    // Look::record and recordBehind that can be one that goes on to the light, where the shader has none that ends before it.
     { view.programs(look, shader, run) } -> std::same_as<typename View::Programs*>;
     // Fills an empty surface for material `number`, at each change of the material. It must not search or allocate.
     view.surface(programs, number, gathered, surface);

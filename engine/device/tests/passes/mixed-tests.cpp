@@ -48,12 +48,10 @@ void views() {
     const mx::Inputs images{1, 2, 3, {4, 5}};
     mx::View view{.slot = 0, .samples = 1, .raster = {257, 129}, .output = {257, 129}};
     const mx::Camera simple(view, images, nullptr, 0);
-    const auto depth = simple.opaque(false, false);
-    require(depth.load == graph::Load::clear && depth.store == graph::Store::discard && depth.clear == 1.f &&
-                !simple.prepass && simple.contacts.dispatches().empty() && simple.ambient == mx::Occlusion::off,
+    require(!simple.keepsDepth(false) && simple.clear == 1.f && !simple.prepass && simple.contacts.dispatches().empty() &&
+                simple.ambient == mx::Occlusion::off,
             "Unexpected work for simple camera");
-    require(simple.opaque(true, true).load == graph::Load::load && simple.opaque(true, true).store == graph::Store::store,
-            "Discarded recovered depth or depth needed for glass");
+    require(simple.keepsDepth(true), "Discarded depth needed for glass");
     require(simple.output(6).presents() && simple.output(6).resolve == mx::Resolve::stock, "Wrong window handoff");
 
     refuse([&] { (void)simple.output(6).bind(images.history[0]); });
@@ -65,7 +63,7 @@ void views() {
     view.output = {513, 257};
     view.occlusion = view.linear = true;
     const mx::Camera late(view, {10, 11, 12, {14, 13}}, nullptr, 0);
-    require(late.ambient == mx::Occlusion::next && late.opaque(false, false).store == graph::Store::store &&
+    require(late.ambient == mx::Occlusion::next && late.keepsDepth(false) &&
                 late.clear == 0.f && !late.output(15).presents() && late.output(15).linear,
             "Late occlusion must retain depth for the next field");
     view.current = true;
@@ -103,8 +101,7 @@ void views() {
     require(!reused.needsDepth(), "Repeated a stored reflection pass");
     reused.sample(images, mx::Reader::points, read);
     reused.sample(images, mx::Reader::ambient, read);
-    require(reads == 4 && reused.opaque(images, {}, false).load == graph::Load::load,
-            "Repeated a reader or lost fresh camera depth");
+    require(reads == 4 && reused.opaque(images, {}, false) && reused.hasDepth(), "Repeated a reader or lost fresh camera depth");
     mx::Recording consumed(sequence, fresh, {});
     consumed.stored(images, mx::Producer::visibility);
     consumed.sample(images, mx::Reader::points, read);
@@ -133,8 +130,7 @@ void views() {
     recovered.stored(images, mx::Producer::fill);
     recovered.sample(images, mx::Reader::rays, read);
     (void)recovered.opaque(images, {}, false);
-    require(fresh.ambient == mx::Occlusion::current && fresh.drawDepth(false) && !fresh.drawDepth(true) &&
-                fresh.opaque(false, false).load == graph::Load::load,
+    require(fresh.ambient == mx::Occlusion::current && fresh.drawDepth(false) && !fresh.drawDepth(true),
             "Fresh occlusion requires exactly one complete prepass");
     // A wait can abandon this prefix. Binding a missing or overlapping
     // surface cannot produce a presentation or mutate a subsequent view.
@@ -422,7 +418,7 @@ void handoff() {
                 refuse([&] { (void)frame.opaque(images, binding, false); });
                 shadows();
             }
-            require(frame.opaque(images, binding, false).load == graph::Load::load, "Combined lighting lost depth");
+            require(frame.opaque(images, binding, false) && frame.hasDepth(), "Combined lighting lost depth");
         }
     }
     mx::Recording first(queue, camera, binding);
@@ -449,8 +445,7 @@ void handoff() {
     other = binding;
     ++other.lights;
     refuse([&] { (void)retry.opaque(images, other, false); });
-    const auto depth = retry.opaque(images, binding, true);
-    require(depth.load == graph::Load::load && depth.store == graph::Store::store, "Lost loaded depth at the contact handoff");
+    require(retry.opaque(images, binding, true) && retry.hasDepth(), "Lost loaded depth at the contact handoff");
     retry.seal(false);
     refuse([&] { (void)retry.output(images, 6); });
     mx::Recording stale(queue, camera, binding);
@@ -473,7 +468,7 @@ void handoff() {
     mx::Recording plain(queue, off, {});
     refuse([&] { plain.stored(images, mx::Producer::fill); });
     require(!plain.shade({}, write) && calls == 3, "Disabled contacts touched coverage");
-    require(plain.opaque(images, {}, false).load == graph::Load::clear, "Unexpected contact load");
+    require(!plain.opaque(images, {}, false) && !plain.hasDepth(), "A view without readers has a depth to keep");
     (void)plain.output(images, 6);
     plain.seal(true);
 }

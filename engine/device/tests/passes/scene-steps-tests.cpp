@@ -255,15 +255,28 @@ void wholeRuns() {
     require(count(Ahead::none) == 1 && count(Ahead::all) == 1 && count(Ahead::cuts) == 2, "A run is cut without need");
 }
 
+// A question can start a compiler and go through the whole run. So a step asks once, and only for what will draw.
+void questions() {
+    const auto asked = [](bool light, bool joint, const std::vector<unsigned>& run) {
+        Surfaces lists;
+        auto& view = *lists.view;
+        const auto of = lists.solids(false, joint);
+        auto& to = view.open({.label = "Test", .place = rhi::Place::camera});
+        light ? steps::shade(view, to, of, {-1, -1, false}, run, Ahead::all) : steps::depth(view, to, of, run, Ahead::all, false);
+        return std::ranges::count(view.asked, std::pair(Look::behind, -1));
+    };
+    require(asked(false, false, {0, 1}) == 1 && asked(true, false, {0, 1}) == 1, "A step asks twice for what shades behind a depth");
+    require(!asked(true, true, {0, 7}) && asked(true, true, {0, 1}), "Only the holes of a joint surface shade behind their depth");
+}
+
 void cameraDepths() {
     constexpr steps::Early apart{Ahead::cuts, 1}, inside{Ahead::none, 2, true};
-    const auto run = [](Surfaces& lists, const steps::Early& early, glm::uvec2 size, bool inspect = false) {
+    const auto run = [](Surfaces& lists, const steps::Early& early, glm::uvec2 size, bool inspect = false, bool read = true) {
         auto of = lists.solids(inspect);
         steps::cameraDepth(*lists.view, *lists.work, of, {lists.all}, early, size);
         if (lists.plan->view.points)
             lists.work->sample(lists.images, passes::mixed::Reader::points, [] {});
-        const auto work = lists.work->opaque(lists.images, {}, true);
-        (void)steps::camera(*lists.view, "Opaque", work, of, lists.all);
+        (void)steps::camera(*lists.view, "Opaque", lists.work->opaque(lists.images, {}, read), of, lists.all);
         lists.view->close();
         lists.view->done();
         return std::pair(of.ahead, of.there);
@@ -277,6 +290,13 @@ void cameraDepths() {
         require(passes.size() == 2 && passes[0].opening.place == rhi::Place::depth && Surfaces::drawn(passes[0]) == solid &&
                     passes[1].opening.depth.before && passes[1].calls.empty(),
                 "The light starts from the depth that a reader needed");
+    }
+    { // A test of hidden objects has left all of it, and nothing reads it after the light.
+        Surfaces lists;
+        lists.work->stored(lists.images, passes::mixed::Producer::visibility);
+        require(run(lists, apart, {8, 8}, false, false) == std::pair(Ahead::all, true) && lists.view->passes.size() == 1 &&
+                    lists.view->passes[0].opening.depth.before && !lists.view->passes[0].opening.depth.after,
+                "A depth that is there draws again, or outlives its last reader");
     }
     { // 80 triangles stand on these pixels.
         Surfaces few, many;
@@ -339,6 +359,7 @@ int main() try {
     refusals();
     lightFollowsDepth();
     wholeRuns();
+    questions();
     cameraDepths();
     skinPass();
     std::cout << "Scene step tests passed\n";
