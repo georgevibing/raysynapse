@@ -13,13 +13,18 @@
 
 namespace engine::webgpu {
 
-[[nodiscard]] inline wgpu::Sampler sampler(const wgpu::Device& device, gpu::rhi::Edge edge, gpu::rhi::Filter filter) {
+[[nodiscard]] inline wgpu::Sampler sampler(const wgpu::Device& device, gpu::rhi::Edge edge, gpu::rhi::Filter filter, bool repeats = false) {
     const auto blend = filter == gpu::rhi::Filter::linear ? wgpu::FilterMode::Linear : wgpu::FilterMode::Nearest;
-    const auto address = edge == gpu::rhi::Edge::mirror ? wgpu::AddressMode::MirrorRepeat : wgpu::AddressMode::ClampToEdge;
+    const auto levels = filter == gpu::rhi::Filter::linear ? wgpu::MipmapFilterMode::Linear : wgpu::MipmapFilterMode::Nearest;
+    const auto address = repeats                             ? wgpu::AddressMode::Repeat
+                         : edge == gpu::rhi::Edge::mirror ? wgpu::AddressMode::MirrorRepeat
+                                                           : wgpu::AddressMode::ClampToEdge;
     const wgpu::SamplerDescriptor desc{.addressModeU = address,
                                        .addressModeV = address,
+                                       .addressModeW = address,
                                        .magFilter = blend,
-                                       .minFilter = blend};
+                                       .minFilter = blend,
+                                       .mipmapFilter = levels};
     return device.CreateSampler(&desc);
 }
 
@@ -44,7 +49,7 @@ class EffectContext {
         std::shared_ptr<Program> program;
         Prepared drawn; // Instead of that one.
         bool later = false;
-        wgpu::Sampler sampler, compare;
+        wgpu::Sampler sampler, compare, repeating;
         std::vector<gpu::rhi::Slot> slots;
         unsigned constantBytes = 0;
     };
@@ -284,7 +289,9 @@ class EffectContext {
     }
     [[nodiscard]] Image image(const gpu::rhi::ImageDesc& wanted) {
         const bool marks = wanted.format == gpu::rhi::Format::depthStencil;
-        const auto written = marks || wanted.drawn ? wgpu::TextureUsage::RenderAttachment : wgpu::TextureUsage::StorageBinding;
+        const auto written = marks || wanted.drawn ? wgpu::TextureUsage::RenderAttachment
+                             : wanted.stored       ? wgpu::TextureUsage::StorageBinding
+                                                   : wgpu::TextureUsage::None;
         constexpr auto copies = wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst;
         const wgpu::TextureDescriptor desc{.label = wanted.label,
                                            .usage = written | wgpu::TextureUsage::TextureBinding | (wanted.copied ? copies : wgpu::TextureUsage::None),
@@ -443,7 +450,7 @@ class EffectContext {
                 slice.size = kernel.constantBytes;
                 entries.push_back(slice);
             } else if (slot.access == gpu::rhi::BindingAccess::sampler)
-                entries.push_back(bind(slot.number, slot.compare ? kernel.compare : kernel.sampler));
+                entries.push_back(bind(slot.number, slot.compare ? kernel.compare : slot.repeats ? kernel.repeating : kernel.sampler));
             else if (slot.access == sample || slot.access == store)
                 entries.push_back(bind(slot.number, (source++)->view));
             else
@@ -498,7 +505,7 @@ class EffectContext {
             } else if (slot.access == gpu::rhi::BindingAccess::sampler) {
                 entry.sampler = {.type = desc.filter == gpu::rhi::Filter::linear ? SamplerBindingType::Filtering
                                                                                  : SamplerBindingType::NonFiltering};
-                made.sampler = webgpu::sampler(device, desc.edge, desc.filter);
+                (slot.repeats ? made.repeating : made.sampler) = webgpu::sampler(device, desc.edge, desc.filter, slot.repeats);
             } else
                 entry.buffer = {.type = slot.access == storageRead ? BufferBindingType::ReadOnlyStorage : BufferBindingType::Storage};
             entries.push_back(entry);
@@ -525,6 +532,9 @@ class EffectContext {
         case gpu::rhi::Format::rgb9e5: return wgpu::TextureFormat::RGB9E5Ufloat;
         case gpu::rhi::Format::rg8: return wgpu::TextureFormat::RG8Unorm;
         case gpu::rhi::Format::rgba8: return wgpu::TextureFormat::RGBA8Unorm;
+        case gpu::rhi::Format::r32f: return wgpu::TextureFormat::R32Float;
+        case gpu::rhi::Format::rg32u: return wgpu::TextureFormat::RG32Uint;
+        case gpu::rhi::Format::rgba32u: return wgpu::TextureFormat::RGBA32Uint;
         case gpu::rhi::Format::depthStencil: return wgpu::TextureFormat::Depth24PlusStencil8;
         case gpu::rhi::Format::display: return OUTPUT;
         case gpu::rhi::Format::none: break;

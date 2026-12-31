@@ -417,7 +417,8 @@ class EffectContext {
             return {context.create(imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
                                              UINT16(desc.levels)),
                                    READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label)), desc.levels};
-        auto shape = imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        auto shape = imageDesc(desc.size.width, desc.size.height, native(desc.format),
+                               desc.stored ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE,
                                UINT16(desc.levels), UINT16(desc.depth));
         if (desc.shape == rhi::Shape::volume)
             shape.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
@@ -614,6 +615,9 @@ class EffectContext {
         case rhi::Format::rgb9e5: return DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
         case rhi::Format::rg8: return DXGI_FORMAT_R8G8_UNORM;
         case rhi::Format::rgba8: return DXGI_FORMAT_R8G8B8A8_UNORM;
+        case rhi::Format::r32f: return DXGI_FORMAT_R32_FLOAT;
+        case rhi::Format::rg32u: return DXGI_FORMAT_R32G32_UINT;
+        case rhi::Format::rgba32u: return DXGI_FORMAT_R32G32B32A32_UINT;
         case rhi::Format::display: return OUTPUT_FORMAT;
         case rhi::Format::depthStencil:
         case rhi::Format::none: break;
@@ -637,7 +641,7 @@ class EffectContext {
         using enum rhi::BindingAccess;
         Shape next{.words = desc.constantBytes / 4, .edge = desc.edge, .filter = desc.filter};
         for (const auto& slot : desc.slots) // Without what the programs alone depend on.
-            next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .space = slot.space, .compare = slot.compare, .block = slot.block});
+            next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .space = slot.space, .compare = slot.compare, .block = slot.block, .repeats = slot.repeats});
         for (const auto& known : shapes)
             if (known.slots == next.slots && known.words == next.words && known.edge == next.edge && known.filter == next.filter)
                 return known.root;
@@ -663,7 +667,7 @@ class EffectContext {
                 samplers.push_back(d3d12::sampler(place, D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP));
                 samplers.back().ComparisonFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             } else if (access == rhi::BindingAccess::sampler)
-                samplers.push_back(d3d12::sampler(place, filter, address));
+                samplers.push_back(d3d12::sampler(place, filter, slot.repeats ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : address));
             else
                 constants.Constants = {place, 0, next.words};
         }

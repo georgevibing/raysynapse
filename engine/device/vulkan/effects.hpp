@@ -23,7 +23,7 @@ class EffectContext {
         SetLayout bindings;
         Layout layout;
         Program program;
-        Sampler sampler, compare;
+        Sampler sampler, compare, repeating;
         std::vector<rhi::Slot> slots;
         VkDeviceSize constantBytes = 0;
     };
@@ -357,7 +357,9 @@ class EffectContext {
             return made;
         }
         const bool volume = desc.shape == rhi::Shape::volume;
-        const VkImageUsageFlags written = (desc.drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_STORAGE_BIT) |
+        const VkImageUsageFlags written = (desc.drawn    ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                                           : desc.stored ? VK_IMAGE_USAGE_STORAGE_BIT
+                                                         : 0) |
                                           (desc.zeroed || desc.copied ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0) |
                                           (desc.copied ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
         Image made{vk::Image(context, size, native(desc.format), written | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -526,7 +528,7 @@ class EffectContext {
                 bindBuffer(d, set, slot.number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, tables.constants, index * tables.stride,
                            kernel.constantBytes);
             else if (slot.access == rhi::BindingAccess::sampler)
-                bindSampler(d, set, slot.number, slot.compare ? kernel.compare : kernel.sampler);
+                bindSampler(d, set, slot.number, slot.compare ? kernel.compare : slot.repeats ? kernel.repeating : kernel.sampler);
             else if (slot.access == sample)
                 bindTexture(d, set, slot.number, (source++)->view);
             else if (slot.access == store)
@@ -577,7 +579,7 @@ class EffectContext {
             if (slot.compare)
                 made.compare = comparison();
             else if (slot.access == rhi::BindingAccess::sampler)
-                made.sampler = sampler(desc);
+                (slot.repeats ? made.repeating : made.sampler) = sampler(desc, slot.repeats);
         }
         made.bindings = descriptorLayout(context.device, slots);
         made.layout = pipelineLayout(context.device, {made.bindings});
@@ -629,8 +631,8 @@ class EffectContext {
         known.pass = Pass::make(context.device, "Create Vulkan marking pass", vkCreateRenderPass, &info);
         return known;
     }
-    [[nodiscard]] Sampler sampler(const auto& desc) const {
-        const auto address = desc.edge == rhi::Edge::mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    [[nodiscard]] Sampler sampler(const auto& desc, bool repeats) const {
+        const auto address = repeats ? VK_SAMPLER_ADDRESS_MODE_REPEAT : desc.edge == rhi::Edge::mirror ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         if (desc.filter == rhi::Filter::linear)
             return vk::sampler(context.device, address);
         VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -652,6 +654,9 @@ class EffectContext {
         case rhi::Format::rgb9e5: return VK_FORMAT_E5B9G9R9_UFLOAT_PACK32;
         case rhi::Format::rg8: return VK_FORMAT_R8G8_UNORM;
         case rhi::Format::rgba8: return VK_FORMAT_R8G8B8A8_UNORM;
+        case rhi::Format::r32f: return VK_FORMAT_R32_SFLOAT;
+        case rhi::Format::rg32u: return VK_FORMAT_R32G32_UINT;
+        case rhi::Format::rgba32u: return VK_FORMAT_R32G32B32A32_UINT;
         case rhi::Format::display: return output;
         case rhi::Format::depthStencil:
         case rhi::Format::none: break;

@@ -29,6 +29,7 @@ struct Recorded {
         bool drawn = false;   // By draws. Otherwise programs store into it.
         bool zeroed = false;  // `zero` may fill it.
         bool copied = false;  // A copy may use it.
+        bool stored = false;  // Programs may store into it.
         unsigned depth = 1;   // Layers or slices.
         rhi::Format format = rhi::Format::none;
         unsigned samples = 1;
@@ -454,7 +455,8 @@ struct Recorded {
         bool depth = false, compare = false;
         for (const auto& slot : desc.slots) {
             depth |= slot.texel == rhi::Texel::depth, compare |= slot.compare;
-            world->require(!slot.compare || slot.access == rhi::BindingAccess::sampler, "Only a sampler compares");
+            world->require(!(slot.compare || slot.repeats) || slot.access == rhi::BindingAccess::sampler, "Only a sampler compares or repeats");
+            world->require(!(slot.compare && slot.repeats), "A sampler that compares ends at the edge");
         }
         world->require(depth == compare, "A depth and the sampler that compares it belong together");
         if (desc.later)
@@ -479,6 +481,7 @@ struct Recorded {
         const bool flat = desc.shape == rhi::Shape::flat;
         world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
         world->require(!(desc.zeroed || desc.copied) || !(marks || desc.drawn), "Only an image that programs store into starts as zeros or is copied");
+        world->require(marks || desc.drawn || (desc.stored ? desc.format != rhi::Format::rg8 : desc.copied), "Nothing can write such an image");
         const bool volume = desc.shape == rhi::Shape::volume;
         world->require(desc.levels && desc.levels <= unsigned(std::bit_width(std::max({desc.size.width, desc.size.height, volume ? desc.depth : 1}))) &&
                            (desc.levels == 1 || !marks), "An image cannot have that many levels");
@@ -489,7 +492,7 @@ struct Recorded {
         Image made(make(texels * texelBytes(desc.format, desc.samples) * desc.samples), desc.size, world);
         auto& item = world->items.at(made.id);
         item.parts.resize(desc.levels);
-        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.zeroed = desc.zeroed, item.copied = desc.copied, item.depth = desc.depth, item.shape = desc.shape, item.size = desc.size;
+        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.zeroed = desc.zeroed, item.copied = desc.copied, item.stored = !item.drawn && desc.stored, item.depth = desc.depth, item.shape = desc.shape, item.size = desc.size;
         return made;
     }
     // As an adapter without the smaller format.
@@ -551,11 +554,19 @@ struct Recorded {
         whole.at += at, whole.bytes = bytes;
         return whole;
     }
-    Source source(const Own& own) const { return {own.id, world->items.at(own.id).shape}; }
+    // How a program reads what no plane names. A browser blends no 32-bit values.
+    static rhi::Texel texel(rhi::Format format) {
+        const bool bits = format == rhi::Format::rg32u || format == rhi::Format::rgba32u;
+        return bits ? rhi::Texel::integer : format == rhi::Format::r32f ? rhi::Texel::exact : rhi::Texel::filtered;
+    }
+    Source source(const Own& own) const {
+        const auto& item = world->items.at(own.id);
+        return {own.id, item.shape, texel(item.format)};
+    }
     Source source(const Image& image, unsigned level) const {
         const auto& item = world->items.at(image.id);
         world->require(level < item.parts.size(), "A source names a level that is not there");
-        return {.id = image.id, .shape = item.shape, .level = level};
+        return {.id = image.id, .shape = item.shape, .texel = texel(item.format), .level = level};
     }
     Source source(const Image& image, rhi::Plane plane) const {
         const auto& item = world->items.at(image.id);
@@ -576,9 +587,13 @@ struct Recorded {
         for (const auto& slot : kernel.slots)
             if (slot.resource()) {
                 world->require(slot.shape == source->shape, "A program reads an image of another shape");
-                world->require((slot.texel == rhi::Texel::integer) == (source->texel == rhi::Texel::integer) &&
-                                   (source->texel != rhi::Texel::exact || slot.texel == rhi::Texel::exact) &&
-                                   (source->samples == 1 || slot.multisampled), "A program reads texels of another kind");
+                if (slot.access == rhi::BindingAccess::store)
+                    world->require(source->id > 0 && world->items.at(source->id).stored && world->items.at(source->id).format == slot.format,
+                                   "A program stores texels of another kind");
+                else
+                    world->require((slot.texel == rhi::Texel::integer) == (source->texel == rhi::Texel::integer) &&
+                                       (source->texel != rhi::Texel::exact || slot.texel == rhi::Texel::exact) &&
+                                       (source->samples == 1 || slot.multisampled), "A program reads texels of another kind");
                 table.sources.push_back(*source);
                 table.bound.push_back((source++)->id);
             }

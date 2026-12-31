@@ -124,7 +124,7 @@ void screenDraws() {
                                rhi::Slot{.number = 2, .access = rhi::BindingAccess::sample, .place = 1, .texel = rhi::Texel::integer}};
     Recorded gpu;
     const auto program = gpu.screen({.vertex = "vs", .pixel = "ps", .slots = slots, .target = rhi::Format::rg8});
-    const auto image = gpu.image({{64, 32}, rhi::Format::rg8, "Drawn", 1, true}), stored = gpu.image({{64, 32}, rhi::Format::rg8, "Stored"}),
+    const auto image = gpu.image({{64, 32}, rhi::Format::rg8, "Drawn", 1, true}), stored = gpu.image({.size = {64, 32}, .format = rhi::Format::rg8, .label = "Copied", .copied = true, .stored = false}),
                marked = gpu.image({{64, 32}, rhi::Format::depthStencil, "Marks"});
     auto tables = gpu.tables({1, slots});
     gpu.fill(tables, 0, program, std::array{gpu.source(marked, rhi::Plane::depth), gpu.source(marked, rhi::Plane::stencil)});

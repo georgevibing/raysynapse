@@ -536,6 +536,39 @@ void copies() {
     refused("rows of other texels", [&] { recorder.copy(constants, flat, {.size = {8, 8}, .texel = 8}); }, "another kind");
     refused("rows into layers", [&] { recorder.copy(constants, large, {.size = {8, 8}, .texel = 4}); }, "flat image or a volume");
 }
+// Packed bits are no colours, a browser stores into fewer formats, and one program has a sampler that ends beside one that repeats.
+void formats() {
+    using engine::gpu::rhi::Format;
+    using engine::gpu::rhi::Shape;
+    using engine::gpu::rhi::Slot;
+    using engine::gpu::rhi::Texel;
+    using engine::gpu::test::Recorded;
+    using enum engine::gpu::rhi::BindingAccess;
+    Recorded gpu;
+    constexpr std::array slots{Slot{.number = 0, .access = sampler}, Slot{.number = 1, .access = sampler, .place = 1, .repeats = true},
+                               Slot{.number = 2, .access = sample, .texel = Texel::integer}, Slot{.number = 3, .access = sample, .place = 1, .texel = Texel::exact},
+                               Slot{.number = 4, .access = store, .format = Format::rgba32u}};
+    const auto pack = gpu.kernel({"pack", "cs", "Pack", slots});
+    const auto image = [&](Format format) { return gpu.image({.size = {8, 8}, .format = format, .label = "Texels"}); };
+    const auto bits = image(Format::rg32u), depth = image(Format::r32f), out = image(Format::rgba32u), colour = image(Format::rgba8);
+    check(engine::gpu::rhi::texelBytes(Format::rgba32u) == 16 && engine::gpu::rhi::texelBytes(Format::rg32u) == 8 &&
+              engine::gpu::rhi::texelBytes(Format::r32f) == 4, "the bytes of a texel");
+    auto tables = gpu.tables({1, slots});
+    const auto fill = [&](const auto& first, const auto& second, const auto& third) {
+        gpu.fill(tables, 0, pack, std::array{gpu.source(first), gpu.source(second), gpu.source(third)});
+    };
+    fill(bits, depth, out);
+    refused("colours as bits", [&] { fill(colour, depth, out); }, "reads texels of another kind");
+    refused("bits as numbers", [&] { fill(bits, bits, out); }, "reads texels of another kind");
+    refused("a store into another format", [&] { fill(bits, depth, bits); }, "stores texels of another kind");
+    refused("two channels that a program stores", [&] { (void)image(Format::rg8); }, "Nothing can write");
+    const auto noise = gpu.image({.size = {8, 8}, .format = Format::rg8, .label = "Noise", .shape = Shape::volume, .depth = 8, .copied = true, .stored = false});
+    constexpr std::array one{Slot{.number = 0, .access = store, .format = Format::rg8, .shape = Shape::volume}};
+    const auto make = gpu.kernel({"make", "cs", "Make", one});
+    refused("a store into what copies fill", [&] { gpu.fill(tables, 0, make, std::array{gpu.source(noise)}); }, "stores texels of another kind");
+    constexpr std::array odd{Slot{.number = 0, .access = sample, .repeats = true}};
+    refused("an image that repeats", [&] { (void)gpu.kernel({"odd", "cs", "Odd", odd}); }, "Only a sampler");
+}
 } // namespace
 
 int main() {
@@ -552,6 +585,7 @@ int main() {
         levels();
         zeros();
         copies();
+        formats();
         std::puts("sky schedule: ok");
         return 0;
     } catch (const std::exception& e) {

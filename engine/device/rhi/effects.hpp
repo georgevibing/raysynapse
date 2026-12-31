@@ -19,19 +19,25 @@ enum class Format : std::uint8_t {
     rgba16f,
     rg16f,
     rgb9e5,
-    rg8,
+    rg8, // No program stores into it in a browser.
     rgba8,
+    r32f,    // A sampler cannot blend it everywhere.
+    rg32u,   // Packed bits, as the next one.
+    rgba32u,
     depthStencil, // At least 24 bits of depth. An adapter says how many bytes it takes.
     display,      // Of a window or a render target without HDR.
 };
 [[nodiscard]] constexpr unsigned texelBytes(Format format) {
     switch (format) {
     case Format::none: return 0;
+    case Format::rgba32u: return 16;
+    case Format::rg32u:
     case Format::rgba16f: return 8;
     case Format::rg8: return 2;
     case Format::rg16f:
     case Format::rgb9e5:
     case Format::rgba8:
+    case Format::r32f:
     case Format::depthStencil:
     case Format::display: return 4;
     }
@@ -55,6 +61,7 @@ struct Slot {
     unsigned space = 0;            // Of the register of a resource.
     bool compare = false;          // Of a sampler: blends whether the program's depth is at least that of each texel, and clamps.
     bool block = false;            // Of constants that the table binds like a buffer: a block, or those of the scene.
+    bool repeats = false;          // Of a sampler: goes on from the opposite side, whatever edge the program names.
     bool operator==(const Slot&) const = default;
 
     // Other constants and the sampler come with the table and the program.
@@ -90,6 +97,7 @@ struct ImageDesc {
     unsigned depth = 1;        // Their layers or slices.
     bool zeroed = false;       // Holds zeros after `zero`. Otherwise nobody knows what is in it.
     bool copied = false;       // Gives texels to a copy, or takes them.
+    bool stored = true;        // Programs may store into it. Otherwise copies alone fill it.
 };
 // A box of texels that goes over a part of an image.
 struct Copy {
