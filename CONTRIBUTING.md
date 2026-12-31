@@ -55,6 +55,7 @@ Change the source, then run the command. The tests fail when a file is old. Neve
 | File | Made from | Command |
 | --- | --- | --- |
 | The tables in [docs/features.md](docs/features.md) | The rows in [features.mjs](tools/features.mjs) and the public options | `node tools/features.mjs --write` |
+| The settings that need or exclude each other in the [game API](docs/game-api.md) | [raster-options.def](engine/device/raster-options.def) | `node tools/raster-options.mjs --write` |
 | [docs/api](docs/api/index.md) | The public headers | `node tools/digest.mjs` |
 | The options of the TypeScript package and [their page](docs/typescript-api.md) | The same headers | `node packages/raysynapse/generate.mjs`, then `node packages/raysynapse/build.mjs --api` |
 
