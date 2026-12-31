@@ -176,6 +176,16 @@ void mixedWidths() {
     require(solids.size() == 1 && solids[0] == 2 && support.remainders == std::vector<unsigned>{0, 1} &&
                 support.features == std::vector<unsigned>{1, 0},
             "Only marked triangles move to the foreground");
+    std::size_t vertices = 0;
+    std::vector<std::uint32_t> sent;
+    const auto create = [&](gpu::detail::ThinDraws draws, const gpu::Quality& options) {
+        vertices = 0, sent.clear();
+        const bool made = draws.create(scene, options, [&](auto stream) { vertices = stream.size(); },
+                                       [&](auto split) { sent.assign(split.begin(), split.end()); });
+        require(made == draws.active, "A scene without thin draws says so");
+        return made;
+    };
+    require(create({}, quality) && vertices == 6 && sent == indices, "The widths and the split indices go to the graphics card");
     require(support.partition(visible, true, scene).size() == 3 && support.remainders.empty() && support.features.empty(),
             "Inspect the original geometry without split ranges");
     auto& material = scene.materials.front();
@@ -192,6 +202,7 @@ void mixedWidths() {
     gpu::detail::ThinDraws separate;
     require(separate.prepare(scene, quality) && separate.splitIndices(scene).empty(),
             "No extra index storage for pure thin and broad batches");
+    require(create({}, quality) && vertices == 6 && sent.empty(), "The widths go alone");
     auto reconstructed = quality;
     reconstructed.temporalScale = gpu::TemporalScale::native;
     scene.thin[1].across.x = -1;
@@ -231,6 +242,7 @@ void mixedWidths() {
     require(empty.prepare(scene, reconstructed) && !empty.solidFallback &&
                 std::ranges::find(empty.enabled, 1) == empty.enabled.end(),
             "An unmarked width stream leaves both coverage paths disabled");
+    require(!create({}, quality) && !vertices && sent.empty(), "Nothing is sent for it");
     gpu::detail::ThinDraws optionalEmpty;
     require(optionalEmpty.prepare(scene, optional) && !optionalEmpty.solidFallback && !optionalEmpty.radialCoverage &&
                 optionalEmpty.partition(visible, false, scene).size() == 3 && optionalEmpty.features.empty(),

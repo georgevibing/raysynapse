@@ -206,8 +206,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     bool depthHolds(std::span<const unsigned> draws, const detail::Holes& holes,
                     const detail::LobeRoute& route, bool offscreen) {
         using Status = detail::PointDepthSupport;
-        const bool split = std::ranges::find(thin.enabled, 1) != thin.enabled.end();
-        return depthCoverage.complete(offscreen, split, draws, scene, route, seeing, holes,
+        return depthCoverage.complete(offscreen, thin.active, draws, scene, route, seeing, holes,
                                       [&](const render::Material& material, bool cut) {
             if (material.shader < 0)
                 return cut && (!camera.holes || masked) ? Status::missing : Status::ready;
@@ -533,14 +532,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             createFarthest(!cfg.repeatable);
             hiding.add(shared(), po::viewSlots, !cfg.repeatable);
         }
-        if (thin.prepare(scene, quality)) {
-            std::vector<render::ThinFeature> packed;
-            const auto stream = thin.upload(scene, quality, packed);
-            widths = buffer(wgpu::BufferUsage::Vertex, stream.size_bytes(), stream.data(), "Thin edges");
-            const auto split = thin.splitIndices(scene);
-            if (!split.empty())
-                splitIndices = buffer(wgpu::BufferUsage::Index, split.size() * sizeof(std::uint32_t), split.data(), "Thin edges");
-        }
+        thin.create(scene, quality,
+                    [&](auto stream) { widths = buffer(wgpu::BufferUsage::Vertex, stream.size_bytes(), stream.data(), "Thin edges"); },
+                    [&](auto split) { splitIndices = buffer(wgpu::BufferUsage::Index, split.size_bytes(), split.data(), "Thin edges"); });
         const auto maps = render::bindMaterials(scene);
         if (quality.lobes)
             (void)render::bindLobeMaps(scene); // Appends the direction fallback before the upload.
@@ -3577,7 +3571,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
         cullingReason = impl_->cullingReason;
     solidWidths = impl_->thin.solidFallback;
     radialWidths = impl_->thin.radialCoverage;
-    stripWidths = std::ranges::find(impl_->thin.enabled, 1) != impl_->thin.enabled.end();
+    stripWidths = impl_->thin.active;
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
     lobedHosts = impl_->lobedHosts;
     initializeUpscale(quality, !impl_->seeing.empty());

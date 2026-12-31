@@ -540,7 +540,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             outlineMarks = std::make_unique<PageMarks>(ctx, config, whole, geometry, wrap, shared().marks(unsigned(quality.outlineSamples)),
                                                        VkSampleCountFlagBits(quality.outlineSamples), true);
         }
-        if (thin.enabled && quality.upscale)
+        if (thin.draws.active && quality.upscale)
             support.foreground = std::make_unique<ThinForeground>(ctx, sceneBindings, sceneSets[0], table);
         if (copies) {
             sceneCopy.add(shared(), 1 + unsigned(maxTargets), unsigned(quality.sceneSamples), quality.lobes && quality.screenReflections,
@@ -664,7 +664,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
             gatheredScatter.configure(skin, sceneBindings, quality, scatteringCamera, {});
             scatterSurface.stock.build(load, skin);
         }
-        if (thin.enabled)
+        if (thin.draws.active)
             support.prepare(load, program);
         if (canPoint && quality.diffuseGrid) {
             auto front = program;
@@ -737,7 +737,7 @@ struct TransportPasses::State : passes::ViewEffects<EffectContext> {
         post.create(shared(), 1 + unsigned(maxTargets),
                     {.light = prefix.c_str(), .samples = unsigned(samples), .openSky = quality.openSky, .atmosphere = bool(atmosphere.view),
                      .temporal = reconstructs()},
-                    quality.outputPass, thin.enabled && (reconstructs() || quality.upscale));
+                    quality.outputPass, thin.draws.active && (reconstructs() || quality.upscale));
     }
 
     // The window in slot 0, then every target.
@@ -1129,7 +1129,7 @@ detail::ViewState TransportPasses::viewState(unsigned slot, const TemporalState&
             .supersampled = camera.supersampled(),
             .history = camera.last.color() && camera.enlarged == enlarged,
             .alternate = p.alternate.has_value(),
-            .thin = p.thin.enabled,
+            .thin = p.thin.draws.active,
             .atmosphere = p.atmosphere.view != VK_NULL_HANDLE,
             .pages = p.pages != nullptr,
             .reversed = p.reversed};
@@ -1450,7 +1450,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             using Status = detail::PointDepthSupport;
             const detail::Holes cutOut(packet.instances, frame);
             const auto asked = std::span<const unsigned>(packet.opaque).first(p.holes ? 0 : packet.opaque.size());
-            return p.depthCoverage.complete(view != 0, p.thin.enabled, asked, source, route, p.seeing, cutOut,
+            return p.depthCoverage.complete(view != 0, p.thin.draws.active, asked, source, route, p.seeing, cutOut,
                                             [&](const render::Material&, bool cut) { return cut ? Status::missing : Status::ready; });
         },
         [&](PreparedView& now) {

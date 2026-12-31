@@ -317,7 +317,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     }
     solidWidths = impl_->thin.draws.solidFallback;
     radialWidths = impl_->thin.draws.radialCoverage;
-    stripWidths = impl_->thin.enabled;
+    stripWidths = impl_->thin.draws.active;
     lobedHosts = detail::lobedShaders(config.shaderDirectory, quality);
     // The device and the public frame planner must use the same fallback.
     detail::resolveShadowFallback(quality, tracing());

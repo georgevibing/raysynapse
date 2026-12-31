@@ -476,6 +476,7 @@ struct ThinDraws {
     }
 
     std::vector<std::uint8_t> enabled;
+    bool active = false; // One of them is.
     std::vector<unsigned> solids, features, remainders;
     std::vector<render::Draw> foreground, background;
 
@@ -559,9 +560,22 @@ struct ThinDraws {
             radialCoverage |= radial;
             solidFallback |= solid && !radial;
             enabled.push_back(use && (!solid || radial));
+            active |= enabled.back() != 0;
         }
         solids.reserve(enabled.size());
         features.reserve(enabled.size());
+        return true;
+    }
+
+    // All of that for a new scene. The adapter puts what it gets into a buffer: `widths` one value for each vertex, and
+    // `indices` those of the split draws, if there are any. Nothing arrives and it returns false where no draw is enabled.
+    bool create(const render::Scene& scene, const Quality& quality, auto&& widths, auto&& indices) {
+        if (!prepare(scene, quality) || !active)
+            return false;
+        std::vector<render::ThinFeature> packed;
+        widths(upload(scene, quality, packed));
+        if (const auto split = splitIndices(scene); !split.empty())
+            indices(std::span(split));
         return true;
     }
 

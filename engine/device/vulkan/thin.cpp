@@ -3,30 +3,21 @@
 #include "scene-table.hpp"
 #include "../passes/temporal.hpp"
 
-#include <algorithm>
 #include <stdexcept>
 
 namespace engine::gpu::vk {
 ThinGeometry::ThinGeometry(Context& context, const render::Scene& source, const Quality& quality)
     : scene(source) {
-    if (!draws.prepare(scene, quality))
-        return;
-    enabled = std::ranges::find(draws.enabled, 1) != draws.enabled.end();
-    if (!enabled)
-        return;
-    if (!context.features.independentBlend)
-        throw std::invalid_argument("Scene::thin requires Vulkan independentBlend for colour and motion");
-
-    std::vector<render::ThinFeature> packed;
-    const auto stream = detail::ThinDraws::upload(scene, quality, packed);
-    widths = Buffer(context, stream.size_bytes(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-    widths.write(stream.data(), stream.size_bytes());
-    const auto split = draws.splitIndices(scene);
-    if (!split.empty()) {
-        const auto bytes = std::span(split).size_bytes();
-        indices = Buffer(context, bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
-        indices.write(split.data(), bytes);
-    }
+    const auto filled = [&](auto data, VkBufferUsageFlags usage) {
+        Buffer made(context, data.size_bytes(), usage);
+        made.write(data.data(), data.size_bytes());
+        return made;
+    };
+    draws.create(scene, quality, [&](auto stream) {
+        if (!context.features.independentBlend)
+            throw std::invalid_argument("Scene::thin requires Vulkan independentBlend for colour and motion");
+        widths = filled(stream, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+    }, [&](auto split) { indices = filled(split, VK_BUFFER_USAGE_INDEX_BUFFER_BIT); });
 }
 
 ThinForeground::ThinForeground(Context& ctx, VkDescriptorSetLayout sceneLayout, VkDescriptorSet sceneSet,

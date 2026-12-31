@@ -395,10 +395,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
     bool depthHolds(const d3d12::TransportStates& states, std::span<const unsigned> draws, const detail::Holes& cut,
                     const detail::LobeRoute& route, bool offscreen) {
         using Status = detail::PointDepthSupport;
-        const bool split = std::ranges::find(thin.enabled, 1) != thin.enabled.end();
         // Without sampleCutouts every stock draw has a depth program.
         const auto asked = states.hosts.empty() && !states.masked ? draws.first(0) : draws;
-        return depthCoverage.complete(offscreen, split, asked, scene, route, seeing, cut, [&](const render::Material& m, bool holes) {
+        return depthCoverage.complete(offscreen, thin.active, asked, scene, route, seeing, cut, [&](const render::Material& m, bool holes) {
             const bool program = m.shader < 0 || states.hosts[size_t(m.shader)].cutDepth;
             return program && !(holes && states.masked) ? Status::ready : Status::missing;
         });
@@ -539,26 +538,19 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         profile = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
         primary.profile = {quality.sceneSamples, quality.shadowResolution};
         detail::checkBaked(scene, quality.bakedLight);
-        const bool hasThin = thin.prepare(scene, quality);
-        if (hasThin) {
-            std::vector<render::ThinFeature> packed;
-            const auto stream = thin.upload(scene, quality, packed);
-            const auto bytes = UINT(stream.size_bytes());
-            widths = context.buffer(bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
-                                    L"Thin geometry");
-            const Mapping mapped(*widths.Get());
-            std::memcpy(mapped.data(), stream.data(), bytes);
-            widthView = {widths->GetGPUVirtualAddress(), bytes, sizeof(render::ThinFeature)};
-            const auto indices = thin.splitIndices(scene);
-            if (!indices.empty()) {
-                const auto size = UINT(indices.size() * sizeof(std::uint32_t));
-                splitIndices = context.buffer(size, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
-                                              L"Thin camera indices");
-                const Mapping data(*splitIndices.Get());
-                std::memcpy(data.data(), indices.data(), size);
-                splitView = {splitIndices->GetGPUVirtualAddress(), size, DXGI_FORMAT_R32_UINT};
-            }
-        }
+        const auto filled = [&](auto data, std::wstring_view label) {
+            auto made = context.buffer(data.size_bytes(), D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, label);
+            const Mapping mapped(*made.Get());
+            std::memcpy(mapped.data(), data.data(), data.size_bytes());
+            return made;
+        };
+        const bool hasThin = thin.create(scene, quality, [&](auto stream) {
+            widths = filled(stream, L"Thin geometry");
+            widthView = {widths->GetGPUVirtualAddress(), UINT(stream.size_bytes()), sizeof(render::ThinFeature)};
+        }, [&](auto split) {
+            splitIndices = filled(split, L"Thin camera indices");
+            splitView = {splitIndices->GetGPUVirtualAddress(), UINT(split.size_bytes()), DXGI_FORMAT_R32_UINT};
+        });
         if (quality.virtualGeometry) {
             if (const auto* obstacle = detail::geometryObstacle(quality, scene, config.shaderDirectory)) {
                 clusterReason = obstacle;
@@ -3445,7 +3437,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     }
     solidWidths = impl_->thin.solidFallback;
     radialWidths = impl_->thin.radialCoverage;
-    stripWidths = std::ranges::find(impl_->thin.enabled, 1) != impl_->thin.enabled.end();
+    stripWidths = impl_->thin.active;
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
     lobedHosts = impl_->lobedHosts;
     if (tracing())

@@ -14,7 +14,6 @@ namespace engine::gpu::vk {
 struct ThinGeometry {
     const render::Scene& scene;
     detail::ThinDraws draws;
-    bool enabled{};
     Buffer widths, indices;
 
     ThinGeometry(Context&, const render::Scene&, const Quality&);
