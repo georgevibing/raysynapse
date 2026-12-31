@@ -160,20 +160,19 @@ void underClouds(const gpu::Config& config, const fs::path& output) {
             throw std::runtime_error(std::string("Unexpected light under the open sky in ") + name);
         pipeline.capture(output / (std::string("diffuse-") + name + ".png"));
     };
-    pipeline.draw(view, light, effects); // The warmup keeps what this frame reserves.
+    // The light of the sky moves on in every frame, also while the programs of the clouds are made. Have them first. Clear
+    // air behind a cut then starts that light again, so every picture below comes at the same frame of it.
+    const render::SkyClouds closed{.cover = 1, .heaps = 0, .height = 100, .thickness = 900, .density = 4};
+    sky.clouds = closed;
+    gpu::test::waitForClouds(pipeline, view, light, effects);
+    sky.clouds = {};
     gpu::test::settleClearAir(pipeline, view, light, effects);
     draw("sun-shared", Mode::shared);
     draw("sun-probes", Mode::probes);
     effects.diffuseLight = Mode::off;
     effects.indirect = 0;
-    sky.clouds = {.cover = 1, .heaps = 0, .height = 100, .thickness = 900, .density = 4};
-    const auto start = std::chrono::steady_clock::now();
-    for (pipeline.draw(view, light, effects); pipeline.openSkyState().cloudsComing;
-         pipeline.draw(view, light, effects)) {
-        if (std::chrono::steady_clock::now() - start > std::chrono::seconds(90))
-            throw std::runtime_error("Cloud programs for bounced light not ready");
-        std::this_thread::sleep_for(std::chrono::milliseconds(4));
-    }
+    sky.clouds = closed;
+    gpu::test::waitForClouds(pipeline, view, light, effects);
     draw("cloud-off", Mode::off);
     draw("cloud-shared", Mode::shared);
     draw("cloud-probes", Mode::probes);
