@@ -284,12 +284,6 @@ unsigned appendLobes(std::vector<std::uint32_t>& words, const render::Scene& sce
                                 "lights::Options::tileSize");
     return words.size() > begin ? begin : 0;
 }
-// Distance of a draw along the view, as DrawQueue sorts the blended ones.
-inline float drawDistance(const render::Scene& scene, std::span<const render::Instance> instances, const render::Perspective& camera,
-                          unsigned id) {
-    const auto& draw = scene.draws.at(id);
-    return glm::dot(render::worldBounds(draw.minimum, draw.maximum, instances[id].world).center - camera.eye, camera.forward);
-}
 // What the volumes of a frame need to know of a view. After reverseDepth and configurePhotometry.
 inline VolumePlan::Scene volumeScene(const Constants& frame, const render::Perspective& camera, glm::uvec2 size, unsigned samples,
                                      glm::vec3 ambient, bool fogged, bool shown, bool reduced) {
