@@ -45,9 +45,7 @@ struct TargetView {
     UINT64 stockColorBytes = 0; // The resident HISTORY0/1 subset of imageBytes.
     TemporalPair temporal;
     std::array<Resource, IMAGES> images;
-    Resource reflection, depthRange;
-    MirrorTargets mirror;
-    Resource pyramid; // Quality::screenReflections: the previous frame, halved. See reflections.hpp.
+    ReflectionView reflection; // Quality::screenReflections.
     Descriptors rtvs, dsv, heap;
     // Separate from the window path, so several views in one frame do not wait on each other.
     std::array<Flight, FRAME_COUNT> flights;
@@ -122,12 +120,11 @@ inline std::array<UINT64, maxTargets> checkTargetMemory(Context& context, std::s
         for (UINT i = 0; i < TargetView::IMAGES; ++i)
             charge(targetDesc(list[t], i, samples), 1);
         if (reflections) {
-            const auto& view = list[t];
-            charge(ReflectionPass::fullDesc(view.width, view.height), 1);
-            charge(ReflectionPass::pyramidDesc(view.width, view.height), 2);
-            constexpr auto writable = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-            charge(bufferDesc(detail::reflectionTiles(view.width, view.height), writable), 1);
-            charge(bufferDesc(sizeof(D3D12_DISPATCH_ARGUMENTS), writable), 1);
+            const rhi::Extent size{list[t].width, list[t].height};
+            for (const auto& image : ReflectionPass::images(size))
+                charge(EffectContext::described(image), 1);
+            for (const auto& buffer : ReflectionPass::buffers(size))
+                charge(EffectContext::described(buffer), 1);
         }
     }
     return bytes;

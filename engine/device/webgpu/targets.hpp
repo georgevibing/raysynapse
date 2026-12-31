@@ -53,9 +53,13 @@ struct ViewImages {
     TemporalBuffers temporal;
     std::array<wgpu::BindGroup, 2> resolve; // Indexed by write, reads the other history.
     std::array<wgpu::Buffer, 2> frames;     // The constants each of those reads.
-    ReflectionImages reflect;               // Quality::screenReflections only.
+    std::shared_ptr<ReflectionImages> reflect; // Quality::screenReflections only.
     unsigned write = 0;
     std::shared_ptr<SceneColour> colour; // Quality::lobes only.
+
+    [[nodiscard]] wgpu::Texture reflected() const { return reflect ? reflect->trace.result.texture : wgpu::Texture{}; }
+    [[nodiscard]] bool mirrored() const { return reflect && reflect->radiance.texture; }
+    [[nodiscard]] std::uint64_t mirrorExtra() const { return reflect ? reflect->extraBytes : 0; }
 
     // All but the depth, the reflections and the temporal buffers, once a new set takes over.
     void retire(const Device& gpu) const {
@@ -82,13 +86,8 @@ struct DisplayTarget {
         gpu.retire(scene.depth.texture);
         for (const auto& field : scene.temporal.fields) gpu.retire(field);
         if (scene.colour) gpu.retire(scene.colour->picture.distance.texture);
-        const auto& r = scene.reflect;
-        for (const auto& image : {r.pyramid, r.depthRange, r.result, r.radiance.texture,
-                                 r.motion.texture, r.depth.texture, r.mirror.pyramid, r.mirror.depthRange,
-                                 r.history[0], r.history[1]})
-            gpu.retire(image);
-        gpu.retire(r.tiles);
-        gpu.retire(r.args);
+        if (scene.reflect)
+            scene.reflect->retire(gpu);
     }
 
     // Submitted work keeps its storage until it completes. Call only once no
@@ -103,7 +102,8 @@ struct DisplayTarget {
                 own.Destroy();
         if (scene.colour)
             scene.colour->picture.colour.texture.Destroy();
-        scene.reflect.destroy();
+        if (scene.reflect)
+            scene.reflect->destroy();
         scene.temporal.destroy();
     }
 };

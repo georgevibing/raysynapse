@@ -185,13 +185,15 @@ test('webgpu reflection views own all rebound handles and track profile and glas
   const transport=read('engine/device/webgpu/transport.cpp');
   const shared=read('engine/device/transport.cpp');
   assert.doesNotMatch(reflect,/BindGroupEntry\s*,\s*12|traceInputs/, 'no raw non-owning BindGroupEntry handles stored across frames');
-  assert.match(reflect,/wgpu::TextureView surface, position, upscaleHistory;/);
-  assert.match(reflect,/void bindTrace\(/);
+  // The trace is bound to the pictures that are lent for this frame. New ones fill its tables again.
+  assert.match(reflect,/void history\(const wgpu::TextureView& upscaled\) \{\s*trace\.release\(\);\s*upscaleHistory = upscaled;/);
+  assert.match(transport,/fsr \? upPart->resultView\(\) : past\.texture \? past\.view : noReflection\.view/);
+  assert.match(transport,/const auto& past = images\.history\[1 - images\.write\];/);
   assert.match(transport,/wgpu::Texture inputColor, inputReflection;/);
-  assert.match(transport,/view\.inputReflection\.Get\(\) != images\.reflect\.result\.Get\(\)/);
-  assert.match(transport,/if \(images\.reflect\.result\) \{\s*reflect\.history\(images\.reflect, images\.history\[0\]\.view, images\.history\[1\]\.view, false\);/);
+  assert.match(transport,/view\.inputReflection\.Get\(\) != images\.reflected\(\)\.Get\(\)/);
+  assert.match(transport,/images\.history = std::move\(pending\.history\);\s*if \(images\.reflect\) \{\s*images\.reflect->history\(\{\}\);/);
   assert.match(transport,/images\.colour->travel = \{\}; images\.colour->glassSeen = \{\};/);
-  assert.match(transport,/v\.history\[0\]\.texture \? v\.history\[0\] : noReflection/);
+  assert.match(transport,/upscaleHistory\.Get\(\) != view\.part->resultView\(\)\.Get\(\)\) \{\s*images\.reflect->history\(view\.part->resultView\(\)\);/);
   assert.match(transport,/temporalMirror = mirrorFrame && \(quality\.temporalScale != TemporalScale::off \|\| \(quality\.photometric && quality\.upscale\.has_value\(\)\)\)/);
   assert.match(shared,/input\.compositeSnapshot = [^;]*\|\| activeViews\.screenReflections \|\| upscaleClouds;/);
   assert.match(shared,/input\.spatialNeedsDepth = [^;]*activeViews\.screenReflections/);

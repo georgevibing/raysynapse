@@ -326,8 +326,8 @@ struct TransportPasses::State {
         }
 
         std::unique_ptr<ReflectionPass::Camera> makeReflection(State& state, bool reserveMirror) const {
-            return std::make_unique<ReflectionPass::Camera>(state.context, *state.reflections, scene.a,
-                                                            scene.b, history, reserveMirror);
+            return std::make_unique<ReflectionPass::Camera>(state.context, state.shared(), *state.reflections, scene.a.extent,
+                                                            reserveMirror);
         }
 
         bool supersampled() const noexcept {
@@ -633,10 +633,8 @@ struct TransportPasses::State {
             fog.create(shared(), {scenePass, sceneLayout, sceneBindings, samples}, 1 + unsigned(maxTargets),
                        quality.weather ? "weather-" : airPrefix, pages != nullptr, quality.fogTile, quality.fogSlices);
         if (quality.screenReflections)
-            reflections =
-                std::make_unique<ReflectionPass>(ctx, config, quality, clamp, emptyReflection.view,
-                                                 sceneBindings, sceneSets, sceneSlots, scenePass, depthType,
-                                                 depthUsage);
+            reflections = std::make_unique<ReflectionPass>(ctx, shared(), quality, emptyReflection.view, sceneBindings, sceneSets,
+                                                           sceneSlots, scenePass, depthType, depthUsage);
         if (quality.outputPass)
             mapping = std::make_unique<OutputPass>(ctx, config, quality, resolveBindings, reconstructs(),
                                                    quality.bloomPyramid || quality.focusBlur ? &shared() : nullptr);
@@ -1748,9 +1746,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         camera.reflection &&
         camera.reflection->prepare(*p.reflections, packet.camera, effects, frame, reflectionCut,
                                    packet.view.sampling == render::Sampling::temporal,
-                                   airPlan.work.ground, viewport, camera.write,
-                                   packet.mirror, previous ? previous : camera.history[1 - camera.write].view,
-                                   sceneSet, flight);
+                                   airPlan.work.ground, viewport, packet.mirror, sceneSet, flight);
     if (copy)
         camera.copy->prepare(sceneSet, camera.write, reflecting);
     const po::Overlays overlays(view, packet.outline.active(), packet.debug.active(), hud && !hud->empty(), effects.lastPass != nullptr);
@@ -2063,7 +2059,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             [](VkCommandBuffer, auto, auto) {}, capture, [&](VkCommandBuffer) { drawSky(true); });
         p.timing.pass("Trace reflections");
         steps(fo::reflections);
-        camera.reflection->encode(*p.reflections, cmd, camera.write, viewport);
+        auto& effect = *p.effectContext;
+        // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
+        const auto& before = previous ? upscale->feedback() : camera.history[1 - camera.write];
+        camera.reflection->encode(effect, *p.reflections, cmd,
+                                  {{effect.source(camera.scene.a)}, {effect.source(camera.scene.b)}, {effect.source(before)}}, camera.write);
     }
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1, &sceneSet, 0,
                             nullptr);

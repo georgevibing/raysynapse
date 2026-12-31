@@ -163,7 +163,7 @@ float4 planarHit(float3 origin,float3 n,float rough,float2 fragment,out float co
 // The longest indirect axis on either device is 65535 workgroups. Split
 // the append list into rows so the last 8x8 tile of a large target fits too.
 [[vk::binding(11,0)]] RWStructuredBuffer<Atomic<uint>> tiles : register(u1);
-[[vk::binding(0,1)]] RWStructuredBuffer<Atomic<uint>> arguments : register(u2);
+[[vk::binding(12,0)]] RWStructuredBuffer<Atomic<uint>> arguments : register(u2);
 static const uint rowLength=16384u;
 groupshared uint eligible[64];
 groupshared float4 sharedRay[64];

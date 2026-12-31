@@ -385,8 +385,8 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   assert.match(transport, /if \((\w+) && \1->lastVendorError != UpscaleReason::none\)\s*return Pending\{[^;]*?\1->lastVendorError,\s*\1->lastVendorDetail\}/);
   assert.match(transport, /upscale->policy\.refuse\(failedProvider, failure\.reason, failure\.detail\)/);
   assert.match(transport, /prepareVendor\(\*adapter,[^;]+input\.compositeSnapshot\)/);
-  assert.equal((transport.match(/prepareEffects\(choice\);/g) ?? []).length, 1);
-  assert.equal((transport.match(/= finish\(choice, |return finish\(choice, /g) ?? []).length, 2,
+  assert.equal((transport.match(/prepareEffects\(\);/g) ?? []).length, 1);
+  assert.equal((transport.match(/answer = finish\(unfinished\);|return finish\("Waiting /g) ?? []).length, 2,
     'prepareEffects must be shared by both vendor and built-in FSR paths without duplication');
   assert.equal((transport.match(/view\.reflectionHistory != view\.part->result\(\)/g) ?? []).length, 1,
     'reflection history rebinding must exist in one shared block');

@@ -1,66 +1,59 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "graphics.hpp"
+#include "../passes/reflection-trace.hpp"
 #include "../transport.hpp"
+#include "effects.hpp"
 
 namespace engine::gpu::vk {
-// Capture the front surfaces into the ordinary scene attachments. Trace against
-// the previous resolved colour and distance before lighting the current view.
+// The part of the reflections that draws with the programs of the scene. The front surfaces go into the ordinary scene
+// attachments, and a mirrored camera into its own. ../passes/reflection-trace.hpp follows the rays before the current
+// view is lit.
 class ReflectionPass {
   public:
+    using Trace = passes::reflection::TracePass<EffectContext>;
     static constexpr unsigned flights = Context::maxFlights;
-    ReflectionPass(Context&, const Config&, const Quality&, VkSampler clamp, VkImageView empty,
-                   VkDescriptorSetLayout sceneBindings, std::span<const VkDescriptorSet, flights> scenes,
-                   std::span<const Slot> slots, VkRenderPass, VkFormat depthType,
-                   VkImageUsageFlags depthUsage);
+    ReflectionPass(Context&, EffectContext&, const Quality&, VkImageView empty, VkDescriptorSetLayout sceneBindings,
+                   std::span<const VkDescriptorSet, flights> scenes, std::span<const Slot> slots, VkRenderPass,
+                   VkFormat depthType, VkImageUsageFlags depthUsage);
     std::array<VkDescriptorSet, flights> surfaceSets{}, mirrorSets{};
     [[nodiscard]] VkDeviceSize mirrorBytes(unsigned width, unsigned height) const noexcept;
 
     class Camera {
       public:
-        Camera(Context&, const ReflectionPass&, const Image& surface, const Image& position,
-               const std::array<Image, 2>& history, bool reserveMirror);
-        ~Camera();
-        [[nodiscard]] bool hasMirror() const noexcept { return bool(mirror); }
-        bool prepare(ReflectionPass&, const render::Perspective&, const Effects&, detail::Constants&,
-                     bool cut, bool accumulating, bool wet, VkExtent2D viewport, unsigned write, const detail::Mirror&,
-                     VkImageView history, VkDescriptorSet sceneSet, unsigned flight = 0);
-        [[nodiscard]] VkImageView reflected() const noexcept { return result.view; }
-        [[nodiscard]] bool reusesHistory() const noexcept { return usable; }
+        Camera(Context&, EffectContext&, const ReflectionPass&, VkExtent2D, bool reserveMirror);
+        [[nodiscard]] bool hasMirror() const noexcept { return radiance.view; }
+        bool prepare(ReflectionPass&, const render::Perspective&, const Effects&, detail::Constants&, bool cut, bool accumulating,
+                     bool wet, VkExtent2D viewport, const detail::Mirror&, VkDescriptorSet sceneSet, unsigned flight);
+        [[nodiscard]] VkImageView reflected() const noexcept { return view.result.view; }
+        [[nodiscard]] bool reusesHistory() const noexcept { return attempt.usable; }
         void beginMirror(const ReflectionPass&, VkCommandBuffer, const detail::Mirror&) const;
-        void encode(const ReflectionPass&, VkCommandBuffer, unsigned write, VkExtent2D viewport) const;
-        void submitted() noexcept;
+        // With the front surfaces and the picture before.
+        void encode(EffectContext&, const ReflectionPass&, VkCommandBuffer, Trace::Loans, unsigned write);
+        void submitted() noexcept { Trace::submitted(view, attempt); }
 
       private:
-        struct Pyramid;
-        struct VirtualView;
-        Image result;
-        Buffer tiles, arguments;
-        std::unique_ptr<Pyramid> previous;
-        std::unique_ptr<VirtualView> mirror;
-        VkImageView fallback{};
-        Pool pool;
-        VkDescriptorSet request{};
-        std::array<VkDescriptorSet, 2> trace{};
-        detail::ReflectionHistory accepted, pending;
-        bool usable = false;
+        Trace::View view;
+        // Of a mirrored camera. It is clipped to the selected plane. Reduced tiers can use a smaller viewport.
+        Image radiance, motion, depth;
+        Framebuffer frame;
+        // Of the frame that is being recorded.
+        passes::reflection::Trace attempt;
+        detail::ReflectionConstants constants{};
+        bool planar = false;
     };
 
   private:
     VkDevice device;
-    VkSampler linear;
     VkImageView blank;
     VkRenderPass scenePass;
     VkFormat depthFormat;
     VkSampleCountFlagBits samples;
     VkImageUsageFlags depthUsage;
-    bool reversed, mirrored;
-    std::array<Buffer, flights> surfaceFrame, constants, mirrorFrame;
+    bool reversed, mirrored, resolves;
+    std::array<Buffer, flights> surfaceFrame, mirrorFrame;
     Pool pool;
     std::array<std::vector<VkCopyDescriptorSet>, flights> copies;
-    SetLayout pyramidBindings, traceBindings, arguments, historyBindings;
-    Layout pyramidLayout, traceLayout, tileLayout, historyLayout;
-    Program first, reduce, reset, classify, trace, resolve;
+    Trace trace;
 };
 } // namespace engine::gpu::vk

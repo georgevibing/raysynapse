@@ -1245,11 +1245,9 @@ struct Pipeline::Impl {
     std::array<glm::vec3, 4> skyAround{}; // Light from all around in Quality::environment, for drops.
     // A view owns its result across frames. Each camera program samples the same descriptor.
     d3d12::ReflectionPass reflect;
-    struct WindowReflection {
-        d3d12::Resource pyramid, range, result;
-        d3d12::MirrorTargets mirror;
-    };
-    WindowReflection windowReflection; // Empty while the profile has no reflections.
+    d3d12::ReflectionView windowReflection; // Empty while the profile has no reflections.
+    // Of the window at slot zero, then of the targets.
+    d3d12::ReflectionView& reflectionView(unsigned slot) { return slot ? views->targets.at(slot - 1).reflection : windowReflection; }
     bool mirrors = false, temporalMirror = false;
     bool upscalePrepared = false; // Optional history allocations may be refused without losing the frame.
     passes::temporal::SampleSwitch sampleSwitch;
@@ -1392,8 +1390,7 @@ struct Pipeline::Impl {
             mirrors = !quality.reflectionPlanes.empty() &&
                       quality.reflectionTechnique == ReflectionTechnique::automatic;
             temporalMirror = mirrors && (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value()));
-            reflect.create(context, config.shaderDirectory, OutputPass::SLOTS, quality.sceneSamples, mirrors,
-                           temporalMirror, quality.weather);
+            reflect.create(shared(), {quality.sceneSamples, temporalMirror, quality.weather});
         }
         if (quality.sky) {
             skyMaps = firstMaterial;
@@ -1802,11 +1799,10 @@ struct Pipeline::Impl {
                                                       table.cpu(set.srv + POST_INPUTS + 3 * i + slot));
             }
         }
-        if (auto* image = offscreen ? offscreen->reflection.Get() : windowReflection.result.Get(); reflectBase && image) {
-            context.gpu->CreateShaderResourceView(image, nullptr, table.cpu(reflectBase));
-            const auto& mirror = offscreen ? offscreen->mirror : windowReflection.mirror;
-            if (mirror.motion && mirror.motion->GetDesc().SampleDesc.Count == 1)
-                context.gpu->CreateShaderResourceView(mirror.motion.Get(), nullptr, table.cpu(reflectBase + 1));
+        if (const auto& view = offscreen ? offscreen->reflection : windowReflection; reflectBase && view.trace) {
+            context.gpu->CreateShaderResourceView(view.trace.result.resource.Get(), nullptr, table.cpu(reflectBase));
+            if (view.motion && view.motion->GetDesc().SampleDesc.Count == 1)
+                context.gpu->CreateShaderResourceView(view.motion.Get(), nullptr, table.cpu(reflectBase + 1));
         } else if (reflectBase) {
             // The view profile has no reflections. Never leave a descriptor of a released image.
             D3D12_SHADER_RESOURCE_VIEW_DESC none{};
@@ -2014,44 +2010,14 @@ struct Pipeline::Impl {
         pair.allocationBytes = 2 * context.gpu->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
         return pair;
     }
-    WindowReflection reflectWindow(unsigned w, unsigned h, UINT64 reserved = 0) {
-        using namespace d3d12;
-        WindowReflection next;
+    d3d12::ReflectionView reflectWindow(unsigned w, unsigned h, UINT64 reserved = 0) {
         if (!profile.screenReflections)
-            return next;
-        next.pyramid = ReflectionPass::image(context, w, h);
-        next.range = ReflectionPass::image(context, w, h);
-        next.result = ReflectionPass::result(context, w, h);
-        next.mirror.prepareTrace(context, w, h);
+            return {};
+        d3d12::ReflectionView next(shared(), reflect, w, h);
         if (mirrors)
-            next.mirror.prepare(context, w, h, primary.profile.sceneSamples, reverse,
-                                localHeadroom(reserved).value_or(passes::temporal::targetBudget), temporalMirror);
+            next.addMirror(context, shared(), reflect, w, h, primary.profile.sceneSamples, reverse,
+                           localHeadroom(reserved).value_or(passes::temporal::targetBudget), temporalMirror);
         return next;
-    }
-    // At a view's edit boundary, after its preceding submission has finished.
-    // Both previous slots alias sharp for SR: tracing finishes before encode
-    // overwrites it. Restoring stock history reinstalls the ordinary pair.
-    void reflectionViews(unsigned slot, unsigned w, unsigned h, ID3D12Resource* sharp = nullptr) {
-        using namespace d3d12;
-        if (!profile.screenReflections)
-            return;
-        auto* const target = slot ? &views->targets.at(slot - 1) : nullptr;
-        const auto& owner = lazyRaster() ? *raster : primary;
-        auto* history0 = sharp ? sharp : surface(owner, HISTORY0, target).Get();
-        auto* history1 = sharp ? sharp : surface(owner, HISTORY1, target).Get();
-        const auto& pyramid = target ? target->pyramid : windowReflection.pyramid;
-        const auto& range = target ? target->depthRange : windowReflection.range;
-        const auto& result = target ? target->reflection : windowReflection.result;
-        if (!history0 || !history1 || !pyramid || !range || !result)
-            return;
-        reflect.views(context, slot, *history0, *history1, *pyramid.Get(), *range.Get(),
-                      *surface(owner, HDR, target).Get(), *surface(owner, MOTION, target).Get(), *result.Get(),
-                      target ? target->mirror : windowReflection.mirror, w, h);
-    }
-    // Call with the queue drained.
-    void adoptReflection(WindowReflection&& next, unsigned w, unsigned h) {
-        windowReflection = std::move(next);
-        reflectionViews(0, w, h);
     }
     // Every committed buffer is rounded up, and a binding holds at most 128 MiB.
     static std::vector<std::uint64_t> shareHistory(std::span<const RenderTarget> shapes, std::uint64_t room, TemporalHistory tier) {
@@ -2063,13 +2029,8 @@ struct Pipeline::Impl {
     void furnish(std::vector<d3d12::TargetView>& next, std::span<const uint8_t> stock = {}) {
         using namespace d3d12;
         if (profile.screenReflections)
-            for (auto& view : next) {
-                const auto w = view.shape.width, h = view.shape.height;
-                view.pyramid = ReflectionPass::image(context, w, h);
-                view.depthRange = ReflectionPass::image(context, w, h);
-                view.reflection = ReflectionPass::result(context, w, h);
-                view.mirror.prepareTrace(context, w, h);
-            }
+            for (auto& view : next)
+                view.reflection = ReflectionView(shared(), reflect, view.shape.width, view.shape.height);
         UINT64 remaining = passes::temporal::targetBudget;
         for (const auto& view : next)
             remaining -= std::min(view.imageBytes, remaining);
@@ -2101,20 +2062,11 @@ struct Pipeline::Impl {
         // Earlier views get first choice of the remaining room for optional mirror attachments.
         if (mirrors && profile.screenReflections)
             for (auto& view : next) {
-                const auto used = view.mirror.prepare(context, view.shape.width, view.shape.height,
-                                                      primary.profile.sceneSamples, reverse, remaining, temporalMirror);
+                const auto used = view.reflection.addMirror(context, shared(), reflect, view.shape.width, view.shape.height,
+                                                            primary.profile.sceneSamples, reverse, remaining, temporalMirror);
                 view.imageBytes += used;
                 remaining -= used;
             }
-    }
-    void reflectTargets() {
-        using namespace d3d12;
-        if (!views || !profile.screenReflections)
-            return;
-        for (UINT i = 0; i < views->targets.size(); ++i) {
-            const auto& t = views->targets[i];
-            reflectionViews(1 + i, t.shape.width, t.shape.height);
-        }
     }
     // Replace what `next` keeps differently. The images and pictures of every view stay. Everything
     // new exists before the queue is drained, so a failure keeps the old profile drawing.
@@ -2158,7 +2110,7 @@ struct Pipeline::Impl {
             }
             context.drain();
             temporal = std::move(history);
-            adoptReflection(std::move(reflection), width, height);
+            windowReflection = std::move(reflection);
             postViews(lazyRaster() ? *raster : primary, heap);
             if (sets && sets->budget.active())
                 postViews(lazyRaster() ? *raster : primary, sets->budget.active()->heap);
@@ -2166,13 +2118,9 @@ struct Pipeline::Impl {
                 auto& target = views->targets[i];
                 target.temporal = std::move(parts[i].temporal);
                 target.reflection = std::move(parts[i].reflection);
-                target.depthRange = std::move(parts[i].depthRange);
-                target.pyramid = std::move(parts[i].pyramid);
-                target.mirror = std::move(parts[i].mirror);
                 target.imageBytes = parts[i].imageBytes;
                 postViews(primary, target.heap, &target);
             }
-            reflectTargets();
         } catch (...) {
             profile = old;
             throw;
@@ -2209,6 +2157,7 @@ struct Pipeline::Impl {
         if (!stockBytes(slot)) return true;
         if (!context.finished(viewFence(slot))) return false;
         const auto old = stockBytes(slot);
+        reflectionView(slot).trace.unbind(); // Its tables hold the pictures.
         if (stockDetail(slot).bytes && slot < upscales.size()) upscales[slot].policy.gaveUp();
         stockImage(slot, 0).Reset(); stockImage(slot, 1).Reset(); stockDetail(slot) = {};
         stockColorBytes(slot) = 0;
@@ -2278,7 +2227,7 @@ struct Pipeline::Impl {
             postViews(*raster, heap);
             if (sets && sets->budget.active()) postViews(*raster, sets->budget.active()->heap);
         }
-        reflectionViews(slot, size.width, size.height);
+        reflectionView(slot).trace.release(); // At a view's edit boundary, after its preceding submission.
         return {};
     }
     static mx::Attachment attachmentShape(const d3d12::Resource& image) {
@@ -2338,6 +2287,7 @@ struct Pipeline::Impl {
                 context.diagnostics();
                 next->window = std::move(images);
                 windowViews(*next);
+                windowReflection.trace.unbind(); // It read the old images.
                 raster->window = {};
             } catch (const DeviceLost&) { throw; }
               catch (const std::bad_alloc&) {
@@ -2428,6 +2378,7 @@ struct Pipeline::Impl {
         display.resize(context, rtvs, w, h, &hint);
         temporal = std::move(history);
         rendered = false;
+        windowReflection.trace.unbind(); // It read the old images.
         if (lazyRaster()) {
             primary.window = {};
             alternate->window = {};
@@ -2441,7 +2392,7 @@ struct Pipeline::Impl {
         }
         if (profile.screenReflections) {
             windowReflection = {}; // Make room first, as for the images above.
-            adoptReflection(reflectWindow(w, h, planned), w, h);
+            windowReflection = reflectWindow(w, h, planned);
         }
         windowViews(lazyRaster() ? *raster : primary);
         // Adopt after display.resize; retain the explicit drain because Display::resize only drains
@@ -2572,7 +2523,6 @@ struct Pipeline::Impl {
         releaseTargets();
         v.targets = std::move(next);
         v.drawn = std::move(drawn);
-        reflectTargets();
         for (UINT i = 0; i < maxTargets; ++i)
             overlay->pass.setFeed(context, i,
                                   i < v.targets.size() ? v.targets[i].images[TargetView::COLOR].Get() : nullptr);
@@ -2993,7 +2943,7 @@ struct Pipeline::Impl {
         const bool reflectionCut = passes::reflection::cut(packet.effectCut, fsr, packet.view.reset);
         const bool preparedTrace = reflect.ready() && profile.screenReflections;
         const auto trace = preparedTrace
-            ? passes::reflection::prepare(reflect.history(outputSlot), detail::reflectionStrength(effects),
+            ? passes::reflection::prepare(reflectionView(outputSlot).trace.past, detail::reflectionStrength(effects),
                                           packet.camera, frame.reserved[1].x, {viewWidth, viewHeight},
                                           reflectionCut, packet.mirror)
             : passes::reflection::Trace{};
@@ -3598,9 +3548,10 @@ struct Pipeline::Impl {
             cameraWork.stored(cameraInputs(), mx::Producer::visibility);
         });
         if (reflecting) {
-            const auto& previous = reflect.history(outputSlot);
+            auto& kept = reflectionView(outputSlot);
+            const auto& previous = kept.trace.past;
             auto cfg = trace.constants(previous, packet.camera, effects.screenReflections, {packet.temporal.width, packet.temporal.height},
-                                       ReflectionPass::levels(viewWidth, viewHeight), accumulate, wetted);
+                                       kept.trace.before.levels, accumulate, wetted);
             const auto capture = [&](auto&, std::span<const unsigned> visible, mr::Capture how) {
                 const bool mirror = how == mr::Capture::mirrored, after = how == mr::Capture::behind;
                 // What the plane cuts must not leave its depth, or it hides the reflection behind it.
@@ -3622,29 +3573,33 @@ struct Pipeline::Impl {
                                            effects.jointFiltering ? &states.integrated.value() : nullptr);
                 });
             };
-            auto& targetMirror = offscreen ? offscreen->mirror : windowReflection.mirror;
             const bool mirrorActive = packet.mirror.index != UINT32_MAX;
             std::optional<detail::Constants> mirrored;
             if (mirrorActive) {
-                if (!targetMirror.radiance)
+                if (!kept.radiance)
                     throw std::logic_error("Missing reflection plane target");
                 detail::mirrorTrace(cfg, packet.mirror, frame,
                                     effects.reflections);
                 mirrored = detail::mirrorConstants(frame, packet.mirror, previous.source, reflectionCut);
             }
             steps(fo::surfaces);
-            const auto address =
-                reflect.upload(outputSlot, flightIndex, cfg, frame,
-                               mirrored ? &*mirrored : nullptr);
+            const auto given = [&](EffectContext::Block& block, const detail::Constants& values) {
+                return effectContext->write(block, std::as_bytes(std::span(&values, 1)), false);
+            };
+            const auto at = [](const EffectContext::Source& block) { return block.resource->GetGPUVirtualAddress() + block.offset; };
+            auto plain = frame;
+            plain.occlusion.y = -1;
+            const auto ownCamera = given(kept.surfaces, plain);
+            const auto reflectedCamera = mirrored ? given(kept.mirrored, *mirrored) : EffectContext::Source{};
             const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
                 {.points = points, .split = true, .covers = mr::separateDepth(bool(states.paged), inspect, effects.jointFiltering)},
                 [&](mr::Target target, const auto& emit, const auto&) {
                     if (target == mr::Target::mirror) {
                         const TimedPass pass(list, "Mirrored view");
                         viewport(list, packet.mirror.size.x, packet.mirror.size.y);
-                        targetMirror.begin(list, reverse);
+                        kept.begin(list, reverse);
                         emit(list);
-                        targetMirror.end(list);
+                        kept.end(list);
                         return viewport(list, packet.temporal.width, packet.temporal.height);
                     }
                     const TimedPass pass(list, "Reflection surfaces");
@@ -3653,37 +3608,35 @@ struct Pipeline::Impl {
                     finish(HDR);
                 },
                 [&](auto&, mr::Target target) {
-                    list.SetGraphicsRootConstantBufferView(FRAME, address + (target == mr::Target::mirror ? ReflectionPass::STRIDE : 256));
+                    list.SetGraphicsRootConstantBufferView(FRAME, at(target == mr::Target::mirror ? reflectedCamera : ownCamera));
                 },
                 [&](auto&, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthFirst(ids, true, false, ahead); }, capture,
                 [&](auto&) {
                     if (pictured)
-                        drawSky(address + ReflectionPass::STRIDE, true);
+                        drawSky(at(reflectedCamera), true);
                 });
             if (made != mx::Producer::none)
                 cameraWork.stored(cameraInputs(), made);
-            TimedPass follow(list, "Trace reflections");
             steps(fo::reflections);
-            auto& output = offscreen ? offscreen->reflection : windowReflection.result;
-            auto& prefiltered = offscreen ? offscreen->pyramid : windowReflection.pyramid;
-            auto& bounds = offscreen ? offscreen->depthRange : windowReflection.range;
-            auto& previousReflection = fsr ? *upPart->result() : *surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get();
-            if (fsr)
-                transition(list, previousReflection, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ);
-            reflect.computeTrace(list, outputSlot, 1 - historyWrite, address,
-                                 *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
-                                 previousReflection, *output.Get(),
-                                 *prefiltered.Get(), *bounds.Get(), targetMirror, cfg);
-            if (fsr)
-                transition(list, previousReflection, READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            follow.end();
+            {
+                // The picture before this one. FSR writes it only after the trace has read it.
+                constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                const auto lent = [](const Resource& image) { return EffectContext::Lent{{image}, READ, READ | compute}; };
+                ReflectionPass::Loans loans{
+                    lent(surface(*raster, HDR, offscreen)), lent(surface(*raster, MOTION, offscreen)),
+                    fsr ? EffectContext::Lent{{upPart->result()}, compute, compute} : lent(surface(*raster, HISTORY0 + 1 - historyWrite, offscreen))};
+                if (mirrorActive)
+                    loans.mirror = {{{kept.radiance}, compute, compute}, {{kept.motion}, DRAWING, compute}, reflectedCamera, {}};
+                EffectContext::Recorder recorder(list, *effectContext);
+                reflect.record(*effectContext, recorder, kept.trace, loans, cfg, historyWrite);
+            }
             list.SetDescriptorHeaps(1, heaps);
             list.SetGraphicsRootConstantBufferView(FRAME, base);
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(around));
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
             list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
             if (packet.mirror.moving)
-                transition(list, *targetMirror.motion.Get(), DRAWING, READ);
+                transition(list, *kept.motion.Get(), DRAWING, READ);
             list.SetGraphicsRootDescriptorTable(states.reflectTable + 1,
                                                 active.gpu(packet.mirror.moving ? reflectBase + 1 : RESERVED));
             if (shadowDepth)
@@ -4066,10 +4019,8 @@ struct Pipeline::Impl {
                                                      [&](auto rect) { upPart->reactive(list, base, rect); });
                         });
         finish(HDR);
-        if (packet.mirror.moving) {
-            auto& targetMirror = offscreen ? offscreen->mirror : windowReflection.mirror;
-            transition(list, *targetMirror.motion.Get(), READ, DRAWING);
-        }
+        if (packet.mirror.moving)
+            transition(list, *reflectionView(outputSlot).motion.Get(), READ, DRAWING);
         if (mixed.ambient == mx::Occlusion::next)
             drawOcclusion();
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -4410,7 +4361,7 @@ struct Pipeline::Impl {
             throw;
         }
         if (preparedTrace)
-            trace.submitted(reflect.history(outputSlot));
+            reflect.submitted(reflectionView(outputSlot).trace, trace);
         if (!delivery.presents()) {
 #ifdef ENGINE_STUDIO_BENCHMARK
             measureTarget(slot.serial, false);
@@ -4566,7 +4517,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
               offscreen(index ? &p.views->targets.at(index - 1) : nullptr),
               color(Impl::surface(*p.raster, d3d12::HDR, offscreen)), motion(Impl::surface(*p.raster, d3d12::MOTION, offscreen)),
               depth(offscreen ? offscreen->images[d3d12::TargetView::DEPTH] : p.raster->window.depth),
-              reflection(offscreen ? offscreen->reflection : p.windowReflection.result) {}
+              reflection(p.reflectionView(index).trace.result.resource) {}
 
         void releaseUpscaleInputs() {
             view.reflectionHistory = nullptr;
@@ -4675,15 +4626,14 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
         std::optional<std::uint64_t> headroom() override { return p.localHeadroom(); }
 
         // Once per attachment generation, after every reader of the old descriptors has finished.
-        void prepareEffects(const upscaling::Choice& choice) {
+        void prepareEffects() {
             if (p.profile.screenReflections && view.reflectionHistory != view.part->result()) {
-                // ReflectionPass owns one descriptor table per view, shared by its flights.
-                // Retain the last picture until every reader of the old table has finished.
+                // The trace holds the picture that it read. Retain it until every reader has finished.
                 if (!p.context.finished(p.viewFence(slot))) {
                     status.state = Status::State::preparing;
                     waiting = "Waiting for the previous view before preparing reflection history";
                 } else {
-                    p.reflectionViews(slot, choice.output.width, choice.output.height, view.part->result());
+                    p.reflectionView(slot).trace.release();
                     if (offscreen) p.postViews(*p.raster, offscreen->heap, offscreen);
                     else {
                         p.postViews(*p.raster, p.heap);
@@ -4730,8 +4680,8 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                 }
             }
         }
-        Answer finish(const upscaling::Choice& choice, const char* unfinished) {
-            if (status.state == Status::State::ready) prepareEffects(choice);
+        Answer finish(const char* unfinished) {
+            if (status.state == Status::State::ready) prepareEffects();
             switch (status.state) {
             case Status::State::ready: return {};
             case Status::State::failed: return {Answer::State::refused, status.reason, status.detail};
@@ -4747,7 +4697,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             status = view.part->status();
             if (status.state == Status::State::ready && (status.render != choice.render || status.output != choice.output))
                 status.state = Status::State::preparing;
-            return finish(choice, "Waiting for the previous view before preparing FSR");
+            return finish("Waiting for the previous view before preparing FSR");
         }
         // Resolve the requested provider before the scene chooses its viewport.
         // AMD can name its implementation only after creating this view's context.
@@ -4781,7 +4731,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             vendors.memoryLimit(upscaling::combinedBudget - std::min(upscaling::combinedBudget, nonVendorAfter));
             const auto* selected = view.part->vendorSelection();
             if (status.state == Status::State::ready && !selected) status.state = Status::State::preparing;
-            auto answer = finish(choice, unfinished);
+            auto answer = finish(unfinished);
             if (answer.state == Answer::State::ready) {
                 view.policy.provided(nvidia ? 0 : 1, selected->provider, selected->version);
                 choice.active = selected->provider; choice.providerPending = false; choice.draw = true;
@@ -4944,10 +4894,10 @@ bool Pipeline::prepareDetail(unsigned target) {
 }
 bool Pipeline::mirrorAvailable(unsigned target) const noexcept {
     if (target == UINT32_MAX)
-        return impl_->windowReflection.mirror.radiance != nullptr;
+        return impl_->windowReflection.radiance != nullptr;
     const auto& configured = impl_->views;
     return configured && target < configured->targets.size() &&
-           configured->targets[target].mirror.radiance != nullptr;
+           configured->targets[target].reflection.radiance != nullptr;
 }
 std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     const auto& configured = impl_->views;

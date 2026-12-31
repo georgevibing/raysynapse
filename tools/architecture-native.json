@@ -255,15 +255,8 @@
     "Rays::indexAddress": "GetGPUVirtualAddress"
   },
   "engine/device/d3d12/reflections.hpp": {
-    "MirrorTargets::begin": "ClearDepthStencilView ClearRenderTargetView*2 OMSetRenderTargets",
-    "MirrorTargets::prepare": "CreateDepthStencilView CreateRenderTargetView*2 GetResourceAllocationInfo*4",
-    "ReflectionPass::barrier": "ResourceBarrier",
-    "ReflectionPass::computeTrace": "Dispatch*4 ExecuteIndirect GetGPUVirtualAddress*3 ResourceBarrier*4 SetComputeRootConstantBufferView*2 SetComputeRootDescriptorTable*3 SetComputeRootSignature*4 SetComputeRootUnorderedAccessView*5 SetDescriptorHeaps SetPipelineState*5",
-    "ReflectionPass::create": "CreateCommandSignature",
-    "ReflectionPass::pyramidViews": "CreateShaderResourceView*2",
-    "ReflectionPass::uav": "CreateUnorderedAccessView",
-    "ReflectionPass::upload": "GetGPUVirtualAddress",
-    "ReflectionPass::views": "CreateShaderResourceView*11"
+    "ReflectionView::addMirror": "CreateDepthStencilView CreateRenderTargetView*2 GetResourceAllocationInfo",
+    "ReflectionView::begin": "ClearDepthStencilView ClearRenderTargetView*2 OMSetRenderTargets"
   },
   "engine/device/d3d12/rhi.cpp": {
     "Adapter::Impl::Impl": "CheckFeatureSupport*2 Close CreateCommandAllocator CreateCommandList CreateCommandQueue CreateDXGIFactory2 CreateFence D3D12CreateDevice EnumAdapterByGpuPreference GetDesc1",
@@ -339,7 +332,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*21 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*13 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*22 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*13 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reserveLight": "CopyBufferRegion GetDesc",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
@@ -682,10 +675,8 @@
   },
   "engine/device/vulkan/reflection.cpp": {
     "ReflectionPass::Camera::beginMirror": "vkCmdSetScissor vkCmdSetViewport",
-    "ReflectionPass::Camera::encode": "vkCmdBindDescriptorSets*2 vkCmdBindPipeline*3 vkCmdDispatch*2 vkCmdDispatchIndirect vkCmdPipelineBarrier*3",
-    "ReflectionPass::Camera::prepare": "vkUpdateDescriptorSets",
-    "mip": "ref.vkCreateImageView",
-    "transition": "vkCmdPipelineBarrier"
+    "ReflectionPass::Camera::encode": "vkCmdPipelineBarrier",
+    "ReflectionPass::Camera::prepare": "vkUpdateDescriptorSets"
   },
   "engine/device/vulkan/resources.cpp": {
     "Buffer::Buffer": "vkBindBufferMemory vkCreateBuffer vkFreeMemory vkGetBufferMemoryRequirements vkMapMemory*2",
@@ -967,14 +958,7 @@
     "PictureSet::paint": "WriteTexture"
   },
   "engine/device/webgpu/reflections.hpp": {
-    "ReflectionImages::destroy": "Destroy*7",
-    "ReflectionLevels::destroy": "Destroy*2",
-    "ReflectionPass::bindTrace": "CreateBindGroup*2 CreateView*5",
-    "ReflectionPass::create": "CreateBindGroupLayout*4 CreateBuffer CreateComputePipeline*6 CreatePipelineLayout*4 CreateSampler",
-    "ReflectionPass::history": "CreateBindGroup CreateView*2",
-    "ReflectionPass::images": "CreateBindGroup*2 CreateBuffer*2 CreateTexture*2 CreateView*2",
-    "ReflectionPass::prepare": "CreateBindGroup CreateTexture*2 CreateView*2",
-    "ReflectionPass::reflect": "DispatchWorkgroups*4 DispatchWorkgroupsIndirect End SetBindGroup*8 SetPipeline*5 WriteBuffer"
+    "ReflectionImages::destroy": "Destroy"
   },
   "engine/device/webgpu/retirement.js": {
     "begin": "pushErrorScope",

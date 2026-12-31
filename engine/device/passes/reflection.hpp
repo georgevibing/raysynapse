@@ -56,48 +56,4 @@ struct Trace {
     return attempt;
 }
 
-enum class Chain { mirror, previous };
-
-// The steps of one trace, in the order of every device. A chain without levels
-// is left out, as is the mirror's own history.
-struct Steps {
-    bool resolve = false;
-    unsigned mirror = 0, previous = 0; // Levels to reduce.
-};
-
-// The device records the commands of a step and what the next one waits for:
-//   reset()               one group empties the tiles and their dispatch
-//   resolve()             this frame's mirror goes into its history
-//   reduce(chain, level)  one level of a mirror or of the picture before
-//   filtered(chain)       all its levels can be read
-//   classify()            finds the tiles with something to trace
-//   trace()               as many groups as classify() asked for
-template<class Device>
-void record(const Steps& steps, Device&& device) {
-    const auto filter = [&](Chain chain, unsigned levels) {
-        for (unsigned level = 0; level < levels; ++level)
-            device.reduce(chain, level);
-        if (levels)
-            device.filtered(chain);
-    };
-    device.reset();
-    if (steps.resolve)
-        device.resolve();
-    filter(Chain::mirror, steps.mirror);
-    device.classify();
-    filter(Chain::previous, steps.previous);
-    device.trace();
-}
-
-// The commands above, each a callable of its own.
-template<class Reset, class Resolve, class Reduce, class Filtered, class Classify, class Trace>
-struct Commands {
-    Reset reset;
-    Resolve resolve;
-    Reduce reduce;
-    Filtered filtered;
-    Classify classify;
-    Trace trace;
-};
-
 } // namespace engine::gpu::passes::reflection

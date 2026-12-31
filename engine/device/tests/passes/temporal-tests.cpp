@@ -6,6 +6,9 @@
 #include "../../passes/fog.hpp"
 #include "../../passes/occlusion.hpp"
 #include "../../passes/view-constants.hpp"
+#include "../../passes/reflection-trace.hpp"
+#include "recorded.hpp"
+#include <algorithm>
 #include <cstdio>
 
 namespace {
@@ -440,10 +443,163 @@ void stockResolve() {
     check(ask(true, true, false, none, true, false) == Answer{true, true}, "A view without temporal samples drew a smaller scene");
     check(ask(false, true, false, none, false, false) == Answer{false, false}, "The stock rule changed the size of another route");
 }
+
+// The reflections of one view as an adapter records them.
+struct TraceView {
+    using Recorded = engine::gpu::test::Recorded;
+    using Pass = engine::gpu::passes::reflection::TracePass<Recorded>;
+    enum Loan { surface = -1, position = -2, past = -3, light = -5, motion = -6, camera = -7 }; // The past has two images.
+    Recorded gpu;
+    Pass pass;
+    Pass::View view;
+    Recorded::Recorder recorder{gpu};
+    engine::gpu::rhi::Extent size{};
+    unsigned turn = 0;
+
+    TraceView(engine::gpu::rhi::Extent extent, const Pass::Kind& kind) : size(extent) {
+        pass.create(gpu, kind);
+        check(pass.ready() && !gpu.alive(), "Reflections without a view take memory");
+        view = pass.view(gpu, size);
+    }
+    // Returns the programs in their order.
+    // With `joined` the front surfaces lie below the mirrored view in the same images.
+    std::string draw(bool mirrored, bool sent = true, bool joined = false) {
+        const auto first = recorder.work.size();
+        const auto attempt = engine::gpu::passes::reflection::prepare(view.past, 1, {}, 1, {size.width, size.height}, false, {});
+        auto values = attempt.constants(view.past, {}, {}, {size.width, size.height}, view.before.levels, true, false);
+        Pass::Loans in{{{surface}}, {{position}}, {{past - int(1 - turn)}}};
+        if (mirrored)
+            in.mirror = {{{light}}, {{motion}}, {camera}, {}}, values.mirror.w = 1;
+        if (joined)
+            in.surface = {{light}}, in.position = {{motion}}, in.mirror->crop = Recorded::Source{surface};
+        pass.record(gpu, recorder, view, in, values, turn);
+        recorder.done();
+        if (sent) {
+            pass.submitted(view, attempt);
+            turn = 1 - turn;
+            gpu.next();
+        } else
+            gpu.abandon();
+        std::string steps;
+        for (auto i = first; i < recorder.work.size(); ++i)
+            if (recorder.work[i].kernel != "zero")
+                steps += (steps.empty() ? "" : " ") + recorder.work[i].kernel;
+        return steps;
+    }
+    // The last step of this program, counted from the end.
+    [[nodiscard]] const Recorded::Recorder::Work& last(std::string_view program, unsigned back = 0) const {
+        for (auto i = recorder.work.size(); i--;)
+            if (recorder.work[i].kernel == program && !back--)
+                return recorder.work[i];
+        throw std::runtime_error("A step is missing");
+    }
+};
+
+void traces() {
+    using Groups = engine::gpu::rhi::Groups;
+    const auto same = [](const Groups& a, const Groups& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+    const std::string reset = "reflect-reset", halve = " reflect-first reflect-reduce reflect-reduce reflect-reduce reflect-reduce reflect-reduce";
+    {
+        // A cold view has no picture to halve. Later ones halve it after they know which tiles need it.
+        TraceView plain({307, 209}, {});
+        check(plain.view.before.levels == 6 && plain.view.before.size == engine::gpu::rhi::Extent{154, 105}, "Another pyramid");
+        check(plain.draw(false) == reset + " reflect-classify reflect-trace", "A cold trace halves what is not there");
+        const auto steps = reset + " reflect-classify" + halve + " reflect-trace";
+        check(plain.draw(false) == steps, "Wrong order of a trace");
+        check(plain.last("reflect-trace").counts && same(plain.last("reflect-classify").groups, {39, 27, 1}), "The tiles do not decide how much is traced");
+        check(same(plain.last("reflect-first").groups, {20, 14, 1}) && same(plain.last("reflect-reduce").groups, {1, 1, 1}) &&
+                  same(plain.last("reflect-reduce", 4).groups, {10, 7, 1}), "A level is not covered, or has more groups than it needs");
+        check(plain.last("reflect-first").reads[0] == TraceView::past && plain.last("reflect-trace").reads[2] == TraceView::past,
+              "The trace reads another picture than the one before");
+        // The two histories take turns, so each table is filled once for each frame in flight.
+        for (unsigned i = 0; i < 6; ++i)
+            (void)plain.draw(false);
+        const auto fills = plain.gpu.fills;
+        const auto alive = plain.gpu.alive();
+        for (unsigned i = 0; i < 6; ++i)
+            check(plain.draw(false) == steps, "A steady trace changed");
+        check(plain.gpu.fills == fills && plain.gpu.alive() == alive && !plain.gpu.waits, "A steady view binds again, allocates or waits");
+        // Another size comes with a view of its own. The old one goes once nothing reads it.
+        plain.gpu.idle();
+        plain.size = {200, 100};
+        plain.view = plain.pass.view(plain.gpu, plain.size);
+        check(plain.gpu.alive() == alive && plain.draw(false) == reset + " reflect-classify reflect-trace", "A view of another size kept something");
+        // A frame that was given up leaves the history, and a table that forgot its images binds them again.
+        const auto refused = plain.draw(false, false);
+        check(refused == plain.draw(false), "A refused frame changed the next one");
+        plain.gpu.idle();
+        plain.view.release();
+        check(plain.draw(false) == reset + " reflect-classify reflect-trace", "A released view kept its past");
+    }
+    {
+        // The first frame of all may be given up as well.
+        TraceView cold({64, 64}, {.wet = true});
+        const auto steps = reset + " reflect-classify weather-reflect-trace";
+        check(cold.draw(false, false) == steps && cold.draw(false) == steps, "Rain needs its own trace");
+    }
+    {
+        // One sample: the mirrored view is halved at once and needs no history.
+        TraceView mirror({307, 209}, {});
+        mirror.pass.addMirror(mirror.gpu, mirror.view, {231, 157});
+        check(mirror.draw(true) == reset + halve + " reflect-classify reflect-trace", "A mirrored view comes before the tiles");
+        check(mirror.last("reflect-first").reads[0] == TraceView::light && mirror.last("reflect-classify").reads[6] == TraceView::light,
+              "The mirror shows something else");
+        check(mirror.draw(false) == reset + " reflect-classify" + halve + " reflect-trace", "A view without its mirror still halves it");
+        check(mirror.last("reflect-classify").reads[7] == mirror.last("reflect-classify").reads[3], "A mirror that is not there was bound");
+        (void)mirror.draw(true, true, true);
+        check(mirror.last("reflect-first", 1).reads[0] == TraceView::light && mirror.last("reflect-first", 1).reads[1] == TraceView::surface,
+              "The halves of a joined mirror reach into the front surfaces");
+    }
+    {
+        // Four samples without a history: the trace reads the samples themselves.
+        TraceView raw({128, 128}, {.samples = 4});
+        const auto alive = raw.gpu.alive();
+        raw.pass.addMirror(raw.gpu, raw.view, {96, 96});
+        check(raw.gpu.alive() == alive && raw.pass.mirrorImages({96, 96}).empty(), "A mirror that is read raw takes memory");
+        check(raw.draw(true) == "reflect-reset reflect-classify-4 reflect-trace-4" && raw.last("reflect-trace-4").reads[6] == TraceView::light,
+              "A mirror without a history");
+    }
+    // A mirrored view with a history: the two take turns, and the trace shows the new one.
+    TraceView moving({307, 209}, {.samples = 4, .blends = true});
+    moving.pass.addMirror(moving.gpu, moving.view, {231, 157});
+    const auto refused = moving.draw(true, false);
+    check(refused == moving.draw(true), "A refused mirror changed the next one");
+    for (unsigned i = 0; i < 6; ++i) {
+        const auto before = moving.last("reflect-history-4").writes.back();
+        check(moving.draw(true) == reset + " reflect-history-4" + halve + " reflect-classify-4-history" + halve + " reflect-trace-4-history",
+              "Wrong order of a mirror with a history");
+        const auto& blend = moving.last("reflect-history-4");
+        check(blend.reads.back() == before && blend.writes.back() != before && same(blend.groups, {29, 20, 1}), "The histories do not take turns");
+        check(moving.last("reflect-first", 1).reads[0] == blend.writes.back() && moving.last("reflect-trace-4-history").reads[6] == blend.writes.back(),
+              "The mirror shows an older frame");
+    }
+    // A history has the size of the mirrored view alone, so there is nothing to cut.
+    (void)moving.draw(true, true, true), (void)moving.draw(true, true, true);
+    check(moving.last("reflect-first", 1).reads[1] == moving.last("reflect-first", 1).reads[0], "The history of a mirror is cut like a joined image");
+    for (unsigned i = 0; i < 6; ++i)
+        (void)moving.draw(true);
+    const auto fills = moving.gpu.fills;
+    for (unsigned i = 0; i < 6; ++i)
+        (void)moving.draw(true);
+    check(moving.gpu.fills == fills && !moving.gpu.waits, "A steady mirror binds again or waits");
+    // What an adapter counts beforehand is what the view makes.
+    check(moving.pass.mirrorImages({231, 157}).size() == 4 && moving.pass.images(moving.size)[1].levels == 6, "The plan names other images");
+    // Without memory the old view stays.
+    const auto alive = moving.gpu.alive();
+    moving.gpu.refuse = 2;
+    try {
+        moving.view = moving.pass.view(moving.gpu, {512, 512});
+        check(false, "An allocation did not fail");
+    } catch (const std::runtime_error& issue) {
+        check(std::string_view(issue.what()) == "Allocation failed", issue.what());
+    }
+    check(moving.gpu.alive() == alive && moving.draw(true).starts_with(reset + " reflect-history-4"), "A refused resize lost the view");
+}
 } // namespace
 
 int main() try {
     reflections();
+    traces();
     sampling();
     sharing();
     targetCost();

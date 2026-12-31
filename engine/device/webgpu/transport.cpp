@@ -893,15 +893,7 @@ struct Pipeline::Impl final : MapScene {
                 mirrorFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
             surfaceFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants), nullptr, "Frame constants");
             temporalMirror = mirrorFrame && (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value()));
-            const auto* four = temporalMirror ? "reflect-trace-4-history" : "reflect-trace-4";
-            const auto* resolve = camera.samples == 4 ? "reflect-history-4" : "reflect-history";
-            const auto* class4 = temporalMirror ? "reflect-classify-4-history" : "reflect-classify-4";
-            reflect.create(gpu, shader(cfg.shaderDirectory, "reflect-first"), shader(cfg.shaderDirectory, "reflect-reduce"),
-                           shader(cfg.shaderDirectory, ((quality.weather ? "weather-" : "") + std::string(camera.samples == 4 ? four : "reflect-trace")).c_str()),
-                           shader(cfg.shaderDirectory, camera.samples == 4 ? class4 : "reflect-classify"),
-                           shader(cfg.shaderDirectory, "reflect-reset"),
-                           camera.samples, temporalMirror ? shader(cfg.shaderDirectory, resolve) : wgpu::ShaderModule{},
-                           mirrorFrame);
+            reflect.create(shared(), {camera.samples, temporalMirror, quality.weather});
         }
         if (quality.photometric) {
             // The light points of a view follow the probes in this buffer.
@@ -1722,8 +1714,8 @@ struct Pipeline::Impl final : MapScene {
         }
         if (pending.missingHistory) {
             images.history = std::move(pending.history);
-            if (images.reflect.result) {
-                reflect.history(images.reflect, images.history[0].view, images.history[1].view, false);
+            if (images.reflect) {
+                images.reflect->history({});
                 if (images.colour) { images.colour->travel = {}; images.colour->glassSeen = {}; }
             }
         }
@@ -1869,7 +1861,8 @@ struct Pipeline::Impl final : MapScene {
             const auto reflections = std::exchange(images.reflect, {});
             images.temporal = history;
             completeView(view, extent, images, mirror, extra);
-            reflections.destroy();
+            if (reflections)
+                reflections->destroy();
         };
         const auto window = camera.window.temporal;
         replace(camera, camera.window, size, {}, true, UINT64_MAX);
@@ -1900,7 +1893,8 @@ struct Pipeline::Impl final : MapScene {
             if (upscales[0].part) upscales[0].part->release();
         }
         camera.window.temporal.destroy();
-        camera.window.reflect.destroy();
+        if (camera.window.reflect)
+            camera.window.reflect->destroy();
         const auto old = std::exchange(camera.window, {});
         camera.window = viewImages(camera, size, depth, {});
         old.retire(gpu);
@@ -1955,12 +1949,15 @@ struct Pipeline::Impl final : MapScene {
             if (frame) bytes += frame.GetSize();
         if (images.colour)
             bytes += decltype(sceneCopy)::bytes(images.colour->picture.size, bool(images.colour->picture.distance.texture));
-        const auto& r = images.reflect;
-        for (const auto& image : {r.pyramid, r.depthRange, r.result, r.radiance.texture,
-                                 r.motion.texture, r.mirror.pyramid, r.mirror.depthRange,
-                                 r.history[0], r.history[1]}) texture(image, 8);
-        texture(r.depth.texture, 4);
-        for (const auto& buffer : {r.tiles, r.args}) if (buffer) bytes += buffer.GetSize();
+        if (images.reflect) {
+            const auto& r = *images.reflect;
+            const auto& t = r.trace;
+            for (const auto* image : {&t.result, &t.before.color, &t.before.bounds, &t.mirrored.color, &t.mirrored.bounds, &t.history[0], &t.history[1]})
+                texture(image->texture, 8);
+            texture(r.radiance.texture, 8), texture(r.motion.texture, 8), texture(r.depth.texture, 4);
+            for (const auto* buffer : {&t.tiles, &t.counts})
+                if (buffer->buffer) bytes += buffer->buffer.GetSize();
+        }
         return bytes;
     }
     std::uint64_t rasterCandidateBytes() const {
@@ -2317,43 +2314,32 @@ struct Pipeline::Impl final : MapScene {
 
     // What the view profile adds to a view's images.
     void completeView(const Camera& view, wgpu::Extent3D extent, ViewImages& v, bool allowMirror,
-                      std::uint64_t extra) const {
+                      std::uint64_t extra) {
         bindResolve(view, v);
         if (reflect.ready() && profile.screenReflections) {
-            Image radiance, motion;
-            const auto size = detail::mirrorExtent(extent.width, extent.height);
-            wgpu::Extent3D scaled{size.x, size.y, 1};
-            unsigned frontRow = 0;
-            std::uint64_t extraBytes = 0;
+            auto& r = *(v.reflect = std::make_shared<webgpu::ReflectionImages>());
+            r.trace = reflect.view(*effectContext, {extent.width, extent.height});
             if (mirrorFrame && allowMirror && detail::canMirror(extent.width, extent.height, view.samples, temporalMirror)) {
-                extraBytes = mirrorGrowth(extent, view.samples, extra);
-                if (extraBytes) {
-                    frontRow = size.y + (size.y & 1);
-                    scaled = {extent.width, extent.height + frontRow, 1};
+                const auto size = detail::mirrorExtent(extent.width, extent.height);
+                wgpu::Extent3D scaled{size.x, size.y, 1};
+                r.extraBytes = mirrorGrowth(extent, view.samples, extra);
+                if (r.extraBytes) {
+                    r.frontRow = size.y + (size.y & 1);
+                    scaled = {extent.width, extent.height + r.frontRow, 1};
                 }
-                radiance = image(scaled, HDR, ATTACH, "Mirror light", 1, view.samples);
-                motion = image(scaled, HDR, ATTACH, "Mirror motion", 1, view.samples);
-            }
-            const std::array<Image, 2> history{
-                v.history[0].texture ? v.history[0] : noReflection,
-                v.history[1].texture ? v.history[1] : noReflection};
-            v.reflect = reflect.images(v.hdr.view, v.motion.view, history, extent.width, extent.height,
-                                       radiance.view, view.samples == 1, motion.view, frontRow != 0);
-            if (radiance.texture) {
-                v.reflect.frontRow = frontRow;
-                v.reflect.extraBytes = extraBytes;
-                v.reflect.radiance = std::move(radiance);
-                v.reflect.motion = std::move(motion);
-                v.reflect.depth = image(scaled, DEPTH, ATTACH, "Mirror depth", 1, view.samples);
+                r.radiance = image(scaled, HDR, ATTACH, "Mirror light", 1, view.samples);
+                r.motion = image(scaled, HDR, ATTACH, "Mirror motion", 1, view.samples);
+                r.depth = image(scaled, DEPTH, ATTACH, "Mirror depth", 1, view.samples);
+                reflect.addMirror(*effectContext, r.trace, {size.x, size.y});
             }
             // Prepare both camera draws with the resident scene. A larger fog or
             // occlusion field or an instance-buffer replacement invalidates the cache.
-            const auto& result = v.reflect.reflected;
-            const auto velocity = view.samples == 1 ? v.reflect.motion.view : wgpu::TextureView{};
-            v.reflect.samples[0][2] = {sceneGeneration, noOcclusion,
+            const auto& result = r.trace.result.view;
+            const auto velocity = view.samples == 1 ? r.motion.view : wgpu::TextureView{};
+            r.samples[0][2] = {sceneGeneration, noOcclusion,
                                         shadingGroup(sun, noOcclusion, {}, result, {}, velocity)};
             if (v.colour) {
-                v.reflect.samples[1][2] = {sceneGeneration, noOcclusion,
+                r.samples[1][2] = {sceneGeneration, noOcclusion,
                                            shadingGroup(sun, noOcclusion, v.colour->picture.colour.view, result)};
                 if (v.history[0].texture)
                     for (unsigned i = 0; i < 2; ++i)
@@ -2366,10 +2352,10 @@ struct Pipeline::Impl final : MapScene {
     // What a render target holds without the blur of scattered light.
     std::uint64_t targetImages(std::size_t index, bool upscale = true) const {
         const auto& item = display.items[index];
-        const auto mirror = item.scene.reflect.radiance.texture
+        const auto mirror = item.scene.mirrored()
                                 ? detail::mirrorBytes(item.shape.width, item.shape.height, camera.samples, temporalMirror) : 0;
         auto bytes = passes::temporal::targetBytes(item.shape, camera.samples, profile.screenReflections) + item.scene.temporal.bytes +
-                     item.scene.reflect.extraBytes + mirror;
+                     item.scene.mirrorExtra() + mirror;
         if (!upscales.empty() && !item.scene.history[0].texture)
             bytes -= std::uint64_t(item.shape.width) * item.shape.height * 16;
         if (upscale && index + 1 < upscales.size() && upscales[index + 1].part)
@@ -2869,7 +2855,7 @@ struct Pipeline::Impl final : MapScene {
         const bool reflectionCut = passes::reflection::cut(packet.effectCut, fsr, packet.view.reset);
         const bool preparedTrace = reflect.ready() && profile.screenReflections;
         const auto trace = preparedTrace
-            ? passes::reflection::prepare(images.reflect.previous, detail::reflectionStrength(effects),
+            ? passes::reflection::prepare(images.reflect->trace.past, detail::reflectionStrength(effects),
                                           packet.camera, uniforms.reserved[1].x, {viewWidth, viewHeight},
                                           reflectionCut, packet.mirror)
             : passes::reflection::Trace{};
@@ -2877,7 +2863,7 @@ struct Pipeline::Impl final : MapScene {
         const bool reflectionHistoryValid = trace.usable;
         if (reflections) {
             if (packet.mirror.index != UINT32_MAX) {
-                const auto mirrored = detail::mirrorConstants(uniforms, packet.mirror, images.reflect.previous.source,
+                const auto mirrored = detail::mirrorConstants(uniforms, packet.mirror, images.reflect->trace.past.source,
                                                                reflectionCut);
                 queue.WriteBuffer(mirrorFrame, 0, &mirrored, sizeof(mirrored));
             }
@@ -3051,7 +3037,7 @@ struct Pipeline::Impl final : MapScene {
                 .depthStoreOp = keepDepth || (z.Get() == images.depth.view.Get() &&
                                               mixed.opaque(drawnDepth, false).store == graph::Store::store)
                                     ? wgpu::StoreOp::Store : wgpu::StoreOp::Discard,
-                .depthClearValue = z.Get() == images.depth.view.Get() || z.Get() == images.reflect.depth.view.Get()
+                .depthClearValue = z.Get() == images.depth.view.Get() || (images.reflect && z.Get() == images.reflect->depth.view.Get())
                                        ? mixed.clear : 1.f};
             const wgpu::RenderPassDescriptor desc{.label = label,
                                                   .colorAttachmentCount = colors.size(),
@@ -3190,7 +3176,7 @@ struct Pipeline::Impl final : MapScene {
                 return mr::DepthPrograms<Sides>{ready ? &*depth : nullptr};
             }, [&](auto ids, const auto& sides, mr::Program) { draw(cmds, ids, sides); });
         };
-        auto& reflection = images.reflect;
+        const auto& reflection = images.reflect;
         wgpu::BindGroup shading = sun.shading;
         // The depth of a view alone. The programs are those of the camera pass, so it has the colour targets
         // too. It keeps none of them.
@@ -3252,14 +3238,14 @@ struct Pipeline::Impl final : MapScene {
                     });
                 });
             };
-            const bool joined = packet.mirror.index != UINT32_MAX && reflection.frontRow;
+            const bool active = packet.mirror.index != UINT32_MAX, joined = active && reflection->frontRow;
             steps(fo::surfaces);
             const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
                 {.points = points, .split = canDepth, .always = tiled, .covers = canDepth, .joined = joined},
                 [&](mr::Target target, const auto& emit, const auto& keeps) {
                     if (target == mr::Target::mirror)
-                        pass(joined ? "Mirror and front surfaces" : "Mirrored view", sun.mirror, reflection.radiance.view,
-                             reflection.motion.view, reflection.depth.view, emit, {0, 0, 0, 0});
+                        pass(joined ? "Mirror and front surfaces" : "Mirrored view", sun.mirror, reflection->radiance.view,
+                             reflection->motion.view, reflection->depth.view, emit, {0, 0, 0, 0});
                     else
                         pass("Reflection surfaces", sun.surface, images.hdr.view, images.motion.view, images.depth.view, emit,
                              {0, 0, 0, 0}, keeps(), cameraWork.hasDepth());
@@ -3269,7 +3255,7 @@ struct Pipeline::Impl final : MapScene {
                         return cmds.SetViewport(0, 0, float(packet.mirror.size.x), float(packet.mirror.size.y), 0, 1);
                     if (joined)
                         cmds.SetBindGroup(0, sun.surface);
-                    cmds.SetViewport(0, joined ? float(reflection.frontRow) : 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
+                    cmds.SetViewport(0, joined ? float(reflection->frontRow) : 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
                 },
                 [&](auto& cmds, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthDraws(cmds, ids, true, ahead); }, capture,
                 [&](auto& cmds) {
@@ -3280,15 +3266,24 @@ struct Pipeline::Impl final : MapScene {
                 cameraWork.stored(cameraInputs(), made);
                 depthFirst |= cameraWork.hasDepth();
             }
-            auto c = trace.constants(reflection.previous, packet.camera, effects.screenReflections,
+            auto c = trace.constants(reflection->trace.past, packet.camera, effects.screenReflections,
                                      {packet.temporal.width, packet.temporal.height},
-                                     webgpu::ReflectionPass::levels(viewWidth, viewHeight), accumulate, wetted);
+                                     reflection->trace.before.levels, accumulate, wetted);
             if (packet.mirror.index != UINT32_MAX)
                 detail::mirrorTrace(c, packet.mirror, uniforms, effects.reflections);
             steps(fo::reflections);
-            reflect.reflect(queue, encoder, reflection, c, images.write, packet.temporal.width, packet.temporal.height);
-            shading = cachedGroup(reflection.samples[0][readIndex], {}, reflection.reflected,
-                                  camera.samples == 1 ? reflection.motion.view : wgpu::TextureView{});
+            {
+                const webgpu::EffectContext::Source hdr{images.hdr.view}, light{reflection->radiance.view}, motion{reflection->motion.view};
+                const auto& past = images.history[1 - images.write];
+                webgpu::ReflectionPass::Loans loans{{joined ? light : hdr}, {joined ? motion : webgpu::EffectContext::Source{images.motion.view}},
+                                                    {{fsr ? upPart->resultView() : past.texture ? past.view : noReflection.view}}};
+                if (active)
+                    loans.mirror = {{light}, {motion}, {.buffer = mirrorFrame}, joined ? std::optional(hdr) : std::nullopt};
+                webgpu::EffectContext::Recorder recorder(encoder);
+                reflect.record(*effectContext, recorder, reflection->trace, loans, c, images.write);
+            }
+            shading = cachedGroup(reflection->samples[0][readIndex], {}, reflection->trace.result.view,
+                                  camera.samples == 1 ? reflection->motion.view : wgpu::TextureView{});
         } else if (shown)
             shading = cachedGroup(fieldGroups[outputSlot][readIndex], {}, {});
         const auto plain = [&](auto& states, const Sides& general, std::span<const unsigned> ids) -> const Sides& {
@@ -3553,7 +3548,7 @@ struct Pipeline::Impl final : MapScene {
                 };
                 const auto& copy = picture.colour.view;
                 const auto seeingGroup = [&] {
-                    return cachedGroup(images.colour->seen[readIndex], copy, reflections ? reflection.reflected : wgpu::TextureView{},
+                    return cachedGroup(images.colour->seen[readIndex], copy, reflections ? reflection->trace.result.view : wgpu::TextureView{},
                                        picture.distance.view);
                 };
                 const auto readers = [&](tx::Draws ids, tx::Version) {
@@ -3583,7 +3578,7 @@ struct Pipeline::Impl final : MapScene {
                     volumes.depthChanged();
                 if (!packet.transparent.empty())
                     bindings = sees          ? seeingGroup()
-                               : reflections ? cachedGroup(reflection.samples[1][readIndex], copy, reflection.reflected)
+                               : reflections ? cachedGroup(reflection->samples[1][readIndex], copy, reflection->trace.result.view)
                                              : cachedGroup(images.colour->samples[readIndex], copy, {});
                 if (cmds)
                     cmds.SetBindGroup(0, bindings);
@@ -3806,7 +3801,7 @@ struct Pipeline::Impl final : MapScene {
         submission.submitted();
         drawn = true;
         if (preparedTrace)
-            trace.submitted(reflection.previous);
+            reflect.submitted(reflection->trace, trace);
         if (layer.parts && !layer.missing)
             layersMade.insert(wanted);
         layer = {};
@@ -3940,16 +3935,16 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                     .historyLimit = p.historyLimit()};
         }
         bool refresh(bool) override {
-            const bool replaced = view.inputColor.Get() != images.hdr.texture.Get() || view.inputReflection.Get() != images.reflect.result.Get();
+            const bool replaced = view.inputColor.Get() != images.hdr.texture.Get() || view.inputReflection.Get() != images.reflected().Get();
             if (replaced) {
                 view.foregroundResult = {};
                 view.foregroundResolve = {};
                 view.foregroundShading = {};
                 p.discardStock(view);
                 if (view.part && p.camera.samples == 1)
-                    view.part->prepareSpatial({images.hdr.texture, images.motion.texture, images.depth.texture, images.frames, images.reflect.result});
+                    view.part->prepareSpatial({images.hdr.texture, images.motion.texture, images.depth.texture, images.frames, images.reflected()});
                 view.inputColor = images.hdr.texture;
-                view.inputReflection = images.reflect.result;
+                view.inputReflection = images.reflected();
             }
             if (view.part) status = view.part->status();
             return replaced;
@@ -4006,8 +4001,8 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
                         bind(3, view.foregroundResult), bind(4, p.clamp),
                         bind(6, p.noDetail[0]), bind(7, p.noDetail[1]));
             }
-            if (images.reflect.result && images.reflect.upscaleHistory.Get() != view.part->resultView().Get()) {
-                p.reflect.history(images.reflect, view.part->resultView(), view.part->resultView(), true);
+            if (images.reflect && images.reflect->upscaleHistory.Get() != view.part->resultView().Get()) {
+                images.reflect->history(view.part->resultView());
                 if (images.colour) { images.colour->travel = {}; images.colour->glassSeen = {}; }
             }
             if (images.temporal.bytes) view.policy.gaveUp();
@@ -4190,9 +4185,9 @@ bool Pipeline::prepareDetail(unsigned target) {
 }
 bool Pipeline::mirrorAvailable(unsigned target) const noexcept {
     if (target == UINT32_MAX)
-        return bool(impl_->camera.window.reflect.radiance.texture);
+        return impl_->camera.window.mirrored();
     const auto& items = impl_->display.items;
-    return target < items.size() && items[target].scene.reflect.radiance.texture;
+    return target < items.size() && items[target].scene.mirrored();
 }
 
 std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
@@ -4202,11 +4197,11 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
 }
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->camera.window.temporal.bytes;
-    storage.window += impl_->camera.window.reflect.extraBytes + impl_->scatter.bytes(0) +
+    storage.window += impl_->camera.window.mirrorExtra() + impl_->scatter.bytes(0) +
                       impl_->outlines.bytes() + impl_->debugShapes.bytes();
     unsigned slot = 0;
     for (const auto& item : impl_->display.items)
-        storage.targets += item.scene.temporal.bytes + item.scene.reflect.extraBytes + impl_->scatter.bytes(++slot);
+        storage.targets += item.scene.temporal.bytes + item.scene.mirrorExtra() + impl_->scatter.bytes(++slot);
     if (!impl_->upscales.empty()) {
         const auto candidateWindow = Impl::rasterImageBytes(impl_->rasterCandidate.images);
         storage.window += candidateWindow;
