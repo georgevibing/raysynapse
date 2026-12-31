@@ -157,6 +157,24 @@ void readings() {
             "The report has the newest reading of its view");
     require(names(show.recorder->work) == Names{"output-meter", "output-adapt", "copy", "output-ps"}, "No reading on its way");
 
+    // The first frame that measures makes a reading for each frame in flight. So none follows when a graphics card that was done
+    // at once falls behind.
+    Show steady(1, false);
+    auto& world = *steady.gpu.world;
+    steady.draw(effects, {64, 64});
+    const auto made = steady.gpu.alive();
+    for (unsigned n = 0; n < 12; ++n) {
+        std::map<int, long> late;
+        for (auto& [id, item] : world.items)
+            if (n > 3 && item.back == Recorded::Item::sent && world.busy(item.used))
+                late.emplace(id, std::exchange(item.used, world.frame));
+        const auto& work = steady.draw(effects, {64, 64});
+        require(std::ranges::contains(names(work), "copy") && late.size() == (n > 3 ? std::min(n - 3, Recorded::flights - 1) : 0), "A frame went without a reading");
+        for (const auto& [id, used] : late)
+            world.items.at(id).used = used;
+    }
+    require(steady.gpu.alive() == made, "A steady view makes another reading");
+
     // The view goes on after its window was made again. Without the graphics card the gain stays what it was.
     po::DisplayPass<Recorded> next;
     next.create(gpu, 3, "output-ps", false);

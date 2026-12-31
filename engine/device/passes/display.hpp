@@ -141,8 +141,10 @@ class DisplayPass {
         shown = finish.frame(camera, exposure.pre, exposure.scale, restarts, slot, size, headroom, white, exposure.frames(),
                              history.has_value());
         if (finish.automatic) {
+            // One for each frame on its way, all at once. So a graphics card that falls behind for a moment makes none in a steady
+            // view. Only answers that take still longer need more.
             const auto free = [&](const auto& reading) { return gpu.free(reading); };
-            if (std::ranges::none_of(view.readings, free) && view.readings.size() < readings)
+            while (view.readings.size() < Gpu::flights || (std::ranges::none_of(view.readings, free) && view.readings.size() < readings))
                 view.readings.push_back(gpu.buffer({.bytes = readingBytes, .label = "Exposure reading", .returned = true}));
         } else
             shown.frame.x = 0; // Only a meter needs the number. The constants of a steady view stay.
