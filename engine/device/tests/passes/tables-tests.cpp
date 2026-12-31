@@ -17,6 +17,7 @@
 #include "../../passes/light-points.hpp"
 #include "../../passes/open-sky.hpp"
 #include "../../passes/outline.hpp"
+#include "../../passes/particles.hpp"
 #include "../../passes/reflection-trace.hpp"
 #include "../../passes/resolve.hpp"
 #include "../../passes/scatter.hpp"
@@ -136,6 +137,9 @@ int main() {
             pass.create(gpu, cameras, "display-ps", true);
         });
         count("Field", [](auto& gpu) { passes::field::Simulation<Recorded> pass(gpu, {1, 64}), graph(gpu, {1, 64, true}); }, false);
+        count("Particle batch", [](auto& gpu) {
+            passes::particles::Batch<Recorded> pass(gpu, {64, .1f, 1, true, true}, [&](const rhi::KernelDesc& desc) { return gpu.kernel(desc); });
+        }, false);
         count("Focus", [](auto& gpu) {
             passes::focus::FocusPass<Recorded> pass;
             pass.create(gpu, cameras);

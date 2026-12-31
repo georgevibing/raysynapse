@@ -1,5 +1,5 @@
 target_sources(engine-device PRIVATE
-    context.cpp display.cpp geometry.cpp bend.cpp rays.cpp pipeline.cpp capture.cpp capture-tool.cpp device.cpp)
+    context.cpp display.cpp geometry.cpp bend.cpp particles.cpp rays.cpp pipeline.cpp capture.cpp capture-tool.cpp device.cpp)
 target_compile_definitions(engine-device PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 target_link_libraries(engine-device PRIVATE d3d12 dxgi dxguid windowscodecs ole32 shell32)
 if(MSVC)

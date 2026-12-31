@@ -148,17 +148,12 @@
     "HudPass::source": "CreateShaderResourceView GetDesc",
     "UploadRing::allocate": "GetGPUVirtualAddress Map"
   },
-  "engine/device/d3d12/particles.hpp": {
-    "ParticleBatch::ParticleBatch": "Close",
-    "ParticleBatch::begin": "Reset*2",
+  "engine/device/d3d12/particles.cpp": {
+    "ParticleBatch::State::readable": "As*2 GetDesc GetDevice GetHeapProperties",
+    "ParticleBatch::State::send": "Close Reset*2",
+    "ParticleBatch::State::signature": "Close",
     "ParticleBatch::bind": "GetGPUVirtualAddress*2 SetGraphicsRootShaderResourceView*2",
-    "ParticleBatch::constants": "As*2 GetDesc GetDevice GetHeapProperties",
-    "ParticleBatch::createPipelines": "CreateCommandSignature CreateComputePipelineState*2 CreateRootSignature D3D12SerializeRootSignature GetBufferPointer GetBufferSize",
-    "ParticleBatch::draw": "ExecuteIndirect",
-    "ParticleBatch::load": "CopyBufferRegion*2",
-    "ParticleBatch::run": "Dispatch GetGPUVirtualAddress*7 ResourceBarrier SetComputeRootConstantBufferView SetComputeRootShaderResourceView*2 SetComputeRootSignature SetComputeRootUnorderedAccessView*4 SetPipelineState",
-    "ParticleBatch::setInteractions": "CopyBufferRegion",
-    "ParticleBatch::setMovingCollider": "CopyBufferRegion GetDesc"
+    "ParticleBatch::draw": "ExecuteIndirect"
   },
   "engine/device/d3d12/pictures.hpp": {
     "PictureSet::record": "CopyTextureRegion GetDesc",
@@ -500,8 +495,6 @@
   },
   "engine/device/vulkan/particles.cpp": {
     "ParticleBatch::draw": "vkCmdDrawIndirect",
-    "ParticleBatch::load": "vkCmdFillBuffer",
-    "ParticleBatch::run": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDispatch",
     "copy": "vkCmdCopyBuffer",
     "visible": "vkCmdPipelineBarrier"
   },

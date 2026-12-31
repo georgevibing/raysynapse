@@ -194,12 +194,12 @@
   },
   {
     "name": "Host fields and particles",
-    "native": "A host lends buffers of its own API. Order, tickets and dispatch counts are shared.",
-    "owner": ["engine/device/passes/field.hpp", "engine/device/passes/field-simulation.hpp", "engine/device/passes/field-order.hpp", "engine/device/field.hpp"],
-    "tests": ["engine/device/tests/passes/field-tests.cpp", "engine/device/tests/passes/particle-tests.cpp", "engine/device/vulkan/field-tests.cpp", "engine/device/vulkan/particle-tests.cpp"],
+    "native": "A host lends buffers of its own API and draws particles from native ones. Each batch sends lists of its own. Order, tickets and dispatch counts are shared.",
+    "owner": ["engine/device/passes/field.hpp", "engine/device/passes/field-simulation.hpp", "engine/device/passes/field-order.hpp", "engine/device/field.hpp", "engine/device/passes/particles.hpp"],
+    "tests": ["engine/device/tests/passes/field-tests.cpp", "engine/device/tests/passes/particle-tests.cpp", "engine/device/tests/passes/particle-batch-tests.cpp", "engine/device/vulkan/field-tests.cpp", "engine/device/vulkan/particle-tests.cpp"],
     "review": "A new kernel, another copy back to the host or a change to when a result is published.",
     "files": [
-      "d3d12/particles.hpp",
+      "d3d12/particles.cpp",
       "vulkan/field.cpp", "vulkan/particles.cpp",
       "webgpu/particles.mjs"
     ]

@@ -31,6 +31,7 @@ const owners = new Map([
   ['engine/device/passes/submission.hpp', 'Frame submission'],
   ['engine/device/passes/field.hpp', 'Persistent fields'],
   ['engine/device/passes/field-simulation.hpp', 'Persistent fields'],
+  ['engine/device/passes/particles.hpp', 'Host particles'],
   ['engine/device/passes/field-order.hpp', 'Persistent fields'],
   ['engine/device/passes/field.cpp', 'Persistent fields'],
   ['engine/device/passes/forward.hpp', 'Forward views'],

@@ -48,6 +48,9 @@ struct ParticleSnapshot {
 // Standalone GPU simulation on one vk::Context. Call outside an active command
 // recording. Submit all consumers through that same context before the next
 // batch operation. The context must outlive the batch and all its resources.
+//
+// Every call copies what it gets, so the caller's memory is free when it
+// returns. New rules and poses reach the graphics card with the next run.
 class ParticleBatch {
   public:
     // Stage the six stock kernels with engine_stage_particles(target).

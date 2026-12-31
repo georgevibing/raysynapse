@@ -577,11 +577,11 @@ class EffectContext {
             return made;
         }
         const Shader code(directory / (std::string(desc.file) + ".dxil"));
-        D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
-        compute.pRootSignature = made.root.Get();
-        compute.CS = code.code();
-        made.program = build(context, compute, "Create " + std::string(desc.label));
-        return made;
+        return kernel(std::move(made), desc, code.code());
+    }
+    // One that a host has in memory.
+    [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc, std::span<const std::byte> code) {
+        return kernel(layout(desc), desc, {code.data(), code.size()});
     }
     // The driver compiles the others while it makes them, and throws when it cannot.
     [[nodiscard]] static rhi::Compiled state(const Kernel& kernel) {
@@ -870,6 +870,13 @@ class EffectContext {
     void idle() { context.drain(); }
 
   private:
+    [[nodiscard]] Kernel kernel(Kernel made, const rhi::KernelDesc& desc, D3D12_SHADER_BYTECODE code) {
+        D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
+        compute.pRootSignature = made.root.Get();
+        compute.CS = code;
+        made.program = build(context, compute, "Create " + std::string(desc.label));
+        return made;
+    }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc, decltype(&Context::create) make) {
         const bool alone = desc.format == rhi::Format::depth;
         const D3D12_CLEAR_VALUE clear{.Format = alone ? DEPTH_FORMAT : desc.format == rhi::Format::depthStencil ? MARKS : native(desc.format)};

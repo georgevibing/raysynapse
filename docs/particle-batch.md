@@ -206,7 +206,7 @@ batch.run(frame);
 | `restitution` in `run` | Fraction of inward velocity reversed, 0 to 1 |
 
 - **Counters.** After a tick, `batch.events` or `batch.eventCounters()` gives one uint4 per slot: depth, impacts, deaths and dropped child births since restart.
-- **Changes.** `setInteractions` validates, uploads and restarts the simulation. Call it outside the hot loop.
+- **Changes.** `setInteractions` validates and restarts the simulation. Call it outside the hot loop. C++ uploads the rules with the next `run`.
 
 ### Use a larger receiver
 
@@ -267,13 +267,11 @@ ctest --test-dir out/particle-batch -V
 
 ## Cost
 
-The standalone [WebGPU module](../engine/device/webgpu/particles.mjs) follows the [native schedule](../engine/device/particles.hpp).
-
 - **Memory.** Storage grows with the peak particle count, and `batch.bytes` reports it. [GPU particles](gpu-particles.md) lists the buffer sizes.
 - **Work.** A one-step sorted view uses 26 dispatches and no CPU readback. Benchmark the serial prefix scan before raising capacity.
 - **Contact.** The rule buffer takes up to 2,097,840 bytes. Large overlapping triangles and very wide sweeps can visit every leaf of the tree. If the host misses its frame budget, use a smaller collision mesh or split the workload.
 - **Families.** Each root reserves a family of slots. Two children followed by one per child need 1 + 2 + 2 = 5 slots, so a 4,096-slot batch supports 819 roots. Read `batch.roots` or `batch.roots()` before loading records or setting a per-root rate, and leave `active` at capacity.
-- **Uploads.** On D3D12 the explicit upload waits for completion. Steady playback rotates three command allocators and uniform buffers.
+- **Uploads.** On D3D12 `load` waits for completion. Steady playback rotates three submissions.
 
 ## Limits
 
@@ -288,6 +286,7 @@ The standalone [WebGPU module](../engine/device/webgpu/particles.mjs) follows th
 
 - **The device is lost.** On WebGPU the batch disposes itself and later calls throw `Particle batch disposed or device lost`. Stop the loop, get a new device and recreate your draw pipeline and batch. On D3D12 recreate the context and the batch.
 - **Creation throws.** `Cannot fetch <name>.wgsl` names a missing shader. `Particle buffers exceed device limits. Reduce capacity, maxTriangles or disable interactions` says what to change. Otherwise check the input ranges before retrying.
+- **The linker misses `ParticleBatch`.** Link `engine::device`.
 - **Packing a curve throws.** Keep the previous buffer and fix the reported key.
 - **A mesh or rule change is rejected.** The previous simulation stays intact. If the optional shader fails, construct a plain six-kernel batch or switch to the CPU, and report the change to the user.
 - **A contact reports −2, or fast particles stick in tight corners.** Shorten the step or use a simpler shape.

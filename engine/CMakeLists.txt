@@ -231,7 +231,7 @@ if(BUILD_TESTING)
     target_link_libraries(engine-marker-tests PRIVATE engine::render)
     add_executable(engine-field-schedule-tests device/passes/field.cpp device/graph/plan.cpp device/tests/passes/field-tests.cpp)
     target_link_libraries(engine-field-schedule-tests PRIVATE engine::render)
-    foreach(family IN ITEMS sky sky-graph open-sky tables volume smoke weather falling mixed lighting rays transparency scatter temporal reconstruction output display resolve focus view-plan scene-draws skinning bend)
+    foreach(family IN ITEMS sky sky-graph open-sky tables volume smoke weather falling mixed lighting rays transparency scatter temporal reconstruction output display resolve focus view-plan scene-draws skinning bend particle-batch)
         add_executable(engine-${family}-schedule-tests device/tests/passes/${family}-tests.cpp)
         target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::render)
     endforeach()
@@ -271,7 +271,7 @@ if(BUILD_TESTING)
     foreach(test IN ITEMS engine-rhi-import-tests engine-rhi-compute-tests engine-rhi-graphics-tests
                           engine-rhi-storage-tests engine-rhi-recording-tests engine-rhi-address-tests engine-render-graph-tests engine-marker-tests
                           engine-focus-schedule-tests engine-field-schedule-tests engine-forward-schedule-tests
-                          engine-particle-schedule-tests engine-stream-schedule-tests engine-visibility-schedule-tests engine-cluster-schedule-tests
+                          engine-particle-schedule-tests engine-particle-batch-schedule-tests engine-stream-schedule-tests engine-visibility-schedule-tests engine-cluster-schedule-tests
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-smoke-schedule-tests engine-weather-schedule-tests engine-falling-schedule-tests
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests
