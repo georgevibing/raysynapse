@@ -244,6 +244,13 @@ class EffectContext {
             for (const auto& region : regions)
                 encoder.CopyBufferToBuffer(from.buffer, from.offset + region.source, to.source.buffer, to.source.offset + region.destination, region.bytes);
         }
+        void copy(const Source& from, const Buffer& to, std::span<const gpu::rhi::CopyRegion> regions) {
+            end();
+            for (const auto& region : regions)
+                encoder.CopyBufferToBuffer(from.buffer, from.offset + region.source, to.buffer, region.destination, region.bytes);
+            if (to.back)
+                to.back->state = Return::recorded;
+        }
         void begin(const char* name) { label = name; }
         void part(const char*) {} // A browser does not say how far a lost device came.
         // Dispatches see the writes of those before them.
@@ -523,7 +530,8 @@ class EffectContext {
             return made;
         }
         const auto draws = (desc.indirect ? wgpu::BufferUsage::Indirect : wgpu::BufferUsage::None) |
-                           (desc.numbers ? wgpu::BufferUsage::Vertex : wgpu::BufferUsage::None);
+                           (desc.numbers ? wgpu::BufferUsage::Vertex : wgpu::BufferUsage::None) |
+                           (desc.indices ? wgpu::BufferUsage::Index : wgpu::BufferUsage::None);
         return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst | draws, desc.bytes);
     }
     [[nodiscard]] Request request(const gpu::rhi::BufferDesc& desc) {

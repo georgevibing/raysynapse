@@ -117,12 +117,15 @@
   "engine/device/d3d12/effects.hpp": {
     "EffectContext::Bound::bind": "SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetGraphicsRootUnorderedAccessView SetPipelineState",
     "EffectContext::Marks::number": "OMSetStencilRef",
-    "EffectContext::Recorder::copy": "CopyBufferRegion*2 CopyTextureRegion*2 GetDesc",
+    "EffectContext::Recorder::copy": "CopyBufferRegion*3 CopyTextureRegion*2 GetDesc",
+    "EffectContext::Recorder::cut": "RSSetScissorRects",
     "EffectContext::Recorder::dispatch": "Dispatch ExecuteIndirect",
     "EffectContext::Recorder::draw": "DrawInstanced",
     "EffectContext::Recorder::flush": "ResourceBarrier",
+    "EffectContext::Recorder::frame": "RSSetViewports",
     "EffectContext::Recorder::load": "CopyBufferRegion CopyTextureRegion GetDesc",
     "EffectContext::Recorder::mark": "ClearDepthStencilView CreateDepthStencilView GetDesc OMSetRenderTargets",
+    "EffectContext::Recorder::open": "ClearRenderTargetView CreateRenderTargetView GetDesc IASetPrimitiveTopology OMSetRenderTargets",
     "EffectContext::Recorder::patch": "CopyBufferRegion*2",
     "EffectContext::Scene::draw": "DrawInstanced*2 IASetPrimitiveTopology SetGraphicsRoot32BitConstant*2 SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetPipelineState",
     "EffectContext::apart": "GetDeviceRemovedReason",
@@ -132,10 +135,7 @@
     "EffectContext::load": "CopyBufferRegion Reset*3",
     "EffectContext::read": "CreateShaderResourceView*2 GetDesc*2",
     "EffectContext::show": "CreateShaderResourceView*2",
-    "EffectContext::write": "CreateUnorderedAccessView*2 GetDesc",
-    "EffectContext::Recorder::cut": "RSSetScissorRects",
-    "EffectContext::Recorder::frame": "RSSetViewports",
-    "EffectContext::Recorder::open": "ClearRenderTargetView CreateRenderTargetView GetDesc IASetPrimitiveTopology OMSetRenderTargets"
+    "EffectContext::write": "CreateUnorderedAccessView*2 GetDesc"
   },
   "engine/device/d3d12/field.hpp": {
     "FieldPass::FieldPass": "GetDesc",
@@ -479,7 +479,9 @@
   },
   "engine/device/vulkan/effects.hpp": {
     "EffectContext::Marks::number": "vkCmdSetStencilReference",
-    "EffectContext::Recorder::copy": "vkCmdCopyBuffer*2 vkCmdCopyBufferToImage vkCmdCopyImage vkCmdPipelineBarrier",
+    "EffectContext::Recorder::close": "vkCmdEndRenderPass",
+    "EffectContext::Recorder::copy": "vkCmdCopyBuffer vkCmdCopyBufferToImage vkCmdCopyImage vkCmdPipelineBarrier*2",
+    "EffectContext::Recorder::cut": "vkCmdSetScissor",
     "EffectContext::Recorder::dispatch": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDispatchIndirect",
     "EffectContext::Recorder::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
     "EffectContext::Recorder::flush": "vkCmdPipelineBarrier",
@@ -487,14 +489,13 @@
     "EffectContext::Recorder::marked": "vkCmdEndRenderPass",
     "EffectContext::Recorder::open": "vkCmdBeginRenderPass vkCmdSetViewport",
     "EffectContext::Recorder::patch": "vkCmdCopyBuffer vkCmdPipelineBarrier",
+    "EffectContext::Recorder::ranges": "vkCmdCopyBuffer",
     "EffectContext::Recorder::zero": "vkCmdClearColorImage vkCmdFillBuffer vkCmdPipelineBarrier*3",
     "EffectContext::Scene::draw": "vkCmdBindDescriptorSets*2 vkCmdBindPipeline*2 vkCmdDraw*2",
     "EffectContext::comparison": "ref.vkCreateSampler",
     "EffectContext::image": "ref.vkCreateImageView*2",
     "EffectContext::marking": "ref.vkCreateRenderPass",
-    "EffectContext::sampler": "ref.vkCreateSampler",
-    "EffectContext::Recorder::close": "vkCmdEndRenderPass",
-    "EffectContext::Recorder::cut": "vkCmdSetScissor"
+    "EffectContext::sampler": "ref.vkCreateSampler"
   },
   "engine/device/vulkan/field.cpp": {
     "FieldRead::bind": "vkUpdateDescriptorSets",
@@ -826,12 +827,15 @@
     "EffectContext::Image::~Image": "Destroy",
     "EffectContext::Marks::number": "SetStencilReference",
     "EffectContext::Recorder::bind": "SetBindGroup SetPipeline",
-    "EffectContext::Recorder::copy": "CopyBufferToBuffer*2 CopyBufferToTexture CopyTextureToTexture",
+    "EffectContext::Recorder::close": "End",
+    "EffectContext::Recorder::copy": "CopyBufferToBuffer*3 CopyBufferToTexture CopyTextureToTexture",
     "EffectContext::Recorder::dispatch": "DispatchWorkgroups DispatchWorkgroupsIndirect",
     "EffectContext::Recorder::draw": "Draw SetBindGroup SetPipeline SetScissorRect",
     "EffectContext::Recorder::end": "End",
     "EffectContext::Recorder::load": "CopyBufferToBuffer*2 CreateBuffer GetMappedRange GetQueue Unmap WriteTexture",
+    "EffectContext::Recorder::mark": "SetScissorRect SetViewport",
     "EffectContext::Recorder::marked": "End",
+    "EffectContext::Recorder::open": "SetViewport",
     "EffectContext::Recorder::patch": "CopyBufferToBuffer",
     "EffectContext::Scene::draw": "Draw*2 SetBindGroup*2 SetPipeline*2",
     "EffectContext::backdrop": "CreateBindGroup CreateBindGroupLayout CreatePipelineLayout CreateRenderPipeline",
@@ -848,10 +852,7 @@
     "EffectContext::submitted": "MapAsync",
     "EffectContext::take": "GetConstMappedRange Unmap",
     "EffectContext::write": "GetQueue*2 GetSize WriteBuffer*2",
-    "sampler": "CreateSampler",
-    "EffectContext::Recorder::close": "End",
-    "EffectContext::Recorder::mark": "SetScissorRect SetViewport",
-    "EffectContext::Recorder::open": "SetViewport"
+    "sampler": "CreateSampler"
   },
   "engine/device/webgpu/field-copies.hpp": {
     "FieldCopies::Slot::encode": "ClearBuffer CopyBufferToBuffer GetQueue WriteBuffer",

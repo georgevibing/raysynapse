@@ -47,8 +47,10 @@ struct Recorded {
         bool buffer = false;              // Not of a block.
         bool indirect = false;            // One that can hold the counts of a dispatch.
         bool numbers = false;             // One that draws can read numbers from.
+        bool indices = false;             // One that can hold the triangles of a draw.
         bool corners = false;             // One that the first stage of a draw can read, also when the graphics card wrote it.
         bool patched = false;             // The constants of a block, some of them from the graphics card.
+        std::vector<rhi::CopyRegion> ranges; // That went there since it is in `filled`, or since a frame copies into one that returns.
         bool fed = false;                 // One that the processor writes.
         long wrote = never;               // The last frame in which it did.
         enum { no, free, recorded, sent } back = no; // Of one that returns.
@@ -301,7 +303,7 @@ struct Recorded {
                 int from;
             };
             std::vector<Loaded> pieces{}; // In their order.
-            std::vector<rhi::CopyRegion> regions{}; // Of a copy into a lent buffer.
+            std::vector<rhi::CopyRegion> regions{}; // Of a copy of ranges.
             std::vector<rhi::Area> areas{};         // Of strokes, in their order.
             template<class Block>
             [[nodiscard]] Block block() const {
@@ -405,6 +407,36 @@ struct Recorded {
             world.use(give);
             work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.source.id}, .regions{regions.begin(), regions.end()}});
         }
+        void copy(const Source& from, const Buffer& to, std::span<const rhi::CopyRegion> regions) {
+            auto& give = world.items.at(from.id);
+            auto& take = world.items.at(to.id);
+            std::uint64_t end = 0;
+            for (const auto& region : regions)
+                end = std::max(end, from.at + region.source + region.bytes);
+            settled(give, 0, end);
+            world.require(from.id != to.id && take.alive, "A copy goes into another buffer that the graphics card writes");
+            if (take.back == Item::no)
+                world.require(take.parts[0].state == rhi::State::filled, "Ranges go into a buffer that does not wait for them");
+            else if (std::exchange(take.back, Item::recorded) == Item::free)
+                take.ranges.clear();
+            else
+                world.require(take.back == Item::recorded && take.used == world.frame && !take.ranges.empty(), "A copy goes into a buffer that is on its way");
+            for (const auto& region : regions) {
+                world.require(region.fits(std::min(from.bytes, give.bytes - from.at), take.bytes), "A range reaches past its buffer, or starts between two steps");
+                for (const auto& other : take.ranges)
+                    world.require(region.destination + region.bytes <= other.destination || other.destination + other.bytes <= region.destination,
+                                  "Two ranges meet in a buffer");
+                take.ranges.push_back(region);
+                if (give.constants.empty())
+                    continue;
+                take.constants.resize(std::max<std::size_t>(take.constants.size(), std::size_t(region.destination + region.bytes)));
+                std::ranges::copy(std::span(give.constants).subspan(std::size_t(from.at + region.source), std::size_t(region.bytes)),
+                                  take.constants.begin() + std::ptrdiff_t(region.destination));
+            }
+            take.parts[0].written = true;
+            world.use(give), world.use(take);
+            work.push_back({.kernel = "copy", .reads = {from.id}, .writes = {to.id}, .regions{regions.begin(), regions.end()}});
+        }
         // What a function writes, in the parts that one with little memory asks for.
         [[nodiscard]] static Work::Loaded loaded(const rhi::Piece<Recorded>& piece) {
             typename Work::Loaded made{piece.at, piece.length(), {piece.bytes.begin(), piece.bytes.end()}, piece.from ? piece.from->id : 0};
@@ -479,14 +511,16 @@ struct Recorded {
                 world.require(change.level == rhi::everyLevel || (change.image && change.level < item.parts.size()), "A change of a level that is not there");
                 world.require(item.alive && change.to != rhi::State::none, "A change leads nowhere");
                 world.require(!item.fed && item.back == Item::no, "Nothing orders what the processor writes or reads");
-                world.require(change.to != rhi::State::arguments || item.indirect, "Only a buffer that was made for it holds counts");
+                world.require((change.to != rhi::State::arguments && change.to != rhi::State::both) || item.indirect || (item.indices && change.to == rhi::State::arguments),
+                              "Only a buffer that was made for it holds counts");
+                world.require(change.to != rhi::State::filled || item.buffer, "Only a buffer takes ranges");
                 const bool opens = change.from == rhi::State::read && change.to == rhi::State::read;
                 if (item.buffer && opens)
                     world.require(item.opened != world.frame && item.fresh(world.frame), "A frame opens a buffer once, before it uses it");
                 else if (item.buffer)
                     world.require(item.opened == world.frame || (change.from == rhi::State::none && item.fresh(world.frame)),
                                   "A frame writes on in a buffer that it did not open");
-                item.opened = world.frame;
+                item.opened = world.frame, item.ranges.clear();
                 for (auto& part : item.of(change.level)) {
                     world.require((change.from == rhi::State::none ? rhi::State::read : change.from) == part.state, "A change starts from another state");
                     const bool stays = change.from != rhi::State::none;
@@ -520,8 +554,9 @@ struct Recorded {
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Source& counts, std::uint64_t offset) {
             auto& item = world.items.at(counts.id);
             world.require(kernel.target == rhi::Format::none, "A program that draws was dispatched");
-            world.require(!std::ranges::contains(tables.tables.at(index).bound, counts.id), "A dispatch binds the buffer that counts its groups");
-            world.require(item.alive && item.indirect && (item.fed || item.parts[0].state == rhi::State::arguments), "A dispatch counts its groups in a buffer without that state");
+            const auto state = item.parts[0].state;
+            world.require(state == rhi::State::both || !std::ranges::contains(tables.tables.at(index).bound, counts.id), "A dispatch binds the buffer that counts its groups");
+            world.require(item.alive && item.indirect && (item.fed || state == rhi::State::arguments || state == rhi::State::both), "A dispatch counts its groups in a buffer without that state");
             world.require(item.parts[0].written && offset % 4 == 0 && offset + 12 <= std::min(counts.bytes, item.bytes - counts.at), "A dispatch reads counts that are not there");
             world.use(item);
             step(kernel, tables, index).counts = counts.id;
@@ -695,7 +730,7 @@ struct Recorded {
             world.require(!writes || !item.drawn, "A program stores into an image that was made for draws");
             world.require(!writes || level != rhi::everyLevel || item.parts.size() == 1, "A program stores into several levels at once");
             for (auto& part : item.of(level)) {
-                world.require(part.state == (writes ? rhi::State::write : rhi::State::read), "A resource is in the wrong state");
+                world.require(part.state == (writes ? rhi::State::write : rhi::State::read) || (!writes && part.state == rhi::State::both), "A resource is in the wrong state");
                 world.require(!reads || part.written || (source.bytes != ~0ull && part.holds(source.at + source.bytes)), "A dispatch reads what nothing wrote");
                 ordered(part.dirty, writes, program);
                 part.written |= writes;
@@ -818,9 +853,10 @@ struct Recorded {
             throw std::runtime_error("Allocation failed");
         Buffer made(make(desc.bytes), {}, world);
         auto& item = world->items.at(made.id);
-        item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect, item.numbers = desc.numbers, item.corners = desc.corners;
+        item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect, item.numbers = desc.numbers, item.indices = desc.indices, item.corners = desc.corners;
         world->require(!desc.written || !desc.zeroed, "The processor writes the zeros of its own buffers");
-        world->require(!desc.returned || !(desc.written || desc.zeroed || desc.indirect || desc.numbers), "A buffer that returns is for that alone");
+        world->require(!desc.returned || !(desc.written || desc.zeroed || desc.indirect || desc.numbers || desc.indices || desc.corners), "A buffer that returns is for that alone");
+        world->require(!desc.indices || !(desc.indirect || desc.numbers || desc.written), "What holds triangles for a draw holds nothing else");
         if (desc.returned)
             item.back = Item::free;
         if (item.fed = desc.written; desc.written) // What it writes last counts, so `next` looks whether it did.

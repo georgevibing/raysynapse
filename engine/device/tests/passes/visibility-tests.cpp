@@ -652,6 +652,122 @@ void kept() {
         frame({{.buffer = &buffer, .from = read, .to = read}, {.buffer = &buffer, .from = read, .to = read}});
     });
 }
+// A longer buffer takes over what a shorter one held, as soon as a frame could copy it.
+void moved() {
+    using test::Recorded;
+    using rhi::Fit;
+    Recorded gpu;
+    rhi::Asked<Recorded> pool({.zeroed = true}, true);
+    const auto longer = [&](std::uint64_t bytes) { return rhi::fits(gpu, "Pool", {{pool, bytes}}); };
+    const std::array words{1u, 2u};
+    const auto fill = [&] {
+        Recorded::Recorder recorder(gpu);
+        recorder.zero(pool.buffer());
+        std::vector<rhi::Piece<Recorded>> pieces;
+        const auto from = pool.before() ? gpu.source(pool.before()->buffer) : Recorded::Source();
+        if (from.id)
+            pieces.push_back({.at = 0, .from = &from, .size = pool.before()->bytes});
+        pieces.push_back({.at = pool.bytes() - 8, .bytes = std::as_bytes(std::span(words))});
+        recorder.load(gpu, pool.buffer(), pieces);
+        recorder.done();
+        return recorder.work.back();
+    };
+    require(longer(64) == Fit::yes && longer(128) == Fit::yes && !pool.before() && gpu.retired.size() == 1, "An empty buffer has nothing to give");
+    (void)fill();
+    gpu.next(), pool.settled(gpu);
+    const auto first = pool.buffer().id;
+    require(longer(256) == Fit::yes && pool.before() && pool.before()->buffer.id == first && pool.before()->bytes == 128, "A longer buffer lost what the old one held");
+    (void)fill();
+    gpu.abandon();
+    // The copy never ran, so the oldest one is still the one that holds everything.
+    require(longer(512) == Fit::yes && pool.before()->buffer.id == first, "A buffer that nobody filled took the place of a full one");
+    const auto work = fill();
+    require(work.reads == std::vector{first} && work.pieces.size() == 2 && work.pieces[0].size == 128, "The content did not move along");
+    gpu.next(), pool.settled(gpu);
+    require(!pool.before() && pool.bytes() == 512, "The old buffer stayed after its copy");
+    for (unsigned i = 0; i < Recorded::flights; ++i)
+        gpu.next();
+    require(gpu.alive() == 1 && !gpu.waits, "The old buffer kept its memory, or somebody waited");
+    require(longer(1024) == Fit::yes, "Memory for a longer one");
+    pool.release(gpu);
+    for (unsigned i = 0; i < Recorded::flights; ++i)
+        gpu.next();
+    require(!pool && !pool.before() && !gpu.alive(), "Memory that nothing uses came back late");
+    require(longer(64) == Fit::yes && !pool.before(), "A buffer that was given back holds nothing");
+}
+
+// Ranges into a buffer, counts that a program reads beside its dispatch, and triangles for a draw.
+void ranges() {
+    using test::Recorded;
+    using enum rhi::State;
+    using Error = std::logic_error;
+    constexpr rhi::Slot slots[]{{.number = 0, .access = rhi::BindingAccess::storageRead}, {.number = 1, .access = rhi::BindingAccess::storageWrite}};
+    Recorded gpu;
+    const auto walk = gpu.kernel({.file = "walk", .slots = slots}), plan = gpu.kernel({.file = "plan", .slots = slots});
+    auto seeds = gpu.buffer({.bytes = 32, .label = "Seeds", .written = true});
+    const auto items = gpu.buffer({64, "Items"}), counts = gpu.buffer({.bytes = 16, .label = "Counts", .indirect = true}),
+               triangles = gpu.buffer({.bytes = 64, .label = "Triangles", .indices = true});
+    auto back = gpu.buffer({.bytes = 16, .label = "Back", .returned = true});
+    auto tables = gpu.tables({2, slots});
+    const auto places = [&](const auto& one, const auto& two) { return std::array{gpu.source(one), gpu.source(two)}; };
+    gpu.fill(tables, 0, plan, places(items, counts));
+    gpu.fill(tables, 1, walk, places(counts, triangles));
+    const std::array words{1u, 1u, 1u, 7u, 5u, 6u, 7u, 8u};
+    const std::array first{rhi::CopyRegion{16, 0, 16}}, other{rhi::CopyRegion{0, 32, 16}}, late{rhi::CopyRegion{0, 12, 8}}, past{rhi::CopyRegion{0, 56, 16}},
+        one{rhi::CopyRegion{0, 0, 4}}, two{rhi::CopyRegion{4, 8, 4}};
+    const auto frame = [&](auto&& change) {
+        gpu.write(seeds, 0, std::as_bytes(std::span(words)));
+        Recorded::Recorder recorder(gpu);
+        const auto order = [&](const Recorded::Buffer& buffer, rhi::State from, rhi::State to) {
+            recorder.order(std::array{rhi::Change<Recorded>{.buffer = &buffer, .from = from, .to = to}});
+        };
+        const auto from = gpu.source(seeds);
+        recorder.begin("Walk");
+        reject<Error>("Ranges go into a buffer that does not wait for them", [&] { recorder.copy(from, items, first); });
+        order(items, none, filled);
+        recorder.copy(from, items, first);
+        recorder.copy(from, items, other);
+        reject<Error>("Two ranges meet in a buffer", [&] { recorder.copy(from, items, late); });
+        reject<Error>("A range reaches past its buffer, or starts between two steps", [&] { recorder.copy(from, items, past); });
+        order(items, filled, read);
+        order(counts, none, write);
+        recorder.dispatch(plan, tables, 0, {1});
+        order(counts, write, both);
+        order(triangles, none, write);
+        recorder.dispatch(walk, tables, 1, gpu.source(counts), 0);
+        order(triangles, write, arguments);
+        order(counts, both, read);
+        recorder.copy(gpu.source(counts), back, one);
+        recorder.copy(gpu.source(counts), back, two);
+        change(recorder, order);
+        order(counts, read, arguments);
+        recorder.end();
+        recorder.done();
+        return recorder.work;
+    };
+    const auto work = frame([](auto&, auto&&) {});
+    require(work.back().kernel == "copy" && work[work.size() - 2].kernel == "copy", "Several ranges of one buffer come back together");
+    require(gpu.held<unsigned>(items)[0] == 5 && gpu.held<unsigned>(items)[8] == 1, "The ranges went elsewhere");
+    reject<Error>("Two ranges meet in a buffer", [&] {
+        gpu.next(), gpu.next(), gpu.next();
+        std::array<unsigned, 4> found{};
+        require(gpu.take(back, std::as_writable_bytes(std::span(found))), "The ranges did not come back");
+        (void)frame([&](auto& recorder, auto&&) { recorder.copy(gpu.source(counts), back, one); });
+    });
+    Recorded again;
+    reject<Error>("Only a buffer that was made for it holds counts", [&] {
+        const auto plain = again.buffer({16, "Plain"});
+        Recorded::Recorder(again).order(std::array{rhi::Change<Recorded>{.buffer = &plain, .from = none, .to = arguments}});
+    });
+    Recorded last;
+    reject<Error>("Only a buffer that was made for it holds counts", [&] {
+        const auto draws = last.buffer({.bytes = 16, .label = "Draws", .indices = true});
+        Recorded::Recorder(last).order(std::array{rhi::Change<Recorded>{.buffer = &draws, .from = none, .to = both}});
+    });
+    reject<Error>("A buffer that returns is for that alone", [&] { (void)Recorded().buffer({.bytes = 16, .label = "Back", .corners = true, .returned = true}); });
+    reject<Error>("What holds triangles for a draw holds nothing else", [&] { (void)Recorded().buffer({.bytes = 16, .label = "Both", .indirect = true, .indices = true}); });
+}
+
 // The processor writes what a frame reads until the frame is submitted.
 void written() {
     using test::Recorded;
@@ -879,6 +995,8 @@ int main() try {
     kept();
     written();
     returned();
+    moved();
+    ranges();
     pyramids();
     memory();
     fullCard();

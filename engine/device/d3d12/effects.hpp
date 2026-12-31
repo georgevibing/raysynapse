@@ -91,6 +91,7 @@ class EffectContext {
         UINT64 stride = 0; // Of one frame in flight, where the processor writes.
         std::shared_ptr<Return> back; // Where it reads.
         D3D12_RESOURCE_STATES rest = RESTS;
+        D3D12_RESOURCE_STATES gives = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT; // In `arguments`.
     };
     struct Request {
         Buffer buffer;
@@ -277,7 +278,11 @@ class EffectContext {
                 // Every buffer is back in the common state when its list ends.
                 const bool common = change.buffer && (change.from == rhi::State::none ||
                                                       (change.from == rhi::State::read && change.to == rhi::State::read));
-                const auto state = [&](rhi::State at) { return change.buffer && at == rhi::State::read ? change.buffer->rest : native(at); };
+                const auto state = [&](rhi::State at) {
+                    return !change.buffer || (at != rhi::State::read && at != rhi::State::arguments) ? native(at)
+                           : at == rhi::State::read                                                  ? change.buffer->rest
+                                                                                                     : change.buffer->gives;
+                };
                 const auto from = common ? D3D12_RESOURCE_STATE_COMMON : state(change.from), to = state(change.to);
                 if (change.level == rhi::everyLevel || from == to)
                     move(resource, from, to);
@@ -370,6 +375,12 @@ class EffectContext {
             for (const auto& region : regions)
                 list.CopyBufferRegion(to.source.resource.Get(), to.source.offset + region.destination, from.resource.Get(),
                                       from.offset + region.source, region.bytes);
+        }
+        void copy(const Source& from, const Buffer& to, std::span<const rhi::CopyRegion> regions) {
+            for (const auto& region : regions)
+                list.CopyBufferRegion(to.resource.Get(), region.destination, from.resource.Get(), from.offset + region.source, region.bytes);
+            if (to.back)
+                to.back->state = Return::recorded;
         }
         void borrow(std::span<const Lent* const> loans) {
             for (const auto* lent : loans)
@@ -671,7 +682,7 @@ class EffectContext {
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         const auto of = kind(desc);
-        return {context.buffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride, back(desc), of.rest};
+        return {context.buffer(of.bytes, of.state, of.heap, wide(desc.label), of.flags), of.stride, back(desc), of.rest, of.gives};
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {
         const auto of = kind(desc);
@@ -682,7 +693,7 @@ class EffectContext {
             collect();
             made = make();
         }
-        return {{std::move(made), of.stride, back(desc), of.rest}};
+        return {{std::move(made), of.stride, back(desc), of.rest, of.gives}};
     }
     [[nodiscard]] static bool free(const Buffer& buffer) { return buffer.back->state == Return::free; }
     // Not before the frame comes round again, so that every run is the same.
@@ -835,7 +846,7 @@ class EffectContext {
         D3D12_RESOURCE_STATES state;
         D3D12_HEAP_TYPE heap;
         D3D12_RESOURCE_FLAGS flags;
-        D3D12_RESOURCE_STATES rest = RESTS;
+        D3D12_RESOURCE_STATES rest = RESTS, gives = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
     };
     [[nodiscard]] static Kind kind(const rhi::BufferDesc& desc) {
         const UINT64 stride = (desc.bytes + 255) & ~UINT64(255);
@@ -844,7 +855,8 @@ class EffectContext {
         if (desc.returned)
             return {desc.bytes, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE};
         return {desc.bytes, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                desc.numbers ? RESTS | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : RESTS};
+                desc.numbers ? RESTS | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : RESTS,
+                desc.indices ? D3D12_RESOURCE_STATE_INDEX_BUFFER : D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT};
     }
     rhi::Staging<Resource> staging; // Where the processor puts what a frame copies.
     [[nodiscard]] ID3D12Resource* stage(UINT64 bytes) {
@@ -929,6 +941,8 @@ class EffectContext {
     [[nodiscard]] static D3D12_RESOURCE_STATES native(rhi::State state) {
         return state == rhi::State::write       ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
                : state == rhi::State::arguments ? D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT
+               : state == rhi::State::both      ? D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+               : state == rhi::State::filled    ? D3D12_RESOURCE_STATE_COPY_DEST
                                                 : READABLE;
     }
     [[nodiscard]] static DXGI_FORMAT native(rhi::Format format) {

@@ -233,9 +233,11 @@ struct TableBudget {
 // program can read them. From `none` the next write replaces the whole content. From `write` to `write` a dispatch sees
 // what the dispatches before it wrote. A frame that reads what an earlier one left in a buffer and then writes there first
 // orders it from `read` to `read`, once: Direct3D 12 forgets the state of a buffer when its list ends. In `arguments` a
-// buffer that was made `indirect` gives a dispatch or a draw its counts, and no program can use it. A frame may leave it like
-// that for the draws of the scene. The next one then starts from `none`.
-enum class State : std::uint8_t { none, read, write, arguments };
+// buffer that was made `indirect` gives a dispatch or a draw its counts, one that was made `indices` gives a draw its
+// triangles, and no program can use it. A frame may leave it like that for the draws of the scene. The next one then starts
+// from `none`. In `both` it gives a dispatch its counts while the program of that dispatch reads it. In `filled` a buffer
+// takes ranges of others, at any time in a frame.
+enum class State : std::uint8_t { none, read, write, arguments, both, filled };
 template<class Gpu>
 struct Change {
     const typename Gpu::Image* image = nullptr;
@@ -497,7 +499,7 @@ concept EffectDevice =
         recorder.again(lent);
         recorder.give(loans);
         recorder.dispatch(kernel, tables, 0u, Groups{});
-        // As many groups as three counts in a buffer say, from this byte on. The table must not have that buffer.
+        // As many groups as three counts in a buffer say, from this byte on. The table has that buffer only in `both`.
         recorder.dispatch(kernel, tables, 0u, gpu.source(buffer), std::uint64_t(0));
         // Both images rest in `read` before and after, and the second one holds something already. Rows from a buffer or a
         // block start at a multiple of 512 bytes and go into a flat image or a volume. An own buffer is in `read` as well.
@@ -506,9 +508,11 @@ concept EffectDevice =
         // So many bytes, in steps of four, to the start of a buffer that was made `returned`, or of one that this frame has
         // not used yet. That one is open then and rests in `read`.
         recorder.copy(gpu.source(buffer), buffer, std::uint64_t(0));
-        // Ranges of a buffer that rests in `read` go into one that an adapter lends for copies, between `borrow` and `give`.
-        // No two of them meet there.
+        // Ranges of a buffer that rests in `read` go into one that an adapter lends for copies, between `borrow` and `give`,
+        // into one of the effect that is in `filled`, or into one that was made `returned`. That one may take several such
+        // copies in a frame. No two ranges meet there.
         recorder.copy(gpu.source(buffer), lent, regions);
+        recorder.copy(gpu.source(buffer), buffer, regions);
 
         // Programs of the fragment stage. Their tables are filled and bound like those of a kernel.
         { gpu.screen(ScreenDesc{}) } -> std::same_as<typename Gpu::Kernel>;

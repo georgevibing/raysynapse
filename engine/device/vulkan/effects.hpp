@@ -58,7 +58,7 @@ class EffectContext {
     struct Buffer : vk::Buffer {
         VkDeviceSize stride = 0;      // Of one frame in flight, where the processor writes.
         std::shared_ptr<Return> back; // Where it reads.
-        bool numbers = false, indirect = false, corners = false; // What draws take from it.
+        bool numbers = false, indirect = false, indices = false, corners = false; // What draws take from it.
         using vk::Buffer::Buffer;
     };
     struct Request {
@@ -285,15 +285,18 @@ class EffectContext {
                 to.back->state = Return::recorded;
         }
         void copy(const Source& from, const Lent& to, std::span<const rhi::CopyRegion> regions) {
-            bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-                                     VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, from.buffer, from.offset, from.bytes};
-            ready();
-            for (const auto& region : regions) {
-                const VkBufferCopy one{from.offset + region.source, to.source.offset + region.destination, region.bytes};
-                vkCmdCopyBuffer(cmd, from.buffer, to.source.buffer, 1, &one);
-            }
+            ranges(from, to.source.buffer, to.source.offset, regions);
             // For the next program that writes the source.
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading, 0, 0, nullptr, 0, nullptr, 0, nullptr);
+        }
+        void copy(const Source& from, const Buffer& to, std::span<const rhi::CopyRegion> regions) {
+            ranges(from, to.buffer, 0, regions);
+            VkBufferMemoryBarrier done{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT,
+                                       VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, to.buffer, 0, VK_WHOLE_SIZE};
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading | (to.back ? VK_PIPELINE_STAGE_HOST_BIT : 0), 0, 0, nullptr,
+                                 to.back ? 1 : 0, &done, 0, nullptr);
+            if (to.back)
+                to.back->state = Return::recorded;
         }
         void begin(const char*) {}
         void part(const char*) {}
@@ -395,16 +398,30 @@ class EffectContext {
             before = reading, after = VK_PIPELINE_STAGE_TRANSFER_BIT;
             flush();
         }
+        void ranges(const Source& from, VkBuffer to, VkDeviceSize at, std::span<const rhi::CopyRegion> regions) {
+            bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                                     VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, from.buffer, from.offset, from.bytes};
+            ready();
+            for (const auto& region : regions) {
+                const VkBufferCopy one{from.offset + region.source, at + region.destination, region.bytes};
+                vkCmdCopyBuffer(cmd, from.buffer, to, 1, &one);
+            }
+        }
         // What earlier work wrote has to be visible. What it read only has to be over.
         [[nodiscard]] static VkAccessFlags wrote(rhi::State from) {
-            return from == rhi::State::write ? VkAccessFlags(VK_ACCESS_SHADER_WRITE_BIT) : 0;
+            return from == rhi::State::write    ? VkAccessFlags(VK_ACCESS_SHADER_WRITE_BIT)
+                   : from == rhi::State::filled ? VkAccessFlags(VK_ACCESS_TRANSFER_WRITE_BIT)
+                                                : 0;
         }
-        [[nodiscard]] static VkPipelineStageFlags stage(rhi::State state) {
+        [[nodiscard]] static VkPipelineStageFlags stage(rhi::State state, bool indices) {
+            constexpr auto counts = VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT; // Of a dispatch as well.
             return state == rhi::State::write       ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
-                   : state == rhi::State::arguments ? VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT // Of a dispatch as well.
+                   : state == rhi::State::arguments ? (indices ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT : counts)
+                   : state == rhi::State::both      ? counts | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                   : state == rhi::State::filled    ? VK_PIPELINE_STAGE_TRANSFER_BIT
                                                     : reading;
         }
-        void stages(rhi::State from, rhi::State to) { before |= stage(from), after |= stage(to); }
+        void stages(rhi::State from, rhi::State to, bool indices = false) { before |= stage(from, indices), after |= stage(to, indices); }
         void add(const Image& image, rhi::State from, rhi::State to, unsigned level) {
             const auto layout = [](rhi::State state) {
                 return state == rhi::State::write  ? VK_IMAGE_LAYOUT_GENERAL
@@ -423,7 +440,7 @@ class EffectContext {
             stages(from, to);
         }
         void add(const Buffer& buffer, rhi::State from, rhi::State to) {
-            add(buffer.buffer, 0, VK_WHOLE_SIZE, from, to);
+            add(buffer.buffer, 0, VK_WHOLE_SIZE, from, to, buffer.indices);
             if (from == rhi::State::none || from == rhi::State::read)
                 before |= drawn(buffer);
             if (to == rhi::State::read)
@@ -431,8 +448,8 @@ class EffectContext {
         }
         // Where the draws of an earlier frame can still read it.
         [[nodiscard]] static VkPipelineStageFlags drawn(const Buffer& buffer) {
-            return (buffer.numbers ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT : 0) | (buffer.indirect ? VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT : 0) |
-                   first(buffer);
+            return (buffer.numbers || buffer.indices ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT : 0) |
+                   (buffer.indirect ? VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT : 0) | first(buffer);
         }
         // The first stage of a draw, where it reads the buffer.
         [[nodiscard]] static VkPipelineStageFlags first(const Buffer& buffer) {
@@ -444,14 +461,16 @@ class EffectContext {
             if (buffer.numbers)
                 after |= VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, bufferWork[buffers - 1].dstAccessMask |= VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
         }
-        void add(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize bytes, rhi::State from, rhi::State to) {
+        void add(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize bytes, rhi::State from, rhi::State to, bool indices = false) {
             if (buffers == bufferWork.size())
                 flush();
-            const VkAccessFlags next = to == rhi::State::arguments ? VK_ACCESS_INDIRECT_COMMAND_READ_BIT
+            const VkAccessFlags next = to == rhi::State::arguments ? (indices ? VK_ACCESS_INDEX_READ_BIT : VK_ACCESS_INDIRECT_COMMAND_READ_BIT)
+                                       : to == rhi::State::both    ? VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT
+                                       : to == rhi::State::filled  ? VK_ACCESS_TRANSFER_WRITE_BIT
                                                                    : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
             bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, wrote(from), next, VK_QUEUE_FAMILY_IGNORED,
                                      VK_QUEUE_FAMILY_IGNORED, buffer, offset, bytes};
-            stages(from, to);
+            stages(from, to, indices);
         }
         void flush() {
             if (images || buffers)
@@ -652,7 +671,8 @@ class EffectContext {
         gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
         const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                        (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0) |
-                                       (desc.numbers ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0);
+                                       (desc.numbers ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0) |
+                                       (desc.indices ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0);
         if (desc.returned) {
             Buffer made(context, desc.bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
             made.back = returns.emplace_back(std::make_shared<Return>());
@@ -660,7 +680,7 @@ class EffectContext {
         }
         if (!desc.written) {
             Buffer made(context, desc.bytes, use, Buffer::Placement::local);
-            made.numbers = desc.numbers, made.indirect = desc.indirect, made.corners = desc.corners;
+            made.numbers = desc.numbers, made.indirect = desc.indirect, made.indices = desc.indices, made.corners = desc.corners;
             return made;
         }
         const auto step = (std::max)(VkDeviceSize(4), context.properties.limits.minStorageBufferOffsetAlignment);
