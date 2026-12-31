@@ -225,6 +225,21 @@ void unused() {
     same(edit(2), "drop", "The last draw of the shared mesh");
     w.scene.draws[3].indexCount = 0;
     same(edit(3), "drop", "A body that is taken away");
+    // Two draws change places in one edit, and another one is added.
+    auto swapped = cast(true);
+    std::swap(swapped.scene.draws[1], swapped.scene.draws[2]);
+    const render::SceneEdit::Range first{0, 3};
+    swapped.edit({.draws = {&first, 1}});
+    same(swapped.drops(), "", "Every mesh still has a draw");
+    same(swapped.frame(), "", "None is built again");
+    swapped.scene.deform.firstDraw = Trees::NONE; // So that one more draw can follow. No view comes after this.
+    swapped.scene.draws.push_back(single);
+    swapped.edit({}), swapped.scene.draws[1] = swapped.scene.draws[0] = shared, swapped.edit({.draws = {&first, 1}});
+    same(swapped.drops(), "", "The added draw has the mesh now");
+    swapped.scene.draws[5] = shared;
+    const render::SceneEdit::Range last{5, 1};
+    swapped.edit({.draws = {&last, 1}});
+    same(swapped.drops(), "drop", "That one shows another mesh too");
     same(w.frame(), "", "The others stay");
     if (w.memory.use_count() != 3)
         throw std::runtime_error("Wrong count of trees");

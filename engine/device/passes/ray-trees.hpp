@@ -75,8 +75,7 @@ class Trees {
                     forget(mesh);
                 mesh.behind |= mesh.body && shaped;
             }
-        if (leaves(change, scene))
-            follow(scene);
+        leave(change, scene);
     }
     // The animated vertices changed, whether or not this view traces.
     void moved() {
@@ -222,20 +221,36 @@ class Trees {
         else // A version that is larger than its mesh.
             forget(mesh);
     }
-    // Whether a tree has lost its last draw. It looks only at the draws of the edit, as follow() goes through all of them.
-    bool leaves(const render::SceneEdit& change, const render::Scene& scene) {
-        bool any = scene.draws.size() < meshOf.size();
+    // The mesh of a draw. An animated draw keeps its own, whatever it shows.
+    [[nodiscard]] static std::uint64_t keyOf(const render::Scene& scene, std::size_t id) {
+        const auto& draw = scene.draws[id];
+        return id >= scene.deform.firstDraw ? BODY | id : std::uint64_t(draw.firstIndex) << 32 | draw.indexCount;
+    }
+    // Trees that lost their last draw go. This looks at the draws of the edit alone, as a world that streams has many edits in
+    // a frame. Meshes that are new wait for follow(), which goes through all draws before the next view with rays.
+    void leave(const render::SceneEdit& change, const render::Scene& scene) {
+        std::vector<unsigned> left;
+        const auto update = [&](std::size_t id) {
+            if (const auto mesh = std::exchange(meshOf[id], NONE); mesh != NONE && !--meshes[mesh].uses)
+                left.push_back(mesh);
+            const auto& draw = scene.draws[id];
+            const auto place = known.find(keyOf(scene, id));
+            if (place == known.end() || meshes[place->second].first != draw.firstIndex || meshes[place->second].count != draw.indexCount)
+                return;
+            ++meshes[place->second].uses, meshOf[id] = place->second;
+        };
+        const auto before = meshOf.size(), now = scene.draws.size();
+        if (now < before) // The numbers are other ones.
+            return follow(scene);
+        meshOf.resize(now, NONE);
+        for (auto id = before; id < now; ++id)
+            update(id);
         for (const auto& range : change.draws)
-            for (std::uint64_t id = range.first, end = id + range.count; id < end && id < meshOf.size() && id < scene.draws.size(); ++id) {
-                if (meshOf[id] == NONE)
-                    continue;
-                auto& mesh = meshes[meshOf[id]];
-                if (mesh.first == scene.draws[id].firstIndex && mesh.count == scene.draws[id].indexCount)
-                    continue;
-                meshOf[id] = NONE; // Until follow() finds its new one.
-                any |= !--mesh.uses && mesh.built;
-            }
-        return any;
+            for (std::size_t id = range.first, end = std::min<std::size_t>(id + range.count, now); id < end; ++id)
+                update(id);
+        for (const auto mesh : left)
+            if (!meshes[mesh].uses)
+                forget(meshes[mesh]);
     }
     void follow(const render::Scene& scene) {
         for (auto& mesh : meshes)
@@ -245,8 +260,7 @@ class Trees {
             const auto& draw = scene.draws[id];
             if (!draw.indexCount || draw.indexCount % 3)
                 continue;
-            const bool body = id >= scene.deform.firstDraw;
-            const auto key = body ? BODY | id : std::uint64_t(draw.firstIndex) << 32 | draw.indexCount;
+            const auto key = keyOf(scene, id);
             auto [place, added] = known.try_emplace(key, 0);
             if (added) {
                 if (spare.empty())
@@ -256,7 +270,7 @@ class Trees {
                 auto& mesh = meshes[place->second];
                 const auto version = mesh.version;
                 mesh = {};
-                mesh.key = key, mesh.version = version, mesh.body = body;
+                mesh.key = key, mesh.version = version, mesh.body = id >= scene.deform.firstDraw;
                 mesh.first = mesh.from = draw.firstIndex, mesh.count = mesh.size = draw.indexCount;
             }
             auto& mesh = meshes[place->second];
