@@ -308,6 +308,27 @@ void severalDraws() {
     require(record([&](auto& recorder) {
                 recorder.open(target, {64, 32}), recorder.draw(band, tables, 0, four, {0, 0, 8, 8}), recorder.close(target);
             })[1].vertices.each == 4, "A strip lost its corners");
+    // A program that counts them says where Direct3D 12 puts the number of the first one.
+    constexpr std::array numbers{rhi::Slot{.number = 0, .access = rhi::BindingAccess::uniform}, slots[1]};
+    desc = {.vertex = "vs", .pixel = "sheet", .slots = numbers, .target = rhi::Format::rgba16f, .blend = rhi::Blend::stack,
+            .constantBytes = 16, .corners = true, .from = 2};
+    const auto counts = gpu.screen(desc);
+    auto counted = gpu.tables({2, numbers, 16});
+    std::array<unsigned, 4> words{7, 7, 0, 7};
+    for (unsigned i = 0; i < 2; ++i, ++words[2])
+        gpu.fill(counted, i, counts, std::array{gpu.source(sparks)}), gpu.constants(counted, i, std::as_bytes(std::span(words)));
+    const auto later = [&](const auto& program, auto& table, unsigned index) {
+        return [&, index](auto& recorder) { recorder.open(target, {64, 32}), recorder.draw(program, table, index, {6, 2, 38}, {0, 0, 8, 8}), recorder.close(target); };
+    };
+    require(record(later(counts, counted, 0))[1].vertices.first == 38, "A draw lost the number of its first quad");
+    refuse(later(counts, counted, 1)); // Its own constants count as well.
+    refuse(later(small, tables, 0));   // Direct3D 12 would start at zero.
+    try {
+        desc.from = 4;
+        (void)gpu.screen(desc);
+        throw std::runtime_error("A number without a word was accepted");
+    } catch (const std::logic_error&) {
+    }
     refuse([&](auto& recorder) { recorder.open(target, {64, 32}), recorder.draw(small, tables, 0, four, {0, 0, 8, 8}); });    // Half a triangle.
     refuse([&](auto& recorder) { recorder.draw(small, tables, 0, quads, {0, 0, 8, 8}); });                                    // Not open.
     refuse([&](auto& recorder) { recorder.open(target, {65, 32}); });                                                         // Too large.

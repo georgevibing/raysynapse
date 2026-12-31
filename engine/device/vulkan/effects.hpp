@@ -348,7 +348,7 @@ class EffectContext {
             if (std::exchange(program, VkPipeline(kernel.program)) != kernel.program)
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.program);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.layout, 0, 1, &tables.sets[index], 0, nullptr);
-            vkCmdDraw(cmd, vertices.each, vertices.many, 0, 0);
+            vkCmdDraw(cmd, vertices.each, vertices.many, 0, vertices.first);
         }
         void close(const Target&) { vkCmdEndRenderPass(cmd); }
         Marks mark(const Image& image, rhi::Extent size) {
@@ -370,11 +370,14 @@ class EffectContext {
             pass.clearValueCount = std::uint32_t(clear.size());
             pass.pClearValues = clear.data();
             vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+            inside = {};
             const VkViewport view{float(area.left), float(area.top + area.height), float(area.width), -float(area.height), 0, 1};
             vkCmdSetViewport(cmd, 0, 1, &view);
             program = {};
         }
         void cut(const rhi::Area& area) {
+            if (std::exchange(inside, area) == area)
+                return;
             const auto part = rectangle(area);
             vkCmdSetScissor(cmd, 0, 1, &part);
         }
@@ -489,6 +492,7 @@ class EffectContext {
         }
         VkCommandBuffer cmd;
         VkPipeline program{}; // Of the last draw in the open pass.
+        rhi::Area inside{};   // What the scissors leave there.
         std::array<VkImageMemoryBarrier, 8> imageWork;
         std::array<VkBufferMemoryBarrier, 8> bufferWork;
         std::uint32_t images = 0, buffers = 0;
@@ -539,7 +543,7 @@ class EffectContext {
                                           .twoSided = true,
                                           .depth = false,
                                           .blended = over && !light,
-                                          .premultiplied = layer,
+                                          .premultiplied = layer || desc.blend == rhi::Blend::stack,
                                           .dual = two,
                                           .samples = samples,
                                           .preserveAlpha = layer || light,

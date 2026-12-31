@@ -73,6 +73,7 @@ class EffectContext {
         std::vector<rhi::Slot> slots;
         UINT views = 0, buffers = 0, words = 0; // Resources in the descriptor table, as root addresses, and constants.
         bool clears = false, strip = false;
+        std::optional<unsigned> from; // As in its description.
 
         [[nodiscard]] ID3D12PipelineState* compiled() const { return apart ? apart->made.Get() : program.Get(); }
     };
@@ -124,6 +125,7 @@ class EffectContext {
         ID3D12Resource* own = nullptr;
         D3D12_CPU_DESCRIPTOR_HANDLE view{}, second{};
         UINT level = 0;
+        const glm::vec4* background = nullptr; // Goes over all of a view that is lent, first.
     };
     struct Marks {
         List& list;
@@ -180,7 +182,7 @@ class EffectContext {
       public:
         // Returns the root parameter after those of the table.
         template<bool draws>
-        UINT bind(List& list, const Heap& heap, const Kernel& kernel, const Tables& tables, UINT index) {
+        UINT bind(List& list, const Heap& heap, const Kernel& kernel, const Tables& tables, UINT index, UINT first = 0) {
             if (kernel.views && !std::exchange(heaped, true)) {
                 ID3D12DescriptorHeap* heaps[] = {heap.views.get()};
                 list.SetDescriptorHeaps(1, heaps);
@@ -188,12 +190,18 @@ class EffectContext {
             if (!holds(kernel) || drawing != draws) {
                 root = kernel.root.Get(), drawing = draws;
                 draws ? list.SetGraphicsRootSignature(root) : list.SetComputeRootSignature(root);
+                held = {};
             }
             if (std::exchange(program, kernel.compiled()) != kernel.compiled())
                 list.SetPipelineState(program);
             UINT parameter = 0;
             if (kernel.words) {
                 const auto* words = &tables.constants[index * tables.words];
+                std::array<UINT, 64> own; // The most that a root signature holds.
+                if (kernel.from) {
+                    std::copy_n(words, kernel.words, own.begin());
+                    own[*kernel.from] = first, words = own.data();
+                }
                 draws ? list.SetGraphicsRoot32BitConstants(parameter, kernel.words, words, 0)
                       : list.SetComputeRoot32BitConstants(parameter, kernel.words, words, 0);
                 ++parameter;
@@ -204,9 +212,14 @@ class EffectContext {
                 ++parameter;
             }
             const auto* address = tables.addresses.data() + std::size_t(index) * tables.roots;
+            auto* last = held.data();
             for (const auto& slot : kernel.slots) {
                 if (!addressed(slot))
                     continue;
+                if (std::exchange(*last++, *address) == *address) { // The list has it.
+                    ++parameter, ++address;
+                    continue;
+                }
                 if (slot.block)
                     draws ? list.SetGraphicsRootConstantBufferView(parameter, *address) : list.SetComputeRootConstantBufferView(parameter, *address);
                 else if (slot.access == rhi::BindingAccess::storageRead)
@@ -222,6 +235,7 @@ class EffectContext {
       private:
         ID3D12RootSignature* root = nullptr;
         ID3D12PipelineState* program = nullptr;
+        std::array<GpuAddress, 32> held{}; // Of buffers and blocks, since the root signature.
         bool drawing = false; // The root signature is that of draws.
         bool heaped = false;
     };
@@ -420,7 +434,7 @@ class EffectContext {
         void open(const Target& target, rhi::Extent size) { open(target, {0, 0, size.width, size.height}, target.own); }
         void draw(const Kernel& kernel, const Tables& tables, UINT index, rhi::Vertices vertices, const rhi::Area& part) {
             cut(part);
-            bound.bind<true>(list, heap, kernel, tables, index);
+            bound.bind<true>(list, heap, kernel, tables, index, vertices.first);
             if (kernel.strip)
                 list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             list.DrawInstanced(vertices.each, vertices.many, 0, 0);
@@ -471,8 +485,8 @@ class EffectContext {
                 one.Texture2D.MipSlice = target.level;
                 effects.context.gpu->CreateRenderTargetView(target.own, &one, views[0]);
             }
-            if (constexpr float zeros[4]{}; clears)
-                list.ClearRenderTargetView(views[0], zeros, 0, nullptr);
+            if (constexpr glm::vec4 zeros{}; clears || target.background)
+                list.ClearRenderTargetView(views[0], &(target.background ? target.background : &zeros)->x, 0, nullptr);
             frame(area);
             list.OMSetRenderTargets(target.second.ptr ? 2 : 1, views.data(), FALSE, nullptr);
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -480,8 +494,11 @@ class EffectContext {
         void frame(const rhi::Area& area) {
             const D3D12_VIEWPORT port{float(area.left), float(area.top), float(area.width), float(area.height), 0, 1};
             list.RSSetViewports(1, &port);
+            inside = {};
         }
         void cut(const rhi::Area& area) {
+            if (std::exchange(inside, area) == area)
+                return;
             const D3D12_RECT part{LONG(area.left), LONG(area.top), LONG(area.left + area.width), LONG(area.top + area.height)};
             list.RSSetScissorRects(1, &part);
         }
@@ -518,6 +535,7 @@ class EffectContext {
         const Heap& heap;
         std::array<D3D12_RESOURCE_BARRIER, 8> pending;
         UINT count = 0;
+        rhi::Area inside{}; // What the scissors leave, since the viewport.
         std::optional<TimedPass> pass;
         MarkedPart named{list};
         Bound bound;
@@ -585,7 +603,7 @@ class EffectContext {
             const bool layer = desc.blend == rhi::Blend::layer, most = desc.blend == rhi::Blend::most, light = desc.blend == rhi::Blend::light;
             auto& over = drawn.BlendState.RenderTarget[0];
             over.BlendEnable = !light;
-            over.SrcBlend = layer || most ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_ALPHA;
+            over.SrcBlend = desc.blend == rhi::Blend::over ? D3D12_BLEND_SRC_ALPHA : D3D12_BLEND_ONE;
             over.DestBlend = over.DestBlendAlpha = most ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
             over.BlendOp = over.BlendOpAlpha = most ? D3D12_BLEND_OP_MAX : D3D12_BLEND_OP_ADD;
             if (layer || light)
@@ -594,7 +612,7 @@ class EffectContext {
         drawn.SampleDesc.Count = desc.samples;
         drawn.RasterizerState.MultisampleEnable = desc.samples > 1;
         made.program = build(context, drawn);
-        made.clears = desc.clears, made.strip = desc.strip;
+        made.clears = desc.clears, made.strip = desc.strip, made.from = desc.from;
         return made;
     }
     // What an image or a buffer will be, for an adapter that asks for its size before it makes it.

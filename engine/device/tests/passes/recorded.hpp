@@ -210,6 +210,7 @@ struct Recorded {
         bool corners = false;                   // Likewise.
         bool strip = false;                     // Likewise.
         bool later = false, needed = false;
+        std::optional<unsigned> from{};         // Likewise.
         std::optional<rhi::CoverDesc> cover{}; // Of one that draws in a scene. Its slots and the samples of that are above.
     };
     struct Source {
@@ -625,7 +626,10 @@ struct Recorded {
             world.require(vertices.each >= 3 && (kernel.strip || vertices.each % 3 == 0) && vertices.many, "A draw of nothing, or of a part of a triangle");
             world.require(part.left < reach.width && part.width <= reach.width - part.left && part.top < reach.height &&
                               part.height <= reach.height - part.top, "A draw reaches past its target");
-            draws(kernel, tables, index, *canvas, part).vertices = vertices;
+            auto& next = draws(kernel, tables, index, *canvas, part);
+            next.vertices = vertices;
+            const auto word = [&](unsigned at) { return std::ranges::all_of(std::span(next.constants).subspan(at * 4, 4), [](std::byte part) { return part == std::byte{}; }); };
+            world.require(kernel.from ? word(*kernel.from) : !vertices.first, "A program counts from the first small thing twice, or not at all");
         }
         void close(const Target& target) {
             world.require(canvas && !marking && canvas->id == target.id && canvas->level == target.level && canvas->second == target.second, "Draws ended twice, or in another target");
@@ -821,7 +825,8 @@ struct Recorded {
                             .constantBytes = desc.constantBytes, .later = desc.later});
         made.needed = desc.needed;
         made.target = desc.target, made.second = desc.second, made.over = desc.blend != rhi::Blend::none;
-        made.samples = desc.samples, made.clears = desc.clears, made.corners = desc.corners, made.keeps = desc.keeps, made.strip = desc.strip;
+        made.samples = desc.samples, made.clears = desc.clears, made.corners = desc.corners, made.keeps = desc.keeps, made.strip = desc.strip, made.from = desc.from;
+        world->require(!desc.from || 4 * *desc.from + 4 <= desc.constantBytes, "The number of the first small thing has no word");
         world->require(desc.samples == 1 || made.over, "Only a target that an adapter lends has several samples");
         world->require(!made.clears || !(made.over || made.keeps), "Zeros would replace the content that a program blends over");
         world->require(!(made.keeps && made.over), "A blend keeps what is there by itself");

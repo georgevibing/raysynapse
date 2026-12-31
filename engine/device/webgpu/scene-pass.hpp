@@ -238,6 +238,7 @@ struct Program {
     bool strip = false;      // Each corner after the third makes a triangle with the two before it.
     bool most = false;       // Of a blended one: the larger number of each channel stays.
     bool light = false;      // Replaces the colour alone. The alpha of the target stays.
+    bool stack = false;      // As `layer`, and the target adds up the alpha.
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);

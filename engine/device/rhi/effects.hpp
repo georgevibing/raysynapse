@@ -7,6 +7,7 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -170,10 +171,11 @@ struct Copy {
 };
 
 // A program that draws a triangle over a rectangle of one target. It has no depth.
-// `over` takes straight alpha. `layer` takes light that its alpha covers already, and leaves the alpha of the target. The last
-// two leave it as well, for draws in the scene: light on top of what is there, or light and how much of what is there stays.
-// `most` keeps the larger number of each channel. `light` replaces the colour alone, and leaves the alpha of the target.
-enum class Blend : std::uint8_t { none, over, layer, most, light, add, fade };
+// `over` takes straight alpha. `layer` takes light that its alpha covers already, and leaves the alpha of the target. `stack`
+// is a layer that adds up there as well. `most` keeps the larger number of each channel. `light` replaces the colour alone,
+// and leaves the alpha of the target. The last two leave it as well, for draws in the scene: light on top of what is there,
+// or light and how much of what is there stays.
+enum class Blend : std::uint8_t { none, over, layer, stack, most, light, add, fade };
 struct ScreenDesc {
     const char *vertex, *pixel; // Files.
     const char *vertexEntry, *pixelEntry, *label;
@@ -192,9 +194,13 @@ struct ScreenDesc {
     bool keeps = false; // Likewise for such a program without a blend: a lent target keeps its texels there.
     bool corners = false; // The first stage reads the table as well, to find the corners of small things.
     bool strip = false;   // Each corner after the third makes a triangle with the two before it.
+    // For draws with `Vertices::first`: the word of its constants that Direct3D 12 sets to it, where the numbers of the small
+    // things start at zero in each draw. It is zero elsewhere, and in what `constants` gets.
+    std::optional<unsigned> from{};
 };
 struct Area {
     unsigned left = 0, top = 0, width = 0, height = 0;
+    bool operator==(const Area&) const = default;
     [[nodiscard]] constexpr bool touches(const Area& other) const {
         return left < other.left + other.width && other.left < left + width && top < other.top + other.height && other.top < top + height;
     }
@@ -211,6 +217,7 @@ struct Stroke {
 // How often the first stage of a program runs: three corners over everything, or a few for each of many small things.
 struct Vertices {
     unsigned each = 3, many = 1;
+    unsigned first = 0; // The number of the first small thing, in a target that stays open.
 };
 
 // A triangle on the far plane, in the pass that the scene has open. It draws where nothing wrote depth and reads what the

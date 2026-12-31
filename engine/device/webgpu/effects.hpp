@@ -147,6 +147,7 @@ class EffectContext {
         wgpu::TextureView view;
         bool keeps = true; // What is there.
         wgpu::TextureView second{};
+        wgpu::Color background{}; // Of one that is lent and does not keep it.
     };
     struct Marks {
         wgpu::RenderPassEncoder pass;
@@ -282,9 +283,10 @@ class EffectContext {
             const wgpu::RenderPipeline& made = kernel.drawn;
             if (std::exchange(shown, made.Get()) != made.Get())
                 drawing.SetPipeline(made);
-            drawing.SetScissorRect(part.left, part.top, part.width, part.height);
+            if (std::exchange(inside, part) != part)
+                drawing.SetScissorRect(part.left, part.top, part.width, part.height);
             drawing.SetBindGroup(0, tables.groups[index]);
-            drawing.Draw(vertices.each, vertices.many);
+            drawing.Draw(vertices.each, vertices.many, 0, vertices.first);
         }
         void close(const Target&) {
             drawing.End();
@@ -328,13 +330,14 @@ class EffectContext {
         void open(const Target& target, const gpu::rhi::Area& area) {
             end();
             std::array colors{attachment(target.view, target.keeps), wgpu::RenderPassColorAttachment{}};
+            colors[0].clearValue = target.background;
             if (target.second)
                 colors[1] = attachment(target.second);
             const wgpu::RenderPassDescriptor desc{.label = label, .colorAttachmentCount = target.second ? 2u : 1u,
                                                   .colorAttachments = colors.data()};
             drawing = beginPass(encoder, desc);
             drawing.SetViewport(float(area.left), float(area.top), float(area.width), float(area.height), 0, 1);
-            shown = nullptr;
+            shown = nullptr, inside = {};
         }
         const wgpu::CommandEncoder& encoder;
         const char* label = nullptr;
@@ -342,6 +345,7 @@ class EffectContext {
         wgpu::RenderPassEncoder drawing;
         WGPUComputePipeline program = nullptr;
         WGPURenderPipeline shown = nullptr;
+        gpu::rhi::Area inside{}; // What the scissors leave in it.
     };
 
     EffectContext(const wgpu::Device& owner, Modules source, Screens drawn)
@@ -393,7 +397,8 @@ class EffectContext {
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
         Program program{shape, vs, ps, std::span(formats).first(two ? 2 : 1), desc.vertexEntry, desc.pixelEntry, true};
         using enum gpu::rhi::Blend;
-        program.layer = desc.blend == layer, program.most = desc.blend == most, program.light = desc.blend == light;
+        program.layer = desc.blend == layer, program.stack = desc.blend == stack;
+        program.most = desc.blend == most, program.light = desc.blend == light;
         program.strip = desc.strip;
         program.samples = desc.samples; // A target says whether its pass clears, so `clears` and `keeps` need nothing here.
         made.drawn = screens(program, desc.blend != none && desc.blend != light, desc.later);
