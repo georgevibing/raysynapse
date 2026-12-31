@@ -29,6 +29,7 @@ class EffectContext {
         VkRenderPass pass{};
         Framebuffer frame;
         std::array<View, 2> planes;
+        View array; // Of an image with a single layer, whose own view is flat.
     };
     using Buffer = vk::Buffer;
     struct Block {
@@ -248,8 +249,20 @@ class EffectContext {
             made.frame = framebuffer(context.device, pass, size, std::array{made.view});
             return made;
         }
-        if (!desc.drawn)
-            return {vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)};
+        if (!desc.drawn) {
+            const bool volume = desc.shape == rhi::Shape::volume;
+            Image made{vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                                 1, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, 0, volume ? desc.depth : 0)};
+            if (desc.shape == rhi::Shape::layers && desc.depth == 1) {
+                VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+                info.image = made.image;
+                info.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+                info.format = made.format;
+                info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                made.array = View::make(context.device, "Create Vulkan effect layers", vkCreateImageView, &info);
+            }
+            return made;
+        }
         Image made{vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT),
                    pass(native(desc.format), false)};
         made.frame = framebuffer(context.device, made.pass, size, std::array{made.view});
@@ -310,6 +323,9 @@ class EffectContext {
         return {.buffer = block.buffer.buffer, .offset = block.place, .bytes = block.stride, .serial = block.buffer.serial};
     }
     [[nodiscard]] Source source(const vk::Image& image) const { return {.view = image.view, .serial = image.serial}; }
+    [[nodiscard]] Source source(const Image& image) const {
+        return {.view = image.array.value ? image.array.value : image.view, .serial = image.serial};
+    }
     [[nodiscard]] Source source(const Image& image, rhi::Plane plane) const {
         return {.view = image.planes[unsigned(plane)], .serial = image.serial};
     }

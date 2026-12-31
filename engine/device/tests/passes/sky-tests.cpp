@@ -314,6 +314,43 @@ void behindTheScene() {
     check(off.isAtmosphere() && gpu.kernels == 2 && gpu.alive() == 1 && scene.draws[1].program == "upscale-camera-atmosphere-sky-ps" &&
               !scene.draws[1].beside, "the atmosphere needs no image of its own");
 }
+// An effect that writes an array and a volume and reads both, as clouds do.
+void ownShapes() {
+    using engine::gpu::rhi::Shape;
+    using engine::gpu::rhi::Slot;
+    using engine::gpu::test::Recorded;
+    using enum engine::gpu::rhi::BindingAccess;
+    Recorded gpu;
+    constexpr auto half = engine::gpu::rhi::Format::rgba16f;
+    constexpr std::array writes{Slot{.number = 0, .access = store, .format = half, .shape = Shape::layers},
+                                Slot{.number = 1, .access = store, .place = 1, .format = half, .shape = Shape::volume}};
+    constexpr std::array reads{Slot{.number = 0, .access = sample, .shape = Shape::layers},
+                               Slot{.number = 1, .access = sample, .place = 1, .shape = Shape::volume}, Slot{.number = 2, .access = store, .format = half}};
+    const auto make = gpu.kernel({"make", "cs", "Make", writes}), use = gpu.kernel({"use", "cs", "Use", reads});
+    const auto maps = gpu.image({.size = {8, 8}, .format = half, .label = "Maps", .shape = Shape::layers}); // One layer is no flat image.
+    const auto box = gpu.image({.size = {8, 4}, .format = half, .label = "Box", .shape = Shape::volume, .depth = 16});
+    const auto out = gpu.image({.size = {8, 8}, .format = half, .label = "Picture"});
+    check(gpu.world->items.at(box.id).bytes == 8ull * 8 * 4 * 16, "a volume is charged without its slices");
+    auto tables = gpu.tables({3, reads});
+    gpu.fill(tables, 0, make, std::array{gpu.source(maps), gpu.source(box)});
+    gpu.fill(tables, 1, use, std::array{gpu.source(maps), gpu.source(box), gpu.source(out)});
+    Recorded::Recorder recorder(gpu);
+    using Change = engine::gpu::rhi::Change<Recorded>;
+    using State = engine::gpu::rhi::State;
+    recorder.begin("Shapes");
+    recorder.order(std::array{Change{&maps, nullptr, State::none, State::write}, Change{&box, nullptr, State::none, State::write}});
+    recorder.dispatch(make, tables, 0, {1, 1, 4});
+    recorder.order(std::array{Change{&maps, nullptr, State::write, State::read}, Change{&box, nullptr, State::write, State::read},
+                              Change{&out, nullptr, State::none, State::write}});
+    recorder.dispatch(use, tables, 1, {1, 1, 1});
+    recorder.order(std::array{Change{&out, nullptr, State::write, State::read}});
+    recorder.end();
+    recorder.done();
+    refused("a volume where a program reads layers", [&] { gpu.fill(tables, 2, use, std::array{gpu.source(box), gpu.source(maps), gpu.source(out)}); });
+    refused("an array where a program writes a flat image", [&] { gpu.fill(tables, 2, use, std::array{gpu.source(maps), gpu.source(box), gpu.source(maps)}); });
+    refused("a flat image with layers", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Flat", .depth = 2}); });
+    refused("draws into a volume", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Drawn", .drawn = true, .shape = Shape::volume, .depth = 2}); });
+}
 } // namespace
 
 int main() {
@@ -326,6 +363,7 @@ int main() {
         parallelCameras();
         farPlane();
         behindTheScene();
+        ownShapes();
         std::puts("sky schedule: ok");
         return 0;
     } catch (const std::exception& e) {

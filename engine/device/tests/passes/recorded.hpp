@@ -22,6 +22,7 @@ struct Recorded {
         bool drawn = false;   // By draws. Otherwise programs store into it.
         rhi::Format format = rhi::Format::none;
         unsigned samples = 1;
+        rhi::Shape shape = rhi::Shape::flat;
         rhi::Extent size;
         std::string dirty{};  // The program that wrote it since the last order.
         bool alive = true;
@@ -356,9 +357,11 @@ struct Recorded {
     Image image(const rhi::ImageDesc& desc) {
         const bool marks = desc.format == rhi::Format::depthStencil;
         world->require(marks || desc.samples == 1, "Only a depth and stencil image has several samples");
-        Image made(make(std::uint64_t(texelBytes(desc.format, desc.samples)) * desc.samples * desc.size.width * desc.size.height), desc.size, world);
+        const bool flat = desc.shape == rhi::Shape::flat;
+        world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
+        Image made(make(std::uint64_t(texelBytes(desc.format, desc.samples)) * desc.samples * desc.size.width * desc.size.height * desc.depth), desc.size, world);
         auto& item = world->items.at(made.id);
-        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.size = desc.size;
+        item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.shape = desc.shape, item.size = desc.size;
         return made;
     }
     // As an adapter without the smaller format.
@@ -395,7 +398,7 @@ struct Recorded {
         item.written = !patched;
         return {block.current};
     }
-    Source source(const Own& own) const { return {own.id}; }
+    Source source(const Own& own) const { return {own.id, world->items.at(own.id).shape}; }
     Source source(const Image& image, rhi::Plane plane) const {
         const auto& item = world->items.at(image.id);
         world->require(item.format == rhi::Format::depthStencil, "Only a depth and stencil image has planes");

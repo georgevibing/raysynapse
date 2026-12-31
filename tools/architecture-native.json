@@ -130,9 +130,10 @@
     "EffectContext::Recorder::patch": "CopyBufferRegion*2",
     "EffectContext::Recorder::place": "RSSetScissorRects RSSetViewports",
     "EffectContext::Scene::draw": "DrawInstanced SetGraphicsRoot32BitConstant SetGraphicsRootDescriptorTable SetPipelineState",
-    "EffectContext::fill": "CreateUnorderedAccessView GetGPUVirtualAddress",
+    "EffectContext::fill": "GetGPUVirtualAddress",
     "EffectContext::read": "CreateShaderResourceView*2 GetDesc",
-    "EffectContext::show": "CreateShaderResourceView"
+    "EffectContext::show": "CreateShaderResourceView",
+    "EffectContext::write": "CreateUnorderedAccessView"
   },
   "engine/device/d3d12/field.hpp": {
     "FieldPass::FieldPass": "GetDesc",
@@ -568,7 +569,7 @@
     "EffectContext::Recorder::patch": "vkCmdCopyBuffer vkCmdPipelineBarrier",
     "EffectContext::Scene::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
     "EffectContext::comparison": "ref.vkCreateSampler",
-    "EffectContext::image": "ref.vkCreateImageView",
+    "EffectContext::image": "ref.vkCreateImageView*2",
     "EffectContext::marking": "ref.vkCreateRenderPass",
     "EffectContext::sampler": "ref.vkCreateSampler"
   },

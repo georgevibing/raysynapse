@@ -38,7 +38,7 @@ enum class Plane : std::uint8_t { depth, stencil };
 enum class Edge : std::uint8_t { clamp, mirror };
 enum class Filter : std::uint8_t { linear, nearest };
 enum class Texel : std::uint8_t { filtered, exact, depth, integer }; // A sampler must not blend exact values. It compares a depth.
-enum class Shape : std::uint8_t { flat, layers };
+enum class Shape : std::uint8_t { flat, layers, volume };
 
 // The number of a binding on Vulkan and in a browser, and its register on Direct3D: b, t, u or s by its access.
 struct Slot {
@@ -48,7 +48,7 @@ struct Slot {
     Format format = Format::none; // Of an image that the program writes.
     Texel texel = Texel::filtered; // Of an image that it samples.
     bool multisampled = false;     // Likewise.
-    Shape shape = Shape::flat;     // Likewise.
+    Shape shape = Shape::flat;     // Of an image, sampled or written.
     unsigned space = 0;            // Of the register of a resource.
     bool compare = false;          // Of a sampler: blends whether the program's depth is at least that of each texel, and clamps.
     bool block = false;            // Of constants that the table binds like a buffer: a block, or those of the scene.
@@ -82,6 +82,8 @@ struct ImageDesc {
     unsigned levels = 1;
     bool drawn = false; // Draws write it, not programs that store. A depth and stencil image always is.
     unsigned samples = 1; // Of a depth and stencil image.
+    Shape shape = Shape::flat; // Only programs that store write the other shapes.
+    unsigned depth = 1;        // Their layers or slices.
 };
 struct BufferDesc {
     std::uint64_t bytes;

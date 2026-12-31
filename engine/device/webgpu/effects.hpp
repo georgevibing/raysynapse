@@ -246,13 +246,15 @@ class EffectContext {
         const auto written = marks || wanted.drawn ? wgpu::TextureUsage::RenderAttachment : wgpu::TextureUsage::StorageBinding;
         const wgpu::TextureDescriptor desc{.label = wanted.label,
                                            .usage = written | wgpu::TextureUsage::TextureBinding,
-                                           .dimension = wgpu::TextureDimension::e2D,
-                                           .size = {wanted.size.width, wanted.size.height, 1},
+                                           .dimension = wanted.shape == gpu::rhi::Shape::volume ? wgpu::TextureDimension::e3D
+                                                                                                : wgpu::TextureDimension::e2D,
+                                           .size = {wanted.size.width, wanted.size.height, wanted.depth},
                                            .format = native(wanted.format),
                                            .sampleCount = wanted.samples};
+        const wgpu::TextureViewDescriptor whole{.dimension = dimension(wanted.shape)};
         Image made;
         made.texture = device.CreateTexture(&desc);
-        made.view = made.texture.CreateView();
+        made.view = made.texture.CreateView(&whole);
         for (const auto aspect : {wgpu::TextureAspect::DepthOnly, wgpu::TextureAspect::StencilOnly})
             if (const wgpu::TextureViewDescriptor plane{.aspect = aspect}; marks)
                 made.planes[aspect == wgpu::TextureAspect::StencilOnly] = made.texture.CreateView(&plane);
@@ -404,12 +406,12 @@ class EffectContext {
                                                : slot.texel == gpu::rhi::Texel::depth   ? TextureSampleType::Depth
                                                : slot.texel == gpu::rhi::Texel::integer ? TextureSampleType::Uint
                                                                                         : TextureSampleType::Float,
-                                 .viewDimension = slot.shape == gpu::rhi::Shape::layers ? TextureViewDimension::e2DArray
-                                                                                        : TextureViewDimension::e2D,
+                                 .viewDimension = dimension(slot.shape),
                                  .multisampled = slot.multisampled};
             else if (slot.access == store)
                 entry.storageTexture = {.access = StorageTextureAccess::WriteOnly,
-                                        .format = native(slot.format)};
+                                        .format = native(slot.format),
+                                        .viewDimension = dimension(slot.shape)};
             else if (slot.compare) {
                 entry.sampler = {.type = SamplerBindingType::Comparison};
                 const SamplerDescriptor depth{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear,
@@ -432,6 +434,11 @@ class EffectContext {
     [[nodiscard]] Buffer make(const char* label, wgpu::BufferUsage usage, std::uint64_t bytes) const {
         const wgpu::BufferDescriptor desc{.label = label, .usage = usage, .size = bytes};
         return Buffer(device.CreateBuffer(&desc));
+    }
+    [[nodiscard]] static wgpu::TextureViewDimension dimension(gpu::rhi::Shape shape) {
+        return shape == gpu::rhi::Shape::volume   ? wgpu::TextureViewDimension::e3D
+               : shape == gpu::rhi::Shape::layers ? wgpu::TextureViewDimension::e2DArray
+                                                  : wgpu::TextureViewDimension::e2D;
     }
     [[nodiscard]] static wgpu::TextureFormat native(gpu::rhi::Format format) {
         switch (format) {
