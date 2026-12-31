@@ -256,12 +256,12 @@ void parallelCameras() {
             }
 }
 
-void refused(const char* message, auto call) {
+void refused(const char* message, auto call, std::string_view reason = {}) {
     bool caught = false;
     try {
         call();
-    } catch (const std::logic_error&) {
-        caught = true;
+    } catch (const std::logic_error& issue) {
+        caught = std::string_view(issue.what()).contains(reason);
     }
     check(caught, message);
 }
@@ -346,10 +346,74 @@ void ownShapes() {
     recorder.order(std::array{Change{&out, nullptr, State::write, State::read}});
     recorder.end();
     recorder.done();
-    refused("a volume where a program reads layers", [&] { gpu.fill(tables, 2, use, std::array{gpu.source(box), gpu.source(maps), gpu.source(out)}); });
-    refused("an array where a program writes a flat image", [&] { gpu.fill(tables, 2, use, std::array{gpu.source(maps), gpu.source(box), gpu.source(maps)}); });
-    refused("a flat image with layers", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Flat", .depth = 2}); });
-    refused("draws into a volume", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Drawn", .drawn = true, .shape = Shape::volume, .depth = 2}); });
+    refused("a volume where a program reads layers", [&] { gpu.fill(tables, 2, use, std::array{gpu.source(box), gpu.source(maps), gpu.source(out)}); }, "another shape");
+    refused("an array where a program writes a flat image", [&] { gpu.fill(tables, 2, use, std::array{gpu.source(maps), gpu.source(box), gpu.source(maps)}); }, "another shape");
+    refused("a flat image with layers", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Flat", .depth = 2}); }, "layers or slices");
+    refused("draws into a volume", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Drawn", .drawn = true, .shape = Shape::volume, .depth = 2}); }, "layers or slices");
+}
+// Each level of a volume comes from the one before, and then a program reads all of them.
+void levels() {
+    using engine::gpu::rhi::Shape;
+    using engine::gpu::rhi::Slot;
+    using engine::gpu::test::Recorded;
+    using enum engine::gpu::rhi::BindingAccess;
+    using State = engine::gpu::rhi::State;
+    using Change = engine::gpu::rhi::Change<Recorded>;
+    Recorded gpu;
+    constexpr auto half = engine::gpu::rhi::Format::rgba16f;
+    constexpr Slot in{.number = 0, .access = sample, .shape = Shape::volume}, out{.number = 1, .access = store, .format = half, .shape = Shape::volume};
+    constexpr std::array first{out};
+    constexpr std::array next{in, out}, last{in, Slot{.number = 1, .access = storageWrite}};
+    const auto fill = gpu.kernel({"fill", "cs", "Fill", first}), halve = gpu.kernel({"halve", "cs", "Halve", next}), read = gpu.kernel({"read", "cs", "Read", last});
+    const auto noise = gpu.image({.size = {8, 8}, .format = half, .label = "Noise", .levels = 3, .shape = Shape::volume, .depth = 4});
+    const auto sum = gpu.buffer({64, "Sum"});
+    check(gpu.world->items.at(noise.id).bytes == 8ull * (8 * 8 * 4 + 4 * 4 * 2 + 2 * 2 * 1), "a volume loses slices with each level");
+    auto tables = gpu.tables({6, next});
+    gpu.fill(tables, 0, fill, std::array{gpu.source(noise, 0)});
+    gpu.fill(tables, 1, halve, std::array{gpu.source(noise, 0), gpu.source(noise, 1)});
+    gpu.fill(tables, 2, halve, std::array{gpu.source(noise, 1), gpu.source(noise, 2)});
+    gpu.fill(tables, 3, read, std::array{gpu.source(noise), gpu.source(sum)});
+    gpu.fill(tables, 4, fill, std::array{gpu.source(noise)});
+    const auto turn = [&](Recorded::Recorder& recorder, unsigned level, State from, State to) {
+        recorder.order(std::array{Change{.image = &noise, .from = from, .to = to, .level = level}});
+    };
+    const auto chain = [&](Recorded::Recorder& recorder, unsigned made) {
+        recorder.begin("Levels");
+        for (unsigned level = 0; level < made; ++level) {
+            turn(recorder, level, State::none, State::write);
+            recorder.dispatch(level ? halve : fill, tables, level, {1, 1, 1});
+            turn(recorder, level, State::write, State::read);
+        }
+        recorder.order(std::array{Change{.buffer = &sum, .from = State::none, .to = State::write}});
+    };
+    refused("a volume with a level that nobody wrote", [&] {
+        Recorded::Recorder recorder(gpu);
+        chain(recorder, 2);
+        recorder.dispatch(read, tables, 3, {1, 1, 1});
+    }, "what nothing wrote");
+    Recorded::Recorder rest(gpu);
+    rest.order(std::array{Change{.buffer = &sum, .from = State::write, .to = State::read}});
+    Recorded::Recorder recorder(gpu);
+    chain(recorder, 3);
+    recorder.dispatch(read, tables, 3, {1, 1, 1});
+    recorder.order(std::array{Change{.buffer = &sum, .from = State::write, .to = State::read}});
+    recorder.end();
+    recorder.done();
+    refused("a level that is still written", [&] {
+        recorder.begin("Levels");
+        turn(recorder, 0, State::none, State::write);
+        recorder.dispatch(fill, tables, 0, {1, 1, 1});
+        turn(recorder, 1, State::none, State::write);
+        recorder.dispatch(halve, tables, 1, {1, 1, 1});
+    }, "in the wrong state");
+    turn(recorder, 0, State::write, State::read);
+    turn(recorder, 1, State::write, State::read);
+    refused("a program that stores into all levels", [&] {
+        turn(recorder, engine::gpu::rhi::everyLevel, State::read, State::write);
+        recorder.dispatch(fill, tables, 4, {1, 1, 1});
+    }, "several levels at once");
+    refused("a level that is not there", [&] { (void)gpu.source(noise, 3); }, "level that is not there");
+    refused("more levels than halvings", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Deep", .levels = 5}); }, "that many levels");
 }
 } // namespace
 
@@ -364,6 +428,7 @@ int main() {
         farPlane();
         behindTheScene();
         ownShapes();
+        levels();
         std::puts("sky schedule: ok");
         return 0;
     } catch (const std::exception& e) {

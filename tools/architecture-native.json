@@ -131,9 +131,9 @@
     "EffectContext::Recorder::place": "RSSetScissorRects RSSetViewports",
     "EffectContext::Scene::draw": "DrawInstanced SetGraphicsRoot32BitConstant SetGraphicsRootDescriptorTable SetPipelineState",
     "EffectContext::fill": "GetGPUVirtualAddress",
-    "EffectContext::read": "CreateShaderResourceView*2 GetDesc",
+    "EffectContext::read": "CreateShaderResourceView*2 GetDesc*2",
     "EffectContext::show": "CreateShaderResourceView",
-    "EffectContext::write": "CreateUnorderedAccessView"
+    "EffectContext::write": "CreateUnorderedAccessView*2 GetDesc"
   },
   "engine/device/d3d12/field.hpp": {
     "FieldPass::FieldPass": "GetDesc",
@@ -969,7 +969,7 @@
     "EffectContext::backdrop": "CreateBindGroup CreateBindGroupLayout CreatePipelineLayout CreateRenderPipeline",
     "EffectContext::constants": "GetQueue WriteBuffer",
     "EffectContext::fill": "CreateBindGroup",
-    "EffectContext::image": "CreateTexture CreateView*2",
+    "EffectContext::image": "CreateTexture CreateView*3",
     "EffectContext::kernel": "CreateComputePipeline CreateComputePipelineAsync",
     "EffectContext::layout": "CreateBindGroupLayout CreatePipelineLayout CreateSampler",
     "EffectContext::make": "CreateBuffer",

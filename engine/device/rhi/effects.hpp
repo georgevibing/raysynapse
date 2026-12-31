@@ -76,11 +76,12 @@ struct KernelDesc {
     Filter filter = Filter::linear;
     bool later = false; // A browser compiles it in the background, and nothing runs it before it is ready.
 };
+inline constexpr unsigned everyLevel = ~0u;
 struct ImageDesc {
     Extent size;
     Format format;
     const char* label;
-    unsigned levels = 1;
+    unsigned levels = 1; // Each half as large. Layers all have them, and a volume loses slices as well.
     bool drawn = false; // Draws write it, not programs that store. A depth and stencil image always is.
     unsigned samples = 1; // Of a depth and stencil image.
     Shape shape = Shape::flat; // Only programs that store write the other shapes.
@@ -134,6 +135,7 @@ struct Change {
     const typename Gpu::Buffer* buffer = nullptr;
     State from, to;
     const typename Gpu::Lent* lent = nullptr; // Instead of both: a buffer that the effect writes, between `borrow` and `give`.
+    unsigned level = everyLevel;              // Of an image.
 };
 
 template<class Gpu>
@@ -168,6 +170,8 @@ concept EffectDevice =
         { gpu.source(image) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(buffer) } -> std::same_as<typename Gpu::Source>;
         { gpu.source(image, Plane::stencil) } -> std::same_as<typename Gpu::Source>;
+        // One level of an image. A program that stores into an image with several needs it.
+        { gpu.source(image, 0u) } -> std::same_as<typename Gpu::Source>;
         { gpu.texelBytes(Format::depthStencil, 4u) } -> std::same_as<unsigned>; // For one of this many samples.
         { gpu.tables(TableBudget{}) } -> std::same_as<typename Gpu::Tables>;
         // Bind one resource for each slot that takes one, in their order. Submitted work must not read the table.

@@ -3,6 +3,7 @@
 
 #include "../../rhi/effects.hpp"
 #include <array>
+#include <bit>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -16,21 +17,34 @@ namespace engine::gpu::test {
 
 struct Recorded {
     static constexpr unsigned flights = 3;
-    struct Item {
+    // A level of an image, or a whole buffer.
+    struct Part {
         rhi::State state = rhi::State::read;
         bool written = false; // Holds content.
+        std::string dirty{};  // The program that wrote it since the last order.
+    };
+    struct Item {
+        std::vector<Part> parts{1};
         bool drawn = false;   // By draws. Otherwise programs store into it.
         rhi::Format format = rhi::Format::none;
         unsigned samples = 1;
         rhi::Shape shape = rhi::Shape::flat;
         rhi::Extent size;
-        std::string dirty{};  // The program that wrote it since the last order.
         bool alive = true;
         long used = never;
         std::uint64_t bytes = 0;
         std::vector<std::byte> constants; // Of a block.
         bool buffer = false;              // Not of a block.
         long opened = never;              // The last frame that ordered this buffer.
+        [[nodiscard]] std::span<Part> of(unsigned level) {
+            return level == rhi::everyLevel ? std::span(parts) : std::span(parts).subspan(level, 1);
+        }
+        [[nodiscard]] bool rests() const { return std::ranges::all_of(parts, [](const Part& part) { return part.state == rhi::State::read; }); }
+        [[nodiscard]] bool written() const { return std::ranges::all_of(parts, &Part::written); }
+        void write(bool full) {
+            for (auto& part : parts)
+                part.written = full;
+        }
     };
     static constexpr long never = -1000;
     struct World {
@@ -107,6 +121,7 @@ struct Recorded {
         rhi::Shape shape = rhi::Shape::flat;
         rhi::Texel texel = rhi::Texel::filtered; // Integer for a stencil and exact for the depth beside it.
         unsigned samples = 1;
+        unsigned level = rhi::everyLevel;
         bool operator==(const Source&) const = default;
     };
     struct Lent {
@@ -117,6 +132,7 @@ struct Recorded {
         struct Table {
             std::vector<rhi::Slot> slots;
             std::vector<int> bound;
+            std::vector<unsigned> levels; // Of what is bound.
             std::vector<std::byte> constants;
             long used = never;
         };
@@ -155,7 +171,7 @@ struct Recorded {
             card.require(backdrop.samples == samples, "A backdrop was made for another scene");
             if (backdrop.beside) {
                 auto& item = card.items.at(backdrop.beside);
-                card.require(item.alive && item.written && item.state == rhi::State::read, "A backdrop reads a picture that is not there");
+                card.require(item.alive && item.written() && item.rests(), "A backdrop reads a picture that is not there");
                 item.used = card.frame;
             }
             draws.push_back({backdrop.desc.pixel, backdrop.desc.over, reversed, backdrop.beside});
@@ -196,7 +212,7 @@ struct Recorded {
             world.require(std::exchange(block.last, world.frame) != world.frame, "The graphics card writes a block twice in one frame");
             world.require(from.source.id < 0 && bytes && (at | offset | bytes) % 4 == 0 && at + bytes <= item.constants.size(),
                           "The graphics card writes outside of a block");
-            item.written = true;
+            item.write(true);
             work.push_back({.kernel = "patch", .reads = {from.source.id}, .writes = {block.current}});
         }
         void end() {
@@ -215,19 +231,18 @@ struct Recorded {
                     continue;
                 }
                 auto& item = world.items.at(change.image ? change.image->id : change.buffer->id);
-                world.require(item.alive && (change.from == rhi::State::none ? rhi::State::read : change.from) == item.state,
-                              "A change starts from another state");
-                world.require(change.to != rhi::State::none, "A change leads nowhere");
+                world.require(change.level == rhi::everyLevel || (change.image && change.level < item.parts.size()), "A change of a level that is not there");
+                world.require(item.alive && change.to != rhi::State::none, "A change leads nowhere");
                 const bool opens = change.from == rhi::State::read && change.to == rhi::State::read;
                 if (item.buffer && opens)
                     world.require(item.opened != world.frame && item.used != world.frame, "A frame opens a buffer once, before it uses it");
                 else if (item.buffer)
                     world.require(change.from == rhi::State::none || item.opened == world.frame, "A frame writes on in a buffer that it did not open");
                 item.opened = world.frame;
-                if (change.from == rhi::State::none)
-                    item.written = false;
-                item.state = change.to;
-                item.dirty.clear();
+                for (auto& part : item.of(change.level)) {
+                    world.require((change.from == rhi::State::none ? rhi::State::read : change.from) == part.state, "A change starts from another state");
+                    part = {change.to, change.from != rhi::State::none && part.written};
+                }
             }
         }
         void borrow(std::span<const Lent* const> list) {
@@ -278,16 +293,16 @@ struct Recorded {
         void done() const {
             world.require(!open && loans.empty(), "An effect left a scope or a loan open");
             for (const auto& [id, item] : world.items)
-                world.require(!item.alive || item.state == rhi::State::read, "An effect left a resource in another state");
+                world.require(!item.alive || item.rests(), "An effect left a resource in another state");
         }
 
       private:
         void replace(int id, rhi::Extent size, unsigned samples) {
             auto& item = world.items.at(id);
             world.require(item.alive && item.drawn && item.samples == samples, "A draw needs a living image that was made for draws");
-            world.require(item.state == rhi::State::read, "A draw starts from another state");
+            world.require(item.rests(), "A draw starts from another state");
             world.require(size.width <= item.size.width && size.height <= item.size.height, "A draw reaches past its target");
-            item.written = true, item.used = world.frame;
+            item.write(true), item.used = world.frame;
         }
         Work& step(const Kernel& kernel, const Tables& tables, unsigned index) {
             auto& table = tables.tables.at(index);
@@ -297,6 +312,7 @@ struct Recorded {
             world.require(table.constants.size() == kernel.constantBytes, "A dispatch without its constants");
             Work next{.kernel = kernel.file, .constants = table.constants};
             auto id = table.bound.begin();
+            auto level = table.levels.begin();
             for (const auto& slot : kernel.slots) {
                 if (!slot.resource())
                     continue;
@@ -309,7 +325,7 @@ struct Recorded {
                     next.writes.push_back(*id);
                 if (slot.block && *id > 0)
                     next.constants = world.items.at(*id).constants;
-                use(*id++, reads, writes, kernel.file);
+                use(*id++, *level++, reads, writes, kernel.file);
             }
             table.used = world.frame;
             work.push_back(std::move(next));
@@ -320,7 +336,7 @@ struct Recorded {
             if (writes)
                 writer = program;
         }
-        void use(int id, bool reads, bool writes, const std::string& program) {
+        void use(int id, unsigned level, bool reads, bool writes, const std::string& program) {
             if (id < 0) { // Another part of the renderer orders what it only lends for reading.
                 const auto loan = loans.find(id);
                 world.require(!writes || (loan != loans.end() && loan->second.written), "An effect wrote what it did not borrow");
@@ -333,10 +349,13 @@ struct Recorded {
             auto& item = world.items.at(id);
             world.require(item.alive, "A dispatch uses a resource that is gone");
             world.require(!writes || !item.drawn, "A program stores into an image that was made for draws");
-            world.require(item.state == (writes ? rhi::State::write : rhi::State::read), "A resource is in the wrong state");
-            world.require(!reads || item.written, "A dispatch reads what nothing wrote");
-            ordered(item.dirty, writes, program);
-            item.written |= writes;
+            world.require(!writes || level != rhi::everyLevel || item.parts.size() == 1, "A program stores into several levels at once");
+            for (auto& part : item.of(level)) {
+                world.require(part.state == (writes ? rhi::State::write : rhi::State::read), "A resource is in the wrong state");
+                world.require(!reads || part.written, "A dispatch reads what nothing wrote");
+                ordered(part.dirty, writes, program);
+                part.written |= writes;
+            }
             item.used = world.frame;
         }
         World& world;
@@ -377,8 +396,16 @@ struct Recorded {
         world->require(marks || desc.samples == 1, "Only a depth and stencil image has several samples");
         const bool flat = desc.shape == rhi::Shape::flat;
         world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
-        Image made(make(std::uint64_t(texelBytes(desc.format, desc.samples)) * desc.samples * desc.size.width * desc.size.height * desc.depth), desc.size, world);
+        const bool volume = desc.shape == rhi::Shape::volume;
+        world->require(desc.levels && desc.levels <= unsigned(std::bit_width(std::max({desc.size.width, desc.size.height, volume ? desc.depth : 1}))) &&
+                           (desc.levels == 1 || !(marks || desc.drawn)), "An image cannot have that many levels");
+        std::uint64_t texels = 0;
+        for (unsigned level = 0; level < desc.levels; ++level)
+            texels += std::uint64_t(std::max(1u, desc.size.width >> level)) * std::max(1u, desc.size.height >> level) *
+                      (volume ? std::max(1u, desc.depth >> level) : desc.depth);
+        Image made(make(texels * texelBytes(desc.format, desc.samples) * desc.samples), desc.size, world);
         auto& item = world->items.at(made.id);
+        item.parts.resize(desc.levels);
         item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.shape = desc.shape, item.size = desc.size;
         return made;
     }
@@ -391,7 +418,7 @@ struct Recorded {
             bytes += std::uint64_t(std::max(1u, desc.size.width >> level)) * std::max(1u, desc.size.height >> level) * rhi::texelBytes(desc.format);
         world->require(bytes && texels.size() == bytes, "A picture needs all its texels");
         Image made(make(bytes), desc.size, world);
-        world->items.at(made.id).written = true;
+        world->items.at(made.id).write(true);
         return made;
     }
     Backdrop backdrop(const SceneLayout& scene, const rhi::BackdropDesc& desc, const Image* beside) {
@@ -420,15 +447,20 @@ struct Recorded {
     }
     Source write(Block& block, std::span<const std::byte> bytes, bool patched) {
         auto& item = world->items.at(block.current = block.parts[flight()].id);
-        world->require(!world->busy(item.used) || (item.written && !patched && std::ranges::equal(item.constants, bytes)),
+        world->require(!world->busy(item.used) || (item.written() && !patched && std::ranges::equal(item.constants, bytes)),
                        "Constants changed while submitted work could read them");
         world->require(bytes.size() <= item.bytes, "The constants do not fit their block");
         item.constants.assign(bytes.begin(), bytes.end());
         block.patched = patched;
-        item.written = !patched;
+        item.write(!patched);
         return {block.current};
     }
     Source source(const Own& own) const { return {own.id, world->items.at(own.id).shape}; }
+    Source source(const Image& image, unsigned level) const {
+        const auto& item = world->items.at(image.id);
+        world->require(level < item.parts.size(), "A source names a level that is not there");
+        return {.id = image.id, .shape = item.shape, .level = level};
+    }
     Source source(const Image& image, rhi::Plane plane) const {
         const auto& item = world->items.at(image.id);
         world->require(item.format == rhi::Format::depthStencil, "Only a depth and stencil image has planes");
@@ -443,7 +475,7 @@ struct Recorded {
         world->require(sources.size() == rhi::resources(kernel.slots) && sources.size() <= tables.width &&
                            kernel.constantBytes <= tables.constantBytes, "A table does not match its kernel");
         table.slots = kernel.slots;
-        table.bound.clear();
+        table.bound.clear(), table.levels.clear();
         auto source = sources.begin();
         for (const auto& slot : kernel.slots)
             if (slot.resource()) {
@@ -451,6 +483,7 @@ struct Recorded {
                 world->require((slot.texel == rhi::Texel::integer) == (source->texel == rhi::Texel::integer) &&
                                    (source->texel != rhi::Texel::exact || slot.texel == rhi::Texel::exact) &&
                                    (source->samples == 1 || slot.multisampled), "A program reads texels of another kind");
+                table.levels.push_back(source->level);
                 table.bound.push_back((source++)->id);
             }
         ++fills;

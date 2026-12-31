@@ -51,6 +51,7 @@ class EffectContext {
         wgpu::Texture texture;
         wgpu::TextureView view;
         std::array<wgpu::TextureView, 2> planes; // Of a depth and stencil image.
+        std::vector<wgpu::TextureView> levels;   // Of an image with several.
         Image() = default;
         Image(Image&& other) noexcept { swap(other); }
         Image& operator=(Image&& other) noexcept {
@@ -67,6 +68,7 @@ class EffectContext {
             std::swap(texture, other.texture);
             std::swap(view, other.view);
             std::swap(planes, other.planes);
+            std::swap(levels, other.levels);
         }
     };
     struct Buffer {
@@ -255,11 +257,16 @@ class EffectContext {
                                                                                                 : wgpu::TextureDimension::e2D,
                                            .size = {wanted.size.width, wanted.size.height, wanted.depth},
                                            .format = native(wanted.format),
+                                           .mipLevelCount = wanted.levels,
                                            .sampleCount = wanted.samples};
         const wgpu::TextureViewDescriptor whole{.dimension = dimension(wanted.shape)};
         Image made;
         made.texture = device.CreateTexture(&desc);
         made.view = made.texture.CreateView(&whole);
+        for (unsigned level = 0; wanted.levels > 1 && level < wanted.levels; ++level) {
+            const wgpu::TextureViewDescriptor one{.dimension = whole.dimension, .baseMipLevel = level, .mipLevelCount = 1};
+            made.levels.push_back(made.texture.CreateView(&one));
+        }
         for (const auto aspect : {wgpu::TextureAspect::DepthOnly, wgpu::TextureAspect::StencilOnly})
             if (const wgpu::TextureViewDescriptor plane{.aspect = aspect}; marks)
                 made.planes[aspect == wgpu::TextureAspect::StencilOnly] = made.texture.CreateView(&plane);
@@ -352,6 +359,9 @@ class EffectContext {
     }
     [[nodiscard]] Source source(const Image& image) const { return {.view = image.view}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {.buffer = buffer.buffer}; }
+    [[nodiscard]] Source source(const Image& image, unsigned level) const {
+        return image.levels.empty() ? source(image) : Source{.view = image.levels.at(level)};
+    }
     [[nodiscard]] Source source(const Image& image, gpu::rhi::Plane plane) const { return {.view = image.planes[unsigned(plane)]}; }
     [[nodiscard]] Target target(const Image& image) const { return {image.view, false}; }
     [[nodiscard]] static constexpr unsigned texelBytes(gpu::rhi::Format format, unsigned) { return gpu::rhi::texelBytes(format); }

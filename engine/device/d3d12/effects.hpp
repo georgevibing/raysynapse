@@ -60,6 +60,7 @@ class EffectContext {
     };
     struct Image {
         Resource resource;
+        UINT levels = 1, layers = 1;
     };
     struct Buffer {
         Resource resource;
@@ -78,8 +79,9 @@ class EffectContext {
         Resource resource;
         DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // Unknown reads an image as it was made.
         UINT64 offset = 0;                        // Of a buffer.
+        UINT level = rhi::everyLevel;             // Of an image.
         bool operator==(const Source& other) const {
-            return resource.Get() == other.resource.Get() && format == other.format && offset == other.offset;
+            return resource.Get() == other.resource.Get() && format == other.format && offset == other.offset && level == other.level;
         }
     };
     [[nodiscard]] static Source depth(ID3D12Resource& image) { return {&image, DXGI_FORMAT_R32_FLOAT}; }
@@ -175,7 +177,12 @@ class EffectContext {
                 // Every buffer is back in the common state when its list ends.
                 const bool common = change.buffer && (change.from == rhi::State::none || change.to == change.from) &&
                                     change.from != rhi::State::write;
-                move(resource, common ? D3D12_RESOURCE_STATE_COMMON : native(change.from), native(change.to));
+                const auto from = common ? D3D12_RESOURCE_STATE_COMMON : native(change.from), to = native(change.to);
+                if (change.level == rhi::everyLevel || from == to)
+                    move(resource, from, to);
+                else
+                    for (UINT layer = 0; layer < change.image->layers; ++layer)
+                        move(resource, from, to, change.level + layer * change.image->levels);
             }
             flush();
         }
@@ -285,7 +292,8 @@ class EffectContext {
             }
         }
         // Only a resource that programs write stays in its state here. It orders their writes.
-        void move(ID3D12Resource& resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
+        void move(ID3D12Resource& resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to,
+                  UINT part = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES) {
             if (from == to && to != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
                 return;
             if (count == pending.size())
@@ -295,7 +303,7 @@ class EffectContext {
                 barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
                 barrier.UAV.pResource = &resource;
             } else
-                barrier.Transition = {&resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, from, to};
+                barrier.Transition = {&resource, part, from, to};
         }
         void flush() {
             if (count)
@@ -364,10 +372,12 @@ class EffectContext {
         if (desc.drawn)
             return {context.create(imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET),
                                    READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label))};
-        auto shape = imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, 1, UINT16(desc.depth));
+        auto shape = imageDesc(desc.size.width, desc.size.height, native(desc.format), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                               UINT16(desc.levels), UINT16(desc.depth));
         if (desc.shape == rhi::Shape::volume)
             shape.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-        return {context.create(shape, READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label))};
+        return {context.create(shape, READABLE, D3D12_HEAP_TYPE_DEFAULT, wide(desc.label)), desc.levels,
+                desc.shape == rhi::Shape::layers ? desc.depth : 1};
     }
     [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
         return {uploadLevels(context, desc.size.width, desc.size.height, desc.levels, native(desc.format), texels, desc.label)};
@@ -438,6 +448,7 @@ class EffectContext {
         return {block.copy};
     }
     [[nodiscard]] Source source(const Image& image) const { return {image.resource}; }
+    [[nodiscard]] Source source(const Image& image, UINT level) const { return {image.resource, DXGI_FORMAT_UNKNOWN, 0, level}; }
     [[nodiscard]] Source source(const Buffer& buffer) const { return {buffer.resource}; }
     [[nodiscard]] Source source(const Image& image, rhi::Plane plane) const {
         return {image.resource, plane == rhi::Plane::stencil ? DXGI_FORMAT_X24_TYPELESS_G8_UINT : DXGI_FORMAT_R24_UNORM_X8_TYPELESS};
@@ -472,9 +483,9 @@ class EffectContext {
             if (addressed(slot))
                 *address++ = resource.GetGPUVirtualAddress() + source->offset;
             else if (slot.access == rhi::BindingAccess::store)
-                write(resource, slot.shape, heap->views.cpu(view++));
+                write(resource, slot.shape, source->level, heap->views.cpu(view++));
             else
-                read(resource, source->format, slot.shape, heap->views.cpu(view++));
+                read(resource, source->format, slot.shape, source->level, heap->views.cpu(view++));
             ++source;
         }
     }
@@ -502,27 +513,42 @@ class EffectContext {
     }
     [[nodiscard]] static std::wstring wide(std::string_view name) { return {name.begin(), name.end()}; }
     // The view that an image has by itself fits all but a single layer, which would become a flat image.
-    void write(ID3D12Resource& image, rhi::Shape shape, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
+    void write(ID3D12Resource& image, rhi::Shape shape, UINT level, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
+        if (level == rhi::everyLevel && shape != rhi::Shape::layers)
+            return context.gpu->CreateUnorderedAccessView(&image, nullptr, nullptr, at);
+        const UINT one = level == rhi::everyLevel ? 0 : level;
         D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
-        view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
-        view.Texture2DArray.ArraySize = UINT(-1);
-        context.gpu->CreateUnorderedAccessView(&image, nullptr, shape == rhi::Shape::layers ? &view : nullptr, at);
+        view.Format = image.GetDesc().Format;
+        if (shape == rhi::Shape::volume) {
+            view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+            view.Texture3D = {one, 0, UINT(-1)};
+        } else if (shape == rhi::Shape::layers) {
+            view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+            view.Texture2DArray = {one, 0, UINT(-1), 0};
+        } else {
+            view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+            view.Texture2D = {one, 0};
+        }
+        context.gpu->CreateUnorderedAccessView(&image, nullptr, &view, at);
     }
-    void read(ID3D12Resource& image, DXGI_FORMAT format, rhi::Shape shape, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
-        if (format == DXGI_FORMAT_UNKNOWN && shape != rhi::Shape::layers)
+    void read(ID3D12Resource& image, DXGI_FORMAT format, rhi::Shape shape, UINT level, D3D12_CPU_DESCRIPTOR_HANDLE at) const {
+        if (format == DXGI_FORMAT_UNKNOWN && level == rhi::everyLevel && shape != rhi::Shape::layers)
             return context.gpu->CreateShaderResourceView(&image, nullptr, at);
+        const UINT first = level == rhi::everyLevel ? 0 : level, levels = level == rhi::everyLevel ? UINT(-1) : 1;
         D3D12_SHADER_RESOURCE_VIEW_DESC view{};
-        view.Format = format;
+        view.Format = format == DXGI_FORMAT_UNKNOWN ? image.GetDesc().Format : format;
         view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         if (image.GetDesc().SampleDesc.Count > 1) {
             view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
         } else if (shape == rhi::Shape::layers) {
             view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-            view.Texture2DArray.MipLevels = view.Texture2DArray.ArraySize = UINT(-1);
+            view.Texture2DArray = {first, levels, 0, UINT(-1), 0, 0};
+        } else if (shape == rhi::Shape::volume) {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+            view.Texture3D = {first, levels, 0};
         } else {
             view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-            view.Texture2D.MipLevels = UINT(-1);
-            view.Texture2D.PlaneSlice = format == DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+            view.Texture2D = {first, levels, UINT(format == DXGI_FORMAT_X24_TYPELESS_G8_UINT), 0};
         }
         context.gpu->CreateShaderResourceView(&image, &view, at);
     }

@@ -31,6 +31,7 @@ class EffectContext {
         Framebuffer frame;
         std::array<View, 2> planes;
         View array; // Of an image with a single layer, whose own view is flat.
+        std::vector<View> levels; // Of an image with several.
     };
     using Buffer = vk::Buffer;
     struct Request {
@@ -116,7 +117,7 @@ class EffectContext {
                 if (change.from == rhi::State::read && change.to == rhi::State::read)
                     continue; // The order after the write holds for later frames.
                 else if (change.image)
-                    add(*change.image, change.from, change.to);
+                    add(*change.image, change.from, change.to, change.level);
                 else if (change.lent)
                     add(change.lent->source.buffer, change.lent->source.offset, change.lent->source.bytes, change.from, change.to);
                 else
@@ -175,7 +176,7 @@ class EffectContext {
             before |= from == rhi::State::write ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : reading;
             after |= to == rhi::State::write ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : reading;
         }
-        void add(const Image& image, rhi::State from, rhi::State to) {
+        void add(const Image& image, rhi::State from, rhi::State to, unsigned level) {
             const auto layout = [](rhi::State state) {
                 return state == rhi::State::write  ? VK_IMAGE_LAYOUT_GENERAL
                        : state == rhi::State::read ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
@@ -188,7 +189,8 @@ class EffectContext {
                 next = from == rhi::State::none ? VK_ACCESS_SHADER_WRITE_BIT : next | VK_ACCESS_SHADER_WRITE_BIT;
             imageWork[images++] = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, wrote(from), next, layout(from), layout(to),
                                    VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image.image,
-                                   {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS}};
+                                   {VK_IMAGE_ASPECT_COLOR_BIT, level == rhi::everyLevel ? 0 : level,
+                                    level == rhi::everyLevel ? VK_REMAINING_MIP_LEVELS : 1, 0, VK_REMAINING_ARRAY_LAYERS}};
             stages(from, to);
         }
         void add(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize bytes, rhi::State from, rhi::State to) {
@@ -262,15 +264,21 @@ class EffectContext {
         if (!desc.drawn) {
             const bool volume = desc.shape == rhi::Shape::volume;
             Image made{vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
-                                 1, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, 0, volume ? desc.depth : 0)};
-            if (desc.shape == rhi::Shape::layers && desc.depth == 1) {
+                                 desc.levels, volume ? 1 : desc.depth, VK_SAMPLE_COUNT_1_BIT, 0, volume ? desc.depth : 0)};
+            const auto part = [&](std::uint32_t first, std::uint32_t count) {
                 VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
                 info.image = made.image;
-                info.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+                info.viewType = volume                             ? VK_IMAGE_VIEW_TYPE_3D
+                                : desc.shape == rhi::Shape::layers ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                                                   : VK_IMAGE_VIEW_TYPE_2D;
                 info.format = made.format;
-                info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-                made.array = View::make(context.device, "Create Vulkan effect layers", vkCreateImageView, &info);
-            }
+                info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, first, count, 0, VK_REMAINING_ARRAY_LAYERS};
+                return View::make(context.device, "Create a Vulkan view of an effect", vkCreateImageView, &info);
+            };
+            if (desc.shape == rhi::Shape::layers && desc.depth == 1)
+                made.array = part(0, desc.levels);
+            for (unsigned level = 0; desc.levels > 1 && level < desc.levels; ++level)
+                made.levels.push_back(part(level, 1));
             return made;
         }
         Image made{vk::Image(context, size, native(desc.format), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT),
@@ -353,6 +361,9 @@ class EffectContext {
     [[nodiscard]] Source source(const vk::Image& image) const { return {.view = image.view, .serial = image.serial}; }
     [[nodiscard]] Source source(const Image& image) const {
         return {.view = image.array.value ? image.array.value : image.view, .serial = image.serial};
+    }
+    [[nodiscard]] Source source(const Image& image, unsigned level) const {
+        return image.levels.empty() ? source(image) : Source{.view = image.levels.at(level), .serial = image.serial};
     }
     [[nodiscard]] Source source(const Image& image, rhi::Plane plane) const {
         return {.view = image.planes[unsigned(plane)], .serial = image.serial};
