@@ -234,7 +234,7 @@ if(BUILD_TESTING)
     target_link_libraries(engine-marker-tests PRIVATE engine::render)
     add_executable(engine-field-schedule-tests device/passes/field.cpp device/graph/plan.cpp device/tests/passes/field-tests.cpp)
     target_link_libraries(engine-field-schedule-tests PRIVATE engine::render)
-    foreach(family IN ITEMS sky sky-graph open-sky tables volume smoke weather falling mixed lighting rays transparency scatter temporal reconstruction fsr31 output display resolve host-resolve upscale focus view-plan scene-draws scene-programs scene-steps page-steps skinning bend particle-batch baked-light view-images effect-set)
+    foreach(family IN ITEMS sky sky-graph open-sky tables volume smoke weather falling mixed lighting rays transparency scatter temporal reconstruction fsr31 output display resolve host-resolve upscale focus view-plan scene-draws scene-programs scene-steps scene-table page-steps skinning bend particle-batch baked-light view-images effect-set)
         add_executable(engine-${family}-schedule-tests device/tests/passes/${family}-tests.cpp)
         target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::render)
     endforeach()
@@ -290,7 +290,7 @@ if(BUILD_TESTING)
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests engine-fsr31-schedule-tests engine-baked-light-schedule-tests
                           engine-output-schedule-tests engine-display-schedule-tests engine-resolve-schedule-tests engine-host-resolve-schedule-tests engine-upscale-schedule-tests engine-view-plan-schedule-tests engine-scene-draws-schedule-tests engine-scene-steps-schedule-tests engine-page-steps-schedule-tests engine-scene-programs-schedule-tests
-                          engine-skinning-schedule-tests engine-bend-schedule-tests engine-view-images-schedule-tests engine-effect-set-schedule-tests
+                          engine-skinning-schedule-tests engine-bend-schedule-tests engine-view-images-schedule-tests engine-effect-set-schedule-tests engine-scene-table-schedule-tests
                           engine-terrain-layers-tests engine-upscale-policy-tests
                           engine-frame-order-tests)
         target_compile_features(${test} PRIVATE cxx_std_23)
