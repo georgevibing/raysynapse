@@ -94,7 +94,7 @@ test('native foreground bindings prepare before recording and keep depth-depende
     assert.match(policy, /const bool detail = off \? offer\.restores && input\.temporalSampling && \(!live\.pictures \|\| gone \|\| live\.unmade\) &&[^:;]*(?:::[^:;]*)*: upscaling::canRestoreTemporal\(input\);/);
     assert.match(prepare, /case Status::State::failed: return \{Answer::State::refused, status.reason, status.detail\};/);
     // The tables come with the programs, one for each frame in flight.
-    assert.match(body(shared, 'void create('), /tables\.create\(gpu, count, unsigned\(steps\.size\(\)\) \* histories,/);
+    assert.match(body(shared, 'void create('), /tables\.create\(gpu, count, unsigned\(steps\.size\(\)\) \* histories \* \(linear \? 2 : 1\),/);
     assert.ok(!body(shared, 'void draw(').includes('.create('), 'recording cannot allocate foreground descriptors');
     assert.doesNotMatch(pipeline + record, /upscaleUnsupported|lateStock/,
         'supported blended, outlined and debug draws cannot override the prepared choice');
