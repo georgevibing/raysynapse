@@ -169,10 +169,13 @@ void underClouds(const gpu::Config& config, const fs::path& output) {
     gpu::test::settleClearAir(pipeline, view, light, effects);
     draw("sun-shared", Mode::shared);
     draw("sun-probes", Mode::probes);
-    effects.diffuseLight = Mode::off;
-    effects.indirect = 0;
-    sky.clouds = closed;
-    gpu::test::waitForClouds(pipeline, view, light, effects);
+    const auto under = [&](const render::SkyClouds& clouds) {
+        effects.diffuseLight = Mode::off;
+        effects.indirect = 0;
+        sky.clouds = clouds;
+        gpu::test::waitForClouds(pipeline, view, light, effects);
+    };
+    under(closed);
     draw("cloud-off", Mode::off);
     draw("cloud-shared", Mode::shared);
     draw("cloud-probes", Mode::probes);
@@ -185,6 +188,17 @@ void underClouds(const gpu::Config& config, const fs::path& output) {
     pipeline.resize(view.width, view.height);
     draw("cloud-points", Mode::probes, true, 2);
     draw("cloud-points-off", Mode::probes);
+    // A thin layer lets a part of the sun through. Its map is whole at once behind clear air, and late behind other clouds.
+    view.width = config.width;
+    view.height = config.height;
+    pipeline.resize(view.width, view.height);
+    sky.clouds = {};
+    gpu::test::settleClearAir(pipeline, view, light, effects);
+    auto thin = closed;
+    thin.density = .06f;
+    under(thin);
+    draw("thin-off", Mode::off);
+    draw("thin-shared", Mode::shared);
 }
 } // namespace
 

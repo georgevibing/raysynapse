@@ -12,6 +12,14 @@
 //   velocity   xyz at the upper faces of a cell, w a tracer that bends the fine folds. Below -1.5: a solid.
 //   pressure   x pressure, y divergence or SOLID
 //   solids     x distance to the nearest solid, y how strongly its skin burns here
+#ifdef ENGINE_EXPERIMENTAL_VULKAN
+// Mesa 22.2.5 llvmpipe can read zero from a uint4 that divergent branches read too. Four scalars lie at the same offsets.
+struct StepCounts {
+    uint x, y, z, w;
+};
+#else
+typealias StepCounts = uint4;
+#endif
 struct StepFrame {
     float4 grid;    // cells, spacing
     float4 shift;   // whole cells the box moved since the last step, time step
@@ -19,7 +27,7 @@ struct StepFrame {
     float4 control; // phase of the noise, 1 sharp transport, strength of the rolling plume, 1 first step
     float4 gas;     // rise, cooling, turbulence, how fast smoke thins
     float4 anchor;  // where the noise starts, share of the last pressure to start from
-    uint4 counts;   // sources, solids, movers, steps of this frame
+    StepCounts counts; // sources, solids, movers, steps of this frame
     float4 pattern; // metres a repeat covers along a solid, 1 with a picture, 1 with clean air this frame, 0
     float4 sparks;  // number, radius, life, share of ash
     float4 source[32]; // a and radius, b and fuel, velocity and heat, soot, strength, breakup, own phase

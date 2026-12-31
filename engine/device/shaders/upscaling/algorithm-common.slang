@@ -266,7 +266,13 @@ FfxFloat32 ComputeAutoExposureFromLavg(FfxFloat32 Lavg)
 FfxInt32x2 ComputeHrPosFromLrPos(FfxInt32x2 iPxLrPos)
 {
     FfxFloat32x2 fSrcJitteredPos = FfxFloat32x2(iPxLrPos) + 0.5f - Jitter();
+#if defined(WEB) && !defined(ENGINE_EXPERIMENTAL_VULKAN)
+    // Changed from AMD's line below. Some rows fall exactly on an output row, and the last bit of the division decides which
+    // row gets the lock. A browser on a GeForce RTX 4090 took the one before. One factor for both steps gives the right row there.
+    FfxFloat32x2 fLrPosInHr = fSrcJitteredPos * (FfxFloat32x2(UpscaleSize()) / FfxFloat32x2(RenderSize()));
+#else
     FfxFloat32x2 fLrPosInHr = (fSrcJitteredPos / RenderSize()) * UpscaleSize();
+#endif
     FfxInt32x2 iPxHrPos = FfxInt32x2(floor(fLrPosInHr));
     return iPxHrPos;
 }

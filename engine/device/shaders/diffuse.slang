@@ -54,7 +54,13 @@ uint linkedCell(uint base,uint self,float3 p,float3 d) {
     } else if(b.centre.w==2.) {
         if(dot(b.local(d)/b.radii(),r)>=0.) return miss;
         r/=max(.0001,abs(r[face/2u]));
-    } else if(b.local(d)[face/2u]*r[face/2u]>=0.) return miss;
+    } else {
+        // A sheet has no rim. A ray meets the side that looks at it.
+        float3 v=b.local(d);
+        r=select(b.radii()<.00011,select(v<0.,float3(2.),float3(-2.)),r);
+        face=gridFace(r);
+        if(v[face/2u]*r[face/2u]>=0.) return miss;
+    }
     uint info=diffuseData[at+24u+face];
     uint2 size=gridSize(info);
     float2 uv=gridUV(r,face);

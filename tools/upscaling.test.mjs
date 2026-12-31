@@ -30,6 +30,8 @@ test('all 18 FSR programs have bounded loops and the C++ bindings/formats', { sk
     }
     const code = readFileSync(file, 'utf8');
     assert.equal(code, withoutIndents(plainLoops(code)), `${file}: run plain-loops.mjs before inspecting`);
+    if (pass.stem === 'fsr31-prepare-reactivity')
+      assert.match(code, /\* \(vec2<f32>\(UpscaleSize_0\(\)\) \/ vec2<f32>\(RenderSize_0\(\)\)\)/, `${file}: two steps put a lock one row off on some browsers`);
     records.push({ file: `${pass.stem}-${tier}.wgsl`, ...checkProgram(code, pass, tier, contract.resources) });
   }
   writeFileSync(join(folder, 'contracts.json'), JSON.stringify(records, null, 2) + '\n');

@@ -60,8 +60,11 @@ using Microsoft::WRL::ComPtr;
 constexpr unsigned width = 240, height = 144;
 constexpr std::uint64_t mib = 1024 * 1024, nativeLimit = 512 * mib, combinedLimit = 960 * mib;
 constexpr std::uint64_t defaultPrivateLimit = 448 * mib;
+// Both effects providers on an RTX 4090 with the debug layer: the highest run peaked at 461.9 MiB, and runs of one state vary
+// by up to 50. The descriptor heap of one pipeline takes 36 of them, 12 more since it has room for every effect in every view.
+constexpr std::uint64_t effectsPrivateLimit = 512 * mib;
 // WARP peaked at 851.66 MiB of private commit with both effects providers.
-constexpr std::uint64_t effectsPrivateLimit = 896 * mib;
+constexpr std::uint64_t softwareEffectsPrivateLimit = 896 * mib;
 void require(bool ok, const char* text) { if (!ok) throw std::runtime_error(text); }
 void check(HRESULT result, const char* text) { require(SUCCEEDED(result), text); }
 struct Bounds {
@@ -69,7 +72,7 @@ struct Bounds {
     HANDLE job = nullptr;
     HANDLE notifications = nullptr;
     std::jthread watchdog;
-    explicit Bounds(bool softwareEffects) : privateLimit(softwareEffects ? effectsPrivateLimit : defaultPrivateLimit) {
+    Bounds(bool effects, bool software) : privateLimit(!effects ? defaultPrivateLimit : software ? softwareEffectsPrivateLimit : effectsPrivateLimit) {
         std::cout << "LIMITS seconds=280 privateCommitMiB=" << privateLimit / mib
                   << " nativeResourceMiB=" << nativeLimit / mib << " combinedMiB=" << combinedLimit / mib
                   << " frameWaitSeconds=5; driver transients are sampled, not hard capped\n";
@@ -683,7 +686,7 @@ int vendorRefusals(const fs::path& root, const fs::path& out, std::string_view s
     require(debug || shaders,"Vendor transport checks require --debug");
     constexpr std::array scenes{"vendor-startup","vendor-amd","vendor-prepare","vendor-encode","vendor-lost","vendor-views","vendor-mode","vendor-targets","vendor-off","vendor-missing-file","vendor-wrong-file","vendor-foreign-card","vendor-memory-refused","vendor-effects"};
     require(std::ranges::find(scenes,scene,[](const char* s){ return std::string_view(s); })!=scenes.end(),"Unknown vendor scene");
-    Bounds bounds(software && scene=="vendor-effects");
+    Bounds bounds(scene=="vendor-effects", software);
     if (scene=="vendor-missing-file") return upscale_fallbacks::runOne(root/"shaders",out,"missing-file",debug || shaders,software);
     if (scene=="vendor-wrong-file") return upscale_fallbacks::runOne(root/"shaders",out,"wrong-file",debug || shaders,software);
     if (scene=="vendor-foreign-card") return upscale_fallbacks::runOne(root/"shaders",out,"foreign-card",debug || shaders,software);
