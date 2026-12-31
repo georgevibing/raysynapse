@@ -1,6 +1,8 @@
 #include "scene-pass.hpp"
 #include "depth-shaders.hpp"
+#include "draws.hpp"
 #include "../passes/cluster-walk.hpp"
+#include "../passes/scene-draws.hpp"
 #include "../passes/stream.hpp"
 #include "../transcode.hpp"
 #include "../../render/encode.hpp"
@@ -1379,70 +1381,25 @@ gpu::ProgramState ScenePass::programs() const {
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
                      gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const Buffer* split) const {
-    if (!collected.now.any())
-        return drawOwn(pass, ids, pipelineSet, stats, lobed, ranges, split);
-    if (gpu::passes::selection::split(collected.now, ids, showing.plan && showing.plan->active(), own, stand) && !own.empty())
-        drawOwn(pass, own, pipelineSet, stats, lobed, ranges, split);
-    if (stand.empty())
-        return;
-    pass.SetIndexBuffer(collected.indices, IndexFormat::Uint32);
-    pass.SetBindGroup(3, collected.corners);
-    for (const auto id : stand) {
-        const auto& m = materials.at(draws[id].material);
-        const auto& program = layered(pipelineSet[m.doubleSided ? 1 : 0]);
-        if (!program || program.refused(true))
-            continue;
-        pass.SetPipeline(program.collecting());
-        pass.SetBindGroup(1, m.maps);
-        if (lobed)
-            pass.SetBindGroup(2, m.lobes);
-        else if (program.blank)
-            pass.SetBindGroup(2, collected.none);
-        gpu::passes::selection::draw(collected.now.bin(id), collected.bins, collected.now.rounds, collected.argumentBytes,
-                                     [&](std::uint64_t at) { pass.DrawIndexedIndirect(collected.arguments, at); });
-    }
-}
-
-void ScenePass::drawOwn(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                        gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const Buffer* split) const {
-    pass.SetVertexBuffer(0, vertices);
-    pass.SetVertexBuffer(NUMBERS, numbers); // Only camera programs read this and the next.
-    if (baked)
-        pass.SetVertexBuffer(BAKED, baked);
-    pass.SetIndexBuffer(split && *split ? *split : indices, IndexFormat::Uint32);
-    unsigned active = UINT32_MAX;
-    bool missing = false; // The driver does not take the program of these.
-    auto bound = gpu::hidden::Plan::Way::direct; // What the slot of the numbers holds.
-    gpu::FrameStats::encode(
-        !ranges.empty() ? ranges : !chosen.empty() ? chosen : std::span<const render::Draw>(draws), ids, instanceRuns, stats,
-        [&](unsigned, unsigned material) {
+    // Only camera programs read the numbers and the baked light.
+    const DrawSources from{&vertices, split && *split ? split : &indices, &numbers, baked ? &baked : nullptr,
+                           &showing.listed, &showing.counted, &showing.arguments,
+                           &collected.indices, &collected.arguments, &collected.corners};
+    SceneRecorder to(pass, from);
+    const gpu::passes::GatheredDraws gathered{collected.now, collected.bins, collected.argumentBytes, own, stand};
+    std::array<const Prepared*, 2> sides{};
+    gpu::passes::record(
+        to, {!ranges.empty() ? ranges : !chosen.empty() ? chosen : draws, instanceRuns, showing.plan, stats, &gathered}, ids,
+        [&](unsigned material, bool collects) -> gpu::rhi::Surface<SceneRecorder> {
             const auto& m = materials.at(material);
-            const unsigned side = m.doubleSided ? 1u : 0u;
-            if (active != side) {
-                const auto& program = layered(pipelineSet[side]);
-                missing = !program || program.refused();
-                if (!missing)
-                    pass.SetPipeline(program);
-                active = side;
-            }
-            pass.SetBindGroup(1, m.maps);
-            if (lobed)
-                pass.SetBindGroup(2, m.lobes);
-        },
-        [&](unsigned id, unsigned firstIndex, unsigned indexCount, unsigned copies) {
-            using enum gpu::hidden::Plan::Way;
-            if (missing)
-                return;
-            gpu::hidden::encode(showing.plan, id, firstIndex, indexCount, copies,
-                [&](gpu::hidden::Plan::Way way, unsigned base, unsigned many) {
-                    if (std::exchange(bound, way) != way)
-                        pass.SetVertexBuffer(NUMBERS, way == listed ? showing.listed : numbers);
-                    pass.DrawIndexed(indexCount, many, firstIndex, 0, base);
-                }, [&](unsigned command, std::uint64_t offset, std::uint64_t bytes) {
-                    bound = counted;
-                    pass.SetVertexBuffer(NUMBERS, showing.counted, offset, bytes);
-                    pass.DrawIndexedIndirect(showing.arguments, gpu::hidden::Storage::stride * command);
-                });
+            const unsigned side = m.doubleSided ? 1 : 0;
+            if (!sides[side])
+                sides[side] = &layered(pipelineSet[side]);
+            const auto& program = *sides[side];
+            if (!program || program.refused(collects)) // The driver does not take the program of these.
+                return {};
+            const RenderPipeline& pipeline = collects ? program.collecting() : static_cast<const RenderPipeline&>(program);
+            return {&pipeline, {&m.maps, lobed ? &m.lobes : collects && program.blank ? &collected.none : nullptr}};
         });
 }
 

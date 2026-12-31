@@ -488,8 +488,6 @@ class ScenePass {
     mutable std::vector<unsigned> own, stand;
     wgpu::Buffer numbers; // 0, 1, 2 and so on, one for each draw at least.
     void number(size_t count);
-    void drawOwn(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                 gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const wgpu::Buffer* split) const;
     const Prepared& layered(const Prepared& program) const;
     static std::string_view cameraRefused(const Prepared& chosen) noexcept;
     void trackUpscale(const std::shared_ptr<Prepared::State>& state) const;
