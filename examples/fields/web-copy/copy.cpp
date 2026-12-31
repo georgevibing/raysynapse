@@ -14,11 +14,19 @@ wgpu::BindGroupEntry bind(unsigned, const wgpu::Buffer&) { throw std::logic_erro
 wgpu::BindGroupEntry bind(unsigned, const wgpu::Sampler&) { throw std::logic_error("A field has no sampler"); }
 } // namespace engine::webgpu
 
+// The list of what a pipeline made, which own.hpp keeps in the page. This page frees nothing early.
+extern "C" {
+int engine_gpu_own_open() { return 1; }
+void engine_gpu_own_add(int, const void*) {}
+void engine_gpu_own_retire(const void*, const void*) {}
+void engine_gpu_own_close(int, const void*) {}
+}
+
 namespace {
 using Context = engine::webgpu::EffectContext;
 // The field of a pipeline, over the browser's own adapter. Only its shader does nothing.
 struct Owner {
-    wgpu::Device device = wgpu::Device::Acquire(emscripten_webgpu_get_device());
+    engine::webgpu::Device device{wgpu::Device::Acquire(emscripten_webgpu_get_device())};
     Context context{device, [this](const char*) {
         const wgpu::ShaderModuleDescriptor desc{};
         return device.CreateShaderModule(&desc);
