@@ -385,11 +385,10 @@ void sceneUpload() {
         scene.textures.push_back({"White", 1, 1, 1, render::Format::rgba8, {255, 255, 255, 255}});
         const std::array<render::MaterialMaps, 1> maps{};
         if (!large) {
-            try {
-                geometry.upload(context, heap, scene, maps);
-                require(false, "empty geometry must be refused");
-            } catch (const std::invalid_argument&) {
-            }
+            Descriptors spare;
+            Geometry nothing;
+            nothing.upload(context, spare, scene, maps);
+            require(!nothing.vbv.SizeInBytes && nothing.materialOffset.size() == 1, "a material without a mesh shows nothing");
         }
         scene.vertices.resize(3);
         const size_t split = large ? limit / sizeof(uint32_t) : 3;
@@ -540,6 +539,43 @@ void bakedLamps() {
         scene.baked[1].lamps = Light{}.lamps;
         edit(std::array{Range{1, 1}, Range{127, 1}});
         verify(Storage::stream);
+    }
+}
+
+// A game may start with nothing to draw and add its first mesh later.
+void emptyScene() {
+    using Range = render::SceneEdit::Range;
+    Context context({.software = true, .follow = true});
+    for (const bool more : {false, true}) { // With Quality::lobes and Quality::bakedLight, or without.
+        Descriptors heap;
+        Geometry geometry;
+        render::Scene scene;
+        const auto maps = render::bindMaterials(scene);
+        const auto lobes = more ? render::bindLobeMaps(scene) : std::vector<render::LobeMaps>{};
+        geometry.upload(context, heap, scene, maps, {.bakedLight = more, .lobed = more, .lobes = lobes});
+        require(!geometry.vbv.SizeInBytes && !geometry.ibv.SizeInBytes && geometry.draws.empty() && geometry.materialOffset.empty(),
+                "an empty scene shows nothing");
+        (void)geometry.edit(context, heap, scene, {});
+        scene.nodes.emplace_back();
+        scene.vertices.resize(3);
+        scene.vertices[1].position = {1, 2, 3};
+        scene.indices = {0, 1, 2};
+        scene.materials.emplace_back();
+        scene.draws.push_back({.node = 0, .material = 0, .firstIndex = 0, .indexCount = 3});
+        const Range rows[]{{0, 3}};
+        (void)geometry.edit(context, heap, scene, {.vertices = rows, .indices = rows});
+        const auto bytes = std::as_bytes(std::span(scene.vertices));
+        require(geometry.vbv.SizeInBytes == bytes.size() && geometry.ibv.SizeInBytes == 12 && geometry.draws.size() == 1 &&
+                    geometry.materialOffset.size() == 1 && geometry.lobeMaps.size() == (more ? 1 : 0),
+                "the first mesh arrives with its material");
+        const auto result = context.buffer(bytes.size(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"First mesh");
+        const auto allocator = context.allocator();
+        const auto list = context.commandList(*allocator.Get());
+        list->CopyBufferRegion(result.Get(), 0, geometry.vertices.Get(), 0, bytes.size());
+        context.wait(context.submit(*list.Get()));
+        const Mapping mapped(*result.Get(), {0, bytes.size()});
+        require(!std::memcmp(mapped.data(), bytes.data(), bytes.size()), "the first mesh holds its own rows");
+        context.diagnostics();
     }
 }
 
@@ -1171,6 +1207,7 @@ int main(int argc, char** argv) {
         sceneColourResizeRetry();
         sceneUpload();
         bakedLamps();
+        emptyScene();
         deferredImage();
         textureSharing();
         longLoad();

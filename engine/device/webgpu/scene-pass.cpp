@@ -105,13 +105,13 @@ ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size
     : gpu(wgpu::Device::Acquire(emscripten_webgpu_get_device())), instance(CreateInstance()),
       publishedDraws(scene.draws), draws(publishedDraws), instanceRuns(scene.instanceRuns),
       triangles(scene.indices), indexCount(triangles.size()), uniformSize(frameBytes),
-      instanceCapacity(draws.size() + extraInstances), spareInstances(extraInstances) {
+      instanceCapacity(std::max<size_t>(1, draws.size() + extraInstances)), spareInstances(extraInstances) {
     if (!gpu || !instance || selector.empty())
         throw std::invalid_argument("Provide a WebGPU device and canvas selector");
     if (gpu.GetLimits(&limits) != Status::Success)
         throw std::runtime_error("WebGPU device limits unavailable");
     compression = support(gpu, forceUncompressed);
-    if (draws.empty() || instanceCapacity < draws.size() ||
+    if (instanceCapacity < draws.size() ||
         instanceCapacity > std::numeric_limits<size_t>::max() / sizeof(render::Instance))
         throw std::invalid_argument("Invalid instance buffer extent");
 
@@ -945,7 +945,7 @@ BindGroup ScenePass::group(const BindGroupLayout& schema,
 std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
                                                 std::span<const MaterialMaps> maps,
                                                 std::span<const std::span<const unsigned>> arrays, size_t poseBytes) {
-    if (maps.empty() || maps.size() != scene.materials.size() || !materials.empty())
+    if (maps.size() != scene.materials.size() || vertices)
         throw std::invalid_argument("Invalid material bindings");
     for (const auto& d : draws)
         if (d.material >= maps.size() || d.indexCount % 3 || d.firstIndex > triangles.size() ||
@@ -953,16 +953,19 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
             throw std::invalid_argument("Invalid indexed triangle range or material");
     // A later edit copies these into larger buffers on the device.
     const auto writable = poseBytes ? BufferUsage::Storage : BufferUsage::None;
-    vertices = buffer(BufferUsage::Vertex | BufferUsage::CopySrc | writable, scene.vertices.size() * sizeof(Vertex),
-                      scene.vertices.data(), "Scene vertices", poseBytes);
-    indices = buffer(BufferUsage::Index | BufferUsage::CopySrc, indexCount * sizeof(uint32_t), triangles.data(), "Scene indices");
+    // An empty scene gets room for one row that nothing reads. The first edit grows from there.
+    const auto rows = [](size_t count) { return std::max<size_t>(count, 1); };
+    vertices = buffer(BufferUsage::Vertex | BufferUsage::CopySrc | writable, rows(scene.vertices.size()) * sizeof(Vertex),
+                      scene.vertices.empty() ? nullptr : scene.vertices.data(), "Scene vertices", poseBytes);
+    indices = buffer(BufferUsage::Index | BufferUsage::CopySrc, rows(indexCount) * sizeof(uint32_t),
+                     triangles.empty() ? nullptr : triangles.data(), "Scene indices");
     vertexCount = scene.vertices.size();
     vertexCapacity = vertices.GetSize();
     if (bakedLight) {
         gpu::detail::requireBuffer(uint64_t(vertexCount) * sizeof(render::BakedLight), limits.maxBufferSize, "Baked light");
-        baked = buffer(BufferUsage::Vertex | BufferUsage::CopySrc, vertexCount * sizeof(render::BakedLight), nullptr, "Baked light");
+        baked = buffer(BufferUsage::Vertex | BufferUsage::CopySrc, rows(vertexCount) * sizeof(render::BakedLight), nullptr, "Baked light");
         scene_data::write(scene, scene_data::Stream::light, false, 0, vertexCount,
-                          [&](const void* rows, size_t bytes, size_t offset) { queue.WriteBuffer(baked, offset, rows, bytes); });
+                          [&](const void* data, size_t bytes, size_t offset) { queue.WriteBuffer(baked, offset, data, bytes); });
         bakedCapacity = baked.GetSize();
     }
     indexCapacity = indices.GetSize();
@@ -1049,7 +1052,7 @@ void ScenePass::number(size_t count) {
 ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::SceneEdit& change,
                                   std::span<const MaterialMaps> before, std::span<const MaterialMaps> after,
                                   std::vector<TextureView>& views) {
-    if (materials.empty() || before.size() != materials.size() || after.size() != scene.materials.size())
+    if (!vertices || before.size() != materials.size() || after.size() != scene.materials.size())
         throw std::invalid_argument("Invalid material bindings");
     const scene_data::Update update(scene, change,
                                     {.bytes = {{{{uint64_t(vertexCount) * sizeof(Vertex), vertexCapacity}, {uint64_t(indexCount) * sizeof(uint32_t), indexCapacity},

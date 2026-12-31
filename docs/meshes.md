@@ -178,7 +178,7 @@ Each copy has its own nodes and draws. Geometry, widths, baked light, materials 
 | `std::invalid_argument` from the builder | Nothing was committed. Correct the data and retry with handles from the same builder since the last finish. Recreate any input you moved |
 | `recomputeFrames` throws | Remove zero-area faces, unreferenced vertices and normals that cancel |
 | A crisp edge shades as a streak | Duplicate vertices at sharp edges, UV seams and mirrored UV islands |
-| A hardware player has nothing to draw | An empty scene is valid for CPU assembly. Register visible geometry before creating a hardware player |
+| A hardware player has nothing to draw | A `Pipeline` may start with an empty scene and shows its clear colour or sky. Add the first mesh and list it in `Pipeline::edit`. Only `Tracing::required` needs geometry at the start |
 
 - **Check the builder.** Run `make core` and `ctest --test-dir out/core -R engine-mesh-tests -V`.
 

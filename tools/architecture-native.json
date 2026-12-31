@@ -110,7 +110,7 @@
     "Geometry::edit": "CopyBufferRegion*4 CreateShaderResourceView GetDesc*8 GetGPUVirtualAddress*3 GetResourceAllocationInfo ResourceBarrier",
     "Geometry::lightViews": "GetDesc*2 GetGPUVirtualAddress*2",
     "Geometry::replacePlanned": "CreateShaderResourceView",
-    "Geometry::upload": "CreateShaderResourceView GetGPUVirtualAddress*3",
+    "Geometry::upload": "CreateShaderResourceView GetDesc*2 GetGPUVirtualAddress*3",
     "Upload::Upload": "Reset*2",
     "Upload::copyImage": "CopyTextureRegion GetCopyableFootprints",
     "Upload::geometry": "CopyBufferRegion",

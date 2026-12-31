@@ -370,13 +370,12 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     if (layout.reserved > limit || layout.images.size() > limit - layout.reserved)
         throw std::invalid_argument("Descriptor layout too large");
     const auto first = layout.reserved + static_cast<UINT>(layout.images.size());
-    stride = layout.lobes.empty() ? 3 : LOBED_STRIDE;
-    if (materials.empty() || materials.size() != scene.materials.size() ||
-        (!layout.lobes.empty() && layout.lobes.size() != materials.size()) ||
+    stride = layout.lobed ? LOBED_STRIDE : 3;
+    if (materials.size() != scene.materials.size() || layout.lobes.size() != (layout.lobed ? materials.size() : 0) ||
         materials.size() > (limit - first) / stride)
         throw std::invalid_argument("Invalid material bindings");
     heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                first + static_cast<UINT>(materials.size()) * stride);
+                std::max(1u, first + static_cast<UINT>(materials.size()) * stride));
     Upload uploader(context);
     bool split = false;
     const auto load = [&](Stream s, size_t rows, D3D12_RESOURCE_STATES state, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) {
@@ -384,17 +383,21 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
             return detail::MapSet::limit % scene_data::stride(each, false) || detail::MapSet::limit % scene_data::stride(each, true);
         }));
         const auto step = scene_data::stride(s, split);
-        return uploader.geometry(rows * step, state, label(s), [&](std::byte* to, size_t offset, size_t count) {
-            scene_data::write(scene, s, split, offset / step, count / step, scene_data::into(to));
+        // An empty scene gets room for one row that nothing reads. The first edit grows from there.
+        return uploader.geometry(std::max<size_t>(rows, 1) * step, state, label(s), [&](std::byte* to, size_t offset, size_t count) {
+            if (rows)
+                scene_data::write(scene, s, split, offset / step, count / step, scene_data::into(to));
+            else
+                std::memset(to, 0, count);
         }, flags);
     };
     vertices = load(Stream::vertices, scene.vertices.size(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
                     layout.writableVertices ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE);
     indices = load(Stream::indices, scene.indices.size(), D3D12_RESOURCE_STATE_INDEX_BUFFER);
-    vertexCapacity = scene.vertices.size() * sizeof(Vertex);
-    indexCapacity = scene.indices.size() * sizeof(uint32_t);
-    vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(vertexCapacity), sizeof(Vertex)};
-    ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(indexCapacity), DXGI_FORMAT_R32_UINT};
+    vertexCapacity = vertices->GetDesc().Width;
+    indexCapacity = indices->GetDesc().Width;
+    vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(scene.vertices.size() * sizeof(Vertex)), sizeof(Vertex)};
+    ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(scene.indices.size() * sizeof(uint32_t)), DXGI_FORMAT_R32_UINT};
     if (layout.bakedLight) {
         (void)scene.bakedCount();
         split = baked_light::splits(scene);

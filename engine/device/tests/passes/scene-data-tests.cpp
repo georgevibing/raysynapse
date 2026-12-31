@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Loads and edits of a scene on a device that only remembers bytes. Each stream must hold what the scene says, and what
 // nobody listed must stay. A refused edit must leave everything.
+// Not covered: the skin rows of an edit, and an edit that the transport refuses after the adapter has prepared it.
 #include "../../passes/scene-data.hpp"
 #include <bit>
 #include <functional>

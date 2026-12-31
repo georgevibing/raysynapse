@@ -526,7 +526,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         shaderDirectory = config.shaderDirectory;
         airName = passes::programs::Names::air(quality);
         vsync = config.vsync;
-        const bool trace = passes::rays::transport(quality.tracing, context.raytracing ? nullptr : "Required DXR 1.1 unavailable");
+        const bool trace = passes::rays::transport(quality.tracing, !context.raytracing     ? "Required DXR 1.1 unavailable"
+                                                                         : scene.draws.empty() ? "Ray transport requires a populated triangle scene"
+                                                                                               : nullptr);
         detail::resolveShadowFallback(quality, trace);
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (quality.benchmark)
@@ -646,7 +648,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bindings,
                         {.reserved = firstMaterial, .hitRecords = trace, .bakedLight = quality.bakedLight,
-                         .lobes = lobeMaps,
+                         .lobed = quality.lobes, .lobes = lobeMaps,
                          .writableVertices = quality.skinning && quality.skinning->output() == render::Skinning::Output::scene});
         if (terrainHost >= 0) {
             terrainLayers.create(shared(), geometry.compression);

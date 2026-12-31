@@ -22,7 +22,9 @@ struct Layout {
     std::span<const Volume> volumes;
     bool hitRecords = false;
     bool bakedLight = false; // Quality::bakedLight: also upload Scene::baked.
-    // Quality::lobes: each material table holds its six lobe maps (space 2) after its three.
+    // Quality::lobes: each material table holds its six lobe maps (space 2) after its three. Kept apart from the
+    // maps, because an empty scene has none yet and its first material needs the room.
+    bool lobed = false;
     std::span<const render::LobeMaps> lobes;
     bool writableVertices = false; // Fixed GPU poses write directly into the scene tail.
 };
