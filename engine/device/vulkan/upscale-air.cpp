@@ -81,7 +81,7 @@ void UpscaleAir::record(VkCommandBuffer cmd, const OpenSkyPass* sky, bool cut) {
     // replace its atlases between views, so refresh its borrowed descriptors.
     constants.write(&values, sizeof(values));
     for (auto set : {pictureSet, maskSet})
-        bindBuffer(device, set, 0, uniform, *in.sky);
+        bindBuffer(device, set, 0, in.sky, uniform);
     for (unsigned i = OpenSkyPass::CloudInputs::air; i != OpenSkyPass::CloudInputs::count; ++i)
         bindTexture(device, pictureSet, 4 + i, in.images[i]);
     bindTexture(device, maskSet, 5, in.images[OpenSkyPass::CloudInputs::picture]);

@@ -2698,7 +2698,7 @@ struct Pipeline::Impl {
             overlay->pass.lost();
         passes::lost(rays, diffuse, rayShadows.scene, volumes, falling);
         if (frame.opened)
-            openSky.lost(*context.gpu.Get());
+            openSky.lost();
         picks.lost(frame.view, frame.flight);
         if (frame.view)
             views->failed = false; // Nothing of it was sent.
@@ -3475,7 +3475,7 @@ struct Pipeline::Impl {
                 fogVolume(list, passes::view::fogOf(packet, effects, frame, airView), slot.upload, outputSlot, offscreen, airPlan.clear, fogWork);
             }
             if (airPlan.clear)
-                openSky.farAir(context, list, air.buffer(), airs, &slot);
+                openSky.farAir(list, air.buffer(), airs);
             air.close(list);
             list.SetGraphicsRootShaderResourceView(states.fogVolume, air.address());
         }

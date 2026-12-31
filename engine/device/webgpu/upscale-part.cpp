@@ -252,7 +252,7 @@ class UpscaleBridge final : public UpscalePart {
     std::unique_ptr<sr::Fsr31> fsr;
     std::unique_ptr<SpatialBindings> spatialBindings, spatialCandidate;
     std::unique_ptr<Images> images, candidate;
-    CloudBindings cloudBindings;
+    CloudBindings cloudBindings, cloudSpare; // The constants of the sky take turns.
     gpu::detail::HighFrame cloudBefore{}, cloudPending{};
     bool cloudActive = false, cloudValid = false, cloudRecorded = false;
     Inputs requestedInputs;
@@ -284,7 +284,7 @@ class UpscaleBridge final : public UpscalePart {
         return {charge->texture, charge->buffer, request.bytes, std::move(charge)};
     }
     // Their previous picture and its bindings belong to one set of images.
-    void forgetClouds() { cloudBindings.clear(); cloudActive = cloudValid = cloudRecorded = false; }
+    void forgetClouds() { cloudBindings.clear(); cloudSpare.clear(); cloudActive = cloudValid = cloudRecorded = false; }
     void fail(Reason reason, std::string detail, bool permanent = false) {
         // No candidate dimension survives refusal. Compiled programs and the
         // allocation-independent fallback bindings remain available.
@@ -536,13 +536,18 @@ class UpscaleBridge final : public UpscalePart {
     bool prepareClouds(const CloudInputs& in) override {
         cloudActive = cloudRecorded = false;
         if (!in.active) return true;
-        if (!images || !images->snapshotView || !images->cloudUniform.buffer || !spatialBindings || !in.sky || !in.high) return false;
+        if (!images || !images->snapshotView || !images->cloudUniform.buffer || !spatialBindings || !in.sky.buffer || !in.high) return false;
         for (const auto& view : in.images) if (!view) return false;
-        bool same = cloudBindings.picture && cloudBindings.inputs.sky.Get() == in.sky.Get();
-        for (unsigned i = 0; same && i != in.images.size(); ++i)
-            same = cloudBindings.inputs.images[i].Get() == in.images[i].Get();
-        if (!same) {
-            const wgpu::BindGroupEntry sky{.binding = 0, .buffer = in.sky, .size = sizeof(gpu::detail::SkyFrame)},
+        const auto same = [&] {
+            const auto& [old, picture, mask] = cloudBindings;
+            bool all = picture && old.sky.buffer.Get() == in.sky.buffer.Get() && old.sky.offset == in.sky.offset;
+            for (unsigned i = 0; all && i != in.images.size(); ++i)
+                all = old.images[i].Get() == in.images[i].Get();
+            return all;
+        };
+        if (!same()) std::swap(cloudBindings, cloudSpare);
+        if (!same()) {
+            const wgpu::BindGroupEntry& sky = in.sky,
                 smooth{.binding = 2, .sampler = shared->cloudSmooth};
             cloudBindings.picture = shared->programs.group(shared->cloudPictureKind, {sky,
                 {.binding = 1, .buffer = images->cloudUniform.buffer, .size = sizeof(gpu::detail::HighFrame)}, smooth,

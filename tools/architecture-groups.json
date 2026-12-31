@@ -127,9 +127,9 @@
   },
   {
     "name": "Sky and clouds",
-    "native": "Lookup images and the draws of the sky and its clouds are native.",
-    "owner": ["engine/device/passes/sky.hpp", "engine/device/passes/sky-picture.hpp", "engine/device/passes/sky-graph.hpp"],
-    "tests": ["engine/device/tests/passes/sky-tests.cpp", "engine/device/tests/passes/sky-graph-tests.cpp", "engine/device/open-sky-tests.cpp", "engine/device/open-sky-clouds-tests.cpp", "engine/device/vulkan/sky-tests.cpp", "engine/device/vulkan/open-sky-tests.cpp"],
+    "native": "The draws of the sky and its clouds are native.",
+    "owner": ["engine/device/passes/sky.hpp", "engine/device/passes/sky-picture.hpp", "engine/device/passes/sky-graph.hpp", "engine/device/passes/open-sky.hpp"],
+    "tests": ["engine/device/tests/passes/sky-tests.cpp", "engine/device/tests/passes/sky-graph-tests.cpp", "engine/device/tests/passes/open-sky-tests.cpp", "engine/device/open-sky-tests.cpp", "engine/device/open-sky-clouds-tests.cpp", "engine/device/vulkan/sky-tests.cpp", "engine/device/vulkan/open-sky-tests.cpp"],
     "review": "A new sky image, a new cloud pass or another consumer of the light estimate.",
     "files": [
       "d3d12/open-sky.hpp",

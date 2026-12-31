@@ -2940,7 +2940,7 @@ struct Pipeline::Impl final : MapScene {
         if (fsr) upPart->beginMasks(encoder);
         if (opened) {
             steps(fo::sky);
-            openSky->encode(queue, encoder);
+            openSky->encode(encoder);
             if (fsr && !upPart->prepareClouds(openSky->cloudInputs()))
                 return sendUnseen();
             if (packet.distantWord) { // Before any pass reads the probes. The rest of the list comes through the queue.
@@ -3064,7 +3064,7 @@ struct Pipeline::Impl final : MapScene {
         } else if (fog.ready())
             fog.disable(outputSlot, fogWork);
         if (airPlan.clear)
-            openSky->farAir(queue, encoder, air.buffer(), airs);
+            openSky->farAir(encoder, air.buffer(), airs);
         steps(fo::smokeLight);
         volumes.shine(encoder, smoke, gas);
         const auto drawSky = [&](auto& cmds, bool mirrored) {

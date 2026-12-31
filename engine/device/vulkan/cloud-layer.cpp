@@ -74,8 +74,7 @@ struct CloudLayer::State {
     Program nearClouds;
 
     State(Context& ctx, const Config& cfg, VkRenderPass scenePass, VkDescriptorSetLayout scene,
-          VkSampleCountFlagBits samples, bool reversed, const Buffer& frames, const Buffer& over,
-          VkSampler smooth)
+          VkSampleCountFlagBits samples, bool reversed, VkSampler smooth)
         : context(ctx), first(reversed ? 3 : 0), overlay(createOverlay(ctx, samples, reversed)) {
         const auto d = ctx.device;
         pool = descriptorPool(d, 3, {{uniform, 6}, {filter, 3}, {texture, 9}, {storage, 1}});
@@ -86,9 +85,7 @@ struct CloudLayer::State {
             layer.bindings = descriptorLayout(d, slots);
             layer.layout = pipelineLayout(d, {scene, layer.bindings});
             layer.set = allocate(d, pool, layer.bindings);
-            bindBuffer(d, layer.set, 0, uniform, frames);
             bindSampler(d, layer.set, 1, smooth);
-            bindBuffer(d, layer.set, 5, uniform, over);
         };
         bind(sky, {});
         bind(rays, {{4, texture, fs}, {6, texture, fs}, {7, texture, fs}});
@@ -134,15 +131,20 @@ struct CloudLayer::State {
 
 CloudLayer::CloudLayer(Context& ctx, const Config& config, VkRenderPass scenePass,
                        VkDescriptorSetLayout scene, VkSampleCountFlagBits samples, bool reversed,
-                       const Buffer& sky, const Buffer& over, VkSampler smooth)
-    : state(std::make_unique<State>(ctx, config, scenePass, scene, samples, reversed, sky, over, smooth)) {}
+                       VkSampler smooth)
+    : state(std::make_unique<State>(ctx, config, scenePass, scene, samples, reversed, smooth)) {}
 CloudLayer::~CloudLayer() = default;
 
-void CloudLayer::prepare(const detail::CloudWork& clouds, const CloudGraph& graph, EffectContext& effects,
-                         const Image& color, const Image& motion, const Image& depth) {
+void CloudLayer::prepare(const SkyTables& tables, EffectContext& effects, const Image& color, const Image& motion,
+                         const Image& depth) {
     auto& p = *state;
-    const auto view = [&](uint32_t id) { return graph.source(effects, id).view; };
+    const auto& clouds = tables.work.clouds;
+    const auto view = [&](uint32_t id) { return tables.cloud(effects, id).view; };
     const auto d = p.context.device;
+    for (const auto* layer : {&p.sky, &p.rays, &p.bolts}) {
+        bindBuffer(d, layer->set, 0, constants(tables.frame(effects)), uniform);
+        bindBuffer(d, layer->set, 5, constants(tables.over(effects)), uniform);
+    }
     bindTexture(d, p.sky.set, 2, view(clouds.whole[0]));
     bindTexture(d, p.sky.set, 3, view(clouds.whole[1]));
     if (clouds.mayFlash && !p.pieces.buffer)

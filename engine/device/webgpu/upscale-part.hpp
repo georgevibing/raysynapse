@@ -22,7 +22,7 @@ class UpscalePart {
     using Extent = gpu::upscaling::Extent;
     using Load = gpu::upscaling::Fsr31::Load;
     using Ticket = gpu::upscaling::Fsr31::Ticket;
-    using CloudInputs = gpu::upscaling::CloudInputs<wgpu::TextureView, wgpu::Buffer>;
+    using CloudInputs = gpu::upscaling::CloudInputs<wgpu::TextureView, wgpu::BindGroupEntry>;
     struct Inputs {
         wgpu::Texture color, motion, depth; // Single-sample D-sized scene attachments.
         std::array<wgpu::Buffer, 2> frames; // Existing alternating 1024-byte frame uniforms.

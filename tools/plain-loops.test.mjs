@@ -280,7 +280,7 @@ test('the sky and the weather stay inside their blocks of constants', () => {
   const device = fileURLToPath(new URL('../engine/device/d3d12', import.meta.url)); let buffers = 0;
   for (const file of ['open-sky.hpp', 'effects.hpp', 'weather.hpp']) for (const [made] of readFileSync(join(device, file), 'utf8').matchAll(/context\.buffer\([^;]*[Cc]onstants[^;]*;/g))
     assert.match(made, /CONSTANT_REACH/, file), ++buffers;
-  assert.equal(buffers, 5);
+  assert.equal(buffers, 3);
 });
 
 function checkResolveLoops(source) {

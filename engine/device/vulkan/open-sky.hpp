@@ -33,7 +33,7 @@ class OpenSkyPass {
     [[nodiscard]] glm::vec3 lightning() const;
     [[nodiscard]] detail::FlashHead strike() const;
     [[nodiscard]] bool mayFlash() const;
-    using CloudInputs = upscaling::CloudInputs<VkImageView, const Buffer*>;
+    using CloudInputs = upscaling::CloudInputs<VkImageView, VkDescriptorBufferInfo>;
     [[nodiscard]] CloudInputs cloudInputs() const;
     [[nodiscard]] bool marched() const;
     [[nodiscard]] bool cloudy() const;
