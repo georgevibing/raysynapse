@@ -209,6 +209,11 @@ class EffectContext {
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Groups groups) {
             vk::dispatch(cmd, kernel.layout, kernel.program, tables.sets[index], groups.x, groups.y, groups.z);
         }
+        void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Buffer& counts, VkDeviceSize offset) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, kernel.program);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, kernel.layout, 0, 1, &tables.sets[index], 0, nullptr);
+            vkCmdDispatchIndirect(cmd, counts.buffer, offset);
+        }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
             open(target.pass, target.frame, area);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.program);
@@ -265,10 +270,12 @@ class EffectContext {
         [[nodiscard]] static VkAccessFlags wrote(rhi::State from) {
             return from == rhi::State::write ? VkAccessFlags(VK_ACCESS_SHADER_WRITE_BIT) : 0;
         }
-        void stages(rhi::State from, rhi::State to) {
-            before |= from == rhi::State::write ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : reading;
-            after |= to == rhi::State::write ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : reading;
+        [[nodiscard]] static VkPipelineStageFlags stage(rhi::State state) {
+            return state == rhi::State::write       ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                   : state == rhi::State::arguments ? VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT // Of a dispatch as well.
+                                                    : reading;
         }
+        void stages(rhi::State from, rhi::State to) { before |= stage(from), after |= stage(to); }
         void add(const Image& image, rhi::State from, rhi::State to, unsigned level) {
             const auto layout = [](rhi::State state) {
                 return state == rhi::State::write  ? VK_IMAGE_LAYOUT_GENERAL
@@ -289,8 +296,9 @@ class EffectContext {
         void add(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize bytes, rhi::State from, rhi::State to) {
             if (buffers == bufferWork.size())
                 flush();
-            bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, wrote(from),
-                                     VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_QUEUE_FAMILY_IGNORED,
+            const VkAccessFlags next = to == rhi::State::arguments ? VK_ACCESS_INDIRECT_COMMAND_READ_BIT
+                                                                   : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            bufferWork[buffers++] = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, wrote(from), next, VK_QUEUE_FAMILY_IGNORED,
                                      VK_QUEUE_FAMILY_IGNORED, buffer, offset, bytes};
             stages(from, to);
         }
@@ -442,7 +450,8 @@ class EffectContext {
     }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
-        return Buffer(context, desc.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        const VkBufferUsageFlags counts = desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0;
+        return Buffer(context, desc.bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | counts,
                       Buffer::Placement::local);
     }
     [[nodiscard]] Request request(const rhi::BufferDesc& desc) {

@@ -116,7 +116,8 @@ struct Copy {
 struct BufferDesc {
     std::uint64_t bytes;
     const char* label;
-    bool zeroed = false; // As an image.
+    bool zeroed = false;   // As an image.
+    bool indirect = false; // A program writes counts there that a dispatch or a draw then takes.
 };
 
 // A program that draws a triangle over a rectangle of one target. It has no depth.
@@ -155,8 +156,9 @@ struct TableBudget {
 // What an effect does with an image or a buffer of its own. Between two effects all of them rest in `read`, where any
 // program can read them. From `none` the next write replaces the whole content. From `write` to `write` a dispatch sees
 // what the dispatches before it wrote. A frame that reads what an earlier one left in a buffer and then writes there first
-// orders it from `read` to `read`, once: Direct3D 12 forgets the state of a buffer when its list ends.
-enum class State : std::uint8_t { none, read, write };
+// orders it from `read` to `read`, once: Direct3D 12 forgets the state of a buffer when its list ends. In `arguments` a
+// buffer that was made `indirect` gives a dispatch or a draw its counts, and no program can use it.
+enum class State : std::uint8_t { none, read, write, arguments };
 template<class Gpu>
 struct Change {
     const typename Gpu::Image* image = nullptr;
@@ -235,6 +237,8 @@ concept EffectDevice =
         recorder.again(lent);
         recorder.give(loans);
         recorder.dispatch(kernel, tables, 0u, Groups{});
+        // As many groups as three counts in a buffer say, from this byte on. The table must not have that buffer.
+        recorder.dispatch(kernel, tables, 0u, buffer, std::uint64_t(0));
         // Both images rest in `read` before and after, and the second one holds something already. Rows from a buffer or a
         // block start at a multiple of 512 bytes and go into a flat image or a volume. An own buffer is in `read` as well.
         recorder.copy(image, image, Copy{});

@@ -415,6 +415,58 @@ void levels() {
     refused("a level that is not there", [&] { (void)gpu.source(noise, 3); }, "level that is not there");
     refused("more levels than halvings", [&] { (void)gpu.image({.size = {8, 8}, .format = half, .label = "Deep", .levels = 5}); }, "that many levels");
 }
+// A program counts the groups of the next dispatch.
+void counted() {
+    using engine::gpu::rhi::Slot;
+    using engine::gpu::test::Recorded;
+    using enum engine::gpu::rhi::BindingAccess;
+    using State = engine::gpu::rhi::State;
+    using Change = engine::gpu::rhi::Change<Recorded>;
+    Recorded gpu;
+    constexpr std::array output{Slot{.number = 0, .access = storageWrite}};
+    const auto fill = gpu.kernel({"fill", "cs", "Fill", output}), run = gpu.kernel({"run", "cs", "Run", output});
+    const auto counts = gpu.buffer({.bytes = 16, .label = "Counts", .indirect = true});
+    const auto result = gpu.buffer({64, "Result"});
+    auto tables = gpu.tables({3, output});
+    gpu.fill(tables, 0, fill, std::array{gpu.source(counts)});
+    gpu.fill(tables, 1, run, std::array{gpu.source(result)});
+    gpu.fill(tables, 2, run, std::array{gpu.source(counts)});
+    Recorded::Recorder recorder(gpu);
+    const auto turn = [&](const Recorded::Buffer& buffer, State from, State to) {
+        recorder.order(std::array{Change{.buffer = &buffer, .from = from, .to = to}});
+    };
+    for (unsigned frame = 0; frame < 4; ++frame) {
+        recorder.begin("Counted");
+        turn(counts, State::none, State::write), turn(result, State::none, State::write);
+        recorder.dispatch(fill, tables, 0, {1, 1, 1});
+        if (!frame) {
+            refused("counts that the dispatch does not wait for", [&] { recorder.dispatch(run, tables, 1, counts, 0); }, "without that state");
+            refused("a buffer for storage alone", [&] { turn(result, State::write, State::arguments); }, "made for it");
+        }
+        turn(counts, State::write, State::arguments);
+        if (!frame) {
+            refused("counts that the program binds", [&] { recorder.dispatch(run, tables, 2, counts, 0); }, "binds the buffer that counts");
+            refused("a place between two counts", [&] { recorder.dispatch(run, tables, 1, counts, 2); }, "not there");
+            refused("counts past the end", [&] { recorder.dispatch(run, tables, 1, counts, 8); }, "not there");
+            refused("a program that writes counts in use", [&] { recorder.dispatch(fill, tables, 0, {1, 1, 1}); }, "wrong state");
+        }
+        recorder.dispatch(run, tables, 1, counts, 4);
+        check(recorder.work.back().counts == counts.id && recorder.work.back().kernel == "run", "Another buffer counts the groups");
+        recorder.end();
+        if (!frame)
+            refused("counts that stay in use", [&] { recorder.done(); }, "another state");
+        turn(counts, State::arguments, State::read), turn(result, State::write, State::read);
+        recorder.done();
+        gpu.next();
+    }
+    recorder.begin("Counted");
+    refused("counts of an earlier frame in a state that is over", [&] { turn(counts, State::read, State::arguments); }, "did not open");
+    turn(counts, State::read, State::read);
+    turn(counts, State::read, State::arguments);
+    turn(counts, State::arguments, State::read);
+    refused("counts of a buffer that rests", [&] { recorder.dispatch(run, tables, 1, counts, 0); }, "without that state");
+    recorder.end();
+}
 // Maps that change in turns read a level before a program wrote it. Such images start as zeros.
 void zeros() {
     using engine::gpu::rhi::Slot;
@@ -586,6 +638,7 @@ int main() {
         zeros();
         copies();
         formats();
+        counted();
         std::puts("sky schedule: ok");
         return 0;
     } catch (const std::exception& e) {

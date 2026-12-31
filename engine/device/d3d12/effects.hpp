@@ -242,6 +242,10 @@ class EffectContext {
             bind<false>(kernel, tables, index);
             list.Dispatch(groups.x, groups.y, groups.z);
         }
+        void dispatch(const Kernel& kernel, const Tables& tables, UINT index, const Buffer& counts, UINT64 offset) {
+            bind<false>(kernel, tables, index);
+            list.ExecuteIndirect(effects.counted.Get(), 1, counts.resource.Get(), offset, nullptr, 0);
+        }
         void draw(const Kernel& kernel, const Tables& tables, UINT index, const Target& target, const rhi::Area& area) {
             std::array views{target.view, target.second};
             if (target.own) {
@@ -367,6 +371,9 @@ class EffectContext {
         heap->views.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, CAPACITY);
         colour.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
         marks.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
+        const D3D12_INDIRECT_ARGUMENT_DESC groups{.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH};
+        const D3D12_COMMAND_SIGNATURE_DESC call{sizeof(D3D12_DISPATCH_ARGUMENTS), 1, &groups, 0};
+        check(context.gpu->CreateCommandSignature(&call, nullptr, IID_PPV_ARGS(&counted)), "Create the indirect dispatch of the effects");
     }
 
     // Before the first effect of a frame, with the frame whose submission has completed.
@@ -606,7 +613,9 @@ class EffectContext {
         context.gpu->CreateShaderResourceView(&image, &view, at);
     }
     [[nodiscard]] static D3D12_RESOURCE_STATES native(rhi::State state) {
-        return state == rhi::State::write ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : READABLE;
+        return state == rhi::State::write       ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+               : state == rhi::State::arguments ? D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT
+                                                : READABLE;
     }
     [[nodiscard]] static DXGI_FORMAT native(rhi::Format format) {
         switch (format) {
@@ -689,6 +698,7 @@ class EffectContext {
     std::filesystem::path directory;
     std::shared_ptr<Heap> heap;
     Descriptors colour, marks; // One view each, for the draws that a recorder begins.
+    ComPtr<ID3D12CommandSignature> counted; // One dispatch.
     std::vector<Shape> shapes;
     unsigned current = 0;
     std::vector<std::pair<Buffer, std::uint64_t>> retired; // With the submission that may still read it.

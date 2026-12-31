@@ -188,13 +188,12 @@ class EffectContext {
         void again(const Lent&) {}
         void give(std::span<const Lent* const>) {}
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, gpu::rhi::Groups groups) {
-            if (!pass)
-                pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = label});
-            const auto& made = kernel.program->made;
-            if (std::exchange(program, made.Get()) != made.Get())
-                pass.SetPipeline(made);
-            pass.SetBindGroup(0, tables.groups[index]);
+            bind(kernel, tables, index);
             pass.DispatchWorkgroups(groups.x, groups.y, groups.z);
+        }
+        void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Buffer& counts, std::uint64_t offset) {
+            bind(kernel, tables, index);
+            pass.DispatchWorkgroupsIndirect(counts.buffer, offset);
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const gpu::rhi::Area& area) {
             end();
@@ -236,6 +235,14 @@ class EffectContext {
         }
 
       private:
+        void bind(const Kernel& kernel, const Tables& tables, unsigned index) {
+            if (!pass)
+                pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = label});
+            const auto& made = kernel.program->made;
+            if (std::exchange(program, made.Get()) != made.Get())
+                pass.SetPipeline(made);
+            pass.SetBindGroup(0, tables.groups[index]);
+        }
         static void place(const wgpu::RenderPassEncoder& on, const gpu::rhi::Area& area) {
             on.SetViewport(float(area.left), float(area.top), float(area.width), float(area.height), 0, 1);
             on.SetScissorRect(area.left, area.top, area.width, area.height);
@@ -369,7 +376,8 @@ class EffectContext {
         return made;
     }
     [[nodiscard]] Buffer buffer(const gpu::rhi::BufferDesc& desc) {
-        return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst, desc.bytes);
+        const auto counts = desc.indirect ? wgpu::BufferUsage::Indirect : wgpu::BufferUsage::None;
+        return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst | counts, desc.bytes);
     }
     [[nodiscard]] Request request(const gpu::rhi::BufferDesc& desc) {
         Request made{.answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later)};

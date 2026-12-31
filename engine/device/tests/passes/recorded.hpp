@@ -40,6 +40,7 @@ struct Recorded {
         std::uint64_t bytes = 0;
         std::vector<std::byte> constants; // Of a block.
         bool buffer = false;              // Not of a block.
+        bool indirect = false;            // One that can hold the counts of a dispatch.
         long opened = never;              // The last frame that ordered this buffer.
         [[nodiscard]] std::span<Part> of(unsigned level) {
             return level == rhi::everyLevel ? std::span(parts) : std::span(parts).subspan(level, 1);
@@ -202,6 +203,7 @@ struct Recorded {
             rhi::Area area{};                // Of a draw.
             unsigned from = rhi::everyLevel, level = 0; // Of the first image that it reads, and of its target.
             std::vector<unsigned> numbers{}; // Of marks.
+            int counts = 0;                  // The buffer that says how many groups there are.
             template<class Block>
             [[nodiscard]] Block block() const {
                 Block copy;
@@ -268,7 +270,7 @@ struct Recorded {
                 if (change.lent) {
                     const auto loan = loans.find(change.lent->source.id);
                     world.require(loan != loans.end() && change.lent->written && loan->second.state == change.from &&
-                                      change.to != rhi::State::none, "A change of a lent resource starts from another state");
+                                      (change.to == rhi::State::read || change.to == rhi::State::write), "A change of a lent resource starts from another state");
                     loan->second.state = change.to;
                     dirty[change.lent->source.id].clear();
                     continue;
@@ -276,6 +278,7 @@ struct Recorded {
                 auto& item = world.items.at(change.image ? change.image->id : change.buffer->id);
                 world.require(change.level == rhi::everyLevel || (change.image && change.level < item.parts.size()), "A change of a level that is not there");
                 world.require(item.alive && change.to != rhi::State::none, "A change leads nowhere");
+                world.require(change.to != rhi::State::arguments || item.indirect, "Only a buffer that was made for it holds counts");
                 const bool opens = change.from == rhi::State::read && change.to == rhi::State::read;
                 if (item.buffer && opens)
                     world.require(item.opened != world.frame && item.used != world.frame, "A frame opens a buffer once, before it uses it");
@@ -311,6 +314,15 @@ struct Recorded {
             world.require(groups.x && groups.y && groups.z, "A dispatch without groups");
             world.require(kernel.target == rhi::Format::none, "A program that draws was dispatched");
             step(kernel, tables, index).groups = groups;
+        }
+        void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, const Buffer& counts, std::uint64_t offset) {
+            auto& item = world.items.at(counts.id);
+            world.require(kernel.target == rhi::Format::none, "A program that draws was dispatched");
+            world.require(!std::ranges::contains(tables.tables.at(index).bound, counts.id), "A dispatch binds the buffer that counts its groups");
+            world.require(item.alive && item.indirect && item.parts[0].state == rhi::State::arguments, "A dispatch counts its groups in a buffer without that state");
+            world.require(item.parts[0].written && offset % 4 == 0 && offset + 12 <= item.bytes, "A dispatch reads counts that are not there");
+            item.used = world.frame;
+            step(kernel, tables, index).counts = counts.id;
         }
         void draw(const Kernel& kernel, const Tables& tables, unsigned index, const Target& target, const rhi::Area& area) {
             world.require(kernel.target != rhi::Format::none && kernel.target == target.format && kernel.second == target.beside,
@@ -521,7 +533,8 @@ struct Recorded {
         if (refuse && !--refuse)
             throw std::runtime_error("Allocation failed");
         Buffer made(make(desc.bytes), {}, world);
-        world->items.at(made.id).buffer = true, world->items.at(made.id).zeroed = desc.zeroed;
+        auto& item = world->items.at(made.id);
+        item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect;
         return made;
     }
     Request request(const rhi::BufferDesc& desc) {
