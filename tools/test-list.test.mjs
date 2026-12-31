@@ -24,3 +24,21 @@ test('every test file belongs to a regular run', t => {
   assert.deepEqual(missing(files, patterns), []);
   assert.deepEqual(missing(['engine/device/new.test.mjs'], patterns), ['engine/device/new.test.mjs']);
 });
+
+test('every processor test of the device belongs to a target', t => {
+  let files;
+  try {
+    files = execFileSync('git', ['ls-files', 'engine/device/tests/*-tests.cpp'], {cwd: root, encoding: 'utf8'}).trim().split(/\r?\n/).filter(Boolean);
+  } catch {
+    return t.skip('This copy of the source has no Git history');
+  }
+  assert.ok(files.length > 30);
+  const list = text('engine/CMakeLists.txt');
+  const families = new Set([...list.matchAll(/foreach\(family IN ITEMS ([^)]+)\)/g)].flatMap(([, names]) => names.split(/\s+/)));
+  const unlisted = names => names.filter(file => {
+    const [, family] = file.match(/passes\/([\w-]+)-tests\.cpp$/) ?? [];
+    return family && families.has(family) ? !list.includes(`engine-${family}-schedule-tests`) : !list.includes(file.replace('engine/', ''));
+  });
+  assert.deepEqual(unlisted(files), []);
+  assert.deepEqual(unlisted(['engine/device/tests/passes/new-tests.cpp']), ['engine/device/tests/passes/new-tests.cpp']);
+});
