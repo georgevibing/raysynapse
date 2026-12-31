@@ -22,10 +22,13 @@ enum class Format : std::uint8_t {
     none,
     rgba16f,
     rg16f,
+    rg16fStored, // The same for programs that store into it. An adapter says how many bytes it takes.
     rgb9e5,
+    r8, // A picture alone.
     rg8, // No program stores into it in a browser.
     rgba8,
-    r32f,    // A sampler cannot blend it everywhere.
+    r32f,    // A sampler cannot blend it everywhere, nor the next one.
+    rg32f,
     rg32u,   // Packed bits, as the next one.
     rgba32u,
     rgba16u, // Whole numbers.
@@ -52,11 +55,14 @@ enum class Format : std::uint8_t {
     case Format::etc2:
     case Format::etc2srgb:
     case Format::rgba32u: return 16;
+    case Format::rg32f:
     case Format::rg32u:
     case Format::rgba16u:
     case Format::rgba16f: return 8;
     case Format::rg8: return 2;
+    case Format::r8: return 1;
     case Format::rg16f:
+    case Format::rg16fStored:
     case Format::rgb9e5:
     case Format::rgba8:
     case Format::r32f:

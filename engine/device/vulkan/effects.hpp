@@ -619,7 +619,7 @@ class EffectContext {
     [[nodiscard]] VkRenderPass marks(unsigned samples, bool stencil = true) { return marking(samples, stencil).pass; }
     [[nodiscard]] unsigned texelBytes(rhi::Format format, unsigned samples) {
         const bool wide = format == rhi::Format::depthStencil && marking(samples, true).format != VK_FORMAT_D24_UNORM_S8_UINT;
-        return wide ? 8 : rhi::texelBytes(format);
+        return wide || format == rhi::Format::rg16fStored ? 8 : rhi::texelBytes(format);
     }
     [[nodiscard]] Backdrop backdrop(const SceneLayout& scene, const rhi::BackdropDesc& desc, const Image* beside) {
         const auto d = context.device;
@@ -966,12 +966,15 @@ class EffectContext {
     }
     [[nodiscard]] static VkFormat native(rhi::Format format) {
         switch (format) {
+        case rhi::Format::rg16fStored: // The programs name four channels.
         case rhi::Format::rgba16f: return hdr;
         case rhi::Format::rg16f: return VK_FORMAT_R16G16_SFLOAT;
         case rhi::Format::rgb9e5: return VK_FORMAT_E5B9G9R9_UFLOAT_PACK32;
+        case rhi::Format::r8: return VK_FORMAT_R8_UNORM;
         case rhi::Format::rg8: return VK_FORMAT_R8G8_UNORM;
         case rhi::Format::rgba8: return VK_FORMAT_R8G8B8A8_UNORM;
         case rhi::Format::r32f: return VK_FORMAT_R32_SFLOAT;
+        case rhi::Format::rg32f: return VK_FORMAT_R32G32_SFLOAT;
         case rhi::Format::rg32u: return VK_FORMAT_R32G32_UINT;
         case rhi::Format::rgba32u: return VK_FORMAT_R32G32B32A32_UINT;
         case rhi::Format::rgba16u: return VK_FORMAT_R16G16B16A16_UINT;

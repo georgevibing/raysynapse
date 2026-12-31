@@ -604,7 +604,9 @@ class EffectContext {
     [[nodiscard]] Target target(const Image& image, unsigned level, const Target& second) const {
         return {image.levels.empty() ? image.view : image.levels.at(level), false, second.view};
     }
-    [[nodiscard]] static constexpr unsigned texelBytes(gpu::rhi::Format format, unsigned) { return gpu::rhi::texelBytes(format); }
+    [[nodiscard]] static constexpr unsigned texelBytes(gpu::rhi::Format format, unsigned) {
+        return format == gpu::rhi::Format::rg16fStored ? 8 : gpu::rhi::texelBytes(format);
+    }
     [[nodiscard]] Tables tables(const gpu::rhi::TableBudget& budget) {
         if (budget.constantBytes > STRIDE)
             throw std::invalid_argument("The constants of an effect exceed 256 bytes");
@@ -748,12 +750,15 @@ class EffectContext {
     }
     [[nodiscard]] static wgpu::TextureFormat native(gpu::rhi::Format format) {
         switch (format) {
+        case gpu::rhi::Format::rg16fStored: // Programs store no two halves in every browser.
         case gpu::rhi::Format::rgba16f: return HDR;
         case gpu::rhi::Format::rg16f: return VELOCITY;
         case gpu::rhi::Format::rgb9e5: return wgpu::TextureFormat::RGB9E5Ufloat;
+        case gpu::rhi::Format::r8: return wgpu::TextureFormat::R8Unorm;
         case gpu::rhi::Format::rg8: return wgpu::TextureFormat::RG8Unorm;
         case gpu::rhi::Format::rgba8: return wgpu::TextureFormat::RGBA8Unorm;
         case gpu::rhi::Format::r32f: return wgpu::TextureFormat::R32Float;
+        case gpu::rhi::Format::rg32f: return wgpu::TextureFormat::RG32Float;
         case gpu::rhi::Format::rg32u: return wgpu::TextureFormat::RG32Uint;
         case gpu::rhi::Format::rgba32u: return wgpu::TextureFormat::RGBA32Uint;
         case gpu::rhi::Format::rgba16u: return wgpu::TextureFormat::RGBA16Uint;

@@ -962,11 +962,14 @@ class EffectContext {
     [[nodiscard]] static DXGI_FORMAT native(rhi::Format format) {
         switch (format) {
         case rhi::Format::rgba16f: return DXGI_FORMAT_R16G16B16A16_FLOAT;
-        case rhi::Format::rg16f: return DXGI_FORMAT_R16G16_FLOAT;
+        case rhi::Format::rg16f:
+        case rhi::Format::rg16fStored: return DXGI_FORMAT_R16G16_FLOAT;
         case rhi::Format::rgb9e5: return DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
+        case rhi::Format::r8: return DXGI_FORMAT_R8_UNORM;
         case rhi::Format::rg8: return DXGI_FORMAT_R8G8_UNORM;
         case rhi::Format::rgba8: return DXGI_FORMAT_R8G8B8A8_UNORM;
         case rhi::Format::r32f: return DXGI_FORMAT_R32_FLOAT;
+        case rhi::Format::rg32f: return DXGI_FORMAT_R32G32_FLOAT;
         case rhi::Format::rg32u: return DXGI_FORMAT_R32G32_UINT;
         case rhi::Format::rgba32u: return DXGI_FORMAT_R32G32B32A32_UINT;
         case rhi::Format::rgba16u: return DXGI_FORMAT_R16G16B16A16_UINT;

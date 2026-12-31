@@ -520,6 +520,7 @@ rhi::Format known(VkFormat format) {
     case VK_FORMAT_R16G16B16A16_SFLOAT: return rgba16f;
     case VK_FORMAT_E5B9G9R9_UFLOAT_PACK32: return rgb9e5;
     case VK_FORMAT_R8G8B8A8_UNORM: return rgba8;
+    case VK_FORMAT_R8_UNORM: return r8;
     case VK_FORMAT_R8G8B8A8_SRGB: return srgb8;
     case VK_FORMAT_BC7_UNORM_BLOCK: return bc7;
     case VK_FORMAT_BC7_SRGB_BLOCK: return bc7srgb;

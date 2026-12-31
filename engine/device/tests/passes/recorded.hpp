@@ -805,7 +805,7 @@ struct Recorded {
         world->require(desc.depth && (flat ? desc.depth == 1 : !marks && !desc.drawn), "Only an image that programs store into has layers or slices");
         world->require(desc.shape != rhi::Shape::cube || (desc.depth == 6 && desc.size.width == desc.size.height), "A cube has six equal sides");
         world->require(!(desc.zeroed || desc.copied) || !(marks || desc.drawn), "Only an image that programs store into starts as zeros or is copied");
-        world->require(marks || desc.drawn || (desc.stored ? desc.format != rhi::Format::rg8 : desc.copied), "Nothing can write such an image");
+        world->require(marks || desc.drawn || (desc.stored ? desc.format != rhi::Format::rg8 && desc.format != rhi::Format::r8 : desc.copied), "Nothing can write such an image");
         const bool volume = desc.shape == rhi::Shape::volume;
         world->require(desc.levels && desc.levels <= unsigned(std::bit_width(std::max({desc.size.width, desc.size.height, volume ? desc.depth : 1}))) &&
                            (desc.levels == 1 || !marks), "An image cannot have that many levels");
@@ -819,8 +819,10 @@ struct Recorded {
         item.format = desc.format, item.samples = desc.samples, item.drawn = desc.drawn || marks, item.zeroed = desc.zeroed, item.copied = desc.copied, item.stored = !item.drawn && desc.stored, item.depth = desc.depth, item.shape = desc.shape, item.size = desc.size;
         return made;
     }
-    // As an adapter without the smaller format.
-    static unsigned texelBytes(rhi::Format format, unsigned) { return format == rhi::Format::depthStencil ? 8 : rhi::texelBytes(format); }
+    // As an adapter without the smaller formats.
+    static unsigned texelBytes(rhi::Format format, unsigned) {
+        return format == rhi::Format::depthStencil || format == rhi::Format::rg16fStored ? 8 : rhi::texelBytes(format);
+    }
     Target target(const Image& image, unsigned level = 0) const { return target(image, level, Target()); }
     Target target(const Image& image, unsigned level, const Target& second) const {
         world->require(level < world->items.at(image.id).parts.size() && second.id <= 0,
@@ -967,7 +969,8 @@ struct Recorded {
     // How a program reads what no plane names. A browser blends no 32-bit values.
     static rhi::Texel texel(rhi::Format format) {
         const bool bits = format == rhi::Format::rg32u || format == rhi::Format::rgba32u || format == rhi::Format::rgba16u;
-        return bits ? rhi::Texel::integer : format == rhi::Format::r32f || format == rhi::Format::depth ? rhi::Texel::exact : rhi::Texel::filtered;
+        const bool exact = format == rhi::Format::r32f || format == rhi::Format::rg32f || format == rhi::Format::depth;
+        return bits ? rhi::Texel::integer : exact ? rhi::Texel::exact : rhi::Texel::filtered;
     }
     Source source(const Own& own) const {
         const auto& item = world->items.at(own.id);
