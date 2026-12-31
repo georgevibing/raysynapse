@@ -3604,8 +3604,8 @@ struct Pipeline::Impl {
             const auto& previous = reflect.history(outputSlot);
             auto cfg = trace.constants(previous, packet.camera, effects.screenReflections, {packet.temporal.width, packet.temporal.height},
                                        ReflectionPass::levels(viewWidth, viewHeight), accumulate, wetted);
-            // `after` says that the depth of all of them is there.
-            const auto capture = [&](const auto& visible, bool mirror = false, bool after = false) {
+            const auto capture = [&](auto&, std::span<const unsigned> visible, mr::Capture how) {
+                const bool mirror = how == mr::Capture::mirrored, after = how == mr::Capture::behind;
                 // What the plane cuts must not leave its depth, or it hides the reflection behind it.
                 const bool clip = mirror && states.paged && !effects.jointFiltering;
                 if (!after)
@@ -3639,45 +3639,32 @@ struct Pipeline::Impl {
             const auto address =
                 reflect.upload(outputSlot, flightIndex, cfg, frame,
                                mirrored ? &*mirrored : nullptr);
-            if (mirrorActive) {
-                const TimedPass pass(list, "Mirrored view");
-                list.SetGraphicsRootConstantBufferView(
-                    FRAME, address + ReflectionPass::STRIDE);
-                viewport(list, packet.mirror.size.x, packet.mirror.size.y);
-                targetMirror.begin(list, reverse);
-                rounds.leave();
-                capture(packet.mirrorDraws, true);
-                rounds.camera();
-                if (pictured)
-                    drawSky(address + ReflectionPass::STRIDE, true);
-                targetMirror.end(list);
-                viewport(list, packet.temporal.width, packet.temporal.height);
-            }
-            TimedPass surfaces(list, "Reflection surfaces");
-            list.SetGraphicsRootConstantBufferView(FRAME, address + 256);
-            start(HDR, 0, glm::vec4(0), cameraWork.hasDepth());
-            if (packet.captureFront()) {
-                const auto depthPlan = mr::Front::prepare(
-                    receivers, packet.opaque, packet.receivers, triangleDraws, scene.draws.size(),
-                    {packet.temporal.width, packet.temporal.height}, cameraWork.hasDepth(), false,
-                    [&](auto& ahead) { depthFirst(packet.opaque, true, false, &ahead); });
-                if (depthPlan.fill)
-                    depthFirst(receivers.depth, true);
-                if (depthPlan.fill && depthPlan.first)
-                    depthFirst(receivers.behind, true);
-                capture(receivers.whole);
-                capture(receivers.behind, false, depthPlan.first);
-                capture(packet.panes);
-            }
-            finish(HDR);
-            if (packet.captureFront()) {
-                const bool eligible = mr::separateDepth(bool(states.paged), inspect, effects.jointFiltering);
-                const auto covered = [&] {
-                    return materialPass.covers(eligible, packet.opaque, opaqueDraws, packet.panes).store;
-                };
-                cameraWork.stored(cameraInputs(), mr::ReflectionDepth::producer(points, receivers.whole, covered));
-            }
-            surfaces.end();
+            const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
+                {.points = points, .split = true, .covers = mr::separateDepth(bool(states.paged), inspect, effects.jointFiltering)},
+                [&](mr::Target target, const auto& emit, const auto&) {
+                    if (target == mr::Target::mirror) {
+                        const TimedPass pass(list, "Mirrored view");
+                        viewport(list, packet.mirror.size.x, packet.mirror.size.y);
+                        targetMirror.begin(list, reverse);
+                        emit(list);
+                        targetMirror.end(list);
+                        return viewport(list, packet.temporal.width, packet.temporal.height);
+                    }
+                    const TimedPass pass(list, "Reflection surfaces");
+                    start(HDR, 0, glm::vec4(0), cameraWork.hasDepth());
+                    emit(list);
+                    finish(HDR);
+                },
+                [&](auto&, mr::Target target) {
+                    list.SetGraphicsRootConstantBufferView(FRAME, address + (target == mr::Target::mirror ? ReflectionPass::STRIDE : 256));
+                },
+                [&](auto&, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthFirst(ids, true, false, ahead); }, capture,
+                [&](auto&) {
+                    if (pictured)
+                        drawSky(address + ReflectionPass::STRIDE, true);
+                });
+            if (made != mx::Producer::none)
+                cameraWork.stored(cameraInputs(), made);
             TimedPass follow(list, "Trace reflections");
             steps(fo::reflections);
             auto& output = offscreen ? offscreen->reflection : windowReflection.result;

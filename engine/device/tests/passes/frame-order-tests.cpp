@@ -136,7 +136,7 @@ int main() try {
                         {fo::pose, "poseOwner->encode("}, {fo::trees, "rays->update("}, {fo::bounce, "diffuse.encode("},
                         {fo::pages, "\"Shadow page\""}, {fo::sun, "states.light"}, {fo::air, "falling.share("},
                         {fo::fog, "fogVolume("}, {fo::smokeLight, "volumes.shine("}, {fo::clusters, "picks.pick("},
-                        {fo::visibility, "depthFirst(opaqueDraws, true)"}, {fo::surfaces, "capture(packet.mirrorDraws, true)"},
+                        {fo::visibility, "depthFirst(opaqueDraws, true)"}, {fo::surfaces, "materialPass.capture("},
                         {fo::reflections, "reflect.computeTrace("}, {fo::depth, "depthFirst(opaqueDraws, whole)"},
                         {fo::contacts, "contacts.record("}, {fo::trees, "rayShadows.scene.update("},
                         {fo::rays, "rayShadows.record("}, {fo::points, "lightPoints.record("},
@@ -146,7 +146,7 @@ int main() try {
                          {fo::smoke, "volumes.step("}, {fo::bounce, "solveDiffuse("}, {fo::pose, "poseOwner->encode("},
                          {fo::pages, "updatePages("}, {fo::sun, "pass(\"Reflective shadow map\""}, {fo::air, "falling->share("},
                          {fo::fog, "fog.record("}, {fo::smokeLight, "volumes.shine("}, {fo::clusters, "picks.pick("},
-                         {fo::visibility, "depthPass(true, true)"}, {fo::surfaces, "pass(\"Reflection surfaces\""},
+                         {fo::visibility, "depthPass(true, true)"}, {fo::surfaces, "materialPass.capture("},
                          {fo::reflections, "reflect.reflect("}, {fo::depth, "depthPass(true, atPoints.occlusion"},
                          {fo::contacts, "contacts.record("}, {fo::points, "lightPoints.record("},
                          {fo::ambient, "cameraWork.sample(cameraInputs(), mx::Reader::ambient"}, {fo::opaque, "pass(split ? \"Opaque\""}});

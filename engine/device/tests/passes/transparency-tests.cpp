@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/material.hpp"
+#include "draw-lists.hpp"
 #include "../../passes/scene-copy.hpp"
 #include "../../scatter.hpp"
 #include "../../transport.hpp"
@@ -175,24 +176,8 @@ void reflectionDepth() {
     require(mr::separateDepth(true, false, false) && !mr::separateDepth(false, false, false) &&
                 !mr::separateDepth(true, true, false) && !mr::separateDepth(true, false, true),
             "Depth-only eligibility ignored a missing program, layer inspection or joint filtering");
-    const auto absent = pass.covers(false, ids, ids, {});
-    const auto front = pass.covers(true, ids, ids, {});
-    require(!absent.store && absent.producer(false, {}) == mx::Producer::partial &&
-                front.store && front.producer(false, ids) == mx::Producer::reflection &&
-                front.producer(true, {}) == mx::Producer::reflection,
-            "The store decision must precede receiver partitioning");
-    unsigned scans = 0;
-    const auto covered = [&] {
-        ++scans;
-        return pass.covers(true, ids, ids, {}).store;
-    };
-    require(mr::ReflectionDepth::producer(true, ids, covered) == mx::Producer::partial && scans == 0,
-            "Whole receivers should skip the reader scan for points");
-    require(mr::ReflectionDepth::producer(true, {}, covered) == mx::Producer::reflection && scans == 1 &&
-                mr::ReflectionDepth::producer(false, ids, covered) == mx::Producer::reflection && scans == 2,
-            "An eligible receiver must check actual coverage once");
     first.stored(images, mx::Producer::visibility);
-    first.stored(images, front.producer(true, ids));
+    first.stored(images, mx::Producer::partial);
     require(first.needsDepth(), "A whole receiver invalidates reuse for light points");
     unsigned calls = 0;
     const auto points = [&] { ++calls; };
@@ -266,8 +251,8 @@ void materialPasses() {
     }
     draws = {10, 25};
     static constexpr unsigned clear[]{0, 5};
-    require(pass.covers(true, clear, clear, {}).store && !pass.covers(true, ids, ids, {}).store &&
-                !pass.covers(true, clear, {}, {}).store && !pass.covers(true, clear, clear, clear).store,
+    require(pass.covers(true, clear, clear, {}) && !pass.covers(true, ids, ids, {}) &&
+                !pass.covers(true, clear, {}, {}) && !pass.covers(true, clear, clear, clear) && !pass.covers(false, clear, clear, {}),
             "Reflection depth must match the view without readers, thin pieces or panes");
 
     first.stored(live.images, mx::Producer::visibility);
@@ -318,6 +303,101 @@ void materialPasses() {
                 late.skin.empty(),
             "A view without a copy held a surface back");
     (void)tx::Sequence({}, late);
+}
+
+// The capture for reflections, with the draws of `Scene`: 0 and 5 are solid, 1 sees what is behind it, 3 is glass.
+void captures() {
+    Scene data;
+    struct Packet {
+        struct { unsigned index = UINT32_MAX; } mirror;
+        struct { unsigned width = 257, height = 129; } temporal;
+        std::vector<unsigned> mirrorDraws{6}, opaque, receivers, panes;
+        bool captureFront() const { return !receivers.empty() || !panes.empty(); }
+    } packet;
+    const mr::Binding live{{1, 2, 3, {4, 5}}, {11, 12, 13}};
+    const mx::Camera pointless = camera(), pointed({.slot = 1, .samples = 1, .raster = {257, 129}, .output = {257, 129}, .points = true},
+                                                   {1, 2, 3, {4, 5}}, nullptr, 0);
+    mx::Sequence queue;
+    engine::gpu::test::DrawLists lists;
+    const auto picked = lists.picked();
+    detail::ReceiverDraws parts;
+    std::string order;
+    bool kept = false;
+    // `ahead` has a depth program. `seen` says that the view has drawn a first depth.
+    const auto run = [&](const mr::CaptureOptions& has, std::vector<unsigned> ahead, bool seen = false, bool small = true) {
+        mx::Recording work(queue, has.points ? pointed : pointless, {});
+        if (seen)
+            work.stored(live.images, mx::Producer::visibility);
+        const mr::Surfaces pass(work, live.mesh, data.scene, 4, data.route, data.seeing);
+        lists.test(hidden::BOTH, 1);
+        engine::gpu::passes::visibility::Rounds rounds(lists.now, &picked, lists.plan, lists.scene.draws.size(), {true, true});
+        rounds.camera();
+        order.clear();
+        const auto name = [&](mr::Draws ids) {
+            for (const auto id : ids)
+                order += char('0' + id);
+            order += lists.now.any() ? " " : "~ "; // Without the lists of the camera.
+        };
+        std::vector<engine::render::Draw> triangles(7, {.indexCount = small ? 3u : 300000u});
+        const auto made = pass.capture(packet, packet.opaque, triangles, parts, rounds, has,
+            [&](mr::Target target, const auto& emit, const auto& keeps) {
+                kept = keeps();
+                order += target == mr::Target::mirror ? "[" : "{";
+                emit(order);
+                order += target == mr::Target::mirror ? "]" : "}";
+            },
+            [&](auto&, mr::Target target) { order += target == mr::Target::mirror ? "m:" : "f:"; },
+            [&](auto&, mr::Draws ids, std::vector<std::uint8_t>* marks) {
+                if (!marks)
+                    return order += 'd', name(ids);
+                for (const auto id : ahead)
+                    marks->at(id) = 1;
+            },
+            [&](auto&, mr::Draws ids, mr::Capture how) { order += "mwlb"[unsigned(how)], name(ids); }, [&](auto&) { order += 's'; });
+        if (made != mx::Producer::none)
+            work.stored(live.images, made);
+        return made;
+    };
+    const auto is = [&](std::string_view wanted, const char* message) {
+        if (order != wanted)
+            throw std::runtime_error(std::string(message) + ": " + order);
+    };
+    using enum mx::Producer;
+    packet.opaque = {0, 1, 3, 5};
+    require(run({}, {}) == none && !kept, "An empty capture promises depth");
+    is("{}", "An empty capture draws");
+    require(run({}, {}, true) == none && kept, "An empty capture drops the first depth of its view");
+
+    // Without programs for depth alone everything draws whole.
+    packet.receivers = {1, 5};
+    require(run({}, {0, 5}) == partial, "Whole draws promise depth");
+    is("{f:w0135 w }", "Without split programs");
+    // 0 reflects nothing and 5 stands behind its own depth, which comes before any colour.
+    require(run({.split = true, .covers = true}, {0, 5}) == partial, "A surface that looks behind itself fits the camera");
+    is("{f:d0 d5 w13 b5 w }", "Depth before the colour");
+    run({.split = true}, {0, 5}, false, false);
+    is("{f:d0 w13 l5 w }", "Depth once where triangles are small");
+    run({.split = true, .always = true}, {0, 5}, false, false);
+    is("{f:d0 d5 w13 b5 w }", "Depth first on a tiled renderer");
+    run({.split = true}, {0, 5}, true, false);
+    is("{f:w13 b5 w }", "The first depth is there");
+
+    // What the camera can go on with.
+    packet.opaque = {0, 5}, packet.receivers = {5};
+    require(run({.split = true, .covers = true}, {0, 5}) == reflection && kept, "The camera repeats a whole depth");
+    require(run({.split = true}, {0, 5}) == partial && !kept, "A view that cannot start from depth keeps it");
+    require(run({.points = true, .split = true, .covers = true}, {0}) == partial && kept, "A light point stands on a whole draw");
+    require(run({.points = true, .split = true, .covers = true}, {0, 5}) == reflection, "Light points repeat a depth of their own");
+    packet.panes = {3};
+    require(run({.split = true, .covers = true}, {0, 5}) == partial && !kept, "The camera starts behind a pane");
+    is("{f:d0 d5 w b5 w3 }", "Panes come last");
+
+    // The mirror has a list of its own and its sky, in a pass of its own or beside the surfaces.
+    packet.mirror.index = 0, packet.panes = {};
+    require(run({.split = true, .covers = true}, {0, 5}) == reflection, "The mirror took the depth of the camera");
+    is("[m:m6~ s]{f:d0 d5 w b5 w }", "A mirror first");
+    require(run({.split = true, .covers = true, .joined = true}, {0, 5}, true) == none, "Another depth went to the camera");
+    is("[m:m6~ sf:d0 d5 w b5 w ]", "One pass with a depth of its own");
 }
 
 // The layers view reports the soft edge on every API, because its picture has no light to blur.
@@ -703,6 +783,7 @@ void sceneCopy() {
 
 int main() try {
     materialPasses();
+    captures();
     sceneCopy();
     layersView();
     capture();

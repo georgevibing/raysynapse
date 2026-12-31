@@ -3232,82 +3232,52 @@ struct Pipeline::Impl final : MapScene {
             cameraWork.stored(cameraInputs(), mx::Producer::visibility);
         });
         if (reflections) {
-            const auto capture = [&](auto& cmds, std::span<const unsigned> ids) {
-                detail::splitShaders(ids, scene, custom, route,
-                    [&](auto run, int shader) {
-                        if (shader >= 0)
-                            layered(cmds, run, shader, [&](auto part) {
-                                draw(cmds, part, camera.surfaces[size_t(shader)].opaque, nullptr,
-                                     route.lobed(shader));
-                            });
-                        else
-                            detail::drawOpaque(run, cutOut, camera.solids, masked,
-                                [&](auto part, const Sides& states) { draw(cmds, part, states); },
-                                effects.jointFiltering ? &integrated.value() : nullptr);
+            const auto capture = [&](auto& cmds, std::span<const unsigned> ids, mr::Capture how) {
+                const bool behind = how == mr::Capture::behind, lean = behind || how == mr::Capture::lean;
+                const auto wanted = detail::surfaceParts(parts);
+                detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
+                    if (shader < 0) {
+                        if (lean)
+                            return draw(cmds, run, (behind ? camera.front : camera.lean)->pick(wanted, sidesOf(run)));
+                        return detail::drawOpaque(run, cutOut, camera.solids, masked,
+                                                  [&](auto part, const Sides& states) { draw(cmds, part, states); },
+                                                  effects.jointFiltering ? &integrated.value() : nullptr);
+                    }
+                    auto& host = camera.surfaces[size_t(shader)];
+                    if (lean && !behind && !host.lean) // Lobes. Their short program shades after a depth alone.
+                        depthDraws(cmds, run, true);
+                    const auto* const brief = lean ? (behind || !host.lean ? host.front : host.lean)->ready(wanted, sidesOf(run)) : nullptr;
+                    layered(cmds, run, shader, [&](auto part) {
+                        draw(cmds, part, brief ? *brief : host.opaque, nullptr, route.lobed(shader));
                     });
+                });
             };
-            // Glass writes depth here, so the trace starts at the front surface.
-            const auto front = [&](auto& cmds, unsigned row, bool ahead) { // `ahead` says that all of their depth is there.
-                cmds.SetViewport(0, float(row), float(packet.temporal.width), float(packet.temporal.height), 0, 1);
-                if (!packet.captureFront())
-                    return;
-                if (canDepth) {
-                    const auto depthPlan = mr::Front::prepare(
-                        receivers, packet.opaque, packet.receivers, triangleDraws, scene.draws.size(),
-                        {packet.temporal.width, packet.temporal.height}, ahead, tiled,
-                        [&](auto& marks) { depthDraws(cmds, packet.opaque, true, &marks); });
-                    const bool twice = depthPlan.first;
-                    if (depthPlan.fill)
-                        depthDraws(cmds, receivers.depth, true);
-                    if (depthPlan.fill && twice)
-                        depthDraws(cmds, receivers.behind, true);
-                    capture(cmds, receivers.whole);
-                    const auto wanted = detail::surfaceParts(parts);
-                    detail::splitShaders(receivers.behind, scene, custom, route, [&](auto run, int shader) {
-                        if (shader < 0)
-                            return draw(cmds, run, (twice ? camera.front : camera.lean)->pick(wanted, sidesOf(run)));
-                        auto& host = camera.surfaces[size_t(shader)];
-                        if (!twice && !host.lean) // Lobes. Their short program shades after a depth alone.
-                            depthDraws(cmds, run, true);
-                        const auto* const lean = (twice || !host.lean ? host.front : host.lean)->ready(wanted, sidesOf(run));
-                        layered(cmds, run, shader, [&](auto part) {
-                            draw(cmds, part, lean ? *lean : host.opaque, nullptr, route.lobed(shader));
-                        });
-                    });
-                } else {
-                    capture(cmds, packet.opaque);
-                }
-                capture(cmds, packet.panes);
-            };
-            const auto mirror = [&](auto& cmds) {
-                cmds.SetViewport(0, 0, float(packet.mirror.size.x), float(packet.mirror.size.y), 0, 1);
-                rounds.leave();
-                capture(cmds, packet.mirrorDraws);
-                rounds.camera();
-                if (pictured)
-                    drawSky(cmds, true);
-            };
-            const bool active = packet.mirror.index != UINT32_MAX;
+            const bool joined = packet.mirror.index != UINT32_MAX && reflection.frontRow;
             steps(fo::surfaces);
-            if (active && reflection.frontRow) {
-                pass("Mirror and front surfaces", sun.mirror, reflection.radiance.view, reflection.motion.view,
-                     reflection.depth.view, [&](auto& cmds) {
-                         mirror(cmds);
-                         cmds.SetBindGroup(0, sun.surface);
-                         front(cmds, reflection.frontRow, false);
-                     }, {0, 0, 0, 0});
-            } else {
-                if (active)
-                    pass("Mirrored view", sun.mirror, reflection.radiance.view, reflection.motion.view,
-                         reflection.depth.view, mirror, {0, 0, 0, 0});
-                // The camera pass starts with the same depth, unless a blended surface or a thin one adds to it.
-                const bool drawn = packet.captureFront();
-                const auto coverage = materialPass.covers(canDepth && drawn, packet.opaque, opaqueDraws, packet.panes);
-                pass("Reflection surfaces", sun.surface, images.hdr.view, images.motion.view, images.depth.view,
-                     [&](auto& cmds) { front(cmds, 0, recovery.active()); }, {0, 0, 0, 0},
-                     drawn ? coverage.store : recovery.active(), recovery.active());
-                if (drawn)
-                    cameraWork.stored(cameraInputs(), coverage.producer(points, receivers.whole));
+            const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
+                {.points = points, .split = canDepth, .always = tiled, .covers = canDepth, .joined = joined},
+                [&](mr::Target target, const auto& emit, const auto& keeps) {
+                    if (target == mr::Target::mirror)
+                        pass(joined ? "Mirror and front surfaces" : "Mirrored view", sun.mirror, reflection.radiance.view,
+                             reflection.motion.view, reflection.depth.view, emit, {0, 0, 0, 0});
+                    else
+                        pass("Reflection surfaces", sun.surface, images.hdr.view, images.motion.view, images.depth.view, emit,
+                             {0, 0, 0, 0}, keeps(), cameraWork.hasDepth());
+                },
+                [&](auto& cmds, mr::Target target) {
+                    if (target == mr::Target::mirror)
+                        return cmds.SetViewport(0, 0, float(packet.mirror.size.x), float(packet.mirror.size.y), 0, 1);
+                    if (joined)
+                        cmds.SetBindGroup(0, sun.surface);
+                    cmds.SetViewport(0, joined ? float(reflection.frontRow) : 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
+                },
+                [&](auto& cmds, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthDraws(cmds, ids, true, ahead); }, capture,
+                [&](auto& cmds) {
+                    if (pictured)
+                        drawSky(cmds, true);
+                });
+            if (made != mx::Producer::none) {
+                cameraWork.stored(cameraInputs(), made);
                 depthFirst |= cameraWork.hasDepth();
             }
             auto c = trace.constants(reflection.previous, packet.camera, effects.screenReflections,
