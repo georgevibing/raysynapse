@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "resources.hpp"
 #include "geometry-memory.hpp"
+#include "../rhi/effects.hpp"
 #include "../transcode.hpp"
 
 #include <algorithm>
@@ -512,6 +513,24 @@ VkImageMemoryBarrier beforeUpload(VkImage image, uint32_t levels) {
     return barrier;
 }
 
+// How a picture may come. The adapter itself says no to a format without a filter.
+rhi::Format known(VkFormat format) {
+    using enum rhi::Format;
+    switch (format) {
+    case VK_FORMAT_R16G16B16A16_SFLOAT: return rgba16f;
+    case VK_FORMAT_E5B9G9R9_UFLOAT_PACK32: return rgb9e5;
+    case VK_FORMAT_R8G8B8A8_UNORM: return rgba8;
+    case VK_FORMAT_R8G8B8A8_SRGB: return srgb8;
+    case VK_FORMAT_BC7_UNORM_BLOCK: return bc7;
+    case VK_FORMAT_BC7_SRGB_BLOCK: return bc7srgb;
+    case VK_FORMAT_ASTC_4x4_UNORM_BLOCK: return astc4x4;
+    case VK_FORMAT_ASTC_4x4_SRGB_BLOCK: return astc4x4srgb;
+    case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK: return etc2;
+    case VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK: return etc2srgb;
+    default: return none;
+    }
+}
+
 // All potentially throwing work (including loading from a pack) must finish
 // before begin(). A failed edit leaves the command pool available for retry.
 void transfer(Context& context, const Buffer& staging, std::span<const Image> images,
@@ -522,10 +541,10 @@ void transfer(Context& context, const Buffer& staging, std::span<const Image> im
                          nullptr, 0, nullptr, count, barriers.data());
     for (size_t i = 0; i < images.size(); ++i) {
         auto& barrier = barriers[i];
-        const auto levels = barrier.subresourceRange.levelCount;
+        const auto parts = barrier.subresourceRange.levelCount * barrier.subresourceRange.layerCount;
         vkCmdCopyBufferToImage(commands, staging.buffer, images[i].image,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, levels, regions.data());
-        regions = regions.subspan(levels);
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, parts, regions.data());
+        regions = regions.subspan(parts);
         barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -538,35 +557,39 @@ void transfer(Context& context, const Buffer& staging, std::span<const Image> im
 }
 } // namespace
 
-Image uploadedImage(Context& context, VkExtent2D extent, uint32_t mips, VkFormat format,
-                    std::span<const std::byte> bytes) {
-    if ((format != VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 && format != VK_FORMAT_R16G16B16A16_SFLOAT &&
-         format != VK_FORMAT_R8G8B8A8_UNORM) ||
-        !filterable(context, format))
-        throw std::invalid_argument("Unsupported Vulkan atlas or panorama format");
-    const unsigned stride = format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8u : 4u;
-    if (!extent.width || !extent.height || !mips ||
-        mips > uint32_t(std::bit_width((std::max)(extent.width, extent.height))))
-        throw std::invalid_argument("Invalid Vulkan atlas or panorama extent");
-    std::vector<VkBufferImageCopy> regions(mips);
-    VkDeviceSize offset = 0;
-    for (uint32_t mip = 0; mip < mips; ++mip) {
-        auto& copy = regions[mip];
-        copy.bufferOffset = offset;
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
-        copy.imageExtent = {(std::max)(1u, extent.width >> mip), (std::max)(1u, extent.height >> mip), 1};
-        const auto texels = VkDeviceSize(copy.imageExtent.width) * copy.imageExtent.height;
-        if (texels > (bytes.size() - offset) / stride)
-            throw std::invalid_argument("Truncated Vulkan atlas or panorama");
-        offset += texels * stride;
+Image uploadedImage(Context& context, VkExtent2D extent, uint32_t mips, uint32_t layers, VkFormat format,
+                    std::span<const std::span<const std::byte>> texels) {
+    const auto kind = known(format);
+    if (kind == rhi::Format::none || !filterable(context, format))
+        throw std::invalid_argument("Unsupported format of a Vulkan picture");
+    const auto& limits = context.properties.limits;
+    if (!extent.width || !extent.height || !mips || (std::max)(extent.width, extent.height) > limits.maxImageDimension2D ||
+        mips > uint32_t(std::bit_width((std::max)(extent.width, extent.height))) || texels.empty() ||
+        texels.size() > layers || layers > limits.maxImageArrayLayers)
+        throw std::invalid_argument("Invalid extent of a Vulkan picture");
+    std::vector<VkBufferImageCopy> regions;
+    regions.reserve(size_t(mips) * layers);
+    VkDeviceSize each = 0;
+    for (uint32_t mip = 0; mip < mips; ++mip)
+        each += rhi::rows(kind, {extent.width, extent.height}, mip).all();
+    for (uint32_t layer = 0; layer < layers; ++layer) {
+        VkDeviceSize offset = each * (std::min<size_t>)(layer, texels.size() - 1);
+        for (uint32_t mip = 0; mip < mips; ++mip) {
+            regions.push_back({offset, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, mip, layer, 1}, {},
+                               {(std::max)(1u, extent.width >> mip), (std::max)(1u, extent.height >> mip), 1}});
+            offset += rhi::rows(kind, {extent.width, extent.height}, mip).all();
+        }
     }
-    if (offset != bytes.size())
-        throw std::invalid_argument("Unexpected trailing Vulkan atlas or panorama data");
+    Buffer staging(context, each * texels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    for (size_t i = 0; i < texels.size(); ++i) {
+        if (texels[i].size() != each)
+            throw std::invalid_argument("A Vulkan picture needs all its texels and no more");
+        staging.write(texels[i].data(), texels[i].size(), size_t(each * i));
+    }
     Image out(context, extent, format, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-              VK_IMAGE_ASPECT_COLOR_BIT, mips);
-    Buffer staging(context, offset, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-    staging.write(bytes.data(), bytes.size());
+              VK_IMAGE_ASPECT_COLOR_BIT, mips, layers);
     auto barrier = beforeUpload(out.image, mips);
+    barrier.subresourceRange.layerCount = layers;
     transfer(context, staging, {&out, 1}, regions, {&barrier, 1});
     return out;
 }

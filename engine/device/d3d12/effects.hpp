@@ -303,6 +303,25 @@ class EffectContext {
             move(target, D3D12_RESOURCE_STATE_COPY_DEST, to.rest);
             flush();
         }
+        void load(EffectContext& gpu, const Image& to, std::span<const rhi::Stroke> strokes) {
+            const auto bytes = rhi::gathered(strokes);
+            if (!bytes)
+                return;
+            auto* const memory = gpu.stage(bytes);
+            const Mapping mapped(*memory);
+            const D3D12_TEXTURE_COPY_LOCATION out{to.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+            move(to, 0, READABLE, D3D12_RESOURCE_STATE_COPY_DEST);
+            flush();
+            // As above, a copy is over before the next one begins.
+            rhi::gather(strokes, {mapped.data(), std::size_t(bytes)}, [&](const rhi::Stroke& stroke, UINT64 at, bool) {
+                const auto& [left, top, width, height] = stroke.where;
+                D3D12_TEXTURE_COPY_LOCATION in{memory, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+                in.PlacedFootprint = {at, {to.resource->GetDesc().Format, width, height, 1, UINT(rhi::Copy::row(width, stroke.texel))}};
+                list.CopyTextureRegion(&out, left, top, 0, &in, nullptr);
+            });
+            move(to, 0, D3D12_RESOURCE_STATE_COPY_DEST, READABLE);
+            flush();
+        }
         void copy(const Image& from, const Image& to, const rhi::Copy& box) {
             constexpr auto source = D3D12_RESOURCE_STATE_COPY_SOURCE, target = D3D12_RESOURCE_STATE_COPY_DEST;
             move(from, 0, READABLE, source);
@@ -557,8 +576,9 @@ class EffectContext {
                                marked || desc.drawn ? &clear : nullptr),
                 desc.levels, desc.shape == rhi::Shape::volume ? 1 : desc.depth};
     }
-    [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
-        return {uploadLevels(context, desc.size.width, desc.size.height, desc.levels, native(desc.format), texels, desc.label)};
+    [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::span<const std::byte>> texels) {
+        return {uploadLevels(context, desc.size.width, desc.size.height, desc.levels, desc.depth, native(desc.format), texels, desc.label),
+                desc.levels, desc.depth};
     }
     [[nodiscard]] Backdrop backdrop(const SceneLayout& scene, const rhi::BackdropDesc& wanted, const Image* beside) {
         const Shader vs(directory / (std::string(wanted.vertex) + ".dxil")), ps(directory / (std::string(wanted.pixel) + ".dxil"));
@@ -906,6 +926,13 @@ class EffectContext {
         case rhi::Format::rgba32u: return DXGI_FORMAT_R32G32B32A32_UINT;
         case rhi::Format::rgba16u: return DXGI_FORMAT_R16G16B16A16_UINT;
         case rhi::Format::display: return OUTPUT_FORMAT;
+        case rhi::Format::srgb8: return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        case rhi::Format::bc7: return DXGI_FORMAT_BC7_UNORM;
+        case rhi::Format::bc7srgb: return DXGI_FORMAT_BC7_UNORM_SRGB;
+        case rhi::Format::astc4x4: // No card has these here.
+        case rhi::Format::astc4x4srgb:
+        case rhi::Format::etc2:
+        case rhi::Format::etc2srgb:
         case rhi::Format::depthStencil:
         case rhi::Format::none: break;
         }

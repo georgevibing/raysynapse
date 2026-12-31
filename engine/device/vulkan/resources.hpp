@@ -150,8 +150,11 @@ struct Image {
 [[nodiscard]] VkFormat imageFormat(render::Format);
 [[nodiscard]] bool filterable(const Context&, VkFormat);
 
-// Contiguous uncompressed LUT or panorama, coarsest level last.
-[[nodiscard]] Image uploadedImage(Context&, VkExtent2D, uint32_t mips, VkFormat, std::span<const std::byte>);
+// A picture, the coarsest level of each layer last. The last piece counts for the layers that have none.
+[[nodiscard]] Image uploadedImage(Context&, VkExtent2D, uint32_t mips, uint32_t layers, VkFormat, std::span<const std::span<const std::byte>>);
+[[nodiscard]] inline Image uploadedImage(Context& context, VkExtent2D extent, uint32_t mips, VkFormat format, std::span<const std::byte> texels) {
+    return uploadedImage(context, extent, mips, 1, format, {&texels, 1});
+}
 
 // Fully uploaded in source order. Distinct optimal images can share an allocation,
 // but never overlap. The input and transfer buffers are released before return.

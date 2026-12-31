@@ -278,6 +278,7 @@ struct Recorded {
             };
             std::vector<Loaded> pieces{}; // In their order.
             std::vector<rhi::CopyRegion> regions{}; // Of a copy into a lent buffer.
+            std::vector<rhi::Area> areas{};         // Of strokes, in their order.
             template<class Block>
             [[nodiscard]] Block block() const {
                 Block copy;
@@ -334,6 +335,31 @@ struct Recorded {
             }
             world.require(take.parts[0].written, "Pieces leave a part of a buffer that nobody wrote");
             world.use(take), take.cleared = never;
+            work.push_back(std::move(next));
+        }
+        void load(Recorded&, const Image& to, std::span<const rhi::Stroke> strokes) {
+            auto& take = world.items.at(to.id);
+            world.require(!open, "Strokes inside a scope");
+            world.require(take.alive && take.copied && take.shape == rhi::Shape::flat && take.written(), "Strokes go over a flat picture that was made to change");
+            world.require(take.used != world.frame && take.rests(), "Strokes go over a picture that the frame has used");
+            if (strokes.empty())
+                return;
+            Work next{.kernel = "strokes", .writes = {to.id}};
+            for (const auto& [where, texels, texel, pitch] : strokes) {
+                const rhi::Stroke stroke{where, texels, texel, pitch};
+                world.require(where.width && where.height && where.left < take.size.width && where.top < take.size.height &&
+                                  where.width <= take.size.width - where.left && where.height <= take.size.height - where.top, "A stroke reaches past its picture");
+                world.require(texel == rhi::texelBytes(take.format) && rhi::blockEdge(take.format) == 1 && stroke.step() >= stroke.row() &&
+                                  texels.size() >= stroke.step() * (where.height - 1) + stroke.row(), "A stroke has other texels, or too few");
+                next.areas.push_back(where);
+            }
+            // As an adapter whose memory the processor fills first.
+            std::vector<std::byte> room(std::size_t(rhi::gathered(strokes)));
+            rhi::gather(strokes, room, [&](const rhi::Stroke& stroke, std::uint64_t at, bool) {
+                const auto row = std::span(room).subspan(std::size_t(at), std::size_t(stroke.row()));
+                next.constants.insert(next.constants.end(), row.begin(), row.end());
+            });
+            world.use(take);
             work.push_back(std::move(next));
         }
         void copy(const Source& from, const Lent& to, std::span<const rhi::CopyRegion> regions) {
@@ -680,13 +706,22 @@ struct Recorded {
                        "A target names a level that is not there, or two own images");
         return {image.id, world->items.at(image.id).format, level, second.id, second.format};
     }
-    Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
+    Image picture(const rhi::ImageDesc& desc, std::span<const std::span<const std::byte>> texels) {
+        if (refuse && !--refuse)
+            throw std::runtime_error("Allocation failed");
+        world->require((desc.shape == rhi::Shape::flat && desc.depth == 1) || (desc.shape == rhi::Shape::layers && desc.depth > 1),
+                       "A picture is flat or has several layers");
         std::uint64_t bytes = 0;
         for (unsigned level = 0; level < desc.levels; ++level)
-            bytes += std::uint64_t(std::max(1u, desc.size.width >> level)) * std::max(1u, desc.size.height >> level) * rhi::texelBytes(desc.format);
-        world->require(bytes && texels.size() == bytes, "A picture needs all its texels");
-        Image made(make(bytes), desc.size, world);
-        world->items.at(made.id).write(true), world->items.at(made.id).keep();
+            bytes += rhi::rows(desc.format, desc.size, level).all();
+        world->require(bytes && !texels.empty() && texels.size() <= desc.depth &&
+                           std::ranges::all_of(texels, [&](auto layer) { return layer.size() == bytes; }), "A picture needs all its texels");
+        Image made(make(bytes * desc.depth), desc.size, world);
+        auto& item = world->items.at(made.id);
+        item.parts.resize(desc.levels), item.write(true), item.keep();
+        item.format = desc.format, item.copied = desc.copied, item.depth = desc.depth, item.shape = desc.shape, item.size = desc.size;
+        for (const auto& layer : texels)
+            item.constants.insert(item.constants.end(), layer.begin(), layer.end());
         return made;
     }
     Backdrop backdrop(const SceneLayout& scene, const rhi::BackdropDesc& desc, const Image* beside) {

@@ -180,11 +180,15 @@ class Upload {
         return target;
     }
 
-    Resource levels(unsigned width, unsigned height, unsigned count, DXGI_FORMAT format, std::span<const std::byte> pixels,
-                    const char* name) {
-        const auto desc = imageDesc(width, height, format, D3D12_RESOURCE_FLAG_NONE, static_cast<UINT16>(count));
-        auto target = context.create(desc, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_DEFAULT, L"Texture levels");
-        copyImage(target, desc, {name, width, height, count, Format::rgba8, {}}, pixels, 0);
+    // The last of `pixels` counts for the layers that have none.
+    Resource levels(unsigned width, unsigned height, unsigned count, unsigned layers, DXGI_FORMAT format,
+                    std::span<const std::span<const std::byte>> pixels, const char* name) {
+        if (pixels.empty() || pixels.size() > layers)
+            throw std::invalid_argument("Bad layers of a picture: " + std::string(name));
+        const auto desc = imageDesc(width, height, format, D3D12_RESOURCE_FLAG_NONE, static_cast<UINT16>(count), static_cast<UINT16>(layers));
+        auto target = context.create(desc, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_DEFAULT, std::wstring(name, name + std::strlen(name)));
+        for (UINT i = 0; i < layers; ++i)
+            copyImage(target, desc, {name, width, height, count, Format::rgba8, {}}, pixels[std::min<size_t>(i, pixels.size() - 1)], i * count);
         transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
         return target;
     }
@@ -349,10 +353,10 @@ Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::spa
     return image;
 }
 
-Resource uploadLevels(Context& context, unsigned width, unsigned height, unsigned levels, DXGI_FORMAT format,
-                      std::span<const std::byte> bytes, const char* name) {
+Resource uploadLevels(Context& context, unsigned width, unsigned height, unsigned levels, unsigned layers, DXGI_FORMAT format,
+                      std::span<const std::span<const std::byte>> texels, const char* name) {
     Upload upload(context);
-    auto image = upload.levels(width, height, levels, format, bytes, name);
+    auto image = upload.levels(width, height, levels, layers, format, texels, name);
     upload.flush();
     return image;
 }

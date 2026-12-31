@@ -280,8 +280,9 @@ void farPlane() {
     Recorded gpu;
     const std::vector<std::byte> texels((8 * 4 + 4 * 2 + 2 * 1) * 4);
     const rhi::ImageDesc desc{{8, 4}, rhi::Format::rgb9e5, "Picture", 3};
-    refused("a picture without its last level", [&] { (void)gpu.picture(desc, std::span(texels).first(texels.size() - 4)); });
-    auto picture = gpu.picture(desc, texels);
+    const auto part = std::span(texels).first(texels.size() - 4), whole = std::span(texels);
+    refused("a picture without its last level", [&] { (void)gpu.picture(desc, {&part, 1}); });
+    auto picture = gpu.picture(desc, {&whole, 1});
     const Recorded::SceneLayout four{4};
     const auto shown = gpu.backdrop(four, {"vs", "picture", "", "", "Picture"}, &picture);
     const auto over = gpu.backdrop(four, {.vertex = "vs", .pixel = "over", .over = true}, nullptr);
@@ -296,6 +297,54 @@ void farPlane() {
     picture = {};
     refused("a picture that went away", [&] { scene.draw(shown, false); });
     scene.draw(over, false);
+}
+
+// The rules of a picture with layers and of strokes over a flat one, which the adapters rely on.
+void pictures() {
+    using namespace engine::gpu;
+    using test::Recorded;
+    static_assert(rhi::rows(rhi::Format::bc7srgb, {16, 8}, 2).all() == 16 && rhi::rows(rhi::Format::bc7, {16, 8}).count == 2);
+    static_assert(rhi::rows(rhi::Format::srgb8, {16, 8}, 1).bytes == 32 && rhi::rows(rhi::Format::rgba16f, {1, 1}, 0).all() == 8);
+    Recorded gpu;
+    const std::vector<std::byte> blocks(4 * 16 + 16);
+    const std::array<std::span<const std::byte>, 2> two{blocks, blocks};
+    const rhi::ImageDesc maps{.size = {8, 8}, .format = rhi::Format::bc7, .label = "Maps", .levels = 2, .shape = rhi::Shape::layers, .depth = 4};
+    const auto layered = gpu.picture(maps, two);
+    check(gpu.source(layered).shape == rhi::Shape::layers && gpu.bytes() == 4 * blocks.size(), "the last of two pieces fills the other layers");
+    refused("more pieces than layers", [&] { (void)gpu.picture({.size = {8, 8}, .format = rhi::Format::bc7, .levels = 2}, two); });
+
+    const std::vector<std::byte> texels(8 * 4 * 4);
+    const std::span<const std::byte> whole = texels;
+    const auto image = gpu.picture({.size = {8, 4}, .format = rhi::Format::rgba8, .label = "Changes", .copied = true}, {&whole, 1});
+    const auto fixed = gpu.picture({.size = {8, 4}, .format = rhi::Format::rgba8, .label = "Stays"}, {&whole, 1});
+    std::array<std::byte, 24> paint{};
+    for (std::size_t i = 0; i < paint.size(); ++i)
+        paint[i] = std::byte(i);
+    Recorded::Recorder frame(gpu);
+    const auto stroke = [&](rhi::Area where, std::uint64_t pitch = 0, unsigned texel = 4) {
+        const std::array one{rhi::Stroke{where, paint, texel, pitch}};
+        frame.load(gpu, image, one);
+    };
+    refused("a stroke past the edge", [&] { stroke({7, 0, 2, 1}); }, "past its picture");
+    refused("a stroke of other texels", [&] { stroke({0, 0, 1, 1}, 0, 8); }, "other texels");
+    refused("a stroke with too few rows", [&] { stroke({0, 0, 2, 4}); }, "too few");
+    refused("rows that overlap", [&] { stroke({0, 0, 2, 2}, 4); }, "other texels");
+    refused("strokes over what stays", [&] { frame.load(gpu, fixed, std::array{rhi::Stroke{{0, 0, 1, 1}, paint}}); }, "made to change");
+    // Rows of the second one stand apart, and only the last one goes over another.
+    const std::array strokes{rhi::Stroke{{0, 0, 2, 1}, paint}, rhi::Stroke{{4, 1, 1, 2}, paint, 4, 16}, rhi::Stroke{{1, 0, 1, 1}, paint}};
+    std::vector<bool> waits;
+    std::vector<std::byte> room(std::size_t(rhi::gathered(strokes)));
+    std::vector<std::uint64_t> places;
+    rhi::gather(strokes, room, [&](const rhi::Stroke&, std::uint64_t at, bool over) { waits.push_back(over), places.push_back(at); });
+    check(waits == std::vector{false, false, true} && places == std::vector<std::uint64_t>{0, 512, 1024} && room[7] == std::byte(7) &&
+              room[512] == std::byte(0) && room[512 + 256 + 3] == std::byte(19), "strokes stand in steps and wait where they meet");
+    frame.load(gpu, image, strokes);
+    check(frame.work.back().areas.size() == 3 && frame.work.back().areas[1].left == 4, "a frame has its strokes in order");
+    refused("strokes twice in a frame", [&] { stroke({0, 0, 1, 1}); }, "that the frame has used");
+    gpu.next();
+    Recorded::Recorder later(gpu);
+    later.begin("Scope");
+    refused("strokes inside a scope", [&] { later.load(gpu, image, strokes); }, "inside a scope");
 }
 
 // The rules of draws in the scene that bring a table, which the adapters rely on.
@@ -367,7 +416,7 @@ void inTheScene() {
     gpu.retire(std::move(image));
     scene.draw(sparks, tables.tables, table, each, true); // This frame can still read it.
     gpu.next();
-    refused("an image that the last frame gave up", [&] { scene.draw(sparks, tables.tables, table, each, false); }, "an earlier one gave up");
+    refused("an image that the last frame gave up", [&] { scene.draw(sparks, tables.tables, table, each, false); }, "was given up before it");
 }
 
 // One draw behind the scene, from a panorama or from the atmosphere that the scene has bound.
@@ -1167,6 +1216,7 @@ int main() {
         visibleSky();
         parallelCameras();
         farPlane();
+        pictures();
         inTheScene();
         behindTheScene();
         ownShapes();

@@ -13,8 +13,8 @@ class PicturePass {
     // `source` is a materials::SkyPicture.
     template<class Source>
     void create(Gpu& gpu, const typename Gpu::SceneLayout& scene, const Source& source) {
-        image = gpu.picture({{source.width, source.height}, rhi::Format::rgb9e5, "Sky picture", source.levels},
-                            std::as_bytes(std::span(source.rgb9e5)));
+        const auto texels = std::as_bytes(std::span(source.rgb9e5));
+        image = gpu.picture({{source.width, source.height}, rhi::Format::rgb9e5, "Sky picture", source.levels}, {&texels, 1});
         program = gpu.backdrop(scene, {"sky-vs", "sky-ps", "vsSky", "psSky", "Sky picture"}, &image);
         panorama = true;
     }

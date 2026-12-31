@@ -206,6 +206,15 @@ class EffectContext {
                     });
             });
         }
+        void load(EffectContext& gpu, const Image& to, std::span<const gpu::rhi::Stroke> strokes) {
+            for (const auto& stroke : strokes) {
+                const auto& [left, top, width, height] = stroke.where;
+                const wgpu::TexelCopyTextureInfo out{.texture = to.texture, .origin = {left, top, 0}};
+                const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = std::uint32_t(stroke.step()), .rowsPerImage = height};
+                const wgpu::Extent3D size{width, height, 1};
+                gpu.device.GetQueue().WriteTexture(&out, stroke.texels.data(), stroke.texels.size(), &rows, &size);
+            }
+        }
         // A copy ends the pass, and the next dispatch opens another.
         void copy(const Image& from, const Image& to, const gpu::rhi::Copy& box) {
             end();
@@ -390,22 +399,34 @@ class EffectContext {
                 made.planes[aspect == wgpu::TextureAspect::StencilOnly] = made.texture.CreateView(&plane);
         return made;
     }
-    [[nodiscard]] Image picture(const gpu::rhi::ImageDesc& wanted, std::span<const std::byte> texels) {
+    [[nodiscard]] Image picture(const gpu::rhi::ImageDesc& wanted, std::span<const std::span<const std::byte>> texels) {
+        if (texels.empty() || texels.size() > wanted.depth)
+            throw std::invalid_argument("Bad layers of a picture");
         const wgpu::TextureDescriptor desc{.label = wanted.label,
                                            .usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst,
-                                           .size = {wanted.size.width, wanted.size.height, 1},
+                                           .size = {wanted.size.width, wanted.size.height, wanted.depth},
                                            .format = native(wanted.format),
                                            .mipLevelCount = wanted.levels};
+        const wgpu::TextureViewDescriptor whole{.dimension = dimension(wanted.shape)};
         Image made;
         made.texture = device.CreateTexture(&desc);
-        made.view = made.texture.CreateView();
-        for (unsigned level = 0; level < wanted.levels; ++level) {
-            const wgpu::Extent3D size{std::max(1u, wanted.size.width >> level), std::max(1u, wanted.size.height >> level), 1};
-            const wgpu::TexelCopyTextureInfo out{.texture = made.texture, .mipLevel = level};
-            const wgpu::TexelCopyBufferLayout rows{.bytesPerRow = size.width * gpu::rhi::texelBytes(wanted.format), .rowsPerImage = size.height};
-            const auto bytes = std::size_t(rows.bytesPerRow) * size.height;
-            device.GetQueue().WriteTexture(&out, texels.first(bytes).data(), bytes, &rows, &size);
-            texels = texels.subspan(bytes);
+        made.view = made.texture.CreateView(&whole);
+        const auto edge = gpu::rhi::blockEdge(wanted.format);
+        for (unsigned layer = 0; layer < wanted.depth; ++layer) {
+            auto rest = texels[std::min<std::size_t>(layer, texels.size() - 1)];
+            for (unsigned level = 0; level < wanted.levels; ++level) {
+                const auto rows = gpu::rhi::rows(wanted.format, wanted.size, level);
+                const auto bytes = std::size_t(rows.all());
+                if (bytes > rest.size())
+                    throw std::invalid_argument("A picture needs all its texels");
+                // Whole blocks, also where a level is smaller than one.
+                const auto width = unsigned(rows.bytes / gpu::rhi::texelBytes(wanted.format)) * edge;
+                const wgpu::Extent3D size{width, rows.count * edge, 1};
+                const wgpu::TexelCopyTextureInfo out{.texture = made.texture, .mipLevel = level, .origin = {0, 0, layer}};
+                const wgpu::TexelCopyBufferLayout layout{.bytesPerRow = std::uint32_t(rows.bytes), .rowsPerImage = rows.count};
+                device.GetQueue().WriteTexture(&out, rest.data(), bytes, &layout, &size);
+                rest = rest.subspan(bytes);
+            }
         }
         return made;
     }
@@ -715,6 +736,13 @@ class EffectContext {
         case gpu::rhi::Format::rgba16u: return wgpu::TextureFormat::RGBA16Uint;
         case gpu::rhi::Format::depthStencil: return wgpu::TextureFormat::Depth24PlusStencil8;
         case gpu::rhi::Format::display: return OUTPUT;
+        case gpu::rhi::Format::srgb8: return wgpu::TextureFormat::RGBA8UnormSrgb;
+        case gpu::rhi::Format::bc7: return wgpu::TextureFormat::BC7RGBAUnorm;
+        case gpu::rhi::Format::bc7srgb: return wgpu::TextureFormat::BC7RGBAUnormSrgb;
+        case gpu::rhi::Format::astc4x4: return wgpu::TextureFormat::ASTC4x4Unorm;
+        case gpu::rhi::Format::astc4x4srgb: return wgpu::TextureFormat::ASTC4x4UnormSrgb;
+        case gpu::rhi::Format::etc2: return wgpu::TextureFormat::ETC2RGBA8Unorm;
+        case gpu::rhi::Format::etc2srgb: return wgpu::TextureFormat::ETC2RGBA8UnormSrgb;
         case gpu::rhi::Format::none: break;
         }
         throw std::invalid_argument("Unknown image format of an effect");

@@ -31,10 +31,25 @@ enum class Format : std::uint8_t {
     rgba16u, // Whole numbers.
     depthStencil, // At least 24 bits of depth. An adapter says how many bytes it takes.
     display,      // Of a window or a render target without HDR.
+    srgb8,        // Of maps, as those below: only a picture that is made with its texels has one of them.
+    bc7,          // From here on in blocks of 4 x 4 texels, and only where the graphics card reads them.
+    bc7srgb,
+    astc4x4,
+    astc4x4srgb,
+    etc2,
+    etc2srgb,
 };
+[[nodiscard]] constexpr unsigned blockEdge(Format format) { return format >= Format::bc7 ? 4 : 1; }
+// Of one block, where it has blocks.
 [[nodiscard]] constexpr unsigned texelBytes(Format format) {
     switch (format) {
     case Format::none: return 0;
+    case Format::bc7:
+    case Format::bc7srgb:
+    case Format::astc4x4:
+    case Format::astc4x4srgb:
+    case Format::etc2:
+    case Format::etc2srgb:
     case Format::rgba32u: return 16;
     case Format::rg32u:
     case Format::rgba16u:
@@ -45,9 +60,21 @@ enum class Format : std::uint8_t {
     case Format::rgba8:
     case Format::r32f:
     case Format::depthStencil:
+    case Format::srgb8:
     case Format::display: return 4;
     }
     return 0;
+}
+// Of a level in memory of the processor, whose rows follow each other without a gap.
+struct Rows {
+    std::uint64_t bytes; // Of one.
+    unsigned count;
+    [[nodiscard]] constexpr std::uint64_t all() const { return bytes * count; }
+};
+[[nodiscard]] constexpr Rows rows(Format format, Extent size, unsigned level = 0) {
+    const auto edge = blockEdge(format);
+    const auto blocks = [&](unsigned texels) { return (std::max(1u, texels >> level) + edge - 1) / edge; };
+    return {std::uint64_t(blocks(size.width)) * texelBytes(format), blocks(size.height)};
 }
 enum class Plane : std::uint8_t { depth, stencil };
 enum class Edge : std::uint8_t { clamp, mirror };
@@ -111,7 +138,7 @@ struct ImageDesc {
     unsigned levels = 1; // Each half as large. Layers all have them, and a volume loses slices as well.
     bool drawn = false; // Draws write it, not programs that store. A depth and stencil image always is.
     unsigned samples = 1; // Of a depth and stencil image, or of a colour that the scene draws.
-    Shape shape = Shape::flat; // Only programs that store write the other shapes. One level of a cube is six layers.
+    Shape shape = Shape::flat; // Only programs that store write the other shapes, and a picture can have layers. One level of a cube is six.
     unsigned depth = 1;        // Their layers or slices. Six of a cube.
     bool zeroed = false;       // Holds zeros after `zero`. Otherwise nobody knows what is in it.
     bool copied = false;       // Gives texels to a copy, or takes them.
@@ -154,6 +181,18 @@ struct ScreenDesc {
 };
 struct Area {
     unsigned left = 0, top = 0, width = 0, height = 0;
+    [[nodiscard]] constexpr bool touches(const Area& other) const {
+        return left < other.left + other.width && other.left < left + width && top < other.top + other.height && other.top < top + height;
+    }
+};
+// Texels of the processor for a part of a picture, from the first one of its first row on.
+struct Stroke {
+    Area where;
+    std::span<const std::byte> texels;
+    unsigned texel = 4;      // Bytes of one.
+    std::uint64_t pitch = 0; // Bytes from one row to the next. Zero for rows without a gap.
+    [[nodiscard]] constexpr std::uint64_t row() const { return std::uint64_t(where.width) * texel; }
+    [[nodiscard]] constexpr std::uint64_t step() const { return pitch ? pitch : row(); }
 };
 
 // A triangle on the far plane, in the pass that the scene has open. It draws where nothing wrote depth and reads what the
@@ -326,6 +365,31 @@ void turns(std::span<const Piece<Gpu>> pieces, std::uint64_t room, auto&& take) 
     }
     send();
 }
+// Strokes for an API where the processor fills memory of the frame first. In it a row starts at a step of 256 bytes, as for a
+// copy from a buffer, and a stroke at one of 512. `copy` gets a stroke, its place there, and whether it has to wait because
+// it goes over one that came after the last wait.
+[[nodiscard]] inline std::uint64_t gathered(std::span<const Stroke> strokes) {
+    std::uint64_t sum = 0;
+    for (const auto& stroke : strokes)
+        sum += (Copy::row(stroke.where.width, stroke.texel) * stroke.where.height + 511) / 512 * 512;
+    return sum;
+}
+void gather(std::span<const Stroke> strokes, std::span<std::byte> room, auto&& copy) {
+    std::uint64_t at = 0;
+    std::size_t apart = 0; // The first stroke since the last wait.
+    for (std::size_t i = 0; i < strokes.size(); ++i) {
+        const auto& stroke = strokes[i];
+        const auto step = Copy::row(stroke.where.width, stroke.texel);
+        for (unsigned row = 0; row < stroke.where.height; ++row)
+            std::ranges::copy(stroke.texels.subspan(std::size_t(row * stroke.step()), std::size_t(stroke.row())),
+                              room.begin() + std::ptrdiff_t(at + row * step));
+        const bool over = std::ranges::any_of(strokes.subspan(apart, i - apart), [&](const Stroke& other) { return stroke.where.touches(other.where); });
+        if (over)
+            apart = i;
+        copy(stroke, at, over);
+        at += (step * stroke.where.height + 511) / 512 * 512;
+    }
+}
 inline constexpr std::uint64_t loadedAtOnce = 32u << 20; // Before a frame, while a native API waits.
 [[noreturn]] inline void refuseLoad(const char* label, std::uint64_t bytes) {
     throw std::runtime_error(std::string(label) + ": no memory to load " + std::to_string(bytes) + " bytes");
@@ -343,7 +407,8 @@ concept EffectDevice =
              const typename Gpu::Kernel& kernel, const typename Gpu::Image& image, const typename Gpu::Buffer& buffer,
              const typename Gpu::Lent& lent, std::span<const typename Gpu::Source> bound,
              std::span<const Change<Gpu>> changes, std::span<const typename Gpu::Lent* const> loans,
-             std::span<const std::byte> bytes, std::span<std::byte> room, const char* label, const typename Gpu::SceneLayout& layout,
+             std::span<const std::byte> bytes, std::span<const std::span<const std::byte>> texels, std::span<const Stroke> strokes,
+             std::span<std::byte> room, const char* label, const typename Gpu::SceneLayout& layout,
              typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop, typename Gpu::Block& block,
              const typename Gpu::Target& target, typename Gpu::Marks& marks, typename Gpu::Request& request,
              std::span<const Piece<Gpu>> pieces, std::span<const CopyRegion> regions) {
@@ -352,8 +417,9 @@ concept EffectDevice =
         { gpu.state(kernel) } -> std::same_as<Compiled>;
         { gpu.fault(kernel) } -> std::convertible_to<std::string>;
         { gpu.image(ImageDesc{}) } -> std::same_as<typename Gpu::Image>;
-        // An image that holds these texels for good, its finest level first.
-        { gpu.picture(ImageDesc{}, bytes) } -> std::same_as<typename Gpu::Image>;
+        // An image with one or several flat layers that holds these texels, the finest level of each layer first. The last piece
+        // counts for the layers that have none. Only one that is made `copied` can change later.
+        { gpu.picture(ImageDesc{}, texels) } -> std::same_as<typename Gpu::Image>;
         { gpu.buffer(BufferDesc{}) } -> std::same_as<typename Gpu::Buffer>;
         // The same without an error when there is too little memory. Asked and `fits` of asked.hpp use these. `retire` takes
         // what goes away, also images and blocks, and frees it when nothing reads it any more. Before the first command of a
@@ -417,6 +483,8 @@ concept EffectDevice =
         // memory for the bytes belongs to the device. A browser writes them through its queue, so nothing is copied twice.
         // Many pieces cost least in ascending order.
         recorder.load(gpu, buffer, pieces);
+        // Likewise, strokes over the finest level of a flat picture that the frame has not used yet.
+        recorder.load(gpu, image, strokes);
         recorder.begin(label);
         recorder.part(label); // Names what comes next, up to the end, for the report on a lost device. A literal.
         recorder.order(changes);

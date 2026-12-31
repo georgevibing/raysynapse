@@ -203,6 +203,31 @@ class EffectContext {
             rests(to);
             flush();
         }
+        void load(EffectContext& gpu, const Image& to, std::span<const rhi::Stroke> strokes) {
+            constexpr auto target = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            constexpr VkAccessFlags wrote = VK_ACCESS_TRANSFER_WRITE_BIT;
+            const auto bytes = rhi::gathered(strokes);
+            if (!bytes)
+                return;
+            auto& memory = *gpu.stage(bytes);
+            lend(to, 0, target, wrote);
+            ready();
+            memory.fill(std::size_t(bytes), 0, [&](std::span<std::byte> room) {
+                rhi::gather(strokes, room, [&](const rhi::Stroke& stroke, VkDeviceSize at, bool over) {
+                    if (over) {
+                        move(to, 0, target, target, wrote, wrote);
+                        before = after = VK_PIPELINE_STAGE_TRANSFER_BIT;
+                        flush();
+                    }
+                    const auto& [left, top, width, height] = stroke.where;
+                    const VkBufferImageCopy region{at, std::uint32_t(rhi::Copy::row(width, stroke.texel) / stroke.texel), 0, layers(to, 0, 0, 1),
+                                                   {std::int32_t(left), std::int32_t(top), 0}, {width, height, 1}};
+                    vkCmdCopyBufferToImage(cmd, memory.buffer, to.image, target, 1, &region);
+                });
+            });
+            settle(to, 0, target, wrote);
+            flush();
+        }
         void copy(const Image& from, const Image& to, const rhi::Copy& box) {
             constexpr auto source = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             lend(from, 0, source, VK_ACCESS_TRANSFER_READ_BIT);
@@ -514,8 +539,8 @@ class EffectContext {
             made.frames.push_back(framebuffer(context.device, made.pass, extent(made, level), std::array{made.levels[level].value}));
         return made;
     }
-    [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::byte> texels) {
-        return {uploadedImage(context, {desc.size.width, desc.size.height}, desc.levels, native(desc.format), texels)};
+    [[nodiscard]] Image picture(const rhi::ImageDesc& desc, std::span<const std::span<const std::byte>> texels) {
+        return {uploadedImage(context, {desc.size.width, desc.size.height}, desc.levels, desc.depth, native(desc.format), texels)};
     }
     [[nodiscard]] Target target(const Image& image, unsigned level = 0) const {
         return {image.pass, image.levels.empty() ? image.frame : image.frames.at(level), extent(image, level)};
@@ -894,6 +919,13 @@ class EffectContext {
         case rhi::Format::rgba32u: return VK_FORMAT_R32G32B32A32_UINT;
         case rhi::Format::rgba16u: return VK_FORMAT_R16G16B16A16_UINT;
         case rhi::Format::display: return output;
+        case rhi::Format::srgb8: return VK_FORMAT_R8G8B8A8_SRGB;
+        case rhi::Format::bc7: return VK_FORMAT_BC7_UNORM_BLOCK;
+        case rhi::Format::bc7srgb: return VK_FORMAT_BC7_SRGB_BLOCK;
+        case rhi::Format::astc4x4: return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+        case rhi::Format::astc4x4srgb: return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
+        case rhi::Format::etc2: return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+        case rhi::Format::etc2srgb: return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
         case rhi::Format::depthStencil:
         case rhi::Format::none: break;
         }
