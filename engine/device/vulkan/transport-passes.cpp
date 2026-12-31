@@ -1548,6 +1548,28 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         p.studio->begin(cmd);
 #endif
     // What the host changed, before the first step.
+    if (flightPlan.stagePending && !geometry.pending.empty()) {
+        p.timing.pass("Geometry edits");
+        auto& stage = p.pendingStage[flight];
+        geometry.stageEdits(stage);
+        VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        before.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd,
+                             VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
+        geometry.copyEdits(cmd, stage);
+        VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT |
+                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                              VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 1, &after, 0, nullptr, 0, nullptr);
+    }
     if (geometry.pictures)
         geometry.pictures->record(p.shared(), EffectContext::Recorder(cmd));
     if (geometry.terrain)
@@ -1709,35 +1731,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         case fo::smoke:
             passes::scene::smoke(sceneView, p.volumes, p.smoke, packet.volumes, gasWork);
             break;
-        case fo::edits:
+        case fo::pose:
 #ifdef ENGINE_STUDIO_BENCHMARK
             if (p.studio)
                 p.studio->mark(cmd, StudioTimer::light);
 #endif
-            if (flightPlan.stagePending && !geometry.pending.empty()) {
-                p.timing.pass("Geometry edits");
-                auto& stage = p.pendingStage[flight];
-                geometry.stageEdits(stage);
-                VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-                before.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-                before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-                vkCmdPipelineBarrier(cmd,
-                                     VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                         VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
-                geometry.copyEdits(cmd, stage);
-                VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-                after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-                after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT |
-                                      VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-                                      VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                     VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                         VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                     0, 1, &after, 0, nullptr, 0, nullptr);
-            }
-            break;
-        case fo::pose:
             (void)passes::scene::pose(sceneView, p.skins, posing, lentTail(p.context, geometry, p.skins.direct()), p.bends, bending,
                                       lentVertices(p.context, geometry));
             geometry.bindMesh(cmd);

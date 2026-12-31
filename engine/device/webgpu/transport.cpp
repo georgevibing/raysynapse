@@ -2709,8 +2709,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 maskPlan->finish([&] { upPart->composite(encoder, resolveFrame); }, [&] { upPart->remember(encoder); },
                                 [&] { upPart->coverage(encoder, resolveFrame, smoke); });
                 break;
-            case fo::edits: // Copied before the view. A browser traces no rays.
-            case fo::trees:
+            case fo::trees: // A browser traces no rays.
             case fo::rays:
                 break;
             }

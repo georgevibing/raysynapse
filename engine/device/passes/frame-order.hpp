@@ -8,10 +8,10 @@
 #include <span>
 #include <string_view>
 
-// The steps of one view, from its first command to the finished scene, and what must come before what. record() walks
-// them in the one order that all APIs share, and an adapter says what a step is. A new step gets its name, its rules and
-// its place in the order here first, then its case in every adapter. What makes a picture of the scene, from the resolve
-// to the last pass, has its order in output.hpp.
+// The steps of one view, from the sky to the finished scene, and what must come before what. What a game has edited is
+// copied before the first one. record() walks them in the one order that all APIs share, and an adapter says what a step
+// is. A new step gets its name, its rules and its place in the order here first, then its case in every adapter. What makes
+// a picture of the scene, from the resolve to the last pass, has its order in output.hpp.
 namespace engine::gpu::passes::frame {
 
 enum class Step : std::uint8_t {
@@ -19,7 +19,6 @@ enum class Step : std::uint8_t {
     lights,      // The copy of the light list.
     smoke,       // Fire and smoke move on, and lamps follow their fires.
     bounce,      // Light probes and bounce light.
-    edits,       // Edited vertices, where the list of the view copies them. The others copy them before the view.
     pose,        // Skinned and bent vertices.
     trees,       // Ray structures of the camera and of traced shadows.
     pages,       // Shadow pages and cascades.
@@ -44,10 +43,10 @@ enum class Step : std::uint8_t {
     masks,       // What an upscaler has to know about the steps since the snapshot.
     nextAmbient  // Occlusion that the next view reads.
 };
-inline constexpr std::array<std::string_view, 28> names{
-    "sky",   "lights",     "smoke",    "bounce",     "edits",    "pose",        "trees", "pages",  "sun",     "air",  "fog",
-    "smokeLight", "clusters", "visibility", "surfaces", "reflections", "depth", "points", "ambient", "rays", "contacts", "opaque",
-    "skin", "snapshot", "clouds", "front", "masks", "nextAmbient"};
+inline constexpr std::array<std::string_view, 27> names{
+    "sky", "lights", "smoke", "bounce", "pose", "trees", "pages", "sun", "air", "fog", "smokeLight", "clusters", "visibility",
+    "surfaces", "reflections", "depth", "points", "ambient", "rays", "contacts", "opaque", "skin", "snapshot", "clouds",
+    "front", "masks", "nextAmbient"};
 static_assert(names.size() == std::size_t(Step::nextAmbient) + 1 && names[std::size_t(Step::opaque)] == "opaque" && names.back() == "nextAmbient");
 
 enum Api : std::uint8_t { d3d12 = 1, webgpu = 2, vulkan = 4, vulkanAgain = 8, every = 15 };
@@ -75,9 +74,6 @@ inline constexpr std::array rules{
     Rule{lights, bounce, every, "Probes read the lamps, and their field lies in the same buffer"},
     Rule{smoke, bounce, every, "Probes read the lamps that follow a fire"},
     Rule{smoke, smokeLight, every, "The light falls on the smoke of this frame"},
-    Rule{edits, pose, every, "Posing reads the edited vertices"},
-    Rule{edits, trees, every, "Ray structures read the edited vertices"},
-    Rule{edits, pages, every, "Shadows show the edited meshes"},
     // The probes of the other two trace a tree that the processor builds. It lies in the light list and holds no pose.
     Rule{pose, bounce, d3d12, "Hardware probes trace ray structures over the vertices of this pose"},
     Rule{pose, trees, every, "Ray structures hold the pose of this frame"},
@@ -138,7 +134,7 @@ constexpr std::string_view broken(std::span<const Step> steps, Api api) {
     return {};
 }
 
-inline constexpr std::array shared{sky, lights, smoke, edits, pose, trees, bounce, pages, sun, air, fog, smokeLight, clusters,
+inline constexpr std::array shared{sky, lights, smoke, pose, trees, bounce, pages, sun, air, fog, smokeLight, clusters,
                                    visibility, surfaces, reflections, depth, contacts, rays, points, ambient, opaque,
                                    skin, snapshot, clouds, front, masks, nextAmbient};
 template <Api api> inline constexpr auto order = [] {
