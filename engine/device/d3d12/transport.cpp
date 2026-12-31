@@ -1820,11 +1820,16 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         }
         if (frame.list)
             (void)frame.list->Close(); // An open list keeps its allocator, so no frame could begin again.
+        bool stopped = false;
         try {
             context.drain(); // Frames on their way may read what this one replaced.
-        } catch (const std::exception&) { // It has stopped, and the next call says so. A mistake is in the log.
+        } catch (const DeviceLost&) { // The next call says so.
+            stopped = true;
+        } catch (const std::exception&) { // A mistake is in the log.
         }
-        passes::lost(rays, diffuse, rayShadows.scene, air, falling);
+        // The software adapter goes on with those frames. What they read stays until end() has let the queue go.
+        if (!stopped)
+            passes::lost(rays, diffuse, rayShadows.scene, air, falling);
         if (frame.opened)
             openSky.lost();
         if (frame.view)
