@@ -4,6 +4,7 @@
 #include "geometry.hpp"
 #include "lobes.hpp"
 #include "material.hpp"
+#include "../passes/scene-draws.hpp"
 #include "../passes/visibility.hpp"
 #include "../pipeline.hpp"
 
@@ -40,6 +41,8 @@ class ClusterPass {
     void shadow(VkCommandBuffer, size_t change);
     void page(size_t change, bool movers);
     void camera(VkCommandBuffer);
+    // Those of the view that page() or camera() began.
+    [[nodiscard]] passes::GatheredDraws gathered() const;
     [[nodiscard]] bool again() const;
     void recover(VkCommandBuffer, const Image& depth);
     void submitted() noexcept;
@@ -63,10 +66,8 @@ class ClusterDraw {
         std::span<const uint8_t> seeing{};
         bool upscale = false;
     };
-    // Draw the representatives of clustered objects. The caller still
-    // draws the returned list with its ordinary instance and vertex streams.
-    std::span<const unsigned> draw(VkCommandBuffer, ClusterPass&, const Geometry&,
-                                   std::span<const VkDescriptorSet> materials, std::span<const unsigned> ids,
-                                   Selection);
+    // `ids` are draws that stand for others. See ClusterPass::gathered.
+    void draw(VkCommandBuffer, ClusterPass&, const Geometry&, std::span<const VkDescriptorSet> materials,
+              std::span<const unsigned> ids, Selection);
 };
 } // namespace engine::gpu::vk

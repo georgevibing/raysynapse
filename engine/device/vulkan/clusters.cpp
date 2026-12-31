@@ -166,7 +166,7 @@ struct ClusterPass::State {
     glm::vec4 screen{};
     Current current;
     const Lists* lists{};
-    std::vector<unsigned> ordinary;
+    std::vector<unsigned> own, stand;
 
     State(Context& ctx, const std::filesystem::path& directory, const Store& store)
         : context(ctx), descriptors(descriptorPool(ctx.device, 3 * TURNS + pyramid::MIPS + 1,
@@ -519,6 +519,10 @@ void ClusterPass::camera(VkCommandBuffer cmd) {
     p.run(cmd, PICTURE);
     p.current.enter(*p.lists, Lists::CAMERA, p.drawCount, Current::Rounds::first);
 }
+passes::GatheredDraws ClusterPass::gathered() const {
+    auto& p = *state;
+    return {p.current, unsigned(p.lists->parts[PICTURE].bins.size()), p.args.size, p.own, p.stand};
+}
 bool ClusterPass::again() const {
     return state->both;
 }
@@ -641,24 +645,14 @@ void ClusterDraw::configure(Graphics profile, VkDescriptorSetLayout frame, const
         p.camera = MaterialPass::camera(quality, profile.rayShadows).name({});
 }
 
-std::span<const unsigned> ClusterDraw::draw(VkCommandBuffer cmd, ClusterPass& picks, const Geometry& geometry,
-                                            std::span<const VkDescriptorSet> materials,
-                                            std::span<const unsigned> ids, Selection selection) {
+void ClusterDraw::draw(VkCommandBuffer cmd, ClusterPass& picks, const Geometry& geometry,
+                       std::span<const VkDescriptorSet> materials, std::span<const unsigned> ids, Selection selection) {
     auto& p = *picks.state;
-    if (!p.current.any())
-        return ids;
-    p.ordinary.clear();
-    bool bound = false;
+    if (ids.empty())
+        return;
+    vkCmdBindIndexBuffer(cmd, p.triangles.buffer, 0, VK_INDEX_TYPE_UINT32);
     for (const auto id : ids) {
         const auto bin = p.current.bin(id);
-        if (bin == NONE) {
-            p.ordinary.push_back(id);
-            continue;
-        }
-        if (!bound) {
-            vkCmdBindIndexBuffer(cmd, p.triangles.buffer, 0, VK_INDEX_TYPE_UINT32);
-            bound = true;
-        }
         const auto material = geometry.draws.at(id).material;
         const auto& m = geometry.source.materials.at(material);
         const bool lobed = selection.lobes && selection.programs.usesLobes(m);
@@ -692,8 +686,6 @@ std::span<const unsigned> ClusterDraw::draw(VkCommandBuffer cmd, ClusterPass& pi
             vkCmdDrawIndexedIndirect(cmd, p.args.buffer, offset, 1, stride);
         });
     }
-    if (bound)
-        vkCmdBindIndexBuffer(cmd, geometry.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
-    return p.ordinary;
+    vkCmdBindIndexBuffer(cmd, geometry.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
 }
 } // namespace engine::gpu::vk

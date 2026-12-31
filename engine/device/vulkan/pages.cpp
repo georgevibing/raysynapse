@@ -375,9 +375,14 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
                                     &p.sets[p.activeSlot], 1, &offset);
             const auto ranges =
                 page.ranges.empty() ? std::span<const render::Draw>(geometry.draws) : page.ranges;
+            std::span<const unsigned> stand;
             if (picks) {
                 picks->page(changeIndex, !clear);
-                ids = p.collected.draw(cmd, *picks, geometry, materials, ids, {p.programs, lobes});
+                if (const auto gathered = picks->gathered(); gathered.now.any()) {
+                    const bool all = passes::selection::split(gathered.now, ids, false, gathered.own, gathered.stand);
+                    ids = all ? std::span<const unsigned>(gathered.own) : std::span<const unsigned>{};
+                    stand = gathered.stand;
+                }
             } else if (p.groupCasters && !geometry.runs && !geometry.source.preserveOpaqueOrder) {
                 ids = p.order.group(ids, ranges, geometry.source.materials, lobes);
             }
@@ -391,6 +396,8 @@ void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Ge
                 [&](unsigned id, unsigned first, unsigned count, unsigned copies) {
                     vkCmdDrawIndexed(cmd, count, copies, first, 0, id);
                 });
+            if (picks)
+                p.collected.draw(cmd, *picks, geometry, materials, stand, {p.programs, lobes});
             vkCmdEndRenderPass(cmd);
         };
         batch.record(draw, [&](const auto& transfers) {

@@ -1913,26 +1913,24 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             split = ranges;
         DrawBindings local;
         auto& bound = passBound ? *passBound : local;
-        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(programs)>, MaterialPass>) {
-            if (clustered) {
-                const auto& solids = fsr ? p.scaled->solids : p.solids;
-                const auto& scatter = fsr ? p.scaled->scatter : p.scatterSurface;
-                const auto& probes = fsr ? p.scaled->pointSolids : p.pointSolids;
-                const auto* holes = p.holes ? (fsr ? &p.scaled->holes : &*p.holes) : nullptr;
-                auto* selected = &programs == &solids                ? &p.gathered
-                                 : &programs == &scatter             ? &p.gatheredScatter
-                                 : probes && &programs == &*probes   ? &p.gatheredPoints
-                                 : p.depth && &programs == &*p.depth ? &p.gatheredDepth
-                                 : &programs == holes                ? &p.gatheredCut
-                                                                     : nullptr;
-                if (selected) {
-                    ids =
-                        selected->draw(cmd, *picks, geometry, materials, ids,
-                                       {programs, lobes, effects.finish.debug == int(PictureLayer::clusters),
-                                        copied ? camera.copy.get() : nullptr, p.seeing,
-                                        fsr && selected != &p.gatheredDepth});
-                    bound.reset();
-                }
+        ClusterDraw* selected = nullptr;
+        std::span<const unsigned> stand;
+        if (clustered && picks->gathered().now.any()) {
+            const auto& solids = fsr ? p.scaled->solids : p.solids;
+            const auto& scatter = fsr ? p.scaled->scatter : p.scatterSurface;
+            const auto& probes = fsr ? p.scaled->pointSolids : p.pointSolids;
+            const auto* holes = p.holes ? (fsr ? &p.scaled->holes : &*p.holes) : nullptr;
+            selected = &programs == &solids                ? &p.gathered
+                       : &programs == &scatter             ? &p.gatheredScatter
+                       : probes && &programs == &*probes   ? &p.gatheredPoints
+                       : p.depth && &programs == &*p.depth ? &p.gatheredDepth
+                       : &programs == holes                ? &p.gatheredCut
+                                                           : nullptr;
+            if (selected) {
+                const auto gathered = picks->gathered();
+                const bool all = passes::selection::split(gathered.now, ids, testing, gathered.own, gathered.stand);
+                ids = all ? std::span<const unsigned>(gathered.own) : std::span<const unsigned>{};
+                stand = gathered.stand;
             }
         }
         FrameStats::encode(
@@ -1953,6 +1951,12 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 else
                     vkCmdDrawIndexed(cmd, count, copies, first, 0, id);
             });
+        if (!stand.empty()) {
+            selected->draw(cmd, *picks, geometry, materials, stand,
+                           {programs, lobes, effects.finish.debug == int(PictureLayer::clusters),
+                            copied ? camera.copy.get() : nullptr, p.seeing, fsr && selected != &p.gatheredDepth});
+            bound.reset();
+        }
     };
 
     if (!p.trace) {
