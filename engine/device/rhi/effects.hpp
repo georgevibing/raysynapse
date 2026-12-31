@@ -142,6 +142,9 @@ struct KernelDesc {
     Filter filter = Filter::linear;
     bool later = false; // A browser compiles it in the background, and nothing runs it before it is ready.
     bool apart = false; // With `later`: Direct3D 12 does so too, on one thread for all of them. For what a frame can do without.
+    // With `later`: a browser starts it after the programs of the first picture and never compiles more than two of these at
+    // once, so what a game turns on beside its picture does not hold that back.
+    bool behind = false;
 };
 inline constexpr unsigned everyLevel = ~0u;
 struct ImageDesc {
@@ -188,7 +191,7 @@ struct ScreenDesc {
     unsigned constantBytes = 0; // As those of a kernel, and the two below.
     Edge edge = Edge::clamp;
     Filter filter = Filter::linear;
-    bool later = false; // As that of a kernel.
+    bool later = false, behind = false; // As those of a kernel.
     bool needed = false; // A picture cannot do without it. A draw may come before it is ready, and holds the page until then.
     Format second = Format::none; // Of another target that the same draw writes. Neither of the two blends.
     unsigned samples = 1; // Of a target that an adapter lends.

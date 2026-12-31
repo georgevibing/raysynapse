@@ -737,6 +737,7 @@ Prepared ScenePass::single(const Program& program, bool transparent, bool bothSi
         return build(gpu, most, recipe->program(recipe->parts), recipe->transparent, recipe->bothSides, std::move(later));
     };
     const bool optional = upscaleCameras && upscaleCameras->creating;
+    const bool behind = program.behind;
     if (!optional) result.state->now = [make] { return make({}); };
     const auto compiler = upscaleCameras ? gpu.programQueue() : std::shared_ptr<ProgramQueue>{};
     // The queue holds this, so it must not hold the queue.
@@ -766,7 +767,7 @@ Prepared ScenePass::single(const Program& program, bool transparent, bool bothSi
     const auto makeTask = [](const auto& fn, std::shared_ptr<Prepared::State> state) -> std::function<void()> {
         return [fn, state = std::move(state)] { fn(state, true); };
     };
-    const auto run = [make, finish, makeTask, refusals = refusals, compiler, replaced, optional, shader, key](
+    const auto run = [make, finish, makeTask, refusals = refusals, compiler, replaced, optional, behind, shader, key](
                          this const auto& self, const std::shared_ptr<Prepared::State>& state, bool waits) -> void {
         if (state->pipeline) // It was needed sooner and made on the spot.
             return finish(state, waits);
@@ -786,11 +787,13 @@ Prepared ScenePass::single(const Program& program, bool transparent, bool bothSi
             }
             going = state;
         }
-        make([finish, refusals, replaced, optional, shader, key, state, waits](
+        make([finish, refusals, replaced, optional, behind, shader, key, state, waits](
                  RenderPipeline made, bool refused, std::string_view why) {
             if (!state->pipeline)
                 state->pipeline = std::move(made);
-            if ((refused || optional) && !state->pipeline) {
+            if (behind && !state->pipeline)
+                state->refused = "The graphics driver refused " + shader.name + ": " + std::string(why.substr(0, std::min(why.find('\n'), std::size_t(300))));
+            else if ((refused || optional) && !state->pipeline) {
                 state->refused = optional
                     ? "The graphics driver refused " + shader.name +
                           (why.empty() ? "; the ordinary camera draws instead"
@@ -806,7 +809,7 @@ Prepared ScenePass::single(const Program& program, bool transparent, bool bothSi
             finish(state, waits);
         });
     };
-    const bool high = optional && (!replaced || upscaleCameras->urgent);
+    const bool high = behind || (optional && (!replaced || upscaleCameras->urgent));
     if (!begin) {
         // The state holds this, so it must not hold the state.
         result.state->start = [run, makeTask, counted, high, pending = pending, idle = std::weak_ptr(idle), compiler, weak = std::weak_ptr(result.state)] {

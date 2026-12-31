@@ -812,7 +812,7 @@ struct Recorded {
             world->require(slot.shape != rhi::Shape::cube || slot.access == rhi::BindingAccess::sample, "A program stores into one level of a cube");
         }
         world->require(depth == compare, "A depth and the sampler that compares it belong together");
-        world->require(desc.later || !desc.apart, "A program that nobody waits for has to say so");
+        world->require(desc.later || !(desc.apart || desc.behind), "A program that nobody waits for has to say so");
         if (desc.later)
             world->later.try_emplace(desc.file, rhi::Compiled::coming);
         return {.file = desc.file, .slots{desc.slots.begin(), desc.slots.end()}, .constantBytes = desc.constantBytes, .later = desc.later};
@@ -826,7 +826,8 @@ struct Recorded {
         for (const auto& slot : desc.slots)
             world->require(slot.access != rhi::BindingAccess::store, "A program that draws stores nothing beside its target");
         auto made = kernel({.file = desc.pixel, .entry = desc.pixelEntry, .label = desc.label, .slots = desc.slots,
-                            .constantBytes = desc.constantBytes, .later = desc.later});
+                            .constantBytes = desc.constantBytes, .later = desc.later, .behind = desc.behind});
+        world->require(!(desc.needed && desc.behind), "A picture waits for a program that comes after it");
         made.needed = desc.needed;
         made.target = desc.target, made.second = desc.second, made.over = desc.blend != rhi::Blend::none;
         made.samples = desc.samples, made.clears = desc.clears, made.corners = desc.corners, made.keeps = desc.keeps, made.strip = desc.strip, made.from = desc.from;

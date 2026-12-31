@@ -445,7 +445,7 @@ struct Pipeline::Impl final : MapScene {
                                    // The programs for an upscaled camera load as a group of their own.
                                    return shader(std::string_view(file).starts_with("upscale-") ? shaderDirectory / "upscaling" : shaderDirectory, file);
                                }, [this](const Program& program, bool over, bool later) {
-                                   return pipeline(program, over, false, later, nullptr, later);
+                                   return pipeline(program, over, false, later && !program.behind, nullptr, later);
                                });
     }
     po::DisplayPass<webgpu::EffectContext> mapping; // Quality::outputPass: automatic exposure and the extended-range canvas.

@@ -40,7 +40,7 @@ class EffectContext {
     // one that the last frame reads would hold the next frame back.
     static constexpr unsigned flights = 2;
     using Modules = std::function<wgpu::ShaderModule(const char* file)>;
-    // With `later` the program compiles in the background, otherwise when it first draws.
+    // With `later` the program compiles in the background, otherwise when it first draws. It says itself whether it is `behind`.
     using Screens = std::function<Prepared(const Program&, bool over, bool later)>;
     struct Kernel {
         // The browser fills it later, and may do so after the kernel is gone.
@@ -348,8 +348,8 @@ class EffectContext {
         gpu::rhi::Area inside{}; // What the scissors leave in it.
     };
 
-    EffectContext(const wgpu::Device& owner, Modules source, Screens drawn)
-        : device(owner), modules(std::move(source)), screens(std::move(drawn)) {}
+    EffectContext(const Device& owner, Modules source, Screens drawn)
+        : device(owner), turns(owner.programQueue()), modules(std::move(source)), screens(std::move(drawn)) {}
     void begin(unsigned turn) {
         current = turn;
         retired.clear(), recording = false;
@@ -379,7 +379,22 @@ class EffectContext {
             made.program->made = device.CreateComputePipeline(&program);
             return std::move(made);
         }
-        device.CreateComputePipelineAsync(&program, wgpu::CallbackMode::AllowSpontaneous, Kernel::Program::arrives(made.program, desc.label, &Kernel::Program::made));
+        // The scene holds the queue until its first picture has its programs. A job must not hold the queue that has it.
+        auto start = [device = device, shape, code = program.compute.module, entry = std::string(desc.entry), label = std::string(desc.label),
+                      arrives = Kernel::Program::arrives(made.program, desc.label, &Kernel::Program::made),
+                      queue = std::weak_ptr<ProgramQueue>(desc.behind ? turns : nullptr)] {
+            const wgpu::ComputePipelineDescriptor program{.label = label.c_str(), .layout = shape, .compute = {.module = code, .entryPoint = entry.c_str()}};
+            device.CreateComputePipelineAsync(&program, wgpu::CallbackMode::AllowSpontaneous,
+                                              [arrives, queue](wgpu::CreatePipelineAsyncStatus status, wgpu::ComputePipeline done, wgpu::StringView why) {
+                                                  arrives(status, std::move(done), why);
+                                                  if (const auto next = queue.lock())
+                                                      next->done();
+                                              });
+        };
+        if (desc.behind && turns)
+            turns->add(std::move(start), true);
+        else
+            start();
         return std::move(made);
     }
     [[nodiscard]] static gpu::rhi::Compiled state(const Kernel& kernel) {
@@ -399,7 +414,7 @@ class EffectContext {
         using enum gpu::rhi::Blend;
         program.layer = desc.blend == layer, program.stack = desc.blend == stack;
         program.most = desc.blend == most, program.light = desc.blend == light;
-        program.strip = desc.strip;
+        program.strip = desc.strip, program.behind = desc.behind;
         program.samples = desc.samples; // A target says whether its pass clears, so `clears` and `keeps` need nothing here.
         made.drawn = screens(program, desc.blend != none && desc.blend != light, desc.later);
         made.later = desc.later;
@@ -813,6 +828,7 @@ class EffectContext {
         throw std::invalid_argument("Unknown image format of an effect");
     }
     wgpu::Device device;
+    std::shared_ptr<ProgramQueue> turns; // Of programs that compile behind others.
     Modules modules;
     Screens screens;
     unsigned current = 0;
