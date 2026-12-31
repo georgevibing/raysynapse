@@ -414,7 +414,7 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   // Both effects fixtures use a window, even when no swap-chain proxy attaches.
   assert.match(refusals, /effects\.lastPass = readback;/);
   assert.match(refusals, /if \(readback\) readback->arm\(\);\s*pipeline->draw\(/);
-  assert.match(refusals, /Steady vendor-effects frame grew GPU memory[\s\S]*?player\.draw\(false, &capture\)[\s\S]*?requireNonBlankPicture\(capture\.save\(/);
+  assert.match(refusals, /requireNoGrowth\(memBefore, player\.pipeline->memory\(\)\);[\s\S]*?player\.draw\(false, &capture\)[\s\S]*?requireNonBlankPicture\(capture\.save\(/);
 
   // Refusal harness and CI matrix cover the vendor scenes without changing the starter.
   assert.match(refusals, /#define NOMINMAX/);
@@ -423,6 +423,7 @@ test('D3D12 vendor transport, shutdown order, refusal harness and workflow stay 
   assert.match(refusals, /DLSS vendor history/);
   assert.match(refusals, /AMD vendor history/);
   assert.match(refusals, /Steady vendor-effects frame allocated GPU resources/);
+  assert.match(refusals, /if \(use\.bytes > bytes\)\s*throw std::runtime_error\("Steady vendor-effects frame grew GPU memory: "/);
   assert.match(refusals, /DLSS unexpectedly received AMD mask planes/);
   assert.match(refusals, /sky\.highClouds\.cirrus = \.7f;/);
   assert.match(refusals, /openSkyState\(\)\.cloudsComing/);

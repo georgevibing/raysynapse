@@ -667,6 +667,16 @@ void lifetime(const Trace& log, bool expectAttach = true) {
     require(log.count("shutdown")==1 && log.count("destroyed")==1,"Session shutdown/destruction must occur once");
     require(at("adapter-shutdown")<at("destroyed") && at("destroyed")<at("destructor"),"Vendor resources or module outlive the wrong native boundary");
 }
+// Staging that no frame needs any more may go back during steady frames. No name may take more, also not while another gives back.
+void requireNoGrowth(const render::MemoryReport& before, const render::MemoryReport& after) {
+    for (const auto& use : after.uses) {
+        const auto was = std::ranges::find_if(before.uses, [&](const auto& u) { return u.name == use.name && u.kind == use.kind && u.heap == use.heap; });
+        const auto bytes = was == before.uses.end() ? 0 : was->bytes;
+        if (use.bytes > bytes)
+            throw std::runtime_error("Steady vendor-effects frame grew GPU memory: " + use.name + " from " + std::to_string(bytes) + " to " +
+                                     std::to_string(use.bytes) + " bytes, in all from " + std::to_string(before.bytes) + " to " + std::to_string(after.bytes));
+    }
+}
 } // namespace
 
 int vendorRefusals(const fs::path& root, const fs::path& out, std::string_view scene, bool debug, bool shaders, bool software) {
@@ -704,11 +714,11 @@ int vendorRefusals(const fs::path& root, const fs::path& out, std::string_view s
                         state = player.draw();
                     require(state.active==expected && state.historyFrames>=5,"Vendor effects failed to warm up across flights");
                     const auto allocsBefore = ResourceWatch::allocations.load();
-                    const auto memBefore = player.pipeline->memory().bytes;
+                    const auto memBefore = player.pipeline->memory();
                     for (unsigned i=0;i<3;++i) state = player.draw();
                     require(state.active==expected,"Vendor effects dropped out during steady frames");
                     require(ResourceWatch::allocations.load()==allocsBefore,"Steady vendor-effects frame allocated GPU resources");
-                    require(player.pipeline->memory().bytes==memBefore,"Steady vendor-effects frame grew GPU memory");
+                    requireNoGrowth(memBefore, player.pipeline->memory());
                     const auto& observed = nvidia ? trace.dlssInputs : trace.amdInputs;
                     require(observed.encodes>=8 && observed.sawFinitePreExposure && observed.render.width>=256 &&
                             observed.output.width==effectsWidth && observed.output.height==effectsHeight,
