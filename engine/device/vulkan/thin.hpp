@@ -2,7 +2,6 @@
 #pragma once
 
 #include "geometry.hpp"
-#include "material.hpp"
 
 namespace engine::gpu::passes::scene {
 class SceneTable;
@@ -47,10 +46,4 @@ class ThinForeground {
     void prepare(VkDevice, const detail::Constants&, VkExtent2D display, bool split, VkDescriptorSet sceneSet);
 };
 
-struct ThinPass {
-    std::unique_ptr<ThinForeground> foreground;
-    MaterialPass sides;
-
-    void prepare(MaterialShaders&, Graphics scene);
-};
 } // namespace engine::gpu::vk

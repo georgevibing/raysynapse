@@ -305,7 +305,7 @@ test('The optional front shader needs live points, uncoated stock draws and no l
   const read = path => readFileSync(new URL('../' + path, folder), 'utf8');
   assert.match(read('compile.cmake'), /name STREQUAL "grid-physical-occlusion-center-pages-ps"\)\s+engine_shader\(front [^)]*-DBARE_CAMERA=1 -DRAYSYNAPSE_GRID_FRONT=1\)/);
   const host = read('d3d12/transport.cpp');
-  assert.match(read('scene-programs.cpp'), /Version only\{\.points = true, \.bare = true\};\s+if \(of\.traits\.points && !q\.upscale && q\.sceneSamples == 1 && staged\(names\.pixel\(Look::behind, stock, only\)\)\)/);
+  assert.match(read('scene-programs.cpp'), /Version only\{\.points = true, \.bare = true\};\s+if \(of\.traits\.points == Points::file && !q\.upscale && q\.sceneSamples == 1 && staged\(names\.pixel\(Look::behind, stock, only\)\)\)/);
   assert.match(host, /if \(front && states.frontPoints && states.bare && stock == &\*states.bare &&\s+!reflecting && !inspect && frame.reserved\[0\].x <= 0 &&\s+glm::all\(glm::lessThanEqual\(glm::vec3\(frame.pointIntensity\), glm::vec3\(0\)\)\) &&\s+std::ranges::all_of\(ids,[^;]*!standing\.any\(\) \|\| standing\.bin\(id\) == clusters::NONE[^;]*packet.instances\[id\].detail\) == glm::vec3\(0\);/);
   assert.match(host, /draw\(ids, \*states.frontPoints, opaqueStats, \{\.points = 1\}\);\s+return;\s+\}\s+#endif\s+draw\(ids, statesForPart, opaqueStats, \{\.points = front\}\);/);
 });
@@ -325,7 +325,7 @@ test('Depth-only pages use the same transform and keep the original coverage pat
   const host = read('d3d12/transport.cpp');
   const listed = read('scene-programs.cpp');
   assert.match(listed, /if \(casts && of\.traits\.solidPages && \(!of\.traits\.positions \|\| \(points && staged\(/);
-  assert.match(listed, /case Look::depth:\s+case Look::solidPage:\s+return \{\};/);
+  assert.match(listed, /case Look::solidPage:\s+return \{\};\s+case Look::depth:\s+if \(!of\.traits\.cutSolids \|\| s\.shader < 0\)\s+return \{\};/);
   assert.match(host, /solidPageInputs = quality.shadowPages && !quality.materialMaps && !quality.skinning && !quality.computeBend &&\s+std::ranges::none_of\(scene.textures,[^;]*rgba16f; \}\) &&\s+std::ranges::all_of\(scene.vertices,[^;]*vertex.color.a >= 0;/);
   assert.match(host, /if \(!change.vertices.empty\(\) \|\| !change.textures.empty\(\)\)\s+solidPageInputs = false;/);
   // A run in which each object is known to be whole or cut names its holes. The step uses the program without coverage for no other run.

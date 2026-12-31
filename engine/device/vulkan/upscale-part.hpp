@@ -2,7 +2,6 @@
 #pragma once
 
 #include "effects.hpp"
-#include "material.hpp"
 #include "../passes/fsr31.hpp"
 #include "../passes/upscale.hpp"
 #include "../transport.hpp"
@@ -18,16 +17,10 @@ struct UpscaleFrame {
     glm::vec2 clipPlanes{};
 };
 
-// The optional cameras keep the ordinary vertex program and descriptor layout.
-// Only blended draws write reactive/coverage values to the third attachment.
-struct UpscaleCamera {
-    Pass pass, keep;
-    MaterialPass solids, blends, emitters, holes, scatter;
-    bool openSky{};
-    std::optional<MaterialPass> pointSolids;
-    UpscaleCamera(Context&, const std::filesystem::path&, const Quality&, Graphics base,
-                  const std::string& vertex, const std::string& pixel, const std::string& host,
-                  VkRenderPass depth, VkPipelineLayout lobeLayout, VkRenderPass scatterPass);
+// The passes of blended surfaces that also mark what they cover, in a third image. `keep` goes on with the marks.
+struct MaskPasses {
+    Pass clear, keep;
+    explicit MaskPasses(Context&);
 };
 
 // The steps of passes/upscale.hpp around FSR 3.1, or the spatial filter alone. The queue is idle whenever a camera gets one
@@ -48,7 +41,7 @@ class UpscalePart {
         const Image& shown; // Without an output pass the finish draws into this one.
         VkImageLayout rest; // Of that image.
     };
-    UpscalePart(Context&, EffectContext&, const Programs&, const Scene&, const UpscaleCamera*, Extent render, Extent displaySize,
+    UpscalePart(Context&, EffectContext&, const Programs&, const Scene&, const MaskPasses*, Extent render, Extent displaySize,
                 UpscaleFormatTier, bool snapshot);
     ~UpscalePart();
     [[nodiscard]] bool matches(Extent render, Extent displaySize, UpscaleFormatTier, bool snapshot) const noexcept;

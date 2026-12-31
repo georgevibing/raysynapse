@@ -128,99 +128,67 @@ void storageTransition(VkCommandBuffer cmd, VkImage image, bool writing) {
                          nullptr, 1, &barrier);
 }
 
-Program graphics(const Context& context, const Graphics& g) {
-    // Both scene stages specialize the footprint of small blended emitters.
-    // The camera fragment program also selects its light path in constants.slang.
-    constexpr VkSpecializationMapEntry entries[] = {{12, 0, sizeof(VkBool32)},
-                                                    {14, sizeof(VkBool32), sizeof(uint32_t)}};
-    const uint32_t values[] = {VK_TRUE, g.cameraParts};
-    const VkSpecializationInfo emitter{1, entries, sizeof(values[0]), values};
-    constexpr VkSpecializationMapEntry layerEntry{15, 0, sizeof(VkBool32)};
-    const VkSpecializationInfo layer{1, &layerEntry, sizeof(values[0]), values};
-    const VkSpecializationInfo camera{g.emitter ? 2u : 1u, entries + (g.emitter ? 0 : 1), sizeof(values),
-                                      values};
-    const VkPipelineShaderStageCreateInfo shaders[] = {
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, g.vs,
-         "main", g.clusterLayer ? &layer : g.emitter ? &emitter : nullptr},
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, g.ps,
-         "main",
-         g.cameraParts ? &camera
-         : g.emitter   ? &emitter
-                       : nullptr}};
-    using render::BakedLight;
-    using render::ThinFeature;
-    using render::Vertex;
-    VkVertexInputBindingDescription binding[5] = {{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
-                                                  {1, sizeof(uint32_t), VK_VERTEX_INPUT_RATE_INSTANCE},
-                                                  {2, sizeof(BakedLight), VK_VERTEX_INPUT_RATE_VERTEX}};
-    VkVertexInputAttributeDescription attributes[11] = {
-        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
-        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)},
-        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)},
-        {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
-        {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, color)},
-        // Slang emits the object input of vsScene at location 5 in SPIR-V.
-        {5, 1, VK_FORMAT_R32_UINT, 0},
-        {6, 2, VK_FORMAT_R32_UINT, offsetof(BakedLight, bounce)},
-        {7, 2, VK_FORMAT_R8G8B8A8_UNORM, offsetof(BakedLight, lamps)},
-        {8, 2, VK_FORMAT_R32_SFLOAT, offsetof(BakedLight, sky)}};
+VkPipelineShaderStageCreateInfo stage(VkShaderStageFlagBits of, VkShaderModule module, const VkSpecializationInfo* values) {
+    return {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, of, module, "main", values};
+}
+
+Program graphics(const Context& context, const PipelineParts& parts) {
     VkPipelineVertexInputStateCreateInfo vertices{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    if (g.mesh) {
-        vertices.vertexBindingDescriptionCount = g.bakedLight ? 3 : g.numbered ? 2 : 1;
-        vertices.pVertexBindingDescriptions = binding;
-        vertices.vertexAttributeDescriptionCount = g.bakedLight ? 9 : g.numbered ? 6 : 5;
-        vertices.pVertexAttributeDescriptions = attributes;
-        if (g.bakedLight && context.splitLamps) {
-            binding[2].stride = 8;
-            binding[3] = {3, 0, VK_VERTEX_INPUT_RATE_VERTEX};
-            ++vertices.vertexBindingDescriptionCount;
-            attributes[7].binding = 3;
-            attributes[7].offset = 0;
-            attributes[8].offset = 4;
-        }
-        if (g.thin) {
-            // In SPIR-V the width axes follow the object number, ahead
-            // of any baked light. Keep the existing buffer slots stable.
-            if (g.bakedLight)
-                for (uint32_t i = 6; i < 9; ++i)
-                    attributes[i].location += 2;
-            const auto slot = vertices.vertexBindingDescriptionCount++;
-            binding[slot] = {slot, sizeof(ThinFeature), VK_VERTEX_INPUT_RATE_VERTEX};
-            attributes[vertices.vertexAttributeDescriptionCount++] = {6, slot, VK_FORMAT_R32G32B32A32_SFLOAT,
-                                                                      offsetof(ThinFeature, across)};
-            attributes[vertices.vertexAttributeDescriptionCount++] = {7, slot, VK_FORMAT_R32G32B32A32_SFLOAT,
-                                                                      offsetof(ThinFeature, secondary)};
-        }
-    }
+    vertices.vertexBindingDescriptionCount = uint32_t(parts.streams.size());
+    vertices.pVertexBindingDescriptions = parts.streams.data();
+    vertices.vertexAttributeDescriptionCount = uint32_t(parts.attributes.size());
+    vertices.pVertexAttributeDescriptions = parts.attributes.data();
     VkPipelineInputAssemblyStateCreateInfo assembly{
         VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = g.strip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    assembly.topology = parts.strip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = g.twoSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT;
+    raster.cullMode = parts.twoSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT;
     raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     raster.lineWidth = 1;
-    VkPipelineDepthStencilStateCreateInfo z{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    z.depthTestEnable = g.depth;
-    z.depthWriteEnable = g.depth && g.depthWrite && !g.blended;
-    z.depthCompareOp = g.compare;
-    if (g.markStencil) {
-        z.stencilTestEnable = VK_TRUE;
-        z.front = z.back = {VK_STENCIL_OP_KEEP,
-                            VK_STENCIL_OP_REPLACE,
-                            VK_STENCIL_OP_KEEP,
-                            VK_COMPARE_OP_ALWAYS,
-                            0xff,
-                            0xff,
-                            0};
-    }
     VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    samples.rasterizationSamples = g.samples;
-    samples.pSampleMask = &g.mask;
-    samples.sampleShadingEnable = g.perSample;
-    samples.minSampleShading = g.perSample ? 1.f : 0.f;
+    samples.rasterizationSamples = parts.samples;
+    samples.pSampleMask = &parts.mask;
+    samples.sampleShadingEnable = parts.each;
+    samples.minSampleShading = parts.each ? 1.f : 0.f;
     VkPipelineViewportStateCreateInfo view{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     view.viewportCount = view.scissorCount = 1;
+    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    blend.attachmentCount = uint32_t(parts.colours.size());
+    blend.pAttachments = parts.colours.data();
+    VkDynamicState states[5] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    uint32_t stateCount = 2;
+    if (parts.depth.stencilTestEnable)
+        states[stateCount++] = VK_DYNAMIC_STATE_STENCIL_REFERENCE;
+#ifdef VK_EXT_extended_dynamic_state
+    if (parts.setsDepth)
+        states[stateCount++] = VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT;
+    // Keep the stride live across shadow, fullscreen and camera pipeline binds.
+    if (context.splitLamps)
+        states[stateCount++] = VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE_EXT;
+#endif
+    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dynamic.dynamicStateCount = stateCount;
+    dynamic.pDynamicStates = states;
+    VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    info.stageCount = uint32_t(parts.stages.size());
+    info.pStages = parts.stages.data();
+    info.pVertexInputState = &vertices;
+    info.pInputAssemblyState = &assembly;
+    info.pRasterizationState = &raster;
+    info.pDepthStencilState = &parts.depth;
+    info.pMultisampleState = &samples;
+    info.pViewportState = &view;
+    info.pColorBlendState = &blend;
+    info.pDynamicState = &dynamic;
+    info.layout = parts.layout;
+    info.renderPass = parts.pass;
+    return Program::make(context.device, "Create graphics pipeline", vkCreateGraphicsPipelines,
+                         context.pipelineCache(), 1u, &info);
+}
+
+Program graphics(const Context& context, const Graphics& g) {
+    const std::array stages{stage(VK_SHADER_STAGE_VERTEX_BIT, g.vs), stage(VK_SHADER_STAGE_FRAGMENT_BIT, g.ps)};
     VkPipelineColorBlendAttachmentState color{};
     color.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                            VK_COLOR_COMPONENT_A_BIT;
@@ -230,24 +198,8 @@ Program graphics(const Context& context, const Graphics& g) {
     color.srcColorBlendFactor = g.premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
     color.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     color.dstColorBlendFactor = color.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    if (g.countLayers) {
-        // The inspection shader emits one red vote and a zero motion vector.
-        // Both targets can use the same blend even without independentBlend.
-        color.blendEnable = VK_TRUE;
-        color.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
-        color.srcColorBlendFactor = color.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    }
-    std::array colors{color, color, color, color};
-    if (g.thin) {
-        // The silhouette blends radiance but owns depth and motion.
-        // The second single-sample coverage band accumulates in motion W.
-        colors[0].blendEnable = VK_TRUE;
-        if (g.splitCoverage) {
-            colors[1].blendEnable = VK_TRUE;
-            colors[1].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-            colors[1].dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-        }
-    } else if (g.additive || g.cloud) {
+    std::array colors{color, color};
+    if (g.additive || g.cloud) {
         // Stars and bolts add light. The cloud alpha is transmittance.
         colors[0].blendEnable = VK_TRUE;
         colors[0].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -262,54 +214,22 @@ Program graphics(const Context& context, const Graphics& g) {
         colors[0].dstColorBlendFactor = colors[0].dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         colors[0].srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         colors[1].dstColorBlendFactor = colors[1].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    } else if (g.invalidateMotion) {
-        auto& motion = colors[g.dual ? 1 : 0];
-        motion.srcColorBlendFactor = motion.dstColorBlendFactor = motion.srcAlphaBlendFactor =
-            VK_BLEND_FACTOR_ZERO;
-        motion.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     } else if (g.dual && g.blended)
         colors[1].colorWriteMask = 0;
-    const bool coverage = g.upscale && g.blended;
-    if (coverage || g.maskMaximum) {
-        auto& mask = colors[coverage ? 2 : 0];
+    if (g.maskMaximum) {
+        auto& mask = colors[0];
         mask.blendEnable = VK_TRUE;
-        if (coverage)
-            mask.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
         mask.srcColorBlendFactor = mask.dstColorBlendFactor = mask.srcAlphaBlendFactor = mask.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         mask.colorBlendOp = mask.alphaBlendOp = VK_BLEND_OP_MAX;
     }
-    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    blend.attachmentCount = g.depthOnly ? 0 : g.scatterSurface ? 4 : coverage ? 3 : g.dual ? 2 : 1;
-    blend.pAttachments = colors.data();
-    VkDynamicState states[5] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    uint32_t stateCount = 2;
-    if (g.markStencil)
-        states[stateCount++] = VK_DYNAMIC_STATE_STENCIL_REFERENCE;
-#ifdef VK_EXT_extended_dynamic_state
-    if (g.dynamicDepthWrite)
-        states[stateCount++] = VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT;
-    // Keep the stride live across shadow, fullscreen and camera pipeline binds.
-    if (context.splitLamps)
-        states[stateCount++] = VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE_EXT;
-#endif
-    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dynamic.dynamicStateCount = stateCount;
-    dynamic.pDynamicStates = states;
-    VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-    info.stageCount = g.depthOnly && !g.ps ? 1u : 2u;
-    info.pStages = shaders;
-    info.pVertexInputState = &vertices;
-    info.pInputAssemblyState = &assembly;
-    info.pRasterizationState = &raster;
-    info.pDepthStencilState = &z;
-    info.pMultisampleState = &samples;
-    info.pViewportState = &view;
-    info.pColorBlendState = &blend;
-    info.pDynamicState = &dynamic;
-    info.layout = g.layout;
-    info.renderPass = g.pass;
-    return Program::make(context.device, "Create graphics pipeline", vkCreateGraphicsPipelines,
-                         context.pipelineCache(), 1u, &info);
+    PipelineParts parts{.pass = g.pass, .layout = g.layout, .stages = stages, .colours = std::span(colors).first(g.dual ? 2 : 1),
+                        .samples = g.samples, .twoSided = g.twoSided, .strip = g.strip};
+    if (g.mesh)
+        parts.streams = {&meshStream, 1}, parts.attributes = meshAttributes;
+    parts.depth.depthTestEnable = g.depth;
+    parts.depth.depthWriteEnable = g.depth && g.depthWrite && !g.blended;
+    parts.depth.depthCompareOp = g.compare;
+    return graphics(context, parts);
 }
 
 DepthSupport depthSupport(const Context& context, VkFormat format, VkImageUsageFlags usage) {

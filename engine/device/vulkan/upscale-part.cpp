@@ -107,55 +107,7 @@ UpscaleFormatTier upscaleTier(const Context& context) noexcept {
     return UpscaleFormatTier::wide;
 }
 
-UpscaleCamera::UpscaleCamera(Context& ctx, const std::filesystem::path& directory, const Quality& quality,
-                             Graphics base, const std::string& vertex, const std::string& pixel,
-                             const std::string& host, VkRenderPass depth, VkPipelineLayout lobeLayout,
-                             VkRenderPass scatterPass)
-    : pass(coveragePass(ctx)), keep(coveragePass(ctx, true)), openSky(quality.openSky) {
-    MaterialShaders load(ctx, directory, quality);
-    const auto vs = load(vertex), opaque = load("upscale-camera-" + pixel);
-    base.vs = vs;
-    base.ps = opaque;
-    base.upscale = true;
-    solids.build(load, base, "scene", host, lobeLayout);
-    if (quality.shadowPages && quality.diffuseGrid && !quality.differentialMotion) {
-        // The prepass placed the probes for the visible front surface. Keep
-        // the upscaler's material bias, but skip a second per-pixel search.
-        auto front = base;
-        front.cameraParts =
-            (base.cameraParts ? base.cameraParts : unsigned(detail::PART_ALL)) & ~detail::PART_PROBES;
-        pointSolids.emplace().build(load, front, "scene", host, lobeLayout);
-    }
-    if (depth) {
-        const auto cut = load("upscale-camera-cut-depth-ps");
-        auto first = base;
-        first.pass = depth;
-        first.ps = cut;
-        first.dual = false;
-        first.depthOnly = true;
-        holes.build(load, first, "scene", "cut-depth-ps");
-    }
-    if (scatterPass) {
-        const auto camera = MaterialPass::camera(quality, base.rayShadows);
-        const auto ps =
-            load("upscale-camera-" + camera.name(quality.shadowPages ? "lobes-packed-scatter-center-pages-ps"
-                                                                     : "lobes-packed-scatter-scene-ps"));
-        auto skin = base;
-        skin.pass = scatterPass;
-        skin.ps = ps;
-        skin.layout = lobeLayout;
-        skin.scatterSurface = true;
-        scatter.stock.build(load, skin);
-    }
-    const auto transparent = load("upscale-camera-blend-" + pixel);
-    base.ps = transparent;
-    base.pass = pass;
-    base.blended = true;
-    base.emitter = true;
-    blends.build(load, base, "scene", host, lobeLayout);
-    base.invalidateMotion = true;
-    emitters.build(load, base, "scene", host, lobeLayout);
-}
+MaskPasses::MaskPasses(Context& context) : clear(coveragePass(context)), keep(coveragePass(context, true)) {}
 
 struct UpscalePart::State {
     using Picture = passes::upscale::Picture;
@@ -163,7 +115,7 @@ struct UpscalePart::State {
     const Programs& programs;
     const Extent render, displaySize;
     const UpscaleFormatTier tier;
-    const UpscaleCamera* camera;
+    const MaskPasses* masks;
     std::array<Image, unsigned(Picture::count)> images;
     Pass clears, shows;
     Framebuffer cleared, marked, kept, blended, shown;
@@ -175,9 +127,9 @@ struct UpscalePart::State {
     bool valid{};
     uint64_t charge{};
 
-    State(Context& ctx, EffectContext& shared, const Programs& made, const Scene& scene, const UpscaleCamera* cameras, Extent r, Extent o,
+    State(Context& ctx, EffectContext& shared, const Programs& made, const Scene& scene, const MaskPasses* marking, Extent r, Extent o,
           UpscaleFormatTier format, bool compares)
-        : effects(shared), programs(made), render(r), displaySize(o), tier(format), camera(cameras), view(shared, made.around),
+        : effects(shared), programs(made), render(r), displaySize(o), tier(format), masks(marking), view(shared, made.around),
           color(shared.source(scene.color)), motion(shared.source(scene.motion)), depth(shared.source(scene.depth)),
           sceneSize{scene.color.extent.width, scene.color.extent.height} {
         const auto d = ctx.device;
@@ -186,8 +138,8 @@ struct UpscalePart::State {
         view.create(compares);
         if (format == UpscaleFormatTier::none)
             return;
-        if (!camera)
-            throw std::logic_error("Missing Vulkan upscaling camera");
+        if (!masks)
+            throw std::logic_error("Missing Vulkan upscaling masks");
         const VkExtent2D size{render.width, render.height};
         for (unsigned i = 0; i < images.size(); ++i) {
             const auto& image = passes::upscale::images[i];
@@ -197,7 +149,7 @@ struct UpscalePart::State {
                                       (image.drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
         }
         const auto &before = own(Picture::before), &mask = own(Picture::mask);
-        blended = framebuffer(d, camera->pass, scene.color.extent,
+        blended = framebuffer(d, masks->clear, scene.color.extent,
                               std::array{scene.color.view, scene.motion.view, mask.view, scene.depth.view});
         if (compares) {
             clears = colorPass(d, VK_FORMAT_UNDEFINED, sampled, coverage);
@@ -239,9 +191,9 @@ struct UpscalePart::State {
     }
 };
 
-UpscalePart::UpscalePart(Context& ctx, EffectContext& effects, const Programs& programs, const Scene& scene, const UpscaleCamera* cameras,
+UpscalePart::UpscalePart(Context& ctx, EffectContext& effects, const Programs& programs, const Scene& scene, const MaskPasses* masks,
                          Extent render, Extent displaySize, UpscaleFormatTier tier, bool compares)
-    : state(std::make_unique<State>(ctx, effects, programs, scene, cameras, render, displaySize, tier, compares)) {}
+    : state(std::make_unique<State>(ctx, effects, programs, scene, masks, render, displaySize, tier, compares)) {}
 UpscalePart::~UpscalePart() = default;
 
 bool UpscalePart::matches(Extent render, Extent displaySize, UpscaleFormatTier tier, bool compares) const noexcept {
@@ -300,11 +252,11 @@ void UpscalePart::beginMasks(VkCommandBuffer cmd, bool resume) const {
     const auto& p = *state;
     if (p.compares() || resume) {
         // The transparency pass MAX-blends over earlier mask contributions.
-        beginPass(cmd, p.camera->keep, p.blended, viewport(), {}, true, -1.f);
+        beginPass(cmd, p.masks->keep, p.blended, viewport(), {}, true, -1.f);
         return;
     }
     // The third clear value is all zeros. The fourth attachment loads depth.
-    beginPass(cmd, p.camera->pass, p.blended, viewport(), {}, true, 0.f);
+    beginPass(cmd, p.masks->clear, p.blended, viewport(), {}, true, 0.f);
 }
 
 void UpscalePart::composite(VkCommandBuffer cmd) {

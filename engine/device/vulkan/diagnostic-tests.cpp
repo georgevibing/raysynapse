@@ -721,10 +721,6 @@ void drawBindings() {
     require(nextPass.needPipeline(p1), "Fresh pass must bind pipeline even if previous pass ended on it");
     require(nextPass.needSet2(lScene, s2a), "Fresh pass must bind set 2 without global state");
     require(nextPass.needVertex1(b1, 0, 4), "Fresh pass must bind vertex slot 1 without global state");
-
-    require(!gpu::vk::depthOnlyNeedsMaps(true, -1), "Stock depth-only pass does not read set 1 maps");
-    require(gpu::vk::depthOnlyNeedsMaps(true, 0), "Host shader in depth-only pass may still read set 1 maps");
-    require(gpu::vk::depthOnlyNeedsMaps(false, -1), "Shaded stock pass must bind set 1 maps");
 }
 } // namespace
 

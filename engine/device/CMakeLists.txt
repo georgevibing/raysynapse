@@ -33,7 +33,7 @@ if(ENGINE_VULKAN)
         vulkan/transport.cpp vulkan/transport-passes.cpp vulkan/pages.cpp vulkan/output.cpp
         vulkan/depth-pass.cpp vulkan/page-marks.cpp
         vulkan/pass-timing.cpp vulkan/reflection.cpp
-        vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp
+        vulkan/thin.cpp vulkan/pictures.cpp vulkan/scene-programs.cpp
         vulkan/terrain.cpp vulkan/lobes.cpp vulkan/scatter.cpp vulkan/particles.cpp
         vulkan/open-sky.cpp
         vulkan/ray-device.cpp vulkan/ray-scene.cpp vulkan/ray-shadow-pass.cpp vulkan/ray-transport.cpp)
@@ -1111,6 +1111,9 @@ if(BUILD_TESTING AND (WIN32 OR ENGINE_VULKAN OR (EMSCRIPTEN AND ENGINE_WEB_PROFI
         add_executable(engine-vulkan-draws-tests vulkan/draws-tests.cpp)
         target_link_libraries(engine-vulkan-draws-tests PRIVATE engine::render Vulkan::Vulkan)
         add_test(NAME engine-vulkan-draws-tests COMMAND engine-vulkan-draws-tests)
+        add_executable(engine-vulkan-scene-programs-tests vulkan/scene-programs-tests.cpp)
+        target_link_libraries(engine-vulkan-scene-programs-tests PRIVATE engine::device)
+        add_test(NAME engine-vulkan-scene-programs-tests COMMAND engine-vulkan-scene-programs-tests)
         _engine_compare_pipeline(timing timing)
         engine_stage_forward(engine-vulkan-timing)
         add_executable(engine-vulkan-particles EXCLUDE_FROM_ALL vulkan/particle-tests.cpp)

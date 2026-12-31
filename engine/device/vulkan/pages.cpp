@@ -2,8 +2,8 @@
 #include "pages.hpp"
 #include "clusters.hpp"
 #include "draws.hpp"
-#include "material.hpp"
 #include "page-order.hpp"
+#include "scene-programs.hpp"
 #include "scene-table.hpp"
 #include "../passes/page-steps.hpp"
 #include <exception>
@@ -154,15 +154,14 @@ struct Pages::State {
     View array;
     Sampler wrap, compare, nearest;
     SetLayout bindings;
-    Layout layout;
+    Layout layout, gatheredLayout; // The second one for collected clusters.
     Pool pool;
     Pass clear, load;
-    MaterialPass programs;
+    ScenePrograms programs;
     PageOrder order;
     bool groupCasters{};
     bool serial{};
     std::unique_ptr<Worker> worker;
-    ClusterDraw collected;
     struct Layer {
         View view;
         Framebuffer target;
@@ -175,7 +174,7 @@ struct Pages::State {
     std::vector<detail::PageFrame> transforms;
 
     State(Context& ctx, const Config& config, const Quality& quality, const Geometry& geometry)
-        : device(ctx.device) {
+        : device(ctx.device), programs(ctx, config.shaderDirectory, quality) {
         groupCasters = !config.debugShaders;
         for (unsigned k = 0; k < flights; ++k) {
             tables[k] = Buffer(ctx, render::shadows::MAX_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -231,16 +230,12 @@ struct Pages::State {
             bindTo<Reads::wrap>(device, sets[k], wrap);
         }
         layout = materialLayout(device, bindings, geometry);
-        MaterialShaders stages(ctx, config.shaderDirectory, quality);
-        const auto vs = stages("page-vs"), ps = stages("page-ps");
-        const Graphics page{.pass = clear,
-                            .layout = layout,
-                            .vs = vs,
-                            .ps = ps,
-                            .compare = VK_COMPARE_OP_GREATER,
-                            .depthOnly = true};
-        programs.build(stages, page, "page", "page-ps");
-        collected.configure(page, bindings, quality, "page-ps", "page-ps", true);
+        if (quality.virtualGeometry)
+            gatheredLayout = materialLayout(device, bindings, geometry, false, true);
+        programs.add(sceneProgramList(ctx, config.shaderDirectory, {.quality = quality, .clusters = quality.virtualGeometry != 0}), [&](const auto& entry) {
+            const VkPipelineLayout sets = entry.version.corners == passes::programs::Corners::list ? layout : gatheredLayout;
+            return entry.look == rhi::Look::page ? ScenePrograms::Place{clear, sets, sets} : ScenePrograms::Place{};
+        });
         const auto cmd = ctx.begin();
         change(cmd, active, 0, count, VK_IMAGE_LAYOUT_UNDEFINED, read);
         if (still.image)
@@ -334,13 +329,14 @@ void Pages::Recording::finish() {
 // passes::scene::DrawsPages. Each layer has a layout of its own, and all of them rest as what shaders read.
 struct Pages::Layers {
     using Recorder = SceneRecorder<>;
-    using Programs = const MaterialPass; // Holds those of every shader.
+    using Programs = const SceneLook; // Of every shader.
     State& p;
     const VkCommandBuffer cmd;
     const Geometry& geometry;
     const DrawSources& sources;
     const Clusters* const taken;
     const bool lobes;
+    const SceneLook look{&p.programs, rhi::Look::page, {.corners = passes::programs::Corners::clusters}, lobes};
     const bool sorts = !taken && p.groupCasters && !geometry.runs && !geometry.source.preserveOpaqueOrder;
     VkImageLayout layout = read; // Of the layer that has begun.
     std::optional<Recorder> recorder{};
@@ -370,12 +366,12 @@ struct Pages::Layers {
     }
     void finish(unsigned layer) { turn(layer, read); }
 
-    Programs* programs(rhi::Look, const passes::material::Program&, std::span<const unsigned>) const { return &p.programs; }
+    Programs* programs(rhi::Look, const passes::material::Program&, std::span<const unsigned>) const { return &look; }
     void surface(Programs& programs, unsigned material, bool gathered, rhi::Surface<Recorder>& bound) const {
         const auto& materials = geometry.current();
         if (gathered)
-            return p.collected.surface(bound, taken->picks, geometry, materials, material, {programs, lobes});
-        bound = p.surfaces.get(material, [&](auto& found) { vk::surface(found, programs, p.layout, geometry, materials, material, lobes); });
+            return vk::surface(bound, programs, geometry, materials, material, true);
+        bound = p.surfaces.get(material, [&](auto& found) { vk::surface(found, programs, geometry, materials, material, false); });
     }
     [[nodiscard]] passes::SceneDraws draws() const {
         return {.draws = geometry.draws, .runs = geometry.runs, .gathered = taken ? &taken->gathered : nullptr};

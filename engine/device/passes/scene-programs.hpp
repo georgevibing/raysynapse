@@ -69,6 +69,7 @@ struct State {
     bool reversed = false; // The larger depth is nearer.
     bool marks = false;    // The depth has a stencil, which takes the reference of the draw.
     unsigned samples = 1, mask = ~0u;
+    bool each = false; // Shades every sample by itself. An API can also find that in the program.
     std::array<Target, 4> colours{};
     unsigned targets = 0;
     // Vertex streams beside the mesh, in this order. None with Corners::clusters.
@@ -82,22 +83,31 @@ struct Program {
     Version version{};
     std::string vertex, pixel; // Names of files without their ending. Without a pixel program only the depth is written.
     State state{};
+    unsigned parts = 0; // What a camera program holds, see parts(). Zero for a shadow.
 };
 
-// What differs between the adapters, by name. Each of these is about files or a test that an API forces or gains from.
+// How an adapter has Version::points: not at all, as a file of its own for a sun without other shadows, or as every whole
+// program without the search for probes. See parts().
+enum class Points : std::uint8_t { none, file, parts };
+// What differs between the adapters, by name. Each of these is about files or a state that an API forces or gains from.
 struct Traits {
     bool shorter = false;       // Has shorter programs as files of their own: `bare`, `plain` and the records.
     bool litVertices = false;   // The camera has other vertex programs with Quality::photometric.
     bool layerVertices = false; // A vertex program of its own for Corners::clusterLayer.
     bool packs = false;         // Lobe maps can share images, with programs of their own.
     bool matches = false;       // After its own depth a surface draws only where the depth is the same.
-    bool points = false;        // A file of its own for Version::points, for a sun without other shadows.
+    Points points = Points::none;
     bool solidPages = false;    // Solid surfaces have a program of their own for the shadow pages.
     bool positions = false;     // And it reads nothing but positions, in a file of its own.
     bool inside = false;        // The depth goes first inside the pass of the camera, so its programs name the colours of
                                 // that pass and write none of them.
     bool cutsOnce = false;      // With samples, a cut-out writes its depth together with its light.
     bool wholeAir = false;      // One camera program for every kind of air, and a number says which. See parts().
+    bool setsDepth = false;     // Commands say whether depth is written. So a whole program also draws behind its own depth.
+    bool cutSolids = false;     // The depth of a host surface always tests its alpha, also of a solid one.
+    bool hostEmitters = false;  // Look::emitter for host shaders and lobes too. An upscaler then also gets no motion behind it.
+    bool splitBlend = false;    // All targets of a pass blend alike, so a blended surface draws one of them at a time.
+    bool thinScaled = false;    // Look::thin for an upscaler.
 };
 struct Settings {
     const Quality& quality;
@@ -135,6 +145,8 @@ class Names {
     [[nodiscard]] std::string pixel(Look look, Surface surface, Version version) const; // Empty for a look without one.
 };
 [[nodiscard]] State state(const Settings& of, Look look, Surface surface, Version version);
+// What a camera program holds of detail::CameraPart. An adapter that leaves out what a frame does not need takes it from here.
+[[nodiscard]] unsigned parts(const Quality& quality, Version version);
 
 // The whole list, in the order in which a browser shall ask for the programs. `staged(name)` tells whether the build made a
 // program, or a note about a host shader, which has its ending in the name. The rules are in ../scene-programs.cpp, because

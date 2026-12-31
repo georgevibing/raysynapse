@@ -180,7 +180,8 @@ void aTableFindsWhatWasMade() {
         std::vector<const pr::Program*> forms;
     };
     Fixture f;
-    f.clusters = f.traits.points = true;
+    f.clusters = true;
+    f.traits.points = pr::Points::file;
     for (const char* first : {"bare-", "points-"})
         f.files.insert(first + std::string("physical-") + detail::pageProgram(f.quality) + "-ps");
     const auto all = f.list();
@@ -207,6 +208,48 @@ void aTableFindsWhatWasMade() {
                 pr::Surface::of({.shader = 1, .host = 1, .lobed = false}) == pr::Surface{1},
             "A run belongs to another surface");
 }
+
+// The traits of an adapter whose commands say whether depth is written, and that makes programs out of parts.
+void anAdapterHasItsOwnPrograms() {
+    Fixture f;
+    f.quality.diffuseGrid = true;
+    f.traits = {.points = pr::Points::parts, .setsDepth = true, .cutSolids = true, .hostEmitters = true};
+    auto all = f.list();
+    const auto &whole = *find(all, Look::whole), &front = *find(all, Look::whole, {}, {.points = true});
+    require(front.pixel == whole.pixel && front.state == whole.state, "Without the search for probes it is the same file and state");
+    require(front.parts == (whole.parts & ~unsigned(detail::PART_PROBES)) && front.parts != whole.parts, "Light points leave out the search for probes");
+    require(find(all, Look::whole, {0}, {.points = true}), "A host shader stands on light points too");
+    require(find(all, Look::page)->parts == 0 && find(all, Look::sun)->parts == 0, "A shadow has no parts of a camera");
+    require(!find(all, Look::behind) && !find(all, Look::behind, {0}), "Nothing has a program for draws behind their own depth");
+    require(find(all, Look::depth)->pixel.empty() && find(all, Look::depth, {0})->pixel == "material-paint-cut-depth-ps", "The depth of a host surface tests its alpha");
+    require(find(all, Look::emitter, {0}) && find(all, Look::emitter, {0})->state.colours[1].blend == pr::Blend::forget, "An emitter of a host drops the motion behind it");
+    require(!find(all, Look::whole)->state.each, "Only what cuts out samples shades each of them");
+
+    f.clusters = true;
+    require(find(f.list(), Look::whole, {}, {.corners = pr::Corners::clusterLayer})->parts & detail::PART_CLUSTERS, "The colours of clusters are a part of their own");
+    f.clusters = false;
+
+    f.quality.sceneSamples = 4;
+    f.quality.sampleCutouts = f.quality.separateCoverage = f.traits.splitBlend = true;
+    all = f.list();
+    require(find(all, Look::cutSamples)->state.each, "What cuts out samples shades each of them");
+    require(find(all, Look::depth) && !find(all, Look::cutDepth), "What cuts out samples writes its depth as it draws");
+    for (const auto look : {Look::blended, Look::coverage, Look::emitter})
+        require(find(all, look)->state.targets == 1, "Where all targets blend alike a blended surface draws one at a time");
+    require(find(all, Look::emitter)->state.colours[0].blend == pr::Blend::forget, "And the motion comes last");
+
+    f.quality.sceneSamples = 1;
+    f.quality.sampleCutouts = f.quality.separateCoverage = f.traits.splitBlend = false;
+    f.quality.upscale = Upscale{UpscaleMode::quality};
+    f.thin = true;
+    all = f.list();
+    constexpr pr::Version scaled{.scaled = true};
+    require(find(all, Look::emitter, {}, scaled)->state.colours[1].blend == pr::Blend::forget && find(all, Look::emitter, {}, scaled)->state.colours[1].writes == pr::Channels::all,
+            "An upscaler gets no motion behind an emitter");
+    require(find(all, Look::thin) && !find(all, Look::thin, {}, scaled), "Thin parts have no program for an upscaler without the trait");
+    f.traits.thinScaled = true;
+    require(find(f.list(), Look::thin, {}, scaled), "The trait brings it");
+}
 } // namespace
 
 int main() {
@@ -217,6 +260,7 @@ int main() {
         blendedDrawsShareTheSamples();
         optionsAddPrograms();
         aTableFindsWhatWasMade();
+        anAdapterHasItsOwnPrograms();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

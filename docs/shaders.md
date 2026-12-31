@@ -193,7 +193,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 ## Cost
 
 - **Programs.** Saving a shader or showing a new one in the browser can take over two seconds. Include a model using it at startup.
-- **Fixed materials.** If `shader`, `blend` and `doubleSided` stay fixed, set `Quality::fixedMaterials`. The [browser](progress.md#start-a-later-visit-sooner) compiles and stores only visible combinations. [Native Vulkan](../engine/device/vulkan/material.cpp) creates pipelines on first use, which can stall. Stage every shader.
+- **Fixed materials.** If `shader`, `blend` and `doubleSided` stay fixed, set `Quality::fixedMaterials`. The [browser](progress.md#start-a-later-visit-sooner) compiles and stores only visible combinations. [Native Vulkan](../engine/device/vulkan/scene-programs.cpp) creates pipelines on first use, which can stall. Stage every shader.
 - **Looking behind.** A view that shows such a surface copies its solid scene once. [Glass](surfaces.md#glass-cloth-and-brushed-metal) shares the copy. It takes 30 MB at 1920 × 1080. `behind` reads a few pixels, `behindAlong` some 20, up to 230 behind objects. In a lake over half the picture that adds 1.6 to 2.5 ms. [Measurements](progress.md#look-behind-a-surface).
 - **Lobes.** With `LOBES` a browser loads about 0.2 MB more for each shader, and as much again with light probes.
 - **TypeScript.** The first shader adds about 40 kB to the download, compressed, and each more about 10.

@@ -141,7 +141,7 @@ struct Pipeline::Impl : vk::Card, vk::SceneEffects {
                 clusterFallback = reason;
                 quality.virtualGeometry = 0;
             } else {
-                picks = std::make_unique<vk::ClusterPass>(context, effects, config, quality);
+                picks = std::make_unique<vk::ClusterPass>(context, effects, quality);
             }
         }
         if (quality.environment)

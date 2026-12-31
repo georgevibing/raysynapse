@@ -1620,7 +1620,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const auto listed = [&](unsigned samples) {
             auto own = quality;
             own.sceneSamples = samples;
-            return pr::list({.quality = own, .traits = {.packs = true, .solidPages = true, .inside = true, .cutsOnce = true, .wholeAir = true}, .depth = ahead,
+            return pr::list({.quality = own, .traits = {.packs = true, .solidPages = true, .inside = true, .cutsOnce = true, .wholeAir = true, .thinScaled = true},
+                                 .depth = ahead,
                                  .thin = widths != nullptr, .clusters = clusterStore.has_value(), .marks = quality.outlineSamples != 0},
                                 [&](const std::string& name) { return std::filesystem::exists(shaderDirectory / (name.ends_with(".txt") ? name : name + ".wgsl")); });
         };

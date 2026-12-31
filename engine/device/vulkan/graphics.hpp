@@ -3,7 +3,9 @@
 
 #include "depth-profile.hpp"
 #include "resources.hpp"
+#include "../../render/scene.hpp"
 #include <array>
+#include <cstddef>
 #include <utility>
 
 namespace engine::gpu::vk {
@@ -70,32 +72,48 @@ void bindTexture(VkDevice, VkDescriptorSet, uint32_t binding, VkImageView,
                  VkImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 void bindStorageImage(VkDevice, VkDescriptorSet, uint32_t binding, VkImageView);
 void bindSampler(VkDevice, VkDescriptorSet, uint32_t binding, VkSampler);
+// What one graphics pipeline is made of. Everything else is the same for all of them.
+struct PipelineParts {
+    VkRenderPass pass{};
+    VkPipelineLayout layout{};
+    std::span<const VkPipelineShaderStageCreateInfo> stages;
+    std::span<const VkVertexInputBindingDescription> streams;
+    std::span<const VkVertexInputAttributeDescription> attributes;
+    std::span<const VkPipelineColorBlendAttachmentState> colours;
+    VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    VkSampleMask mask = ~0u;
+    bool twoSided = false;
+    bool each = false;        // Shades every sample by itself.
+    bool strip = false;       // Each vertex after the third makes a triangle with the two before it.
+    bool setsDepth = false;   // Commands say whether depth is written.
+};
+Program graphics(const Context&, const PipelineParts&);
+[[nodiscard]] VkPipelineShaderStageCreateInfo stage(VkShaderStageFlagBits, VkShaderModule, const VkSpecializationInfo* = nullptr);
+// The stream 0 of a mesh. The corners of a program without streams come from the program itself.
+inline constexpr VkVertexInputBindingDescription meshStream{0, sizeof(render::Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+inline constexpr std::array<VkVertexInputAttributeDescription, 5> meshAttributes{{
+    {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(render::Vertex, position)},
+    {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(render::Vertex, normal)},
+    {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(render::Vertex, uv)},
+    {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(render::Vertex, tangent)},
+    {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(render::Vertex, color)}}};
+
+// A screen, an effect or a small forward draw. What draws the scene has its state from scene-programs.hpp.
 struct Graphics {
     VkRenderPass pass;
     VkPipelineLayout layout;
     VkShaderModule vs, ps;
     bool mesh = true, twoSided = false, depth = true, depthWrite = true, blended = false,
          premultiplied = false;
-    bool numbered = false, dual = false, emitter = false, invalidateMotion = false, perSample = false;
+    bool dual = false;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-    VkSampleMask mask = ~0u;
     VkCompareOp compare = VK_COMPARE_OP_LESS;
-    bool depthOnly = false;
-    bool countLayers = false;
     bool preserveAlpha = false;
-    bool markStencil = false;
-    bool bakedLight = false;
     bool through = false; // What is drawn first lies in front, and the second target adds up.
-    uint32_t cameraParts = 0; // Zero leaves the fragment shader's default mask unchanged.
-    bool thin = false, splitCoverage = false;
     bool additive = false, cloud = false, cloudMotion = false;
-    bool clusterLayer = false; // Vertex specialization 15 for PictureLayer::clusters.
-    bool upscale = false; // Biased camera. Blended draws also write an RG8 coverage mask.
-    bool scatterSurface = false; // Also keep incident diffuse light and pigment.
-    bool rayShadows = false;     // Colour programs read the ray mask of a supported camera.
-    bool dynamicDepthWrite = false; // Opaque camera with an optional full depth prepass.
-    bool strip = false;          // Each vertex after the third makes a triangle with the two before it.
-    bool maskMaximum = false;    // The larger number of each channel stays, as for the masks of an upscaler.
+    bool strip = false;       // See PipelineParts.
+    bool maskMaximum = false; // The larger number of each channel stays, as for the masks of an upscaler.
 };
 Program graphics(const Context& context, const Graphics& g);
 Program computePipeline(const Context&, VkPipelineLayout, VkShaderModule);
@@ -226,9 +244,4 @@ struct DrawBindings {
             context.bindVertex(cmd, 1, buffer, offset, stride);
     }
 };
-
-// Solid stock depth-only pipelines have no fragment stage, so set 1 textures are never read.
-[[nodiscard]] inline bool depthOnlyNeedsMaps(bool stockDepthOnly, int shader) noexcept {
-    return !stockDepthOnly || shader >= 0;
-}
 } // namespace engine::gpu::vk

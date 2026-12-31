@@ -49,9 +49,12 @@ std::string Names::shades(Look look, Surface s, Version v) const {
     const auto lobes = s.lobes == Lobes::none ? "" : s.lobes == Lobes::packed ? "lobes-packed-" : "lobes-";
     const std::string scaled = !v.scaled ? "" : blends(look) || look == Look::thin ? "upscale-camera-blend-" : "upscale-camera-";
     switch (look) {
-    case Look::depth:
     case Look::solidPage:
         return {};
+    case Look::depth:
+        if (!of.traits.cutSolids || s.shader < 0)
+            return {};
+        [[fallthrough]];
     case Look::cutDepth:
         return scaled + stem(s) + "cut-depth";
     case Look::sun:
@@ -70,7 +73,7 @@ std::string Names::shades(Look look, Surface s, Version v) const {
     const bool less = v.plain || (plain && !q.screenReflections && s.shader >= 0 && s.lobes == Lobes::none);
     const auto name = [&](const std::string& last) {
         const detail::CameraVariant own{camera.air, camera.rays, less ? std::string_view("plain-") : light};
-        return scaled + (v.points ? "points-" + own.name(last) : own.name(last, v.bare));
+        return scaled + (v.points && of.traits.points == Points::file ? "points-" + own.name(last) : own.name(last, v.bare));
     };
     if (look == Look::skin)
         return name(std::string(lobes) + "scatter-" + pass);
@@ -101,7 +104,8 @@ State state(const Settings& of, Look look, Surface s, Version v) {
     case Look::solidPage:
     case Look::marks:
         made.numbers = made.baked = false;
-        made.reversed = true; // An adapter may leave equal depths out, which writes the same map.
+        // Vulkan leaves equal depths out, which writes the same map. It becomes one value when both are measured.
+        made.reversed = true;
         made.marks = look == Look::marks;
         made.samples = made.marks ? q.outlineSamples : 1;
         return made;
@@ -113,6 +117,7 @@ State state(const Settings& of, Look look, Surface s, Version v) {
     case Look::layers:
     case Look::cutLayers:
         made.test = Test::always, made.writesDepth = false;
+        made.each = look == Look::cutLayers;
         two({.blend = Blend::count, .writes = Channels::red}, {.writes = Channels::none});
         return made;
     case Look::skin:
@@ -135,6 +140,8 @@ State state(const Settings& of, Look look, Surface s, Version v) {
         if (halves)
             made.mask = look == Look::coverage ? 0xau : 0x5u;
         two({.blend = Blend::over}, halves || look == Look::emitter ? Target{.blend = Blend::forget} : Target{.writes = Channels::none});
+        if (of.traits.splitBlend)
+            made.colours = {made.colours[look == Look::emitter ? 1 : 0]}, made.targets = 1;
         break;
     }
     case Look::behind:
@@ -144,15 +151,26 @@ State state(const Settings& of, Look look, Surface s, Version v) {
             made.test = Test::same;
         [[fallthrough]];
     default:
+        made.each = look == Look::cutSamples;
         two();
     }
     if (v.scaled && (Names::blends(look) || look == Look::thin)) {
         // The motion and the depth of the solid surface behind stay, also behind an emitter.
-        made.colours[1].writes = Channels::none;
+        if (!of.traits.hostEmitters || look != Look::emitter)
+            made.colours[1].writes = Channels::none;
         made.colours[2] = {Colour::mask, Blend::most, Channels::redGreen};
         made.targets = 3;
     }
     return made;
+}
+
+unsigned parts(const Quality& q, Version v) {
+    auto held = unsigned(detail::PART_ALL) | detail::wholeAir(q.openSky, q.weather);
+    if (v.points)
+        held &= ~unsigned(detail::PART_PROBES);
+    if (v.corners == Corners::clusterLayer)
+        held |= detail::PART_CLUSTERS;
+    return held;
 }
 
 namespace {
@@ -176,12 +194,14 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
     const auto add = [&](Look look, Surface s, Version v = {}) {
         const bool moves = s.shader >= 0 && hosts[std::size_t(s.shader)].moves;
         const auto one = [&](Version version) {
-            all.push_back({look, s, version, names.vertex(look, s, version.corners, moves), names.pixel(look, s, version), state(of, look, s, version)});
+            const bool shadow = look == Look::sun || look == Look::page || look == Look::solidPage || look == Look::marks;
+            all.push_back({look, s, version, names.vertex(look, s, version.corners, moves), names.pixel(look, s, version), state(of, look, s, version),
+                           shadow ? 0u : parts(q, version)});
         };
         const auto both = [&](Version version) {
             one(version);
             const bool biased = look == Look::cutDepth || look == Look::whole || look == Look::behind || look == Look::cutSamples || look == Look::skin ||
-                                look == Look::thin || Names::blends(look);
+                                (look == Look::thin && of.traits.thinScaled) || Names::blends(look);
             if (upscales && biased)
                 version.scaled = true, one(version);
         };
@@ -203,15 +223,23 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
             add(Look::record, s);
         }
     };
+    const bool lean = of.traits.points == Points::parts && pages && q.diffuseGrid && !q.differentialMotion;
+    const bool emitters = q.photometric && (!q.separateCoverage || of.traits.splitBlend);
     const auto camera = [&](Surface s, bool after, const Host& host = {}) {
         add(Look::whole, s);
-        if (host.depth)
-            add(Look::depth, s);
-        if (host.cuts)
-            add(Look::cutDepth, s);
-        if (after)
+        if (lean)
+            add(Look::whole, s, {.points = true});
+        if (of.depth || !of.traits.setsDepth) { // Otherwise its whole program writes the depth.
+            if (host.depth)
+                add(Look::depth, s);
+            if (host.cuts)
+                add(Look::cutDepth, s);
+        }
+        if (after && !of.traits.setsDepth)
             add(Look::behind, s);
         add(Look::blended, s);
+        if (emitters && of.traits.hostEmitters)
+            add(Look::emitter, s);
         if (q.layerInspection)
             add(Look::layers, s);
     };
@@ -221,16 +249,20 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
     if (!of.traced)
         add(Look::sun, stock);
     add(Look::whole, stock);
+    if (lean)
+        add(Look::whole, stock, {.points = true});
     if (of.depth) {
         add(Look::depth, stock);
-        if (!of.traits.cutsOnce || q.sceneSamples == 1)
+        // A cut-out that is drawn once, or with samples of its own, writes its depth as it draws.
+        if (of.traits.cutsOnce ? q.sceneSamples == 1 : !of.traits.setsDepth || !q.sampleCutouts)
             add(Look::cutDepth, stock);
-        add(Look::behind, stock);
+        if (!of.traits.setsDepth)
+            add(Look::behind, stock);
         if (of.traits.shorter && staged(names.pixel(Look::whole, stock, {.bare = true}))) {
             add(Look::whole, stock, {.bare = true});
             add(Look::behind, stock, {.bare = true});
             constexpr Version only{.points = true, .bare = true};
-            if (of.traits.points && !q.upscale && q.sceneSamples == 1 && staged(names.pixel(Look::behind, stock, only)))
+            if (of.traits.points == Points::file && !q.upscale && q.sceneSamples == 1 && staged(names.pixel(Look::behind, stock, only)))
                 points = true, add(Look::behind, stock, only);
         }
         records(stock, true);
@@ -249,7 +281,7 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
     if (q.separateCoverage)
         add(Look::coverage, stock);
     add(Look::blended, stock);
-    if (q.photometric && !q.separateCoverage)
+    if (emitters)
         add(Look::emitter, stock);
     if (casts)
         add(Look::page, stock);

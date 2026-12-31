@@ -39,16 +39,4 @@ void ThinForeground::prepare(VkDevice d, const detail::Constants& base, VkExtent
     vkUpdateDescriptorSets(d, 0, nullptr, uint32_t(copies.size()), copies.data());
 }
 
-void ThinPass::prepare(MaterialShaders& load, Graphics scene) {
-    const auto& quality = load.quality;
-    const auto vs = load(quality.bakedLight              ? "baked-physical-thin-vs"
-                         : quality.differentialMotion    ? "physical-thin-motion-vs"
-                         : quality.directionalRefinement ? "physical-thin-pages-vs"
-                                                         : "physical-thin-vs");
-    scene.vs = vs;
-    scene.thin = true;
-    scene.splitCoverage = scene.samples == VK_SAMPLE_COUNT_1_BIT &&
-                          (quality.temporalScale != TemporalScale::off || quality.upscale);
-    sides.stock.build(load, scene);
-}
 } // namespace engine::gpu::vk

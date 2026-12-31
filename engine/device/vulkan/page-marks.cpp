@@ -4,7 +4,8 @@
 
 namespace engine::gpu::vk {
 PageMarks::PageMarks(Context& ctx, const Config& config, const Quality& quality, const Geometry& geometry, VkSampler wrap,
-                     VkRenderPass target, VkSampleCountFlagBits samples, bool numbers) {
+                     VkRenderPass target, rhi::Look look)
+    : programs(ctx, config.shaderDirectory, quality) {
     const auto d = ctx.device;
     bindings = descriptorLayout(d, passes::scene::depthTable);
     layout = materialLayout(d, bindings, geometry);
@@ -14,18 +15,8 @@ PageMarks::PageMarks(Context& ctx, const Config& config, const Quality& quality,
         bindTo<Reads::wrap>(d, set, wrap);
     }
     // With the holes and moved vertices of host shaders.
-    MaterialShaders stages(ctx, config.shaderDirectory, quality);
-    const auto vs = stages("page-vs"), ps = stages("page-ps");
-    programs.build(stages,
-                   {.pass = target,
-                    .layout = layout,
-                    .vs = vs,
-                    .ps = ps,
-                    .samples = samples,
-                    .compare = numbers ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_GREATER,
-                    .depthOnly = true,
-                    .markStencil = numbers},
-                   "page", "page-ps");
+    programs.add(sceneProgramList(ctx, config.shaderDirectory, {.quality = quality, .marks = look == rhi::Look::marks}),
+                 [&](const auto& entry) { return entry.look == look ? ScenePrograms::Place{target, layout, layout} : ScenePrograms::Place{}; });
 }
 
 void PageMarks::bind(VkDevice device, VkCommandBuffer cmd, unsigned flight, const EffectContext::Source& page,
