@@ -2363,6 +2363,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         wgpu::BindGroup shading = shown && !reflections ? cachedGroup(fieldGroups[outputSlot][readIndex], {}, {}) : sun.shading;
         wgpu::BindGroup bindings; // Instead of `shading`, for what draws in front of the solid scene.
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
+        auto drawnPoints = atPoints; // Without the probes where a longer program looks for them itself.
         bool solidStep = false; // The camera shades its solid surfaces. A mirrored view before that keeps the whole programs.
         using Loan = passes::scene::Image;
         const auto lend = [&](Loan image, bool) -> EffectContext::Lent {
@@ -2442,7 +2443,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                     // probes at every pixel. Host shaders and lobes have it as Look::whole.
                                     const bool stock = wanted == Look::skin || program.shader < 0;
                                     const auto* const front = wanted == Look::behind || points ? brief(*of, frontParts, run) : nullptr;
-                                    lastPoints.probes &= front != nullptr;
+                                    drawnPoints.probes &= front != nullptr;
                                     return {front ? front : stock ? &of->whole : nullptr, with};
                                 }
                                 case Look::record:
@@ -2490,8 +2491,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const auto before = [&](fo::Step step) {
             if (step == fo::opaque) {
                 solidStep = true;
-                lastPoints = atPoints;
-                lastPoints.probes &= solids.ahead == Ahead::all && !inspect;
+                drawnPoints = atPoints;
+                drawnPoints.probes &= solids.ahead == Ahead::all && !inspect;
             } else if (step == fo::front && needColour && !images.colour)
                 throw std::logic_error("Missing scene copy for a background reader");
             return true;
@@ -2585,7 +2586,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             }};
         if (!fo::record<fo::webgpu>(sceneView, body))
             return sendUnseen();
-        lastDiffuseTail = std::max(pointWork.bytes, body.solved);
+        lastPoints = drawnPoints, lastDiffuseTail = std::max(pointWork.bytes, body.solved);
         // FSR can retire both stock histories. A subsequent spatial draw
         // samples the current HDR scene without restoring either one.
         const auto [feedback, feedbackTexture] = mx::feedback(

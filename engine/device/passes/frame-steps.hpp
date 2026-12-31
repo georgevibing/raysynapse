@@ -108,7 +108,7 @@ struct Body {
     std::uint64_t solved = 0; // Returned: what scene::bounce() used behind its grid.
 };
 
-// Records a view up to its finished scene. False when it ends early, with every pass closed.
+// Records a view up to its finished scene and closes its last pass. False when it ends early.
 template<Api api, scene::RunsEffects View, class On>
 [[nodiscard]] bool record(View& view, On& on) {
     using rhi::Look;
@@ -230,14 +230,13 @@ template<Api api, scene::RunsEffects View, class On>
         case Step::masks: return on.masks();
         }
     };
-    return record<api>(has, on.camera, [&](Step step) {
+    const bool whole = record<api>(has, on.camera, [&](Step step) {
         if (on.before(step))
             act(step);
-        if (on.after(step))
-            return true;
-        view.close();
-        return false;
+        return on.after(step);
     });
+    view.close();
+    return whole;
 }
 
 } // namespace engine::gpu::passes::frame

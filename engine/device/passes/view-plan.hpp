@@ -160,7 +160,7 @@ struct Given {
 };
 
 // A view before its first command. The body of the frame reads it, and nothing in it belongs to a graphics API. Not here
-// is what waits for memory that only an open list can ask for: the smoke, and the lists of the surfaces.
+// are the smoke, which asks for its memory after everything else, and the lists of the surfaces.
 // `Frame` is detail::Constants, which a pass does not include.
 template<class Frame>
 struct Prepared {

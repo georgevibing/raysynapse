@@ -67,11 +67,15 @@ struct Frame {
     std::vector<unsigned> solid{0};
     std::vector<std::uint8_t> seeing = std::vector<std::uint8_t>(1);
     bool upscale = false, overlay = false, apart = false;
+    bool leaves = false;                // masks() leaves a place open.
+    bool fails = false;                 // drawSky() throws, with the pass of the camera open.
+    std::vector<Recorded::Source> tree; // What hardware rays hit. before() lends it for the probes alone.
     std::vector<fo::Step> skipped;
     std::optional<fo::Step> end; // after() ends the view there.
     // What came of it.
     std::vector<fo::Step> begun, done;
     std::vector<RecordedView::Pass> passes;
+    std::uint64_t solved = 0;
     bool behind = true; // The programs of the last draw read what is behind them.
 
     Frame() {
@@ -111,10 +115,15 @@ struct Frame {
         const detail::VolumeFrame smoke;
         passes::volume::Pending gas;
         passes::fog::Pending mist;
-        const passes::lighting::Bounce bounce(0, 0, 0, 1);
+        const passes::lighting::Bounce bounce(tree.empty() ? 0 : 65, tree.empty() ? 0 : 1, false);
+        std::span<const Recorded::Source> hits;
         auto& log = gpu.world->labels;
         const auto say = [&](const char* what) { return [&log, what] { log.emplace_back(what); }; };
-        const auto before = [&](fo::Step step) { return begun.push_back(step), !std::ranges::contains(skipped, step); };
+        const auto before = [&](fo::Step step) {
+            begun.push_back(step);
+            hits = step == fo::bounce ? tree : std::span<const Recorded::Source>();
+            return !std::ranges::contains(skipped, step);
+        };
         const auto after = [&](fo::Step step) { return done.push_back(step), step != end; };
         const auto still = []() -> Recorded::Lent { throw std::logic_error("A view without a pose lends its vertices"); };
         fo::Body body{
@@ -123,8 +132,12 @@ struct Frame {
             .traced = &traced, .turn = 1, .shaders = shaders, .lobed = shaders, .solids = solids, .thin = thin, .overlay = overlay, .opaque = solid,
             .triangles = scene.draws, .late = late, .receivers = receivers, .rounds = rounds, .early = {}, .capture = {.apart = true}, .blending = {},
             .blended = packet.transparent, .seeing = seeing, .counts = &counts, .smoke = smoke, .gas = gas, .mist = mist, .bounce = bounce,
-            .pose = fo::Pose{false, false, still, still}, .picture = {}, .has = {.pages = true, .sun = true}, .apart = apart, .before = before, .after = after,
-            .drawSky = [&](bool mirrored) { log.emplace_back(mirrored ? "The mirrored sky" : "The sky"); },
+            .pose = fo::Pose{false, false, still, still}, .picture = {}, .has = {.bounce = !tree.empty(), .pages = true, .sun = true}, .hits = &hits, .apart = apart, .before = before, .after = after,
+            .drawSky = [&](bool mirrored) {
+                if (fails)
+                    throw std::runtime_error("The sky fails");
+                log.emplace_back(mirrored ? "The mirrored sky" : "The sky");
+            },
             .strips = [](bool) {}, .pages = say("Pages"), .above = [](const auto&, const Recorded::Source&, auto&&) {},
             .reads = [&](const steps::Behind& behind) { this->behind = behind.light; },
             .copied = [] { return passes::transparency::Binding{0, 2, 20, 21}; },
@@ -137,10 +150,16 @@ struct Frame {
                     view.open({.label = "Opaque", .place = Place::camera, .colour = {.before = true}, .depth = {true, keeps}});
                 }
             },
-            .covered = [&](bool) { log.emplace_back("Covered"); }, .clouds = say("Clouds"), .snapshot = say("Snapshot"), .masks = say("Masks")};
+            .covered = [&](bool) { log.emplace_back("Covered"); }, .clouds = say("Clouds"), .snapshot = say("Snapshot"),
+            .masks = [&] {
+                log.emplace_back("Masks");
+                if (leaves)
+                    view.open({.label = "Late", .place = Place::camera, .colour = {.before = true}, .depth = {true, false}});
+            }};
         const bool whole = fo::record<api>(view, body);
-        view.done(); // Also after an early end.
+        view.done(); // Whatever a step has left open, also after an early end.
         passes = view.passes;
+        solved = body.solved;
         return whole;
     }
     [[nodiscard]] const Labels& labels() const { return gpu.world->labels; }
@@ -190,6 +209,11 @@ void splits() {
     high.is({"Open sky", "Pages", "Reflective shadow map", "Opaque", "The sky", "Behind", "Snapshot", "Clouds", "Transparent", "Covered", "Masks"},
             "The solid scene and what covers the clouds share a pass");
 
+    Frame late;
+    late.upscale = late.leaves = true;
+    late.packet.transparent = {2};
+    require(late.record<fo::webgpu>() && late.labels().back() == "Late", "The last step ends the view");
+
     Frame apart;
     apart.apart = true;
     require(apart.record<fo::vulkan>(), "A second pass ends the view");
@@ -220,6 +244,25 @@ void reflections() {
     Frame first;
     first.now.reflection.active = true, first.packet.receivers = {0};
     require(first.record<fo::vulkan>() && place(first.begun, fo::reflections) < place(first.begun, fo::visibility), "The capture clears the first depth");
+    // Where clusters look again, that depth finds what the capture then needs.
+    Frame again;
+    again.now.reflection.active = true, again.packet.receivers = {0};
+    require(again.record<fo::vulkanAgain>() && place(again.begun, fo::visibility) < place(again.begun, fo::surfaces) &&
+            place(again.begun, fo::surfaces) < place(again.begun, fo::reflections) && again.trace.got.size() == 1, "The capture misses what clusters find again");
+}
+
+// An adapter with hardware rays builds their trees in this frame, so before() lends them just in time.
+void rays() {
+    Frame frame;
+    auto& light = frame.parts.bounce;
+    light.create(frame.gpu, "", false), light.add(frame.gpu, true), light.addTraced(frame.gpu, true);
+    auto trees = frame.gpu.buffer({.bytes = 64, .label = "Trees", .written = true});
+    frame.gpu.write(trees, 0, std::array<std::byte, 64>{});
+    frame.tree.assign(3, frame.gpu.source(trees));
+    require(frame.record<fo::d3d12>() && std::ranges::contains(frame.labels(), "Bounce light"), "The probes take no light");
+    require(frame.solved == detail::probeSnapshotBytes(65), "The body does not say what the solve has used");
+    const auto& world = *frame.gpu.world;
+    require(world.items.at(frame.tree[0].id).used == world.frame, "The rays of the probes hit nothing");
 }
 
 // An adapter can end a view, and can say that a step has no work after all.
@@ -238,6 +281,20 @@ void ends() {
     require(!std::ranges::contains(less.labels(), "Reflective shadow map") && !std::ranges::contains(less.labels(), "Clouds"), "A step without work runs");
     require(std::ranges::contains(less.done, fo::sun), "after() misses a step without work");
 
+    // A step that throws leaves nothing for the next view, and nothing open.
+    Frame thrown;
+    thrown.fails = true;
+    bool caught = false;
+    try {
+        (void)thrown.record<fo::d3d12>();
+    } catch (const std::runtime_error&) {
+        caught = true;
+    }
+    require(caught && thrown.begun.back() == fo::opaque && thrown.done.back() != fo::opaque, "The fault of a step is lost");
+    thrown.fails = false, thrown.gpu.world->labels.clear();
+    require(thrown.record<fo::d3d12>(), "After a fault no view is whole");
+    thrown.is({"Open sky", "Pages", "Reflective shadow map", "Opaque", "The sky", "Behind", "Snapshot", "Covered", "Masks"}, "The view after a fault");
+
     Frame none;
     none.now.pictured = none.now.opened = false;
     none.sky.clouds = true;
@@ -251,6 +308,7 @@ int main() try {
     plain();
     splits();
     reflections();
+    rays();
     ends();
     std::cout << "The body of a frame passes\n";
 } catch (const std::exception& e) {

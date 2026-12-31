@@ -2504,7 +2504,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             case fo::opaque:
                 pointsDrawn = atPoints.probes;
-                lastPoints = atPoints;
                 break;
             default: break;
             }
@@ -2522,7 +2521,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                                step == fo::air ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS);
                 break;
             case fo::reflections:
-                if (packet.mirror.moving)
+                if (kept && packet.mirror.moving)
                     transition(list, *kept->motion.Get(), DRAWING, READ);
                 reflectReady = true;
                 bindings.table(states.reflectTable, reflectBase);
@@ -2538,7 +2537,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             case fo::front: return !states.upscaleCameras || states.upscaleCameras->finish();
             case fo::masks:
                 turnCamera(false);
-                if (packet.mirror.moving)
+                if (kept && packet.mirror.moving)
                     transition(list, *kept->motion.Get(), READ, DRAWING);
                 break;
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -2664,7 +2663,7 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             .adjust = adjust};
         if (!fo::record<fo::d3d12>(sceneView, body))
             return false;
-        lastDiffuseTail = std::max(pointWork.bytes, body.solved);
+        lastPoints = atPoints, lastDiffuseTail = std::max(pointWork.bytes, body.solved);
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::RESOLVE_START);
 #endif

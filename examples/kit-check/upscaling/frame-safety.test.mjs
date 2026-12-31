@@ -44,7 +44,7 @@ function keepsWork(record) {
   const after = body(recording, 'const auto after = [&](fo::Step step)');
   assert.match(after, /case fo::opaque: return !cameraPending\(\);/);
   assert.match(after, /case fo::front: return !fsr \|\| !cameraPending\(\);/);
-  assert.match(clean(read('passes/frame-steps.hpp')), /if \(on\.after\(step\)\)\s*return true;\s*view\.close\(\);\s*return false;/);
+  assert.match(clean(read('passes/frame-steps.hpp')), /return on\.after\(step\);\s*\}\);\s*view\.close\(\);\s*return whole;/);
 }
 test('a browser frame that waits hands over what it renewed for later frames', () => {
   const record = body(clean(read('webgpu/transport.cpp')), 'bool record(');
