@@ -60,6 +60,7 @@ struct Adapter {
     std::uint64_t serial = 0;
 
     static inline Diary* next = nullptr;
+    static inline gpu::cull::Limits limits{};
     Adapter(render::Scene& from, const gpu::Config& config) : diary(*next), scene(from), maps(config.materialMaps) {}
 
     void note(std::string step) {
@@ -79,7 +80,7 @@ struct Adapter {
     };
 
     [[nodiscard]] Recorded effects() const { return {}; }
-    [[nodiscard]] bool culls(std::size_t) const { return true; }
+    [[nodiscard]] static gpu::cull::Limits cullLimits() { return limits; }
     [[nodiscard]] static std::uint64_t number(const Recorded::Buffer& buffer) { return 100 + std::uint64_t(buffer.id); }
     [[nodiscard]] gpu::rhi::Extent size() const { return extent; }
     [[nodiscard]] bool mapped() const { return maps; }
@@ -189,12 +190,21 @@ struct Device {
     render::FramePacket<> packet;
     std::optional<Frames> frames;
 
-    explicit Device(gpu::Config config = {}) {
+    explicit Device(gpu::Config config = {}, bool empty = false) {
+        if (!empty)
+            fill();
+        start(config);
+    }
+    void fill() {
         scene.draws = {{0, 0, 0, 3, {-.5f, -.5f, 0}, {.5f, .5f, 1}}, {0, 1, 3, 3, {-.5f, -.5f, 0}, {.5f, .5f, 1}}};
         scene.draws[1].material = 1;
         scene.materials.resize(2);
         packet.instances.resize(2);
         packet.opaque = {0}, packet.transparent = {1};
+    }
+    void start(gpu::Config config) {
+        frames.reset();
+        diary = {};
         config.width = 64, config.height = 32;
         Adapter<Together>::next = &diary;
         frames.emplace(scene, config);
@@ -275,6 +285,41 @@ template<bool Together> void culling() {
     require(device.taken() == join({{"turn", "write", "list", "window"}, drawn, {"present"}}), "The processor's list needs no culling");
     device.frames.reset();
     require(device.diary.alive == 3, "The device waits for its work before it frees what that reads");
+}
+
+// An option that the graphics card cannot follow is no refusal. The processor culls the packets, and the device says why.
+template<bool Together> void withoutCulling() {
+    const Steps plain = join({{"turn", "write", "list", "window"}, drawn, {"present"}});
+    Device<Together> device({.gpuCulling = true}, true);
+    device.packet.gpuDriven = true;
+    device.render();
+    require(device.taken() == Steps{"turn", "write", "list", "window", "present"} && device->canCapture(), "A game starts with nothing");
+    require(device->cullingReason() == std::string_view("The scene has no draws") && !device.adapter().card->alive() && !device.adapter().card->kernels,
+            "Nothing to cull takes nothing");
+    device.fill(); // The first content needs another device, as every change of the number of draws does.
+    device.start({.gpuCulling = true});
+    device.render();
+    const auto steps = device.taken();
+    require(!*device->cullingReason() && std::ranges::count(steps, "cull") == 1 && std::ranges::count(steps, "counted") == 1, "The first content is culled there");
+
+    glm::mat4 aside(1);
+    aside[3].x = 100;
+    for (const auto& [limits, why] : {std::pair{gpu::cull::Limits{.groups = 0}, "The scene has more draws than the graphics card tests"},
+                                      std::pair{gpu::cull::Limits{.missing = "No such draws"}, "No such draws"}}) {
+        Adapter<Together>::limits = limits;
+        device.start({.gpuCulling = true});
+        Adapter<Together>::limits = {};
+        device.render();
+        require(device.taken() == plain && device->cullingReason() == std::string_view(why), "The processor's list, and why");
+        device.packet.instances[0].world = aside;
+        device.render();
+        require(device.taken() == Steps{"turn", "write", "list", "window", "table 21", "draw", "present"}, "What the view does not show is left out");
+        device.packet.instances[0].world = glm::mat4(1);
+    }
+    Device<Together> off;
+    require(!*off->cullingReason(), "Nobody asked");
+    off.packet.gpuDriven = true;
+    refuses<std::invalid_argument>([&] { off.render(); }, "Such a packet needs the option");
 }
 
 template<bool Together> void targets() {
@@ -388,6 +433,7 @@ void maps() {
 int main() try {
     window<true>(), window<false>();
     culling<true>(), culling<false>();
+    withoutCulling<true>(), withoutCulling<false>();
     targets<true>(), targets<false>();
     failures<true>(), failures<false>();
     maps();

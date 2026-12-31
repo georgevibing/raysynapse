@@ -94,6 +94,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `void renderTo(unsigned target, const render::FramePacket<>& packet, const Lighting& lighting = {})` — Record one view into a target. The packet must be prepared at the target size. Rejects gpuDriven packets even when Config::gpuCulling is enabled.
 - `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})` — Clear the window, composite the HUD after tone mapping and present.
 - `DisplayStats displayStats() const`
+- `std::string cullingReason() const` — Why the processor culls gpuDriven packets although Config::gpuCulling asks the graphics card: a scene without draws or with too many, or what the card lacks.
 - `void capture(const std::filesystem::path& path) const` *(Windows only)*
 
 ### `engine::gpu::RenderTarget` — An offscreen Device or Pipeline view. An optional scene material ID displays this feed as albedo in later views.

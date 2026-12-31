@@ -51,6 +51,7 @@ int main(int argc, char** argv) {
         for (const bool runs : {false, true}) {
             const engine::gpu::Config config{
                 .width = 960, .height = 540, .shaderDirectory = shaders, .debug = debug, .gpuCulling = true};
+            CullProbe::startEmpty(config);
             // D3D12 either creates its culling pipeline or throws. Only capacity can fall back.
             CullProbe probe(config, runs, true);
             if (!runs)

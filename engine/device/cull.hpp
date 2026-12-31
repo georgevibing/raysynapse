@@ -3,6 +3,7 @@
 #include "../render/encode.hpp"
 #include "../render/frame.hpp"
 #include "visibility.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +22,13 @@ constexpr uint32_t MAX_GROUPS = 65535;
 constexpr uint32_t MAX_COMMANDS = GROUP * MAX_GROUPS;
 // Relative clip-space guard against rounding between host, compute and vertex math.
 constexpr float TOLERANCE = 1.f / 4096;
+
+// What a graphics card can take, as its adapter reports it.
+struct Limits {
+    std::uint64_t bytes = UINT64_MAX;  // Of a buffer that a program reads.
+    std::uint32_t groups = MAX_GROUPS; // Of one dispatch.
+    const char* missing = nullptr;     // What is in the way whatever the scene has.
+};
 
 // Layout flags in Params::info.z.
 constexpr uint32_t ROOT_ID = 1;                     // D3D12 writes the draw ID root constant first.
@@ -159,6 +167,16 @@ inline uint32_t groups(size_t commands) {
     if (commands > MAX_COMMANDS)
         throw std::invalid_argument("Too many culled commands");
     return static_cast<uint32_t>((commands + GROUP - 1) / GROUP);
+}
+// Why the processor leaves out what the view does not show, or null where the graphics card does that for so many draws.
+[[nodiscard]] inline const char* obstacle(std::size_t draws, const Limits& limits) {
+    if (limits.missing)
+        return limits.missing;
+    if (!draws)
+        return "The scene has no draws";
+    if (draws > MAX_COMMANDS || groups(draws) > limits.groups || draws * std::max(sizeof(Bounds), sizeof(render::Instance)) > limits.bytes)
+        return "The scene has more draws than the graphics card tests";
+    return nullptr;
 }
 
 // CPU reference of cullMain. The output holds info.x * info.y words.

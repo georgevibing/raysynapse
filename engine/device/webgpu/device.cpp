@@ -70,7 +70,7 @@ struct ForwardAdapter : MapScene {
         return Gpu(gpu, [this](const char* file) { return shader(shaderDirectory, file); },
                    [this](const Program& program, bool later) { return pipeline(program, later, nullptr, later); });
     }
-    [[nodiscard]] bool culls(std::size_t draws) const { return CullPass::available(gpu, draws); }
+    [[nodiscard]] cull::Limits cullLimits() const { return CullPass::limits(gpu); }
     [[nodiscard]] static std::uint64_t id(const auto& native) { return reinterpret_cast<std::uintptr_t>(native.Get()); }
     [[nodiscard]] static std::uint64_t number(const Gpu::Buffer& buffer) { return id(buffer.buffer); }
 

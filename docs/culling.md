@@ -65,7 +65,7 @@ void draw(engine::render::Scene& scene, const std::filesystem::path& shaders) {
 }
 ```
 
-`input.gpuDriven = false` goes back to the CPU for a frame. In a browser this path needs the `indirect-first-instance` feature, which the page asks for when it creates the device.
+`input.gpuDriven = false` goes back to the CPU for a frame. Where the graphics card cannot test the view, the CPU does the same for every frame and `device.cullingReason()` says why. It is empty while the card does it. In a browser this path needs the `indirect-first-instance` feature, which the page asks for when it creates the device.
 
 ```js
 const name = 'indirect-first-instance';
@@ -125,7 +125,8 @@ For contributors, [visibility recording](../engine/device/passes/visibility.hpp)
 - **Never culled.** Skinned draws in the `scene.deform` tail, inverted bounds and projective or non-finite matrices.
 - **A run of copies is kept whole** when any of them is in view. Blended draws stay on the CPU.
 - **Coplanar surfaces** of different draws can come out differently, because the draws are not sorted.
-- **`Device` only.** `renderTo` and `Pipeline` take direct packets. Without the browser feature the CPU does the same test and prints one message.
+- **`Device` only.** `renderTo` and `Pipeline` take direct packets.
+- **An empty scene, or more draws than the card tests in one pass** (4,194,240, or fewer on a smaller card), stays on the CPU with the same picture. So does a card or a browser without indirect draws that start at any object. All but the empty scene print one message.
 
 ## When it fails
 
@@ -135,6 +136,7 @@ For contributors, [visibility recording](../engine/device/passes/visibility.hpp)
 - **`reason` says that the graphics card has too little free memory.** Every object in view draws. It tries again after 300 frames or a scene edit.
 - **An object vanishes behind a wall that it reaches past, or near the edge of the screen.** Its box is smaller than what it draws. Enlarge the `Draw` bounds, or raise `Material::displacement` for a shader that moves vertices.
 - **`Only Device::render with Config::gpuCulling accepts gpuDriven frames`.** Set `gpuCulling`, or prepare a direct packet.
+- **`cullingReason()` says that the scene has no draws.** The device was made before the first content. Create it again when that is there. The number of draws of a device never changes.
 - **Missing `cull.dxil` or `cull.wgsl` at startup.** Call `engine_stage_culling` for the target.
 - **`Rebuild the device after scene topology changes`.** Reserve [mesh pages](streaming.md) before construction, or create the renderer and device again when the number of draws changes.
 - **`GPU culling capacity exceeded` on stderr.** The packet repeats draw IDs. The CPU culls that frame.

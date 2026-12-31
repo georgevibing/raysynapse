@@ -17,16 +17,18 @@ class CullPass {
     [[nodiscard]] static bool supported(const wgpu::Device& device) {
         return device.HasFeature(wgpu::FeatureName::IndirectFirstInstance);
     }
-    // The same for so many draws, with a note in the log for no. Throws when the scene is too large.
-    [[nodiscard]] static bool available(const wgpu::Device& device, std::size_t draws);
+    // For gpu::cull::obstacle, which says why the host culls a scene of some size.
+    [[nodiscard]] static gpu::cull::Limits limits(const wgpu::Device& device);
 
-    // load is called only when the device can execute the GPU path.
+    // load is called only when the device can execute the GPU path. An empty scene and one that is too large for the device
+    // stay on the host.
     void enable(const Device& device, const render::Scene& scene, const wgpu::Buffer& instances,
                 const std::function<wgpu::ShaderModule()>& load);
 
     // True once Config::gpuCulling was requested, even on the host fallback.
     [[nodiscard]] bool enabled() const { return state != nullptr; }
     [[nodiscard]] bool onGpu() const;
+    [[nodiscard]] const char* reason() const; // Why it is the host's work. Empty on the GPU.
     [[nodiscard]] const wgpu::Buffer& argumentBuffer() const;
     [[nodiscard]] size_t commandCount() const { return selected().commands.size(); }
 

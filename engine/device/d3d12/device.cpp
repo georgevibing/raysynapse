@@ -83,6 +83,8 @@ struct ForwardAdapter {
           editable(config.materialMaps), skin(scene), shaderDirectory(config.shaderDirectory), vsync(config.vsync) {
         checkExtent(config.width, config.height);
         createPrograms();
+        if (config.gpuCulling)
+            createCounted();
         bound = render::bindMaterials(scene);
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bound);
@@ -107,16 +109,17 @@ struct ForwardAdapter {
         }
     }
 
-    [[nodiscard]] EffectContext effects() { return EffectContext(context, shaderDirectory); }
-    [[nodiscard]] bool culls(size_t) {
+    void createCounted() {
         std::array<D3D12_INDIRECT_ARGUMENT_DESC, 2> arguments{};
         arguments[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
         arguments[0].Constant = {DRAW, 0, 1};
         arguments[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
         const D3D12_COMMAND_SIGNATURE_DESC command{sizeof(cull::RootIndexed), UINT(arguments.size()), arguments.data(), 0};
         d3d12::check(context.gpu->CreateCommandSignature(&command, root.Get(), IID_PPV_ARGS(&counted)), "Create culled draw signature");
-        return true;
     }
+
+    [[nodiscard]] EffectContext effects() { return EffectContext(context, shaderDirectory); }
+    [[nodiscard]] static cull::Limits cullLimits() { return {}; } // Every device takes the most that a dispatch has.
     [[nodiscard]] static std::uint64_t number(const EffectContext::Buffer& buffer) { return id(buffer.resource.Get()); }
     [[nodiscard]] static std::uint64_t id(const void* native) { return reinterpret_cast<std::uintptr_t>(native); }
 

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -30,8 +31,26 @@ class CullProbe {
     CullProbe(const engine::gpu::Config& config, bool instanceRuns, bool indirectDevice)
         : scene(build(instanceRuns)), renderer(scene), device(scene, config), width(config.width),
           height(config.height), indirect(config.gpuCulling && indirectDevice) {
+        if (config.gpuCulling && device.cullingReason().empty() != indirect)
+            throw std::runtime_error("The device took another path. " + device.cullingReason());
         for (const auto& node : scene.nodes)
             anchors.push_back(glm::vec3(node.local[3]));
+    }
+
+    // A game can turn the option on before it has any content. It then makes the device again with the first of it.
+    static void startEmpty(const engine::gpu::Config& config) {
+        engine::render::Scene nothing;
+        engine::render::Renderer<> renderer(nothing);
+        engine::gpu::Device device(nothing, config);
+        if (device.cullingReason().empty())
+            throw std::runtime_error("A device without draws gives no reason for the host path");
+        const engine::render::ViewInput input{
+            .camera = {{0, 1.2f, 0}, {0, 0, -1}, .9f, float(config.width) / float(config.height), .1f, 40.f},
+            .width = config.width,
+            .height = config.height,
+            .gpuDriven = true};
+        device.render(renderer.prepare(input));
+        device.render(renderer.prepare(input));
     }
 
     engine::gpu::Device& view() { return device; }

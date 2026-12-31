@@ -85,6 +85,7 @@ struct Config {
     bool vsync = true;
     // Forward Device::render only. Accept gpuDriven packets and cull their opaque IDs
     // on the GPU with indexed indirect draws. Stage engine_stage_culling. See docs/culling.md.
+    // Where that is not possible the processor does the same, and Device::cullingReason() says why.
     bool gpuCulling = false;
     // Windows adapter preference only. Check adapter() for the device actually used.
     // On the web the host chooses a GPUAdapter before creating this device.
@@ -208,6 +209,9 @@ class Device final {
     // A HUD validation error keeps the recorded views. Retry with a corrected or empty Hud.
     void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1});
     [[nodiscard]] DisplayStats displayStats() const;
+    // Why the processor culls gpuDriven packets although Config::gpuCulling asks the graphics card: a scene without
+    // draws or with too many, or what the card lacks. Empty where the card does it, and without that option.
+    [[nodiscard]] std::string cullingReason() const;
 #if !defined(__EMSCRIPTEN__) || defined(ENGINE_WEB_PROFILES) // As in pipeline.hpp.
     void capture(const std::filesystem::path& path) const;
 #endif

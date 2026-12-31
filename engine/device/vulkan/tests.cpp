@@ -129,6 +129,21 @@ void checkHud(gpu::Device& device, render::Renderer<>& renderer, const fs::path&
     std::puts("State forward on forward, off forward-off, again forward-again: 1 camera, 0 cameras, 1 camera");
 }
 
+// The option is on before there is any content. The clear colour shows, and the device says why the processor culls.
+void checkEmpty(gpu::Config config, const fs::path& output) {
+    render::Scene nothing;
+    render::Renderer<> renderer{nothing};
+    config.gpuCulling = true;
+    gpu::Device device(nothing, config);
+    if (device.cullingReason().empty())
+        throw std::runtime_error("A device without draws gives no reason for culling on the processor");
+    for (const bool culled : {true, false}) {
+        device.render(renderer.prepare({.camera = {{0, 0, 3}, {0, 0, -1}, 0, 1.5f, .1f, 10, {0, 1, 0}, 2}, .width = 384, .height = 256, .gpuDriven = culled}));
+        device.capture(output / (culled ? "empty-culled.png" : "empty.png"));
+    }
+    std::printf("State empty: %s\n", device.cullingReason().c_str());
+}
+
 // A card in view whose box stands outside. The test on the graphics card leaves
 // it out. Without that test the processor's list draws it, once its box is right.
 void checkCulling(gpu::Config config, const fs::path& output) {
@@ -191,6 +206,9 @@ void check(gpu::Config config, const fs::path& output) {
     device.render(prepare(renderer, 384, 256));
     device.capture(output / "restored.png");
     checkHud(device, renderer, output);
+    if (!device.cullingReason().empty())
+        throw std::runtime_error("The graphics card does not cull. " + device.cullingReason());
+    checkEmpty(config, output);
     checkCulling(config, output);
 
 #ifdef ENGINE_MATERIAL_MAPS

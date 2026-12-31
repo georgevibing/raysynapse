@@ -3,7 +3,6 @@
 #include "capture.hpp"
 #include "draws.hpp"
 #include "../passes/forward-device.hpp"
-#include "../../render/console.hpp"
 #include "effects.hpp"
 #include "pass-timing.hpp"
 #include <algorithm>
@@ -45,24 +44,6 @@ struct Target {
 };
 static_assert(sizeof(cull::Indexed) == sizeof(VkDrawIndexedIndirectCommand));
 static_assert(offsetof(cull::Indexed, firstInstance) == offsetof(VkDrawIndexedIndirectCommand, firstInstance));
-
-// Whether the graphics card can cull so many draws.
-bool canCull(const Context& context, std::size_t draws, const Buffer& instances) {
-    if (!draws)
-        return false;
-    const char* reason = nullptr;
-    const auto& limits = context.properties.limits;
-    if (!context.features.drawIndirectFirstInstance)
-        reason = "Culling on the CPU because drawIndirectFirstInstance is unavailable";
-    else if (const auto most = limits.maxStorageBufferRange;
-             draws > cull::MAX_COMMANDS || instances.size > most || draws * sizeof(cull::Bounds) > most ||
-             cull::groups(draws) > limits.maxComputeWorkGroupCount[0] || cull::GROUP > limits.maxComputeWorkGroupSize[0] ||
-             cull::GROUP > limits.maxComputeWorkGroupInvocations || limits.maxPerStageDescriptorStorageBuffers < 4)
-        reason = "Culling on the CPU because the scene exceeds GPU limits";
-    if (reason)
-        render::writeLog(render::LogLevel::warning, "Vulkan", reason);
-    return !reason;
-}
 
 } // namespace
 
@@ -123,7 +104,15 @@ struct ForwardAdapter {
     }
 
     [[nodiscard]] EffectContext effects() { return EffectContext(context, config.shaderDirectory); }
-    [[nodiscard]] bool culls(std::size_t draws) const { return canCull(context, draws, geometry.instances); }
+    [[nodiscard]] cull::Limits cullLimits() const {
+        const auto& limits = context.properties.limits;
+        const bool small = cull::GROUP > limits.maxComputeWorkGroupSize[0] || cull::GROUP > limits.maxComputeWorkGroupInvocations ||
+                           limits.maxPerStageDescriptorStorageBuffers < 4;
+        return {.bytes = limits.maxStorageBufferRange, .groups = limits.maxComputeWorkGroupCount[0],
+                .missing = !context.features.drawIndirectFirstInstance ? "The graphics card has no drawIndirectFirstInstance"
+                           : small                                     ? "The compute passes of the graphics card are too small"
+                                                                       : nullptr};
+    }
     template<class Handle>
     [[nodiscard]] static std::uint64_t id(Handle handle) { return std::bit_cast<std::uint64_t>(handle); }
     [[nodiscard]] static std::uint64_t number(const EffectContext::Buffer& buffer) { return id(buffer.buffer); }

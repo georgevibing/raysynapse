@@ -15,35 +15,28 @@ struct CullPass::State {
 CullPass::CullPass() = default;
 CullPass::~CullPass() = default;
 
-bool CullPass::available(const wgpu::Device& device, std::size_t draws) {
-    if (!draws || draws > gpu::cull::MAX_COMMANDS)
-        throw std::invalid_argument("Invalid culling allocation");
-    if (!supported(device)) {
-        render::writeLog(render::LogLevel::warning, "WebGPU", "GPU culling needs indirect-first-instance. Culling on the host");
-        return false;
-    }
+gpu::cull::Limits CullPass::limits(const wgpu::Device& device) {
     wgpu::Limits limits;
     if (device.GetLimits(&limits) != wgpu::Status::Success)
         throw std::runtime_error("WebGPU device limits unavailable");
-    if (draws * sizeof(gpu::cull::Bounds) > limits.maxStorageBufferBindingSize ||
-        gpu::cull::groups(draws) > limits.maxComputeWorkgroupsPerDimension)
-        throw std::invalid_argument("Scene exceeds WebGPU culling limits");
-    return true;
+    return {.bytes = limits.maxStorageBufferBindingSize, .groups = limits.maxComputeWorkgroupsPerDimension,
+            .missing = supported(device) ? nullptr : "The page asked for a device without indirect-first-instance"};
 }
 
 void CullPass::enable(const Device& device, const render::Scene& scene, const wgpu::Buffer& instances,
                       const std::function<wgpu::ShaderModule()>& load) {
     if (state)
         throw std::invalid_argument("Invalid culling allocation");
-    const bool available = CullPass::available(device, scene.draws.size());
-    const auto module = available ? load() : nullptr;
+    const auto most = limits(device);
+    const auto module = gpu::cull::obstacle(scene.draws.size(), most) ? nullptr : load();
     auto next = std::make_unique<State>(EffectContext(device, [module](const char*) { return module; }, {}));
     next->instances = {.buffer = instances};
-    next->pass.create(next->effects, scene, gpu::cull::FIRST_INSTANCE_ID, available);
+    next->pass.create(next->effects, scene, gpu::cull::FIRST_INSTANCE_ID, most);
     state = std::move(next);
 }
 
 bool CullPass::onGpu() const { return state && state->pass.arguments(); }
+const char* CullPass::reason() const { return state ? state->pass.reason() : ""; }
 
 const wgpu::Buffer& CullPass::argumentBuffer() const {
     static const wgpu::Buffer none;

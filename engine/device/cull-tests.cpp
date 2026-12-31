@@ -366,20 +366,37 @@ void recording() {
     require(!off.enabled() && !off.arguments(), "A culler that nobody turned on");
     throws<std::logic_error>([&] { (void)prepare(off, ids); }, "Culling needs its option");
     Pass host;
-    host.create(card, scene, cull::FIRST_INSTANCE_ID, false);
+    host.create(card, scene, cull::FIRST_INSTANCE_ID, {.missing = "No indirect draws"});
     require(host.enabled() && !host.arguments() && !prepare(host, ids) && !card.alive() && !card.kernels, "The processor's choice takes no memory");
     require(std::ranges::equal(host.survivors(vp, instances, ids), ids), "It keeps what shows");
+    require(host.reason() == std::string_view("No indirect draws") && !*off.reason(), "It says why");
 
-    Pass pass;
-    render::Scene empty;
-    throws<std::invalid_argument>([&] { pass.create(card, empty, cull::ROOT_ID, true); }, "No draws");
+    // What the graphics card cannot take, or has nothing of, is no refusal. A lack of the card goes first, because it stays.
+    const auto why = [](std::size_t draws, const cull::Limits& limits) { return std::string_view(cull::obstacle(draws, limits) ? cull::obstacle(draws, limits) : ""); };
+    constexpr auto none = "The scene has no draws", many = "The scene has more draws than the graphics card tests";
+    require(why(0, {}) == none && why(1, {}).empty() && why(cull::MAX_COMMANDS, {}).empty() && why(std::size_t(cull::MAX_COMMANDS) + 1, {}) == many,
+            "From one draw to the most of a dispatch");
+    require(why(128, {.groups = 2}).empty() && why(129, {.groups = 2}) == many, "The groups of a smaller card");
+    require(why(10, {.bytes = 10 * sizeof(render::Instance)}).empty() && why(11, {.bytes = 10 * sizeof(render::Instance)}) == many, "Its buffers");
+    require(why(0, {.missing = "Nothing"}) == "Nothing" && why(70, {.missing = "Nothing"}) == "Nothing", "What it lacks");
+
+    Pass pass, nothing, large;
+    const render::Scene empty;
+    nothing.create(card, empty, cull::ROOT_ID, {});
+    large.create(card, scene, cull::ROOT_ID, {.groups = 1});
+    require(nothing.enabled() && nothing.reason() == std::string_view(none) && large.enabled() && large.reason() == std::string_view(many) && !card.alive() &&
+                !card.kernels,
+            "Both take nothing");
+    require(!nothing.prepare({}, {}, UINT32_MAX, false) && nothing.survivors(vp, {}, {}).empty() && !prepare(large, ids) &&
+                std::ranges::equal(large.survivors(vp, instances, ids), ids),
+            "The processor chooses");
     for (int buffer = 1; buffer <= 3; ++buffer) {
         card.refuse = buffer;
-        throws<std::runtime_error>([&] { pass.create(card, scene, cull::ROOT_ID, true); }, "No memory");
+        throws<std::runtime_error>([&] { pass.create(card, scene, cull::ROOT_ID, {}); }, "No memory");
         require(!pass.enabled(), "A refusal leaves the culler off");
     }
-    pass.create(card, scene, cull::ROOT_ID, true);
-    require(pass.enabled() && pass.argumentBytes() == 70 * 24 && card.world->items.at(pass.arguments()->id).bytes == 70 * 24 && card.alive() == 3,
+    pass.create(card, scene, cull::ROOT_ID, {});
+    require(pass.enabled() && !*pass.reason() && pass.argumentBytes() == 70 * 24 && card.world->items.at(pass.arguments()->id).bytes == 70 * 24 && card.alive() == 3,
             "Three buffers, one of them with an ID beside the counts of each draw");
 
     const auto frame = [&](std::span<const unsigned> opaque, int upload, bool lost = false) {

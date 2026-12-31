@@ -50,5 +50,8 @@ void Device::present(const Hud& hud, glm::vec4 clear) {
 DisplayStats Device::displayStats() const {
     return impl_->stats();
 }
+std::string Device::cullingReason() const {
+    return impl_->cullingReason();
+}
 
 } // namespace engine::gpu

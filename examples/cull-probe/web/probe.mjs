@@ -57,7 +57,7 @@ async function run() {
   // The renderer reports every fallback on stderr. Compare that with the route the host computed.
   let hostNotice = false;
   const printErr = (text) => {
-    if (text.includes('on the host')) hostNotice = true;
+    if (text.includes('The processor culls')) hostNotice = true;
     console.warn(text);
   };
   const probe = await create({ canvas: view, preinitializedWebGPUDevice: device, printErr });

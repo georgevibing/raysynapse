@@ -33,6 +33,7 @@ EMSCRIPTEN_KEEPALIVE int probe_init(unsigned width, unsigned height, int runs) {
         const auto gpu = wgpu::Device::Acquire(emscripten_webgpu_get_device());
         if (!gpu)
             throw std::runtime_error("Provide a WebGPU device");
+        CullProbe::startEmpty(config);
         probe = std::make_unique<CullProbe>(config, runs != 0, engine::webgpu::CullPass::supported(gpu));
     });
 }

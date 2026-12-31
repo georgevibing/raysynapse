@@ -46,7 +46,7 @@
   },
   "engine/device/d3d12/device.cpp": {
     "ForwardAdapter::blacken": "ClearRenderTargetView",
-    "ForwardAdapter::culls": "CreateCommandSignature",
+    "ForwardAdapter::createCounted": "CreateCommandSignature",
     "ForwardAdapter::open": "Reset*2",
     "ForwardAdapter::pass": "ClearDepthStencilView ClearRenderTargetView OMSetRenderTargets SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootShaderResourceView SetGraphicsRootSignature",
     "ForwardAdapter::replace": "CreateDepthStencilView CreateRenderTargetView CreateShaderResourceView*2",
@@ -528,7 +528,7 @@
     "engine_gpu_brief": "GPUPipelineError ref.popErrorScope*2"
   },
   "engine/device/webgpu/cull.cpp": {
-    "CullPass::available": "GetLimits"
+    "CullPass::limits": "GetLimits"
   },
   "engine/device/webgpu/cull.hpp": {
     "CullPass::supported": "HasFeature"

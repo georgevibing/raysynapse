@@ -6,6 +6,7 @@
 #include "../../render/console.hpp"
 #include <array>
 #include <optional>
+#include <string>
 
 namespace engine::gpu::passes {
 
@@ -84,12 +85,11 @@ template<rhi::EffectDevice Gpu>
 class CullPass {
   public:
     // `ids` says how a draw learns its number: cull::ROOT_ID or cull::FIRST_INSTANCE_ID. Where the graphics card cannot do
-    // this, the processor makes the same choice.
-    void create(Gpu& gpu, const render::Scene& from, std::uint32_t ids, bool available) {
+    // this, or has nothing to do, the processor makes the same choice.
+    void create(Gpu& gpu, const render::Scene& from, std::uint32_t ids, const cull::Limits& limits) {
         const auto draws = from.draws.size();
-        if (available) {
-            if (!draws || draws > cull::MAX_COMMANDS)
-                throw std::invalid_argument("Invalid culling allocation");
+        const char* const why = cull::obstacle(draws, limits);
+        if (!why) {
             room = {draws * sizeof(cull::Bounds), draws * sizeof(cull::Command), draws * stride(ids)};
             bounds = gpu.buffer({.bytes = room.bounds, .label = "Cull bounds"});
             commands = gpu.buffer({.bytes = room.commands, .label = "Cull commands", .written = true});
@@ -97,12 +97,16 @@ class CullPass {
             program = gpu.kernel({.file = "cull", .entry = "cullMain", .label = "Cull", .slots = cullSlots, .constantBytes = constantBytes});
             tables.create(gpu, 1, 1, cullSlots, constantBytes);
         }
-        layout = ids, scene = &from;
+        if (why && draws)
+            render::writeLog(render::LogLevel::warning, "Culling", std::string("The processor culls. ") + why);
+        layout = ids, scene = &from, obstacle = why ? why : "";
     }
     [[nodiscard]] static constexpr unsigned stride(std::uint32_t ids) {
         return ids == cull::ROOT_ID ? sizeof(cull::RootIndexed) : sizeof(cull::Indexed);
     }
     [[nodiscard]] bool enabled() const { return scene != nullptr; }
+    // Why the processor chooses. Empty where the graphics card does.
+    [[nodiscard]] const char* reason() const { return obstacle; }
     // What the draws take their counts from. Null where the processor chooses.
     [[nodiscard]] const typename Gpu::Buffer* arguments() const { return counts ? &*counts : nullptr; }
     [[nodiscard]] std::uint64_t argumentBytes() const { return room.arguments; }
@@ -155,6 +159,7 @@ class CullPass {
     std::uint64_t sent = 0, next = 0; // Revisions of the bounds: in the last frame that was sent, and in this one.
     std::uint32_t layout = 0;
     const render::Scene* scene = nullptr;
+    const char* obstacle = "";
 };
 
 } // namespace engine::gpu::passes

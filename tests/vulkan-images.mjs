@@ -88,6 +88,7 @@ function forward(folder, load) {
   const empty = load('forward-off');
   toggled([first, empty, load('forward-again')], [88, 96, 128, 160], 40);
   for (const [x, y] of [[192, 128], [100, 120], [380, 250]]) checkPixel(empty, x, y, [6, 9, 13, 255], 'no camera');
+  for (const name of ['empty', 'empty-culled']) compare(empty, load(name), 0); // A scene without draws, on both ways to cull.
   // The card at the lower right is missing only while the graphics card tests its box.
   const culled = load('cull-on'), all = load('cull-off');
   toggled([culled, all, load('cull-again')], [292, 216, 322, 244], 40);

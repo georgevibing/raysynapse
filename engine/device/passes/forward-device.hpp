@@ -43,7 +43,7 @@ class Frames {
 
     Frames(render::Scene& scene, const Config& config) : adapter(scene, config), effects(adapter.effects()), hint(config.offscreenClear) {
         if (config.gpuCulling) {
-            culling.create(effects, scene, Adapter::numbering, adapter.culls(scene.draws.size()));
+            culling.create(effects, scene, Adapter::numbering, adapter.cullLimits());
             if (culling.arguments())
                 display.bindArguments(arguments().object, culling.argumentBytes(), culling.stride(Adapter::numbering));
         }
@@ -152,6 +152,7 @@ class Frames {
         return display.stats();
     }
     [[nodiscard]] bool canCapture() const { return display.canCapture(); }
+    [[nodiscard]] const char* cullingReason() const { return culling.reason(); }
 
   private:
     [[nodiscard]] Commands arguments() const {
