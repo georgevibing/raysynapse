@@ -176,7 +176,8 @@ void lamps(const gpu::Config& config, const fs::path& output, bool shown) {
     render::Scene scene;
     scene.materials = {{.name = "light", .base = {.8f, .8f, .8f, 1}, .unlit = true},
                        {.name = "dark", .base = {.05f, .1f, .3f, 1}, .unlit = true},
-                       {.name = "lamp", .base = {0, 0, 0, 1}, .emissive = glm::vec3(1e-3f)}};
+                       {.name = "lamp", .base = {0, 0, 0, 1}, .emissive = glm::vec3(1e-3f)},
+                       {.name = "shaded lamp", .base = {0, 0, 0, 1}, .emissive = glm::vec3(1e-3f), .shader = 0, .parameters = {5, 0, 0, 0}}};
     scene.nodes = {{"wall"}};
     for (const unsigned odd : {0u, 1u}) {
         const auto first = unsigned(scene.indices.size());
@@ -193,7 +194,7 @@ void lamps(const gpu::Config& config, const fs::path& output, bool shown) {
     for (unsigned lamp = 0; lamp < Lamps::columns * Lamps::rows; ++lamp) {
         scene.nodes.push_back({"lamp", -1, glm::translate(glm::mat4(1), Lamps::centre(lamp))});
         scene.nodes.back().visible = shown;
-        scene.draws.push_back({lamp + 1, 2, first, unsigned(ball.indices.size()), glm::vec3(-Lamps::radius), glm::vec3(Lamps::radius)});
+        scene.draws.push_back({lamp + 1, 2 + lamp % 2, first, unsigned(ball.indices.size()), glm::vec3(-Lamps::radius), glm::vec3(Lamps::radius)});
     }
     scene.updateWorld();
     const Lamps policy;
@@ -203,6 +204,7 @@ void lamps(const gpu::Config& config, const fs::path& output, bool shown) {
                             .reversedDepth = true,
                             .virtualGeometry = 0,
                             .occlusionCulling = false,
+                            .shaders = {"fsr_window"},
                             .upscale = request});
     Capture shot{.pipeline = pipeline, .output = output, .view = gpu::test::camera(config), .policy = policy};
     const auto name = shown ? "lamps" : "lamps-away";

@@ -1616,7 +1616,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             const auto counted = needed(of);
             const bool lobed = of.surface.lobes != pr::Lobes::none, stock = of.surface == pr::Surface{};
             // A program with the same shaders waits for this one, so that the browser compiles them once.
-            const auto after = [&](Look other) { return &into.find(other)->whole[counted[0] ? 0 : 1]; };
+            const auto after = [&](Look other) { return &into.find(other, of.surface)->whole[counted[0] ? 0 : 1]; };
             // An upscaler asks ahead for its form of what the scene draws. The others come when a frame needs them.
             setUpscalePrewarm(of.look != Look::joint && of.look != Look::cutSamples && (!lobed || (of.surface.lobes == pr::Lobes::packed) == pack));
             webgpu::LookPrograms made;
@@ -1626,8 +1626,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 made.whole = made.brief.emplace(versions(program, counted, after(Look::whole))).whole();
             else if (of.look == Look::behind) // Without a whole one. Until it is there the surface draws together with its depth.
                 made.brief.emplace(versions(program));
-            else if (of.look == Look::depth && !stock)
-                made.whole = asleep(program);
+            else if (!stock && (of.look == Look::depth || (of.look == Look::emitter && !onlyCounted)))
+                made.whole = asleep(program); // Few games have a lamp of filterEmissiveSphere with a shader of their own.
             else
                 made.whole = pipelines(program, counted, of.look == Look::emitter ? after(Look::blended) : nullptr);
             if (of.look == Look::skin)
@@ -2431,6 +2431,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                 case Look::depth:
                                 case Look::cutDepth: // Those of a host shader wait for the first frame that wants them.
                                     return {program.host < 0 || available(of->whole, sidesOf(run)) ? &of->whole : nullptr};
+                                case Look::emitter: // Blended while it compiles or where the driver refuses it. That has the same light, but
+                                                    // the history behind it can linger.
+                                    return {available(of->whole, sidesOf(run)) ? &of->whole : nullptr, with};
                                 case Look::whole: {
                                     // While the depth of a run and what shades behind it are on their way, a shorter version of this
                                     // one would compile in vain.

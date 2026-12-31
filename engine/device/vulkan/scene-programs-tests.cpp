@@ -24,7 +24,7 @@ struct Fixture {
     Fixture() {
         quality.photometric = quality.reversedDepth = true;
         quality.shadowPages = 1024;
-        settings.traits = {.points = pr::Points::parts, .setsDepth = true, .holes = true, .hostEmitters = true};
+        settings.traits = {.points = pr::Points::parts, .setsDepth = true, .holes = true, .lobedEmitters = true};
     }
     [[nodiscard]] pr::Program entry(Look look, pr::Version version = {}) const {
         for (auto& one : pr::list(settings, [](const std::string&) { return false; }))

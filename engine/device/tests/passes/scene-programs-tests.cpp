@@ -105,6 +105,14 @@ void depthCanGoFirstInsideTheCamera() {
     require(find(all, Look::depth, {0}) && !find(all, Look::cutDepth, {0}) && find(all, Look::behind, {0}), "A host shader that never discards needs no depth of its own");
     require(!find(all, Look::depth, {1}), "A host shader without a note can discard");
     require(!find(all, Look::depth, {2}) && !find(all, Look::behind, {2}), "Layered ground draws once");
+    f.quality.photometric = f.quality.lobes = true;
+    for (const bool lobed : {false, true}) {
+        f.traits.lobedEmitters = lobed;
+        all = f.list();
+        require(find(all, Look::emitter, {0}) && find(all, Look::emitter, {0})->pixel == find(all, Look::blended, {0})->pixel, "A lamp loses the light that its shader gives it");
+        require(bool(find(all, Look::emitter, {-1, pr::Lobes::separate})) == lobed, "Lobes add nothing to a lamp");
+    }
+    f.traits.lobedEmitters = f.quality.lobes = false;
     f.quality.sceneSamples = 4;
     require(find(f.list(), Look::depth) && !find(f.list(), Look::cutDepth), "With samples a cut-out draws once");
     f.depth = false;
@@ -213,7 +221,7 @@ void aTableFindsWhatWasMade() {
 void anAdapterHasItsOwnPrograms() {
     Fixture f;
     f.quality.diffuseGrid = true;
-    f.traits = {.points = pr::Points::parts, .setsDepth = true, .holes = true, .hostEmitters = true};
+    f.traits = {.points = pr::Points::parts, .setsDepth = true, .holes = true, .lobedEmitters = true};
     auto all = f.list();
     const auto &whole = *find(all, Look::whole), &front = *find(all, Look::whole, {}, {.points = true});
     require(front.pixel == whole.pixel && front.state == whole.state, "Without the search for probes it is the same file and state");

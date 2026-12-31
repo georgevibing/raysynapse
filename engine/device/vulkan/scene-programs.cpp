@@ -16,7 +16,7 @@ std::vector<pr::Program> sceneProgramList(const Context& context, const std::fil
                        .points = pr::Points::parts,
                        .setsDepth = true,
                        .holes = true,
-                       .hostEmitters = true,
+                       .lobedEmitters = true,
                        .splitBlend = !context.features.independentBlend};
     return pr::list(settings, [&](const std::string& name) { return std::filesystem::exists(shaders / (name.ends_with(".txt") ? name : name + ".spv")); });
 }

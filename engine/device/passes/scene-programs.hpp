@@ -105,7 +105,7 @@ struct Traits {
     bool wholeAir = false;      // One camera program for every kind of air, and a number says which. See parts().
     bool setsDepth = false;     // Commands say whether depth is written. So a whole program also draws behind its own depth.
     bool holes = false;         // The depth of a host shader that discards can go first too, with its holes.
-    bool hostEmitters = false;  // Look::emitter for host shaders and lobes too.
+    bool lobedEmitters = false; // Look::emitter for lobes too. Elsewhere the program of the shader without them draws it.
     bool splitBlend = false;    // All targets of a pass blend alike, so a blended surface draws one of them at a time.
     bool thinScaled = false;    // Look::thin for an upscaler.
 };

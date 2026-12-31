@@ -238,7 +238,7 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
         if (after && !of.traits.setsDepth)
             add(Look::behind, s);
         add(Look::blended, s);
-        if (emitters && of.traits.hostEmitters)
+        if (emitters && (s.lobes == Lobes::none || of.traits.lobedEmitters))
             add(Look::emitter, s);
         if (q.layerInspection)
             add(Look::layers, s);

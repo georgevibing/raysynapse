@@ -107,13 +107,13 @@ const Pipeline& ScenePrograms::layer(Context& context, const std::filesystem::pa
     if (made)
         return made;
     const auto& [entry, pixel, scaled] = set.later.value();
-    const Pipeline* const full = set.fuller ? std::addressof(layer(context, directory, *set.fuller, side)) : nullptr;
+    const Pipeline* const full = !set.fuller ? nullptr
+                                                 : std::addressof(set.fuller->later ? layer(context, directory, *set.fuller, side) : set.fuller->list[side]);
     const Shader vertex(directory / (entry.vertex + ".dxil"));
     std::vector<D3D12_INPUT_ELEMENT_DESC> inputs;
-    const auto desc = describe(*root.Get(), entry, vertex, pixel.get(), side != 0, inputs);
-    made = build(context, desc);
-    if (!scaled.empty()) {
-        upscaleCameras->remember(made, desc, directory / (scaled + ".dxil"));
+    made = build(context, describe(*root.Get(), entry, vertex, pixel.get(), side != 0, inputs));
+    if (scaled) {
+        upscaleCameras->remember(made, describe(*root.Get(), *scaled, vertex, nullptr, side != 0, inputs), directory / (scaled->pixel + ".dxil"));
         if (full)
             upscaleCameras->fallback(made, *full);
     }
@@ -144,11 +144,13 @@ void ScenePrograms::create(Context& context, const std::filesystem::path& direct
         auto& set = table->at(program);
         ahead |= program.look == Look::depth;
         const bool scaled = program.version.scaled;
-        if (program.version.corners == pr::Corners::clusterLayer) {
+        // Few games have a lamp of filterEmissiveSphere with a shader of their own.
+        const bool rare = program.look == Look::emitter && program.surface.shader >= 0;
+        if (rare || program.version.corners == pr::Corners::clusterLayer) {
             if (scaled)
-                set.later->scaled = program.pixel;
+                set.later->scaled = program;
             else
-                set.later.emplace(program, load(program.pixel), std::string());
+                set.later.emplace(program, load(program.pixel), std::nullopt);
             continue;
         }
         const auto vertex = load(program.vertex);
@@ -163,7 +165,10 @@ void ScenePrograms::create(Context& context, const std::filesystem::path& direct
                 sides[side] = build(context, desc);
         }
     }
-    if (upscaleCameras)
+    if (upscaleCameras) {
+        for (int i = 0; i < int(quality.shaders.size()); ++i)
+            if (auto* const lamp = table->find(Look::emitter, {i}))
+                lamp->fuller = table->find(Look::blended, {i});
         for (const auto look : {Look::whole, Look::behind})
             if (auto* const brief = table->find(look, {}, {.bare = true})) {
                 brief->fuller = table->find(look);
@@ -173,6 +178,7 @@ void ScenePrograms::create(Context& context, const std::filesystem::path& direct
                         upscaleCameras->fallback(brief->clusters[side], brief->fuller->clusters[side]);
                 }
             }
+    }
     programs = table;
     routes = quality.shaders.size() * (quality.lobes ? 2 : 1) + (quality.lobes ? 1 : 0);
 }

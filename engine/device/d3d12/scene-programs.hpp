@@ -13,11 +13,11 @@ class ScenePrograms {
     struct Set {
         Sides list, clusters;
 
-        // The clusters in colours. Nothing asks for them in a game, so they are made at their first draw.
+        // What hardly any game draws, so it is made at its first draw: the clusters in colours, and the lamp of a host shader.
         struct Later {
             passes::programs::Program entry;
             std::shared_ptr<const Shader> pixel;
-            std::string scaled; // The file of the pixel program for an upscaler, or empty.
+            std::optional<passes::programs::Program> scaled; // For an upscaler.
         };
         std::optional<Later> later;
         mutable Sides layers;
@@ -30,7 +30,7 @@ class ScenePrograms {
     };
 
     void create(Context& context, const std::filesystem::path& directory, const ComPtr<ID3D12RootSignature>& signature, const passes::programs::Settings& settings);
-    // The clusters of a set in colours, made now if this is their first draw. The set has a `later`.
+    // A program of Set::later, made now if this is its first draw.
     const Pipeline& layer(Context& context, const std::filesystem::path& directory, const Set& set, size_t side) const;
 
     ComPtr<ID3D12RootSignature> root;

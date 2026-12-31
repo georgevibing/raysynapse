@@ -2257,7 +2257,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
             const auto& [set, words] = programs;
             const size_t side = geometry.twoSided.at(material) ? 1 : 0;
             const bool layer = collected && clusterView && set->later;
-            const auto& program = layer ? states.layer(context, shaderDirectory, *set, side) : (collected ? set->clusters : set->list)[side];
+            const auto& made = (collected ? set->clusters : set->list)[side];
+            const auto& program = layer || !made ? states.layer(context, shaderDirectory, *set, side) : made;
             const bool ground = !plain && terrainHost >= 0 && scene.materials[material].shader == terrainHost;
             bound = {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), {words.cutDone, words.points | (layer ? 2u : 0u)}},
                      {bindings.at(geometry.materialOffset[material]), ground ? bindings.at(terrainLayers.first(material)) : beside}};
