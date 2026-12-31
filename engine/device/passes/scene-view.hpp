@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "../rhi/scene.hpp"
+#include "material.hpp"
+#include "scene-draws.hpp"
+#include <concepts>
+
+// What the steps that draw the scene ask of an adapter. Each adapter has one type of this shape: the scene as one view of
+// a frame draws it. It knows the images, the constants, the tables and the programs. A step knows what draws where, in
+// which order and with what look. It lasts for one recording on one list of commands. A step can draw a part of what it
+// has into one view and the rest into another, so an adapter decides how many threads record.
+namespace engine::gpu::passes::scene {
+using Draws = std::span<const unsigned>;
+
+template<class View>
+concept OpensPlaces = rhi::DrawRecorder<typename View::Recorder> && requires(View& view, const rhi::Opening& opening) {
+    // One place is open at a time. Whatever the programs of this place read is then bound, but for the materials.
+    { view.open(opening) } -> std::same_as<typename View::Recorder&>;
+    view.close();
+};
+
+template<class View>
+concept HasPrograms = requires(View& view, rhi::Look look, const material::Program& shader, Draws run, const typename View::Programs& programs,
+                               unsigned number, bool gathered, rhi::Surface<typename View::Recorder>& surface) {
+    // Those of a run of draws, once for each list. Null where the shader has none for this look, or none yet: a browser
+    // still compiles it, and to ask is what starts the compiler. So ask only for what is going to draw. The version for
+    // this frame is up to the view.
+    { view.programs(look, shader, run) } -> std::same_as<const typename View::Programs*>;
+    // Fills an empty surface for material `number`, at each change of the material. It must not search or allocate.
+    view.surface(programs, number, gathered, surface);
+};
+
+template<class View>
+concept SceneView = OpensPlaces<View> && HasPrograms<View> && requires(View& view) {
+    // The triangles of this view, its object test and its collected ones. They change between the steps.
+    { view.draws() } -> std::same_as<SceneDraws>;
+};
+
+// How a list falls into runs of one shader.
+struct Shaders {
+    const render::Scene& scene;
+    bool apart;               // View::Programs are those of one shader. Others hold all of them, and a list stays whole.
+    detail::LobeRoute lobes;  // Which materials keep their lobes in this step.
+
+    template<class Emit>
+    void runs(Draws ids, Emit&& emit) const {
+        detail::splitShaders(ids, scene, apart, lobes, [&](Draws run, int shader) {
+            emit(run, material::Program{shader, lobes.host(shader), lobes.lobed(shader)});
+        });
+    }
+};
+
+// Draws a run with one look. False where nothing drew because it has no program for that.
+template<SceneView View>
+bool draw(View& view, typename View::Recorder& to, rhi::Look look, const material::Program& shader, Draws run, FrameStats::Pass* counts = nullptr) {
+    const auto* const programs = view.programs(look, shader, run);
+    if (!programs)
+        return false;
+    auto list = view.draws();
+    list.counts = counts;
+    record(to, list, run, [&](unsigned number, bool gathered, auto& surface) { view.surface(*programs, number, gathered, surface); });
+    return true;
+}
+
+} // namespace engine::gpu::passes::scene

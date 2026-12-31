@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "types.hpp"
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <string_view>
 
 // What the steps that draw the scene say to an adapter: how a surface shall look, and where it draws.
@@ -58,6 +58,20 @@ enum class Place : std::uint8_t {
     foreground, // Colour, motion and depth in the size of the display.
     sun,        // The reflective shadow map.
     layer       // One layer of the shadow pages.
+};
+
+// What becomes of the content of an image around a pass.
+struct Keep {
+    bool before = false; // The pass goes on with what is there. Otherwise it clears the image.
+    bool after = true;   // A later step reads what the pass leaves. Otherwise nobody does, and an adapter can drop it.
+};
+// How a pass at a place starts and ends.
+struct Opening {
+    const char* label;   // A literal, for the times of the passes and the report on a lost device.
+    Place place;
+    Extent size{};       // What the draws cover, from the upper left corner. Zero is all of the place.
+    unsigned layer = 0;  // Of the shadow pages.
+    Keep colour{}, depth{};
 };
 
 } // namespace engine::gpu::rhi
