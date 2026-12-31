@@ -324,7 +324,7 @@ void lightBuffer() {
     require(lights.reserve(gpu, 2ull * room) && lights.bytes() == 2ull * room && lights.buffer().id != before && gpu.alive() == 2, "No room for a larger view");
     const auto grown = [&] {
         const auto all = draw(gpu, lights);
-        return all.size() == 2 && all[0].kernel == "zero" && takes(all[1].pieces[0], 0, before, room) && puts(all[1].pieces[1], 0, words.first(4)) &&
+        return !gpu.waits && all.size() == 2 && all[0].kernel == "zero" && takes(all[1].pieces[0], 0, before, room) && puts(all[1].pieces[1], 0, words.first(4)) &&
                all[1].writes == std::vector{lights.buffer().id};
     };
     require(grown(), "The probes are lost when the buffer grows");
@@ -335,18 +335,31 @@ void lightBuffer() {
     for (unsigned i = 0; i < Recorded::flights; ++i)
         lights.submitted(gpu), gpu.next();
     require(gpu.alive() == 1 && gpu.bytes() == 2ull * room, "The old buffer stays");
-    // Two views ask in turn before the frame begins.
+    // Two views ask in turn before the frame begins. What the first one got is gone before the second one asks.
+    gpu.world->memory = 6ull * room;
     require(lights.reserve(gpu, 3ull * room) && lights.reserve(gpu, 4ull * room) && gpu.alive() == 2, "A buffer that no frame used stays");
-    // Without memory the old one stays, with all that it holds.
+    gpu.world->memory = UINT64_MAX;
+    (void)draw(gpu, lights), lights.submitted(gpu), gpu.next();
+    // Growth in one frame after another waits for none of them. Each buffer stays for the frames that use it.
+    for (unsigned i = 0; i < 2 * Recorded::flights; ++i) {
+        require(lights.reserve(gpu, (5ull + i) * room), "No room for a view that is larger again");
+        (void)draw(gpu, lights), lights.submitted(gpu), gpu.next();
+        require(!gpu.waits && gpu.alive() <= long(Recorded::flights) + 1, "Growth waits, or keeps more than the frames in flight need");
+    }
+    // A full card has room for the old one and the new one alone. What earlier frames read has to go first.
+    const auto last = lights.bytes();
+    gpu.world->memory = 2 * last + room;
+    require(lights.reserve(gpu, last + room) && gpu.waits == 1 && gpu.alive() == 2, "A buffer that an earlier frame gave up stayed in the way");
+    (void)draw(gpu, lights), lights.submitted(gpu), gpu.next();
+    // Without room for both the old one stays, with all that it holds.
     const auto held = [&] {
         const auto all = draw(gpu, lights);
         lights.submitted(gpu), gpu.next();
         return all.size() == 1 && all[0].kernel == "load";
     };
-    (void)draw(gpu, lights), lights.submitted(gpu), gpu.next();
-    gpu.refuse = 1;
-    reject<std::runtime_error>("Allocation failed", [&] { (void)lights.reserve(gpu, 5ull * room); });
-    require(lights.bytes() == 4ull * room && held(), "A buffer that did not fit took the old one with it");
+    gpu.world->memory = 2 * last;
+    reject<std::runtime_error>("Allocation failed", [&] { (void)lights.reserve(gpu, last + 2 * room); });
+    require(lights.bytes() == last + room && held(), "A buffer that did not fit took the old one with it");
     reject<std::length_error>("Light upload exceeds buffer capacity", [&] {
         Recorded::Recorder recorder(gpu);
         lights.record(gpu, recorder, packet, room - 4, {});

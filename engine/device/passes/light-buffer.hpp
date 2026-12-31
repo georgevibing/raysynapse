@@ -30,13 +30,12 @@ class LightBuffer {
     [[nodiscard]] const typename Gpu::Buffer& buffer() const { return wanted ? next : live; }
 
     // Room for what the largest view so far keeps there, before the frame records anything. Says whether the buffer is another
-    // one now. Without memory it throws and keeps the old one.
+    // one now. Nothing waits for it: the frame takes the content over, and earlier ones go on with the old one. Without memory
+    // for both it throws and keeps the old one.
     bool reserve(Gpu& gpu, std::uint64_t size) {
         if (size <= bytes())
             return false;
         next = {}, wanted = 0;
-        if (held)
-            gpu.idle();
         next = gpu.buffer({.bytes = size, .label = "Lights and bounce light", .zeroed = true});
         wanted = size;
         return true;
