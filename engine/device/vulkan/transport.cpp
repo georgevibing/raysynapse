@@ -13,6 +13,7 @@
 #include "ray-transport.hpp"
 #include "capture.hpp"
 #include "clusters.hpp"
+#include "effects.hpp"
 #include "pages.hpp"
 #include "visibility.hpp"
 #include "thin.hpp"
@@ -74,6 +75,7 @@ struct Pipeline::Impl {
     Quality quality;
     vk::ThinGeometry thin;
     std::string cullingFallback, clusterFallback;
+    vk::EffectContext effects{context, config.shaderDirectory}; // For what is written once for every graphics API.
     std::unique_ptr<vk::ClusterPass> picks;
     std::vector<uint8_t> moving;
     // The host may release its environment at constructor return. Keep the two
@@ -190,7 +192,7 @@ struct Pipeline::Impl {
         modes = hudModes(geometry->textures);
         if (quality.shadowPages)
             pages = std::make_unique<vk::Pages>(context, config, quality, *geometry);
-        passes = std::make_unique<vk::TransportPasses>(context, config, quality, *geometry, thin, pages.get(),
+        passes = std::make_unique<vk::TransportPasses>(context, effects, config, quality, *geometry, thin, pages.get(),
                                                        trace.get());
     }
 
@@ -335,7 +337,7 @@ bool Pipeline::switchRaster(bool) try { // Every try waits for the queue.
         q.shadowResolution = spareRaster->shadowResolution;
         q.sceneSamples = spareRaster->sceneSamples;
         q.alternateRaster = activeRaster;
-        auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->config, q, *impl_->geometry,
+        auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->config, q, *impl_->geometry,
                                                           impl_->thin, impl_->pages.get());
         next->configureOutput(impl_->display);
         next->configureViews(activeViews);
@@ -507,6 +509,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
             .hasLastPass = directView && effects.lastPass != nullptr,
             .openSkyEnabled = effects.openSky.enabled(),
             .rayShadowsEnabled = effects.rayShadows.enabled});
+    impl_->effects.begin(flightPlan.flight);
     auto exposed = light;
     exposed.exposure = impl_->passes->beginExposure(slot, light.exposure, packet.hostCut, effects);
     auto view = impl_->passes->viewState(slot, packet.temporal, enlarged);

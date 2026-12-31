@@ -378,14 +378,14 @@ struct TransportPasses::State {
             geometry.updateBindings(ctx, monitors, dirty, views);
         }
     } feeds;
-    std::optional<EffectContext> effectContext; // For what is written once for every graphics API.
-    EffectContext& shared() { return effectContext ? *effectContext : effectContext.emplace(context, directory); }
+    EffectContext* effectContext; // For what is written once for every graphics API.
+    EffectContext& shared() { return *effectContext; }
     std::unique_ptr<OutputPass> mapping;
     std::unique_ptr<HudPass> hud, mappedHud, overlayHud;
 
-    State(Context& ctx, const Config& config, const Quality& quality, const Geometry& geometry,
+    State(Context& ctx, EffectContext& effects, const Config& config, const Quality& quality, const Geometry& geometry,
           ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
-        : context(ctx), pages(shadows), trace(tracing), directory(config.shaderDirectory),
+        : context(ctx), effectContext(&effects), pages(shadows), trace(tracing), directory(config.shaderDirectory),
           samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
           lit(quality.photometric), reversed(quality.reversedDepth), split(!ctx.features.independentBlend),
           wrap(sampler(ctx.device, VK_SAMPLER_ADDRESS_MODE_REPEAT,
@@ -895,10 +895,10 @@ struct TransportPasses::State {
     }
 };
 
-TransportPasses::TransportPasses(Context& context, const Config& config, const Quality& quality,
+TransportPasses::TransportPasses(Context& context, EffectContext& effects, const Config& config, const Quality& quality,
                                  const Geometry& geometry, ThinGeometry& thin, Pages* pages,
                                  RayTransport* trace)
-    : state(std::make_unique<State>(context, config, quality, geometry, thin, pages, trace)) {
+    : state(std::make_unique<State>(context, effects, config, quality, geometry, thin, pages, trace)) {
     resize({config.width, config.height});
 }
 
@@ -1496,8 +1496,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                              const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
     auto& p = *state;
     const unsigned flight = flightPlan.flight;
-    if (p.effectContext)
-        p.effectContext->begin(flight);
     const auto lightSet = p.lightSets[flight];
     const auto sceneSet = p.sceneSets[flight];
     auto& activeInstances = flight ? p.extraInstances : geometry.instances;
