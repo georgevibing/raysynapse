@@ -4581,6 +4581,7 @@ upscaling::Choice Pipeline::prepareUpscale(unsigned target, upscaling::PlanInput
             }
             if (p.focus.ready())
                 p.focus.forget(slot);
+            p.outlines.forget(slot);
         }
         void edited(bool) override {
             view.clipPlanes = {};

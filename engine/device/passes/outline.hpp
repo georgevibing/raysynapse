@@ -91,6 +91,9 @@ class OutlinePass {
         tables.release(view);
         views.at(view).reset();
     }
+    // The owner of the scene that a view read gives it up and keeps it until submitted work is over. Every frame in flight
+    // has its own tables, so nothing waits.
+    void forget(unsigned view) { tables.release(view); }
 
     // `motion` is that of detail::PageFrame. `scene` is the resolved history of this frame. `white` is that of an HDR
     // window, or zero. `bind` gets the open marks and the constants that the page programs read there, and `emit` then

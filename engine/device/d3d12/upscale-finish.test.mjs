@@ -107,7 +107,7 @@ function borrowedInputs(text, drawing, focusPass) {
     assert.match(text, /view.foreground && !view.foreground->sharp && p.context.finished\(view.foreground->lastUse\)/);
     assert.ok(!/view.foreground[^;]+p.viewFence\(slot\)/.test(text), 'fallback submissions cannot advance the foreground retirement fence');
     assert.match(text, /view.foreground->color.Reset\(\); view.foreground->motion.Reset\(\); view.foreground->sharp.Reset\(\);/);
-    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*\}\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);/);
+    assert.match(text, /void releaseUpscaleInputs\(\) \{[^}]*\}\s*if \(p.focus.ready\(\)\)\s*p.focus.forget\(slot\);\s*p.outlines.forget\(slot\);/);
     const releases = [...text.matchAll(/view.part->release\(\);/g)];
     assert.equal(releases.length, 2);
     for (const release of releases)
@@ -122,7 +122,8 @@ test('native borrowed finish inputs release with the provider and retire descrip
     borrowedInputs(prepare, record, focus);
     assert.throws(() => borrowedInputs(prepare, record.replace('flightImports.submitted(slot.serial);', ''), focus));
     assert.throws(() => borrowedInputs(prepare.replaceAll('view.foreground->lastUse', 'p.viewFence(slot)'), record, focus));
-    assert.throws(() => borrowedInputs(prepare.replace('p.focus.forget(slot);', ''), record, focus));
+    for (const effect of ['focus', 'outlines'])
+        assert.throws(() => borrowedInputs(prepare.replace(`p.${effect}.forget(slot);`, ''), record, focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('submittedScene();', ''), focus));
     assert.throws(() => borrowedInputs(prepare, record.replaceAll('occlusion.submitted(outputSlot, occluder);', ''), focus));
 });

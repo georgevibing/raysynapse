@@ -242,6 +242,12 @@ void outlineEffect() {
     gpu.next();
     require(show(0, -2, 0)[1].reads[3] == -2 && gpu.fills == steady && gpu.alive() == alive && !gpu.waits, "A steady view makes something or waits");
 
+    // A view that gives up its scene binds everything once more, without a wait for submitted work.
+    outlines.forget(0);
+    gpu.next();
+    require(show(0, -2, 0)[1].reads[3] == -2 && gpu.fills == steady + 3 && gpu.alive() == alive && !gpu.waits,
+            "A view held on to a scene that it gave up");
+
     // HDR has a program of its own, and its white reaches the constants of that frame.
     gpu.next();
     const auto bright = show(1, -1, 2.5f);
