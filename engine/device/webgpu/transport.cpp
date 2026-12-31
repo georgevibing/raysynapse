@@ -1,3 +1,4 @@
+#include "../passes/depth-pyramid.hpp"
 #include "../passes/reflection.hpp"
 #include "../passes/submission.hpp"
 #include "../transport.hpp"
@@ -33,7 +34,6 @@
 #include "../../render/atmosphere.hpp"
 #include "bend.hpp"
 #include "clusters.hpp"
-#include "depth-pyramid.hpp"
 #include "depth-shaders.hpp"
 #include "field-copies.hpp"
 #include "submission-check.hpp"
@@ -119,7 +119,7 @@ struct Pipeline::Impl final : MapScene {
     webgpu::ClusterPass picks;
     std::unique_ptr<clusters::Constants> clusterFrame;
     // The depth that both of them test against, and Quality::occlusionCulling.
-    webgpu::DepthPyramid farthest;
+    passes::visibility::DepthPyramid<webgpu::EffectContext> farthest;
     webgpu::HiddenPass hiding;
     passes::visibility::Writer visibilityWriter;
     static constexpr passes::selection::Walk<wgpu::ComputePipeline> clusterWalk{};
@@ -129,21 +129,26 @@ struct Pipeline::Impl final : MapScene {
     bool clustersAwake = false, clustersReady = false;
     void createFarthest(bool later) {
         if (!farthest.ready())
-            farthest.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, depthSamples[0], depthSamples[1], later);
+            for (const unsigned samples : {1u, 4u})
+                if (depthSamples[samples == 4])
+                    farthest.add(shared(), webgpu::OutputPass::SLOTS, samples, later);
     }
     // Called before activating another prepared raster profile. The optional
     // path starts with programs for the active sample count alone; an off edit
     // asks for the other kernels here, while its last picture remains visible.
     bool prepareRasterAuxiliary(unsigned samples) {
-        const auto load = [&](const char* name) { return shader(shaderDirectory, name); };
         depthSamples[samples == 4] = true;
-        const bool depthReady = !farthest.ready() || farthest.add(load, samples, !repeatable);
+        if (farthest.ready())
+            farthest.add(shared(), webgpu::OutputPass::SLOTS, samples, !repeatable);
         if ((auxiliaryProbes || auxiliaryOcclusion) && !lightPoints.ready(samples))
             lightPoints.add(shared(), webgpu::OutputPass::SLOTS, samples, auxiliaryProbes, auxiliaryOcclusion);
         if (auxiliaryContacts && !contacts.ready(samples))
             contacts.add(shared(), webgpu::OutputPass::SLOTS, samples);
-        return depthReady;
+        return !farthest.ready() || farthest.state(shared(), samples) == rhi::Compiled::ready;
     }
+    // Whether the pyramid has its programs for the samples of the camera.
+    bool pyramidReady() { return farthest.state(shared(), camera.samples) == rhi::Compiled::ready; }
+    static webgpu::Fit answer(rhi::Fit fit) { return webgpu::Fit(fit); }
     void createPicks(bool later) {
         createFarthest(later);
         picks.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, later);
@@ -171,7 +176,7 @@ struct Pipeline::Impl final : MapScene {
     }
     // Why Quality::occlusionCulling cannot draw a view yet, or null.
     const char* cullingWaits(unsigned slot) {
-        if (!farthest.arrived() || !hiding.arrived())
+        if (!pyramidReady() || !hiding.arrived())
             return "The browser is still compiling its shaders";
         if (hideWait.again(std::ranges::any_of(uncovered, &Uncovered::refused)))
             askCulling();
@@ -182,7 +187,7 @@ struct Pipeline::Impl final : MapScene {
     }
     // Whether culling has the memory for a view that tests so many objects. Until then every object draws.
     bool covers(unsigned slot, glm::uvec2 pixels, std::size_t tested, unsigned words) {
-        const auto depth = farthest.reserve(slot, pixels), lists = hiding.reserve(tested, words), fit = std::max(depth, lists);
+        const auto depth = answer(farthest.reserve(shared(), slot, pixels)), lists = hiding.reserve(tested, words), fit = std::max(depth, lists);
         uncovered[slot] = {fit == webgpu::Fit::yes ? nullptr
                 : fit == webgpu::Fit::later ? "The memory for occlusion culling is on its way"
                                             : webgpu::shortOfCulling(depth == webgpu::Fit::no ? webgpu::Refused::depth : hiding.refused()),
@@ -202,9 +207,9 @@ struct Pipeline::Impl final : MapScene {
             return;
         const auto all = clusters::crowd(scene, *clusterStore);
         const auto view = detail::temporalViewport(scale, window.x, window.y);
-        picks.open(gpu), farthest.open(gpu);
+        picks.open(gpu), farthest.open(webgpu::OutputPass::SLOTS);
         retryClusters();
-        const auto depth = farthest.reserve(0, {view.width, view.height});
+        const auto depth = answer(farthest.reserve(shared(), 0, {view.width, view.height}));
         (void)picks.reserve(*clusterStore, all.detail, all.objects, {view.width, view.height}, depth);
     }
     // Start the programs when a view first draws from clusters. The browser compiles them in the
@@ -217,7 +222,7 @@ struct Pipeline::Impl final : MapScene {
             wakeCollected();
             clustersAwake = true;
         }
-        clustersReady = repeatable || (farthest.arrived() && picks.arrived() && collectedReady());
+        clustersReady = repeatable || (pyramidReady() && picks.arrived() && collectedReady());
         return clustersReady ? nullptr : "The browser is still compiling its shaders";
     }
     passes::lighting::PointPass<webgpu::EffectContext> lightPoints;
@@ -1989,7 +1994,7 @@ struct Pipeline::Impl final : MapScene {
     }
     void retryRaster() {
         discardRasterCandidate();
-        farthest.retryAddition();
+        farthest.retryPrograms(shared());
     }
     // Render targets change their samples together with the window here, so their requests count as well.
     void askRaster(const Pipeline& owner) {
@@ -1999,8 +2004,9 @@ struct Pipeline::Impl final : MapScene {
     }
     bool prepareRasterPrograms(Camera& next) {
         bool ready = prepareRasterAuxiliary(next.samples);
-        if (const auto error = farthest.additionFault(); !error.empty()) {
-            sampleSwitch.refuse(UpscaleReason::evaluationFailed, "The graphics driver refused the requested raster profile's depth kernel: " + error);
+        if (farthest.ready() && farthest.state(shared(), next.samples) == rhi::Compiled::refused) {
+            sampleSwitch.refuse(UpscaleReason::evaluationFailed,
+                                "The graphics driver refused the requested raster profile's depth kernel: " + farthest.fault(shared(), next.samples));
             return false;
         }
         for (const auto& program : next.deferred) {
@@ -2532,7 +2538,7 @@ struct Pipeline::Impl final : MapScene {
     void acceptTargets(DisplayTargets& next, bool replacement) {
         for (unsigned i = 1; i < webgpu::OutputPass::SLOTS; ++i) {
             track.forget(i);
-            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines);
+            passes::released(i, mapping, focus, occlusion, fog, openSky, falling, scatter, lightPoints, contacts, outlines, farthest);
         }
         std::swap(display, next);
         // A new scene-image generation never inherits another generation's history.
@@ -2980,15 +2986,15 @@ struct Pipeline::Impl final : MapScene {
         };
         leave();
         pyramid::Seen seen;
-        const bool looks = (picking || culling) && farthest.reserve(outputSlot, viewSize) == webgpu::Fit::yes;
+        const bool looks = (picking || culling) && farthest.reserve(shared(), outputSlot, viewSize) == rhi::Fit::yes;
         if (picking || culling)
-            seen = farthest.begin(queue, outputSlot, viewSize, reverse, uniforms.vp, packet.view.reset, looks);
+            seen = farthest.begin(shared(), outputSlot, viewSize, reverse, uniforms.vp, packet.view.reset, looks);
         showing = {};
         if (hiding.ready())
             hiding.collect();
         if (culling) {
             hiding.begin(queue, outputSlot, packet.hidden, uniforms.vp, viewSize, reverse, seen,
-                         farthest.texels(outputSlot), hiddenWork, visibilityWriter);
+                         farthest.texels(outputSlot).buffer, hiddenWork, visibilityWriter);
             showing = {&packet.hidden, hiding.listed(), hiding.counted(), hiding.arguments()};
         }
         collected.bins = picking ? unsigned(packet.picked.parts[clusters::PICTURE].bins.size()) : 0;
@@ -2996,7 +3002,7 @@ struct Pipeline::Impl final : MapScene {
             auto& all = *clusterFrame;
             passes::visibility::views(all.views, uniforms.vp, viewSize, packet.changes, [&] { return packet.shadowWords.front(); });
             const auto plain = packet.picked.plain(packet.ranges.empty() ? scene.draws : packet.ranges, packet.opaque);
-            if (picks.begin(queue, outputSlot, *packet.store, packet.picked, plain, all, viewSize, camera.samples, reverse, seen, farthest.texels(outputSlot), looks, instances, clusterWalk))
+            if (picks.begin(queue, outputSlot, *packet.store, packet.picked, plain, all, viewSize, camera.samples, reverse, seen, farthest.texels(outputSlot).buffer, looks, instances, clusterWalk))
                 bindCollected(picks.drawnClusters(), picks.words(), picks.triangles(), picks.arguments());
         } else if (packet.feed) {
             picks.feed(queue, *packet.feed);
@@ -3294,7 +3300,8 @@ struct Pipeline::Impl final : MapScene {
             steps(fo::visibility);
             depthPass(true, true);
         }, [&] {
-            farthest.cover(encoder, outputSlot, images.depth.view, passes::visibility::Depth(camera.samples));
+            webgpu::EffectContext::Recorder recorder(encoder);
+            farthest.record(*effectContext, recorder, outputSlot, camera.samples, {{.view = images.depth.view}});
         }, [&] {
             picks.pickAgain(encoder, outputSlot, clusterWalk);
         }, [&] {
@@ -4212,7 +4219,7 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     if (my.pickWait.again(my.picks.isShort() || std::ranges::contains(my.flat, true)))
         my.askClusters();
     // Asks for the memory while the programs compile. A view that had a depth pyramid can do without one of its new size.
-    const auto depth = my.farthest.reserve(slot, pixels);
+    const auto depth = my.answer(my.farthest.reserve(my.shared(), slot, pixels));
     my.flat[slot] = depth == clusters::Fit::no;
     auto fit = my.farthest.has(slot) ? clusters::Fit::yes : depth;
     if (fit == clusters::Fit::no && !my.farthest.any())

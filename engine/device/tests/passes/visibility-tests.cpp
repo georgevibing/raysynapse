@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "../../passes/visibility.hpp"
+#include "../../passes/depth-pyramid.hpp"
 #include "../../passes/cluster-walk.hpp"
 #include "recorded.hpp"
 #include <iostream>
@@ -515,12 +515,121 @@ void kept() {
         frame({{.buffer = &buffer, .from = read, .to = read}, {.buffer = &buffer, .from = read, .to = read}});
     });
 }
+// One pyramid for each view, from the depth image to its last level.
+void pyramids() {
+    using test::Recorded;
+    using rhi::Fit;
+    constexpr unsigned VIEWS = 3;
+    constexpr glm::uvec2 size{1280, 720}, wide{1920, 1080};
+    const pyramid::Pyramid shape(size);
+    const glm::mat4 first(2), second(3);
+    const Recorded::Lent depth{{.id = -1, .texel = rhi::Texel::exact}}, four{{.id = -2, .texel = rhi::Texel::exact, .samples = 4}};
+    Recorded gpu;
+    vis::DepthPyramid<Recorded> farthest;
+    require(!farthest.ready() && !farthest.bytes() && !farthest.any(), "A pyramid exists before anything asked for it");
+    farthest.add(gpu, VIEWS, 1, false);
+    require(farthest.ready() && gpu.kernels == 2 && !gpu.alive() && !gpu.requests && !gpu.fills, "Views without a test must cost nothing");
+    require(farthest.state(gpu, 1) == rhi::Compiled::ready && farthest.state(gpu, 4) == rhi::Compiled::coming, "Four samples have no program yet");
+
+    const auto frame = [&](unsigned view, glm::uvec2 pixels, const glm::mat4& camera, bool cut, bool reads, bool looks, unsigned samples = 1) {
+        require(farthest.reserve(gpu, view, pixels) == Fit::yes, "There is memory for the pyramid");
+        const auto seen = farthest.begin(gpu, view, pixels, true, camera, cut);
+        Recorded::Recorder recorder(gpu);
+        if (reads)
+            farthest.keep(recorder, view);
+        if (looks)
+            farthest.record(gpu, recorder, view, samples, samples == 4 ? four : depth);
+        recorder.done();
+        return std::pair{seen, recorder.work};
+    };
+    const auto [new_, work] = frame(1, size, first, false, false, true);
+    require(new_.cut && !new_.fresh && new_.mips == shape.mips, "The first frame of a view has nothing to test against");
+    require(farthest.bytes() == 4ull * shape.texels && farthest.has(1) && !farthest.has(0), "A view took the memory of another");
+    require(work.size() == shape.levels && work[0].kernel == "depth-pyramid" && work[1].kernel == "depth-pyramid-reduce", "The pyramid is not complete");
+    const int texels = farthest.texels(1).id;
+    for (unsigned i = 0; i < work.size(); ++i) {
+        const auto m = shape.mips[i];
+        require(work[i].groups.x == (m.y + 7) / 8 && work[i].groups.y == (m.z + 7) / 8 && work[i].writes == std::vector{texels},
+                "A level has the wrong size");
+        require(std::ranges::contains(work[i].reads, i ? texels : depth.source.id), "A level does not read the one before it");
+        require(!i || work[i].block<glm::uvec4>() == glm::uvec4(i - 1, 0, 0, 0), "A level reads the wrong one");
+    }
+    const auto constants = work[0].block<pyramid::Constants>();
+    require(constants.screen == glm::vec4(1280, 720, 1, 0) && constants.mips == shape.mips, "The programs read another shape");
+
+    // The next frame may use it, with the camera that it was made for. A steady view makes and binds nothing.
+    const auto spin = [&] {
+        for (unsigned i = 0; i < Recorded::flights; ++i) {
+            gpu.next();
+            (void)frame(1, size, first, false, true, true);
+        }
+    };
+    spin();
+    const auto fills = gpu.fills, requests = gpu.requests;
+    const auto alive = gpu.alive();
+    spin();
+    require(gpu.fills == fills && gpu.requests == requests && gpu.alive() == alive && !gpu.waits, "A steady view made something");
+    gpu.next();
+    const auto [seen, rest] = frame(1, size, second, false, true, false);
+    require(!seen.cut && seen.fresh && seen.before == first && rest.empty(), "The last frame is of use");
+    gpu.next();
+    const auto [stale, again] = frame(1, size, second, false, true, true);
+    require(!stale.cut && !stale.fresh, "A frame that did not look leaves nothing to test against");
+    gpu.next();
+    require(!frame(1, size, second, true, false, true).first.fresh, "Nothing is of use after a cut");
+    gpu.next();
+    require(!farthest.begin(gpu, 1, size, false, second, false).fresh, "Depth that runs the other way is of no use");
+    require(!frame(1, size, second, false, false, true).first.fresh, "Depth that runs the other way is of no use");
+
+    // Another size starts again, and nothing waits. A smaller one keeps the memory.
+    gpu.next();
+    require(farthest.reserve(gpu, 1, wide) == Fit::yes && gpu.retired.size() == 1, "A longer pyramid replaces the old one");
+    require(!frame(1, size, second, false, false, true).first.fresh, "A pyramid whose memory changed was read");
+    gpu.next();
+    const auto grown = farthest.bytes();
+    require(grown == 4ull * pyramid::Pyramid(wide).texels / 8 * 12, "A window that grows has no room for its next size");
+    require(frame(1, wide, second, false, false, true).first.cut && farthest.bytes() == grown && !gpu.waits, "A size that fits took more memory");
+
+    // Four samples have a program of their own, which another view can ask for later.
+    farthest.add(gpu, VIEWS, 4, true);
+    require(farthest.state(gpu, 4) == rhi::Compiled::coming && farthest.state(gpu, 1) == rhi::Compiled::ready, "One sample has to serve on");
+    gpu.world->later["depth-pyramid4"] = rhi::Compiled::refused;
+    require(farthest.state(gpu, 4) == rhi::Compiled::refused && !farthest.fault(gpu, 4).empty() && farthest.fault(gpu, 1).empty(), "A refusal needs a reason");
+    farthest.retryPrograms(gpu);
+    require(farthest.state(gpu, 4) == rhi::Compiled::coming && farthest.state(gpu, 1) == rhi::Compiled::ready, "A refused program has to go alone");
+    gpu.world->later["depth-pyramid4"] = rhi::Compiled::ready;
+    farthest.add(gpu, VIEWS, 4, true);
+    gpu.next();
+    require(frame(2, size, first, false, false, true, 4).second[0].kernel == "depth-pyramid4", "Four samples need their own program");
+
+    // Without memory a view goes on without a pyramid, or with the one that it had.
+    gpu.next();
+    gpu.world->room = 1000;
+    require(farthest.reserve(gpu, 0, size) == Fit::no && !farthest.has(0) && farthest.any(), "A full card gave memory");
+    require(farthest.reserve(gpu, 1, wide * 4u) == Fit::no && farthest.has(1), "A refusal took the old pyramid");
+    const auto short_ = farthest.begin(gpu, 1, wide * 4u, true, first, false, false);
+    require(short_.cut && !short_.fresh && short_.mips == pyramid::Pyramid(wide).mips, "Without room the old shape stays");
+    gpu.world->room = UINT64_MAX;
+    require(farthest.reserve(gpu, 0, size) == Fit::no, "A refusal rests until something changed");
+    farthest.retry();
+    require(farthest.reserve(gpu, 0, size) == Fit::yes, "A retry must ask");
+
+    // The depth image goes with the window. The pyramid stays for the next one.
+    gpu.idle();
+    farthest.release(1);
+    require(farthest.has(1), "The memory left with the image");
+    gpu.next();
+    const auto before = gpu.fills;
+    (void)frame(1, wide, first, false, false, true);
+    require(gpu.fills > before, "A released view kept its image");
+}
 } // namespace
 
 int main() try {
     levels();
     asked();
     kept();
+    pyramids();
     memory();
     fullCard();
     rounds();

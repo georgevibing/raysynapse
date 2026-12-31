@@ -196,7 +196,7 @@ struct Recorded {
         struct Work {
             std::string kernel;
             std::vector<int> reads, writes;
-            std::vector<std::byte> constants;
+            std::vector<std::byte> constants; // Of the table, or of a block if that has none.
             rhi::Groups groups;
             rhi::Area area{};                // Of a draw.
             unsigned from = rhi::everyLevel, level = 0; // Of the first image that it reads, and of its target.
@@ -400,7 +400,7 @@ struct Recorded {
                     next.reads.push_back(*id);
                 if (writes)
                     next.writes.push_back(*id);
-                if (slot.block && *id > 0) {
+                if (slot.block && *id > 0 && !kernel.constantBytes) {
                     const auto held = std::span(world.items.at(*id).constants);
                     world.require(!source->at || source->at < held.size(), "A program reads constants that nobody wrote");
                     const auto seen = held.subspan(source->at).first(std::min<std::uint64_t>(source->bytes, held.size() - source->at));

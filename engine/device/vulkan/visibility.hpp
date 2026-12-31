@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "graphics.hpp"
-#include "../hidden.hpp"
+#include "../passes/depth-pyramid.hpp"
+#include "effects.hpp"
 
 namespace engine::gpu::vk {
 struct DrawSources;
@@ -13,16 +14,16 @@ class Visibility {
     std::unique_ptr<State> state;
 
   public:
-    Visibility(Context&, const Config&, VkSampleCountFlagBits);
+    Visibility(Context&, EffectContext&, const Config&, VkSampleCountFlagBits);
     ~Visibility();
     // Without memory for the lists the plan is empty, so that every object draws.
     [[nodiscard]] bool prepare(hidden::Plan&, unsigned view, const glm::mat4& vp, VkExtent2D, bool reverse,
-                               const Image&, unsigned flight = 0);
+                               unsigned flight = 0);
     [[nodiscard]] const char* waits() noexcept;
     void edited() noexcept;
     // The commands of the plan, the numbers that the graphics card writes for them, and Plan::list.
     void lend(DrawSources&) const;
-    void encode(VkCommandBuffer);
+    void encode(VkCommandBuffer, const Image& depth);
     void close(const hidden::Plan&);
     void submitted(uint64_t serial);
     [[nodiscard]] std::span<const unsigned> counts(unsigned view);

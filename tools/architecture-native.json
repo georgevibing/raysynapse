@@ -73,11 +73,6 @@
   "engine/device/d3d12/debug-draw.hpp": {
     "DebugPass::draw": "CreateShaderResourceView DrawInstanced IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState"
   },
-  "engine/device/d3d12/depth-pyramid.hpp": {
-    "DepthPyramid::address": "GetGPUVirtualAddress",
-    "DepthPyramid::bytes": "GetDesc",
-    "DepthPyramid::cover": "CreateShaderResourceView Dispatch GetDesc GetGPUVirtualAddress*2 ResourceBarrier SetComputeRoot32BitConstant SetComputeRootConstantBufferView SetComputeRootDescriptorTable SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetPipelineState*2"
-  },
   "engine/device/d3d12/device.cpp": {
     "Device::Impl::bind": "GetDesc",
     "Device::Impl::draw": "ClearDepthStencilView ClearRenderTargetView DrawIndexedInstanced ExecuteIndirect OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstant SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
@@ -360,7 +355,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*14 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion*4 DrawInstanced*2 GetDesc*8 GetGPUVirtualAddress*21 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers*2 OMSetRenderTargets*12 SetDescriptorHeaps*12 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*14 SetGraphicsRootDescriptorTable*49 SetGraphicsRootShaderResourceView*25 SetGraphicsRootSignature*6 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reserveLight": "CopyBufferRegion GetDesc",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
@@ -901,11 +896,6 @@
   "engine/device/webgpu/debug-draw.hpp": {
     "DebugPass::create": "CreateBindGroupLayout CreateBuffer",
     "DebugPass::encode": "CreateBindGroup CreateBuffer Draw End SetBindGroup SetPipeline WriteBuffer*2"
-  },
-  "engine/device/webgpu/depth-pyramid.hpp": {
-    "DepthPyramid::begin": "WriteBuffer",
-    "DepthPyramid::cover": "DispatchWorkgroups*2 End SetBindGroup*2 SetPipeline*2",
-    "DepthPyramid::reserve": "GetQueue WriteBuffer"
   },
   "engine/device/webgpu/device.cpp": {
     "Device::Impl::Impl": "GetSize",

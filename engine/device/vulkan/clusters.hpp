@@ -5,25 +5,29 @@
 #include "geometry.hpp"
 #include "lobes.hpp"
 #include "material.hpp"
+#include "../passes/depth-pyramid.hpp"
 #include "../passes/scene-draws.hpp"
-#include "../passes/visibility.hpp"
+#include "effects.hpp"
 #include "../pipeline.hpp"
 
 namespace engine::gpu::vk {
+using DepthPyramid = passes::visibility::DepthPyramid<EffectContext>;
 // One set of lists serves all the turns in a submission. Each view retains
 // its own depth, pose and counters between submissions.
 class ClusterPass {
     struct State;
     std::unique_ptr<State> state;
     Context& context;
+    EffectContext& effects;
     std::filesystem::path directory;
+    DepthPyramid farthest;
     passes::visibility::MemoryWait memory; // For what a view cannot do without.
     friend class ClusterDraw;
 
   public:
     static const char* obstacle(const Context&, const Quality&, const render::Scene&,
                                 const std::filesystem::path&);
-    ClusterPass(Context&, const Config&, const Quality&);
+    ClusterPass(Context&, EffectContext&, const Config&, const Quality&);
     ~ClusterPass();
     clusters::Store store;
     const char* reserve(unsigned view, glm::uvec2 pixels, uint64_t triangles, size_t objects, bool& widened);

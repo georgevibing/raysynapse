@@ -1,7 +1,6 @@
 #pragma once
 // The farthest depth of every square of a picture, which tells the graphics card what is hidden.
-// shaders/depth-pyramid.slang builds it and shaders/occluded.slang reads it. d3d12/depth-pyramid.hpp and
-// webgpu/depth-pyramid.hpp hold one for each view.
+// shaders/depth-pyramid.slang builds it and shaders/occluded.slang reads it. passes/depth-pyramid.hpp holds one for each view.
 
 #include <glm/glm.hpp>
 

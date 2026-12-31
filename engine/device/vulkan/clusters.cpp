@@ -10,7 +10,6 @@ namespace {
 using namespace engine::gpu::clusters;
 constexpr auto uniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-constexpr auto texture = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 constexpr auto cs = VK_SHADER_STAGE_COMPUTE_BIT;
 constexpr auto vs = VK_SHADER_STAGE_VERTEX_BIT;
 constexpr auto input = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -51,53 +50,6 @@ struct Groups {
     }
 };
 
-struct Depth {
-    Buffer extent, levels;
-    std::array<VkDescriptorSet, pyramid::MIPS> mips{};
-    SetLayout start, next;
-    Layout first, rest;
-    Program one, many, reduce;
-
-    Depth(Context& ctx, VkDescriptorPool pool, const std::filesystem::path& directory)
-        : extent(ctx, sizeof(pyramid::Constants), uniformBuffer) {
-        const auto d = ctx.device;
-        start = descriptorLayout(d, {{0, uniform, cs}, {1, storage, cs}, {2, texture, cs}});
-        next = descriptorLayout(d, {{0, uniform, cs}, {1, storage, cs}, {3, uniform, cs}});
-        first = pipelineLayout(d, {start});
-        rest = pipelineLayout(d, {next});
-        one = computePipeline(ctx, first, shader(d, directory / "depth-pyramid.spv"));
-        many = computePipeline(ctx, first, shader(d, directory / "depth-pyramid4.spv"));
-        reduce = computePipeline(ctx, rest, shader(d, directory / "depth-pyramid-reduce.spv"));
-        const auto stride = std::max(VkDeviceSize(16), ctx.properties.limits.minUniformBufferOffsetAlignment);
-        levels = Buffer(ctx, stride * (mips.size() - 1), uniformBuffer);
-        for (unsigned i = 0; i < mips.size(); ++i) {
-            mips[i] = allocate(d, pool, i ? next : start);
-            bindBuffer(d, mips[i], 0, uniform, extent);
-            if (i) {
-                const glm::uvec4 previous(i - 1, 0, 0, 0);
-                levels.write(&previous, sizeof(previous), stride * (i - 1));
-                bindBuffer(d, mips[i], 3, uniform, levels, stride * (i - 1), sizeof(previous));
-            }
-        }
-    }
-    void encode(VkCommandBuffer cmd, const Buffer& map, const Image& depth, glm::vec4 screen,
-                const pyramid::Pyramid& size, unsigned samples) {
-        const auto device = first.device;
-        const pyramid::Constants info{screen, size.mips};
-        extent.write(&info, sizeof(info));
-        bindTexture(device, mips[0], 2, depth.view);
-        const auto run = [&](const auto& level, VkPipelineLayout layout, VkPipeline program) {
-            const auto set = mips[level.index];
-            bindBuffer(device, set, 1, storage, map);
-            dispatch(cmd, layout, program, set, level.x, level.y);
-            publish(cmd);
-        };
-        passes::visibility::Depth(samples).record(size, map.size, [&](const auto& level, bool four) {
-            run(level, first, four ? many : one);
-        }, [&](const auto& level) { run(level, rest, reduce); });
-    }
-};
-
 struct Turn {
     Buffer frame;
     std::vector<unsigned> counters;
@@ -106,10 +58,7 @@ struct Turn {
 };
 
 struct Eye {
-    Buffer farthest;
-    glm::mat4 before{1};
     glm::uvec2 pixels{};
-    bool reverse{}, fresh{};
     Counts last{};
     Second second;
 };
@@ -143,7 +92,6 @@ void grow(Context& ctx, Buffer& buffer, VkDeviceSize bytes, bool preserve) {
 struct ClusterPass::State {
     Context& context;
     Pool descriptors;
-    Depth depth;
     Groups walk, plans, write;
     Program records, groups, later, step, plan, second, retry, bins, indices, draws;
     SetLayout corners;
@@ -161,7 +109,8 @@ struct ClusterPass::State {
     unsigned recorded{};
     Counts latest{};
     std::vector<Counts> told; // Of the frames that finished since the last prepare().
-    pyramid::Pyramid size;
+    const Buffer* farthest = nullptr; // The depth pyramid of the view, and how this frame finds it.
+    pyramid::Seen seen;
     clusters::Constants all;
     glm::vec4 screen{};
     Current current;
@@ -169,11 +118,7 @@ struct ClusterPass::State {
     std::vector<unsigned> own, stand;
 
     State(Context& ctx, const std::filesystem::path& directory, const Store& store)
-        : context(ctx), descriptors(descriptorPool(ctx.device, 3 * TURNS + pyramid::MIPS + 1,
-                                                   {{uniform, 3 * TURNS + 2 * pyramid::MIPS},
-                                                    {storage, 17 * TURNS + pyramid::MIPS + 3},
-                                                    {texture, 1}})),
-          depth(ctx, descriptors, directory),
+        : context(ctx), descriptors(descriptorPool(ctx.device, 3 * TURNS + 1, {{uniform, 3 * TURNS}, {storage, 17 * TURNS + 3}})),
           counters(ctx, 4ull * Room::counters() + store.mostAskBytes(), input | from | to, local),
           args(ctx, 4ull * Room::arguments(), input | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, local),
           result(ctx, sizeof(Counts) + store.mostAskBytes(), to) {
@@ -261,19 +206,9 @@ struct ClusterPass::State {
     }
     // Before a view chooses its clusters. It takes memory only where something is missing and waits for the queue only
     // where a buffer that a frame may still read gives way. A frame that still runs is read in prepare().
-    void reserve(Store& store, unsigned view, glm::uvec2 pixels, uint64_t detail, size_t objects) {
+    void reserve(Store& store, glm::uvec2 pixels, uint64_t detail, size_t objects) {
         collect(store);
-        auto& eye = eyes.at(view);
-        size = pyramid::Pyramid(pixels);
         screen = glm::vec4(glm::vec2(pixels), 0.f, 0.f);
-        const auto need = 4ull * size.texels;
-        if (eye.farthest.size < need) {
-            Buffer next(context, need, input, local);
-            if (eye.farthest.buffer)
-                context.wait();
-            eye.farthest = std::move(next);
-            eye.fresh = false;
-        }
         stock(store);
         const auto count = std::min(
             growth.most,
@@ -298,24 +233,23 @@ struct ClusterPass::State {
             (copy.pool ? pool : tree).write(copy.bytes.data(), copy.bytes.size(), size_t(copy.to));
         store.copies.clear();
     }
-    void begin(const Geometry&, const glm::mat4&, uint64_t, unsigned, bool, bool, bool, Store&);
+    void begin(const Geometry&, const glm::mat4&, uint64_t, unsigned, bool, Store&);
     void run(VkCommandBuffer, unsigned turn, bool again = false);
 };
 
 void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, uint64_t plain, unsigned count,
-                               bool reverse, bool cut, bool test, Store& store) {
+                               bool test, Store& store) {
     auto& eye = eyes.at(slot);
     const auto pixels = glm::uvec2(screen);
-    cut |= pixels != eye.pixels || reverse != eye.reverse;
-    if (cut)
+    if (seen.cut)
         eye.second.forget();
     eye.second.sees(plain, uint64_t(pixels.x) * pixels.y);
     samples = count;
     current.leave();
     drawCount = geometry.draws.size();
     passes::visibility::views(all.views, vp, pixels, lists->changes, [&] { return lists->side; });
-    all.mips = size.mips;
-    all.before = eye.before;
+    all.mips = seen.mips;
+    all.before = seen.before;
     const auto d = context.device;
     bindBuffer(d, set, 0, storage, drawn);
     bindBuffer(d, set, 1, storage, pool);
@@ -333,10 +267,10 @@ void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, ui
             wanted = std::max(wanted, turn.plan.triangles);
             both = passes::selection::Walk<Program>::again(i, turn.plan.tries, test, part.hides,
                                                            [&] { return eye.second.looks(store.streams()); });
-            looked = both && !cut && eye.fresh;
+            looked = both && seen.fresh;
             screen.w = looked ? 1.f : 0.f;
         }
-        lists->start(turn.counters, i, turn.plan.error, cut);
+        lists->start(turn.counters, i, turn.plan.error, seen.cut);
         lists->describe(all, i, store, room, screen, count, turn.plan.sure);
         turn.frame.write(&all, offsetof(clusters::Constants, views) + part.views * sizeof(clusters::View));
         turn.first = total;
@@ -350,7 +284,7 @@ void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, ui
             bindBuffer(d, group, 7, storage, drawn);
             bindBuffer(d, group, 12, storage, args);
         }
-        bindBuffer(d, walk.sets[i], 4, storage, eye.farthest);
+        bindBuffer(d, walk.sets[i], 4, storage, *farthest);
         bindBuffer(d, walk.sets[i], 6, storage, items);
         bindBuffer(d, write.sets[i], 9, storage, triangles);
     }
@@ -421,8 +355,8 @@ const char* ClusterPass::obstacle(const Context& ctx, const Quality& quality, co
     return nullptr;
 }
 
-ClusterPass::ClusterPass(Context& ctx, const Config& cfg, const Quality& quality)
-    : context(ctx), directory(cfg.shaderDirectory),
+ClusterPass::ClusterPass(Context& ctx, EffectContext& shared, const Config& cfg, const Quality& quality)
+    : context(ctx), effects(shared), directory(cfg.shaderDirectory),
       store(std::min<uint64_t>(uint64_t(quality.virtualGeometry) << 20,
                                ctx.properties.limits.maxStorageBufferRange),
             ENTRIES) {}
@@ -435,11 +369,20 @@ const char* ClusterPass::reserve(unsigned view, glm::uvec2 pixels, uint64_t deta
         return "The cluster tree or depth pyramid exceeds the Vulkan buffer limit";
     if (const auto* wait = memory.next(SHORT))
         return wait;
-    const bool fits = memory.reserve<OutOfMemory>([&] {
-        if (!state)
+    bool fits = memory.reserve<OutOfMemory>([&] {
+        if (!state) {
+            for (const auto samples : {1u, 4u})
+                farthest.add(effects, 1 + unsigned(maxTargets), samples, false);
             state = std::make_unique<State>(context, directory, store);
-        state->reserve(store, view, pixels, detail, objects);
+        }
+        state->reserve(store, pixels, detail, objects);
     });
+    if (fits) {
+        farthest.retry();
+        fits = farthest.reserve(effects, view, pixels) == rhi::Fit::yes;
+        if (!fits)
+            memory.refuse();
+    }
     widened |= state && std::exchange(state->enlarged, false);
     return fits ? nullptr : SHORT;
 }
@@ -464,12 +407,10 @@ uint64_t ClusterPass::bytes() const {
     if (!state)
         return 0;
     const auto& p = *state;
-    uint64_t total = p.depth.extent.size + p.depth.levels.size;
+    uint64_t total = farthest.bytes();
     for (const auto* buffer :
          {&p.tree, &p.counters, &p.args, &p.items, &p.drawn, &p.triangles, &p.waiting, &p.result})
         total += buffer->size;
-    for (const auto& eye : p.eyes)
-        total += eye.farthest.size;
     for (const auto& turn : p.turns)
         total += turn.frame.size;
     return total;
@@ -501,7 +442,9 @@ void ClusterPass::prepare(unsigned view, const Lists& lists, const Geometry& geo
     p.slot = view;
     p.lists = &lists;
     p.screen.z = reverse ? 1.f : 0.f;
-    p.begin(geometry, vp, plain, samples, reverse, cut, test, store);
+    p.seen = farthest.begin(effects, view, glm::uvec2(p.screen), reverse, vp, cut);
+    p.farthest = &farthest.texels(view);
+    p.begin(geometry, vp, plain, samples, test, store);
     memory.retry();
 }
 void ClusterPass::shadow(VkCommandBuffer cmd, size_t change) {
@@ -533,17 +476,15 @@ bool ClusterPass::again() const {
 }
 void ClusterPass::recover(VkCommandBuffer cmd, const Image& depth) {
     auto& p = *state;
-    p.depth.encode(cmd, p.eyes[p.slot].farthest, depth, p.screen, p.size, p.samples);
+    EffectContext::Recorder recorder(cmd);
+    farthest.record(effects, recorder, p.slot, p.samples, {effects.source(depth)});
     p.run(cmd, PICTURE, true);
     p.current.rounds = Current::Rounds::both;
 }
 void ClusterPass::submitted() noexcept {
     auto& p = *state;
     auto& eye = p.eyes[p.slot];
-    eye.before = p.all.views[Lists::CAMERA].vp;
     eye.pixels = glm::uvec2(p.screen);
-    eye.reverse = p.screen.z != 0;
-    eye.fresh = p.both;
     p.pending = true;
     p.current.leave();
     p.lists = nullptr;

@@ -7,6 +7,7 @@
 #include "../passes/deform.hpp"
 #include "../passes/pages.hpp"
 #include "../passes/contact-shadows.hpp"
+#include "../passes/depth-pyramid.hpp"
 #include "../passes/light-points.hpp"
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
@@ -47,7 +48,6 @@
 #include "upscale-part.hpp"
 #include "upscale/transport-owner.hpp"
 #include "clusters.hpp"
-#include "depth-pyramid.hpp"
 #include "hidden.hpp"
 #include "../passes/visibility.hpp"
 #include "../passes/cluster-walk.hpp"
@@ -1125,7 +1125,7 @@ struct Pipeline::Impl {
     clusters::Current standing;
     std::unique_ptr<clusters::Constants> clusterFrame;
     // The depth that both of them test against, and Quality::occlusionCulling.
-    d3d12::DepthPyramid farthest;
+    passes::visibility::DepthPyramid<d3d12::EffectContext> farthest;
     d3d12::HiddenPass hiding;
     passes::visibility::Writer visibilityWriter;
     static constexpr passes::selection::Walk<d3d12::Pipeline> clusterWalk{};
@@ -1361,8 +1361,9 @@ struct Pipeline::Impl {
         else
             hiding.create(context, config.shaderDirectory);
         if (picks.ready() || hiding.ready()) {
-            farthest.create(context, config.shaderDirectory,
-                            quality.sceneSamples == 4 || (!quality.upscale && quality.alternateRaster && quality.alternateRaster->sceneSamples == 4));
+            farthest.add(shared(), d3d12::OutputPass::SLOTS, 1, false);
+            if (quality.sceneSamples == 4 || (!quality.upscale && quality.alternateRaster && quality.alternateRaster->sceneSamples == 4))
+                farthest.add(shared(), d3d12::OutputPass::SLOTS, 4, false);
             readableDepth = true;
         }
         primary.states.create(context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value());
@@ -2337,7 +2338,7 @@ struct Pipeline::Impl {
                     next->deferred.reset();
                 }
                 if (farthest.ready())
-                    farthest.prepareSamples(context, shaderDirectory, next->profile.sceneSamples);
+                    farthest.add(shared(), d3d12::OutputPass::SLOTS, next->profile.sceneSamples, false);
                 context.diagnostics();
                 next->window = std::move(images);
                 windowViews(*next);
@@ -2451,7 +2452,7 @@ struct Pipeline::Impl {
         // Adopt after display.resize; retain the explicit drain because Display::resize only drains
         // when images[0] is live (not on first resize or after an earlier failed display resize).
         adoptColour(std::move(nextColour));
-        passes::released(0, scatter, lightPoints, contacts, outlines); // They also read the old images.
+        passes::released(0, scatter, lightPoints, contacts, outlines, farthest); // They also read the old images.
         occlusion.unbind(0);
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
@@ -3045,6 +3046,7 @@ struct Pipeline::Impl {
         passes::visibility::Occlusion hiddenWork;
         bool culling = packet.hidden.active();
         pyramid::Seen seen;
+        const auto pyramidAddress = [&] { return farthest.texels(outputSlot).resource->GetGPUVirtualAddress(); };
         if (feed || hiding.ready())
             context.wait(slot.serial);
         if (hiding.ready())
@@ -3056,14 +3058,14 @@ struct Pipeline::Impl {
             picks.prepare(context, outputSlot, flightIndex, *feed, packet.picked, looks, pixels, clusterWalk);
             pickWait.retry();
         }
-        if (culling && !(farthest.reserve(context, outputSlot, pixels) && hiding.reserve(context, outputSlot, flightIndex, packet.hidden))) {
+        if (culling && !(farthest.reserve(shared(), outputSlot, pixels) == rhi::Fit::yes && hiding.reserve(context, outputSlot, flightIndex, packet.hidden))) {
             hideWait.refuse(packet.hidden); // Every object draws.
             culling = false;
         }
         if (picking || culling)
-            seen = farthest.begin(outputSlot, reverse, frame.vp, packet.view.reset);
+            seen = farthest.begin(shared(), outputSlot, pixels, reverse, frame.vp, packet.view.reset);
         if (culling)
-            hiding.begin(outputSlot, packet.hidden, frame.vp, pixels, reverse, seen, farthest.address(outputSlot),
+            hiding.begin(outputSlot, packet.hidden, frame.vp, pixels, reverse, seen, pyramidAddress(),
                          hiddenWork, visibilityWriter);
         const bool upscaleForeground = fsr && widths;
         bool foregroundDrawn = false;
@@ -3205,10 +3207,12 @@ struct Pipeline::Impl {
         const auto base = slot.upload->GetGPUVirtualAddress();
         const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
         const auto instances = upscaleForeground ? base + 3 * sizeof(frame) : resolveBase + sizeof(frame);
-        if (picking || culling)
-            farthest.open(list, outputSlot);
+        if (picking) {
+            d3d12::EffectContext::Recorder recorder(list, *effectContext);
+            farthest.keep(recorder, outputSlot);
+        }
         if (feed)
-            picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? farthest.address(outputSlot) : 0);
+            picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? pyramidAddress() : 0);
         auto* const cloudsOnBounce = airName.empty() ? nullptr : shade ? shade : air.none();
         uint64_t snapshotBytes = 0;
         if (technique != DiffuseTechnique::off) {
@@ -3593,10 +3597,10 @@ struct Pipeline::Impl {
             view(clusters::Lists::CAMERA, clusters::Current::Rounds::first);
             depthFirst(opaqueDraws, true);
         }, [&] {
-            const TimedPass pass(list, "Depth pyramid");
-            farthest.cover(context, list, outputSlot, flightIndex,
-                           offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get(),
-                           passes::visibility::Depth(samples));
+            auto& image = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
+            d3d12::EffectContext::Recorder recorder(list, *effectContext);
+            farthest.record(*effectContext, recorder, outputSlot, samples,
+                            {d3d12::EffectContext::depth(image), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE});
         }, [&] {
             const TimedPass pass(list, "Pick clusters again");
             picks.pickAgain(list, outputSlot, flightIndex, instances, clusterWalk);
@@ -4879,7 +4883,8 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     auto& my = *impl_;
     if (const auto* const wait = my.pickWait.next(clusters::SHORT))
         return wait;
-    if ((early || my.farthest.reserve(my.context, slot, pixels)) && my.picks.reserve(my.context, *my.clusterStore, pixels, detail, objects, early))
+    my.farthest.retry();
+    if ((early || my.farthest.reserve(my.shared(), slot, pixels) == rhi::Fit::yes) && my.picks.reserve(my.context, *my.clusterStore, pixels, detail, objects, early))
         return nullptr;
     my.pickWait.refuse();
     return clusters::SHORT;
@@ -4889,7 +4894,10 @@ const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists
 unsigned Pipeline::geometryHolds(std::size_t objects, unsigned share) { return impl_->picks.holds(impl_->context, objects, share); }
 std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
 const char* Pipeline::cullingWaits(unsigned) {
-    return impl_->hideWait.next();
+    if (const auto* const wait = impl_->hideWait.next())
+        return wait;
+    impl_->farthest.retry();
+    return nullptr;
 }
 std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
 std::uint64_t Pipeline::cullingBytes() const { return impl_->hiding.bytes() + impl_->farthest.bytes(); }

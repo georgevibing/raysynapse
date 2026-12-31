@@ -424,7 +424,7 @@ struct TransportPasses::State {
             throw std::invalid_argument(
                 "Vulkan scene copies require the photometric camera without an atmosphere atlas");
         if (quality.occlusionCulling)
-            visibility = std::make_unique<Visibility>(ctx, config, samples);
+            visibility = std::make_unique<Visibility>(ctx, shared(), config, samples);
         if (quality.shadowPages && (quality.diffuseGrid || quality.ambientOcclusion) &&
             !quality.differentialMotion) {
             canPoint = true;
@@ -1784,7 +1784,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto& ranges = packet.ranges.empty() ? geometry.draws : packet.ranges;
     auto* const plan = &packet.hidden;
     auto* test = plan->active() ? p.visibility.get() : nullptr;
-    if (test && !test->prepare(*plan, view, frame.vp, viewport, p.reversed, camera.scene.depth, flight))
+    if (test && !test->prepare(*plan, view, frame.vp, viewport, p.reversed, flight))
         test = nullptr;
     const bool custom =
         extension && extension->prepare(frame, light.ambient, effects.resolve, packet.field, camera.scene.a.view,
@@ -2094,7 +2094,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         picks->recover(cmd, camera.scene.depth);
     }, [&] {
         p.timing.pass("Occlusion culling");
-        test->encode(cmd);
+        test->encode(cmd, camera.scene.depth);
     }, [&](bool missing) {
         if (test) {
             if (missing) {
