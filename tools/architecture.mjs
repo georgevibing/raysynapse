@@ -59,6 +59,7 @@ const owners = new Map([
   ['engine/device/passes/smoke.hpp', 'Volume simulation'],
   ['engine/device/passes/smoke-layer.hpp', 'Volume simulation'],
   ['engine/device/passes/pages.hpp', 'Shadow pages'],
+  ['engine/device/passes/page-steps.hpp', 'Shadow pages'],
   ['engine/device/passes/lighting.hpp', 'Diffuse lighting'],
   ['engine/device/passes/diffuse-light.hpp', 'Diffuse lighting'],
   ['engine/device/passes/light-buffer.hpp', 'Diffuse lighting'],

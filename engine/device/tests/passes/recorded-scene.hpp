@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "../../passes/scene-view.hpp"
+#include "../../passes/page-steps.hpp"
 #include "recorded-draws.hpp"
 #include <optional>
+#include <string>
 #include <string_view>
 
 // A view without a graphics card. It keeps what the steps open and draw, and refuses what an adapter could not record or
@@ -37,7 +38,7 @@ class RecordedScene {
         require(opening.label && *opening.label, "A pass without a name");
         require(opening.place == rhi::Place::layer || !opening.layer, "Only the shadow pages have layers");
         passes.push_back({opening, {}});
-        return recorder.emplace();
+        return recorder.emplace(list.plan, list.gathered ? list.gathered->argumentBytes : 0);
     }
     void close() {
         require(recorder.has_value(), "No place is open");
@@ -62,16 +63,90 @@ class RecordedScene {
     [[nodiscard]] passes::SceneDraws draws() const { return list; }
     void done() const { require(!recorder, "A place stays open"); }
 
-  private:
+  protected:
     static void require(bool ok, const char* message) {
         if (!ok)
             throw std::logic_error(message);
     }
+
+  private:
     const passes::scene::Shaders& split;
     passes::SceneDraws list;
     std::optional<Recorder> recorder;
     Programs found{};
 };
 static_assert(passes::scene::SceneView<RecordedScene>);
+
+// The layers of the shadow pages. It also refuses an order that loses a caster or keeps one that moves.
+// `byLayer`: an adapter that ends each layer. `solid`: one that has rhi::Look::solidPage.
+template<bool byLayer, bool solid = false>
+class RecordedPages : public RecordedScene {
+    enum class Holds { old, still, all }; // What a layer has: that of another frame, what stands still, and what moves too.
+    std::vector<Holds> layers;
+    bool drawing = false;
+    std::optional<unsigned> begun;
+
+  public:
+    // C clears a layer and G goes on with it. S saves it and L loads it. P collects clusters and E ends a layer.
+    std::string events;
+    struct Holes {
+        std::vector<bool> cut; // By object.
+        bool operator()(unsigned id) const { return cut.at(id); }
+    } cutouts;
+
+    RecordedPages(const passes::scene::Shaders& shaders, passes::SceneDraws draws, std::size_t count) : RecordedScene(shaders, draws), layers(count) {}
+
+    Recorder& open(const rhi::Opening& opening) {
+        require(opening.place == rhi::Place::layer && !opening.colour.before && opening.depth.after, "Another place than a layer, or its depth is lost");
+        auto& holds = at(opening.layer);
+        require(opening.depth.before == (holds != Holds::old), holds == Holds::old ? "A layer goes on with the depth of another frame"
+                                                                                   : "A layer loses what it has of this frame");
+        require(holds != Holds::all, "What moves draws once");
+        holds = opening.depth.before ? Holds::all : Holds::still;
+        event(opening.depth.before ? 'G' : 'C', opening.layer);
+        drawing = true;
+        return RecordedScene::open(opening);
+    }
+    void close() {
+        RecordedScene::close();
+        drawing = false;
+    }
+    void copy(const passes::pages::Batch& some) {
+        some.copies([&](unsigned layer, bool save) {
+            auto& holds = at(layer);
+            require(save ? holds != Holds::all : holds == Holds::old, save ? "A copy would keep what moves" : "A copy takes the place of new depth");
+            holds = Holds::still;
+            event(save ? 'S' : 'L', layer);
+        });
+    }
+    void pick(unsigned turn) {
+        require(!drawing && !begun, "Clusters are collected while a layer waits for them");
+        event('P', turn);
+    }
+    void finish(unsigned layer)
+        requires byLayer
+    {
+        at(layer);
+        begun.reset();
+        event('E', layer);
+    }
+    const Holes* holes(const passes::material::Program& shader, std::span<const unsigned>)
+        requires solid
+    {
+        return shader.shader < 0 ? &cutouts : nullptr;
+    }
+
+  private:
+    Holds& at(unsigned layer) {
+        require(!drawing, "A layer is still open");
+        require(!byLayer || begun.value_or(layer) == layer, "A layer begins before the last one has ended");
+        if (byLayer)
+            begun = layer;
+        return layers.at(layer);
+    }
+    void event(char what, unsigned number) { events += what + std::to_string(number); }
+};
+static_assert(passes::scene::DrawsPages<RecordedPages<false>> && !passes::scene::EndsLayers<RecordedPages<false>> && !passes::scene::KnowsHoles<RecordedPages<false>>);
+static_assert(passes::scene::EndsLayers<RecordedPages<true>> && passes::scene::KnowsHoles<RecordedPages<true, true>>);
 
 } // namespace engine::gpu::test

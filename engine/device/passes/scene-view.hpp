@@ -52,15 +52,19 @@ struct Shaders {
 };
 
 // Draws a run with one look. False where nothing drew because it has no program for that.
-template<SceneView View>
-bool draw(View& view, typename View::Recorder& to, rhi::Look look, const material::Program& shader, Draws run, FrameStats::Pass* counts = nullptr) {
+template<HasPrograms View>
+bool draw(View& view, typename View::Recorder& to, rhi::Look look, const material::Program& shader, Draws run, const SceneDraws& list) {
     auto* const programs = view.programs(look, shader, run);
     if (!programs)
         return false;
-    auto list = view.draws();
-    list.counts = counts;
     record(to, list, run, [&](unsigned number, bool gathered, auto& surface) { view.surface(*programs, number, gathered, surface); });
     return true;
+}
+template<SceneView View>
+bool draw(View& view, typename View::Recorder& to, rhi::Look look, const material::Program& shader, Draws run, FrameStats::Pass* counts = nullptr) {
+    auto list = view.draws();
+    list.counts = counts;
+    return draw(view, to, look, shader, run, list);
 }
 
 } // namespace engine::gpu::passes::scene

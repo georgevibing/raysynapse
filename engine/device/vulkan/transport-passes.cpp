@@ -2048,7 +2048,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                     p.pages->encode(cmd, frame, geometry, lobes, &taken);
                 } else
                     p.pages->encode(cmd, frame, geometry, lobes, nullptr);
-                rounds.leave();
             }
             break;
         case fo::sun:

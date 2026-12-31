@@ -416,11 +416,13 @@
     "PageMarks::bind": "vkCmdBindDescriptorSets"
   },
   "engine/device/vulkan/pages.cpp": {
+    "Pages::Layers::close": "vkCmdEndRenderPass",
+    "Pages::Layers::copy": "vkCmdCopyImage",
+    "Pages::Layers::open": "vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdSetScissor vkCmdSetViewport",
     "Pages::State::State": "ref.vkCreateImageView*2 vkUpdateDescriptorSets",
     "Pages::Worker::Slot": "ref.vkDestroyCommandPool",
     "Pages::Worker::reserve": "ref.vkCreateCommandPool vkAllocateCommandBuffers",
     "Pages::Worker::run": "vkBeginCommandBuffer vkEndCommandBuffer vkResetCommandPool",
-    "Pages::encode": "vkCmdBeginRenderPass vkCmdBindDescriptorSets vkCmdCopyImage vkCmdEndRenderPass vkCmdSetScissor vkCmdSetViewport",
     "change": "vkCmdPipelineBarrier",
     "depthPass": "ref.vkCreateRenderPass",
     "shadowFilter": "ref.vkCreateSampler"

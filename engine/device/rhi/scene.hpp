@@ -71,6 +71,7 @@ struct Opening {
     Place place;
     Extent size{};       // What the draws cover, from the upper left corner. Zero is all of the place.
     unsigned layer = 0;  // Of the shadow pages.
+    unsigned change = 0; // Of the layers that this frame draws. Its constants stand there.
     Keep colour{}, depth{};
 };
 

@@ -82,9 +82,9 @@
   },
   {
     "name": "Shadow pages",
-    "native": "Depth attachments and page copies are native. Vulkan records pages on several threads.",
-    "owner": ["engine/device/passes/pages.hpp", "engine/device/passes/lighting.hpp"],
-    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/vulkan/page-tests.cpp"],
+    "native": "How a layer begins and ends, its copies and their barriers. Vulkan records pages on several threads, sorts the casters by program and ends each layer before the next.",
+    "owner": ["engine/device/passes/pages.hpp", "engine/device/passes/page-steps.hpp", "engine/device/passes/lighting.hpp"],
+    "tests": ["engine/device/tests/passes/lighting-tests.cpp", "engine/device/tests/passes/page-steps-tests.cpp", "engine/device/vulkan/page-tests.cpp"],
     "review": "A new page format or page order.",
     "files": [
       "vulkan/pages.cpp"

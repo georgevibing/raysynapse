@@ -4,9 +4,7 @@
 #include "draws.hpp"
 #include "material.hpp"
 #include "page-order.hpp"
-#include "../passes/pages.hpp"
-#include "../passes/scene-draws.hpp"
-#include "../passes/visibility.hpp"
+#include "../passes/page-steps.hpp"
 #include <exception>
 #include <optional>
 #include <semaphore>
@@ -341,81 +339,98 @@ void Pages::Recording::finish() {
     }
 }
 
-void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Geometry& geometry, bool lobes,
-                   const Clusters* taken) {
+// passes::scene::DrawsPages. Each layer has a layout of its own, and all of them rest as what shaders read.
+struct Pages::Layers {
+    using Recorder = SceneRecorder<>;
+    using Programs = const MaterialPass; // Holds those of every shader.
+    State& p;
+    const VkCommandBuffer cmd;
+    const Geometry& geometry;
+    const DrawSources& sources;
+    const Clusters* const taken;
+    const bool lobes;
+    const bool sorts = !taken && p.groupCasters && !geometry.runs && !geometry.source.preserveOpaqueOrder;
+    VkImageLayout layout = read; // Of the layer that has begun.
+    std::optional<Recorder> recorder{};
+
+    Recorder& open(const rhi::Opening& opening) {
+        turn(opening.layer, depth);
+        const auto size = p.active.extent;
+        const VkViewport viewport{0, float(size.height), float(size.width), -float(size.height), 0, 1};
+        const VkRect2D rect{{}, size};
+        const VkClearValue zero{};
+        VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        begin.renderPass = opening.depth.before ? p.load.value : p.clear.value;
+        begin.framebuffer = p.layers[opening.layer].target;
+        begin.renderArea = rect;
+        begin.clearValueCount = 1;
+        begin.pClearValues = &zero;
+        vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &rect);
+        const auto constants = uint32_t(opening.change * sizeof(detail::PageFrame));
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1, &p.sets[p.activeSlot], 1, &constants);
+        return recorder.emplace(geometry.owner, cmd, sources);
+    }
+    void close() {
+        recorder.reset();
+        vkCmdEndRenderPass(cmd);
+    }
+    void finish(unsigned layer) { turn(layer, read); }
+
+    Programs* programs(rhi::Look, const passes::material::Program&, std::span<const unsigned>) const { return &p.programs; }
+    void surface(Programs& programs, unsigned material, bool gathered, rhi::Surface<Recorder>& bound) const {
+        const auto& materials = geometry.current();
+        if (gathered)
+            return p.collected.surface(bound, taken->picks, geometry, materials, material, {programs, lobes});
+        bound = p.surfaces.get(material, [&](auto& found) { vk::surface(found, programs, p.layout, geometry, materials, material, lobes); });
+    }
+    [[nodiscard]] passes::SceneDraws draws() const {
+        return {.draws = geometry.draws, .runs = geometry.runs, .gathered = taken ? &taken->gathered : nullptr};
+    }
+    [[nodiscard]] std::span<const unsigned> sorted(std::span<const unsigned> ids, std::span<const render::Draw> draws) const {
+        return sorts ? p.order.group(ids, draws, geometry.source.materials, lobes) : ids;
+    }
+
+    void copy(const passes::pages::Batch& some) {
+        some.copies([&](unsigned layer, bool save) {
+            const auto before = save ? src : dst, other = save ? dst : src;
+            turn(layer, before);
+            change(cmd, p.still, layer, 1, read, other);
+            const VkImageSubresourceLayers part{aspect, 0, layer, 1};
+            const VkImageCopy whole{part, {}, part, {}, {p.active.extent.width, p.active.extent.height, 1}};
+            const auto &from = save ? p.active : p.still, &to = save ? p.still : p.active;
+            vkCmdCopyImage(cmd, from.image, src, to.image, dst, 1, &whole);
+            change(cmd, p.still, layer, 1, other, read);
+        });
+    }
+    void pick(unsigned number) {
+        EffectContext::Recorder compute(cmd);
+        taken->picks.pick(taken->effects, compute, number);
+    }
+
+  private:
+    void turn(unsigned layer, VkImageLayout next) {
+        if (const auto last = std::exchange(layout, next); last != next)
+            change(cmd, p.active, layer, 1, last, next);
+    }
+};
+
+void Pages::encode(VkCommandBuffer cmd, const detail::Constants& frame, const Geometry& geometry, bool lobes, const Clusters* taken) {
     auto& p = *state;
     if (p.batch.empty())
         return;
-    const auto size = p.active.extent;
     p.batch.constants<detail::PageFrame>(frame.temporal.z, frame.eyeTime.w, [&](size_t i, const detail::PageFrame& value) {
         p.transforms[i] = value;
     });
     p.matrices[p.activeSlot].write(p.transforms.data(), p.transforms.size() * sizeof(detail::PageFrame));
-    const VkViewport viewport{0, float(size.height), float(size.width), -float(size.height), 0, 1};
-    const VkRect2D rect{{}, size};
-    const VkClearValue zero{};
-    const auto& materials = geometry.current();
     p.surfaces.begin(geometry.source.materials.size());
     DrawSources sources{.triangles = geometry.indices.buffer};
     if (taken)
         taken->picks.lend(sources);
-    const auto layer = [&](size_t changeIndex, const auto& page, const auto& batch) {
-        const auto slot = page.slot;
-        VkImageLayout layout = read;
-        const uint32_t offset = uint32_t(changeIndex * sizeof(detail::PageFrame));
-        const auto draw = [&](size_t, const auto&, std::span<const unsigned> ids, bool clear) {
-            change(cmd, p.active, slot, 1, layout, depth);
-            layout = depth;
-            VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-            begin.renderPass = clear ? p.clear.value : p.load.value;
-            begin.framebuffer = p.layers[slot].target;
-            begin.renderArea = rect;
-            begin.clearValueCount = 1;
-            begin.pClearValues = &zero;
-            vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
-            vkCmdSetViewport(cmd, 0, 1, &viewport);
-            vkCmdSetScissor(cmd, 0, 1, &rect);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout, 0, 1,
-                                    &p.sets[p.activeSlot], 1, &offset);
-            const auto ranges =
-                page.ranges.empty() ? std::span<const render::Draw>(geometry.draws) : page.ranges;
-            if (taken)
-                taken->rounds.page(changeIndex, !clear);
-            else if (p.groupCasters && !geometry.runs && !geometry.source.preserveOpaqueOrder)
-                ids = p.order.group(ids, ranges, geometry.source.materials, lobes);
-            SceneRecorder<> to(geometry.owner, cmd, sources);
-            passes::record(to, {.draws = ranges, .runs = geometry.runs, .gathered = taken ? &taken->gathered : nullptr}, ids,
-                           [&](unsigned material, bool collected, auto& bound) {
-                if (collected)
-                    p.collected.surface(bound, taken->picks, geometry, materials, material, {p.programs, lobes});
-                else
-                    bound = p.surfaces.get(material, [&](auto& found) {
-                        surface(found, p.programs, p.layout, geometry, materials, material, lobes);
-                    });
-            });
-            vkCmdEndRenderPass(cmd);
-        };
-        batch.record(draw, [&](const auto& transfers) {
-            transfers.copies([&](unsigned, bool save) {
-                const auto target = save ? src : dst;
-                change(cmd, p.active, slot, 1, layout, target);
-                layout = target;
-                const auto other = save ? dst : src;
-                change(cmd, p.still, slot, 1, read, other);
-                const VkImageSubresourceLayers layer{aspect, 0, slot, 1};
-                const VkImageCopy copy{layer, {}, layer, {}, {size.width, size.height, 1}};
-                const auto from = save ? p.active.image : p.still.image;
-                const auto to = save ? p.still.image : p.active.image;
-                vkCmdCopyImage(cmd, from, src, to, dst, 1, &copy);
-                change(cmd, p.still, slot, 1, other, read);
-            });
-        });
-        if (layout != read)
-            change(cmd, p.active, slot, 1, layout, read);
-    };
-    p.batch.turns(taken ? &taken->lists : nullptr, [&](unsigned turn) {
-        EffectContext::Recorder recorder(cmd);
-        taken->picks.pick(taken->effects, recorder, turn);
-    }, [&](const auto& pages) { pages.layers(layer); });
+    static_assert(passes::scene::DrawsPages<Layers> && passes::scene::EndsLayers<Layers> && passes::scene::SortsCasters<Layers>);
+    Layers layers{.p = p, .cmd = cmd, .geometry = geometry, .sources = sources, .taken = taken, .lobes = lobes};
+    const passes::scene::Shaders shaders{geometry.source, false, {}};
+    passes::scene::shadowPages(layers, shaders, p.batch, taken ? &taken->lists : nullptr, taken ? &taken->rounds : nullptr);
 }
 } // namespace engine::gpu::vk

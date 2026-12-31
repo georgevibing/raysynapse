@@ -28,7 +28,7 @@ class Pages {
     void rebind(const Buffer& instances, unsigned flight) noexcept;
     void prepare(std::span<const uint32_t>, std::span<const render::shadows::Update>, unsigned flight = 0);
     [[nodiscard]] bool changed() const;
-    // For a view with clusters, borrowed for the call. It leaves the rounds at the last page.
+    // For a view with clusters, borrowed for the call.
     struct Clusters {
         ClusterPass& picks;
         EffectContext& effects;
@@ -54,6 +54,7 @@ class Pages {
 
   private:
     struct State;
+    struct Layers;
     std::unique_ptr<State> state;
 };
 } // namespace engine::gpu::vk
