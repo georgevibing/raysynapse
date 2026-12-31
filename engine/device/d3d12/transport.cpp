@@ -6,6 +6,7 @@
 #include "../passes/deform.hpp"
 #include "../passes/effect-plan.hpp"
 #include "../passes/effect-set.hpp"
+#include "../passes/capture-steps.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/material.hpp"
 #include "../passes/temporal.hpp"
@@ -2453,12 +2454,16 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                     }))
                     return {points, {.points = 1}};
 #endif
-                return {programs(look, program.shader), {behind && program.shader >= 0, front}};
+                const auto* set = programs(look, program.shader);
+                if (!set && (look == Look::record || look == Look::recordBehind)) // Both record the surface. This one lights it too.
+                    set = programs(behind ? Look::behind : Look::whole, program.shader);
+                return {set, {behind && program.shader >= 0, front}};
             },
             [&](const TransportStates::Chosen& of, unsigned material, bool collected, auto& bound) { fill(of, material, collected, bound, bindings.beside(), false); },
             passes::scene::Lends{*effectContext, mixed.view, resolveFrame, cameraInputs, contactBinding, lend});
         static_assert(passes::scene::SceneView<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
         const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
+        const passes::scene::Shaders lobed{scene, custom, route};
         [[maybe_unused]] const detail::Holes casterHoles(packet.instances);
         const auto pageView = [&] {
             return d3d12::PageView(
@@ -2638,18 +2643,6 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 break;
             case fo::surfaces: {
                 auto& kept = reflectionView(outputSlot);
-                const auto capture = [&](d3d12::SceneRecorder<>& to, std::span<const unsigned> visible, mr::Capture how) {
-                    // What the plane cuts must not leave its depth, or it hides the reflection behind it.
-                    const bool mirror = how == mr::Capture::mirrored;
-                    const auto ahead = mirror ? Ahead::plane : how == mr::Capture::behind ? Ahead::all : Ahead::cuts;
-                    if (how != mr::Capture::behind)
-                        passes::scene::depth(sceneView, to, solids, visible, ahead, true);
-                    passes::scene::Shaders{scene, custom, route}.runs(visible, [&](auto run, const mr::Program& shader) {
-                        // Only a mirrored view needs the light. Both have the same surface, so either can record it.
-                        const bool record = !mirror && programs(Look::record, shader.shader);
-                        passes::scene::shade(sceneView, to, solids, shader, run, ahead, nullptr, record ? passes::scene::Shading{Look::record, Look::recordBehind} : passes::scene::Shading{});
-                    });
-                };
                 std::optional<detail::Constants> mirrored;
                 if (mirrorActive) {
                     if (!kept.radiance)
@@ -2661,16 +2654,10 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 };
                 surfaceCamera = written(kept.surfaces, prepared.front());
                 reflectedCamera = mirrored ? written(kept.mirrored, *mirrored) : EffectContext::Source{};
-                const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
-                    {.points = points, .split = true, .covers = mr::separateDepth(depths, inspect, effects.jointFiltering)},
-                    [&](mr::Target target, const auto& emit, const auto&) {
-                        emit(sceneView.open(target == mr::Target::mirror
-                            ? rhi::Opening{.label = "Mirrored view", .place = rhi::Place::mirror, .depth = {.after = false}}
-                            : rhi::Opening{.label = "Reflection surfaces", .place = rhi::Place::capture, .depth = {.before = cameraWork.hasDepth()}}));
-                        sceneView.close();
-                    },
-                    [](auto&, mr::Target) {},
-                    [&](auto& to, std::span<const unsigned> ids, std::vector<std::uint8_t>* marks) { passes::scene::depth(sceneView, to, solids, ids, Ahead::all, true, marks); }, capture,
+                const auto made = passes::scene::surfaces(
+                    sceneView, lobed, solids, cameraWork, packet, opaqueDraws, triangleDraws, receivers, rounds,
+                    {.parts = true, .covers = mr::separateDepth(depths, inspect, effects.jointFiltering), .points = points, .brief = true,
+                     .mirror = Ahead::plane, .front = Ahead::cuts},
                     [&](auto&) {
                         if (pictured)
                             drawSky(at(reflectedCamera), true);
