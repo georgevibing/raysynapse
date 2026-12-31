@@ -132,6 +132,7 @@ HRESULT STDMETHODCALLTYPE createCommitted(ID3D12Device* self, const D3D12_HEAP_P
     return result;
 }
 HRESULT STDMETHODCALLTYPE createDescriptors(ID3D12Device* self, const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID iid, void** out) {
+    if (const auto code = fails(Call::table); FAILED(code)) return code;
     const auto result = NEXT(self, CreateDescriptorHeap)(self, desc, iid, out);
     if (FAILED(result)) return result;
     auto* heap = static_cast<ID3D12DescriptorHeap*>(*out);

@@ -285,10 +285,23 @@ void refusals() {
     all.refused(Reason::memoryBudget, "too long", "An image that is too large");
     after([] { throw std::bad_alloc(); });
     all.refused(Reason::memoryRefused, "no memory for its tables", "The processor has no memory");
+    after([] { throw NoMemory("no framebuffer"); });
+    all.refused(Reason::memoryRefused, "no framebuffer", "The graphics card has no memory for what goes with the images");
     after([] { throw std::runtime_error("odd"); });
     all.refused(Reason::evaluationFailed, "odd", "The adapter failed");
     refuses<DeviceLost>([&] { after([] { throw DeviceLost(LostDevice{}); }); }, "A lost device is not a refusal");
     view.around.at.surprise = nullptr;
+
+    // Of the first tables of a view, which even the spatial filter needs. The next size does not hide why there is nothing.
+    Case<> bare;
+    bare.gpu.full = true;
+    auto& other = bare.view.emplace(bare.gpu, bare.shared, Side<false>{&bare.gpu}, true);
+    other.use(bare.scene), bare.ask(small);
+    bare.refused(Reason::memoryBudget, "No room for tables", "The refusal of a scene is gone with the next size");
+    require(!other.status().spatialReady && !bare.gpu.requests, "A view without its tables asks for memory");
+    bare.gpu.full = false;
+    other.use(bare.scene), bare.ask(small);
+    bare.is(State::ready, small, taken(small), "The same scene again, with room for its tables"), bare.draw();
 
     // Of the programs. Without those of FSR the spatial filter still draws.
     view.release();

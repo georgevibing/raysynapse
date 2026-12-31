@@ -763,6 +763,44 @@ void samplesRefusal(const Lab& lab) {
     }
 }
 
+// Each table of the upscaler is refused in turn. A game reads the reason that it has for an image, keeps a picture, and has
+// the upscaler when it asks again.
+void upscalerTables(const Lab& lab) {
+    using enum gpu::UpscaleActive;
+    auto quality = enlarged();
+    const auto wanted = *std::exchange(quality.upscale, gpu::Upscale{gpu::UpscaleMode::off});
+    const auto finish = [&](Game& game) {
+        game.pipeline->setUpscale(wanted);
+        settle(game, 2, fsr31);
+        cut(game, 3);
+        game.draw(4, frames);
+        return game.picture();
+    };
+    Game game(lab, quality), plain(lab, quality);
+    settle(game, 0, off), settle(plain, 0, off);
+    unsigned refused = 0;
+    for (;; ++refused) {
+        require(refused < 100, "The upscaler makes more than a hundred tables");
+        game.pipeline->setUpscale(wanted);
+        lab.refuse(Call::table, refused);
+        const auto state = [&] { return game.pipeline->upscaleState(); };
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        const auto error = failure([&] {
+            do game.draw(1);
+            while (state().preparing && std::chrono::steady_clock::now() < end);
+        });
+        // The upscaler has all of its own. What is refused from here on belongs to the frame.
+        if (!calls::refused() || !error.empty() || state().active == fsr31) break;
+        require(state().reason == gpu::UpscaleReason::memoryRefused, "Refusal " + std::to_string(refused) + " has another reason: " + state().detail);
+        if (!refused) say("Refused: %s", state().detail.c_str());
+        game.pipeline->setUpscale({gpu::UpscaleMode::off});
+        settle(game, 1, off);
+    }
+    require(refused, "No table of the upscaler was refused");
+    say("Refused each of %u tables of the upscaler", refused);
+    same(finish(game), finish(plain), "The picture after the refused tables");
+}
+
 // Every image and buffer that a change of the views makes is refused in turn. The window goes on as before with all that it
 // had, reflections and history included, and takes the change when the card has room again.
 void eachRefused(const Lab& lab, const std::string& what, const std::function<void(Game&)>& before, const std::function<void(Game&)>& change) {
@@ -1369,6 +1407,7 @@ constexpr Case cases[]{
     {"stale-generation", staleGeneration},
     {"provider-replacement", providerReplacement},
     {"samples-refusal", samplesRefusal},
+    {"upscaler-tables", upscalerTables},
     {"size-refusal", sizeRefusal},
     {"profile-refusal", profileRefusal},
     {"forward-size-refusal", forwardSizeRefusal},

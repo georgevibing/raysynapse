@@ -1,4 +1,5 @@
 #include "context.hpp"
+#include "../no-memory.hpp"
 #include "../../render/console.hpp"
 #include "../../render/profile.hpp"
 #include <algorithm>
@@ -75,7 +76,10 @@ void check(HRESULT result, std::string_view action) {
     if (stopped(result))
         if (auto about = Context::anyLost())
             throw gpu::DeviceLost(std::move(*about));
-    throw std::runtime_error(std::format("{} failed (HRESULT 0x{:08X})", action, static_cast<unsigned>(result)));
+    const auto message = std::format("{} failed (HRESULT 0x{:08X})", action, static_cast<unsigned>(result));
+    if (result == E_OUTOFMEMORY)
+        throw NoMemory(message);
+    throw std::runtime_error(message);
 }
 
 // ---- Marks ----
@@ -558,7 +562,7 @@ Resource Context::create(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES 
                          std::wstring_view label, const D3D12_CLEAR_VALUE* clear) const {
     auto result = tryCreate(desc, state, heap, label, clear);
     if (!result)
-        throw std::runtime_error("The graphics card has no memory left for: " + utf8(std::wstring(label).c_str()));
+        throw NoMemory("The graphics card has no memory left for: " + utf8(std::wstring(label).c_str()));
     return result;
 }
 

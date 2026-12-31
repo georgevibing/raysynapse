@@ -179,6 +179,14 @@ VK VkResult CALL vkMapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSiz
     const auto code = fails(Call::map);
     return code ? code : NEXT(vkMapMemory)(device, memory, offset, size, flags, out);
 }
+VK VkResult CALL vkCreateDescriptorPool(VkDevice device, const VkDescriptorPoolCreateInfo* info, const VkAllocationCallbacks* a, VkDescriptorPool* out) {
+    const auto code = fails(Call::table);
+    return code ? code : NEXT(vkCreateDescriptorPool)(device, info, a, out);
+}
+VK VkResult CALL vkCreateFramebuffer(VkDevice device, const VkFramebufferCreateInfo* info, const VkAllocationCallbacks* a, VkFramebuffer* out) {
+    const auto code = fails(Call::table);
+    return code ? code : NEXT(vkCreateFramebuffer)(device, info, a, out);
+}
 #define DESTROYS(name, Type) \
     VK void CALL name(VkDevice device, Type object, const VkAllocationCallbacks* a) { \
         if (object) add(Kind::destroy, key(object), 0, 0, key(device)); \

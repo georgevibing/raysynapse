@@ -19,6 +19,7 @@ enum class Call : unsigned {
     acquire, // An image of the window. Vulkan.
     present,
     transition, // The list leaves out one change of a target into something that programs read. Direct3D 12.
+    table,      // A heap or a pool of descriptors, or a framebuffer.
 };
 // Fails one call after `skip` others of its kind, with this code of the API or one for missing memory.
 void refuse(Call call, unsigned skip = 0, long code = 0);

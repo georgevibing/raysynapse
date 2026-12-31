@@ -15,7 +15,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - On Vulkan [virtual geometry](docs/virtual-geometry.md) names the same reason as in a browser when a device has too few resources for it.
 - On Vulkan a still view builds nothing for [ray-traced shadows](docs/ray-traced-shadows.md), and a scene edit drops only the ray trees that it touches. Every frame updated all visible bodies before.
 - The memory report of Direct3D 12 names the images of a view as a browser does, for example `Camera light` and `Picture history`.
-- When the graphics card or the budget has no room for FSR, the `detail` of the [upscaling](docs/upscaling.md) state has the same wording on Direct3D 12, on Vulkan and in a browser. The reason codes and the name of the active technique did not change.
+- The [upscaling](docs/upscaling.md) state gives the same reasons and the same wording on Direct3D 12, on Vulkan and in a browser when there is no room for FSR. On Vulkan a budget that is too small is `memoryBudget`, where it was `memoryRefused`. On Direct3D 12 a refused descriptor table is `memoryRefused`, where it was `evaluationFailed`.
 - The [profiler](docs/profiler.md) gives nearly every pass the same name on Direct3D 12, on Vulkan and in a browser. If a script of yours looks for the old names, change these:
 
   | API | Before | Now |

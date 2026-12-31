@@ -564,6 +564,11 @@ void cullingMemory() {
     };
     for (const auto code : {VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_HOST_MEMORY})
         require(!attempt(code) && wait.next(), "Refused object lists must rest");
+    for (const auto code : {VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_ERROR_OUT_OF_HOST_MEMORY})
+        try {
+            gpu::vk::fail(code, "Create framebuffer", nullptr);
+        } catch (const gpu::NoMemory&) { // What the shared parts of an effect take for it.
+        }
     for (const auto code : {VK_ERROR_DEVICE_LOST, VK_ERROR_VALIDATION_FAILED_EXT}) {
         bool lost = false, other = false;
         try {

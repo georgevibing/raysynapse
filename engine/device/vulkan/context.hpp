@@ -3,6 +3,7 @@
 
 #include "ray-device.hpp"
 #include "diagnostics.hpp"
+#include "../no-memory.hpp"
 #include "../../render/memory.hpp"
 #include <array>
 #include <cstdint>
@@ -19,10 +20,7 @@ struct OutputState;
 
 namespace vk {
 class PipelineCache;
-class OutOfMemory final : public std::runtime_error {
-  public:
-    using std::runtime_error::runtime_error;
-};
+using OutOfMemory = NoMemory;
 [[noreturn]] void fail(VkResult result, const char* action, const char* adapter,
                        const Diagnostics* diagnostics = nullptr);
 inline void check(VkResult result, const char* action) {

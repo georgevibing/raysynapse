@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../lost-device.hpp"
+#include "../no-memory.hpp"
 #include "fsr31.hpp"
 #include "upscale.hpp"
 #include <array>
@@ -258,7 +259,9 @@ class Upscaler {
             (void)histories.prepare(gpu, shared.fsr, now->size.render, output); // Forgets the histories of an earlier wish.
         else
             leave();
-        asked = size, refused = {};
+        asked = size;
+        if (around.lit()) // Without a scene the refusal of use() stays: nothing can draw.
+            refused = {};
     }
     // One step further, between two frames. `room` is what this view may take, with all that bytes() counts.
     void progress(std::uint64_t room) {
@@ -387,6 +390,8 @@ class Upscaler {
             throw;
         } catch (const std::bad_alloc&) {
             refuse(UpscaleReason::memoryRefused, "The upscaler has no memory for its tables");
+        } catch (const NoMemory& issue) {
+            refuse(UpscaleReason::memoryRefused, issue.what());
         } catch (const std::length_error& issue) {
             refuse(UpscaleReason::memoryBudget, issue.what());
         } catch (const std::exception& issue) {
