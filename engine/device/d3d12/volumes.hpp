@@ -190,6 +190,8 @@ class VolumePass {
             constants(group.plumes[group.first].slot);
             view(layer);
             const auto rtv = targets.cpu(0);
+            constexpr float none[4]{};
+            list.ClearRenderTargetView(rtv, none, 0, nullptr);
             list.OMSetRenderTargets(1, &rtv, FALSE, nullptr);
             list.SetPipelineState(layerState.Get());
             list.SetGraphicsRootDescriptorTable(3, heap.gpu(first));
@@ -199,16 +201,10 @@ class VolumePass {
             flush(list);
         };
         const auto march = [&](const passes::volume::Group& group) {
-            std::array<D3D12_RECT, maxVolumes> clears;
-            UINT count = 0;
-            for (const auto& r : group.here) {
-                const auto o = r.over(group.scale);
-                clears[count++] = {o.low.x, o.low.y, o.high.x, o.high.y};
-            }
             const auto lit = targets.cpu(1);
             constexpr float nothing[4]{0, 0, 0, 1}, still[4]{};
-            list.ClearRenderTargetView(lit, nothing, count, clears.data());
-            list.ClearRenderTargetView(targets.cpu(2), still, count, clears.data());
+            list.ClearRenderTargetView(lit, nothing, 0, nullptr); // The join also reads the texels around the rectangles.
+            list.ClearRenderTargetView(targets.cpu(2), still, 0, nullptr);
             view(layer);
             list.OMSetRenderTargets(2, &lit, TRUE, nullptr);
             list.SetPipelineState(marchState.Get());
