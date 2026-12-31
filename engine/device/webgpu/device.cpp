@@ -4,6 +4,7 @@
 #include "map-scene.hpp"
 #include "submission-check.hpp"
 #include "cull.hpp"
+#include "draws.hpp"
 #include "effects.hpp"
 #include "../passes/hud.hpp"
 #include "../passes/submission.hpp"
@@ -181,9 +182,9 @@ struct Device::Impl : MapScene {
             if (!prepared)
                 throw std::runtime_error("Missing WebGPU forward program");
             if (prepared.refused())
-                return fw::Material{m.doubleSided, 0, id(m.maps), true};
+                return fw::Material<SceneRecorder>{m.doubleSided, 0, id(m.maps), {}, true};
             const wgpu::RenderPipeline& pipeline = prepared;
-            return fw::Material{m.doubleSided, id(pipeline), id(m.maps)};
+            return fw::Material<SceneRecorder>{m.doubleSided, id(pipeline), id(m.maps), {&pipeline, {&m.maps}}};
         });
         auto flight = std::make_shared<fw::Lease>();
         batch.bind(*flight, {id(frame), frame.GetSize()}, {id(instances), instances.GetSize()});
@@ -206,22 +207,9 @@ struct Device::Impl : MapScene {
                       [&] { culling.encode(queue, encoder, view.uniforms.viewProjection, view.instances.size()); });
         auto pass = encoder.BeginRenderPass(&desc);
         pass.SetBindGroup(0, resources);
-        pass.SetVertexBuffer(0, vertices);
-        pass.SetIndexBuffer(indices, wgpu::IndexFormat::Uint32);
-        unsigned previous = UINT32_MAX;
-        batch.record([&] { return commands(); }, [&](const rhi::GraphicsBinding& state) {
-            const auto program = state.pipeline.handle.id.slot;
-            if (previous != program) {
-                pass.SetPipeline((program < 2 ? opaque : transparent)[program % 2]);
-                previous = program;
-            }
-            pass.SetBindGroup(1, tables[state.material.handle.id.slot].maps);
-        }, [&](rhi::Indexed call) {
-            pass.DrawIndexed(call.indexCount, call.instanceCount, call.firstIndex, 0, call.firstInstance);
-        }, [&](const rhi::Indirect& run) {
-            for (unsigned i = 0; i < run.count; ++i)
-                pass.DrawIndexedIndirect(culling.argumentBuffer(), run.offset(i));
-        });
+        const DrawSources sources{.vertices = &vertices, .triangles = &indices, .numbers = nullptr, .tested = &culling.argumentBuffer()};
+        SceneRecorder to(pass, sources);
+        batch.record(to, [&] { return commands(); });
         pass.End();
         fw::Submission submission(*flight);
         send(encoder);

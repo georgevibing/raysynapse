@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/forward-draw.hpp"
+#include "recorded-draws.hpp"
 #include <algorithm>
 #include <iostream>
 
 namespace {
 using namespace engine;
 namespace fw = gpu::passes::forward;
+using Record = gpu::test::RecordedDraws;
 constexpr auto noCommands = [] { return fw::Commands{}; };
+
+// The surface has the numbers of its program and its table as well.
+fw::Material<Record> material(bool twoSided, unsigned program, unsigned table, bool refused = false) {
+    return {twoSided, program, table, {{int(program), 1}, {int(table), 1}}, refused};
+}
 
 void require(bool ok, const char* message) {
     if (!ok)
@@ -153,12 +160,12 @@ void graphics(unsigned stride, bool refuseFirst = false) {
     const auto snapshot = [&] { return fw::Commands{55, plan.commands.size()}; };
     auto view = display.window(frame, {}, {97, 63}, 4, indirect);
     view.cull(snapshot, [&] { return fw::Selection{frame.opaque, true}; });
-    unsigned writes = 0, binds = 0, directCalls = 0, indirectCalls = 0;
+    unsigned writes = 0;
     bool available = false;
     const auto programs = [&](bool blended, unsigned slot) {
         if (slot == 0 && refuseFirst)
-            return fw::Material{false, 0, 30, true};
-        return fw::Material{slot == 1, blended && !available ? 0u : 20 + 2 * unsigned(blended) + slot, 30 + slot};
+            return material(false, 0, 30, true);
+        return material(slot == 1, blended && !available ? 0u : 20 + 2 * unsigned(blended) + slot, 30 + slot);
     };
     // A missing final program, stale cull range and short frame all fail
     // before staging, dispatch or the first direct draw. The same view retries.
@@ -204,36 +211,39 @@ void graphics(unsigned stride, bool refuseFirst = false) {
     require(lease.state() == rhi::QueueState::idle, "Failed preflight occupied a flight");
     batch.bind(lease, {8, sizeof(gpu::Uniforms)}, {9, bytes});
     view.dispatch(snapshot, [&] { ++writes; });
-    batch.record(snapshot, [&](const rhi::GraphicsBinding& state) {
-        const unsigned expected[]{0, 1, 3};
-        const auto index = binds + unsigned(refuseFirst);
-        require(index < 3 && state.pipeline.handle.id.slot == expected[index] &&
-                    state.material.handle.id.slot == unsigned(index != 0),
-                "Material order or transparent pipeline changed");
-        ++binds;
-    }, [&](rhi::Indexed call) {
-        const auto i = indirect ? 3u : directCalls + 2 * unsigned(refuseFirst);
-        const rhi::Indexed expected[]{{0, 3, 0, 2}, {3, 3, 2, 1}, {6, 3, 3, 1}, {6, 3, 3, 1}};
-        require(i < 4 && call.firstIndex == expected[i].firstIndex && call.indexCount == 3 &&
-                    call.instanceCount == expected[i].instanceCount && call.firstInstance == expected[i].firstInstance,
-                "Direct indexed instance run changed");
-        ++directCalls;
-    }, [&](const rhi::Indirect& run) {
-        require(run.arguments.buffer.object == 55 && run.stride == stride && run.version == 1 &&
-                    run.count == (indirectCalls || refuseFirst ? 1u : 2u) &&
-                    run.offset(0) == 2 * stride * (indirectCalls + unsigned(refuseFirst)),
-                "Wrong indirect byte offset or draw count");
-        ++indirectCalls;
-    });
-    require(writes == unsigned(indirect) && binds == (refuseFirst ? 2u : 3u) &&
-                directCalls == (indirect ? 1u : refuseFirst ? 2u : 4u) &&
-                indirectCalls == (indirect ? (refuseFirst ? 1u : 2u) : 0u),
-            "Forward path lost a draw");
+    Record to(plan);
+    batch.record(to, snapshot);
+    to.done();
+    using enum Record::Kind;
+    std::vector<Record::Call> wanted{{program, 20}, {table, 30}, {scene, 0, 2}, {scene, 2, 1}, {program, 21}, {table, 31},
+                                     {scene, 3, 1}, {end}, {program, 23}, {table, 31}, {scene, 3, 1}, {end}};
+    if (indirect)
+        wanted[2] = {counted, 0}, wanted[3] = {counted, 1}, wanted[6] = {counted, 2};
+    if (refuseFirst)
+        wanted.erase(wanted.begin(), wanted.begin() + 4);
+    require(writes == unsigned(indirect) && to.calls == wanted, "Forward path lost a draw, its order or its program");
     lease.submitting();
     require(lease.submitted({lease.ticket().domain, 9}), "Rejected accepted submission");
     reject<std::logic_error>([&] { fw::retire(lease, 8); });
     fw::retire(lease, 9);
     require(!lease.size() && lease.state() == rhi::QueueState::idle, "Forward resources did not retire");
+}
+
+// A program that a driver takes back between the checks and the pass must not draw with the table of another.
+void changed() {
+    fw::Display display;
+    const auto frame = packet();
+    const render::Draw ranges[]{{0, 0, 0, 3, {}, {}}, {1, 0, 0, 3, {}, {}}, {2, 0, 0, 3, {}, {}}, {3, 0, 0, 3, {}, {}}};
+    const fw::Mesh mesh{ranges, true, {1, 3 * sizeof(render::Vertex)}, {2, 3 * 4}, 13};
+    auto view = display.window(frame, {}, {97, 63}, 4, false);
+    unsigned now = 20;
+    fw::Batch batch(view, mesh, nullptr, [&](bool blended, unsigned) { return material(false, now + unsigned(blended), 30); });
+    fw::Lease lease;
+    batch.bind(lease, {8, sizeof(gpu::Uniforms)}, {9, 4 * sizeof(render::Instance)});
+    now = 40;
+    Record to;
+    reject<std::logic_error>([&] { batch.record(to, noCommands); });
+    require(to.calls.empty(), "A changed program drew");
 }
 
 void selectedInstances() {
@@ -245,7 +255,7 @@ void selectedInstances() {
     frame.transparent.clear();
     const render::Draw ranges[]{{0, 0, 0, 3, {}, {}}, {1, 0, 0, 3, {}, {}},
                                 {2, 0, 0, 3, {}, {}}, {3, 0, 0, 3, {}, {}}};
-    const auto programs = [](bool, unsigned) { return fw::Material{false, 20, 30}; };
+    const auto programs = [](bool, unsigned) { return material(false, 20, 30); };
     for (bool merge : {false, true}) {
         const fw::Mesh mesh{ranges, merge, {1, 3 * sizeof(render::Vertex)}, {2, 3 * 4}, 13};
         gpu::cull::Plan plan;
@@ -479,6 +489,7 @@ int main() try {
     graphics(0, true);
     graphics(20, true);
     graphics(24, true);
+    changed();
     selectedInstances();
     culling();
     arguments();

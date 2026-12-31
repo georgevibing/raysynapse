@@ -2,6 +2,7 @@
 #include "../passes/forward-draw.hpp"
 #include "../passes/hud.hpp"
 #include "../passes/submission.hpp"
+#include "draws.hpp"
 #include "slot.hpp"
 #include "geometry.hpp"
 #include "pipeline.hpp"
@@ -192,7 +193,8 @@ struct Device::Impl {
         return fw::Batch(view, mesh, culling ? &culling->pass.selected() : nullptr, [this, &active, id](bool blended, unsigned material) {
             const bool side = geometry.twoSided.at(material) != 0;
             const auto& states = blended ? pipeline.transparent : pipeline.opaque;
-            return fw::Material{side, id(states[side]), active.gpu(geometry.materialOffset.at(material)).ptr};
+            const auto maps = active.gpu(geometry.materialOffset.at(material));
+            return fw::Material<d3d12::SceneRecorder<>>{side, id(states[side]), maps.ptr, {{states[side].Get()}, {maps}}};
         });
     }
 
@@ -216,21 +218,13 @@ struct Device::Impl {
         list.SetGraphicsRootConstantBufferView(d3d12::FRAME, base);
         list.SetGraphicsRootShaderResourceView(d3d12::INSTANCES, base + sizeof(view.uniforms));
         geometry.bind(list);
-        unsigned previous = UINT32_MAX;
-        batch.record([&] { return commands(); }, [&](const rhi::GraphicsBinding& state) {
-            const auto program = state.pipeline.handle.id.slot;
-            if (previous != program) {
-                const auto& states = program < 2 ? pipeline.opaque : pipeline.transparent;
-                list.SetPipelineState(states[program % 2].Get());
-                previous = program;
-            }
-            list.SetGraphicsRootDescriptorTable(d3d12::MATERIAL, {state.material.object});
-        }, [&](rhi::Indexed call) {
-            list.SetGraphicsRoot32BitConstant(d3d12::DRAW, call.firstInstance, 0);
-            list.DrawIndexedInstanced(call.indexCount, call.instanceCount, call.firstIndex, 0, call.firstInstance);
-        }, [&](const rhi::Indirect& run) {
-            list.ExecuteIndirect(culling->draws.Get(), run.count, culling->arguments(), run.arguments.range.offset, nullptr, 0);
-        });
+        d3d12::DrawSources sources{.object = d3d12::DRAW, .materials = d3d12::MATERIAL, .slot = geometry.NUMBERS,
+                                   .triangles = geometry.ibv, .numbers = geometry.numbersView};
+        if (culling)
+            sources.tested = {culling->draws.Get(), culling->arguments(), sizeof(cull::RootIndexed)};
+        d3d12::Carried nothing;
+        d3d12::SceneRecorder to(list, sources, nothing);
+        batch.record(to, [&] { return commands(); });
     }
 
     // Slot::begin and the display ring allocate exactly the requested instance

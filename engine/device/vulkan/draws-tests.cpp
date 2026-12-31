@@ -11,7 +11,7 @@ using test::require;
 
 template<class Handle> Handle handle(std::uint64_t id) { return reinterpret_cast<Handle>(id); }
 template<class Handle> std::uint64_t number(Handle of) { return reinterpret_cast<std::uint64_t>(of); }
-enum Address : std::uint64_t { triangles = 1, numbers, expected, counted, tested, collected, gathered, corners };
+enum Address : std::uint64_t { triangles = 1, numbers, expected, counted, tested, collected, gathered, corners, ahead };
 const vk::DrawSources buffers{.triangles = handle<VkBuffer>(triangles), .numbers = handle<VkBuffer>(numbers),
                               .expected = handle<VkBuffer>(expected), .counted = handle<VkBuffer>(counted),
                               .tested = handle<VkBuffer>(tested), .collected = handle<VkBuffer>(collected),
@@ -90,7 +90,10 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexed(VkCommandBuffer, uint32_t count, uin
 }
 VKAPI_ATTR void VKAPI_CALL vkCmdDrawIndexedIndirect(VkCommandBuffer, VkBuffer buffer, VkDeviceSize offset, uint32_t many, uint32_t) {
     const bool tests = number(buffer) == tested;
-    if (tests) {
+    if (number(buffer) == ahead) {
+        require(offset == sizeof(cull::Indexed) * seen.commands++ && many == 1 && seen.objects == numbers, "A command was left out or drawn twice");
+        require(seen.state && seen.sets[1] && seen.indices == triangles, "A command without its program, table or triangles");
+    } else if (tests) {
         const auto& asked = seen.plan->commands.at(seen.commands);
         seen.ready(asked.first, false);
         require(seen.objects == counted && seen.offset == 4ull * asked.region, "A counted draw takes the wrong numbers");
@@ -118,6 +121,15 @@ int main() try {
     require(count(lists, lists.with(), false, true) ==
                 test::Calls{.programs = 4, .tables = 6, .indices = 2, .draws = 5, .indirect = 4},
             "Clusters");
+    // Config::gpuCulling: each command names its first copy, so nothing binds numbers.
+    cull::Plan culled;
+    require(culled.build(lists.scene.draws, lists.all, true, lists.scene.draws.size()), "A list to cull");
+    seen = {.lists = &lists, .plan = &lists.plan};
+    const vk::DrawSources named{.triangles = handle<VkBuffer>(triangles), .tested = handle<VkBuffer>(ahead)};
+    const Driver driver;
+    Recorder to(driver, {}, named);
+    passes::record(to, culled, [](unsigned material, bool, auto& next) { next = surface(material, false); });
+    require(seen.calls == test::Calls{.programs = 2, .tables = 3, .indirect = 5}, "Commands that were counted ahead of the pass");
     require(!seen.writes, "A program that fixes its depth writes needs no command for them");
     dynamicDepth = true;
     (void)count(lists, lists.all, false, false);

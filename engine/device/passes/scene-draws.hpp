@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../cull.hpp"
 #include "../frame-stats.hpp"
 #include "../hidden.hpp"
 #include "../rhi/draws.hpp"
@@ -93,6 +94,22 @@ void record(To& to, const SceneDraws& list, std::span<const unsigned> ids, Selec
             continue;
         to.table(surface.table);
         selection::draw(now.bin(id), bins, now.rounds, bytes, [&](std::uint64_t at) { to.gathered(at); });
+    }
+    to.end();
+}
+
+// The same for a list that the graphics card counted ahead of the pass, as Config::gpuCulling does. Each command stands for a
+// run of copies and names its first one.
+template<rhi::DrawRecorder To, class Select>
+void record(To& to, const cull::Plan& plan, Select&& select) {
+    for (const auto& run : plan.runs) {
+        rhi::Surface<To> surface;
+        select(run.material, false, surface);
+        if (!to.program(surface.program))
+            continue;
+        to.table(surface.table);
+        for (unsigned i = 0; i < run.count; ++i)
+            to.counted(run.first + i, {});
     }
     to.end();
 }

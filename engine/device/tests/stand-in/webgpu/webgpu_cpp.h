@@ -14,7 +14,7 @@ struct Buffer : Handle {};
 struct BindGroup : Handle {};
 struct RenderPipeline : Handle {};
 enum class IndexFormat { Uint32 };
-enum Known : std::uint64_t { vertices = 1, triangles, numbers, baked, expected, counted, tested, collected, gathered, corners };
+enum Known : std::uint64_t { vertices = 1, triangles, numbers, baked, expected, counted, tested, collected, gathered, corners, ahead };
 
 struct RenderPassEncoder {
     struct State {
@@ -49,6 +49,12 @@ struct RenderPassEncoder {
     void DrawIndexedIndirect(const Buffer& arguments, std::uint64_t offset) const {
         using engine::gpu::test::require;
         const bool tests = arguments.id == tested;
+        if (arguments.id == ahead) { // Commands that name their first copy.
+            require(offset == 20ull * now.commands++ && !now.streams[1], "A command was left out or drawn twice");
+            require(now.program && now.groups[1] && now.indices == triangles && now.streams[0] == vertices, "A command without its state");
+            ++now.calls.indirect;
+            return;
+        }
         if (tests) {
             const auto& asked = plan.commands.at(now.commands);
             ready(asked.first, false);

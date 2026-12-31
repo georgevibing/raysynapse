@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../../cull.hpp"
 #include "../../hidden.hpp"
 #include "../../rhi/draws.hpp"
 #include <stdexcept>
@@ -30,6 +31,7 @@ class RecordedDraws {
     std::vector<Call> calls;
 
     explicit RecordedDraws(const hidden::Plan* tests = nullptr, std::uint64_t collected = 0) : plan(tests), bytes(collected) {}
+    explicit RecordedDraws(const cull::Plan& ahead) : plan(nullptr), named(&ahead), bytes(0) {}
 
     bool program(const Program& next) {
         current = next, fits = {};
@@ -56,7 +58,12 @@ class RecordedDraws {
     }
     void counted(unsigned command, rhi::ByteRange places) {
         ready(false);
-        require(plan && command < plan->commands.size(), "A counted draw without a command");
+        require(named ? command < named->commands.size() : plan && command < plan->commands.size(), "A counted draw without a command");
+        if (named) {
+            require(!places.size, "A command that names its first copy gets numbers");
+            calls.push_back({Kind::counted, command});
+            return;
+        }
         const auto& asked = plan->commands[command];
         require(places == rhi::ByteRange{4ull * asked.region, 4ull * asked.copies}, "A counted draw takes the numbers of another");
         calls.push_back({Kind::counted, command});
@@ -84,6 +91,7 @@ class RecordedDraws {
         open = true;
     }
     const hidden::Plan* plan;
+    const cull::Plan* named = nullptr; // Instead of it: commands that name their first copy.
     std::uint64_t bytes;
     Program current;
     Table fits;

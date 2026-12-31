@@ -41,7 +41,8 @@ concept DrawRecorder =
         // Each kind of draw brings its own triangles and numbers. These are the triangles of the scene.
         to.draw(draw, Numbers::scene);
         // Likewise, by command `command` of the object test. The graphics card says how many copies there are and writes
-        // their numbers to these bytes. An adapter can join commands that follow each other.
+        // their numbers to these bytes. Without any the command names its first copy itself. An adapter can join commands that
+        // follow each other.
         to.counted(0u, ByteRange{});
         // The triangles that the graphics card collected, by the command at this byte. The program finds its corners.
         to.gathered(std::uint64_t{});

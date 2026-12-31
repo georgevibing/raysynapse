@@ -10,7 +10,7 @@ using engine::webgpu::SceneRecorder;
 using test::require;
 
 const auto made = [] {
-    std::array<wgpu::Buffer, wgpu::corners> all;
+    std::array<wgpu::Buffer, wgpu::ahead + 1> all;
     for (unsigned id = 0; id < all.size(); ++id)
         all[id].id = id;
     return all;
@@ -74,6 +74,16 @@ int main() try {
     now = count(lists, lists.with(), false, true);
     require(now.calls == test::Calls{.programs = 4, .tables = 6, .indices = 2, .numbers = 1, .draws = 5, .indirect = 4} && now.meshes == 2,
             "Clusters");
+    // Config::gpuCulling: each command names its first copy, so nothing binds numbers.
+    cull::Plan culled;
+    require(culled.build(lists.scene.draws, lists.all, true, lists.scene.draws.size()), "A list to cull");
+    const engine::webgpu::DrawSources named{.vertices = &made[wgpu::vertices], .triangles = &made[wgpu::triangles], .numbers = nullptr,
+                                            .tested = &made[wgpu::ahead]};
+    const wgpu::RenderPassEncoder pass{lists};
+    SceneRecorder ahead(pass, named);
+    passes::record(ahead, culled, [](unsigned material, bool, auto& next) { next = surface(material, false); });
+    require(pass.now.calls == test::Calls{.programs = 2, .tables = 3, .indices = 1, .indirect = 5} && pass.now.meshes == 1,
+            "Commands that were counted ahead of the pass");
     now = count(lists, {}, false, false);
     require(now.calls == test::Calls{} && !now.meshes, "An empty list costs nothing");
     // Terrain between surfaces of a game that read its pictures.

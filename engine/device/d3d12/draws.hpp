@@ -14,13 +14,14 @@ struct DrawSources {
     struct Commands {
         ID3D12CommandSignature* signature = nullptr;
         ID3D12Resource* arguments = nullptr;
+        UINT64 stride = hidden::Storage::stride;
     };
     // Root parameters of the constants of the view, the draw, its material and what stands beside that, and the slot of the numbers.
     UINT constants, object, materials, beside, slot;
     // Geometry::bind left these on the list.
     D3D12_INDEX_BUFFER_VIEW triangles;
     D3D12_VERTEX_BUFFER_VIEW numbers;
-    // passes::visibility::HiddenObjects.
+    // passes::visibility::HiddenObjects, or passes::CullPass with commands that bring the object number.
     D3D12_VERTEX_BUFFER_VIEW expected{}, counted{};
     Commands tested{};
     // ClusterPass.
@@ -165,13 +166,13 @@ class SceneRecorder {
         list.SetGraphicsRoot32BitConstant(from.object, draw.object, 0);
         list.DrawIndexedInstanced(draw.indexCount, draw.copies, draw.firstIndex, 0, draw.base);
     }
-    void counted(unsigned command, rhi::ByteRange) {
+    void counted(unsigned command, rhi::ByteRange places) {
         if (waiting && command == first + waiting) {
             ++waiting;
             return;
         }
         flush();
-        bind(from.triangles, from.counted);
+        bind(from.triangles, places.size ? from.counted : from.numbers);
         first = command, waiting = 1;
     }
     void gathered(std::uint64_t at) {
@@ -199,7 +200,7 @@ class SceneRecorder {
     }
     void flush() {
         if (const auto many = std::exchange(waiting, 0u))
-            list.ExecuteIndirect(from.tested.signature, many, from.tested.arguments, hidden::Storage::stride * first, nullptr, 0);
+            list.ExecuteIndirect(from.tested.signature, many, from.tested.arguments, from.tested.stride * first, nullptr, 0);
     }
     Commands& list;
     const DrawSources& from;

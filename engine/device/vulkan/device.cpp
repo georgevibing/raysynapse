@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "geometry.hpp"
 #include "capture.hpp"
+#include "draws.hpp"
 #include "../passes/forward-draw.hpp"
 #include "../passes/cull.hpp"
 #include "../../render/console.hpp"
@@ -236,7 +237,8 @@ struct Device::Impl {
                             {id(geometry.indices.buffer), geometry.indexBytes}, id(layout.value)};
         fw::Batch batch(view, mesh, &culling.selected(), [&](bool blended, unsigned slot) {
             const bool side = geometry.twoSided.at(slot) != 0;
-            return fw::Material{side, id(pipelines[2 * unsigned(blended) + side].value), id(materials.at(slot))};
+            const VkPipeline program = pipelines[2 * unsigned(blended) + side];
+            return fw::Material<vk::SceneRecorder<>>{side, id(program), id(materials.at(slot)), {{program, layout}, {frame, materials[slot]}}};
         });
         batch.bind(flight, {id(constants.buffer), constants.size},
                    {id(geometry.instances.buffer), geometry.instances.size});
@@ -252,27 +254,10 @@ struct Device::Impl {
         });
         timing.pass("Forward");
         vk::beginPass(cmd, displayFrame ? display : sample, target.frame, size, view.clear);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &frame, 0, nullptr);
         geometry.bindMesh(cmd);
-        unsigned previous = UINT32_MAX, material = UINT32_MAX;
-        batch.record(arguments, [&](const rhi::GraphicsBinding& state) {
-            const auto program = state.pipeline.handle.id.slot;
-            const auto slot = state.material.handle.id.slot;
-            if (previous != program) {
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[program]);
-                previous = program;
-            }
-            if (material != slot) {
-                material = slot;
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &materials[slot], 0, nullptr);
-            }
-        }, [&](rhi::Indexed call) {
-            vkCmdDrawIndexed(cmd, call.indexCount, call.instanceCount, call.firstIndex, 0, call.firstInstance);
-        }, [&](const rhi::Indirect& run) {
-            // Preserve the single-command path without multiDrawIndirect.
-            for (unsigned i = 0; i < run.count; ++i)
-                vkCmdDrawIndexedIndirect(cmd, culling.arguments()->buffer, run.offset(i), 1, run.stride);
-        });
+        const vk::DrawSources sources{.triangles = geometry.indices.buffer, .tested = VkBuffer(culled ? culling.arguments()->buffer : VK_NULL_HANDLE)};
+        vk::SceneRecorder to(context, cmd, sources);
+        batch.record(to, arguments);
         vkCmdEndRenderPass(cmd);
         fw::Submission submission(flight);
         submit(displayFrame ? target.color.image : VK_NULL_HANDLE, size, [&](bool) {

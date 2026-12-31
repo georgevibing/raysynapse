@@ -3,6 +3,7 @@
 #include "forward.hpp"
 #include "../cull.hpp"
 #include "../rhi/graphics.hpp"
+#include "scene-draws.hpp"
 #include <optional>
 
 namespace engine::gpu::passes::forward {
@@ -18,9 +19,13 @@ struct Mesh {
     Memory vertices, indices;
     std::uint64_t layout;
 };
+// The numbers of the program and the table of a material tell whether they stay the same. `surface` is what a recorder binds.
+template<rhi::DrawRecorder To>
 struct Material {
+    using Recorder = To;
     bool twoSided;
     std::uint64_t pipeline, table;
+    rhi::Surface<To> surface;
     // A confirmed compiler refusal skips only this program's surfaces.
     // An unprepared or missing program is still a broken binding.
     bool refused = false;
@@ -66,8 +71,11 @@ inline void retire(Lease& lease, std::uint64_t completed) {
         throw std::logic_error("Forward resources are still in flight");
 }
 
+// The checks of one view, before anything is written for it. The loop over the scene in scene-draws.hpp then records its draws.
 template<class Resolve>
 class Batch {
+    using To = typename std::invoke_result_t<Resolve&, bool, unsigned>::Recorder;
+
   public:
     // The packet, material owner and culler lend immutable storage through
     // record(). Walk it before any uploads, without allocating a command list.
@@ -93,15 +101,14 @@ class Batch {
                       view.version, view.storage->stride, unsigned(plan->commands.size())};
             checkPlan();
         }
-        const auto check = [&](const rhi::GraphicsBinding& state) {
-            auto& current = programs[state.pipeline.handle.id.slot];
-            if (current.object && current != state.pipeline)
-                throw std::invalid_argument("Unstable forward program");
-            current = state.pipeline;
-        };
-        const auto ignore = [](const auto&) {};
-        walk(view.opaque, false, view.indirect(), check, ignore, ignore);
-        walk(view.transparent, true, false, check, ignore, ignore);
+        if (view.indirect())
+            for (const auto& run : plan->runs) {
+                (void)graphics->indirect(stream, view.version, run.first, run.count);
+                (void)surface(false, run.material);
+            }
+        else
+            check(view.opaque, false);
+        check(view.transparent, true);
     }
 
     // Some native uploads share one allocation. The object and physical
@@ -144,18 +151,16 @@ class Batch {
         }
     }
 
-    template<class Snapshot, class Bind, class Draw, class Run>
-    void record(Snapshot snapshot, Bind bind, Draw draw, Run run) {
+    // Inside of the pass of the view. The recorder leaves out what is bound already.
+    template<class Snapshot>
+    void record(To& to, Snapshot snapshot) {
         if (!lease || lease->state() != rhi::QueueState::recorded)
             throw std::logic_error("Unbound forward draw");
         // The same native slot can be abandoned and reused by a retry.
         lease->require(constants);
         view.draw(snapshot, [&](auto ids, bool blended, bool indirect) {
-            walk(ids, blended, indirect, [&](const rhi::GraphicsBinding& state) {
-                if (state.pipeline != programs[state.pipeline.handle.id.slot])
-                    throw std::logic_error("Forward pipeline changed before recording");
-                bind(state);
-            }, draw, run);
+            const auto select = [&](unsigned slot, bool, rhi::Surface<To>& next) { next = surface(blended, slot); };
+            indirect ? passes::record(to, *plan, select) : passes::record(to, {.draws = mesh.draws, .runs = mesh.runs}, ids, select);
         });
     }
 
@@ -191,46 +196,38 @@ class Batch {
         return {Ref{{owner, slot, generation}}, object};
     }
 
-    template<class Bind, class Draw, class Run>
-    void walk(std::span<const unsigned> ids, bool blended, bool indirect, Bind bind, Draw draw, Run run) {
-        if (ids.empty())
-            return;
-        bool skip = false;
-        const auto select = [&](unsigned, unsigned slot) {
-            const auto native = material(blended, slot);
-            const auto index = unsigned(blended) * 2 + unsigned(native.twoSided);
-            skip = native.refused;
-            if (skip) {
-                if (native.pipeline || !native.table || programs[index].object || (lease && !refused[index]))
-                    throw std::invalid_argument("Invalid forward program refusal");
-                refused[index] = true;
-                return;
-            }
-            if (refused[index])
-                throw std::logic_error("Forward program changed after refusal");
-            // The native material owner retains the whole descriptor table
-            // through its fence. The flight only needs one entry per program.
-            const rhi::GraphicsBinding state{adopt<rhi::Graphics>(index, native.pipeline),
-                                             adopt<rhi::BindingLayout>(0, mesh.layout),
-                                             adopt<rhi::BindingSet>(slot, native.table, view.upload.generation)};
-            graphics->validate(state);
-            bind(state);
-        };
-        if (!indirect) {
-            render::encodeInstances(mesh.draws, ids, mesh.runs, select,
-                [&](unsigned id, unsigned first, unsigned count, unsigned copies) {
-                    const auto call = graphics->indexed({first, count, id, copies});
-                    if (!skip)
-                        draw(call);
-                });
-            return;
+    // Every range of the list fits the mesh and every material has its program.
+    void check(std::span<const unsigned> ids, bool blended) {
+        render::encodeInstances(mesh.draws, ids, mesh.runs, [&](unsigned, unsigned slot) { (void)surface(blended, slot); },
+            [&](unsigned id, unsigned first, unsigned count, unsigned copies) { (void)graphics->indexed({first, count, id, copies}); });
+    }
+
+    // Empty after a refusal, so the recorder leaves the draws out. The first call for a program notes it, and the later ones
+    // hold on to that.
+    rhi::Surface<To> surface(bool blended, unsigned slot) {
+        const auto native = material(blended, slot);
+        const auto index = unsigned(blended) * 2 + unsigned(native.twoSided);
+        auto& known = programs[index];
+        if (native.refused) {
+            if (native.pipeline || !native.table || known.object || (lease && !refused[index]))
+                throw std::invalid_argument("Invalid forward program refusal");
+            refused[index] = true;
+            return {};
         }
-        for (const auto& group : plan->runs) {
-            const auto command = graphics->indirect(stream, view.version, group.first, group.count);
-            select(0, group.material);
-            if (!skip)
-                run(command);
-        }
+        if (refused[index])
+            throw std::logic_error("Forward program changed after refusal");
+        // The native material owner retains the whole descriptor table
+        // through its fence. The flight only needs one entry per program.
+        const rhi::GraphicsBinding state{adopt<rhi::Graphics>(index, native.pipeline),
+                                         adopt<rhi::BindingLayout>(0, mesh.layout),
+                                         adopt<rhi::BindingSet>(slot, native.table, view.upload.generation)};
+        graphics->validate(state);
+        if (lease && state.pipeline != known)
+            throw std::logic_error("Forward pipeline changed before recording");
+        if (known.object && known != state.pipeline)
+            throw std::invalid_argument("Unstable forward program");
+        known = state.pipeline;
+        return native.surface;
     }
 
     View& view;

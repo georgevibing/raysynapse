@@ -50,11 +50,13 @@ class SceneRecorder {
             pass.SetVertexBuffer(NUMBERS, *wanted);
         pass.DrawIndexed(draw.indexCount, draw.copies, draw.firstIndex, 0, draw.base);
     }
-    // An indirect draw cannot name its first copy, so the numbers start at the bound byte.
+    // Not every device lets an indirect draw name its first copy, so the numbers start at the bound byte. Without numbers it does.
     void counted(unsigned command, gpu::rhi::ByteRange places) {
         scene();
-        numbers = nullptr;
-        pass.SetVertexBuffer(NUMBERS, *from.counted, places.offset, places.size);
+        if (places.size) {
+            numbers = nullptr;
+            pass.SetVertexBuffer(NUMBERS, *from.counted, places.offset, places.size);
+        }
         pass.DrawIndexedIndirect(*from.tested, gpu::hidden::Storage::stride * command);
     }
     void gathered(std::uint64_t at) {

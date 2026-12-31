@@ -223,6 +223,30 @@ int main() try {
     require(count(lists, lists.with(), false, true) ==
                 test::Calls{.programs = 4, .tables = 5, .indices = 2, .constants = 5, .draws = 5, .indirect = 4},
             "Clusters");
+    // Config::gpuCulling: the commands bring the number of their object, so they are longer, and nothing binds numbers.
+    struct Named {
+        unsigned calls = 0, draws = 0, binds = 0;
+        void SetPipelineState(ID3D12PipelineState*) { ++binds; }
+        void SetGraphicsRootDescriptorTable(UINT, D3D12_GPU_DESCRIPTOR_HANDLE) { ++binds; }
+        void SetGraphicsRoot32BitConstant(UINT, UINT, UINT) { require(false, "A command brings its number"); }
+        void SetGraphicsRoot32BitConstants(UINT, UINT, const void*, UINT) { require(false, "No words behind it"); }
+        void IASetVertexBuffers(UINT, UINT, const D3D12_VERTEX_BUFFER_VIEW*) { require(false, "A command needs no numbers"); }
+        void IASetIndexBuffer(const D3D12_INDEX_BUFFER_VIEW*) { require(false, "Other triangles"); }
+        void DrawIndexedInstanced(UINT, UINT, UINT, INT, UINT) { require(false, "The graphics card counts these"); }
+        void ExecuteIndirect(ID3D12CommandSignature* by, UINT many, ID3D12Resource*, UINT64 offset, ID3D12Resource*, UINT64) {
+            require(by == signature(3) && offset == sizeof(cull::RootIndexed) * draws, "A command was left out or drawn twice");
+            draws += many, ++calls;
+        }
+    } named;
+    cull::Plan ahead;
+    require(ahead.build(lists.scene.draws, lists.all, true, lists.scene.draws.size()) && ahead.runs.size() > 1, "A list to cull");
+    auto from = views;
+    from.tested = {signature(3), nullptr, sizeof(cull::RootIndexed)};
+    d3d12::Carried nothing;
+    d3d12::SceneRecorder culled(named, from, nothing);
+    passes::record(culled, ahead, [](unsigned material, bool, auto& surface) { surface = {{program(100 + material)}, {{200 + material}}}; });
+    require(named.draws == ahead.commands.size() && named.calls == ahead.runs.size() && named.binds == 2 * ahead.runs.size(),
+            "One call for all commands of a material");
     layers = true;
     require(count(lists, lists.with(), false, true).constants == 6, "Clusters that show themselves say so once");
     // A depth pass and the shading behind it: terrain between surfaces that find something else beside their maps.

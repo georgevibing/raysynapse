@@ -60,10 +60,12 @@ class SceneRecorder {
             numbers(listed ? from.expected : from.numbers, listed ? from.listed + 4ull * draw.base : 0);
         vkCmdDrawIndexed(cmd, draw.indexCount, draw.copies, draw.firstIndex, 0, listed ? 0 : draw.base);
     }
-    // The numbers start at the bound byte, because not every device lets an indirect draw name its first copy.
+    // The numbers start at the bound byte, because not every device lets an indirect draw name its first copy. Without numbers
+    // the device does.
     void counted(unsigned command, rhi::ByteRange places) {
         triangles(false);
-        numbers(from.counted, places.offset);
+        if (places.size)
+            numbers(from.counted, places.offset);
         vkCmdDrawIndexedIndirect(cmd, from.tested, command * hidden::Storage::stride, 1, stride);
     }
     void gathered(std::uint64_t at) {
