@@ -81,8 +81,8 @@ void bindBuffer(VkDevice d, VkDescriptorSet set, uint32_t binding, VkDescriptorT
 void bindBuffer(VkDevice d, VkDescriptorSet set, uint32_t binding, const VkDescriptorBufferInfo& range, VkDescriptorType type) {
     write(d, set, binding, type, &range, nullptr);
 }
-void bindTexture(VkDevice d, VkDescriptorSet set, uint32_t binding, VkImageView view) {
-    const VkDescriptorImageInfo info{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+void bindTexture(VkDevice d, VkDescriptorSet set, uint32_t binding, VkImageView view, VkImageLayout layout) {
+    const VkDescriptorImageInfo info{VK_NULL_HANDLE, view, layout};
     write(d, set, binding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, nullptr, &info);
 }
 void bindStorageImage(VkDevice d, VkDescriptorSet set, uint32_t binding, VkImageView view) {

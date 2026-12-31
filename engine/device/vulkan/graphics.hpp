@@ -66,7 +66,8 @@ void bindBuffer(VkDevice, VkDescriptorSet, uint32_t binding, VkDescriptorType, c
                 VkDeviceSize offset = 0, VkDeviceSize bytes = VK_WHOLE_SIZE);
 void bindBuffer(VkDevice, VkDescriptorSet, uint32_t binding, const VkDescriptorBufferInfo&,
                 VkDescriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-void bindTexture(VkDevice, VkDescriptorSet, uint32_t binding, VkImageView);
+void bindTexture(VkDevice, VkDescriptorSet, uint32_t binding, VkImageView,
+                 VkImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 void bindStorageImage(VkDevice, VkDescriptorSet, uint32_t binding, VkImageView);
 void bindSampler(VkDevice, VkDescriptorSet, uint32_t binding, VkSampler);
 struct Graphics {

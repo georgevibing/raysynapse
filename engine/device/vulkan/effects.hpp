@@ -76,8 +76,13 @@ class EffectContext {
         VkBuffer buffer{};
         VkDeviceSize offset = 0, bytes = 0;
         std::uint64_t serial = 0;
+        VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; // Of an image, while a program reads it.
         bool operator==(const Source&) const = default;
     };
+    // Depth that the open pass tests and keeps, for its own draws.
+    [[nodiscard]] static Source tested(const vk::Image& depth) {
+        return {.view = depth.view, .serial = depth.serial, .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    }
     // The scene leaves its images and buffers readable for compute, so only what an effect writes needs a barrier.
     struct Lent {
         Source source;
@@ -620,7 +625,7 @@ class EffectContext {
         return made;
     }
     [[nodiscard]] Kernel cover(const SceneLayout& scene, const rhi::CoverDesc& desc) {
-        if (!context.features.independentBlend)
+        if (desc.blend != rhi::Blend::none && !context.features.independentBlend) // Otherwise both targets blend alike.
             throw std::invalid_argument(std::string(desc.label) + " needs Vulkan independentBlend");
         auto made = layout(rhi::KernelDesc{desc.vertex, desc.vertexEntry, desc.label, desc.slots},
                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, scene.bindings);
@@ -789,9 +794,10 @@ class EffectContext {
                            kernel.constantBytes);
             else if (slot.access == rhi::BindingAccess::sampler)
                 bindSampler(d, set, slot.number, slot.compare ? kernel.compare : slot.repeats ? kernel.repeating : kernel.sampler);
-            else if (slot.access == sample)
-                bindTexture(d, set, slot.number, (source++)->view);
-            else if (slot.access == store)
+            else if (slot.access == sample) {
+                bindTexture(d, set, slot.number, source->view, source->layout);
+                ++source;
+            } else if (slot.access == store)
                 bindStorageImage(d, set, slot.number, (source++)->view);
             else {
                 bindBuffer(d, set, slot.number, {source->buffer, source->offset, source->bytes});
