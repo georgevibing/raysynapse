@@ -47,6 +47,7 @@
 #include "../passes/depth-steps.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/scene-steps.hpp"
+#include "../passes/capture-steps.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
 
@@ -1682,7 +1683,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         return {effect.source(previous ? upscale->feedback() : camera.history[1 - camera.write])};
     };
     const auto cameraConstants = p.shared().source(p.constants[flight]);
-    // The steps of passes/scene-steps.hpp and passes/depth-steps.hpp record through this.
+    // The steps of passes/*-steps.hpp record through this.
     const SceneFrame sceneFrame{p.context, cmd, p.timing, drawSources, geometry, materials};
     SceneView sceneView(sceneFrame,
                         {ranges, geometry.runs, test ? plan : nullptr, nullptr, picks ? &gathered : nullptr},
@@ -1907,32 +1908,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             picks->pick(p.shared(), recorder, gpu::clusters::PICTURE);
             break;
         }
-        case fo::surfaces: {
-            const auto capture = [&](VkCommandBuffer, std::span<const unsigned> ids, mr::Capture) {
-                Recorder to(p.context, cmd, drawSources);
-                detail::drawOpaque(
-                    ids, cutOut, Look::whole, cutSamples, [&](auto part, Look look) { drawWith(to, part, as(look), nullptr); },
-                    effects.jointFiltering ? &joint : nullptr);
-            };
-            // Later steps never read this depth. A whole one replaces it, or the solid surfaces start with none.
-            (void)materialPass.capture(packet, opaque, ranges, p.receivers, rounds, {},
-                [&](mr::Target target, const auto& emit, const auto&) {
-                    if (target == mr::Target::mirror)
-                        sceneView.open({.label = "Mirrored view", .place = rhi::Place::mirror, .depth = {.after = false}});
-                    else
-                        sceneView.open({.label = "Reflection surfaces", .place = rhi::Place::capture, .depth = {.after = false}});
-                    emit(cmd);
-                    sceneView.close();
-                },
-                [&](VkCommandBuffer, mr::Target target) {
-                    if (target != mr::Target::mirror && !recovery.clusters) { // The object test of this view has not run yet. See fo::captureLeads.
-                        rounds.camera(gpu::clusters::Current::Rounds::first);
-                        rounds.untested();
-                    }
-                },
-                [](VkCommandBuffer, auto, auto) {}, capture, [&](VkCommandBuffer) { drawSky(true); });
+        case fo::surfaces:
+            // Where clusters look again, the first depth has gone before this. See fo::vulkanAgain.
+            (void)passes::scene::surfaces(sceneView, shaders, solids, cameraWork, packet, opaque, ranges, p.receivers, rounds,
+                                          {.apart = true, .early = !recovery.clusters}, [&](auto&) { drawSky(true); });
             break;
-        }
         case fo::reflections: {
             p.timing.pass("Trace reflections");
             camera.reflection->encode(sceneView.gpu(), *p.reflections, cmd,
