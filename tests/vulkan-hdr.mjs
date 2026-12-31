@@ -110,9 +110,8 @@ const focused = {steps: 2, most: 16};
 const step = value => 2 ** Math.max(-24, Math.floor(Math.log2(value)) - 10);
 function compareCodes(name, image, native) {
   for (let i = 0; i < native.scRGB.length; ++i) {
-    // The first row of a raw map is the bottom row of the picture.
-    const pixel = Math.floor(i / 3), row = Math.floor(pixel / native.width);
-    if (native.blends?.(pixel % native.width, native.height - 1 - row)) continue;
+    const pixel = Math.floor(i / 3);
+    if (native.blends?.(pixel % native.width, Math.floor(pixel / native.width))) continue;
     const [a, b] = [image, native].map(({scRGB, white}) => curve(scRGB[i] / white));
     const unit = step(Math.max(a, b));
     if (!(Math.abs(Math.round(a / unit) - Math.round(b / unit)) <= 1))
