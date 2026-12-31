@@ -582,12 +582,13 @@ class EffectContext {
         if (desc.second != rhi::Format::none)
             drawn.RTVFormats[1] = native(desc.second);
         if (desc.blend != rhi::Blend::none) {
-            const bool layer = desc.blend == rhi::Blend::layer;
+            const bool layer = desc.blend == rhi::Blend::layer, most = desc.blend == rhi::Blend::most, light = desc.blend == rhi::Blend::light;
             auto& over = drawn.BlendState.RenderTarget[0];
-            over.BlendEnable = TRUE;
-            over.SrcBlend = layer ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_ALPHA;
-            over.DestBlend = over.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-            if (layer)
+            over.BlendEnable = !light;
+            over.SrcBlend = layer || most ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_ALPHA;
+            over.DestBlend = over.DestBlendAlpha = most ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
+            over.BlendOp = over.BlendOpAlpha = most ? D3D12_BLEND_OP_MAX : D3D12_BLEND_OP_ADD;
+            if (layer || light)
                 over.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
         }
         drawn.SampleDesc.Count = desc.samples;

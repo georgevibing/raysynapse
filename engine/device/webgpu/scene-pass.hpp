@@ -236,6 +236,8 @@ struct Program {
     bool upscaleBlend = false; // Optional blended camera writes reactive/coverage in target 2.
     bool layer = false;      // Of a blended one: its light is covered by its alpha already, and that of the target stays.
     bool strip = false;      // Each corner after the third makes a triangle with the two before it.
+    bool most = false;       // Of a blended one: the larger number of each channel stays.
+    bool light = false;      // Replaces the colour alone. The alpha of the target stays.
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);

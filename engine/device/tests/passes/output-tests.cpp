@@ -170,6 +170,12 @@ void screenDraws() {
     const auto over = record([&](auto& recorder) { recorder.draw(layer, tables, 0, {-1, rhi::Format::rg8}, {0, 0, 64, 32}); });
     require(over.size() == 1 && over[0].writes == std::vector<int>{-1}, "A layer lost its picture");
     refuse([&](auto& recorder) { recorder.draw(layer, tables, 0, gpu.target(image), {0, 0, 64, 32}); });
+    // So do the larger numbers of two pictures, and a colour that leaves the alpha of what it replaces.
+    for (const auto blend : {rhi::Blend::most, rhi::Blend::light}) {
+        const auto keeps = gpu.screen({.vertex = "vs", .pixel = "keeps", .slots = slots, .target = rhi::Format::rg8, .blend = blend});
+        require(record([&](auto& recorder) { recorder.draw(keeps, tables, 0, {-1, rhi::Format::rg8}, {0, 0, 64, 32}); }).size() == 1, "A blend lost its picture");
+        refuse([&](auto& recorder) { recorder.draw(keeps, tables, 0, gpu.target(image), {0, 0, 64, 32}); });
+    }
     refuse([&](auto& recorder) { recorder.mark(marked, {64, 32}); });
     // The scene draws a map of depth alone, which a program then reads whole. It has no numbers.
     const auto map = gpu.image({{64, 32}, rhi::Format::depth, "Map"});

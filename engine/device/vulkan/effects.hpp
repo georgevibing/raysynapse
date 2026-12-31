@@ -524,7 +524,7 @@ class EffectContext {
     [[nodiscard]] static const char* fault(const Kernel&) { return ""; }
     [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
         auto made = layout(desc, VK_SHADER_STAGE_FRAGMENT_BIT | (desc.corners ? VK_SHADER_STAGE_VERTEX_BIT : 0));
-        const bool over = desc.blend != rhi::Blend::none, layer = desc.blend == rhi::Blend::layer;
+        const bool over = desc.blend != rhi::Blend::none, layer = desc.blend == rhi::Blend::layer, light = desc.blend == rhi::Blend::light;
         const auto vs = load(desc.vertex), ps = load(desc.pixel);
         const bool two = desc.second != rhi::Format::none;
         const auto samples = VkSampleCountFlagBits(desc.samples);
@@ -538,12 +538,13 @@ class EffectContext {
                                           .mesh = false,
                                           .twoSided = true,
                                           .depth = false,
-                                          .blended = over,
+                                          .blended = over && !light,
                                           .premultiplied = layer,
                                           .dual = two,
                                           .samples = samples,
-                                          .preserveAlpha = layer,
-                                          .strip = desc.strip});
+                                          .preserveAlpha = layer || light,
+                                          .strip = desc.strip,
+                                          .maskMaximum = desc.blend == rhi::Blend::most});
         return made;
     }
     [[nodiscard]] Image image(const rhi::ImageDesc& desc) {

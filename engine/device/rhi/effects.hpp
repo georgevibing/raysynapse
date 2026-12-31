@@ -172,7 +172,8 @@ struct Copy {
 // A program that draws a triangle over a rectangle of one target. It has no depth.
 // `over` takes straight alpha. `layer` takes light that its alpha covers already, and leaves the alpha of the target. The last
 // two leave it as well, for draws in the scene: light on top of what is there, or light and how much of what is there stays.
-enum class Blend : std::uint8_t { none, over, layer, add, fade };
+// `most` keeps the larger number of each channel. `light` replaces the colour alone, and leaves the alpha of the target.
+enum class Blend : std::uint8_t { none, over, layer, most, light, add, fade };
 struct ScreenDesc {
     const char *vertex, *pixel; // Files.
     const char *vertexEntry, *pixelEntry, *label;

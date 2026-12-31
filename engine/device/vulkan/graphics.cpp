@@ -273,9 +273,10 @@ Program graphics(const Context& context, const Graphics& g) {
     if (coverage || g.maskMaximum) {
         auto& mask = colors[coverage ? 2 : 0];
         mask.blendEnable = VK_TRUE;
-        mask.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
-        mask.srcColorBlendFactor = mask.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-        mask.colorBlendOp = VK_BLEND_OP_MAX;
+        if (coverage)
+            mask.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
+        mask.srcColorBlendFactor = mask.dstColorBlendFactor = mask.srcAlphaBlendFactor = mask.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        mask.colorBlendOp = mask.alphaBlendOp = VK_BLEND_OP_MAX;
     }
     if (g.resolveOnly)
         colors[1].colorWriteMask = 0;
