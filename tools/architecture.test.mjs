@@ -518,14 +518,15 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
   ]) {
     const path = 'engine/device/' + file;
     const source = files.get(path);
-    // The scene draws into the images that the pass owns, and one step does both.
-    const reserves = source.indexOf('scatter.reserve('), draws = source.search(/passes::scene::skin\([^;]*\bscatter, /);
+    // The scene draws into the images that the pass owns, and one step of the shared body does both.
+    const reserves = source.indexOf('scatter.reserve('), draws = source.indexOf('fo::record<fo::');
     assert.ok(reserves > 0 && draws > reserves, 'The shared pass records nothing in ' + file);
     if (file !== 'vulkan/transport-passes.cpp') // Its framebuffer holds them.
       assert.match(source, /scatter\.lit\(outputSlot\)[\s\S]*scatter\.pigment\(outputSlot\)/, 'The scene draws somewhere else in ' + file);
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
+  assert.match(files.get('engine/device/passes/frame-steps.hpp'), /scene::skin\([^;]*\bon\.parts\.scatter, /);
   const refusal = 'spread the skin light with the shared pass';
   assert.ok(!violations(files).some(reason => reason.includes(refusal)));
   const problems = violations(changed);
@@ -551,9 +552,12 @@ test('ARC-02/07: all three devices step, light and draw the smoke with the share
   }
   for (const file of ['d3d12/transport.cpp', 'webgpu/transport.cpp', 'vulkan/transport-passes.cpp']) {
     const source = files.get('engine/device/' + file);
-    const calls = [/\bvolumes\.reserve\(/, /\bscene::smoke\(/, /\bscene::smokeLight\(/, /\bvolumes\.draw\(/].map(call => source.search(call));
-    assert.ok(calls[0] > 0 && calls.every((at, i) => !i || at > calls[i - 1]), 'The shared pass misses a step in ' + file);
+    const reserves = source.search(/\bvolumes\.reserve\(/);
+    assert.ok(reserves > 0 && source.indexOf('fo::record<fo::') > reserves, 'The shared pass misses a step in ' + file);
   }
+  const frame = files.get('engine/device/passes/frame-steps.hpp');
+  const calls = ['scene::smoke(', 'scene::smokeLight(', 'scene::gas('].map(call => frame.indexOf(call));
+  assert.ok(calls[0] > 0 && calls.every((at, i) => !i || at > calls[i - 1]), 'The shared body misses a step');
   const refusal = 'step, light and draw the smoke with the shared pass';
   assert.ok(!violations(files).some(reason => reason.includes(refusal)));
   const problems = violations(changed);

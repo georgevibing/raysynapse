@@ -55,9 +55,8 @@ ReflectionPass::Camera::Camera(Context& ctx, EffectContext& effects, const Refle
     pass.trace.addMirror(effects, view, {wanted.x, wanted.y});
 }
 
-void ReflectionPass::Camera::prepare(ReflectionPass& pass, const render::Perspective& camera, const Effects& effects,
-                                     const passes::view::Prepared<detail::Constants>& now, bool accumulating, bool wet,
-                                     VkExtent2D viewport, const detail::Mirror& plane, VkDescriptorSet sceneSet, unsigned flight) {
+void ReflectionPass::Camera::prepare(ReflectionPass& pass, const passes::view::Prepared<detail::Constants>& now, const detail::Mirror& plane,
+                                     VkDescriptorSet sceneSet, unsigned flight) {
     attempt = now.reflection;
     bindTo<Reads::reflectionImage>(pass.device, sceneSet, attempt.active ? view.result.view : pass.blank);
     // The single-sample motion attachment transports a moving reflected
@@ -66,15 +65,11 @@ void ReflectionPass::Camera::prepare(ReflectionPass& pass, const render::Perspec
     bindTo<Reads::reflectedMotion>(pass.device, sceneSet, carry ? drawn->b.view : pass.blank);
     if (!attempt.active)
         return;
-    constants = attempt.constants(view.past, camera, effects.screenReflections, {viewport.width, viewport.height}, view.before.levels,
-                                  accumulating, wet);
-    planar = plane.index != UINT32_MAX;
-    if (planar) {
+    if (plane.index != UINT32_MAX) {
         if (plane.size.x > drawn->a.extent.width || plane.size.y > drawn->a.extent.height)
             throw std::logic_error("Planar reflection exceeds Vulkan mirror reservation");
         const auto mirror = now.mirrored(plane, view.past);
         pass.mirrorFrame[flight].write(&mirror, sizeof(mirror));
-        detail::mirrorTrace(constants, plane, now.frame, effects.reflections);
     }
     const auto front = now.front();
     pass.surfaceFrame[flight].write(&front, sizeof(front));
@@ -82,14 +77,7 @@ void ReflectionPass::Camera::prepare(ReflectionPass& pass, const render::Perspec
                            pass.copies[flight].data());
 }
 
-void ReflectionPass::Camera::encode(EffectContext& effects, const ReflectionPass& pass, VkCommandBuffer cmd, Trace::Loans loans,
-                                    unsigned write) {
-    if (planar)
-        loans.mirror = {{effects.source(drawn->a)}, {effects.source(drawn->b)}, effects.source(pass.mirrorFrame[effects.flight()]), {}};
-    EffectContext::Recorder recorder(cmd);
-    pass.trace.record(effects, recorder, view, loans, constants, write);
-
-    // The following scene pass reuses the two front-surface attachments and depth.
+void ReflectionPass::Camera::rest(VkCommandBuffer cmd) {
     constexpr auto tests =
         VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
     VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};

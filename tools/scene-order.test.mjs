@@ -6,13 +6,9 @@ import test from 'node:test';
 const read = name => readFileSync(new URL(`../engine/device/${name}`, import.meta.url), 'utf8')
   .replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, '');
 
-// Every adapter draws skin in a pass after the solid surfaces. The masks of
-// the upscaler read that picture, and clouds lie over all of it.
-const steps = {
-  'd3d12/transport.cpp': ['passes::scene::skin(', 'maskPlan->begin(', 'openSky.over('],
-  'webgpu/transport.cpp': ['passes::scene::skin(', 'maskPlan->begin(', 'openSky->over('],
-  'vulkan/transport-passes.cpp': ['passes::scene::skin(', 'maskPlan.begin(', 'opened->over('],
-};
+// The body of the frame is written once. An adapter gives its part of a step by name.
+const adapters = { 'd3d12/transport.cpp': 'openSky.', 'webgpu/transport.cpp': 'openSky->', 'vulkan/transport-passes.cpp': 'opened->' };
+const frame = read('passes/frame-steps.hpp');
 
 function ordered(source, calls) {
   let last = -1;
@@ -25,20 +21,28 @@ function ordered(source, calls) {
   }
 }
 
+// Skin draws in a pass after the solid surfaces. The masks of the upscaler read that picture, and clouds lie over all of it.
 test('skin, upscaler masks and clouds keep one order on every adapter', () => {
-  for (const [file, calls] of Object.entries(steps))
-    ordered(read(file), calls);
-  const [skin, masks, clouds] = steps['vulkan/transport-passes.cpp'];
-  assert.throws(() => ordered(`${clouds} ${skin} ${masks}`, [skin, masks, clouds]), /comes too early/);
-  assert.throws(() => ordered(`${clouds} ${skin} ${masks} ${clouds}`, [skin, masks, clouds]), /recorded twice/);
+  const steps = ['opaque,', 'skin,', 'snapshot,', 'clouds,', 'front,', 'masks,'];
+  const order = /constexpr std::array shared\{([^}]+)\}/.exec(read('passes/frame-order.hpp'))[1];
+  ordered(order, steps);
+  assert.throws(() => ordered(steps.toReversed().join(' '), steps), /comes too early/);
+  assert.throws(() => ordered([...steps, 'skin,'].join(' '), steps), /recorded twice/);
+  ordered(frame, ['scene::skin(view, ', 'on.snapshot()', 'on.clouds()', 'on.masks()']);
+  for (const [file, sky] of Object.entries(adapters)) {
+    const source = read(file);
+    for (const call of [`${sky}over(`, 'maskPlan.begin(', 'maskPlan.finish('])
+      ordered(source, [call]);
+    assert.match(source, /\bfo::record<fo::\w+>\(sceneView, body\)/, file);
+  }
 });
 
 // The smoke asks how much memory is left and can go on with fewer cells. Clouds cannot, so they come first.
 test('smoke asks for its cells after the clouds have their images', () => {
   const calls = {
-    'd3d12/transport.cpp': ['openSky.prepare(', 'volumes.reserve(', 'passes::scene::sky('],
-    'webgpu/transport.cpp': ['openSky->prepare(', 'volumes.reserve(', 'passes::scene::sky('],
-    'vulkan/transport-passes.cpp': ['opened->plan(', 'volumes.reserve(', 'passes::scene::sky('], // Its plan() prepares.
+    'd3d12/transport.cpp': ['openSky.prepare(', 'volumes.reserve(', 'fo::record<fo::d3d12>('],
+    'webgpu/transport.cpp': ['openSky->prepare(', 'volumes.reserve(', 'fo::record<fo::webgpu>('],
+    'vulkan/transport-passes.cpp': ['opened->plan(', 'volumes.reserve(', 'fo::record<fo::vulkan>('], // Its plan() prepares.
   };
   for (const [file, order] of Object.entries(calls)) {
     ordered(read(file), order);
@@ -47,12 +51,10 @@ test('smoke asks for its cells after the clouds have their images', () => {
   assert.match(read('vulkan/open-sky.cpp'), /void OpenSkyPass::plan\([^]*?\n    prepare\(effects\);[^]*?\n\}/);
 });
 
-test('the Vulkan camera depth holds skin beside the solid surfaces', () => {
-  const source = read('vulkan/transport-passes.cpp');
-  const calls = ['firstDepth(sceneView, solids, ', 'cameraDepth(sceneView, cameraWork, solids, '].map(call => 'passes::scene::' + call + '{opaque, p.late.skin}');
-  for (const call of calls)
-    ordered(source, [call]);
-  assert.throws(() => ordered(source.replace(calls[0], calls[0].replace(', p.late.skin', '')), [calls[0]]), /Missing/);
+test('the camera depth holds skin beside the solid surfaces', () => {
+  const calls = ['scene::firstDepth(view, on.solids, ', 'scene::cameraDepth(view, on.work, on.solids, '].map(call => call + '{on.opaque, on.late.skin}');
+  ordered(frame, calls);
+  assert.throws(() => ordered(frame.replace(calls[0], calls[0].replace(', on.late.skin', '')), [calls[0]]), /Missing/);
 });
 
 // A cutaway cuts holes into draws that have no cutoff of their own. Without its frame, a view would trust depth

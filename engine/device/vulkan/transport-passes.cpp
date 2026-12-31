@@ -44,9 +44,7 @@
 #include "../passes/upscale.hpp"
 #include "../passes/output.hpp"
 #include "../passes/resolve.hpp"
-#include "../passes/depth-steps.hpp"
-#include "../passes/effect-steps.hpp"
-#include "../passes/front-steps.hpp"
+#include "../passes/frame-steps.hpp"
 #include "../passes/page-steps.hpp"
 #include "../passes/picture-steps.hpp"
 #include "../passes/scene-steps.hpp"
@@ -1431,9 +1429,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool bounced = p.bounce.ready();
     const auto& [occlude, pointPlan, occluder, touching, pointsBegin, contactBegin] = prepared.lights;
     const auto pointBytes = pointPlan.bytes;
-    const auto pointFrame = detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), viewport.width, viewport.height, p.reversed,
-                                               bounced && packet.diffuseField ? packet.diffuseBegin() / 4 : 0, unsigned(pointsBegin / 4), occlude,
-                                               unsigned(frame.direction.w));
     const auto points = pointPlan.selected;
     const bool contact = prepared.contact;
     const auto& contactPlan = prepared.contacts;
@@ -1442,9 +1437,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const auto* const lights = &p.lightBuffer.buffer();
     if (pointBytes && pointsBegin + pointBytes > lights->size)
         throw std::logic_error("Vulkan light points require a reserved light buffer tail");
-    detail::OcclusionFrame lens;
-    if (p.occlusion.ready() && p.occlusion.running())
-        lens = p.occlusion.pending().lens(frame, p.reversed, packet.lampMoved, pointsBegin, lights->size);
     // Targets with a monitor material never read their own output. A later
     // camera without a monitor material can see all earlier completed feeds.
     const bool monitors = view && camera.shape.material == UINT32_MAX && !p.feeds.monitors.sets.empty();
@@ -1519,8 +1511,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool smoke = p.smoke.any();
     const bool reflecting = prepared.reflection.active;
     if (camera.reflection)
-        camera.reflection->prepare(*p.reflections, packet.camera, effects, prepared, packet.view.sampling == render::Sampling::temporal,
-                                   airPlan.work.ground, viewport, packet.mirror, sceneSet, flight);
+        camera.reflection->prepare(*p.reflections, prepared, packet.mirror, sceneSet, flight);
     if (copy)
         camera.copy->prepare(sceneSet, camera.write, reflecting);
     const po::Overlays overlays(view, packet.outline.active(), packet.debug.active(), hud && !hud->empty(), effects.lastPass != nullptr);
@@ -1630,16 +1621,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                          behind.light ? camera.copy->set(behind.glass, behind.distance) : VK_NULL_HANDLE};
     };
 
-    const auto drawSky = [&](bool mirrored = false) {
-        if (!pictured)
-            return;
-        if (opened) {
-            opened->draw(cmd, mirrored);
-        } else {
-            EffectContext::Scene behind{cmd};
-            p.sky.draw(behind, p.reversed);
-        }
-    };
     const auto shading = [&]([[maybe_unused]] bool ends) {
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (p.studio)
@@ -1651,7 +1632,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool halves = p.programs.has(Look::coverage), lost = p.apartPass && p.programs.has(Look::emitter) && !inspect &&
                       std::ranges::any_of(packet.transparent, [&](unsigned id) { return halves || packet.instances[id].detail.w == 2; });
     const bool apart = p.apartPass && (fogged || airPlan.work.misty || (!inspect && !packet.transparent.empty()));
-    bool depthStays = false; // Something reads the camera depth after the solid surfaces.
     using Loan = passes::scene::Image;
     const auto lend = [&](Loan image, bool written) -> EffectContext::Lent {
         const auto& effect = *p.effectContext;
@@ -1729,34 +1709,100 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         Recorder to(p.context, cmd, drawSources);
         passes::scene::draw(sceneView, to, look, {-1, -1, false}, ids, stats ? &stats->transparent : nullptr);
     };
-    constexpr rhi::Keep stays{.before = true};
     passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, p.programs.has(Look::cutSamples)};
-    // Skin shades in a pass of its own, but shadow masks, light points and occlusion read its depth too.
-    const auto firstDepth = [&](bool before) { passes::scene::firstDepth(sceneView, solids, {opaque, p.late.skin}, before); };
-    const bool posing = p.skins.posing(), bending = packet.bend.count;
-    uint64_t snapshotBytes = 0;
-    const auto recordStep = [&](fo::Step step) {
+    passes::scene::Travel<EffectContext> travel;
+    if (camera.copy && camera.copy->paired()) {
+        const auto& next = camera.history[camera.write];
+        travel = {EffectContext::Lent{p.shared().source(next)}, p.shared().second(next), camera.copy->picture.size};
+    }
+    const auto before = [&](fo::Step step) {
         switch (step) {
-        case fo::sky:
-            passes::scene::sky(sceneView, *opened);
+        case fo::lights: p.timing.pass("Light uploads"); break; // The copies have no pass of their own.
+        case fo::air:
+            if (p.openSky || p.falling.ready())
+                p.timing.pass("Weather");
             break;
-        case fo::lights:
-            p.timing.pass("Light uploads"); // The copies have no pass of their own.
-            passes::scene::lights(sceneView, p.lightBuffer, packet, lights->size, frame.reserved[0].w);
+        case fo::visibility:
+            if (test)
+                drawSources.numbers = p.numbers.buffer;
             break;
-        case fo::smoke:
-            passes::scene::smoke(sceneView, p.volumes, p.smoke, packet.volumes, gasWork);
-            break;
-        case fo::pose:
+        case fo::contacts:
+        case fo::rays: shading(false); break;
 #ifdef ENGINE_STUDIO_BENCHMARK
+        case fo::pose:
             if (p.studio)
                 p.studio->mark(cmd, StudioTimer::light);
-#endif
-            (void)passes::scene::pose(sceneView, p.skins, posing, [&] { return lentTail(p.context, geometry, p.skins.direct()); },
-                                      p.bends, bending, [&] { return lentVertices(p.context, geometry); });
-            geometry.bindMesh(cmd);
             break;
-        case fo::trees:
+#endif
+        default: break;
+        }
+        return true;
+    };
+    const auto after = [&](fo::Step step) {
+        switch (step) {
+        case fo::reflections: ReflectionPass::Camera::rest(cmd); break;
+        case fo::contacts:
+        case fo::rays: shading(true); break;
+#ifdef ENGINE_STUDIO_BENCHMARK
+        case fo::smokeLight:
+            if (p.studio)
+                p.studio->mark(cmd, StudioTimer::scene);
+            break;
+#endif
+        default: break;
+        }
+        return true;
+    };
+    const bool posing = p.skins.posing(), bending = packet.bend.count != 0;
+    fo::Body body{
+        .now = prepared, .packet = packet, .effects = effects, .camera = mixed, .work = cameraWork, .parts = p, .kept = p.kept, .sky = opened,
+        .rain = &p.falling, .picks = picks, .trace = p.reflections ? &p.reflections->tracing() : nullptr,
+        .traced = camera.reflection ? &camera.reflection->traced() : nullptr, .turn = camera.write, .shaders = shaders, .lobed = shaders, .solids = solids,
+        .thin = p.thin.draws, .overlay = foreground, .opaque = opaque, .triangles = ranges, .late = p.late, .receivers = p.receivers, .rounds = rounds,
+        // Where clusters look again, the first depth has gone before the capture. See fo::vulkanAgain.
+        .early = {}, .capture = {.apart = true, .early = !recovery.clusters},
+        .blending = {.emitters = !p.apartPass && p.programs.has(Look::emitter), .halves = halves},
+        .blended = inspect ? passes::scene::Draws() : packet.transparent, // behind() has counted them with the solid ones.
+        .seeing = p.seeing, .counts = stats, .smoke = p.smoke, .gas = gasWork, .mist = fogWork, .bounce = bounceWork,
+        .pose = fo::Pose{posing, bending, [&] { return lentTail(p.context, geometry, p.skins.direct()); }, [&] { return lentVertices(p.context, geometry); }},
+        .picture = camera.picture(p), .has = {.lights = p.lit, .bounce = indirect, .pages = p.pages && p.pages->changed(), .sun = !p.trace},
+        .apart = apart, .later = lost, .before = before, .after = after,
+        .drawSky = [&](bool mirrored) {
+            if (opened)
+                return opened->draw(cmd, mirrored);
+            auto open = sceneView.scene();
+            p.sky.draw(open, p.reversed);
+        },
+        .strips = strips,
+        .pages = [&] {
+            p.timing.pass("Shadow pages");
+            if (const auto middle = pageRecording.commands()) {
+                cmd = p.timing.split(middle);
+                geometry.bindMesh(cmd);
+            } else {
+                if (picks) {
+                    const Pages::Clusters taken{*picks, p.shared(), packet.picked, rounds, gathered};
+                    p.pages->encode(cmd, frame, geometry, lobes, &taken);
+                } else
+                    p.pages->encode(cmd, frame, geometry, lobes, nullptr);
+            }
+        },
+        .above = [&](const auto&, const EffectContext::Source& page, auto&& draw) {
+            p.shelterMarks->bind(p.context.device, cmd, flight, page, activeInstances);
+            auto roofView = p.shelterMarks->view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()},
+                                                 {.draws = ranges, .runs = geometry.runs}, lobes);
+            Recorder to(p.context, cmd, drawSources);
+            draw(roofView, to);
+        },
+        .reads = [&](const passes::scene::Behind& next) { behind = next; },
+        .copied = [&] {
+            const auto& picture = camera.copy->picture;
+            return tx::Binding{view, imageId(camera.scene.a), imageId(picture.colour), imageId(picture.distance)};
+        },
+        .copy = [&](bool distance) {
+            passes::scene::copy(sceneView, p.sceneCopy, camera.copy->picture, {viewport.width, viewport.height}, travel, distance);
+        },
+        .trees = [&] {
             if (p.trace) {
                 p.timing.pass("Ray tracing structures");
                 p.trace->encode(cmd);
@@ -1773,137 +1819,56 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                     p.studio->mark(cmd, StudioTimer::built);
 #endif
             }
-            break;
-        case fo::bounce:
-            snapshotBytes = passes::scene::bounce(sceneView, p.bounce, bounceWork);
-            break;
-        case fo::pages:
-            p.timing.pass("Shadow pages");
-            if (const auto middle = pageRecording.commands()) {
-                cmd = p.timing.split(middle);
-                geometry.bindMesh(cmd);
-            } else {
-                if (picks) {
-                    const Pages::Clusters taken{*picks, p.shared(), packet.picked, rounds, gathered};
-                    p.pages->encode(cmd, frame, geometry, lobes, &taken);
-                } else
-                    p.pages->encode(cmd, frame, geometry, lobes, nullptr);
+        },
+        .rays = [&] { p.rays->encode(cmd); },
+        .posed = [&](bool) { geometry.bindMesh(cmd); },
+        .mirror = [&](ReflectionPass::Trace::Loans& loans) { loans.mirror = camera.reflection->lend(p.shared(), *p.reflections); },
+        .tested = [&] {
+            if (!test)
+                return;
+            drawSources.numbers = VK_NULL_HANDLE;
+            rounds.untested();
+            p.context.bindVertex(cmd, 1, p.numbers.buffer, 0, sizeof(uint32_t));
+            p.hiding.close(*p.effectContext, *plan);
+        },
+        .behind = [&](bool keeps) {
+            if (inspect && !packet.transparent.empty()) {
+                p.timing.pass("Transparent");
+                blended(packet.transparent, Look::layers);
             }
-            break;
-        case fo::sun:
-            passes::scene::sun(sceneView, shaders, packet.shadows[0]);
-            break;
-        case fo::air:
-            if (p.openSky || p.falling.ready())
-                p.timing.pass("Weather"); // The copies have no pass of their own.
-            if (p.air.ready())
-                passes::scene::air(sceneView, shaders, p.air, &p.falling, airView, rounds, media.strike, packet.camera.eye, {frame.temporal.z, frame.eyeTime.w},
-                                   [&](const auto&, const EffectContext::Source& page, auto&& draw) {
-                                       p.shelterMarks->bind(p.context.device, cmd, flight, page, activeInstances);
-                                       auto roofView = p.shelterMarks->view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()},
-                                                                            {.draws = ranges, .runs = geometry.runs}, lobes);
-                                       Recorder to(p.context, cmd, drawSources);
-                                       draw(roofView, to);
-                                   });
-            break;
-        case fo::fog:
-            if (fogged)
-                passes::scene::fog(sceneView, p.fog, passes::view::fogOf(packet, effects, frame, airView), airPlan.clear, fogWork);
-            else if (p.fog.ready())
-                p.fog.disable(view, fogWork);
-            if (airPlan.clear)
-                passes::scene::farAir(sceneView, *opened, airView.table);
-            break;
-        case fo::smokeLight:
-            passes::scene::smokeLight(sceneView, p.volumes, p.smoke);
-#ifdef ENGINE_STUDIO_BENCHMARK
-            if (p.studio)
-                p.studio->mark(cmd, StudioTimer::scene);
-#endif
-            break;
-        case fo::clusters:
-            passes::scene::clusters(sceneView, *picks);
-            break;
-        case fo::surfaces:
-            // Where clusters look again, the first depth has gone before this. See fo::vulkanAgain.
-            (void)passes::scene::surfaces(sceneView, shaders, solids, cameraWork, packet, opaque, ranges, p.receivers, rounds,
-                                          {.apart = true, .early = !recovery.clusters}, [&](auto&) { drawSky(true); });
-            break;
-        case fo::reflections: {
-            p.timing.pass("Trace reflections");
-            camera.reflection->encode(sceneView.gpu(), *p.reflections, cmd,
-                                      {sceneView.lent(Loan::colour), sceneView.lent(Loan::motion), sceneView.lent(Loan::history)}, camera.write);
-            break;
-        }
-        case fo::visibility:
-            passes::scene::visibleParts(sceneView, cameraWork, rounds, p.farthest, picks, p.hiding, [&](bool before) {
-                if (test && !before)
-                    drawSources.numbers = p.numbers.buffer;
-                firstDepth(before);
-            });
-            break;
-        case fo::depth:
-            passes::scene::cameraDepth(sceneView, cameraWork, solids, {opaque, p.late.skin}, {}, {viewport.width, viewport.height});
-            break;
-        case fo::contacts:
-            shading(false);
-            passes::scene::contactShadows(sceneView, cameraWork, p.contacts);
-            shading(true);
-            break;
-        case fo::rays:
-            shading(false);
-            passes::scene::shadowRays(sceneView, cameraWork, [&] { p.rays->encode(cmd); });
-            shading(true);
-            break;
-        case fo::points:
-            passes::scene::lightPoints(sceneView, cameraWork, p.lightPoints, pointFrame, pointPlan);
-            break;
-        case fo::ambient:
-        case fo::nextAmbient:
-            passes::scene::ambientOcclusion(sceneView, cameraWork, p.occlusion, lens);
-            break;
-        case fo::opaque: {
-            depthStays = cameraWork.opaque(cameraInputs(), contactBinding(), apart || copy || smoke || blur || cloudy);
-            auto& to = passes::scene::camera(sceneView, "Opaque", depthStays, solids, opaque);
-            mr::solids(p.thin.draws, foreground, fogged, airPlan.work.misty,
-                [&] {
-                    passes::scene::solid(sceneView, to, solids, opaque, {p.late, copy, blur}, stats ? &stats->opaque : nullptr);
-                    if (test) {
-                        drawSources.numbers = VK_NULL_HANDLE;
-                        rounds.untested();
-                        p.context.bindVertex(cmd, 1, p.numbers.buffer, 0, sizeof(uint32_t));
-                        p.hiding.close(*p.effectContext, *plan);
-                    }
-                },
-                [&](bool marked) {
-                    Recorder next(p.context, cmd, drawSources);
-                    auto parts = sceneView.draws();
-                    parts.counts = stats ? &stats->opaque : nullptr;
-                    passes::scene::thin(sceneView, next, marked ? Look::thin : Look::whole, p.thin.draws, parts, strips);
-                },
-                [&] {
-                    drawSky();
-                    if (inspect && !packet.transparent.empty())
-                        p.timing.pass("Transparent");
-                    if (inspect)
-                        blended(packet.transparent, Look::layers);
-                    if (apart) {
-                        sceneView.close(), depthStays = lost;
-                        sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .colour = stays, .depth = {true, depthStays}});
-                    }
-                },
-                [&] { p.fog.background({cmd}, p.reversed); }, [&] { p.falling.background({cmd}, p.reversed); });
-            break;
-        }
-        case fo::skin:
-            passes::scene::skin(sceneView, shaders, p.late.skin, stats ? &stats->opaque : nullptr, p.scatter, packet.scatter, frame.vp,
-                                {viewport.width, viewport.height}, camera.picture(p));
-            break;
-        case fo::snapshot:
-            if (fsr) { // The mask is cleared on cold frames as well.
+            if (apart) {
                 sceneView.close();
-                upscale->around.begin(cmd, p.shared().target(upscale->around.own(passes::upscale::Picture::mask)));
+                sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .colour = {.before = true}, .depth = {true, keeps}});
             }
+        },
+        .covered = [&](bool keeps) {
+            if (fsr) { // The masks begin here, also without a blended surface.
+                sceneView.open({.label = "Transparent", .place = rhi::Place::masks, .colour = {.before = true}, .depth = {true, keeps}});
+                if (maskPlan.volumes)
+                    reactiveGas(cmd, p.smoke, viewport);
+            }
+            if (!lost)
+                return;
+            // The zero/zero blend keeps the depth lane and drops the stale velocity.
+            sceneView.close();
+            beginPass(cmd, p.apartPass, camera.moving, viewport, {});
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1, &sceneSet, 0, nullptr);
+            if (halves)
+                blended(packet.transparent, Look::emitter);
+            else
+                detail::splitEmitters(packet.transparent, std::span(packet.instances), [&](auto ids, bool emitter) {
+                    if (emitter)
+                        blended(ids, Look::emitter);
+                });
+            vkCmdEndRenderPass(cmd);
+        },
+        .clouds = [&] {
+            p.timing.pass("Clouds");
+            opened->over(cmd, sceneSet);
+        },
+        .snapshot = [&] {
+            if (fsr) // On cold frames as well.
+                upscale->around.begin(cmd, p.shared().target(upscale->around.own(passes::upscale::Picture::mask)));
             maskPlan.begin(previous && reflecting && camera.reflection->reusesHistory(), opened && pictured, [&] { upscale->around.reflections(cmd, cameraConstants); },
                            [&] {
                                if (!upscale->around.take(opened->cloudInputs()))
@@ -1911,87 +1876,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                (void)upscale->around.clouds(cmd, cameraConstants, !previous || packet.view.reset || !camera.last.color());
                            },
                            [&] { upscale->around.snapshot(cmd, cameraConstants); });
-            break;
-        case fo::clouds:
-            sceneView.close();
-            p.timing.pass("Clouds");
-            opened->over(cmd, sceneSet);
-            break;
-        case fo::front: {
-            // Finish::layers has counted the blended surfaces with the solid ones.
-            passes::scene::front(sceneView,
-                      {.camera = mixed, .shaders = shaders, .sight = {source, packet.instances, frame.vp, {viewport.width, viewport.height}},
-                       .eye = packet.camera, .blended = inspect ? passes::scene::Draws() : packet.transparent, .smoke = smoke ? &p.smoke : nullptr,
-                       .seeing = p.seeing, .copies = copies, .held = p.late, .place = fsr ? rhi::Place::masks : rhi::Place::camera,
-                       .keepsDepth = depthStays, .how = {.emitters = !p.apartPass && p.programs.has(Look::emitter), .halves = halves},
-                       .counts = stats},
-                      [&](const passes::scene::Behind& next) { behind = next; },
-                      [&] {
-                          return tx::Binding{view, imageId(camera.scene.a), imageId(camera.copy->picture.colour), imageId(camera.copy->picture.distance)};
-                      },
-                      [&](tx::Version version, bool distance) {
-                          if (version == tx::Version::opaque)
-                              p.timing.pass("Opaque copy");
-                          auto& effect = p.shared();
-                          const auto& picture = camera.copy->picture;
-                          decltype(p.sceneCopy)::Loans lent{.frame = effect.source(p.constants[flight]), .colour = {effect.source(camera.scene.a)},
-                                                       .motion = {effect.source(camera.scene.b)}, .depth = {effect.source(camera.scene.depth)}};
-                          if (camera.copy->paired()) {
-                              const auto& travel = camera.history[camera.write];
-                              lent.travel = {effect.source(travel)}, lent.beside = effect.second(travel);
-                          }
-                          EffectContext::Recorder recorder(cmd);
-                          p.sceneCopy.record(effect, recorder, view, unsigned(p.samples), picture,
-                                             tx::Pyramid(picture.size, {viewport.width, viewport.height}, picture.levels,
-                                                         lent.travel ? picture.size : rhi::Extent{}),
-                                             lent, distance);
-                      },
-                      [&](size_t from, size_t to) {
-                          p.timing.pass("Smoke over the scene");
-                          auto& effect = p.shared();
-                          const decltype(p.volumes)::Scene over{
-                              .frame = effect.source(p.constants[flight]),
-                              .air = p.air.lit() ? std::optional(effect.source(p.air.buffer())) : std::nullopt,
-                              .colour = {effect.source(camera.scene.a)}, .depth = {effect.source(camera.scene.depth)}, .target = camera.picture(p)};
-                          EffectContext::Recorder recorder(cmd);
-                          p.volumes.draw(effect, recorder, view, from, to, over);
-                      },
-                      [&] { p.volumes.depthChanged(); });
-            behind = {};
-            if (fsr) { // The masks begin here, also without a blended surface.
-                sceneView.open({.label = "Transparent", .place = rhi::Place::masks, .colour = stays, .depth = {true, depthStays}});
-                if (maskPlan.volumes)
-                    reactiveGas(cmd, p.smoke, viewport);
-            }
-            sceneView.close();
-            if (lost) {
-                // The zero/zero blend keeps the depth lane and drops the stale velocity.
-                beginPass(cmd, p.apartPass, camera.moving, viewport, {});
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1, &sceneSet, 0, nullptr);
-                if (halves)
-                    blended(packet.transparent, Look::emitter);
-                else
-                    detail::splitEmitters(packet.transparent, std::span(packet.instances),
-                                          [&](auto ids, bool emitter) {
-                                              if (emitter)
-                                                  blended(ids, Look::emitter);
-                                          });
-                vkCmdEndRenderPass(cmd);
-            }
-            break;
-        }
-        case fo::masks:
+        },
+        .masks = [&] {
             maskPlan.finish([&] { upscale->around.composite(cmd, cameraConstants); }, [&] { upscale->around.remember(cmd, cameraConstants); }, [] {});
-            break;
-        }
-        return true;
-    };
-    const fo::Has has{.sky = opened != nullptr, .lights = p.lit, .bounce = indirect, .pages = p.pages && p.pages->changed(),
-                      .sun = !p.trace, .clusters = picks != nullptr, .reflections = reflecting, .skin = blur, .clouds = cloudy};
+        }};
     if (recovery.clusters) // Neither ends early.
-        (void)fo::record<fo::vulkanAgain>(has, mixed, recordStep);
+        (void)fo::record<fo::vulkanAgain>(sceneView, body);
     else
-        (void)fo::record<fo::vulkan>(has, mixed, recordStep);
+        (void)fo::record<fo::vulkan>(sceneView, body);
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (p.studio)
         p.studio->mark(cmd, StudioTimer::resolve);
@@ -2125,7 +2017,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     cameraWork.seal(true);
     p.timing.submitChecked(delivery.presents() ? display().image : VK_NULL_HANDLE, extent, accepted, [] {});
     p.lastPoints = points;
-    p.lastDiffuseTail = std::max<uint64_t>(pointBytes, snapshotBytes);
+    p.lastDiffuseTail = std::max<uint64_t>(pointBytes, body.solved);
     p.lastDetail = camera.locks.bytes();
     p.lastSupersampled = camera.supersampled();
     if (view)

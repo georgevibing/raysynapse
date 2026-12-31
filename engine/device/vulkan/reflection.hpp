@@ -25,13 +25,13 @@ class ReflectionPass {
     [[nodiscard]] VkDeviceSize mirrorBytes(unsigned width, unsigned height) const noexcept;
     [[nodiscard]] bool mirrors() const noexcept { return mirrored; }
     [[nodiscard]] bool blends() const noexcept { return resolves; }
+    [[nodiscard]] const Trace& tracing() const noexcept { return trace; }
 
     class Camera {
       public:
         Camera(Context&, EffectContext&, const ReflectionPass&, VkExtent2D, bool reserveMirror);
         [[nodiscard]] bool hasMirror() const noexcept { return bool(drawn); }
-        void prepare(ReflectionPass&, const render::Perspective&, const Effects&, const passes::view::Prepared<detail::Constants>&,
-                     bool accumulating, bool wet, VkExtent2D viewport, const detail::Mirror&, VkDescriptorSet sceneSet, unsigned flight);
+        void prepare(ReflectionPass&, const passes::view::Prepared<detail::Constants>&, const detail::Mirror&, VkDescriptorSet sceneSet, unsigned flight);
         [[nodiscard]] const passes::reflection::History& before() const { return view.past; }
         [[nodiscard]] EffectContext::Source reflected(const EffectContext& gpu) const { return gpu.source(view.result); }
         [[nodiscard]] bool reusesHistory() const noexcept { return attempt.usable; }
@@ -40,8 +40,12 @@ class ReflectionPass {
         [[nodiscard]] ScenePlace mirror(const ReflectionPass& pass, VkPipelineLayout layout, unsigned flight, const detail::Mirror& plane) const {
             return {pass.scenePass, drawn->frame, drawn->a.extent, layout, pass.mirrorSets[flight], 2, pass.reversed ? 0.f : 1.f, {plane.size.x, plane.size.y}};
         }
-        // With the front surfaces and the picture before.
-        void encode(EffectContext&, const ReflectionPass&, VkCommandBuffer, Trace::Loans, unsigned write);
+        [[nodiscard]] Trace::View& traced() noexcept { return view; }
+        [[nodiscard]] Trace::Loans::Mirror lend(const EffectContext& gpu, const ReflectionPass& pass) const {
+            return {{gpu.source(drawn->a)}, {gpu.source(drawn->b)}, gpu.source(pass.mirrorFrame[gpu.flight()]), {}};
+        }
+        // After the trace. The next pass of the scene uses the images of the front surfaces and their depth again.
+        static void rest(VkCommandBuffer);
         void submitted() noexcept { Trace::submitted(view, attempt); }
 
       private:
@@ -50,8 +54,6 @@ class ReflectionPass {
         std::optional<LightSurfaces> drawn;
         // Of the frame that is being recorded.
         passes::reflection::Trace attempt;
-        detail::ReflectionConstants constants{};
-        bool planar = false;
     };
 
   private:

@@ -461,8 +461,8 @@
     "obstacle": "vkGetDescriptorSetLayoutSupport"
   },
   "engine/device/vulkan/reflection.cpp": {
-    "ReflectionPass::Camera::encode": "vkCmdPipelineBarrier",
-    "ReflectionPass::Camera::prepare": "vkUpdateDescriptorSets"
+    "ReflectionPass::Camera::prepare": "vkUpdateDescriptorSets",
+    "ReflectionPass::Camera::rest": "vkCmdPipelineBarrier"
   },
   "engine/device/vulkan/resources.cpp": {
     "Buffer::Buffer": "vkBindBufferMemory vkCreateBuffer vkFreeMemory vkGetBufferMemoryRequirements vkMapMemory*2",
