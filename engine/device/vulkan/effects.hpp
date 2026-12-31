@@ -5,6 +5,7 @@
 #include "../rhi/pending.hpp"
 #include "../transport.hpp"
 #include "graphics.hpp"
+#include "pass-timing.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -172,7 +173,8 @@ class EffectContext {
 
     class Recorder {
       public:
-        explicit Recorder(VkCommandBuffer commands) : cmd(commands) {}
+        // With a timer the effect names its passes. Otherwise whoever records it has done so.
+        explicit Recorder(VkCommandBuffer commands, PassTimer* timer = nullptr) : cmd(commands), timing(timer) {}
         void patch(const Block& block, VkDeviceSize at, const Lent& from, VkDeviceSize offset, VkDeviceSize bytes) {
             const VkBufferCopy region{from.source.offset + offset, block.place + at, bytes};
             vkCmdCopyBuffer(cmd, from.source.buffer, block.buffer.buffer, 1, &region);
@@ -322,7 +324,10 @@ class EffectContext {
             if (to.back)
                 to.back->state = Return::recorded;
         }
-        void begin(const char*) {}
+        void begin(const char* label) {
+            if (timing)
+                timing->passNamed(label);
+        }
         void part(const char*) {}
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes)
@@ -522,6 +527,7 @@ class EffectContext {
             before = after = 0;
         }
         VkCommandBuffer cmd;
+        PassTimer* timing;
         VkPipeline program{}; // Of the last draw in the open pass.
         rhi::Area inside{};   // What the scissors leave there.
         std::array<VkImageMemoryBarrier, 8> imageWork;

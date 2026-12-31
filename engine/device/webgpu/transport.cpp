@@ -2401,7 +2401,20 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const bool cloudy = opened && pictured && openSky->marched();
         bool split = false; // The solid surfaces have a pass of their own, because something reads or covers them.
         std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
-        // The steps of passes/scene-steps.hpp draw through this.
+        using Loan = passes::scene::Image;
+        const auto lend = [&](Loan image, bool) -> EffectContext::Lent {
+            switch (image) {
+            case Loan::depth: return {{.view = images.depth.view}};
+            case Loan::colour: return {{.view = images.hdr.view}};
+            case Loan::motion: return {{.view = images.motion.view}};
+            case Loan::light: return {{.buffer = localData()}};
+            case Loan::history: break;
+            }
+            const auto& past = images.history[1 - images.write];
+            return {{fsr ? upPart->resultView() : past.texture ? past.view : noReflection.view}};
+        };
+        const EffectContext::Source cameraConstants{.buffer = frame};
+        // The steps of passes/scene-steps.hpp record through this.
         const auto gathered = gathering();
         SceneView sceneView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, showing.plan, nullptr, &gathered},
                             [&](const rhi::Opening& opening) -> ScenePlace {
@@ -2456,8 +2469,9 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                 }
                                 default: return {&of->whole, with};
                                 }
-                            });
-        static_assert(passes::scene::SceneView<decltype(sceneView)>);
+                            },
+                            passes::scene::Lends{shared(), mixed.view, cameraConstants, cameraInputs, contactBinding, lend});
+        static_assert(passes::scene::SceneView<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
         const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
         const detail::Holes casterHoles(packet.instances);
         PageView pageView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, nullptr, nullptr, &gathered}, {pageDepth, pageStill, pageSide},
@@ -2660,9 +2674,8 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                     detail::mirrorTrace(c, packet.mirror, uniforms, effects.reflections);
                 {
                     const webgpu::EffectContext::Source hdr{images.hdr.view}, light{reflection->radiance.view}, motion{reflection->motion.view};
-                    const auto& past = images.history[1 - images.write];
-                    webgpu::ReflectionPass::Loans loans{{joined ? light : hdr}, {joined ? motion : webgpu::EffectContext::Source{images.motion.view}},
-                                                        {{fsr ? upPart->resultView() : past.texture ? past.view : noReflection.view}}};
+                    webgpu::ReflectionPass::Loans loans{{joined ? light : hdr}, joined ? webgpu::EffectContext::Lent{motion} : sceneView.lent(Loan::motion),
+                                                        sceneView.lent(Loan::history)};
                     if (mirrored)
                         loans.mirror = {{light}, {motion}, {.buffer = mirrorFrame}, joined ? std::optional(hdr) : std::nullopt};
                     webgpu::EffectContext::Recorder recorder(encoder);

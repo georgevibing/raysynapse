@@ -2407,7 +2407,23 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         constexpr auto READABLE = READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; // As images of the effects rest.
         const bool cloudy = opened && pictured && openSky.marched();
         std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
-        // The steps of passes/scene-steps.hpp draw through this.
+        using Loan = passes::scene::Image;
+        const auto lend = [&](Loan image, bool written) -> EffectContext::Lent {
+            constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            const auto picture = [&](UINT attachment, D3D12_RESOURCE_STATES rests) {
+                return EffectContext::Lent{{surface(*raster, attachment, offscreen)}, rests, READABLE};
+            };
+            switch (image) {
+            case Loan::depth: return {EffectContext::depth(depth), D3D12_RESOURCE_STATE_DEPTH_WRITE, compute};
+            case Loan::colour: return picture(HDR, drawing ? DRAWING : READ);
+            case Loan::motion: return picture(MOTION, drawing ? DRAWING : READ);
+            case Loan::light: return {{localData()}, EffectContext::RESTS, written ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : EffectContext::RESTS};
+            case Loan::history: break;
+            }
+            // FSR writes its picture only after the reflections have read the one before.
+            return fsr ? EffectContext::Lent{{upPart->steps().result()}, compute, compute} : picture(HISTORY0 + 1 - historyWrite, READ);
+        };
+        // The steps of passes/scene-steps.hpp record through this.
         const auto at = [](const EffectContext::Source& block) { return block.resource->GetGPUVirtualAddress() + block.offset; };
         d3d12::SceneView sceneView(
             {list, drawSources, bindings, geometry}, {triangles, geometry.instanceRuns, tested, nullptr, &gathered},
@@ -2463,8 +2479,9 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
 #endif
                 return {programs(look, program.shader), {behind && program.shader >= 0, front}};
             },
-            [&](const TransportStates::Chosen& of, unsigned material, bool collected, auto& bound) { fill(of, material, collected, bound, bindings.beside(), false); });
-        static_assert(passes::scene::SceneView<decltype(sceneView)>);
+            [&](const TransportStates::Chosen& of, unsigned material, bool collected, auto& bound) { fill(of, material, collected, bound, bindings.beside(), false); },
+            passes::scene::Lends{*effectContext, mixed.view, resolveFrame, cameraInputs, contactBinding, lend});
+        static_assert(passes::scene::SceneView<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
         const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
         [[maybe_unused]] const detail::Holes casterHoles(packet.instances);
         const auto pageView = [&] {
@@ -2708,12 +2725,8 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
                 if (mirrorActive)
                     detail::mirrorTrace(cfg, packet.mirror, frame, effects.reflections);
                 {
-                    // The picture before this one. FSR writes it only after the trace has read it.
                     constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-                    const auto lent = [](const Resource& image) { return EffectContext::Lent{{image}, READ, READ | compute}; };
-                    ReflectionPass::Loans loans{
-                        lent(surface(*raster, HDR, offscreen)), lent(surface(*raster, MOTION, offscreen)),
-                        fsr ? EffectContext::Lent{{upPart->steps().result()}, compute, compute} : lent(surface(*raster, HISTORY0 + 1 - historyWrite, offscreen))};
+                    ReflectionPass::Loans loans{sceneView.lent(Loan::colour), sceneView.lent(Loan::motion), sceneView.lent(Loan::history)};
                     if (mirrorActive)
                         loans.mirror = {{{kept.radiance}, compute, compute}, {{kept.motion}, DRAWING, compute}, reflectedCamera, {}};
                     EffectContext::Recorder recorder(list, *effectContext);

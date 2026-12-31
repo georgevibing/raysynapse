@@ -49,14 +49,16 @@ test('sharp reflection descriptors are rebound once per generation after the las
 });
 
 function historyLifetime(text) {
-    const compute = text.indexOf('constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;');
     // Lent as it rests. The ordinary pair rests for pixel programs, and give() returns it to them.
-    const previous = text.search(/fsr \? EffectContext::Lent\{\{upPart->steps\(\)\.result\(\)\}, compute, compute\} : lent\(surface\(\*raster, HISTORY0 \+ 1 - historyWrite, offscreen\)\)/);
-    assert.match(text, /lent = \[\]\(const Resource& image\) \{ return EffectContext::Lent\{\{image\}, READ, READ \| compute\}; \}/);
+    const lend = body(text, 'const auto lend = [&](Loan image, bool written)');
+    assert.match(lend, /constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;/);
+    assert.match(lend, /return EffectContext::Lent\{\{surface\(\*raster, attachment, offscreen\)\}, rests, READABLE\};/);
+    assert.match(lend, /return fsr \? EffectContext::Lent\{\{upPart->steps\(\)\.result\(\)\}, compute, compute\} : picture\(HISTORY0 \+ 1 - historyWrite, READ\);/);
+    const previous = text.indexOf('sceneView.lent(Loan::history)');
     const trace = text.indexOf('reflect.record(');
     const scratch = text.indexOf('const bool sharpMotion = copies.first && fsr && reflecting && lobeProgram >= 0');
     const encode = text.indexOf('unsent.upscaleTicket = upPart->encode(');
-    assert.ok(compute >= 0 && compute < previous && previous < trace && trace < scratch && scratch < encode,
+    assert.ok(previous >= 0 && previous < trace && trace < scratch && scratch < encode,
               'previous sharp history is consumed before glass scratch and current FSR output');
     const transmission = body(text, 'const auto copyScene =');
     assert.match(transmission, /if \(sharpMotion && version == tx::Version::opaque\)\s*transition\(list, \*upPart->steps\(\)\.result\(\), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, READ\)/);

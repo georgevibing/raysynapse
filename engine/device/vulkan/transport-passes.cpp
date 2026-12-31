@@ -1674,7 +1674,21 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     const bool apart = p.apartPass && (fogged || airPlan.work.misty || (!inspect && !packet.transparent.empty()));
     bool masked = false;     // The masks of an upscaler have begun.
     bool depthStays = false; // Something reads the camera depth after the solid surfaces.
-    // The steps of passes/scene-steps.hpp draw through this.
+    using Loan = passes::scene::Image;
+    const auto lend = [&](Loan image, bool written) -> EffectContext::Lent {
+        const auto& effect = *p.effectContext;
+        switch (image) {
+        case Loan::depth: return {effect.source(camera.scene.depth)};
+        case Loan::colour: return {effect.source(camera.scene.a)};
+        case Loan::motion: return {effect.source(camera.scene.b)};
+        case Loan::light: return {effect.source(*lights), written};
+        case Loan::history: break;
+        }
+        // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
+        return {effect.source(previous ? upscale->feedback() : camera.history[1 - camera.write])};
+    };
+    const auto cameraConstants = p.shared().source(p.constants[flight]);
+    // The steps of passes/scene-steps.hpp record through this.
     const SceneFrame sceneFrame{p.context, cmd, p.timing, drawSources, geometry, materials};
     SceneView sceneView(sceneFrame,
                         {ranges, geometry.runs, test ? plan : nullptr, nullptr, picks ? &gathered : nullptr},
@@ -1713,8 +1727,9 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                             }
                             return made;
                         },
-                        [&](Look look) { return look == Look::behind ? as(Look::whole, points.probes, true) : as(look); });
-    static_assert(passes::scene::SceneView<decltype(sceneView)>);
+                        [&](Look look) { return look == Look::behind ? as(Look::whole, points.probes, true) : as(look); },
+                        passes::scene::Lends{p.shared(), mixed.view, cameraConstants, cameraInputs, contactBinding, lend});
+    static_assert(passes::scene::SceneView<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
     const passes::scene::Shaders shaders{source, false, {}}; // ScenePrograms holds those of all shaders.
     constexpr rhi::Keep stays{.before = true};
     passes::scene::Solids solids{materialPass, meshBinding, cutOut, inspect, effects.jointFiltering, cutSamples.has_value()};
@@ -1926,11 +1941,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         }
         case fo::reflections: {
             p.timing.pass("Trace reflections");
-            auto& effect = *p.effectContext;
-            // FSR returns exposed colour and physical receiver depth in its result, apart from the ordinary pair.
-            const auto& before = previous ? upscale->feedback() : camera.history[1 - camera.write];
-            camera.reflection->encode(effect, *p.reflections, cmd,
-                                      {{effect.source(camera.scene.a)}, {effect.source(camera.scene.b)}, {effect.source(before)}}, camera.write);
+            camera.reflection->encode(sceneView.gpu(), *p.reflections, cmd,
+                                      {sceneView.lent(Loan::colour), sceneView.lent(Loan::motion), sceneView.lent(Loan::history)}, camera.write);
             break;
         }
         case fo::visibility:

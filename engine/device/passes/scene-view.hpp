@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../rhi/effects.hpp"
 #include "../rhi/scene.hpp"
 #include "material.hpp"
+#include "mixed.hpp"
 #include "scene-draws.hpp"
 #include <concepts>
 
@@ -38,6 +40,50 @@ template<class View>
 concept SceneView = OpensPlaces<View> && HasPrograms<View> && requires(View& view) {
     // The triangles of this view, its object test and its collected ones. They change between the steps.
     { view.draws() } -> std::same_as<SceneDraws>;
+};
+
+// What the view has and an effect reads. An adapter knows in which state it rests at this step.
+enum class Image : std::uint8_t {
+    depth,  // Of the camera, like the next two.
+    colour,
+    motion,
+    light,  // The light buffer: lamps, probes, and what light points and contact shadows write behind them.
+    history // The last picture of this view, or one without light.
+};
+
+// A view whose effects run on the same commands as its draws.
+template<class View>
+concept RunsEffects = rhi::EffectDevice<typename View::Gpu> && requires(View& view, Image image, bool written) {
+    { view.gpu() } -> std::same_as<typename View::Gpu&>;
+    // One for each effect, which names its pass itself. An effect has passes of its own, so this ends the open place.
+    { view.recorder() } -> std::same_as<typename View::Gpu::Recorder>;
+    // `written`: the effect adds to the light buffer. The others are only read.
+    { view.lent(image, written) } -> std::same_as<typename View::Gpu::Lent>;
+    { view.frame() } -> std::same_as<const typename View::Gpu::Source&>; // The constants of the camera.
+    { view.slot() } -> std::same_as<unsigned>;                           // Of the window or the target.
+    { view.samples() } -> std::same_as<unsigned>;
+    { view.inputs() } -> std::same_as<mixed::Inputs>;                    // What the camera draws into now.
+    { view.binding() } -> std::same_as<mixed::Binding>;                  // For contact shadows.
+};
+
+// All of that but the recorder, for an adapter to inherit. The functions are those of the frame and outlive the view.
+template<class Context, class Attached, class Bound, class Images>
+struct Lends {
+    using Gpu = Context;
+    Gpu& context;
+    const mixed::View& camera;
+    const typename Gpu::Source& constants;
+    const Attached& attached;
+    const Bound& bound;
+    const Images& images; // Gives the Gpu::Lent of an Image, asked for each time.
+
+    [[nodiscard]] Gpu& gpu() const { return context; }
+    [[nodiscard]] typename Gpu::Lent lent(Image image, bool written = false) const { return images(image, written); }
+    [[nodiscard]] const typename Gpu::Source& frame() const { return constants; }
+    [[nodiscard]] unsigned slot() const { return camera.slot; }
+    [[nodiscard]] unsigned samples() const { return camera.samples; }
+    [[nodiscard]] mixed::Inputs inputs() const { return attached(); }
+    [[nodiscard]] mixed::Binding binding() const { return bound(); }
 };
 
 // How a list falls into runs of one shader.
