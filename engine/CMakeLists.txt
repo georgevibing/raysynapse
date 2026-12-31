@@ -232,7 +232,7 @@ if(BUILD_TESTING)
     add_executable(engine-field-schedule-tests device/passes/field.cpp device/graph/plan.cpp device/rhi/compute.cpp
                    device/tests/passes/field-tests.cpp)
     target_link_libraries(engine-field-schedule-tests PRIVATE engine::render)
-    foreach(family IN ITEMS sky sky-graph open-sky tables volume weather mixed lighting rays transparency scatter temporal reconstruction output display resolve focus view-plan scene-draws skinning)
+    foreach(family IN ITEMS sky sky-graph open-sky tables volume weather mixed lighting rays transparency scatter temporal reconstruction output display resolve focus view-plan scene-draws skinning bend)
         add_executable(engine-${family}-schedule-tests device/tests/passes/${family}-tests.cpp)
         target_link_libraries(engine-${family}-schedule-tests PRIVATE engine::render)
     endforeach()

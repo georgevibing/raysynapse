@@ -80,6 +80,7 @@ struct Pipeline::Impl {
     vk::EffectContext effects{context, config.shaderDirectory}; // For what is written once for every graphics API.
     vk::DepthPyramid farthest; // For clusters and hidden objects.
     vk::HiddenObjects hiding;  // Quality::occlusionCulling.
+    vk::Bends bends;           // Quality::computeBend.
     vk::Skins skins;           // Quality::skinning.
     std::unique_ptr<vk::ClusterPass> picks;
     std::vector<uint8_t> moving;
@@ -179,8 +180,12 @@ struct Pipeline::Impl {
             (void)render::bindLobeMaps(scene);
         }
         geometry = std::make_unique<vk::Geometry>(context, scene, config, &quality);
+        const auto& most = context.properties.limits;
+        if (quality.computeBend) {
+            const auto pose = geometry->skin.bindPose();
+            bends.create(effects, pose, pose.size(), {.slots = 1 + unsigned(maxTargets), .binding = most.maxStorageBufferRange, .groups = most.maxComputeWorkGroupCount[0]});
+        }
         if (quality.skinning) {
-            const auto& most = context.properties.limits;
             skins.create(effects, *quality.skinning, scene, 1 + unsigned(maxTargets),
                          {.direct = detail::fitsSkinOutput(quality.skinning, most.minStorageBufferOffsetAlignment, most.maxStorageBufferRange),
                           .retained = quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale),
@@ -204,7 +209,7 @@ struct Pipeline::Impl {
         modes = hudModes(geometry->textures);
         if (quality.shadowPages)
             pages = std::make_unique<vk::Pages>(context, config, quality, *geometry);
-        passes = std::make_unique<vk::TransportPasses>(context, effects, farthest, hiding, skins, config, quality, *geometry, thin, pages.get(),
+        passes = std::make_unique<vk::TransportPasses>(context, effects, farthest, hiding, bends, skins, config, quality, *geometry, thin, pages.get(),
                                                        trace.get());
     }
 
@@ -348,7 +353,7 @@ bool Pipeline::switchRaster(bool) try { // Every try waits for the queue.
         q.shadowResolution = spareRaster->shadowResolution;
         q.sceneSamples = spareRaster->sceneSamples;
         q.alternateRaster = activeRaster;
-        auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->farthest, impl_->hiding, impl_->skins, impl_->config, q, *impl_->geometry,
+        auto next = std::make_unique<vk::TransportPasses>(impl_->context, impl_->effects, impl_->farthest, impl_->hiding, impl_->bends, impl_->skins, impl_->config, q, *impl_->geometry,
                                                           impl_->thin, impl_->pages.get());
         next->configureOutput(impl_->display);
         next->configureViews(activeViews);
@@ -542,8 +547,8 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     const auto frame = detail::viewConstants(packet, exposed, effects, view);
     if (!flightPlan.stagePending)
         g.flush();
-    if (g.deformation)
-        g.deformation->prepare(g.skin, packet.bend, g.vertices);
+    if (packet.bend.count)
+        impl_->bends.prepare(impl_->effects, slot, packet.bend, g.skin.offset(), g.vertices.size);
     if (const auto job = impl_->skins.profile(effects.packedMotion, effects.firstPackedDraw); job.count) {
         const auto offset = g.skin.offset();
         const auto tail = vk::Skins::tail(impl_->effects, g.vertices, offset, g.skin.bindPose().size());

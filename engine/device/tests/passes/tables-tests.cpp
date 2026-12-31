@@ -2,6 +2,7 @@
 #include "../../../materials/sky.hpp"
 #include "../../hud.hpp"
 #include "../../passes/ambient-occlusion.hpp"
+#include "../../passes/bend.hpp"
 #include "../../passes/bloom.hpp"
 #include "../../passes/contact-shadows.hpp"
 #include "../../passes/depth-pyramid.hpp"
@@ -96,6 +97,11 @@ int main() {
             pass.create(gpu, cameras, 4, true, "sky-", true);
             pass.addQuery(gpu);
         });
+        count("Bend", [](auto& gpu) {
+            const std::array<render::Vertex, 3> pose{};
+            passes::deform::BendPass<Recorded> pass;
+            pass.create(gpu, pose, pose.size(), {.slots = cameras});
+        }, false);
         count("Bloom", [](auto& gpu) {
             passes::output::BloomPyramid<Recorded> pass;
             pass.create(gpu, cameras);

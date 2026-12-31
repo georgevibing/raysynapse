@@ -5,60 +5,22 @@
 #include "../../render/scene.hpp"
 #include <array>
 #include <cstring>
+#include <memory>
 
 namespace engine::gpu::d3d12 {
-// Compute pass over a bounded immutable bind stream. The
-// destination remains a vertex buffer with the existing resource flags.
+// Compute pass over a bounded immutable bind stream, for a host that records its own lists. The destination remains a vertex
+// buffer with the existing resource flags. Copies of a pass share its buffers.
 class BendPass {
   public:
     void create(Context& context, const std::filesystem::path& shaderDirectory,
-                std::span<const render::Vertex> source, size_t maxVertices) {
-        if (bind || !maxVertices || source.empty() || source.size() > UINT32_MAX ||
-            maxVertices > 65535u * 128u)
-            throw std::invalid_argument("Invalid bend allocation");
-        const auto bytes = source.size_bytes();
-        capacity = maxVertices;
-        vertices = source.size();
-        D3D12_ROOT_PARAMETER constants{};
-        constants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        constants.Constants = {0, 0, sizeof(render::BendProfile) / 4};
-        const std::array parameters{constants, descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 0),
-                                    descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0)};
-        root = signature(*context.gpu.Get(), parameters, {});
-        Shader shader(shaderDirectory / "bend.dxil");
-        D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
-        desc.pRootSignature = root.Get();
-        desc.CS = shader.code();
-        check(context.gpu->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pipeline)),
-              "Create bend pipeline");
-        bind = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
-                              L"Bend bind vertices");
-        scratch = context.buffer(maxVertices * sizeof(render::Vertex), D3D12_RESOURCE_STATE_COMMON,
-                                 D3D12_HEAP_TYPE_DEFAULT, L"Bend result",
-                                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        auto upload = context.buffer(bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
-                                     L"Stage bend bind pose");
-        {
-            Mapping mapped(*upload.Get());
-            std::memcpy(mapped.data(), source.data(), bytes);
-        }
-        auto allocator = context.allocator();
-        auto list = context.commandList(*allocator.Get());
-        list->CopyBufferRegion(bind.Get(), 0, upload.Get(), 0, bytes);
-        transition(*list.Get(), *bind.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        // Upload happens once, before the first draw. No per-frame fence.
-        context.wait(context.submit(*list.Get()));
-    }
+                std::span<const render::Vertex> source, size_t maxVertices);
     // Same direct queue as the vertex uploads. The caller owns the final
     // COPY_DEST to readable-state barrier and subsequent BLAS refits.
     void encode(List& list, ID3D12Resource& destination, UINT64 offset, const render::BendProfile& job,
                 bool reuseScratch) const;
 
   private:
-    size_t vertices{}, capacity{};
-    Resource bind, scratch;
-    Pipeline pipeline;
-    ComPtr<ID3D12RootSignature> root;
+    struct Shared;
+    std::shared_ptr<Shared> shared;
 };
 } // namespace engine::gpu::d3d12

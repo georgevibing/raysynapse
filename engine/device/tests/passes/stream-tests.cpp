@@ -246,15 +246,6 @@ void poses() {
                 df::View(true, true, true, true).share && !df::View(false, true, false, false).share &&
                 !df::View(false, true, true, true).reset && df::View(false, true, true, false).reset,
             "Pose sharing must follow the first view and the window cut");
-    auto bend = render::BendProfile::pose({}, {}, 129);
-    bend.inputBase = 1;
-    bend.outputBase = 2;
-    constexpr auto v = sizeof(render::Vertex);
-    const df::Bend work(bend, 130, 131, 3 * v, 132 * v);
-    require(work.groups == 2 && work.copy.source == 2 * v && work.copy.destination == 3 * v &&
-                work.copy.bytes == 129 * v, "Bend source, result and scene offsets");
-    reject("Invalid bend range", [&] { df::Bend(bend, 130, 130, 3 * v, 132 * v); });
-    reject("Invalid bend target", [&] { df::Bend(bend, 130, 131, 3 * v, 132 * v - 1); });
     require(!df::View(true, true, false, false).owns(8) && !df::View(false, false, false, false).owns(0) && df::View(false, false, false, false).owns(8),
             "No commit for a borrowed or absent pose");
 }
@@ -320,7 +311,7 @@ int main() try {
     poseFrames();
     poses();
     frames();
-    std::cout << "Geometry streaming, 4356 interval pairs, texture replacement, bends and skin/instance uploads passed\n";
+    std::cout << "Geometry streaming, 4356 interval pairs, texture replacement and skin/instance uploads passed\n";
     return 0;
 } catch (const std::exception& issue) {
     std::cerr << issue.what() << '\n';

@@ -163,8 +163,6 @@ Geometry::Geometry(Context& context, render::Scene& scene, const Config& config,
         }
     }
     indices = uploadMapped(scene.indices, indexUsage | RayDevice::input(context.rayQueries));
-    if (quality && quality->computeBend)
-        deformation = std::make_unique<Deform>(context, config, skin);
     if (quality && quality->bakedLight) {
         // Match the native split threshold. The pipeline layout stays fixed
         // when an edit later changes the lamp stride from zero to four.
@@ -394,12 +392,6 @@ void Geometry::upload(std::span<const render::Instance> values) {
     }
     if (!frame.instances.empty())
         instances.write(frame.instances.data(), frame.instances.size_bytes());
-}
-
-void Geometry::use(VkCommandBuffer cmd) const {
-    if (deformation)
-        deformation->encode(cmd, vertices);
-    bindMesh(cmd);
 }
 
 void Geometry::bindMesh(VkCommandBuffer cmd) const {

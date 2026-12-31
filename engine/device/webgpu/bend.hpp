@@ -4,51 +4,20 @@
 #include "scene-pass.hpp"
 #include "../../render/bend.hpp"
 #include "timing.hpp"
+#include <memory>
 #include <stdexcept>
 
 namespace engine::webgpu {
+// Compute pass over a bounded immutable bind stream, for a host that records its own commands. Copies of a pass share its
+// buffers.
 class BendPass {
-    struct Slot {
-        wgpu::Buffer field;
-        wgpu::BindGroup group;
-    };
-    wgpu::ComputePipeline pipeline;
-    wgpu::Buffer source, output;
-    std::vector<Slot> slots;
-    size_t vertices{}, capacity{};
+    struct Shared;
+    std::shared_ptr<Shared> shared;
 
   public:
     void create(const Device& device, const wgpu::Queue& queue, const wgpu::ShaderModule& module,
-                std::span<const render::Vertex> bindPose, size_t maxVertices, unsigned count) {
-        using namespace wgpu;
-        Limits limits;
-        if (source || !maxVertices || !count || bindPose.empty() || bindPose.size() > UINT32_MAX ||
-            device.GetLimits(&limits) != Status::Success ||
-            bindPose.size_bytes() > limits.maxStorageBufferBindingSize ||
-            maxVertices > limits.maxStorageBufferBindingSize / sizeof(render::Vertex) ||
-            maxVertices > size_t(limits.maxComputeWorkgroupsPerDimension) * 128)
-            throw std::invalid_argument("Invalid bend allocation");
-        const auto allocate = [&](BufferUsage usage, size_t bytes) {
-            BufferDescriptor desc{.label = "Bending", .usage = usage, .size = bytes};
-            return device.CreateBuffer(&desc);
-        };
-        vertices = bindPose.size();
-        capacity = maxVertices;
-        source = allocate(BufferUsage::Storage | BufferUsage::CopyDst, bindPose.size_bytes());
-        output = allocate(BufferUsage::Storage | BufferUsage::CopySrc, capacity * sizeof(render::Vertex));
-        queue.WriteBuffer(source, 0, bindPose.data(), bindPose.size_bytes());
-        const ComputePipelineDescriptor desc{.compute = {.module = module, .entryPoint = "bendVertices"}};
-        pipeline = device.CreateComputePipeline(&desc);
-        const auto layout = pipeline.GetBindGroupLayout(0);
-        for (unsigned i = 0; i < count; ++i) {
-            auto field = allocate(BufferUsage::Uniform | BufferUsage::CopyDst, sizeof(render::BendProfile));
-            std::array entries{bind(0, field), bind(1, source), bind(2, output)};
-            BindGroupDescriptor group{
-                .layout = layout, .entryCount = entries.size(), .entries = entries.data()};
-            slots.push_back({field, device.CreateBindGroup(&group)});
-        }
-    }
-    // One constants buffer per range, written at most once in a submission.
+                std::span<const render::Vertex> bindPose, size_t maxVertices, unsigned count);
+    // One set of constants per range, written at most once in a submission.
     // The pass ends before each copy, so the same output can be reused.
     void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder,
                 const wgpu::Buffer& destination, size_t field, size_t offset,

@@ -361,13 +361,14 @@ struct TransportPasses::State {
     EffectContext& shared() { return *effectContext; }
     DepthPyramid& farthest; // Of the pipeline, for clusters and hidden objects.
     HiddenObjects& hiding;  // Of the pipeline, for Quality::occlusionCulling.
-    Skins& skins;           // Likewise, for Quality::skinning.
+    Bends& bends;           // Likewise, for Quality::computeBend.
+    Skins& skins;           // And for Quality::skinning.
     std::unique_ptr<OutputPass> mapping;
     std::unique_ptr<HudPass> hud;
 
-    State(Context& ctx, EffectContext& effects, DepthPyramid& depths, HiddenObjects& hidden, Skins& poses, const Config& config,
-          const Quality& quality, const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
-        : context(ctx), effectContext(&effects), farthest(depths), hiding(hidden), skins(poses), pages(shadows), trace(tracing), directory(config.shaderDirectory),
+    State(Context& ctx, EffectContext& effects, DepthPyramid& depths, HiddenObjects& hidden, Bends& bent, Skins& poses,
+          const Config& config, const Quality& quality, const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
+        : context(ctx), effectContext(&effects), farthest(depths), hiding(hidden), bends(bent), skins(poses), pages(shadows), trace(tracing), directory(config.shaderDirectory),
           samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
           lit(quality.photometric), reversed(quality.reversedDepth), split(!ctx.features.independentBlend),
           wrap(sampler(ctx.device, VK_SAMPLER_ADDRESS_MODE_REPEAT,
@@ -856,10 +857,10 @@ struct TransportPasses::State {
     }
 };
 
-TransportPasses::TransportPasses(Context& context, EffectContext& effects, DepthPyramid& farthest, HiddenObjects& hiding, Skins& skins,
+TransportPasses::TransportPasses(Context& context, EffectContext& effects, DepthPyramid& farthest, HiddenObjects& hiding, Bends& bends, Skins& skins,
                                  const Config& config, const Quality& quality, const Geometry& geometry, ThinGeometry& thin, Pages* pages,
                                  RayTransport* trace)
-    : state(std::make_unique<State>(context, effects, farthest, hiding, skins, config, quality, geometry, thin, pages, trace)) {
+    : state(std::make_unique<State>(context, effects, farthest, hiding, bends, skins, config, quality, geometry, thin, pages, trace)) {
     resize({config.width, config.height});
 }
 
@@ -1389,7 +1390,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
 
     p.context.waitSlot(flight);
     p.context.wait(camera.lastSerial);
-    if ((geometry.deformation || p.skins.active()) && req.ownsDeform)
+    if (req.ownsDeform)
         p.context.wait(p.deformSerial);
     if (req.hasHud)
         p.context.wait(p.hudSerial);
@@ -1891,7 +1892,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             beginPass(cmd, p.resumeScene, camera.scene.frame, viewport, {}, true);
         bindScene();
     };
-    const bool posing = p.skins.posing(), deforms = posing || (geometry.deformation && geometry.deformation->active());
+    const bool posing = p.skins.posing(), deforms = posing || packet.bend.count;
     const auto recordStep = [&](fo::Step step) {
         switch (step) {
         case fo::sky:
@@ -1958,10 +1959,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
                                          &ready, 0, nullptr, 0, nullptr);
                 }
-            }
-            if (posing) {
                 EffectContext::Recorder recorder(cmd);
-                p.skins.record(p.shared(), recorder, Skins::tail(p.shared(), geometry.vertices, geometry.skin.offset(), geometry.skin.bindPose().size()));
+                if (posing)
+                    p.skins.record(p.shared(), recorder, Skins::tail(p.shared(), geometry.vertices, geometry.skin.offset(), geometry.skin.bindPose().size()));
+                else
+                    p.bends.record(p.shared(), recorder, {p.shared().source(geometry.vertices)});
                 // Vertex fetch, ray inputs, the next pose and a scene copy can all read these bytes.
                 VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
                 ready.srcAccessMask = p.skins.direct() ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -1969,7 +1971,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
                 vkCmdPipelineBarrier(cmd, p.skins.direct() ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
                                      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
             }
-            geometry.use(cmd);
+            geometry.bindMesh(cmd);
             break;
         case fo::trees:
             if (p.trace) {
@@ -2512,8 +2514,6 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.occlusion.submitted(view, occluder);
         if (deforms)
             p.deformSerial = serial;
-        if (geometry.deformation)
-            geometry.deformation->committed();
         passes::deform::submitted(p.posing, view != 0, geometry.skin, flightPlan.ownsDeform && p.skins.active() ? &p.skins : nullptr);
         p.nextFlight = (flight + 1) % State::flights;
         // An accepted list owns the write side. A failed presentation

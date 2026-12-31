@@ -2,7 +2,6 @@
 #pragma once
 #include "graphics.hpp"
 #include "pictures.hpp"
-#include "deform.hpp"
 #include "../transport.hpp"
 #include "../map-set.hpp"
 
@@ -12,7 +11,6 @@ class TerrainLayers;
 struct Geometry {
     Context& owner;
     detail::SkinUpload skin;
-    std::unique_ptr<Deform> deformation;
     std::vector<render::Draw> draws;
     std::vector<render::MaterialMaps> maps;
     std::vector<uint8_t> twoSided;
@@ -75,7 +73,6 @@ struct Geometry {
     void updateBindings(Context&, const Bindings& target, std::span<const unsigned> dirty,
                         std::span<const VkImageView> monitors = {}) const;
     void upload(std::span<const render::Instance> values);
-    void use(VkCommandBuffer) const;
     void bindMesh(VkCommandBuffer) const;
     void bindLight(VkCommandBuffer) const;
 };

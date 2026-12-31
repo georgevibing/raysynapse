@@ -13,10 +13,7 @@
     "AirVolume::bytes": "GetDesc"
   },
   "engine/device/d3d12/bend.cpp": {
-    "BendPass::encode": "CopyBufferRegion Dispatch GetDesc GetGPUVirtualAddress*2 SetComputeRoot32BitConstants SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState"
-  },
-  "engine/device/d3d12/bend.hpp": {
-    "BendPass::create": "CopyBufferRegion CreateComputePipelineState"
+    "BendPass::encode": "GetDesc"
   },
   "engine/device/d3d12/cache-proof.cpp": {
     "compute": "CreateRootSignature D3D12SerializeRootSignature GetBufferPointer GetBufferSize"
@@ -298,7 +295,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*6 GetGPUVirtualAddress*18 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*14 SetGraphicsRootSignature*3 SetPipelineState",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CopyBufferRegion CreateRenderTargetView*2 DrawInstanced GetDesc*7 GetGPUVirtualAddress*18 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*8 SetGraphicsRootDescriptorTable*14 SetGraphicsRootShaderResourceView*14 SetGraphicsRootSignature*3 SetPipelineState",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
@@ -443,9 +440,6 @@
   },
   "engine/device/vulkan/debug-draw.cpp": {
     "DebugPass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw"
-  },
-  "engine/device/vulkan/deform.cpp": {
-    "Deform::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdCopyBuffer vkCmdDispatch vkCmdPipelineBarrier*2"
   },
   "engine/device/vulkan/depth-pass.cpp": {
     "beginDepth": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
@@ -759,10 +753,8 @@
     "AskedBuffer::size": "GetSize"
   },
   "engine/device/webgpu/bend.cpp": {
-    "BendPass::encode": "CopyBufferToBuffer DispatchWorkgroups End GetSize SetBindGroup SetPipeline WriteBuffer"
-  },
-  "engine/device/webgpu/bend.hpp": {
-    "BendPass::create": "CreateBindGroup CreateBuffer CreateComputePipeline GetBindGroupLayout GetLimits WriteBuffer"
+    "BendPass::create": "GetLimits",
+    "BendPass::encode": "GetSize"
   },
   "engine/device/webgpu/brief.hpp": {
     "engine_gpu_brief": "GPUPipelineError ref.popErrorScope*2"
@@ -963,7 +955,7 @@
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
-    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw End*6 Finish GetHeight GetSampleCount GetSize*4 GetWidth OnSubmittedWorkDone SetBindGroup*9 SetPipeline SetVertexBuffer SetViewport*4 Submit WriteBuffer*6",
+    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw End*6 Finish GetHeight GetSampleCount GetSize*5 GetWidth OnSubmittedWorkDone SetBindGroup*9 SetPipeline SetVertexBuffer SetViewport*4 Submit WriteBuffer*6",
     "Pipeline::Impl::resize": "CreateBindGroup",
     "Pipeline::Impl::resizePages": "Destroy*2",
     "Pipeline::Impl::resolveSampler": "CreateSampler",

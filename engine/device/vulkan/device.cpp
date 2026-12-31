@@ -229,7 +229,7 @@ struct Device::Impl {
         timing.pass("Forward");
         vk::beginPass(cmd, displayFrame ? display : sample, target.frame, size, view.clear);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &frame, 0, nullptr);
-        geometry.use(cmd);
+        geometry.bindMesh(cmd);
         unsigned previous = UINT32_MAX, material = UINT32_MAX;
         batch.record(arguments, [&](const rhi::GraphicsBinding& state) {
             const auto program = state.pipeline.handle.id.slot;

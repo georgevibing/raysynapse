@@ -5,6 +5,7 @@
 #include "../camera-names.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
+#include "../passes/bend.hpp"
 #include "../passes/skinning.hpp"
 #include "../passes/pages.hpp"
 #include "../passes/contact-shadows.hpp"
@@ -36,7 +37,6 @@
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
 #include "adaptive-resolve.hpp"
 #endif
-#include "bend.hpp"
 #include "draws.hpp"
 #include "field.hpp"
 #include "pipeline.hpp"
@@ -1155,7 +1155,7 @@ struct Pipeline::Impl {
     UINT firstMaterial = d3d12::RESERVED;
     const render::Scene& scene;
     detail::SkinUpload skin;
-    d3d12::BendPass bends;
+    passes::deform::BendPass<d3d12::EffectContext> bends;
     passes::deform::Skins<d3d12::EffectContext> skins;
     std::unique_ptr<d3d12::Rays> rays;
     d3d12::DiffusePass diffuse;
@@ -1481,7 +1481,7 @@ struct Pipeline::Impl {
         }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
-            bends.create(context, config.shaderDirectory, pose, pose.size());
+            bends.create(shared(), pose, pose.size(), {.slots = po::viewSlots});
         }
         if (quality.skinning) {
             if (quality.skinning->vertices()) // A setup that takes actors later may start empty.
@@ -2957,6 +2957,9 @@ struct Pipeline::Impl {
         const EffectContext::Lent tail{{geometry.vertices, DXGI_FORMAT_UNKNOWN, skin.offset()}, posedState, posedState};
         const bool posed = poseOwner && skins.prepare(shared(), outputSlot, {skinning, packet.pose, poseView.reset, offscreen != nullptr,
                                                                              geometry.vertices->GetDesc().Width - skin.offset()}, tail);
+        const bool bending = packet.bend.count;
+        if (bending)
+            bends.prepare(shared(), outputSlot, packet.bend, skin.offset(), geometry.vertices->GetDesc().Width);
         if (hiding.ready())
             hiding.collect(shared(), outputSlot);
         if (feed) {
@@ -3385,22 +3388,17 @@ struct Pipeline::Impl {
             case fo::edits: // Copied before the view.
                 break;
             case fo::pose:
-                deformed = posed || packet.bend.count;
-                if (skinning.count || deformed) {
-                    const TimedPass pass(list, skinning.count ? "Skinning" : "Bend");
-                    // A skipped still pose keeps the resident tail and the current BLAS.
-                    if (posed) {
-                        EffectContext::Recorder recorder(list, shared());
+                deformed = posed || bending;
+                if (deformed) {
+                    EffectContext::Recorder recorder(list, shared());
+                    if (posed)
                         skins.record(shared(), recorder, tail);
-                    } else if (packet.bend.count)
-                        bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
-                    if (deformed)
-                        transition(list, *geometry.vertices.Get(), posedState,
-                                   D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
-                                       D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
-                } else {
+                    else
+                        bends.record(shared(), recorder, {{geometry.vertices}, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_DEST});
+                    transition(list, *geometry.vertices.Get(), posedState,
+                               D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+                } else if (!skinning.count) // A skipped still pose keeps the resident tail and the current BLAS.
                     deformed = slot.updateVertices(list, geometry, streams.skin);
-                }
 #ifdef ENGINE_STUDIO_BENCHMARK
                 // The light phase builds the shadow map or updates the DXR hierarchy.
                 timer.mark(list, StudioTimestamps::LIGHT_START);

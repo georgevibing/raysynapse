@@ -8,6 +8,7 @@
 #include "../passes/field.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
+#include "../passes/bend.hpp"
 #include "../passes/skinning.hpp"
 #include "../passes/pages.hpp"
 #include "../passes/contact-shadows.hpp"
@@ -39,7 +40,6 @@
 #include "map-scene.hpp"
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
-#include "bend.hpp"
 #include "clusters.hpp"
 #include "depth-shaders.hpp"
 #include "field-copies.hpp"
@@ -84,7 +84,7 @@ struct Pipeline::Impl final : MapScene {
     using MapScene::replace;
     using MapScene::selectResident;
     detail::SkinUpload skin;
-    webgpu::BendPass bends;
+    gpu::passes::deform::BendPass<webgpu::EffectContext> bends;
     passes::deform::Skins<webgpu::EffectContext> skins;
     webgpu::SubmissionCheck skinMemory;
     Image environment, atmosphere;
@@ -828,7 +828,7 @@ struct Pipeline::Impl final : MapScene {
         }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
-            bends.create(gpu, queue, shader(cfg.shaderDirectory, "bend"), pose, pose.size(), 1);
+            bends.create(shared(), pose, pose.size(), {.slots = po::viewSlots, .binding = limits.maxStorageBufferBindingSize, .groups = limits.maxComputeWorkgroupsPerDimension});
         }
         if (quality.skinning) {
             if (quality.skinning->vertices()) // A setup that takes actors later may start empty.
@@ -2837,6 +2837,9 @@ struct Pipeline::Impl final : MapScene {
         const bool posed = poseOwner && skins.prepare(shared(), outputSlot, {skinning, packet.pose, poseView.reset, target != nullptr,
                                                                              vertices.GetSize() - skin.offset()}, tail,
                                                       [&](auto&& make) { skinMemory.observe(gpu, make); });
+        const bool bending = packet.bend.count;
+        if (bending)
+            bends.prepare(shared(), outputSlot, packet.bend, skin.offset(), vertices.GetSize());
         webgpu::PassTimer::Submission timed(timing);
         auto encoder = gpu.CreateCommandEncoder();
         if (effectContext)
@@ -3094,11 +3097,13 @@ struct Pipeline::Impl final : MapScene {
                 }
                 break;
             case fo::pose:
-                if (posed) {
+                if (posed || bending) {
                     webgpu::EffectContext::Recorder recorder(encoder);
-                    skins.record(shared(), recorder, tail);
-                } else if (packet.bend.count)
-                    bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
+                    if (posed)
+                        skins.record(shared(), recorder, tail);
+                    else
+                        bends.record(shared(), recorder, {.source = {.buffer = vertices}});
+                }
                 break;
             case fo::bounce: {
                 webgpu::EffectContext::Recorder recorder(encoder);

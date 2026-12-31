@@ -50,6 +50,17 @@ if(RaySynapse_DEVICE_BACKEND STREQUAL "Vulkan")
 endif()
 engine_stage_upscaling(staging) # Its cameras are made last, wherever the call stands.
 
+# A host that records its own bends sees the installed headers alone.
+if(NOT RaySynapse_DEVICE_BACKEND STREQUAL "Vulkan")
+    add_executable(bend bend.cpp)
+    target_link_libraries(bend PRIVATE RaySynapse::device)
+    if(WIN32)
+        engine_stage_bend(bend)
+        enable_testing()
+        add_test(NAME bend COMMAND bend "$<TARGET_FILE_DIR:bend>/shaders")
+    endif()
+endif()
+
 if(EMSCRIPTEN)
     set(folder "${CMAKE_CURRENT_BINARY_DIR}/staging-shaders")
     set(format wgsl)

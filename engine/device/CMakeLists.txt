@@ -31,7 +31,7 @@ if(ENGINE_VULKAN)
     target_sources(engine-device PRIVATE vulkan/context.cpp vulkan/pipeline-cache.cpp vulkan/resources.cpp vulkan/graphics.cpp
         vulkan/geometry.cpp vulkan/clusters.cpp vulkan/cull.cpp vulkan/hud.cpp vulkan/capture.cpp vulkan/device.cpp
         vulkan/transport.cpp vulkan/transport-passes.cpp vulkan/pages.cpp vulkan/output.cpp
-        vulkan/deform.cpp vulkan/depth-pass.cpp vulkan/debug-draw.cpp vulkan/outline.cpp
+        vulkan/depth-pass.cpp vulkan/debug-draw.cpp vulkan/outline.cpp
         vulkan/pass-timing.cpp vulkan/reflection.cpp
         vulkan/volumes.cpp vulkan/thin.cpp vulkan/pictures.cpp vulkan/material.cpp
         vulkan/terrain.cpp vulkan/lobes.cpp vulkan/scatter.cpp vulkan/field.cpp vulkan/particles.cpp
@@ -918,6 +918,13 @@ if(BUILD_TESTING)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/stage.cmake")
+if(BUILD_TESTING AND WIN32 AND NOT ENGINE_VULKAN)
+    # The host of the package check, built from source. Runs without a graphics card.
+    add_executable(engine-d3d12-bend-tests tests/installed/bend.cpp)
+    target_link_libraries(engine-d3d12-bend-tests PRIVATE engine::device)
+    engine_stage_bend(engine-d3d12-bend-tests)
+    add_test(NAME engine-d3d12-bend-tests COMMAND engine-d3d12-bend-tests "$<TARGET_FILE_DIR:engine-d3d12-bend-tests>/shaders")
+endif()
 option(ENGINE_WEB_PROFILES "Build the image profiles of the native backends into one WebGPU page" OFF)
 if(EMSCRIPTEN AND ENGINE_WEB_PROFILES)
     include("${CMAKE_CURRENT_SOURCE_DIR}/webgpu/profiles/profiles.cmake")

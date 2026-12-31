@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "../../render/bend.hpp"
-#include "../../render/skinning.hpp"
-#include "../rhi/types.hpp"
+#include <cstddef>
+#include <cstdint>
 
 namespace engine::gpu::passes::deform {
 
@@ -55,18 +54,5 @@ void submitted(Frame& frame, bool target, Tail& tail, PoseOwner* owner) {
         owner->committed();
     frame.accepted(target);
 }
-
-inline constexpr std::uint64_t vertex = sizeof(render::Vertex);
-
-struct Bend {
-    unsigned groups;
-    rhi::CopyRegion copy;
-    Bend(const render::BendProfile& job, std::size_t source, std::size_t scratch,
-         std::uint64_t offset, std::uint64_t destination)
-        : groups(job.groups(source, scratch)), copy{job.outputBase * vertex, offset, job.count * vertex} {
-        if (offset % vertex || !copy.fits(scratch * vertex, destination))
-            throw std::invalid_argument("Invalid bend target");
-    }
-};
 
 } // namespace engine::gpu::passes::deform
