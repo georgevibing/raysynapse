@@ -125,6 +125,28 @@ void lose(bool software) {
     }
 }
 
+// A device can go while its queue has work, and the software adapter does that work all the same. What the commands write
+// into has to be there until the queue has gone.
+void loseBusy() {
+    constexpr UINT frames = 6;
+    std::array<ComPtr<ID3D12CommandAllocator>, frames> allocators;
+    std::array<ComPtr<List>, frames> lists;
+    ComPtr<ID3D12Fence> never;
+    PassTimer timer;
+    Context context({.mark = true, .software = true, .follow = true});
+    check(context.gpu->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&never)), "Create fence");
+    check(context.queue->Wait(never.Get(), 1), "Wait for the fence");
+    for (UINT i = 0; i < frames; ++i) {
+        allocators[i] = context.allocator(), lists[i] = context.commandList(*allocators[i].Get());
+        const PassTimer::Submission timed(timer, context);
+        for (UINT pass = 0; pass < PassMarks::PASSES; ++pass)
+            const TimedPass one(*lists[i].Get(), "Pass");
+        (void)context.submit(*lists[i].Get());
+    }
+    context.gpu->RemoveDevice();
+    require(context.lost().has_value(), "a busy device is lost");
+}
+
 // Copies that the next submission takes along.
 void ahead(bool software) {
     const auto run = [&](bool validate) {
@@ -1200,6 +1222,7 @@ int main(int argc, char** argv) {
         }
         missingPrograms();
         lose(true);
+        loseBusy();
         ownCulling();
         memory();
         targetDetail();

@@ -30,7 +30,7 @@
     "Context::submit": "Close",
     "Context::tryCreate": "CreateCommittedResource GetResourceAllocationInfo SetName",
     "Context::wait": "GetCompletedValue*2 SetEventOnCompletion",
-    "Context::~Context": "GetDeviceRemovedReason",
+    "Context::~Context": "GetDeviceRemovedReason Reset",
     "Descriptors::cpu": "GetCPUDescriptorHandleForHeapStart",
     "Descriptors::create": "CreateDescriptorHeap GetDescriptorHandleIncrementSize",
     "Descriptors::gpu": "GetGPUDescriptorHandleForHeapStart",

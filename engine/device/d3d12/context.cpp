@@ -358,6 +358,9 @@ Context::~Context() {
         render::writeLog(render::LogLevel::error, "gpu", e.what());
     }
     stopVendors();
+    // A queue ends its work before it goes. The software adapter still has some after its device was removed, so the queue
+    // goes before what its commands use: the marks, and the copies of scene edits.
+    queue.Reset();
 }
 
 void Context::stopVendors() noexcept {
