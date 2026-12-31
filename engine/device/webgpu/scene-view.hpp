@@ -21,6 +21,7 @@ struct ScenePlace {
     wgpu::BindGroup group;
     float empty = 1;         // What a cleared depth holds.
     gpu::rhi::Extent part{}; // What draws cover of images that are not used up.
+    unsigned top = 0;        // The first row of `part`, where a place lies below another one. See next().
     wgpu::Color clear{0, 0, 0, 0};
 };
 
@@ -56,6 +57,14 @@ class SceneView : public Lends {
             return;
         drawing.reset();
         marks.End();
+    }
+    // passes::scene::JoinsPlaces. The images of the open place hold those of this one too.
+    Recorder& next(gpu::rhi::Place place) {
+        now->place = place;
+        const ScenePlace below = places(*now);
+        marks.SetBindGroup(0, below.group);
+        marks.SetViewport(0, float(below.top), float(below.part.width), float(below.part.height), 0, 1);
+        return recorder.emplace(marks, *sources);
     }
     // For what draws in the open pass without the recorder.
     [[nodiscard]] const wgpu::RenderPassEncoder& pass() const { return marks; }

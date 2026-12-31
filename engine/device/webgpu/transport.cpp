@@ -35,6 +35,7 @@
 #include "scene-programs.hpp"
 #include "../passes/depth-steps.hpp"
 #include "../passes/scene-steps.hpp"
+#include "../passes/capture-steps.hpp"
 #include "parts.hpp"
 #include "upscale-part.hpp"
 #include "targets.hpp"
@@ -304,13 +305,6 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
     [[nodiscard]] const Sides* sides(Look wanted, int shader = -1) {
         const auto* const found = look(wanted, shader);
         return found ? &found->whole : nullptr;
-    }
-    // As detail::drawOpaque. The programs behind a pointer may be missing.
-    template <class Emit>
-    static void drawSolid(std::span<const unsigned> ids, const detail::Holes& cutOut, const Sides& ordinary, const Sides* cuts, Emit&& emit,
-                          const Sides* joint = nullptr, const Sides* uncut = nullptr) {
-        detail::drawOpaque(ids, cutOut, &ordinary, cuts ? std::optional(cuts) : std::nullopt, [&](auto some, const Sides* chosen) { emit(some, *chosen); },
-                           joint ? &joint : nullptr, uncut ? &uncut : nullptr);
     }
     bool lazyRaster = false;
     struct RasterCandidate {
@@ -2392,6 +2386,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         };
         decltype(volumes)::Loans smokeLoans;
         const bool cloudy = opened && pictured && openSky->marched();
+        bool solidStep = false; // The camera shades its solid surfaces. A mirrored view before that keeps the whole programs.
         bool split = false; // The solid surfaces have a pass of their own, because something reads or covers them.
         std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
         using Loan = passes::scene::Image;
@@ -2421,7 +2416,11 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                 if (opening.place != At::foreground && (packet.temporal.scale != TemporalScale::off || fsr || spatial))
                                     made.part = {packet.temporal.width, packet.temporal.height};
                                 switch (opening.place) {
-                                case At::capture: made.group = sun.surface; break;
+                                case At::capture:
+                                    made.group = sun.surface;
+                                    if (joined) // Below the mirrored view.
+                                        made.part = {packet.temporal.width, packet.temporal.height}, made.top = reflection->frontRow;
+                                    break;
                                 case At::depth: // A cold traced field does not exist until this depth has placed the points.
                                     if (mixed.ambient == mx::Occlusion::current)
                                         made.group = sun.shading;
@@ -2436,7 +2435,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                             },
                             [&](Look wanted, const mr::Program& program, std::span<const unsigned> run) -> Chosen {
                                 auto* const of = look(wanted, program.shader);
-                                if (!of)
+                                if (!of && wanted != Look::record && wanted != Look::recordBehind)
                                     return {};
                                 const auto with = beside(program.shader, program.lobed);
                                 switch (wanted) {
@@ -2448,7 +2447,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                     // one would compile in vain.
                                     const bool soonBehind = program.shader >= 0 && solids.ahead == Ahead::all && look(Look::behind, program.shader) &&
                                                             std::ranges::none_of(run, cutOut);
-                                    const auto* const shorter = of->brief && !soonBehind ? brief(*of, parts, run) : nullptr;
+                                    const auto* const shorter = solidStep && of->brief && !soonBehind ? brief(*of, parts, run) : nullptr;
                                     return {shorter ? shorter : &of->whole, with};
                                 }
                                 case Look::behind:
@@ -2460,12 +2459,23 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                                     lastPoints.probes &= front != nullptr;
                                     return {front ? front : stock ? &of->whole : nullptr, with};
                                 }
+                                case Look::record:
+                                case Look::recordBehind: { // The camera's programs without their light, which stand in for them.
+                                    if (wanted == Look::record && program.lobed) // These end before the light only where their depth is there.
+                                        return {};
+                                    auto* const from = look(wanted == Look::record ? Look::whole : Look::behind, program.shader);
+                                    const auto held = detail::surfaceParts(parts);
+                                    const auto* const shorter = !from || !from->brief ? nullptr
+                                                                : program.shader < 0 ? &from->brief->pick(held, sidesOf(run))
+                                                                                     : from->brief->ready(held, sidesOf(run));
+                                    return {shorter ? shorter : sides(Look::whole, program.shader), with};
+                                }
                                 default: return {&of->whole, with};
                                 }
                             },
                             passes::scene::Lends{shared(), mixed.view, cameraConstants, cameraInputs, contactBinding, lend});
-        static_assert(passes::scene::SceneView<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
-        const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
+        static_assert(passes::scene::JoinsPlaces<decltype(sceneView)> && passes::scene::RunsEffects<decltype(sceneView)>);
+        const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram}, lobed{scene, custom, route};
         const detail::Holes casterHoles(packet.instances);
         PageView pageView({*this, encoder}, {chosen.empty() ? draws : chosen, instanceRuns, nullptr, nullptr, &gathered}, {pageDepth, pageStill, pageSide},
                           [&](const rhi::Opening& opening) -> ScenePlace {
@@ -2599,48 +2609,12 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
                 break;
             case fo::surfaces: {
                 const bool canDepth = mr::separateDepth(depths, inspect, effects.jointFiltering);
-                const auto depthDraws = [&](auto& cmds, std::span<const unsigned> ids, std::vector<std::uint8_t>* marks = nullptr) {
-                    const auto from = sources();
-                    SceneRecorder to(cmds, from);
-                    passes::scene::depth(sceneView, to, solids, ids, Ahead::all, true, marks);
-                };
-                const auto capture = [&](auto& cmds, std::span<const unsigned> ids, mr::Capture how) {
-                    const bool behind = how == mr::Capture::behind, lean = behind || how == mr::Capture::lean;
-                    const auto wanted = detail::surfaceParts(parts);
-                    detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
-                        auto& whole = *look(Look::whole, shader);
-                        if (shader < 0) {
-                            if (lean)
-                                return draw(cmds, run, (behind ? *look(Look::behind) : whole).brief->pick(wanted, sidesOf(run)));
-                            return drawSolid(run, cutOut, whole.whole, sides(Look::cutSamples),
-                                             [&](auto part, const Sides& states) { draw(cmds, part, states); }, effects.jointFiltering ? sides(Look::joint) : nullptr);
-                        }
-                        if (lean && !behind && !whole.brief) // Lobes. Their short program shades after a depth alone.
-                            depthDraws(cmds, run);
-                        const auto* const shorter = lean ? (behind || !whole.brief ? *look(Look::behind, shader) : whole).brief->ready(wanted, sidesOf(run)) : nullptr;
-                        draw(cmds, run, shorter ? *shorter : whole.whole, nullptr, beside(shader, route.lobed(shader)));
-                    });
-                };
-                const auto made = materialPass.capture(packet, opaqueDraws, triangleDraws, receivers, rounds,
-                    {.points = points, .split = canDepth, .always = tiled, .covers = canDepth, .joined = joined},
-                    [&](mr::Target target, const auto& emit, const auto& keeps) {
-                        if (target == mr::Target::mirror)
-                            sceneView.open({.label = joined ? "Mirror and front surfaces" : "Mirrored view", .place = rhi::Place::mirror, .depth = {.after = false}});
-                        else
-                            sceneView.open({.label = "Reflection surfaces", .place = rhi::Place::capture, .depth = {cameraWork.hasDepth(), keeps()}});
-                        emit(sceneView.pass());
-                        sceneView.close();
-                    },
-                    [&](auto& cmds, mr::Target target) {
-                        if (target == mr::Target::mirror || !joined)
-                            return;
-                        cmds.SetBindGroup(0, sun.surface); // Below the mirrored view.
-                        cmds.SetViewport(0, float(reflection->frontRow), float(packet.temporal.width), float(packet.temporal.height), 0, 1);
-                    },
-                    [&](auto& cmds, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthDraws(cmds, ids, ahead); }, capture,
-                    [&](auto& cmds) {
+                const auto made = passes::scene::surfaces(
+                    sceneView, lobed, solids, cameraWork, packet, opaqueDraws, triangleDraws, receivers, rounds,
+                    {.parts = canDepth, .always = tiled, .covers = canDepth, .points = points, .joined = joined},
+                    [&](auto&) {
                         if (pictured)
-                            drawSky(cmds, true);
+                            drawSky(sceneView.pass(), true);
                     });
                 if (made != mx::Producer::none)
                     cameraWork.stored(cameraInputs(), made);
@@ -2687,6 +2661,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
             case fo::opaque: {
                 split = needColour || blurs || smoke.any() || cloudy || (fsr && !packet.transparent.empty());
                 lastPoints = atPoints;
+                solidStep = true;
                 lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
                 lastPoints.probes &= solids.ahead == Ahead::all && !inspect;
                 const auto work = cameraWork.opaque(cameraInputs(), contactBinding(), split);

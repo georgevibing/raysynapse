@@ -658,6 +658,7 @@
   },
   "engine/device/webgpu/scene-view.hpp": {
     "SceneView::close": "End",
+    "SceneView::next": "SetBindGroup SetViewport",
     "SceneView::open": "SetBindGroup",
     "SceneView::start": "SetViewport"
   },
@@ -694,7 +695,7 @@
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
-    "Pipeline::Impl::record": "CreateCommandEncoder CreateView End Finish GetHeight GetSampleCount GetSize*4 GetWidth SetBindGroup*3 SetVertexBuffer SetViewport Submit WriteBuffer*5",
+    "Pipeline::Impl::record": "CreateCommandEncoder CreateView End Finish GetHeight GetSampleCount GetSize*4 GetWidth SetBindGroup*2 SetVertexBuffer Submit WriteBuffer*5",
     "Pipeline::Impl::resizePages": "Destroy*2",
     "Pipeline::Impl::restoreStock": "PopErrorScope PushErrorScope",
     "Pipeline::Impl::retireUpscaleBytes": "OnSubmittedWorkDone",
