@@ -67,8 +67,7 @@ foreach(private IN ITEMS rhi graph passes tests
                          d3d12/effects.hpp webgpu/effects.hpp vulkan/effects.hpp
                          d3d12/draws.hpp webgpu/draws.hpp vulkan/draws.hpp
                          d3d12/cull.hpp vulkan/cull.hpp vulkan/field.hpp vulkan/output.hpp
-                         d3d12/skinning.hpp webgpu/skinning.hpp webgpu/skin-storage.hpp
-                         d3d12/field.hpp webgpu/submission-check.hpp webgpu/depth-shaders.hpp
+                         vulkan/skins.hpp d3d12/field.hpp webgpu/submission-check.hpp webgpu/depth-shaders.hpp
                          d3d12/scatter.hpp webgpu/scatter.hpp d3d12/lobes.hpp vulkan/lobes.hpp
                          d3d12/open-sky.hpp webgpu/open-sky.hpp d3d12/volumes.hpp webgpu/volumes.hpp
                          d3d12/weather.hpp webgpu/weather.hpp d3d12/fog.hpp webgpu/fog.hpp

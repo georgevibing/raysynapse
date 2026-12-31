@@ -267,12 +267,6 @@
     "ScatterPass::record": "ClearRenderTargetView*2 DrawInstanced GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets*2 SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable*3 SetPipelineState",
     "ScatterPass::views": "CreateShaderResourceView*2"
   },
-  "engine/device/d3d12/skinning.hpp": {
-    "SkinPass::create": "CreateComputePipelineState",
-    "SkinPass::encode": "CopyBufferRegion Dispatch GetDesc*2 GetGPUVirtualAddress*6 Reset SetComputeRoot32BitConstants SetComputeRootShaderResourceView*3 SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState*2",
-    "SkinPass::sync": "CopyBufferRegion*4 GetDesc*4",
-    "SkinStorage::initial": "CopyBufferRegion*2 Reset*2"
-  },
   "engine/device/d3d12/slot.hpp": {
     "Slot::begin": "GetDesc Reset*2",
     "Slot::stageVertices": "GetDesc",
@@ -316,7 +310,7 @@
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
     "Pipeline::Impl::presentTargets": "ClearRenderTargetView",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion CreateRenderTargetView DrawInstanced*2 GetDesc*5 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*7 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*10 SetGraphicsRootDescriptorTable*17 SetGraphicsRootShaderResourceView*16 SetGraphicsRootSignature*4 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*2 CopyBufferRegion CreateRenderTargetView DrawInstanced*2 GetDesc*6 GetGPUVirtualAddress*20 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*8 SetDescriptorHeaps*7 SetGraphicsRoot32BitConstant*4 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*10 SetGraphicsRootDescriptorTable*17 SetGraphicsRootShaderResourceView*16 SetGraphicsRootSignature*4 SetGraphicsRootUnorderedAccessView SetPipelineState*3",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::resolveViews": "CreateShaderResourceView",
@@ -470,8 +464,7 @@
     "DebugPass::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw"
   },
   "engine/device/vulkan/deform.cpp": {
-    "Deform::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdCopyBuffer vkCmdDispatch vkCmdPipelineBarrier*3",
-    "Deform::reserve": "vkUpdateDescriptorSets"
+    "Deform::encode": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdCopyBuffer vkCmdDispatch vkCmdPipelineBarrier*2"
   },
   "engine/device/vulkan/depth-pass.cpp": {
     "beginDepth": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
@@ -731,7 +724,7 @@
     "TransportPasses::State::Camera::pendingField": "ref.vkCreateImageView",
     "TransportPasses::edit": "vkUpdateDescriptorSets",
     "TransportPasses::present": "vkCmdEndRenderPass vkCmdNextSubpass",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*6 vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass*10 vkCmdNextSubpass*6 vkCmdPipelineBarrier*4",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets*6 vkCmdBindPipeline vkCmdDraw vkCmdEndRenderPass*10 vkCmdNextSubpass*6 vkCmdPipelineBarrier*5",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },
@@ -982,12 +975,6 @@
   "engine/device/webgpu/scene-pass.hpp": {
     "ScenePass::adapterName": "GetAdapterInfo"
   },
-  "engine/device/webgpu/skinning.hpp": {
-    "SkinPass::create": "CreateComputePipeline GetLimits",
-    "SkinPass::encode": "CopyBufferToBuffer DispatchWorkgroups End GetSize SetBindGroup SetPipeline WriteBuffer*3",
-    "SkinPass::reserve": "CreateBindGroup CreateBuffer GetBindGroupLayout GetSize*5",
-    "SkinPass::sync": "WriteBuffer*3"
-  },
   "engine/device/webgpu/submission-check.hpp": {
     "SubmissionCheck::close": "PopErrorScope",
     "SubmissionCheck::enclose": "PushErrorScope"
@@ -1027,7 +1014,7 @@
     "Pipeline::Impl::prepareRasterTargets": "PopErrorScope PushErrorScope Submit",
     "Pipeline::Impl::presentTargets": "CreateCommandEncoder CreateView",
     "Pipeline::Impl::rasterImageBytes": "GetHeight GetMipLevelCount GetSampleCount GetSize*2 GetWidth",
-    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw*2 End*6 Finish GetHeight GetSampleCount GetSize*3 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetVertexBuffer SetViewport*3 Submit WriteBuffer*6",
+    "Pipeline::Impl::record": "CopyBufferToBuffer CreateCommandEncoder CreateView Draw*2 End*6 Finish GetHeight GetSampleCount GetSize*4 GetWidth OnSubmittedWorkDone SetBindGroup*11 SetPipeline*2 SetVertexBuffer SetViewport*3 Submit WriteBuffer*6",
     "Pipeline::Impl::resize": "CreateBindGroup",
     "Pipeline::Impl::resizePages": "Destroy*2",
     "Pipeline::Impl::resolveSampler": "CreateSampler",

@@ -3,10 +3,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "effects.hpp"
 #include "geometry.hpp"
 #include "texture-share.hpp"
 #include "lobes.hpp"
-#include "skinning.hpp"
 #include "slot.hpp"
 #include "targets.hpp"
 #include "timing.hpp"
@@ -605,161 +605,62 @@ void deferredImage() {
     }
 }
 
-void skinRetry(render::Skinning::Weights format) {
-    render::Scene scene;
-    scene.draws.resize(1);
-    scene.deform = {0, 0, 0};
-    scene.vertices.resize(3, {glm::vec3(0), glm::vec3(0), glm::vec2(0), glm::vec4(0), glm::vec4(0)});
-    std::vector<render::SkinWeights> weights(3);
-    for (auto& weight : weights)
-        weight.weights[0] = 1;
-    const render::SkinActor actor{scene.vertices, weights, 1, 0};
-    render::Skinning setup(scene, std::span(&actor, 1), render::Skinning::Rest::scene,
-                           render::Skinning::Output::separate, format);
-    SkinUpdates uploads;
-    const auto plan = [&] {
-        uploads.begin(); // No commit between calls simulates an abandoned command list.
-        return uploads.plan(setup);
-    };
-    const auto needsWeights = [&] { return uploads.needsWeights(setup, setup.vertices()); };
-    require(plan() && needsWeights() && plan() && needsWeights(),
-            "retry both streams when no data reached the device");
-    uploads.committed();
-    require(!needsWeights() && uploads.needsWeights(setup, 0), "fixed weights stay valid in the same buffers only");
-    require(setup.restart(0), "reset motion before drawing the uploaded character");
-    require(!plan() && uploads.pieces.empty() && !plan() && uploads.pieces.empty(),
-            "retrying a pose keeps the completed upload");
-
-    auto shape = scene.vertices;
-    const std::array<render::SkinRun, 2> changes{{{0, 1}, {2, 1}}};
-    for (const auto& change : changes) {
-        shape[change.first].position.x = 1;
-        require(setup.reshape(0, shape, std::span(&change, 1)), "reshape one vertex");
-        require(!plan() && !needsWeights(), "a partial reshape uploads only the changed rest vertices");
-    }
-    uploads.begin();
-    uploads.committed(); // An intervening view without a pose must not adopt the abandoned changes.
-    require(!plan() && std::ranges::equal(uploads.pieces, changes), "retry every unsubmitted change");
-    const render::SkinRun overlap{0, 2};
-    for (int i = 0; i < 8; ++i) {
-        shape[0].position.x += 1;
-        require(setup.reshape(0, shape, std::span(&overlap, 1)), "edit the same range before a retry");
-        require(!plan() && uploads.pieces.size() == 1 && uploads.pieces.front() == render::SkinRun{0, 3},
-                "upload each final vertex once even with overlapping retries");
-    }
-    uploads.committed();
-    require(!plan() && uploads.pieces.empty(), "do not replay submitted changes");
-    for (int i = 0; i < 300; ++i) {
-        shape[0].position.x += 1;
-        require(setup.reshape(0, shape), "reshape until the change history expires");
-    }
-    require(plan() && !needsWeights(), "expired history resends all rest vertices but keeps fixed weights");
-    uploads.submitted.reset();
-    require(plan() && needsWeights() && uploads.pieces.size() == 1 && uploads.pieces.front().count == 3,
-            "replacement storage needs both streams after an abandoned copy");
-
-    render::Skinning growing(scene);
-    const auto id = growing.add(actor);
-    SkinUpdates live;
-    (void)live.plan(growing);
-    live.committed();
-    require(growing.remove(id), "free the actor slot");
-    weights[0].joints[0] = 1;
-    const render::SkinActor other{scene.vertices, weights, 2, 0};
-    require(growing.add(other) == id && !live.plan(growing) && !live.pieces.empty() &&
-                live.needsWeights(growing, growing.vertices()),
-            "a new actor in a reused slot needs new weights");
-}
-
-void fixedSkin(render::Skinning::Output destination, size_t weightBytes = 64) {
+// More goes into two buffers before their first frame than one turn of a load may take.
+void longLoad() {
     Context context({.software = true, .follow = true});
-    const auto before = context.latest();
-    constexpr size_t limit = 32u << 20;
-    const size_t stride = sizeof(render::Vertex) + weightBytes;
-    const size_t split = (limit - context.reach(D3D12_HEAP_TYPE_UPLOAD)) / stride;
-    const size_t count = limit / stride + 7;
-    render::Scene scene;
-    scene.draws.resize(1);
-    scene.deform = {0, 0, 0};
-    scene.vertices.resize(count, {glm::vec3(0), glm::vec3(0), glm::vec2(0), glm::vec4(0), glm::vec4(0)});
-    std::vector<render::SkinWeights> weights(count);
-    for (size_t i = 0; i < count; ++i) {
-        scene.vertices[i].position.x = float(i);
-        weights[i].weights[7] = 1;
-        weights[i].joints[7] = uint32_t(i % 5);
-    }
+    constexpr UINT64 row = 48;
+    const UINT64 turn = (gpu::rhi::loadedAtOnce - context.reach(D3D12_HEAP_TYPE_UPLOAD)) / row, rows = turn + 7, bytes = rows * row;
+    const auto word = [](UINT64 at) { return uint32_t(at * 2654435761u); };
+    const auto fill = [&](UINT64 at, std::span<std::byte> room) {
+        for (size_t i = 0; i < room.size(); i += 4) {
+            const auto value = word((at + i) / 4);
+            std::memcpy(room.data() + i, &value, 4);
+        }
+    };
+    std::vector<std::byte> plain(bytes);
+    fill(0, plain);
+    using Piece = gpu::rhi::Piece<EffectContext>;
+    const Piece pieces[]{{.size = bytes, .pack = gpu::rhi::Pack::rows(row, fill)}, {.bytes = plain}};
     {
-        render::Scene triangle;
-        triangle.draws.resize(1);
-        triangle.deform = {0, 0, 0};
-        triangle.vertices.assign(scene.vertices.begin(), scene.vertices.begin() + 3);
-        const render::SkinActor part{triangle.vertices, std::span(weights).first(3), 5, 0};
-        const render::Skinning setup(triangle, std::span(&part, 1));
-        require(!SkinStorage::initial(context, setup).source, "a small fixed setup still uploads with its first pose");
+        EffectContext effects(context, {});
+        const auto start = context.latest();
+        auto lost = effects.buffer({.bytes = bytes, .label = "Lost"});
+        const auto stops = [&](UINT64 at, std::span<std::byte> room) {
+            if (at)
+                throw std::runtime_error("Nothing more to read");
+            fill(at, room);
+        };
+        try {
+            effects.load(lost, std::array{Piece{.size = bytes, .pack = gpu::rhi::Pack::rows(row, stops)}}, "Lost");
+            require(false, "a load without its second part must fail");
+        } catch (const std::runtime_error& error) {
+            require(std::string_view(error.what()) == "Nothing more to read", error.what());
+        }
+        require(context.latest() == start + 1 && context.finished(context.latest()), "a load that fails leaves nothing on the way");
     }
-    {
-        render::Skinning growing(scene);
-        growing.follow();
-        require(!SkinStorage::initial(context, growing).source, "a growing setup stays on the frame path");
+    require(!context.memory().bytes, "a load that fails keeps no memory");
+    EffectContext effects(context, {});
+    std::array<EffectContext::Buffer, 2> buffers;
+    const auto start = context.latest();
+    for (unsigned i = 0; i < 2; ++i) {
+        buffers[i] = effects.buffer({.bytes = bytes + row, .label = "Rows"}); // With room for one more.
+        effects.load(buffers[i], std::span(&pieces[i], 1), "Rows");
     }
-    if (weightBytes == 48) {
-        // Distinct counts on either side of the staging refill. The highest
-        // global joint appears in both halves of a packed word.
-        weights[split - 1] = {{65535, 3, 0, 0, 1, 0, 5, 65535}, {.23f, .11f, 0, 0, .15f, 0, .3f, .2101f}};
-        weights[split] = {{65535, 65535, 1, 0, 3, 1, 2, 4}, {.1f, .2f, .15f, .15f, .075f, .125f, .03f, .1701f}};
-    }
-    const render::SkinActor actor{scene.vertices, weights, weightBytes == 48 ? 65536u : 5u, 0};
-    using Weights = render::Skinning::Weights;
-    const render::Skinning fixed(scene, std::span(&actor, 1), render::Skinning::Rest::scene, destination,
-                                 weightBytes == 64 ? Weights::full : Weights::compact);
-    ++scene.deform.revision;
-    try {
-        (void)SkinStorage::initial(context, fixed);
-        require(false, "stale borrowed vertices must fail");
-    } catch (const std::invalid_argument&) {
-    }
-    --scene.deform.revision;
-    require(context.latest() == before && !context.memory().bytes, "no refused or editable upload reached the queue");
-    const auto data = SkinStorage::initial(context, fixed);
-    require(context.latest() == before + 2 && context.finished(context.latest()), "both skin uploads completed");
-    const bool direct = destination == render::Skinning::Output::scene;
-    require(data.source->GetDesc().Width == fixed.rest().size_bytes() &&
-                fixed.compactWeights() == (weightBytes == 32) && fixed.weightStride() == weightBytes &&
-                data.influences->GetDesc().Width == count * weightBytes &&
-                (direct ? !data.scratch : data.scratch && data.scratch->GetDesc().Width == fixed.rest().size_bytes()),
-            "fixed skin storage fits the actual count, with a separate result only when requested");
+    require(context.latest() == start + 4 && context.finished(context.latest()), "each load takes two turns and waits for them");
     const auto report = context.memory();
-    require(report.peak <= report.bytes + limit && report.uses.size() == (direct ? 2u : 3u), "bounded skin staging is gone");
-    const std::array<size_t, 4> probes{0, split - 1, split, count - 1};
+    require(report.peak <= report.bytes + gpu::rhi::loadedAtOnce && report.uses.size() == 1, "a load keeps its memory, or takes more than one turn needs");
+    const std::array<UINT64, 4> probes{0, turn - 1, turn, rows - 1};
     const auto allocator = context.allocator();
     const auto list = context.commandList(*allocator.Get());
-    const auto result = context.buffer(stride * probes.size(), D3D12_RESOURCE_STATE_COPY_DEST,
-                                       D3D12_HEAP_TYPE_READBACK, L"Skin samples");
-    for (size_t i = 0; i < probes.size(); ++i) {
-        list->CopyBufferRegion(result.Get(), i * stride, data.source.Get(),
-                               probes[i] * sizeof(render::Vertex), sizeof(render::Vertex));
-        list->CopyBufferRegion(result.Get(), i * stride + sizeof(render::Vertex), data.influences.Get(),
-                               probes[i] * weightBytes, weightBytes);
-    }
+    const auto result = context.buffer(2 * row * probes.size(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Loaded rows");
+    for (size_t i = 0; i < 2 * probes.size(); ++i)
+        list->CopyBufferRegion(result.Get(), i * row, effects.source(buffers[i % 2]).resource.Get(), probes[i / 2] * row, row);
     context.wait(context.submit(*list.Get()));
-    const Mapping mapped(*result.Get(), {0, stride * probes.size()});
-    for (size_t i = 0; i < probes.size(); ++i) {
-        const auto* at = mapped.data() + i * stride;
-        const render::detail::SkinFour four{{uint32_t(probes[i] % 5)}, {1}};
-        const auto row = fixed.influence(probes[i]);
-        render::detail::SkinPairs paired;
-        const void* expected = &row;
-        if (weightBytes == 32)
-            expected = &four;
-        if (weightBytes == 48) {
-            std::memcpy(paired.weights, row.weights, sizeof(row.weights));
-            for (unsigned j = 0; j < 4; ++j)
-                paired.joints[j] = row.joints[2 * j] | (row.joints[2 * j + 1] << 16);
-            expected = &paired;
-        }
-        require(!std::memcmp(at, &fixed.rest()[probes[i]], sizeof(render::Vertex)) &&
-                    !std::memcmp(at + sizeof(render::Vertex), expected, weightBytes),
-                "both streams survived staging reuse at the boundary");
+    const Mapping mapped(*result.Get(), {0, 2 * row * probes.size()});
+    for (size_t i = 0; i < 2 * probes.size(); ++i) {
+        std::array<std::byte, row> expected;
+        fill(probes[i / 2] * row, expected);
+        require(!std::memcmp(mapped.data() + i * row, expected.data(), row), "a row at the end of a turn is wrong");
     }
     context.diagnostics();
 }
@@ -1329,12 +1230,7 @@ int main(int argc, char** argv) {
         bakedLamps();
         deferredImage();
         textureSharing();
-        skinRetry(render::Skinning::Weights::full);
-        skinRetry(render::Skinning::Weights::compact);
-        fixedSkin(render::Skinning::Output::separate);
-        fixedSkin(render::Skinning::Output::scene);
-        fixedSkin(render::Skinning::Output::scene, 32);
-        fixedSkin(render::Skinning::Output::scene, 48);
+        longLoad();
         slotReach();
         volumeSolids();
         messages();

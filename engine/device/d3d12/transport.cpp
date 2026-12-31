@@ -5,6 +5,7 @@
 #include "../camera-names.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
+#include "../passes/skinning.hpp"
 #include "../passes/pages.hpp"
 #include "../passes/contact-shadows.hpp"
 #include "../passes/depth-pyramid.hpp"
@@ -36,7 +37,6 @@
 #include "bend.hpp"
 #include "draws.hpp"
 #include "field.hpp"
-#include "skinning.hpp"
 #include "pipeline.hpp"
 #include "upscale-camera.hpp"
 #include "rays.hpp"
@@ -1185,7 +1185,7 @@ struct Pipeline::Impl {
     const render::Scene& scene;
     detail::SkinUpload skin;
     d3d12::BendPass bends;
-    d3d12::SkinPass skins;
+    passes::deform::Skins<d3d12::EffectContext> skins;
     std::unique_ptr<d3d12::Rays> rays;
     d3d12::DiffusePass diffuse;
     // Optional post-resolve HUD, created by the first nonempty setHud, render target set or present.
@@ -1525,8 +1525,9 @@ struct Pipeline::Impl {
         if (quality.skinning) {
             if (quality.skinning->vertices()) // A setup that takes actors later may start empty.
                 (void)skin.bindPose();
-            skins.create(context, config.shaderDirectory, *quality.skinning, scene,
-                         (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale)));
+            skins.create(shared(), *quality.skinning, scene, po::viewSlots,
+                         {.direct = quality.skinning->output() == render::Skinning::Output::scene,
+                          .retained = quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale)});
         }
         const UINT profiles = alternate ? 2 : 1;
         rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
@@ -2984,8 +2985,13 @@ struct Pipeline::Impl {
         auto* const feed = picking ? packet.store : packet.feed;
         bool culling = packet.hidden.active();
         pyramid::Seen seen;
-        if (feed || hiding.ready())
+        if (feed || hiding.ready() || poseOwner)
             context.wait(slot.serial);
+        // The barrier after the pose also follows its copies or dispatches into this.
+        const auto posedState = skins.direct() ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COPY_DEST;
+        const EffectContext::Lent tail{{geometry.vertices, DXGI_FORMAT_UNKNOWN, skin.offset()}, posedState, posedState};
+        const bool posed = poseOwner && skins.prepare(shared(), outputSlot, {skinning, packet.pose, poseView.reset, offscreen != nullptr,
+                                                                             geometry.vertices->GetDesc().Width - skin.offset()}, tail);
         if (hiding.ready())
             hiding.collect(shared(), outputSlot);
         if (feed) {
@@ -3334,18 +3340,17 @@ struct Pipeline::Impl {
             }
         }
         steps(fo::pose);
-        deformed = packet.bend.count != 0;
+        deformed = posed || packet.bend.count;
         if (skinning.count || deformed) {
             const TimedPass pass(list, skinning.count ? "Skinning" : "Bend");
             // A skipped still pose keeps the resident tail and the current BLAS.
-            if (skinning.count) {
-                deformed = poseOwner && poseOwner->encode(context, list, slot.posing, *geometry.vertices.Get(),
-                    skin.offset(), skinning, poseView.reset, offscreen != nullptr, packet.pose);
-            } else
+            if (posed) {
+                EffectContext::Recorder recorder(list, shared());
+                skins.record(shared(), recorder, tail);
+            } else if (packet.bend.count)
                 bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
             if (deformed)
-                transition(list, *geometry.vertices.Get(),
-                           skins.direct() ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_COPY_DEST,
+                transition(list, *geometry.vertices.Get(), posedState,
                            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
                                D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
         } else {

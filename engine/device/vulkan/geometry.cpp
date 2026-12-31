@@ -163,9 +163,8 @@ Geometry::Geometry(Context& context, render::Scene& scene, const Config& config,
         }
     }
     indices = uploadMapped(scene.indices, indexUsage | RayDevice::input(context.rayQueries));
-    if (quality && (quality->skinning || quality->computeBend))
-        deformation = std::make_unique<Deform>(context, config, *quality, scene, skin,
-                                               direct ? &vertices : nullptr);
+    if (quality && quality->computeBend)
+        deformation = std::make_unique<Deform>(context, config, skin);
     if (quality && quality->bakedLight) {
         // Match the native split threshold. The pipeline layout stays fixed
         // when an edit later changes the lamp stride from zero to four.
@@ -580,18 +579,10 @@ SceneUpdate::SceneUpdate(Context& ctx, Geometry& current, render::Scene& sourceS
                        (nextBaked.buffer ? nextBaked.size : old.baked.size) +
                        (nextLamps.buffer ? nextLamps.size : old.lamps.size);
     storage.grew |= materialsGrew || textures().images.size() > old.textures.images.size();
-    // Fixed actors keep their buffers, including any previous positions. Only
-    // an editable setup can move or grow its tail, always with separate output.
-    skinEdited = quality.skinning && !levelsOnly;
-    if (skinEdited && (!old.deformation || !old.deformation->fits(nextSkin))) {
-        nextDeformation = std::make_unique<Deform>(ctx, config, quality, scene, nextSkin);
-        storage.skinning = nextDeformation->skinBytes();
-    } else if (old.deformation)
-        storage.skinning = old.deformation->skinBytes();
 
     moved = nextVertices.buffer || nextIndices.buffer || nextBaked.buffer || nextLamps.buffer;
     waitRequired = moved || texturesChanged() || !dirtyMaterials.empty() || lobesDirty || instancesGrew() ||
-                   nextDeformation != nullptr || (bytes && old.pendingBytes + bytes > maxDeferredBytes);
+                   (bytes && old.pendingBytes + bytes > maxDeferredBytes);
     if (!waitRequired) {
         const bool idle = ctx.finished();
         if ((!idle || (!old.vertices.hostMapped() && (!vertexCopies.empty() || !old.pending.empty()))) &&
@@ -838,13 +829,6 @@ void SceneUpdate::commit(bool waited) {
         old.twoSided.resize(scene.materials.size());
         for (size_t i = 0; i < scene.materials.size(); ++i)
             old.twoSided[i] = scene.materials[i].doubleSided;
-    }
-    if (nextDeformation) {
-        if (old.deformation)
-            nextDeformation->resume(*old.deformation);
-        old.deformation = std::move(nextDeformation);
-    } else if (skinEdited && old.deformation) {
-        old.deformation->edited();
     }
 }
 } // namespace engine::gpu::vk

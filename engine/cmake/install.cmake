@@ -31,9 +31,9 @@ install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         REGEX "device/(rhi|graph|passes|tests)(/|$)" EXCLUDE
         REGEX "device/(d3d12|webgpu|vulkan)/(effects|draws)[.]hpp$" EXCLUDE
         REGEX "device/(d3d12|vulkan)/(cull|clusters|lobes)[.]hpp$" EXCLUDE
-        REGEX "device/(d3d12|webgpu)/(skinning|scatter)[.]hpp$" EXCLUDE
-        REGEX "device/webgpu/(skin-storage|depth-shaders)[.]hpp$" EXCLUDE
-        REGEX "device/vulkan/(field|output|raster-switch|ray-shadow-pass|visibility)[.]hpp$" EXCLUDE
+        REGEX "device/(d3d12|webgpu)/scatter[.]hpp$" EXCLUDE
+        REGEX "device/webgpu/depth-shaders[.]hpp$" EXCLUDE
+        REGEX "device/vulkan/(field|output|raster-switch|ray-shadow-pass|skins|visibility)[.]hpp$" EXCLUDE
         REGEX "device/d3d12/(adaptive-resolve|diffuse|field|hidden|ray-shadows|pictures)[.]hpp$" EXCLUDE
         REGEX "device/webgpu/submission-check[.]hpp$" EXCLUDE
         REGEX "device/(d3d12|webgpu)/(open-sky|volumes|weather|fog|contact-shadows|sky|reflections|targets)[.]hpp$" EXCLUDE

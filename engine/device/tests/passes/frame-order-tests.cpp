@@ -133,7 +133,7 @@ int main() try {
     rules<fo::vulkan>();
     adapter<fo::d3d12>("d3d12/transport.cpp",
                        {{fo::sky, "openSky.encode("}, {fo::lights, "lightBuffer.record("}, {fo::smoke, "volumes.step("},
-                        {fo::pose, "poseOwner->encode("}, {fo::trees, "rays->update("}, {fo::bounce, "diffuse.encode("},
+                        {fo::pose, "skins.record("}, {fo::trees, "rays->update("}, {fo::bounce, "diffuse.encode("},
                         {fo::pages, "\"Shadow page\""}, {fo::sun, "states.light"}, {fo::air, "falling.share("},
                         {fo::fog, "fogVolume("}, {fo::smokeLight, "volumes.shine("}, {fo::clusters, "picks.pick("},
                         {fo::visibility, "depthFirst(opaqueDraws, true)"}, {fo::surfaces, "materialPass.capture("},
@@ -143,7 +143,7 @@ int main() try {
                         {fo::ambient, "cameraWork.sample(cameraInputs(), mx::Reader::ambient"}, {fo::opaque, "materialPass.opaque("}});
     adapter<fo::webgpu>("webgpu/transport.cpp",
                         {{fo::sky, "openSky->encode("}, {fo::lights, "lightBuffer.record("},
-                         {fo::smoke, "volumes.step("}, {fo::bounce, "bounce.record("}, {fo::pose, "poseOwner->encode("},
+                         {fo::smoke, "volumes.step("}, {fo::bounce, "bounce.record("}, {fo::pose, "skins.record("},
                          {fo::pages, "updatePages("}, {fo::sun, "pass(\"Reflective shadow map\""}, {fo::air, "falling->share("},
                          {fo::fog, "fog.record("}, {fo::smokeLight, "volumes.shine("}, {fo::clusters, "picks.pick("},
                          {fo::visibility, "depthPass(true, true)"}, {fo::surfaces, "materialPass.capture("},

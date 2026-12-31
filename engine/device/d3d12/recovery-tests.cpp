@@ -2,7 +2,8 @@
 // Manual offscreen regression. Run this as a separate process with the selected
 // hardware idle. Only --lose-device retires this process's D3D12 device.
 #include "context.hpp"
-#include "skinning.hpp"
+#include "effects.hpp"
+#include "../passes/skinning.hpp"
 #include "../pipeline.hpp"
 #include "../../assets/stream.hpp"
 #include "../../render/primitives.hpp"
@@ -513,25 +514,37 @@ void sensitivity(const Frames &frames) {
         require(motion[i] > 100 && edits[i] > 100, "Control did not show both poses and the static edit");
 }
 
-// Refuse staging locally without exhausting the machine. Stop between
-// completed batches, never underneath an in-flight command.
-struct UploadTrial final : gpu::d3d12::Context {
+using Effects = gpu::d3d12::EffectContext;
+// Refuses a load without exhausting the machine, or stops after the first of the two that a cast takes.
+struct UploadTrial : Effects {
     struct Refused {};
     struct Interrupted {};
+    using Piece = gpu::rhi::Piece<UploadTrial>;
+    struct Recorder : Effects::Recorder {
+        using Effects::Recorder::Recorder;
+        using Effects::Recorder::load;
+        void load(UploadTrial &gpu, const Buffer &to, std::span<const Piece> pieces) { Effects::Recorder::load(gpu, to, same(pieces)); }
+        void order(std::span<const gpu::rhi::Change<UploadTrial>> changes) {
+            std::vector<gpu::rhi::Change<Effects>> all;
+            for (const auto &change : changes)
+                all.push_back({change.image, change.buffer, change.from, change.to, change.lent, change.level});
+            Effects::Recorder::order(all);
+        }
+    };
+    using Effects::Effects;
     bool refuse = false, interrupt = false;
-    UploadTrial() : Context({.validate = true, .follow = true}) {}
-
-    gpu::d3d12::Resource buffer(UINT64 bytes, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap, std::wstring_view label,
-                                D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) {
-        if (refuse && heap == D3D12_HEAP_TYPE_UPLOAD)
+    void load(Buffer &to, std::span<const Piece> pieces, const char *label) {
+        if (refuse)
             throw Refused{};
-        return Context::buffer(bytes, state, heap, label, flags);
-    }
-
-    void wait(UINT64 serial) {
-        Context::wait(serial);
-        if (interrupt && serial)
+        Effects::load(to, same(pieces), label);
+        if (interrupt)
             throw Interrupted{};
+    }
+    static std::vector<gpu::rhi::Piece<Effects>> same(std::span<const Piece> pieces) {
+        std::vector<gpu::rhi::Piece<Effects>> all;
+        for (const auto &piece : pieces)
+            all.push_back({piece.at, piece.bytes, piece.from, piece.size, piece.pack});
+        return all;
     }
 };
 
@@ -543,30 +556,37 @@ void shortShared(Run &run, gpu::d3d12::Context &context, unsigned stride, bool f
     auto &skin = *model.skin;
     const auto bytes = skin.rest().size_bytes(), offset = skin.firstVertex() * sizeof(render::Vertex);
     const auto payload = skin.restRows() * sizeof(render::Vertex) + skin.weightRows() * stride;
-    SkinPass pass;
-    pass.create(context, run.config.shaderDirectory, skin, model.scene, false);
+    EffectContext effects(context, run.config.shaderDirectory);
+    gpu::passes::deform::Skins<EffectContext> pass;
+    pass.create(effects, skin, model.scene, 1, {.direct = true});
     require(!context.memory().bytes && pass.direct() && skin.weightRows() == 7, "Small skin must defer its shared upload");
     expect("Short skin reservation", pass.reserved(), payload);
     const auto target = context.buffer(offset + bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                        L"Short skin target", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     const auto result = context.buffer(bytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Short skin readback");
-    Slot::Posing frame;
+    const EffectContext::Lent tail{{target, DXGI_FORMAT_UNKNOWN, offset}, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
+    unsigned flight = 0;
     std::vector<render::Vertex> previous;
-    const auto pose = [&](size_t upload, bool abandon = false) {
+    const auto pose = [&](bool motion, bool abandon = false) {
         const auto allocator = context.allocator();
         const auto list = context.commandList(*allocator.Get());
-        const bool motion = !upload; // Only the palette moves on this frame.
+        effects.begin(flight);
         const auto job = pass.profile(motion, UINT32_MAX);
-        require(pass.encode(context, *list.Get(), frame, *target.Get(), offset, job, false, false, {}), "Missing short dispatch");
-        expect("Short skin staging bytes", frame.staging ? frame.staging->GetDesc().Width : 0,
-               upload ? upload + context.reach(D3D12_HEAP_TYPE_UPLOAD) : 0);
+        require(pass.prepare(effects, 0, {job, {}, false, false, bytes}, tail), "Missing short dispatch");
+        effects.open();
+        {
+            EffectContext::Recorder recorder(*list.Get(), effects);
+            pass.record(effects, recorder, tail);
+        }
         if (abandon) {
             check(list->Close(), "Abandon unsubmitted skin copies");
             return;
         }
         transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
         list->CopyBufferRegion(result.Get(), 0, target.Get(), offset, bytes);
-        context.wait(context.submit(*list.Get()));
+        const auto serial = context.submit(*list.Get());
+        effects.submitted(serial), flight = (flight + 1) % EffectContext::flights;
+        context.wait(serial);
         pass.committed();
         context.diagnostics();
         std::vector<float> rows(skin.joints() * render::Skinning::JOINT_FLOATS);
@@ -583,8 +603,8 @@ void shortShared(Run &run, gpu::d3d12::Context &context, unsigned stride, bool f
         }
         previous = std::move(expected);
     };
-    pose(payload, true);
-    pose(payload);
+    pose(false, true);
+    pose(false);
     const auto moved = glm::translate(glm::mat4(1), {1.25f, 1.15f, 0});
     const std::array pair{moved, glm::translate(moved, {0, .25f, 0})};
     require(skin.setPalette(1, pair), "Move only the second actor");
@@ -600,47 +620,49 @@ void shortShared(Run &run, gpu::d3d12::Context &context, unsigned stride, bool f
         } catch (const std::logic_error &) {
         }
         require(skin.layout() == layout && skin.borrowsRest() && skin.restRows() == 7, "Reshape changed immutable rest");
-        pose(0); // Both current and prior positions must survive the refused edit.
+        pose(true); // Both current and prior positions must survive the refused edit.
         return;
     }
-    pose(0);
+    pose(true); // Only the palette moves on this frame.
     for (unsigned i = 0; i < 2; ++i) {
         shape[2].position.y += .125f;
         require(skin.reshape(1, shape, std::span(&changed, 1)), "Reshape one repeated vertex");
         if (!i)
-            pose(sizeof(render::Vertex), true);
-        pose(sizeof(render::Vertex));
+            pose(false, true);
+        pose(false);
     }
 }
 
-void interruptedSetup(Run &run, const render::Skinning &skin) {
-    using gpu::d3d12::SkinStorage;
-    UploadTrial trial;
+void interruptedSetup(Run &run, const render::Skinning &skin, const render::Scene &scene) {
+    gpu::d3d12::Context trial({.validate = true, .follow = true});
     require(trial.name == run.adapter, "Unexpected upload trial adapter");
     const auto start = trial.latest();
-    trial.refuse = true;
-    try {
-        (void)SkinStorage::initial(trial, skin);
-        throw std::runtime_error("Missed controlled staging allocation failure");
-    } catch (const UploadTrial::Refused &) {
-    }
-    require(!trial.memory().bytes && trial.latest() == start, "Failed allocation retained skin storage or submitted work");
-    trial.refuse = false;
-    trial.interrupt = true;
-    try {
-        (void)SkinStorage::initial(trial, skin);
-        throw std::runtime_error("Missed controlled copy interruption");
-    } catch (const UploadTrial::Interrupted &) {
-    }
-    require(!trial.memory().bytes && trial.latest() == start + 1 && trial.finished(trial.latest()),
-            "Interrupted upload retained resources or continued copying");
-    trial.interrupt = false;
     {
-        const auto retry = SkinStorage::initial(trial, skin);
-        require(retry.source && retry.influences && !retry.scratch && trial.latest() == start + 3 && trial.finished(trial.latest()),
-                "Retry did not complete both batches");
-        expect("Retry influence buffer bytes", retry.influences->GetDesc().Width, skin.weightRows() * skin.weightStride());
-        expect("Retry rest buffer bytes", retry.source->GetDesc().Width, skin.restRows() * sizeof(render::Vertex));
+        UploadTrial effects(trial, run.config.shaderDirectory);
+        const auto make = [&] {
+            gpu::passes::deform::Skins<UploadTrial> made;
+            made.create(effects, skin, scene, 1, {.direct = true});
+            expect("Fixed skin reservation", made.reserved(), skin.restRows() * sizeof(render::Vertex) + skin.weightRows() * skin.weightStride());
+            require(trial.memory().bytes >= made.reserved(), "A cast that was loaded holds no memory");
+        };
+        effects.refuse = true;
+        try {
+            make();
+            throw std::runtime_error("Missed controlled staging allocation failure");
+        } catch (const UploadTrial::Refused &) {
+        }
+        require(!trial.memory().bytes && trial.latest() == start, "Failed allocation retained skin storage or submitted work");
+        effects.refuse = false, effects.interrupt = true;
+        try {
+            make();
+            throw std::runtime_error("Missed controlled copy interruption");
+        } catch (const UploadTrial::Interrupted &) {
+        }
+        require(!trial.memory().bytes && trial.latest() == start + 1 && trial.finished(trial.latest()),
+                "Interrupted upload retained resources or continued copying");
+        effects.interrupt = false;
+        make();
+        require(trial.latest() == start + 3 && trial.finished(trial.latest()), "Retry did not complete both batches");
     }
     require(!trial.memory().bytes, "Retained storage after retry");
     const auto before = trial.latest();
@@ -661,7 +683,7 @@ void recovery(Run &run, unsigned cycles, bool lose, unsigned stride, bool shared
         Posed model(run.pack, direct, stride, sharedFull, fixedRest);
         if (direct) {
             run.progress("upload faults", 0);
-            interruptedSetup(run, *model.skin);
+            interruptedSetup(run, *model.skin, model.scene);
             run.closed();
         }
         gpu::Quality quality{.shadowResolution = 256};

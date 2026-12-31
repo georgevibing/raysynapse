@@ -13,12 +13,6 @@ namespace engine::gpu::d3d12 {
 // The command allocator and upload bytes are writable only after their
 // submission has completed. Captures wait separately on their copy list.
 struct Slot {
-    // What GPU skinning staged for this submission: palette rows, rest vertices that changed
-    // and storage it replaced. See SkinPass::encode.
-    struct Posing {
-        Resource palette, staging;
-        std::vector<Resource> retired;
-    } posing;
     Resource deformation, acceleration;
     Resource pictures; // What Pipeline::paint sent with this submission. See PictureSet::record.
     ComPtr<ID3D12CommandAllocator> allocator;
@@ -34,8 +28,7 @@ struct Slot {
     Slot(const Slot&) = delete;
     Slot& operator=(const Slot&) = delete;
     Slot(Slot&& other) noexcept
-        : posing(std::move(other.posing)),
-          deformation(std::move(other.deformation)),
+        : deformation(std::move(other.deformation)),
           acceleration(std::move(other.acceleration)),
           pictures(std::move(other.pictures)),
           allocator(std::move(other.allocator)),
@@ -49,7 +42,6 @@ struct Slot {
             return *this;
         uploadMapping.reset();
         deformationMapping.reset();
-        posing = std::move(other.posing);
         deformation = std::move(other.deformation);
         acceleration = std::move(other.acceleration);
         pictures = std::move(other.pictures);

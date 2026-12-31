@@ -15,6 +15,7 @@
 #include "../../passes/outline.hpp"
 #include "../../passes/reflection-trace.hpp"
 #include "../../passes/scene-copy.hpp"
+#include "../../passes/skinning.hpp"
 #include "recorded.hpp"
 #include <cstdio>
 
@@ -159,6 +160,14 @@ int main() {
                             {.frame = {-1}, .colour = {{-2}}, .motion = {{-3}}, .depth = {{.id = -4, .texel = rhi::Texel::exact}}}, true);
             }
         });
+        count("Skinning", [](auto& gpu) {
+            render::Scene scene;
+            scene.draws.resize(1);
+            scene.deform = {0, 0, 0};
+            const render::Skinning setup(scene);
+            passes::deform::Skins<Recorded> pass;
+            pass.create(gpu, setup, scene, cameras, {});
+        }, false);
         const auto others = total;
         sky(false);
         const auto one = total - others;

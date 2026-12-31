@@ -7,9 +7,7 @@ struct SkinProfile {
     uint joints; // current rows at [0, joints), prior rows at [joints, 2*joints)
     uint motion; // 1 writes previous position and packed RGB8 into COLOR. 2 more: the last submitted stream survives in posed.
     uint first;  // where this dispatch starts
-#ifdef ENGINE_EXPERIMENTAL_VULKAN
     uint restFirst, weightFirst, paletteShift, reserved;
-#endif
 };
 struct Vertex64 {
     float4 positionNormalX;
@@ -50,11 +48,9 @@ void accumulate(inout Joint m, uint joint, float w, uint base) {
 
 // Slot order from zero, as the CPU path accumulates active influences.
 Joint blend(Influence f, uint base) {
-#ifdef ENGINE_EXPERIMENTAL_VULKAN
     // Stored joint indices name the first owner. Shift both poses in full
     // precision, independently of the packed 16-bit indices.
     base += skin.paletteShift;
-#endif
     Joint m;
     m.x = float4(0.);
     m.y = float4(0.);
@@ -98,13 +94,8 @@ void skinVertices(uint3 thread : SV_DispatchThreadID) {
     if (thread.x >= skin.count)
         return;
     uint i = skin.first + thread.x;
-#ifdef ENGINE_EXPERIMENTAL_VULKAN
     Vertex64 v = restPose[skin.restFirst + thread.x];
     Influence f = influences[skin.weightFirst + thread.x];
-#else
-    Vertex64 v = restPose[i];
-    Influence f = influences[i];
-#endif
     Joint m = blend(f, 0);
     float3 c0 = m.x.xyz, c1 = m.y.xyz, c2 = m.z.xyz;
     float3 p = v.positionNormalX.xyz;

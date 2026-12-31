@@ -23,13 +23,14 @@ struct ThinGeometry;
 class EffectContext;
 struct DepthPyramid;
 struct HiddenObjects;
+struct Skins;
 class ClusterPass;
 class RayTransport;
 // One light map for the current submission. Each camera keeps a separate
 // pair of histories. Retire the flight before render starts its uploads.
 class TransportPasses {
   public:
-    TransportPasses(Context&, EffectContext&, DepthPyramid&, HiddenObjects&, const Config&, const Quality&, const Geometry&,
+    TransportPasses(Context&, EffectContext&, DepthPyramid&, HiddenObjects&, Skins&, const Config&, const Quality&, const Geometry&,
                     ThinGeometry&, Pages* pages = nullptr, RayTransport* trace = nullptr);
     ~TransportPasses();
 #ifdef ENGINE_STUDIO_BENCHMARK

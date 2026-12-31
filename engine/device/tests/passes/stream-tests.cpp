@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/stream.hpp"
 #include "../../passes/deform.hpp"
-#include "../../webgpu/skin-storage.hpp"
 #include "../../transport.hpp"
 #include <cstring>
 #include <iostream>
@@ -256,122 +255,8 @@ void poses() {
                 work.copy.bytes == 129 * v, "Bend source, result and scene offsets");
     reject("Invalid bend range", [&] { df::Bend(bend, 130, 130, 3 * v, 132 * v); });
     reject("Invalid bend target", [&] { df::Bend(bend, 130, 131, 3 * v, 132 * v - 1); });
-
-    render::Scene scene;
-    scene.vertices.resize(12);
-    scene.draws.resize(1);
-    scene.deform.firstDraw = 0;
-    scene.deform.firstVertex = 4;
-    std::array<render::SkinWeights, 4> weights{};
-    for (auto& row : weights)
-        row.weights[0] = 1;
-    const auto tail = std::span(scene.vertices).subspan(4);
-    const std::array<render::SkinActor, 2> actors{{
-        {tail.first(4), weights, 1, 4},
-        {tail.last(4), weights, 1, 8},
-    }};
-    using Skin = render::Skinning;
-    const Skin setup(scene, actors, Skin::Rest::fixedScene, Skin::Output::separate, Skin::Weights::shared);
-    render::SkinHistory history;
-    const render::SkinNeed need{false, {{2, 4}}};
-    const auto prepare = [&](std::size_t bytes, bool cut = false, bool target = false) {
-        return df::Pose(setup, history, setup.profile(true), need, cut, target, true, true, 4 * v, bytes);
-    };
-    reject("Invalid skinning target", [&] { (void)prepare(12 * v - 1); });
-    const auto first = prepare(12 * v);
-    require(first.plan.dispatch && !first.plan.kept, "First pose reads palette rows");
-    const auto half = setup.joints() * Skin::JOINT_FLOATS * sizeof(float);
-    df::Storage room{4 * v, 4 * setup.weightStride(), 2 * half, 8 * v};
-    const auto shortBuffer = "Skinning buffers are shorter than the active pose";
-    for (auto* size : {&room.rest, &room.weights, &room.palette, &room.output}) {
-        --*size;
-        reject<std::length_error>(shortBuffer, [&] { first.check(df::Rows::stored, room); });
-        ++*size;
-    }
-    first.check(df::Rows::stored, room);
-    reject<std::length_error>(shortBuffer, [&] { first.check(df::Rows::expanded, room); });
-    room.rest *= 2;
-    room.weights *= 2;
-    first.check(df::Rows::expanded, room);
-    std::vector<df::Dispatch> calls;
-    const auto record = [&](df::Dispatch call) { calls.push_back(call); };
-    first.each(df::Rows::stored, record);
-    require(calls.size() == 2 && calls[0].profile.first == 2 && calls[0].profile.count == 2 &&
-                calls[0].rest == 2 && calls[0].weights == 2 && !calls[0].shift &&
-                calls[1].profile.first == 4 && calls[1].profile.count == 2 && calls[1].groups == 1 &&
-                !calls[1].rest && !calls[1].weights && calls[1].shift == 1, "Clipped actor palette split");
-    calls.clear();
-    first.each(df::Rows::expanded, record);
-    require(calls.size() == 1 && calls[0].profile.first == 2 && calls[0].profile.count == 4 &&
-                !calls[0].shift && calls[0].profile.motion == 1, "Expanded rows do not split at an actor");
-    unsigned copied = 0;
-    first.copies([&](gpu::rhi::CopyRegion copy) {
-        require(copy.source == 2 * v && copy.destination == 6 * v && copy.bytes == 4 * v,
-                "Only the visible tail range moves");
-        ++copied;
-    });
-    require(copied == 1, "A shared palette must not split the copy");
-    history.committed();
-    const auto adjacent = prepare(12 * v, true, true);
-    require(adjacent.plan.readPosed && adjacent.plan.prior.empty(), "Target cut preserved window motion");
-    const df::View shared(true, true, false, false);
-    if (shared.owns(8))
-        history.committed();
-    require(!shared.owns(8) && !df::View(false, false, false, false).owns(0), "No commit for a borrowed or absent pose");
-    const auto retry = prepare(12 * v);
-    require(!retry.plan.readPosed && retry.plan.prior.size_bytes() == half, "Retry read abandoned output");
-    history.committed();
-    require(!prepare(12 * v, true).plan.kept, "Window cut discards retained positions");
-    const df::Pose hidden(setup, history, setup.profile(false), {false, {}}, false, false, false, true,
-                          4 * v, 12 * v);
-    require(!hidden.plan.dispatch && hidden.plan.runs.empty(), "No visible actor needs a dispatch");
-}
-
-void replacements() {
-    struct Buffer {
-        unsigned value{};
-        unsigned Get() const { return value; }
-    };
-    using Storage = webgpu::SkinStorage<Buffer, unsigned>;
-    // Fail each allocation in turn, then the first and last new group. A
-    // surviving reference must never name an already retired generation.
-    for (unsigned fail = 1; fail <= 7; ++fail) {
-        Storage storage{{{1}, {2}, {3}, {4}, {5}}, {15}};
-        std::vector<unsigned> retired;
-        unsigned step = 0;
-        const auto install = [&] {
-            storage.replace(2, true, [&](Storage::Set& next) {
-                for (auto* slot : {&next.profile, &next.palette, &next.source, &next.influences, &next.output}) {
-                    if (++step == fail)
-                        throw std::runtime_error("Allocation refused");
-                    slot->value += 10;
-                }
-            }, [&](const Storage::Set& next, std::size_t i) {
-                return ++step == fail ? 0u : next.source.Get() + next.output.Get() + unsigned(i);
-            }, [&](Buffer old) { retired.push_back(old.Get()); });
-        };
-        reject<std::runtime_error>(fail <= 5 ? "Allocation refused" : "WebGPU skinning binding failed", install);
-        const auto& live = storage.current;
-        require(live.profile.Get() == 1 && live.palette.Get() == 2 && live.source.Get() == 3 &&
-                    live.influences.Get() == 4 && live.output.Get() == 5 && storage.groups == std::vector<unsigned>{15} &&
-                    std::ranges::all_of(retired, [](auto id) { return id > 10; }),
-                "A failed replacement invalidated the previous draw");
-        retired.clear();
-        install();
-        require(storage.groups == std::vector<unsigned>{28, 29} && retired == std::vector<unsigned>{1, 2, 3, 4, 5},
-                "Retry did not publish and retire exactly once");
-    }
-    Storage direct{{{1}, {2}, {3}, {4}, {5}}, {15}};
-    std::vector<unsigned> retired;
-    const auto retire = [&](Buffer old) { retired.push_back(old.Get()); };
-    const auto grow = [](Storage::Set& next) { next.palette = {12}; };
-    reject<std::runtime_error>("WebGPU skinning binding failed", [&] {
-        direct.replace(3, false, grow, [](const auto&, std::size_t i) { return i == 1 ? 16u : 0u; }, retire);
-    });
-    require(retired.empty() && direct.groups == std::vector<unsigned>{15}, "A partial appended group escaped");
-    direct.replace(1, true, grow, [](const auto&, std::size_t) { return 25u; }, retire);
-    require(retired == std::vector<unsigned>{2} && direct.current.output.Get() == 5,
-            "A palette edit retired the borrowed scene output");
+    require(!df::View(true, true, false, false).owns(8) && !df::View(false, false, false, false).owns(0) && df::View(false, false, false, false).owns(8),
+            "No commit for a borrowed or absent pose");
 }
 
 void frames() {
@@ -434,9 +319,8 @@ int main() try {
     images();
     poseFrames();
     poses();
-    replacements();
     frames();
-    std::cout << "Geometry streaming, 4356 interval pairs, texture and pose replacement, bends and skin/instance uploads passed\n";
+    std::cout << "Geometry streaming, 4356 interval pairs, texture replacement, bends and skin/instance uploads passed\n";
     return 0;
 } catch (const std::exception& issue) {
     std::cerr << issue.what() << '\n';

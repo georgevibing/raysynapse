@@ -15,6 +15,7 @@
 #include "ray-shadow-pass.hpp"
 #include "../passes/rays.hpp"
 #include "ray-transport.hpp"
+#include "skins.hpp"
 #include "visibility.hpp"
 #include "clusters.hpp"
 #include "outline.hpp"
@@ -390,12 +391,13 @@ struct TransportPasses::State {
     EffectContext& shared() { return *effectContext; }
     DepthPyramid& farthest; // Of the pipeline, for clusters and hidden objects.
     HiddenObjects& hiding;  // Of the pipeline, for Quality::occlusionCulling.
+    Skins& skins;           // Likewise, for Quality::skinning.
     std::unique_ptr<OutputPass> mapping;
     std::unique_ptr<HudPass> hud, overlayHud;
 
-    State(Context& ctx, EffectContext& effects, DepthPyramid& depths, HiddenObjects& hidden, const Config& config, const Quality& quality,
-          const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
-        : context(ctx), effectContext(&effects), farthest(depths), hiding(hidden), pages(shadows), trace(tracing), directory(config.shaderDirectory),
+    State(Context& ctx, EffectContext& effects, DepthPyramid& depths, HiddenObjects& hidden, Skins& poses, const Config& config,
+          const Quality& quality, const Geometry& geometry, ThinGeometry& widths, Pages* shadows, RayTransport* tracing)
+        : context(ctx), effectContext(&effects), farthest(depths), hiding(hidden), skins(poses), pages(shadows), trace(tracing), directory(config.shaderDirectory),
           samples(quality.sceneSamples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT),
           lit(quality.photometric), reversed(quality.reversedDepth), split(!ctx.features.independentBlend),
           wrap(sampler(ctx.device, VK_SAMPLER_ADDRESS_MODE_REPEAT,
@@ -908,10 +910,10 @@ struct TransportPasses::State {
     }
 };
 
-TransportPasses::TransportPasses(Context& context, EffectContext& effects, DepthPyramid& farthest, HiddenObjects& hiding,
+TransportPasses::TransportPasses(Context& context, EffectContext& effects, DepthPyramid& farthest, HiddenObjects& hiding, Skins& skins,
                                  const Config& config, const Quality& quality, const Geometry& geometry, ThinGeometry& thin, Pages* pages,
                                  RayTransport* trace)
-    : state(std::make_unique<State>(context, effects, farthest, hiding, config, quality, geometry, thin, pages, trace)) {
+    : state(std::make_unique<State>(context, effects, farthest, hiding, skins, config, quality, geometry, thin, pages, trace)) {
     resize({config.width, config.height});
 }
 
@@ -1445,7 +1447,7 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
 
     p.context.waitSlot(flight);
     p.context.wait(camera.lastSerial);
-    if (geometry.deformation && req.ownsDeform)
+    if ((geometry.deformation || p.skins.active()) && req.ownsDeform)
         p.context.wait(p.deformSerial);
     if (req.hasHud)
         p.context.wait(p.hudSerial);
@@ -1957,13 +1959,14 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         after.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT |
                               VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-                              VK_ACCESS_TRANSFER_READ_BIT;
+                              VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
                                  VK_PIPELINE_STAGE_TRANSFER_BIT,
                              0, 1, &after, 0, nullptr, 0, nullptr);
     }
-    if (geometry.deformation && geometry.deformation->active()) {
+    const bool posing = p.skins.posing(), deforms = posing || (geometry.deformation && geometry.deformation->active());
+    if (deforms) {
         p.timing.pass("Deformation");
         if (p.context.inFlight()) {
             VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -1981,6 +1984,16 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         }
     }
     steps(fo::pose);
+    if (posing) {
+        EffectContext::Recorder recorder(cmd);
+        p.skins.record(p.shared(), recorder, Skins::tail(p.shared(), geometry.vertices, geometry.skin.offset(), geometry.skin.bindPose().size()));
+        // Vertex fetch, ray inputs, the next pose and a scene copy can all read these bytes.
+        VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        ready.srcAccessMask = p.skins.direct() ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_TRANSFER_WRITE_BIT;
+        ready.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(cmd, p.skins.direct() ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &ready, 0, nullptr, 0, nullptr);
+    }
     geometry.use(cmd);
     if (p.trace) {
         p.timing.pass("Ray tracing structures");
@@ -2536,10 +2549,11 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
             p.mapping->submitted(); // Manual views count even without a linear pass.
         if (p.occlusion.ready())
             p.occlusion.submitted(view, occluder);
-        if (geometry.deformation && geometry.deformation->active())
+        if (deforms)
             p.deformSerial = serial;
-        passes::deform::submitted(p.posing, view != 0, geometry.skin,
-                                  flightPlan.ownsDeform ? geometry.deformation.get() : nullptr);
+        if (geometry.deformation)
+            geometry.deformation->committed();
+        passes::deform::submitted(p.posing, view != 0, geometry.skin, flightPlan.ownsDeform && p.skins.active() ? &p.skins : nullptr);
         p.nextFlight = (flight + 1) % State::flights;
         // An accepted list owns the write side. A failed presentation
         // still needs a cut because the caller never committed this view.

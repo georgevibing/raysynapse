@@ -110,9 +110,8 @@ class SceneUpdate {
     std::vector<Geometry::LobeKey> nextLobeKeys;
     unsigned nextFallbackWhite = UINT32_MAX, nextFallbackFlat = UINT32_MAX,
              nextFallbackDirection = UINT32_MAX;
-    std::unique_ptr<Deform> nextDeformation;
     Geometry::PendingBatch deferred;
-    bool defer{}, waitRequired{}, moved{}, materialsGrew{}, lobesDirty{}, levelsOnly{}, skinEdited{},
+    bool defer{}, waitRequired{}, moved{}, materialsGrew{}, lobesDirty{}, levelsOnly{},
         packedUploads{};
     std::vector<VkBufferCopy> vertexCopies, indexCopies, bakedCopies, lampCopies;
 

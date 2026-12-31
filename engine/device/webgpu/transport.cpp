@@ -8,6 +8,7 @@
 #include "../passes/field.hpp"
 #include "../passes/stream.hpp"
 #include "../passes/deform.hpp"
+#include "../passes/skinning.hpp"
 #include "../passes/pages.hpp"
 #include "../passes/contact-shadows.hpp"
 #include "../passes/diffuse-light.hpp"
@@ -41,7 +42,6 @@
 #include "depth-shaders.hpp"
 #include "field-copies.hpp"
 #include "submission-check.hpp"
-#include "skinning.hpp"
 #include "overlay.hpp"
 #include "debug-draw.hpp"
 #include "volumes.hpp"
@@ -84,7 +84,8 @@ struct Pipeline::Impl final : MapScene {
     using MapScene::selectResident;
     detail::SkinUpload skin;
     webgpu::BendPass bends;
-    webgpu::SkinPass skins;
+    passes::deform::Skins<webgpu::EffectContext> skins;
+    webgpu::SubmissionCheck skinMemory;
     Image environment, atmosphere;
     wgpu::Buffer pageTable, pageMatrices;
     li::BouncePass<webgpu::EffectContext> bounce;
@@ -832,11 +833,11 @@ struct Pipeline::Impl final : MapScene {
         if (quality.skinning) {
             if (quality.skinning->vertices()) // A setup that takes actors later may start empty.
                 (void)skin.bindPose();
-            const auto stride = quality.skinning->weightStride();
-            const auto* kernel = stride == 32 ? "skin-four" : stride == 48 ? "skin-pairs" : "skin";
-            skins.create(gpu, queue, shader(cfg.shaderDirectory, kernel), *quality.skinning, scene,
-                         (quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value())),
-                         directPose ? vertices : wgpu::Buffer{});
+            skinMemory.observe(gpu, [&] {
+                skins.create(shared(), *quality.skinning, scene, po::viewSlots,
+                             {.direct = directPose, .retained = quality.temporalScale != TemporalScale::off || (quality.photometric && quality.upscale.has_value()),
+                              .alone = true, .expanded = true, .binding = limits.maxStorageBufferBindingSize, .groups = limits.maxComputeWorkgroupsPerDimension});
+            });
         }
         if (quality.lobes || !seeing.empty())
             noColourImage = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding, "Empty image");
@@ -2721,6 +2722,7 @@ struct Pipeline::Impl final : MapScene {
         checkEdits();
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
+        skinMemory.check("Unconfirmed WebGPU skinning allocation. Recreate the pipeline");
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
         auto* const poseOwner = poseView.owns(skinning.count) ? &skins : nullptr;
         if (skinning.count || packet.bend.count)
@@ -2887,6 +2889,10 @@ struct Pipeline::Impl final : MapScene {
             queue.WriteBuffer(resolvePlan == po::Resolve::field ? field.uniforms : extension.uniforms,
                               0, &postFrame, sizeof(postFrame));
         }
+        const webgpu::EffectContext::Lent tail{{.buffer = vertices, .offset = skin.offset(), .bytes = skinning.count * sizeof(render::Vertex)}};
+        const bool posed = poseOwner && skins.prepare(shared(), outputSlot, {skinning, packet.pose, poseView.reset, target != nullptr,
+                                                                             vertices.GetSize() - skin.offset()}, tail,
+                                                      [&](auto&& make) { skinMemory.observe(gpu, make); });
         webgpu::PassTimer::Submission timed(timing);
         auto encoder = gpu.CreateCommandEncoder();
         if (effectContext)
@@ -3134,9 +3140,9 @@ struct Pipeline::Impl final : MapScene {
                 volumes.around(encoder, smoke, openSky->shares(), webgpu::OpenSkyPart::EVERYWHERE);
         }
         steps(fo::pose);
-        if (skinning.count) {
-            if (poseOwner)
-                (void)poseOwner->encode(queue, encoder, vertices, skin.offset(), skinning, poseView.reset, target != nullptr, packet.pose);
+        if (posed) {
+            webgpu::EffectContext::Recorder recorder(encoder);
+            skins.record(shared(), recorder, tail);
         } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         steps(fo::bounce);
