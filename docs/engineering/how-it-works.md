@@ -4,22 +4,63 @@ The feature guides say what you get, how to turn it on, what it costs and where 
 
 ## Resource lifetime and command order
 
-The [forward display](../../engine/device/passes/forward.hpp) borrows each camera packet for one recording. Replacing a target gives the new image a fresh identity. A culled opaque pass can use only the command prefix produced for that view. Transparent geometry retains the supplied order. Recording a camera, queueing a display and acknowledging presentation are separate operations. In particular a presented image does not mean that its GPU resources may be reused.
+[The architecture](../../ARCHITECTURE.md) says where each part of a frame lives and how to add to it. This section explains how some of these parts work inside.
 
-An application keeps using `Device` or `Pipeline`. The [standalone hardware check](../../tools/staging/hardware/README.md) isolates a smaller question. Can each API upload an indexed triangle, draw it and copy it back with the same orientation, row contents and alpha, even if the caller releases its handles immediately after submission?
+### Handles and their storage
 
-The [resource table](../../engine/device/rhi/storage.hpp) can reuse a logical slot while an older submission retains the previous allocation. A completion ticket belongs to a particular device and epoch. Polling a previous device or a different submission cannot release a pending readback. The browser check also observes device loss and WebGPU error scopes before accepting the bytes.
+A [handle](../../engine/device/rhi/storage.hpp) names a device, its epoch, a slot and a generation. A slot can take a new resource while an older submission still holds the previous one. Releasing a handle ends it at once. The storage stays until the frames that read it are complete, or until the queue is known to be idle.
 
-The [graph compiler](../../engine/device/graph/plan.cpp) handles ordering separately. A version identifies the contents a pass expects. A range identifies the portion of a buffer or texture it uses. Two views of overlapping storage can conflict even when their logical names differ. A pass that loads an attachment reads its previous version before writing the new one. A discarded attachment cannot feed a later reader. The compiler checks the whole batch before the encoder sees it, then reports the dependency scopes and the earliest and latest uses. Physical retirement still requires a completion signal.
+A completion ticket belongs to one device and epoch. Asking about another device or another submission never releases a pending readback. All inputs of a recording are resolved and checked before the first command. If a submission may have reached the queue, the batch keeps everything it reads and refuses new work.
 
-**The steps of a view.** The [step order](../../engine/device/passes/frame-order.hpp) is one list of the steps from the light of the sky to the finished scene, with the rules that bind them and the reason for each. A shared recording walks that list and leaves out what a view does not have. The adapter of each API says what a step does. What still differs has a reason:
+Recording a view, queueing a display and showing it are separate events. A picture that is on the screen does not mean that its resources can be used again. The [forward display](../../engine/device/passes/forward.hpp) borrows each camera packet for one recording, and a target that is replaced gets a new identity.
 
-| Difference | Why |
-| --- | --- |
-| Vulkan captures reflecting surfaces and traces them before the first depth, the others after it | The Vulkan capture clears the camera depth. On the others it starts from the first depth. Where clusters look again, Vulkan captures after it too, because the capture needs the clusters that this depth finds |
-| Edited vertices are a step on Vulkan alone | The others copy them before the view |
+The [standalone hardware check](../../tools/staging/hardware/README.md) tests this alone. Can each API upload an indexed triangle, draw it and copy it back with the same orientation, rows and alpha, even if the caller releases its handles right after it submits? In a browser it also waits for device loss and error scopes before it accepts the bytes.
 
-To add a step, give it a name, its rules and its place in the list there, then a case in each adapter. An order that breaks a rule does not compile. The [order test](../../engine/device/tests/passes/frame-order-tests.cpp) records every combination of what a view can have without a graphics card, and checks that wrong orders fail.
+### The order of a view
+
+The [step order](../../engine/device/passes/frame-order.hpp) is one list from the light of the sky to the finished scene, with the rules that bind the steps and the reason for each. A [shared recording](../../engine/device/passes/frame-steps.hpp) walks the list and leaves out what a view does not have.
+
+One difference is left. Vulkan captures reflecting surfaces and traces them before the first depth, the others after it. The Vulkan capture clears the camera depth. On the others it starts from the first depth. Where clusters look again, Vulkan captures after that depth too, because the capture needs the clusters that it finds.
+
+What a game has edited is copied before the first step on every API. Vulkan also records a field there, and the others record it after the last step.
+
+The [order test](../../engine/device/tests/passes/frame-order-tests.cpp) records every combination of what a view can have without a graphics card, and checks that wrong orders fail.
+
+### Images of a view
+
+[Shared code](../../engine/device/passes/view-images.hpp) describes each image, and the adapter makes it. Before anything is made, `charge` refuses render targets that need more than 768 MiB. `divide` then shares what is left: small histories first, then finer ones, then mirrors. It serves the views in order, so an earlier view never loses to a later one.
+
+On Direct3D 12 and Vulkan `replace` changes the images in one order. It makes the full new set, waits for the frames in flight, lets the passes forget the old set and takes the new one. A device that refuses a part leaves the view as it was. Both sets exist for a moment, so where the driver tells how much memory is free, what the old set gives back counts as free. A browser learns only later whether it had the memory, so it keeps its own steps.
+
+### What the programs of the scene bind
+
+Every adapter builds its layout from [one list](../../engine/device/passes/scene-table.hpp). Direct3D 12 keeps an order of its own for the arguments of its root signature. Vulkan and the browser follow the numbers of the list.
+
+On Vulkan and in a browser a program has room for six maps of a material with clear coat, sheen or another lobe. [lobe-maps.hpp](../../engine/device/lobe-maps.hpp) plans which two maps of a material share an image. It never resamples a map. When a pair cannot share, the whole scene draws its lobes with other programs, which have no place for the maps of a coat.
+
+### The render graph
+
+The [graph compiler](../../engine/device/graph/plan.cpp) checks a whole batch before the encoder sees any of it. A version says which contents a pass expects, and a range says which part of a buffer or texture it uses. Two views of overlapping storage can conflict even when their names differ. A pass that loads an attachment reads its previous version before it writes the new one. A discarded attachment cannot feed a later reader.
+
+The plan holds the order, the dependencies, and the first and last use of each resource. Three cases are easy to miss:
+
+- A layout change waits for all stages that contribute to it, in a single barrier for the transition.
+- A handoff between two reader stages can need synchronization even when the layout stays the same.
+- A dependency between two outside boundaries still counts when the batch leaves a part of the import untouched.
+
+The graph never frees storage. Its owner keeps the resources until the graphics card reports completion.
+
+### Persistent fields
+
+A field keeps records on the graphics card from frame to frame. The game states which [dispatches](../../engine/device/passes/field-order.hpp) depend on which, at most 64 in a frame, and every overlapping pair with a write needs a declared path between its two sides. The [recording](../../engine/device/passes/field.cpp) goes through the graph compiler and keeps that order.
+
+[field-simulation.hpp](../../engine/device/passes/field-simulation.hpp) refuses a wrong frame before anything is written. Its result becomes the start of the next frame as soon as the queue has the list, and a picture that fails later takes nothing back. A list that never reached the queue changed nothing, so the game can ask for the same step again.
+
+A browser can drop a list after it took it. Each snapshot therefore carries a receipt of its frame, because a staging map alone does not prove that the graphics card wrote the data. After a wrong receipt the state is unknown, and the field has to be made again. The [field tests](../../engine/device/tests/passes/field-tests.cpp) cover order, pause, reset, stale plans and reuse.
+
+### Time markers
+
+The [marker recorder](../../engine/device/pass-markers.hpp) identifies a measurement by the ticket of the profiler and its number within the frame. The label is for people. Direct3D 12 and WebGPU give each measurement a start and an end of its own, and keep the first 256. On Vulkan neighbours share a timestamp, so more than 256 make the whole measurement invalid. [Its tests](../../engine/device/tests/marker-tests.cpp) cover overflow and late completion.
 
 ## Native installation
 
