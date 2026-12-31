@@ -59,14 +59,18 @@ export function observe(engine, mode, foreground, read = load) {
   if (foreground)
     pass('foreground{frame, scene, motion, picture};', `foreground{frame, scene, motion, picture,
     Read{Resource::recorded, {.number = 9, .access = storageWrite, .place = 3}}};`);
+  const step = (a, b) => replace('passes/picture-steps.hpp', a, b);
+  step('Source atmosphere, prior;', 'Source atmosphere, prior, recorded;');
+  step('.prior = on.prior, .exposure = exposure};', '.prior = on.prior, .exposure = exposure, .recorded = on.recorded};');
   for (const api of ['d3d12', 'webgpu'])
     replace(api + '/transport.cpp', 'namespace engine::gpu {', '#include "observe.hpp"\nnamespace engine::gpu {');
 
   const win = (a, b) => replace('d3d12/transport.cpp', a, b);
   win('struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {', 'struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {\n    d3d12::Resource observations, inputCopy' +
       (foreground ? ', layerCopy;' : ';'));
-  const into = '        const auto into = delivery.linear ? rs::Into::linear : rs::Into::display;';
-  win(into, into + `
+  // The samples rest in the common state. observe() goes ahead of a pass that writes them, and observed() copies them out.
+  const resolving = '        const auto resolving = po::resolve(bool(field), effects.resolve.enabled);';
+  win(resolving, resolving + `
         const auto probe = kit_record::prefix(packet, frame, delivery.linear ? mapping.settings(outputSlot) : detail::OutputFrame{},
                                               viewWidth, viewHeight, raster->profile.sceneSamples, delivery.linear);
         if (!observations) {
@@ -77,24 +81,29 @@ export function observe(engine, mode, foreground, read = load) {
                                        D3D12_HEAP_TYPE_READBACK, L"Temporal sample copy");${foreground ? `
             layerCopy = context.buffer(kit_record::capacity, D3D12_RESOURCE_STATE_COPY_DEST,
                                        D3D12_HEAP_TYPE_READBACK, L"Foreground copy");` : ''}
-        }`);
-  const lent = '.atmosphere = {atmosphere}, .exposure = exposure};';
-  win(lent, lent.replace('exposure};', 'exposure, .recorded = {observations}};'));
-  // Around one step of the pass. The samples rest in the common state.
-  const observed = (step, copy, from) => `transition(list, *observations.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-${step}
-                transition(list, *observations.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-                if (probe.header.isChart())
-                    list.CopyBufferRegion(${copy}.Get(), 0, observations.Get(), ${from}, probe.header.bytes());
-                transition(list, *observations.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);`;
-  const resolved = `states.post->record(*effectContext, recorder, outputSlot, historyWrite, into, in, states.detailed ? &next : nullptr,
-                                    {.view = resolved[0], .second = resolved[1]}, {viewWidth, viewHeight});`;
-  win(resolved, observed('                ' + resolved, 'inputCopy', '0'));
+        }
+        const auto observe = [&] { transition(list, *observations.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); };
+        const auto observed = [&](const d3d12::Resource& copy, UINT64 from) {
+            transition(list, *observations.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            if (probe.header.isChart())
+                list.CopyBufferRegion(copy.Get(), 0, observations.Get(), from, probe.header.bytes());
+            transition(list, *observations.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+        };`);
+  const lent = '.prior = detail(1 - historyWrite),';
+  win(lent, lent + ' .recorded = EffectContext::Source{observations},');
+  // The shared step says when the resolve is about to draw the history, and when it has.
+  const turned = '                    transition(list, linear ? *linearImage : feedback, draws ? rests : DRAWING, draws ? DRAWING : rests);';
+  win(turned, turned + `
+                    if (to == po::Turn::drawHistory)
+                        observe();
+                    else if (to == po::Turn::readHistory)
+                        observed(inputCopy, 0);`);
   if (foreground) {
-    const layered = `states.post->foreground(*effectContext, recorder, outputSlot, historyWrite, into,
-                                    lends(fsr ? sizeof(frame) : 0, &feedback), {.view = resolved[0]},
-                                    {viewWidth, viewHeight});`;
-    win(layered, observed('                ' + layered, 'layerCopy', stride + 'u'));
+    // It draws the thin parts directly before the pass that lays them over the picture. No later pass writes samples.
+    const drawn = '                    passes::scene::foreground(sceneView, thin, opaqueStats, strips);';
+    win(drawn, drawn + '\n                    observe();');
+    const rests = '        if (fsr)\n            transition(list, feedback, READ, READABLE);';
+    win(rests, '        if (thinOverlay)\n            observed(layerCopy, ' + stride + 'u);\n' + rests);
   }
   const settled = '        if (reflect.ready() && profile.screenReflections)\n            reflect.submitted(reflectionView(outputSlot).trace, trace);';
   win(settled, `        if (states.post && probe.header.isChart()) {
@@ -109,8 +118,8 @@ ${settled}`);
   web('        camera.samples = quality.sceneSamples;',
       '        camera.samples = quality.sceneSamples;\n' +
       '        observations = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, ' + allocation + ');');
-  const lending = '.exposure = exposure};';
-  web(lending, lending.replace('};', ', .recorded = {.buffer = observations}};'));
+  const lending = '.prior = detail(1 - images.write),';
+  web(lending, lending + ' .recorded = EffectContext::Source{.buffer = observations},');
   const sealing = '        timed.seal(encoder);\n        cameraWork.seal(true);';
   web(sealing, `        const auto probe = kit_record::prefix(packet, uniforms, linear ? mapping.settings(outputSlot) : detail::OutputFrame{}, viewWidth, viewHeight,
                                               camera.samples, linear);

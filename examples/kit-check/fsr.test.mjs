@@ -51,7 +51,7 @@ test('every splice of the AMD reference build finds its line in the Direct3D 12 
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const adapter = read('fsr.cmake'), transport = read('../../engine/device/d3d12/transport.cpp');
   const lines = splices(adapter, transport);
-  assert(lines.some(line => line.includes('lends(')), 'One splice changes what the resolve reads');
+  assert(lines.some(line => line.startsWith('.frame = ')), 'One splice changes what the resolve reads');
   for (const line of lines) {
     assert.throws(() => splices(adapter, transport.replace(line, 'renamed')), /Update fsr\.cmake/, line);
     assert.throws(() => splices(adapter, transport + line), /Update fsr\.cmake/, line);
