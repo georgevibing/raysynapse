@@ -36,7 +36,7 @@ class RecordedView : public RecordedScene {
         return made;
     }
     [[nodiscard]] Gpu::Lent lent(Image image, bool written = false) {
-        require(!written || image == Image::light, "An effect writes into a picture of the camera");
+        require(!written || image == Image::light || image == Image::air, "An effect writes into a picture of the camera");
         require(image != Image::depth || depth, "An effect reads a depth that no pass has kept");
         loans.emplace_back(image, written);
         return {std::ranges::contains(absent, image) ? Gpu::Source{} : source(image), written};
@@ -57,5 +57,10 @@ class RecordedView : public RecordedScene {
     bool depth = false; // The last pass of the camera kept it.
 };
 static_assert(passes::scene::SceneView<RecordedView> && passes::scene::RunsEffects<RecordedView>);
+
+// What a step has borrowed. It can ask in any order, as arguments of a call have none.
+[[nodiscard]] inline bool lends(const RecordedView& view, const std::vector<std::pair<passes::scene::Image, bool>>& wanted) {
+    return std::ranges::is_permutation(view.loans, wanted);
+}
 
 } // namespace engine::gpu::test

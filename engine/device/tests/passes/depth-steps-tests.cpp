@@ -10,6 +10,7 @@ namespace {
 using namespace engine::gpu;
 using test::Recorded;
 using test::RecordedView;
+using test::lends;
 using test::require;
 namespace steps = passes::scene;
 namespace mx = passes::mixed;
@@ -29,9 +30,6 @@ void refuse(std::string_view reason, Test test) {
     }
     throw std::runtime_error(std::string("Not refused: ") + std::string(reason));
 }
-
-// What a step has lent. It can ask in any order, as arguments of a call have none.
-[[nodiscard]] bool lends(const RecordedView& view, const Loans& wanted) { return std::ranges::is_permutation(view.loans, wanted); }
 
 // Another way to pick clusters again. The pass itself has tests of its own.
 struct Picks {
@@ -162,6 +160,16 @@ void shade() {
         steps::contactShadows(frame.view, frame.work, marches);
         require(frame.labels() == Labels{"Depth", "Contact shadows"} && lends(frame.view, Loans{{depth, false}, {light, true}}),
                 "The marches read the depth and write into the light buffer");
+    }
+    {
+        Frame traced({.traced = true});
+        unsigned rays = 0;
+        const auto trace = [&] { ++rays; };
+        refuse<std::invalid_argument>("Lighting requires this camera's stored depth", [&] { steps::shadowRays(traced.view, traced.work, trace); });
+        require(!rays && traced.labels().empty(), "Rays start before there is a depth");
+        traced.wholeDepth();
+        steps::shadowRays(traced.view, traced.work, trace);
+        require(rays == 1 && traced.labels() == Labels{"Depth", "Shadow rays"}, "Rays start once, on the whole depth");
     }
     Frame without({.points = true});
     without.wholeDepth();

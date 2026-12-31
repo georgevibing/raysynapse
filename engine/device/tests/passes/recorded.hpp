@@ -1057,7 +1057,8 @@ struct Recorded {
     }
     Source part(Source whole, std::uint64_t at, std::uint64_t bytes) const {
         world->require(at % 4 == 0 && bytes, "A part of a buffer is empty or starts between two steps");
-        world->require(whole.id > 0 && whole.at + at + bytes <= world->items.at(whole.id).bytes, "A part reaches past its buffer");
+        // The size of a buffer that an adapter lends is not known here.
+        world->require(whole.id < 0 || (whole.id && whole.at + at + bytes <= world->items.at(whole.id).bytes), "A part reaches past its buffer");
         whole.at += at, whole.bytes = bytes;
         return whole;
     }

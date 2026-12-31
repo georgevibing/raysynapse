@@ -508,7 +508,7 @@
   "engine/device/vulkan/transport-passes.cpp": {
     "TransportPasses::State::Camera::Camera": "ref.vkCreateImageView",
     "TransportPasses::State::State": "vkGetPhysicalDeviceFormatProperties",
-    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets vkCmdEndRenderPass*2 vkCmdPipelineBarrier*5",
+    "TransportPasses::render": "pfn.build vkCmdBindDescriptorSets vkCmdEndRenderPass*2 vkCmdPipelineBarrier*3",
     "clearSampled": "vkCmdClearColorImage vkCmdPipelineBarrier*2",
     "reactiveGas": "vkCmdClearAttachments"
   },
