@@ -260,7 +260,7 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
   - `ID3D12CommandQueue* queue = nullptr`
   - `ID3D12GraphicsCommandList* list = nullptr`
 - `static constexpr unsigned framesInFlight = 3` — How many frames the graphics card can still read from.
-- `virtual void draw(const Frame& frame) = 0`
+- `virtual void draw(const Frame& frame) = 0` — What it throws comes out of Pipeline::draw, and that frame is not sent. In a browser it is empty until the next frame, because a page cannot give back a canvas picture that it took.
 
 ### `engine::render::TimeControl` — How the time of a game runs. Give it the real seconds of each frame and move the game by what comes back. Move the free camera and the menus by the real seconds, so that they work while the game stands still.
 - `static constexpr float maxSpeed = 100`

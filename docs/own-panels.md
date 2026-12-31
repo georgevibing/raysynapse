@@ -210,6 +210,7 @@ Nothing without an object. With one, a render pass and what you draw in it. The 
 
 ## When it fails
 
+- **Your `draw` throws.** `Pipeline::draw` throws the same error, and that frame is not sent. The window keeps its last picture until you draw again. In a browser it is empty for that frame, because a page cannot give back a canvas picture that it took. To avoid that, catch the error inside your `draw`. The frame is then shown without the rest of your panel.
 - **The text is missing or the first frame is empty.** Dear ImGui needs one frame to start. `begin` is false until then.
 - **`Attachment state ... is not compatible`, or a message about the render target format.** Your program was made for another format. Use `Frame::format`.
 - **Windows stops at `near` or `far` in a header.** Another file includes `windows.h` too early. Include it last.

@@ -2601,7 +2601,7 @@ The names of what ended a game: the poses of bodies, painted pictures, flames, s
 
 **Where nothing was wrong.** The targets of a planar reflection come at the start and with a new size, so no frame asks for them. What a frame can do without, such as clusters, culling, trees for rays and finer gas, already asked before the list opened, and its state says what is missing.
 
-**The picture.** After a frame that threw, the window keeps the last picture byte for byte. After ten frames the picture is the one of a run without a refusal, byte for byte. A fire starts again after a lost frame, and the light of a sky is one frame behind. So scenes with a fire or a sky are compared with a run in which the same frame was given up before the renderer began it.
+**The picture.** After a frame that threw, the window keeps the last picture byte for byte. In a browser this does not hold for a panel of the game that throws (`Effects::lastPass`). The page shows a canvas picture as soon as it was taken, so the window is empty until the next frame. After ten frames the picture is the one of a run without a refusal, byte for byte. A fire starts again after a lost frame, and the light of a sky is one frame behind. So scenes with a fire or a sky are compared with a run in which the same frame was given up before the renderer began it.
 
 **What a lost frame had noted.** Each of these is written down while the frame records. None may count on commands that never ran.
 

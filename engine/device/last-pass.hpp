@@ -50,6 +50,8 @@ class LastPass {
     static constexpr unsigned framesInFlight = 3; // How many frames the graphics card can still read from.
 
     virtual ~LastPass() = default;
+    // What it throws comes out of Pipeline::draw, and that frame is not sent. The window then keeps its last picture. In a
+    // browser it is empty until the next frame, because a page cannot give back a canvas picture that it took.
     virtual void draw(const Frame& frame) = 0;
 };
 } // namespace engine::gpu
