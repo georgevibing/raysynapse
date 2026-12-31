@@ -172,8 +172,9 @@ class EffectContext {
                 auto& resource = *(change.image    ? change.image->resource
                                    : change.buffer ? change.buffer->resource
                                                    : change.lent->source.resource).Get();
-                // Every buffer is back in the common state when its list ends. From there a read needs no barrier.
-                const bool common = change.buffer && change.from == rhi::State::none;
+                // Every buffer is back in the common state when its list ends.
+                const bool common = change.buffer && (change.from == rhi::State::none || change.to == change.from) &&
+                                    change.from != rhi::State::write;
                 move(resource, common ? D3D12_RESOURCE_STATE_COMMON : native(change.from), native(change.to));
             }
             flush();

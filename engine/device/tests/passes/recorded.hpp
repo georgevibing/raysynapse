@@ -29,6 +29,8 @@ struct Recorded {
         long used = never;
         std::uint64_t bytes = 0;
         std::vector<std::byte> constants; // Of a block.
+        bool buffer = false;              // Not of a block.
+        long opened = never;              // The last frame that ordered this buffer.
     };
     static constexpr long never = -1000;
     struct World {
@@ -216,6 +218,12 @@ struct Recorded {
                 world.require(item.alive && (change.from == rhi::State::none ? rhi::State::read : change.from) == item.state,
                               "A change starts from another state");
                 world.require(change.to != rhi::State::none, "A change leads nowhere");
+                const bool opens = change.from == rhi::State::read && change.to == rhi::State::read;
+                if (item.buffer && opens)
+                    world.require(item.opened != world.frame && item.used != world.frame, "A frame opens a buffer once, before it uses it");
+                else if (item.buffer)
+                    world.require(change.from == rhi::State::none || item.opened == world.frame, "A frame writes on in a buffer that it did not open");
+                item.opened = world.frame;
                 if (change.from == rhi::State::none)
                     item.written = false;
                 item.state = change.to;
@@ -391,7 +399,11 @@ struct Recorded {
         return {desc, scene.samples, beside ? beside->id : 0};
     }
     // Graphics cards do not all clear a new buffer, so it holds nothing yet.
-    Buffer buffer(const rhi::BufferDesc& desc) { return {make(desc.bytes), {}, world}; }
+    Buffer buffer(const rhi::BufferDesc& desc) {
+        Buffer made(make(desc.bytes), {}, world);
+        world->items.at(made.id).buffer = true;
+        return made;
+    }
     Request request(const rhi::BufferDesc& desc) {
         ++requests;
         return {desc.bytes <= world->room ? buffer(desc) : Buffer(), world, world->frame};
@@ -403,7 +415,7 @@ struct Recorded {
     Block block(const rhi::BufferDesc& desc) {
         Block made;
         for (auto& part : made.parts)
-            part = buffer(desc);
+            part = Buffer(make(desc.bytes), {}, world);
         return made;
     }
     Source write(Block& block, std::span<const std::byte> bytes, bool patched) {

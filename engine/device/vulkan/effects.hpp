@@ -113,7 +113,9 @@ class EffectContext {
         void begin(const char*) {}
         void order(std::span<const rhi::Change<EffectContext>> changes) {
             for (const auto& change : changes)
-                if (change.image)
+                if (change.from == rhi::State::read && change.to == rhi::State::read)
+                    continue; // The order after the write holds for later frames.
+                else if (change.image)
                     add(*change.image, change.from, change.to);
                 else if (change.lent)
                     add(change.lent->source.buffer, change.lent->source.offset, change.lent->source.bytes, change.from, change.to);

@@ -492,11 +492,35 @@ void asked() {
     require(pair(2000) == Fit::no && full.requests == asks, "A full card was asked in every frame");
     require(pair(900) == Fit::yes && small && large, "Much less is worth a question");
 }
+// What a frame reads of an earlier one before it writes there again.
+void kept() {
+    using test::Recorded;
+    using enum rhi::State;
+    Recorded gpu;
+    const auto buffer = gpu.buffer({64, "Kept"});
+    const auto frame = [&](std::initializer_list<rhi::Change<Recorded>> changes) {
+        Recorded::Recorder recorder(gpu);
+        recorder.begin("Kept");
+        for (const auto& change : changes)
+            recorder.order(std::array{change});
+        recorder.end();
+        recorder.done();
+        gpu.next();
+    };
+    frame({{.buffer = &buffer, .from = none, .to = write}, {.buffer = &buffer, .from = write, .to = read}});
+    frame({{.buffer = &buffer, .from = read, .to = read}, {.buffer = &buffer, .from = read, .to = write}, {.buffer = &buffer, .from = write, .to = read}});
+    reject<std::logic_error>("A frame writes on in a buffer that it did not open", [&] { frame({{.buffer = &buffer, .from = read, .to = write}}); });
+    gpu.next();
+    reject<std::logic_error>("A frame opens a buffer once, before it uses it", [&] {
+        frame({{.buffer = &buffer, .from = read, .to = read}, {.buffer = &buffer, .from = read, .to = read}});
+    });
+}
 } // namespace
 
 int main() try {
     levels();
     asked();
+    kept();
     memory();
     fullCard();
     rounds();
