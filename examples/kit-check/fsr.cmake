@@ -40,19 +40,17 @@ function(kit_check_fsr)
     kit_fsr_insert("d3d12::Context context;" "d3d12::Context context;\n    kit_fsr::Views references;")
     kit_fsr_insert("reverse = quality.reversedDepth;" [=[
         reverse = quality.reversedDepth;
-        readableDepth = quality.temporalScale != TemporalScale::off && quality.sceneSamples == 1;]=])
-    kit_fsr_insert("list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));" [=[
-        auto displayConstants = resolveBase;
-        if (packet.temporal.scale != TemporalScale::off && raster->profile.sceneSamples == 1) {
-            auto& depth = offscreen ? offscreen->images[TargetView::DEPTH] : raster->window.depth;
-            displayConstants = references.resolve(context, list, outputSlot, offscreen ? offscreen->cursor : cursor,
-                surface(*raster, HDR, offscreen), surface(*raster, MOTION, offscreen), depth,
-                frame, packet.camera, reverse, packet.view.reset || packet.hostCut, viewWidth, viewHeight);
-            list.SetDescriptorHeaps(1, heaps);
-            list.SetPipelineState(linear ? states.resolveLinear.Get() : states.resolve.Get());
-        }
-        list.SetGraphicsRootConstantBufferView(0, displayConstants);
-        list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));]=])
+        readableDepth |= quality.temporalScale != TemporalScale::off && quality.sceneSamples == 1;]=])
+    # The inputs that the shared resolve is given on Direct3D 12, before it is recorded.
+    kit_fsr_insert("auto in = lends(0, surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get());" [=[
+                auto in = lends(0, surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get());
+                if (packet.temporal.scale != TemporalScale::off && raster->profile.sceneSamples == 1) {
+                    auto& depth = offscreen ? offscreen->images[TargetView::DEPTH] : raster->window.depth;
+                    in.frame.resource = references.resolve(context, list, outputSlot, offscreen ? offscreen->cursor : cursor,
+                        surface(*raster, HDR, offscreen), surface(*raster, MOTION, offscreen), depth,
+                        frame, packet.camera, reverse, packet.view.reset || packet.hostCut, viewWidth, viewHeight);
+                    list.SetDescriptorHeaps(1, heaps);
+                }]=])
     file(CONFIGURE OUTPUT "${generated}/transport.cpp" CONTENT "${code}" @ONLY)
     set_source_files_properties("${source}" TARGET_DIRECTORY engine-device PROPERTIES HEADER_FILE_ONLY TRUE)
     find_program(KIT_FSR_FXC fxc REQUIRED)

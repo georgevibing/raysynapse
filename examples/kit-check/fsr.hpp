@@ -85,8 +85,9 @@ class View {
     bool matches(const std::array<d3d::Resource, 3>& source, FfxDimensions2D size) const {
         return input.width == size.width && input.height == size.height && source == original;
     }
-    d3d::GpuAddress record(d3d::List& list, unsigned view, size_t flight, Frame frame, const Camera& camera,
-                           bool reverse, bool reset) {
+    // The constants that the display transform reads in place of those of the frame.
+    const d3d::Resource& record(d3d::List& list, unsigned view, size_t flight, Frame frame, const Camera& camera,
+                                bool reverse, bool reset) {
         const auto& [scene, velocity, depth] = original;
         d3d::transition(list, *scene.Get(), pixel, read);
         d3d::transition(list, *velocity.Get(), pixel, read);
@@ -146,17 +147,17 @@ class View {
         frame.finishBloom.w = frame.temporal.x = 0;
         frame.reserved[1].w = 1;
         frame.jitter = {};
-        auto& constants = *display.at(flight).Get();
-        std::memcpy(d3d::Mapping(constants).data(), &frame, sizeof(frame));
-        return constants.GetGPUVirtualAddress();
+        const auto& constants = display.at(flight);
+        std::memcpy(d3d::Mapping(*constants.Get()).data(), &frame, sizeof(frame));
+        return constants;
     }
 };
 
 struct Views {
     std::array<std::unique_ptr<View>, 1 + engine::gpu::maxTargets> views;
-    d3d::GpuAddress resolve(d3d::Context& context, d3d::List& list, unsigned index, size_t flight,
-                            const d3d::Resource& color, const d3d::Resource& velocity, const d3d::Resource& depth,
-                            const Frame& frame, const Camera& camera, bool reverse, bool reset, UINT width, UINT height) {
+    const d3d::Resource& resolve(d3d::Context& context, d3d::List& list, unsigned index, size_t flight,
+                                 const d3d::Resource& color, const d3d::Resource& velocity, const d3d::Resource& depth,
+                                 const Frame& frame, const Camera& camera, bool reverse, bool reset, UINT width, UINT height) {
         auto& view = views.at(index);
         const std::array source{color, velocity, depth};
         const FfxDimensions2D input{UINT(frame.screen.x), UINT(frame.screen.y)};
