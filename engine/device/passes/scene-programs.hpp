@@ -160,8 +160,9 @@ class Table {
     static constexpr std::size_t versions = 8, looks = rhi::looks.size();
     std::vector<Made> made;
     std::vector<std::uint16_t> places; // One more than the index in `made`, and zero for none.
-    static std::size_t key(Look look, Surface s, Version v) {
-        const auto version = unsigned(v.points) | unsigned(v.bare) << 1 | unsigned(v.plain) << 2;
+    // The three properties that have a place of their own, as bits.
+    static unsigned bits(Version v) { return unsigned(v.points) | unsigned(v.bare) << 1 | unsigned(v.plain) << 2; }
+    static std::size_t key(Look look, Surface s, unsigned version) {
         return ((std::size_t(s.shader + 1) * 3 + std::size_t(s.lobes)) * looks + std::size_t(look)) * versions + version;
     }
 
@@ -173,7 +174,7 @@ class Table {
     Table& operator=(Table&&) = default;
     // The place of an entry, made empty for the first one of it. It may move until the whole list is in.
     Made& at(const Program& entry) {
-        auto& place = places.at(key(entry.look, entry.surface, entry.version));
+        auto& place = places.at(key(entry.look, entry.surface, bits(entry.version)));
         if (!place) {
             made.emplace_back();
             place = std::uint16_t(made.size());
@@ -182,19 +183,22 @@ class Table {
     }
     // Null without such a program, also for a surface that the pipeline does not have.
     [[nodiscard]] const Made* find(Look look, Surface s = {}, Version v = {}) const {
-        const auto at = key(look, s, v);
-        return at < places.size() && places[at] ? &made[places[at] - 1u] : nullptr;
+        return stored(key(look, s, bits(v)));
     }
     [[nodiscard]] Made* find(Look look, Surface s = {}, Version v = {}) { return const_cast<Made*>(std::as_const(*this).find(look, s, v)); }
-    // The same, or the one without a property for which there is no program of its own.
+    // The shortest program that can draw it: the one with all that is asked for, or else with as much of that as there is.
+    // A surface can have a program for one property and none for another, so this tries every part of `v`. None has one with
+    // `plain` and another with the other two, so the order between those does not matter.
     [[nodiscard]] const Made* pick(Look look, Surface s, Version v) const {
-        for (bool Version::*less : {&Version::points, &Version::bare, &Version::plain}) {
-            if (const auto* one = find(look, s, v))
+        const auto asked = bits(v);
+        for (auto some = asked; some; some = (some - 1) & asked)
+            if (const auto* one = stored(key(look, s, some)))
                 return one;
-            v.*less = false;
-        }
-        return find(look, s, v);
+        return stored(key(look, s, 0));
     }
+
+  private:
+    [[nodiscard]] const Made* stored(std::size_t at) const { return at < places.size() && places[at] ? &made[places[at] - 1u] : nullptr; }
 };
 } // namespace passes::programs
 } // namespace engine::gpu

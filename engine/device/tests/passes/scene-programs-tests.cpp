@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "../../passes/scene-programs.hpp"
 #include "../../transport.hpp"
+#include <algorithm>
+#include <bit>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -209,7 +211,27 @@ void aTableFindsWhatWasMade() {
     require(!table.find(Look::thin) && !table.find(Look::whole, {7}) && !table.find(Look::whole, {1}, {.bare = true, .plain = true}), "A place without a program is empty");
     require(table.find(Look::behind, {}, {.points = true, .bare = true}), "The program for light points is missing");
     const pr::Version brief{.bare = true, .plain = true};
-    require(table.pick(Look::whole, {}, brief) == table.find(Look::whole), "Stock surfaces have no plain program, so the full one draws");
+    require(table.pick(Look::whole, {}, brief) == table.find(Look::whole, {}, {.bare = true}), "Stock surfaces have no plain program, and lose the bare one with it");
+    // Whatever a view asks for, no other program has more of it.
+    const auto version = [](unsigned bits) { return pr::Version{.points = bool(bits & 1), .bare = bool(bits & 2), .plain = bool(bits & 4)}; };
+    unsigned chosen = 0;
+    for (std::size_t n = 0; n < rhi::looks.size(); ++n)
+        for (int shader = -1; shader < int(f.quality.shaders.size()); ++shader)
+            for (unsigned asked = 0; asked < 8; ++asked) {
+                const auto look = Look(n);
+                const auto* const one = table.pick(look, {shader}, version(asked));
+                int kept = -1; // The most that any program for it has.
+                bool allowed = !one;
+                for (unsigned some = 0; some < 8; ++some)
+                    if (const auto* const other = table.find(look, {shader}, version(some)); other && (some & asked) == some) {
+                        kept = std::max(kept, std::popcount(some));
+                        allowed |= other == one;
+                    }
+                const auto held = one ? one->forms[0]->version : pr::Version{};
+                require(allowed && kept == (one ? held.points + held.bare + held.plain : -1), "A longer program draws than the view needs");
+                chosen += one != nullptr;
+            }
+    require(chosen > 100, "There is hardly anything to choose from");
     require(table.pick(Look::whole, {}, {.points = true, .bare = true}) == table.find(Look::whole, {}, {.bare = true}), "The shorter program draws without points");
     require(table.pick(Look::whole, {0}, brief) == table.find(Look::whole, {0}, {.plain = true}), "The plain program of a host draws");
     require(pr::Surface::of({.shader = 3, .host = 0, .lobed = true}) == pr::Surface{0, pr::Lobes::separate} &&
