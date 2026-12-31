@@ -102,6 +102,15 @@ test('a browser blends over the codes of its HDR canvas, and its raw map parts b
   };
   for (const steps of [-1, 0, 1]) differ(4, steps);
   differ(1, 100); // Blended, so the PNG compares it.
+  // The rows of both go from the top down, so a blended first row leaves the second one to the raw map.
+  const rows = {width: 1, height: 2, white: 1, scRGB: Float32Array.of(0, 1, 1, .5, .5, .5), blends: (x, y) => y === 0 && [blue, green]};
+  const raw = at => {
+    const scRGB = rows.scRGB.slice();
+    scRGB[at] = .75;
+    compareHdr(new Map([['output-hdr-hud', {scRGB, white: 1}]]), new Map([['output-hdr-hud', rows]]), true);
+  };
+  raw(1);
+  assert.throws(() => raw(4), /output-hdr-hud canvas code at RGB index 4 /);
   for (const steps of [-2, 2, NaN])
     assert.throws(() => differ(4, steps), /output-hdr-scene canvas code at RGB index 4 differed by more than 1 FP16 step/);
 });
