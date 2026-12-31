@@ -60,7 +60,7 @@ test('native finish consumers read the sharp physical depth with balanced resour
 
 function foreground(text) {
     assert.match(text, /\.thin = thin,\s*\.overlay = thinOverlay,/);
-    assert.match(readFileSync(new URL('../passes/frame-steps.hpp', import.meta.url), 'utf8'), /material::solids\(on\.thin, on\.overlay,/);
+    assert.match(readFileSync(new URL('../passes/frame-steps.hpp', import.meta.url), 'utf8'), /material::solids\(content\.thin, content\.overlay,/);
     assert.equal(text.match(/po::foreground\(!thin\.features\.empty\(\), packet\.temporal\.scale != TemporalScale::off, fsr\)/g)?.length, 1);
     assert.match(text, /Feedback::foreground\(frame, viewWidth, viewHeight,\s*!thin\.radialCoverage && !effects\.continuousLighting\)/);
     const shared = readFileSync(new URL('../passes/temporal.hpp', import.meta.url), 'utf8');

@@ -2516,74 +2516,80 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         if (pageTable) // Its table also changes where no page is drawn.
             writePages(packet, pageWork, uniforms.temporal.z, uniforms.eyeTime.w);
         fo::Body body{
-            .now = prepared, .packet = packet, .effects = effects, .camera = mixed, .work = cameraWork, .parts = *this, .kept = *this,
-            .sky = opened ? openSky.get() : nullptr, .rain = falling.get(), .picks = picking ? &picks : nullptr, .trace = &reflect,
-            .traced = reflections ? &reflection->trace : nullptr, .turn = images.write, .shaders = shaders, .lobed = lobed, .solids = solids, .thin = thin,
-            .overlay = thinOverlay, .opaque = opaqueDraws, .triangles = triangleDraws, .late = late, .receivers = receivers, .rounds = rounds, .early = early,
-            .capture = {.parts = canDepth, .always = tiled, .covers = canDepth, .points = points, .joined = joined},
-            .blending = {.counted = inspect, .emitters = sides(Look::emitter) != nullptr, .halves = sides(Look::coverage) != nullptr},
-            .blended = packet.transparent, .seeing = seeing, .counts = stats, .smoke = smoke, .gas = gasWork, .mist = fogWork, .bounce = bounceWork,
-            .pose = fo::Pose{posed, bending, [&]() -> const EffectContext::Lent& { return tail; },
-                             [&] { return EffectContext::Lent{.source = {.buffer = vertices}}; }},
-            .picture = {.view = images.hdr.view},
-            .has = {.lights = bool(localData()), .bounce = packet.diffuseOffset && !packet.diffuseReuse, .pages = !pageWork.empty(), .sun = true},
-            .all = "Opaque and transparent", .before = before, .after = after,
-            .drawSky = [&](bool mirrored) { drawSky(sceneView.pass(), mirrored); },
-            .strips = strips,
-            .pages = [&] {
-                // Shadow pages outlive this view, so they always use the original materials.
-                const FeedScope original(materials, display.monitor, ownFeed);
-                passes::scene::shadowPages(pageView, shaders, pageWork, picking ? &packet.picked : nullptr, &rounds);
-            },
-            .above = [&](const EffectContext::Marks& marks, const EffectContext::Source& page, auto&& draw) {
-                marks.pass.SetBindGroup(0, depthGroup(page.buffer));
-                const auto from = sources();
-                SceneRecorder to(marks.pass, from);
-                draw(pageView, to);
-            },
-            .reads = [&](const passes::scene::Behind& behind) {
-                bindings = {};
-                if (!behind.light)
-                    return;
-                auto& made = *images.colour;
-                auto& cache = behind.glass && behind.distance ? made.glassSeen[images.write][readIndex]
-                              : behind.glass && reflections   ? made.travel[images.write][readIndex]
-                              : behind.distance               ? made.seen[readIndex]
-                              : reflections                   ? reflection->samples[1][readIndex]
-                                                              : made.samples[readIndex];
-                // Glass finds the motion of the copy where others find the reflections.
-                const auto beside = !reflections    ? wgpu::TextureView{}
-                                    : !behind.glass ? reflection->trace.result.view
-                                    : fsr           ? upPart->resultView()
-                                                    : images.history[images.write].view;
-                bindings = cachedGroup(cache, made.picture.colour.view, beside, behind.distance ? made.picture.distance.view : wgpu::TextureView{});
-            },
-            .copied = [&] {
-                const auto& picture = images.colour->picture;
-                return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(picture.colour.texture), imageId(picture.distance.texture)};
-            },
-            .copy = [&](bool distance) {
-                lostPicture = fsr && travel.image;
-                const auto& picture = images.colour->picture;
-                passes::scene::copy(sceneView, sceneCopy, picture, picture.size, travel, distance);
-            },
-            .mirror = [&](webgpu::ReflectionPass::Loans& loans) {
-                const EffectContext::Source light{reflection->radiance.view}, motion{reflection->motion.view};
-                loans.mirror = {{light}, {motion}, {.buffer = mirrorFrame}, {}};
-                if (joined) // The front surfaces lie below the mirrored view, in the same images.
-                    loans.mirror->crop = std::exchange(loans.surface, {light}).source, loans.position = {motion};
-            },
-            .clouds = [&] {
-                openSky->over(encoder, shading, images.hdr.view, images.motion.view, images.depth.view, viewSize, camera.samples, reverse);
-            },
-            .snapshot = [&] {
-                maskPlan.begin(trace.usable, opened && pictured, [&] { upPart->reflections(encoder, resolveFrame); },
-                               [&] { upPart->clouds(encoder, packet.view.reset); }, [&] { upPart->snapshot(encoder, resolveFrame); });
-            },
-            .masks = [&] {
-                maskPlan.finish([&] { upPart->composite(encoder, resolveFrame); }, [&] { upPart->remember(encoder); },
-                                [&] { upPart->coverage(encoder, resolveFrame, smoke); });
-            }};
+            .content = fo::Content{
+                .now = prepared, .packet = packet, .camera = mixed, .work = cameraWork, .shaders = shaders, .lobed = lobed, .solids = solids,
+                .opaque = opaqueDraws, .thin = thin, .overlay = thinOverlay, .blended = packet.transparent, .seeing = seeing, .early = early,
+                .capture = {.parts = canDepth, .always = tiled, .covers = canDepth, .points = points, .joined = joined},
+                .blending = {.counted = inspect, .emitters = sides(Look::emitter) != nullptr, .halves = sides(Look::coverage) != nullptr},
+                .late = late, .receivers = receivers, .rounds = rounds, .counts = stats},
+            .effects = fo::Effects{
+                .settings = effects, .parts = *this, .kept = *this,
+                .has = {.lights = bool(localData()), .bounce = packet.diffuseOffset && !packet.diffuseReuse, .pages = !pageWork.empty(), .sun = true},
+                .sky = opened ? openSky.get() : nullptr, .rain = falling.get(), .picks = picking ? &picks : nullptr,
+                .trace = &reflect, .traced = reflections ? &reflection->trace : nullptr, .turn = images.write,
+                .smoke = smoke, .gas = gasWork, .mist = fogWork, .bounce = bounceWork,
+                .pose = fo::Pose{posed, bending, [&]() -> const EffectContext::Lent& { return tail; },
+                                 [&] { return EffectContext::Lent{.source = {.buffer = vertices}}; }},
+                .picture = {.view = images.hdr.view}},
+            .hooks = fo::Hooks{
+                .before = before, .after = after,
+                .drawSky = [&](bool mirrored) { drawSky(sceneView.pass(), mirrored); },
+                .strips = strips,
+                .pages = [&] {
+                    // Shadow pages outlive this view, so they always use the original materials.
+                    const FeedScope original(materials, display.monitor, ownFeed);
+                    passes::scene::shadowPages(pageView, shaders, pageWork, picking ? &packet.picked : nullptr, &rounds);
+                },
+                .above = [&](const EffectContext::Marks& marks, const EffectContext::Source& page, auto&& draw) {
+                    marks.pass.SetBindGroup(0, depthGroup(page.buffer));
+                    const auto from = sources();
+                    SceneRecorder to(marks.pass, from);
+                    draw(pageView, to);
+                },
+                .mirror = [&](webgpu::ReflectionPass::Loans& loans) {
+                    const EffectContext::Source light{reflection->radiance.view}, motion{reflection->motion.view};
+                    loans.mirror = {{light}, {motion}, {.buffer = mirrorFrame}, {}};
+                    if (joined) // The front surfaces lie below the mirrored view, in the same images.
+                        loans.mirror->crop = std::exchange(loans.surface, {light}).source, loans.position = {motion};
+                },
+                .clouds = [&] {
+                    openSky->over(encoder, shading, images.hdr.view, images.motion.view, images.depth.view, viewSize, camera.samples, reverse);
+                },
+                .reads = [&](const passes::scene::Behind& behind) {
+                    bindings = {};
+                    if (!behind.light)
+                        return;
+                    auto& made = *images.colour;
+                    auto& cache = behind.glass && behind.distance ? made.glassSeen[images.write][readIndex]
+                                  : behind.glass && reflections   ? made.travel[images.write][readIndex]
+                                  : behind.distance               ? made.seen[readIndex]
+                                  : reflections                   ? reflection->samples[1][readIndex]
+                                                                  : made.samples[readIndex];
+                    // Glass finds the motion of the copy where others find the reflections.
+                    const auto beside = !reflections    ? wgpu::TextureView{}
+                                        : !behind.glass ? reflection->trace.result.view
+                                        : fsr           ? upPart->resultView()
+                                                        : images.history[images.write].view;
+                    bindings = cachedGroup(cache, made.picture.colour.view, beside, behind.distance ? made.picture.distance.view : wgpu::TextureView{});
+                },
+                .copied = [&] {
+                    const auto& picture = images.colour->picture;
+                    return tx::Binding{outputSlot, imageId(images.hdr.texture), imageId(picture.colour.texture), imageId(picture.distance.texture)};
+                },
+                .copy = [&](bool distance) {
+                    lostPicture = fsr && travel.image;
+                    const auto& picture = images.colour->picture;
+                    passes::scene::copy(sceneView, sceneCopy, picture, picture.size, travel, distance);
+                },
+                .snapshot = [&] {
+                    maskPlan.begin(trace.usable, opened && pictured, [&] { upPart->reflections(encoder, resolveFrame); },
+                                   [&] { upPart->clouds(encoder, packet.view.reset); }, [&] { upPart->snapshot(encoder, resolveFrame); });
+                },
+                .masks = [&] {
+                    maskPlan.finish([&] { upPart->composite(encoder, resolveFrame); }, [&] { upPart->remember(encoder); },
+                                    [&] { upPart->coverage(encoder, resolveFrame, smoke); });
+                }},
+            .own = fo::Own{.all = "Opaque and transparent"}};
         if (!fo::record<fo::webgpu>(sceneView, body))
             return sendUnseen();
         lastPoints = drawnPoints, lastDiffuseTail = std::max(pointWork.bytes, body.solved);

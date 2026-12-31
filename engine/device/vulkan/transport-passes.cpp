@@ -1755,131 +1755,140 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
     };
     const bool posing = p.skins.posing(), bending = packet.bend.count != 0;
     fo::Body body{
-        .now = prepared, .packet = packet, .effects = effects, .camera = mixed, .work = cameraWork, .parts = p, .kept = p.kept, .sky = opened,
-        .rain = &p.falling, .picks = picks, .trace = p.reflections ? &p.reflections->tracing() : nullptr,
-        .traced = camera.reflection ? &camera.reflection->traced() : nullptr, .turn = camera.write, .shaders = shaders, .lobed = shaders, .solids = solids,
-        .thin = p.thin.draws, .overlay = foreground, .opaque = opaque, .triangles = ranges, .late = p.late, .receivers = p.receivers, .rounds = rounds,
-        // Where clusters look again, the first depth has gone before the capture. See fo::vulkanAgain.
-        .early = {}, .capture = {.apart = true, .early = !recovery.clusters},
-        .blending = {.emitters = !p.apartPass && p.programs.has(Look::emitter), .halves = halves},
-        .blended = inspect ? passes::scene::Draws() : packet.transparent, // behind() has counted them with the solid ones.
-        .seeing = p.seeing, .counts = stats, .smoke = p.smoke, .gas = gasWork, .mist = fogWork, .bounce = bounceWork,
-        .pose = fo::Pose{posing, bending, [&] { return lentTail(p.context, geometry, p.skins.direct()); }, [&] { return lentVertices(p.context, geometry); }},
-        .picture = camera.picture(p), .has = {.lights = p.lit, .bounce = indirect, .pages = p.pages && p.pages->changed(), .sun = !p.trace},
-        .apart = apart, .later = lost, .before = before, .after = after,
-        .drawSky = [&](bool mirrored) {
-            if (opened)
-                return opened->draw(cmd, mirrored);
-            auto open = sceneView.scene();
-            p.sky.draw(open, p.reversed);
-        },
-        .strips = strips,
-        .pages = [&] {
-            p.timing.pass("Shadow pages");
-            if (const auto middle = pageRecording.commands()) {
-                cmd = p.timing.split(middle);
-                geometry.bindMesh(cmd);
-            } else {
-                if (picks) {
-                    const Pages::Clusters taken{*picks, p.shared(), packet.picked, rounds, gathered};
-                    p.pages->encode(cmd, frame, geometry, lobes, &taken);
-                } else
-                    p.pages->encode(cmd, frame, geometry, lobes, nullptr);
-            }
-        },
-        .above = [&](const auto&, const EffectContext::Source& page, auto&& draw) {
-            p.shelterMarks->bind(p.context.device, cmd, flight, page, activeInstances);
-            auto roofView = p.shelterMarks->view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()},
-                                                 {.draws = ranges, .runs = geometry.runs}, lobes);
-            Recorder to(p.context, cmd, drawSources);
-            draw(roofView, to);
-        },
-        .reads = [&](const passes::scene::Behind& next) { behind = next; },
-        .copied = [&] {
-            const auto& picture = camera.copy->picture;
-            return tx::Binding{view, imageId(camera.scene.a), imageId(picture.colour), imageId(picture.distance)};
-        },
-        .copy = [&](bool distance) {
-            passes::scene::copy(sceneView, p.sceneCopy, camera.copy->picture, {viewport.width, viewport.height}, travel, distance);
-        },
-        .trees = [&] {
-            if (p.trace) {
-                p.timing.pass("Ray tracing structures");
-                p.trace->encode(cmd);
-            }
-            if (p.rays && p.rays->pending()) {
-                p.timing.pass("Ray acceleration structures");
+        .content = fo::Content{
+            .now = prepared, .packet = packet, .camera = mixed, .work = cameraWork, .shaders = shaders, .lobed = shaders, .solids = solids,
+            .opaque = opaque, .thin = p.thin.draws, .overlay = foreground,
+            .blended = inspect ? passes::scene::Draws() : packet.transparent, // behind() has counted them with the solid ones.
+            // Where clusters look again, the first depth has gone before the capture. See fo::vulkanAgain.
+            .seeing = p.seeing, .early = {}, .capture = {.apart = true, .early = !recovery.clusters},
+            .blending = {.emitters = !p.apartPass && p.programs.has(Look::emitter), .halves = halves},
+            .late = p.late, .receivers = p.receivers, .rounds = rounds, .counts = stats},
+        .effects = fo::Effects{
+            .settings = effects, .parts = p, .kept = p.kept,
+            .has = {.lights = p.lit, .bounce = indirect, .pages = p.pages && p.pages->changed(), .sun = !p.trace},
+            .sky = opened, .rain = &p.falling, .picks = picks,
+            .trace = p.reflections ? &p.reflections->tracing() : nullptr, .traced = camera.reflection ? &camera.reflection->traced() : nullptr,
+            .turn = camera.write, .smoke = p.smoke, .gas = gasWork, .mist = fogWork, .bounce = bounceWork,
+            .pose = fo::Pose{posing, bending, [&] { return lentTail(p.context, geometry, p.skins.direct()); },
+                             [&] { return lentVertices(p.context, geometry); }},
+            .picture = camera.picture(p)},
+        .hooks = fo::Hooks{
+            .before = before, .after = after,
+            .drawSky = [&](bool mirrored) {
+                if (opened)
+                    return opened->draw(cmd, mirrored);
+                auto open = sceneView.scene();
+                p.sky.draw(open, p.reversed);
+            },
+            .strips = strips,
+            .pages = [&] {
+                p.timing.pass("Shadow pages");
+                if (const auto middle = pageRecording.commands()) {
+                    cmd = p.timing.split(middle);
+                    geometry.bindMesh(cmd);
+                } else {
+                    if (picks) {
+                        const Pages::Clusters taken{*picks, p.shared(), packet.picked, rounds, gathered};
+                        p.pages->encode(cmd, frame, geometry, lobes, &taken);
+                    } else
+                        p.pages->encode(cmd, frame, geometry, lobes, nullptr);
+                }
+            },
+            .above = [&](const auto&, const EffectContext::Source& page, auto&& draw) {
+                p.shelterMarks->bind(p.context.device, cmd, flight, page, activeInstances);
+                auto roofView = p.shelterMarks->view({p.context, cmd, p.timing, drawSources, geometry, geometry.current()},
+                                                     {.draws = ranges, .runs = geometry.runs}, lobes);
+                Recorder to(p.context, cmd, drawSources);
+                draw(roofView, to);
+            },
+            .mirror = [&](ReflectionPass::Trace::Loans& loans) { loans.mirror = camera.reflection->lend(p.shared(), *p.reflections); },
+            .clouds = [&] {
+                p.timing.pass("Clouds");
+                opened->over(cmd, sceneSet);
+            },
+            .reads = [&](const passes::scene::Behind& next) { behind = next; },
+            .copied = [&] {
+                const auto& picture = camera.copy->picture;
+                return tx::Binding{view, imageId(camera.scene.a), imageId(picture.colour), imageId(picture.distance)};
+            },
+            .copy = [&](bool distance) {
+                passes::scene::copy(sceneView, p.sceneCopy, camera.copy->picture, {viewport.width, viewport.height}, travel, distance);
+            },
+            .snapshot = [&] {
+                if (fsr) // On cold frames as well.
+                    upscale->around.begin(cmd, p.shared().target(upscale->around.own(passes::upscale::Picture::mask)));
+                maskPlan.begin(previous && reflecting && camera.reflection->reusesHistory(), opened && pictured, [&] { upscale->around.reflections(cmd, cameraConstants); },
+                               [&] {
+                                   if (!upscale->around.take(opened->cloudInputs()))
+                                       throw std::logic_error("High clouds need the snapshot of the Vulkan upscaling");
+                                   (void)upscale->around.clouds(cmd, cameraConstants, !previous || packet.view.reset || !camera.last.color());
+                               },
+                               [&] { upscale->around.snapshot(cmd, cameraConstants); });
+            },
+            .masks = [&] {
+                maskPlan.finish([&] { upscale->around.composite(cmd, cameraConstants); }, [&] { upscale->around.remember(cmd, cameraConstants); }, [] {});
+            }},
+        .own = fo::Own{
+            .trees = [&] {
+                if (p.trace) {
+                    p.timing.pass("Ray tracing structures");
+                    p.trace->encode(cmd);
+                }
+                if (p.rays && p.rays->pending()) {
+                    p.timing.pass("Ray acceleration structures");
 #ifdef ENGINE_STUDIO_BENCHMARK
-                if (p.studio)
-                    p.studio->mark(cmd, StudioTimer::trees);
+                    if (p.studio)
+                        p.studio->mark(cmd, StudioTimer::trees);
 #endif
-                p.rays->build(cmd);
+                    p.rays->build(cmd);
 #ifdef ENGINE_STUDIO_BENCHMARK
-                if (p.studio)
-                    p.studio->mark(cmd, StudioTimer::built);
+                    if (p.studio)
+                        p.studio->mark(cmd, StudioTimer::built);
 #endif
-            }
-        },
-        .rays = [&] { p.rays->encode(cmd); },
-        .posed = [&](bool) { geometry.bindMesh(cmd); },
-        .mirror = [&](ReflectionPass::Trace::Loans& loans) { loans.mirror = camera.reflection->lend(p.shared(), *p.reflections); },
-        .tested = [&] {
-            if (!test)
-                return;
-            drawSources.numbers = VK_NULL_HANDLE;
-            rounds.untested();
-            p.context.bindVertex(cmd, 1, p.numbers.buffer, 0, sizeof(uint32_t));
-            p.hiding.close(*p.effectContext, *plan);
-        },
-        .behind = [&](bool keeps) {
-            if (inspect && !packet.transparent.empty()) {
-                p.timing.pass("Transparent");
-                blended(packet.transparent, Look::layers);
-            }
-            if (apart) {
+                }
+            },
+            .rays = [&] { p.rays->encode(cmd); },
+            .posed = [&](bool) { geometry.bindMesh(cmd); },
+            .tested = [&] {
+                if (!test)
+                    return;
+                drawSources.numbers = VK_NULL_HANDLE;
+                rounds.untested();
+                p.context.bindVertex(cmd, 1, p.numbers.buffer, 0, sizeof(uint32_t));
+                p.hiding.close(*p.effectContext, *plan);
+            },
+            .behind = [&](bool keeps) {
+                if (inspect && !packet.transparent.empty()) {
+                    p.timing.pass("Transparent");
+                    blended(packet.transparent, Look::layers);
+                }
+                if (apart) {
+                    sceneView.close();
+                    sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .colour = {.before = true}, .depth = {true, keeps}});
+                }
+            },
+            .covered = [&](bool keeps) {
+                if (fsr) { // The masks begin here, also without a blended surface.
+                    sceneView.open({.label = "Transparent", .place = rhi::Place::masks, .colour = {.before = true}, .depth = {true, keeps}});
+                    if (maskPlan.volumes)
+                        reactiveGas(cmd, p.smoke, viewport);
+                }
+                if (!lost)
+                    return;
+                // The zero/zero blend keeps the depth lane and drops the stale velocity.
                 sceneView.close();
-                sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .colour = {.before = true}, .depth = {true, keeps}});
-            }
-        },
-        .covered = [&](bool keeps) {
-            if (fsr) { // The masks begin here, also without a blended surface.
-                sceneView.open({.label = "Transparent", .place = rhi::Place::masks, .colour = {.before = true}, .depth = {true, keeps}});
-                if (maskPlan.volumes)
-                    reactiveGas(cmd, p.smoke, viewport);
-            }
-            if (!lost)
-                return;
-            // The zero/zero blend keeps the depth lane and drops the stale velocity.
-            sceneView.close();
-            beginPass(cmd, p.apartPass, camera.moving, viewport, {});
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1, &sceneSet, 0, nullptr);
-            if (halves)
-                blended(packet.transparent, Look::emitter);
-            else
-                detail::splitEmitters(packet.transparent, std::span(packet.instances), [&](auto ids, bool emitter) {
-                    if (emitter)
-                        blended(ids, Look::emitter);
-                });
-            vkCmdEndRenderPass(cmd);
-        },
-        .clouds = [&] {
-            p.timing.pass("Clouds");
-            opened->over(cmd, sceneSet);
-        },
-        .snapshot = [&] {
-            if (fsr) // On cold frames as well.
-                upscale->around.begin(cmd, p.shared().target(upscale->around.own(passes::upscale::Picture::mask)));
-            maskPlan.begin(previous && reflecting && camera.reflection->reusesHistory(), opened && pictured, [&] { upscale->around.reflections(cmd, cameraConstants); },
-                           [&] {
-                               if (!upscale->around.take(opened->cloudInputs()))
-                                   throw std::logic_error("High clouds need the snapshot of the Vulkan upscaling");
-                               (void)upscale->around.clouds(cmd, cameraConstants, !previous || packet.view.reset || !camera.last.color());
-                           },
-                           [&] { upscale->around.snapshot(cmd, cameraConstants); });
-        },
-        .masks = [&] {
-            maskPlan.finish([&] { upscale->around.composite(cmd, cameraConstants); }, [&] { upscale->around.remember(cmd, cameraConstants); }, [] {});
-        }};
+                beginPass(cmd, p.apartPass, camera.moving, viewport, {});
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.sceneLayout, 0, 1, &sceneSet, 0, nullptr);
+                if (halves)
+                    blended(packet.transparent, Look::emitter);
+                else
+                    detail::splitEmitters(packet.transparent, std::span(packet.instances), [&](auto ids, bool emitter) {
+                        if (emitter)
+                            blended(ids, Look::emitter);
+                    });
+                vkCmdEndRenderPass(cmd);
+            },
+            .apart = apart, .later = lost}};
     if (recovery.clusters) // Neither ends early.
         (void)fo::record<fo::vulkanAgain>(sceneView, body);
     else

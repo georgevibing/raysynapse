@@ -28,7 +28,7 @@ test('skin, upscaler masks and clouds keep one order on every adapter', () => {
   ordered(order, steps);
   assert.throws(() => ordered(steps.toReversed().join(' '), steps), /comes too early/);
   assert.throws(() => ordered([...steps, 'skin,'].join(' '), steps), /recorded twice/);
-  ordered(frame, ['scene::skin(view, ', 'on.snapshot()', 'on.clouds()', 'on.masks()']);
+  ordered(frame, ['scene::skin(view, ', 'hooks.snapshot()', 'hooks.clouds()', 'hooks.masks()']);
   for (const [file, sky] of Object.entries(adapters)) {
     const source = read(file);
     for (const call of [`${sky}over(`, 'maskPlan.begin(', 'maskPlan.finish('])
@@ -52,9 +52,10 @@ test('smoke asks for its cells after the clouds have their images', () => {
 });
 
 test('the camera depth holds skin beside the solid surfaces', () => {
-  const calls = ['scene::firstDepth(view, on.solids, ', 'scene::cameraDepth(view, on.work, on.solids, '].map(call => call + '{on.opaque, on.late.skin}');
+  const calls = ['scene::firstDepth(view, content.solids, ', 'scene::cameraDepth(view, content.work, content.solids, ']
+    .map(call => call + '{content.opaque, content.late.skin}');
   ordered(frame, calls);
-  assert.throws(() => ordered(frame.replace(calls[0], calls[0].replace(', on.late.skin', '')), [calls[0]]), /Missing/);
+  assert.throws(() => ordered(frame.replace(calls[0], calls[0].replace(', content.late.skin', '')), [calls[0]]), /Missing/);
 });
 
 // A cutaway cuts holes into draws that have no cutoff of their own. Without its frame, a view would trust depth

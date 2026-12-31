@@ -87,7 +87,7 @@ test('only optional blended camera variants write a third attachment and keep op
   const native = read('d3d12/scene-programs.cpp');
   assert.match(native, /formats\{HDR_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8_UNORM\}/);
   assert.match(native, /case pr::Blend::most:[^}]*?D3D12_BLEND_OP_MAX;/);
-  assert.match(read('passes/frame-steps.hpp'), /\.place = on\.camera\.view\.upscale \? rhi::Place::masks : rhi::Place::camera,/);
+  assert.match(read('passes/frame-steps.hpp'), /\.place = content\.camera\.view\.upscale \? rhi::Place::masks : rhi::Place::camera,/);
   assert.match(transport, /\.upscale = fsr, \.spatial = spatial,/);
   assert.match(transport, /case masks: made\.colours\[made\.count\+\+\]\.view = upPart->maskView\(\); break;/);
   assert.equal((transport.match(/upPart->maskView\(\)/g) ?? []).length, 1);

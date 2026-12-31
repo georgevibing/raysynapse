@@ -127,7 +127,7 @@ test('both transports run cloud masks after opaque+sky and before snapshot/over/
   const at = ['sky', 'opaque', 'skin', 'snapshot', 'clouds', 'front', 'masks'].map(step => order.indexOf(step));
   assert.ok(at.every((place, i) => place > (at[i - 1] ?? -1)), 'cloud pass order');
   for (const step of ['snapshot', 'clouds', 'masks'])
-    assert.equal(frame.split(`case Step::${step}: return on.${step}();`).length, 2, step);
+    assert.equal(frame.split(`case Step::${step}: return hooks.${step}();`).length, 2, step);
   for (const [name, text, part, sky] of [['d3d12', nativeTransport, 'upPart->steps().', 'openSky.'], ['webgpu', webTransport, 'upPart->', 'openSky->']]) {
     const steps = ['.snapshot = [&]', '.clouds = [&]', '.masks = [&]'].map(step => body(text, step));
     const calls = [[`${part}clouds(`, `${part}snapshot(`], [`${sky}over(`], [`${part}composite(`]];
@@ -138,7 +138,7 @@ test('both transports run cloud masks after opaque+sky and before snapshot/over/
     assert.match(steps[0], /maskPlan\.begin\(trace\.usable, opened && pictured,/);
   }
   // No pass of the scene is open while the masks draw. Whatever comes next opens one, and that binds what is missing.
-  assert.match(frame, /const bool split = copies \|\| blurs \|\| cloudy \|\| on\.smoke\.any\(\) \|\| on\.camera\.view\.upscale;/);
+  assert.match(frame, /const bool split = copies \|\| blurs \|\| cloudy \|\| effects\.smoke\.any\(\) \|\| content\.camera\.view\.upscale;/);
   assert.match(body(frame, 'case Step::opaque:'), /if \(split\)\s*view\.close\(\);\s*return;\s*$/, 'A pass of the scene stays open');
 
   assert.doesNotMatch(nativeTransport, /if \(fsr && packet\.view\.reset\) upPart->reset\(\);/, 'cut resets are passed to clouds() directly');

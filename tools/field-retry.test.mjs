@@ -229,8 +229,8 @@ test('WebGPU publishes only encoded gas and fog on the accepted prefix or full s
   assert.equal(scene.filter(step => step === 'submittedScene').length, 2);
   assert.match(record, /\.gas = gasWork, \.mist = fogWork,/);
   const frame = shared('frame-steps.hpp');
-  assert.match(frame, /scene::smoke\([^;]+,\s*on\.gas\);/);
-  assert.match(frame, /scene::fog\([^;]+,\s*on\.mist\);/);
+  assert.match(frame, /scene::smoke\([^;]+,\s*effects\.gas\);/);
+  assert.match(frame, /scene::fog\([^;]+,\s*effects\.mist\);/);
 });
 
 // The owner of a field publishes its state and the snapshot together. Its own test covers a plan that another one replaced.

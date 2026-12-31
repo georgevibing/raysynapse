@@ -2572,96 +2572,104 @@ struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {
         auto maskPlan = passes::bridge::masks(fsr, needColour, opened && pictured && openSky.marched(), smoke.any(), reflecting,
                                               packet.upscale.active == UpscaleActive::dlss);
         fo::Body body{
-            .now = prepared, .packet = packet, .effects = effects, .camera = mixed, .work = cameraWork, .parts = *this, .kept = *this,
-            .sky = opened ? &openSky : nullptr, .rain = &falling, .picks = picking ? &picks : nullptr, .trace = &reflect,
-            .traced = kept ? &kept->trace : nullptr, .turn = historyWrite, .shaders = shaders, .lobed = lobed, .solids = solids, .thin = thin,
-            .overlay = thinOverlay, .opaque = opaqueDraws, .triangles = triangleDraws, .late = late, .receivers = receivers, .rounds = rounds, .early = early,
-            .capture = {.parts = true, .covers = mr::separateDepth(depths, inspect, effects.jointFiltering), .points = points, .brief = true,
-                        .mirror = Ahead::plane, .front = Ahead::cuts},
-            .blending = {.counted = inspect, .emitters = states.has(Look::emitter), .halves = states.has(Look::coverage)}, .blended = packet.transparent,
-            .seeing = seeing, .counts = stats, .smoke = smoke, .gas = gasWork, .mist = fogWork, .bounce = bounceWork,
-            .pose = fo::Pose{posed, bending, [&]() -> const EffectContext::Lent& { return tail; },
-                             [&] { return EffectContext::Lent{{geometry.vertices}, drawn, D3D12_RESOURCE_STATE_COPY_DEST}; }},
-            .picture = {.view = rtv(HDR)},
-            .has = {.lights = bool(localData()), .bounce = technique != DiffuseTechnique::off, .pages = !pageWork.empty(), .sun = !rays},
-            .table = pageTable, .hits = &hits, .before = before, .after = after,
-            .drawSky = [&](bool mirrored) { drawSky(mirrored ? at(reflectedCamera) : base, mirrored); },
-            .strips = strips,
-            .pages = [&] {
-                // Pages outlive this view. Cut masks with the original maps so a
-                // monitor feed bound for one target never reaches the shared pool.
-                bindings.tables(offscreen ? heap : active);
-                const auto side = packet.shadowWords.front();
-                viewport(list, side, side);
-                transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-                auto layers = pageView();
-                static_assert(passes::scene::DrawsPages<decltype(layers)> && passes::scene::KnowsHoles<decltype(layers)>);
-                passes::scene::shadowPages(layers, shaders, pageWork, picking ? &packet.picked : nullptr, &rounds);
-                transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
-                bindings.tables(active);
-            },
-            .above = [&](const auto&, const EffectContext::Source& page, auto&& draw) {
-                bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
-                auto roofView = pageView();
-                Recorder to(list, drawSources, bindings.carried);
-                draw(roofView, to);
-            },
-            .reads = [&](const passes::scene::Behind& behind) {
-                if (reflecting)
-                    bindings.table(states.reflectTable, behind.glass ? raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2 : reflectBase);
-                measured = behind.distance;
-                if (states.reflectTable)
-                    bindings.table(states.reflectTable + 1, secondTable());
-            },
-            .copied = [&] {
-                return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->picture.colour.resource.Get()),
-                                   reinterpret_cast<std::uintptr_t>(colour->picture.distance.resource.Get())};
-            },
-            .copy = [&](bool distance) { passes::scene::copy(sceneView, sceneCopy, colour->picture, {viewWidth, viewHeight}, travel, distance); },
-            .trees = [&] {
-                if (rays) {
-                    rays->setMasks(packet.masks);
-                    {
-                        const TimedPass pass(list, "Ray tracing structures");
-                        rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
+            .content = fo::Content{
+                .now = prepared, .packet = packet, .camera = mixed, .work = cameraWork, .shaders = shaders, .lobed = lobed, .solids = solids,
+                .opaque = opaqueDraws, .thin = thin, .overlay = thinOverlay, .blended = packet.transparent, .seeing = seeing, .early = early,
+                .capture = {.parts = true, .covers = mr::separateDepth(depths, inspect, effects.jointFiltering), .points = points, .brief = true,
+                            .mirror = Ahead::plane, .front = Ahead::cuts},
+                .blending = {.counted = inspect, .emitters = states.has(Look::emitter), .halves = states.has(Look::coverage)},
+                .late = late, .receivers = receivers, .rounds = rounds, .counts = stats},
+            .effects = fo::Effects{
+                .settings = effects, .parts = *this, .kept = *this,
+                .has = {.lights = bool(localData()), .bounce = technique != DiffuseTechnique::off, .pages = !pageWork.empty(), .sun = !rays},
+                .sky = opened ? &openSky : nullptr, .rain = &falling, .picks = picking ? &picks : nullptr,
+                .trace = &reflect, .traced = kept ? &kept->trace : nullptr, .turn = historyWrite,
+                .smoke = smoke, .gas = gasWork, .mist = fogWork, .bounce = bounceWork,
+                .pose = fo::Pose{posed, bending, [&]() -> const EffectContext::Lent& { return tail; },
+                                 [&] { return EffectContext::Lent{{geometry.vertices}, drawn, D3D12_RESOURCE_STATE_COPY_DEST}; }},
+                .picture = {.view = rtv(HDR)}, .pageTable = pageTable},
+            .hooks = fo::Hooks{
+                .before = before, .after = after,
+                .drawSky = [&](bool mirrored) {
+                    drawSky(mirrored ? at(reflectedCamera) : base, mirrored);
+                    if (!mirrored) // An open sky has a root signature of its own, and fog comes next.
+                        bindings.bind(base, geometry);
+                },
+                .strips = strips,
+                .pages = [&] {
+                    // Pages outlive this view. Cut masks with the original maps so a
+                    // monitor feed bound for one target never reaches the shared pool.
+                    bindings.tables(offscreen ? heap : active);
+                    const auto side = packet.shadowWords.front();
+                    viewport(list, side, side);
+                    transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                    auto layers = pageView();
+                    static_assert(passes::scene::DrawsPages<decltype(layers)> && passes::scene::KnowsHoles<decltype(layers)>);
+                    passes::scene::shadowPages(layers, shaders, pageWork, picking ? &packet.picked : nullptr, &rounds);
+                    transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
+                    bindings.tables(active);
+                },
+                .above = [&](const auto&, const EffectContext::Source& page, auto&& draw) {
+                    bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
+                    auto roofView = pageView();
+                    Recorder to(list, drawSources, bindings.carried);
+                    draw(roofView, to);
+                },
+                .mirror = [&](ReflectionPass::Loans& loans) {
+                    constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                    loans.mirror = {{{kept->radiance}, compute, compute}, {{kept->motion}, DRAWING, compute}, reflectedCamera, {}};
+                },
+                .clouds = [&] {
+                    openSky.over(context, list, {&depth, {rtv(HDR), rtv(MOTION)}, base, airAddress(), samples, reverse}, &slot);
+                },
+                .reads = [&](const passes::scene::Behind& behind) {
+                    if (reflecting)
+                        bindings.table(states.reflectTable, behind.glass ? raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2 : reflectBase);
+                    measured = behind.distance;
+                    if (states.reflectTable)
+                        bindings.table(states.reflectTable + 1, secondTable());
+                },
+                .copied = [&] {
+                    return tx::Binding{outputSlot, sceneImage(HDR), reinterpret_cast<std::uintptr_t>(colour->picture.colour.resource.Get()),
+                                       reinterpret_cast<std::uintptr_t>(colour->picture.distance.resource.Get())};
+                },
+                .copy = [&](bool distance) { passes::scene::copy(sceneView, sceneCopy, colour->picture, {viewWidth, viewHeight}, travel, distance); },
+                .snapshot = [&] {
+                    maskPlan.begin(trace.usable, opened && pictured, [&] { upPart->steps().reflections(list, {slot.upload}); },
+                                   [&] { (void)upPart->steps().clouds(list, {slot.upload}, packet.view.reset); },
+                                   [&] { upPart->steps().snapshot(list, {slot.upload}); });
+                },
+                .masks = [&] {
+                    maskPlan.finish([&] { upPart->steps().composite(list, {slot.upload}); }, [&] { upPart->steps().remember(list, {slot.upload}); },
+                                    [&] { upPart->steps().coverage(list, {slot.upload}, smoke); });
+                }},
+            .own = fo::Own{
+                .hits = [&] { return hits; },
+                .trees = [&] {
+                    if (rays) {
+                        rays->setMasks(packet.masks);
+                        {
+                            const TimedPass pass(list, "Ray tracing structures");
+                            rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
+                        }
+                        bindings.view(HIERARCHY, rays->address());
                     }
-                    bindings.view(HIERARCHY, rays->address());
-                }
-                if (traced.any()) {
-                    const TimedPass pass(list, "Trees for shadow rays");
-                    rayShadows.scene.update(list, geometry, tracing);
-                }
-            },
-            .rays = [&] {
-                rayShadows.record(context, list, outputSlot, flightIndex, depth, *localData().Get(), geometry, active, *rayBatch, rayPlan);
-            },
-            .posed = [&](bool moved) {
-                deformed = moved;
-                if (!deformed && !skinning.count) // A skipped still pose keeps the resident tail and the current BLAS.
-                    deformed = slot.updateVertices(list, geometry, streams.skin);
-                if (deformed)
-                    rayShadows.scene.posed();
-            },
-            .mirror = [&](ReflectionPass::Loans& loans) {
-                constexpr auto compute = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-                loans.mirror = {{{kept->radiance}, compute, compute}, {{kept->motion}, DRAWING, compute}, reflectedCamera, {}};
-            },
-            .behind = [&](bool keeps) {
-                sceneView.open({.label = "Opaque", .place = rhi::Place::camera, .colour = {.before = true}, .depth = {true, keeps}});
-            },
-            .clouds = [&] {
-                openSky.over(context, list, {&depth, {rtv(HDR), rtv(MOTION)}, base, airAddress(), samples, reverse}, &slot);
-            },
-            .snapshot = [&] {
-                maskPlan.begin(trace.usable, opened && pictured, [&] { upPart->steps().reflections(list, {slot.upload}); },
-                               [&] { (void)upPart->steps().clouds(list, {slot.upload}, packet.view.reset); },
-                               [&] { upPart->steps().snapshot(list, {slot.upload}); });
-            },
-            .masks = [&] {
-                maskPlan.finish([&] { upPart->steps().composite(list, {slot.upload}); }, [&] { upPart->steps().remember(list, {slot.upload}); },
-                                [&] { upPart->steps().coverage(list, {slot.upload}, smoke); });
-            },
-            .adjust = adjust};
+                    if (traced.any()) {
+                        const TimedPass pass(list, "Trees for shadow rays");
+                        rayShadows.scene.update(list, geometry, tracing);
+                    }
+                },
+                .rays = [&] {
+                    rayShadows.record(context, list, outputSlot, flightIndex, depth, *localData().Get(), geometry, active, *rayBatch, rayPlan);
+                },
+                .posed = [&](bool moved) {
+                    deformed = moved;
+                    if (!deformed && !skinning.count) // A skipped still pose keeps the resident tail and the current BLAS.
+                        deformed = slot.updateVertices(list, geometry, streams.skin);
+                    if (deformed)
+                        rayShadows.scene.posed();
+                },
+                .adjust = adjust}};
         if (!fo::record<fo::d3d12>(sceneView, body))
             return false;
         lastPoints = atPoints, lastDiffuseTail = std::max(pointWork.bytes, body.solved);

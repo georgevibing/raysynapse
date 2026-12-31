@@ -526,7 +526,7 @@ test('ARC-02/07: all three devices spread the skin light with the shared pass', 
     changed.set(path, source + '\n' + legacy);
     expected.push(path);
   }
-  assert.match(files.get('engine/device/passes/frame-steps.hpp'), /scene::skin\([^;]*\bon\.parts\.scatter, /);
+  assert.match(files.get('engine/device/passes/frame-steps.hpp'), /scene::skin\([^;]*\beffects\.parts\.scatter, /);
   const refusal = 'spread the skin light with the shared pass';
   assert.ok(!violations(files).some(reason => reason.includes(refusal)));
   const problems = violations(changed);

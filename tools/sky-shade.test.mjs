@@ -186,7 +186,7 @@ test('directional contact reuse needs a filled receiver, valid histories and no 
   // The step of the points comes first, and no step hands the changed lens to another one.
   assert.match(read('passes/frame-order.hpp'), /Rule\{points, ambient, every, /);
   assert.match(host, /std::same_as<decltype\(numbers\), detail::OcclusionFrame&>\)[^;]+numbers\.control\.x = -1\.f;/);
-  assert.match(read('passes/frame-steps.hpp'), /case Step::nextAmbient: \{[^}]*auto lens = field\.pending\(\)\.lens\([^}]*on\.adjust\(lens\);[^}]*scene::ambientOcclusion\(view, on\.work, field, lens,/);
+  assert.match(read('passes/frame-steps.hpp'), /case Step::nextAmbient: \{[^}]*auto lens = field\.pending\(\)\.lens\([^}]*own\.adjust\(lens\);[^}]*scene::ambientOcclusion\(view, content\.work, field, lens,/);
   const query = read('shaders/ambient-occlusion.slang');
   assert.match(query, /occlusion.control.x<0. && lightSet\[base\+3u\]==0u/);
   assert.match(query, /field=fromPoint\(pointStart\(\)\+pointStride\*index,n\)/);

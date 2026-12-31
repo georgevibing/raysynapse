@@ -127,35 +127,44 @@ struct Frame {
         const auto after = [&](fo::Step step) { return done.push_back(step), step != end; };
         const auto still = []() -> Recorded::Lent { throw std::logic_error("A view without a pose lends its vertices"); };
         fo::Body body{
-            .now = now, .packet = packet, .effects = effects, .camera = camera, .work = work, .parts = parts, .kept = kept,
-            .sky = &sky, .rain = static_cast<passes::weather::Falling<Recorded>*>(nullptr), .picks = static_cast<Picks*>(nullptr), .trace = &trace,
-            .traced = &traced, .turn = 1, .shaders = shaders, .lobed = shaders, .solids = solids, .thin = thin, .overlay = overlay, .opaque = solid,
-            .triangles = scene.draws, .late = late, .receivers = receivers, .rounds = rounds, .early = {}, .capture = {.apart = true}, .blending = {},
-            .blended = packet.transparent, .seeing = seeing, .counts = &counts, .smoke = smoke, .gas = gas, .mist = mist, .bounce = bounce,
-            .pose = fo::Pose{false, false, still, still}, .picture = {}, .has = {.bounce = !tree.empty(), .pages = true, .sun = true}, .hits = &hits, .apart = apart, .before = before, .after = after,
-            .drawSky = [&](bool mirrored) {
-                if (fails)
-                    throw std::runtime_error("The sky fails");
-                log.emplace_back(mirrored ? "The mirrored sky" : "The sky");
-            },
-            .strips = [](bool) {}, .pages = say("Pages"), .above = [](const auto&, const Recorded::Source&, auto&&) {},
-            .reads = [&](const steps::Behind& behind) { this->behind = behind.light; },
-            .copied = [] { return passes::transparency::Binding{0, 2, 20, 21}; },
-            .copy = [&](bool) { view.close(), log.emplace_back("Copy"); },
-            .mirror = [](Trace::Loans& loans) { loans.mirrored = true; },
-            .behind = [&](bool keeps) {
-                log.emplace_back("Behind");
-                if (apart) {
-                    view.close();
-                    view.open({.label = "Opaque", .place = Place::camera, .colour = {.before = true}, .depth = {true, keeps}});
-                }
-            },
-            .covered = [&](bool) { log.emplace_back("Covered"); }, .clouds = say("Clouds"), .snapshot = say("Snapshot"),
-            .masks = [&] {
-                log.emplace_back("Masks");
-                if (leaves)
-                    view.open({.label = "Late", .place = Place::camera, .colour = {.before = true}, .depth = {true, false}});
-            }};
+            .content = fo::Content{
+                .now = now, .packet = packet, .camera = camera, .work = work, .shaders = shaders, .lobed = shaders, .solids = solids, .opaque = solid,
+                .thin = thin, .overlay = overlay, .blended = packet.transparent, .seeing = seeing, .early = {}, .capture = {.apart = true},
+                .blending = {}, .late = late, .receivers = receivers, .rounds = rounds, .counts = &counts},
+            .effects = fo::Effects{
+                .settings = effects, .parts = parts, .kept = kept, .has = {.bounce = !tree.empty(), .pages = true, .sun = true},
+                .sky = &sky, .rain = static_cast<passes::weather::Falling<Recorded>*>(nullptr), .picks = static_cast<Picks*>(nullptr),
+                .trace = &trace, .traced = &traced, .turn = 1, .smoke = smoke, .gas = gas, .mist = mist, .bounce = bounce,
+                .pose = fo::Pose{false, false, still, still}, .picture = {}},
+            .hooks = fo::Hooks{
+                .before = before, .after = after,
+                .drawSky = [&](bool mirrored) {
+                    if (fails)
+                        throw std::runtime_error("The sky fails");
+                    log.emplace_back(mirrored ? "The mirrored sky" : "The sky");
+                },
+                .strips = [](bool) {}, .pages = say("Pages"), .above = [](const auto&, const Recorded::Source&, auto&&) {},
+                .mirror = [](Trace::Loans& loans) { loans.mirrored = true; }, .clouds = say("Clouds"),
+                .reads = [&](const steps::Behind& behind) { this->behind = behind.light; },
+                .copied = [] { return passes::transparency::Binding{0, 2, 20, 21}; },
+                .copy = [&](bool) { view.close(), log.emplace_back("Copy"); },
+                .snapshot = say("Snapshot"),
+                .masks = [&] {
+                    log.emplace_back("Masks");
+                    if (leaves)
+                        view.open({.label = "Late", .place = Place::camera, .colour = {.before = true}, .depth = {true, false}});
+                }},
+            .own = fo::Own{
+                .hits = [&] { return hits; },
+                .behind = [&](bool keeps) {
+                    log.emplace_back("Behind");
+                    if (apart) {
+                        view.close();
+                        view.open({.label = "Opaque", .place = Place::camera, .colour = {.before = true}, .depth = {true, keeps}});
+                    }
+                },
+                .covered = [&](bool) { log.emplace_back("Covered"); },
+                .apart = apart}};
         const bool whole = fo::record<api>(view, body);
         view.done(); // Whatever a step has left open, also after an early end.
         passes = view.passes;
