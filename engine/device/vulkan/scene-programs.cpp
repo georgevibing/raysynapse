@@ -15,10 +15,10 @@ std::vector<pr::Program> sceneProgramList(const Context& context, const std::fil
     settings.traits = {.packs = true,
                        .points = pr::Points::parts,
                        .setsDepth = true,
-                       .cutSolids = true,
+                       .holes = true,
                        .hostEmitters = true,
                        .splitBlend = !context.features.independentBlend};
-    return pr::list(settings, [&](const std::string& name) { return std::filesystem::exists(shaders / (name + ".spv")); });
+    return pr::list(settings, [&](const std::string& name) { return std::filesystem::exists(shaders / (name.ends_with(".txt") ? name : name + ".spv")); });
 }
 
 SetLayout clusterCorners(VkDevice device) {

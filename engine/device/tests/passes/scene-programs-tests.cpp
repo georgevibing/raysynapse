@@ -213,7 +213,7 @@ void aTableFindsWhatWasMade() {
 void anAdapterHasItsOwnPrograms() {
     Fixture f;
     f.quality.diffuseGrid = true;
-    f.traits = {.points = pr::Points::parts, .setsDepth = true, .cutSolids = true, .hostEmitters = true};
+    f.traits = {.points = pr::Points::parts, .setsDepth = true, .holes = true, .hostEmitters = true};
     auto all = f.list();
     const auto &whole = *find(all, Look::whole), &front = *find(all, Look::whole, {}, {.points = true});
     require(front.pixel == whole.pixel && front.state == whole.state, "Without the search for probes it is the same file and state");
@@ -221,7 +221,10 @@ void anAdapterHasItsOwnPrograms() {
     require(find(all, Look::whole, {0}, {.points = true}), "A host shader stands on light points too");
     require(find(all, Look::page)->parts == 0 && find(all, Look::sun)->parts == 0, "A shadow has no parts of a camera");
     require(!find(all, Look::behind) && !find(all, Look::behind, {0}), "Nothing has a program for draws behind their own depth");
-    require(find(all, Look::depth)->pixel.empty() && find(all, Look::depth, {0})->pixel == "material-paint-cut-depth-ps", "The depth of a host surface tests its alpha");
+    require(find(all, Look::depth)->pixel.empty() && find(all, Look::depth, {0})->pixel == "material-paint-cut-depth-ps", "The depth of a host shader that discards keeps its holes");
+    f.files.insert("material-paint-solid.txt");
+    require(find(f.list(), Look::depth, {0})->pixel.empty() && find(f.list(), Look::cutDepth, {0}), "One that never discards needs no pixel program for a solid surface");
+    f.files.erase("material-paint-solid.txt");
     require(find(all, Look::emitter, {0}) && find(all, Look::emitter, {0})->state.colours[1].blend == pr::Blend::forget, "An emitter of a host drops the motion behind it");
     require(!find(all, Look::whole)->state.each, "Only what cuts out samples shades each of them");
 

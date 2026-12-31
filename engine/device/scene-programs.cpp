@@ -49,12 +49,9 @@ std::string Names::shades(Look look, Surface s, Version v) const {
     const auto lobes = s.lobes == Lobes::none ? "" : s.lobes == Lobes::packed ? "lobes-packed-" : "lobes-";
     const std::string scaled = !v.scaled ? "" : blends(look) || look == Look::thin ? "upscale-camera-blend-" : "upscale-camera-";
     switch (look) {
+    case Look::depth:
     case Look::solidPage:
         return {};
-    case Look::depth:
-        if (!of.traits.cutSolids || s.shader < 0)
-            return {};
-        [[fallthrough]];
     case Look::cutDepth:
         return scaled + stem(s) + "cut-depth";
     case Look::sun:
@@ -182,6 +179,7 @@ struct Host {
     bool clusters = false; // And those that read the clusters.
     bool lobes = false;    // Keeps the lobes of its materials.
     bool cuts = false;     // Has a depth of its own, through what it discards.
+    bool holes = false;    // It discards by itself. So its first depth is that one for every material.
     bool depth = false;    // Has a depth that can be drawn first: that one, or the stock one if it never discards.
 };
 } // namespace
@@ -197,7 +195,8 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
         const bool moves = s.shader >= 0 && hosts[std::size_t(s.shader)].moves;
         const auto one = [&](Version version) {
             const bool shadow = look == Look::sun || look == Look::page || look == Look::solidPage || look == Look::marks;
-            all.push_back({look, s, version, names.vertex(look, s, version.corners, moves), names.pixel(look, s, version), state(of, look, s, version),
+            const auto seen = look == Look::depth && s.shader >= 0 && hosts[std::size_t(s.shader)].holes ? Look::cutDepth : look;
+            all.push_back({look, s, version, names.vertex(look, s, version.corners, moves), names.pixel(seen, s, version), state(of, look, s, version),
                            shadow ? 0u : parts(q, version)});
         };
         const auto both = [&](Version version) {
@@ -298,7 +297,8 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
         hosts.push_back({.moves = staged(stem + "scene-vs"),
                          .clusters = staged((q.bakedLight ? "baked-" : "") + stem + "cluster-scene-vs"),
                          .lobes = q.lobes && staged(stem + "lobes-scene-ps"),
-                         .cuts = staged(names.pixel(Look::cutDepth, own, {}))});
+                         .cuts = staged(names.pixel(Look::cutDepth, own, {})),
+                         .holes = of.traits.holes && !staged(stem + "solid.txt")});
         auto& host = hosts.back();
         // Layered ground without a depth of its own draws once.
         host.depth = host.cuts || (of.depth && names.host(own) != terrainLayersShader && staged(stem + "solid.txt"));
