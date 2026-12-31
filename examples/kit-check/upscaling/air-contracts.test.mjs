@@ -168,7 +168,7 @@ test('atmosphere FSR sky reuses the scene atlas and sampler on both backends and
   assert.match(native, /p\.sky\.createAtmosphere\(p\.shared\(\), \{p\.primary\.states\.mesh\.Get\(\)\}\)/);
   assert.match(native, drawn);
   assert.match(native, /sky\.draw\(behind, reverse\)/);
-  assert.match(between(native, 'const auto bindTables = [&]', 'const auto bindScene = [&]'), /if \(atmosphere\)\s*list\.SetGraphicsRootDescriptorTable\(ATMOSPHERE, from\.gpu\(firstMaterial - 1\)\);/);
+  assert.match(native, /if \(atmosphere\)\s*bindings\.table\(ATMOSPHERE, firstMaterial - 1\);/);
   assert.doesNotMatch(read('examples/kit-check/upscaling/effects-air.hpp'), /"atmosphere"[^\n]*\.fallback/);
 });
 

@@ -4,6 +4,7 @@
 #include "../passes/scene-view.hpp"
 #include "display.hpp"
 #include "draws.hpp"
+#include "geometry.hpp"
 #include "pipeline.hpp"
 #include "timing.hpp"
 #include <optional>
@@ -12,6 +13,7 @@ namespace engine::gpu::d3d12 {
 
 // The images of a place. Between the passes the two for colour rest as what pixel shaders read.
 struct ScenePlace {
+    GpuAddress constants = 0; // Of the view that belongs to it.
     std::array<ID3D12Resource*, 2> images{};
     D3D12_CPU_DESCRIPTOR_HANDLE colour{}, second{}, depth{}; // The second one follows the first in its heap.
     rhi::Extent size{};
@@ -20,9 +22,9 @@ struct ScenePlace {
 };
 
 // passes::scene::SceneView. The frame lends the rest as functions, each asked once for a pass, a list or a material:
-// `Bind` binds what the programs read beside a material, `Places` gives the ScenePlace of an opening, `Looks` the programs
-// of a run of draws or null, and `Surfaces` fills the surface of a material.
-template<class Bind, class Places, class Looks, class Surfaces>
+// `Places` gives the ScenePlace of an opening, `Looks` the programs of a run of draws or null, and `Surfaces` fills the
+// surface of a material.
+template<class Places, class Looks, class Surfaces>
 class SceneView {
   public:
     using Recorder = SceneRecorder<>;
@@ -30,16 +32,17 @@ class SceneView {
     struct Frame {
         List& list;
         const DrawSources& sources;
-        Carried& carried;
+        SceneBindings<>& bindings;
+        const Geometry& geometry;
     };
 
-    SceneView(const Frame& frame, const passes::SceneDraws& draws, Bind scene, Places at, Looks of, Surfaces fill)
-        : from(frame), list(draws), bind(std::move(scene)), places(std::move(at)), looks(std::move(of)), surfaces(std::move(fill)) {}
+    SceneView(const Frame& frame, const passes::SceneDraws& draws, Places at, Looks of, Surfaces fill)
+        : from(frame), list(draws), places(std::move(at)), looks(std::move(of)), surfaces(std::move(fill)) {}
 
     Recorder& open(const rhi::Opening& opening) {
         pass.emplace(from.list, opening.label);
-        bind();
         place = places(opening);
+        from.bindings.bind(place.constants, from.geometry);
         const auto size = opening.size.width ? opening.size : place.size;
         viewport(from.list, size.width, size.height);
         turn(READS, DRAWS);
@@ -51,7 +54,7 @@ class SceneView {
         }
         if (!opening.depth.before)
             from.list.ClearDepthStencilView(place.depth, D3D12_CLEAR_FLAG_DEPTH, place.empty, 0, 0, nullptr);
-        return recorder.emplace(from.list, from.sources, from.carried);
+        return recorder.emplace(from.list, from.sources, from.bindings.carried);
     }
     void close() {
         recorder.reset();
@@ -72,7 +75,6 @@ class SceneView {
     }
     const Frame from;
     const passes::SceneDraws list;
-    const Bind bind;
     const Places places;
     const Looks looks;
     const Surfaces surfaces;

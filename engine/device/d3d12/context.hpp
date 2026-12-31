@@ -27,6 +27,11 @@ using Microsoft::WRL::ComPtr;
 using Resource = ComPtr<ID3D12Resource>;
 using List = ID3D12GraphicsCommandList4;
 using GpuAddress = D3D12_GPU_VIRTUAL_ADDRESS;
+// What a list has lost of the bindings of the scene, for SceneBindings. A program with a root signature of its own for draws
+// takes all of them, and one with a heap of its own the tables.
+struct Taken {
+    bool roots = true, tables = true;
+};
 constexpr UINT FRAME_COUNT = 3;
 constexpr DXGI_FORMAT OUTPUT_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 // Bytes to leave behind the last block of constants in a buffer. A root view tells where a block begins, not where it

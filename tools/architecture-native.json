@@ -71,6 +71,8 @@
     "Display::acquire": "GetCurrentBackBufferIndex"
   },
   "engine/device/d3d12/draws.hpp": {
+    "SceneBindings::apply": "SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView",
+    "SceneBindings::bind": "SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootSignature",
     "SceneRecorder::bind": "IASetIndexBuffer IASetVertexBuffers",
     "SceneRecorder::draw": "DrawIndexedInstanced SetGraphicsRoot32BitConstant",
     "SceneRecorder::flush": "ExecuteIndirect",
@@ -225,7 +227,7 @@
     "Pipeline::Impl::pageView": "CreateShaderResourceView",
     "Pipeline::Impl::postViews": "CreateShaderResourceView*4 GetDesc",
     "Pipeline::Impl::prepareHistory": "GetResourceAllocationInfo",
-    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*7 SetDescriptorHeaps*5 SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView*7 SetGraphicsRootDescriptorTable*12 SetGraphicsRootShaderResourceView*12 SetGraphicsRootSignature*2",
+    "Pipeline::Impl::record": "ClearDepthStencilView*3 ClearRenderTargetView*3 CreateRenderTargetView*2 GetDesc*4 GetGPUVirtualAddress*17 IASetIndexBuffer*2 IASetPrimitiveTopology IASetVertexBuffers OMSetRenderTargets*7 SetDescriptorHeaps",
     "Pipeline::Impl::releaseStock": "Reset*3",
     "Pipeline::Impl::reservedViews": "CreateShaderResourceView*3 GetDesc",
     "Pipeline::Impl::restoreStock": "CreateRenderTargetView",

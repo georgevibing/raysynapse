@@ -4,6 +4,7 @@
 #endif
 #include "draws.hpp"
 #include "../tests/passes/draw-lists.hpp"
+#include <array>
 #include <iostream>
 
 // Counts the commands of SceneRecorder without a graphics card, and refuses a draw whose state does not fit.
@@ -14,7 +15,7 @@ using test::require;
 const auto program = [](UINT64 id) { return reinterpret_cast<ID3D12PipelineState*>(id); };
 const auto signature = [](UINT64 id) { return reinterpret_cast<ID3D12CommandSignature*>(id); };
 enum Address : UINT64 { triangles = 1, collected, numbers, expected, counted };
-const d3d12::DrawSources views{.object = 0, .materials = 1, .beside = 2, .slot = 3, .triangles = {triangles}, .numbers = {numbers},
+const d3d12::DrawSources views{.constants = 4, .object = 0, .materials = 1, .beside = 2, .slot = 3, .triangles = {triangles}, .numbers = {numbers},
                                  .expected = {expected}, .counted = {counted}, .tested = {signature(1)},
                                  .collected = {collected}, .gathered = {signature(2)}};
 
@@ -97,9 +98,102 @@ test::Calls count(test::DrawLists& lists, std::span<const unsigned> ids, bool te
     list.done();
     return list.calls;
 }
+
+// A list that knows what the programs of the scene find. Another root signature leaves no argument, and another heap no table.
+struct Heap {
+    UINT64 number;
+    [[nodiscard]] ID3D12DescriptorHeap* get() const { return reinterpret_cast<ID3D12DescriptorHeap*>(number); }
+    [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE gpu(UINT index) const { return {number << 32 | index}; }
+};
+struct RootList {
+    static constexpr UINT light = 5, sky = 6;
+    ID3D12RootSignature* root = nullptr;
+    ID3D12DescriptorHeap* heap = nullptr;
+    std::array<UINT64, 8> held{};
+    bool geometry = false;
+    unsigned calls = 0;
+
+    void SetGraphicsRootSignature(ID3D12RootSignature* next) { root = next, held = {}, geometry = false, ++calls; }
+    void SetDescriptorHeaps(UINT, ID3D12DescriptorHeap* const* next) {
+        heap = *next, ++calls;
+        for (const auto parameter : {views.materials, views.beside, sky})
+            held[parameter] = 0;
+    }
+    void SetGraphicsRoot32BitConstants(UINT, UINT, const void*, UINT) { ++calls; }
+    void SetGraphicsRootConstantBufferView(UINT parameter, UINT64 at) { held[parameter] = at, ++calls; }
+    void SetGraphicsRootShaderResourceView(UINT parameter, UINT64 at) { held[parameter] = at, ++calls; }
+    void SetGraphicsRootDescriptorTable(UINT parameter, D3D12_GPU_DESCRIPTOR_HANDLE at) { held[parameter] = at.ptr, ++calls; }
+    // An effect. It says what it takes, unless it forgets that.
+    void effect(d3d12::Taken& taken, bool draws, bool says = true) {
+        ID3D12DescriptorHeap* const own = reinterpret_cast<ID3D12DescriptorHeap*>(99);
+        SetDescriptorHeaps(1, &own);
+        if (draws)
+            SetGraphicsRootSignature(reinterpret_cast<ID3D12RootSignature*>(99));
+        if (says)
+            taken.tables = true, taken.roots |= draws;
+        calls = 0;
+    }
+};
+struct Vertices {
+    void bind(RootList& list) const { list.geometry = true; }
+};
+
+void bindings() {
+    const auto root = reinterpret_cast<ID3D12RootSignature*>(1);
+    const Heap window{1}, monitor{2};
+    d3d12::Taken taken;
+    RootList list;
+    d3d12::SceneBindings scene(list, root, views, window, taken);
+    const Vertices vertices;
+    const auto bind = [&](UINT64 constants, unsigned calls, const char* message) {
+        list.calls = 0;
+        scene.bind(constants, vertices);
+        require(list.calls == calls, message);
+    };
+    const auto ready = [&](const Heap& heap, UINT64 constants, UINT64 light, UINT sky) {
+        return list.root == root && list.heap == heap.get() && list.geometry && list.held[views.constants] == constants &&
+               list.held[RootList::light] == light && list.held[RootList::sky] == heap.gpu(sky).ptr &&
+               list.held[views.beside] == heap.gpu(7).ptr && scene.carried.beside.ptr == heap.gpu(7).ptr;
+    };
+    scene.view(RootList::light, 100);
+    scene.table(RootList::sky, 3);
+    scene.table(views.beside, 7);
+    require(!list.calls, "An argument waits for the root signature");
+    bind(10, 7, "The first pass binds everything");
+    require(ready(window, 10, 100, 3), "The first pass");
+    bind(10, 0, "A pass binds again what the list has");
+    bind(11, 1, "Another view needs its constants alone");
+    list.calls = 0;
+    scene.table(RootList::sky, 4), scene.view(RootList::light, 100);
+    require(list.calls == 1 && ready(window, 11, 100, 4), "A change goes to the list at once");
+    list.effect(taken, false);
+    scene.table(RootList::sky, 5), scene.view(RootList::light, 200);
+    require(list.calls == 1, "A table waits for its heap, and the address of a buffer does not");
+    scene.carried.beside = window.gpu(50); // Terrain drew last.
+    bind(11, 3, "The heap and its tables are back");
+    require(ready(window, 11, 200, 5), "After an effect that computes");
+    list.effect(taken, true);
+    scene.view(RootList::light, 300);
+    require(!list.calls, "An address waits for the root signature");
+    bind(12, 7, "Everything is back");
+    require(ready(window, 12, 300, 5), "After an effect that draws");
+    scene.tables(monitor);
+    bind(12, 3, "The tables of another heap");
+    require(ready(monitor, 12, 300, 5) && scene.at(9).ptr == monitor.gpu(9).ptr, "In another heap");
+    scene.tables(monitor);
+    bind(12, 0, "The same heap");
+    // What this test is for: a step that takes something and does not say so.
+    list.effect(taken, false, false);
+    bind(12, 0, "Nobody said that something is gone");
+    require(!ready(monitor, 12, 300, 5), "A lost heap has to show");
+    scene.lost();
+    bind(12, 7, "Whoever has no context says it here");
+    require(ready(monitor, 12, 300, 5), "After a pass without a context");
+}
 } // namespace
 
 int main() try {
+    bindings();
     test::DrawLists lists;
     require(count(lists, lists.all, false, false) == test::Calls{.programs = 2, .tables = 3, .constants = 5, .draws = 5},
             "Direct draws");

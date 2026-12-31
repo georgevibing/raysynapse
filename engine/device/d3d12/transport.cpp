@@ -2970,8 +2970,7 @@ struct Pipeline::Impl {
             d3d12::EffectContext::Recorder recorder(list, *effectContext);
             picks.record(*effectContext, recorder, *feed, {slot.upload, DXGI_FORMAT_UNKNOWN, instances - base});
         }
-        ID3D12DescriptorHeap* heaps[] = {active.get()};
-        d3d12::DrawSources drawSources{.object = DRAW, .materials = MATERIAL, .beside = MAPS, .slot = d3d12::Geometry::NUMBERS,
+        d3d12::DrawSources drawSources{.constants = FRAME, .object = DRAW, .materials = MATERIAL, .beside = MAPS, .slot = d3d12::Geometry::NUMBERS,
                                        .triangles = geometry.ibv, .numbers = geometry.numbersView};
         if (culling) {
             const auto [listed, objects, commands] = hiding.drawn(shared(), outputSlot);
@@ -2984,83 +2983,52 @@ struct Pipeline::Impl {
             drawSources.collected = {picks.indices.buffer().resource->GetGPUVirtualAddress(), UINT(picks.indices.bytes()), DXGI_FORMAT_R32_UINT};
             drawSources.gathered = {gatheredDraws.Get(), picks.args.buffer().resource.Get()};
         }
-        d3d12::Carried carried;
         const passes::visibility::Recovery recovery{picking && picks.again(), culling};
         passes::visibility::Rounds rounds(standing, picking ? &packet.picked : nullptr, packet.hidden, scene.draws.size(), recovery);
-        // Any buffer serves while the field is off: the shader reads it only with a strength.
-        D3D12_GPU_VIRTUAL_ADDRESS cameraField = 0;
-        if (states.occlusionField) {
-            const auto* const shown = occlusion.current() ? nullptr : occlusion.field(outputSlot);
-            cameraField = (shown ? shown->resource : localData())->GetGPUVirtualAddress();
-        }
         bool reflectReady = false; // The reflections of this view are there to read.
         bool measured = false;     // The surfaces that draw now find the distance of the solid scene in the second table.
         bool mirrorMoves = packet.mirror.moving; // Otherwise they find what moved in the mirror there.
         const auto secondTable = [&] {
             return measured ? colour->srv + 1 : reflectReady && mirrorMoves ? reflectBase + 1 : RESERVED;
         };
-        // Terrain puts its layers beside the maps of its material. Every other surface has this there: lobes read the scene copy in it.
-        const auto besideMaps = [&](const d3d12::Descriptors& from) {
-            return rays ? from.gpu(firstMaterial) : colour ? from.gpu(colour->srv) : D3D12_GPU_DESCRIPTOR_HANDLE{};
-        };
-        // What the programs of the scene read. A step with a heap of its own takes the tables away, and one with a root
-        // signature of its own takes everything. Every bound table must lie in the heap that is set, also one that the
-        // next draws do not read.
-        const auto bindTables = [&](const d3d12::Descriptors& from) {
-            ID3D12DescriptorHeap* own[] = {from.get()};
-            list.SetDescriptorHeaps(1, own);
-            if (localData())
-                list.SetGraphicsRootDescriptorTable(ATLAS, from.gpu(around));
-            if (!rays)
-                list.SetGraphicsRootDescriptorTable(SUN, from.gpu(raster->srv + NORMALS));
-            if (atmosphere)
-                list.SetGraphicsRootDescriptorTable(ATMOSPHERE, from.gpu(firstMaterial - 1));
-            carried.beside = besideMaps(from);
-            if (carried.beside.ptr)
-                list.SetGraphicsRootDescriptorTable(MAPS, carried.beside);
-            if (states.reflectTable) {
-                list.SetGraphicsRootDescriptorTable(states.reflectTable, from.gpu(reflectReady ? reflectBase : RESERVED));
-                list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, from.gpu(secondTable()));
-            }
-            if (shadowDepth)
-                list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, from.gpu(RESERVED + 1));
-            if (states.pictures)
-                list.SetGraphicsRootDescriptorTable(states.pictures, from.gpu(pictures.base));
-        };
-        // Gives back what was taken away since. Whatever draws the scene starts with it.
-        enum class Given { nothing, roots, all } given = Given::nothing;
-        const auto bindScene = [&] {
-            if (given == Given::nothing) {
-                list.SetGraphicsRootSignature(states.mesh.Get());
-                carried.words = {};
-                list.SetGraphicsRoot32BitConstants(DRAW, 2, &carried.words, 1);
-                list.SetGraphicsRootConstantBufferView(FRAME, base);
-                list.SetGraphicsRootShaderResourceView(INSTANCES, instances);
-                if (localData())
-                    list.SetGraphicsRootShaderResourceView(LOCALS, localData()->GetGPUVirtualAddress());
-                if (rays) {
-                    list.SetGraphicsRootShaderResourceView(HIERARCHY, rays->address());
-                    list.SetGraphicsRootShaderResourceView(VERTICES, geometry.vertices->GetGPUVirtualAddress());
-                    list.SetGraphicsRootShaderResourceView(INDICES, geometry.indices->GetGPUVirtualAddress());
-                    list.SetGraphicsRootShaderResourceView(OFFSETS, geometry.hitDraws->GetGPUVirtualAddress());
-                }
-                if (states.occlusionField)
-                    list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
-                if (shadowDepth)
-                    list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData()->GetGPUVirtualAddress() + render::lights::MAX_BYTES);
-                if (states.fogVolume)
-                    list.SetGraphicsRootShaderResourceView(states.fogVolume, airAddress());
-                if (picking) {
-                    const std::array corners{&picks.drawn, &picks.pool.pages, &picks.pool.tree};
-                    for (UINT i = 0; i < corners.size(); ++i)
-                        list.SetGraphicsRootShaderResourceView(states.clusterRoot + i, corners[i]->buffer().resource->GetGPUVirtualAddress());
-                }
-                geometry.bind(list);
-            }
-            if (given != Given::all)
-                bindTables(active);
-            given = Given::all;
-        };
+        d3d12::SceneBindings bindings(list, states.mesh.Get(), drawSources, active, shared().taken());
+        bindings.view(INSTANCES, instances);
+        if (localData()) {
+            bindings.view(LOCALS, localData()->GetGPUVirtualAddress());
+            bindings.table(ATLAS, around);
+        }
+        if (rays) {
+            bindings.view(VERTICES, geometry.vertices->GetGPUVirtualAddress());
+            bindings.view(INDICES, geometry.indices->GetGPUVirtualAddress());
+            bindings.view(OFFSETS, geometry.hitDraws->GetGPUVirtualAddress());
+        } else
+            bindings.table(SUN, raster->srv + NORMALS);
+        if (atmosphere)
+            bindings.table(ATMOSPHERE, firstMaterial - 1);
+        if (rays || colour) // Lobes read the scene copy there.
+            bindings.table(MAPS, rays ? firstMaterial : colour->srv);
+        if (states.occlusionField) {
+            // Any buffer serves while the field is off: the shader reads it only with a strength.
+            const auto* const shown = occlusion.current() ? nullptr : occlusion.field(outputSlot);
+            bindings.view(states.occlusionField, (shown ? shown->resource : localData())->GetGPUVirtualAddress());
+        }
+        if (states.reflectTable) {
+            bindings.table(states.reflectTable, RESERVED);
+            bindings.table(states.reflectTable + 1, RESERVED);
+        }
+        if (shadowDepth) {
+            bindings.view(PAGE_TABLE, localData()->GetGPUVirtualAddress() + render::lights::MAX_BYTES);
+            bindings.table(DEPTH_PAGES, RESERVED + 1);
+        }
+        if (states.fogVolume)
+            bindings.view(states.fogVolume, airAddress());
+        if (states.pictures)
+            bindings.table(states.pictures, pictures.base);
+        if (picking) {
+            const std::array corners{&picks.drawn, &picks.pool.pages, &picks.pool.tree};
+            for (UINT i = 0; i < corners.size(); ++i)
+                bindings.view(states.clusterRoot + i, corners[i]->buffer().resource->GetGPUVirtualAddress());
+        }
         using Recorder = d3d12::SceneRecorder<>;
         const std::span<const render::Draw> triangles = packet.ranges.empty() ? std::span<const render::Draw>(geometry.draws) : packet.ranges;
         auto* const tested = culling ? &packet.hidden : nullptr;
@@ -3068,26 +3036,26 @@ struct Pipeline::Impl {
                                              picking ? picks.args.bytes() : 0, own, stand};
         const bool clusterView = effects.finish.debug == int(PictureLayer::clusters);
         // What a material binds.
-        const auto fill = [&](const TransportStates::Sides& pipelines, unsigned material, bool collected, auto& bound, const d3d12::Descriptors& maps,
-                              D3D12_GPU_DESCRIPTOR_HANDLE beside, d3d12::DrawWords words, bool plain) {
+        const auto fill = [&](const TransportStates::Sides& pipelines, unsigned material, bool collected, auto& bound, D3D12_GPU_DESCRIPTOR_HANDLE beside,
+                              d3d12::DrawWords words, bool plain) {
             const auto& base = pipelines[geometry.twoSided.at(material) ? 1 : 0];
             const bool layer = collected && clusterView && states.hasClusterLayer(base.Get());
             const auto& program = !collected ? base : layer ? states.clusterLayer(context, shaderDirectory, base.Get())
                                                             : states.clustered.at(base.Get());
             const bool ground = !plain && terrainHost >= 0 && scene.materials[material].shader == terrainHost;
             bound = {{states.upscaleCameras ? states.upscaleCameras->pick(program) : program.Get(), {words.cutDone, words.points | (layer ? 2u : 0u)}},
-                     {maps.gpu(geometry.materialOffset[material]), ground ? maps.gpu(terrainLayers.first(material)) : beside}};
+                     {bindings.at(geometry.materialOffset[material]), ground ? bindings.at(terrainLayers.first(material)) : beside}};
         };
         // `plain`: shadows and the shapes of outlines read nothing beside the maps of a material.
-        const auto drawWith = [&](const d3d12::Descriptors& maps, std::span<const unsigned> ids, const TransportStates::Sides& pipelines,
-                                  FrameStats::Pass* counts, std::span<const render::Draw> ranges, d3d12::DrawWords words, bool plain) {
-            const auto beside = plain ? D3D12_GPU_DESCRIPTOR_HANDLE{} : besideMaps(maps);
-            Recorder to(list, drawSources, carried);
+        const auto drawWith = [&](std::span<const unsigned> ids, const TransportStates::Sides& pipelines, FrameStats::Pass* counts,
+                                  std::span<const render::Draw> ranges, d3d12::DrawWords words, bool plain) {
+            const auto beside = plain ? D3D12_GPU_DESCRIPTOR_HANDLE{} : bindings.beside();
+            Recorder to(list, drawSources, bindings.carried);
             passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, counts, &gathered}, ids,
-                           [&](unsigned material, bool collected, auto& bound) { fill(pipelines, material, collected, bound, maps, beside, words, plain); });
+                           [&](unsigned material, bool collected, auto& bound) { fill(pipelines, material, collected, bound, beside, words, plain); });
         };
         const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr, d3d12::DrawWords words = {}) {
-            drawWith(active, ids, pipelines, counts, {}, words, false);
+            drawWith(ids, pipelines, counts, {}, words, false);
         };
         const bool custom = !states.hosts.empty();
         const auto meshBinding = [&] {
@@ -3157,7 +3125,6 @@ struct Pipeline::Impl {
         const auto drawSky = [&](D3D12_GPU_VIRTUAL_ADDRESS constants, bool mirrored) {
             if (opened) {
                 openSky.draw(list, constants, samples, reverse, mirrored);
-                given = Given::nothing;
             } else {
                 d3d12::EffectContext::Scene behind{list, DRAW, MATERIAL, active.gpu(skyMaps)};
                 sky.draw(behind, reverse);
@@ -3197,8 +3164,6 @@ struct Pipeline::Impl {
             occlusion.record(*effectContext, recorder, outputSlot,
                              {.depth = lentDepth, .motion = {{surface(*raster, MOTION, offscreen)}, pixel, both}, .light = {{localData()}, d3d12::EffectContext::RESTS, d3d12::EffectContext::RESTS},
                               .clouds = {cloudsOnBounce() ? cloudsOnBounce() : localData().Get()}, .scene = std::span(trees).first(queryContact ? 3 : 0)}, lens);
-            list.SetDescriptorHeaps(1, heaps);
-            given = Given::roots;
         };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
@@ -3243,10 +3208,10 @@ struct Pipeline::Impl {
                 list.IASetVertexBuffers(1, 1, &widthView);
             if (splitIndices)
                 list.IASetIndexBuffer(&splitView);
-            Recorder to(list, drawSources, carried);
+            Recorder to(list, drawSources, bindings.carried);
             passes::record(to, {ranges.empty() ? triangles : ranges, geometry.instanceRuns, tested, opaqueStats}, marked ? thin.features : thin.remainders,
                            [&](unsigned material, bool, auto& bound) {
-                bound = {{pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()}, {active.gpu(geometry.materialOffset[material]), besideMaps(active)}};
+                bound = {{pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()}, {bindings.at(geometry.materialOffset[material]), bindings.beside()}};
             });
             if (splitIndices)
                 list.IASetIndexBuffer(&geometry.ibv);
@@ -3262,8 +3227,7 @@ struct Pipeline::Impl {
             list.OMSetRenderTargets(2, &first, TRUE, &cameraDepth);
         };
         const auto resumeCamera = [&] {
-            given = Given::nothing;
-            bindScene();
+            bindings.bind(base, geometry);
             bindCamera();
             viewport(list, packet.temporal.width, packet.temporal.height);
         };
@@ -3272,11 +3236,11 @@ struct Pipeline::Impl {
         std::optional<passes::bridge::Masks> maskPlan; // It depends on whether the smoke has its memory.
         // The steps of passes/scene-steps.hpp draw through this.
         d3d12::SceneView sceneView(
-            {list, drawSources, carried}, {triangles, geometry.instanceRuns, tested, nullptr, &gathered}, bindScene,
+            {list, drawSources, bindings, geometry}, {triangles, geometry.instanceRuns, tested, nullptr, &gathered},
             [&](const rhi::Opening& opening) -> d3d12::ScenePlace {
                 switch (opening.place) {
                 case rhi::Place::sun:
-                    return {{raster->light[NORMALS].Get(), raster->light[FLUX].Get()}, rtvs.cpu(raster->rtv + NORMALS), rtvs.cpu(raster->rtv + FLUX),
+                    return {base, {raster->light[NORMALS].Get(), raster->light[FLUX].Get()}, rtvs.cpu(raster->rtv + NORMALS), rtvs.cpu(raster->rtv + FLUX),
                             dsv.cpu(raster->dsv + 1), {resolution, resolution}};
                 default: throw std::logic_error("The scene does not draw there yet");
                 }
@@ -3288,7 +3252,7 @@ struct Pipeline::Impl {
                 }
             },
             [&](const TransportStates::Sides& programs, unsigned material, bool collected, auto& bound) {
-                fill(programs, material, collected, bound, active, besideMaps(active), {}, false);
+                fill(programs, material, collected, bound, bindings.beside(), {}, false);
             });
         static_assert(passes::scene::SceneView<decltype(sceneView)>);
         const passes::scene::Shaders shaders{scene, custom, effects.disableLobes ? -1 : lobeProgram};
@@ -3355,6 +3319,7 @@ struct Pipeline::Impl {
                         const TimedPass pass(list, "Ray tracing structures");
                         rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
                     }
+                    bindings.view(HIERARCHY, rays->address());
                 }
                 if (traced.any()) {
                     const TimedPass pass(list, "Trees for shadow rays");
@@ -3371,10 +3336,7 @@ struct Pipeline::Impl {
                 const auto matrices = pageStage->GetGPUVirtualAddress();
                 // Pages outlive this view. Cut masks with the original maps so a
                 // monitor feed bound for one target never reaches the shared pool.
-                const auto& maps = offscreen ? heap : active;
-                bindScene();
-                if (offscreen)
-                    bindTables(maps);
+                bindings.tables(offscreen ? heap : active);
                 const auto side = packet.shadowWords.front();
                 viewport(list, side, side);
                 transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
@@ -3386,7 +3348,7 @@ struct Pipeline::Impl {
                     list.OMSetRenderTargets(0, nullptr, FALSE, &layer);
                     if (clear)
                         list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
-                    list.SetGraphicsRootConstantBufferView(FRAME, matrices + update.slot * sizeof(detail::PageFrame));
+                    bindings.bind(matrices + update.slot * sizeof(detail::PageFrame), geometry);
                     detail::splitShaders(casting, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
 #ifdef RAYSYNAPSE_EXPERIMENTAL_GRID_SCHEDULE
                         // Stock psPage only discards below the resolved alpha cutoff. Check every
@@ -3395,12 +3357,12 @@ struct Pipeline::Impl {
                         if (shader < 0 && states.solidCaster && solidPageInputs && !standing.any() &&
                             std::ranges::all_of(ids, [&](unsigned id) { return packet.instances[id].base.a >= 0; })) {
                             detail::drawOpaque(ids, detail::Holes(packet.instances), states.caster, {}, [&](auto part, const auto& chosen) {
-                                drawWith(maps, part, chosen, nullptr, update.ranges, {}, true);
+                                drawWith(part, chosen, nullptr, update.ranges, {}, true);
                             }, nullptr, &*states.solidCaster);
                             return;
                         }
 #endif
-                        drawWith(maps, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr,
+                        drawWith(ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr,
                                  update.ranges, {}, true);
                     });
                 };
@@ -3411,9 +3373,7 @@ struct Pipeline::Impl {
                     pages.record(render, [&](const auto& batch) { copyPages(list, batch); });
                 });
                 transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
-                list.SetGraphicsRootConstantBufferView(FRAME, base);
-                if (offscreen)
-                    given = Given::roots;
+                bindings.tables(active);
                 rounds.leave();
                 break;
             }
@@ -3426,6 +3386,7 @@ struct Pipeline::Impl {
                     const EffectContext::Source light{opened ? &openSky.shares() : nullptr, DXGI_FORMAT_UNKNOWN, OpenSkyPass::EVERYWHERE};
                     if (air.begin(*effectContext, airs, fogged)) // A table would hold on to the old volume.
                         fog.unbind(), openSky.unbindAir(), falling.unbind(), volumes.unbind();
+                    bindings.view(states.fogVolume, airAddress());
                     if (shade)
                         air.clouds(airs, {shade});
                     decltype(falling)::Mapped roof;
@@ -3433,15 +3394,12 @@ struct Pipeline::Impl {
                         roof = falling.roof(*effectContext, recorder, outputSlot, *above, opened ? openSky.strike() : detail::FlashHead{},
                                             packet.camera.eye, {frame.temporal.z, frame.eyeTime.w},
                                             [&](auto&, const EffectContext::Source& page) {
-                                                bindScene();
-                                                list.SetGraphicsRootConstantBufferView(FRAME, page.resource->GetGPUVirtualAddress() + page.offset);
+                                                bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
                                                 rounds.leave();
                                                 detail::splitShaders(above->draws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                                                    drawWith(active, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr, above->ranges, {}, true);
+                                                    drawWith(ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr, above->ranges, {}, true);
                                                 });
                                             });
-                    if (roof.any())
-                        given = Given::nothing;
                     if (airPlan.sharing())
                         falling.share(*effectContext, air, outputSlot, airs, airPlan.work, opened ? &light : nullptr, roof);
                     air.record(*effectContext, recorder);
@@ -3458,18 +3416,14 @@ struct Pipeline::Impl {
                     }
                     if (airPlan.clear)
                         openSky.farAir(list, *air.buffer().resource.Get(), airs);
-                    if (fogged || airPlan.clear) {
+                    if (fogged || airPlan.clear)
                         transition(list, *air.buffer().resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, EffectContext::RESTS);
-                        given = Given::nothing; // They brought their own heaps.
-                    } else if (given != Given::nothing)
-                        list.SetGraphicsRootShaderResourceView(states.fogVolume, airAddress());
                 }
                 break;
             case fo::smokeLight:
                 if (smoke.any()) {
                     d3d12::EffectContext::Recorder recorder(list, *effectContext);
                     volumes.shine(*effectContext, recorder, outputSlot, smoke, smokeLoans);
-                    given = Given::nothing;
                 }
 #ifdef ENGINE_STUDIO_BENCHMARK
                 timer.mark(list, StudioTimestamps::SCENE_START);
@@ -3484,7 +3438,7 @@ struct Pipeline::Impl {
                 rounds.recover([&] {
                     const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
                     TimedPass nearest(list, "Depth");
-                    bindScene();
+                    bindings.bind(base, geometry);
                     viewport(list, packet.temporal.width, packet.temporal.height);
                     list.OMSetRenderTargets(0, nullptr, FALSE, &z);
                     list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, reverse ? 0.f : 1.f, 0, 0, nullptr);
@@ -3501,10 +3455,9 @@ struct Pipeline::Impl {
                     d3d12::EffectContext::Recorder recorder(list, *effectContext);
                     hiding.record(*effectContext, recorder, farthest.texels(outputSlot));
                 }, [&](bool missing) {
-                    given = Given::roots;
                     if (missing) {
                         const TimedPass pass(list, "Depth");
-                        bindScene();
+                        bindings.bind(base, geometry);
                         depthFirst(opaqueDraws, true);
                     }
                     cameraWork.stored(cameraInputs(), mx::Producer::visibility);
@@ -3563,10 +3516,7 @@ struct Pipeline::Impl {
                         emit(list);
                         finishCamera();
                     },
-                    [&](auto&, mr::Target target) {
-                        bindScene();
-                        list.SetGraphicsRootConstantBufferView(FRAME, at(target == mr::Target::mirror ? reflectedCamera : ownCamera));
-                    },
+                    [&](auto&, mr::Target target) { bindings.bind(at(target == mr::Target::mirror ? reflectedCamera : ownCamera), geometry); },
                     [&](auto&, std::span<const unsigned> ids, std::vector<std::uint8_t>* ahead) { depthFirst(ids, true, false, ahead); }, capture,
                     [&](auto&) {
                         if (pictured)
@@ -3597,14 +3547,15 @@ struct Pipeline::Impl {
                 if (packet.mirror.moving)
                     transition(list, *kept.motion.Get(), DRAWING, READ);
                 reflectReady = true;
-                given = Given::nothing; // The capture had another camera.
+                bindings.table(states.reflectTable, reflectBase);
+                bindings.table(states.reflectTable + 1, secondTable());
                 break;
             }
             case fo::depth: {
                 whole = cameraWork.hasDepth() || mixed.prepass || recovery.active() ||
                         (mr::separateDepth(early, inspect, effects.jointFiltering) &&
                          detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
-                bindScene();
+                bindings.bind(base, geometry);
                 viewport(list, packet.temporal.width, packet.temporal.height);
                 startCamera(cameraWork.hasDepth());
                 const auto drawDepth = [&] {
@@ -3623,7 +3574,6 @@ struct Pipeline::Impl {
                 cameraWork.shade(contactBinding(), [&](const auto& work) {
                     d3d12::EffectContext::Recorder recorder(list, *effectContext);
                     contacts.record(*effectContext, recorder, mixed.view.slot, mixed.view.samples, lentDepth, lentLight, work);
-                    given = Given::roots;
                 });
                 shading(true);
                 break;
@@ -3634,7 +3584,7 @@ struct Pipeline::Impl {
                     cameraWork.sample(cameraInputs(), mx::Reader::rays, [&] {
                         rayShadows.record(context, list, outputSlot, flightIndex, depth, *localData().Get(), geometry, active, *rayBatch, rayPlan);
                     });
-                    given = Given::roots;
+                    shared().taken().tables = true; // They have a heap of their own.
                 }
                 shading(true);
                 break;
@@ -3653,21 +3603,17 @@ struct Pipeline::Impl {
                     lightPoints.record(*effectContext, recorder, outputSlot, samples, lentDepth, lentLight, constants,
                                        passes::lighting::draws(pointWork));
                 });
-                given = Given::roots;
                 break;
             }
             case fo::ambient:
                 cameraWork.sample(cameraInputs(), mx::Reader::ambient, drawOcclusion);
                 // Keep the new field out of earlier passes, including the depth prepass.
-                if (states.occlusionField) {
-                    cameraField = occlusion.field(outputSlot)->resource->GetGPUVirtualAddress();
-                    if (given != Given::nothing)
-                        list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
-                }
+                if (states.occlusionField)
+                    bindings.view(states.occlusionField, occlusion.field(outputSlot)->resource->GetGPUVirtualAddress());
                 break;
             case fo::opaque: {
                 (void)cameraWork.opaque(cameraInputs(), contactBinding(), true);
-                bindScene();
+                bindings.bind(base, geometry);
                 pointsDrawn = atPoints.probes;
                 lastPoints = atPoints;
                 lastDiffuseTail = std::max(pointWork.bytes, snapshotBytes);
@@ -3678,7 +3624,7 @@ struct Pipeline::Impl {
                     [&] {
                         if (pictured)
                             drawSky(base, false);
-                        bindScene();
+                        bindings.bind(base, geometry);
                     },
                     [&] { fog.background({list, DRAW, MATERIAL}, reverse); }, [&] { falling.background({list, DRAW, MATERIAL}, reverse); });
                 solids.end();
@@ -3804,7 +3750,7 @@ struct Pipeline::Impl {
                 };
                 const auto measure = [&](bool on) {
                     measured = on;
-                    list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, active.gpu(secondTable()));
+                    bindings.table(states.reflectTable + 1, secondTable());
                 };
                 const auto readers = [&](tx::Draws ids, tx::Version) {
                     measure(true);
@@ -3817,8 +3763,7 @@ struct Pipeline::Impl {
                     // Held glass traces the opaque copy. The resolve writes this
                     // feedback image later, and reads only the opposite slot.
                     if (reflecting)
-                        list.SetGraphicsRootDescriptorTable(
-                            states.reflectTable, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2));
+                        bindings.table(states.reflectTable, raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2);
                     detail::splitShaders(ids, scene, custom, route, [&](auto run, int shader) {
                         const auto& host = states.hosts[size_t(shader)];
                         if (const bool own = detail::seesBehind(seeing, route.host(shader)); own != measured)
@@ -3826,7 +3771,7 @@ struct Pipeline::Impl {
                         draw(run, inspect ? host.layers.value() : host.opaque, opaqueStats);
                     });
                     if (reflecting)
-                        list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
+                        bindings.table(states.reflectTable, reflectBase);
                 };
                 tx::Sequence(copies, late).layers(mixed, {scene, packet.instances, frame.vp, {packet.temporal.width, packet.temporal.height}},
                     packet.transparent, smoke.any() ? &smoke : nullptr, seeing, route, depthOf, currentCopy, copyScene, readers, glass,
@@ -3838,10 +3783,8 @@ struct Pipeline::Impl {
                             transition(list, *upPart->steps().result(), READ, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                         transmissive.reset();
                     });
-                if (measured) {
-                    measured = false;
-                    list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, active.gpu(secondTable()));
-                }
+                if (measured)
+                    measure(false);
                 if (states.upscaleCameras && !states.upscaleCameras->finish()) return false;
                 break;
             }
@@ -3934,8 +3877,7 @@ struct Pipeline::Impl {
             unsent.vendorSubmitted = true;
             // Reset opened a fresh display list. Its state is independent of
             // everything a provider changed on its private list.
-            list.SetDescriptorHeaps(1, heaps);
-            list.SetGraphicsRootSignature(states.mesh.Get());
+            bindings.lost();
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         }
         // Offscreen views never touch the swap chain. presentTargets acquires it once per frame.
@@ -4003,20 +3945,18 @@ struct Pipeline::Impl {
                                field.get(), {.view = resolved[0], .second = resolved[1]}, {viewWidth, viewHeight});
                 transition(list, feedback, DRAWING, READ);
             }
-            if (fsr || spatial)
-                list.SetDescriptorHeaps(1, heaps);
         };
         const auto drawForeground = [&] {
             // The camera sources are dead. Reuse the full allocation for
             // the unjittered foreground and its independent depth/motion.
             TimedPass pass(list, "Thin foreground");
+            bindings.lost(); // To the resolve of a vendor.
             mirrorMoves = false;
-            given = Given::nothing;
-            bindScene();
-            if (fsr) {
-                if (states.upscaleCameras) states.upscaleCameras->begin(false);
-                list.SetGraphicsRootConstantBufferView(FRAME, base + sizeof(frame));
-            }
+            if (states.reflectTable)
+                bindings.table(states.reflectTable + 1, secondTable());
+            bindings.bind(fsr ? base + sizeof(frame) : base, geometry);
+            if (fsr && states.upscaleCameras)
+                states.upscaleCameras->begin(false);
             startCamera();
             drawThin(true);
             finishCamera();
@@ -4051,6 +3991,7 @@ struct Pipeline::Impl {
             transition(list, *linearImage, DRAWING, READABLE);
 #ifdef RAYSYNAPSE_EXPERIMENTAL_ADAPTIVE_RESOLVE
             if (revisit && passes::temporal::Feedback::recoversEdges(frame.finishBloom.w) && frame.temporal.x > 0) {
+                ID3D12DescriptorHeap* const heaps[] = {active.get()};
                 list.SetDescriptorHeaps(1, heaps);
                 const auto& settings = mapping.settings(outputSlot);
                 if (adaptive.revisit(list, settings, base, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite),
@@ -4070,15 +4011,14 @@ struct Pipeline::Impl {
                     *effectContext, recorder, outputSlot, packet.outline, {frame.temporal.z, frame.eyeTime.w},
                     {&feedback}, {.view = shown}, composition.target.scale,
                     [&](auto&, const d3d12::EffectContext::Source& page) {
-                        given = Given::nothing;
-                        bindScene();
-                        list.SetGraphicsRootConstantBufferView(FRAME, page.resource->GetGPUVirtualAddress() + page.offset);
+                        bindings.lost(); // To the resolve.
+                        bindings.bind(page.resource->GetGPUVirtualAddress() + page.offset, geometry);
                         rounds.leave(); // A shape shows through what hides its object.
                     },
                     [&](auto&, auto shapes) {
                         // Lobes change nothing in a shape, so their draws keep the stock program.
                         detail::splitShaders(shapes, scene, custom,
-                                             [&](auto ids, int shader) { drawWith(active, ids, outlineMarks.program(shader), nullptr, {}, {}, true); });
+                                             [&](auto ids, int shader) { drawWith(ids, outlineMarks.program(shader), nullptr, {}, {}, true); });
                     });
             },
             [&] {

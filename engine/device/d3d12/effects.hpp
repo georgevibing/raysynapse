@@ -30,6 +30,7 @@ class EffectContext {
     struct Heap {
         Descriptors views;
         std::vector<std::pair<UINT, UINT>> free{{0, CAPACITY}}; // First and count, in order.
+        mutable Taken taken; // By the effects that bind it.
 
         UINT take(UINT count) {
             for (auto range = free.begin(); range != free.end(); ++range) {
@@ -190,10 +191,12 @@ class EffectContext {
             if (kernel.views && !std::exchange(heaped, true)) {
                 ID3D12DescriptorHeap* heaps[] = {heap.views.get()};
                 list.SetDescriptorHeaps(1, heaps);
+                heap.taken.tables = true;
             }
             if (!holds(kernel) || drawing != draws) {
                 root = kernel.root.Get(), drawing = draws;
                 draws ? list.SetGraphicsRootSignature(root) : list.SetComputeRootSignature(root);
+                heap.taken.roots |= draws;
                 held = {};
             }
             if (std::exchange(program, kernel.compiled()) != kernel.compiled())
@@ -278,7 +281,7 @@ class EffectContext {
 
     class Recorder {
       public:
-        // Sets its own root signatures, and for programs that see images its descriptor heap. The caller sets its own again afterwards.
+        // Sets its own root signatures, and for programs that see images its descriptor heap. taken() then says so.
         Recorder(List& commands, const EffectContext& owner) : list(commands), effects(owner), heap(*owner.heap) {}
         void patch(const Block& block, UINT64 at, const Lent& from, UINT64 offset, UINT64 bytes) {
             auto& copy = *block.copy.Get();
@@ -576,6 +579,8 @@ class EffectContext {
         returning([&](Return& back) { back = {Return::sent, current, serial}; });
     }
     [[nodiscard]] unsigned flight() const { return current; }
+    // For whoever else draws on the same list.
+    [[nodiscard]] Taken& taken() const { return heap->taken; }
 
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
         auto made = layout(desc);

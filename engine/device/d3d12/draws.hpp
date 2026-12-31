@@ -4,6 +4,7 @@
 #include "../hidden.hpp"
 #include "../rhi/draws.hpp"
 #include "context.hpp"
+#include <array>
 #include <utility>
 
 namespace engine::gpu::d3d12 {
@@ -14,7 +15,8 @@ struct DrawSources {
         ID3D12CommandSignature* signature = nullptr;
         ID3D12Resource* arguments = nullptr;
     };
-    UINT object, materials, beside, slot; // Root parameters of the draw, its material and what stands beside that, and the slot of the numbers.
+    // Root parameters of the constants of the view, the draw, its material and what stands beside that, and the slot of the numbers.
+    UINT constants, object, materials, beside, slot;
     // Geometry::bind left these on the list.
     D3D12_INDEX_BUFFER_VIEW triangles;
     D3D12_VERTEX_BUFFER_VIEW numbers;
@@ -31,10 +33,96 @@ struct DrawWords {
     UINT cutDone = 0, points = 0;
     bool operator==(const DrawWords&) const = default;
 };
-// What one list of draws leaves bound for the next. Whoever sets the root signature or the heap anew says so here.
+// What one list of draws leaves bound for the next.
 struct Carried {
     DrawWords words;
     D3D12_GPU_DESCRIPTOR_HANDLE beside{};
+};
+
+// What the programs of the scene read beside the table of a material: root arguments, and tables in one heap. The frame says
+// what they are, whenever one changes. The list hears what it does not have yet: at once, or in bind() where another program
+// took the rest away. A test counts the calls with a list of its own.
+template<class Commands = List, class Heap = Descriptors>
+class SceneBindings {
+  public:
+    // `lost`: what others took from this list.
+    SceneBindings(Commands& commands, ID3D12RootSignature* layout, const DrawSources& sources, const Heap& tables, Taken& lost)
+        : list(commands), root(layout), from(sources), heap(&tables), taken(lost) {
+        taken = {};
+    }
+
+    void view(UINT parameter, GpuAddress buffer) { set(parameter, {Argument::view, buffer}); }
+    void table(UINT parameter, UINT first) { set(parameter, {Argument::table, first}); }
+    // The heap of all tables, also those of the materials.
+    void tables(const Heap& next) {
+        if (std::exchange(heap, &next) != &next)
+            taken.tables = true;
+    }
+    [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE at(UINT index) const { return heap->gpu(index); }
+    // The table that stands beside the maps of a material, unless it has one of its own there.
+    [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE beside() const {
+        const auto& own = arguments[from.beside];
+        return own.kind == Argument::table ? at(UINT(own.value)) : D3D12_GPU_DESCRIPTOR_HANDLE{};
+    }
+    // Before a pass draws, with the constants of its view. Every table must lie in the heap that is set, also one that
+    // nothing reads.
+    template<class Geometry>
+    void bind(GpuAddress constants, const Geometry& geometry) {
+        set(from.constants, {Argument::constants, constants});
+        const bool all = taken.roots, tables = all || taken.tables;
+        if (all) {
+            list.SetGraphicsRootSignature(root);
+            carried.words = {};
+            list.SetGraphicsRoot32BitConstants(from.object, 2, &carried.words, 1);
+        }
+        if (tables) {
+            ID3D12DescriptorHeap* const own[] = {heap->get()};
+            list.SetDescriptorHeaps(1, own);
+            carried.beside = {};
+        }
+        for (UINT i = 0; tables && i < arguments.size(); ++i)
+            if (all || arguments[i].kind == Argument::table)
+                apply(i);
+        if (all)
+            geometry.bind(list);
+        taken = {.roots = false, .tables = false};
+    }
+    // For programs that bind their own without an EffectContext.
+    void lost() { taken = {}; }
+
+    Carried carried;
+
+  private:
+    struct Argument {
+        enum Kind { none, constants, view, table } kind = none;
+        std::uint64_t value = 0; // An address, or the place in the heap.
+        bool operator==(const Argument&) const = default;
+    };
+    void set(UINT parameter, Argument next) {
+        auto& now = arguments.at(parameter);
+        if (now == next)
+            return;
+        now = next;
+        if (!(next.kind == Argument::table ? taken.roots || taken.tables : taken.roots))
+            apply(parameter);
+    }
+    void apply(UINT parameter) {
+        const auto& [kind, value] = arguments[parameter];
+        if (kind == Argument::constants)
+            list.SetGraphicsRootConstantBufferView(parameter, value);
+        else if (kind == Argument::view)
+            list.SetGraphicsRootShaderResourceView(parameter, value);
+        else if (kind == Argument::table)
+            list.SetGraphicsRootDescriptorTable(parameter, at(UINT(value)));
+        if (kind == Argument::table && parameter == from.beside)
+            carried.beside = at(UINT(value));
+    }
+    Commands& list;
+    ID3D12RootSignature* root;
+    const DrawSources& from;
+    const Heap* heap;
+    Taken& taken;
+    std::array<Argument, 32> arguments{}; // By root parameter.
 };
 
 // rhi::DrawRecorder. Counted draws that follow each other go in one call. A test counts the calls with a list of its own.
