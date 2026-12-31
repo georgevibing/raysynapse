@@ -374,6 +374,20 @@ void sharedConstants() {
     refuse("A dispatch reads what nothing wrote", 1u, true, false, true);
     refuse("The graphics card writes constants that nothing kept for it", 1u, false, true, true);
     refuse("Constants changed while submitted work could read them", 2u, false, false, false);
+    Recorded gpu;
+    auto block = gpu.block({16, "Twice"});
+    Recorded::Recorder recorder(gpu);
+    const std::array<std::byte, 16> zero{};
+    std::string issue;
+    try {
+        for (unsigned k = 0; k < 2; ++k) {
+            (void)gpu.write(block, zero, true);
+            recorder.patch(block, 0, sky, 0, 4);
+        }
+    } catch (const std::logic_error& e) {
+        issue = e.what();
+    }
+    check(issue == "The graphics card writes a block twice in one frame", "a second patch in one frame passed");
 }
 
 // A program that looks up shadow pages: layers of depth, and a sampler that compares beside a plain one.

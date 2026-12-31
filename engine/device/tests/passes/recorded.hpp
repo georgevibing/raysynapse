@@ -74,6 +74,7 @@ struct Recorded {
         std::array<Buffer, flights> parts;
         int current = 0;      // The one that was written last.
         bool patched = false; // That one waits for the graphics card.
+        long last = never;    // The frame that patched it.
     };
     struct Kernel {
         std::string file;
@@ -159,6 +160,7 @@ struct Recorded {
             auto& item = world.items.at(block.current);
             world.require(!open, "A copy inside a scope");
             world.require(std::exchange(block.patched, false), "The graphics card writes constants that nothing kept for it");
+            world.require(std::exchange(block.last, world.frame) != world.frame, "The graphics card writes a block twice in one frame");
             world.require(from.source.id < 0 && bytes && (at | offset | bytes) % 4 == 0 && at + bytes <= item.constants.size(),
                           "The graphics card writes outside of a block");
             item.written = true;

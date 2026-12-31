@@ -128,7 +128,8 @@ concept EffectDevice =
         gpu.idle();
 
         // Outside of a scope: bytes of a lent buffer that rests ready for copies go over this part of a block. Name the
-        // place in the block, the buffer, the place there and how many bytes, all in steps of four.
+        // place in the block, the buffer, the place there and how many bytes, all in steps of four. Once a frame for a block,
+        // and for compute programs alone.
         recorder.patch(block, 0u, lent, 0u, 0u);
         recorder.begin(label);
         recorder.order(changes);
