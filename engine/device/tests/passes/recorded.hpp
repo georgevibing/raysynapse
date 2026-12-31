@@ -43,8 +43,9 @@ struct Recorded {
         bool alive = true;
         long used = never;
         std::uint64_t bytes = 0;
-        std::vector<std::byte> constants; // Of a block.
+        std::vector<std::byte> constants; // Of a block, or of a buffer that is bound like one.
         bool buffer = false;              // Not of a block.
+        bool block = false;               // One, or a buffer that is bound like one.
         bool indirect = false;            // One that can hold the counts of a dispatch.
         bool numbers = false;             // One that draws can read numbers from.
         bool indices = false;             // One that can hold the triangles of a draw.
@@ -73,6 +74,13 @@ struct Recorded {
             for (const auto& piece : pieces)
                 if (piece.length())
                     spans.emplace_back(piece.at, piece.at + piece.length());
+            for (const auto& piece : pieces)
+                if (block && !piece.from) {
+                    constants.resize(bytes);
+                    rhi::turns(std::span(&piece, 1), std::max<std::uint64_t>(piece.pack.row, 4096), [&](auto some, std::uint64_t) {
+                        some[0].put(std::span(constants).subspan(some[0].at, some[0].length()));
+                    });
+                }
             std::ranges::sort(spans);
             auto& part = parts[0];
             auto end = part.written ? bytes : part.filled;
@@ -872,6 +880,8 @@ struct Recorded {
         Buffer made(make(desc.bytes), {}, world);
         auto& item = world->items.at(made.id);
         item.buffer = true, item.zeroed = desc.zeroed, item.indirect = desc.indirect, item.numbers = desc.numbers, item.indices = desc.indices, item.corners = desc.corners;
+        item.block = desc.constants;
+        world->require(!desc.constants || !desc.written, "Constants that the processor writes every frame belong into a block");
         world->require(!desc.written || !desc.zeroed, "The processor writes the zeros of its own buffers");
         world->require(!desc.returned || !(desc.written || desc.zeroed || desc.indirect || desc.numbers || desc.indices || desc.corners), "A buffer that returns is for that alone");
         world->require(!desc.indices || !(desc.indirect || desc.numbers || desc.written), "What holds triangles for a draw holds nothing else");
@@ -947,7 +957,7 @@ struct Recorded {
     Block block(const rhi::BufferDesc& desc) {
         Block made;
         for (auto& part : made.parts)
-            part = Buffer(make(desc.bytes), {}, world), world->items.at(part.id).corners = desc.corners;
+            part = Buffer(make(desc.bytes), {}, world), world->items.at(part.id).corners = desc.corners, world->items.at(part.id).block = true;
         return made;
     }
     Source write(Block& block, std::span<const std::byte> bytes, bool patched) {
@@ -1005,6 +1015,7 @@ struct Recorded {
             if (slot.resource()) {
                 world->require(slot.shape == source->shape, "A program reads an image of another shape");
                 world->require(source->at % 256 == 0, "A table binds a part that starts between two steps");
+                world->require(!slot.block || source->id <= 0 || world->items.at(source->id).block, "A program takes constants from a buffer that was not made for them");
                 if (slot.access == rhi::BindingAccess::store)
                     world->require(source->id > 0 && world->items.at(source->id).stored && world->items.at(source->id).format == slot.format,
                                    "A program stores texels of another kind");

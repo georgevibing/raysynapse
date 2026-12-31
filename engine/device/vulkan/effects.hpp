@@ -59,6 +59,7 @@ class EffectContext {
         VkDeviceSize stride = 0;      // Of one frame in flight, where the processor writes.
         std::shared_ptr<Return> back; // Where it reads.
         bool numbers = false, indirect = false, indices = false, corners = false; // What draws take from it.
+        bool constants = false;                                                   // Tables bind it as a block.
         using vk::Buffer::Buffer;
     };
     struct Request {
@@ -173,7 +174,7 @@ class EffectContext {
         void zero(const Buffer& buffer) {
             vkCmdFillBuffer(cmd, buffer.buffer, 0, VK_WHOLE_SIZE, 0);
             const VkBufferMemoryBarrier ready{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
-                                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_QUEUE_FAMILY_IGNORED,
+                                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | bound(buffer), VK_QUEUE_FAMILY_IGNORED,
                                               VK_QUEUE_FAMILY_IGNORED, buffer.buffer, 0, VK_WHOLE_SIZE};
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, reading | first(buffer), 0, 0, nullptr, 1, &ready, 0, nullptr);
         }
@@ -455,9 +456,12 @@ class EffectContext {
         [[nodiscard]] static VkPipelineStageFlags first(const Buffer& buffer) {
             return buffer.corners ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT : 0;
         }
-        // Lets the draws of this frame read what the last barrier waits for.
+        // How tables read it beside the ways of all buffers.
+        [[nodiscard]] static VkAccessFlags bound(const Buffer& buffer) { return buffer.constants ? VK_ACCESS_UNIFORM_READ_BIT : 0; }
+        // Lets all that this frame does with the buffer read what the last barrier waits for.
         void rests(const Buffer& buffer) {
             after |= first(buffer);
+            bufferWork[buffers - 1].dstAccessMask |= bound(buffer);
             if (buffer.numbers)
                 after |= VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, bufferWork[buffers - 1].dstAccessMask |= VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
         }
@@ -678,7 +682,8 @@ class EffectContext {
         const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                        (desc.indirect ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0) |
                                        (desc.numbers ? VK_BUFFER_USAGE_VERTEX_BUFFER_BIT : 0) |
-                                       (desc.indices ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0);
+                                       (desc.indices ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0) |
+                                       (desc.constants ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT : 0);
         if (desc.returned) {
             Buffer made(context, desc.bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
             made.back = returns.emplace_back(std::make_shared<Return>());
@@ -686,7 +691,7 @@ class EffectContext {
         }
         if (!desc.written) {
             Buffer made(context, desc.bytes, use, Buffer::Placement::local);
-            made.numbers = desc.numbers, made.indirect = desc.indirect, made.indices = desc.indices, made.corners = desc.corners;
+            made.numbers = desc.numbers, made.indirect = desc.indirect, made.indices = desc.indices, made.corners = desc.corners, made.constants = desc.constants;
             return made;
         }
         const auto step = (std::max)(VkDeviceSize(4), context.properties.limits.minStorageBufferOffsetAlignment);

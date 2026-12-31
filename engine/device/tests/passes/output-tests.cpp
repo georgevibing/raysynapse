@@ -192,6 +192,44 @@ void screenDraws() {
     throw std::runtime_error("A stencil was read as a depth");
 }
 
+// One buffer that holds the constants of several steps, some of them from the graphics card.
+void constantsInParts() {
+    constexpr std::array slots{rhi::Slot{.number = 0, .access = rhi::BindingAccess::uniform, .block = true},
+                               rhi::Slot{.number = 1, .access = rhi::BindingAccess::storageWrite}};
+    Recorded gpu;
+    const auto kernel = gpu.kernel({"step", "step", "Step", slots});
+    const auto constants = gpu.buffer({.bytes = 512, .label = "Constants", .zeroed = true, .constants = true}), out = gpu.buffer({.bytes = 16, .label = "Out"}),
+               plain = gpu.buffer({.bytes = 512, .label = "Not for constants"});
+    auto tables = gpu.tables({3, slots});
+    for (const unsigned step : {0u, 1u})
+        gpu.fill(tables, step, kernel, std::array{gpu.part(gpu.source(constants), step * 256, 16), gpu.source(out)});
+    bool refused = false;
+    try {
+        gpu.fill(tables, 2, kernel, std::array{gpu.source(plain), gpu.source(out)});
+    } catch (const std::logic_error&) {
+        refused = true;
+    }
+    require(refused, "A program took constants from any buffer");
+    const std::array<unsigned, 4> first{1, 2, 3, 4};
+    const std::array<unsigned, 2> second{5, 6};
+    const Recorded::Source other{.id = -1};
+    const auto bytes = [](const auto& numbers) { return std::as_bytes(std::span(numbers)); };
+    Recorded::Recorder recorder(gpu);
+    recorder.zero(constants);
+    recorder.load(gpu, constants, std::array{rhi::Piece<Recorded>{.at = 0, .bytes = bytes(first)}, rhi::Piece<Recorded>{.at = 256, .bytes = bytes(second)},
+                                             rhi::Piece<Recorded>{.at = 264, .from = &other, .size = 8}});
+    recorder.begin("Steps");
+    for (const unsigned step : {0u, 1u}) {
+        recorder.order(std::array{rhi::Change<Recorded>{.buffer = &out, .from = step ? rhi::State::write : rhi::State::none, .to = rhi::State::write}});
+        recorder.dispatch(kernel, tables, step, {1, 1});
+    }
+    recorder.order(std::array{rhi::Change<Recorded>{.buffer = &out, .from = rhi::State::write, .to = rhi::State::read}});
+    recorder.end();
+    recorder.done();
+    require((recorder.work[2].block<std::array<unsigned, 4>>() == first), "The first step has other constants");
+    require((recorder.work[3].block<std::array<unsigned, 4>>()[1] == 6), "The second step has other constants");
+}
+
 // Several small things in one target: each has a table and a part of it, and the first stage finds their corners.
 void severalDraws() {
     constexpr std::array slots{rhi::Slot{.number = 0, .access = rhi::BindingAccess::uniform, .block = true},
@@ -750,6 +788,7 @@ int main() try {
     programsLater();
     screenDraws();
     severalDraws();
+    constantsInParts();
     outlineEffect();
         displayState();
     bloomSchedule();

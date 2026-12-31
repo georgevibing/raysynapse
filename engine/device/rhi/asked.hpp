@@ -22,6 +22,7 @@ struct BufferDesc {
     bool numbers = false;  // Draws take the numbers of their copies from it.
     bool indices = false;  // A program writes the triangles there that a draw then takes.
     bool corners = false;  // Draws find their corners with it, by a program with `corners`. Or a block that is patched for one.
+    bool constants = false; // Tables bind parts of it where a program takes a block. The views of a frame can share them.
     bool written = false;  // The processor writes it, and nothing else. Each frame in flight of one view has its own bytes.
     bool returned = false; // The processor reads what a copy left there. Nothing else uses it.
 };

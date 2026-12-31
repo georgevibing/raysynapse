@@ -531,10 +531,11 @@ class EffectContext {
             made.back->buffer = made.buffer;
             return made;
         }
-        const auto draws = (desc.indirect ? wgpu::BufferUsage::Indirect : wgpu::BufferUsage::None) |
-                           (desc.numbers ? wgpu::BufferUsage::Vertex : wgpu::BufferUsage::None) |
-                           (desc.indices ? wgpu::BufferUsage::Index : wgpu::BufferUsage::None);
-        return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst | draws, desc.bytes);
+        const auto more = (desc.indirect ? wgpu::BufferUsage::Indirect : wgpu::BufferUsage::None) |
+                          (desc.numbers ? wgpu::BufferUsage::Vertex : wgpu::BufferUsage::None) |
+                          (desc.indices ? wgpu::BufferUsage::Index : wgpu::BufferUsage::None) |
+                          (desc.constants ? wgpu::BufferUsage::Uniform : wgpu::BufferUsage::None);
+        return make(desc.label, wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst | more, desc.bytes);
     }
     [[nodiscard]] Request request(const gpu::rhi::BufferDesc& desc) {
         Request made{.answer = std::make_shared<gpu::rhi::Fit>(gpu::rhi::Fit::later)};

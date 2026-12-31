@@ -868,8 +868,8 @@ class EffectContext {
             return {flights * stride, stride, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE};
         if (desc.returned)
             return {desc.bytes, 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE};
-        return {desc.bytes, 0, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                desc.numbers ? RESTS | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : RESTS,
+        return {desc.bytes + (desc.constants ? CONSTANT_REACH : 0), 0, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, desc.numbers || desc.constants ? RESTS | D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : RESTS,
                 desc.indices ? D3D12_RESOURCE_STATE_INDEX_BUFFER : D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT};
     }
     rhi::Staging<Resource> staging; // Where the processor puts what a frame copies.
