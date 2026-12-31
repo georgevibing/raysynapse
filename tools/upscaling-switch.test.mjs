@@ -247,8 +247,8 @@ test('a new size takes over with its images in one frame, and the old size draws
 test('a reflection snapshot leaves the fourth channel alone', () => {
   const steps = clean(read('engine/device/passes/upscale.hpp')), pass = clean(read('engine/device/webgpu/scene-pass.cpp'));
   assert.match(steps, /Step\{Program::remember,[^;]*?Resource::before, rhi::Format::rgba16f, rhi::Blend::light\}/);
-  assert.match(clean(read('engine/device/webgpu/effects.hpp')), /program\.light = desc\.blend == light\b/);
-  assert.match(pass, /if \(program\.layer \|\| program\.light\)\s*colors\[i\]\.writeMask = ColorWriteMask::Red \| ColorWriteMask::Green \| ColorWriteMask::Blue;/);
+  assert.match(clean(read('engine/device/webgpu/effects.hpp')), /if \(desc\.blend == layer \|\| desc\.blend == light\)\s*first\.writes = Red \| Green \| Blue;/);
+  assert.match(pass, /\.writeMask = target\.writes\}/);
 });
 
 test('Off leaves the ordinary history to the view until another technique gave it up', () => {

@@ -324,7 +324,7 @@ test('Depth-only pages use the same transform and keep the original coverage pat
   assert.match(read('shaders/shadow-pages.slang'), /vsSolidPage\([^{}]+\{\s+return vertex\(v,id,pageVP\.matrix\)\.clip;/);
   const host = read('d3d12/transport.cpp');
   const listed = read('scene-programs.cpp');
-  assert.match(listed, /if \(pages && of\.traits\.solidPages && \(!of\.traits\.positions \|\| \(points && staged\(/);
+  assert.match(listed, /if \(casts && of\.traits\.solidPages && \(!of\.traits\.positions \|\| \(points && staged\(/);
   assert.match(listed, /case Look::depth:\s+case Look::solidPage:\s+return \{\};/);
   assert.match(host, /solidPageInputs = quality.shadowPages && !quality.materialMaps && !quality.skinning && !quality.computeBend &&\s+std::ranges::none_of\(scene.textures,[^;]*rgba16f; \}\) &&\s+std::ranges::all_of\(scene.vertices,[^;]*vertex.color.a >= 0;/);
   assert.match(host, /if \(!change.vertices.empty\(\) \|\| !change.textures.empty\(\)\)\s+solidPageInputs = false;/);

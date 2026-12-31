@@ -94,6 +94,10 @@ struct Traits {
     bool points = false;        // A file of its own for Version::points, for a sun without other shadows.
     bool solidPages = false;    // Solid surfaces have a program of their own for the shadow pages.
     bool positions = false;     // And it reads nothing but positions, in a file of its own.
+    bool inside = false;        // The depth goes first inside the pass of the camera, so its programs name the colours of
+                                // that pass and write none of them.
+    bool cutsOnce = false;      // With samples, a cut-out writes its depth together with its light.
+    bool wholeAir = false;      // One camera program for every kind of air, and a number says which. See parts().
 };
 struct Settings {
     const Quality& quality;

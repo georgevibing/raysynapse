@@ -29,7 +29,6 @@ export function observe(engine, mode, foreground, read = load) {
     // Keep depth, geometry and motion identical here, writing the nearest draw.
     replace('scene-programs.cpp', 'two({.blend = Blend::over}, {.blend = history ? Blend::bands : Blend::off});',
       'two({}, {.blend = history ? Blend::bands : Blend::off});');
-    replace('webgpu/scene-pass.cpp', 'if ((transparent || program.thin) && i == 0)', 'if (transparent && i == 0)');
     const tail = '        o.hdr.a=f16tof32(1024u+key%30720u);\n    }\n#endif\n    return o;';
     replace('shaders/transport.slang', tail, tail.replace('    return o;', '    o.hdr.a=float(i.id+1u);\n    return o;'));
   }

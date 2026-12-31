@@ -241,7 +241,6 @@ namespace {
 // it in the background and hands it over, or hands over nothing. `refused` says that the driver did not take it.
 RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, const Program& program,
                      std::function<void(RenderPipeline, bool refused, std::string_view why)> later = {}) {
-    const bool transparent = program.transparent;
     VertexAttribute attributes[] = {
         {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, position), .shaderLocation = 0},
         {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, normal), .shaderLocation = 1},
@@ -255,13 +254,12 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
 
     // Slang reserves the explicit TEXCOORD locations first: widths in 1 and 2, baked light in
     // 3 to 5, the number of the object in 6. The remaining members of Input follow position in the free locations.
-    const bool numbered = std::string_view(program.vs) == "vsScene";
     for (uint32_t i = 1, next = 1; i < std::size(attributes); ++i, ++next) {
-        if (program.thin && next == 1)
+        if (program.widths && next == 1)
             next = 3;
-        if (program.bakedLight && next == 3)
+        if (program.baked && next == 3)
             next = 6;
-        if (numbered && next == 6)
+        if (program.numbers && next == 6)
             next = 7;
         attributes[i].shaderLocation = next;
     }
@@ -275,82 +273,33 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
     const VertexAttribute number{.format = VertexFormat::Uint32, .offset = 0, .shaderLocation = 6};
     std::array<VertexBufferLayout, 4> streams{vertices}; // See ScenePass::Stream.
     size_t streamCount = 1;
-    if (numbered)
+    if (program.numbers)
         streams[streamCount++] = {.stepMode = VertexStepMode::Instance, .arrayStride = sizeof(uint32_t), .attributeCount = 1, .attributes = &number};
-    if (program.bakedLight)
+    if (program.baked)
         streams[streamCount++] = {.stepMode = VertexStepMode::Vertex, .arrayStride = sizeof(render::BakedLight),
                                   .attributeCount = std::size(light), .attributes = light};
-    if (program.thin)
+    if (program.widths)
         streams[streamCount++] = {.stepMode = VertexStepMode::Vertex, .arrayStride = sizeof(render::ThinFeature),
                                   .attributeCount = std::size(widths), .attributes = widths};
-    const bool post = program.fullscreen;
-    DepthStencilState depth{.format = DEPTH,
-                            .depthWriteEnabled = !transparent && !program.afterDepth,
-                            .depthCompare = program.reversed ? CompareFunction::GreaterEqual
-                                                             : CompareFunction::LessEqual};
-    if (program.countLayers) {
-        depth.depthWriteEnabled = false;
-        depth.depthCompare = CompareFunction::Always;
-    }
-    if (program.marks) {
+    const auto of = program.depth.value_or(Program::Depth{});
+    DepthStencilState depth{.format = DEPTH, .depthWriteEnabled = of.writes, .depthCompare = of.test};
+    if (of.marks) {
         depth.format = TextureFormat::Depth24PlusStencil8;
         depth.stencilFront = {.compare = CompareFunction::Always, .passOp = StencilOperation::Replace};
         depth.stencilBack = depth.stencilFront;
     }
-    const BlendState blend{
-        .color = {BlendOperation::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha},
-        .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
-    const BlendState layer{.color = blend.alpha, .alpha = blend.alpha};
-    const BlendState bands{
-        .color = {BlendOperation::Add, BlendFactor::One, BlendFactor::Zero},
-        .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
-    const BlendState addition{
-        .color = {BlendOperation::Add, BlendFactor::One, BlendFactor::One},
-        .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::Zero}};
-    const BlendState invalidate{.color = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::Zero},
-                                .alpha = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::One}};
-    const BlendState masks{.color = {BlendOperation::Max, BlendFactor::One, BlendFactor::One},
-                           .alpha = {BlendOperation::Max, BlendFactor::One, BlendFactor::One}};
-    const BlendState front{.color = {BlendOperation::Add, BlendFactor::One, BlendFactor::SrcAlpha},
-                           .alpha = {BlendOperation::Add, BlendFactor::Zero, BlendFactor::SrcAlpha}};
-    const BlendState sum{.color = {BlendOperation::Add, BlendFactor::One, BlendFactor::One},
-                         .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::One}};
     std::array<ColorTargetState, 8> colors{};
-    if (program.colors.size() > colors.size() || program.colors.size() > maxColorAttachments)
+    if (program.targets.size() > colors.size() || program.targets.size() > maxColorAttachments)
         throw std::invalid_argument("Too many color attachments");
-    for (size_t i = 0; i < program.colors.size(); ++i) {
-        colors[i].format = program.colors[i];
-        if (program.depthFirst) {
-            colors[i].writeMask = ColorWriteMask::None;
-            continue;
-        }
-        if (program.countLayers) {
-            colors[i].writeMask = i == 0 ? ColorWriteMask::Red : ColorWriteMask::None;
-            if (i == 0)
-                colors[i].blend = &addition;
-            continue;
-        }
-        if (program.through) {
-            colors[i].blend = i ? &sum : &front;
-            continue;
-        }
-        if ((transparent || program.thin) && i == 0)
-            colors[i].blend = program.layer || program.stack ? &layer : program.most ? &masks : &blend;
-        if (program.layer || program.light)
-            colors[i].writeMask = ColorWriteMask::Red | ColorWriteMask::Green | ColorWriteMask::Blue;
-        if (program.splitCoverage && i == 1)
-            colors[i].blend = &bands;
-        if (transparent && i == 1 && program.invalidateMotion)
-            colors[i].blend = &invalidate;
-        else if (transparent && program.upscaleBlend && i == 2)
-            colors[i].blend = &masks;
-        else if (transparent && i != 0)
-            colors[i].writeMask = ColorWriteMask::None;
+    for (size_t i = 0; i < program.targets.size(); ++i) {
+        const auto& target = program.targets[i];
+        colors[i] = {.format = target.format, .blend = target.mix ? &*target.mix : nullptr, .writeMask = target.writes};
     }
+    const bool meshless = !program.depth || program.collects;
     // Matches transport.slang. Specialize the existing blend pair without
     // changing shader packaging, the pipeline count or the draw loop.
     const ConstantEntry emitter{.key = "12", .value = 1.0};
-    const auto* constants = transparent && program.emitterPass ? &emitter : nullptr;
+    const auto* constants = program.emits ? &emitter : nullptr;
     std::array<ConstantEntry, 2> vertexConstants;
     size_t vertexConstantCount = 0;
     if (constants)
@@ -371,20 +320,20 @@ RenderPipeline build(const wgpu::Device& gpu, uint32_t maxColorAttachments, cons
                                  .entryPoint = std::string_view(program.ps),
                                  .constantCount = pixelCount,
                                  .constants = pixelCount ? pixel.data() : nullptr,
-                                 .targetCount = program.colors.size(),
-                                 .targets = program.colors.empty() ? nullptr : colors.data()};
+                                 .targetCount = program.targets.size(),
+                                 .targets = program.targets.empty() ? nullptr : colors.data()};
     RenderPipelineDescriptor desc{
         .layout = program.layout,
         .vertex = {.module = program.vertex,
                    .entryPoint = std::string_view(program.vs),
                    .constantCount = vertexConstantCount,
                    .constants = vertexConstantCount ? vertexConstants.data() : nullptr,
-                   .bufferCount = post || program.collects ? 0u : streamCount,
-                   .buffers = post || program.collects ? nullptr : streams.data()},
+                   .bufferCount = meshless ? 0u : streamCount,
+                   .buffers = meshless ? nullptr : streams.data()},
         .primitive = {.topology = program.strip ? PrimitiveTopology::TriangleStrip : PrimitiveTopology::TriangleList,
                       .frontFace = FrontFace::CCW,
-                      .cullMode = post || program.bothSides ? CullMode::None : CullMode::Back},
-        .depthStencil = post ? nullptr : &depth,
+                      .cullMode = !program.depth || program.bothSides ? CullMode::None : CullMode::Back},
+        .depthStencil = program.depth ? &depth : nullptr,
         .multisample = {.count = program.samples, .mask = program.mask},
         .fragment = program.fragment ? &fragment : nullptr}; // Depth alone without one.
     if (!later)
@@ -542,13 +491,13 @@ const Prepared* ScenePass::startCamera(const std::shared_ptr<Prepared::State>& o
     auto& held = *upscaleCameras;
     const auto& recipe = *original->recipe;
     const bool inlineCamera = held.depthCutouts && held.depthCutouts.Get() == recipe.fragment.Get();
-    if (recipe.samples != 1 || recipe.thin || (recipe.emitterPass && !recipe.transparent) ||
+    if (recipe.samples != 1 || recipe.widths ||
         (!recipe.camera() && !inlineCamera && recipe.ps != "psCutDepth"))
         return nullptr; // Shadows and a plain depth-only pass sample no biased maps.
     if (original->upscale) return original->upscale.get();
     if (!held.failure.empty() || !held.checks->failure.empty() || held.directory.empty()) return &held.unavailable;
     const auto source = recipe.fragment.Get();
-    auto& modules = held.modules[recipe.transparent ? 1 : 0];
+    auto& modules = held.modules[recipe.over ? 1 : 0];
     auto found = modules.find(source);
     if (found == modules.end()) {
         std::string name, text;
@@ -565,7 +514,7 @@ const Prepared* ScenePass::startCamera(const std::shared_ptr<Prepared::State>& o
             if (!urgent && (named->second.name.contains("coverage-") || named->second.name.contains("joint-ps") ||
                             named->second.name.starts_with("atmosphere-")))
                 return nullptr;
-            name = std::string(recipe.transparent ? "upscale-camera-blend-" : "upscale-camera-") + named->second.name;
+            name = std::string(recipe.over ? "upscale-camera-blend-" : "upscale-camera-") + named->second.name;
             try { text = shaderText(held.directory, name.c_str()); }
             catch (const std::runtime_error& failure) { held.failure = failure.what(); return &held.unavailable; }
         }
@@ -592,10 +541,9 @@ const Prepared* ScenePass::startCamera(const std::shared_ptr<Prepared::State>& o
     }
     auto biasedRecipe = recipe;
     biasedRecipe.fragment = found->second;
-    if (recipe.transparent) {
-        biasedRecipe.colors.push_back(TextureFormat::RG8Unorm);
-        biasedRecipe.upscaleBlend = true;
-        biasedRecipe.invalidateMotion = false; // Every layer keeps the underlying opaque motion.
+    if (recipe.over) {
+        biasedRecipe.targets[1] = {.format = HDR, .writes = ColorWriteMask::None}; // Every layer keeps the underlying opaque motion.
+        biasedRecipe.targets.push_back({TextureFormat::RG8Unorm, mixes::most});
     }
     const bool shortVersion = recipe.camera() && recipe.parts != ~0u &&
                               recipe.parts != (gpu::detail::PART_ALL | wholeAir);
@@ -662,7 +610,7 @@ void ScenePass::compileNow(const Prepared& program) const {
 
 Prepared ScenePass::pipeline(const Program& program, bool counted, const Prepared* after, bool begin) const {
     auto result = single(program, counted, after, begin);
-    if (!program.transparent && !program.fullscreen && !program.countLayers && !program.marks) {
+    if (!program.over && program.depth && !program.depth->marks && !program.counts()) {
         const auto vertex = std::ranges::find(twins, program.vertex.Get(), [](const Twin& twin) { return twin.plain.Get(); });
         const auto shape = std::ranges::find(twinLayouts, program.layout.Get(), [](const TwinLayout& twin) { return twin.plain.Get(); });
         if (vertex != twins.end() && shape != twinLayouts.end()) {
@@ -688,7 +636,7 @@ Prepared ScenePass::pipeline(const Program& program, bool counted, const Prepare
         }
     }
     if (upscaleCameras && !upscaleCameras->creating && upscaleCameras->prewarm && counted &&
-        program.samples == 1 && !program.fullscreen && !program.countLayers && !program.marks && result.state) {
+        program.samples == 1 && program.depth && !program.depth->marks && !program.counts() && result.state) {
         result.state->upscalePrewarm = true;
         trackUpscale(result.state);
     }
@@ -710,8 +658,7 @@ Prepared ScenePass::single(const Program& program, bool counted, const Prepared*
     // A short recipe first requested by FSR needs only its biased variant.
     // Keep the ordinary starter for an eventual off request, without compiling
     // that unused program now. Construction and the absent path are unchanged.
-    if (upscaleCamera && !upscaleCameras->creating && recipe->camera() && recipe->samples == 1 &&
-        !recipe->thin && (!recipe->emitterPass || recipe->transparent)) {
+    if (upscaleCamera && !upscaleCameras->creating && recipe->camera() && recipe->samples == 1 && !recipe->widths) {
         begin = false;
         counted = false;
     }
@@ -839,11 +786,9 @@ Sides ScenePass::spare(const Program& program, std::array<bool, 2> sides) const 
     return made;
 }
 
-Sides ScenePass::pipelines(const Program& program, bool blend, Counted counted, const Prepared* after) const {
-    auto each = program;
-    each.transparent = blend;
-    auto one = pipeline(each, counted[0], after, counted[0] || !onlyCounted);
-    auto both = pipeline(sided(std::move(each), true), counted[1], counted[0] ? &one : after, counted[1] || !onlyCounted);
+Sides ScenePass::pipelines(const Program& program, Counted counted, const Prepared* after) const {
+    auto one = pipeline(program, counted[0], after, counted[0] || !onlyCounted);
+    auto both = pipeline(sided(program, true), counted[1], counted[0] ? &one : after, counted[1] || !onlyCounted);
     return {std::move(one), std::move(both)};
 }
 

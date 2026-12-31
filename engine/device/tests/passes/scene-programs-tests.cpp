@@ -90,6 +90,29 @@ void depthDecidesWhatIsWritten() {
     require(find(all, Look::recordBehind, {0}) && !find(all, Look::record, {1}), "A record exists where its file does");
 }
 
+void depthCanGoFirstInsideTheCamera() {
+    Fixture f;
+    f.traits = {.packs = true, .solidPages = true, .inside = true, .cutsOnce = true, .wholeAir = true};
+    f.files = {"material-paint-solid.txt", "material-terrain_layers-solid.txt", "material-glow-scene-vs"};
+    f.quality.shaders.emplace_back(terrainLayersShader);
+    f.quality.weather = true;
+    auto all = f.list();
+    require(find(all, Look::whole)->pixel == "physical-" + std::string(detail::pageProgram(f.quality)) + "-ps", "One program knows every kind of air");
+    for (const auto look : {Look::depth, Look::cutDepth})
+        require(find(all, look)->state.targets == 2 && find(all, look)->state.colours[0].writes == pr::Channels::none &&
+                    find(all, look)->state.colours[1].writes == pr::Channels::none,
+                "A depth inside the camera pass names its colours and leaves them alone");
+    require(find(all, Look::depth, {0}) && !find(all, Look::cutDepth, {0}) && find(all, Look::behind, {0}), "A host shader that never discards needs no depth of its own");
+    require(!find(all, Look::depth, {1}), "A host shader without a note can discard");
+    require(!find(all, Look::depth, {2}) && !find(all, Look::behind, {2}), "Layered ground draws once");
+    f.quality.sceneSamples = 4;
+    require(find(f.list(), Look::depth) && !find(f.list(), Look::cutDepth), "With samples a cut-out draws once");
+    f.depth = false;
+    require(!find(f.list(), Look::depth, {0}) && !find(f.list(), Look::behind, {0}), "The note alone does not bring a depth");
+    f.quality.shadowPages = 0;
+    require(find(f.list(), Look::solidPage), "What keeps rain away is drawn like a page");
+}
+
 void blendedDrawsShareTheSamples() {
     Fixture f;
     f.quality.sceneSamples = 4;
@@ -190,6 +213,7 @@ int main() {
     try {
         namesFollowTheSettings();
         depthDecidesWhatIsWritten();
+        depthCanGoFirstInsideTheCamera();
         blendedDrawsShareTheSamples();
         optionsAddPrograms();
         aTableFindsWhatWasMade();

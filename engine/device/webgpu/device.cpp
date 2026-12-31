@@ -55,9 +55,11 @@ struct ForwardAdapter : MapScene {
         resources = group(frameLayout, {bind(0, frame), bind(1, instances), bind(2, wrap)});
         const auto vs = shader(shaderDirectory, "forward-vs"), ps = shader(shaderDirectory, "forward-ps");
         sceneLayout = pipelineLayout({frameLayout, materialLayout});
-        const Program program{sceneLayout, vs, ps, {OUTPUT}};
+        Program program{sceneLayout, vs, ps, {{OUTPUT}}};
         opaque = pipelines(program);
-        transparent = pipelines(program, true);
+        program.targets[0].mix = mixes::over;
+        program.depth->writes = false;
+        transparent = pipelines(program);
         bound = render::bindMaterials(scene);
         sceneViews = uploadScene(scene, bound);
         if (editable)

@@ -210,42 +210,51 @@ class Versions {
 };
 using render::MaterialMaps;
 
-// Empty color formats select a depth-only pass. A blended pass composites
-// into the first attachment and preserves all secondary attachments.
-// It owns its parts, because it may compile later or in another version.
+// How a program mixes what it draws with what a target holds.
+namespace mixes {
+using Op = wgpu::BlendOperation;
+using By = wgpu::BlendFactor;
+inline constexpr wgpu::BlendState over{{Op::Add, By::SrcAlpha, By::OneMinusSrcAlpha}, {Op::Add, By::One, By::OneMinusSrcAlpha}};
+inline constexpr wgpu::BlendState covered{{Op::Add, By::One, By::OneMinusSrcAlpha}, {Op::Add, By::One, By::OneMinusSrcAlpha}}; // Its light has its alpha already.
+inline constexpr wgpu::BlendState bands{{Op::Add, By::One, By::Zero}, {Op::Add, By::One, By::OneMinusSrcAlpha}};
+inline constexpr wgpu::BlendState forget{{Op::Add, By::Zero, By::Zero}, {Op::Add, By::Zero, By::One}};
+inline constexpr wgpu::BlendState count{{Op::Add, By::One, By::One}, {Op::Add, By::One, By::Zero}};
+inline constexpr wgpu::BlendState sum{{Op::Add, By::One, By::One}, {Op::Add, By::One, By::One}};
+inline constexpr wgpu::BlendState most{{Op::Max, By::One, By::One}, {Op::Max, By::One, By::One}};
+inline constexpr wgpu::BlendState through{{Op::Add, By::One, By::SrcAlpha}, {Op::Add, By::Zero, By::SrcAlpha}}; // Its alpha is what it leaves of both.
+} // namespace mixes
+
+// One render pipeline in the words of the browser. It owns its parts, because it may compile later or in another version.
 struct Program {
+    struct Target {
+        wgpu::TextureFormat format{};
+        std::optional<wgpu::BlendState> mix{};
+        wgpu::ColorWriteMask writes = wgpu::ColorWriteMask::All;
+    };
+    struct Depth {
+        wgpu::CompareFunction test = wgpu::CompareFunction::LessEqual;
+        bool writes = true;
+        bool marks = false; // Writes the stencil reference beside it, for passes/outline.hpp.
+    };
     wgpu::PipelineLayout layout;
-    wgpu::ShaderModule vertex, fragment;
-    std::vector<wgpu::TextureFormat> colors;
+    wgpu::ShaderModule vertex, fragment; // Without the second one only the depth is written.
+    std::vector<Target> targets;
     std::string vs = "vsMain", ps = "psMain";
-    bool fullscreen = false;
-    bool transparent = false, bothSides = false; // Set by ScenePass::pipelines and its kin.
-    bool invalidateMotion = false;
-    unsigned samples = 1;
-    bool reversed = false;
-    unsigned mask = ~0u;
-    bool countLayers = false;
-    bool emitterPass = false;
-    bool thin = false;
-    bool splitCoverage = false;
-    bool depthFirst = false; // Writes depth alone, in a pass with colour targets.
-    bool afterDepth = false; // Shades what depthFirst left in front. Writes no depth.
-    unsigned parts = ~0u;    // What a camera program holds: detail::CameraPart. All by default.
-    bool bakedLight = false; // Reads the Scene::baked stream, before the widths of thin draws.
-    bool marks = false;      // Writes the stencil reference beside its depth, for passes/outline.hpp.
-    bool collects = false;   // Finds its corners by itself. See ScenePass::Collected.
-    bool upscaleBlend = false; // Optional blended camera writes reactive/coverage in target 2.
-    bool layer = false;      // Of a blended one: its light is covered by its alpha already, and that of the target stays.
-    bool strip = false;      // Each corner after the third makes a triangle with the two before it.
-    bool most = false;       // Of a blended one: the larger number of each channel stays.
-    bool light = false;      // Replaces the colour alone. The alpha of the target stays.
-    bool stack = false;      // As `layer`, and the target adds up the alpha.
-    bool through = false;    // Of a blended one: its alpha is what it leaves of both, and a second target adds up.
-    bool behind = false;     // Compiles after the programs of the first picture. Whoever draws with it asks first whether it is there.
+    std::optional<Depth> depth = Depth{}; // None for a program that covers a target and reads no mesh.
+    bool numbers = false, baked = false, widths = false; // What it reads beside the vertices. See ScenePass::Stream.
+    bool strip = false;                                  // Each corner after the third makes a triangle with the two before it.
+    bool bothSides = false;                              // Set by ScenePass::pipelines and its kin.
+    unsigned samples = 1, mask = ~0u;
+    bool over = false;     // Goes over the picture. An upscaler gets its masks from it.
+    bool emits = false;    // Of such a one: its emission does not fade with its alpha.
+    bool collects = false; // Finds its corners by itself. See ScenePass::Collected.
+    bool behind = false;   // Compiles after the programs of the first picture. Whoever draws with it asks first whether it is there.
+    unsigned parts = ~0u;  // What a camera program holds: detail::CameraPart. All by default.
     // Whether it shades surfaces for the camera. The reflection pass records them for itself.
     [[nodiscard]] bool camera() const {
-        return ps == "psScene" && !countLayers && (parts == ~0u || !(parts & gpu::detail::PART_SURFACE));
+        return ps == "psScene" && !counts() && (parts == ~0u || !(parts & gpu::detail::PART_SURFACE));
     }
+    [[nodiscard]] bool counts() const { return depth && depth->test == wgpu::CompareFunction::Always; } // The layers over a pixel.
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);
@@ -385,7 +394,7 @@ class ScenePass {
     // Without `begin` it starts at Prepared::want().
     Prepared pipeline(const Program& program, bool counted = true, const Prepared* after = nullptr, bool begin = true) const;
     using Counted = std::array<bool, 2>; // One-sided and two-sided.
-    Sides pipelines(const Program& program, bool blend = false, Counted counted = {true, true}, const Prepared* after = nullptr) const;
+    Sides pipelines(const Program& program, Counted counted = {true, true}, const Prepared* after = nullptr) const;
     // Another version of a program that can already draw, for the given sides. compiling() leaves it out.
     Sides spare(const Program& program, std::array<bool, 2> sides) const;
     // Programs that start when a frame first asks for them with Prepared::want().

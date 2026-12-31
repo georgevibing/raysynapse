@@ -9,7 +9,7 @@ Names::Names(const Settings& settings) : of(settings) {
     light = q.bakedLight ? "baked-" : q.diffuseGrid && q.photometric && !of.traced && !q.indirectSurfaces ? "grid-" : "";
     physical = q.atmosphere ? "atmosphere-" : q.photometric ? "physical-" : "";
     pass = of.traced ? "ray" : q.shadowPages ? detail::pageProgram(q) : "scene";
-    camera.air = air(q);
+    camera.air = of.traits.wholeAir ? "" : air(q);
     camera.rays = of.rays && q.shadowPages && !q.directionalRefinement && !of.traced;
     plain = of.traits.shorter && !q.probeEnvironment && !q.indirectSurfaces && light.empty();
 }
@@ -107,6 +107,8 @@ State state(const Settings& of, Look look, Surface s, Version v) {
         return made;
     case Look::depth:
     case Look::cutDepth:
+        if (of.traits.inside)
+            two({.writes = Channels::none}, {.writes = Channels::none});
         return made;
     case Look::layers:
     case Look::cutLayers:
@@ -129,7 +131,7 @@ State state(const Settings& of, Look look, Surface s, Version v) {
         // Source-over order holds on each sample. With Quality::separateCoverage two programs share the samples.
         const bool halves = q.separateCoverage && s == Surface{} && look != Look::emitter;
         made.writesDepth = false;
-        made.emits = true;
+        made.emits = q.photometric;
         if (halves)
             made.mask = look == Look::coverage ? 0xau : 0x5u;
         two({.blend = Blend::over}, halves || look == Look::emitter ? Target{.blend = Blend::forget} : Target{.writes = Channels::none});
@@ -159,7 +161,8 @@ struct Host {
     bool moves = false;    // Has vertex programs of its own.
     bool clusters = false; // And those that read the clusters.
     bool lobes = false;    // Keeps the lobes of its materials.
-    bool depth = false;    // Has a depth that can be drawn first.
+    bool cuts = false;     // Has a depth of its own, through what it discards.
+    bool depth = false;    // Has a depth that can be drawn first: that one, or the stock one if it never discards.
 };
 } // namespace
 
@@ -200,8 +203,12 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
             add(Look::record, s);
         }
     };
-    const auto camera = [&](Surface s, bool after) {
+    const auto camera = [&](Surface s, bool after, const Host& host = {}) {
         add(Look::whole, s);
+        if (host.depth)
+            add(Look::depth, s);
+        if (host.cuts)
+            add(Look::cutDepth, s);
         if (after)
             add(Look::behind, s);
         add(Look::blended, s);
@@ -216,7 +223,8 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
     add(Look::whole, stock);
     if (of.depth) {
         add(Look::depth, stock);
-        add(Look::cutDepth, stock);
+        if (!of.traits.cutsOnce || q.sceneSamples == 1)
+            add(Look::cutDepth, stock);
         add(Look::behind, stock);
         if (of.traits.shorter && staged(names.pixel(Look::whole, stock, {.bare = true}))) {
             add(Look::whole, stock, {.bare = true});
@@ -245,7 +253,7 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
         add(Look::emitter, stock);
     if (casts)
         add(Look::page, stock);
-    if (pages && of.traits.solidPages && (!of.traits.positions || (points && staged(names.vertex(Look::solidPage, stock, Corners::list, false)))))
+    if (casts && of.traits.solidPages && (!of.traits.positions || (points && staged(names.vertex(Look::solidPage, stock, Corners::list, false)))))
         add(Look::solidPage, stock);
     if (of.marks)
         add(Look::marks, stock);
@@ -256,19 +264,17 @@ std::vector<Program> list(const Settings& of, const std::function<bool(const std
         hosts.push_back({.moves = staged(stem + "scene-vs"),
                          .clusters = staged((q.bakedLight ? "baked-" : "") + stem + "cluster-scene-vs"),
                          .lobes = q.lobes && staged(stem + "lobes-scene-ps"),
-                         .depth = staged(names.pixel(Look::cutDepth, own, {}))});
-        const auto& host = hosts.back();
+                         .cuts = staged(names.pixel(Look::cutDepth, own, {}))});
+        auto& host = hosts.back();
+        // Layered ground without a depth of its own draws once.
+        host.depth = host.cuts || (of.depth && names.host(own) != terrainLayersShader && staged(stem + "solid.txt"));
         add(Look::sun, own);
-        camera(own, host.depth);
+        camera(own, host.depth, host);
         if (names.plainBeside()) {
             add(Look::whole, own, {.plain = true});
             add(Look::blended, own, {.plain = true});
             if (host.depth)
                 add(Look::behind, own, {.plain = true});
-        }
-        if (host.depth) {
-            add(Look::depth, own);
-            add(Look::cutDepth, own);
         }
         if (pages)
             records(own, host.depth);

@@ -403,15 +403,20 @@ class EffectContext {
     [[nodiscard]] Kernel screen(const gpu::rhi::ScreenDesc& desc) {
         auto [made, shape] = layout(desc, desc.corners ? BOTH : FRAGMENT);
         const bool two = desc.second != gpu::rhi::Format::none;
-        std::vector formats{desc.target == gpu::rhi::Format::none ? wgpu::TextureFormat::Undefined : native(desc.target)};
-        if (two)
-            formats.push_back(native(desc.second));
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
-        Program program{shape, vs, ps, std::move(formats), desc.vertexEntry, desc.pixelEntry, true};
         using enum gpu::rhi::Blend;
-        program.transparent = desc.blend != none && desc.blend != light;
-        program.layer = desc.blend == layer, program.stack = desc.blend == stack;
-        program.most = desc.blend == most, program.light = desc.blend == light, program.through = desc.blend == through;
+        using enum wgpu::ColorWriteMask;
+        Program::Target first{.format = desc.target == gpu::rhi::Format::none ? wgpu::TextureFormat::Undefined : native(desc.target)};
+        if (desc.blend != none && desc.blend != light)
+            first.mix = desc.blend == layer || desc.blend == stack ? mixes::covered : desc.blend == most ? mixes::most
+                        : desc.blend == through ? mixes::through : mixes::over;
+        if (desc.blend == layer || desc.blend == light)
+            first.writes = Red | Green | Blue;
+        std::vector targets{first};
+        if (two) // Only `through` and a program without a blend write it whole.
+            targets.push_back({native(desc.second), desc.blend == through ? std::optional(mixes::sum) : std::nullopt,
+                               desc.blend == none || desc.blend == through ? All : desc.blend == light ? Red | Green | Blue : None});
+        Program program{shape, vs, ps, std::move(targets), desc.vertexEntry, desc.pixelEntry, std::nullopt};
         program.strip = desc.strip, program.behind = desc.behind;
         program.samples = desc.samples; // A target says whether its pass clears, so `clears` and `keeps` need nothing here.
         made.drawn = screens(program, desc.later);

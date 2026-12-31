@@ -36,15 +36,13 @@ function compile(name, flags) {
 
 test('only optional blended camera pipelines add max-combined masks and retain opaque motion', () => {
   const source = read('engine/device/webgpu/scene-pass.cpp');
-  const block = source.match(/if \(recipe\.transparent\) \{([\s\S]*?)\n    \}/)?.[1];
+  const block = source.match(/if \(recipe\.over\) \{([\s\S]*?)\n    \}/)?.[1];
   assert.ok(block, 'the mask attachment is conditional on the blended pipeline');
-  assert.match(block, /colors\.push_back\(TextureFormat::RG8Unorm\)/);
-  assert.match(block, /upscaleBlend = true/);
-  assert.match(block, /invalidateMotion = false/);
-  assert.match(source, /const BlendState masks\{\.color = \{BlendOperation::Max/);
-  assert.match(source, /transparent && program\.upscaleBlend && i == 2\)\s+colors\[i\]\.blend = &masks/);
-  assert.match(source, /else if \(transparent && i != 0\)\s+colors\[i\]\.writeMask = ColorWriteMask::None/);
-  assert.match(source, /held\.modules\[recipe\.transparent \? 1 : 0\]/, 'opaque and blend modules never share an output layout');
+  assert.match(block, /biasedRecipe\.targets\[1\] = \{\.format = HDR, \.writes = ColorWriteMask::None\};/);
+  assert.match(block, /biasedRecipe\.targets\.push_back\(\{TextureFormat::RG8Unorm, mixes::most\}\);/);
+  assert.match(read('engine/device/webgpu/scene-pass.hpp'), /constexpr wgpu::BlendState most\{\{Op::Max, By::One, By::One\}/);
+  assert.match(source, /colors\[i\] = \{\.format = target\.format, \.blend = target\.mix \? &\*target\.mix : nullptr, \.writeMask = target\.writes\};/);
+  assert.match(source, /held\.modules\[recipe\.over \? 1 : 0\]/, 'opaque and blend modules never share an output layout');
   assert.match(source, /pipeline\(biasedRecipe, false\)/);
   const staging = read('engine/device/compile.cmake');
   assert.match(staging, /entry STREQUAL "psScene" AND NOT "-DSCATTER=1" IN_LIST ARGN/);
