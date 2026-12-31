@@ -23,13 +23,6 @@ struct Program {
     bool lobed;
 };
 
-// The programs of one material that write its depth alone. Null where the pass that shades it has to write the depth.
-template<class Sides>
-struct DepthPrograms {
-    const Sides* whole = nullptr;
-    const Sides* cut = nullptr; // For a draw that tests its coverage.
-};
-
 // Whether depth can go ahead of colour. `program` says that the API has the programs for it.
 [[nodiscard]] constexpr bool separateDepth(bool program, bool inspect, bool jointFiltering) {
     return program && !inspect && !jointFiltering;
@@ -100,39 +93,6 @@ class Surfaces {
              std::size_t splitPrograms, detail::LobeRoute route, std::span<const std::uint8_t> behind)
         : camera(attempt), mesh(buffers), scene(source), programs(splitPrograms), lobes(route), seeing(behind) {}
 
-    // The depth of the draws that have a program for it, or only their marks in `ahead`. `programs(ids, program)` returns
-    // the DepthPrograms of a run, and `draw(ids, sides, program)` draws a part of it. Marks and draws follow one decision.
-    template<class Programs, class Draw>
-    void depth(Binding live, Draws ids, const auto& masked, std::vector<std::uint8_t>* ahead, Programs&& programsOf, Draw&& draw) const {
-        if (ahead && ahead->size() != scene.draws.size())
-            throw std::invalid_argument("Invalid depth receiver table");
-        const auto mark = [&](Draws part) {
-            for (auto id : part)
-                ahead->at(id) = 1;
-        };
-        runs(live, ids, false, [&](Draws run, Program program) {
-            const auto selectRange = [&](Draws part) {
-                const auto [whole, cut] = programsOf(part, program);
-                if (!whole && !cut)
-                    return;
-                detail::splitCoverage(part, masked, whole, std::optional(cut), [&](Draws batch, auto sides) {
-                    if (sides && ahead)
-                        mark(batch);
-                    else if (sides)
-                        draw(batch, *sides, program);
-                });
-            };
-            if (!program.lobed)
-                return selectRange(run);
-            detail::splitGlass(run, scene, [&](Draws part, bool glass) {
-                if (!glass)
-                    selectRange(part);
-                else if (ahead)
-                    mark(part); // No depth in either the reflection or camera pass.
-            });
-        });
-    }
-
     // The runs of a list whose depth goes ahead, with the glass of a lobed shader apart: emit(run, program, glass).
     template<class Emit>
     void parts(Binding live, Draws ids, Emit&& emit) const {
@@ -193,7 +153,7 @@ class Surfaces {
     // opens a target and calls back with its commands:
     //   open(target, emit, keeps)  one pass around `emit`. keeps() tells whether its depth has to stay for the camera
     //   enter(to, target)          the constants and the size of what follows
-    //   depth(to, ids, ahead)      see Surfaces::depth
+    //   depth(to, ids, ahead)      see scene::depth()
     //   draw(to, ids, how)
     //   sky(to)                    behind the mirrored view
     // Returns what the camera depth holds afterwards, or `none` where the capture left it alone.

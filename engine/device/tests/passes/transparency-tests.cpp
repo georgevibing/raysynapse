@@ -138,16 +138,12 @@ void materialPasses() {
     mx::Sequence queue;
     mx::Recording first(queue, view, {});
     mr::Surfaces pass(first, live.mesh, data.scene, 4, data.route, data.seeing);
-    std::vector<std::uint8_t> marks(7);
     std::vector<unsigned> draws;
-    const auto masked = [](unsigned id) { return id == 5; };
-    const unsigned solid = 10, cut = 20;
-    const auto choose = [&](auto, mr::Program program) {
-        return program.host < 0 ? mr::DepthPrograms<unsigned>{&solid, &cut} : mr::DepthPrograms<unsigned>{};
-    };
-    const auto depth = [&](auto batch, unsigned choice, mr::Program) {
-        for (auto id : batch)
-            draws.push_back(choice + id);
+    const auto parts = [&](const mr::Surfaces& of, const mr::Binding& with, std::span<const unsigned> list) {
+        of.parts(with, list, [&](auto batch, const mr::Program&, bool glass) {
+            for (auto id : batch)
+                draws.push_back(id + (glass ? 100 : 0));
+        });
     };
     const auto shade = [&](auto batch, mr::Program) { draws.insert(draws.end(), batch.begin(), batch.end()); };
     tx::Lists late;
@@ -158,37 +154,21 @@ void materialPasses() {
     auto bad = live;
     bad.images.depth = 19;
     reject("Geometry uses stale camera attachments", [&] {
-        pass.depth(bad, ids, masked, nullptr, choose, depth);
+        parts(pass, bad, ids);
     });
     bad = live;
     bad.mesh.indices = 17;
     reject("Missing, overlapping or stale material streams", [&] {
-        pass.depth(bad, ids, masked, nullptr, choose, depth);
+        parts(pass, bad, ids);
     });
     auto overlapping = live;
     overlapping.mesh.instances = overlapping.mesh.vertices;
     reject("Missing, overlapping or stale material streams", [&] {
-        mr::Surfaces(first, overlapping.mesh, data.scene, 4, data.route, data.seeing)
-            .depth(overlapping, ids, masked, nullptr, choose, depth);
+        parts(mr::Surfaces(first, overlapping.mesh, data.scene, 4, data.route, data.seeing), overlapping, ids);
     });
-    pass.depth(live, ids, masked, &marks, choose, depth);
-    require(draws.empty() && marks == std::vector<std::uint8_t>{1, 0, 1, 1, 0, 1, 0},
-            "Receiver discovery drew geometry or lost glass");
-    pass.depth(live, ids, masked, nullptr, choose, depth);
-    require(draws == std::vector<unsigned>{10, 25}, "Host refusal, cutoff or transmissive depth changed");
-    // One kind of program alone leaves the other draws to the pass that shades them, and says so.
-    for (const auto& [some, drawn, marked] : {std::tuple{mr::DepthPrograms<unsigned>{&solid, nullptr}, 10u, 0u},
-                                              std::tuple{mr::DepthPrograms<unsigned>{nullptr, &cut}, 25u, 5u}}) {
-        static constexpr unsigned pair[]{0, 5};
-        const auto only = [&](auto, mr::Program) { return some; };
-        draws.clear();
-        marks.assign(marks.size(), 0);
-        pass.depth(live, pair, masked, &marks, only, depth);
-        require(draws.empty() && marks[marked] && !marks[5 - marked], "A mark promises depth that no program writes");
-        pass.depth(live, pair, masked, nullptr, only, depth);
-        require(draws == std::vector<unsigned>{drawn}, "A draw used the depth program of another kind");
-    }
-    draws = {10, 25};
+    parts(pass, live, ids);
+    require(draws == std::vector<unsigned>{0, 103, 1, 4, 5, 6, 102}, "Glass must stay apart, because it has no depth that goes ahead");
+    draws.clear();
     static constexpr unsigned clear[]{0, 5};
     require(pass.covers(true, clear, clear, {}) && !pass.covers(true, ids, ids, {}) &&
                 !pass.covers(true, clear, {}, {}) && !pass.covers(true, clear, clear, clear) && !pass.covers(false, clear, clear, {}),
@@ -202,17 +182,17 @@ void materialPasses() {
     reject<std::logic_error>("Stale or out-of-order camera recording", [&] { (void)first.output(live.images, 99); });
     mx::Recording second(queue, view, {});
     reject<std::logic_error>("Stale or out-of-order camera recording", [&] {
-        pass.depth(live, ids, masked, nullptr, choose, depth);
+        parts(pass, live, ids);
     });
     mr::Surfaces retry(second, live.mesh, data.scene, 4, data.route, data.seeing);
     late.begin();
     draws.clear();
     (void)second.opaque(live.images, {}, true);
     // A tile renderer can write depth in the same pass as the color.
-    retry.depth(live, ids, masked, nullptr, choose, depth);
+    parts(retry, live, clear);
     reject("Missing, overlapping or stale material streams", [&] { retry.opaque(bad, ids, late, true, true, shade); });
     retry.opaque(live, ids, late, true, true, shade);
-    require(draws == std::vector<unsigned>{10, 25, 0, 4, 6} && late.glass == std::vector<unsigned>{3, 2} &&
+    require(draws == std::vector<unsigned>{0, 5, 0, 4, 6} && late.glass == std::vector<unsigned>{3, 2} &&
                 late.readers == std::vector<unsigned>{1} && late.skin == std::vector<unsigned>{5},
             "Repeated camera changed shader order or held a surface twice");
     reject<std::logic_error>("Opaque materials already recorded", [&] {
