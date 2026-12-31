@@ -63,7 +63,7 @@ export function observe(engine, mode, foreground, read = load) {
     replace(api + '/transport.cpp', 'namespace engine::gpu {', '#include "observe.hpp"\nnamespace engine::gpu {');
 
   const win = (a, b) => replace('d3d12/transport.cpp', a, b);
-  win('    d3d12::Context context;', '    d3d12::Context context;\n    d3d12::Resource observations, inputCopy' +
+  win('struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {', 'struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {\n    d3d12::Resource observations, inputCopy' +
       (foreground ? ', layerCopy;' : ';'));
   const into = '        const auto into = delivery.linear ? rs::Into::linear : rs::Into::display;';
   win(into, into + `
@@ -105,7 +105,7 @@ ${step}
 ${settled}`);
 
   const web = (a, b) => replace('webgpu/transport.cpp', a, b);
-  web('    passes::weather::AirVolume<webgpu::EffectContext> air;', '    wgpu::Buffer observations;\n    passes::weather::AirVolume<webgpu::EffectContext> air;');
+  web('struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext, webgpu::ClusterPass> {', 'struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext, webgpu::ClusterPass> {\n    wgpu::Buffer observations;');
   web('        camera.samples = quality.sceneSamples;',
       '        camera.samples = quality.sceneSamples;\n' +
       '        observations = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, ' + allocation + ');');

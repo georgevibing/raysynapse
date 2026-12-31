@@ -37,7 +37,7 @@ function(kit_check_fsr)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
     file(READ "${source}" code)
     kit_fsr_insert("namespace engine::gpu {" "#include \"fsr.hpp\"\nnamespace engine::gpu {")
-    kit_fsr_insert("d3d12::Context context;" "d3d12::Context context;\n    kit_fsr::Views references;")
+    kit_fsr_insert("struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {" "struct Pipeline::Impl : d3d12::Card, passes::EffectSet<d3d12::EffectContext> {\n    kit_fsr::Views references;")
     kit_fsr_insert("reverse = quality.reversedDepth;" [=[
         reverse = quality.reversedDepth;
         readableDepth |= quality.temporalScale != TemporalScale::off && quality.sceneSamples == 1;]=])
