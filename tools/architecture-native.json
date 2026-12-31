@@ -107,7 +107,7 @@
   },
   "engine/device/d3d12/geometry.cpp": {
     "Geometry::collect": "GetDesc Reset",
-    "Geometry::edit": "CopyBufferRegion*4 CreateShaderResourceView GetDesc*10 GetGPUVirtualAddress*3 GetResourceAllocationInfo ResourceBarrier",
+    "Geometry::edit": "CopyBufferRegion*4 CreateShaderResourceView GetDesc*8 GetGPUVirtualAddress*3 GetResourceAllocationInfo ResourceBarrier",
     "Geometry::lightViews": "GetDesc*2 GetGPUVirtualAddress*2",
     "Geometry::replacePlanned": "CreateShaderResourceView",
     "Geometry::upload": "CreateShaderResourceView GetGPUVirtualAddress*3",
