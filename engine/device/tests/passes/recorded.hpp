@@ -155,6 +155,7 @@ struct Recorded {
         unsigned samples = 1;                   // Likewise.
         bool clears = false;                    // Likewise.
         bool later = false, needed = false;
+        std::optional<rhi::CoverDesc> cover{}; // Of one that draws in a scene. Its slots and the samples of that are above.
     };
     struct Source {
         int id = 0;
@@ -195,6 +196,7 @@ struct Recorded {
     };
     struct SceneLayout {
         unsigned samples = 1;
+        bool reversed = false;
     };
     struct Backdrop {
         rhi::BackdropDesc desc;
@@ -207,10 +209,16 @@ struct Recorded {
             std::string program;
             bool over, reversed;
             int beside;
+            // Of one with a table: what that binds, the constants of its blocks, and its corners.
+            std::vector<int> reads{};
+            std::vector<std::vector<std::byte>> blocks{};
+            rhi::Vertices vertices{};
         };
         Recorded& gpu;
         unsigned samples = 1;
         std::vector<Draw> draws{};
+        int depth = 0;       // What the pass tests, as a source of the owner.
+        bool writes = false; // It writes that as well, so no draw can read it.
         void draw(const Backdrop& backdrop, bool reversed) {
             auto& card = *gpu.world;
             card.require(backdrop.samples == samples, "A backdrop was made for another scene");
@@ -220,6 +228,35 @@ struct Recorded {
                 card.use(item);
             }
             draws.push_back({backdrop.desc.pixel, backdrop.desc.over, reversed, backdrop.beside});
+        }
+        void draw(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Vertices vertices, bool reversed) {
+            auto& card = *gpu.world;
+            auto& table = tables.tables.at(index);
+            card.require(kernel.cover && kernel.samples == samples, "A program draws in a scene that it was not made for");
+            card.require(vertices.each && vertices.each % 3 == 0 && vertices.many, "A draw of nothing, or of a part of a triangle");
+            card.require(gpu.state(kernel) == rhi::Compiled::ready, "A program runs before it is ready");
+            card.require(table.slots == kernel.slots, "A draw used a table of another program");
+            Draw next{kernel.file, kernel.over, reversed, 0, table.bound, {}, vertices};
+            auto source = table.sources.begin();
+            for (const auto& slot : kernel.slots) {
+                if (!slot.resource())
+                    continue;
+                const auto& from = *source++;
+                if (from.id < 0) { // Its owner orders it.
+                    card.require(!writes || from.id != depth, "A draw reads the depth that its pass writes");
+                    continue;
+                }
+                auto& item = card.items.at(from.id);
+                card.require(item.alive, "A draw reads what is gone");
+                for (const auto& part : item.of(from.level))
+                    card.require(part.written && part.state == rhi::State::read && part.dirty.empty(), "A draw reads what nothing wrote or ordered before the pass");
+                if (slot.block)
+                    next.blocks.emplace_back(item.constants.begin() + std::ptrdiff_t(from.at),
+                                             item.constants.begin() + std::ptrdiff_t(from.at + std::min<std::uint64_t>(from.bytes, item.constants.size() - from.at)));
+                card.use(item);
+            }
+            table.used = card.frame;
+            draws.push_back(std::move(next));
         }
     };
 
@@ -512,6 +549,7 @@ struct Recorded {
         Work& step(const Kernel& kernel, const Tables& tables, unsigned index) {
             auto& table = tables.tables.at(index);
             world.require(open && !marking, "A program outside a scope or inside marks");
+            world.require(!kernel.cover, "A program of the scene outside of its pass");
             world.require(!kernel.later || kernel.needed || world.later.at(kernel.file) == rhi::Compiled::ready, "A program runs before it is ready");
             world.require(table.slots == kernel.slots, "A dispatch used a table of another kernel");
             world.require(table.constants.size() == kernel.constantBytes, "A dispatch without its constants");
@@ -600,6 +638,7 @@ struct Recorded {
     std::string fault(const Kernel& kernel) const { return state(kernel) == rhi::Compiled::refused ? "The driver refused " + kernel.file : std::string(); }
     Kernel screen(const rhi::ScreenDesc& desc) {
         world->require(desc.target != rhi::Format::none && desc.target != rhi::Format::depthStencil, "A program draws into a colour");
+        world->require(desc.blend != rhi::Blend::add && desc.blend != rhi::Blend::fade, "A program blends as only draws in the scene do");
         for (const auto& slot : desc.slots)
             world->require(slot.access != rhi::BindingAccess::store, "A program that draws stores nothing beside its target");
         auto made = kernel({.file = desc.pixel, .entry = desc.pixelEntry, .label = desc.label, .slots = desc.slots,
@@ -653,6 +692,20 @@ struct Recorded {
     Backdrop backdrop(const SceneLayout& scene, const rhi::BackdropDesc& desc, const Image* beside) {
         ++kernels;
         return {desc, scene.samples, beside ? beside->id : 0};
+    }
+    Kernel cover(const SceneLayout& scene, const rhi::CoverDesc& desc) {
+        using enum rhi::Blend;
+        for (const auto& slot : desc.slots) {
+            world->require(slot.resource() || slot.access == rhi::BindingAccess::sampler, "A draw in the scene takes its constants from a block");
+            world->require(slot.block || slot.access == rhi::BindingAccess::sample || slot.access == rhi::BindingAccess::storageRead ||
+                               slot.access == rhi::BindingAccess::sampler, "A program that draws stores nothing beside its target");
+        }
+        world->require(desc.blend == none || desc.blend == add || desc.blend == fade, "A draw in the scene replaces, adds or fades");
+        world->require(desc.moves || desc.blend != none, "A draw that replaces what is there says how it moves");
+        auto made = kernel({.file = desc.pixel, .entry = desc.pixelEntry, .label = desc.label, .slots = desc.slots, .later = desc.later,
+                            .apart = desc.apart});
+        made.cover = desc, made.samples = scene.samples, made.over = desc.blend != none;
+        return made;
     }
     // Graphics cards do not all clear a new buffer, so it holds nothing yet.
     Buffer buffer(const rhi::BufferDesc& desc) {

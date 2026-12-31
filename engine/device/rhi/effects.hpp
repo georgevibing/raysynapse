@@ -133,8 +133,9 @@ struct Copy {
 };
 
 // A program that draws a triangle over a rectangle of one target. It has no depth.
-// `over` takes straight alpha. `layer` takes light that its alpha covers already, and leaves the alpha of the target.
-enum class Blend : std::uint8_t { none, over, layer };
+// `over` takes straight alpha. `layer` takes light that its alpha covers already, and leaves the alpha of the target. The last
+// two leave it as well, for draws in the scene: light on top of what is there, or light and how much of what is there stays.
+enum class Blend : std::uint8_t { none, over, layer, add, fade };
 struct ScreenDesc {
     const char *vertex, *pixel; // Files.
     const char *vertexEntry, *pixelEntry, *label;
@@ -161,6 +162,25 @@ struct BackdropDesc {
     const char *vertex, *pixel; // Files.
     const char *vertexEntry, *pixelEntry, *label;
     bool over = false; // Blends over the colour that is there and leaves its motion. Otherwise it replaces both.
+};
+
+// A program with a table of its own that draws in the pass that the scene has open. It has the constants of the scene's camera
+// beside its table, and the air of the view where there is one. The numbers of its vertices say where they are.
+// Its points show by the depth that is there, and never write any: where nothing is, for a program that puts them on the far
+// plane, where something is, for the same program, or where nothing is nearer than they are.
+enum class Where : std::uint8_t { empty, covered, nearer };
+struct CoverDesc {
+    const char *vertex, *pixel; // Files.
+    const char *vertexEntry, *pixelEntry, *label;
+    std::span<const Slot> slots; // Both stages read them. Constants come in blocks.
+    Where where = Where::empty;
+    Blend blend = Blend::none; // Or `add` or `fade`.
+    bool moves = false; // Writes its motion as well, which the first blend always does. Otherwise the motion that is there stays.
+    bool later = false, apart = false; // As those of a kernel.
+};
+// How often such a program runs: three corners over everything, or a few for each of many small things.
+struct Vertices {
+    unsigned each = 3, many = 1;
 };
 
 // Tables that are made and freed together. The constants belong to a table and stay until they are written again.
@@ -441,6 +461,13 @@ concept EffectDevice =
         // can read one picture beside what they read. Null is none.
         { gpu.backdrop(layout, BackdropDesc{}, &image) } -> std::same_as<typename Gpu::Backdrop>;
         scene.draw(backdrop, true); // With a reversed depth.
+        // Programs with a table, which is filled and bound like that of a kernel. Such a draw opens no pass and orders nothing:
+        // what it reads rests in `read` before the pass opens, and may be the depth of a pass that only tests it. The targets,
+        // the viewport and what the scene's own programs read stay bound on Vulkan and in a browser, where the draw brings the
+        // second set alone. On Direct3D 12 it brings its root signature and heap, so whoever lends the pass binds all of the
+        // scene again after the last one, and before a backdrop. A program that needs no direction of depth is told false.
+        { gpu.cover(layout, CoverDesc{}) } -> std::same_as<typename Gpu::Kernel>;
+        scene.draw(kernel, tables, 0u, Vertices{}, true);
     };
 
 // Tables whose bindings can change from frame to frame, such as the depth image of a view. Every frame in flight has its

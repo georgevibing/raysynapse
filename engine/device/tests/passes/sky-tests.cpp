@@ -298,6 +298,78 @@ void farPlane() {
     scene.draw(over, false);
 }
 
+// The rules of draws in the scene that bring a table, which the adapters rely on.
+void inTheScene() {
+    using namespace engine::gpu;
+    using test::Recorded;
+    using enum rhi::BindingAccess;
+    static constexpr std::array maps{rhi::Slot{.number = 0, .access = uniform, .place = 2, .block = true}, rhi::Slot{1, sampler},
+                                     rhi::Slot{.number = 2, .access = sample, .place = 1}, rhi::Slot{.number = 3, .access = storageRead, .place = 3},
+                                     rhi::Slot{.number = 4, .access = sample, .place = 2, .texel = rhi::Texel::exact, .multisampled = true}};
+    static constexpr std::array fill{rhi::Slot{.number = 0, .access = store, .format = rhi::Format::rgba16f}, rhi::Slot{1, storageWrite}};
+    Recorded gpu;
+    const auto wanted = [&](rhi::Blend blend, bool moves) {
+        return rhi::CoverDesc{.vertex = "vs", .pixel = "sparks", .vertexEntry = "", .pixelEntry = "", .label = "Sparks", .slots = maps,
+                              .where = rhi::Where::nearer, .blend = blend, .moves = moves, .later = true, .apart = true};
+    };
+    auto sparks = gpu.cover({4, true}, wanted(rhi::Blend::add, false));
+    const auto make = gpu.kernel({.file = "make", .slots = fill});
+    auto block = gpu.block({8, "Constants"});
+    auto image = gpu.image({.size = {4, 4}, .format = rhi::Format::rgba16f});
+    auto places = gpu.buffer({.bytes = 64});
+    rhi::LiveTables<Recorded> tables, filled;
+    tables.create(gpu, 1, 1, maps, 0), filled.create(gpu, 1, 1, fill, 0);
+    const std::array<std::byte, 8> bytes{std::byte(7)};
+    const Recorded::Source depth{.id = -9, .texel = rhi::Texel::exact, .samples = 4};
+    const auto table = tables.bind(gpu, 0, 0, sparks, {}, std::array{gpu.write(block, bytes, false), gpu.source(image), gpu.source(places), depth});
+    Recorded::Scene scene{.gpu = gpu, .samples = 4, .depth = -9}, single{.gpu = gpu}, writing{.gpu = gpu, .samples = 4, .depth = -9, .writes = true};
+    const rhi::Vertices each{6, 20};
+    refused("a program that still compiles", [&] { scene.draw(sparks, tables.tables, table, each, false); }, "before it is ready");
+    gpu.world->later["sparks"] = rhi::Compiled::ready;
+    refused("what nothing made", [&] { scene.draw(sparks, tables.tables, table, each, false); }, "nothing wrote or ordered");
+    {
+        Recorded::Recorder recorder(gpu);
+        recorder.begin("Make sparks");
+        recorder.order(std::array{rhi::Change<Recorded>{.image = &image, .from = rhi::State::none, .to = rhi::State::write},
+                                  rhi::Change<Recorded>{.buffer = &places, .from = rhi::State::none, .to = rhi::State::write}});
+        recorder.dispatch(make, filled.tables, filled.bind(gpu, 0, 0, make, {}, std::array{gpu.source(image), gpu.source(places)}), {1, 1, 1});
+        refused("what still is written", [&] { scene.draw(sparks, tables.tables, table, each, false); }, "nothing wrote or ordered");
+        recorder.order(std::array{rhi::Change<Recorded>{.image = &image, .from = rhi::State::write, .to = rhi::State::read},
+                                  rhi::Change<Recorded>{.buffer = &places, .from = rhi::State::write, .to = rhi::State::read}});
+        refused("a draw of the scene in a scope", [&] { recorder.dispatch(sparks, tables.tables, table, {1, 1, 1}); }, "outside of its pass");
+        recorder.end();
+        recorder.done();
+    }
+    scene.draw(sparks, tables.tables, table, each, false);
+    check(scene.draws.size() == 1 && scene.draws[0].program == "sparks" && scene.draws[0].over && !scene.draws[0].reversed &&
+              scene.draws[0].reads == std::vector{block.current, image.id, places.id, -9} && scene.draws[0].blocks.size() == 1 &&
+              std::ranges::equal(scene.draws[0].blocks[0], bytes) && scene.draws[0].vertices.each == 6 && scene.draws[0].vertices.many == 20,
+          "a draw has its table and all its corners");
+    refused("another number of samples", [&] { single.draw(sparks, tables.tables, table, each, false); }, "not made for");
+    refused("a depth that the pass writes", [&] { writing.draw(sparks, tables.tables, table, each, false); }, "its pass writes");
+    refused("half of a triangle", [&] { scene.draw(sparks, tables.tables, table, {4, 1}, false); }, "part of a triangle");
+    refused("no triangle", [&] { scene.draw(sparks, tables.tables, table, {6, 0}, false); }, "draw of nothing");
+    refused("a dispatch in the scene", [&] { scene.draw(make, filled.tables, 0, {}, false); }, "not made for");
+    refused("a program that replaces and keeps the motion", [&] { (void)gpu.cover({}, wanted(rhi::Blend::none, false)); }, "says how it moves");
+    refused("a blend over alpha", [&] { (void)gpu.cover({}, wanted(rhi::Blend::over, true)); }, "replaces, adds or fades");
+    refused("a draw that stores", [&] {
+        auto wrong = wanted(rhi::Blend::add, false);
+        wrong.slots = fill;
+        (void)gpu.cover({}, wrong);
+    }, "stores nothing");
+    refused("the blend of the scene over a target", [&] {
+        (void)gpu.screen({.vertex = "vs", .pixel = "ps", .target = rhi::Format::rgba16f, .blend = rhi::Blend::add});
+    }, "only draws in the scene");
+    // The draw used the table and all that it binds, so they stay while the frame may be read.
+    refused("a table that the frame reads", [&] {
+        gpu.fill(tables.tables, table, sparks, std::array{gpu.source(block.parts[0]), gpu.source(image), gpu.source(places), depth});
+    }, "A table was replaced");
+    gpu.retire(std::move(image));
+    scene.draw(sparks, tables.tables, table, each, true); // This frame can still read it.
+    gpu.next();
+    refused("an image that the last frame gave up", [&] { scene.draw(sparks, tables.tables, table, each, false); }, "an earlier one gave up");
+}
+
 // One draw behind the scene, from a panorama or from the atmosphere that the scene has bound.
 void behindTheScene() {
     using namespace engine::gpu;
@@ -1095,6 +1167,7 @@ int main() {
         visibleSky();
         parallelCameras();
         farPlane();
+        inTheScene();
         behindTheScene();
         ownShapes();
         cubes();

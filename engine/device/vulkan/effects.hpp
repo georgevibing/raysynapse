@@ -106,6 +106,7 @@ class EffectContext {
         VkPipelineLayout layout;
         VkDescriptorSetLayout bindings;
         VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+        bool reversed = false; // Its depth.
     };
     struct Backdrop {
         SetLayout bindings;
@@ -114,7 +115,15 @@ class EffectContext {
         VkDescriptorSet beside{};
         Program program;
     };
-    // The open pass of the scene, with its set bound.
+    class Tables {
+        friend class EffectContext;
+        Pool pool;
+        Buffer constants;
+        VkDeviceSize stride = 0;
+        std::vector<VkDescriptorSet> sets;
+    };
+    // The open pass of the scene, with its set bound. The recorder orders dispatches and pixels. Where the first stage of a draw
+    // with a table reads what dispatches wrote, whoever opens the pass orders that before it.
     struct Scene {
         VkCommandBuffer cmd;
 
@@ -125,13 +134,11 @@ class EffectContext {
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, backdrop.layout, 1, 1, &backdrop.beside, 0, nullptr);
             vkCmdDraw(cmd, 3, 1, reversed ? 3 : 0, 0);
         }
-    };
-    class Tables {
-        friend class EffectContext;
-        Pool pool;
-        Buffer constants;
-        VkDeviceSize stride = 0;
-        std::vector<VkDescriptorSet> sets;
+        void draw(const Kernel& kernel, const Tables& tables, unsigned index, rhi::Vertices vertices, bool reversed) const {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.program);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, kernel.layout, 1, 1, &tables.sets[index], 0, nullptr);
+            vkCmdDraw(cmd, vertices.each, vertices.many, reversed ? 3 : 0, 0);
+        }
     };
 
     class Recorder {
@@ -565,6 +572,30 @@ class EffectContext {
                                           .subpass = alone ? 1u : 0u});
         return made;
     }
+    [[nodiscard]] Kernel cover(const SceneLayout& scene, const rhi::CoverDesc& desc) {
+        if (!context.features.independentBlend)
+            throw std::invalid_argument(std::string(desc.label) + " needs Vulkan independentBlend");
+        auto made = layout(rhi::KernelDesc{desc.vertex, desc.vertexEntry, desc.label, desc.slots},
+                           VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, scene.bindings);
+        const auto vs = load(desc.vertex), ps = load(desc.pixel);
+        made.program = graphics(context, {.pass = scene.pass,
+                                          .layout = made.layout,
+                                          .vs = vs,
+                                          .ps = ps,
+                                          .mesh = false,
+                                          .twoSided = true,
+                                          .depthWrite = false,
+                                          .dual = true,
+                                          .samples = scene.samples,
+                                          .compare = desc.where == rhi::Where::empty     ? VK_COMPARE_OP_EQUAL
+                                                     : desc.where == rhi::Where::covered ? VK_COMPARE_OP_NOT_EQUAL
+                                                     : scene.reversed                    ? VK_COMPARE_OP_GREATER_OR_EQUAL
+                                                                                         : VK_COMPARE_OP_LESS_OR_EQUAL,
+                                          .additive = desc.blend == rhi::Blend::add,
+                                          .cloud = desc.blend == rhi::Blend::fade,
+                                          .cloudMotion = desc.moves});
+        return made;
+    }
     [[nodiscard]] Buffer buffer(const rhi::BufferDesc& desc) {
         gpu::detail::requireBuffer(desc.bytes, context.properties.limits.maxStorageBufferRange, desc.label);
         const VkBufferUsageFlags use = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
@@ -765,7 +796,8 @@ class EffectContext {
         Pass pass;
     };
     [[nodiscard]] Module load(const char* file) const { return shader(context.device, directory / (std::string(file) + ".spv")); }
-    [[nodiscard]] Kernel layout(const auto& desc, VkShaderStageFlags stage) const {
+    // With `scene` the bindings are the second set, after that of the scene.
+    [[nodiscard]] Kernel layout(const auto& desc, VkShaderStageFlags stage, VkDescriptorSetLayout scene = {}) const {
         Kernel made;
         made.slots.assign(desc.slots.begin(), desc.slots.end());
         made.constantBytes = desc.constantBytes;
@@ -778,7 +810,7 @@ class EffectContext {
                 (slot.repeats ? made.repeating : made.sampler) = sampler(desc, slot.repeats, slot.across);
         }
         made.bindings = descriptorLayout(context.device, slots);
-        made.layout = pipelineLayout(context.device, {made.bindings});
+        made.layout = scene ? pipelineLayout(context.device, {scene, made.bindings}) : pipelineLayout(context.device, {made.bindings});
         return made;
     }
     [[nodiscard]] static VkExtent2D extent(const Image& image, unsigned level) {

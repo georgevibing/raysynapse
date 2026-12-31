@@ -130,26 +130,11 @@ class EffectContext {
     struct SceneLayout {
         ID3D12RootSignature* root;
         UINT samples = 1;
+        bool reversed = false; // Its depth.
     };
     struct Backdrop {
         Pipeline program;
         bool beside = false;
-    };
-    // The open pass of the scene, with its root signature bound. A picture beside it stands in the heap of the scene, where a
-    // material has its maps, so all other root arguments stay.
-    struct Scene {
-        List& list;
-        UINT direction, maps; // Root parameters.
-        D3D12_GPU_DESCRIPTOR_HANDLE beside{};
-
-        // SV_VertexID starts at 0 whatever the first vertex is, so a constant tells the direction of depth.
-        void draw(const Backdrop& backdrop, bool reversed) const {
-            if (backdrop.beside)
-                list.SetGraphicsRootDescriptorTable(maps, beside);
-            list.SetPipelineState(backdrop.program.Get());
-            list.SetGraphicsRoot32BitConstant(direction, reversed, 0);
-            list.DrawInstanced(3, 1, 0, 0);
-        }
     };
     class Tables {
       public:
@@ -160,7 +145,7 @@ class EffectContext {
             return *this;
         }
         ~Tables() {
-            if (heap)
+            if (width)
                 heap->give(first, count * width);
         }
 
@@ -182,6 +167,89 @@ class EffectContext {
         std::vector<D3D12_GPU_VIRTUAL_ADDRESS> addresses;
     };
 
+  private:
+    // What a list has bound for the programs of effects.
+    class Bound {
+      public:
+        // Returns the root parameter after those of the table.
+        template<bool draws>
+        UINT bind(List& list, const Heap& heap, const Kernel& kernel, const Tables& tables, UINT index) {
+            if (!root) {
+                ID3D12DescriptorHeap* heaps[] = {heap.views.get()};
+                list.SetDescriptorHeaps(1, heaps);
+            }
+            if (!holds(kernel) || drawing != draws) {
+                root = kernel.root.Get(), drawing = draws;
+                draws ? list.SetGraphicsRootSignature(root) : list.SetComputeRootSignature(root);
+            }
+            if (std::exchange(program, kernel.compiled()) != kernel.compiled())
+                list.SetPipelineState(program);
+            UINT parameter = 0;
+            if (kernel.words) {
+                const auto* words = &tables.constants[index * tables.words];
+                draws ? list.SetGraphicsRoot32BitConstants(parameter, kernel.words, words, 0)
+                      : list.SetComputeRoot32BitConstants(parameter, kernel.words, words, 0);
+                ++parameter;
+            }
+            if (kernel.views) {
+                const auto views = heap.views.gpu(tables.first + index * tables.width);
+                draws ? list.SetGraphicsRootDescriptorTable(parameter, views) : list.SetComputeRootDescriptorTable(parameter, views);
+                ++parameter;
+            }
+            const auto* address = tables.addresses.data() + std::size_t(index) * tables.roots;
+            for (const auto& slot : kernel.slots) {
+                if (!addressed(slot))
+                    continue;
+                if (slot.block)
+                    draws ? list.SetGraphicsRootConstantBufferView(parameter, *address) : list.SetComputeRootConstantBufferView(parameter, *address);
+                else if (slot.access == rhi::BindingAccess::storageRead)
+                    draws ? list.SetGraphicsRootShaderResourceView(parameter, *address) : list.SetComputeRootShaderResourceView(parameter, *address);
+                else
+                    draws ? list.SetGraphicsRootUnorderedAccessView(parameter, *address) : list.SetComputeRootUnorderedAccessView(parameter, *address);
+                ++parameter, ++address;
+            }
+            return parameter;
+        }
+        [[nodiscard]] bool holds(const Kernel& kernel) const { return root == kernel.root.Get(); }
+
+      private:
+        ID3D12RootSignature* root = nullptr;
+        ID3D12PipelineState* program = nullptr;
+        bool drawing = false; // The root signature is that of draws.
+    };
+
+  public:
+    // The open pass of the scene, with its root signature bound for backdrops. A picture beside one stands in the heap of the
+    // scene, where a material has its maps, so all other root arguments stay. Draws with a table need the address of the
+    // camera's constants instead, and that of the air of the view, or zero where it has none and no program reads it.
+    struct Scene {
+        List& list;
+        UINT direction, maps; // Root parameters.
+        D3D12_GPU_DESCRIPTOR_HANDLE beside{};
+        GpuAddress frame = 0, air = 0;
+        Bound bound{};
+
+        // SV_VertexID starts at 0 whatever the first vertex is, so a constant tells the direction of depth.
+        void draw(const Backdrop& backdrop, bool reversed) const {
+            if (backdrop.beside)
+                list.SetGraphicsRootDescriptorTable(maps, beside);
+            list.SetPipelineState(backdrop.program.Get());
+            list.SetGraphicsRoot32BitConstant(direction, reversed, 0);
+            list.DrawInstanced(3, 1, 0, 0);
+        }
+        void draw(const Kernel& kernel, const Tables& tables, UINT index, rhi::Vertices vertices, bool reversed) {
+            const bool fresh = !bound.holds(kernel);
+            const UINT own = bound.bind<true>(list, *tables.heap, kernel, tables, index);
+            if (fresh) {
+                list.SetGraphicsRootConstantBufferView(own, frame);
+                list.SetGraphicsRootShaderResourceView(own + 2, air ? air : frame);
+                list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            }
+            list.SetGraphicsRoot32BitConstant(own + 1, reversed, 0);
+            list.DrawInstanced(vertices.each, vertices.many, 0, 0);
+        }
+    };
+
     class Recorder {
       public:
         // Sets its own descriptor heap and root signatures. The caller sets its own again afterwards.
@@ -197,7 +265,7 @@ class EffectContext {
         void zero(const Buffer&) {}
         void begin(const char* label) {
             pass.emplace(list, label);
-            forget();
+            bound = {};
         }
         void part(const char* name) { named.next(name); }
         void order(std::span<const rhi::Change<EffectContext>> changes) {
@@ -300,11 +368,11 @@ class EffectContext {
             flush();
         }
         void dispatch(const Kernel& kernel, const Tables& tables, UINT index, rhi::Groups groups) {
-            bind<false>(kernel, tables, index);
+            bound.bind<false>(list, heap, kernel, tables, index);
             list.Dispatch(groups.x, groups.y, groups.z);
         }
         void dispatch(const Kernel& kernel, const Tables& tables, UINT index, const Source& counts, UINT64 offset) {
-            bind<false>(kernel, tables, index);
+            bound.bind<false>(list, heap, kernel, tables, index);
             list.ExecuteIndirect(effects.counted.Get(), 1, counts.resource.Get(), counts.offset + offset, nullptr, 0);
         }
         void draw(const Kernel& kernel, const Tables& tables, UINT index, const Target& target, const rhi::Area& area) {
@@ -321,7 +389,7 @@ class EffectContext {
                 list.ClearRenderTargetView(views[0], zeros, 0, nullptr);
             place(area);
             list.OMSetRenderTargets(target.second.ptr ? 2 : 1, views.data(), FALSE, nullptr);
-            bind<true>(kernel, tables, index);
+            bound.bind<true>(list, heap, kernel, tables, index);
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             list.DrawInstanced(3, 1, 0, 0);
             if (target.own) {
@@ -347,7 +415,7 @@ class EffectContext {
         void marked(const Image& image) {
             move(*image.resource.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READABLE);
             flush();
-            forget(); // The scene bound its own.
+            bound = {}; // The scene bound its own.
         }
         void end() {
             named.end();
@@ -355,49 +423,11 @@ class EffectContext {
         }
 
       private:
-        void forget() { root = nullptr, program = nullptr; }
         void place(const rhi::Area& area) {
             const D3D12_VIEWPORT view{float(area.left), float(area.top), float(area.width), float(area.height), 0, 1};
             const D3D12_RECT cut{LONG(area.left), LONG(area.top), LONG(area.left + area.width), LONG(area.top + area.height)};
             list.RSSetViewports(1, &view);
             list.RSSetScissorRects(1, &cut);
-        }
-        template<bool draws>
-        void bind(const Kernel& kernel, const Tables& tables, UINT index) {
-            if (!root) {
-                ID3D12DescriptorHeap* heaps[] = {heap.views.get()};
-                list.SetDescriptorHeaps(1, heaps);
-            }
-            if (root != kernel.root.Get() || drawing != draws) {
-                root = kernel.root.Get(), drawing = draws;
-                draws ? list.SetGraphicsRootSignature(root) : list.SetComputeRootSignature(root);
-            }
-            if (std::exchange(program, kernel.compiled()) != kernel.compiled())
-                list.SetPipelineState(program);
-            UINT parameter = 0;
-            if (kernel.words) {
-                const auto* words = &tables.constants[index * tables.words];
-                draws ? list.SetGraphicsRoot32BitConstants(parameter, kernel.words, words, 0)
-                      : list.SetComputeRoot32BitConstants(parameter, kernel.words, words, 0);
-                ++parameter;
-            }
-            if (kernel.views) {
-                const auto views = heap.views.gpu(tables.first + index * tables.width);
-                draws ? list.SetGraphicsRootDescriptorTable(parameter, views) : list.SetComputeRootDescriptorTable(parameter, views);
-                ++parameter;
-            }
-            const auto* address = tables.addresses.data() + std::size_t(index) * tables.roots;
-            for (const auto& slot : kernel.slots) {
-                if (!addressed(slot))
-                    continue;
-                if (slot.block)
-                    draws ? list.SetGraphicsRootConstantBufferView(parameter, *address) : list.SetComputeRootConstantBufferView(parameter, *address);
-                else if (slot.access == rhi::BindingAccess::storageRead)
-                    draws ? list.SetGraphicsRootShaderResourceView(parameter, *address) : list.SetComputeRootShaderResourceView(parameter, *address);
-                else
-                    draws ? list.SetGraphicsRootUnorderedAccessView(parameter, *address) : list.SetComputeRootUnorderedAccessView(parameter, *address);
-                ++parameter, ++address;
-            }
         }
         void move(const Image& image, UINT level, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
             for (UINT layer = 0; layer < image.layers; ++layer)
@@ -428,9 +458,7 @@ class EffectContext {
         UINT count = 0;
         std::optional<TimedPass> pass;
         MarkedPart named{list};
-        ID3D12RootSignature* root = nullptr;
-        ID3D12PipelineState* program = nullptr;
-        bool drawing = false; // The root signature is that of draws.
+        Bound bound;
     };
 
     EffectContext(Context& owner, std::filesystem::path shaders)
@@ -460,23 +488,12 @@ class EffectContext {
     [[nodiscard]] Kernel kernel(const rhi::KernelDesc& desc) {
         auto made = layout(desc);
         if (desc.later && desc.apart) {
-            made.apart = std::make_shared<Kernel::Apart>();
-            compiler.add([to = made.apart, root = made.root, device = context.gpu, file = directory / (std::string(desc.file) + ".dxil"),
-                          name = std::string(desc.file)] {
-                try {
-                    const Shader code(file);
-                    D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
-                    compute.pRootSignature = root.Get();
-                    compute.CS = code.code();
-                    HRESULT result = device->GetDeviceRemovedReason(); // A lost device ends the rest at once.
-                    if (SUCCEEDED(result))
-                        result = device->CreateComputePipelineState(&compute, IID_PPV_ARGS(&to->made));
-                    if (FAILED(result))
-                        to->fault = std::format("{}: 0x{:08X}", name, unsigned(result));
-                } catch (const std::exception& error) {
-                    to->fault = error.what();
-                }
-                to->done = true;
+            apart(made, desc.file, [root = made.root, file = directory / (std::string(desc.file) + ".dxil")](ID3D12Device& device, Pipeline& to) {
+                const Shader code(file);
+                D3D12_COMPUTE_PIPELINE_STATE_DESC compute{};
+                compute.pRootSignature = root.Get();
+                compute.CS = code.code();
+                return device.CreateComputePipelineState(&compute, IID_PPV_ARGS(&to));
             });
             return made;
         }
@@ -564,6 +581,45 @@ class EffectContext {
         desc.SampleDesc.Count = scene.samples;
         desc.RasterizerState.MultisampleEnable = scene.samples > 1;
         return {build(context, desc), beside != nullptr};
+    }
+    [[nodiscard]] Kernel cover(const SceneLayout& scene, const rhi::CoverDesc& desc) {
+        auto made = layout(rhi::KernelDesc{desc.vertex, desc.vertexEntry, desc.label, desc.slots}, true);
+        const auto file = [&](const char* name) { return directory / (std::string(name) + ".dxil"); };
+        const auto describe = [root = made.root, vertex = file(desc.vertex), pixel = file(desc.pixel), samples = scene.samples,
+                               reversed = scene.reversed, where = desc.where, blend = desc.blend, moves = desc.moves](auto&& make) {
+            const Shader vs(vertex), ps(pixel);
+            auto drawn = graphics(root.Get(), vs, ps.code(), true, true);
+            drawn.NumRenderTargets = 2;
+            drawn.RTVFormats[0] = drawn.RTVFormats[1] = HDR_FORMAT;
+            if (blend != rhi::Blend::none) { // Light on top. What is there counts whole or by the alpha of the program.
+                drawn.BlendState.IndependentBlendEnable = TRUE;
+                auto& over = drawn.BlendState.RenderTarget[0];
+                over.BlendEnable = TRUE;
+                over.SrcBlend = over.DestBlendAlpha = D3D12_BLEND_ONE;
+                over.DestBlend = blend == rhi::Blend::add ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_ALPHA;
+                over.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                over.BlendOp = over.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+                if (!moves)
+                    drawn.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
+            }
+            drawn.DepthStencilState.DepthEnable = TRUE;
+            drawn.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+            drawn.DepthStencilState.DepthFunc = where == rhi::Where::empty     ? D3D12_COMPARISON_FUNC_EQUAL
+                                                : where == rhi::Where::covered ? D3D12_COMPARISON_FUNC_NOT_EQUAL
+                                                : reversed                     ? D3D12_COMPARISON_FUNC_GREATER_EQUAL
+                                                                               : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+            drawn.DSVFormat = DEPTH_FORMAT;
+            drawn.SampleDesc.Count = samples;
+            drawn.RasterizerState.MultisampleEnable = samples > 1;
+            return make(drawn);
+        };
+        if (desc.later && desc.apart)
+            apart(made, desc.pixel, [describe](ID3D12Device& device, Pipeline& to) {
+                return describe([&](const auto& drawn) { return device.CreateGraphicsPipelineState(&drawn, IID_PPV_ARGS(&to)); });
+            });
+        else
+            made.program = describe([&](const auto& drawn) { return build(context, drawn); });
+        return made;
     }
     // Puts a picture where a heap of the scene has the maps of a material: three and six for its lobes.
     static constexpr UINT MAPS = 9;
@@ -688,10 +744,9 @@ class EffectContext {
         made.constants.resize(std::size_t(budget.tables) * made.words);
         made.addresses.resize(std::size_t(budget.tables) * made.roots);
         made.count = budget.tables;
-        if (made.width) {
+        if (made.width)
             made.first = heap->take(budget.tables * made.width);
-            made.heap = heap;
-        }
+        made.heap = heap;
         return made;
     }
     void fill(Tables& tables, UINT index, const Kernel& kernel, std::span<const Source> sources) {
@@ -759,6 +814,22 @@ class EffectContext {
         return staging.take(bytes, finished(), [&](UINT64 room) {
             return context.buffer(room, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD, L"What a frame loads");
         }).Get();
+    }
+    // One thread makes these programs. The device serves all.
+    void apart(Kernel& kernel, const char* name, auto make) {
+        kernel.apart = std::make_shared<Kernel::Apart>();
+        compiler.add([to = kernel.apart, device = context.gpu, name = std::string(name), make = std::move(make)] {
+            try {
+                HRESULT result = device->GetDeviceRemovedReason(); // A lost device ends the rest at once.
+                if (SUCCEEDED(result))
+                    result = make(*device.Get(), to->made);
+                if (FAILED(result))
+                    to->fault = std::format("{}: 0x{:08X}", name, unsigned(result));
+            } catch (const std::exception& error) {
+                to->fault = error.what();
+            }
+            to->done = true;
+        });
     }
     [[nodiscard]] auto finished() const {
         return [this](UINT64 serial) { return context.finished(serial); };
@@ -845,21 +916,22 @@ class EffectContext {
         UINT words;
         rhi::Edge edge;
         rhi::Filter filter;
+        bool scene; // Draws in its pass, with its constants, the direction of its depth and its air behind the table.
         ComPtr<ID3D12RootSignature> root;
     };
-    [[nodiscard]] Kernel layout(const auto& desc) {
-        Kernel made{.root = shape(desc), .slots{desc.slots.begin(), desc.slots.end()}, .words = desc.constantBytes / 4};
+    [[nodiscard]] Kernel layout(const auto& desc, bool scene = false) {
+        Kernel made{.root = shape(desc, scene), .slots{desc.slots.begin(), desc.slots.end()}, .words = desc.constantBytes / 4};
         for (const auto& slot : desc.slots)
             made.views += viewed(slot.access), made.buffers += addressed(slot);
         return made;
     }
-    ComPtr<ID3D12RootSignature> shape(const auto& desc) {
+    ComPtr<ID3D12RootSignature> shape(const auto& desc, bool scene) {
         using enum rhi::BindingAccess;
-        Shape next{.words = desc.constantBytes / 4, .edge = desc.edge, .filter = desc.filter};
+        Shape next{.words = desc.constantBytes / 4, .edge = desc.edge, .filter = desc.filter, .scene = scene};
         for (const auto& slot : desc.slots) // Without what the programs alone depend on.
             next.slots.push_back({.number = 0, .access = slot.access, .place = slot.place, .space = slot.space, .compare = slot.compare, .block = slot.block, .repeats = slot.repeats, .across = slot.across});
         for (const auto& known : shapes)
-            if (known.slots == next.slots && known.words == next.words && known.edge == next.edge && known.filter == next.filter)
+            if (known.slots == next.slots && known.words == next.words && known.edge == next.edge && known.filter == next.filter && known.scene == scene)
                 return known.root;
         // One range for each image, because a program may skip numbers.
         std::vector<D3D12_DESCRIPTOR_RANGE> views;
@@ -897,6 +969,13 @@ class EffectContext {
             table.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
             table.DescriptorTable = {UINT(views.size()), views.data()};
             parameters.push_back(table);
+        }
+        if (scene) {
+            buffers.push_back(descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0));
+            constants.Constants = {1, 0, 1};
+            buffers.push_back(constants);
+            buffers.push_back(descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 8));
+            buffers.back().Descriptor.RegisterSpace = 1;
         }
         parameters.insert(parameters.end(), buffers.begin(), buffers.end());
         next.root = signature(*context.gpu.Get(), parameters, samplers);

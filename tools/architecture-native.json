@@ -1,4 +1,12 @@
 {
+  "engine/device/d3d12/adaptive-resolve.hpp": {
+    "AdaptiveResolve::create": "CheckFeatureSupport",
+    "AdaptiveResolve::prepare": "CreateShaderResourceView",
+    "AdaptiveResolve::release": "Reset*2",
+    "AdaptiveResolve::revisit": "Dispatch*3 GetGPUVirtualAddress SetComputeRootConstantBufferView SetComputeRootDescriptorTable*2 SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState*3",
+    "AdaptiveResolve::show": "DrawInstanced GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
+    "AdaptiveResolve::written": "ResourceBarrier"
+  },
   "engine/device/d3d12/air.hpp": {
     "AirVolume::address": "GetGPUVirtualAddress",
     "AirVolume::begin": "CopyBufferRegion GetDesc Reset",
@@ -107,8 +115,8 @@
     "SceneRecorder::table": "SetGraphicsRootDescriptorTable"
   },
   "engine/device/d3d12/effects.hpp": {
+    "EffectContext::Bound::bind": "SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetGraphicsRootUnorderedAccessView SetPipelineState",
     "EffectContext::Marks::number": "OMSetStencilRef",
-    "EffectContext::Recorder::bind": "SetComputeRoot32BitConstants SetComputeRootConstantBufferView SetComputeRootDescriptorTable SetComputeRootShaderResourceView SetComputeRootSignature SetComputeRootUnorderedAccessView SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetGraphicsRootUnorderedAccessView SetPipelineState",
     "EffectContext::Recorder::copy": "CopyBufferRegion*2 CopyTextureRegion*2 GetDesc",
     "EffectContext::Recorder::dispatch": "Dispatch ExecuteIndirect",
     "EffectContext::Recorder::draw": "ClearRenderTargetView CreateRenderTargetView DrawInstanced GetDesc IASetPrimitiveTopology OMSetRenderTargets",
@@ -117,9 +125,11 @@
     "EffectContext::Recorder::mark": "ClearDepthStencilView CreateDepthStencilView GetDesc OMSetRenderTargets",
     "EffectContext::Recorder::patch": "CopyBufferRegion*2",
     "EffectContext::Recorder::place": "RSSetScissorRects RSSetViewports",
-    "EffectContext::Scene::draw": "DrawInstanced SetGraphicsRoot32BitConstant SetGraphicsRootDescriptorTable SetPipelineState",
+    "EffectContext::Scene::draw": "DrawInstanced*2 IASetPrimitiveTopology SetGraphicsRoot32BitConstant*2 SetGraphicsRootConstantBufferView SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetPipelineState",
+    "EffectContext::apart": "GetDeviceRemovedReason",
+    "EffectContext::cover": "CreateGraphicsPipelineState",
     "EffectContext::fill": "GetGPUVirtualAddress",
-    "EffectContext::kernel": "CreateComputePipelineState GetDeviceRemovedReason",
+    "EffectContext::kernel": "CreateComputePipelineState",
     "EffectContext::load": "CopyBufferRegion Reset*3",
     "EffectContext::read": "CreateShaderResourceView*2 GetDesc*2",
     "EffectContext::show": "CreateShaderResourceView*2",
@@ -504,7 +514,7 @@
     "EffectContext::Recorder::open": "vkCmdBeginRenderPass vkCmdSetScissor vkCmdSetViewport",
     "EffectContext::Recorder::patch": "vkCmdCopyBuffer vkCmdPipelineBarrier",
     "EffectContext::Recorder::zero": "vkCmdClearColorImage vkCmdFillBuffer vkCmdPipelineBarrier*3",
-    "EffectContext::Scene::draw": "vkCmdBindDescriptorSets vkCmdBindPipeline vkCmdDraw",
+    "EffectContext::Scene::draw": "vkCmdBindDescriptorSets*2 vkCmdBindPipeline*2 vkCmdDraw*2",
     "EffectContext::comparison": "ref.vkCreateSampler",
     "EffectContext::image": "ref.vkCreateImageView*2",
     "EffectContext::marking": "ref.vkCreateRenderPass",
@@ -851,9 +861,10 @@
     "EffectContext::Recorder::marked": "End",
     "EffectContext::Recorder::patch": "CopyBufferToBuffer",
     "EffectContext::Recorder::place": "SetScissorRect SetViewport",
-    "EffectContext::Scene::draw": "Draw SetBindGroup SetPipeline",
+    "EffectContext::Scene::draw": "Draw*2 SetBindGroup*2 SetPipeline*2",
     "EffectContext::backdrop": "CreateBindGroup CreateBindGroupLayout CreatePipelineLayout CreateRenderPipeline",
     "EffectContext::constants": "GetQueue WriteBuffer",
+    "EffectContext::cover": "CreateRenderPipeline CreateRenderPipelineAsync",
     "EffectContext::fill": "CreateBindGroup",
     "EffectContext::image": "CreateTexture CreateView*3",
     "EffectContext::kernel": "CreateComputePipeline CreateComputePipelineAsync",
@@ -1095,13 +1106,5 @@
     "WeatherPass::shade": "DispatchWorkgroups End SetBindGroup SetPipeline WriteBuffer",
     "WeatherPass::share": "CopyBufferToBuffer*2 WriteBuffer*3",
     "WeatherPass::shelter": "CreateTexture CreateView DispatchWorkgroups End*2 SetBindGroup SetPipeline*3 WriteBuffer*2"
-  },
-  "engine/device/d3d12/adaptive-resolve.hpp": {
-    "AdaptiveResolve::create": "CheckFeatureSupport",
-    "AdaptiveResolve::prepare": "CreateShaderResourceView",
-    "AdaptiveResolve::release": "Reset*2",
-    "AdaptiveResolve::revisit": "Dispatch*3 GetGPUVirtualAddress SetComputeRootConstantBufferView SetComputeRootDescriptorTable*2 SetComputeRootSignature SetComputeRootUnorderedAccessView SetPipelineState*3",
-    "AdaptiveResolve::show": "DrawInstanced GetGPUVirtualAddress IASetPrimitiveTopology OMSetRenderTargets SetDescriptorHeaps SetGraphicsRoot32BitConstants SetGraphicsRootDescriptorTable SetGraphicsRootShaderResourceView SetGraphicsRootSignature SetPipelineState",
-    "AdaptiveResolve::written": "ResourceBarrier"
   }
 }

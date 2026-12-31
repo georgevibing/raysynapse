@@ -46,7 +46,18 @@ class EffectContext {
         // The browser fills it later, and may do so after the kernel is gone.
         struct Program {
             wgpu::ComputePipeline made;
+            wgpu::RenderPipeline draws; // Of one that draws in the scene.
             std::string fault;
+
+            // The browser calls what this returns when it has compiled one of them, or says why not.
+            template<class Pipeline>
+            [[nodiscard]] static auto arrives(std::shared_ptr<Program> to, const char* label, Pipeline Program::* place) {
+                return [to = std::move(to), name = std::string(label), place](wgpu::CreatePipelineAsyncStatus, Pipeline done, wgpu::StringView why) {
+                    (*to).*place = std::move(done);
+                    if (!((*to).*place))
+                        to->fault = name + ": " + std::string(std::string_view(why));
+                };
+            }
         };
         wgpu::BindGroupLayout bindings;
         std::shared_ptr<Program> program;
@@ -139,10 +150,18 @@ class EffectContext {
     struct SceneLayout {
         wgpu::BindGroupLayout bindings;
         unsigned samples = 1;
+        bool reversed = false; // Its depth.
     };
     struct Backdrop {
         wgpu::BindGroup beside;
         wgpu::RenderPipeline program;
+    };
+    class Tables {
+        friend class EffectContext;
+        Buffer constants;
+        std::vector<std::byte> sent; // The constants that the buffer holds.
+        std::vector<bool> known;     // Whether it holds any.
+        std::vector<wgpu::BindGroup> groups;
     };
     // The open pass of the scene, with its first group bound. Later draws bind their own maps again.
     struct Scene {
@@ -155,13 +174,11 @@ class EffectContext {
                 pass.SetBindGroup(1, backdrop.beside);
             pass.Draw(3, 1, reversed ? 3 : 0);
         }
-    };
-    class Tables {
-        friend class EffectContext;
-        Buffer constants;
-        std::vector<std::byte> sent; // The constants that the buffer holds.
-        std::vector<bool> known;     // Whether it holds any.
-        std::vector<wgpu::BindGroup> groups;
+        void draw(const Kernel& kernel, const Tables& tables, unsigned index, gpu::rhi::Vertices vertices, bool reversed) const {
+            pass.SetPipeline(kernel.program->draws);
+            pass.SetBindGroup(1, tables.groups[index]);
+            pass.Draw(vertices.each, vertices.many, reversed ? 3 : 0);
+        }
     };
 
     class Recorder {
@@ -323,20 +340,14 @@ class EffectContext {
             made.program->made = device.CreateComputePipeline(&program);
             return std::move(made);
         }
-        device.CreateComputePipelineAsync(&program, wgpu::CallbackMode::AllowSpontaneous,
-                                          [to = made.program, name = std::string(desc.label)](
-                                              wgpu::CreatePipelineAsyncStatus, wgpu::ComputePipeline done, wgpu::StringView why) {
-                                              to->made = std::move(done);
-                                              if (!to->made)
-                                                  to->fault = name + ": " + std::string(std::string_view(why));
-                                          });
+        device.CreateComputePipelineAsync(&program, wgpu::CallbackMode::AllowSpontaneous, Kernel::Program::arrives(made.program, desc.label, &Kernel::Program::made));
         return std::move(made);
     }
     [[nodiscard]] static gpu::rhi::Compiled state(const Kernel& kernel) {
         using enum gpu::rhi::Compiled;
         if (!kernel.program)
             return !kernel.later || kernel.drawn.ready() ? ready : kernel.drawn.refused() ? refused : coming;
-        return kernel.program->made ? ready : kernel.program->fault.empty() ? coming : refused;
+        return kernel.program->made || kernel.program->draws ? ready : kernel.program->fault.empty() ? coming : refused;
     }
     [[nodiscard]] static std::string fault(const Kernel& kernel) { return kernel.program ? kernel.program->fault : kernel.drawn.fault(); }
     [[nodiscard]] Kernel screen(const gpu::rhi::ScreenDesc& desc) {
@@ -432,6 +443,43 @@ class EffectContext {
                                             .fragment = &fragment};
         made.program = device.CreateRenderPipeline(&desc);
         return made;
+    }
+    [[nodiscard]] Kernel cover(const SceneLayout& scene, const gpu::rhi::CoverDesc& desc) {
+        using namespace wgpu;
+        using gpu::rhi::Blend, gpu::rhi::Where;
+        auto [made, shape] = layout(gpu::rhi::KernelDesc{desc.vertex, desc.vertexEntry, desc.label, desc.slots},
+                                    ShaderStage::Vertex | ShaderStage::Fragment, scene.bindings);
+        std::array<ColorTargetState, 2> colors{};
+        colors[0].format = colors[1].format = HDR;
+        // Light on top. What is there counts whole or by the alpha of the program.
+        const BlendState blend{.color = {.srcFactor = BlendFactor::One, .dstFactor = desc.blend == Blend::add ? BlendFactor::One : BlendFactor::SrcAlpha},
+                               .alpha = {.srcFactor = BlendFactor::Zero, .dstFactor = BlendFactor::One}};
+        if (desc.blend != Blend::none) {
+            colors[0].blend = &blend;
+            if (!desc.moves)
+                colors[1].writeMask = ColorWriteMask::None;
+        }
+        const FragmentState fragment{.module = modules(desc.pixel), .entryPoint = desc.pixelEntry, .targetCount = colors.size(),
+                                     .targets = colors.data()};
+        const DepthStencilState depth{.format = DEPTH,
+                                      .depthWriteEnabled = false,
+                                      .depthCompare = desc.where == Where::empty     ? CompareFunction::Equal
+                                                      : desc.where == Where::covered ? CompareFunction::NotEqual
+                                                      : scene.reversed               ? CompareFunction::GreaterEqual
+                                                                                     : CompareFunction::LessEqual};
+        const RenderPipelineDescriptor program{.label = desc.label,
+                                               .layout = shape,
+                                               .vertex = {.module = modules(desc.vertex), .entryPoint = desc.vertexEntry},
+                                               .primitive = {.topology = PrimitiveTopology::TriangleList},
+                                               .depthStencil = &depth,
+                                               .multisample = {.count = scene.samples},
+                                               .fragment = &fragment};
+        made.program = std::make_shared<Kernel::Program>();
+        if (desc.later)
+            device.CreateRenderPipelineAsync(&program, CallbackMode::AllowSpontaneous, Kernel::Program::arrives(made.program, desc.label, &Kernel::Program::draws));
+        else
+            made.program->draws = device.CreateRenderPipeline(&program);
+        return std::move(made);
     }
     [[nodiscard]] Buffer buffer(const gpu::rhi::BufferDesc& desc) {
         if (desc.returned) {
@@ -600,7 +648,9 @@ class EffectContext {
                 visit(back);
     }
     std::vector<std::shared_ptr<Return>> returns;
-    [[nodiscard]] std::pair<Kernel, wgpu::PipelineLayout> layout(const auto& desc, wgpu::ShaderStage stage) const {
+    // With `scene` the bindings are the second group, after that of the scene.
+    [[nodiscard]] std::pair<Kernel, wgpu::PipelineLayout> layout(const auto& desc, wgpu::ShaderStage stage,
+                                                                 const wgpu::BindGroupLayout& scene = {}) const {
         using namespace wgpu;
         using enum gpu::rhi::BindingAccess;
         Kernel made;
@@ -637,7 +687,8 @@ class EffectContext {
         }
         const BindGroupLayoutDescriptor shape{.label = desc.label, .entryCount = entries.size(), .entries = entries.data()};
         made.bindings = device.CreateBindGroupLayout(&shape);
-        const PipelineLayoutDescriptor whole{.bindGroupLayoutCount = 1, .bindGroupLayouts = &made.bindings};
+        const std::array groups{scene, made.bindings};
+        const PipelineLayoutDescriptor whole{.bindGroupLayoutCount = scene ? 2u : 1u, .bindGroupLayouts = scene ? groups.data() : &groups[1]};
         auto pipeline = device.CreatePipelineLayout(&whole);
         return {std::move(made), std::move(pipeline)};
     }
