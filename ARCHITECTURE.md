@@ -241,7 +241,7 @@ Work in this order. A `Device` draws after the third step. Compare the [picture 
 1. **Its own ground.** A folder in [engine/device](engine/device) with the device, memory, queue, frames in flight and window. Name it in `backends` in [architecture.mjs](tools/architecture.mjs), and give each file a place in the [native groups](tools/architecture-groups.json).
 2. **An `EffectContext`.** All shared effects then work.
 3. **A `SceneRecorder`**, and the answers that [forward-device.hpp](engine/device/passes/forward-device.hpp) asks for at its top.
-4. **Objects from the lists.** The [programs of the scene](engine/device/passes/scene-programs.hpp) with the `Traits` of this API, their [layouts](engine/device/passes/scene-table.hpp) and the [images of a view](engine/device/passes/view-images.hpp).
+4. **Objects from the lists.** The [programs of the scene](engine/device/passes/scene-programs.hpp) with the `Traits` of this API from a header like [scene-traits.hpp](engine/device/vulkan/scene-traits.hpp), so that a test lists its programs too, their [layouts](engine/device/passes/scene-table.hpp) and the [images of a view](engine/device/passes/view-images.hpp).
 5. **A `SceneView`**, and one for shadows in the shape `DrawsPages` of [page-steps.hpp](engine/device/passes/page-steps.hpp).
 6. **A name in the [order of the steps](engine/device/passes/frame-order.hpp).** Add it to the rules that hold for some APIs alone.
 7. **`encodeView`.** Plan the view. Fill the four parts of a `Body` and call `frame::record`, then fill a `Screen` and call `output::picture`, and send the commands. Start without `own`.

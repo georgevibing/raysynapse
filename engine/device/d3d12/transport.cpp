@@ -32,6 +32,7 @@
 #include "draws.hpp"
 #include "pipeline.hpp"
 #include "scene-programs.hpp"
+#include "scene-traits.hpp"
 #include "rays.hpp"
 #include "diffuse.hpp"
 #include "slot.hpp"
@@ -272,8 +273,7 @@ struct TransportStates : SceneRoot, ScenePrograms {
         // Files say whether a build has the shorter programs, and those of the experiment for light points.
         ScenePrograms::create(ctx, dir, mesh,
                               {.quality = quality,
-                               .traits = {.shorter = true, .litVertices = true, .layerVertices = true, .matches = true,
-                                          .points = passes::programs::Points::file, .solidPages = true, .positions = true, .thinScaled = true},
+                               .traits = sceneTraits,
                                .depth = pages && !quality.directionalRefinement, .traced = trace, .rays = quality.rayShadows && ctx.raytracing, .thin = hasThin, .clusters = withClusters, .marks = marks});
         if (!quality.field.enabled()) {
             detailed = quality.temporalScale != TemporalScale::off || (physical && quality.upscale);

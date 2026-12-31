@@ -66,6 +66,7 @@ set(device "${prefix}/include/engine/device")
 foreach(private IN ITEMS rhi graph passes tests
                          d3d12/effects.hpp webgpu/effects.hpp vulkan/effects.hpp
                          d3d12/draws.hpp webgpu/draws.hpp vulkan/draws.hpp d3d12/scene-view.hpp webgpu/scene-view.hpp vulkan/scene-view.hpp d3d12/page-view.hpp webgpu/page-view.hpp d3d12/scene-programs.hpp webgpu/scene-programs.hpp vulkan/scene-programs.hpp
+                         d3d12/scene-traits.hpp webgpu/scene-traits.hpp vulkan/scene-traits.hpp
                          d3d12/cull.hpp vulkan/cull.hpp vulkan/field.hpp vulkan/output.hpp
                          vulkan/skins.hpp d3d12/field.hpp webgpu/field-copies.hpp webgpu/submission-check.hpp webgpu/depth-shaders.hpp
                          d3d12/scatter.hpp webgpu/scatter.hpp d3d12/lobes.hpp vulkan/lobes.hpp

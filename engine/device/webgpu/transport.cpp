@@ -33,6 +33,7 @@
 #include "submission-check.hpp"
 #include "next-window.hpp"
 #include "scene-programs.hpp"
+#include "scene-traits.hpp"
 #include "../passes/frame-steps.hpp"
 #include "../passes/picture-steps.hpp"
 #include "../passes/scene-steps.hpp"
@@ -1526,7 +1527,7 @@ struct Pipeline::Impl final : MapScene, passes::EffectSet<webgpu::EffectContext,
         const auto listed = [&](unsigned samples) {
             auto own = quality;
             own.sceneSamples = samples;
-            return pr::list({.quality = own, .traits = {.packs = true, .solidPages = true, .inside = true, .cutsOnce = true, .wholeAir = true, .thinScaled = true},
+            return pr::list({.quality = own, .traits = webgpu::sceneTraits,
                                  .depth = ahead,
                                  .thin = widths != nullptr, .clusters = clusterStore.has_value(), .marks = quality.outlineSamples != 0},
                                 [&](const std::string& name) { return std::filesystem::exists(shaderDirectory / (name.ends_with(".txt") ? name : name + ".wgsl")); });

@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
+#include "../../d3d12/scene-traits.hpp"
 #include "../../passes/scene-programs.hpp"
 #include "../../transport.hpp"
+#include "../../vulkan/scene-traits.hpp"
+#include "../../webgpu/scene-traits.hpp"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <iostream>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 using namespace engine::gpu;
@@ -320,6 +325,106 @@ void anAdapterHasItsOwnPrograms() {
     f.traits.thinScaled = true;
     require(find(f.list(), Look::thin, {}, scaled), "The trait brings it");
 }
+
+// What the build stages for each API, with two host shaders. "paint" never discards, and "bent" discards, moves its vertices and
+// keeps lobes. Only Direct3D 12 has shorter programs as files.
+struct Api {
+    const char* name;
+    pr::Traits traits;
+    std::set<std::string> files;
+};
+const std::vector<Api>& apis() {
+    static const std::set<std::string> noted{"material-paint-solid.txt", "material-bent-scene-vs", "material-bent-lobes-scene-ps"};
+    static const std::vector<Api> all{
+        {"Direct3D 12", d3d12::sceneTraits,
+         {"material-paint-cut-depth-ps", "material-bent-scene-vs", "material-bent-lobes-scene-ps", "surface-ps", "material-paint-surface-ps",
+          "material-bent-surface-ps", "bare-physical-center-pages-ps", "bare-grid-physical-center-pages-ps"}},
+        {"Vulkan", vk::sceneTraits(true), [] { auto files = noted; files.insert({"material-paint-cut-depth-ps", "material-bent-cut-depth-ps"}); return files; }()},
+        {"A browser", engine::webgpu::sceneTraits, noted}};
+    return all;
+}
+std::vector<pr::Program> list(const Api& api, const Quality& quality) {
+    return pr::list({.quality = quality, .traits = api.traits, .depth = true}, [&](const std::string& name) { return api.files.contains(name); });
+}
+
+// A view gets the shortest program that can draw it: the one with all that the view asks for, or else with as much of that as
+// there is. A longer one gives the same picture and takes more time, so no picture shows a mistake here. These rows do.
+void aViewGetsTheShortestProgram() {
+    struct Row {
+        std::size_t api;
+        bool probes; // Quality::diffuseGrid.
+        Look look;
+        pr::Surface surface;
+        pr::Version asked;
+        const char* file;
+        bool whole = true; // Nothing is left out of the file.
+    };
+    constexpr pr::Surface stock{}, paint{0}, bent{1}, coat{-1, pr::Lobes::separate}, bentCoat{1, pr::Lobes::separate}, packedCoat{-1, pr::Lobes::packed};
+    // What a view of Direct3D 12 asks for when only the sun casts a shadow, and nothing is reflected or both.
+    constexpr pr::Version sun{.bare = true}, still{.plain = true}, both{.bare = true, .plain = true}, points{.points = true};
+    const std::vector<Row> rows{
+        {0, false, Look::whole, stock, both, "bare-physical-center-pages-ps"},
+        {0, false, Look::behind, stock, both, "bare-physical-center-pages-ps"},
+        {0, false, Look::whole, stock, sun, "bare-physical-center-pages-ps"},
+        {0, false, Look::whole, stock, still, "physical-center-pages-ps"},
+        {0, false, Look::blended, stock, both, "physical-center-pages-ps"},
+        {0, false, Look::whole, paint, both, "plain-material-paint-center-pages-ps"},
+        {0, false, Look::behind, paint, both, "plain-material-paint-center-pages-ps"},
+        {0, false, Look::blended, paint, both, "plain-material-paint-center-pages-ps"},
+        {0, false, Look::whole, paint, sun, "material-paint-center-pages-ps"},
+        {0, false, Look::whole, coat, both, "lobes-center-pages-ps"},
+        {0, false, Look::whole, bentCoat, both, "material-bent-lobes-center-pages-ps"},
+        {0, false, Look::record, stock, both, "surface-ps"},
+        {0, false, Look::recordBehind, paint, both, "material-paint-surface-ps"},
+        {0, true, Look::whole, stock, both, "bare-grid-physical-center-pages-ps"},
+        {0, true, Look::whole, paint, both, "grid-material-paint-center-pages-ps"},
+        {1, true, Look::whole, stock, points, "grid-physical-center-pages-ps", false},
+        {1, true, Look::whole, bent, points, "grid-material-bent-center-pages-ps", false},
+        {1, true, Look::whole, packedCoat, points, "grid-lobes-packed-center-pages-ps", false},
+        {1, true, Look::blended, stock, points, "grid-physical-center-pages-ps"},
+        {1, false, Look::whole, stock, points, "physical-center-pages-ps"},
+        {2, false, Look::whole, stock, {}, "physical-center-pages-ps"},
+        {2, true, Look::behind, paint, {}, "grid-material-paint-center-pages-ps"},
+        {2, true, Look::whole, packedCoat, {}, "grid-lobes-packed-center-pages-ps"}};
+    Quality quality{.photometric = true, .shadowPages = 4, .shaders = {"paint", "bent"}, .lobes = true, .screenReflections = true};
+    std::string other;
+    for (const auto& row : rows) {
+        quality.diffuseGrid = row.probes;
+        const auto& api = apis().at(row.api);
+        pr::Table<const pr::Program*> table(quality.shaders.size());
+        const auto all = list(api, quality);
+        for (const auto& one : all)
+            table.at(one) = &one;
+        const auto* const chosen = table.pick(row.look, row.surface, row.asked);
+        const auto drawn = !chosen ? std::string("nothing") : (*chosen)->pixel;
+        const bool whole = !chosen || ((*chosen)->parts & detail::PART_PROBES);
+        if (drawn != row.file || whole != row.whole)
+            other += std::string("\n") + api.name + " draws " + std::string(rhi::name(row.look)) + " with " + (whole ? "all of " : "a part of ") + drawn + " instead of " + row.file;
+    }
+    if (!other.empty())
+        throw std::runtime_error("A view gets another program" + other);
+}
+
+// Each program costs time, before the first picture or at its first draw, and memory afterwards. So more of them is a decision,
+// and these numbers say it.
+void noProgramComesUnnoticed() {
+    struct Scene {
+        const char* name;
+        Quality quality;
+        std::array<std::size_t, 3> programs; // By API. A program for one side counts once.
+    };
+    const std::vector<Scene> scenes{
+        {"a lit scene with shadow pages", {.photometric = true, .shadowPages = 4}, {10, 7, 9}},
+        {"host shaders with reflections", {.photometric = true, .shadowPages = 4, .shaders = {"paint", "bent"}, .screenReflections = true}, {33, 21, 21}},
+        {"lobes and light points", {.photometric = true, .shadowPages = 4, .shaders = {"paint", "bent"}, .lobes = true, .screenReflections = true, .diffuseGrid = true}, {36, 42, 35}}};
+    std::string other;
+    for (const auto& scene : scenes)
+        for (std::size_t i = 0; i < apis().size(); ++i)
+            if (const auto count = list(apis()[i], scene.quality).size(); count != scene.programs[i])
+                other += std::string("\n") + apis()[i].name + " lists " + std::to_string(count) + " programs instead of " + std::to_string(scene.programs[i]) + " for " + scene.name;
+    if (!other.empty())
+        throw std::runtime_error("The number of programs has changed" + other);
+}
 } // namespace
 
 int main() {
@@ -331,6 +436,8 @@ int main() {
         optionsAddPrograms();
         aTableFindsWhatWasMade();
         anAdapterHasItsOwnPrograms();
+        aViewGetsTheShortestProgram();
+        noProgramComesUnnoticed();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

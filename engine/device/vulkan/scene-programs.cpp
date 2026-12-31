@@ -4,6 +4,7 @@
 #include "geometry.hpp"
 #include "lobes.hpp"
 #include "pictures.hpp"
+#include "scene-traits.hpp"
 #include "terrain.hpp"
 #include <unordered_map>
 
@@ -12,12 +13,7 @@ namespace pr = passes::programs;
 using pr::Corners;
 
 std::vector<pr::Program> sceneProgramList(const Context& context, const std::filesystem::path& shaders, pr::Settings settings) {
-    settings.traits = {.packs = true,
-                       .points = pr::Points::parts,
-                       .setsDepth = true,
-                       .holes = true,
-                       .lobedEmitters = true,
-                       .splitBlend = !context.features.independentBlend};
+    settings.traits = sceneTraits(context.features.independentBlend);
     return pr::list(settings, [&](const std::string& name) { return std::filesystem::exists(shaders / (name.ends_with(".txt") ? name : name + ".spv")); });
 }
 
