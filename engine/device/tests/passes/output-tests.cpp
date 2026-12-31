@@ -30,6 +30,43 @@ void rejects(Test test) {
     throw std::runtime_error("Invalid output plan accepted");
 }
 
+// A browser compiles in the background. Until a program is ready, nothing may run it.
+void programsLater() {
+    constexpr std::array slots{rhi::Slot{.number = 1, .access = rhi::BindingAccess::storageWrite}};
+    Recorded gpu;
+    const auto now = gpu.kernel({.file = "now", .entry = "main", .label = "Now", .slots = slots}),
+               later = gpu.kernel({.file = "later", .entry = "main", .label = "Later", .slots = slots, .later = true});
+    const auto drawn = gpu.screen({.vertex = "vs", .pixel = "ps", .target = rhi::Format::rg8, .later = true});
+    const auto image = gpu.image({{64, 32}, rhi::Format::rg8, "Drawn", 1, true});
+    const auto numbers = gpu.buffer({64, "Numbers"});
+    auto tables = gpu.tables({1, slots}), none = gpu.tables({1, {}});
+    gpu.fill(tables, 0, now, std::array{gpu.source(numbers)});
+    gpu.fill(none, 0, drawn, {});
+    const auto runs = [&](bool draws, const Recorded::Kernel& program) {
+        Recorded::Recorder recorder(gpu);
+        recorder.begin("Later");
+        recorder.order(std::array{rhi::Change<Recorded>{.buffer = &numbers, .from = rhi::State::none, .to = rhi::State::write}});
+        bool ran = true;
+        try {
+            if (draws)
+                recorder.draw(program, none, 0, gpu.target(image), {0, 0, 64, 32});
+            else
+                recorder.dispatch(program, tables, 0, {1, 1});
+        } catch (const std::logic_error&) {
+            ran = false;
+        }
+        recorder.order(std::array{rhi::Change<Recorded>{.buffer = &numbers, .from = rhi::State::write, .to = rhi::State::read}});
+        recorder.end();
+        return ran;
+    };
+    using enum rhi::Compiled;
+    require(gpu.state(now) == ready && runs(false, now), "A program that nobody made wait is not ready");
+    require(gpu.state(later) == coming && gpu.state(drawn) == coming && !runs(false, later) && !runs(true, drawn), "A program ran before it was ready");
+    gpu.world->later["later"] = ready, gpu.world->later["ps"] = refused;
+    require(gpu.state(later) == ready && runs(false, later) && gpu.fault(later).empty(), "A program never became ready");
+    require(gpu.state(drawn) == refused && !runs(true, drawn) && !gpu.fault(drawn).empty(), "A refused program ran, or gave no reason");
+    require(std::max({ready, coming, refused, coming}) == refused, "One refused program does not decide for all");
+}
 // What a graphics card does not draw, or draws wrong without a word.
 void screenDraws() {
     constexpr std::array slots{rhi::Slot{.number = 1, .access = rhi::BindingAccess::sample, .texel = rhi::Texel::exact},
@@ -437,6 +474,7 @@ void submittedViews() {
 int main() try {
     submittedViews();
     bloomEffect();
+    programsLater();
     screenDraws();
         displayState();
     bloomSchedule();

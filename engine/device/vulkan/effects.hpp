@@ -214,6 +214,9 @@ class EffectContext {
         made.program = computePipeline(context, made.layout, load(desc.file));
         return made;
     }
+    // The driver compiles while it makes a program, and throws when it cannot.
+    [[nodiscard]] static rhi::Compiled state(const Kernel&) { return rhi::Compiled::ready; }
+    [[nodiscard]] static const char* fault(const Kernel&) { return ""; }
     [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
         auto made = layout(desc, VK_SHADER_STAGE_FRAGMENT_BIT);
         const bool over = desc.blend == rhi::Blend::over;

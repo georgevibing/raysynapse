@@ -35,6 +35,7 @@ struct Recorded {
         int made = 0;
         long frame = 0, idle = never; // Work up to this frame is over.
         std::string fault;            // Of a destructor, which cannot throw.
+        std::map<std::string, rhi::Compiled> later{}; // Programs that compile in the background, by file. A test says what comes of them.
         void require(bool ok, const char* message) const {
             if (!ok || !fault.empty())
                 throw std::logic_error(ok ? fault : message);
@@ -86,6 +87,7 @@ struct Recorded {
         unsigned constantBytes = 0;
         rhi::Format target = rhi::Format::none; // Of a program that draws.
         bool over = false;                      // Likewise.
+        bool later = false;
     };
     struct Source {
         int id = 0;
@@ -271,6 +273,7 @@ struct Recorded {
         Work& step(const Kernel& kernel, const Tables& tables, unsigned index) {
             auto& table = tables.tables.at(index);
             world.require(open && !marking, "A program outside a scope or inside marks");
+            world.require(!kernel.later || world.later.at(kernel.file) == rhi::Compiled::ready, "A program runs before it is ready");
             world.require(table.slots == kernel.slots, "A dispatch used a table of another kernel");
             world.require(table.constants.size() == kernel.constantBytes, "A dispatch without its constants");
             Work next{.kernel = kernel.file, .constants = table.constants};
@@ -335,13 +338,18 @@ struct Recorded {
             world->require(!slot.compare || slot.access == rhi::BindingAccess::sampler, "Only a sampler compares");
         }
         world->require(depth == compare, "A depth and the sampler that compares it belong together");
-        return {desc.file, {desc.slots.begin(), desc.slots.end()}, desc.constantBytes};
+        if (desc.later)
+            world->later.try_emplace(desc.file, rhi::Compiled::coming);
+        return {.file = desc.file, .slots{desc.slots.begin(), desc.slots.end()}, .constantBytes = desc.constantBytes, .later = desc.later};
     }
+    rhi::Compiled state(const Kernel& kernel) const { return kernel.later ? world->later.at(kernel.file) : rhi::Compiled::ready; }
+    std::string fault(const Kernel& kernel) const { return state(kernel) == rhi::Compiled::refused ? "The driver refused " + kernel.file : std::string(); }
     Kernel screen(const rhi::ScreenDesc& desc) {
         world->require(desc.target != rhi::Format::none && desc.target != rhi::Format::depthStencil, "A program draws into a colour");
         for (const auto& slot : desc.slots)
             world->require(slot.access != rhi::BindingAccess::store, "A program that draws stores nothing beside its target");
-        auto made = kernel({desc.pixel, desc.pixelEntry, desc.label, desc.slots, desc.constantBytes});
+        auto made = kernel({.file = desc.pixel, .entry = desc.pixelEntry, .label = desc.label, .slots = desc.slots,
+                            .constantBytes = desc.constantBytes, .later = desc.later});
         made.target = desc.target, made.over = desc.blend == rhi::Blend::over;
         return made;
     }

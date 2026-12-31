@@ -6,6 +6,8 @@
 #include "timing.hpp"
 #include <array>
 #include <functional>
+#include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -28,12 +30,18 @@ class EffectContext {
   public:
     static constexpr unsigned flights = 1; // The browser orders writes and submissions.
     using Modules = std::function<wgpu::ShaderModule(const char* file)>;
-    // With `now` the program compiles when it first draws, otherwise in the background.
-    using Screens = std::function<Prepared(const Program&, bool over, bool now)>;
+    // With `later` the program compiles in the background, otherwise when it first draws.
+    using Screens = std::function<Prepared(const Program&, bool over, bool later)>;
     struct Kernel {
+        // The browser fills it later, and may do so after the kernel is gone.
+        struct Program {
+            wgpu::ComputePipeline made;
+            std::string fault;
+        };
         wgpu::BindGroupLayout bindings;
-        wgpu::ComputePipeline program;
+        std::shared_ptr<Program> program;
         Prepared drawn; // Instead of that one.
+        bool later = false;
         wgpu::Sampler sampler, compare;
         std::vector<gpu::rhi::Slot> slots;
         unsigned constantBytes = 0;
@@ -142,8 +150,9 @@ class EffectContext {
         void dispatch(const Kernel& kernel, const Tables& tables, unsigned index, gpu::rhi::Groups groups) {
             if (!pass)
                 pass = beginPass(encoder, wgpu::ComputePassDescriptor{.label = label});
-            if (std::exchange(program, kernel.program.Get()) != kernel.program.Get())
-                pass.SetPipeline(kernel.program);
+            const auto& made = kernel.program->made;
+            if (std::exchange(program, made.Get()) != made.Get())
+                pass.SetPipeline(made);
             pass.SetBindGroup(0, tables.groups[index]);
             pass.DispatchWorkgroups(groups.x, groups.y, groups.z);
         }
@@ -203,14 +212,33 @@ class EffectContext {
         auto [made, shape] = layout(desc, wgpu::ShaderStage::Compute);
         const wgpu::ComputePipelineDescriptor program{.label = desc.label, .layout = shape,
                                                       .compute = {.module = modules(desc.file), .entryPoint = desc.entry}};
-        made.program = device.CreateComputePipeline(&program);
+        made.program = std::make_shared<Kernel::Program>();
+        if (!desc.later) {
+            made.program->made = device.CreateComputePipeline(&program);
+            return std::move(made);
+        }
+        device.CreateComputePipelineAsync(&program, wgpu::CallbackMode::AllowSpontaneous,
+                                          [to = made.program, name = std::string(desc.label)](
+                                              wgpu::CreatePipelineAsyncStatus, wgpu::ComputePipeline done, wgpu::StringView why) {
+                                              to->made = std::move(done);
+                                              if (!to->made)
+                                                  to->fault = name + ": " + std::string(std::string_view(why));
+                                          });
         return std::move(made);
     }
+    [[nodiscard]] static gpu::rhi::Compiled state(const Kernel& kernel) {
+        using enum gpu::rhi::Compiled;
+        if (!kernel.program)
+            return !kernel.later || kernel.drawn.ready() ? ready : kernel.drawn.refused() ? refused : coming;
+        return kernel.program->made ? ready : kernel.program->fault.empty() ? coming : refused;
+    }
+    [[nodiscard]] static std::string fault(const Kernel& kernel) { return kernel.program ? kernel.program->fault : kernel.drawn.fault(); }
     [[nodiscard]] Kernel screen(const gpu::rhi::ScreenDesc& desc) {
         auto [made, shape] = layout(desc, wgpu::ShaderStage::Fragment);
         const auto format = native(desc.target);
         const auto vs = modules(desc.vertex), ps = modules(desc.pixel);
-        made.drawn = screens({shape, vs, ps, {&format, 1}, desc.vertexEntry, desc.pixelEntry, true}, desc.blend == gpu::rhi::Blend::over, desc.now);
+        made.drawn = screens({shape, vs, ps, {&format, 1}, desc.vertexEntry, desc.pixelEntry, true}, desc.blend == gpu::rhi::Blend::over, desc.later);
+        made.later = desc.later;
         return std::move(made);
     }
     [[nodiscard]] Image image(const gpu::rhi::ImageDesc& wanted) {

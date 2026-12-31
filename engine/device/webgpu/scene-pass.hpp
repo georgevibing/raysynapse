@@ -58,6 +58,7 @@ class Prepared {
         const auto& of = collecting ? collects : state;
         return of && !of->pipeline && !of->refused.empty();
     }
+    [[nodiscard]] std::string fault() const { return state ? state->refused : std::string(); }
     // Starts the compiler for a program that was made to wait for its first use.
     void want() const {
         for (const auto& each : {state, collects})

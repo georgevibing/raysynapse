@@ -326,6 +326,9 @@ class EffectContext {
         made.program = build(context, compute, "Create " + std::string(desc.label));
         return made;
     }
+    // The driver compiles while it makes a program, and throws when it cannot.
+    [[nodiscard]] static rhi::Compiled state(const Kernel&) { return rhi::Compiled::ready; }
+    [[nodiscard]] static const char* fault(const Kernel&) { return ""; }
     [[nodiscard]] Kernel screen(const rhi::ScreenDesc& desc) {
         auto made = layout(desc);
         const Shader vs(directory / (std::string(desc.vertex) + ".dxil")), ps(directory / (std::string(desc.pixel) + ".dxil"));

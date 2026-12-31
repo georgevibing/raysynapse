@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 // What an effect needs from a graphics API, so that the effect itself is written once. Each adapter has one type of
@@ -64,12 +65,15 @@ struct Slot {
         found += slot.resource();
     return found;
 }
+// Where a program is that a browser compiles in the background. The largest of several is that of all of them.
+enum class Compiled : std::uint8_t { ready, coming, refused };
 struct KernelDesc {
     const char *file, *entry, *label;
     std::span<const Slot> slots;
     unsigned constantBytes = 0; // Of the uniform slot that is no block. A multiple of four.
     Edge edge = Edge::clamp;    // Of the sampler, as is the filter.
     Filter filter = Filter::linear;
+    bool later = false; // A browser compiles it in the background, and nothing runs it before it is ready.
 };
 struct ImageDesc {
     Extent size;
@@ -95,7 +99,7 @@ struct ScreenDesc {
     unsigned constantBytes = 0; // As those of a kernel, and the two below.
     Edge edge = Edge::clamp;
     Filter filter = Filter::linear;
-    bool now = false; // The frame that asks for it draws with it. A browser compiles any other one in the background.
+    bool later = false; // As that of a kernel.
 };
 struct Area {
     unsigned left = 0, top = 0, width = 0, height = 0;
@@ -143,6 +147,9 @@ concept EffectDevice =
              typename Gpu::Scene& scene, const typename Gpu::Backdrop& backdrop, typename Gpu::Block& block,
              const typename Gpu::Target& target, typename Gpu::Marks& marks) {
         { gpu.kernel(KernelDesc{}) } -> std::same_as<typename Gpu::Kernel>;
+        // Whether it can run, and why it never will. Both take programs that draw as well.
+        { gpu.state(kernel) } -> std::same_as<Compiled>;
+        { gpu.fault(kernel) } -> std::convertible_to<std::string>;
         { gpu.image(ImageDesc{}) } -> std::same_as<typename Gpu::Image>;
         // An image that holds these texels for good, its finest level first.
         { gpu.picture(ImageDesc{}, bytes) } -> std::same_as<typename Gpu::Image>;
