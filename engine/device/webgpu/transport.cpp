@@ -191,7 +191,7 @@ struct Pipeline::Impl final : MapScene {
         picks.open(gpu), farthest.open(po::viewSlots);
         retryClusters();
         const auto depth = answer(farthest.reserve(shared(), 0, {view.width, view.height}));
-        (void)picks.reserve(*clusterStore, all.detail, all.objects, {view.width, view.height}, depth);
+        (void)picks.reserve(shared(), *clusterStore, all.detail, all.objects, {view.width, view.height}, depth);
     }
     // Start the programs when a view first draws from clusters. The browser compiles them in the
     // background, and detail levels draw until it is done. Returns why they cannot draw yet, or null.
@@ -776,7 +776,7 @@ struct Pipeline::Impl final : MapScene {
                 clusterStore.emplace((std::min)(std::uint64_t(quality.virtualGeometry) << 20, picks.most()), clusters::ENTRIES);
                 clusterStore->fits = [this](std::uint64_t treeBytes, std::uint64_t poolBytes) {
                     retryClusters();
-                    return picks.stock(queue, treeBytes, poolBytes);
+                    return picks.stock(shared(), treeBytes, poolBytes);
                 };
                 clusterFrame = std::make_unique<clusters::Constants>();
                 // A scene that draws none yet does not wait for the programs. See wakeClusters.
@@ -2855,6 +2855,7 @@ struct Pipeline::Impl final : MapScene {
             bindScene();
         }
         const bool picking = packet.store && packet.picked.active();
+        auto* const feed = picking ? packet.store : packet.feed;
         bool culling = packet.hidden.active();
         if (culling && !covers(outputSlot, viewSize, packet.hidden.boxes.size(), packet.hidden.words())) {
             packet.hidden.refuse(uncovered[outputSlot].why); // Every object draws.
@@ -2877,10 +2878,10 @@ struct Pipeline::Impl final : MapScene {
             auto& all = *clusterFrame;
             passes::visibility::views(all.views, uniforms.vp, viewSize, packet.changes, [&] { return packet.shadowWords.front(); });
             const auto plain = packet.picked.plain(packet.ranges.empty() ? scene.draws : packet.ranges, packet.opaque);
-            if (picks.begin(queue, outputSlot, *packet.store, packet.picked, plain, all, viewSize, camera.samples, reverse, seen, farthest.texels(outputSlot).buffer, looks, instances, clusterWalk))
+            if (picks.begin(shared(), queue, outputSlot, *packet.store, packet.picked, plain, all, viewSize, camera.samples, reverse, seen, farthest.texels(outputSlot).buffer, looks, instances, clusterWalk))
                 bindCollected(picks.drawnClusters(), picks.words(), picks.triangles(), picks.arguments());
-        } else if (packet.feed) {
-            picks.feed(queue, *packet.feed);
+        } else if (feed) {
+            picks.feed(shared(), *feed);
         }
         const passes::visibility::Recovery recovery{picking && picks.again(), culling};
         passes::visibility::Rounds rounds(collected.now, picking ? &packet.picked : nullptr, packet.hidden, scene.draws.size(), recovery);
@@ -2901,6 +2902,10 @@ struct Pipeline::Impl final : MapScene {
             effectContext->open();
         if (terrainLayers)
             terrainLayers.record(shared(), EffectContext::Recorder(encoder));
+        if (feed) {
+            EffectContext::Recorder recorder(encoder);
+            picks.record(shared(), recorder, *feed, packet.picked);
+        }
         // A view that has to wait shows nothing new, but what it renewed for later frames is noted as done:
         // the light of the sky, its clouds, the shelter from rain. So the graphics card gets that all the same.
         passes::volume::Pending gasWork;
@@ -3779,8 +3784,8 @@ struct Pipeline::Impl final : MapScene {
             if (snapshot && admitted.tag)
                 snapshot->submitted(admitted);
         }
-        if (picking)
-            picks.submitted();
+        if (feed)
+            picks.submitted(shared(), *feed, picking);
         submission.submitted();
         drawn = true;
         if (preparedTrace)
@@ -4095,9 +4100,9 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     my.flat[slot] = depth == clusters::Fit::no;
     auto fit = my.farthest.has(slot) ? clusters::Fit::yes : depth;
     if (fit == clusters::Fit::no && !my.farthest.any())
-        my.picks.giveBack();
+        my.picks.giveBack(my.shared());
     else
-        fit = std::max(fit, my.picks.reserve(*my.clusterStore, detail, objects, pixels, fit));
+        fit = std::max(fit, my.picks.reserve(my.shared(), *my.clusterStore, detail, objects, pixels, fit));
     geometryStale |= my.picks.widened();
     const char* const refused = my.picks.isShort()          ? webgpu::shortOfClusters(my.picks.refused())
                                 : depth == clusters::Fit::no ? webgpu::shortOfClusters(webgpu::Refused::depth)

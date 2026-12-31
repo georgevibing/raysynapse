@@ -2986,7 +2986,7 @@ struct Pipeline::Impl {
             auto& looks = clusterFrame->views;
             passes::visibility::views(looks, frame.vp, pixels, packet.changes, [&] { return packet.shadowWords.front(); });
             pickWait.refuse(); // Unless this returns.
-            picks.prepare(context, outputSlot, flightIndex, *feed, packet.picked, looks, pixels, clusterWalk);
+            picks.prepare(context, shared(), outputSlot, flightIndex, *feed, packet.picked, looks, pixels, clusterWalk);
             pickWait.retry();
         }
         if (culling && !(farthest.reserve(shared(), outputSlot, pixels) == rhi::Fit::yes && hiding.reserve(shared(), outputSlot, packet.hidden.boxes.size(), packet.hidden.words()) == rhi::Fit::yes)) {
@@ -3051,8 +3051,11 @@ struct Pipeline::Impl {
             d3d12::EffectContext::Recorder recorder(list, *effectContext);
             farthest.keep(recorder, outputSlot);
         }
-        if (feed)
-            picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? farthest.texels(outputSlot).resource->GetGPUVirtualAddress() : 0);
+        if (feed) {
+            pickWait.refuse(); // Without memory for the copies this frame is lost, and the next ones rest.
+            picks.begin(list, shared(), outputSlot, flightIndex, *feed, packet.picked, *clusterFrame, pixels, samples, reverse, seen, picking ? farthest.texels(outputSlot).resource->GetGPUVirtualAddress() : 0);
+            pickWait.retry();
+        }
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         d3d12::DrawSources drawSources{.object = DRAW, .materials = MATERIAL, .slot = d3d12::Geometry::NUMBERS,
                                        .triangles = geometry.ibv, .numbers = geometry.numbersView};
@@ -4268,7 +4271,7 @@ struct Pipeline::Impl {
             pictures.submitted();
             terrainLayers.submitted();
             if (feed)
-                picks.committed(outputSlot, flightIndex, *feed);
+                picks.committed(shared(), outputSlot, flightIndex, *feed);
             if (field)
                 field->submitted(plan, slot.serial);
             lightBuffer.submitted(*effectContext);
@@ -4737,7 +4740,7 @@ const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint6
     if (const auto* const wait = my.pickWait.next(clusters::SHORT))
         return wait;
     my.farthest.retry();
-    if ((early || my.farthest.reserve(my.shared(), slot, pixels) == rhi::Fit::yes) && my.picks.reserve(my.context, *my.clusterStore, pixels, detail, objects, early))
+    if ((early || my.farthest.reserve(my.shared(), slot, pixels) == rhi::Fit::yes) && my.picks.reserve(my.context, my.shared(), *my.clusterStore, pixels, detail, objects, early))
         return nullptr;
     my.pickWait.refuse();
     return clusters::SHORT;

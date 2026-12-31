@@ -1506,9 +1506,10 @@ TransportPasses::FlightPlan TransportPasses::beginFlight(const Geometry& geometr
 
 void TransportPasses::render(const detail::ViewPacket& packet, const detail::Constants& constants, const Lighting& light,
                              const Effects& effects, Geometry& geometry, unsigned view, const Hud* hud,
-                             std::uint64_t mostLights, HostResolve* extension, ClusterPass* picks,
+                             std::uint64_t mostLights, HostResolve* extension, ClusterPass* pool,
                              const UpscaleFrame* scale, FrameStats::Totals* stats, FlightPlan flightPlan) {
     auto& p = *state;
+    auto* const picks = packet.picked.active() ? pool : nullptr; // Otherwise it only brings pages in.
     const unsigned flight = flightPlan.flight;
     const auto lightSet = p.lightSets[flight];
     const auto sceneSet = p.sceneSets[flight];
@@ -1814,6 +1815,8 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         geometry.terrain->record(p.shared(), EffectContext::Recorder(cmd));
     if (overlay)
         overlay->upload(cmd);
+    if (pool)
+        pool->record(cmd);
     if (custom) {
         p.timing.pass("Field and resolve inputs");
         extension->encode(cmd);
@@ -2567,7 +2570,7 @@ void TransportPasses::render(const detail::ViewPacket& packet, const detail::Con
         // History, acceleration structures and borrowed overlay resources
         // belong to the queue even if the subsequent presentation fails.
         passes::submitted(serial, upscale, p.trace, p.rays, overlay, fogWork, p.volumes, gasWork, custom ? extension : nullptr,
-                          opened, p.weather, geometry.pictures, geometry.terrain, picks, camera.reflection);
+                          opened, p.weather, geometry.pictures, geometry.terrain, pool, camera.reflection);
         if (!upscale && camera.upscale)
             camera.upscale->reset();
         camera.enlarged = upscale != nullptr;

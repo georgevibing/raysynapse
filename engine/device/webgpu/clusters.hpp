@@ -4,9 +4,11 @@
 
 #include "asked.hpp"
 #include "compute.hpp"
+#include "effects.hpp"
 #include "scene-pass.hpp"
 #include "../clusters.hpp"
 #include "../output.hpp"
+#include "../passes/cluster-pool.hpp"
 #include "timing.hpp"
 #include <algorithm>
 #include <array>
@@ -80,8 +82,8 @@ class ClusterPass {
     [[nodiscard]] bool arrived() { return programs.arrived(); }
     // Without the clusters themselves.
     [[nodiscard]] std::uint64_t bytes() const {
-        std::uint64_t all = 0;
-        for (const auto* buffer : {&tree, &counters, &items, &drawn, &args, &indices})
+        std::uint64_t all = pool.tree.bytes();
+        for (const auto* buffer : {&counters, &items, &drawn, &args, &indices})
             all += buffer->size();
         return all;
     }
@@ -90,7 +92,7 @@ class ClusterPass {
     // and a no to one of them gives the others back. Later a longer one takes the place of the old one when the browser has
     // it. `detail` and `seeds` are the triangles and the objects in the view. `depth` says whether its depth pyramid is
     // there. The first buffers wait for one, so that they can still go back when the browser refuses it.
-    [[nodiscard]] Fit reserve(const gpu::clusters::Store& store, std::uint64_t detail, std::size_t seeds, glm::uvec2 pixels, Fit depth) {
+    [[nodiscard]] Fit reserve(EffectContext& effects, const gpu::clusters::Store& store, std::uint64_t detail, std::size_t seeds, glm::uvec2 pixels, Fit depth) {
         namespace clusters = gpu::clusters;
         using wgpu::BufferUsage;
         if (begun) {
@@ -111,16 +113,17 @@ class ClusterPass {
         // pages that a view needs, and near models would stay coarse.
         const auto asks = store.mostAskBytes();
         const auto read = results.reserve(asks);
-        const auto fit = std::max(read, fits(gpu, LABEL,
-            {written(tree, store.treeBytes()), written(pool, store.poolBytes(), BufferUsage::CopySrc), written(counters, 4ull * clusters::Room::counters() + asks, BufferUsage::CopySrc),
+        const auto meshes = Fit(pool.reserve(effects, store.treeBytes(), store.poolBytes()));
+        const auto fit = std::max({read, meshes, fits(gpu, LABEL,
+            {written(counters, 4ull * clusters::Room::counters() + asks, BufferUsage::CopySrc),
              written(args, 4ull * clusters::Room::arguments(), BufferUsage::Indirect), written(items, std::uint64_t(clusters::ITEM_BYTES) * first.items()),
              written(drawn, std::uint64_t(clusters::DRAWN_BYTES) * first.drawn), written(indices, 12ull * first.triangles, BufferUsage::Index),
              {waiting, waitingBytes(seedsWanted), BufferUsage::CopySrc | BufferUsage::CopyDst},
-             constants(0), constants(1), constants(2), constants(3), constants(4), constants(5), constants(6)}));
+             constants(0), constants(1), constants(2), constants(3), constants(4), constants(5), constants(6)})});
         if (fit == Fit::no) { // Nothing uses the others.
             denied = true;
             refusal = read == Fit::no ? Refused::readback : Refused::lists;
-            giveBack();
+            giveBack(effects);
         }
         if (std::max(fit, depth) != Fit::yes)
             return std::max(fit, depth);
@@ -133,11 +136,12 @@ class ClusterPass {
         return fit;
     }
     // No view has a depth pyramid, so none can draw from clusters. What a frame uses stays.
-    void giveBack() {
+    void giveBack(EffectContext& effects) {
         if (begun)
             return;
         wanted = 0;
         results.release();
+        pool.release(effects);
         for (auto* const buffer : all())
             buffer->release(gpu);
     }
@@ -147,6 +151,7 @@ class ClusterPass {
     void retry() {
         for (auto* const buffer : all())
             buffer->retry();
+        pool.retry();
         results.retry();
         cramped = denied = false;
     }
@@ -156,35 +161,23 @@ class ClusterPass {
     // Whether draws that had no room in an older frame, also in shadow pages that stay, have it now.
     [[nodiscard]] bool widened() { return std::exchange(wider, false); }
     // For Store::fits. Before reserve() has its first yes the store may grow as it likes.
-    [[nodiscard]] Fit stock(const wgpu::Queue& queue, std::uint64_t treeBytes, std::uint64_t poolBytes) {
+    [[nodiscard]] Fit stock(EffectContext& effects, std::uint64_t treeBytes, std::uint64_t poolBytes) {
         if (!begun)
             return Fit::yes;
-        const auto fit = fits(gpu, LABEL, {written(tree, treeBytes), written(pool, poolBytes, wgpu::BufferUsage::CopySrc)});
+        const auto fit = Fit(pool.reserve(effects, treeBytes, poolBytes));
         cramped |= fit == Fit::no;
-        if (fit != Fit::yes)
-            return fit;
-        // An earlier request can finish after a model leaves. Only replace what the store will fill again.
-        if (treeBytes > tree.size())
-            fed |= tree.take(gpu);
-        const wgpu::Buffer old = pool;
-        if (poolBytes > pool.size() && pool.take(gpu)) { // Before the writes of this frame, which the queue runs in order.
-            fed = true;
-            const auto encoder = gpu.CreateCommandEncoder();
-            encoder.CopyBufferToBuffer(old, 0, pool, 0, old.GetSize());
-            const auto commands = encoder.Finish();
-            queue.Submit(1, &commands);
-        }
         return fit;
     }
 
-    // Bring pages in during a frame that draws nothing from clusters.
-    void feed(const wgpu::Queue& queue, gpu::clusters::Store& store) {
-        store.turn(gpu::clusters::PACE);
-        upload(queue, store);
+    // Choose the pages of a frame that draws nothing from clusters.
+    void feed(EffectContext& effects, gpu::clusters::Store& store) { pool.turn(effects, store); }
+    // Bring those of any frame in, after feed() or begin().
+    void record(EffectContext& effects, EffectContext::Recorder& recorder, const gpu::clusters::Store& store, const gpu::clusters::Lists& lists) {
+        pool.record(effects, recorder, store, lists.active() ? &lists : nullptr);
     }
-    // Upload what changed and the lists of this frame. `constants` has its views, and `plain` is Lists::plain(). Returns
+    // Upload the lists of this frame. `constants` has its views, and `plain` is Lists::plain(). Returns
     // whether the buffers for ScenePass::bindCollected are others than before.
-    bool begin(const wgpu::Queue& queue, unsigned slot, gpu::clusters::Store& store, const gpu::clusters::Lists& lists, std::uint64_t plain,
+    bool begin(EffectContext& effects, const wgpu::Queue& queue, unsigned slot, gpu::clusters::Store& store, const gpu::clusters::Lists& lists, std::uint64_t plain,
                gpu::clusters::Constants& constants, glm::uvec2 pixels, unsigned samples, bool reversed, const gpu::pyramid::Seen& seen,
                const wgpu::Buffer& pyramid, bool looks, const wgpu::Buffer& instances, const auto& walker) {
         namespace clusters = gpu::clusters;
@@ -210,7 +203,7 @@ class ClusterPass {
         if (seen.cut)
             eye.second.forget();
         eye.second.sees(plain, now.pixels);
-        store.turn(clusters::PACE);
+        pool.turn(effects, store);
         askBytes = store.askBytes();
         if (askBytes)
             store.looks();
@@ -221,7 +214,8 @@ class ClusterPass {
         const auto begins = [&](unsigned turn) { return lists.plan(turn, store, room, constants.views, eye.last[turn]); };
         const auto picture = begins(clusters::PICTURE);
         wanted = std::max(wanted, picture.triangles); // For the next frame.
-        const bool moved = std::exchange(fed, false);
+        const std::array sizes{pool.tree.bytes(), pool.pages.bytes()};
+        const bool moved = std::exchange(fed, false) | (std::exchange(bound, sizes) != sizes);
         if (moved) {
             for (unsigned turn = 0; turn < clusters::TURNS; ++turn)
                 planGroup[turn] = programs.group(plans, {bind(0, frame[turn]), bind(5, counters), bind(8, args)});
@@ -231,10 +225,11 @@ class ClusterPass {
         if (!eye.walk[0] || eye.instances.Get() != instances.Get() || eye.pyramid.Get() != pyramid.Get()) {
             eye.instances = instances;
             eye.pyramid = pyramid;
+            const wgpu::Buffer &tree = pool.tree.buffer().buffer, &pages = pool.pages.buffer().buffer;
             for (unsigned turn = 0; turn < clusters::TURNS; ++turn) {
-                eye.write[turn] = programs.group(writes, {bind(0, frame[turn]), bind(1, instances), bind(2, tree), bind(3, pool), bind(5, counters),
+                eye.write[turn] = programs.group(writes, {bind(0, frame[turn]), bind(1, instances), bind(2, tree), bind(3, pages), bind(5, counters),
                                                  bind(7, drawn), bind(9, indices), bind(12, args)});
-                eye.walk[turn] = programs.group(walks, {bind(0, frame[turn]), bind(1, instances), bind(2, tree), bind(3, pool), bind(4, eye.pyramid),
+                eye.walk[turn] = programs.group(walks, {bind(0, frame[turn]), bind(1, instances), bind(2, tree), bind(3, pages), bind(4, eye.pyramid),
                                                bind(5, counters), bind(6, items), bind(7, drawn), bind(12, args)});
             }
         }
@@ -272,10 +267,6 @@ class ClusterPass {
             send(waiting, turns[turn].seeds, lists.parts[turn].seeds.data(), turns[turn].seedBytes);
             send(waiting, turns[turn].counters, start[turn].data(), turns[turn].counterBytes);
         }
-        upload(queue, store);
-        const auto entryBytes = lists.entries.size() * sizeof(clusters::Entry);
-        send(tree, 0, lists.entries.data(), entryBytes);
-        send(tree, entryBytes, lists.bodies.rows.data(), lists.bodies.rows.size() * sizeof(glm::vec4));
         if (askBytes) { // Nobody has looked for a page yet.
             zeros.resize(std::size_t(askBytes / 4));
             send(counters, 4ull * clusters::Room::counters(), zeros.data(), std::size_t(askBytes));
@@ -312,14 +303,18 @@ class ClusterPass {
         pass.End();
         report(encoder, slot, clusters::PICTURE);
     }
-    // Call after the submission that holds the last pick of a picture. Starts its readback.
-    void submitted() { results.submitted(now, askBytes); }
+    // Call after the submission. One that holds the last pick of a picture starts its readback.
+    void submitted(EffectContext& effects, gpu::clusters::Store& store, bool picked) {
+        pool.submitted(effects, store);
+        if (picked)
+            results.submitted(now, askBytes);
+    }
 
     // For ScenePass::bindCollected.
     [[nodiscard]] const wgpu::Buffer& triangles() const { return indices; }
     [[nodiscard]] const wgpu::Buffer& arguments() const { return args; }
-    [[nodiscard]] ScenePass::Corners drawnClusters() const { return {drawn, tree}; }
-    [[nodiscard]] const wgpu::Buffer& words() const { return pool; }
+    [[nodiscard]] ScenePass::Corners drawnClusters() const { return {drawn, pool.tree.buffer().buffer}; }
+    [[nodiscard]] const wgpu::Buffer& words() const { return pool.pages.buffer().buffer; }
     // The counters of the last finished frame of a view.
     [[nodiscard]] const gpu::clusters::Counts& last(unsigned slot) const { return eyes.at(slot).last; }
     [[nodiscard]] std::span<const gpu::clusters::Counts> finished() const { return told; }
@@ -352,11 +347,6 @@ class ClusterPass {
     static unsigned seedRoomFor(std::size_t seeds) { return unsigned(std::bit_ceil(std::max<std::size_t>(seeds + seeds / 4, 4096))); }
     static std::uint64_t waitingBytes(unsigned seeds) {
         return gpu::clusters::TURNS * (seeds * std::uint64_t(sizeof(glm::uvec4)) + 4ull * gpu::clusters::Room::counters());
-    }
-    void upload(const wgpu::Queue& queue, gpu::clusters::Store& store) const {
-        for (const auto& c : store.copies)
-            queue.WriteBuffer(c.pool ? pool : tree, c.to, c.bytes.data(), c.bytes.size());
-        store.copies.clear();
     }
     // The next frames should have room for so many objects in a turn.
     void need(std::size_t seeds) {
@@ -436,10 +426,12 @@ class ClusterPass {
     ComputeKind walks, plans, writes;
     wgpu::ComputePipeline records, groups, hidden, step, plan, next, retries, bins, write, draws;
     static constexpr const char* LABEL = "Virtual geometry";
-    AskedBuffer tree, pool, counters, items, drawn, args, indices, waiting;
+    gpu::passes::selection::ClusterPool<EffectContext> pool;
+    std::array<std::uint64_t, 2> bound{}; // The sizes of its buffers at the last begin(). Another one has another size.
+    AskedBuffer counters, items, drawn, args, indices, waiting;
     std::array<AskedBuffer, gpu::clusters::TURNS> frame;
-    [[nodiscard]] std::array<AskedBuffer*, 15> all() {
-        return {&tree, &pool, &counters, &items, &drawn, &args, &indices, &waiting, &frame[0], &frame[1], &frame[2], &frame[3], &frame[4], &frame[5], &frame[6]};
+    [[nodiscard]] std::array<AskedBuffer*, 13> all() {
+        return {&counters, &items, &drawn, &args, &indices, &waiting, &frame[0], &frame[1], &frame[2], &frame[3], &frame[4], &frame[5], &frame[6]};
     }
     std::array<wgpu::BindGroup, gpu::clusters::TURNS> planGroup;
     std::array<Source, gpu::clusters::TURNS> turns;

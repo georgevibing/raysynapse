@@ -72,8 +72,8 @@
   {
     "name": "Clusters",
     "native": "Indirect dispatch, storage limits and readback of the picked clusters are native.",
-    "owner": ["engine/device/passes/cluster-walk.hpp"],
-    "tests": ["engine/device/clusters-tests.cpp", "engine/device/vulkan/clusters-tests.cpp"],
+    "owner": ["engine/device/passes/cluster-walk.hpp", "engine/device/passes/cluster-pool.hpp"],
+    "tests": ["engine/device/clusters-tests.cpp", "engine/device/tests/passes/cluster-tests.cpp", "engine/device/vulkan/clusters-tests.cpp"],
     "review": "A new step in the walk or another way to reserve its memory.",
     "files": [
       "d3d12/clusters.hpp",

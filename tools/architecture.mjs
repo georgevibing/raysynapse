@@ -48,6 +48,7 @@ const owners = new Map([
   ['engine/device/passes/depth-pyramid.hpp', 'Visibility and occlusion'],
   ['engine/device/passes/hidden-objects.hpp', 'Visibility and occlusion'],
   ['engine/device/passes/cluster-walk.hpp', 'Cluster selection'],
+  ['engine/device/passes/cluster-pool.hpp', 'Cluster selection'],
   ['engine/device/passes/sky.hpp', 'Sky and atmosphere'],
   ['engine/device/passes/sky-picture.hpp', 'Sky and atmosphere'],
   ['engine/device/passes/volume.hpp', 'Volume simulation'],

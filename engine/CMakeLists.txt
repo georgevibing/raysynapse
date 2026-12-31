@@ -247,6 +247,8 @@ if(BUILD_TESTING)
     target_link_libraries(engine-terrain-layers-tests PRIVATE engine::render)
     add_executable(engine-visibility-schedule-tests device/tests/passes/visibility-tests.cpp)
     target_link_libraries(engine-visibility-schedule-tests PRIVATE engine::render)
+    add_executable(engine-cluster-schedule-tests device/tests/passes/cluster-tests.cpp)
+    target_link_libraries(engine-cluster-schedule-tests PRIVATE engine::render)
     add_executable(engine-frame-order-tests device/tests/passes/frame-order-tests.cpp)
     target_link_libraries(engine-frame-order-tests PRIVATE engine::render)
     add_executable(engine-stream-schedule-tests device/tests/passes/stream-tests.cpp)
@@ -268,7 +270,7 @@ if(BUILD_TESTING)
     foreach(test IN ITEMS engine-rhi-import-tests engine-rhi-compute-tests engine-rhi-graphics-tests
                           engine-rhi-storage-tests engine-rhi-recording-tests engine-rhi-address-tests engine-render-graph-tests engine-marker-tests
                           engine-focus-schedule-tests engine-field-schedule-tests engine-forward-schedule-tests
-                          engine-particle-schedule-tests engine-stream-schedule-tests engine-visibility-schedule-tests
+                          engine-particle-schedule-tests engine-stream-schedule-tests engine-visibility-schedule-tests engine-cluster-schedule-tests
                           engine-sky-schedule-tests engine-sky-graph-schedule-tests engine-open-sky-schedule-tests engine-tables-schedule-tests engine-volume-schedule-tests engine-weather-schedule-tests
                           engine-mixed-schedule-tests engine-lighting-schedule-tests engine-rays-schedule-tests
                           engine-transparency-schedule-tests engine-scatter-schedule-tests engine-temporal-schedule-tests engine-reconstruction-schedule-tests

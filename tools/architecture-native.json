@@ -27,15 +27,14 @@
   },
   "engine/device/d3d12/clusters.hpp": {
     "ClusterPass::argumentBytes": "GetDesc",
-    "ClusterPass::begin": "CopyBufferRegion*3 GetDesc",
-    "ClusterPass::bind": "GetGPUVirtualAddress*7 SetComputeRootConstantBufferView SetComputeRootShaderResourceView*2 SetComputeRootSignature SetComputeRootUnorderedAccessView",
+    "ClusterPass::begin": "CopyBufferRegion",
+    "ClusterPass::bind": "GetGPUVirtualAddress*5 SetComputeRootConstantBufferView SetComputeRootShaderResourceView*2 SetComputeRootSignature SetComputeRootUnorderedAccessView",
     "ClusterPass::bytes": "GetDesc",
-    "ClusterPass::deepen": "GetDesc",
     "ClusterPass::drawnAddress": "GetGPUVirtualAddress",
     "ClusterPass::lend": "GetDesc GetGPUVirtualAddress",
     "ClusterPass::pick": "CopyBufferRegion*2",
     "ClusterPass::poolAddress": "GetGPUVirtualAddress",
-    "ClusterPass::prepare": "GetDesc*3",
+    "ClusterPass::prepare": "GetDesc*2",
     "ClusterPass::record": "ExecuteIndirect SetPipelineState",
     "ClusterPass::report": "CopyBufferRegion*2",
     "ClusterPass::reserve": "GetDesc",
@@ -778,9 +777,7 @@
     "ClusterPass::pickAgain": "End",
     "ClusterPass::record": "DispatchWorkgroupsIndirect SetBindGroup SetPipeline",
     "ClusterPass::report": "CopyBufferToBuffer*2",
-    "ClusterPass::run": "DispatchWorkgroups SetBindGroup SetPipeline",
-    "ClusterPass::stock": "CopyBufferToBuffer CreateCommandEncoder Finish GetSize Submit",
-    "ClusterPass::upload": "WriteBuffer"
+    "ClusterPass::run": "DispatchWorkgroups SetBindGroup SetPipeline"
   },
   "engine/device/webgpu/compute.hpp": {
     "ComputePrograms::add": "CreateComputePipeline CreateComputePipelineAsync CreateRenderPipeline CreateRenderPipelineAsync",

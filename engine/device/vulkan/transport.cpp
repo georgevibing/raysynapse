@@ -156,7 +156,7 @@ struct Pipeline::Impl {
                 clusterFallback = reason;
                 quality.virtualGeometry = 0;
             } else {
-                picks = std::make_unique<vk::ClusterPass>(context, config, quality);
+                picks = std::make_unique<vk::ClusterPass>(context, effects, config, quality);
             }
         }
         if (quality.environment)
@@ -579,7 +579,7 @@ passes::Submission Pipeline::encodeView(const Packet& packet, const Lighting& li
     impl_->passes->render(
         packet, frame, exposed, effects, g, slot, directView ? &impl_->hud : nullptr,
         impl_->quality.diffuseGrid ? diffuseEnd(diffuseMost) : render::lights::MAX_BYTES,
-        impl_->extension.get(), picks, enlarged ? &scale : nullptr, stats, flightPlan);
+        impl_->extension.get(), picks || feeds ? impl_->picks.get() : nullptr, enlarged ? &scale : nullptr, stats, flightPlan);
     if (directView)
         impl_->lastPicture = impl_->passes->displaySerial();
     auto rays = impl_->passes->rayShadows();

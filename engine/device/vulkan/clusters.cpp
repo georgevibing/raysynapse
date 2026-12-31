@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "clusters.hpp"
 #include "terrain.hpp"
+#include "../passes/cluster-pool.hpp"
 #include "../passes/cluster-walk.hpp"
 #include <algorithm>
 #include <bit>
@@ -69,35 +70,18 @@ void send(Buffer& buffer, const auto& values, size_t offset = 0) {
     if (!bytes.empty())
         buffer.write(bytes.data(), bytes.size(), offset);
 }
-
-// The store writes again all tree records after a size change. Its page pool
-// only writes new pages, so preserve the old bytes when it grows.
-void grow(Context& ctx, Buffer& buffer, VkDeviceSize bytes, bool preserve) {
-    if (buffer.size >= bytes)
-        return;
-    Buffer next(ctx, bytes, input);
-    if (buffer.buffer)
-        ctx.wait();
-    if (preserve && buffer.size) {
-        std::vector<std::byte> chunk(std::min<size_t>(size_t(buffer.size), 1u << 20));
-        for (size_t offset = 0; offset < buffer.size; offset += chunk.size()) {
-            const auto count = std::min(chunk.size(), size_t(buffer.size) - offset);
-            buffer.read(chunk.data(), count, offset);
-            next.write(chunk.data(), count, offset);
-        }
-    }
-    buffer = std::move(next);
-}
 } // namespace
 
 struct ClusterPass::State {
     Context& context;
+    EffectContext& effects;
     Pool descriptors;
     Groups walk, plans, write;
     Program records, groups, later, step, plan, second, retry, bins, indices, draws;
     SetLayout corners;
     VkDescriptorSet set{};
-    Buffer tree, pool, counters, args, items, drawn, triangles, waiting, result;
+    passes::selection::ClusterPool<EffectContext> pool;
+    Buffer counters, args, items, drawn, triangles, waiting, result;
     std::array<Turn, TURNS> turns;
     std::array<Eye, maxTargets + 1> eyes;
     Growth growth;
@@ -116,8 +100,8 @@ struct ClusterPass::State {
     glm::vec4 screen{};
     const Lists* lists{};
 
-    State(Context& ctx, const std::filesystem::path& directory, const Store& store)
-        : context(ctx), descriptors(descriptorPool(ctx.device, 3 * TURNS + 1, {{uniform, 3 * TURNS}, {storage, 17 * TURNS + 3}})),
+    State(Context& ctx, EffectContext& shared, const std::filesystem::path& directory, const Store& store)
+        : context(ctx), effects(shared), descriptors(descriptorPool(ctx.device, 3 * TURNS + 1, {{uniform, 3 * TURNS}, {storage, 17 * TURNS + 3}})),
           counters(ctx, 4ull * Room::counters() + store.mostAskBytes(), input | from | to, local),
           args(ctx, 4ull * Room::arguments(), input | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, local),
           result(ctx, sizeof(Counts) + store.mostAskBytes(), to) {
@@ -180,10 +164,6 @@ struct ClusterPass::State {
         pending = false;
     }
 
-    void stock(Store& store) {
-        grow(context, tree, store.treeBytes(), false);
-        grow(context, pool, store.poolBytes(), true);
-    }
     // All three lists or none, because they share `room`.
     void widen(unsigned count) {
         const Room next(count);
@@ -205,10 +185,12 @@ struct ClusterPass::State {
     }
     // Before a view chooses its clusters. It takes memory only where something is missing and waits for the queue only
     // where a buffer that a frame may still read gives way. A frame that still runs is read in prepare().
-    void reserve(Store& store, glm::uvec2 pixels, uint64_t detail, size_t objects) {
+    [[nodiscard]] bool reserve(Store& store, glm::uvec2 pixels, uint64_t detail, size_t objects) {
         collect(store);
         screen = glm::vec4(glm::vec2(pixels), 0.f, 0.f);
-        stock(store);
+        pool.retry(); // After a no the caller rests.
+        if (pool.reserve(effects, store.treeBytes(), store.poolBytes()) != rhi::Fit::yes)
+            return false;
         const auto count = std::min(
             growth.most,
             std::max(wanted, growth.before(room.triangles, std::max(crowd, objects), detail, pixels)));
@@ -218,19 +200,15 @@ struct ClusterPass::State {
             lengthen(count, !listWait.rests());
         wanted = 0;
         crowd = 0;
+        return true;
     }
     // After the frame has waited for the queue.
-    void upload(Store& store) {
+    void turn(Store& store) {
         collect(store);
         lengthen(std::exchange(wanted, 0), !listWait.next());
-        bool deeper = !poolWait.next(); // Whether this frame may ask for memory.
-        store.turn(PACE, [&](uint64_t bytes) {
-            return deeper = deeper && poolWait.reserve<OutOfMemory>([&] { grow(context, pool, bytes, true); });
-        });
-        stock(store);
-        for (const auto& copy : store.copies)
-            (copy.pool ? pool : tree).write(copy.bytes.data(), copy.bytes.size(), size_t(copy.to));
-        store.copies.clear();
+        pool.turn(effects, store, !poolWait.next());
+        if (pool.isShort())
+            poolWait.refuse();
     }
     void begin(const Geometry&, const glm::mat4&, uint64_t, unsigned, Store&);
     void run(VkCommandBuffer, unsigned turn, bool again = false);
@@ -248,8 +226,8 @@ void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, ui
     all.before = seen.before;
     const auto d = context.device;
     bindBuffer(d, set, 0, storage, drawn);
-    bindBuffer(d, set, 1, storage, pool);
-    bindBuffer(d, set, 2, storage, tree);
+    bindBuffer(d, set, 1, storage, pool.pages.buffer());
+    bindBuffer(d, set, 2, storage, pool.tree.buffer());
     askBytes = store.askBytes();
     if (askBytes)
         store.looks();
@@ -275,8 +253,8 @@ void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, ui
         total += turn.seeds + turn.bytes;
         for (auto group : {walk.sets[i], write.sets[i]}) {
             bindBuffer(d, group, 1, storage, geometry.instances);
-            bindBuffer(d, group, 2, storage, tree);
-            bindBuffer(d, group, 3, storage, pool);
+            bindBuffer(d, group, 2, storage, pool.tree.buffer());
+            bindBuffer(d, group, 3, storage, pool.pages.buffer());
             bindBuffer(d, group, 7, storage, drawn);
             bindBuffer(d, group, 12, storage, args);
         }
@@ -291,8 +269,6 @@ void ClusterPass::State::begin(const Geometry& geometry, const glm::mat4& vp, ui
         send(waiting, lists->parts[i].seeds, size_t(turn.first));
         send(waiting, turn.counters, size_t(turn.first + turn.seeds));
     }
-    send(tree, lists->entries);
-    send(tree, lists->bodies.rows, lists->entries.size() * sizeof(Entry));
 }
 
 void ClusterPass::State::run(VkCommandBuffer cmd, unsigned turn, bool again) {
@@ -351,8 +327,8 @@ const char* ClusterPass::obstacle(const Context& ctx, const Quality& quality, co
     return nullptr;
 }
 
-ClusterPass::ClusterPass(Context& ctx, const Config& cfg, const Quality& quality)
-    : context(ctx), directory(cfg.shaderDirectory),
+ClusterPass::ClusterPass(Context& ctx, EffectContext& shared, const Config& cfg, const Quality& quality)
+    : context(ctx), effects(shared), directory(cfg.shaderDirectory),
       store(std::min<uint64_t>(uint64_t(quality.virtualGeometry) << 20,
                                ctx.properties.limits.maxStorageBufferRange),
             ENTRIES) {}
@@ -364,11 +340,13 @@ const char* ClusterPass::reserve(glm::uvec2 pixels, uint64_t detail, size_t obje
         return "The cluster tree or depth pyramid exceeds the Vulkan buffer limit";
     if (const auto* wait = memory.next(SHORT))
         return wait;
-    const bool fits = memory.reserve<OutOfMemory>([&] {
-        if (!state)
-            state = std::make_unique<State>(context, directory, store);
-        state->reserve(store, pixels, detail, objects);
-    });
+    bool fits = false;
+    if (memory.reserve<OutOfMemory>([&] {
+            if (!state)
+                state = std::make_unique<State>(context, effects, directory, store);
+            fits = state->reserve(store, pixels, detail, objects);
+        }) && !fits)
+        memory.refuse();
     widened |= state && std::exchange(state->enlarged, false);
     return fits ? nullptr : SHORT;
 }
@@ -397,9 +375,9 @@ uint64_t ClusterPass::bytes() const {
     if (!state)
         return 0;
     const auto& p = *state;
-    uint64_t total = 0;
+    uint64_t total = p.pool.tree.bytes();
     for (const auto* buffer :
-         {&p.tree, &p.counters, &p.args, &p.items, &p.drawn, &p.triangles, &p.waiting, &p.result})
+         {&p.counters, &p.args, &p.items, &p.drawn, &p.triangles, &p.waiting, &p.result})
         total += buffer->size;
     for (const auto& turn : p.turns)
         total += turn.frame.size;
@@ -416,12 +394,14 @@ std::span<const Counts> ClusterPass::finished() const {
     return state ? std::span<const Counts>(state->told) : std::span<const Counts>();
 }
 void ClusterPass::feed() {
-    (void)memory.reserve<OutOfMemory>([&] {
-        if (state)
-            state->upload(store);
-        else
-            store.turn(PACE);
-    });
+    state->lists = nullptr; // Those of a frame that was lost are gone.
+    state->turn(store);
+}
+void ClusterPass::record(VkCommandBuffer cmd) {
+    memory.refuse(); // Unless this returns.
+    EffectContext::Recorder recorder(cmd);
+    state->pool.record(effects, recorder, store, state->lists);
+    memory.retry();
 }
 void ClusterPass::prepare(unsigned view, const Lists& lists, const Geometry& geometry, const glm::mat4& vp,
                           uint64_t plain, unsigned samples, bool reverse, const pyramid::Seen& seen,
@@ -429,7 +409,7 @@ void ClusterPass::prepare(unsigned view, const Lists& lists, const Geometry& geo
     auto& p = *state;
     memory.refuse(); // Unless this returns.
     p.told.clear(); // Shadow pages have learned from these.
-    p.upload(store);
+    p.turn(store);
     p.slot = view;
     p.lists = &lists;
     p.screen.z = reverse ? 1.f : 0.f;
@@ -462,8 +442,11 @@ void ClusterPass::recover(VkCommandBuffer cmd) {
     auto& p = *state;
     p.run(cmd, PICTURE, true);
 }
-void ClusterPass::submitted() noexcept {
+void ClusterPass::submitted() {
     auto& p = *state;
+    p.pool.submitted(effects, store);
+    if (!p.lists)
+        return;
     auto& eye = p.eyes[p.slot];
     eye.pixels = glm::uvec2(p.screen);
     p.pending = true;
